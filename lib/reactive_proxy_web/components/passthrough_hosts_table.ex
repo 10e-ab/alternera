@@ -134,9 +134,12 @@ defmodule ReactiveProxyWeb.Components.PassthroughHostsTable do
           ],
           & &1
         ) %>
-      <%!-- Persistent chevron+label button (chevron rotates smoothly) --%>
+      <%!-- Persistent chevron+label button (chevron rotates smoothly).
+           Collapsed, the bar wraps instead of squeezing the toggle: below
+           `sm` the time range and the count take a line of their own. --%>
       <div class={[
         "flex items-center gap-2",
+        @filters_collapsed && "flex-wrap gap-y-2",
         !@filters_collapsed && "mb-4"
       ]}>
         <button
@@ -146,7 +149,10 @@ defmodule ReactiveProxyWeb.Components.PassthroughHostsTable do
           data-palette-section="Actions"
           data-palette-expand-filters={@filters_collapsed}
           aria-expanded={to_string(!@filters_collapsed)}
-          class="flex flex-1 items-center gap-1.5 min-w-0 text-left cursor-pointer hover:bg-gray-50 dark:hover:bg-gray-700 rounded transition-colors p-1 -m-1"
+          class={[
+            "flex flex-1 items-center gap-1.5 text-left cursor-pointer hover:bg-gray-50 dark:hover:bg-gray-700 rounded transition-colors p-1 -m-1",
+            if(@filters_collapsed, do: "shrink-0", else: "min-w-0")
+          ]}
           aria-label={if @filters_collapsed, do: "Expand Filters", else: "Collapse Filters"}
         >
           <div class="flex-shrink-0 p-0.5 text-gray-500 dark:text-gray-300">
@@ -160,7 +166,7 @@ defmodule ReactiveProxyWeb.Components.PassthroughHostsTable do
           </div>
           <h3
             :if={@filters_collapsed}
-            class="text-sm font-semibold text-gray-900 dark:text-white"
+            class="text-sm font-semibold text-gray-900 dark:text-white whitespace-nowrap"
           >
             Filters
           </h3>
@@ -174,31 +180,35 @@ defmodule ReactiveProxyWeb.Components.PassthroughHostsTable do
             Filter passthrough hosts
           </p>
         </button>
-        <%!-- Time Range Select --%>
-        <form
+        <div
           :if={@filters_collapsed}
-          id="passthrough-time-range-form"
-          phx-change="change_time_range"
-          phx-target={@target}
+          class="max-sm:order-last basis-full sm:basis-auto flex flex-wrap items-center gap-2 min-w-0"
         >
-          <.range_select
-            compact
-            id="passthrough-time-range-compact"
-            name="time_range"
-            range={@time_range}
-            anchor={@time_anchor}
-            date_from={@date_from}
-            date_to={@date_to}
-            timezone={@timezone}
-          />
-        </form>
-        <%!-- Item count --%>
-        <span
-          :if={@filters_collapsed && @hosts_data && @hosts_data.total_count > 0}
-          class="text-sm text-gray-500 dark:text-gray-300 whitespace-nowrap"
-        >
-          Showing {min(@hosts_data.page * @hosts_data.per_page, @hosts_data.total_count)} of {@hosts_data.total_count} hosts
-        </span>
+          <%!-- Time Range Select --%>
+          <form
+            id="passthrough-time-range-form"
+            phx-change="change_time_range"
+            phx-target={@target}
+          >
+            <.range_select
+              compact
+              id="passthrough-time-range-compact"
+              name="time_range"
+              range={@time_range}
+              anchor={@time_anchor}
+              date_from={@date_from}
+              date_to={@date_to}
+              timezone={@timezone}
+            />
+          </form>
+          <%!-- Item count --%>
+          <span
+            :if={@hosts_data && @hosts_data.total_count > 0}
+            class="text-sm text-gray-500 dark:text-gray-300 whitespace-nowrap"
+          >
+            Showing {min(@hosts_data.page * @hosts_data.per_page, @hosts_data.total_count)} of {@hosts_data.total_count} hosts
+          </span>
+        </div>
         <%!-- Clear button --%>
         <button
           :if={@filters_collapsed}

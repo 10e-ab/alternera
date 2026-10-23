@@ -107,8 +107,11 @@
       if(@filters_collapsed, do: "px-3 py-1.5", else: "p-4")
     ]}
   >
+    <%!-- Collapsed, the bar wraps instead of squeezing the toggle: below
+         `sm` the time range and the count take a line of their own. --%>
     <div class={[
       "flex items-center gap-2",
+      @filters_collapsed && "flex-wrap gap-y-2",
       !@filters_collapsed && "mb-4"
     ]}>
       <%!-- Persistent chevron+label button. The chevron is a single element
@@ -122,7 +125,10 @@
         data-palette-section="Actions"
         data-palette-expand-filters={@filters_collapsed}
         aria-expanded={to_string(!@filters_collapsed)}
-        class="flex flex-1 items-center gap-1.5 min-w-0 text-left cursor-pointer hover:bg-gray-50 dark:hover:bg-gray-700 rounded transition-colors p-1 -m-1"
+        class={[
+          "flex flex-1 items-center gap-1.5 text-left cursor-pointer hover:bg-gray-50 dark:hover:bg-gray-700 rounded transition-colors p-1 -m-1",
+          if(@filters_collapsed, do: "shrink-0", else: "min-w-0")
+        ]}
         aria-label={if @filters_collapsed, do: "Expand Filters", else: "Collapse Filters"}
       >
         <div class="flex-shrink-0 p-0.5 text-gray-500 dark:text-gray-300">
@@ -136,7 +142,7 @@
         </div>
         <h3
           :if={@filters_collapsed}
-          class="text-sm font-semibold text-gray-900 dark:text-white"
+          class="text-sm font-semibold text-gray-900 dark:text-white whitespace-nowrap"
         >
           Filters
         </h3>
@@ -151,71 +157,72 @@
         </p>
       </button>
       <.help_link topic={:exchange_filters} />
-      <form
+      <div
         :if={@filters_collapsed}
-        id="http-time-range-form"
-        phx-change="change_http_time_range"
-        phx-target={@myself}
+        class="max-sm:order-last basis-full sm:basis-auto flex flex-wrap items-center gap-2 min-w-0"
       >
-        <.range_select
-          compact
-          id="http-time-range-compact"
-          name="time_range"
-          range={@http_time_range}
-          anchor={@time_anchor}
-          date_from={@date_from}
-          date_to={@date_to}
-          timezone={@timezone}
-        />
-      </form>
-      <form
-        :if={@filters_collapsed and @http_time_range == :custom}
-        id="http-date-range-form"
-        phx-change="change_date_range"
-        phx-target={@myself}
-        class="flex items-center gap-2"
-      >
-        <label class="text-xs text-gray-500 dark:text-gray-300 whitespace-nowrap">From</label>
-        <input
-          aria-label="From"
-          type="datetime-local"
-          name="date_from"
-          value={@date_from}
-          class={[
-            "text-xs border rounded px-2 py-1 bg-white dark:bg-gray-700 dark:text-gray-300 focus:outline-none focus:ring-1",
-            if(Map.get(@filter_errors, :date_from),
-              do: "border-red-500 dark:border-red-500 focus:ring-red-500",
-              else: "border-gray-300 dark:border-gray-600 focus:ring-blue-500"
-            )
-          ]}
-        />
-        <label class="text-xs text-gray-500 dark:text-gray-300 whitespace-nowrap">To</label>
-        <input
-          aria-label="To"
-          type="datetime-local"
-          name="date_to"
-          value={@date_to}
-          class={[
-            "text-xs border rounded px-2 py-1 bg-white dark:bg-gray-700 dark:text-gray-300 focus:outline-none focus:ring-1",
-            if(Map.get(@filter_errors, :date_to),
-              do: "border-red-500 dark:border-red-500 focus:ring-red-500",
-              else: "border-gray-300 dark:border-gray-600 focus:ring-blue-500"
-            )
-          ]}
-        />
-      </form>
-      <span
-        :if={@filters_collapsed}
-        class="text-sm text-gray-500 dark:text-gray-300 whitespace-nowrap"
-      >
-        <%!-- Keep the count text during reloads (the refresh icon already
-             spins) so the header row doesn't shift width. --%>
-        <%= if @loading && @displayed_count == 0 do %>
-          Loading...
-        <% else %>
-          Showing {@displayed_count} exchanges
-        <% end %>
-      </span>
+        <form
+          id="http-time-range-form"
+          phx-change="change_http_time_range"
+          phx-target={@myself}
+        >
+          <.range_select
+            compact
+            id="http-time-range-compact"
+            name="time_range"
+            range={@http_time_range}
+            anchor={@time_anchor}
+            date_from={@date_from}
+            date_to={@date_to}
+            timezone={@timezone}
+          />
+        </form>
+        <form
+          :if={@http_time_range == :custom}
+          id="http-date-range-form"
+          phx-change="change_date_range"
+          phx-target={@myself}
+          class="flex items-center gap-2"
+        >
+          <label class="text-xs text-gray-500 dark:text-gray-300 whitespace-nowrap">From</label>
+          <input
+            aria-label="From"
+            type="datetime-local"
+            name="date_from"
+            value={@date_from}
+            class={[
+              "text-xs border rounded px-2 py-1 bg-white dark:bg-gray-700 dark:text-gray-300 focus:outline-none focus:ring-1",
+              if(Map.get(@filter_errors, :date_from),
+                do: "border-red-500 dark:border-red-500 focus:ring-red-500",
+                else: "border-gray-300 dark:border-gray-600 focus:ring-blue-500"
+              )
+            ]}
+          />
+          <label class="text-xs text-gray-500 dark:text-gray-300 whitespace-nowrap">To</label>
+          <input
+            aria-label="To"
+            type="datetime-local"
+            name="date_to"
+            value={@date_to}
+            class={[
+              "text-xs border rounded px-2 py-1 bg-white dark:bg-gray-700 dark:text-gray-300 focus:outline-none focus:ring-1",
+              if(Map.get(@filter_errors, :date_to),
+                do: "border-red-500 dark:border-red-500 focus:ring-red-500",
+                else: "border-gray-300 dark:border-gray-600 focus:ring-blue-500"
+              )
+            ]}
+          />
+        </form>
+        <span class="text-sm text-gray-500 dark:text-gray-300 whitespace-nowrap">
+          <%!-- Keep the count text during reloads (the refresh icon already
+               spins) so the header row doesn't shift width. --%>
+          <%= if @loading && @displayed_count == 0 do %>
+            Loading...
+          <% else %>
+            Showing {@displayed_count} exchanges
+          <% end %>
+        </span>
+      </div>
       <div
         :if={@filters_collapsed}
         data-palette-section="Actions"
