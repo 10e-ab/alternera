@@ -44,4 +44,13 @@ defmodule ReactiveProxy.Assistant.PageContextDraftsTest do
     assert prompt =~ "Do not save on your own"
     assert prompt =~ "an id that starts with new:"
   end
+
+  test "the prompt has the agent check a change with one preview and show it before saving" do
+    prompt = PageContext.system_prompt(PageContext.new(page: :pipelines))
+
+    assert prompt =~ "preview the draft once with preview_editing_draft"
+    assert prompt =~ "when it works, stop previewing"
+    assert prompt =~ "show the user what you changed"
+    assert prompt =~ "ask whether to save it"
+  end
 end

@@ -23,6 +23,8 @@ defmodule ReactiveProxy.Assistant.ApiBackendTest do
   alias ReactiveProxy.Assistant.Paths
   alias ReactiveProxy.Assistant.Permissions
   alias ReactiveProxy.Assistant.Turn.Api
+  alias ReactiveProxy.Editing.Session
+  alias ReactiveProxy.Editing.Sessions
   alias ReactiveProxy.FakeModelApi
   alias ReactiveProxy.SystemSettings
 
@@ -259,6 +261,58 @@ defmodule ReactiveProxy.Assistant.ApiBackendTest do
     :ok = ConversationServer.send_message(server, "hi", ctx.admin)
     await_turn()
     assert [%{"reasoning_effort" => "high"}] = FakeModelApi.requests(fake)
+  end
+
+  describe "drafts the agent joined" do
+    setup ctx do
+      pipeline =
+        ReactiveProxy.Pipelines.Pipeline
+        |> Ash.Changeset.for_create(:create, %{
+          tenant_id: ctx.tenant.id,
+          name: "Forecast",
+          host_pattern: "api.example.com"
+        })
+        |> Ash.create!(actor: ctx.admin)
+
+      {_conversation, server, _fake} =
+        open(ctx, "openai_api", [
+          {:tool, "join_editing_session", %{"document_id" => pipeline.id}},
+          {:text, "Joined."}
+        ])
+
+      :ok = ConversationServer.send_message(server, "join it", ctx.admin)
+      assert %{outcome: :success} = await_turn()
+
+      key = Sessions.key(ctx.tenant.id, :pipeline, pipeline.id)
+      assert [_agent] = agent_clients(key)
+      %{server: server, key: key}
+    end
+
+    test "are left when the context is cleared", ctx do
+      assert :ok = ConversationServer.clear_context(ctx.server, ctx.admin)
+      assert agent_clients(ctx.key) == []
+    end
+
+    test "are left on New conversation", ctx do
+      :ok = ConversationServer.leave_drafts(ctx.server)
+      # The cast is handled before this call returns.
+      _ = :sys.get_state(ctx.server)
+      assert agent_clients(ctx.key) == []
+    end
+  end
+
+  # The session's lease clients: an agent's joins, never a person's editor.
+  defp agent_clients(key) do
+    case Sessions.lookup(key) do
+      nil ->
+        []
+
+      pid ->
+        pid
+        |> Session.snapshot()
+        |> Map.fetch!(:clients)
+        |> Enum.filter(&String.starts_with?(&1.id, "mcp:"))
+    end
   end
 
   test "flatten_tools/1: the input wrapper, a tool with its own input argument, and no wrapper" do

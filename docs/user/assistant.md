@@ -56,7 +56,9 @@ your next message; the coding agent has no such setting. **Clear context** makes
 forget the conversation so far and start afresh, while you keep the
 messages: they stay above a "Context cleared" line, and what is below it
 is all the agent knows. **New conversation** starts over in a new one
-instead.
+instead. Both make the agent leave the pipeline and test drafts it had
+joined, so the editor stops listing it there and the next conversation
+joins afresh rather than beside a leftover copy of itself.
 
 ## Who sees it
 
@@ -247,9 +249,12 @@ in the conversation is the record that the agent prepared it.
 
 The agent changes a pipeline the way a second editor does: it joins the
 pipeline's shared draft and makes its changes there, at your role. It
-does not save on its own: when the change is ready it tells you what it
-changed and asks whether to save, and saves only once you say so (the
-sidebar then asks you to allow the save as well). You can also save the
+then checks the change with one preview of the draft, and fixes and
+previews again only when a step it changed did not apply or failed. It
+does not save on its own: when the change works it shows you the changed
+step (a script in full), says what the preview showed and asks whether
+to save, and saves only once you say so (the sidebar then asks you to
+allow the save as well). You can also save the
 draft yourself in the editor. A new pipeline you have open in the editor
 works the same way before it is first saved: the agent joins its draft,
 and when the draft is saved the editor moves on to the stored pipeline. People who have the pipeline open in the editor see

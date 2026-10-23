@@ -637,6 +637,19 @@ no link. The list lives in the server process only: a server that stops
 forgets it, while the draft itself stays in its `Editing.Draft` row. A
 save made in the editor rather than by the agent leaves the notice until
 it is dismissed.
+
+The server also keeps the tokens of the drafts its agent is in: the
+`token` of each successful `join_editing_session` result, dropped again
+when the agent's own `leave_editing_session` succeeds. Clearing the
+context, a tenant switch, the idle stop and the sidebar's **New
+conversation** (`ConversationServer.leave_drafts/1`) leave them all
+through `Mcp.EditingTools.release_token/1`, which decodes a token to its
+session and lease client and calls `Editing.Session.leave/2`; a session
+that is gone has nothing to leave. Without it the old agent stayed in
+the editor's list until its five-minute lease ran out, and a new
+conversation that joined the same draft showed up beside it. The agent
+calls the MCP endpoint of its own instance (`Paths.mcp_url/0`), so its
+joins are in that instance's sessions, where the server finds them.
 Navigating keeps the conversation's server running, so an answer continues
 on the next page. This is a per-conversation PubSub topic rather than
 `StreamBuffer`, which fans one stream out to many views and drops under

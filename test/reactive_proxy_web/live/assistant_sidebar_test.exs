@@ -205,6 +205,13 @@ defmodule ReactiveProxyWeb.AssistantSidebarTest do
       assert %{kind: :result} = await_turn()
 
       eventually(view, "#assistant-transcript [data-kind='user']", "hello")
+
+      # The bubble is pre-wrap: nothing but the message between its tags,
+      # or the template's indentation shows as a gap before the first word.
+      assert view
+             |> element("#assistant-transcript [data-kind='user'] > div")
+             |> render() =~ ~r{>hello</div>$}
+
       eventually(view, "#assistant-transcript [data-kind='assistant']", "Hello")
       eventually(view, "#assistant-transcript [data-kind='result'][data-outcome='success']")
       eventually(view, "#assistant-context", "Context")

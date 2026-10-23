@@ -137,6 +137,15 @@ defmodule ReactiveProxy.Assistant.ConversationServer do
   def send_message(server, text, user, page_context \\ nil),
     do: GenServer.call(server, {:send_message, text, user.id, page_context}, 15_000)
 
+  @doc """
+  Leaves every shared draft the conversation's agent joined and has not
+  left, so the editor stops listing it. The sidebar calls it on **New
+  conversation**; clearing the context, a tenant switch and the server's
+  idle stop do it themselves.
+  """
+  @spec leave_drafts(pid()) :: :ok
+  def leave_drafts(server), do: GenServer.cast(server, :leave_drafts)
+
   @doc "Takes a draft off the list of drafts to review."
   @spec dismiss_draft(pid(), :pipeline | :test, String.t()) :: :ok
   def dismiss_draft(server, kind, document_id),
@@ -255,6 +264,9 @@ defmodule ReactiveProxy.Assistant.ConversationServer do
         turn: nil,
         pending: nil,
         drafts: %{},
+        # The join_editing_session tokens of the drafts the agent is in
+        # (`leave_joined/1`).
+        joined: MapSet.new(),
         proposals: %{},
         sidebars: %{},
         idle_timer: nil,
@@ -430,7 +442,7 @@ defmodule ReactiveProxy.Assistant.ConversationServer do
           )
       end
 
-      state = set_session(state, nil)
+      state = state |> set_session(nil) |> leave_joined()
       row = append(state, %{kind: :context_cleared})
       broadcast(state, {:message, nil, row})
       Logger.info("Assistant conversation #{state.conversation.id}: context cleared")
@@ -589,6 +601,8 @@ defmodule ReactiveProxy.Assistant.ConversationServer do
 
   def handle_cast(:stop_turn, state), do: {:noreply, state}
 
+  def handle_cast(:leave_drafts, state), do: {:noreply, leave_joined(state)}
+
   def handle_cast({:dismiss_draft, kind, document_id}, state),
     do: {:noreply, drop_draft(state, {kind, document_id})}
 
@@ -625,7 +639,7 @@ defmodule ReactiveProxy.Assistant.ConversationServer do
 
   def handle_info(:idle, %{turn: nil, sidebars: sidebars} = state) when map_size(sidebars) == 0 do
     Logger.debug("Assistant conversation #{state.conversation.id}: idle, stopping")
-    {:stop, :normal, state}
+    {:stop, :normal, leave_joined(state)}
   end
 
   def handle_info(:idle, state), do: {:noreply, %{state | idle_timer: nil}}
@@ -1241,7 +1255,7 @@ defmodule ReactiveProxy.Assistant.ConversationServer do
            ),
          state = %{state | conversation: conversation, key: nil, plaintext: nil, proposals: %{}},
          {:ok, state} <- mint_key(state) do
-      state = clear_drafts(state)
+      state = state |> clear_drafts() |> leave_joined()
       row = append(state, %{kind: :system, text: "Now working in tenant #{tenant.name}."})
       broadcast(state, {:message, nil, row})
       broadcast(state, {:conversation_changed, conversation})
@@ -1260,17 +1274,25 @@ defmodule ReactiveProxy.Assistant.ConversationServer do
 
   @draft_tools %{
     "mcp__reactive_proxy__apply_editing_ops" => :changed,
-    "mcp__reactive_proxy__commit_editing_session" => :saved
+    "mcp__reactive_proxy__commit_editing_session" => :saved,
+    "mcp__reactive_proxy__leave_editing_session" => :left
   }
+
+  @join_tool "mcp__reactive_proxy__join_editing_session"
 
   # Which draft an editing call is about, from its token, kept until its
   # result says whether it succeeded. The proxy's tools take their
   # arguments under "input", as `summary/1` reads them too.
+  # A join's token comes in its result, so the call is only marked here.
+  defp remember_draft_call(state, %{name: @join_tool, id: id}),
+    do: put_in(state.turn.draft_calls[id], :join)
+
   defp remember_draft_call(state, %{name: name, input: input, id: id}) do
     with {:ok, how} <- Map.fetch(@draft_tools, name),
          %{"input" => %{"token" => token}} <- input,
          {:ok, {tenant_id, kind, document_id}} <- EditingTools.token_document(token) do
-      put_in(state.turn.draft_calls[id], {how, tenant_id, kind, document_id})
+      call = {how, tenant_id, kind, document_id}
+      put_in(state.turn.draft_calls[id], if(how == :left, do: {:left, token}, else: call))
     else
       _ -> state
     end
@@ -1278,8 +1300,14 @@ defmodule ReactiveProxy.Assistant.ConversationServer do
 
   defp note_draft(state, %{is_error: true}), do: state
 
-  defp note_draft(state, %{tool_use_id: id}) do
+  defp note_draft(state, %{tool_use_id: id} = result) do
     case Map.get(state.turn.draft_calls, id) do
+      :join ->
+        note_join(state, result)
+
+      {:left, token} ->
+        %{state | joined: MapSet.delete(state.joined, token)}
+
       {:changed, tenant_id, kind, document_id} ->
         add_draft(state, tenant_id, kind, document_id)
 
@@ -1289,6 +1317,34 @@ defmodule ReactiveProxy.Assistant.ConversationServer do
       nil ->
         state
     end
+  end
+
+  # The token of a successful join, from the tool's JSON result.
+  defp note_join(state, %{content: content}) do
+    case Jason.decode(content) do
+      {:ok, %{"token" => token}} when is_binary(token) ->
+        %{state | joined: MapSet.put(state.joined, token)}
+
+      other ->
+        Logger.warning(
+          "Assistant conversation #{state.conversation.id}: a join result without a token: #{inspect(other, limit: 5)}"
+        )
+
+        state
+    end
+  end
+
+  # Leaves the drafts the agent joined (`EditingTools.release_token/1`).
+  defp leave_joined(%{joined: joined} = state) do
+    if MapSet.size(joined) > 0 do
+      Enum.each(joined, &EditingTools.release_token/1)
+
+      Logger.info(
+        "Assistant conversation #{state.conversation.id}: left #{MapSet.size(joined)} joined draft(s)"
+      )
+    end
+
+    %{state | joined: MapSet.new()}
   end
 
   defp add_draft(state, tenant_id, kind, document_id) do

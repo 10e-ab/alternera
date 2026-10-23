@@ -13,6 +13,10 @@
 // page (or a reconnect) mounts a new, empty box. `assistant:sent` (the
 // message was accepted) clears both. A message that was refused (a turn
 // still running, an error) stays in the box.
+//
+// The box grows with its text, from its CSS min-height up to its
+// max-height (40% of the window), and scrolls past that: refitted when a
+// draft is put back, as it is typed in, and when a send empties it.
 
 const DRAFT_KEY = "reactiveProxy.assistantDraft";
 
@@ -35,8 +39,14 @@ const writeDraft = (text) => {
 
 export default {
   mounted() {
+    this.fit = () => {
+      this.el.style.height = "auto";
+      this.el.style.height = `${this.el.scrollHeight + 2}px`;
+    };
+
     const draft = readDraft();
     if (draft !== "" && this.el.value === "") this.el.value = draft;
+    this.fit();
 
     this.onKeydown = (event) => {
       if (event.key !== "Enter") return;
@@ -50,7 +60,10 @@ export default {
       if (form) form.requestSubmit();
     };
 
-    this.onInput = () => writeDraft(this.el.value);
+    this.onInput = () => {
+      writeDraft(this.el.value);
+      this.fit();
+    };
 
     this.el.addEventListener("keydown", this.onKeydown);
     this.el.addEventListener("input", this.onInput);
@@ -58,6 +71,7 @@ export default {
     this.handleEvent("assistant:sent", () => {
       this.el.value = "";
       writeDraft("");
+      this.fit();
     });
   },
 
