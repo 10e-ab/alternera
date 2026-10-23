@@ -250,14 +250,16 @@ defmodule ReactiveProxyWeb.Search.Targets.HttpExchanges do
       :executed_test_id,
       :test_execution_id,
       :test_assertion_failed,
-      # The pipelines' time, whole, in two halves and the execution half's
-      # two phases (calculations over `metadata`): the in-memory sort of a
-      # scan reads them off the row like a column.
+      # The pipelines' time, whole, in two halves, the execution half's
+      # two phases and the part of them spent on outbound calls
+      # (calculations over `metadata`): the in-memory sort of a scan reads
+      # them off the row like a column.
       :pipeline_time_us,
       :pipeline_match_us,
       :pipeline_execution_us,
       :pipeline_request_us,
       :pipeline_response_us,
+      :pipeline_outbound_us,
       # Mock or spy (the `test_kind` fact of `metadata`), for its column.
       :test_kind,
       proxy_user:
@@ -735,6 +737,7 @@ defmodule ReactiveProxyWeb.Search.Targets.HttpExchanges do
       ExtraColumns.column("Pipeline Execution", :pipeline_execution_us, :duration_us, "w-36"),
       ExtraColumns.column("Pipeline Request", :pipeline_request_us, :duration_us, "w-36"),
       ExtraColumns.column("Pipeline Response", :pipeline_response_us, :duration_us, "w-36"),
+      ExtraColumns.column("Pipeline Outbound", :pipeline_outbound_us, :duration_us, "w-32"),
       ExtraColumns.column("Pipeline Engine", :pipeline_evaluation_time_us, :duration_us, "w-32"),
       ExtraColumns.column("Evaluation Mode", :pipeline_evaluation_mode, :text, "w-32"),
       ExtraColumns.column("Test Matching", :test_matching_time_us, :duration_us, "w-32"),
