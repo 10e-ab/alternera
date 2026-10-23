@@ -7,13 +7,13 @@ defmodule ReactiveProxy.Plugins.Transform do
 
   A Transform step changes bodies only, so its list holds body actions of
   `Transform.Body` (`replace`, `append`, `prepend`, `regex_replace`,
-  `json_set`, `json_remove`, `json_rename`, `json_merge`), each with the fields it reads
-  and no `type`. An entry with a `type` is refused; a head rewrite
-  belongs in a Rewrite step (`Plugins.Rewrite`). An action that would
-  always be skipped (an unknown one, a pattern that does not
-  compile, a JSON action without a field, a `json_rename` without a `to`,
-  a merge value that is not a JSON
-  object) is refused too (`Transform.Body.validate/1`).
+  `json_set`, `json_remove`, `json_rename`, `json_merge`), each with the
+  fields it reads and no `type`. An entry with a `type` is refused; a
+  head rewrite belongs in a Rewrite step (`Plugins.Rewrite`). An action
+  that would always be skipped (an unknown one, a pattern that does not
+  compile, a JSON action without a field, a `json_rename` without a
+  `to`, a merge value that is not a JSON object) is refused too
+  (`Transform.Body.validate/1`).
 
   ## Source and target
 
