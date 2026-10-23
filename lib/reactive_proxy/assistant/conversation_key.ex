@@ -17,8 +17,9 @@ defmodule ReactiveProxy.Assistant.ConversationKey do
     * Hidden from every key listing and untouchable by users: see
       `ReactiveProxy.Accounts.ApiKey`.
 
-  Minting needs the `:assistant` licensing gate and is refused without it
-  (logged), not only hidden. Keys are written with no actor and
+  Minting needs the `:assistant` feature (free, so on unless the
+  configuration turns it off) and is refused without it (logged), not only
+  hidden. Keys are written with no actor and
   `authorize?: false`, as the system, via `ApiKey`'s `:create_for_conversation`.
   """
 
@@ -39,7 +40,7 @@ defmodule ReactiveProxy.Assistant.ConversationKey do
   conversation already has is revoked first, so it never has two. Returns
   `{:ok, key, plaintext}`; the plaintext exists only in this result.
 
-  Refuses with `{:error, :not_licensed}` without the `:assistant` gate and
+  Refuses with `{:error, :not_licensed}` while the `:assistant` feature is off and
   `{:error, :not_owner}` when `user` is not the conversation's user.
   """
   @spec mint(Conversation.t(), User.t()) ::
@@ -49,7 +50,7 @@ defmodule ReactiveProxy.Assistant.ConversationKey do
       not Availability.licensed?() ->
         Logger.warning(
           "[Assistant] refused to mint a key for conversation #{conversation.id}: " <>
-            "installation is not licensed for :assistant"
+            "the :assistant feature is turned off"
         )
 
         {:error, :not_licensed}

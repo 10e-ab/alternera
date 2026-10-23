@@ -17,7 +17,7 @@ defmodule ReactiveProxyWeb.Plugs.McpNormalizeInput do
   (`ReactiveProxy.Assistant.ToolScope`): a conversation key loses the
   tools its tenant's `assistant_data_access` level does not allow, and any
   other key loses `assistant_permission` and `propose_form_values`, which
-  only the assistant calls. Both are also gated on the `:assistant` licence.
+  only the assistant calls. Both are also gated on the `:assistant` feature.
 
   `DELETE /mcp` ends a session: its entry in `ReactiveProxy.Mcp.SessionStore`
   is removed once AshAi accepts the termination.

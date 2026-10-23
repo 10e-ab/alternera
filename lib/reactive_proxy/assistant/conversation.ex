@@ -7,7 +7,7 @@ defmodule ReactiveProxy.Assistant.Conversation do
 
   Conversations are personal. Only a super admin can start one, and only
   while the assistant is available (`Assistant.Availability.enabled?/0`,
-  which includes the `:assistant` licensing gate); there is deliberately no
+  which includes the `:assistant` feature gate); there is deliberately no
   `SuperAdminCheck` bypass, so even a licensed super admin cannot read
   another's. The system actor, used by the conversation's server and the
   retention sweep, bypasses the policies.
