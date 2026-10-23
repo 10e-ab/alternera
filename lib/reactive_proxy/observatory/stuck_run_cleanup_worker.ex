@@ -131,8 +131,13 @@ defmodule ReactiveProxy.Observatory.StuckRunCleanupWorker do
   defp orphaned_sub_runs(actor, now) do
     cutoff = DateTime.add(now, -@orphan_grace_minutes, :minute)
 
+    # Only the columns the sweep and fail_runs/3 use: a running row's
+    # raw_output can be large, and this runs every five minutes.
     with {:ok, running} <-
-           TestRun |> Ash.Query.filter(status == :running) |> Ash.read(actor: actor),
+           TestRun
+           |> Ash.Query.filter(status == :running)
+           |> Ash.Query.select([:id, :status, :type, :config])
+           |> Ash.read(actor: actor),
          sub_runs = Enum.filter(running, &parent_id/1),
          parent_ids = sub_runs |> Enum.map(&parent_id/1) |> Enum.uniq(),
          {:ok, finished_parents} <- finished_parents(parent_ids, cutoff, actor) do
