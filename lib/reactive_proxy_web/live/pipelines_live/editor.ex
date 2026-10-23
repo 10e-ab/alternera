@@ -10697,6 +10697,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
                         recorded: %{
                           status: recorded_status(@preview),
                           at: recorded_at(@preview_exchange),
+                          by: PreviewPanel.recorded_by(@preview_exchange),
                           cut: recorded_cut(@preview, @preview_exchange),
                           exchange_id: if(is_nil(@preview_copy_at), do: @preview_exchange_id)
                         },
@@ -10776,6 +10777,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
               proxy_user_names={Map.new(@granted_proxy_users, &{&1.id, &1.display_name})}
               target={@myself}
               recorded_at={recorded_at(@preview_exchange)}
+              recorded_by={PreviewPanel.recorded_by(@preview_exchange)}
               updating={@preview_running}
               failed={@preview_failed}
               sampling={if @preview_large, do: @preview_sampling}
