@@ -190,6 +190,15 @@ A cache whose only step is **Upstream**, standing alone in
 Implementation (or alone in a try there), caches the upstream's
 response. Continue cannot be cached.
 
+In the pipeline editor, make one from the **Upstream** card: **Cache its
+response** puts a new cache container around the Upstream step where it
+stands (inside the try, when it is alone in one), with every setting at
+its default, and the cache's card then shows its **Response rules**.
+**Remove the cache** on that card takes the cache away and leaves the
+Upstream step as it was. Both are changes to the draft like any other:
+they show under **Changes in this draft**, and **Discard draft** undoes
+them.
+
 * A **GET** or **HEAD** whose key holds a stored response is answered
   from it: the status, the headers and the body the upstream sent, with
   an `Age` header saying how old it is. The upstream is not called, and

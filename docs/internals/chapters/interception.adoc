@@ -836,7 +836,11 @@ the licence feature that gates the plugin, or `nil`, and defines
   offers a plugin only where it
   may stand (`Plugins.allowed_in?/2`; the pivots only in an empty
   Implementation, or in the empty steps of a Try that is its only
-  node).
+  node). No picker adds a container next to the pivot; the Upstream
+  card's "Cache its response" wraps the pivot Upstream in a new cache
+  in place (`EditorTree.cache_pivot_upstream/1`), and the response
+  cache's "Remove the cache" takes it out again
+  (`EditorTree.uncache_pivot_upstream/2`).
 
 `Pipelines.Catalogue` reads these callbacks, with `Location.allowed/3`,
 the `FlowCheck` condition lists, `Matcher.match_vocabulary/0`,

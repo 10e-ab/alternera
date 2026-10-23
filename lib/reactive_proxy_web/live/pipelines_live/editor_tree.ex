@@ -1265,6 +1265,41 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorTree do
   def pivot_cache?(%{kind: :cache, steps: [%{kind: :step, plugin: "upstream"}]}), do: true
   def pivot_cache?(_node), do: false
 
+  @doc """
+  The pivot Upstream wrapped in a new cache (`new_container/3`'s, its
+  steps the Upstream as it was: key, id, settings, enabled state), in its
+  place in Implementation or in the Try around it: the response cache.
+  `{:ok, sections, cache}`, or `:error` when the pivot is not an Upstream
+  or is already inside a cache.
+  """
+  @spec cache_pivot_upstream(sections()) :: {:ok, sections(), node_map()} | :error
+  def cache_pivot_upstream(sections) do
+    with key when is_binary(key) <- pivot_key(sections),
+         nil <- pivot_cache(sections),
+         {:ok, %{kind: :step, plugin: "upstream"} = upstream, list, index} <- find(sections, key) do
+      cache = %{new_container(:cache, "", nil) | steps: [upstream]}
+      {:ok, sections |> remove(key) |> insert(list, index, cache), cache}
+    else
+      _not_a_bare_upstream -> :error
+    end
+  end
+
+  @doc """
+  The response cache `cache_key` replaced by the Upstream it holds:
+  `{:ok, sections, upstream}`, or `:error` when `cache_key` is not the
+  cache around the pivot.
+  """
+  @spec uncache_pivot_upstream(sections(), String.t()) ::
+          {:ok, sections(), node_map()} | :error
+  def uncache_pivot_upstream(sections, cache_key) do
+    with %{key: ^cache_key, steps: [upstream]} <- pivot_cache(sections),
+         {:ok, _cache, list, index} <- find(sections, cache_key) do
+      {:ok, sections |> remove(cache_key) |> insert(list, index, upstream), upstream}
+    else
+      _not_the_response_cache -> :error
+    end
+  end
+
   defp pivot_try?(%{kind: :try, steps: [step]} = node),
     do: Map.get(node, :enabled, true) != false and (pivot?(step) or pivot_cache?(step))
 
