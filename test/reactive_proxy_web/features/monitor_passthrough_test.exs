@@ -314,9 +314,12 @@ defmodule ReactiveProxyWeb.Features.MonitorPassthroughTest do
   end
 
   describe "live hosts" do
-    test "only a live host matching the filter is added", %{conn: conn} do
+    test "only a live host matching the filter is added", %{conn: conn, tenant: tenant} do
       session = visit(conn, @page <> "&pt_host=orders")
       assert rows(session) == []
+
+      # The update only prompts a reload; the rows come from the collector.
+      seed_hosts(tenant, [{"billing.example.net", 1}, {"orders.example.test", 1}])
 
       push_live(session.view, :passthrough_stats, [
         host_update("billing.example.net"),

@@ -15,7 +15,6 @@ defmodule ReactiveProxyWeb.ProxyMonitor.PassthroughTab do
   alias ReactiveProxy.HostPattern
   alias ReactiveProxy.Partition.UUIDv7
   alias ReactiveProxy.Proxy.PassthroughStatsCollector
-  alias ReactiveProxy.Search.QueryBuilder
   alias ReactiveProxy.Settings
   alias ReactiveProxyWeb.ProxyMonitor.Shared.DatetimeHelpers
   alias ReactiveProxyWeb.ProxyMonitor.Shared.TabVisit
@@ -74,18 +73,12 @@ defmodule ReactiveProxyWeb.ProxyMonitor.PassthroughTab do
      |> assign(:paused_at, nil)
      |> assign(:pending_updates, 0)
      |> assign(:filter_errors, %{})
-     |> assign(:passthrough_hosts_map, %{})
      |> stream(:passthrough_hosts, [])}
   end
 
   @impl true
   def update(%{passthrough_stats_update: stats}, socket) do
     {:ok, assign(socket, :passthrough_stats, stats)}
-  end
-
-  def update(%{passthrough_host_update: host_update}, socket) do
-    socket = handle_host_update(socket, host_update)
-    {:ok, socket}
   end
 
   def update(%{passthrough_batch: batch}, socket) do
@@ -590,153 +583,45 @@ defmodule ReactiveProxyWeb.ProxyMonitor.PassthroughTab do
     {:noreply, socket}
   end
 
+  # A host update carries one event — a tunnel that closed, a fallback, an
+  # HTTP passthrough request — not the host's total. The row is the host's
+  # total for the selected range, which only the collector can give: it
+  # covers the hosts on other pages, the filters, and traffic ageing out of
+  # a rolling range. So a batch with host updates reloads the page once
+  # rather than merging events here (the buffer sends at most one batch a
+  # second).
   defp process_passthrough_batch(socket, batch) do
-    # Process each message in the batch
-    Enum.reduce(batch.messages, socket, fn message, acc_socket ->
-      case message do
-        {:passthrough_host_update, host_data} ->
-          # Transform raw host data to host_entry format
-          host_entry = build_host_entry(host_data)
-          handle_host_update(acc_socket, host_entry)
+    updates = Enum.count(batch.messages, &match?({:passthrough_host_update, _}, &1))
 
-        {:passthrough_stats_update, _stats} ->
-          # Stats updates are handled separately by the parent (needs time_range context)
-          acc_socket
-
-        _ ->
-          acc_socket
-      end
-    end)
-  end
-
-  # A host update carries ONE event — a tunnel that closed, a fallback, an
-  # HTTP passthrough request — not the host's total. It is counted the way
-  # `PassthroughStatsCollector` counts it into the rows a reload reads: one
-  # connection for a tunnel or a fallback, one request for HTTP passthrough.
-  defp build_host_entry(%{host: host, stats_type: type, metrics: metrics, timestamp: timestamp}) do
-    {connection_count, request_count} =
-      if type == :http_passthrough, do: {0, 1}, else: {1, 0}
-
-    fallback_count = if type == :https_fallback, do: 1, else: 0
-
-    %{
-      id: "host-#{host}",
-      host: host,
-      type: type,
-      types: if(type, do: [type], else: []),
-      metrics: metrics,
-      timestamp: timestamp,
-      last_seen: timestamp,
-      connection_count: connection_count,
-      request_count: request_count,
-      bytes_sent: Map.get(metrics, :bytes_sent, 0),
-      bytes_received: Map.get(metrics, :bytes_received, 0),
-      fallback_count: fallback_count,
-      fallback_rate: if(fallback_count > 0, do: 100.0, else: 0.0)
-    }
-  end
-
-  defp build_host_entry(host_data) do
-    # Fallback for already formatted host data
-    host_data
-  end
-
-  defp handle_host_update(socket, host_update) do
     cond do
+      updates == 0 ->
+        socket
+
       # An earlier window the range's ‹ › stepped back to takes no live
       # hosts: what is happening now is not in it.
       socket.assigns[:time_anchor] ->
         socket
 
       socket.assigns.paused ->
-        assign(socket, :pending_updates, socket.assigns.pending_updates + 1)
+        update(socket, :pending_updates, &(&1 + updates))
+
+      not window_contains_now?(socket) ->
+        socket
+
+      # Off page 1 the rows stay put under the reader; the updates are
+      # counted and offered as the way back to page 1.
+      socket.assigns.hosts_page != 1 ->
+        update(socket, :new_hosts_count, &(&1 + updates))
 
       true ->
-        live_host_update(socket, host_update)
+        load_hosts_data(socket)
     end
   end
 
-  defp live_host_update(socket, host_update) do
-    # Only stream updates when on page 1 - otherwise just count new hosts
-    if socket.assigns.hosts_page == 1 do
-      # Ensure the host has an id
-      host_entry =
-        if Map.has_key?(host_update, :id) do
-          host_update
-        else
-          Map.put(host_update, :id, "host-#{host_update.host}")
-        end
-
-      # Convert stats_type to types array if not already present
-      host_entry =
-        if Map.has_key?(host_entry, :types) do
-          host_entry
-        else
-          stats_type = Map.get(host_entry, :stats_type)
-          types = if stats_type, do: [stats_type], else: []
-          Map.put(host_entry, :types, types)
-        end
-
-      # Only insert if host passes current filters
-      if host_passes_filters?(host_entry, socket) do
-        # The row shows the host's total for the selected range, so the
-        # event adds to what the range already held rather than replacing it.
-        host_entry =
-          add_host_event(socket.assigns.passthrough_hosts_map[host_entry.id], host_entry)
-
-        socket
-        |> update(:passthrough_hosts_map, &Map.put(&1, host_entry.id, host_entry))
-        |> stream_insert(:passthrough_hosts, host_entry, at: 0, limit: @page_size)
-      else
-        socket
-      end
-    else
-      # Not on page 1 - just increment the new hosts counter
-      update(socket, :new_hosts_count, &(&1 + 1))
-    end
-  end
-
-  defp add_host_event(nil, event), do: event
-
-  defp add_host_event(existing, event) do
-    connection_count = Map.get(existing, :connection_count, 0) + event.connection_count
-    request_count = Map.get(existing, :request_count, 0) + event.request_count
-    fallback_count = Map.get(existing, :fallback_count, 0) + event.fallback_count
-    total = connection_count + request_count
-
-    Map.merge(existing, %{
-      types: Enum.uniq(event.types ++ Map.get(existing, :types, [])),
-      last_seen: latest(Map.get(existing, :last_seen), event.last_seen),
-      connection_count: connection_count,
-      request_count: request_count,
-      bytes_sent: Map.get(existing, :bytes_sent, 0) + event.bytes_sent,
-      bytes_received: Map.get(existing, :bytes_received, 0) + event.bytes_received,
-      fallback_count: fallback_count,
-      fallback_rate: if(total > 0, do: Float.round(fallback_count / total * 100, 2), else: 0.0)
-    })
-  end
-
-  defp latest(nil, at), do: at
-  defp latest(at, nil), do: at
-  defp latest(a, b), do: if(DateTime.compare(a, b) == :gt, do: a, else: b)
-
-  defp host_passes_filters?(host, socket) do
-    host_filter = socket.assigns.host_filter
-    protocol_filter = socket.assigns.protocol_filter
-    reason_filter = socket.assigns.reason_filter
-
-    window_contains_now?(socket) and
-      host_matches?(host, host_filter) and
-      protocol_matches?(host, protocol_filter) and
-      reason_matches?(host, reason_filter)
-  end
-
-  # A host entry is an aggregate rather than a recorded row, so there is no
-  # timestamp on it to bound the way the other tabs bound an id. What can be
-  # said is that a LIVE entry is traffic happening now, so it belongs only
+  # A host update is traffic happening now, so it changes the table only
   # while the selected window contains now — a range that has already ended
-  # must not keep collecting rows the next reload will not show, and one that
-  # has not started yet holds nothing at all.
+  # or not yet started holds none of it, and reloading for it would be
+  # wasted work.
   #
   # `now` is read BEFORE the window: a relative range ends at the instant it
   # is worked out, so a `now` read after it lay past its end by a few
@@ -753,45 +638,6 @@ defmodule ReactiveProxyWeb.ProxyMonitor.PassthroughTab do
 
       _ ->
         true
-    end
-  end
-
-  defp host_matches?(_host, ""), do: true
-  defp host_matches?(_host, nil), do: true
-
-  defp host_matches?(host, filter) do
-    host_lower = String.downcase(Map.get(host, :host, ""))
-
-    QueryBuilder.parse_or_terms(filter)
-    |> Enum.any?(fn term -> String.contains?(host_lower, String.downcase(term)) end)
-  end
-
-  defp protocol_matches?(_host, ""), do: true
-  defp protocol_matches?(_host, nil), do: true
-
-  defp protocol_matches?(host, filter) do
-    host_type = Map.get(host, :type)
-    types = Map.get(host, :types, [])
-
-    case filter do
-      "https" -> host_type == :https_passthrough or :https_passthrough in types
-      "http" -> host_type == :http_passthrough or :http_passthrough in types
-      "fallback" -> host_type == :fallback or :fallback in types
-      _ -> true
-    end
-  end
-
-  defp reason_matches?(_host, ""), do: true
-  defp reason_matches?(_host, nil), do: true
-
-  defp reason_matches?(host, filter) do
-    metrics = Map.get(host, :metrics, %{})
-    reason = Map.get(metrics, :reason)
-
-    case filter do
-      "rate_limited_http" -> reason == :rate_limited_http or reason == "rate_limited_http"
-      "normal" -> reason == nil or reason == :normal or reason == "normal"
-      _ -> true
     end
   end
 
@@ -853,16 +699,9 @@ defmodule ReactiveProxyWeb.ProxyMonitor.PassthroughTab do
         |> assign(:hosts_page, last_page)
         |> load_hosts_data()
       else
-        # Build the hosts map for tracking
-        hosts_map =
-          (hosts_data.hosts || [])
-          |> Enum.map(fn host -> {host.id, host} end)
-          |> Map.new()
-
         socket
         |> assign(:hosts_data, hosts_data)
         |> assign(:hosts_loading, false)
-        |> assign(:passthrough_hosts_map, hosts_map)
         |> stream(:passthrough_hosts, hosts_data.hosts || [], reset: true)
         |> publish_page()
       end
