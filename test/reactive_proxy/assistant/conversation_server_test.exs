@@ -373,6 +373,9 @@ defmodule ReactiveProxy.Assistant.ConversationServerTest do
 
     assert_receive {:assistant, _, {:permission_requested, card}}, 10_000
     assert card.tool == "mcp__reactive_proxy__commit_editing_session"
+    # The card names the draft rather than showing its token.
+    assert card.title == "Save the draft of pipeline Orders"
+    refute (card.target || "") =~ "token"
     :ok = Permissions.answer(ctx.conversation.id, card.req_id, :allow, ctx.admin)
 
     assert %{kind: :result} = await_turn()
@@ -405,6 +408,7 @@ defmodule ReactiveProxy.Assistant.ConversationServerTest do
 
     assert_receive {:assistant, _, {:permission_requested, card}}, 10_000
     assert card.tool == "mcp__reactive_proxy__delete_pipeline"
+    assert card.title == "Delete pipeline"
 
     :ok = Permissions.answer(ctx.conversation.id, card.req_id, :deny, ctx.admin)
     await_turn()

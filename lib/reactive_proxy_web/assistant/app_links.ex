@@ -24,13 +24,18 @@ defmodule ReactiveProxyWeb.Assistant.AppLinks do
   at one of its headings (`/docs/<slug>#<anchor>`, the only link that may
   carry a fragment; page and heading must be ones this installation's
   edition shows, `ReactiveProxyWeb.UserDocs.edition/0`); with each page's selection
-  parameters (`@agent_params`), whose values must be id-like, and on the
+  parameters (`@agent_params`), whose values must be id-like, on the
   monitor and Search four list filters (`url`, `status`, `methods[]`,
-  `time_range`), each checked by its own rule. It never
+  `time_range`), each checked by its own rule, and on Search an
+  `advanced_query`, the encoded query tree `create_saved_search` and
+  `get_saved_search` return in their `search_url` (it must decode to a
+  tree; Search checks it against the search type's fields when it opens,
+  and runs it at the user's own access). It never
   links to Admin, the user's own settings, the Observatory or another
   tenant.
   """
 
+  alias ReactiveProxy.Search.QueryEncoder
   alias ReactiveProxyWeb.ProxyMonitor.FilterHelpers
 
   alias ReactiveProxyWeb.UserDocs
@@ -109,7 +114,9 @@ defmodule ReactiveProxyWeb.Assistant.AppLinks do
   # version history is a route of its own.
   @agent_params %{
     {ProxyMonitorLive, :index} => ~w(id http_expanded websocket_expanded) ++ @traffic_filters,
-    {SearchLive, :index} => ~w(exchange_id search_expanded) ++ @traffic_filters,
+    {SearchLive, :index} =>
+      ~w(exchange_id search_expanded) ++
+        @traffic_filters ++ [{"advanced_query", :advanced_query}],
     {PipelinesLive.Index, :index} => ~w(pipelines_row_expanded),
     {PipelinesLive.Index, :edit} => ~w(step),
     {TestsLive, :index} => ~w(tests_row_expanded),
@@ -133,7 +140,11 @@ defmodule ReactiveProxyWeb.Assistant.AppLinks do
   @url_text ~r/\A[^\x00-\x1f\x7f]{1,200}\z/u
   @methods ~w(GET POST PUT PATCH DELETE HEAD OPTIONS CONNECT TRACE)
   @max_repeats 9
+  # An encoded advanced query takes most of a link's length: a link that
+  # carries one may be longer than any other.
+  @max_advanced_query 2_000
   @max_href 600
+  @max_href_advanced 2_400
 
   @typedoc "A route an `app:` path resolved to."
   @type resolved :: %{
@@ -250,10 +261,11 @@ defmodule ReactiveProxyWeb.Assistant.AppLinks do
   """
   @spec agent_link(String.t(), String.t() | nil) :: {:ok, String.t()} | :error
   def agent_link("app:" <> href, tenant_id)
-      when is_binary(tenant_id) and byte_size(href) <= @max_href do
+      when is_binary(tenant_id) and byte_size(href) <= @max_href_advanced do
     with true <- String.starts_with?(href, "/"),
          %URI{scheme: nil, host: nil, userinfo: nil, fragment: fragment} <- URI.parse(href),
          {:ok, route} <- resolve(href, tenant_id: tenant_id),
+         true <- byte_size(href) <= max_href(route.query),
          true <- valid_text?(route),
          {:ok, extra} <- Map.fetch(@agent_params, {route.module, route.action}),
          true <- own_tenant?(route, tenant_id),
@@ -278,6 +290,11 @@ defmodule ReactiveProxyWeb.Assistant.AppLinks do
   end
 
   def agent_link(_href, _tenant_id), do: :error
+
+  # By the parsed keys, so the text inside another parameter's value does
+  # not earn the longer limit.
+  defp max_href(query),
+    do: if(List.keymember?(query, "advanced_query", 0), do: @max_href_advanced, else: @max_href)
 
   # Percent-escapes can decode to bytes that are not UTF-8, which the
   # unicode regexes below would raise on: such a path or query is refused.
@@ -338,6 +355,13 @@ defmodule ReactiveProxyWeb.Assistant.AppLinks do
   def value_ok?(:status, value), do: Regex.match?(@status, value)
   def value_ok?(:method, value), do: value in @methods
   def value_ok?(:url, value), do: Regex.match?(@url_text, value)
+
+  # Base64 of the query tree's JSON (`QueryEncoder`): it must decode to a
+  # tree; whether its fields fit the search type, Search decides.
+  def value_ok?(:advanced_query, value) do
+    byte_size(value) <= @max_advanced_query and
+      match?({:ok, %{"combinator" => _}}, QueryEncoder.decode(value))
+  end
 
   # The time ranges the filter forms offer, but `custom`, which needs dates.
   def value_ok?(:time_range, value),

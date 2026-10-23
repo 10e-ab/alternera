@@ -6,6 +6,7 @@ defmodule ReactiveProxyWeb.Assistant.AppLinksTest do
 
   use ExUnit.Case, async: true
 
+  alias ReactiveProxy.Search.QueryEncoder
   alias ReactiveProxyWeb.Assistant.AppLinks
 
   @tenant Ecto.UUID.generate()
@@ -213,6 +214,42 @@ defmodule ReactiveProxyWeb.Assistant.AppLinksTest do
       assert :error == link("app:/monitor?monitor_tab=http&query_params=key")
       assert :error == link("app:/monitor?url=a&url=b")
       assert :error == link("app:/monitor?methods[]=GET&methods[]=GET")
+    end
+
+    test "Search takes the advanced query a saved search's search_url carries" do
+      query = %{
+        "combinator" => "and",
+        "not" => false,
+        "groups" => [],
+        "conditions" => [%{"field" => "url", "operator" => "contains", "value" => "dog"}]
+      }
+
+      encoded = QueryEncoder.encode(query)
+
+      assert {:ok, path} = link("app:/search?search_tab=advanced&advanced_query=#{encoded}")
+      assert URI.decode_query(URI.parse(path).query)["advanced_query"] == encoded
+
+      assert :error == link("app:/search?advanced_query=not-base64!")
+      assert :error == link("app:/search?advanced_query=#{Base.url_encode64("[1]")}")
+      assert :error == link("app:/monitor?advanced_query=#{encoded}")
+    end
+
+    test "a link with an advanced query may pass 600 characters" do
+      conditions =
+        for n <- 1..12,
+            do: %{"field" => "url", "operator" => "contains", "value" => "segment-#{n}"}
+
+      encoded =
+        QueryEncoder.encode(%{
+          "combinator" => "or",
+          "not" => false,
+          "groups" => [],
+          "conditions" => conditions
+        })
+
+      href = "app:/search?search_tab=advanced&advanced_query=#{encoded}"
+      assert byte_size(href) > 600
+      assert {:ok, _path} = link(href)
     end
 
     test "only the monitor and Search take them" do

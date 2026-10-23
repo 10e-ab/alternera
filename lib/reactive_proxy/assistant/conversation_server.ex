@@ -101,6 +101,7 @@ defmodule ReactiveProxy.Assistant.ConversationServer do
   alias ReactiveProxy.SystemActor
 
   @idle_ms 10 * 60_000
+  @proxy_tool_prefix "mcp__reactive_proxy__"
   @max_proposals 20
   @preview_chars 2048
   @title_length 120
@@ -415,7 +416,7 @@ defmodule ReactiveProxy.Assistant.ConversationServer do
     expires_at = DateTime.add(DateTime.utc_now(), timeout, :millisecond)
     turn_id = state.turn && state.turn.id
 
-    {target, change} = card_details(request.tool_name, request.input)
+    {title, target, change} = card_details(state, request.tool_name, request.input)
 
     row =
       append(state, %{
@@ -423,13 +424,14 @@ defmodule ReactiveProxy.Assistant.ConversationServer do
         kind: :permission,
         tool_name: request.tool_name,
         tool_use_id: request[:tool_use_id],
-        input_summary: truncate(target || summary(request.input)),
+        input_summary: truncate(row_summary(request, title, target)),
         outcome: :pending
       })
 
     card = %{
       req_id: req_id,
       tool: request.tool_name,
+      title: title,
       target: target,
       change: change,
       expires_at: expires_at,
@@ -980,20 +982,40 @@ defmodule ReactiveProxy.Assistant.ConversationServer do
     %{state | pending: nil}
   end
 
-  # What the card shows: the target (a path, a command, a URL) and, for an
-  # edit, the change (contracts/mcp-tools.md).
+  # What the card shows: a title saying what the tool would do, the target
+  # (a path, a command, a URL, the arguments) and, for an edit, the change
+  # (contracts/mcp-tools.md).
+
+  # Saving a draft: which draft, by name, rather than its opaque token. A
+  # token of another tenant (the agent writes the arguments) is not read.
+  defp card_details(state, @proxy_tool_prefix <> "commit_editing_session", %{"input" => args})
+       when is_map(args) do
+    title =
+      with {:ok, {tenant_id, kind, document_id}} <- EditingTools.token_document(args["token"]),
+           true <- tenant_id == state.conversation.tenant_id do
+        "Save the draft of " <> draft_label(state, tenant_id, kind, document_id)
+      else
+        _ -> "Save a draft"
+      end
+
+    target = if args["close"] == true, do: "and leave the draft", else: nil
+    {title, target, nil}
+  end
+
   # A proxy tool (a delete, a settings update): its own arguments, which it
-  # takes under "input", as "key: value" pairs.
-  defp card_details("mcp__" <> _ = _tool, %{"input" => args}) when is_map(args) do
+  # takes under "input", as "key: value" pairs. A draft's token says nothing
+  # to the user and is left out.
+  defp card_details(_state, "mcp__" <> _ = tool, %{"input" => args}) when is_map(args) do
     target =
       args
+      |> Map.delete("token")
       |> Enum.take(6)
       |> Enum.map_join(", ", fn {key, value} -> "#{key}: #{card_value(value)}" end)
 
-    {if(target == "", do: nil, else: target), nil}
+    {proxy_title(tool), if(target == "", do: nil, else: target), nil}
   end
 
-  defp card_details(tool, input) when is_map(input) do
+  defp card_details(_state, tool, input) when is_map(input) do
     target =
       input["file_path"] || input["notebook_path"] || input["command"] || input["url"] ||
         input["path"]
@@ -1006,10 +1028,43 @@ defmodule ReactiveProxy.Assistant.ConversationServer do
         _ -> nil
       end
 
-    {target, change}
+    {builtin_title(tool), target, change}
   end
 
-  defp card_details(_tool, _input), do: {nil, nil}
+  defp card_details(_state, tool, _input), do: {builtin_title(tool), nil, nil}
+
+  # The transcript row of a card: a save names its draft; anything else
+  # shows its target, or its arguments without one.
+  defp row_summary(%{tool_name: @proxy_tool_prefix <> "commit_editing_session"}, title, target),
+    do: Enum.join(Enum.reject([title, target], &is_nil/1), " ")
+
+  defp row_summary(_request, _title, target) when is_binary(target), do: target
+  defp row_summary(request, _title, _target), do: summary(request.input)
+
+  defp draft_label(state, tenant_id, kind, document_id) do
+    noun = if kind == :test, do: "test", else: "pipeline"
+
+    case document_name(state, tenant_id, kind, document_id) do
+      nil -> "the new " <> noun
+      name -> noun <> " " <> name
+    end
+  end
+
+  # "mcp__reactive_proxy__delete_pipeline" -> "Delete pipeline"
+  defp proxy_title(@proxy_tool_prefix <> name),
+    do: name |> String.replace("_", " ") |> String.capitalize()
+
+  defp proxy_title(tool), do: "Use " <> tool
+
+  defp builtin_title("mcp__" <> _ = tool), do: proxy_title(tool)
+  defp builtin_title("Bash"), do: "Run a command"
+  defp builtin_title("Edit"), do: "Edit a file"
+  defp builtin_title("MultiEdit"), do: "Edit a file"
+  defp builtin_title("Write"), do: "Write a file"
+  defp builtin_title("NotebookEdit"), do: "Edit a notebook"
+  defp builtin_title("WebFetch"), do: "Fetch a web page"
+  defp builtin_title(tool) when is_binary(tool), do: "Use " <> tool
+  defp builtin_title(_tool), do: "Use a tool"
 
   defp card_value(value) when is_binary(value), do: truncate_inline(value)
   defp card_value(value), do: value |> Jason.encode!() |> truncate_inline()

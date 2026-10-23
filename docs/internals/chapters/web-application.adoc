@@ -364,6 +364,17 @@ send on blur or keyup rather than with the form, are pushed by their DOM
 id (`EditingPostedFields.condition_values/5`). A step's plugin settings
 are not pushed.
 
+*Keeping the view still.* The pipeline editor's columns share one
+scroller, the modal body, and the browser's own scroll anchoring picks
+its anchor from the details column on the left, so a step another client
+adds or makes taller above the cards in view pushed them down. The
+`StepsScrollAnchor` hook (a hidden element inside `#pipeline-editor`)
+remembers the first step card (`[data-node-key]`, document order) whose
+top is in view and its offset, and on a DOM change or a card's resize
+scrolls by however far that card moved. Within 800 ms of this user's own
+pointer, key or input event in the editor it only re-reads the anchor,
+so a field growing as it is typed in still pushes what is below it.
+
 *Who is in it.* The session knows its own clients (each joined pid,
 monitored) and sends `{:presence, clients}` when one joins or leaves,
 when one moves (`Session.focus/4`: the node it is in, `"meta"` for the

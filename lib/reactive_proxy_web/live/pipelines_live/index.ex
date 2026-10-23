@@ -74,12 +74,15 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
 
   @doc """
   What the assistant sidebar is told is selected here (spec 057, FR-014):
-  the pipeline open in the editor. Read by
+  the pipeline open in the editor. A new pipeline not saved yet is named by
+  its draft's `"new:<uuid>"` (`{:pipeline_editor_new_draft, id}` from the
+  editor), which the agent joins as it joins a saved one's. Read by
   `ReactiveProxyWeb.Live.Hooks.AssistantHook.page_context/1` at send time.
   """
   def assistant_page_context(assigns) do
-    case assigns[:selected_pipeline] do
-      %{id: id} when is_binary(id) -> [page: :pipelines, pipeline_id: id]
+    case {assigns[:selected_pipeline], assigns[:editor_new_draft]} do
+      {%{id: id}, _} when is_binary(id) -> [page: :pipelines, pipeline_id: id]
+      {%{id: nil}, "new:" <> _ = draft} -> [page: :pipelines, pipeline_id: draft]
       _ -> [page: :pipelines]
     end
   end
@@ -146,6 +149,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
       |> assign(:current_uri, current_uri)
       |> assign(:selected_pipeline, nil)
       |> assign(:show_editor, false)
+      |> assign(:editor_new_draft, nil)
       |> assign(:editor_dirty, false)
       |> assign(:editor_close_warning, false)
       |> assign(:editor_watching, false)
@@ -643,6 +647,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
     |> assign(:editor_opened_exchange, nil)
     |> assign(:editor_reveal_step, nil)
     |> assign(:editor_dirty, false)
+    |> assign(:editor_new_draft, nil)
     |> assign(:editor_close_warning, false)
     |> assign(:return_to, nil)
     |> then(fn s ->
@@ -1663,6 +1668,11 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
      |> push_patch(to: ~p"/pipelines/#{pipeline.id}/edit?#{query}")}
   end
 
+  # The draft of the new pipeline open in the editor, for the assistant's
+  # page context.
+  def handle_info({:pipeline_editor_new_draft, document_id}, socket),
+    do: {:noreply, assign(socket, :editor_new_draft, document_id)}
+
   # The open editor only watches someone else edit: no Update buttons.
   def handle_info({:pipeline_editor_watching, watching?}, socket),
     do: {:noreply, assign(socket, :editor_watching, watching?)}
@@ -1704,6 +1714,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
       socket
       |> notify_success(message)
       |> assign(:show_editor, false)
+      |> assign(:editor_new_draft, nil)
       |> assign(:editor_dirty, false)
       |> assign(:editor_close_warning, false)
       |> assign(:selected_pipeline, nil)
@@ -1722,6 +1733,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
      socket
      |> notify_success(message)
      |> assign(:show_editor, false)
+     |> assign(:editor_new_draft, nil)
      |> assign(:editor_dirty, false)
      |> assign(:editor_close_warning, false)
      |> assign(:selected_pipeline, nil)
@@ -3970,6 +3982,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
   defp close_editor(socket) do
     socket
     |> assign(:show_editor, false)
+    |> assign(:editor_new_draft, nil)
     |> assign(:editor_dirty, false)
     |> assign(:editor_close_warning, false)
     |> assign(:selected_pipeline, nil)

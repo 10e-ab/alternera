@@ -1,0 +1,47 @@
+defmodule ReactiveProxy.Assistant.PageContextDraftsTest do
+  @moduledoc """
+  A new pipeline open in the editor reaches the system prompt by its draft's
+  "new:<uuid>", which the agent joins like a saved pipeline's id; and the
+  prompt tells the agent to ask before it saves a draft.
+  """
+
+  use ExUnit.Case, async: true
+
+  alias ReactiveProxy.Assistant.PageContext
+  alias ReactiveProxyWeb.PipelinesLive.Index
+
+  test "a new pipeline in the editor is named by its draft id" do
+    draft = "new:" <> Ecto.UUID.generate()
+
+    context =
+      %{selected_pipeline: %{id: nil}, editor_new_draft: draft}
+      |> Index.assistant_page_context()
+      |> PageContext.new()
+
+    assert context.pipeline_id == draft
+    assert PageContext.system_prompt(context) =~ "pipeline #{draft}"
+  end
+
+  test "a saved pipeline is named by its id, whatever draft was seen before" do
+    id = Ecto.UUID.generate()
+
+    assert Index.assistant_page_context(%{
+             selected_pipeline: %{id: id},
+             editor_new_draft: "new:" <> Ecto.UUID.generate()
+           })[:pipeline_id] == id
+  end
+
+  test "the list without the editor names no pipeline" do
+    assert Index.assistant_page_context(%{
+             selected_pipeline: nil,
+             editor_new_draft: "new:" <> Ecto.UUID.generate()
+           }) == [page: :pipelines]
+  end
+
+  test "the prompt asks the agent not to save a draft unasked" do
+    prompt = PageContext.system_prompt(PageContext.new(page: :pipelines))
+
+    assert prompt =~ "Do not save on your own"
+    assert prompt =~ "an id that starts with new:"
+  end
+end

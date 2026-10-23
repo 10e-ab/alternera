@@ -9,8 +9,8 @@
 //     (the LiveOutput hook's rule);
 //   assistant:reset  {turn}       — the turn's authoritative message row
 //     arrived and renders above: the streamed text is cleared;
-//   assistant:sent   {}           — the message was accepted: the input is
-//     cleared.
+//   assistant:sent   {}           — the message was accepted: the transcript
+//     scrolls to the bottom (the AssistantInput hook clears the input).
 //
 // It also ticks the permission card's countdown once a second: every
 // `time[data-countdown]` in the sidebar shows m:ss until its `datetime`.
@@ -42,8 +42,6 @@ export default {
       this.el.textContent = "";
     });
     this.handleEvent("assistant:sent", () => {
-      const input = document.getElementById("assistant-input");
-      if (input) input.value = "";
       this.userScrolled = false;
       this.scrollDown();
     });

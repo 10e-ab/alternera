@@ -6,9 +6,38 @@
 // for the browsers that report the confirming keydown after compositionend.
 // An empty or blank message is not sent. The form's own submit handler
 // (phx-submit) does the rest, as the Send button does.
+//
+// The textarea is `phx-update="ignore"`, so this hook owns its value. What
+// is typed is kept in sessionStorage as it changes and put back on mount:
+// the sidebar is rendered by each page's LiveView, so moving to another
+// page (or a reconnect) mounts a new, empty box. `assistant:sent` (the
+// message was accepted) clears both. A message that was refused (a turn
+// still running, an error) stays in the box.
+
+const DRAFT_KEY = "reactiveProxy.assistantDraft";
+
+const readDraft = () => {
+  try {
+    return sessionStorage.getItem(DRAFT_KEY) || "";
+  } catch (_error) {
+    return "";
+  }
+};
+
+const writeDraft = (text) => {
+  try {
+    if (text === "") sessionStorage.removeItem(DRAFT_KEY);
+    else sessionStorage.setItem(DRAFT_KEY, text);
+  } catch (_error) {
+    // Storage blocked (private mode, quota): the draft lives in the box only.
+  }
+};
 
 export default {
   mounted() {
+    const draft = readDraft();
+    if (draft !== "" && this.el.value === "") this.el.value = draft;
+
     this.onKeydown = (event) => {
       if (event.key !== "Enter") return;
       if (event.shiftKey || event.altKey || event.ctrlKey || event.metaKey) return;
@@ -21,10 +50,19 @@ export default {
       if (form) form.requestSubmit();
     };
 
+    this.onInput = () => writeDraft(this.el.value);
+
     this.el.addEventListener("keydown", this.onKeydown);
+    this.el.addEventListener("input", this.onInput);
+
+    this.handleEvent("assistant:sent", () => {
+      this.el.value = "";
+      writeDraft("");
+    });
   },
 
   destroyed() {
     this.el.removeEventListener("keydown", this.onKeydown);
+    this.el.removeEventListener("input", this.onInput);
   },
 };

@@ -365,6 +365,7 @@ defmodule ReactiveProxyWeb.AssistantSidebarTest do
 
       assert_receive {:assistant, _, {:permission_requested, _card}}, 5_000
       eventually(view, "#assistant-permission-card")
+      assert has_element?(view, "#assistant-permission-title", "Edit a file")
       assert has_element?(view, "#assistant-permission-tool", "Edit")
       assert has_element?(view, "#assistant-permission-target", "/tmp/project/lib/a.ex")
       assert has_element?(view, "#assistant-permission-diff", "old line")
