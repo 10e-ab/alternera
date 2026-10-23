@@ -33,7 +33,9 @@ defmodule ReactiveProxyWeb.Components.ExchangeChanges do
       An exchange recorded before that column has only the returned head;
       its rows then come from the header transformations the steps'
       response phase applied (`summary.steps[].response`), with the value
-      as returned;
+      as returned. The framing headers the proxy writes itself
+      (`Connection`, `Keep-Alive`, `Content-Length`, `Transfer-Encoding`)
+      are left out: no step sets them;
     * **who answered** — when the response is not the upstream's as it
       came back, a line above its diff says who made it: a response
       cache's hit or a pipeline's own answer (`http_exchanges.answered_by`,
@@ -470,11 +472,17 @@ defmodule ReactiveProxyWeb.Components.ExchangeChanges do
                   returned,
                   DataMasker.changed_keys(original, recorded)
                 )
+                |> Enum.reject(&framing_header?(&1.name))
 
               {if(Enum.all?(rows, &(&1.status == :same)), do: [], else: rows), true}
 
             nil ->
-              {response_header_rows(returned, executions), false}
+              rows =
+                returned
+                |> response_header_rows(executions)
+                |> Enum.reject(&framing_header?(&1.name))
+
+              {rows, false}
           end
 
         %{
@@ -559,6 +567,15 @@ defmodule ReactiveProxyWeb.Components.ExchangeChanges do
       end
     end)
   end
+
+  # The headers the proxy writes for the connection and the body's framing,
+  # never a step: a step may not set `Content-Length` or
+  # `Transfer-Encoding`, and the codec writes `Connection` and `Keep-Alive`.
+  # On a pipeline's own answer they read as added, and on a rewritten body
+  # `Content-Length` as changed, which no pipeline did; they are left out.
+  @framing_headers ~w(connection keep-alive content-length transfer-encoding)
+
+  defp framing_header?(name), do: String.downcase(to_string(name)) in @framing_headers
 
   # What the steps' response phase did to each header, last step wins, as
   # rows for `BeforeAfterComponents.header_diff/1`. The value is the one

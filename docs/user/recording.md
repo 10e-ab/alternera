@@ -519,7 +519,9 @@ opens:
   is available it says the forwarded URL is not recorded;
 - the response headers before and after, from `original_response`. On an
   exchange recorded before those were kept, the headers the steps set or
-  removed are listed with the values as returned;
+  removed are listed with the values as returned. `Connection`,
+  `Keep-Alive`, `Content-Length` and `Transfer-Encoding` are not listed:
+  the proxy writes them for the connection and the body, never a step;
 - the request and response bodies as a line diff when a pipeline rewrote
   them, with the full bodies behind **Show full bodies**. A JSON body is
   pretty-printed on both sides and its lines are paired without their
