@@ -91,4 +91,29 @@ defmodule ReactiveProxy.Proxy.HttpExchangePipelinePhaseCalcsTest do
 
     assert ids == [slow.id, fast.id]
   end
+
+  test "pipeline_outbound_us sorts a query", %{tenant: tenant} do
+    pipeline = [Ecto.UUID.generate()]
+
+    waited =
+      exchange(tenant, %{
+        applied_pipeline_ids: pipeline,
+        metadata: %{"pipeline_time" => %{"request" => 900, "outbound" => 800}}
+      })
+
+    local =
+      exchange(tenant, %{
+        applied_pipeline_ids: pipeline,
+        metadata: %{"pipeline_time" => %{"request" => 900, "outbound" => 0}}
+      })
+
+    ids =
+      HttpExchange
+      |> Ash.Query.filter(id in [^waited.id, ^local.id])
+      |> Ash.Query.sort(pipeline_outbound_us: :desc)
+      |> Ash.read!(authorize?: false, tenant: tenant.id)
+      |> Enum.map(& &1.id)
+
+    assert ids == [waited.id, local.id]
+  end
 end

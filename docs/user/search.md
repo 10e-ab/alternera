@@ -425,8 +425,8 @@ Available also lists values the table leaves out by default, such
 as an HTTP exchange's **Exchange ID**, **Client IP**, **Proxy User**,
 **TTFB**, **Retries**, **Outcome** and **Trace ID**, its pipeline times
 (**Pipeline Time**, **Pipeline Match**, **Pipeline Execution** and its
-**Pipeline Request** and **Pipeline Response** phases, **Pipeline Engine**,
-**Evaluation Mode**) and its tests (**Test Matching**, **Test Matching
+**Pipeline Request** and **Pipeline Response** phases, **Pipeline
+Outbound**, **Pipeline Engine**, **Evaluation Mode**) and its tests (**Test Matching**, **Test Matching
 Mode**, **Test Kind**, **Assertion Failed**, **Test ID**, **Test
 Execution**), or a connection's
 **Cipher Suite**, **ALPN** and **Requests**; none of them shows on the
