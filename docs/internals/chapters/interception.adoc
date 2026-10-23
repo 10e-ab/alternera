@@ -4315,6 +4315,17 @@ and port (not for a reverse-proxied exchange, whose connection dials the
 site's upstream), keeping the recorded path and query, and without either
 it says the forwarded URL is not recorded.
 
+The panel's response also says who made it when no upstream sent it as
+it came back (`answered/2`): `answered_by` `"cache"` or `"pipeline"` (the
+step from the executions' recorded stop,
+`Pipelines.StepOutcomes.record_stop/2`, and `upstream` for whether the
+upstream was skipped or replaced), or, with neither, an error stop on the
+executions of an exchange with a status and no `termination`: the
+proxy's error answer (`Pipelines.ErrorAnswer`). A failure after the
+response head has a termination (the connection closed or the stream
+reset) and no such line. A response with that line is changed even
+without a header or body row.
+
 For a
 request the pipelines changed (a `:transformed` decision), the codec
 also puts the engine's input, the head as the client sent it, into

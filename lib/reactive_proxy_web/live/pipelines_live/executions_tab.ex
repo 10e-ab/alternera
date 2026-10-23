@@ -748,10 +748,13 @@ defmodule ReactiveProxyWeb.PipelinesLive.ExecutionsTab do
       :id,
       :tenant_id,
       :exchange_id,
+      :pipeline_id,
       :original_url,
       :transformed_url,
       :summary
     ])
+    # The panel names the pipeline whose step answered.
+    |> Ash.Query.load(pipeline: [:name])
     |> Ash.Query.sort(inserted_at: :asc)
     |> Ash.read(actor: socket.assigns.current_user, tenant: socket.assigns.tenant_id)
     |> case do
