@@ -83,6 +83,7 @@ defmodule ReactiveProxyWeb.Components.AssistantSidebar do
     |> assign(:streamed_text, "")
     |> assign(:pending, nil)
     |> assign(:next_model, nil)
+    |> assign(:next_effort, nil)
     |> assign(:drafts, [])
     |> assign(:notice, nil)
   end
@@ -308,7 +309,7 @@ defmodule ReactiveProxyWeb.Components.AssistantSidebar do
   defp ensure_conversation(%{assigns: %{conversation: nil}} = socket, page_context) do
     user = socket.assigns.current_user
     tenant_id = page_context.tenant_id || user.current_tenant_id
-    next_model = socket.assigns.next_model
+    %{next_model: next_model, next_effort: next_effort} = socket.assigns
 
     case Conversations.start(user, tenant_id) do
       {:ok, conversation} ->
@@ -317,6 +318,7 @@ defmodule ReactiveProxyWeb.Components.AssistantSidebar do
           |> assign(:conversations, [conversation | socket.assigns.conversations])
           |> show(conversation)
           |> apply_next_model(next_model)
+          |> apply_next_effort(next_effort)
 
         if socket.assigns.server, do: {:ok, socket}, else: {:error, :not_opened, socket}
 
@@ -355,6 +357,31 @@ defmodule ReactiveProxyWeb.Components.AssistantSidebar do
         )
 
         assign(socket, :notice, {:error, "The model could not be set; the default is used."})
+    end
+  end
+
+  # A reasoning level picked before the conversation existed, like the
+  # model above.
+  defp apply_next_effort(socket, nil), do: socket
+  defp apply_next_effort(%{assigns: %{server: nil}} = socket, _effort), do: socket
+
+  defp apply_next_effort(socket, effort) do
+    %{server: server, current_user: user} = socket.assigns
+
+    case ConversationServer.set_effort(server, user, effort) do
+      :ok ->
+        socket
+
+      {:error, reason} ->
+        Logger.warning(
+          "[Assistant] picked reasoning level #{inspect(effort)} not applied: #{inspect(reason)}"
+        )
+
+        assign(
+          socket,
+          :notice,
+          {:error, "The reasoning level could not be set; the default is used."}
+        )
     end
   end
 
@@ -429,6 +456,33 @@ defmodule ReactiveProxyWeb.Components.AssistantSidebar do
         {:error, reason} ->
           Logger.warning("[Assistant] model not changed: #{inspect(reason)}")
           assign(socket, :notice, {:error, "The model could not be changed."})
+
+        nil ->
+          socket
+      end
+
+    {:noreply, socket}
+  end
+
+  # Like the model: kept until the first message starts the conversation.
+  def handle_event(
+        "set_effort",
+        %{"effort" => effort},
+        %{assigns: %{conversation: nil}} = socket
+      ),
+      do: {:noreply, assign(socket, :next_effort, if(effort == "", do: nil, else: effort))}
+
+  def handle_event("set_effort", %{"effort" => effort}, socket) do
+    %{server: server, current_user: user} = socket.assigns
+
+    socket =
+      case server && ConversationServer.set_effort(server, user, effort) do
+        :ok ->
+          socket
+
+        {:error, reason} ->
+          Logger.warning("[Assistant] reasoning level not changed: #{inspect(reason)}")
+          assign(socket, :notice, {:error, "The reasoning level could not be changed."})
 
         nil ->
           socket
@@ -612,6 +666,11 @@ defmodule ReactiveProxyWeb.Components.AssistantSidebar do
               value={@conversation.model}
               myself={@myself}
             />
+            <.effort_picker
+              backend={@conversation.backend}
+              value={@conversation.effort}
+              myself={@myself}
+            />
             <.reactive_button
               :if={@turn_id == nil and @messages != []}
               type="button"
@@ -692,6 +751,11 @@ defmodule ReactiveProxyWeb.Components.AssistantSidebar do
             <.model_picker
               backend={Backends.for_user(@current_user)}
               value={@next_model}
+              myself={@myself}
+            />
+            <.effort_picker
+              backend={Backends.for_user(@current_user)}
+              value={@next_effort}
               myself={@myself}
             />
           </div>
@@ -825,6 +889,38 @@ defmodule ReactiveProxyWeb.Components.AssistantSidebar do
       | Enum.map(Backends.models(backend), &{&1, &1})
     ]
   end
+
+  attr :backend, :string, required: true
+  attr :value, :string, default: nil
+  attr :myself, :any, required: true
+
+  # The reasoning level a conversation uses: shown for a backend that takes
+  # one (the API backends; the coding agent has none to pick).
+  defp effort_picker(assigns) do
+    ~H"""
+    <.form
+      :if={Backends.efforts(@backend) != []}
+      for={%{}}
+      id="assistant-effort-form"
+      phx-change="set_effort"
+      phx-target={@myself}
+      class="shrink-0 [&_label]:sr-only"
+    >
+      <.reactive_select
+        id="assistant-effort"
+        name="effort"
+        label="Reasoning"
+        value={@value || ""}
+        options={effort_options(@backend)}
+        title="Reasoning level for this conversation"
+        class="py-0.5 text-xs"
+      />
+    </.form>
+    """
+  end
+
+  defp effort_options(backend),
+    do: [{"", "Default (#{Backends.default_effort_label(backend)})"} | Backends.efforts(backend)]
 
   # How full the context was at the end of the latest turn that reported it,
   # nothing once the context was cleared since (`ConversationServer` records it on the `:result` row; a row read back

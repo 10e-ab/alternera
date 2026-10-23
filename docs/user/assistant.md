@@ -28,7 +28,8 @@ A super admin switches backends on and configures them in the
 **Assistant** card of the [**System**](app:/admin?admin_tab=system) tab
 (on an installation where the top bar's **Admin** opens the tenant's
 page, its **System settings** button leads there):
-the model, the effort (Anthropic) or the address (OpenAI-compatible), the
+the model, the default reasoning level (**Effort** for Anthropic,
+**Reasoning** for OpenAI-compatible), the address (OpenAI-compatible), the
 API key, and which backend is the default. A key is stored encrypted and
 never shown again; the card only says that one is stored. To keep keys
 out of the database, set `ASSISTANT_ANTHROPIC_API_KEY` or
@@ -46,7 +47,12 @@ limit is known (the Anthropic models), otherwise the number of tokens. A
 conversation near its limit answers worse. When the installation lists
 models for the backend, **Model** in the same place picks the one the
 conversation uses, already before your first message; a change applies
-from your next message, and the agent keeps the conversation so far. **Clear context** makes the agent
+from your next message, and the agent keeps the conversation so far. On
+an API backend, **Reasoning** beside it picks how much the model thinks
+before it answers, for this conversation: **Default** follows the System
+tab, **Off** (OpenAI-compatible) makes a thinking model answer at once,
+and higher levels think longer and answer slower. It also applies from
+your next message; the coding agent has no such setting. **Clear context** makes the agent
 forget the conversation so far and start afresh, while you keep the
 messages: they stay above a "Context cleared" line, and what is below it
 is all the agent knows. **New conversation** starts over in a new one

@@ -724,14 +724,14 @@ whether it is ready or what it lacks:
   path (`assistant_executable`), the field shows that path and cannot be
   changed here.
 - **Anthropic API** takes a model (`claude-opus-5-5` when blank), an
-  effort (blank leaves the model's default) and an API key.
+  default **Effort** (blank leaves the model's default) and an API key.
 - **OpenAI-compatible API** takes a base URL (`https://api.openai.com/v1`
   when blank; `http://127.0.0.1:11434/v1` for a local Ollama, or
   `http://host.docker.internal:11434/v1` for an Ollama on the host when
   the proxy runs in a container), a model,
-  which it needs, a **Reasoning** setting and an API key, which a server
-  on the proxy's own machine does not need. **Reasoning** is sent as
-  `reasoning_effort` only when set: **Off (none)** turns a thinking
+  which it needs, a default **Reasoning** level and an API key, which a
+  server on the proxy's own machine does not need. **Reasoning** is sent as
+  `reasoning_effort` only when set: **Off** (`none`) turns a thinking
   model's thinking off, which makes a local model answer far sooner
   (Ollama takes it; its own `think` option does not reach it through this
   API), and **The model's default** sends nothing, for a service that
@@ -754,3 +754,5 @@ settings (the coding agent takes the Anthropic API's list when an
 Anthropic key is set, and otherwise its short names and the current model
 ids the proxy knows); remove the ones not to offer, then **Save**. A model
 removed from the list falls back to the default on the next message.
+**Effort** and **Reasoning** are defaults too: each conversation can pick
+its own level in the sidebar.

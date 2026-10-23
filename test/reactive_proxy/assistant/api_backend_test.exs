@@ -244,6 +244,23 @@ defmodule ReactiveProxy.Assistant.ApiBackendTest do
     assert [%{"reasoning_effort" => "none"}] = FakeModelApi.requests(fake)
   end
 
+  test "a conversation's reasoning level overrides the installation's default", ctx do
+    SystemSettings.put_test_override(:assistant, %{
+      backends: %{
+        "openai_api" => %{"enabled" => true, "model" => "test-model", "effort" => "none"}
+      },
+      openai_api_key_set?: true
+    })
+
+    {_conversation, server, fake} = open(ctx, "openai_api", [{:text, "Hi."}])
+
+    assert {:error, :effort_not_offered} = ConversationServer.set_effort(server, ctx.admin, "max")
+    assert :ok = ConversationServer.set_effort(server, ctx.admin, "high")
+    :ok = ConversationServer.send_message(server, "hi", ctx.admin)
+    await_turn()
+    assert [%{"reasoning_effort" => "high"}] = FakeModelApi.requests(fake)
+  end
+
   test "flatten_tools/1: the input wrapper, a tool with its own input argument, and no wrapper" do
     obj = fn props -> %{"type" => "object", "properties" => props} end
     tool = fn name, schema -> %{name: name, description: "", input_schema: schema} end

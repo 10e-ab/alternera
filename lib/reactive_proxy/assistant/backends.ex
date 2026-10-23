@@ -82,6 +82,51 @@ defmodule ReactiveProxy.Assistant.Backends do
     if is_binary(model) and model in models(id), do: model, else: nil
   end
 
+  # The reasoning levels an API backend takes, in the order the pickers
+  # show them, with their labels. Anthropic's go in `output_config.effort`;
+  # an OpenAI-compatible one's go as `reasoning_effort`, where "none" turns
+  # a thinking model's thinking off. The coding agent takes none: the proxy
+  # has no way to pass one to that program.
+  @efforts %{
+    "anthropic_api" => [
+      {"low", "Low"},
+      {"medium", "Medium"},
+      {"high", "High"},
+      {"xhigh", "Extra high"},
+      {"max", "Max"}
+    ],
+    "openai_api" => [{"none", "Off"}, {"low", "Low"}, {"medium", "Medium"}, {"high", "High"}]
+  }
+
+  @doc """
+  The reasoning levels a conversation on `id` may pick, as `{value, label}`
+  in order: what the System tab offers as the installation's default and
+  the sidebar as the conversation's. Empty for the coding agent.
+  """
+  @spec efforts(String.t()) :: [{String.t(), String.t()}]
+  def efforts(id), do: Map.get(@efforts, id, [])
+
+  @doc """
+  The reasoning level a turn of a conversation on `id` runs with: the
+  conversation's pick when the backend takes it, else nil (the
+  installation's default, `api_config/1`'s `:effort`).
+  """
+  @spec effective_effort(String.t(), String.t() | nil) :: String.t() | nil
+  def effective_effort(id, effort) do
+    if is_binary(effort) and List.keymember?(efforts(id), effort, 0), do: effort, else: nil
+  end
+
+  @doc "What the installation's default reasoning level is, for the sidebar's first option."
+  @spec default_effort_label(String.t()) :: String.t()
+  def default_effort_label(id) do
+    effort = present(config(id)["effort"])
+
+    case List.keyfind(efforts(id), effort, 0) do
+      {_value, label} -> label
+      nil -> "the model's own"
+    end
+  end
+
   @doc """
   The models the provider of `id` offers, for the System tab's **Fetch
   models**, read with the saved settings: an API backend asks its own API;

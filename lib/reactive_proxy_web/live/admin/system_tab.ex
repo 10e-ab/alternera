@@ -125,25 +125,14 @@ defmodule ReactiveProxyWeb.Admin.SystemTab do
     {"oauth2_client_credentials", "OAuth2 (client credentials)"}
   ]
 
-  @effort_options [
-    {"", "The model's default"},
-    {"low", "Low"},
-    {"medium", "Medium"},
-    {"high", "High"},
-    {"xhigh", "Extra high"},
-    {"max", "Max"}
-  ]
-
-  # The OpenAI-compatible backend's `reasoning_effort`, sent only when set:
-  # some services refuse the field. "none" turns a thinking model's
-  # thinking off (Ollama honours it; it ignores a `think` field there).
-  @reasoning_options [
-    {"", "The model's default"},
-    {"none", "Off (none)"},
-    {"low", "Low"},
-    {"medium", "Medium"},
-    {"high", "High"}
-  ]
+  # The installation's default reasoning level per API backend: the levels
+  # the sidebar offers per conversation (`Backends.efforts/1`), after "the
+  # model's default", which sends nothing. The OpenAI-compatible one goes
+  # as `reasoning_effort` only when set, since some services refuse the
+  # field; its "none" turns a thinking model's thinking off (Ollama honours
+  # it, and ignores a `think` field there).
+  @effort_options [{"", "The model's default"} | Backends.efforts("anthropic_api")]
+  @reasoning_options [{"", "The model's default"} | Backends.efforts("openai_api")]
 
   # Backend id => {key form field, clear form field, its environment variable}
   @api_key_fields %{

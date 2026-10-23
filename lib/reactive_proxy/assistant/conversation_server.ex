@@ -160,6 +160,15 @@ defmodule ReactiveProxy.Assistant.ConversationServer do
   @spec set_model(pid(), struct(), String.t() | nil) :: :ok | {:error, term()}
   def set_model(server, user, model), do: GenServer.call(server, {:set_model, user.id, model})
 
+  @doc """
+  Sets the reasoning level the conversation's next turns use: one its
+  backend takes (`Backends.efforts/1`), or nil for the installation's
+  default. Allowed during a turn; it applies from the next one.
+  """
+  @spec set_effort(pid(), struct(), String.t() | nil) :: :ok | {:error, term()}
+  def set_effort(server, user, effort),
+    do: GenServer.call(server, {:set_effort, user.id, effort})
+
   @doc "Stops the running turn, if any."
   @spec stop_turn(pid()) :: :ok
   def stop_turn(server), do: GenServer.cast(server, :stop_turn)
@@ -355,6 +364,44 @@ defmodule ReactiveProxy.Assistant.ConversationServer do
           {:error, error} ->
             Logger.error(
               "Assistant conversation #{state.conversation.id}: model not stored: #{inspect(error)}"
+            )
+
+            {:reply, {:error, error}, state}
+        end
+    end
+  end
+
+  def handle_call({:set_effort, user_id, effort}, _from, state) do
+    effort = if effort in [nil, ""], do: nil, else: effort
+    backend = state.conversation.backend
+
+    cond do
+      user_id != state.conversation.user_id ->
+        Logger.error(
+          "Assistant conversation #{state.conversation.id}: reasoning change by user #{user_id}, not its owner"
+        )
+
+        {:reply, {:error, :not_owner}, state}
+
+      effort != nil and Backends.effective_effort(backend, effort) == nil ->
+        Logger.warning(
+          "Assistant conversation #{state.conversation.id}: reasoning #{inspect(effort)} is not offered for #{backend}"
+        )
+
+        {:reply, {:error, :effort_not_offered}, state}
+
+      true ->
+        case Conversation.set_effort(state.conversation, %{effort: effort},
+               actor: SystemActor.new()
+             ) do
+          {:ok, conversation} ->
+            state = %{state | conversation: conversation}
+            broadcast(state, {:conversation_changed, conversation})
+            {:reply, :ok, state}
+
+          {:error, error} ->
+            Logger.error(
+              "Assistant conversation #{state.conversation.id}: reasoning not stored: #{inspect(error)}"
             )
 
             {:reply, {:error, error}, state}
@@ -675,6 +722,7 @@ defmodule ReactiveProxy.Assistant.ConversationServer do
         backend
         |> Backends.api_config()
         |> put_model(Backends.effective_model(backend, state.conversation.model))
+        |> put_effort(Backends.effective_effort(backend, state.conversation.effort))
         |> Map.merge(state.api_config),
       mcp_url: Paths.mcp_url(),
       key: state.plaintext,
@@ -696,6 +744,9 @@ defmodule ReactiveProxy.Assistant.ConversationServer do
 
   defp put_model(config, nil), do: config
   defp put_model(config, model), do: Map.put(config, :model, model)
+
+  defp put_effort(config, nil), do: config
+  defp put_effort(config, effort), do: Map.put(config, :effort, effort)
 
   defp spawn_cli_turn(state, turn_id, text, page_context, session_id, resume?) do
     user = state.user

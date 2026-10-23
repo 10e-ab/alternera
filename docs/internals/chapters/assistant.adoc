@@ -264,6 +264,16 @@ the provider (`Backends.fetch_models/1`: `Agent.Api.list_models/1`, a
 list, as it takes any full model id, or without an Anthropic key its short
 names and `ContextWindow.known_models/0`), into the form only.
 
+A conversation's reasoning level works the same way: `Conversation.effort`,
+set through `ConversationServer.set_effort/3` from the sidebar's
+**Reasoning** select, among `Backends.efforts/1` for its backend (Anthropic
+`low` to `max`, sent as `output_config.effort`; OpenAI-compatible `none` to
+`high`, sent as `reasoning_effort`; none for the CLI). The System tab's
+**Effort** and **Reasoning** selects offer the same lists as the
+installation's default (`backends[id]["effort"]`), and
+`Backends.effective_effort/2` replaces that default with the
+conversation's level when the backend takes it.
+
 A user picks a backend in their own settings (`User.assistant_backend`;
 nil means the installation's default). `Backends.for_user/1` gives a new
 conversation the user's choice when usable, else the default when usable,
