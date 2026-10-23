@@ -335,6 +335,11 @@ defmodule ReactiveProxy.Search.Fields.HttpExchange do
   def apply_condition(query, "http2_stream_id", operator, value, _negate),
     do: FieldOps.apply_numeric_comparison(query, :http2_stream_id, operator, value)
 
+  # A count, not a time: compared as recorded. A row whose reductions are
+  # unknown (nil, recorded before they existed) matches no comparison.
+  def apply_condition(query, "pipeline_reductions", operator, value, _negate),
+    do: FieldOps.apply_numeric_comparison(query, :pipeline_reductions, operator, value)
+
   def apply_condition(query, "pipeline_evaluation_mode", operator, value, negate),
     do:
       FieldOps.apply_atom_field(
@@ -1176,6 +1181,7 @@ defmodule ReactiveProxy.Search.Fields.HttpExchange do
       "auth_method",
       "auth_ip",
       "http2_stream_id",
+      "pipeline_reductions",
       "pipeline_evaluation_mode",
       "test_matching_mode"
     ] or field in @millisecond_fields or is_map_key(@uuid_fields, field) or
@@ -1433,6 +1439,11 @@ defmodule ReactiveProxy.Search.Fields.HttpExchange do
         type: :integer,
         operators: [:eq, :not_eq, :gt, :gte, :lt, :lte],
         label: "Pipeline Outbound Time (ms)"
+      },
+      "pipeline_reductions" => %{
+        type: :integer,
+        operators: [:eq, :not_eq, :gt, :gte, :lt, :lte],
+        label: "Pipeline Reductions"
       },
       "pipeline_evaluation_time_us" => %{
         type: :integer,

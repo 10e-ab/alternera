@@ -144,6 +144,7 @@ defmodule ReactiveProxy.Proxy.HttpExchangePipelinePhaseCalcsTest do
 
     assert ids == [waited.id, local.id]
   end
+
   test "sort a query by reductions", %{tenant: tenant} do
     pipeline = [Ecto.UUID.generate()]
     time = %{"match" => 1, "request" => 1, "response" => 1}

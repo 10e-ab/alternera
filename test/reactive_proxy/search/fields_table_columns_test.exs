@@ -26,7 +26,7 @@ defmodule ReactiveProxy.Search.FieldsTableColumnsTest do
   @added %{
     Fields.HttpExchange =>
       {HttpExchange, ~w(http2_stream_id answered_by upstream on_error pipeline_request_us
-          pipeline_response_us pipeline_outbound_us pipeline_evaluation_time_us
+          pipeline_response_us pipeline_outbound_us pipeline_reductions pipeline_evaluation_time_us
           pipeline_evaluation_mode test_matching_time_us test_matching_mode test_kind
           executed_test_id test_execution_id inbound_connection_id outbound_connection_id)},
     Fields.WebSocketSession =>
@@ -128,7 +128,8 @@ defmodule ReactiveProxy.Search.FieldsTableColumnsTest do
                "match" => 5,
                "request" => 2_000,
                "response" => 400,
-               "outbound" => 1_800
+               "outbound" => 1_800,
+               "reductions" => 70_000
              }
            },
            answered_by: "pipeline",
@@ -190,6 +191,17 @@ defmodule ReactiveProxy.Search.FieldsTableColumnsTest do
       assert matching(tenant, "pipeline_outbound_us", "lt", "1") == ["mocked", "plain"]
 
       assert matching(tenant, "pipeline_outbound_us", "gte", "0") == [
+               "mocked",
+               "pipelined",
+               "plain"
+             ]
+    end
+
+    test "reductions compare as recorded, and unknown ones match nothing", %{tenant: tenant} do
+      assert matching(tenant, "pipeline_reductions", "gt", "1000") == ["pipelined"]
+      assert matching(tenant, "pipeline_reductions", "eq", "0") == ["mocked", "plain"]
+
+      assert matching(tenant, "pipeline_reductions", "gte", "0") == [
                "mocked",
                "pipelined",
                "plain"
