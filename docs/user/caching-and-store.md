@@ -105,7 +105,7 @@ request runs the steps again.
 
 | Setting | What it does |
 |---|---|
-| Key | A template naming what makes two requests the same. Default `${method} ${path}?${query}`. |
+| Key | A template naming what makes two requests the same. Default `${method} ${scheme} ${host} ${port} ${path}?${query}`, for example `GET https api.example.com 443 /rates?`: the whole origin is in it, so a pipeline that matches several hosts, ports or schemes never gives one what its steps did for another. |
 | TTL | How long an entry is kept, in seconds; 0 keeps it until it is evicted. Default: the store's lifetime. |
 | Store | Empty: the entries are the container's own. A store name: they live in that tenant-wide store, where its limits apply, under `$cache/<container id>/<key>`. A container with the same id in another pipeline shares them; a container with another id, a Store step and a script never read or overwrite them. |
 | Skip lookup when | Conditions. When they hold, the steps run as on a miss and the entry is written again: a way to refresh it, for example on `Cache-Control: no-cache`. |
@@ -129,7 +129,8 @@ the key's own text holds, and `%`, is written as `%XX`: with the key
 `${header.a}:${header.b}`, the values `x:y` and `z` make `x%3Ay:z`,
 while `x` and `y:z` make `x:y%3Az`. The parts of a key need text between
 them, so `${header.a}${header.b}` is refused on save. A key whose values
-hold none of those characters, like the default's `GET /rates?`, reads
+hold none of those characters, like the default's
+`GET https api.example.com 443 /rates?`, reads
 as it is in the record, and in the Stores tab after
 `$cache/<container id>/` when the container uses a named store.
 
@@ -223,11 +224,10 @@ them.
   * the request had no `Authorization` header;
   * it is not a 206 Partial Content or an event stream;
   * its body ends within the cache's body limit (default 50 MB).
-* Without a key of its own, the response cache keys on
-  `${method} ${scheme} ${host} ${port} ${path}?${query}`, for example
-  `GET https api.example.com 443 /rates?`: the whole origin is in it, so
-  a pipeline that matches several hosts, ports or schemes never answers
-  one with another's response. A key you set is used as it is.
+* Without a key of its own, the response cache keys on the default,
+  `${method} ${scheme} ${host} ${port} ${path}?${query}`: a pipeline that
+  matches several hosts, ports or schemes never answers one with
+  another's response. A key you set is used as it is.
 * The request's `Accept-Encoding` is part of the key, so a compressed
   body never reaches a client that did not ask for it. The default key
   holds the method, so a HEAD is never answered from a GET's entry. A
@@ -289,9 +289,8 @@ other: the second goes to the upstream itself.
 A Store step with the operation **invalidate** removes the entry a cache
 container of the same pipeline would use. **Cache** is the container's
 id. **Inputs** give the parts of its key that this request does not
-have, by the key's own names: for a container keyed
-`${method} ${path}?${query}`, a `PUT /customers/7` can drop the cached
-`GET` with
+have, by the key's own names: for a container with the default key, a
+`PUT /customers/7` can drop the cached `GET` of the same origin with
 
 ```json
 {"plugin": "store", "settings": {"operation": "invalidate", "cache": "customer",

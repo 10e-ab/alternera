@@ -2879,13 +2879,19 @@ pipelines share their entries, while another container with the same key
 text, a Store step or a script never reads or overwrites them. A
 container id holds no `/`, so no two ids make the same prefix. In its own
 store the key is used as it is. The container's `key` output and its
-record show the key without the prefix. `prepare_cache/4` also records `body_phase`, the body
+record show the key without the prefix. `prepare_cache/4` also records
+`body_phase`, the body
 phase of its side when a step in it runs there, and `waits?`, set when
 the key reads `${body}`: such a container is decided in the body phase,
 as a choice after a body step is, and its head-only steps are
 `stranded`.
 
-*The key.* `Store.CacheKey` resolves the key with a grammar of its own
+*The key.* A container that sets none uses `CacheKey.default/0`,
+`${method} ${scheme} ${host} ${port} ${path}?${query}`: one pipeline may
+match many origins (the forward proxy, a wildcard host or site), and
+`localhost:9999` and `localhost:10007`, or `http` and `https` of one
+host, are different servers. `${port}` is the scheme's default when the
+request names none. `Store.CacheKey` resolves the key with a grammar of its own
 (`${query}`, `${host}`, `${port}`, `${scheme}`, `${header.<name>}`
 beside the request facts, variables,
 step outputs, inputs, path values and the body). Unlike a template, a
@@ -2979,8 +2985,7 @@ resolves the key on its own exchange with its `inputs` in place of the
 placeholders they name (`CacheKey.resolve/3`) and deletes the entry,
 under `CacheKey.entry_key/3` with the container's id. In
 a dry run it only looks. A response cache (`Flow.pivot_cache?/1`) is
-marked `response?` there and keyed by `CacheKey.response_default/0`
-when it sets no key, as the lookup keys it: the step resolves the key
+marked `response?` there, and the step resolves the key
 with the line break the lookup puts before the `Accept-Encoding`, and
 `Store.delete_prefix/3` removes every entry that starts with it, one
 per encoding a client asked with. The writer selects the candidates
@@ -3047,10 +3052,7 @@ endif::[]
 upstream would be called (`finish_unanswered/3`), `look_up_response/3`
 applies the request rules (GET or HEAD; no `Authorization` unless
 `cache_authorized`), resolves the key (without one of its own,
-`CacheKey.response_default/0`,
-`${method} ${scheme} ${host} ${port} ${path}?${query}`: a pipeline may
-match many origins, and `localhost:9999` and `localhost:10007` are two
-servers; `${port}` is the scheme's default when the request names none) with the request's normalised
+`CacheKey.default/0`, as for every container) with the request's normalised
 `Accept-Encoding` after a line break (A4: lower case, spaces dropped,
 sorted), applies `skip_lookup_when` and looks the key up:
 

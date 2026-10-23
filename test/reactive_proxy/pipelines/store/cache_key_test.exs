@@ -31,8 +31,8 @@ defmodule ReactiveProxy.Pipelines.Store.CacheKeyTest do
   end
 
   test "a key whose values hold no separator reads as it is" do
-    data = %{request: %{method: "GET", path: "/rates", url: "http://h/rates?c=SEK"}}
-    assert CacheKey.resolve(CacheKey.default(), data) == {:ok, "GET /rates?c=SEK"}
+    data = %{request: %{method: "GET", host: "h", path: "/rates", url: "http://h/rates?c=SEK"}}
+    assert CacheKey.resolve(CacheKey.default(), data) == {:ok, "GET http h 80 /rates?c=SEK"}
   end
 
   test "a tenant variable's value is literal text, never read as a placeholder" do
@@ -68,7 +68,6 @@ defmodule ReactiveProxy.Pipelines.Store.CacheKeyTest do
     assert CacheKey.error("${header.a}${header.b}:${path}") =~ "text between them"
     assert CacheKey.error("${header.a}:${header.b}") == nil
     assert CacheKey.error(CacheKey.default()) == nil
-    assert CacheKey.error(CacheKey.response_default()) == nil
   end
 
   describe "the origin: ${scheme} and ${port}" do
@@ -86,9 +85,9 @@ defmodule ReactiveProxy.Pipelines.Store.CacheKeyTest do
       assert origin(%{scheme: "https", host: "h"}) == {:ok, "https h 443"}
     end
 
-    test "the response default holds both: origins that differ in either make two keys" do
+    test "the default holds both: origins that differ in either make two keys" do
       at = fn scheme, port ->
-        CacheKey.resolve(CacheKey.response_default(), %{
+        CacheKey.resolve(CacheKey.default(), %{
           request: %{method: "GET", scheme: scheme, host: "localhost", port: port, path: "/fast"}
         })
       end

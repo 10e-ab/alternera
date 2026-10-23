@@ -580,7 +580,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorContainersTest do
 
       assert has_element?(
                view,
-               "##{@cache_card}-cache-key[placeholder='${method} ${path}?${query}']"
+               "##{@cache_card}-cache-key[placeholder='${method} ${scheme} ${host} ${port} ${path}?${query}']"
              )
 
       assert has_element?(view, "##{@cache_card}-skip-lookup-when", "Skip the lookup when")

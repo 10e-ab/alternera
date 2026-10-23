@@ -47,7 +47,7 @@ defmodule ReactiveProxy.Pipelines.Store.CacheKey do
   alias ReactiveProxy.Plugins.JsonPath
   alias ReactiveProxy.Proxy.HttpUtils
 
-  @default "${method} ${path}?${query}"
+  @default "${method} ${scheme} ${host} ${port} ${path}?${query}"
   @entry_prefix "$cache/"
   @placeholder ~r/\$\{([^}]*)\}/
   @name "[A-Za-z_][A-Za-z0-9_-]*"
@@ -56,7 +56,14 @@ defmodule ReactiveProxy.Pipelines.Store.CacheKey do
   @named ~r/\A#{@name}/
   @step_named ~r/\A#{@name}\.#{@name}/
 
-  @doc "The key a container uses when it sets none."
+  @doc """
+  The key a container uses when it sets none: the request with its origin
+  (scheme, host and port), since one pipeline may match many origins (the
+  forward proxy, a wildcard host or site) and what its steps did for one
+  is not what they would do for another: `localhost:9999` and
+  `localhost:10007`, or `http` and `https` of one host, are different
+  servers. `GET https example.com 443 /rates?`.
+  """
   @spec default() :: String.t()
   def default, do: @default
 
@@ -85,17 +92,6 @@ defmodule ReactiveProxy.Pipelines.Store.CacheKey do
   @spec reserved?(term()) :: boolean()
   def reserved?(key) when is_binary(key), do: String.starts_with?(key, @entry_prefix)
   def reserved?(_key), do: false
-
-  @doc """
-  The key a response cache (a cache around Upstream) uses when it sets
-  none: the default with the origin (scheme, host and port), since one
-  pipeline may match many origins (the forward proxy, a wildcard site)
-  and each one's response is its own: `localhost:9999` and
-  `localhost:10007`, or `http` and `https` of one host, are different
-  servers. `GET https example.com 443 /rates?`.
-  """
-  @spec response_default() :: String.t()
-  def response_default, do: "${method} ${scheme} ${host} ${port} ${path}?${query}"
 
   @doc """
   Why `template` is not a key, or nil: not text, empty, a placeholder

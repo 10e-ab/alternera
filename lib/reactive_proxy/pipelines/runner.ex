@@ -492,11 +492,10 @@ defmodule ReactiveProxy.Pipelines.Runner do
         id = Node.id(node),
         into: %{} do
       response? = Flow.pivot_cache?(node)
-      default = if response?, do: CacheKey.response_default(), else: CacheKey.default()
 
       {id,
        %{
-         key: node_get(node, "key") || default,
+         key: node_get(node, "key") || CacheKey.default(),
          store: node_get(node, "store"),
          response?: response?
        }}
@@ -1016,7 +1015,7 @@ defmodule ReactiveProxy.Pipelines.Runner do
       path: path,
       disabled: Node.disabled?(node) or node_get(node, "disabled") == true,
       waits?: false,
-      key: node_get(node, "key") || CacheKey.response_default(),
+      key: node_get(node, "key") || CacheKey.default(),
       ttl: integer_setting(node_get(node, "ttl")),
       store: node_get(node, "store"),
       skip_lookup_when: List.wrap(node_get(node, "skip_lookup_when")),

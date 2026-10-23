@@ -131,13 +131,15 @@ defmodule ReactiveProxy.Pipelines.CacheContainerTest do
     miss = run(p)
     assert miss.status == :respond
     assert miss.message.headers["X-Rate"] == "1"
-    assert miss.answer.body == "miss|GET /rates?|1"
-    assert %{outcome: :miss, cache: %{status: "miss", key: "GET /rates?"}} = cache_outcome(miss)
+    assert miss.answer.body == "miss|GET http h 80 /rates?|1"
+
+    assert %{outcome: :miss, cache: %{status: "miss", key: "GET http h 80 /rates?"}} =
+             cache_outcome(miss)
 
     hit = run(p)
     assert runs(tenant) == 1
     assert hit.message.headers["X-Rate"] == "1"
-    assert hit.answer.body == "hit|GET /rates?|1"
+    assert hit.answer.body == "hit|GET http h 80 /rates?|1"
     assert %{outcome: :hit, cache: %{status: "hit", age_s: age}} = cache_outcome(hit)
     assert is_integer(age)
     # The steps in it did not run: no outcome of theirs.
@@ -434,7 +436,7 @@ defmodule ReactiveProxy.Pipelines.CacheContainerTest do
     p = pipeline(tenant, [cache([counter()], %{"store" => "rates"})])
     run(p)
 
-    assert %{keys: [%{key: "$cache/c1/GET /rates?", kind: :cache}]} =
+    assert %{keys: [%{key: "$cache/c1/GET http h 80 /rates?", kind: :cache}]} =
              Store.list_keys(tenant, {:named, "rates"})
   end
 
@@ -460,12 +462,12 @@ defmodule ReactiveProxy.Pipelines.CacheContainerTest do
 
   test "a value written under the key's own text is neither read nor overwritten",
        %{tenant: tenant} do
-    :ok = Store.put(tenant, {:named, "rates"}, "GET /rates?", 41)
+    :ok = Store.put(tenant, {:named, "rates"}, "GET http h 80 /rates?", 41)
 
     run(pipeline(tenant, [cache([counter()], %{"store" => "rates"})]))
     again = run(pipeline(tenant, [cache([counter()], %{"store" => "rates"})]))
 
     assert cache_outcome(again).outcome == :hit
-    assert {:ok, 41, _meta} = Store.get(tenant, {:named, "rates"}, "GET /rates?")
+    assert {:ok, 41, _meta} = Store.get(tenant, {:named, "rates"}, "GET http h 80 /rates?")
   end
 end
