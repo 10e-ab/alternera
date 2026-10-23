@@ -739,28 +739,10 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsCollector do
     end)
   end
 
-  defp flush_stats_type(tenant_id, period_start, :https_passthrough, data)
-       when data.connections > 0 do
-    # Create one record per host for intentional passthrough
-    Enum.each(data.hosts, fn {host, host_data} ->
-      {count, host_reasons} = normalize_host_data(host_data)
-
-      {bytes_sent, bytes_received} = host_bytes(host_data, data, count)
-
-      create_stats_record(%{
-        tenant_id: tenant_id,
-        host: host,
-        period_start: period_start,
-        period_end: DateTime.add(period_start, 60, :second),
-        stats_type: :https_passthrough,
-        aggregation_level: :minute,
-        connection_count: count,
-        bytes_sent: bytes_sent,
-        bytes_received: bytes_received,
-        fallback_reasons: host_reasons,
-        last_request_at: DateTime.utc_now()
-      })
-    end)
+  defp flush_stats_type(tenant_id, period_start, :https_passthrough, data) do
+    tenant_id
+    |> https_passthrough_rows(period_start, data)
+    |> Enum.each(&create_stats_record/1)
   end
 
   defp flush_stats_type(tenant_id, period_start, :https_fallback, data) when data.count > 0 do
@@ -820,6 +802,40 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsCollector do
   end
 
   defp flush_stats_type(_tenant_id, _period_start, _type, _data), do: :ok
+
+  @doc false
+  # One minute's intentional passthrough as rows, one per host. A tunnel's
+  # bytes are recorded when it closes, which can be a minute after the one
+  # that counted its connection, so a minute with bytes and no connections
+  # still has rows: each host's connections, possibly 0, and its bytes.
+  @spec https_passthrough_rows(String.t(), DateTime.t(), map()) :: [map()]
+  def https_passthrough_rows(_tenant_id, _period_start, %{
+        connections: 0,
+        bytes_sent: 0,
+        bytes_received: 0
+      }),
+      do: []
+
+  def https_passthrough_rows(tenant_id, period_start, data) do
+    for {host, host_data} <- data.hosts do
+      {count, host_reasons} = normalize_host_data(host_data)
+      {bytes_sent, bytes_received} = host_bytes(host_data, data, count)
+
+      %{
+        tenant_id: tenant_id,
+        host: host,
+        period_start: period_start,
+        period_end: DateTime.add(period_start, 60, :second),
+        stats_type: :https_passthrough,
+        aggregation_level: :minute,
+        connection_count: count,
+        bytes_sent: bytes_sent,
+        bytes_received: bytes_received,
+        fallback_reasons: host_reasons,
+        last_request_at: DateTime.utc_now()
+      }
+    end
+  end
 
   defp create_stats_record(attrs) when is_map(attrs) do
     # Generate ID and timestamp

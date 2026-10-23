@@ -1546,7 +1546,10 @@ leg separately.
   `[:reactive_proxy, :passthrough, :connection]` event), and once when it
   closes, with its bytes and `connection_count: 0` (`Connect.tunnel_data/5`).
   A host's connections and requests grow by the record's count, as the
-  type's do.
+  type's do. A tunnel that outlives its minute has its bytes in a later
+  one, so a minute is flushed when it holds connections or bytes
+  (`PassthroughStatsCollector.https_passthrough_rows/3`), its hosts with
+  their connections, possibly 0, and their bytes.
 
 === Storage and retention
 
