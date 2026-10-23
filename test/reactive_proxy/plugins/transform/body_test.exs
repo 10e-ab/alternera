@@ -198,7 +198,10 @@ defmodule ReactiveProxy.Plugins.Transform.BodyTest do
       assert {:error, _} = Transform.Body.validate(body("regex_replace", %{}))
       assert {:error, _} = Transform.Body.validate(body("json_remove", %{"field" => ""}))
       assert {:error, _} = Transform.Body.validate(body("json_merge", %{"value" => "[1]"}))
-      assert {:error, _} = Transform.Body.validate(body("json_rename", %{"field" => "a"}))
+
+      assert {:error, "json_rename needs a new field"} =
+               Transform.Body.validate(body("json_rename", %{"field" => "a"}))
+
       assert {:error, _} = Transform.Body.validate(body("json_rename", %{"to" => "a"}))
       assert {:error, _} = Transform.Body.validate(body("xml_set", %{}))
     end

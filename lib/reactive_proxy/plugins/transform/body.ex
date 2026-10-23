@@ -153,7 +153,7 @@ defmodule ReactiveProxy.Plugins.Transform.Body do
   defp validate_action("json_rename", t) do
     cond do
       JsonPath.segments(Map.get(t, "field")) == [] -> {:error, "json_rename needs a field"}
-      JsonPath.segments(Map.get(t, "to")) == [] -> {:error, "json_rename needs a to"}
+      JsonPath.segments(Map.get(t, "to")) == [] -> {:error, "json_rename needs a new field"}
       true -> :ok
     end
   end
