@@ -32,13 +32,23 @@ defmodule ReactiveProxyWeb.PipelinesLive.StoresTab do
   with `ReactiveProxyWeb.PipelineWriteAccess` (tenant admin or licensed
   super admin), and the StoreConfig writes also carry the user as the
   actor for the resource's policies. Private stores of cache containers
-  are listed read-only with their counters.
+  are listed read-only with their counters, each under its pipeline's name
+  (one read of the tenant's pipelines by id, as the user, for all rows)
+  linked to the pipeline's editor (`PipelineExecutionComponents.pipeline_edit_path/4`,
+  with the parent's `return_to`), the version after it and the id as the
+  tooltip. A pipeline deleted since shows the name its versions last
+  recorded (`Pipelines.DeletedNames.last_names/2`) with "(deleted)" and no
+  link; one with neither shows its id.
   """
   use ReactiveProxyWeb, :live_component
 
   require Logger
 
+  require Ash.Query
+
   alias ReactiveProxy.InstanceIdentity
+  alias ReactiveProxy.Pipelines.DeletedNames
+  alias ReactiveProxy.Pipelines.Pipeline
   alias ReactiveProxy.Pipelines.Store
   alias ReactiveProxy.Pipelines.Store.Limits
   alias ReactiveProxy.Pipelines.StoreConfig
@@ -87,6 +97,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.StoresTab do
       |> assign(:write_access, access)
       |> assign(:can_write, PipelineWriteAccess.granted?(access))
       |> assign(:tenant_id, assigns.tenant_id)
+      |> assign(:return_to, Map.get(assigns, :return_to))
 
     socket =
       if tenant_changed?,
@@ -450,10 +461,55 @@ defmodule ReactiveProxyWeb.PipelinesLive.StoresTab do
         }
       end
 
+    private = put_pipeline_names(private, tenant_id, user)
+
     socket
     |> assign(:tenant_stats, Map.merge(@empty_stats, Store.tenant_stats(tenant_id)))
     |> assign(:stores, stores)
     |> assign(:private_stores, private)
+  end
+
+  # Each cache container's pipeline, by name: `pipeline_name` is
+  # `{:live, name}`, `{:deleted, name}` or nil (neither readable nor named
+  # by a version). One read of the live pipelines, one of the versions of
+  # the rest.
+  defp put_pipeline_names([], _tenant_id, _user), do: []
+
+  defp put_pipeline_names(private, tenant_id, user) do
+    ids = private |> Enum.map(& &1.pipeline_id) |> Enum.uniq()
+    live = live_pipeline_names(ids, tenant_id, user)
+    deleted = DeletedNames.last_names(Enum.reject(ids, &Map.has_key?(live, &1)), tenant_id)
+
+    Enum.map(private, fn store ->
+      name =
+        case {Map.fetch(live, store.pipeline_id), Map.fetch(deleted, store.pipeline_id)} do
+          {{:ok, name}, _} -> {:live, name}
+          {:error, {:ok, name}} -> {:deleted, name}
+          {:error, :error} -> nil
+        end
+
+      Map.put(store, :pipeline_name, name)
+    end)
+  end
+
+  defp live_pipeline_names(ids, tenant_id, user) do
+    query =
+      Pipeline
+      |> Ash.Query.filter(id in ^ids)
+      |> Ash.Query.select([:id, :name])
+
+    case Ash.read(query, actor: user, tenant: tenant_id) do
+      {:ok, pipelines} ->
+        Map.new(pipelines, &{&1.id, &1.name})
+
+      {:error, error} ->
+        Logger.error(
+          "StoresTab could not read the pipelines of #{length(ids)} cache containers in " <>
+            "tenant #{tenant_id}: #{inspect(error)}"
+        )
+
+        %{}
+    end
   end
 
   defp configs(tenant_id, user) do

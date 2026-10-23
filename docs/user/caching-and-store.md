@@ -357,8 +357,11 @@ The [**Stores**](app:/pipelines?pipelines_tab=stores) tab of the
 Pipelines page lists the tenant's stores on the instance that serves the
 page: entries, memory, evictions, hits and misses per store, and the
 tenant's totals. Cache containers with entries of their own are listed
-apart, by the pipeline's id and version and the container's id, with
-their bypasses and the bytes their bodies take on disk; they are shown,
+apart, by the pipeline's name (a link to its editor; the full id shows
+when you hover it), the pipeline's version and the container's id, with
+their bypasses and the bytes their bodies take on disk. A pipeline
+deleted since shows the name it last had with "(deleted)", and one whose
+name is not known shows its id. These containers are shown,
 not opened or cleared (a save that changes the pipeline's steps empties
 them). For a named store an admin can look
 up a key, delete one, clear the store, and set its lifetime, limits,
