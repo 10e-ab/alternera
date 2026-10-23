@@ -266,7 +266,20 @@ defmodule ReactiveProxy.Observatory.TestWorkerEnvTest do
 
       assert {~c"PROXY_HOST", ~c"10.0.0.1"} in env
       # unsets come first so a provided pair can never be clobbered
-      assert List.last(env) == {~c"PROXY_HOST", ~c"10.0.0.1"}
+      index = fn entry -> Enum.find_index(env, &(&1 == entry)) end
+      assert index.({~c"ROOTDIR", false}) < index.({~c"PROXY_HOST", ~c"10.0.0.1"})
+    end
+
+    test "pins the runner's stdio to UTF-8, last, on top of a run's own ERL_AFLAGS" do
+      flag = ~c"-kernel standard_io_encoding unicode"
+
+      assert {~c"ERL_AFLAGS", flags} = List.last(TestWorker.sanitized_port_env([]))
+      assert :string.find(flags, flag) != :nomatch
+
+      env = TestWorker.sanitized_port_env([{"ERL_AFLAGS", "+S 2"}])
+
+      assert List.last(env) == {~c"ERL_AFLAGS", ~c"+S 2 " ++ flag}
+      assert Enum.count(env, &match?({~c"ERL_AFLAGS", _}, &1)) == 1
     end
   end
 

@@ -748,7 +748,8 @@ endif::[]
   viewer sees the output stop while the run goes on, which is why the cap
   sits well above the system suite's log (about 1.1 MB at 3,000 tests).
   The port env carries `ERL_AFLAGS="-kernel standard_io_encoding unicode"`
-  (appended to an inherited `ERL_AFLAGS`): a BEAM takes its standard-output
+  as its last entry, appended to the run's own `ERL_AFLAGS` or else the
+  inherited one: a BEAM takes its standard-output
   encoding from the locale, and under a port with no `LANG` or `LC_*` it
   takes latin1, so the load runner's spread lines (`± … µs`) arrived as
   the lone bytes `0xB1` and `0xB5`. Whatever still arrives invalid is

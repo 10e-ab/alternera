@@ -2654,8 +2654,8 @@ defmodule ReactiveProxy.Observatory.TestWorker do
             inspect(error)
         )
 
-        TestRun.complete(
-          run_id,
+        run_id
+        |> TestRun.complete(
           %{
             status: :error,
             finished_at: Map.get(params, :finished_at) || DateTime.utc_now(),
@@ -2665,7 +2665,21 @@ defmodule ReactiveProxy.Observatory.TestWorker do
           },
           opts
         )
+        |> log_fallback_failure(run_id)
     end
+  end
+
+  # The run is now stranded at :running until StuckRunCleanupWorker's
+  # timeout, and nothing else will say so.
+  defp log_fallback_failure({:ok, run}, _run_id), do: {:ok, run}
+
+  defp log_fallback_failure({:error, error}, run_id) do
+    Logger.error(
+      "Observatory: could not close run #{run_id} as error either; it stays :running " <>
+        "until StuckRunCleanupWorker fails it: #{inspect(error)}"
+    )
+
+    {:error, error}
   end
 
   defp log_ash_error({:ok, result}, _context), do: {:ok, result}
@@ -2875,12 +2889,14 @@ defmodule ReactiveProxy.Observatory.TestWorker do
   def sanitized_port_env(env) do
     unsets = Enum.map(@scrubbed_env_vars, fn var -> {String.to_charlist(var), false} end)
 
+    {erl_aflags, env} = Enum.split_with(env, fn {k, _v} -> k == "ERL_AFLAGS" end)
+
     sets =
       Enum.map(env, fn {k, v} ->
         {String.to_charlist(k), String.to_charlist(v)}
       end)
 
-    unsets ++ path_override() ++ [unicode_stdio_flags()] ++ sets
+    unsets ++ path_override() ++ sets ++ [unicode_stdio_flags(erl_aflags)]
   end
 
   # A BEAM picks its standard-output encoding from the locale, and under a
@@ -2888,13 +2904,20 @@ defmodule ReactiveProxy.Observatory.TestWorker do
   # (`51783.0 ± 397.8 (CV 0.8%)`, `987.0 ± 162.1 µs`) then reach us as the
   # lone bytes 0xB1 and 0xB5, which are not UTF-8 and which Postgres refuses
   # in `raw_output`. `standard_io_encoding` pins every runner BEAM to UTF-8
-  # whatever locale the host has (or lacks). Appended to an inherited
-  # ERL_AFLAGS rather than replacing it.
+  # whatever locale the host has (or lacks). Appended to the run's own
+  # ERL_AFLAGS, else to the inherited one, rather than replacing it, and
+  # placed last so no other entry can override it.
   @unicode_stdio_flag "-kernel standard_io_encoding unicode"
 
-  defp unicode_stdio_flags do
+  defp unicode_stdio_flags(run_erl_aflags) do
+    base =
+      case List.last(run_erl_aflags) do
+        {_key, value} -> value
+        nil -> System.get_env("ERL_AFLAGS")
+      end
+
     flags =
-      case System.get_env("ERL_AFLAGS") do
+      case base do
         nil -> @unicode_stdio_flag
         "" -> @unicode_stdio_flag
         inherited -> inherited <> " " <> @unicode_stdio_flag
