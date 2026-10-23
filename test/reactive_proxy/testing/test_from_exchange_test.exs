@@ -470,6 +470,12 @@ defmodule ReactiveProxy.Testing.TestFromExchangeTest do
              }
     end
 
+    test "labels a URL without a path as /" do
+      assert TestFromExchange.default_labels(exchange(%{url: "https://api.example.com"}), nil)[
+               "path"
+             ] == "/"
+    end
+
     test "labels the sequence position, whatever the header's casing" do
       labels =
         exchange(%{request_headers: %{"reactive-proxy-test-seq" => "3"}})

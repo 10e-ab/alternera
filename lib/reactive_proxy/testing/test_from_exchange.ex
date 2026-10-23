@@ -188,7 +188,8 @@ defmodule ReactiveProxy.Testing.TestFromExchange do
 
   The five `AutoMockCreator` attaches in auto mode — the host, the path
   (without its query, which would make a label per call and could carry a
-  value the tenant masks), the method, the test id and the call's
+  value the tenant masks; `/` for a URL without one, as the path condition
+  reads it), the method, the test id and the call's
   `REACTIVE-PROXY-TEST-SEQ` — so a mock created by hand
   from the monitor lands in the same labels tree and answers the same label
   filters as one the proxy created from a control header. Shared with that
@@ -207,7 +208,7 @@ defmodule ReactiveProxy.Testing.TestFromExchange do
 
     %{
       "host" => uri.host,
-      "path" => uri.path,
+      "path" => if(uri.path in [nil, ""], do: "/", else: uri.path),
       "method" => exchange.method,
       "test-id" => test_id,
       "test-seq" => HeaderUtils.get_header_case_insensitive(exchange.request_headers, @seq_header)
