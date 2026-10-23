@@ -1723,7 +1723,8 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
                     PipelineExecutionComponents.pipeline_edit_path(
                       pipeline_info.id,
                       Map.get(pipeline_info, :tenant_id),
-                      @return_to
+                      @return_to,
+                      @exchange.id
                     )
                   }
                   data-return-to-current

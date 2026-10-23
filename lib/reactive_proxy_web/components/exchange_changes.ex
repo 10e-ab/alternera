@@ -34,6 +34,13 @@ defmodule ReactiveProxyWeb.Components.ExchangeChanges do
       its rows then come from the header transformations the steps'
       response phase applied (`summary.steps[].response`), with the value
       as returned;
+    * **who answered** — when the response is not the upstream's as it
+      came back, a line above its diff says who made it: a response
+      cache's hit or a pipeline's own answer (`http_exchanges.answered_by`,
+      the step from the executions' stop), or the proxy's error answer to
+      a pipeline failure nothing answered (an error stop on the executions,
+      the exchange answered rather than cut off). Such a response counts as
+      changed even with no header or body row: no upstream sent it;
     * **bodies** — the body as sent (the exchange's own body columns, read
       by `Proxy.RecordedBody`) against the body after the pipelines
       (`rewritten_bodies`, `Proxy.RewrittenBodies`). A body the pipelines
@@ -61,6 +68,7 @@ defmodule ReactiveProxyWeb.Components.ExchangeChanges do
   require Logger
 
   alias ReactiveProxy.DataMasker
+  alias ReactiveProxy.Pipelines.DeletedNames
   alias ReactiveProxy.Proxy.HttpExchange
   alias ReactiveProxy.Proxy.OriginalRequest
   alias ReactiveProxy.Proxy.OriginalResponse
@@ -471,11 +479,85 @@ defmodule ReactiveProxyWeb.Components.ExchangeChanges do
 
         %{
           recorded?: true,
+          answered: answered(exchange, executions),
           header_rows: header_rows,
           original_kept?: original_kept?,
           body: body_change(exchange, :response, executions, shown)
         }
     end
+  end
+
+  # Who made the response the client got when it is not the upstream's as
+  # it came back, or nil: a response cache's hit (`answered_by: "cache"`),
+  # a pipeline's own answer, a Respond or an On error that answered
+  # (`answered_by: "pipeline"`, the step from the executions' stop), or the
+  # proxy's error answer to a pipeline failure nothing answered (an error
+  # stop, with the exchange answered rather than cut off: a failure after
+  # the response head closed the connection or reset the stream, and its
+  # termination says so). Without it the panel would read "No changes" for
+  # a response no upstream sent.
+  defp answered(exchange, executions) do
+    stop = stop(executions)
+
+    case Map.get(exchange, :answered_by) do
+      "cache" ->
+        %{by: :cache}
+
+      "pipeline" ->
+        answered_by = detail(stop, :answered_by) || %{}
+        pipeline_id = detail(answered_by, :pipeline_id)
+
+        %{
+          by: :pipeline,
+          pipeline: pipeline_name(executions, pipeline_id),
+          step_id: detail(answered_by, :step_id),
+          upstream: Map.get(exchange, :upstream)
+        }
+
+      _none ->
+        error_answer(exchange, detail(stop, :error))
+    end
+  end
+
+  defp error_answer(exchange, %{} = error) do
+    if is_nil(Map.get(exchange, :termination)) and is_integer(Map.get(exchange, :status_code)) do
+      step = detail(error, :step) || %{}
+
+      %{
+        by: :error_answer,
+        status: exchange.status_code,
+        type: detail(error, :type),
+        step_id: detail(error, :step_id),
+        pipeline: detail(step, :pipeline_name)
+      }
+    end
+  end
+
+  defp error_answer(_exchange, _error), do: nil
+
+  # The stop the executions recorded (`Pipelines.StepOutcomes.record_stop/2`):
+  # each execution of the exchange carries the same one.
+  defp stop(executions) do
+    Enum.find_value(executions, %{}, fn execution ->
+      summary = Map.get(execution, :summary) || %{}
+      if detail(summary, :answered_by) || detail(summary, :error), do: summary
+    end)
+  end
+
+  # The pipeline's name when its execution carries the pipeline loaded, or
+  # the name it last had when it was deleted since (`DeletedNames`); else
+  # nil.
+  defp pipeline_name(_executions, nil), do: nil
+
+  defp pipeline_name(executions, pipeline_id) do
+    Enum.find_value(executions, fn execution ->
+      if Map.get(execution, :pipeline_id) == pipeline_id do
+        case Map.get(execution, :pipeline) do
+          %{name: name} when is_binary(name) -> name
+          _ -> DeletedNames.deleted_name(execution)
+        end
+      end
+    end)
   end
 
   # What the steps' response phase did to each header, last step wins, as
@@ -1046,16 +1128,29 @@ defmodule ReactiveProxyWeb.Components.ExchangeChanges do
   end
 
   defp response_changes(assigns) do
+    answered = Map.get(assigns.response, :answered)
+
     assigns =
-      assign(
-        assigns,
+      assigns
+      |> assign(:answered, answered)
+      |> assign(
         :changed?,
-        assigns.response.header_rows != [] or body_changed?(assigns.response.body)
+        not is_nil(answered) or assigns.response.header_rows != [] or
+          body_changed?(assigns.response.body)
       )
 
     ~H"""
     <div id={@id} data-changed={to_string(@changed?)} class={panel_class()}>
       <h5 class={BeforeAfterComponents.heading_class()}>Response</h5>
+
+      <p
+        :if={@answered}
+        id={"#{@id}-answered"}
+        data-answered-by={@answered.by}
+        class="text-xs text-gray-700 dark:text-gray-200"
+      >
+        {answered_text(@answered)}
+      </p>
 
       <div :if={@response.header_rows != []}>
         <BeforeAfterComponents.header_diff
@@ -1086,6 +1181,37 @@ defmodule ReactiveProxyWeb.Components.ExchangeChanges do
     </div>
     """
   end
+
+  # The sentence above the response's diff saying who made it.
+  defp answered_text(%{by: :cache}),
+    do: "Answered from the response cache: the upstream was not called."
+
+  defp answered_text(%{by: :pipeline} = answered) do
+    upstream =
+      case answered.upstream do
+        "not_called" -> ", without calling the upstream"
+        "replaced" -> ", in place of the upstream's response"
+        _other -> ""
+      end
+
+    "Answered by #{step_name(answered)}#{upstream}."
+  end
+
+  defp answered_text(%{by: :error_answer} = answered) do
+    failure = if answered.type, do: " failed with #{answered.type}", else: " failed"
+
+    "Answered by the proxy with the pipeline error answer (#{answered.status}): " <>
+      "#{step_name(answered)}#{failure} and nothing answered it."
+  end
+
+  defp step_name(%{step_id: step_id, pipeline: pipeline}) when is_binary(step_id) do
+    if is_binary(pipeline),
+      do: "step #{step_id} of #{pipeline}",
+      else: "step #{step_id}"
+  end
+
+  defp step_name(%{pipeline: pipeline}) when is_binary(pipeline), do: pipeline
+  defp step_name(_answered), do: "a pipeline"
 
   attr :id, :string, required: true
   attr :old, :string, required: true

@@ -143,10 +143,13 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
 
   @doc """
   "Preview against": one segment per exchange the preview can run against,
-  `%{kind: :source | :last, exchange_id: id, at: DateTime.t() | nil}`, the
-  linked exchange with its time in the viewer's timezone, the last match
-  with how long ago it ran (the full time as its tooltip). A click sends
-  `set_preview_source` with `source` ("source" or "last") to `target`.
+  `%{kind: :opened | :source | :last, exchange_id: id, at: DateTime.t() | nil}`
+  (a linked-exchange option with `disabled: true` and no id when nothing is
+  linked: greyed, not clickable, labelled "Linked exchange · none"),
+  the exchange the editor was opened from and the linked exchange with their
+  time in the viewer's timezone, the last match with how long ago it ran
+  (the full time as its tooltip). A click sends `set_preview_source` with
+  `source` ("opened", "source" or "last") to `target`.
   """
   attr :options, :list, required: true
   attr :selected, :atom, default: nil
@@ -175,19 +178,25 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
           :for={option <- @options}
           type="button"
           id={"pipeline-preview-option-#{option.kind}"}
-          phx-click="set_preview_source"
+          phx-click={if(!disabled?(option), do: "set_preview_source")}
           phx-value-source={option.kind}
           phx-target={@target}
-          aria-pressed={to_string(option.kind == @selected)}
+          disabled={disabled?(option)}
+          aria-pressed={to_string(option.kind == @selected and not disabled?(option))}
           data-exchange-id={option.exchange_id}
-          title={option.at && LastMatch.absolute_time(option.at, @current_user)}
+          title={option_title(option, @current_user)}
           class={[
             "px-2 py-1 font-medium transition-colors border-gray-300 dark:border-gray-600 [&:not(:first-child)]:border-l",
-            if(option.kind == @selected,
-              do: "bg-blue-600 text-white",
-              else:
+            cond do
+              disabled?(option) ->
+                "bg-gray-50 text-gray-400 cursor-not-allowed dark:bg-gray-800/60 dark:text-gray-500"
+
+              option.kind == @selected ->
+                "bg-blue-600 text-white"
+
+              true ->
                 "bg-white text-gray-700 hover:bg-gray-100 dark:bg-gray-800 dark:text-gray-200 dark:hover:bg-gray-700"
-            )
+            end
           ]}
         >
           {option_label(option, @copy_at, @current_user)}
@@ -196,6 +205,22 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
     </div>
     """
   end
+
+  defp disabled?(option), do: Map.get(option, :disabled, false)
+
+  defp option_title(%{disabled: true, kind: :source}, _user),
+    do: "No exchange linked: link one in the Linked Exchange box"
+
+  defp option_title(%{at: %DateTime{} = at}, user), do: LastMatch.absolute_time(at, user)
+  defp option_title(_option, _user), do: nil
+
+  defp option_label(%{kind: :source, disabled: true}, _copy_at, _user),
+    do: "Linked exchange · none"
+
+  defp option_label(%{kind: :opened, at: nil}, _copy_at, _user), do: "This exchange"
+
+  defp option_label(%{kind: :opened, at: at}, _copy_at, user),
+    do: "This exchange · #{LastMatch.absolute_time(at, user)}"
 
   defp option_label(%{kind: :source}, %DateTime{} = copy_at, user),
     do: "Linked exchange · copy from #{LastMatch.absolute_time(copy_at, user)}"

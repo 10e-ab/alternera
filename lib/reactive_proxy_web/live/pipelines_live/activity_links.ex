@@ -21,7 +21,14 @@ defmodule ReactiveProxyWeb.PipelinesLive.ActivityLinks do
   viewer in the tenant, so the resources' read policies decide what is
   visible.
 
-  The last match is `PipelinesLive.LastMatch.fetch/3`.
+  The last match is `PipelinesLive.LastMatch.fetch/3`. The editor reads it
+  itself and passes it in (`editor_last_match`: the editor's `last_match`,
+  nil until the editor connects), so the header and the editor's "Preview
+  against" selector show the same match; the component then only checks
+  whether its exchange is still stored, again when the match changes. With
+  `refresh_target` (the editor, the only page that passes it), a button
+  after the line (`pipeline-last-match-refresh`) sends
+  `refresh_last_match` there, which reads it again.
   """
 
   use ReactiveProxyWeb, :live_component
@@ -38,7 +45,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.ActivityLinks do
      |> assign(:loaded_key, nil)
      |> assign(:copy_at, nil)
      |> assign(:source, nil)
-     |> assign(:last_match, nil)}
+     |> assign(:last_match, nil)
+     |> assign(:refresh_target, nil)}
   end
 
   @impl true
@@ -53,14 +61,16 @@ defmodule ReactiveProxyWeb.PipelinesLive.ActivityLinks do
           :source_exchange_id,
           :copy_at,
           :tenant_id,
-          :current_user
+          :current_user,
+          :refresh_target
         ])
       )
 
     %{pipeline_id: pipeline_id, source_exchange_id: source_id, tenant_id: tenant_id} =
       socket.assigns
 
-    key = {pipeline_id, source_id, tenant_id}
+    given = Map.fetch(assigns, :editor_last_match)
+    key = {pipeline_id, source_id, tenant_id, given}
 
     # A stream row is re-inserted on every toggle; the component survives it
     # and keeps what it read rather than querying again.
@@ -69,11 +79,17 @@ defmodule ReactiveProxyWeb.PipelinesLive.ActivityLinks do
        socket
        |> assign(:loaded_key, key)
        |> assign(:source, load_source(socket.assigns))
-       |> assign(:last_match, load_last_match(socket.assigns))}
+       |> assign(:last_match, last_match(socket.assigns, given))}
     else
       {:ok, socket}
     end
   end
+
+  # The editor's own last match when it passes one (nil: not read yet),
+  # else read here.
+  defp last_match(assigns, :error), do: load_last_match(assigns)
+  defp last_match(_assigns, {:ok, nil}), do: nil
+  defp last_match(assigns, {:ok, given}), do: with_exchange_state(assigns, given)
 
   # nil (no source) | {:stored, id} | {:gone, id} | :error
   defp load_source(%{source_exchange_id: nil}), do: nil
@@ -88,14 +104,13 @@ defmodule ReactiveProxyWeb.PipelinesLive.ActivityLinks do
 
   # :none | {:ok, %{at: DateTime.t(), exchange_id: id | nil, exchange: state}} | :error
   defp load_last_match(%{pipeline_id: pipeline_id, tenant_id: tenant_id} = assigns) do
-    case LastMatch.fetch(pipeline_id, assigns.current_user, tenant_id) do
-      {:ok, match} ->
-        {:ok, Map.put(match, :exchange, last_match_exchange_state(assigns, match.exchange_id))}
-
-      other ->
-        other
-    end
+    with_exchange_state(assigns, LastMatch.fetch(pipeline_id, assigns.current_user, tenant_id))
   end
+
+  defp with_exchange_state(assigns, {:ok, match}),
+    do: {:ok, Map.put(match, :exchange, last_match_exchange_state(assigns, match.exchange_id))}
+
+  defp with_exchange_state(_assigns, other), do: other
 
   defp last_match_exchange_state(_assigns, nil), do: :none
 
@@ -200,6 +215,18 @@ defmodule ReactiveProxyWeb.PipelinesLive.ActivityLinks do
           name="hero-information-circle"
           class="w-3.5 h-3.5 ml-0.5 align-text-bottom text-gray-400 dark:text-gray-500"
         />
+        <button
+          :if={@refresh_target}
+          type="button"
+          id="pipeline-last-match-refresh"
+          phx-click="refresh_last_match"
+          phx-target={@refresh_target}
+          title="Look up the last match again"
+          aria-label="Look up the last match again"
+          class="ml-1 inline-flex items-center p-0.5 align-text-bottom rounded text-gray-500 hover:text-gray-700 hover:bg-gray-100 dark:text-gray-400 dark:hover:text-gray-200 dark:hover:bg-gray-700"
+        >
+          <.icon name="hero-arrow-path" class="w-3.5 h-3.5" />
+        </button>
       </div>
     </div>
     """

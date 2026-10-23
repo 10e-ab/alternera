@@ -136,7 +136,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorPreviewSourceTest do
       assert previewed?(view, "/linked")
     end
 
-    test "with no linked exchange, only the last match is offered, and is the default",
+    test "with no linked exchange, the linked option is listed disabled and the last match is the default",
          %{conn: conn, tenant: tenant} do
       matched = exchange(tenant, "/matched")
       pipeline = pipeline(tenant)
@@ -144,7 +144,17 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorPreviewSourceTest do
 
       view = edit(conn, pipeline)
 
-      refute has_element?(view, "#pipeline-preview-option-source")
+      assert has_element?(
+               view,
+               "#pipeline-preview-option-source[disabled][aria-pressed='false']",
+               "Linked exchange · none"
+             )
+
+      assert has_element?(
+               view,
+               "#pipeline-preview-option-source[title='No exchange linked: link one in the Linked Exchange box']"
+             )
+
       assert selected?(view, "last")
       assert previewed?(view, "/matched")
     end
@@ -221,6 +231,20 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorPreviewSourceTest do
     test "the URL's choice is kept on a reload", %{conn: conn, pipeline: pipeline} do
       view = edit(conn, pipeline, "?preview=last")
 
+      assert selected?(view, "last")
+      assert previewed?(view, "/matched")
+    end
+
+    test "preview=source without a link falls back to the last match",
+         %{conn: conn, tenant: tenant} do
+      matched = exchange(tenant, "/matched")
+      pipeline = pipeline(tenant)
+      execution(tenant, pipeline, matched, 30)
+
+      view = edit(conn, pipeline, "?preview=source")
+
+      assert has_element?(view, "#pipeline-preview-option-source[disabled]")
+      refute selected?(view, "source")
       assert selected?(view, "last")
       assert previewed?(view, "/matched")
     end

@@ -767,7 +767,12 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
           <.details_field :if={loaded?(@execution.pipeline)} label="Pipeline Name">
             <.link
               navigate={
-                pipeline_edit_path(@execution.pipeline.id, @execution.pipeline.tenant_id, @return_to)
+                pipeline_edit_path(
+                  @execution.pipeline.id,
+                  @execution.pipeline.tenant_id,
+                  @return_to,
+                  @execution.exchange_id
+                )
               }
               data-return-to-current
               class="text-sm font-medium text-blue-600 dark:text-blue-400 hover:text-blue-800 dark:hover:text-blue-300 hover:underline"
@@ -1037,7 +1042,12 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
       <.link
         :if={loaded?(@execution.pipeline)}
         navigate={
-          pipeline_edit_path(@execution.pipeline.id, @execution.pipeline.tenant_id, @return_to)
+          pipeline_edit_path(
+            @execution.pipeline.id,
+            @execution.pipeline.tenant_id,
+            @return_to,
+            @execution.exchange_id
+          )
         }
         data-return-to-current
         data-no-expand
@@ -1301,7 +1311,12 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
           :if={loaded?(@execution.pipeline)}
           id={"pipeline-execution-card-#{@execution.id}-edit"}
           navigate={
-            pipeline_edit_path(@execution.pipeline.id, @execution.pipeline.tenant_id, @return_to)
+            pipeline_edit_path(
+              @execution.pipeline.id,
+              @execution.pipeline.tenant_id,
+              @return_to,
+              @execution.exchange_id
+            )
           }
           data-return-to-current
           title="Edit pipeline"
@@ -3221,10 +3236,16 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
   `tenant_id` before it loads the pipeline, instead of finding nothing and
   falling back to the list. Used by every Edit Pipeline link of an execution,
   the executions modals' footers included.
+
+  `exchange_id` is the exchange the link was clicked from (the execution's
+  `exchange_id`, or the expanded exchange row's id). It travels as
+  `exchange=<id>`: the editor offers it as the **This exchange** preview
+  target and as a one-click "Link it" in its Linked Exchange box, without
+  changing the pipeline's linked exchange on its own.
   """
-  def pipeline_edit_path(pipeline_id, tenant_id, return_to) do
+  def pipeline_edit_path(pipeline_id, tenant_id, return_to, exchange_id \\ nil) do
     query =
-      [{"tenant_id", tenant_id}, {"return_to", return_to}]
+      [{"tenant_id", tenant_id}, {"exchange", exchange_id}, {"return_to", return_to}]
       |> Enum.filter(fn {_key, value} -> is_binary(value) and value != "" end)
 
     case query do

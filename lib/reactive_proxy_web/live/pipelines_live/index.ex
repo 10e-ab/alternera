@@ -150,6 +150,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
       |> assign(:editor_close_warning, false)
       |> assign(:editor_watching, false)
       |> assign(:editor_preview, nil)
+      |> assign(:editor_opened_exchange, nil)
       |> assign(:editor_reveal_step, nil)
       |> assign(:show_test, false)
       |> assign(:compilation_status, nil)
@@ -566,6 +567,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
        ) do
     socket
     |> assign(:editor_preview, editor_preview_param(params))
+    |> assign(:editor_opened_exchange, editor_exchange_param(params))
     |> assign(:return_to, Map.get(params, "return_to"))
   end
 
@@ -574,6 +576,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
 
     socket
     |> assign(:editor_preview, editor_preview_param(params))
+    |> assign(:editor_opened_exchange, editor_exchange_param(params))
     |> assign(:editor_reveal_step, nil)
     |> assign(
       :page_title,
@@ -615,6 +618,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
 
     socket
     |> assign(:editor_preview, nil)
+    |> assign(:editor_opened_exchange, nil)
     |> assign(:editor_reveal_step, nil)
     |> assign(:page_title, "New Pipeline")
     |> assign(:selected_pipeline, pipeline)
@@ -636,6 +640,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
     |> assign(:page_title, "Pipelines")
     |> assign(:selected_pipeline, nil)
     |> assign(:show_editor, false)
+    |> assign(:editor_opened_exchange, nil)
     |> assign(:editor_reveal_step, nil)
     |> assign(:editor_dirty, false)
     |> assign(:editor_close_warning, false)
@@ -1913,15 +1918,20 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
   end
 
   # The editor's preview selector: the choice goes into the URL, so a reload
-  # keeps it; `handle_params` hands it back to the editor.
+  # keeps it; `handle_params` hands it back to the editor. The exchange the
+  # editor was opened from (`exchange=`) is not in `current_uri` (it belongs
+  # to the open editor), so it is put back, or a reload would lose it.
   def handle_info({:pipeline_editor_preview, choice}, socket)
-      when choice in ["source", "last"] do
+      when choice in ["opened", "source", "last"] do
     case socket.assigns do
       %{live_action: :edit, selected_pipeline: %{id: id}} when is_binary(id) ->
-        path = editor_path(socket.assigns.current_uri, "/pipelines/#{id}/edit")
+        path =
+          socket.assigns.current_uri
+          |> editor_path("/pipelines/#{id}/edit")
+          |> maybe_put_query_param("exchange", socket.assigns.editor_opened_exchange)
+          |> put_query_param("preview", choice)
 
-        {:noreply,
-         push_patch(socket, to: put_query_param(path, "preview", choice), replace: true)}
+        {:noreply, push_patch(socket, to: path, replace: true)}
 
       _ ->
         Logger.warning("PipelinesLive ignored a preview choice: no saved pipeline is open")
@@ -4804,22 +4814,40 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
     """
   end
 
-  # The editor's preview selector (`preview=source|last`): anything else
-  # is ignored, and the editor falls back to its default.
-  defp editor_preview_param(%{"preview" => choice}) when choice in ["source", "last"],
-    do: choice
+  # The editor's preview selector (`preview=opened|source|last`): anything
+  # else is ignored, and the editor falls back to its default.
+  defp editor_preview_param(%{"preview" => choice})
+       when choice in ["opened", "source", "last"],
+       do: choice
 
   defp editor_preview_param(_params), do: nil
+
+  # The exchange an Edit Pipeline link was clicked from (`exchange=<id>`,
+  # `PipelineExecutionComponents.pipeline_edit_path/4`). Only a UUID gets
+  # through; the editor checks it is readable in the tab's tenant.
+  defp editor_exchange_param(%{"exchange" => raw}) when is_binary(raw) and raw != "" do
+    case Ecto.UUID.cast(String.trim(raw)) do
+      {:ok, exchange_id} ->
+        exchange_id
+
+      :error ->
+        Logger.warning("PipelinesLive ignored exchange=#{inspect(raw)}: not an exchange id")
+        nil
+    end
+  end
+
+  defp editor_exchange_param(_params), do: nil
 
   # Build current URI to preserve query params from other pages
   defp build_pipelines_uri(params) do
     # Filter out params that are used for routing (like "id" for edit action)
-    # and keep other params like filters from other pages; `preview` and
-    # `step` belong to the open editor, not to the list the editor returns to.
+    # and keep other params like filters from other pages; `preview`, `step`
+    # and `exchange` belong to the open editor, not to the list the editor
+    # returns to.
     # Note: Exclude lists and maps as URI.encode_query doesn't support them
     query_params =
       params
-      |> Map.drop(["id", "preview", "step"])
+      |> Map.drop(["id", "preview", "step", "exchange"])
       |> Enum.filter(fn
         {_key, value} when is_map(value) -> false
         {_key, list} when is_list(list) -> false
@@ -4848,6 +4876,9 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
       _ -> path
     end
   end
+
+  defp maybe_put_query_param(path, _key, nil), do: path
+  defp maybe_put_query_param(path, key, value), do: put_query_param(path, key, value)
 
   defp put_query_param(path, key, value) do
     case String.split(path, "?", parts: 2) do

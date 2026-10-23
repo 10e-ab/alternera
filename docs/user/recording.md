@@ -396,7 +396,8 @@ spins until the response arrives.
   **Show** beside the time opens every
   pipeline execution for the exchange. Each pipeline is listed by name,
   in the order it ran, with its id, **Show** (the pipelines list
-  filtered to it, its row open) and **Edit** (the pipeline editor). A
+  filtered to it, its row open) and **Edit** (the pipeline editor, which
+previews against this exchange: [**This exchange**](pipelines.md#previewing-against-the-recorded-exchange)). A
   pipeline deleted since keeps the name it last had, marked **deleted**,
   with no links. See [executions](pipelines.md#executions). **Outcome** says what a pipeline
   did to the upstream and whether its On error ran, naming the pipeline
@@ -487,7 +488,8 @@ outer pipelines can be folded away around the one you are reading.
 The answering card is marked **answered**, and **Details** on a card
 holds the pipeline's description, the execution ID and the pipeline ID.
 **Edit Pipeline** at the bottom of the window opens the innermost
-pipeline, the one that most often made the response. Beside the cards,
+pipeline, the one that most often made the response, previewing against
+this exchange; the cards' **Edit** links do the same. Beside the cards,
 below them on narrower screens, is
 [what the pipelines changed](#what-the-pipelines-changed).
 
@@ -533,7 +535,16 @@ opens:
   were kept, at most the first 64 KB of each body, and says so under the
   diff: a rewrite that changed the body's length moves where the cut
   falls, so the end of that diff marks the cuts, not a change. When the
-  body after it was not kept at all, the panel says so.
+  body after it was not kept at all, the panel says so;
+- who made the response, when no upstream sent it as it came back: a
+  line at the top of **Response** says it was answered from the
+  [response cache](caching-and-store.md#the-response-cache), by a
+  pipeline's step (a Respond, or an On error that answered) without
+  calling the upstream or in place of its response, or by the proxy with
+  the [pipeline error answer](pipelines.md#the-error-answer) because a
+  step failed and nothing answered it. Such a response is a change even
+  when no header or body row shows: the client did not get the
+  upstream's response.
 
 With several pipelines on one exchange this is their net effect.
 
@@ -542,8 +553,9 @@ even when the pipelines do not record executions, and on a row expanded
 the moment the exchange completes. The executions, when they are
 recorded, add why a body was not rewritten (a step that was skipped or
 failed); on an exchange recorded before `original_request` was kept they
-also give the URL before and after. An exchange whose pipelines changed
-nothing it records shows **No changes**.
+also give the URL before and after, and name the step that answered or
+failed. An exchange whose pipelines changed nothing it records shows
+**No changes**.
 
 Every value here is redacted and masked, for an Administrator too, and
 there is no **Show value** button: use the one in the exchange's own

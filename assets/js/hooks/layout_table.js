@@ -15,6 +15,8 @@
  *   width the others leave (the layout's `fill`, none when it is null;
  *   without a layout, the columns whose classes make them grow): its width
  *   (FILL_MIN unless sized) is its minimum and it grows into what is left.
+ *   Dragged narrower than that, it gives the room to the others, in
+ *   proportion, and they are stored widened, so it stays as dragged.
  *   Under `fit: "window"` (the default) the table fits the window: every
  *   column shrinks by one factor down to a floor (its header label, at most
  *   LABEL_CAP and at least COL_FLOOR; FILL_FLOOR for the fill); a drag
@@ -280,7 +282,32 @@ const LayoutTable = {
       total += width;
     });
 
-    return { widths, total, avail, exhausted };
+    // The fill column dragged narrower than the room it would fill: the room
+    // it gives up goes to the other columns, in proportion to their widths,
+    // so it stays as dragged. Without this it grew straight back into that
+    // room on the drop, and the column could only ever be made wider.
+    const fillDragged = this.shown.some(col => col.fill && isDragged(col));
+    let regrown = false;
+    if (fillDragged && total < avail) {
+      const others = this.shown.filter(col => !isDragged(col));
+      const othersTotal = others.reduce((sum, col) => sum + widths[col.key], 0);
+      if (othersTotal > 0) {
+        const factor = (avail - draggedWidth) / othersTotal;
+        let given = 0;
+        others.forEach((col, index) => {
+          // The last one takes what rounding leaves, so the row fits exactly.
+          const width = index === others.length - 1 ?
+            avail - draggedWidth - given :
+            Math.round(widths[col.key] * factor);
+          widths[col.key] = width;
+          given += width;
+        });
+        total = avail;
+        regrown = true;
+      }
+    }
+
+    return { widths, total, avail, exhausted, regrown };
   },
 
   // The widest `key` can be dragged to under "window": what the others
@@ -299,13 +326,14 @@ const LayoutTable = {
   // table fits, the widths on screen are stored for every column (the
   // others narrowed to make room; the fill column its minimum as drawn, the
   // room left over still its), so the table looks the same after the drop
-  // and scales as one on other windows. Otherwise only this column's width
-  // is stored.
+  // and scales as one on other windows. The same goes, under either fit,
+  // for the fill column dragged narrower: the others were widened into the
+  // room it gave up. Otherwise only this column's width is stored.
   commitWidth(key, px) {
     px = clampWidth(Math.min(px, this.maxDragWidth(key)));
-    const { widths, exhausted } = this.layoutWidths(this.desired, { key, px });
+    const { widths, exhausted, regrown } = this.layoutWidths(this.desired, { key, px });
 
-    if (this.fit() === 'window' && !exhausted) {
+    if ((this.fit() === 'window' && !exhausted) || regrown) {
       this.shown.forEach(col => {
         if (col.key !== key) this.desired[col.key] = clampWidth(widths[col.key]);
       });
