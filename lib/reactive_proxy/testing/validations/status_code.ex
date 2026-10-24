@@ -24,10 +24,6 @@ defmodule ReactiveProxy.Testing.Validations.StatusCode do
 
   @final 200..599
 
-  @doc "The statuses a mock may answer with."
-  @spec final_range() :: Range.t()
-  def final_range, do: @final
-
   @doc "Whether `status` is a final HTTP status a mock may answer with."
   @spec final?(term()) :: boolean()
   def final?(status), do: is_integer(status) and status in @final
