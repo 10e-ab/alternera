@@ -344,6 +344,92 @@ defmodule ReactiveProxyWeb.TestsEditorResponseScriptTest do
       assert has_element?(view, "#test-response-script-preview-body", "abc-123")
     end
 
+    test "a template path is filled with its parameters' names",
+         %{conn: conn, tenant: tenant} do
+      mock =
+        create_test(tenant, %{
+          response_script:
+            ~s|return json.encode(obj("id", req.path_params.id, "path", req.path))|,
+          conditions: %{
+            "0" => %{"type" => "method", "value" => "GET"},
+            "1" => %{"type" => "path", "pattern" => "/orders/{id}", "operator" => "template"}
+          }
+        })
+
+      {:ok, view, _html} = live(conn, "/tests/#{mock.id}/edit")
+
+      assert has_element?(view, "#test-response-script-preview-request", "/orders/id")
+      assert has_element?(view, "#test-response-script-preview-body", ~s("id": "id"))
+      assert has_element?(view, "#test-response-script-preview-body", ~s("path": "/orders/id"))
+    end
+
+    test "an equals_with_query path gives the path and its query",
+         %{conn: conn, tenant: tenant} do
+      mock =
+        create_test(tenant, %{
+          response_script: ~s|return "b=" .. req.query.b|,
+          conditions: %{
+            "0" => %{"type" => "method", "value" => "GET"},
+            "1" => %{
+              "type" => "path",
+              "pattern" => "/get?b=2&a=1",
+              "operator" => "equals_with_query"
+            }
+          }
+        })
+
+      {:ok, view, _html} = live(conn, "/tests/#{mock.id}/edit")
+
+      assert has_element?(view, "#test-response-script-preview-request", "/get?b=2&a=1")
+      assert has_element?(view, "#test-response-script-preview-body", "b=2")
+    end
+
+    test "a request_body condition gives the body", %{conn: conn, tenant: tenant} do
+      mock =
+        create_test(tenant, %{
+          response_script: ~s|return "len=" .. #req.body|,
+          conditions: %{
+            "0" => %{"type" => "method", "value" => "POST"},
+            "1" => %{"type" => "path", "pattern" => "/echo", "operator" => "equals"},
+            "2" => %{"type" => "request_body", "operator" => "contains", "value" => "needle"}
+          }
+        })
+
+      {:ok, view, _html} = live(conn, "/tests/#{mock.id}/edit")
+
+      assert has_element?(view, "#test-response-script-preview-body", "len=6")
+      assert has_element?(view, "#test-response-script-preview-request", "body 6 bytes")
+    end
+
+    test "a negated condition names nothing", %{conn: conn, tenant: tenant} do
+      mock =
+        create_test(tenant, %{
+          response_script: ~s|return req.path|,
+          conditions: %{
+            "0" => %{"type" => "method", "value" => "GET"},
+            "1" => %{
+              "type" => "path",
+              "pattern" => "/never",
+              "operator" => "equals",
+              "negate" => true
+            }
+          }
+        })
+
+      {:ok, view, _html} = live(conn, "/tests/#{mock.id}/edit")
+
+      refute has_element?(view, "#test-response-script-preview-request", "/never")
+    end
+
+    test "a request without a body condition has an empty body",
+         %{conn: conn, tenant: tenant} do
+      mock = create_test(tenant, %{response_script: ~s|return tostring(req.body == "")|})
+      {:ok, view, _html} = live(conn, "/tests/#{mock.id}/edit")
+
+      assert has_element?(view, "#test-response-script-preview-body", "true")
+      refute has_element?(view, "#test-response-script-preview-request", "body")
+    end
+
     test "running the preview leaves the test alone", %{conn: conn, tenant: tenant} do
       mock = create_test(tenant, %{response_script: ~s(return "saved")})
       {:ok, view, _html} = live(conn, "/tests/#{mock.id}/edit")
