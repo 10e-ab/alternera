@@ -5437,13 +5437,23 @@ failure surfacing to a catch or On error, `check_inner/3` against the
 own pipeline's `outer_fills`, which `Nesting.outer_fills/1` adds to its prepared
 map). The own pipeline runs again in that run, prepared without
 `run_step_id`, so nothing is played twice; only the outer pipelines'
-outcomes are kept. The result's `way_out` holds them per pipeline, inner
+outcomes are kept. Each outer pipeline runs with its own variables
+(spec 063 S3), as on traffic: `PreviewInputs`' `outer_vars` holds, by
+pipeline id, each one's last request-side snapshot without the inner
+parameter values and without a value the record cut or redacted, and
+`Preview.run/3`'s `:outer_vars` puts them in the run's `var_scopes`,
+where `Runner`'s `enter_vars/1` swaps a pipeline's own in when its frame
+runs. So a wrapper's After reads what its Before recorded, not the
+variables of the pipeline it wraps. The result's `way_out` holds them per pipeline, inner
 first, the response head and body this pipeline sent against what leaves
-the outermost, and the stop; `variables` are the vars that run ends
-with, `written` still judged on this pipeline's own. Disabled pipelines,
+the outermost, and the stop; `variables` are this pipeline's own as that
+run leaves them (its scope, or the live map when it ran last), with the
+inner parameter values the exchange ends with, as `PreviewInputs`'
+`final` holds the recording's; `written` is still judged on this
+pipeline's own. Disabled pipelines,
 a run as a call and an answer the proxy gave (fail closed, an answer-only
 site's 404) have no way out. The MCP and API preview
-(`ApiActions.preview/3`) pass `:outer` too, read with
+(`ApiActions.preview/3`) pass `:outer` and `:outer_vars` too, read with
 `PreviewInputs.load/5` for a stored pipeline at its priority (a
 draft's, when it has one); an unsaved pipeline and the copy of a deleted
 exchange have none. The same load gives the preview's `:inputs` as the

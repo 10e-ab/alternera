@@ -171,6 +171,60 @@ defmodule ReactiveProxy.Pipelines.ApiActionsPreviewOuterTest do
     assert ctx |> preview(seeing("[${var.request_id}]")) |> seen() == "[]"
   end
 
+  test "on the way out an outer pipeline's After reads the variables its request side recorded",
+       ctx do
+    # As on traffic (spec 063 S3): each pipeline runs with its own. The
+    # preview does not run the outer request side, so the value is the
+    # recorded one ("r-1"), not what its Before would write now.
+    ctx.outer
+    |> Ash.Changeset.for_update(:update, %{
+      before: [
+        %{
+          "id" => "id",
+          "plugin" => "script",
+          "settings" => %{
+            "language" => "lua",
+            "mode" => "full_body",
+            "source" => ~s(return "now"),
+            "target" => %{"in" => "vars", "name" => "request_id"}
+          }
+        }
+      ],
+      after: [
+        %{
+          "id" => "mark",
+          "plugin" => "rewrite",
+          "settings" => %{
+            "rewrites" => [%{"type" => "headers", "set" => %{"x-outer" => "[${var.request_id}]"}}]
+          }
+        }
+      ]
+    })
+    |> Ash.update!(authorize?: false, tenant: ctx.context.tenant)
+
+    result = preview(ctx)
+
+    assert get_in(result, ["way_out", "response", "after", "headers", "x-outer"]) == "[r-1]"
+  end
+
+  test "the variables shown are this pipeline's own after the way out", ctx do
+    own_write = %{
+      "id" => "own-var",
+      "plugin" => "script",
+      "settings" => %{
+        "language" => "lua",
+        "mode" => "full_body",
+        "source" => ~s(return "mine"),
+        "target" => %{"in" => "vars", "name" => "who"}
+      }
+    }
+
+    result = preview(ctx, %{before: [own_write], implementation: [@answer]})
+
+    assert result["way_out"]
+    assert result["variables"]["vars"] == %{"who" => "mine"}
+  end
+
   test "a step reads the context an outer pipeline recorded", ctx do
     assert ctx |> preview(seeing("[${context.label}]")) |> seen() == "[acme]"
   end

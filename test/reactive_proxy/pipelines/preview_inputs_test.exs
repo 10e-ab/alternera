@@ -82,10 +82,30 @@ defmodule ReactiveProxy.Pipelines.PreviewInputsTest do
              inner: [],
              final: [],
              outer: [],
+             outer_vars: %{},
              way_in: [],
              marks: %{},
              ran?: false
            }
+  end
+
+  test "outer_vars holds each outer pipeline's own variables as its request side left them" do
+    inputs = PreviewInputs.of_executions(cascade(), "own", 50)
+
+    # The last request-side snapshot: not the After's `late`, and not the
+    # pipeline inside this one.
+    assert inputs.outer_vars == %{"outer" => %{"request_id" => "r-1", "timestamp" => "t"}}
+  end
+
+  test "with_states/2 leaves a cut outer variable out of outer_vars" do
+    inputs = %{
+      start: [],
+      inner: [],
+      outer_vars: %{"outer" => %{"ok" => 1, "big" => %{"$cut" => true, "bytes" => 9}}},
+      ran?: true
+    }
+
+    assert PreviewInputs.with_states(inputs, nil).outer_vars == %{"outer" => %{"ok" => 1}}
   end
 
   test "values/2 leaves out what the record cut or redacted and puts the edits over the rest" do

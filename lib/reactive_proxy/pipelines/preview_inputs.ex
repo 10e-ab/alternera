@@ -49,6 +49,13 @@ defmodule ReactiveProxy.Pipelines.PreviewInputs do
   whose recorded step it ended with (nil for one deleted since), so the
   editor can say who set it.
 
+  `outer_vars` are those pipelines' own variables as their request side
+  left them (spec 063 S3), by pipeline id: each one's last request-side
+  snapshot, without the inner parameter values, and without a value the
+  record redacted or cut. The preview hands each pipeline its own on the
+  way out, as traffic does, so a wrapper's After reads what its Before
+  wrote.
+
   `way_in` is what the outer pipelines' request side did, as recorded:
   per pipeline, outermost first, its request-head step entries.
 
@@ -85,10 +92,20 @@ defmodule ReactiveProxy.Pipelines.PreviewInputs do
           outer: [map()],
           way_in: [%{id: String.t(), name: String.t() | nil, steps: [map()]}],
           marks: %{String.t() => String.t()},
+          outer_vars: %{String.t() => map()},
           ran?: boolean()
         }
 
-  @empty %{start: [], inner: [], final: [], outer: [], way_in: [], marks: %{}, ran?: false}
+  @empty %{
+    start: [],
+    inner: [],
+    final: [],
+    outer: [],
+    outer_vars: %{},
+    way_in: [],
+    marks: %{},
+    ran?: false
+  }
   # A step entry's later phases, which hold entries of their own.
   @phase_keys ~w(request_body response response_body)
 
@@ -368,6 +385,7 @@ defmodule ReactiveProxy.Pipelines.PreviewInputs do
         |> Enum.filter(&Map.has_key?(&1, :outer)),
       final: inputs(final_vars(all_writes, own_keys)),
       outer: outer_pipelines(keyed, index, own_place),
+      outer_vars: outer_vars(keyed, index, own_place),
       way_in: way_in(keyed, index, own_place),
       # The summaries, not the executions: `header_marks/1` passes structs by.
       marks: executions |> Enum.map(&Map.get(&1, :summary)) |> StepVars.header_marks(),
@@ -384,6 +402,32 @@ defmodule ReactiveProxy.Pipelines.PreviewInputs do
     |> Enum.map(&Map.get(&1, :pipeline))
     |> Enum.filter(&(is_map(&1) and Map.get(&1, :id) != nil))
     |> Enum.uniq_by(&to_string(Map.get(&1, :id)))
+  end
+
+  # Each outer pipeline's own variables as its request side left them: the
+  # last request-side snapshot of its execution, in the order its steps ran
+  # (`time/1`). The inner parameter values are left out: they ride the live
+  # map (`Runner`'s `enter_vars/1`), not a pipeline's own scope.
+  defp outer_vars(keyed, index, own_place) do
+    outer_key = Location.outer_key()
+
+    keyed
+    |> outer_executions(index, own_place)
+    |> Map.new(fn execution ->
+      vars =
+        execution
+        |> snapshots(0)
+        |> Enum.filter(&(&1.phase in [:request, :request_body]))
+        |> Enum.sort_by(&time/1)
+        |> List.last()
+        |> case do
+          %{vars: %{} = vars} -> Map.delete(vars, outer_key)
+          nil -> %{}
+        end
+
+      {to_string(Map.get(execution, :pipeline_id)), vars}
+    end)
+    |> Map.reject(fn {_id, vars} -> vars == %{} end)
   end
 
   # The outer pipelines' request side as it was recorded, outermost first,
@@ -592,6 +636,7 @@ defmodule ReactiveProxy.Pipelines.PreviewInputs do
 
     %{inputs | start: mark.(inputs.start), inner: mark.(inputs.inner)}
     |> Map.put(:final, mark.(Map.get(inputs, :final, [])))
+    |> Map.put(:outer_vars, usable_outer_vars(Map.get(inputs, :outer_vars, %{}), tenant_id))
   end
 
   @probe "probe"
@@ -606,6 +651,20 @@ defmodule ReactiveProxy.Pipelines.PreviewInputs do
       DataRedactor.redact_headers(%{name => @probe}, tenant_id) != %{name => @probe} -> :redacted
       true -> :ok
     end
+  end
+
+  # The outer pipelines' variables the preview may run with: a value the
+  # record redacted or cut is left out, as an input in that state is.
+  defp usable_outer_vars(outer_vars, tenant_id) do
+    Map.new(outer_vars, fn {id, vars} ->
+      usable =
+        for {name, value} <- vars,
+            state(%{name: name, value: value}, tenant_id) == :ok,
+            into: %{},
+            do: {name, value}
+
+      {id, usable}
+    end)
   end
 
   defp cut?(%{"$cut" => true}), do: true
