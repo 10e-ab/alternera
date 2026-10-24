@@ -413,6 +413,13 @@ defmodule ReactiveProxy.Testing.Test do
                   message: TestFromExchange.not_completed_message(exchange)
                 )
 
+              (type == :mock and exchange.status_code) &&
+                  not TestFromExchange.mockable_status?(exchange) ->
+                Ash.Changeset.add_error(changeset,
+                  field: :exchange_id,
+                  message: TestFromExchange.not_mockable_status_message(exchange)
+                )
+
               exchange.status_code ->
                 exchange
                 |> TestFromExchange.params(type, tenant_id,
@@ -785,6 +792,7 @@ defmodule ReactiveProxy.Testing.Test do
 
     validate {ReactiveProxy.Testing.Validations.BodyConditionNeedsOtherCondition, []}
     validate ReactiveProxy.Testing.Validations.ResponseScript
+    validate ReactiveProxy.Testing.Validations.StatusCode
   end
 
   # A file-backed mock that shrinks back to an inline body used to keep its
@@ -1055,7 +1063,7 @@ defmodule ReactiveProxy.Testing.Test do
     attribute :status_code, :integer do
       allow_nil? false
       public? true
-      description "HTTP status code (200, 404, etc.)"
+      description "HTTP status code (200, 404, etc.); a mock's is a final status, 200..599"
     end
 
     attribute :response_headers, :map do

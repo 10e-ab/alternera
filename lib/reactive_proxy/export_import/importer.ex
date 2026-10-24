@@ -23,6 +23,7 @@ defmodule ReactiveProxy.ExportImport.Importer do
   alias ReactiveProxy.Plugins
   alias ReactiveProxy.Testing.Test, as: TestResource
   alias ReactiveProxy.Testing.TestMasking
+  alias ReactiveProxy.Testing.Validations.StatusCode
 
   @type import_mode :: :create_only | :update_existing | :overwrite_all
 
@@ -540,6 +541,7 @@ defmodule ReactiveProxy.ExportImport.Importer do
 
         errs = unresolved_body_errors(test_data, errs)
         errs = masked_create_errors(test_data, existing, errs)
+        errs = status_code_errors(test_data, existing, errs)
 
         cond do
           name == nil ->
@@ -601,6 +603,27 @@ defmodule ReactiveProxy.ExportImport.Importer do
           acc
       end
     end)
+  end
+
+  # A mock answering a 1xx or an out-of-range status is refused at apply time
+  # (`Testing.Validations.StatusCode`). Said in the preview too, for a create
+  # or for an update that changes the stored status: an existing mock that
+  # already carries one is still imported over (renamed, disabled) as the
+  # validation allows.
+  defp status_code_errors(test_data, existing, errs) do
+    status = get_in(test_data, ["response", "status_code"])
+    type = test_data["type"] || "mock"
+
+    if type == "mock" and is_integer(status) and not StatusCode.final?(status) and
+         (existing == nil or existing.status_code != status) do
+      [
+        "Test #{inspect(test_data["name"])}: status #{status} is not a final status " <>
+          "(200..599); a mock cannot answer with it"
+        | errs
+      ]
+    else
+      errs
+    end
   end
 
   @mask_value DataMasker.mask_value()

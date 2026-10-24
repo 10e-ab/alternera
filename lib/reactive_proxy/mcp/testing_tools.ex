@@ -186,7 +186,7 @@ defmodule ReactiveProxy.Mcp.TestingTools do
       end
 
       argument :status_code, :integer do
-        description "HTTP status code for mock response"
+        description "HTTP status code for mock response: a final status, 200..599 (a 1xx is refused)"
       end
 
       argument :response_headers, :map do
@@ -318,7 +318,7 @@ defmodule ReactiveProxy.Mcp.TestingTools do
       end
 
       argument :status_code, :integer do
-        description "Updated HTTP status code"
+        description "Updated HTTP status code; a mock's must be a final status, 200..599"
       end
 
       argument :response_headers, :map do
@@ -591,6 +591,10 @@ defmodule ReactiveProxy.Mcp.TestingTools do
               # Check if exchange has a response
               unless exchange.status_code do
                 throw({:error, "Exchange has no response yet"})
+              end
+
+              if type_atom == :mock and not TestFromExchange.mockable_status?(exchange) do
+                throw({:error, TestFromExchange.not_mockable_status_message(exchange)})
               end
 
               test_params =

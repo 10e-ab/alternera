@@ -289,6 +289,10 @@ monitor's [HTTP](app:/monitor?monitor_tab=http) tab or in
 [Search](app:/search) and use **Create Mock** or **Create Spy**. An
 exchange without a recorded response, or one that did not complete, is
 refused with a message saying there is nothing to build a test from.
+**Create Mock** is not offered for an exchange whose status is not a
+final one (200 to 599), such as a WebSocket handshake's `101`: a mock
+cannot serve it ([what is served](mocks.md#what-is-served)). **Create
+Spy** is.
 The editor opens pre-filled:
 
 - **Host** — the request's host as an exact match, with its port when
@@ -383,7 +387,9 @@ upstream sees them, and they stay in the request stored on the test.
 CREATE is idempotent: if a test of the same type bound to the id
 already matches the request — by the full matching logic, not just the
 URL — it is skipped. A crawl can therefore be re-run to pick up new
-endpoints without duplicating what it recorded last time. UPDATE
+endpoints without duplicating what it recorded last time. A mock is also
+skipped, with a log line, for an exchange whose status is not final (a
+WebSocket handshake's `101`), and UPDATE leaves the mock as it was. UPDATE
 rewrites the response fields (status, headers, body, content type,
 coding), the delay, the labels and the automatic assertions; it leaves
 the name, description, priority, enabled flag and stored request alone,
@@ -635,7 +641,7 @@ the staleness check compares against; only a mock's can be edited.
 
 ### Editing the mock response
 
-**Mock Response** holds **Status Code** (100 to 599 in the form),
+**Mock Response** holds **Status Code** (200 to 599),
 **Response Delay (ms)** (0 to 60000 in the form), **Serve compressed
 as** (**Not compressed**, gzip, br, zstd, deflate or **Negotiate with
 client**), **Response Headers** and **Response Body**. **Add Header**

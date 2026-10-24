@@ -25,6 +25,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
   alias ReactiveProxy.SystemActor
   alias ReactiveProxy.Testing.Test
   alias ReactiveProxy.Testing.TestExecution
+  alias ReactiveProxy.Testing.TestFromExchange
   alias ReactiveProxyWeb.Components.BlockedAddressNote
   alias ReactiveProxyWeb.Components.DiffComponents
   alias ReactiveProxyWeb.Components.ExchangeChanges
@@ -173,8 +174,10 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
             <span>Replay</span>
           </button>
 
+          <%!-- A 1xx (a WebSocket handshake's 101) is no answer a mock can
+                serve (`TestFromExchange.mockable_status?/1`). --%>
           <button
-            :if={@can_create_test && Map.get(@exchange, :status_code)}
+            :if={@can_create_test && TestFromExchange.mockable_status?(@exchange)}
             type="button"
             phx-click="create_mock"
             phx-value-request_id={@exchange.id}

@@ -97,6 +97,9 @@ that matches a handshake is evaluated against the answer the client got
 (the `101`, or the response of an upstream that declined the upgrade)
 and writes an execution like any other; its result headers are not added
 to that response. The session's frames are recorded as for any WebSocket.
+A mock cannot be made from a recorded handshake: its `101` is not a
+final status, so the row's **Actions** menu offers **Create Spy** but not
+**Create Mock**, and `REACTIVE-PROXY-TEST-CREATE: mock` skips it.
 
 A mock with no conditions at all never matches, but one whose
 conditions are all unticked matches every request, so always leave at
@@ -125,8 +128,15 @@ fields shape the answer:
 - **Serve compressed as** — see [Compressed bodies](#compressed-bodies).
 - **Response script** — see [A response script](#a-response-script).
 
-A `1xx`, `204`, `205` or `304` answer is sent without a body, whatever
-the mock holds or its script returns: those statuses carry no content.
+The status code is a final status, 200 to 599. A `1xx` is an interim
+answer that a client reads and then waits past for the real response,
+which a mock never sends, so a save with one is refused, as is a value
+past 599. A mock stored with one before this check was disabled when
+the proxy was upgraded; it can still be renamed or deleted, and is
+enabled again only with a final status.
+
+A `204`, `205` or `304` answer is sent without a body, whatever the mock
+holds or its script returns: those statuses carry no content.
 
 ### A response script
 

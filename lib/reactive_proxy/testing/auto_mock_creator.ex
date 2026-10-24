@@ -1068,29 +1068,40 @@ defmodule ReactiveProxy.Testing.AutoMockCreator do
          delay,
          assert_mode
        ) do
-    if test.type == :mock and truncated_response?(exchange) do
-      # Same contract as the create path: a truncated capture must never
-      # become a replayable "complete" response. Refusing leaves the previous
-      # (good) mock body in place rather than overwriting it with a prefix.
-      Logger.error(
-        "[AutoMockCreator] Refusing to update mock #{test.id} from exchange #{exchange_id}: " <>
-          "the recorded response body is TRUNCATED (#{truncation_detail(exchange)}). Keeping " <>
-          "the existing mock body."
-      )
+    cond do
+      test.type == :mock and truncated_response?(exchange) ->
+        # Same contract as the create path: a truncated capture must never
+        # become a replayable "complete" response. Refusing leaves the previous
+        # (good) mock body in place rather than overwriting it with a prefix.
+        Logger.error(
+          "[AutoMockCreator] Refusing to update mock #{test.id} from exchange #{exchange_id}: " <>
+            "the recorded response body is TRUNCATED (#{truncation_detail(exchange)}). Keeping " <>
+            "the existing mock body."
+        )
 
-      {:error, :truncated_response_body}
-    else
-      do_apply_exchange_update(
-        test,
-        exchange,
-        exchange_id,
-        tenant_id,
-        actor,
-        labels,
-        test_id,
-        delay,
-        assert_mode
-      )
+        {:error, :truncated_response_body}
+
+      test.type == :mock and not TestFromExchange.mockable_status?(exchange) ->
+        Logger.info(
+          "[AutoMockCreator] Not updating mock #{test.id} from exchange #{exchange_id}: " <>
+            TestFromExchange.not_mockable_status_message(exchange) <>
+            ". Keeping the existing mock."
+        )
+
+        {:skipped, :not_final_status}
+
+      true ->
+        do_apply_exchange_update(
+          test,
+          exchange,
+          exchange_id,
+          tenant_id,
+          actor,
+          labels,
+          test_id,
+          delay,
+          assert_mode
+        )
     end
   end
 
@@ -1186,6 +1197,16 @@ defmodule ReactiveProxy.Testing.AutoMockCreator do
       is_nil(exchange.status_code) ->
         Logger.error("[AutoMockCreator] Exchange #{exchange.id} has no response")
         {:error, :no_response}
+
+      # A WebSocket handshake answers 101: recorded, but no answer a mock can
+      # serve (`Validations.StatusCode`). Skipped, as a URL filter skips.
+      not TestFromExchange.mockable_status?(exchange) ->
+        Logger.info(
+          "[AutoMockCreator] Skipping mock from exchange #{exchange.id}: " <>
+            TestFromExchange.not_mockable_status_message(exchange)
+        )
+
+        {:skipped, :not_final_status}
 
       truncated_response?(exchange) ->
         Logger.error(

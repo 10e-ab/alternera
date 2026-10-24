@@ -6184,7 +6184,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
             id="test_status_code"
             name="test[status_code]"
             value={Map.get(@test, :status_code, 200)}
-            min="100"
+            min="200"
             max="599"
             class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
           />
