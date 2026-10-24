@@ -28,9 +28,17 @@ defmodule ReactiveProxy.Observatory.ProcessTreeTest do
   defp spawn_sleeper(command) do
     port = Port.open({:spawn, command}, [:binary, :exit_status])
     {:os_pid, os_pid} = Port.info(port, :os_pid)
-    # Give the shell a moment to fork its child.
-    Process.sleep(200)
     {port, os_pid}
+  end
+
+  # Wait for the spawned command to fork, then return its children. A fixed
+  # sleep is not enough: on a loaded CI runner the fork can land well after
+  # any delay worth hard-coding, and the test then sees no child at all.
+  defp await_children(os_pid) do
+    assert eventually(fn -> ProcessTree.children_of(os_pid) != [] end),
+           "pid #{os_pid} forked no child within 5s"
+
+    ProcessTree.children_of(os_pid)
   end
 
   # A runner is spawned in a session of its own: `setsid --wait` where
@@ -95,7 +103,7 @@ defmodule ReactiveProxy.Observatory.ProcessTreeTest do
 
       on_exit(fn -> reap(port, os_pid) end)
 
-      assert [child] = ProcessTree.children_of(os_pid)
+      assert [child] = await_children(os_pid)
       assert is_integer(child) and child != os_pid
     end
 
@@ -121,6 +129,7 @@ defmodule ReactiveProxy.Observatory.ProcessTreeTest do
         )
 
       on_exit(fn -> reap(port, os_pid) end)
+      await_children(os_pid)
 
       own = own_pgid()
 
@@ -139,10 +148,13 @@ defmodule ReactiveProxy.Observatory.ProcessTreeTest do
         )
 
       on_exit(fn -> reap(port, os_pid) end)
+      await_children(os_pid)
 
+      # Descendants first: a grandchild forked between the two reads then
+      # lands in the targets too, never in descendants alone.
       protected = ProcessTree.pgid_of(os_pid)
-      targets = ProcessTree.kill_targets(os_pid, protected)
       descendants = ProcessTree.descendants_of(os_pid)
+      targets = ProcessTree.kill_targets(os_pid, protected)
 
       assert descendants != [], "the outer shell should have forked a child"
       assert Enum.all?(targets, &(&1 > 0)), "no group may be signalled: #{inspect(targets)}"
@@ -165,12 +177,18 @@ defmodule ReactiveProxy.Observatory.ProcessTreeTest do
 
       on_exit(fn -> reap(port, os_pid) end)
 
-      targets = ProcessTree.kill_targets(os_pid, own_pgid())
-      groups = Enum.filter(targets, &(&1 < 0))
-
       # setsid puts the runner in a session of its own; that group is what has
       # to be signalled, because the port's own pid may only be the waiter.
-      assert groups != [], "no process group found for a setsid child: #{inspect(targets)}"
+      # Polled: the child has to fork and call setsid(2) before it shows.
+      setsid_groups = fn ->
+        ProcessTree.kill_targets(os_pid, own_pgid()) |> Enum.filter(&(&1 < 0))
+      end
+
+      assert eventually(fn -> setsid_groups.() != [] end),
+             "no process group found for a setsid child: " <>
+               inspect(ProcessTree.kill_targets(os_pid, own_pgid()))
+
+      groups = setsid_groups.()
       refute -own_pgid() in groups
     end
 
@@ -191,7 +209,7 @@ defmodule ReactiveProxy.Observatory.ProcessTreeTest do
 
       on_exit(fn -> reap(port, os_pid) end)
 
-      [child] = ProcessTree.children_of(os_pid)
+      [child] = await_children(os_pid)
       assert ProcessTree.alive?(child), "the child should be running before the kill"
 
       TestWorker.kill_port_process(port)
@@ -210,6 +228,7 @@ defmodule ReactiveProxy.Observatory.ProcessTreeTest do
         )
 
       on_exit(fn -> reap(port, os_pid) end)
+      await_children(os_pid)
 
       descendants = ProcessTree.descendants_of(os_pid)
       assert descendants != []
@@ -271,7 +290,7 @@ defmodule ReactiveProxy.Observatory.ProcessTreeTest do
 
       on_exit(fn -> reap(port, os_pid) end)
 
-      [child] = ProcessTree.children_of(os_pid)
+      [child] = await_children(os_pid)
       assert ProcessTree.alive?(child)
 
       System.cmd("/bin/sh", ["-c", "kill -KILL #{child}"], stderr_to_stdout: true)
