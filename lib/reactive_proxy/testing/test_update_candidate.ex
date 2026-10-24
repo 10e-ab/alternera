@@ -18,6 +18,27 @@ defmodule ReactiveProxy.Testing.TestUpdateCandidate do
   alias ReactiveProxy.Testing.Errors.NotDismissed
   alias ReactiveProxy.Testing.Review
 
+  # The shape of `Review.dismissed_view/1`, typed so the JSON:API's generated
+  # OpenAPI spec and reference page document what `list_dismissed` and
+  # `restore` answer.
+  @dismissed_view_fields [
+    id: [type: :uuid, allow_nil?: false],
+    test_id: [type: :uuid, allow_nil?: false],
+    comparison: [
+      type: :string,
+      allow_nil?: false,
+      description: "update, status_only or body_drift"
+    ],
+    changes: [
+      type: {:array, :string},
+      allow_nil?: false,
+      description: "The parts of the response the change touches: body, headers, status"
+    ],
+    detected_at: [type: :utc_datetime_usec, allow_nil?: false],
+    dismissed_at: [type: :utc_datetime_usec, description: "nil once restored"],
+    dismissed_reason: [type: :string]
+  ]
+
   postgres do
     table "test_update_candidates"
     repo ReactiveProxy.Repo
@@ -112,6 +133,8 @@ defmodule ReactiveProxy.Testing.TestUpdateCandidate do
     action :list_dismissed, {:array, :map} do
       description "The test's dismissals that still hide a change from the staleness check, newest first."
 
+      constraints items: [fields: @dismissed_view_fields]
+
       argument :test_id, :uuid, allow_nil?: false
 
       run fn input, context ->
@@ -126,6 +149,10 @@ defmodule ReactiveProxy.Testing.TestUpdateCandidate do
 
     action :restore, :map do
       description "Take a dismissal back: the candidate is pending again and later checks offer its change."
+
+      constraints fields:
+                    @dismissed_view_fields ++
+                      [state: [type: :string, allow_nil?: false, description: "pending"]]
 
       argument :id, :uuid, allow_nil?: false
 
