@@ -8,6 +8,7 @@ defmodule ReactiveProxy.Pipelines.RunnerPlanBodyTest do
   use ExUnit.Case, async: true
 
   import ExUnit.CaptureLog
+  import ReactiveProxy.LogLevelHelpers, only: [raise_module_level: 2]
 
   alias ReactiveProxy.Pipelines.Runner
   alias ReactiveProxy.Pipelines.Runner.Error
@@ -292,8 +293,7 @@ defmodule ReactiveProxy.Pipelines.RunnerPlanBodyTest do
 
       # The test env runs at `level: :none`; a module level lets the error
       # through without the global `Logger.configure/1` an async file can't use.
-      Logger.put_module_level(Runner, :error)
-      on_exit(fn -> Logger.delete_module_level(Runner) end)
+      raise_module_level(Runner, :error)
 
       log =
         capture_log(fn ->

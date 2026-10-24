@@ -8,6 +8,7 @@ defmodule ReactiveProxy.Testing.RegexConditionLimitTest do
   use ExUnit.Case, async: true
 
   import ExUnit.CaptureLog
+  import ReactiveProxy.LogLevelHelpers, only: [raise_module_level: 2]
 
   alias ReactiveProxy.Pipelines.Matcher
   alias ReactiveProxy.RegexCache
@@ -18,8 +19,8 @@ defmodule ReactiveProxy.Testing.RegexConditionLimitTest do
   @value "x" <> String.duplicate("a", 40) <> "!"
 
   setup do
-    Logger.put_module_level(RegexCache, :warning)
-    on_exit(fn -> Logger.delete_module_level(RegexCache) end)
+    # Shared with regex_cache_limit_test, which is async too.
+    raise_module_level(RegexCache, :warning)
   end
 
   test "a header condition" do

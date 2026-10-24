@@ -32,6 +32,11 @@ ExUnit.start()
 # logging, so its warning never reached `capture_log`. Set once, never reset.
 Logger.put_module_level(ReactiveProxyWeb.Live.Shared.ViewerModalParam, :warning)
 
+# A module asserted on from more than one async file raises its level with
+# `LogLevelHelpers.raise_module_level/2`, which keeps it raised until the
+# last of those tests exits.
+ReactiveProxy.LogLevelHelpers.start()
+
 # Only set sandbox mode if the Repos are started (not for --no-start)
 if Process.whereis(ReactiveProxy.Repo) do
   # Pre-create shared fixtures that require DDL (committed immediately in auto-commit mode)

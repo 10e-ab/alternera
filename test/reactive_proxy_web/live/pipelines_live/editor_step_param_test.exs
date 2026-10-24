@@ -11,6 +11,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorStepParamTest do
   import Phoenix.LiveViewTest
   import ReactiveProxy.TestHelpers
   import ExUnit.CaptureLog
+  import ReactiveProxy.LogLevelHelpers, only: [raise_module_level: 2]
 
   alias ReactiveProxy.Pipelines.Pipeline
   alias ReactiveProxyWeb.PipelinesLive.Editor
@@ -53,8 +54,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorStepParamTest do
       |> Ash.create!(authorize?: false)
 
     # The test config logs nothing; the refusals below are warnings.
-    for module <- [Index, Editor], do: Logger.put_module_level(module, :warning)
-    on_exit(fn -> Enum.each([Index, Editor], &Logger.delete_module_level/1) end)
+    for module <- [Index, Editor], do: raise_module_level(module, :warning)
 
     {:ok, conn: log_in_user(conn, user), pipeline: pipeline}
   end

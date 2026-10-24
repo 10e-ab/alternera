@@ -9,6 +9,7 @@ defmodule ReactiveProxy.RegexCacheLimitTest do
   use ExUnit.Case, async: true
 
   import ExUnit.CaptureLog
+  import ReactiveProxy.LogLevelHelpers, only: [raise_module_level: 2]
 
   alias ReactiveProxy.RegexCache
 
@@ -18,8 +19,8 @@ defmodule ReactiveProxy.RegexCacheLimitTest do
 
   setup do
     # The test environment logs nothing; these tests read the warning.
-    Logger.put_module_level(RegexCache, :warning)
-    on_exit(fn -> Logger.delete_module_level(RegexCache) end)
+    # Shared with regex_condition_limit_test, which is async too.
+    raise_module_level(RegexCache, :warning)
   end
 
   describe "match_compiled?/2" do
