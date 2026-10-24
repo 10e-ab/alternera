@@ -387,7 +387,7 @@
                     :if={draft = @pipeline_drafts[to_string(pipeline.id)]}
                     id={"pipeline-draft-#{pipeline.id}"}
                     title={draft_title(draft)}
-                    class="ml-2 inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-200"
+                    class="rp-pill rp-pill-round rp-pill-amber ml-2"
                   >
                     Draft
                   </span>
@@ -485,7 +485,7 @@
                 sortable={true}
                 class="hidden sm:block w-28"
               >
-                <span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-gray-100 text-gray-800 dark:bg-gray-700 dark:text-gray-200">
+                <span class="rp-pill rp-pill-round rp-pill-gray">
                   {pipeline.priority}
                 </span>
               </:col>
@@ -504,8 +504,8 @@
                   class={[
                     "inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium select-none",
                     if(pipeline.enabled,
-                      do: "bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200",
-                      else: "bg-gray-100 text-gray-800 dark:bg-gray-700 dark:text-gray-200"
+                      do: "rp-pill-green",
+                      else: "rp-pill-gray"
                     )
                   ]}
                 >
@@ -544,15 +544,15 @@
                    stream row, where a static class is shared across the diff. --%>
                 <%= case ReactiveProxy.Pipelines.Flow.pivot_kind(Map.get(pipeline, :implementation)) do %>
                   <% :continue -> %>
-                    <span class="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-blue-100 text-blue-800 dark:bg-blue-900 dark:text-blue-200">
+                    <span class="rp-pill rp-pill-blue">
                       <span class="hero-arrow-right h-3 w-3 mr-1" /> Continue
                     </span>
                   <% :upstream -> %>
-                    <span class="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-gray-100 text-gray-600 dark:bg-gray-700 dark:text-gray-300">
+                    <span class="rp-pill rp-pill-gray">
                       <span class="hero-arrow-up-right h-3 w-3 mr-1" /> Upstream
                     </span>
                   <% nil -> %>
-                    <span class="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-gray-100 text-gray-600 dark:bg-gray-700 dark:text-gray-300">
+                    <span class="rp-pill rp-pill-gray">
                       <span class="hero-stop h-3 w-3 mr-1" /> Own steps
                     </span>
                 <% end %>

@@ -6992,13 +6992,13 @@ defmodule ReactiveProxyWeb.SearchLive do
               <span class="ml-auto inline-flex items-center gap-2 flex-shrink-0">
                 <span
                   :if={group.error_count > 0}
-                  class="search-tree-error-count inline-flex items-center px-2 py-0.5 text-xs font-medium rounded-full bg-red-100 text-red-700 dark:bg-red-900 dark:text-red-300"
+                  class="rp-pill rp-pill-round rp-pill-red search-tree-error-count"
                   title={"#{group.error_count} error response(s) (status >= 400)"}
                 >
                   {group.error_count}
                 </span>
                 <span
-                  class="search-tree-count inline-flex items-center px-2 py-0.5 text-xs font-medium rounded-full bg-gray-100 text-gray-600 dark:bg-gray-700 dark:text-gray-300"
+                  class="rp-pill rp-pill-round rp-pill-gray search-tree-count"
                   title={"#{group.count} exchange(s) in this group"}
                 >
                   {group.count}

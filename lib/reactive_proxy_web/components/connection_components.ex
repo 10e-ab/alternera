@@ -834,12 +834,12 @@ defmodule ReactiveProxyWeb.Components.ConnectionComponents do
     <span class={[
       "inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium",
       case @type_str do
-        "https" -> "bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200"
-        "http2" -> "bg-blue-100 text-blue-800 dark:bg-blue-900 dark:text-blue-200"
-        "http" -> "bg-gray-100 text-gray-800 dark:bg-gray-700 dark:text-gray-300"
-        "websocket" -> "bg-purple-100 text-purple-800 dark:bg-purple-900 dark:text-purple-200"
-        "passthrough" -> "bg-amber-100 text-amber-800 dark:bg-amber-900 dark:text-amber-200"
-        _ -> "bg-gray-100 text-gray-800 dark:bg-gray-700 dark:text-gray-300"
+        "https" -> "rp-pill-green"
+        "http2" -> "rp-pill-blue"
+        "http" -> "rp-pill-gray"
+        "websocket" -> "rp-pill-purple"
+        "passthrough" -> "rp-pill-amber"
+        _ -> "rp-pill-gray"
       end
     ]}>
       {String.upcase(@type_str)}
@@ -880,14 +880,14 @@ defmodule ReactiveProxyWeb.Components.ConnectionComponents do
       tls_to_proxy && fingerprint ->
         %{
           label: "mTLS",
-          class: "bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200",
+          class: "rp-pill-green",
           title: "Client connected to the proxy over TLS with a client certificate"
         }
 
       tls_to_proxy ->
         %{
           label: "TLS",
-          class: "bg-blue-100 text-blue-800 dark:bg-blue-900 dark:text-blue-200",
+          class: "rp-pill-blue",
           title: "Client connected to the proxy over TLS"
         }
 
@@ -917,9 +917,9 @@ defmodule ReactiveProxyWeb.Components.ConnectionComponents do
     <span class={[
       "inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium",
       case @type_str do
-        "http2" -> "bg-blue-100 text-blue-800 dark:bg-blue-900 dark:text-blue-200"
-        "http1" -> "bg-gray-100 text-gray-800 dark:bg-gray-700 dark:text-gray-300"
-        _ -> "bg-gray-100 text-gray-800 dark:bg-gray-700 dark:text-gray-300"
+        "http2" -> "rp-pill-blue"
+        "http1" -> "rp-pill-gray"
+        _ -> "rp-pill-gray"
       end
     ]}>
       {String.upcase(@type_str)}
@@ -934,11 +934,11 @@ defmodule ReactiveProxyWeb.Components.ConnectionComponents do
   def connection_status_badge(assigns) do
     ~H"""
     <%= if @disconnected_at do %>
-      <span class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-gray-100 text-gray-600 dark:bg-gray-700 dark:text-gray-300">
+      <span class="rp-pill rp-pill-round rp-pill-gray">
         Closed
       </span>
     <% else %>
-      <span class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200">
+      <span class="rp-pill rp-pill-round rp-pill-green">
         <span class="w-1.5 h-1.5 mr-1.5 rounded-full bg-green-500 animate-pulse"></span> Active
       </span>
     <% end %>

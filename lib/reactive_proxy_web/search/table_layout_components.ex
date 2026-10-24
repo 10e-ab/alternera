@@ -116,7 +116,7 @@ defmodule ReactiveProxyWeb.Search.TableLayoutComponents do
               <span
                 :if={@modified}
                 id="table-layout-modified"
-                class="inline-flex px-2 py-0.5 rounded-full text-xs font-medium whitespace-nowrap bg-amber-100 text-amber-800 dark:bg-amber-900/50 dark:text-amber-200"
+                class="rp-pill rp-pill-round rp-pill-amber"
               >
                 Unsaved changes
               </span>

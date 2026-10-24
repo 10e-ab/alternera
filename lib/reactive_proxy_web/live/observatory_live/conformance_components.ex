@@ -11,6 +11,8 @@ defmodule ReactiveProxyWeb.ObservatoryLive.ConformanceComponents do
 
   use Phoenix.Component
 
+  alias ReactiveProxyWeb.ObservatoryLive.StatusColours
+
   alias ReactiveProxy.Conformance
 
   @doc """
@@ -112,26 +114,26 @@ defmodule ReactiveProxyWeb.ObservatoryLive.ConformanceComponents do
       <% else %>
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div :if={@new_failures != []}>
-            <div class="text-xs font-medium text-red-600 dark:text-red-400 mb-1">
+            <div class={["text-xs font-medium mb-1", elem(StatusColours.list_text(:failing), 0)]}>
               New failures ({length(@new_failures)})
             </div>
             <ul class="space-y-0.5">
               <li
                 :for={case_id <- @new_failures}
-                class="font-mono text-xs text-red-700 dark:text-red-300"
+                class={["font-mono text-xs", elem(StatusColours.list_text(:failing), 1)]}
               >
                 {case_id}
               </li>
             </ul>
           </div>
           <div :if={@fixed != []}>
-            <div class="text-xs font-medium text-green-600 dark:text-green-400 mb-1">
+            <div class={["text-xs font-medium mb-1", elem(StatusColours.list_text(:fixed), 0)]}>
               Fixed ({length(@fixed)})
             </div>
             <ul class="space-y-0.5">
               <li
                 :for={case_id <- @fixed}
-                class="font-mono text-xs text-green-700 dark:text-green-300"
+                class={["font-mono text-xs", elem(StatusColours.list_text(:fixed), 1)]}
               >
                 {case_id}
               </li>
@@ -241,14 +243,5 @@ defmodule ReactiveProxyWeb.ObservatoryLive.ConformanceComponents do
   defp case_status_label(:skip), do: "unscored"
   defp case_status_label(status), do: status
 
-  defp status_class(:pass),
-    do: "bg-sky-100 text-sky-800 dark:bg-sky-900/30 dark:text-sky-300"
-
-  defp status_class(:fail),
-    do: "bg-amber-100 text-amber-800 dark:bg-amber-900/30 dark:text-amber-400"
-
-  defp status_class(:error),
-    do: "bg-orange-100 text-orange-800 dark:bg-orange-900/30 dark:text-orange-400"
-
-  defp status_class(_), do: "bg-gray-100 text-gray-600 dark:bg-gray-700 dark:text-gray-300"
+  defp status_class(status), do: StatusColours.status_pill(status)
 end

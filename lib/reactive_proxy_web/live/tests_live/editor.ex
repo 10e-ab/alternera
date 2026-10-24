@@ -6328,7 +6328,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
             >
               <.icon name="hero-arrow-down-tray" class="w-3 h-3 inline mr-1" /> Download
             </a>
-            <span class="text-xs px-2 py-0.5 rounded bg-blue-50 dark:bg-blue-900/30 text-blue-700 dark:text-blue-300">
+            <span class="rp-pill rp-pill-blue">
               Stored as file
             </span>
           </div>
@@ -7704,7 +7704,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
             <span
               data-editing-node="labels"
               data-editing-field={key}
-              class="relative inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium bg-indigo-100 text-indigo-800 dark:bg-indigo-900/50 dark:text-indigo-300"
+              class="rp-pill rp-pill-round rp-pill-indigo relative gap-1"
             >
               <EditingPresence.in_field
                 collab={@collab}

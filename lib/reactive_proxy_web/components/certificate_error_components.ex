@@ -373,13 +373,13 @@ defmodule ReactiveProxyWeb.CertificateErrorComponents do
       "inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium",
       case @direction do
         :upstream ->
-          "bg-blue-100 text-blue-800 dark:bg-blue-900 dark:text-blue-200"
+          "rp-pill-blue"
 
         :client_handshake ->
-          "bg-purple-100 text-purple-800 dark:bg-purple-900 dark:text-purple-200"
+          "rp-pill-purple"
 
         _ ->
-          "bg-gray-100 text-gray-800 dark:bg-gray-700 dark:text-gray-300"
+          "rp-pill-gray"
       end
     ]}>
       <span class="mr-1">
@@ -402,21 +402,21 @@ defmodule ReactiveProxyWeb.CertificateErrorComponents do
     <span class={[
       "inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium",
       case @type do
-        :unknown_ca -> "bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-200"
-        :hostname_mismatch -> "bg-orange-100 text-orange-800 dark:bg-orange-900 dark:text-orange-200"
-        :expired -> "bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-200"
-        :not_yet_valid -> "bg-yellow-100 text-yellow-800 dark:bg-yellow-900 dark:text-yellow-200"
-        :self_signed -> "bg-yellow-100 text-yellow-800 dark:bg-yellow-900 dark:text-yellow-200"
-        :chain_invalid -> "bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-200"
-        :revoked -> "bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-200"
-        :handshake_timeout -> "bg-orange-100 text-orange-800 dark:bg-orange-900 dark:text-orange-200"
-        :protocol_version -> "bg-yellow-100 text-yellow-800 dark:bg-yellow-900 dark:text-yellow-200"
-        :cipher_mismatch -> "bg-yellow-100 text-yellow-800 dark:bg-yellow-900 dark:text-yellow-200"
-        :alert_unknown_ca -> "bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-200"
-        :alert_bad_certificate -> "bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-200"
-        :alert_certificate_expired -> "bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-200"
-        :proxy_client_cert_rejected -> "bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-200"
-        _ -> "bg-gray-100 text-gray-800 dark:bg-gray-700 dark:text-gray-300"
+        :unknown_ca -> "rp-pill-red"
+        :hostname_mismatch -> "rp-pill-orange"
+        :expired -> "rp-pill-red"
+        :not_yet_valid -> "rp-pill-yellow"
+        :self_signed -> "rp-pill-yellow"
+        :chain_invalid -> "rp-pill-red"
+        :revoked -> "rp-pill-red"
+        :handshake_timeout -> "rp-pill-orange"
+        :protocol_version -> "rp-pill-yellow"
+        :cipher_mismatch -> "rp-pill-yellow"
+        :alert_unknown_ca -> "rp-pill-red"
+        :alert_bad_certificate -> "rp-pill-red"
+        :alert_certificate_expired -> "rp-pill-red"
+        :proxy_client_cert_rejected -> "rp-pill-red"
+        _ -> "rp-pill-gray"
       end
     ]}>
       {format_error_type(@type)}

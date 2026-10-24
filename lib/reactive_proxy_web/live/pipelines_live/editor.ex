@@ -6410,8 +6410,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
       class={[
         "px-1.5 py-0.5 rounded",
         if(@class == :matches,
-          do: "bg-blue-100 text-blue-800 dark:bg-blue-900/40 dark:text-blue-200",
-          else: "bg-gray-100 text-gray-700 dark:bg-gray-800 dark:text-gray-300"
+          do: "rp-pill-blue",
+          else: "rp-pill-gray"
         )
       ]}
     >
@@ -7028,8 +7028,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
           class={[
             "px-1.5 py-0.5 rounded font-mono",
             if(name in @var_refs.unknown,
-              do: "bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300",
-              else: "bg-gray-100 text-gray-700 dark:bg-gray-800 dark:text-gray-300"
+              do: "rp-pill-amber",
+              else: "rp-pill-gray"
             )
           ]}
         >
@@ -7621,7 +7621,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
             :if={not @enabled?}
             id={"#{@dom}-disabled"}
             title="Disabled"
-            class="inline-block min-w-[2rem] shrink-[3] truncate whitespace-nowrap px-1.5 py-0.5 rounded text-xs font-medium bg-gray-200 text-gray-700 dark:bg-gray-700 dark:text-gray-200"
+            class="rp-pill rp-pill-gray inline-block min-w-[2rem] shrink-[3] truncate"
           >
             Disabled
           </span>
@@ -7629,7 +7629,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
             :if={@node.kind == :step and Map.get(@node, :on_error) == "continue"}
             id={"#{@dom}-continues"}
             title="Goes on after a failure: a failure of this step is recorded and the exchange goes on"
-            class="inline-block min-w-[2rem] shrink-[3] truncate whitespace-nowrap px-1.5 py-0.5 rounded text-xs font-medium bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-200"
+            class="rp-pill rp-pill-amber inline-block min-w-[2rem] shrink-[3] truncate"
           >
             Goes on after a failure
           </span>
@@ -10145,7 +10145,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
             phx-target={@myself}
             class={[
               "inline-flex items-center px-2 py-1 text-xs font-medium rounded-md transition-colors",
-              @show_history && "bg-indigo-100 text-indigo-700 dark:bg-indigo-900 dark:text-indigo-300",
+              @show_history && "rp-pill-indigo",
               !@show_history &&
                 "bg-gray-100 text-gray-600 hover:bg-gray-200 dark:bg-gray-700 dark:text-gray-300 dark:hover:bg-gray-600"
             ]}

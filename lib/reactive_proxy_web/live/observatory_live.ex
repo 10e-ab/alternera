@@ -6,6 +6,8 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
 
   use ReactiveProxyWeb, :live_view
 
+  alias ReactiveProxyWeb.ObservatoryLive.StatusColours
+
   import ReactiveProxyWeb.Components.ReactiveDetailsView
   use ReactiveProxyWeb.PaletteAction
   import ReactiveProxyWeb.NotificationHelpers, only: [notify_error: 2]
@@ -3906,7 +3908,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
                 <span
                   :if={axes}
                   id={"run-axes-#{run.id}"}
-                  class="px-1.5 py-0.5 text-xs rounded bg-indigo-50 text-indigo-700 dark:bg-indigo-900/40 dark:text-indigo-300 whitespace-nowrap"
+                  class="rp-pill rp-pill-indigo"
                   title="Pipeline profile · door · mode"
                 >
                   {axes}
@@ -4065,7 +4067,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
                       <span class={
                         if nominal == 100.0,
                           do: "text-sky-700 dark:text-sky-300 font-medium",
-                          else: "text-amber-700 dark:text-amber-400 font-medium"
+                          else: "text-orange-700 dark:text-orange-400 font-medium"
                       }>
                         {if nominal == 100.0, do: "✓", else: "✗"} {nominal}%
                       </span>
@@ -4075,7 +4077,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
                       <span class={
                         if nominal == 100.0,
                           do: "text-sky-700 dark:text-sky-300 font-medium",
-                          else: "text-amber-700 dark:text-amber-400 font-medium"
+                          else: "text-orange-700 dark:text-orange-400 font-medium"
                       }>
                         {if nominal == 100.0, do: "✓", else: "✗"} {nominal}%
                       </span>
@@ -4097,7 +4099,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
                   <span class={
                     if all_ok,
                       do: "text-sky-700 dark:text-sky-300 font-medium",
-                      else: "text-amber-700 dark:text-amber-400 font-medium"
+                      else: "text-orange-700 dark:text-orange-400 font-medium"
                   }>
                     {if all_ok, do: "✓", else: "✗"}
                     {passed}/{executed}
@@ -4110,17 +4112,17 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
                   <span class={
                     if failed == 0,
                       do: "text-sky-700 dark:text-sky-300 font-medium",
-                      else: "text-amber-700 dark:text-amber-400 font-medium"
+                      else: "text-orange-700 dark:text-orange-400 font-medium"
                   }>
                     {if failed == 0, do: "✓", else: "✗"}
                     {passed}/{executed}
                   </span>
                   <%= if diff do %>
                     <span class="text-xs ml-1 space-x-1">
-                      <span :if={diff.new > 0} class="text-red-600 dark:text-red-400">
+                      <span :if={diff.new > 0} class={elem(StatusColours.list_text(:failing), 0)}>
                         +{diff.new} new
                       </span>
-                      <span :if={diff.fixed > 0} class="text-green-600 dark:text-green-400">
+                      <span :if={diff.fixed > 0} class={elem(StatusColours.list_text(:fixed), 0)}>
                         +{diff.fixed} fixed
                       </span>
                       <span
@@ -4637,7 +4639,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
                   <%= if summary.error_rate do %>
                     <span class={[
                       "font-mono",
-                      if(summary.error_rate > 0, do: "text-red-400", else: "text-green-400")
+                      if(summary.error_rate > 0, do: "text-orange-400", else: "text-sky-400")
                     ]}>
                       {Float.round(summary.error_rate, 2)}%
                       <span class="text-gray-500 dark:text-gray-300">errors</span>
@@ -5146,34 +5148,10 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
     """
   end
 
-  defp status_class(:passed),
-    do: "bg-sky-100 text-sky-800 dark:bg-sky-900/30 dark:text-sky-300"
-
-  defp status_class(:pass),
-    do: "bg-sky-100 text-sky-800 dark:bg-sky-900/30 dark:text-sky-300"
-
-  defp status_class(:failed),
-    do: "bg-amber-100 text-amber-800 dark:bg-amber-900/30 dark:text-amber-400"
-
-  defp status_class(:fail),
-    do: "bg-amber-100 text-amber-800 dark:bg-amber-900/30 dark:text-amber-400"
-
-  defp status_class(:running),
-    do: "bg-yellow-100 text-yellow-800 dark:bg-yellow-900/30 dark:text-yellow-400"
-
-  defp status_class(:pending), do: "bg-gray-100 text-gray-600 dark:bg-gray-700 dark:text-gray-300"
-  defp status_class(:skip), do: "bg-gray-100 text-gray-600 dark:bg-gray-700 dark:text-gray-300"
-
-  defp status_class(:error),
-    do: "bg-orange-100 text-orange-800 dark:bg-orange-900/30 dark:text-orange-400"
+  defp status_class(status), do: StatusColours.status_pill(status)
 
   # Deliberately neutral, not red: a cancelled run did not fail, somebody
   # stopped it.
-  defp status_class(:cancelled),
-    do: "bg-gray-200 text-gray-700 dark:bg-gray-600 dark:text-gray-200"
-
-  defp status_class(_), do: "bg-gray-100 text-gray-600"
-
   # Config tab components
 
   attr :runner_available?, :boolean, required: true
@@ -5397,7 +5375,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
       class={[
         "inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-medium",
         if(@set?,
-          do: "bg-sky-100 text-sky-800 dark:bg-sky-900/30 dark:text-sky-300",
+          do: "rp-pill-sky",
           else: "bg-gray-100 text-gray-600 dark:bg-gray-700 dark:text-gray-300"
         )
       ]}
@@ -5467,7 +5445,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
                 {schedule.name}
               </td>
               <td class="px-4 py-2 text-sm">
-                <code class="text-xs font-mono bg-gray-100 dark:bg-gray-900 px-1.5 py-0.5 rounded text-gray-700 dark:text-gray-300">
+                <code class="rp-pill rp-pill-gray font-mono">
                   {schedule.cron_schedule}
                 </code>
               </td>
@@ -5554,10 +5532,10 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
     <span class={[
       "inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium",
       case @type do
-        :load -> "bg-green-100 text-green-800 dark:bg-green-900/30 dark:text-green-400"
-        :conformance -> "bg-purple-100 text-purple-800 dark:bg-purple-900/30 dark:text-purple-300"
-        :download -> "bg-sky-100 text-sky-800 dark:bg-sky-900/30 dark:text-sky-300"
-        _ -> "bg-blue-100 text-blue-800 dark:bg-blue-900/30 dark:text-blue-300"
+        :load -> "rp-pill-green"
+        :conformance -> "rp-pill-purple"
+        :download -> "rp-pill-sky"
+        _ -> "rp-pill-blue"
       end
     ]}>
       {@type}

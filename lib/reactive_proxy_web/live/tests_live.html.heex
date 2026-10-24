@@ -118,7 +118,7 @@
         class="flex flex-wrap items-center gap-2"
       >
         <%= if @compiling do %>
-          <span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-yellow-100 text-yellow-800 dark:bg-yellow-900 dark:text-yellow-200">
+          <span class="rp-pill rp-pill-round rp-pill-yellow">
             <svg
               class="animate-pulse -ml-0.5 mr-1 h-2 w-2"
               fill="currentColor"
@@ -130,7 +130,7 @@
           </span>
         <% end %>
         <%= if @compilation_status && @compilation_status.status == "failed" do %>
-          <span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-200">
+          <span class="rp-pill rp-pill-round rp-pill-red">
             <svg class="-ml-0.5 mr-1 h-2 w-2" fill="currentColor" viewBox="0 0 8 8">
               <circle cx="4" cy="4" r="3" />
             </svg>
@@ -142,7 +142,7 @@
         <%= if !@compiling && tests_need_recompile?(@compilation_status) do %>
           <span
             id="tests-recompile-needed"
-            class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-orange-100 text-orange-800 dark:bg-orange-900 dark:text-orange-200"
+            class="rp-pill rp-pill-round rp-pill-orange"
             title={
               "Compiled under matching semantics v#{@compilation_status.semantics_version || "?"}; " <>
                 "the proxy now runs v#{Matching.semantics_version()}. Interpreted until recompiled."
@@ -563,7 +563,7 @@
                       </span>
                     <% end %>
                     <%= for {key, value} <- shown_labels do %>
-                      <span class="ml-1.5 inline-block px-1.5 py-0.5 text-xs rounded bg-indigo-100 text-indigo-700 dark:bg-indigo-900 dark:text-indigo-300 shrink-0 max-w-[8rem] truncate">
+                      <span class="rp-pill rp-pill-indigo ml-1.5 inline-block shrink-0 max-w-[8rem] truncate">
                         {key}: {value}
                       </span>
                     <% end %>

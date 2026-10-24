@@ -546,7 +546,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
           <span
             :if={!exchange.status_code && is_nil(Map.get(exchange, :termination))}
             id={"status-pending-#{exchange.id}"}
-            class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-yellow-100 text-yellow-800 dark:bg-yellow-900 dark:text-yellow-200 animate-pulse"
+            class="rp-pill rp-pill-round rp-pill-yellow animate-pulse"
           >
             Pending
           </span>
@@ -554,7 +554,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
             :if={!exchange.status_code && !completed?(exchange)}
             id={"status-no-response-#{exchange.id}"}
             title={termination_label(Map.get(exchange, :termination))}
-            class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-yellow-100 text-yellow-800 dark:bg-yellow-900 dark:text-yellow-200"
+            class="rp-pill rp-pill-round rp-pill-yellow"
           >
             No response
           </span>
@@ -1572,9 +1572,9 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
             <span class={[
               "px-2 py-0.5 rounded-full font-medium",
               @mode == :compiled &&
-                "bg-green-100 text-green-800 dark:bg-green-800 dark:text-green-100",
+                "rp-pill-green",
               @mode == :interpreted &&
-                "bg-blue-100 text-blue-800 dark:bg-blue-800 dark:text-blue-100"
+                "rp-pill-blue"
             ]}>
               {@mode |> pipeline_mode_label() |> String.upcase()}
             </span>
@@ -1982,24 +1982,24 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
 
   # No termination = the exchange completed.
   defp termination_chip_classes(nil),
-    do: "bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200"
+    do: "rp-pill-green"
 
   defp termination_chip_classes(:client_aborted),
-    do: "bg-amber-100 text-amber-800 dark:bg-amber-900 dark:text-amber-200"
+    do: "rp-pill-amber"
 
   defp termination_chip_classes(:upstream_aborted),
-    do: "bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-200"
+    do: "rp-pill-red"
 
   # A refusal is the proxy working correctly — neutral, not alarming. A proxy
   # error is a fault worth chasing, so it shares the red of an upstream abort.
   defp termination_chip_classes(:proxy_refused),
-    do: "bg-gray-100 text-gray-700 dark:bg-gray-700 dark:text-gray-200"
+    do: "rp-pill-gray"
 
   defp termination_chip_classes(:proxy_error),
-    do: "bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-200"
+    do: "rp-pill-red"
 
   defp termination_chip_classes(_),
-    do: "bg-gray-100 text-gray-700 dark:bg-gray-700 dark:text-gray-200"
+    do: "rp-pill-gray"
 
   # nil termination = the exchange completed (also every pre-038 row).
   defp completed?(exchange) when is_map(exchange) do
@@ -3057,8 +3057,8 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
   defp segment_markup({:failure, label, detail}) do
     colours =
       if label == "upstream failure",
-        do: "bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-200",
-        else: "bg-amber-100 text-amber-800 dark:bg-amber-900 dark:text-amber-200"
+        do: "rp-pill-red",
+        else: "rp-pill-amber"
 
     [
       ~s(<span data-outcome-failure="),
@@ -3494,11 +3494,11 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
   defp test_result_badge_classes(type, result) do
     cond do
       mock_assertions_failed?(type, result) ->
-        "bg-orange-100 text-orange-800 dark:bg-orange-900 dark:text-orange-200 " <>
+        "rp-pill-orange" <>
           "hover:bg-orange-200 dark:hover:bg-orange-800"
 
       result == :success ->
-        "bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200 " <>
+        "rp-pill-green" <>
           "hover:bg-green-200 dark:hover:bg-green-800"
 
       # Solid, not pale: a failure must stand apart from the pale success
@@ -3509,7 +3509,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
           "hover:bg-red-800 dark:hover:bg-red-300"
 
       true ->
-        "bg-yellow-100 text-yellow-800 dark:bg-yellow-900 dark:text-yellow-200 " <>
+        "rp-pill-yellow" <>
           "hover:bg-yellow-200 dark:hover:bg-yellow-800"
     end
   end
@@ -3531,15 +3531,15 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
   # colours: the span is no link. Without one, orange stays neutral.
   defp search_test_badge_classes(kind, true = _failed?) when kind in [:mock, :spy] do
     if mock_assertions_failed?(kind, :failure),
-      do: "bg-orange-100 text-orange-800 dark:bg-orange-900 dark:text-orange-200",
+      do: "rp-pill-orange",
       else: "bg-red-700 text-white dark:bg-red-400 dark:text-gray-950"
   end
 
   defp search_test_badge_classes(_kind, true = _failed?),
-    do: "bg-orange-100 text-orange-800 dark:bg-orange-900 dark:text-orange-200"
+    do: "rp-pill-orange"
 
   defp search_test_badge_classes(_kind, _failed?),
-    do: "bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200"
+    do: "rp-pill-green"
 
   defp search_test_badge_icon(kind, true = _failed?) when kind in [:mock, :spy],
     do: test_result_badge_icon(kind, :failure)
@@ -3670,10 +3670,10 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
             <span class={[
               "inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium",
               case @test_execution.execution_result do
-                :success -> "bg-blue-100 text-blue-800 dark:bg-blue-900 dark:text-blue-200"
-                :failure -> "bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-200"
-                :error -> "bg-yellow-100 text-yellow-800 dark:bg-yellow-900 dark:text-yellow-200"
-                _ -> "bg-gray-100 text-gray-800 dark:bg-gray-900 dark:text-gray-200"
+                :success -> "rp-pill-blue"
+                :failure -> "rp-pill-red"
+                :error -> "rp-pill-yellow"
+                _ -> "rp-pill-gray"
               end
             ]}>
               <.icon

@@ -171,7 +171,7 @@ defmodule ReactiveProxyWeb.CoreComponents do
     <span
       :if={@resolved_at}
       id={@id}
-      class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-emerald-100 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-400"
+      class="rp-pill rp-pill-round rp-pill-emerald"
     >
       <.icon name="hero-arrow-uturn-left" class="w-3 h-3 mr-1" /> Recovered
     </span>

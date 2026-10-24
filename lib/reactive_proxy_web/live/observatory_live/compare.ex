@@ -5,6 +5,8 @@ defmodule ReactiveProxyWeb.ObservatoryLive.Compare do
   """
 
   use ReactiveProxyWeb, :live_view
+
+  alias ReactiveProxyWeb.ObservatoryLive.StatusColours
   require Ash.Query
   require Logger
 
@@ -322,7 +324,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive.Compare do
         class="mt-1"
         title="Pipeline profile · door · mode"
       >
-        <span class="px-1.5 py-0.5 text-xs rounded bg-indigo-50 text-indigo-700 dark:bg-indigo-900/40 dark:text-indigo-300">
+        <span class="rp-pill rp-pill-indigo">
           {PipelineAxes.label(@run)}
         </span>
       </div>
@@ -498,40 +500,9 @@ defmodule ReactiveProxyWeb.ObservatoryLive.Compare do
     """
   end
 
-  defp status_class(:pass),
-    do: "bg-green-100 text-green-800 dark:bg-green-900/30 dark:text-green-400"
+  defp status_class(status), do: StatusColours.status_pill(status)
 
-  defp status_class(:passed),
-    do: "bg-green-100 text-green-800 dark:bg-green-900/30 dark:text-green-400"
-
-  defp status_class(:fail), do: "bg-red-100 text-red-800 dark:bg-red-900/30 dark:text-red-400"
-
-  defp status_class(:failed),
-    do: "bg-red-100 text-red-800 dark:bg-red-900/30 dark:text-red-400"
-
-  defp status_class(:error),
-    do: "bg-orange-100 text-orange-800 dark:bg-orange-900/30 dark:text-orange-400"
-
-  defp status_class(:skip), do: "bg-gray-100 text-gray-600 dark:bg-gray-700 dark:text-gray-300"
-  defp status_class(_), do: "bg-gray-100 text-gray-600"
-
-  defp change_class(:regression),
-    do: "bg-red-100 text-red-800 dark:bg-red-900/30 dark:text-red-400"
-
-  defp change_class(:fixed),
-    do: "bg-green-100 text-green-800 dark:bg-green-900/30 dark:text-green-400"
-
-  defp change_class(:changed),
-    do: "bg-yellow-100 text-yellow-800 dark:bg-yellow-900/30 dark:text-yellow-400"
-
-  defp change_class(:added),
-    do: "bg-blue-100 text-blue-800 dark:bg-blue-900/30 dark:text-blue-400"
-
-  defp change_class(:removed),
-    do: "bg-gray-100 text-gray-600 dark:bg-gray-700 dark:text-gray-300"
-
-  defp change_class(:unchanged),
-    do: "bg-gray-100 text-gray-600 dark:bg-gray-700 dark:text-gray-300"
+  defp change_class(status), do: StatusColours.change_pill(status)
 
   defp change_label(:regression), do: "Regression"
   defp change_label(:fixed), do: "Fixed"
@@ -540,13 +511,9 @@ defmodule ReactiveProxyWeb.ObservatoryLive.Compare do
   defp change_label(:removed), do: "Removed"
   defp change_label(:unchanged), do: "Unchanged"
 
-  defp change_row_class(:regression), do: "bg-red-50/50 dark:bg-red-900/5"
-  defp change_row_class(:fixed), do: "bg-green-50/50 dark:bg-green-900/5"
-  defp change_row_class(_), do: ""
+  defp change_row_class(status), do: StatusColours.change_row(status)
 
-  defp direction_text_class(:improved), do: "text-green-600 dark:text-green-400"
-  defp direction_text_class(:regressed), do: "text-red-600 dark:text-red-400"
-  defp direction_text_class(_), do: "text-gray-500"
+  defp direction_text_class(status), do: StatusColours.direction_text(status)
 
   defp scenario_label(1), do: "Scenario 1: Light load"
   defp scenario_label(2), do: "Scenario 2: Medium load"

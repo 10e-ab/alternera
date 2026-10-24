@@ -75,7 +75,7 @@ defmodule ReactiveProxyWeb.Components.VariableInput do
           :if={has_variable?(@field_value)}
           class="absolute inset-y-0 right-12 flex items-center pr-2"
         >
-          <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded text-xs font-medium bg-purple-100 text-purple-800 dark:bg-purple-900 dark:text-purple-200">
+          <span class="rp-pill rp-pill-purple gap-1">
             <.icon name="hero-variable" class="w-3 h-3" /> VAR
           </span>
         </div>

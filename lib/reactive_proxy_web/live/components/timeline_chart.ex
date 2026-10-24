@@ -184,7 +184,7 @@ defmodule ReactiveProxyWeb.Components.TimelineChart do
             class={[
               "px-2 py-0.5 text-xs font-medium rounded transition-colors",
               if(active?,
-                do: "bg-blue-100 dark:bg-blue-900/40 text-blue-700 dark:text-blue-300",
+                do: "rp-pill-blue",
                 else:
                   "text-gray-500 dark:text-gray-300 hover:text-gray-700 dark:hover:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700"
               )
@@ -218,7 +218,7 @@ defmodule ReactiveProxyWeb.Components.TimelineChart do
           </span>
           <span
             :if={@resolution && !@collapsed}
-            class="text-xs px-2 py-0.5 rounded bg-gray-100 dark:bg-gray-700 text-gray-600 dark:text-gray-300"
+            class="rp-pill rp-pill-gray"
           >
             {format_resolution(@resolution)}
           </span>
@@ -784,7 +784,7 @@ defmodule ReactiveProxyWeb.Components.TimelineChart do
   defp scope_chip_label(:installation), do: "installation"
 
   defp scope_chip_class(:tenant),
-    do: "bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-amber-300"
+    do: "rp-pill-amber"
 
   defp scope_chip_class(:installation),
     do: "bg-gray-200 text-gray-600 dark:bg-gray-600 dark:text-gray-300"

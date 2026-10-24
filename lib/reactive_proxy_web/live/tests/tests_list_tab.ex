@@ -4731,11 +4731,11 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
             <span class={[
               "flex-shrink-0 inline-flex items-center px-1.5 py-0.5 text-[10px] font-semibold rounded",
               @item.type == :mock &&
-                "bg-purple-100 text-purple-700 dark:bg-purple-900/50 dark:text-purple-300",
+                "rp-pill-purple",
               @item.type == :spy &&
-                "bg-cyan-100 text-cyan-700 dark:bg-cyan-900/50 dark:text-cyan-300",
+                "rp-pill-cyan",
               @item.type not in [:mock, :spy] &&
-                "bg-gray-100 text-gray-700 dark:bg-gray-700 dark:text-gray-300"
+                "rp-pill-gray"
             ]}>
               {case @item.type do
                 :mock -> "Mock"
@@ -4752,13 +4752,13 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
               :if={draft = (@ctx[:drafts] || %{})[to_string(@item.id)]}
               id={"test-tree-draft-#{@item.id}"}
               title={draft_title(draft)}
-              class="flex-shrink-0 inline-flex items-center px-1.5 py-0.5 text-xs font-medium rounded-full bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-200"
+              class="rp-pill rp-pill-round rp-pill-amber flex-shrink-0"
             >
               Draft
             </span>
             <%= if @item.update_available do %>
               <span
-                class="flex-shrink-0 inline-flex items-center px-1.5 py-0.5 text-xs font-semibold rounded-full bg-yellow-100 text-yellow-800 dark:bg-yellow-900 dark:text-yellow-200"
+                class="rp-pill rp-pill-round rp-pill-yellow flex-shrink-0 font-semibold"
                 title="Update available - newer exchange found"
               >
                 <.icon name="hero-exclamation-circle" class="w-3 h-3 mr-0.5" />Update
@@ -4774,9 +4774,9 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
                 class={[
                   "flex-shrink-0 inline-flex items-center px-1.5 py-0.5 text-xs font-semibold rounded-full cursor-pointer hover:opacity-80",
                   @item.last_execution_result == :error &&
-                    "bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-200",
+                    "rp-pill-red",
                   @item.last_execution_result == :failure &&
-                    "bg-orange-100 text-orange-800 dark:bg-orange-900 dark:text-orange-200"
+                    "rp-pill-orange"
                 ]}
                 title="View latest execution details"
               >
@@ -5000,7 +5000,7 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
               <span class="text-sm font-medium text-gray-700 dark:text-gray-300">
                 Updates Available:
               </span>
-              <span class="px-1.5 py-0.5 text-xs font-semibold rounded-full bg-yellow-100 text-yellow-800 dark:bg-yellow-900 dark:text-yellow-200">
+              <span class="rp-pill rp-pill-round rp-pill-yellow font-semibold">
                 {length(pending)}
               </span>
             </div>
@@ -7608,7 +7608,7 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
 
   defp section_badge(%{state: :ignored} = assigns) do
     ~H"""
-    <span class="inline-flex items-center px-2 py-0.5 text-xs font-medium rounded-full bg-gray-200 dark:bg-gray-700 text-gray-600 dark:text-gray-300">
+    <span class="rp-pill rp-pill-round rp-pill-gray">
       <.icon name="hero-eye-slash" class="w-3 h-3 mr-1" /> Covered by ignore rules
     </span>
     """
@@ -7770,25 +7770,25 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
   def format_step_type(type), do: type
 
   def step_type_badge_class("enable_mock"),
-    do: "bg-green-100 text-green-800 dark:bg-green-900/30 dark:text-green-400"
+    do: "rp-pill-green"
 
   def step_type_badge_class("disable_mock"),
-    do: "bg-yellow-100 text-yellow-800 dark:bg-yellow-900/30 dark:text-yellow-400"
+    do: "rp-pill-yellow"
 
   def step_type_badge_class("run_request"),
-    do: "bg-blue-100 text-blue-800 dark:bg-blue-900/30 dark:text-blue-400"
+    do: "rp-pill-blue"
 
   def step_type_badge_class("verify_mock"),
-    do: "bg-purple-100 text-purple-800 dark:bg-purple-900/30 dark:text-purple-400"
+    do: "rp-pill-purple"
 
   def step_type_badge_class("verify_spy"),
-    do: "bg-cyan-100 text-cyan-800 dark:bg-cyan-900/30 dark:text-cyan-400"
+    do: "rp-pill-cyan"
 
   def step_type_badge_class("wait_ms"),
-    do: "bg-gray-100 text-gray-800 dark:bg-gray-700 dark:text-gray-300"
+    do: "rp-pill-gray"
 
   def step_type_badge_class(_),
-    do: "bg-gray-100 text-gray-800 dark:bg-gray-700 dark:text-gray-300"
+    do: "rp-pill-gray"
 
   # The body_display buttons send the id hyphenated or underscored depending
   # on whether the markup or the JS hook rewrote them.

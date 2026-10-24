@@ -63,25 +63,25 @@ defmodule ReactiveProxyWeb.Components.CommandPalette do
             </span>
             <span
               x-show="navFilterActive"
-              class="inline-flex items-center px-1.5 py-0.5 rounded text-xs font-medium bg-blue-100 dark:bg-blue-900/40 text-blue-700 dark:text-blue-300 flex-shrink-0"
+              class="rp-pill rp-pill-blue flex-shrink-0"
             >
               Navigation
             </span>
             <span
               x-show="actionsFilterActive"
-              class="inline-flex items-center px-1.5 py-0.5 rounded text-xs font-medium bg-violet-100 dark:bg-violet-900/40 text-violet-700 dark:text-violet-300 flex-shrink-0"
+              class="rp-pill rp-pill-purple flex-shrink-0"
             >
               Actions
             </span>
             <span
               x-show="filtersFilterActive"
-              class="inline-flex items-center px-1.5 py-0.5 rounded text-xs font-medium bg-amber-100 dark:bg-amber-900/40 text-amber-700 dark:text-amber-300 flex-shrink-0"
+              class="rp-pill rp-pill-amber flex-shrink-0"
             >
               Filters
             </span>
             <span
               x-show="rowsFilterActive"
-              class="inline-flex items-center px-1.5 py-0.5 rounded text-xs font-medium bg-emerald-100 dark:bg-emerald-900/40 text-emerald-700 dark:text-emerald-300 flex-shrink-0"
+              class="rp-pill rp-pill-emerald flex-shrink-0"
             >
               Table
             </span>
@@ -98,7 +98,7 @@ defmodule ReactiveProxyWeb.Components.CommandPalette do
               autocomplete="off"
               class="flex-1 bg-transparent text-gray-900 dark:text-white placeholder-gray-400 text-sm outline-none"
             />
-            <kbd class="hidden sm:inline-flex items-center px-1.5 py-0.5 text-xs font-mono bg-gray-100 dark:bg-gray-800 text-gray-600 dark:text-gray-300 rounded border border-gray-200 dark:border-gray-700">
+            <kbd class="rp-pill rp-pill-gray hidden sm:inline-flex font-mono border border-gray-200 dark:border-gray-700">
               esc
             </kbd>
           </div>

@@ -461,13 +461,13 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
                stream row, where a static class is shared across the diff. --%>
           <span
             :if={execution.success}
-            class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200"
+            class="rp-pill rp-pill-round rp-pill-green"
           >
             <span class="hero-check-circle w-3 h-3 mr-1" /> Success
           </span>
           <span
             :if={!execution.success}
-            class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-200"
+            class="rp-pill rp-pill-round rp-pill-red"
             title={execution.error_message}
           >
             <span class="hero-x-circle w-3 h-3 mr-1" /> Failed
@@ -1275,20 +1275,20 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
         <span
           :if={loaded?(@execution.pipeline)}
           title="Priority"
-          class="px-1.5 py-0.5 rounded text-xs font-mono bg-gray-100 text-gray-600 dark:bg-gray-800 dark:text-gray-300"
+          class="rp-pill rp-pill-gray font-mono"
         >
           prio {@execution.pipeline.priority}
         </span>
         <span
           :if={@answered?}
           data-answered-badge
-          class="px-1.5 py-0.5 rounded text-xs font-medium bg-green-100 text-green-800 dark:bg-green-900/40 dark:text-green-300"
+          class="rp-pill rp-pill-green"
         >
           answered
         </span>
         <span
           :if={@execution.success == false}
-          class="px-1.5 py-0.5 rounded text-xs font-medium bg-red-100 text-red-800 dark:bg-red-900/40 dark:text-red-300"
+          class="rp-pill rp-pill-red"
         >
           failed
         </span>
@@ -1741,7 +1741,7 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
       data-streams
       title={@title || "Filters the body as it passes, without holding it"}
       aria-label="Streams the body"
-      class="inline-flex items-center gap-0.5 align-middle ml-1 px-1.5 py-0.5 rounded text-xs font-normal bg-gray-100 text-gray-600 dark:bg-gray-700 dark:text-gray-300"
+      class="rp-pill rp-pill-gray gap-0.5 align-middle ml-1 font-normal"
     >
       <.icon name="hero-arrows-right-left" class="w-3 h-3" /> streams
     </span>
@@ -1757,7 +1757,7 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
       data-head
       title="Reads and writes no body: runs on the head, before the body arrives, and holds nothing"
       aria-label="Runs on the head"
-      class="inline-flex items-center gap-0.5 align-middle ml-1 px-1.5 py-0.5 rounded text-xs font-normal bg-gray-100 text-gray-600 dark:bg-gray-700 dark:text-gray-300"
+      class="rp-pill rp-pill-gray gap-0.5 align-middle ml-1 font-normal"
     >
       <.icon name="hero-bolt" class="w-3 h-3" /> runs on the head
     </span>
@@ -1773,7 +1773,7 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
       data-holds
       title={@reason}
       aria-label={"Holds the body: #{@reason}"}
-      class="inline-flex items-center gap-0.5 align-middle ml-1 px-1.5 py-0.5 rounded text-xs font-normal bg-gray-100 text-gray-600 dark:bg-gray-700 dark:text-gray-300"
+      class="rp-pill rp-pill-gray gap-0.5 align-middle ml-1 font-normal"
     >
       <.icon name="hero-pause" class="w-3 h-3" /> holds the body
     </span>
@@ -1967,7 +1967,7 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
           </span>
           <span
             :if={row.section == "on_error"}
-            class="px-1.5 py-0.5 rounded text-xs font-medium bg-amber-50 text-amber-800 dark:bg-amber-900/30 dark:text-amber-200"
+            class="rp-pill rp-pill-amber"
           >
             On error
           </span>
@@ -1977,7 +1977,7 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
             :if={row.section != "on_error" and row.side}
             id={"#{@id}-#{row.position}-side"}
             data-step-side={row.side}
-            class="px-1.5 py-0.5 rounded text-xs font-medium bg-gray-100 text-gray-700 dark:bg-gray-700 dark:text-gray-200"
+            class="rp-pill rp-pill-gray"
           >
             {row.side}
           </span>
@@ -2422,10 +2422,10 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
     do: "bg-blue-50 text-blue-800 dark:bg-blue-900/40 dark:text-blue-200"
 
   defp state_class("stale"),
-    do: "bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-200"
+    do: "rp-pill-amber"
 
   defp state_class(state) when state in ["dropped", "partial"],
-    do: "bg-gray-100 text-gray-700 dark:bg-gray-700 dark:text-gray-200"
+    do: "rp-pill-gray"
 
   defp state_icon("dry"), do: "hero-minus-circle"
   defp state_icon("ran"), do: "hero-play"
@@ -2995,22 +2995,22 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
 
   # A streamed step changed the body as it passed.
   defp outcome_class(outcome) when outcome in ["applied", "streamed"],
-    do: "bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200"
+    do: "rp-pill-green"
 
   # A Respond step answered the exchange.
   defp outcome_class("responded"),
-    do: "bg-teal-100 text-teal-800 dark:bg-teal-900 dark:text-teal-200"
+    do: "rp-pill-teal"
 
   # A cache container replayed an entry.
   defp outcome_class("hit"),
-    do: "bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200"
+    do: "rp-pill-green"
 
   # A container did its work: took a branch, caught an error, ran a call,
   # filled a cache.
   defp outcome_class(outcome) when outcome in ["branched", "caught", "called", "miss"],
-    do: "bg-indigo-100 text-indigo-800 dark:bg-indigo-900 dark:text-indigo-200"
+    do: "rp-pill-indigo"
 
-  defp outcome_class("failed"), do: "bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-200"
+  defp outcome_class("failed"), do: "rp-pill-red"
 
   # A disabled step was turned off on purpose: grey, like `skipped`, not a
   # warning.
@@ -3018,10 +3018,10 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
     do: "bg-gray-100 text-gray-600 dark:bg-gray-700 dark:text-gray-300"
 
   defp outcome_class(outcome) when outcome in ["unlicensed", "unavailable"],
-    do: "bg-amber-100 text-amber-800 dark:bg-amber-900 dark:text-amber-200"
+    do: "rp-pill-amber"
 
   defp outcome_class(_outcome),
-    do: "bg-gray-100 text-gray-700 dark:bg-gray-700 dark:text-gray-200"
+    do: "rp-pill-gray"
 
   # What one step's plugin recorded. A Rewrite step records its rewrites
   # (`transformations` on executions recorded before the Rewrite plugin), a

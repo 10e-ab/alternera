@@ -3349,7 +3349,7 @@
               <div class="flex flex-wrap gap-1">
                 <span
                   :for={key <- keys}
-                  class="inline-flex px-2 py-0.5 rounded-full text-xs font-medium bg-blue-100 text-blue-800 dark:bg-blue-900/50 dark:text-blue-300"
+                  class="rp-pill rp-pill-round rp-pill-blue"
                 >
                   {key}
                 </span>
@@ -3841,12 +3841,12 @@
             <%= if ignored_headers != [] or ignored_header_patterns != [] do %>
               <div class="flex flex-wrap gap-1">
                 <%= for rule <- ignored_headers do %>
-                  <span class="inline-flex px-2 py-0.5 rounded-full text-xs font-medium bg-orange-100 text-orange-800 dark:bg-orange-900/50 dark:text-orange-300">
+                  <span class="rp-pill rp-pill-round rp-pill-orange">
                     {rule["name"]}
                   </span>
                 <% end %>
                 <%= for rule <- ignored_header_patterns do %>
-                  <span class="inline-flex px-2 py-0.5 rounded-full text-xs font-medium bg-yellow-100 text-yellow-800 dark:bg-yellow-900/50 dark:text-yellow-300">
+                  <span class="rp-pill rp-pill-round rp-pill-yellow">
                     {rule["pattern"]}
                   </span>
                 <% end %>
@@ -3864,7 +3864,7 @@
             <%= if ignored_body_fields != [] do %>
               <div class="flex flex-wrap gap-1">
                 <%= for rule <- ignored_body_fields do %>
-                  <span class="inline-flex px-2 py-0.5 rounded-full text-xs font-medium bg-purple-100 text-purple-800 dark:bg-purple-900/50 dark:text-purple-300 font-mono">
+                  <span class="rp-pill rp-pill-round rp-pill-purple font-mono">
                     {rule["path"]}
                   </span>
                 <% end %>
@@ -3884,7 +3884,7 @@
             <%= if ignored_xml_elements != [] do %>
               <div class="flex flex-wrap gap-1">
                 <%= for rule <- ignored_xml_elements do %>
-                  <span class="inline-flex px-2 py-0.5 rounded-full text-xs font-medium bg-cyan-100 text-cyan-800 dark:bg-cyan-900/50 dark:text-cyan-300 font-mono">
+                  <span class="rp-pill rp-pill-round rp-pill-cyan font-mono">
                     {rule["path"]}
                   </span>
                 <% end %>
@@ -3904,7 +3904,7 @@
             <%= if ignored_text_lines != [] do %>
               <div class="flex flex-wrap gap-1">
                 <%= for rule <- ignored_text_lines do %>
-                  <span class="inline-flex px-2 py-0.5 rounded-full text-xs font-medium bg-pink-100 text-pink-800 dark:bg-pink-900/50 dark:text-pink-300 font-mono">
+                  <span class="rp-pill rp-pill-round rp-pill-pink font-mono">
                     <%= cond do %>
                       <% is_integer(rule["line"]) -> %>
                         line:{rule["line"]}
@@ -3927,7 +3927,7 @@
             <%= if assertion_ignored_fields != [] do %>
               <div class="flex flex-wrap gap-1">
                 <%= for rule <- assertion_ignored_fields do %>
-                  <span class="inline-flex px-2 py-0.5 rounded-full text-xs font-medium bg-indigo-100 text-indigo-800 dark:bg-indigo-900/50 dark:text-indigo-300 font-mono">
+                  <span class="rp-pill rp-pill-round rp-pill-indigo font-mono">
                     {rule["path"]}
                   </span>
                 <% end %>

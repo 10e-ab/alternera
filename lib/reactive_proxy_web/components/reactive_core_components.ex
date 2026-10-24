@@ -990,11 +990,7 @@ defmodule ReactiveProxyWeb.ReactiveCoreComponents do
   def reactive_badge(assigns) do
     ~H"""
     <span
-      class={[
-        badge_base_classes(@variant),
-        badge_color_classes(@color),
-        @class
-      ]}
+      class={["rp-pill", @variant == "pill" && "rp-pill-round", "rp-pill-#{@color}", @class]}
       {@rest}
     >
       {render_slot(@inner_block)}
@@ -1002,41 +998,8 @@ defmodule ReactiveProxyWeb.ReactiveCoreComponents do
     """
   end
 
-  defp badge_base_classes("default"), do: "px-2 py-1 text-xs rounded"
-  defp badge_base_classes("pill"), do: "inline-flex px-2 py-1 text-xs font-semibold rounded-full"
-
-  defp badge_base_classes("small"),
-    do: "inline-flex items-center px-2 py-0.5 rounded text-xs font-medium"
-
-  defp badge_color_classes("green"),
-    do: "bg-green-100 text-green-800 dark:bg-green-800 dark:text-green-200"
-
-  defp badge_color_classes("red"),
-    do: "bg-red-100 text-red-800 dark:bg-red-800 dark:text-red-200"
-
-  defp badge_color_classes("blue"),
-    do: "bg-blue-100 text-blue-800 dark:bg-blue-800 dark:text-blue-200"
-
-  defp badge_color_classes("purple"),
-    do: "bg-purple-100 text-purple-800 dark:bg-purple-800 dark:text-purple-200"
-
-  defp badge_color_classes("yellow"),
-    do: "bg-yellow-100 text-yellow-800 dark:bg-yellow-800 dark:text-yellow-200"
-
-  defp badge_color_classes("indigo"),
-    do: "bg-indigo-100 text-indigo-800 dark:bg-indigo-800 dark:text-indigo-200"
-
-  defp badge_color_classes("amber"),
-    do: "bg-amber-100 text-amber-800 dark:bg-amber-800 dark:text-amber-200"
-
-  defp badge_color_classes("orange"),
-    do: "bg-orange-100 text-orange-800 dark:bg-orange-800 dark:text-orange-200"
-
-  defp badge_color_classes("cyan"),
-    do: "bg-cyan-100 text-cyan-800 dark:bg-cyan-800 dark:text-cyan-200"
-
-  defp badge_color_classes("gray"),
-    do: "bg-gray-100 text-gray-800 dark:bg-gray-700 dark:text-gray-200"
+  # The look is the `rp-pill` classes in assets/css/app.css; every `color`
+  # value has its `rp-pill-<color>` there.
 
   @doc """
   Renders a form input field with label, optional error display, and consistent styling.

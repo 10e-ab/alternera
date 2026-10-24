@@ -389,16 +389,16 @@ defmodule ReactiveProxyWeb.Components.WebSocketSessionComponents do
         "px-2 inline-flex text-xs leading-5 font-semibold rounded-full whitespace-nowrap",
         case @status do
           "connected" ->
-            "bg-green-100 text-green-800 dark:bg-green-800 dark:text-green-100"
+            "rp-pill-green"
 
           "connecting" ->
-            "bg-yellow-100 text-yellow-800 dark:bg-yellow-800 dark:text-yellow-100"
+            "rp-pill-yellow"
 
           "closed" ->
-            "bg-gray-100 text-gray-800 dark:bg-gray-800 dark:text-gray-100"
+            "rp-pill-gray"
 
           _ ->
-            "bg-red-100 text-red-800 dark:bg-red-800 dark:text-red-100"
+            "rp-pill-red"
         end
       ]}>
         {@status}

@@ -139,7 +139,7 @@ defmodule ReactiveProxyWeb.Components.HostPatternField do
         <p id={"#{@id_prefix}-any-note"} class="text-sm text-gray-600 dark:text-gray-400">
           <span
             id={"#{@id_prefix}-any-tag"}
-            class="inline-flex items-center px-1.5 py-0.5 mr-1 rounded text-xs font-medium bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-200"
+            class="rp-pill rp-pill-amber mr-1"
           >
             performance
           </span>

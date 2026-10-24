@@ -45,7 +45,7 @@ defmodule ReactiveProxyWeb.Components.PassthroughStatsComponent do
           <.passthrough_stat_card
             title="HTTPS Passthrough"
             badge_text="Ignored"
-            badge_color="bg-green-100 text-green-800 dark:bg-green-800 dark:text-green-100"
+            badge_color="rp-pill-green"
             stats={@stats.intentional}
             empty_message="No HTTPS passthrough traffic"
           >
@@ -61,7 +61,7 @@ defmodule ReactiveProxyWeb.Components.PassthroughStatsComponent do
           <.passthrough_stat_card
             title="HTTP Passthrough"
             badge_text="Ignored"
-            badge_color="bg-blue-100 text-blue-800 dark:bg-blue-800 dark:text-blue-100"
+            badge_color="rp-pill-blue"
             stats={@stats.http}
             empty_message="No HTTP passthrough traffic"
           >
@@ -290,15 +290,15 @@ defmodule ReactiveProxyWeb.Components.PassthroughStatsComponent do
   end
 
   defp fallback_severity_class(rate) when is_number(rate) and rate >= 10.0 do
-    "bg-red-100 text-red-800 dark:bg-red-800 dark:text-red-100"
+    "rp-pill-red"
   end
 
   defp fallback_severity_class(rate) when is_number(rate) and rate >= 5.0 do
-    "bg-amber-100 text-amber-800 dark:bg-amber-800 dark:text-amber-100"
+    "rp-pill-amber"
   end
 
   defp fallback_severity_class(_) do
-    "bg-yellow-100 text-yellow-800 dark:bg-yellow-800 dark:text-yellow-100"
+    "rp-pill-yellow"
   end
 
   defp fallback_rate_color(rate) when is_number(rate) and rate >= 10.0 do
@@ -371,19 +371,19 @@ defmodule ReactiveProxyWeb.Components.PassthroughStatsComponent do
   defp format_rate_limit_reason(reason), do: to_string(reason)
 
   defp rate_limit_severity_class(count) when count > 100 do
-    "bg-red-100 text-red-800 dark:bg-red-800 dark:text-red-100"
+    "rp-pill-red"
   end
 
   defp rate_limit_severity_class(count) when count > 10 do
-    "bg-amber-100 text-amber-800 dark:bg-amber-800 dark:text-amber-100"
+    "rp-pill-amber"
   end
 
   defp rate_limit_severity_class(count) when count > 0 do
-    "bg-yellow-100 text-yellow-800 dark:bg-yellow-800 dark:text-yellow-100"
+    "rp-pill-yellow"
   end
 
   defp rate_limit_severity_class(_) do
-    "bg-gray-100 text-gray-800 dark:bg-gray-800 dark:text-gray-100"
+    "rp-pill-gray"
   end
 
   defp rate_limit_percentage_color(percentage) when percentage >= 50.0 do
