@@ -671,16 +671,36 @@ defmodule ReactiveProxy.Testing.Review do
   @doc """
   Takes a dismissal back: the candidate is pending again and the change it
   shows is offered by later checks. A candidate that is not dismissed (never
-  was, or somebody restored it first) answers `{:error, :not_dismissed}`.
+  was, or somebody restored it first) answers `{:error, :not_dismissed}`; one
+  that ignore rules dismissed answers `{:error, :covered_by_rules}`, since the
+  sweeper would dismiss it again on the next check.
   """
   @spec restore_candidate(String.t(), opts()) :: {:ok, struct()} | {:error, term()}
   def restore_candidate(candidate_id, opts) do
     with :ok <- licensed(opts, "restore_candidate #{candidate_id}"),
          {:ok, candidate} <- fetch_candidate(candidate_id, opts),
+         :ok <- not_covered_by_rules(candidate),
          {:ok, restored} <- restore_dismissed(candidate, opts) do
       refresh_update_available(restored.test_id, opts)
       decided(restored.test_id, "candidate:#{restored.id}", :restored, opts)
       {:ok, restored}
+    end
+  end
+
+  # The sweeper dismissed it because ignore rules cover its whole change, and
+  # would dismiss it again on the next check: a restore that silently undoes
+  # itself. `dismissed_candidates/2` never lists these; the rule is what to
+  # change.
+  defp not_covered_by_rules(candidate) do
+    if candidate.dismissed_reason == CandidateSweeper.dismissed_reason() do
+      Logger.warning(
+        "[Testing.Review] Candidate #{candidate.id} was dismissed by ignore rules; " <>
+          "not restoring it"
+      )
+
+      {:error, :covered_by_rules}
+    else
+      :ok
     end
   end
 

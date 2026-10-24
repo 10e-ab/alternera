@@ -1509,16 +1509,45 @@ defmodule ReactiveProxy.Workers.TestStalenessCheckerTest do
 
       # `current_tenant_id` makes them an admin of the other tenant.
       # In their own tenant the candidate does not exist; in the candidate's
-      # tenant they hold no membership.
+      # tenant they hold no membership. Listing is scoped the same way.
       for tenant_id <- [other_tenant.id, tenant.id] do
         ExUnit.CaptureLog.capture_log(fn ->
           assert {:error, _} =
                    Review.restore_candidate(candidate.id, actor: outsider, tenant: tenant_id)
+
+          refute match?(
+                   {:ok, [_ | _]},
+                   Review.dismissed_candidates(candidate.test_id,
+                     actor: outsider,
+                     tenant: tenant_id
+                   )
+                 )
         end)
       end
 
       reloaded = Ash.get!(TestUpdateCandidate, candidate.id, authorize?: false, tenant: tenant.id)
       refute is_nil(reloaded.dismissed_at)
+    end
+
+    test "a candidate ignore rules dismissed is not restored: the sweeper would dismiss it again",
+         %{tenant: tenant, opts: opts} do
+      mock = create_mock_test(tenant, %{response_text_body: ~s({"name":"Alice","version":1})})
+
+      create_exchange(tenant, %{
+        response_text_body: ~s({"name":"Bob","version":1}),
+        requested_at: DateTime.utc_now()
+      })
+
+      {:ok, %{candidates_created: 1}} = check(tenant, mock)
+      [candidate] = pending_candidates(tenant, mock)
+      dismiss!(tenant, candidate, CandidateSweeper.dismissed_reason())
+
+      ExUnit.CaptureLog.capture_log(fn ->
+        assert {:error, :covered_by_rules} = Review.restore_candidate(candidate.id, opts)
+      end)
+
+      reloaded = Ash.get!(TestUpdateCandidate, candidate.id, authorize?: false, tenant: tenant.id)
+      assert reloaded.dismissed_reason == CandidateSweeper.dismissed_reason()
     end
 
     test "a candidate that is not dismissed cannot be restored", %{tenant: tenant, opts: opts} do

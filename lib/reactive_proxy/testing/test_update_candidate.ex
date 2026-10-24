@@ -144,6 +144,10 @@ defmodule ReactiveProxy.Testing.TestUpdateCandidate do
           {:error, :not_dismissed} ->
             {:error, NotDismissed.exception(candidate_id: input.arguments.id)}
 
+          {:error, :covered_by_rules} ->
+            {:error,
+             NotDismissed.exception(candidate_id: input.arguments.id, covered_by_rules?: true)}
+
           {:error, error} ->
             {:error, error}
         end

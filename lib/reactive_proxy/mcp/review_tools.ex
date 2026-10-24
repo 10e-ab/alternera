@@ -829,6 +829,11 @@ defmodule ReactiveProxy.Mcp.ReviewTools do
 
   defp error_text(_operation, :not_found, _pid), do: "not_found: the item is gone"
 
+  defp error_text(_operation, :covered_by_rules, _pid),
+    do:
+      "covered_by_rules: ignore rules dismissed this candidate and would again; " <>
+        "change the rule instead"
+
   defp error_text(_operation, :not_dismissed, _pid),
     do:
       "not_dismissed: the candidate is not dismissed (it never was, it was applied, or " <>

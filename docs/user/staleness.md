@@ -126,7 +126,9 @@ the JSON:API:
   lists the dismissals that hide a change.
 - `POST /api/tenants/:tenant_id/test-update-candidates/:id/restore` takes
   one back. It needs `test_admin` or `tenant_admin`, and answers 409
-  `not_dismissed` for a candidate that is not dismissed.
+  `not_dismissed` for a candidate that is not dismissed, and 409
+  `covered_by_rules` for one that ignore rules dismissed: those come back
+  only when the rule changes.
 
 Both answer with the kind of change, the parts it touches (`body`,
 `headers`, `status`) and when and why it was dismissed, never the

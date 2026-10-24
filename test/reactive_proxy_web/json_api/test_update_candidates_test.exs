@@ -146,6 +146,32 @@ defmodule ReactiveProxyWeb.JsonApi.TestUpdateCandidatesTest do
     refute is_nil(reloaded.dismissed_at)
   end
 
+  test "a candidate ignore rules dismissed is refused as covered_by_rules", %{
+    conn: conn,
+    tenant: tenant,
+    mock: mock
+  } do
+    swept =
+      TestUpdateCandidate
+      |> Ash.Changeset.for_create(:create, %{
+        tenant_id: tenant.id,
+        test_id: mock.id,
+        exchange_id: Uniq.UUID.uuid7(),
+        similarity_score: 0.9,
+        diff_summary: %{"content_type" => "json"},
+        detected_at: DateTime.utc_now()
+      })
+      |> Ash.create!(authorize?: false, tenant: tenant.id)
+      |> TestUpdateCandidate.dismiss_update!(
+        %{dismissed_reason: ReactiveProxy.Testing.CandidateSweeper.dismissed_reason()},
+        tenant: tenant.id,
+        authorize?: false
+      )
+
+    response = conn |> key_conn(tenant, :test_admin, :test_admin) |> restore(tenant, swept)
+    assert %{"errors" => [%{"code" => "covered_by_rules"}]} = json_response(response, 409)
+  end
+
   test "restoring twice is refused", %{conn: conn, tenant: tenant, candidate: candidate} do
     conn = key_conn(conn, tenant, :tenant_admin, :tenant_admin)
 
