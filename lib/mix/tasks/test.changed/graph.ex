@@ -20,6 +20,8 @@ defmodule Mix.Tasks.Test.Changed.Graph do
   `Router` is one hop from every LiveView and every ConnCase test.
   """
 
+  use Boundary, classify_to: ReactiveProxyWeb
+
   defstruct source_modules: %{}, external_source: %{}, dependents: %{}, tests: %{}
 
   @type t :: %__MODULE__{}

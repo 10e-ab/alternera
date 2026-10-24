@@ -12,6 +12,8 @@ defmodule Mix.Tasks.Test.Changed.Routes do
   test file.
   """
 
+  use Boundary, classify_to: ReactiveProxyWeb
+
   @verbs ["GET", "POST", "PUT", "PATCH", "DELETE"]
   # A bare "/" is far more often a separator (`String.split(s, "/")`) than
   # the root page, so it counts only as `~p"/"`.

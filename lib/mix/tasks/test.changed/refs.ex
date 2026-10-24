@@ -15,6 +15,8 @@ defmodule Mix.Tasks.Test.Changed.Refs do
   file is no newer than that manifest.
   """
 
+  use Boundary, classify_to: ReactiveProxyWeb
+
   @store "compile.test_changed"
   @vsn 1
   @table_key {__MODULE__, :table}
