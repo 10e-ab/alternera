@@ -97,7 +97,7 @@ defmodule ReactiveProxyWeb.Components.ReactiveExpandableTreeDiffTest do
     diff = second_diff(before, after_)
 
     assert diff =~ "bravo-test"
-    assert diff =~ "rotate-90"
+    assert diff =~ "data-open"
     refute diff =~ "alpha"
     refute diff =~ "charlie"
     # The expanded group's own actions did not change either.

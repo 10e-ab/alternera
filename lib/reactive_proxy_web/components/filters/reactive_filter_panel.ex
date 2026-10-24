@@ -60,6 +60,7 @@ defmodule ReactiveProxyWeb.Filters.ReactiveFilterPanel do
   """
   use Phoenix.Component
   import ReactiveProxyWeb.CoreComponents, only: [icon: 1]
+  import ReactiveProxyWeb.Components.Disclosure, only: [collapse_toggle: 1]
 
   attr :id, :string, required: true, doc: "Unique ID for the filter form"
   attr :collapsed, :boolean, default: false, doc: "Whether the filter panel is collapsed"
@@ -161,10 +162,7 @@ defmodule ReactiveProxyWeb.Filters.ReactiveFilterPanel do
         {if @collapsed, do: "Expand #{@item_type} filters", else: "Collapse #{@item_type} filters"}
       </button>
 
-      <%!-- Persistent chevron+label button. Single element across both states
-           so the chevron rotates smoothly via CSS instead of icon-swapping.
-
-           Collapsed, the bar wraps instead of squeezing: below `sm` the
+      <%!-- Collapsed, the bar wraps instead of squeezing: below `sm` the
            toggle and the actions share the first line and the extra controls
            and the count take a line of their own; from `sm` up it is one line
            in source order, wrapping only when it has to. --%>
@@ -173,45 +171,18 @@ defmodule ReactiveProxyWeb.Filters.ReactiveFilterPanel do
         @collapsed && "flex-wrap gap-y-2",
         !@collapsed && "mb-4"
       ]}>
-        <button
-          type="button"
+        <.collapse_toggle
+          collapsed={@collapsed}
+          title="Filters"
+          count={@active_filter_count}
+          subtitle={@filter_description || "Filter #{@item_type}"}
           phx-click={@toggle_event}
           phx-target={@target}
           data-palette-expand-filters={@collapsed}
           data-palette-exclude
-          aria-expanded={to_string(!@collapsed)}
           data-palette-section="Actions"
-          class={[
-            "flex flex-1 items-center gap-1.5 text-left cursor-pointer hover:bg-gray-50 dark:hover:bg-gray-700 rounded transition-colors p-1 -m-1",
-            if(@collapsed, do: "shrink-0", else: "min-w-0")
-          ]}
-          aria-label={if @collapsed, do: "Expand Filters", else: "Collapse Filters"}
-        >
-          <div class="flex-shrink-0 p-0.5 text-gray-500 dark:text-gray-300">
-            <.icon
-              name="hero-chevron-right"
-              class={
-                "w-4 h-4 transition-transform duration-150 " <>
-                  if(@collapsed, do: "", else: "rotate-90")
-              }
-            />
-          </div>
-          <h3
-            :if={@collapsed}
-            class="text-sm font-semibold text-gray-900 dark:text-white whitespace-nowrap"
-          >
-            Filters
-          </h3>
-          <span
-            :if={@collapsed && @active_filter_count > 0}
-            class="px-2 py-0.5 text-xs bg-blue-600 text-white rounded-full"
-          >
-            {@active_filter_count}
-          </span>
-          <p :if={!@collapsed} class="flex-1 text-sm text-gray-600 dark:text-gray-300">
-            {@filter_description || "Filter #{@item_type}"}
-          </p>
-        </button>
+          class={["flex-1", if(@collapsed, do: "shrink-0", else: "min-w-0")]}
+        />
         <div
           :if={@collapsed}
           class="max-sm:order-last basis-full sm:basis-auto flex flex-wrap items-center gap-2 min-w-0"

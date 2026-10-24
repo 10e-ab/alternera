@@ -7,6 +7,7 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
   use Gettext, backend: ReactiveProxyWeb.Gettext
 
   import ReactiveProxyWeb.Components.Icon, only: [icon: 1]
+  import ReactiveProxyWeb.Components.Disclosure, only: [collapse_toggle: 1, disclosure_chevron: 1]
   import ReactiveProxyWeb.Components.Callout, only: [callout: 1]
   import ReactiveProxyWeb.ReactiveCoreComponents, only: [reactive_pagination: 1]
   import ReactiveProxyWeb.ReactiveButton
@@ -80,41 +81,21 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
         "bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg transition-all",
         if(@filters_collapsed, do: "px-3 py-1.5", else: "p-4")
       ]}>
-        <%!-- Persistent chevron+label button (chevron rotates smoothly) --%>
         <div class={[
           "flex items-center gap-2",
           !@filters_collapsed && "mb-4"
         ]}>
-          <button
-            type="button"
+          <.collapse_toggle
+            collapsed={@filters_collapsed}
+            title="Filters"
+            label="filters"
+            count={@pipelines_active_filter_count}
+            subtitle="Filter applied pipelines"
             phx-click="toggle_filters"
             phx-target={@target}
             data-palette-section="Actions"
-            class="flex flex-1 items-center gap-1.5 min-w-0 text-left cursor-pointer hover:bg-gray-50 dark:hover:bg-gray-700 rounded transition-colors p-1 -m-1"
-            aria-label={if @filters_collapsed, do: "Expand filters", else: "Collapse filters"}
-            aria-expanded={to_string(!@filters_collapsed)}
+            class="flex-1 min-w-0"
           >
-            <div class="flex-shrink-0 p-0.5 text-gray-500 dark:text-gray-300">
-              <.icon
-                name="hero-chevron-right"
-                class={
-                  "delayed-spin w-4 h-4 transition-transform duration-150 " <>
-                    if(@filters_collapsed, do: "", else: "rotate-90")
-                }
-              />
-            </div>
-            <h3
-              :if={@filters_collapsed}
-              class="text-sm font-semibold text-gray-900 dark:text-white"
-            >
-              Filters
-            </h3>
-            <span
-              :if={@filters_collapsed && @pipelines_active_filter_count > 0}
-              class="px-2 py-0.5 text-xs bg-blue-600 text-white rounded-full"
-            >
-              {@pipelines_active_filter_count}
-            </span>
             <span :if={@filters_collapsed} class="text-sm text-gray-500 dark:text-gray-300">
               <%= if @loading do %>
                 Loading...
@@ -122,13 +103,7 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
                 Pipeline executions
               <% end %>
             </span>
-            <p
-              :if={!@filters_collapsed}
-              class="flex-1 text-sm text-gray-600 dark:text-gray-300"
-            >
-              Filter applied pipelines
-            </p>
-          </button>
+          </.collapse_toggle>
           <button
             :if={@filters_collapsed}
             type="button"
@@ -1258,15 +1233,16 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
           phx-click={
             JS.toggle(to: "##{@dom}-request")
             |> JS.toggle(to: "##{@dom}-response")
-            |> JS.toggle_class("-rotate-90", to: "##{@dom}-chevron")
+            |> JS.toggle_attribute({"data-open", "true"}, to: "##{@dom}-chevron")
             |> JS.toggle_attribute({"aria-expanded", "true", "false"})
           }
           class="inline-flex items-center gap-1 text-left rounded hover:bg-gray-100 dark:hover:bg-gray-800 -ml-1 px-1"
         >
-          <.icon
+          <.disclosure_chevron
             id={"#{@dom}-chevron"}
-            name="hero-chevron-down"
-            class="w-4 h-4 text-gray-500 dark:text-gray-400 transition-transform duration-150"
+            open
+            spin={false}
+            class="text-gray-500 dark:text-gray-400"
           />
           <h3 class="text-sm font-semibold text-gray-900 dark:text-white">
             {get_pipeline_name(@execution)}

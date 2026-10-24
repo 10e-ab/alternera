@@ -12,6 +12,7 @@ defmodule ReactiveProxyWeb.Components.AdvancedSearch do
 
   use Phoenix.Component
   import ReactiveProxyWeb.Components.Icon, only: [icon: 1]
+  import ReactiveProxyWeb.Components.Disclosure, only: [collapse_toggle: 1]
 
   alias ReactiveProxy.Search.Fields
   alias ReactiveProxy.Search.QueryBuilder
@@ -76,39 +77,20 @@ defmodule ReactiveProxyWeb.Components.AdvancedSearch do
       "advanced-search-builder transition-all",
       if(@collapsed, do: "px-3 py-1.5", else: "")
     ]}>
-      <%!-- Persistent chevron+label button (chevron rotates smoothly) --%>
       <div class={[
         "flex items-center gap-1.5",
         !@collapsed && "mb-4"
       ]}>
-        <button
-          type="button"
+        <.collapse_toggle
+          collapsed={@collapsed}
+          title="Advanced Search"
+          label="advanced search"
+          subtitle="Build complex queries with AND/OR logic and nested groups"
           phx-click="toggle_advanced_search"
           phx-target={@target}
           data-palette-section="Actions"
-          class="flex flex-1 items-center gap-1.5 text-left hover:bg-gray-50 dark:hover:bg-gray-700 rounded transition-colors p-1 -m-1"
-          aria-label={if @collapsed, do: "Expand advanced search", else: "Collapse advanced search"}
-          aria-expanded={to_string(!@collapsed)}
-        >
-          <div class="flex-shrink-0 p-0.5 text-gray-500 dark:text-gray-300">
-            <.icon
-              name="hero-chevron-right"
-              class={
-                "w-4 h-4 transition-transform duration-150 " <>
-                  if(@collapsed, do: "", else: "rotate-90")
-              }
-            />
-          </div>
-          <h3
-            :if={@collapsed}
-            class="flex-1 text-sm font-semibold text-gray-900 dark:text-gray-100"
-          >
-            Advanced Search
-          </h3>
-          <p :if={!@collapsed} class="flex-1 text-sm text-gray-600 dark:text-gray-300">
-            Build complex queries with AND/OR logic and nested groups
-          </p>
-        </button>
+          class="flex-1"
+        />
         <%= if !@collapsed and @action_buttons != [] do %>
           <div class="flex items-center gap-2 ml-2">
             {render_slot(@action_buttons)}

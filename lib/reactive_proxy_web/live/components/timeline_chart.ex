@@ -40,6 +40,7 @@ defmodule ReactiveProxyWeb.Components.TimelineChart do
 
   use Phoenix.Component
   import ReactiveProxyWeb.CoreComponents, only: [icon: 1]
+  import ReactiveProxyWeb.Components.Disclosure, only: [collapse_toggle: 1]
 
   @default_graph_types [
     {"requests", "Requests", "hero-chart-bar"},
@@ -124,42 +125,34 @@ defmodule ReactiveProxyWeb.Components.TimelineChart do
         )
       ]}>
         <%!-- Collapse/Expand Toggle --%>
-        <button
-          type="button"
+        <.collapse_toggle
+          collapsed={@collapsed}
+          title="Timeline"
+          label="timeline"
+          heading="h2"
+          always_title
           phx-click="toggle_timeline"
           phx-target={@target}
           data-palette-section="Actions"
-          class="flex items-center gap-1.5 text-left hover:bg-gray-50 dark:hover:bg-gray-700 rounded px-1 py-0.5 transition-colors"
-          aria-label={if @collapsed, do: "Expand timeline", else: "Collapse timeline"}
-          aria-expanded={to_string(!@collapsed)}
+          class="m-0 px-1 py-0.5"
         >
-          <div class="flex-shrink-0 p-0.5 text-gray-500 dark:text-gray-300">
-            <.icon
-              name="hero-chevron-right"
-              class={
-                "w-4 h-4 transition-transform duration-150 " <>
-                  if(@collapsed, do: "", else: "rotate-90")
-              }
-            />
-          </div>
-          <%= if @loading do %>
-            <button
-              type="button"
-              phx-click="cancel_search"
-              phx-target={@target}
-              class="inline-flex items-center gap-1 px-1.5 py-0.5 text-xs font-medium text-blue-700 dark:text-blue-300 bg-blue-50 dark:bg-blue-900/30 hover:bg-blue-100 dark:hover:bg-blue-900/50 rounded-full transition-colors"
-              title="Cancel loading"
-            >
-              <.icon name="hero-arrow-path" class="w-4 h-4 animate-spin" />
-              <.icon name="hero-x-mark" class="w-4 h-4" />
-            </button>
-          <% else %>
-            <.icon name="hero-chart-bar" class="w-5 h-5 text-gray-500 dark:text-gray-300" />
-          <% end %>
-          <h2 class="text-sm font-semibold text-gray-900 dark:text-white">
-            Timeline
-          </h2>
-        </button>
+          <:leading>
+            <%= if @loading do %>
+              <button
+                type="button"
+                phx-click="cancel_search"
+                phx-target={@target}
+                class="inline-flex items-center gap-1 px-1.5 py-0.5 text-xs font-medium text-blue-700 dark:text-blue-300 bg-blue-50 dark:bg-blue-900/30 hover:bg-blue-100 dark:hover:bg-blue-900/50 rounded-full transition-colors"
+                title="Cancel loading"
+              >
+                <.icon name="hero-arrow-path" class="w-4 h-4 animate-spin" />
+                <.icon name="hero-x-mark" class="w-4 h-4" />
+              </button>
+            <% else %>
+              <.icon name="hero-chart-bar" class="w-5 h-5 text-gray-500 dark:text-gray-300" />
+            <% end %>
+          </:leading>
+        </.collapse_toggle>
 
         <%!-- Graph Type Tabs (only when expanded). Each button carries its own
              `active?` and is keyed by series id, so a switch re-sends only the

@@ -52,50 +52,23 @@
       if(@filters_collapsed, do: "px-3 py-1.5", else: "")
     ]}
   >
-    <%!-- Header row with persistent chevron button. --%>
+    <%!-- Header row: the toggle, then (collapsed) the compact controls. --%>
     <div class={[
       "flex items-center",
       @filters_collapsed && "flex-wrap gap-x-2 gap-y-2",
       !@filters_collapsed && "border-b border-gray-200 dark:border-gray-700 px-3"
     ]}>
-      <button
-        type="button"
+      <.collapse_toggle
+        collapsed={@filters_collapsed}
+        title="Filters"
+        count={@conn_active_filter_count}
+        rail
         phx-click="toggle_filters"
         phx-target={@myself}
         data-palette-section="Actions"
         data-palette-expand-filters={@filters_collapsed}
-        aria-expanded={to_string(!@filters_collapsed)}
-        class={[
-          "flex items-center gap-1.5 text-left cursor-pointer transition-colors",
-          @filters_collapsed &&
-            "flex-1 shrink-0 p-1 -m-1 hover:bg-gray-50 dark:hover:bg-gray-700 rounded",
-          !@filters_collapsed &&
-            "px-2 py-3 text-gray-500 dark:text-gray-300 hover:text-gray-900 dark:hover:text-gray-300"
-        ]}
-        aria-label={if @filters_collapsed, do: "Expand Filters", else: "Collapse Filters"}
-      >
-        <div class="flex-shrink-0 p-0.5">
-          <.icon
-            name="hero-chevron-right"
-            class={
-              "delayed-spin w-4 h-4 transition-transform duration-150 " <>
-                if(@filters_collapsed, do: "", else: "rotate-90")
-            }
-          />
-        </div>
-        <h3
-          :if={@filters_collapsed}
-          class="text-sm font-semibold text-gray-900 dark:text-white whitespace-nowrap"
-        >
-          Filters
-        </h3>
-        <span
-          :if={@filters_collapsed && @conn_active_filter_count > 0}
-          class="px-2 py-0.5 text-xs bg-blue-600 text-white rounded-full"
-        >
-          {@conn_active_filter_count}
-        </span>
-      </button>
+        class={@filters_collapsed && "flex-1 shrink-0"}
+      />
       <.help_link topic={:monitor_connections} />
       <%!-- Inbound/Outbound live outside the collapsible branch so the sub-tab
            switch stays reachable while the filter panel is collapsed. One

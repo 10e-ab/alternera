@@ -7,50 +7,23 @@
     <% advanced_condition_count =
       length(Map.get(@query_structure, "conditions", [])) +
         length(Map.get(@query_structure, "groups", [])) %>
-    <%!-- Header row with persistent chevron button. --%>
+    <%!-- Header row: the toggle, then (collapsed) the compact controls. --%>
     <div class={[
       "flex items-center",
       @search_filters_collapsed && "flex-wrap gap-x-2 gap-y-2",
       !@search_filters_collapsed && "border-b border-gray-200 dark:border-gray-700 px-3"
     ]}>
-      <button
-        type="button"
+      <.collapse_toggle
+        collapsed={@search_filters_collapsed}
+        title="Filters"
+        count={advanced_condition_count}
+        rail
         phx-click="toggle_advanced_search"
         phx-target={@myself}
         data-palette-section="Actions"
         data-palette-expand-filters={@search_filters_collapsed}
-        aria-expanded={to_string(!@search_filters_collapsed)}
-        class={[
-          "flex items-center gap-1.5 text-left cursor-pointer transition-colors",
-          @search_filters_collapsed &&
-            "flex-1 shrink-0 p-1 -m-1 hover:bg-gray-50 dark:hover:bg-gray-700 rounded",
-          !@search_filters_collapsed &&
-            "px-2 py-3 text-gray-500 dark:text-gray-300 hover:text-gray-900 dark:hover:text-gray-300"
-        ]}
-        aria-label={if @search_filters_collapsed, do: "Expand Filters", else: "Collapse Filters"}
-      >
-        <div class="flex-shrink-0 p-0.5">
-          <.icon
-            name="hero-chevron-right"
-            class={
-              "w-4 h-4 transition-transform duration-150 " <>
-                if(@search_filters_collapsed, do: "", else: "rotate-90")
-            }
-          />
-        </div>
-        <h3
-          :if={@search_filters_collapsed}
-          class="text-sm font-semibold text-gray-900 dark:text-white whitespace-nowrap"
-        >
-          Filters
-        </h3>
-        <span
-          :if={@search_filters_collapsed && advanced_condition_count > 0}
-          class="px-2 py-0.5 text-xs bg-blue-600 text-white rounded-full"
-        >
-          {advanced_condition_count}
-        </span>
-      </button>
+        class={@search_filters_collapsed && "flex-1 shrink-0"}
+      />
       <.help_link topic={:search_advanced} />
       <%= if @search_filters_collapsed do %>
         <%!-- Time range, status and timing: their own line below `sm`, so the

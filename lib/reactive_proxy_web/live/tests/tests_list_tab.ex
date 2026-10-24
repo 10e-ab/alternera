@@ -4714,13 +4714,7 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
       aria-label={"Expand test: #{@item.name}"}
     >
       <div class="flex items-center gap-2 min-w-0 grow shrink basis-full sm:basis-0">
-        <.icon
-          name="hero-chevron-right"
-          class={
-                "delayed-spin w-3.5 h-3.5 text-gray-400 flex-shrink-0 transition-transform duration-150 " <>
-                  if(@expanded?, do: "rotate-90", else: "")
-              }
-        />
+        <.disclosure_chevron open={@expanded?} size={:sm} class="text-gray-400" />
         <span class={[
           "w-2 h-2 rounded-full flex-shrink-0",
           @item.enabled && "bg-green-500",
@@ -5056,13 +5050,7 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
           >
             <% is_exec_expanded =
               get_in(@expanded_sections, [@test.id, "executions"]) || false %>
-            <.icon
-              name="hero-chevron-right"
-              class={
-                "delayed-spin w-4 h-4 transition-transform duration-150 " <>
-                  if(is_exec_expanded, do: "rotate-90", else: "")
-              }
-            /> Recent Executions
+            <.disclosure_chevron open={is_exec_expanded} /> Recent Executions
           </button>
           <button
             type="button"

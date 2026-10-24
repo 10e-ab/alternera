@@ -53,7 +53,7 @@ defmodule ReactiveProxyWeb.Components.ReactiveExpandableTree do
   """
   use Phoenix.Component
 
-  import ReactiveProxyWeb.Components.Icon, only: [icon: 1]
+  import ReactiveProxyWeb.Components.Disclosure, only: [disclosure_chevron: 1]
 
   alias Phoenix.LiveView.TagEngine
   alias ReactiveProxyWeb.Components.ReactiveExpandableTreeLevel
@@ -212,13 +212,7 @@ defmodule ReactiveProxyWeb.Components.ReactiveExpandableTree do
             ]}
             style={"padding-left: #{@depth * 20 + 12}px"}
           >
-            <.icon
-              name="hero-chevron-right"
-              class={
-                "delayed-spin w-4 h-4 text-gray-400 flex-shrink-0 transition-transform duration-150 " <>
-                  if(entry.expanded?, do: "rotate-90", else: "")
-              }
-            />
+            <.disclosure_chevron open={entry.expanded?} class="text-gray-400" />
             <span class="text-gray-900 dark:text-white">{entry.group.value}</span>
           </button>
           <div class={[
