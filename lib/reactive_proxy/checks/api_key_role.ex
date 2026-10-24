@@ -24,11 +24,13 @@ defmodule ReactiveProxy.Checks.ApiKeyRole do
   `nil` for `actor` and no-key (session) actors both answer `false` here —
   unchanged from before. A session actor is judged by the OTHER checks in
   the same policy, not this one.
+
+  It asks through `ReactiveProxy.Checks.ActorRoles`, so the resources whose
+  policies name it do not depend on the Accounts resources at compile time.
   """
   use Ash.Policy.SimpleCheck
 
-  alias ReactiveProxy.Accounts.ApiKey
-  alias ReactiveProxy.Accounts.EffectiveRole
+  alias ReactiveProxy.Checks.ActorRoles
   alias ReactiveProxy.Checks.PolicyContext
   alias ReactiveProxy.Policies.SuperAdminCheck
 
@@ -42,7 +44,7 @@ defmodule ReactiveProxy.Checks.ApiKeyRole do
   def match?(nil, _context, _opts), do: false
 
   def match?(actor, context, opts) do
-    case ApiKey.from_actor(actor) do
+    case ActorRoles.api_key(actor) do
       nil ->
         false
 
@@ -51,7 +53,7 @@ defmodule ReactiveProxy.Checks.ApiKeyRole do
 
         case PolicyContext.tenant_id(context) do
           nil -> tenantless_key_qualifies?(actor, key, roles)
-          tenant_id -> EffectiveRole.one_of?(actor, tenant_id, roles)
+          tenant_id -> ActorRoles.one_of?(actor, tenant_id, roles)
         end
     end
   end

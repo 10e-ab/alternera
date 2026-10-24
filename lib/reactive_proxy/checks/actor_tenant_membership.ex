@@ -26,8 +26,7 @@ defmodule ReactiveProxy.Checks.ActorTenantMembership do
   """
   use Ash.Policy.SimpleCheck
 
-  require Ash.Query
-  require Logger
+  alias ReactiveProxy.Checks.ActorRoles
 
   # Mirrors UserTenantMembership's `attribute :role` constraints `one_of` set.
   @valid_roles [:tenant_admin, :test_admin, :log_viewer]
@@ -49,21 +48,26 @@ defmodule ReactiveProxy.Checks.ActorTenantMembership do
   @impl Ash.Policy.SimpleCheck
   def match?(nil, _context, _opts), do: false
 
+  # Only a user is judged (`ActorRoles.user_id/1`); any other actor is
+  # refused.
+  def match?(actor, context, opts) do
+    case ActorRoles.user_id(actor) do
+      {:ok, user_id} -> user_match?(user_id, context, opts)
+      :error -> false
+    end
+  end
+
   # A generic action (`action :x, :map`) has no record and no changeset:
   # its tenant is the action input's.
-  def match?(
-        %ReactiveProxy.Accounts.User{id: user_id},
-        %{action_input: %Ash.ActionInput{tenant: tenant_id}},
-        opts
-      ) do
+  defp user_match?(user_id, %{action_input: %Ash.ActionInput{tenant: tenant_id}}, opts) do
     roles = validate_roles(Keyword.get(opts, :roles))
 
     if is_nil(tenant_id) or is_nil(user_id),
       do: false,
-      else: membership_exists?(user_id, to_string(tenant_id), roles)
+      else: ActorRoles.membership?(user_id, to_string(tenant_id), roles)
   end
 
-  def match?(%ReactiveProxy.Accounts.User{id: user_id} = _actor, context, opts) do
+  defp user_match?(user_id, context, opts) do
     case Map.get(context, :changeset) do
       nil ->
         # Surface misuse loudly: this check requires a changeset
@@ -81,12 +85,10 @@ defmodule ReactiveProxy.Checks.ActorTenantMembership do
         if is_nil(tenant_id) or is_nil(user_id) do
           false
         else
-          membership_exists?(user_id, tenant_id, roles)
+          ActorRoles.membership?(user_id, tenant_id, roles)
         end
     end
   end
-
-  def match?(_actor, _context, _opts), do: false
 
   defp validate_roles(nil), do: nil
 
@@ -111,34 +113,5 @@ defmodule ReactiveProxy.Checks.ActorTenantMembership do
   defp validate_roles(other) do
     raise ArgumentError,
           "ActorTenantMembership: :roles must be a list of atoms, got #{inspect(other)}"
-  end
-
-  defp membership_exists?(user_id, tenant_id, roles) do
-    query =
-      ReactiveProxy.Accounts.UserTenantMembership
-      |> Ash.Query.filter(user_id == ^user_id and tenant_id == ^tenant_id and not disabled)
-
-    query =
-      if roles do
-        Ash.Query.filter(query, role in ^roles)
-      else
-        query
-      end
-
-    case query |> Ash.Query.limit(1) |> Ash.read(authorize?: false) do
-      {:ok, [_ | _]} ->
-        true
-
-      {:ok, []} ->
-        false
-
-      {:error, error} ->
-        Logger.error(
-          "ActorTenantMembership check failed for user #{user_id}/tenant #{tenant_id} " <>
-            "(roles: #{inspect(roles)}): #{inspect(error)}"
-        )
-
-        false
-    end
   end
 end

@@ -33,9 +33,13 @@ defmodule ReactiveProxy.Accounts.EffectiveRole do
   the row again, so a change made since the mount is what it acts on.
   """
 
+  @behaviour ReactiveProxy.Checks.ActorRoles
+
+  require Ash.Query
   require Logger
 
   alias ReactiveProxy.Accounts.ApiKey
+  alias ReactiveProxy.Accounts.User
   alias ReactiveProxy.Accounts.UserTenantMembership
   alias ReactiveProxy.Policies.SuperAdminCheck
 
@@ -101,12 +105,59 @@ defmodule ReactiveProxy.Accounts.EffectiveRole do
   `:super_admin`, which passes every role check. Fails closed like
   `at_least?/3`.
   """
+  @impl ReactiveProxy.Checks.ActorRoles
   @spec one_of?(term(), Ash.UUID.t() | String.t() | nil, [role()]) :: boolean()
   def one_of?(actor, tenant_id, roles) do
     case fetch(actor, tenant_id) do
       {:ok, :super_admin} -> true
       {:ok, role} -> role in roles
       {:error, _reason} -> false
+    end
+  end
+
+  @doc """
+  `{:ok, id}` when the actor is a user, `:error` for any other actor (the
+  system actor, a proxy user). `Checks.ActorTenantMembership` judges only
+  users.
+  """
+  @impl ReactiveProxy.Checks.ActorRoles
+  @spec user_id(term()) :: {:ok, String.t() | nil} | :error
+  def user_id(%User{id: user_id}), do: {:ok, user_id}
+  def user_id(_actor), do: :error
+
+  @doc """
+  Whether the user has an enabled membership in the tenant, with one of
+  `roles` unless `nil` (any role). For `Checks.ActorTenantMembership`. A
+  membership that could not be read answers `false` (logged here).
+  """
+  @impl ReactiveProxy.Checks.ActorRoles
+  @spec membership?(String.t(), String.t(), [role()] | nil) :: boolean()
+  def membership?(user_id, tenant_id, roles) do
+    query =
+      UserTenantMembership
+      |> Ash.Query.filter(user_id == ^user_id and tenant_id == ^tenant_id and not disabled)
+
+    query =
+      if roles do
+        Ash.Query.filter(query, role in ^roles)
+      else
+        query
+      end
+
+    case query |> Ash.Query.limit(1) |> Ash.read(authorize?: false) do
+      {:ok, [_ | _]} ->
+        true
+
+      {:ok, []} ->
+        false
+
+      {:error, error} ->
+        Logger.error(
+          "ActorTenantMembership check failed for user #{user_id}/tenant #{tenant_id} " <>
+            "(roles: #{inspect(roles)}): #{inspect(error)}"
+        )
+
+        false
     end
   end
 

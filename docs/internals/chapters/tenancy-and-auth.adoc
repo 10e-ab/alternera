@@ -730,7 +730,10 @@ apply it:
   checks that judge a key. They read the tenant the action runs in from
   the authorizer (`Checks.PolicyContext.tenant_id/1`: the subject's
   `tenant`, else a `tenant_id` attribute or argument) and ask the
-  effective role there. `ApiKeyRole` is the gate on every MCP tool;
+  effective role there, through `Checks.ActorRoles`: `config/config.exs`
+  names `EffectiveRole` as its implementation (`:actor_roles`), so the
+  resources whose policies name a check do not depend on the Accounts
+  resources at compile time. `ApiKeyRole` is the gate on every MCP tool;
   `ApiKeyInsufficientRole` is its negation for an actor with a key and
   never forbids a session actor, so `forbid_if` with it puts a floor under
   a key and leaves the resource's own clause to judge everyone. Every
@@ -765,7 +768,8 @@ expression without the filter, and on `relates_to_actor_via/1` through
 memberships, which cannot filter the row. A create policy cannot match
 through the record, which does not exist yet, so `Pipeline`, `Test`
 and `UserTenantMembership` read the membership with
-`Checks.ActorTenantMembership`, and that check tests `disabled` too.
+`Checks.ActorTenantMembership`, and that check tests `disabled` too (the
+read is `EffectiveRole.membership?/3`, asked through `Checks.ActorRoles`).
 Creating a membership needs an enabled `tenant_admin` membership in that
 tenant; it was `actor_present()`, with the role left to the members tab.
 

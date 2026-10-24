@@ -721,6 +721,10 @@ config :reactive_proxy, :web_endpoint, ReactiveProxyWeb.Endpoint
 # The user guide's implementation, as the core reads it (`ReactiveProxy.UserGuide`).
 config :reactive_proxy, :user_guide, ReactiveProxyWeb.UserDocs
 
+# What the policy checks ask about an actor's roles (`ReactiveProxy.Checks.ActorRoles`),
+# named here so the checks do not depend on the Accounts resources at compile time.
+config :reactive_proxy, :actor_roles, ReactiveProxy.Accounts.EffectiveRole
+
 # Configures the endpoint
 config :reactive_proxy, ReactiveProxyWeb.Endpoint,
   url: [host: "localhost"],

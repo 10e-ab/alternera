@@ -151,4 +151,7 @@ core reaches the two web pieces it needs through modules of its own that
 environment, `:http` settings and public URL, which the email senders'
 links are built on) and `ReactiveProxy.UserGuide` (`:user_guide`: the
 behaviour `ReactiveProxyWeb.UserDocs` implements for the user-guide MCP
-tools).
+tools). The policy checks under `checks/` use the same device inside the
+core: they ask `Checks.ActorRoles`, which `:actor_roles` points at
+`Accounts.EffectiveRole`, so the resources and MCP tools that name a
+check depend at compile time on nothing beyond it.
