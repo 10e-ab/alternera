@@ -6201,7 +6201,8 @@ that `json.encode` or `xml.encode` returned gets that kind's base type
 unless the stored type is already of that kind. A table return is the
 response, read back as a `Jason.OrderedObject` (`{:response, object}`,
 with what encoded its `body` in place of a content type): `status` must
-be an integer of 100..599, `headers` a table of names to strings, each
+be an integer of 200..599 (a 1xx is interim, never a final answer; `fail`'s
+status is held to the same range), `headers` a table of names to strings, each
 name a token and not `content-length`, `transfer-encoding` or
 `connection`, set over the stored headers whatever their case and after
 the encoded body's type, so a `Content-Type` there wins, and `body` a
@@ -6232,6 +6233,14 @@ string (a long bracket string when it spans lines). A body that is not
 UTF-8, not held by the editor (a file) or over half of
 `Script.Settings.max_source_bytes/0` is left out of the table with a
 comment, so the stored body is sent.
+
+`TestExecutor` sends a 1xx, 204, 205 or 304 answer without a body, stored
+or scripted (`drop_body_for_status/1`), as the H1 forwarder's local
+answers do (`answer_has_body?/2`): both codecs frame the bytes they are
+handed, so a body there would go out with a `Content-Length` and be read
+by a keep-alive client as the next response. It does so before
+re-compression, which leaves an empty body alone; the preview applies
+the same rule.
 
 A table's `delay` (0..60000 ms) goes into the response metadata as
 `response_delay_ms`, in place of the stored one. `TestExecutor` sleeps

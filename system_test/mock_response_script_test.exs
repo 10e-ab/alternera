@@ -334,6 +334,23 @@ defmodule ReactiveProxy.SystemTest.MockResponseScriptTest do
       assert Jason.decode!(created.body)["method"] == "POST"
     end
 
+    test "a 204 or 304 goes out without a body, and the connection stays usable", %{
+      tenant: tenant,
+      api_key: api_key
+    } do
+      for status <- [204, 304] do
+        path = unique_path("bodyless-#{status}")
+
+        {:ok, _} =
+          create_mock(tenant.id, api_key, path, ~s|return { status = #{status}, body = "x" }|)
+
+        {response, _} = request(path)
+        assert_mock_answered(response)
+        assert response.status == status
+        assert response.body == ""
+      end
+    end
+
     test "a template path condition fills req.path_params", %{tenant: tenant, api_key: api_key} do
       base = unique_path("params")
 

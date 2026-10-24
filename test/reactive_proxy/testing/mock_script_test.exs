@@ -188,7 +188,8 @@ defmodule ReactiveProxy.Testing.MockScriptTest do
   end
 
   for {name, script, message} <- [
-        {"a status outside 100..599", "return { status = 99 }", "status must be"},
+        {"a status outside 200..599", "return { status = 99 }", "status must be"},
+        {"a 1xx status", "return { status = 101 }", "status must be an integer of 200..599"},
         {"a framing header", ~s|return { headers = { ["Content-Length"] = "1" } }|, "framing"},
         {"a table body", ~s|return { body = { id = 1 } }|, "body must be a string"},
         {"an unknown field", ~s|return { code = 201 }|, "not code"},
@@ -388,6 +389,44 @@ defmodule ReactiveProxy.Testing.MockScriptTest do
     assert response.headers["content-encoding"] == "gzip"
     assert response.headers["content-type"] =~ "text/plain"
     assert :zlib.gunzip(response.body) =~ "Mock response script failed: no such order"
+  end
+
+  describe "a status that carries no content" do
+    test "a stored 204 is sent without its body", %{tenant: tenant} do
+      response = tenant |> compiled_mock(%{"status_code" => 204}) |> serve(tenant)
+
+      assert response.status_code == 204
+      assert response.body == ""
+    end
+
+    for status <- [204, 205, 304] do
+      test "a script's #{status} is sent without a body, and not re-compressed", %{tenant: tenant} do
+        mock =
+          compiled_mock(tenant, %{
+            "response_content_encoding" => "gzip",
+            "response_script" => ~s|return { status = #{unquote(status)}, body = "scripted" }|
+          })
+
+        response = serve(mock, tenant, %{headers: %{"accept-encoding" => "gzip"}})
+
+        assert response.status_code == unquote(status)
+        assert response.body == ""
+        refute Map.has_key?(response.headers, "content-encoding")
+      end
+    end
+
+    test "the preview shows the same", %{tenant: tenant} do
+      working_copy = %{
+        status_code: 200,
+        response_headers: %{},
+        response_text_body: "stored",
+        response_storage_type: :inline_text,
+        response_script: ~s|return { status = 304, body = "scripted" }|
+      }
+
+      assert {:ok, %{status_code: 304, body: ""}} =
+               TestExecutor.preview_mock(working_copy, %{}, tenant)
+    end
   end
 
   test "scripted?/1 ignores a blank script" do

@@ -177,7 +177,7 @@ const MOCK_GLOBALS = [
 
 // The keys of the response table a mock script returns.
 const RESPONSE_KEYS = [
-  val("status", "= 200", "The status code, 100..599. Left out, the stored status is sent."),
+  val("status", "= 200", "The status code, 200..599. Left out, the stored status is sent. A 204, 205 or 304 is sent without a body."),
   val("headers", "= {}", "Header names to values, set over the stored headers (a Content-Type here wins)."),
   val("body", "= json.encode(...)", "The body, always a string: json.encode(...) for JSON. Left out, the stored body is sent."),
   val("delay", "= 0", "Milliseconds to wait before answering, 0..60000, in place of the stored Response Delay."),

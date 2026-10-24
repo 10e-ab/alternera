@@ -125,6 +125,9 @@ fields shape the answer:
 - **Serve compressed as** — see [Compressed bodies](#compressed-bodies).
 - **Response script** — see [A response script](#a-response-script).
 
+A `1xx`, `204`, `205` or `304` answer is sent without a body, whatever
+the mock holds or its script returns: those statuses carry no content.
+
 ### A response script
 
 A mock answers with the same bytes every time unless it has a
@@ -205,7 +208,7 @@ returns nothing, the stored response is sent.
 
 `fail("not_found", "no such order", 404)` answers with that status and
 message. A script that fails in any other way (an error, more than 10
-seconds, too much memory, a status outside 100–599, a delay outside
+seconds, too much memory, a status outside 200–599, a delay outside
 0–60000, a table body) answers `500` with a
 plain-text message that names the problem, so a broken script is obvious
 in the client and in the [monitor](recording.md#the-http-tab). A script

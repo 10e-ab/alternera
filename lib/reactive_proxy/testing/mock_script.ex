@@ -28,7 +28,8 @@ defmodule ReactiveProxy.Testing.MockScript do
     * a table is the response, `{ status = 201, headers = {…}, body = "…",
       delay = 250 }`, each field optional: a missing one keeps the stored
       status, headers, body or Response Delay. `status` is an integer of
-      100..599; `headers` a table of names to strings, set over the stored
+      200..599 (a 1xx is not a final answer); `headers` a table of
+      names to strings, set over the stored
       ones (a `Content-Type` there wins); `body` a string, never a table,
       which would read the same as a response table; `delay` milliseconds
       of 0..60000, slept by `TestExecutor` once the answer is built;
@@ -284,7 +285,7 @@ defmodule ReactiveProxy.Testing.MockScript do
 
   defp settle(_response, other), do: {:error, 500, inspect(other)}
 
-  defp fail_status(status) when is_integer(status) and status in 100..599, do: status
+  defp fail_status(status) when is_integer(status) and status in 200..599, do: status
   defp fail_status(_status), do: 500
 
   @response_fields ~w(status headers body delay)
@@ -307,11 +308,13 @@ defmodule ReactiveProxy.Testing.MockScript do
   defp put_status(response, status) when is_float(status) and status == trunc(status),
     do: put_status(response, trunc(status))
 
-  defp put_status(response, status) when is_integer(status) and status in 100..599,
+  # A 1xx is interim, never the final answer a mock sends: a client waits
+  # for the response after it, or takes the connection as upgraded.
+  defp put_status(response, status) when is_integer(status) and status in 200..599,
     do: {:ok, %{response | status_code: status}}
 
   defp put_status(_response, status),
-    do: {:error, 500, "status must be an integer of 100..599; got #{inspect(status)}"}
+    do: {:error, 500, "status must be an integer of 200..599; got #{inspect(status)}"}
 
   # Milliseconds to wait before the answer goes out, in place of the
   # stored Response Delay, within the same 0..60000; `TestExecutor` sleeps

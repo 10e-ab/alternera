@@ -732,6 +732,7 @@ defmodule ReactiveProxy.Testing.TestExecutor do
       test
       |> build_mock_response(response_body)
       |> MockScript.apply(test, request, tenant_id)
+      |> drop_body_for_status()
       |> maybe_recompress(test, request)
 
     # The delay is slept once the answer is built, so a script's `delay`
@@ -761,6 +762,7 @@ defmodule ReactiveProxy.Testing.TestExecutor do
       test
       |> build_mock_response(body)
       |> MockScript.apply(test, request, tenant_id, dry_run: true)
+      |> drop_body_for_status()
 
     {:ok, response}
   end
@@ -795,9 +797,27 @@ defmodule ReactiveProxy.Testing.TestExecutor do
   # Candidate order is the list's own — `Compression.negotiate/2` breaks q-ties
   # by the first candidate, and `Compression.serve_time_encodings/0` is ordered
   # for exactly that.
+  # A 1xx, a 204, a 205 and a 304 carry no content (RFC 9110 15.2,
+  # 15.3.5, 15.3.6, 15.4.5), whatever the mock holds or its script returned:
+  # both codecs frame what they are handed, so a body here would go out
+  # with a Content-Length and be read by a keep-alive client as the start
+  # of the next response. The pipelines' local answers drop it the same way
+  # (`H1PoolForwarder.answer_has_body?/2`). Emptied before re-compression,
+  # which would otherwise turn the empty body into a gzip frame.
+  @bodyless_statuses [204, 205, 304]
+
+  defp drop_body_for_status(%{status_code: status} = response)
+       when status in 100..199 or status in @bodyless_statuses,
+       do: %{response | body: <<>>}
+
+  defp drop_body_for_status(response), do: response
+
   @negotiable_codings Compression.serve_time_encodings()
   @serve_compression_opts [brotli_quality: 5, zstd_level: 3]
   @reframed_headers ~w(content-encoding content-length transfer-encoding)
+
+  # No content, no coding: a gzip of nothing is twenty bytes of body.
+  defp maybe_recompress(%{body: <<>>} = response, _test, _request), do: response
 
   defp maybe_recompress(response, test, request) do
     case Map.get(test, :response_content_encoding) do
