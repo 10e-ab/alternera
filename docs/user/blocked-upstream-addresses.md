@@ -71,7 +71,10 @@ allowlist and how to add the host to it: on an installation licensed for
 `multi_user`, the **Allowed upstream addresses** card on Admin → System
 first, which applies at once, and otherwise the
 `SSRF_CONNECT_ALLOWLIST` line and a restart. Everyone else's note says to
-ask whoever runs the installation. A tunnel refused on the TLS front door
+ask whoever runs the installation. When the host is a link-local or cloud
+metadata address written as an address, such as `169.254.169.254`, the
+note says instead that the proxy never connects to one and that no
+setting changes that, for every reader. A tunnel refused on the TLS front door
 also closes its connection on the
 [**Connections**](app:/monitor?monitor_tab=connections) tab with the
 reason **Ssrf blocked**, and the connection's details carry the same

@@ -213,6 +213,69 @@ defmodule ReactiveProxyWeb.Components.BlockedAddressNoteTest do
     end
   end
 
+  describe "a link-local or metadata address" do
+    test "the operator is told it is never allowed, without the allowlist or the line" do
+      doc = note(refused(%{url: "http://169.254.169.254/latest"}), true)
+
+      assert text(doc, "#note-never") =~ "never"
+      assert text(doc, "#note-never") =~ "169.254.169.254"
+      refute has?(doc, "#note-env")
+      refute has?(doc, "#note-allowlist")
+      refute has?(doc, "#note-card")
+      refute text(doc, "#note") =~ "SSRF_CONNECT_ALLOWLIST"
+      assert has?(doc, "#note-docs")
+    end
+
+    test "the operator gets no card with the multi_user gate on either" do
+      Licensing.put_test_override(:features, %{multi_user: true})
+      doc = note(refused(%{url: "http://169.254.169.254/latest"}), true)
+
+      assert has?(doc, "#note-never")
+      refute has?(doc, "#note-card")
+      refute has?(doc, "#note-env")
+    end
+
+    test "everyone else gets the same note, not told to ask" do
+      doc = note(refused(%{url: "http://169.254.169.254/latest"}), false)
+
+      assert text(doc, "#note-never") =~ "never"
+      refute has?(doc, "#note-ask")
+    end
+
+    test "an IPv6 metadata literal in a URL counts too" do
+      exchange = refused(%{url: "http://[fd00:ec2::254]/"})
+
+      assert BlockedAddressNote.exchange_host(exchange) == "fd00:ec2::254"
+      assert has?(note(exchange, true), "#note-never")
+    end
+
+    test "a private address still gets the operator's note" do
+      doc = note(refused(%{url: "http://10.0.0.4/"}), true)
+
+      assert has?(doc, "#note-env")
+      refute has?(doc, "#note-never")
+    end
+
+    test "an inbound connection to one gets it as well" do
+      doc = conn_note(%{close_reason: "ssrf_blocked", target_host: "169.254.169.254"}, true)
+
+      assert has?(doc, "#note-never")
+      refute has?(doc, "#note-env")
+    end
+  end
+
+  describe "the allowlist shown" do
+    test "names a host on both the configured and the saved list once" do
+      Licensing.put_test_override(:features, %{multi_user: true})
+      SsrfAllowlist.put_saved(["localhost", "10.9.9.9"])
+
+      allowlist = text(note(refused(), true), "#note-allowlist")
+
+      assert length(String.split(allowlist, "localhost")) == 2
+      assert allowlist =~ "10.9.9.9"
+    end
+  end
+
   describe "the host" do
     test "a pipeline's forwarded URL wins: it is the target that was dialed" do
       assert BlockedAddressNote.exchange_host(
