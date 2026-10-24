@@ -59,7 +59,7 @@ defmodule ReactiveProxy.Editing.TestDocument do
 
   @fields ~w(name description type enabled use_host_auth priority host_pattern
              response_delay_ms status_code response_content_type
-             response_content_encoding target_url target_method timeout_ms
+             response_content_encoding response_script target_url target_method timeout_ms
              cron_schedule schedule_enabled environment_id
              request_text_body request_binary_body request_body_file_path
              request_content_type request_body_size request_storage_type

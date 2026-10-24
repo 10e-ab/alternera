@@ -123,6 +123,112 @@ fields shape the answer:
 - **Response Delay (ms)** — 0 to 60000; the proxy waits this long before
   answering.
 - **Serve compressed as** — see [Compressed bodies](#compressed-bodies).
+- **Response script** — see [A response script](#a-response-script).
+
+A `1xx`, `204`, `205` or `304` answer is sent without a body, whatever
+the mock holds or its script returns: those statuses carry no content.
+
+### A response script
+
+A mock answers with the same bytes every time unless it has a
+**Response script**: Lua that runs on every serve and builds the answer
+from the request. **Convert to script** writes the stored response out
+as Lua, so the script is the mock and answers exactly what the stored
+response did:
+
+```lua
+return {
+  -- status = 200,
+  -- headers = {},
+  body = json.encode(obj(
+    "id", 0,
+    "status", "open"
+  )),
+}
+```
+
+Make it dynamic by replacing a value with an expression
+(`"id", tonumber(req.query.id)`) or adding logic around it. The status
+and headers are commented out, so the stored ones are sent; uncomment a
+line to set the status or add or replace a header. A JSON body
+becomes `obj(...)` and `arr(...)`, keeping its keys in order; other text
+becomes a Lua string. A body that is binary, stored as a file, or larger
+than half the 64 KB a script may hold is not written out: the script
+leaves `body` out, so the stored body is sent, and can read it as
+`res.body`. While a script exists the **Response Body** field is hidden: the
+script holds the body. The stored status, headers and body are still
+what it reads as `res`, and what is sent for any field it leaves out.
+**Remove script** clears it, and the stored response is served again.
+The Lua and its helpers are the ones a pipeline's
+[Script step](pipelines.md) uses.
+
+The script reads:
+
+- `req` — the request: `method`, `path`, `query`, `headers` (lower-case
+  names), `content_type`, `client_ip`, `request_id`, `timestamp` (Unix
+  seconds) and `body`. The body is there only when one of the mock's
+  conditions reads it; otherwise it is empty.
+- `res` — the stored response: `status`, `headers`, `content_type` and
+  `body` (nil for a body stored as a file over 2 MB).
+- `req.path_params` — the values a template path condition matched: with
+  the path condition `/orders/{id}` (operator **template**),
+  `/orders/42` gives `req.path_params.id == "42"`. Empty without one.
+- `store` and `tenant.var`, as in a pipeline.
+
+It also has the helpers a pipeline's Script step has, among them
+`now()` (`"2026-10-23T18:50:03Z"`), `time.add(now(), 3600)`, `uuid()`,
+`random.int(1, 100)`, `random.pick({...})`, `random.string(8)` and
+`random.seed(v)`, which makes the random ones repeat per value
+(`random.seed(req.path_params.id)` answers the same order the same way
+every time); see [the helpers](pipelines.md#json-in-a-script) for the full list.
+
+What it returns is the response. A string is the body; a second value
+sets the `Content-Type`, and a body made with `json.encode` is sent as
+JSON. To change the status or headers too, return a table:
+
+```lua
+-- Read the stored body and change one field
+local order = json.decode(res.body)
+order.id = tonumber(string.match(req.path, "/orders/(%d+)"))
+return {
+  status = 201,
+  headers = { Location = "/orders/" .. order.id },
+  body = json.encode(order),
+}
+```
+
+A fourth field, `delay`, waits that many milliseconds (0 to 60000)
+before answering, in place of the stored **Response Delay**:
+`delay = random.int(50, 400)` makes a jittery upstream. Every field is
+optional: one left out keeps the stored status, headers, body or delay,
+so `return { status = 404 }` sends the stored body with a `404`.
+Headers are added to the stored ones, replacing one of the same name. The
+body is always a string; build JSON with `json.encode`. If the script
+returns nothing, the stored response is sent.
+
+`fail("not_found", "no such order", 404)` answers with that status and
+message. A script that fails in any other way (an error, more than 10
+seconds, too much memory, a status outside 200–599, a delay outside
+0–60000, a table body) answers `500` with a
+plain-text message that names the problem, so a broken script is obvious
+in the client and in the [monitor](recording.md#the-http-tab). A script
+that does not parse cannot be saved.
+
+The delay is waited after the script has built the answer, and the
+pipelines' response steps run on what it returns, as on any mock answer.
+
+The code editor completes what a mock script has: `req` (with
+`path_params`), `res` (with `status`), the helpers, and inside
+`return { … }` the response table's keys not written yet (`status`,
+`headers`, `body`, `delay`); resting the pointer on one explains it.
+
+**Preview**, under the script, shows what the mock would send: the
+status, headers and body, with the script's time. It runs by itself when
+the editor opens, after **Convert to script** and as you edit the
+script, on a request the mock matches (built from its method, path and
+header conditions, shown above the result); **Run again** reruns it,
+for a script that reads the time. It uses the editor's unsaved script,
+sleeps no delay, records nothing and skips `store` writes.
 
 ### Pipelines and a mock's answer
 

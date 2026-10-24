@@ -88,6 +88,8 @@ defmodule ReactiveProxy.Testing.CompiledSpyInlineTest do
                type: :mock,
                status_code: 200,
                response_storage_type: :inline_text,
+               response_script: nil,
+               path_template: nil,
                assertions: %{}
              })
 

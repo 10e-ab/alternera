@@ -314,7 +314,8 @@ function tokenKind(state, pos) {
   return /comment/.test(node.name) ? "comment" : /string/.test(node.name) ? "string" : null;
 }
 
-function completionSource(getFieldTree) {
+// `scriptContext` is luaCompletions' context: "step" or "mock".
+function completionSource(getFieldTree, scriptContext) {
   const snippets = SNIPPETS.map(({ label, detail, template }) =>
     snippetCompletion(template, { label, detail, type: "text" }),
   );
@@ -325,7 +326,13 @@ function completionSource(getFieldTree) {
 
     const line = context.state.doc.lineAt(context.pos);
     const textBefore = line.text.slice(0, context.pos - line.from);
-    const result = luaCompletions(textBefore, getFieldTree(), kind === "string");
+    const result = luaCompletions(
+      textBefore,
+      getFieldTree(),
+      kind === "string",
+      scriptContext,
+      context.state.sliceDoc(0, context.pos),
+    );
     if (!result) return null;
     if (
       result.from === textBefore.length &&
@@ -346,10 +353,10 @@ function completionSource(getFieldTree) {
 
 // The doc of the helper, member, hook or option key under the pointer
 // (luaHover), as completion shows it: the signature, then the text.
-const hoverDocs = hoverTooltip((view, pos, side) => {
+const hoverDocs = (scriptContext) => hoverTooltip((view, pos, side) => {
   if (tokenKind(view.state, side < 0 ? pos : pos + 1)) return null;
   const line = view.state.doc.lineAt(pos);
-  const doc = luaHover(line.text, pos - line.from, side);
+  const doc = luaHover(line.text, pos - line.from, side, scriptContext);
   if (!doc || !doc.info) return null;
 
   return {
@@ -465,7 +472,8 @@ const remoteCaretTheme = EditorView.baseTheme({
 
 // What a language brings: Lua's colouring, completion and hover docs; or,
 // for a JSON body template, JSON's colouring with the placeholders marked,
-// in a shorter box (a body is usually a few lines).
+// in a shorter box (a body is usually a few lines). "lua_mock" is Lua for
+// a mock's response script: the completions and docs of its context.
 function languageExtensions(language, getFieldTree) {
   if (language === "json_template") {
     return [
@@ -476,17 +484,19 @@ function languageExtensions(language, getFieldTree) {
     ];
   }
 
+  const scriptContext = language === "lua_mock" ? "mock" : "step";
+
   return [
     StreamLanguage.define(lua),
-    autocompletion({ override: [completionSource(getFieldTree)] }),
-    hoverDocs,
+    autocompletion({ override: [completionSource(getFieldTree, scriptContext)] }),
+    hoverDocs(scriptContext),
   ];
 }
 
 // Opens an editor in `parent` holding `doc`. `onChange(doc)` hears every
 // change the user makes (not the ones `setDoc` brings in); `onCaret(offset)`
 // hears the caret's place while the editor has the focus, and null when it
-// loses it. `language` is "lua" (the default) or "json_template".
+// loses it. `language` is "lua" (the default), "lua_mock" or "json_template".
 function create({ parent, doc, readOnly, fields, isDark, onChange, onCaret, labelledBy, language }) {
   const readOnlyConf = new Compartment();
   const themeConf = new Compartment();

@@ -63,6 +63,7 @@ defmodule ReactiveProxy.Testing.Test do
     :response_body_file_path,
     :response_content_type,
     :response_content_encoding,
+    :response_script,
     :response_body_size,
     :response_storage_type,
     :response_is_truncated,
@@ -783,6 +784,7 @@ defmodule ReactiveProxy.Testing.Test do
     validate ReactiveProxy.Matching.Validations.NoHostConditions
 
     validate {ReactiveProxy.Testing.Validations.BodyConditionNeedsOtherCondition, []}
+    validate ReactiveProxy.Testing.Validations.ResponseScript
   end
 
   # A file-backed mock that shrinks back to an inline body used to keep its
@@ -1097,6 +1099,17 @@ defmodule ReactiveProxy.Testing.Test do
       constraints match: @serve_time_encoding_pattern
 
       description "Content-Encoding re-applied to the mock body at serve time (#{@serve_time_encoding_list}), or negotiate to pick the client's preferred coding; nil serves the body as stored"
+    end
+
+    # A Lua script run on every serve of a mock (`Testing.MockScript`): it
+    # reads the request and the stored response and returns the body to
+    # send, setting `outputs.status` and `outputs.headers` to change the
+    # rest. Nil serves the stored response as it is.
+    attribute :response_script, :string do
+      public? true
+      allow_nil? true
+
+      description "Lua script run on each serve of a mock: reads req (the request) and res (the stored response), returns the body to send (and optionally its content type); outputs.status and outputs.headers change the status and headers. Nil serves the stored response"
     end
 
     attribute :response_body_size, :integer do

@@ -207,6 +207,10 @@ defmodule ReactiveProxy.Mcp.TestingTools do
         description "Content-Encoding re-applied to the body at serve time when the request accepts it: #{@serve_time_codings}; negotiate picks the client's preferred coding (null = serve as stored)"
       end
 
+      argument :response_script, :string do
+        description "Mock only: a Lua script run on every serve. It reads req (method, path, query, headers, body, client_ip, timestamp) and res (the stored status, headers, content_type, body); it returns the body as a string (a second value sets the Content-Type; json.encode sets application/json), or the whole response as a table { status = 201, headers = { Location = \"/x\" }, body = json.encode(...) }, each field optional (a missing one keeps the stored value; body is always a string); fail(type, message, status) answers an error. Returning nothing sends the stored response. Same Lua and helpers as a pipeline Script step (json, xml, obj, arr, map, store.*, tenant.var)"
+      end
+
       run fn input, context ->
         try do
           actor = Map.get(context, :actor)
@@ -240,7 +244,8 @@ defmodule ReactiveProxy.Mcp.TestingTools do
             response_headers: input.arguments[:response_headers],
             response_text_body: input.arguments[:response_text_body],
             response_delay_ms: input.arguments[:response_delay_ms],
-            response_content_encoding: input.arguments[:response_content_encoding]
+            response_content_encoding: input.arguments[:response_content_encoding],
+            response_script: input.arguments[:response_script]
           }
 
           # Remove nil values
@@ -330,6 +335,10 @@ defmodule ReactiveProxy.Mcp.TestingTools do
 
       argument :response_content_encoding, :string do
         description "Content-Encoding re-applied at serve time (#{@serve_time_codings}, or negotiate for the client's preference); pass \"\" to clear"
+      end
+
+      argument :response_script, :string do
+        description "Updated mock response script (see create_test); pass \"\" to remove it and serve the stored response"
       end
 
       argument :expected_updated_at, :string do
@@ -1207,6 +1216,7 @@ defmodule ReactiveProxy.Mcp.TestingTools do
       response_text_body: test.response_text_body,
       response_delay_ms: test.response_delay_ms,
       response_content_encoding: test.response_content_encoding,
+      response_script: test.response_script,
       update_available: test.update_available,
       inserted_at: test.inserted_at,
       updated_at: test.updated_at

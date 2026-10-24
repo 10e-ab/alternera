@@ -111,6 +111,7 @@ defmodule ReactiveProxy.Plugins.Script.Lua do
   alias ReactiveProxy.Plugins.JsonPath
   alias ReactiveProxy.Plugins.JsonPathSeek
   alias ReactiveProxy.Plugins.Location
+  alias ReactiveProxy.Plugins.Script.Helpers
   alias ReactiveProxy.Plugins.Script.Limits
   alias ReactiveProxy.Plugins.Script.Omit
   alias ReactiveProxy.Plugins.Script.StoreApi
@@ -183,13 +184,15 @@ defmodule ReactiveProxy.Plugins.Script.Lua do
   `request_id`, `timestamp`, `client_ip`; `Proxy.HttpUtils.request_fact/2`),
   the values of the pipeline's path template (`path_params`,
   `Pipelines.PathParams`) and, when the script reads it, `allowed_methods`
-  (`Pipelines.AllowedMethods`).
+  (`Pipelines.AllowedMethods`). A mock's response script reads its
+  stored response with its `status` (`Testing.MockScript`).
   """
   @type message :: %{
           optional(:headers) => %{String.t() => String.t()},
           optional(:query) => %{String.t() => String.t()},
           optional(:body) => binary() | nil,
           optional(:content_type) => String.t() | nil,
+          optional(:status) => 100..599,
           optional(:path) => String.t(),
           optional(:method) => String.t(),
           optional(:request_id) => String.t(),
@@ -209,7 +212,7 @@ defmodule ReactiveProxy.Plugins.Script.Lua do
           required(:req) => message(),
           required(:res) => message() | nil,
           required(:vars) => map(),
-          required(:mode) => :string | :value,
+          required(:mode) => :string | :value | :response,
           optional(:own) => :req | :res,
           optional(:error) => map() | nil,
           optional(:steps) => map(),
@@ -322,6 +325,7 @@ defmodule ReactiveProxy.Plugins.Script.Lua do
       |> then(&:luerl.put_private(@incoming, nil, &1))
       |> then(&:luerl.put_private(@tenant_vars, nil, &1))
       |> StoreApi.install()
+      |> Helpers.install()
 
     case compile(source) do
       {:ok, compiled} ->
@@ -454,8 +458,11 @@ defmodule ReactiveProxy.Plugins.Script.Lua do
         st
       )
 
-    # `store.*`: the tenant and whether this run may write (`StoreApi`).
-    StoreApi.put_access(st, Map.get(env, :store))
+    # `store.*`: the tenant and whether this run may write (`StoreApi`);
+    # `random.*` unseeded again (`Helpers`).
+    st
+    |> StoreApi.put_access(Map.get(env, :store))
+    |> Helpers.put_call()
   end
 
   @doc false
@@ -1049,6 +1056,7 @@ defmodule ReactiveProxy.Plugins.Script.Lua do
               :query,
               :body,
               :content_type,
+              :status,
               :allowed_methods,
               :path_params | HttpUtils.request_facts()
             ],
@@ -1087,6 +1095,27 @@ defmodule ReactiveProxy.Plugins.Script.Lua do
   end
 
   defp returned([], _st, _markers, _mode, _max), do: {:skip, :no_result}
+
+  # `:response`, a mock's response script (`Testing.MockScript`): a string
+  # is the body, as in `:string` mode; a table is the whole response,
+  # `{status, headers, body}`, read back as JSON terms and returned as
+  # `{:response, object}`, with what encoded its body (`encoded_by/2`) in
+  # place of a content type, which the table's headers carry instead.
+  defp returned([{:tref, _} = value | rest], st, markers, :response, max)
+       when value != markers.null do
+    case rest do
+      [content_type | _] when not is_nil(content_type) ->
+        {:error,
+         {:result, "a response table takes its content type in headers, not as a second value"}}
+
+      _none ->
+        response_table(value, st, markers, max)
+    end
+  end
+
+  defp returned(values, st, markers, :response, max),
+    do: returned(values, st, markers, :string, max)
+
   defp returned([nil | _rest], _st, _markers, :value, _max), do: {:skip, :no_result}
 
   defp returned([value], st, markers, :value, max),
@@ -1158,6 +1187,21 @@ defmodule ReactiveProxy.Plugins.Script.Lua do
        {:result, "the script returned what JSON cannot hold: #{Exception.message(error)}"}}
   catch
     {:too_large, _cap} -> :memory_limit
+  end
+
+  defp response_table(tref, st, markers, max) do
+    case value_result(tref, nil, st, markers, max) do
+      {:ok, %OrderedObject{} = response, nil} ->
+        body = Enum.find_value(response.values, fn {key, v} -> if key == "body", do: v end)
+        encoded = if is_binary(body), do: encoded_by(body, st)
+        {:ok, {:response, response}, encoded}
+
+      {:ok, _other, nil} ->
+        {:error, {:result, "a response table has keys (status, headers, body), not a list"}}
+
+      failure ->
+        failure
+    end
   end
 
   # The body is the string as it is: its bytes, no JSON quoting. Anything

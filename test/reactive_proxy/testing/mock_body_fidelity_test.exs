@@ -136,9 +136,15 @@ defmodule ReactiveProxy.Testing.MockBodyFidelityTest do
       stale = %{id: Ecto.UUID.generate(), type: :mock, status_code: 200}
       refute TestMatcher.servable_from_compiled_data?(stale)
 
-      # A current module bakes both the storage KEY and the assertions KEY;
-      # either one missing means an older compiler wrote it.
-      fresh = stale |> Map.put(:response_storage_type, nil) |> Map.put(:assertions, %{})
+      # A current module bakes the storage KEY, the response script KEY and
+      # the assertions KEY; any one missing means an older compiler wrote it.
+      fresh =
+        stale
+        |> Map.put(:response_storage_type, nil)
+        |> Map.put(:response_script, nil)
+        |> Map.put(:path_template, nil)
+        |> Map.put(:assertions, %{})
+
       assert TestMatcher.servable_from_compiled_data?(fresh)
     end
   end

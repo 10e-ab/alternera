@@ -4933,7 +4933,17 @@ which `call/5` and the record calls return as `{:error, {:script_fail,
 turns into the step's `{:error, type, message}` or `{:error, type,
 message, status}`; a record script's keeps its type and message only)
 and `stream` (it does nothing: the line is read from the text,
-`Reads.stream/1`), and the `json` and `xml` tables; and the chunk loaded. The chunk is
+`Reads.stream/1`), and the `json` and `xml` tables; the `store` table
+(`Script.StoreApi.install/1`); `now`, `time.add`, `uuid` and `random.*`
+(`Script.Helpers.install/1`: the clock and IDs `os` would have given,
+drawing from the call process's `:rand` generator, or from the
+`:exsss` state `random.seed/1` keeps under a private key, reset per call
+by `env_state/4`, which makes `uuid()` repeatable too), with
+`random.pick` and a `tonumber` wrapper defined in Lua over them
+(Luerl's `tonumber` returns a float for every number, so integer text,
+decimal or hex, or anything read with a base, comes back as
+`math.tointeger` of it; the wrapper never passes Luerl an explicit nil
+base, which it fails on); and the chunk loaded. The chunk is
 compiled by `compile/1`, not `:luerl.load/2`: Luerl 1.5.1's normaliser
 turns `local function f() … end` into `local f = nil; local f =
 function() … end`, whose body sees the first, nil `f`, so a recursive
@@ -6146,11 +6156,110 @@ while the table does not exist is a miss, so a crashed cache costs
 compressions and not responses. A file-backed body, which the executor
 otherwise streams from disk, is read whole for its first compression.
 
+A mock with a `response_script` (<<mock-response-scripts>>) builds a
+different body on each serve, so its body is compressed on every serve
+and never kept in the cache.
+
 The stored body stays plaintext whatever the field says, so the editor,
 the staleness differ and the diff views work on the same bytes as for an
 uncompressed mock. A mock-served response is recorded through the
 ordinary recorder (<<recording>>), which decompresses it like any
 upstream response when the tenant has response decompression on.
+
+[[mock-response-scripts]]
+==== Response scripts
+
+A mock's nullable `response_script` is Lua run on every serve, so a mock
+can put something of the request in its answer. `TestExecutor` calls
+`Testing.MockScript.apply/5` after it has built the stored response and
+before re-compression (<<serving-a-compressed-mock>>); the response delay
+has been slept by then. The script runs in the Script plugin's sandbox
+(`Plugins.Script.Sandbox.run/4`): the same Luerl state, cached in
+`Script.Cache` by the source's SHA-256 under the tenant, the same 10 s
+wall clock and heap limit, and the same helpers (`json`, `xml`, `obj`,
+`arr`, `fail`, `store.*`, `tenant.var`). The tenant's variables are
+loaded per serve, and only for a script whose source contains
+`tenant.`.
+
+`req` is the request the matcher held: headers in lower case, the query
+from `query_params` (else `query_string`), the body when a condition made
+the codec read it (else empty), and the request facts
+`Proxy.HttpUtils.request_facts/0` reads. `res` is the stored response with
+its `status` (the one `message` key only a mock's script gets). An
+inline `res.body` is the binary the executor already holds, shared with
+the call process rather than copied. A file-backed one is read from disk
+only when `Script.Reads` finds the script reading it, and only when it
+is at most `Settings.Defaults.body_inspect_max_bytes_ceiling/0` (2 MiB);
+it is nil otherwise. The analysis is a parse of the source, about
+0.6 ms for a 23 KB starter, so it runs only for a file-backed body and
+not on every serve.
+
+The script runs in `Script.Lua`'s `:response` mode. A string return is
+the body, as in a whole-body Script step: a second value is the
+`Content-Type` (checked by `Plugin.check_content_type/1`), and a body
+that `json.encode` or `xml.encode` returned gets that kind's base type
+unless the stored type is already of that kind. A table return is the
+response, read back as a `Jason.OrderedObject` (`{:response, object}`,
+with what encoded its `body` in place of a content type): `status` must
+be an integer of 200..599 (a 1xx is interim, never a final answer; `fail`'s
+status is held to the same range), `headers` a table of names to strings, each
+name a token and not `content-length`, `transfer-encoding` or
+`connection`, set over the stored headers whatever their case and after
+the encoded body's type, so a `Content-Type` there wins, and `body` a
+string. Any other key, a list, a table body or a second value beside a
+table is refused; a field left out keeps the stored one. A body is never
+a table because a JSON object would read the same as a response table.
+Nil sends the stored response. `outputs`, which a pipeline step uses to
+hand values on, is refused. A
+`fail(type, message, status)` answers with its status and message; any
+other failure (a Lua error, the time or memory limit, a bad result or
+output) answers `500`. Either way the body is `text/plain`, starting
+`Mock response script failed:`, and a warning names the tenant and the
+mock. The response's metadata gets `response_script` (`:ok`, `:skipped`
+or `:failed`) and `response_script_us`.
+
+The editor's preview calls `TestExecutor.preview_mock/3` with its
+unsaved working copy and a sample request: the stored response with the
+script applied, `dry_run: true` (`store.*` writes skipped), and no
+assertions, delay, re-compression or execution record.
+
+The editor's *Convert to script* writes the starter with
+`Testing.MockScriptStarter.starter/1`: the stored body as a literal
+response table whose `status` (with the stored value) and `headers` lines
+are commented out, so the stored ones are sent, a JSON object or array body (under a JSON
+type, or none) as `obj(...)` / `arr(...)` with its keys in order, `null`
+as `json.null` and an integer beyond 2^53^ refused, other text as a Lua
+string (a long bracket string when it spans lines). A body that is not
+UTF-8, not held by the editor (a file) or over half of
+`Script.Settings.max_source_bytes/0` is left out of the table with a
+comment, so the stored body is sent.
+
+`TestExecutor` sends a 1xx, 204, 205 or 304 answer without a body, stored
+or scripted (`drop_body_for_status/1`), as the H1 forwarder's local
+answers do (`answer_has_body?/2`): both codecs frame the bytes they are
+handed, so a body there would go out with a `Content-Length` and be read
+by a keep-alive client as the next response. It does so before
+re-compression, which leaves an empty body alone; the preview applies
+the same rule.
+
+A table's `delay` (0..60000 ms) goes into the response metadata as
+`response_delay_ms`, in place of the stored one. `TestExecutor` sleeps
+after the response is built, scripted and re-compressed, so it sleeps
+what the metadata says; `Reactive-Proxy-Test-Delay-Ms` reads the same
+key. `req.path_params` holds what the mock's enabled, not negated
+template path condition matched (`Pipelines.PathParams.extract/2`,
+whose `template/1` takes a mock's map of conditions in key order):
+from `:path_template`, which `TestsCompiler` bakes, since the inline
+data carries no conditions, else from `:conditions`.
+
+`TestsCompiler` bakes `response_script` and `path_template` into a
+compiled mock's inline data, and `TestMatcher.servable_from_compiled_data?/1`
+requires both keys,
+so a module compiled before it existed loads the record rather than
+serve a scripted mock's stored body. The save-time check is
+`Testing.Validations.ResponseScript`: a script over
+`Script.Settings.max_source_bytes/0` (64 KiB) or one `Script.Lua.check/1`
+cannot parse is refused on the field.
 
 ==== Creating mocks from traffic
 

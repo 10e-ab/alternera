@@ -888,9 +888,13 @@ defmodule ReactiveProxy.Testing.TestMatcher do
         # spies: modules compiled before it was baked lack the KEY entirely,
         # and serving those inline silently drops file-backed response bodies
         # (the compiled map has no file path, so the mock answers 200 with an
-        # empty body). Missing key ⇒ fall back to the Ash record.
+        # empty body). Missing key ⇒ fall back to the Ash record. So does
+        # `response_script`: an older module would serve a scripted mock's
+        # stored body without running its script.
         Map.has_key?(test_data, :status_code) and
           Map.has_key?(test_data, :response_storage_type) and
+          Map.has_key?(test_data, :response_script) and
+          Map.has_key?(test_data, :path_template) and
           Map.has_key?(test_data, :assertions)
 
       type when type in ["spy", :spy] ->

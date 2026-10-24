@@ -33,8 +33,18 @@ const MEMBERS = {
     val("timestamp", "number", "Unix seconds when the script started, as ${timestamp}."),
     val("client_ip", "string", "The client's address, as ${client_ip}."),
     val("allowed_methods", "table", "The methods of the pipelines matching this request but for their method condition, as ${allowed_methods}; empty when none (answer 405 with Allow, else 404)."),
+    val("path_params", "table", "The values a template path condition (/orders/{id}) matched, by name; empty without one."),
   ],
   res: MESSAGE,
+  time: [
+    fn("add", "(t, seconds)", "t moved by seconds: ISO 8601 text gives ISO text back, a Unix number a number."),
+  ],
+  random: [
+    fn("int", "(min, max)", "A random integer in min..max, both included."),
+    fn("pick", "(list)", "A random element of a non-empty array."),
+    fn("string", "(n, alphabet)", "n random characters, letters and digits unless alphabet is given."),
+    fn("seed", "(v)", "Seeds random.* and uuid() from v (text or a number): the same v gives the same values."),
+  ],
   json: [
     fn("decode", "(s)", "Parses JSON text into Lua tables (objects and arrays keep their kind)."),
     fn("encode", "(v, opts)", "Writes a Lua value as JSON text; opts { omit_nulls = \"none\" | \"keys\" | \"elements\" | \"all\", omit_empty = true } leave nulls and empty values out."),
@@ -113,6 +123,10 @@ const GLOBALS = [
   fn("blank", "(v)", "true for nil, json.null and a string that is empty or only whitespace."),
   fn("omit_blank", "(v)", "v, or for a blank v a value obj and arr leave out: obj(\"pushed\", omit_blank(b.pushed)) writes the key only when it has a value."),
   fn("merge", "(a, b, ...)", "A new object: a's keys in order, then the others'; later values win, objects merged deep."),
+  fn("now", "(format)", "The time now: \"2026-10-23T18:50:03Z\" (UTC, whole seconds), or with \"ms\" / \"unix\" Unix milliseconds / seconds."),
+  fn("uuid", "()", "A random UUID (version 4)."),
+  ns("time", "add"),
+  ns("random", "int, pick, string, seed"),
   fn("stream", "{ from = \"$.rows\", as = \"rows\", omit_nulls = \"none\", omit_empty = false }", "Streams the array at from (a Stream script); read before the body arrives. omit_nulls: none, objects, arrays, all."),
   ns("json", "decode, encode, null"),
   ns("xml", "decode, encode, element, find, findall, text, attr, totable"),
@@ -143,6 +157,83 @@ const GLOBALS = [
     "until", "while",
   ].map(kw),
 ];
+
+// A mock's response script (ReactiveProxy.Testing.MockScript): `res` is
+// the stored response, with its status; a pipeline's `vars` and the
+// Stream script's `stream` line are not there.
+const MOCK_MEMBERS = {
+  ...MEMBERS,
+  res: [
+    val("status", "number", "The stored status code."),
+    ...MESSAGE,
+  ],
+};
+
+const MOCK_GLOBALS = [
+  ns("req", "The request the mock answers: headers, query, body, content_type, path, path_params, method, request_id, timestamp, client_ip"),
+  ns("res", "The stored response: status, headers, body, content_type"),
+  ...GLOBALS.filter((o) => !["req", "res", "vars", "stream"].includes(o.label)),
+];
+
+// The keys of the response table a mock script returns.
+const RESPONSE_KEYS = [
+  val("status", "= 200", "The status code, 200..599. Left out, the stored status is sent. A 204, 205 or 304 is sent without a body."),
+  val("headers", "= {}", "Header names to values, set over the stored headers (a Content-Type here wins)."),
+  val("body", "= json.encode(...)", "The body, always a string: json.encode(...) for JSON. Left out, the stored body is sent."),
+  val("delay", "= 0", "Milliseconds to wait before answering, 0..60000, in place of the stored Response Delay."),
+];
+
+const CONTEXTS = {
+  step: { members: MEMBERS, globals: GLOBALS },
+  mock: { members: MOCK_MEMBERS, globals: MOCK_GLOBALS },
+};
+
+// Inside the table of the last `return {` in `docBefore` (the document up
+// to the cursor), at its own level: the text after its `{`, or null.
+// Strings and comments are skipped, so a brace in them does not count.
+function returnTable(docBefore) {
+  const start = docBefore.search(/\breturn\s*\{(?![\s\S]*\breturn\s*\{)/);
+  if (start < 0) return null;
+  const open = docBefore.indexOf("{", start);
+  let depth = 0;
+  let inside = "";
+  for (let i = open; i < docBefore.length; i++) {
+    const c = docBefore[i];
+    if (c === "-" && docBefore[i + 1] === "-") {
+      const end = docBefore.indexOf("\n", i);
+      if (end < 0) return null;
+      i = end;
+      if (depth === 1) inside += "\n";
+      continue;
+    }
+    if (c === '"' || c === "'") {
+      let j = i + 1;
+      while (j < docBefore.length && docBefore[j] !== c) j += docBefore[j] === "\\" ? 2 : 1;
+      if (j >= docBefore.length) return null;
+      if (depth === 1) inside += docBefore.slice(i, j + 1);
+      i = j;
+      continue;
+    }
+    if (c === "{" || c === "(") depth++;
+    else if (c === "}" || c === ")") depth--;
+    if (depth <= 0) return null;
+    if (depth === 1 && i > open) inside += c;
+  }
+  return depth === 1 ? inside : null;
+}
+
+// A key position in the response table: at a line's start, or after its
+// `{` or a `,`. Keys already written are not offered again.
+function responseKeyCompletions(textBefore, docBefore) {
+  const inside = docBefore && returnTable(docBefore);
+  if (inside === null || inside === undefined) return null;
+  const key = textBefore.match(/(?:^|[{,])\s*(\w*)$/);
+  if (!key) return null;
+  const written = new Set([...inside.matchAll(/(\w+)\s*=/g)].map((m) => m[1]));
+  const options = RESPONSE_KEYS.filter((o) => !written.has(o.label));
+  if (options.length === 0) return null;
+  return { from: textBefore.length - key[1].length, options, eager: true };
+}
 
 // Snippets: `template` in CodeMirror's snippet syntax (${name} fields,
 // ${} the final cursor), turned into snippetCompletion by lua_editor.js.
@@ -293,7 +384,12 @@ function valueCompletions(textBefore, table, fieldTree) {
 // option values that are strings complete there. A result may carry
 // `validFor` (the default is a word) and `eager`, which opens the popup on
 // an empty word: after `{`, `,`, `= ` or an opening quote.
-export function luaCompletions(textBefore, fieldTree, inString = false) {
+//
+// `context` is "step" (a pipeline's Script step, the default) or "mock" (a
+// mock's response script), with `docBefore` the document up to the cursor,
+// which the mock's response table keys need.
+export function luaCompletions(textBefore, fieldTree, inString = false, context = "step", docBefore = "") {
+  const { members, globals } = CONTEXTS[context] || CONTEXTS.step;
   const table = optionTable(textBefore);
   const value = table && valueCompletions(textBefore, table, fieldTree);
   if (value) return value;
@@ -301,6 +397,9 @@ export function luaCompletions(textBefore, fieldTree, inString = false) {
 
   const tableKey = table && tableKeyCompletions(textBefore, table);
   if (tableKey) return tableKey;
+
+  const responseKey = context === "mock" && !table && responseKeyCompletions(textBefore, docBefore);
+  if (responseKey) return responseKey;
 
   // `input.` and deeper: the step input's fields.
   const field = textBefore.match(/(?:^|[^\w.])input((?:\.[A-Za-z_]\w*|\[\d+\])*)\.(\w*)$/);
@@ -314,7 +413,7 @@ export function luaCompletions(textBefore, fieldTree, inString = false) {
   // `json.`, `string.` and the like: the table's members.
   const member = textBefore.match(/(?:^|[^\w.])([A-Za-z_]\w*)\.(\w*)$/);
   if (member) {
-    const options = MEMBERS[member[1]];
+    const options = members[member[1]];
     if (!options) return null;
     return { from: textBefore.length - member[2].length, options };
   }
@@ -324,7 +423,7 @@ export function luaCompletions(textBefore, fieldTree, inString = false) {
   if (/[.:]\w*$/.test(textBefore)) return null;
 
   const word = textBefore.match(/\w*$/)[0];
-  return { from: textBefore.length - word.length, options: GLOBALS, snippets: true };
+  return { from: textBefore.length - word.length, options: globals, snippets: true };
 }
 
 // The Stream hooks a script defines (ReactiveProxy.Plugins.Script), shown
@@ -338,10 +437,14 @@ const HOOKS = {
 const byLabel = (options) =>
   new Map(options.filter((o) => o.type !== "keyword").map((o) => [o.label, o]));
 
-const GLOBAL_DOCS = byLabel(GLOBALS);
-const MEMBER_DOCS = Object.fromEntries(
-  Object.entries(MEMBERS).map(([name, options]) => [name, byLabel(options)]),
-);
+const memberDocs = (members) =>
+  Object.fromEntries(Object.entries(members).map(([name, options]) => [name, byLabel(options)]));
+
+const DOCS = {
+  step: { globals: byLabel(GLOBALS), members: memberDocs(MEMBERS) },
+  mock: { globals: byLabel(MOCK_GLOBALS), members: memberDocs(MOCK_MEMBERS) },
+};
+const RESPONSE_KEY_DOCS = byLabel(RESPONSE_KEYS);
 const STREAM_KEY_DOCS = byLabel(STREAM_KEYS);
 const OMIT_KEY_DOCS = byLabel(OMIT_KEYS);
 
@@ -352,7 +455,8 @@ const OMIT_KEY_DOCS = byLabel(OMIT_KEYS);
 // `function`, an option key on the `stream {` line or in
 // `json.encode(v, {`, anything else among the globals. lua_editor.js
 // shows it as a hover tooltip and skips strings and comments.
-export function luaHover(line, col, side = 1) {
+export function luaHover(line, col, side = 1, context = "step") {
+  const docs = DOCS[context] || DOCS.step;
   if (!/\w/.test(line[side < 0 ? col - 1 : col] || "")) return null;
   let from = col;
   let to = col;
@@ -365,7 +469,7 @@ export function luaHover(line, col, side = 1) {
   const hit = (doc) => (doc ? { from, to, ...doc } : null);
 
   const member = before.match(/(?:^|[^\w.])([A-Za-z_]\w*)\.$/);
-  if (member) return hit(MEMBER_DOCS[member[1]]?.get(name));
+  if (member) return hit(docs.members[member[1]]?.get(name));
   if (/[.:]$/.test(before)) return null;
 
   if (/(?:^|[^\w.])function\s+$/.test(before)) return hit(HOOKS[name]);
@@ -373,5 +477,10 @@ export function luaHover(line, col, side = 1) {
   const table = /^\s*=(?!=)/.test(line.slice(to)) && optionTable(before);
   if (table) return hit((table.kind === "stream" ? STREAM_KEY_DOCS : OMIT_KEY_DOCS).get(name));
 
-  return hit(GLOBAL_DOCS.get(name));
+  // A mock's response table key: `status =`, `body =` and the like.
+  if (context === "mock" && /^\s*=(?!=)/.test(line.slice(to)) && RESPONSE_KEY_DOCS.has(name)) {
+    return hit(RESPONSE_KEY_DOCS.get(name));
+  }
+
+  return hit(docs.globals.get(name));
 }
