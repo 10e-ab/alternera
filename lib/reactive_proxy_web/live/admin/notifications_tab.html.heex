@@ -41,105 +41,12 @@
         id="installation-notifications-list"
         class="divide-y divide-gray-200 dark:divide-gray-700"
       >
-        <div
+        <.notification_row
           :for={notification <- @notifications}
-          id={"notification-#{notification.id}"}
-          class={[
-            "px-6 py-4 flex items-start gap-4",
-            (notification.acknowledged || notification.resolved_at) &&
-              "bg-gray-50 dark:bg-gray-900/40"
-          ]}
-        >
-          <%!-- Severity icon --%>
-          <div class="flex-shrink-0 mt-0.5">
-            <.icon
-              name={severity_icon(notification.severity)}
-              class={["w-5 h-5", severity_icon_class(notification.severity)]}
-            />
-          </div>
-
-          <%!-- Content --%>
-          <div class="flex-1 min-w-0">
-            <div class="flex items-center gap-2 flex-wrap">
-              <span class={["text-sm font-semibold", severity_text_class(notification.severity)]}>
-                {notification.title}
-              </span>
-              <span class={[
-                "inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium",
-                severity_badge_class(notification.severity)
-              ]}>
-                {format_severity(notification.severity)}
-              </span>
-              <span class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-gray-100 text-gray-600 dark:bg-gray-700 dark:text-gray-300">
-                {format_category(notification.category)}
-              </span>
-              <.recovered_badge
-                id={"notification-#{notification.id}-resolved"}
-                resolved_at={notification.resolved_at}
-              />
-              <%= if notification.acknowledged do %>
-                <span
-                  id={"notification-#{notification.id}-acknowledged"}
-                  class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-green-100 text-green-700 dark:bg-green-900/30 dark:text-green-400"
-                >
-                  <.icon name="hero-check" class="w-3 h-3 mr-1" /> Acknowledged
-                </span>
-              <% end %>
-            </div>
-            <p class="mt-1 text-sm text-gray-700 dark:text-gray-300">{notification.message}</p>
-            <div class="mt-1 flex items-center gap-4 text-xs text-gray-500 dark:text-gray-300">
-              <span>Created {format_datetime(notification.inserted_at, @timezone)}</span>
-              <span :if={notification.resolved_at}>
-                Recovered {format_datetime(notification.resolved_at, @timezone)}
-              </span>
-              <%= if notification.acknowledged do %>
-                <span>
-                  Acknowledged {format_datetime(notification.acknowledged_at, @timezone)}
-                  <%= if notification.acknowledged_by do %>
-                    by {notification.acknowledged_by.email}
-                  <% end %>
-                </span>
-              <% end %>
-            </div>
-            <.link
-              :if={notification.link}
-              id={"notification-#{notification.id}-link"}
-              navigate={notification.link}
-              class="mt-1 inline-flex items-center text-sm text-blue-600 hover:text-blue-800 dark:text-blue-400 dark:hover:text-blue-300"
-            >
-              {notification.link_text || "View"} →
-            </.link>
-          </div>
-
-          <%!-- Actions --%>
-          <div class="flex-shrink-0 flex items-center gap-1">
-            <%= if !notification.acknowledged do %>
-              <button
-                id={"acknowledge-notification-#{notification.id}"}
-                phx-click="acknowledge"
-                phx-value-id={notification.id}
-                phx-target={@myself}
-                class="p-1.5 rounded-md text-gray-400 hover:text-green-600 hover:bg-green-50 dark:hover:text-green-400 dark:hover:bg-green-900/20 transition-colors"
-                title="Acknowledge"
-                aria-label="Acknowledge notification"
-              >
-                <.icon name="hero-check" class="w-4 h-4" />
-              </button>
-            <% end %>
-            <button
-              id={"delete-notification-#{notification.id}"}
-              phx-click="delete"
-              phx-value-id={notification.id}
-              phx-target={@myself}
-              data-confirm="Delete this notification?"
-              class="p-1.5 rounded-md text-gray-400 hover:text-red-600 hover:bg-red-50 dark:hover:text-red-400 dark:hover:bg-red-900/20 transition-colors"
-              title="Delete"
-              aria-label="Delete notification"
-            >
-              <.icon name="hero-trash" class="w-4 h-4" />
-            </button>
-          </div>
-        </div>
+          notification={notification}
+          timezone={@timezone}
+          target={@myself}
+        />
       </div>
 
       <.reactive_pagination

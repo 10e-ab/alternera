@@ -189,7 +189,7 @@
         <div class="grid grid-cols-2 md:grid-cols-4 gap-4">
           <.stat_tile
             label="Total Requests"
-            value={__MODULE__.format_number(@perf_metrics.total_requests)}
+            value={format_number(@perf_metrics.total_requests)}
           />
           <.stat_tile
             label="Requests/sec"
@@ -206,7 +206,7 @@
           <.stat_tile
             label="HTTP/1.1 / HTTP/2"
             value={
-              "#{__MODULE__.format_number(@perf_metrics.http1_requests)} / #{__MODULE__.format_number(@perf_metrics.http2_requests)}"
+              "#{format_number(@perf_metrics.http1_requests)} / #{format_number(@perf_metrics.http2_requests)}"
             }
             tone="text-blue-600 dark:text-blue-400"
             hint="requests per protocol"
@@ -217,28 +217,28 @@
           <.stat_tile
             :if={(Map.get(@perf_metrics, :responses_1xx) || 0) > 0}
             label="1xx"
-            value={__MODULE__.format_number(@perf_metrics.responses_1xx)}
+            value={format_number(@perf_metrics.responses_1xx)}
             tone="text-violet-600 dark:text-violet-400"
             hint="WebSocket upgrades (101)"
           />
           <.stat_tile
             label="2xx"
-            value={__MODULE__.format_number(@perf_metrics.responses_2xx)}
+            value={format_number(@perf_metrics.responses_2xx)}
             tone="text-emerald-600 dark:text-emerald-400"
           />
           <.stat_tile
             label="3xx"
-            value={__MODULE__.format_number(@perf_metrics.responses_3xx)}
+            value={format_number(@perf_metrics.responses_3xx)}
             tone="text-blue-600 dark:text-blue-400"
           />
           <.stat_tile
             label="4xx"
-            value={__MODULE__.format_number(@perf_metrics.responses_4xx)}
+            value={format_number(@perf_metrics.responses_4xx)}
             tone="text-amber-700 dark:text-amber-400"
           />
           <.stat_tile
             label="5xx"
-            value={__MODULE__.format_number(@perf_metrics.responses_5xx)}
+            value={format_number(@perf_metrics.responses_5xx)}
             tone="text-red-600 dark:text-red-300"
           />
         </div>
@@ -357,7 +357,7 @@
             class="w-36 flex justify-end"
           >
             <span class="font-medium tabular-nums">
-              {__MODULE__.format_number(row.connections)}
+              {format_number(row.connections)}
             </span>
           </:col>
           <:col
@@ -368,7 +368,7 @@
             class="w-28 flex justify-end"
           >
             <span class="tabular-nums" title={"#{row.bytes_sent} bytes sent to the host"}>
-              {__MODULE__.format_bytes(row.bytes_sent)}
+              {format_bytes(row.bytes_sent)}
             </span>
           </:col>
           <:col
@@ -382,7 +382,7 @@
               class="tabular-nums"
               title={"#{row.bytes_received} bytes received from the host"}
             >
-              {__MODULE__.format_bytes(row.bytes_received)}
+              {format_bytes(row.bytes_received)}
             </span>
           </:col>
           <:col
@@ -393,7 +393,7 @@
             class="w-28 flex justify-end"
           >
             <span class="font-medium tabular-nums">
-              {__MODULE__.format_bytes(row.bytes_total)}
+              {format_bytes(row.bytes_total)}
             </span>
           </:col>
           <:col :let={row} label="Protocols" class="w-64 flex flex-wrap gap-1">
@@ -553,18 +553,14 @@
           <div data-pipelines-tile="exchanges">
             <.stat_tile
               label="Exchanges with pipelines"
-              value={__MODULE__.format_number(Map.get(@perf_metrics, :pipeline_exchanges) || 0)}
+              value={format_number(Map.get(@perf_metrics, :pipeline_exchanges) || 0)}
               hint={__MODULE__.pipeline_share_hint(@perf_metrics)}
             />
           </div>
           <div data-pipelines-tile="executions">
             <.stat_tile
               label="Executions written"
-              value={
-                __MODULE__.format_number(
-                  Map.get(@perf_metrics, :pipeline_executions_written) || 0
-                )
-              }
+              value={format_number(Map.get(@perf_metrics, :pipeline_executions_written) || 0)}
               hint="pipeline execution records saved"
             />
           </div>
@@ -688,7 +684,7 @@
                 sortable={true}
                 class="w-32 flex justify-end"
               >
-                <span class="tabular-nums">{__MODULE__.format_number(row.matched)}</span>
+                <span class="tabular-nums">{format_number(row.matched)}</span>
               </:col>
               <:col
                 :let={row}
@@ -697,7 +693,7 @@
                 sortable={true}
                 class="w-32 flex justify-end"
               >
-                <span class="tabular-nums">{__MODULE__.format_number(row.failed)}</span>
+                <span class="tabular-nums">{format_number(row.failed)}</span>
               </:col>
               <:col
                 :let={row}
@@ -780,7 +776,7 @@
                 sortable={true}
                 class="w-32 flex justify-end"
               >
-                <span class="tabular-nums" title="Execution records written for the pipeline">{__MODULE__.format_number(
+                <span class="tabular-nums" title="Execution records written for the pipeline">{format_number(
                   row.executions_written
                 )}</span>
               </:col>
@@ -847,7 +843,7 @@
               scope={:installation}
               mark_scope
               label="Handshakes"
-              value={__MODULE__.format_number(@system_metrics.secure_handshakes)}
+              value={format_number(@system_metrics.secure_handshakes)}
             />
             <.stat_row
               scope={:installation}
@@ -866,7 +862,7 @@
               scope={:installation}
               mark_scope
               label="Refusals"
-              value={__MODULE__.format_number(@system_metrics.secure_refusals)}
+              value={format_number(@system_metrics.secure_refusals)}
               tone="text-red-600 dark:text-red-300"
               divider
             />
@@ -874,20 +870,20 @@
               scope={:installation}
               mark_scope
               label="Client cert refusals"
-              value={__MODULE__.format_number(@system_metrics.client_cert_refusals)}
+              value={format_number(@system_metrics.client_cert_refusals)}
             />
             <.stat_row
               scope={:installation}
               mark_scope
               label="Plaintext refusals"
-              value={__MODULE__.format_number(@system_metrics.plaintext_refusals)}
+              value={format_number(@system_metrics.plaintext_refusals)}
             />
             <.stat_row
               scope={:installation}
               mark_scope
               label="Relay preamble ok / refused"
               value={
-                "#{__MODULE__.format_number(@system_metrics.preamble_ok)} / #{__MODULE__.format_number(@system_metrics.preamble_refused)}"
+                "#{format_number(@system_metrics.preamble_ok)} / #{format_number(@system_metrics.preamble_refused)}"
               }
             />
           </div>
@@ -900,19 +896,19 @@
               scope={:installation}
               mark_scope
               label="Accepts"
-              value={__MODULE__.format_number(@system_metrics.reverse_accepts)}
+              value={format_number(@system_metrics.reverse_accepts)}
             />
             <.stat_row
               scope={:tenant}
               mark_scope
               label="Completed handshakes"
-              value={__MODULE__.format_number(@perf_metrics.reverse_handshakes)}
+              value={format_number(@perf_metrics.reverse_handshakes)}
             />
             <.stat_row
               scope={:installation}
               mark_scope
               label="Handshake refusals"
-              value={__MODULE__.format_number(@system_metrics.reverse_handshake_refusals)}
+              value={format_number(@system_metrics.reverse_handshake_refusals)}
               tone="text-red-600 dark:text-red-300"
               divider
             />
@@ -920,7 +916,7 @@
               scope={:installation}
               mark_scope
               label="Unattributed refusals"
-              value={__MODULE__.format_number(@system_metrics.reverse_unattributed_refusals)}
+              value={format_number(@system_metrics.reverse_unattributed_refusals)}
               tone="text-red-600 dark:text-red-300"
             />
           </div>
@@ -933,21 +929,21 @@
               scope={:installation}
               mark_scope
               label="Connections rejected"
-              value={__MODULE__.format_number(@system_metrics.admission_rejected)}
+              value={format_number(@system_metrics.admission_rejected)}
               tone="text-red-600 dark:text-red-300"
             />
             <.stat_row
               scope={:installation}
               mark_scope
               label="Accept worker rejected"
-              value={__MODULE__.format_number(@system_metrics.accept_worker_rejected)}
+              value={format_number(@system_metrics.accept_worker_rejected)}
               tone="text-red-600 dark:text-red-300"
             />
             <.stat_row
               scope={:tenant}
               mark_scope
               label="Refusals"
-              value={__MODULE__.format_number(@perf_metrics.front_door_refusals)}
+              value={format_number(@perf_metrics.front_door_refusals)}
               tone="text-amber-700 dark:text-amber-400"
               divider
             />
@@ -955,7 +951,7 @@
               scope={:tenant}
               mark_scope
               label="Quota rejections"
-              value={__MODULE__.format_number(@perf_metrics.tenant_quota_rejections)}
+              value={format_number(@perf_metrics.tenant_quota_rejections)}
               tone="text-amber-700 dark:text-amber-400"
             />
           </div>
@@ -988,25 +984,25 @@
             <div class="flex justify-between">
               <span class="text-gray-500 dark:text-gray-300">Secure handshakes</span>
               <span class="font-mono">
-                {__MODULE__.format_number(Map.get(@system_live, :secure_handshakes, 0))}
+                {format_number(Map.get(@system_live, :secure_handshakes, 0))}
               </span>
             </div>
             <div class="flex justify-between">
               <span class="text-gray-500 dark:text-gray-300">Secure refusals</span>
               <span class="font-mono">
-                {__MODULE__.format_number(Map.get(@system_live, :secure_refusals, 0))}
+                {format_number(Map.get(@system_live, :secure_refusals, 0))}
               </span>
             </div>
             <div class="flex justify-between">
               <span class="text-gray-500 dark:text-gray-300">Reverse accepts</span>
               <span class="font-mono">
-                {__MODULE__.format_number(Map.get(@system_live, :reverse_accepts, 0))}
+                {format_number(Map.get(@system_live, :reverse_accepts, 0))}
               </span>
             </div>
             <div class="flex justify-between">
               <span class="text-gray-500 dark:text-gray-300">Admission rejected</span>
               <span class="font-mono">
-                {__MODULE__.format_number(Map.get(@system_live, :admission_rejected, 0))}
+                {format_number(Map.get(@system_live, :admission_rejected, 0))}
               </span>
             </div>
           </div>
@@ -1050,17 +1046,17 @@
           <.stat_row
             scope={:tenant}
             label="Opened"
-            value={__MODULE__.format_number(@perf_metrics.h2_connections_opened)}
+            value={format_number(@perf_metrics.h2_connections_opened)}
           />
           <.stat_row
             scope={:tenant}
             label="Closed"
-            value={__MODULE__.format_number(@perf_metrics.h2_connections_closed)}
+            value={format_number(@perf_metrics.h2_connections_closed)}
           />
           <.stat_row
             scope={:tenant}
             label="Failed"
-            value={__MODULE__.format_number(@perf_metrics.h2_connection_failures)}
+            value={format_number(@perf_metrics.h2_connection_failures)}
             tone="text-red-600 dark:text-red-300"
           />
         </div>
@@ -1072,26 +1068,26 @@
           <.stat_row
             scope={:tenant}
             label="Streams opened"
-            value={__MODULE__.format_number(@perf_metrics.h2_streams_opened)}
+            value={format_number(@perf_metrics.h2_streams_opened)}
           />
           <.stat_row
             scope={:tenant}
             label="Streams refused"
-            value={__MODULE__.format_number(@perf_metrics.h2_streams_refused)}
+            value={format_number(@perf_metrics.h2_streams_refused)}
             tone="text-red-600 dark:text-red-300"
           />
           <.stat_row
             scope={:tenant}
             label="Bridge allowed / refused"
             value={
-              "#{__MODULE__.format_number(@perf_metrics.h2_bridge_allowed)} / #{__MODULE__.format_number(@perf_metrics.h2_bridge_refused)}"
+              "#{format_number(@perf_metrics.h2_bridge_allowed)} / #{format_number(@perf_metrics.h2_bridge_refused)}"
             }
             divider
           />
           <.stat_row
             scope={:tenant}
             label="Send queue overflows"
-            value={__MODULE__.format_number(@perf_metrics.h2_send_queue_overflows)}
+            value={format_number(@perf_metrics.h2_send_queue_overflows)}
             tone="text-red-600 dark:text-red-300"
           />
         </div>
@@ -1103,19 +1099,19 @@
           <.stat_row
             scope={:tenant}
             label="Checkouts on a full pool"
-            value={__MODULE__.format_number(@perf_metrics.checkout_full_count)}
+            value={format_number(@perf_metrics.checkout_full_count)}
             tone="text-amber-700 dark:text-amber-400"
           />
           <.stat_row
             scope={:tenant}
             label="Drain failures"
-            value={__MODULE__.format_number(@perf_metrics.pool_drain_failures)}
+            value={format_number(@perf_metrics.pool_drain_failures)}
             tone="text-red-600 dark:text-red-300"
           />
           <.stat_row
             scope={:tenant}
             label="Checkout samples"
-            value={__MODULE__.format_number(@perf_metrics.checkout_samples)}
+            value={format_number(@perf_metrics.checkout_samples)}
             tone="text-gray-600 dark:text-gray-300"
             divider
           />
@@ -1364,13 +1360,13 @@
               <div>
                 <span class="text-xs text-violet-600 dark:text-violet-400">Total</span>
                 <p class="text-xl font-bold text-violet-900 dark:text-violet-100 font-mono">
-                  {__MODULE__.format_bytes(@instance_health.memory.total)}
+                  {format_bytes(@instance_health.memory.total)}
                 </p>
               </div>
               <div>
                 <span class="text-xs text-violet-600 dark:text-violet-400">Processes</span>
                 <p class="text-sm font-semibold text-violet-800 dark:text-violet-200 font-mono">
-                  {__MODULE__.format_bytes(@instance_health.memory.processes)}
+                  {format_bytes(@instance_health.memory.processes)}
                 </p>
               </div>
               <%!--
@@ -1380,20 +1376,20 @@
               <div>
                 <span class="text-xs text-violet-600 dark:text-violet-400">Binary</span>
                 <p class="text-sm font-semibold text-violet-800 dark:text-violet-200 font-mono">
-                  {__MODULE__.format_bytes(@instance_health.memory.binary)}
+                  {format_bytes(@instance_health.memory.binary)}
                 </p>
               </div>
               <div>
                 <span class="text-xs text-violet-600 dark:text-violet-400">ETS</span>
                 <p class="text-sm font-semibold text-violet-800 dark:text-violet-200 font-mono">
-                  {__MODULE__.format_bytes(@instance_health.memory.ets)}
+                  {format_bytes(@instance_health.memory.ets)}
                 </p>
               </div>
             </div>
             <p class="mt-2 text-xs text-violet-700 dark:text-violet-300">
               Ceiling
               <span class="font-mono font-semibold">
-                {__MODULE__.format_bytes(Map.get(@instance_health.memory, :ceiling_bytes))}
+                {format_bytes(Map.get(@instance_health.memory, :ceiling_bytes))}
               </span>
               <span :if={
                 __MODULE__.ceiling_label(Map.get(@instance_health.memory, :ceiling_source))
@@ -1438,7 +1434,7 @@
               <div>
                 <span class="text-xs text-emerald-600 dark:text-emerald-400">Sockets</span>
                 <p class="text-sm font-semibold text-emerald-800 dark:text-emerald-200 font-mono">
-                  {__MODULE__.format_number(Map.get(@instance_health.ports, :sockets) || 0)}
+                  {format_number(Map.get(@instance_health.ports, :sockets) || 0)}
                 </p>
               </div>
             </div>
@@ -1749,21 +1745,21 @@
         <div class="grid grid-cols-2 md:grid-cols-4 gap-4">
           <.stat_tile
             label="Sessions Opened"
-            value={__MODULE__.format_number(@perf_metrics.ws_sessions_opened)}
+            value={format_number(@perf_metrics.ws_sessions_opened)}
           />
           <.stat_tile
             label="Sessions Closed"
-            value={__MODULE__.format_number(@perf_metrics.ws_sessions_closed)}
+            value={format_number(@perf_metrics.ws_sessions_closed)}
           />
           <.stat_tile
             label="Upgrade Failures"
-            value={__MODULE__.format_number(@perf_metrics.ws_upgrade_failures)}
+            value={format_number(@perf_metrics.ws_upgrade_failures)}
             tone="text-red-600 dark:text-red-300"
           />
           <.stat_tile
             label="Upgrade Latency"
             value={__MODULE__.format_microseconds(@perf_metrics.ws_upgrade_avg)}
-            hint={"P95 #{__MODULE__.format_microseconds(@perf_metrics.ws_upgrade_p95)} · #{__MODULE__.format_number(@perf_metrics.ws_upgrade_samples)} samples"}
+            hint={"P95 #{__MODULE__.format_microseconds(@perf_metrics.ws_upgrade_p95)} · #{format_number(@perf_metrics.ws_upgrade_samples)} samples"}
           />
         </div>
 
@@ -1775,7 +1771,7 @@
             <.stat_row
               scope={:tenant}
               label="Messages"
-              value={__MODULE__.format_number(@perf_metrics.ws_messages_c2u)}
+              value={format_number(@perf_metrics.ws_messages_c2u)}
             />
             <.stat_row
               scope={:tenant}
@@ -1790,7 +1786,7 @@
             <.stat_row
               scope={:tenant}
               label="Messages"
-              value={__MODULE__.format_number(@perf_metrics.ws_messages_u2c)}
+              value={format_number(@perf_metrics.ws_messages_u2c)}
             />
             <.stat_row
               scope={:tenant}
@@ -1850,17 +1846,17 @@
             <.stat_row
               scope={:installation}
               label="Min depth"
-              value={__MODULE__.format_number(gauge.min)}
+              value={format_number(gauge.min)}
             />
             <.stat_row
               scope={:installation}
               label="Avg depth"
-              value={__MODULE__.format_number(gauge.avg)}
+              value={format_number(gauge.avg)}
             />
             <.stat_row
               scope={:installation}
               label="Max depth"
-              value={__MODULE__.format_number(gauge.max)}
+              value={format_number(gauge.max)}
               tone={
                 if gauge.max > 0,
                   do: "text-amber-700 dark:text-amber-400",
@@ -1873,7 +1869,7 @@
         <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
           <.stat_tile
             label="Recording Errors"
-            value={__MODULE__.format_number(@system_metrics.recording_errors)}
+            value={format_number(@system_metrics.recording_errors)}
             tone={
               if @system_metrics.recording_errors > 0,
                 do: "text-red-600 dark:text-red-300",
@@ -1905,7 +1901,7 @@
             <.stat_row
               scope={:installation}
               label="Samples"
-              value={__MODULE__.format_number(@system_metrics.db_queue_samples)}
+              value={format_number(@system_metrics.db_queue_samples)}
               tone="text-gray-600 dark:text-gray-300"
               divider
             />
@@ -1921,7 +1917,7 @@
             <.stat_row
               scope={:installation}
               label="Traffic pool backlog (max)"
-              value={__MODULE__.format_number(@system_metrics.db_traffic_pool_queue_max)}
+              value={format_number(@system_metrics.db_traffic_pool_queue_max)}
               tone={
                 if @system_metrics.db_traffic_pool_queue_max > 0,
                   do: "text-yellow-700 dark:text-yellow-400",
@@ -1936,7 +1932,7 @@
         <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
           <.stat_tile
             label="DB Queue Timeouts (traffic)"
-            value={__MODULE__.format_number(@system_metrics.db_traffic_queue_timeouts)}
+            value={format_number(@system_metrics.db_traffic_queue_timeouts)}
             tone={
               if @system_metrics.db_traffic_queue_timeouts > 0,
                 do: "text-red-600 dark:text-red-300",
@@ -1946,7 +1942,7 @@
           />
           <.stat_tile
             label="DB Queue Timeouts (main)"
-            value={__MODULE__.format_number(@system_metrics.db_main_queue_timeouts)}
+            value={format_number(@system_metrics.db_main_queue_timeouts)}
             tone={
               if @system_metrics.db_main_queue_timeouts > 0,
                 do: "text-red-600 dark:text-red-300",
@@ -1985,9 +1981,7 @@
             >
               <span class="text-gray-500 dark:text-gray-300">{label}</span>
               <span class="font-mono">
-                {__MODULE__.format_number(
-                  Map.get(Map.get(@system_live.depth, prefix, %{}), :max, 0)
-                )}
+                {format_number(Map.get(Map.get(@system_live.depth, prefix, %{}), :max, 0))}
               </span>
             </div>
           </div>

@@ -4020,7 +4020,10 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
             </:col>
             <:col :let={run} :if={@active_tab == "download"} label="Bytes" class="w-24">
               <%= if bytes = download_figure(run, ["summary", "total_bytes"]) do %>
-                <span class="font-mono" title={"#{bytes} bytes"}>{format_bytes(bytes)}</span>
+                <span class="font-mono" title={"#{bytes} bytes"}>{FormatHelpers.format_bytes(
+                  bytes,
+                  "—"
+                )}</span>
               <% else %>
                 —
               <% end %>
@@ -4052,7 +4055,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
                 </span>
               <% else %>
                 <span class="text-gray-500 dark:text-gray-300">
-                  {format_duration(run.started_at, run.finished_at)}
+                  {FormatHelpers.format_duration(run.started_at, run.finished_at)}
                 </span>
               <% end %>
             </:col>
@@ -4295,7 +4298,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
           <.details_field label="Trigger" value={to_string(@run.trigger)} />
           <.details_field
             label="Duration"
-            value={format_duration(@run.started_at, @run.finished_at)}
+            value={FormatHelpers.format_duration(@run.started_at, @run.finished_at)}
           />
           <%= if @run.git_commit_message do %>
             <.details_field label="Commit" value={@run.git_commit_message} />
@@ -4416,7 +4419,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
           <.details_field label="Trigger" value={to_string(@run.trigger)} />
           <.details_field
             label="Duration"
-            value={format_duration(@run.started_at, @run.finished_at)}
+            value={FormatHelpers.format_duration(@run.started_at, @run.finished_at)}
           />
           <.details_field label="Suite" value={@run.protocol || "—"} monospace />
           <%= if @run.git_commit_message do %>
@@ -4466,7 +4469,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
           <.details_field label="Trigger" value={to_string(@run.trigger)} />
           <.details_field
             label="Duration"
-            value={format_duration(@run.started_at, @run.finished_at)}
+            value={FormatHelpers.format_duration(@run.started_at, @run.finished_at)}
           />
           <.details_field label="Protocol" value={@run.protocol || "—"} monospace />
         </.details_section>
@@ -4476,7 +4479,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
           <.details_field label="Differing" value={to_string(@run.failed_count || 0)} />
           <.details_field
             label="Bytes"
-            value={format_bytes(download_figure(@run, ["summary", "total_bytes"]))}
+            value={FormatHelpers.format_bytes(download_figure(@run, ["summary", "total_bytes"]), "—")}
           />
           <.details_field
             label="Direct"
@@ -4525,7 +4528,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
           <.details_field label="Trigger" value={to_string(@run.trigger)} />
           <.details_field
             label="Duration"
-            value={format_duration(@run.started_at, @run.finished_at)}
+            value={FormatHelpers.format_duration(@run.started_at, @run.finished_at)}
           />
           <.exchange_filter_link
             run={@run}
@@ -6246,19 +6249,6 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
     end
   end
 
-  defp format_duration(nil, _), do: "—"
-  defp format_duration(_, nil), do: "Running..."
-
-  defp format_duration(started_at, finished_at) do
-    diff = DateTime.diff(finished_at, started_at, :second)
-
-    cond do
-      diff < 60 -> "#{diff}s"
-      diff < 3600 -> "#{div(diff, 60)}m #{rem(diff, 60)}s"
-      true -> "#{div(diff, 3600)}h #{div(rem(diff, 3600), 60)}m"
-    end
-  end
-
   defp group_metrics(metrics) do
     metrics
     |> Enum.reject(&(&1.scenario_number == 0))
@@ -7961,18 +7951,6 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
   end
 
   defp format_overhead(_pct), do: "—"
-
-  defp format_bytes(bytes) when is_integer(bytes) and bytes >= 1_073_741_824,
-    do: "#{Float.round(bytes / 1_073_741_824, 1)} GB"
-
-  defp format_bytes(bytes) when is_integer(bytes) and bytes >= 1_048_576,
-    do: "#{Float.round(bytes / 1_048_576, 1)} MB"
-
-  defp format_bytes(bytes) when is_integer(bytes) and bytes >= 1024,
-    do: "#{Float.round(bytes / 1024, 1)} KB"
-
-  defp format_bytes(bytes) when is_integer(bytes), do: "#{bytes} B"
-  defp format_bytes(_bytes), do: "—"
 
   # Counts of new/fixed failures from a conformance run's stored diff, or nil.
   defp conformance_diff(run), do: ConformanceComponents.diff_counts(run)

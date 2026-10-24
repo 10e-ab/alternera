@@ -17,6 +17,8 @@ defmodule ReactiveProxyWeb.Search.Targets.WebSocketMessages do
   use ReactiveProxyWeb, :html
   use ReactiveProxyWeb.Search.Target
 
+  alias ReactiveProxyWeb.ProxyMonitor.Shared.FormatHelpers
+
   import ReactiveProxyWeb.Components.WebSocketMessageComponents,
     only: [
       websocket_message_table: 1,
@@ -468,7 +470,7 @@ defmodule ReactiveProxyWeb.Search.Targets.WebSocketMessages do
       {display_url(session_url(@row))}
     </span>
     <span class="text-xs text-gray-500 dark:text-gray-300 whitespace-nowrap flex-shrink-0">
-      {format_bytes(@row.payload_size)}
+      {FormatHelpers.format_bytes(@row.payload_size, "")}
     </span>
     """
   end
@@ -502,9 +504,4 @@ defmodule ReactiveProxyWeb.Search.Targets.WebSocketMessages do
       {:error, _} -> Calendar.strftime(timestamp, "%Y-%m-%d %H:%M:%S")
     end
   end
-
-  defp format_bytes(nil), do: ""
-  defp format_bytes(bytes) when bytes < 1024, do: "#{bytes} B"
-  defp format_bytes(bytes) when bytes < 1_048_576, do: "#{Float.round(bytes / 1024, 1)} KB"
-  defp format_bytes(bytes), do: "#{Float.round(bytes / 1_048_576, 2)} MB"
 end

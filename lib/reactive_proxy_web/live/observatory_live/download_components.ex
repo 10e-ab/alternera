@@ -11,6 +11,8 @@ defmodule ReactiveProxyWeb.ObservatoryLive.DownloadComponents do
   """
   use ReactiveProxyWeb, :html
 
+  alias ReactiveProxyWeb.ProxyMonitor.Shared.FormatHelpers
+
   @doc "The `config[\"download\"]` figures a run stored, or nil."
   def figures(%{config: %{"download" => %{} = download}}), do: download
   def figures(_run), do: nil
@@ -42,7 +44,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive.DownloadComponents do
         </div>
         <div>
           <div class="text-gray-500">Bytes</div>
-          <div>{format_bytes(summary(@figures, "total_bytes"))}</div>
+          <div>{FormatHelpers.format_bytes(summary(@figures, "total_bytes"), "—")}</div>
         </div>
       </div>
 
@@ -136,16 +138,4 @@ defmodule ReactiveProxyWeb.ObservatoryLive.DownloadComponents do
     sign = if pct > 0, do: "+", else: ""
     "#{sign}#{:erlang.float_to_binary(pct / 1, decimals: 1)}%"
   end
-
-  defp format_bytes(bytes) when is_integer(bytes) and bytes >= 1_073_741_824,
-    do: "#{Float.round(bytes / 1_073_741_824, 1)} GB"
-
-  defp format_bytes(bytes) when is_integer(bytes) and bytes >= 1_048_576,
-    do: "#{Float.round(bytes / 1_048_576, 1)} MB"
-
-  defp format_bytes(bytes) when is_integer(bytes) and bytes >= 1024,
-    do: "#{Float.round(bytes / 1024, 1)} KB"
-
-  defp format_bytes(bytes) when is_integer(bytes), do: "#{bytes} B"
-  defp format_bytes(_bytes), do: "—"
 end

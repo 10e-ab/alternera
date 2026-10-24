@@ -21,6 +21,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
   alias ReactiveProxyWeb.ProxyMonitor.PaginationHelpers
   alias ReactiveProxyWeb.ProxyMonitor.Shared.DatetimeHelpers
   alias ReactiveProxyWeb.ProxyMonitor.Shared.FormatHelpers
+  import ReactiveProxyWeb.ProxyMonitor.Shared.FormatHelpers, only: [format_number: 1]
   alias ReactiveProxyWeb.ProxyMonitor.Shared.InitialLoad
   alias ReactiveProxyWeb.ProxyMonitor.Shared.RowExpansion
   alias ReactiveProxyWeb.ProxyMonitor.Shared.StatsRefresh
@@ -1676,17 +1677,6 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
   defp decimal_to_integer(%Decimal{} = d), do: Decimal.to_integer(d)
   defp decimal_to_integer(val) when is_integer(val), do: val
   defp decimal_to_integer(_), do: 0
-
-  defp format_number(num) when is_integer(num) and num >= 1_000_000 do
-    "#{Float.round(num / 1_000_000, 1)}M"
-  end
-
-  defp format_number(num) when is_integer(num) and num >= 1_000 do
-    "#{Float.round(num / 1_000, 1)}K"
-  end
-
-  defp format_number(num) when is_integer(num), do: Integer.to_string(num)
-  defp format_number(_), do: "0"
 
   # Raw Ecto queries against string table names return NaiveDateTime.
   # The expandable table component needs DateTime for shift_zone/3.

@@ -238,7 +238,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabTerminationTest do
       {:ok, view, _html} = live(conn, "/monitor")
       render_async(view, 5_000)
 
-      assert view |> element(row(client_aborted.id)) |> render() =~ "1.0 KB / 7.63 MB"
+      assert view |> element(row(client_aborted.id)) |> render() =~ "1.0 KB / 7.6 MB"
     end
 
     test "a missing advertised size renders as a dash", %{conn: conn, no_response: no_response} do
@@ -410,7 +410,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabTerminationTest do
       assert html =~ "client aborted"
       assert html =~ "response body"
       assert html =~ "inbound closed"
-      assert html =~ "1.0 KB / 7.63 MB"
+      assert html =~ "1.0 KB / 7.6 MB"
     end
 
     test "a no-response row humanises the reason and phase",

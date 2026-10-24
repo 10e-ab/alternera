@@ -17,6 +17,7 @@ defmodule ReactiveProxyWeb.Components.WebSocketMessageComponents do
   alias ReactiveProxyWeb.Components.MaskedValue
   alias ReactiveProxyWeb.JsonFormatter
   alias ReactiveProxyWeb.ProxyMonitor.Shared.FormatHelpers
+  import ReactiveProxyWeb.ProxyMonitor.Shared.FormatHelpers, only: [format_bytes: 1]
 
   @doc """
   Renders a table of WebSocket messages with expandable rows.
@@ -474,18 +475,6 @@ defmodule ReactiveProxyWeb.Components.WebSocketMessageComponents do
       {@label}
     </span>
     """
-  end
-
-  defp format_bytes(nil), do: "0 B"
-  defp format_bytes(0), do: "0 B"
-
-  defp format_bytes(bytes) when is_integer(bytes) do
-    cond do
-      bytes < 1024 -> "#{bytes} B"
-      bytes < 1024 * 1024 -> "#{Float.round(bytes / 1024, 2)} KB"
-      bytes < 1024 * 1024 * 1024 -> "#{Float.round(bytes / (1024 * 1024), 2)} MB"
-      true -> "#{Float.round(bytes / (1024 * 1024 * 1024), 2)} GB"
-    end
   end
 
   defp format_payload_preview(nil), do: "-"

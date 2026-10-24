@@ -47,6 +47,7 @@ defmodule ReactiveProxyWeb.Admin.NotificationsTab do
   use ReactiveProxyWeb, :live_component
 
   import ReactiveProxyWeb.NotificationHelpers
+  import ReactiveProxyWeb.Components.NotificationComponents, only: [notification_row: 1]
 
   require Ash.Query
   require Logger
@@ -214,51 +215,5 @@ defmodule ReactiveProxyWeb.Admin.NotificationsTab do
     |> assign(:all_notifications, notifications)
     |> assign(:notifications_pending_count, Enum.count(notifications, &Notification.pending?/1))
     |> Pagination.assign_page(:notifications, notifications, page)
-  end
-
-  defp severity_icon(:error), do: "hero-exclamation-circle"
-  defp severity_icon(:warning), do: "hero-exclamation-triangle"
-  defp severity_icon(:info), do: "hero-information-circle"
-  defp severity_icon(_), do: "hero-bell"
-
-  defp severity_icon_class(:error), do: "text-red-500 dark:text-red-400"
-  defp severity_icon_class(:warning), do: "text-amber-500 dark:text-amber-400"
-  defp severity_icon_class(:info), do: "text-blue-500 dark:text-blue-400"
-  defp severity_icon_class(_), do: "text-gray-500 dark:text-gray-300"
-
-  defp severity_text_class(:error), do: "text-red-800 dark:text-red-200"
-  defp severity_text_class(:warning), do: "text-amber-800 dark:text-amber-200"
-  defp severity_text_class(:info), do: "text-blue-800 dark:text-blue-200"
-  defp severity_text_class(_), do: "text-gray-800 dark:text-gray-200"
-
-  defp severity_badge_class(:error),
-    do: "bg-red-100 text-red-700 dark:bg-red-900/30 dark:text-red-400"
-
-  defp severity_badge_class(:warning),
-    do: "bg-amber-100 text-amber-700 dark:bg-amber-900/30 dark:text-amber-400"
-
-  defp severity_badge_class(:info),
-    do: "bg-blue-100 text-blue-700 dark:bg-blue-900/30 dark:text-blue-400"
-
-  defp severity_badge_class(_),
-    do: "bg-gray-100 text-gray-700 dark:bg-gray-700 dark:text-gray-300"
-
-  defp format_severity(:error), do: "Error"
-  defp format_severity(:warning), do: "Warning"
-  defp format_severity(:info), do: "Info"
-  defp format_severity(other), do: Phoenix.Naming.humanize(to_string(other))
-
-  defp format_category(:certificate_expiry), do: "Certificate Expiry"
-  defp format_category(:system), do: "System"
-  defp format_category(:security), do: "Security"
-  defp format_category(other), do: Phoenix.Naming.humanize(to_string(other))
-
-  defp format_datetime(nil, _timezone), do: ""
-
-  defp format_datetime(datetime, timezone) do
-    case DateTime.shift_zone(datetime, timezone) do
-      {:ok, shifted} -> Calendar.strftime(shifted, "%b %d, %Y at %I:%M %p")
-      {:error, _} -> Calendar.strftime(datetime, "%b %d, %Y at %I:%M %p UTC")
-    end
   end
 end

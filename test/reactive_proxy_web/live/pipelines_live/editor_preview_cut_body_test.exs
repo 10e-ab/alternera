@@ -73,7 +73,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorPreviewCutBodyTest do
   test "the upstream node says how much of the response body the steps see", ctx do
     view = open(ctx.conn, ctx.exchange)
 
-    assert has_element?(view, "#pipeline-upstream-cut", "of the 794.92 KB response body")
+    assert has_element?(view, "#pipeline-upstream-cut", "of the 794.9 KB response body")
     assert has_element?(view, "#pipeline-upstream-cut-call", "Call upstream now")
     assert has_element?(view, "#pipeline-upstream-cut", "gets the whole response")
     assert has_element?(view, "#pipeline-upstream-cut-record", "cut.example.test")

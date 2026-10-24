@@ -36,6 +36,8 @@ defmodule ReactiveProxyWeb.Components.ReactiveDetailsView do
 
   import ReactiveProxyWeb.Components.AdvancedSearch, only: [filter_buttons: 1]
 
+  alias ReactiveProxyWeb.ProxyMonitor.Shared.FormatHelpers
+
   @doc """
   Renders a responsive two-column grid layout for detail content.
 
@@ -1682,7 +1684,7 @@ defmodule ReactiveProxyWeb.Components.ReactiveDetailsView do
     ~H"""
     <.callout kind={:warning} size={:sm} icon={nil} class="mb-2">
       <%= if @storage_type == :file do %>
-        📄 Large content stored as file - Total size: {format_size(@body_size)}
+        📄 Large content stored as file - Total size: {FormatHelpers.format_bytes(@body_size)}
         <span class="ml-2">
           <button
             class="inline-flex items-center underline hover:no-underline"
@@ -1697,7 +1699,7 @@ defmodule ReactiveProxyWeb.Components.ReactiveDetailsView do
           </button>
         </span>
       <% else %>
-        ⚠️ Large content truncated to 64KB - Original size: {format_size(@body_size)}
+        ⚠️ Large content truncated to 64KB - Original size: {FormatHelpers.format_bytes(@body_size)}
         <span class="ml-2 text-xs">
           ({@note || "Domain not configured for file storage"})
         </span>
@@ -1837,7 +1839,7 @@ defmodule ReactiveProxyWeb.Components.ReactiveDetailsView do
     ~H"""
     <div class="binary-body-display">
       <.callout kind={:info} size={:sm} icon={nil} class="mb-2">
-        📁 Binary content ({format_size(@body_size)}) - {@content_type}
+        📁 Binary content ({FormatHelpers.format_bytes(@body_size)}) - {@content_type}
         <span :if={@storage_type == :file} class="ml-2">
           <button
             class="inline-flex items-center underline hover:no-underline"
@@ -1886,7 +1888,7 @@ defmodule ReactiveProxyWeb.Components.ReactiveDetailsView do
     ~H"""
     <div class="mt-2 flex items-center gap-2">
       <span class="text-xs text-gray-500 dark:text-gray-300">
-        Stored as file: {format_size(@body_size)} | Type: {@content_type || "unknown"}
+        Stored as file: {FormatHelpers.format_bytes(@body_size)} | Type: {@content_type || "unknown"}
       </span>
       <button
         phx-click="download_body"
@@ -2026,18 +2028,4 @@ defmodule ReactiveProxyWeb.Components.ReactiveDetailsView do
   end
 
   defp prettify_text_content(content, _is_json, _is_xml, _is_html), do: {content, false}
-
-  # Format byte size to human-readable format
-  defp format_size(nil), do: "-"
-
-  defp format_size(bytes) when is_number(bytes) do
-    cond do
-      bytes >= 1_073_741_824 -> "#{Float.round(bytes / 1_073_741_824, 2)} GB"
-      bytes >= 1_048_576 -> "#{Float.round(bytes / 1_048_576, 2)} MB"
-      bytes >= 1024 -> "#{Float.round(bytes / 1024, 2)} KB"
-      true -> "#{bytes} B"
-    end
-  end
-
-  defp format_size(_), do: "-"
 end

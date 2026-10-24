@@ -2061,12 +2061,12 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
     end
   end
 
-  # "1.0 KB / 7.63 MB", or "1.0 KB / —" when the response head advertised
+  # "1.0 KB / 7.6 MB", or "1.0 KB / —" when the response head advertised
   # no length (chunked, length-less, or no head at all).
-  defp delivered_of_advertised(delivered, nil), do: "#{format_file_size(delivered)} / —"
+  defp delivered_of_advertised(delivered, nil), do: "#{FormatHelpers.format_bytes(delivered)} / —"
 
   defp delivered_of_advertised(delivered, advertised),
-    do: "#{format_file_size(delivered)} / #{format_file_size(advertised)}"
+    do: "#{FormatHelpers.format_bytes(delivered)} / #{FormatHelpers.format_bytes(advertised)}"
 
   @doc """
   Renders the protocol flow for an exchange — `Client → Upstream` — derived
@@ -2445,14 +2445,14 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
     >
       <span :if={@req_size > 0}>
         <span class="text-gray-400">↑</span>
-        {format_file_size(@req_size)}<span :if={@req_decompressed == true}> 🗜️</span>
+        {FormatHelpers.format_bytes(@req_size)}<span :if={@req_decompressed == true}> 🗜️</span>
         <span :if={@req_truncated}>
           ✂️
         </span>
       </span>
       <span :if={@has_response && is_nil(@partial_response)}>
         <span class="text-gray-400">↓</span>
-        {format_file_size(@resp_size)}<span :if={@resp_decompressed == true}> 🗜️</span>
+        {FormatHelpers.format_bytes(@resp_size)}<span :if={@resp_decompressed == true}> 🗜️</span>
         <span :if={@resp_truncated}>
           ✂️
         </span>
@@ -2477,21 +2477,10 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
       )
 
     case flags do
-      [] -> format_file_size(size)
-      flags -> "#{format_file_size(size)} (#{Enum.join(flags, ", ")})"
+      [] -> FormatHelpers.format_bytes(size)
+      flags -> "#{FormatHelpers.format_bytes(size)} (#{Enum.join(flags, ", ")})"
     end
   end
-
-  defp format_file_size(bytes) when is_integer(bytes) do
-    cond do
-      bytes >= 1_073_741_824 -> "#{Float.round(bytes / 1_073_741_824, 2)} GB"
-      bytes >= 1_048_576 -> "#{Float.round(bytes / 1_048_576, 2)} MB"
-      bytes >= 1024 -> "#{Float.round(bytes / 1024, 2)} KB"
-      true -> "#{bytes} B"
-    end
-  end
-
-  defp format_file_size(_), do: "0 B"
 
   # The ref of one masked value of an exchange (or of one of its lists of
   # them), which its peek button names. The row and the record are the same.
