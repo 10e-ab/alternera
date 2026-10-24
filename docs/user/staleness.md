@@ -118,7 +118,9 @@ To see what a mock's dismissals are hiding, expand its row on the
 lists every dismissal that still hides a change, newest first, with when
 and why it was dismissed. **Restore** takes one back: the candidate is
 pending again, the mock shows **Updates Available**, and later checks
-offer that change again.
+offer that change again. A restore does not count against
+`staleness_max_pending_candidates`, so it can take a mock past the cap;
+checks then skip that mock until enough of its candidates are settled.
 
 An agent does the same with the [MCP tools](mcp.md)
 `list_dismissed_changes` and `restore_dismissed_change`, and a script with

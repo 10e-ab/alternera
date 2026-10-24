@@ -171,7 +171,7 @@ defmodule ReactiveProxy.Testing.DismissedChanges do
       from(c in TestUpdateCandidate,
         where:
           c.test_id == ^test_id and c.tenant_id == ^tenant_id and
-            not is_nil(c.dismissed_at) and
+            not is_nil(c.dismissed_at) and is_nil(c.applied_at) and
             (is_nil(c.dismissed_reason) or c.dismissed_reason != ^swept) and
             fragment("(? -> 'fingerprint' ->> 'mock') = ?", c.diff_summary, ^digest),
         order_by: [desc: c.dismissed_at],
