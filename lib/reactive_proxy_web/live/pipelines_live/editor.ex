@@ -437,6 +437,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   alias ReactiveProxy.Plugins.Script.Starter
   alias ReactiveProxy.Proxy.HttpExchange
   alias ReactiveProxy.Settings
+  alias ReactiveProxy.Settings.Defaults
   alias ReactiveProxy.Testing.ExchangeSnapshot
   alias ReactiveProxyWeb.Components.ConditionEditor
   alias ReactiveProxyWeb.Components.EnabledSwitch
@@ -546,10 +547,6 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   }
 
   @default_deadline_ms 10_000
-  # The largest body limit that may bypass: past it a body is spooled while
-  # the steps run, and only refuse is accepted (the resource's rule, checked
-  # here too so the select shows it before Save).
-  @in_memory_hold_max_bytes ReactiveProxy.Settings.Defaults.in_memory_hold_max_bytes()
   @over_limit_values ["refuse", "bypass"]
   # The containers an Add step... picker adds (`container:<type>`).
   @container_types ["choice", "try", "cache"]
@@ -6514,7 +6511,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
     limit = Ecto.Changeset.get_field(changeset, :body_max_bytes)
 
     if Ecto.Changeset.get_field(changeset, :over_limit) == "bypass" and is_integer(limit) and
-         limit > @in_memory_hold_max_bytes do
+         limit > in_memory_hold_max_bytes() do
       Ecto.Changeset.add_error(
         changeset,
         :over_limit,
@@ -6524,6 +6521,12 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
       changeset
     end
   end
+
+  # The largest body limit that may bypass: past it a body is spooled while
+  # the steps run, and only refuse is accepted (the resource's rule, checked
+  # here too so the select shows it before Save). A call, not a module
+  # attribute, so an edit to `Settings.Defaults` does not recompile this file.
+  defp in_memory_hold_max_bytes, do: Defaults.in_memory_hold_max_bytes()
 
   defp prepare_params(params, tenant_id) do
     # The checkbox sends "on" when checked, nothing when unchecked (but the form ensures it's always present)
@@ -7773,7 +7776,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
       |> assign(:running?, run.running == key)
       |> assign(:called?, is_map(upstream) and upstream.state == "called")
       |> assign(:callable?, is_map(upstream) and upstream.playable? == true)
-      |> assign(:hold_max, @in_memory_hold_max_bytes)
+      |> assign(:hold_max, in_memory_hold_max_bytes())
       |> assign(
         :error,
         case run.run_error do

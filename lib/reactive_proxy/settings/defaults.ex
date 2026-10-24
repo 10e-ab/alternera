@@ -37,8 +37,6 @@ defmodule ReactiveProxy.Settings.Defaults do
       Defaults.exchange_buffer(:flush_interval_ms, 1_000)
   """
 
-  alias ReactiveProxy.Proxy.Streaming.H1ConnectionPool
-
   @doc """
   Largest value a tenant may set for `body_inspect_max_bytes`: 2 MiB.
 
@@ -75,6 +73,13 @@ defmodule ReactiveProxy.Settings.Defaults do
   """
   @spec in_memory_hold_max_bytes() :: pos_integer()
   def in_memory_hold_max_bytes, do: 16_777_216
+
+  @doc """
+  Workers per streaming HTTP/1.1 pool key when the tenant sets no
+  `streaming_h1_pool_size`: 16 (`Proxy.Streaming.H1ConnectionPool`).
+  """
+  @spec streaming_h1_pool_size() :: pos_integer()
+  def streaming_h1_pool_size, do: 16
 
   @doc """
   Default `spool_threshold_bytes`: 1 MiB. Above it, a body a pipeline holds
@@ -433,8 +438,8 @@ defmodule ReactiveProxy.Settings.Defaults do
 
     %{
       # The streaming H1 pool's worker count per key; no env var, the
-      # module constant is the single default.
-      streaming_h1_pool_size: H1ConnectionPool.default_size(),
+      # constant above is the single default.
+      streaming_h1_pool_size: streaming_h1_pool_size(),
       http1_pool_timeout_ms:
         Keyword.get(
           outbound_config,
