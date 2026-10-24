@@ -129,6 +129,21 @@ defmodule ReactiveProxy.Testing.DismissedChangesTest do
       refute DismissedChanges.covered?(fp.(6), near_half)
     end
 
+    test "the majority boundary: reaching half is not growth, passing it is" do
+      fp = &DismissedChanges.status_fingerprint(1, [{201, &1}], 100)
+
+      # Dismissed just below half: reaching exactly half is still covered.
+      assert DismissedChanges.covered?(fp.(50), [stored(fp.(49))])
+
+      # Dismissed at exactly half: any share above it is a new majority.
+      assert DismissedChanges.covered?(fp.(50), [stored(fp.(50))])
+      refute DismissedChanges.covered?(fp.(51), [stored(fp.(50))])
+
+      # Dismissed as a majority already: only 25 more points bring it back.
+      assert DismissedChanges.covered?(fp.(75), [stored(fp.(51))])
+      refute DismissedChanges.covered?(fp.(76), [stored(fp.(51))])
+    end
+
     test "a status finding with another status is not covered" do
       dismissed = [stored(DismissedChanges.status_fingerprint(1, [{201, 1}], 10))]
 

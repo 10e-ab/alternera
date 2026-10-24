@@ -107,8 +107,10 @@ stays dismissed until a new status or path shows up, or until its share
 of the traffic grows by 25 percentage points or becomes the majority:
 "201 seen 1 of 60" and "201 seen 55 of 60" are different questions.
 Editing the mock's status, headers or body ends every dismissal. A check
-that hid something says so: **No updates found (2 already dismissed, not
-shown again)**. Candidates the sweeper dismissed because ignore rules
+consults the 200 newest dismissals of the mock as it is now, so a very old
+one can come back once more than 200 newer ones exist. A check that hid
+something says so: **No updates found (2 already dismissed, not shown
+again)**. Candidates the sweeper dismissed because ignore rules
 cover them do not count; remove the rule and the change comes back.
 
 To see what a mock's dismissals are hiding, expand its row on the
