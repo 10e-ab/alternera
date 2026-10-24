@@ -101,7 +101,7 @@ memory until matching completes, and the upstream does not see the request
 until the client has finished sending it. Body **assertions** are unaffected
 either way: an assertion runs
 after its test has already matched, and the codec captures that one
-exchange's body on demand (`capture_request_body_for_assertions/4`).
+exchange's body on demand (`capture_request_body_after_match/4`).
 
 A `ReactiveProxy.Testing.Test` create/update is validated
 (`Testing.Validations.BodyConditionNeedsOtherCondition`) so a mock or spy

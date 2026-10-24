@@ -6204,7 +6204,7 @@ record or a module compiled before the key is analysed per serve. After
 the head match, both codecs read the body of a mock that reads it before
 serving, as they do for a test that asserts on it
 (<<body-matching>>): H1 off the socket in
-`capture_request_body_for_assertions/4`, through `InspectionBuffer`, so
+`capture_request_body_after_match/4`, through `InspectionBuffer`, so
 a chunked or compressed body arrives de-chunked and decoded; H2 by holding
 the stream until END_STREAM (`body_match: :unavailable` on the deferred
 entry) and re-running `TestExecutor` on the bytes. The cap is

@@ -2318,7 +2318,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
 
       case match_result do
         {:ok, test, match_info} ->
-          case capture_request_body_for_assertions(state, parsed, pipeline_request, test) do
+          case capture_request_body_after_match(state, parsed, pipeline_request, test) do
             {:refused, state} ->
               # The body read failed and a 400/413 was already sent — the
               # exchange is over; the connection must close (unread body
@@ -2430,7 +2430,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   # bytes for replay, the rule request carrying the DECODED body for
   # evaluation, and whether anything was captured. A body that is not read
   # leaves the request's empty placeholder, which a script reads as nil.
-  defp capture_request_body_for_assertions(state, parsed, pipeline_request, test) do
+  defp capture_request_body_after_match(state, parsed, pipeline_request, test) do
     no_capture = {state, parsed, pipeline_request, :none}
     cap = body_capture_cap(state, test)
 
@@ -2453,7 +2453,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
         no_capture
 
       true ->
-        prebuffer_body_for_assertions(state, parsed, pipeline_request, cap)
+        prebuffer_body_after_match(state, parsed, pipeline_request, cap)
     end
   end
 
@@ -2474,7 +2474,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     end
   end
 
-  defp prebuffer_body_for_assertions(state, parsed, pipeline_request, cap) do
+  defp prebuffer_body_after_match(state, parsed, pipeline_request, cap) do
     buf =
       InspectionBuffer.allocate(cap, inspection_content_encoding(parsed),
         tenant_id: state.tenant_id
