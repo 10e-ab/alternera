@@ -159,10 +159,11 @@ const GLOBALS = [
 ];
 
 // A mock's response script (ReactiveProxy.Testing.MockScript): `res` is
-// the stored response, with its status; a pipeline's `vars` and the
-// Stream script's `stream` line are not there.
+// the stored response, with its status; a pipeline's `vars`, its
+// `req.allowed_methods` and the Stream script's `stream` line are not there.
 const MOCK_MEMBERS = {
   ...MEMBERS,
+  req: MEMBERS.req.filter((o) => o.label !== "allowed_methods"),
   res: [
     val("status", "number", "The stored status code."),
     ...MESSAGE,
