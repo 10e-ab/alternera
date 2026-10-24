@@ -4,6 +4,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H2MockScriptRequestBodyTest do
   # `body_match_max_bytes`, so the script sees the DATA frames, though no
   # condition needs the body and body matching is off. A body that cannot be
   # held (over the cap) is not read, and the script gets nil.
+  #
+  # async: false — the codec runs in a process of its own and reads the
+  # tenant's settings from the global SettingsCache, which a test rewrites.
   use ReactiveProxy.DataCase, async: false
 
   @moduletag :use_traffic_repo
