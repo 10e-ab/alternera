@@ -954,9 +954,12 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
 
   # Whether a condition matches the linked exchange, beside its type: a
   # mismatch shows what the exchange has (`mismatch_actual/4`, masked as the
-  # viewer would see it). `true`/`false` are the status's legacy form.
+  # viewer would see it), or what it lacks when it has no value at all
+  # (`mismatch_absent/1`). `true`/`false` are the status's legacy form.
+  attr :id, :string, required: true
   attr :status, :any, required: true
   attr :actual, :string, default: nil
+  attr :absent, :any, default: nil
 
   defp condition_match_badge(assigns) do
     ~H"""
@@ -972,16 +975,31 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
         <div class="flex flex-col gap-1 min-w-0">
           <span
             class="inline-flex items-center gap-1 text-red-600 dark:text-red-300"
-            title={"Full value: #{@actual}"}
+            title={
+              if @actual,
+                do: "Full value: #{@actual}",
+                else: "Linked exchange has #{absent_text(@absent)}"
+            }
           >
             <.icon name="hero-x-circle" class="h-3.5 w-3.5" />
             <span class="text-xs font-medium">Mismatch</span>
           </span>
-          <div class="text-xs text-gray-600 dark:text-gray-300 bg-white dark:bg-gray-900/60 px-2 py-1 rounded border border-gray-200 dark:border-gray-700 border-l-4 border-l-red-500">
-            <span class="font-semibold">Linked exchange has:</span>
-            <span class="font-mono">
-              {String.slice(@actual, 0, 150)}{if String.length(@actual) > 150, do: "..."}
-            </span>
+          <div
+            id={@id}
+            class="text-xs text-gray-600 dark:text-gray-300 bg-white dark:bg-gray-900/60 px-2 py-1 rounded border border-gray-200 dark:border-gray-700 border-l-4 border-l-red-500"
+          >
+            <%= if @actual do %>
+              <span class="font-semibold">Linked exchange has:</span>
+              <span class="font-mono">
+                {String.slice(@actual, 0, 150)}{if String.length(@actual) > 150, do: "..."}
+              </span>
+            <% else %>
+              <span :if={@absent} class="font-semibold">
+                Linked exchange has no <span class="font-mono">{elem(@absent, 0)}</span>
+                {elem(@absent, 1)}
+              </span>
+              <span :if={!@absent} class="font-semibold">Linked exchange has no value</span>
+            <% end %>
           </div>
         </div>
       <% false -> %>
@@ -1004,19 +1022,45 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
 
   # What a mismatch says the linked exchange has. For a condition on a masked
   # header or param that is the recorded value, so it is the token unless
-  # the viewer has the condition's own value revealed.
+  # the viewer has the condition's own value revealed. It is nil when the
+  # exchange has no value at all; the badge then says what is missing
+  # (`mismatch_absent/1`) instead.
   defp mismatch_actual(masking, key, condition, details) do
-    actual = to_string(details[:actual] || "nil")
+    actual = details[:actual]
     kind = TestMasking.keyed_kind(Map.get(condition, "type"))
     name = TestMasking.entry_key(condition)
 
-    if MaskedValue.masked_key?(masking, kind, name) and
-         not MapSet.member?(masking.open, "condition:#{key}") and details[:actual] do
-      DataMasker.mask_value()
-    else
-      actual
+    cond do
+      is_nil(actual) ->
+        nil
+
+      MaskedValue.masked_key?(masking, kind, name) and
+          not MapSet.member?(masking.open, "condition:#{key}") ->
+        DataMasker.mask_value()
+
+      true ->
+        to_string(actual)
     end
   end
+
+  # What the linked exchange lacks when a condition finds no value: the
+  # header or parameter by name ("no x-trace header", "no page parameter"),
+  # or nil for a condition that names neither ("no value").
+  defp mismatch_absent(condition) do
+    case {TestMasking.keyed_kind(Map.get(condition, "type")), TestMasking.entry_key(condition)} do
+      {:header, name} when is_binary(name) and name != "" -> {name, "header"}
+      {:query, name} when is_binary(name) and name != "" -> {name, "parameter"}
+      _other -> nil
+    end
+  end
+
+  defp absent_text({name, noun}), do: "no #{name} #{noun}"
+  defp absent_text(nil), do: "no value"
+
+  # Same semantics as `ConditionEditor`'s toggle: `false` or `"false"` is
+  # off, and an off condition takes no part in matching, so has no badge.
+  defp condition_enabled?(condition),
+    do: Map.get(condition, "enabled", true) not in [false, "false"]
 
   # Check if a header name is valid.
   #

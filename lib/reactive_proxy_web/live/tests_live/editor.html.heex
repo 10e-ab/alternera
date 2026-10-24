@@ -477,11 +477,13 @@
             >
               <:status :let={{key, condition}}>
                 <.condition_match_badge
-                  :if={Map.get(@test, :created_from_request_id)}
+                  :if={Map.get(@test, :created_from_request_id) && condition_enabled?(condition)}
+                  id={"condition-#{key}-mismatch"}
                   status={Map.get(@condition_match_status, key)}
                   actual={
                     condition_mismatch_actual(@masking, key, condition, @condition_match_status)
                   }
+                  absent={mismatch_absent(condition)}
                 />
               </:status>
               <:presence :let={{_key, condition}}>
