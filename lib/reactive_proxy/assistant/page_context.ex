@@ -12,7 +12,13 @@ defmodule ReactiveProxy.Assistant.PageContext do
   id it shows, `modal_id`, comes from the page's URL through
   `ReactiveProxyWeb.ViewerModals`; the two are kept together or not at
   all. `system_prompt/2` renders it, with the fixed
-  guidance, into the text the agent gets as `--append-system-prompt`.
+  guidance, into the text the CLI agent gets as `--append-system-prompt`.
+  A model API backend gets the guidance alone as its system prompt
+  (`api_system_prompt/1`) and the "where" line at the start of each user
+  message (`api_message/3`): the system prompt and the tool definitions
+  then stay byte-identical from one turn to the next, wherever the user
+  sends from, and a provider or a local server that caches the prompt
+  prefix reuses it.
   """
 
   defstruct tenant_id: nil,
@@ -92,6 +98,33 @@ defmodule ReactiveProxy.Assistant.PageContext do
     [where(context, opts), guidance(opts)]
     |> Enum.reject(&(&1 == ""))
     |> Enum.join("\n\n")
+  end
+
+  @doc """
+  The system prompt of a model API turn: the guidance of `system_prompt/2`
+  without where the user is, which comes with each message instead
+  (`api_message/3`). It changes only with `opts`, which are fixed for a
+  conversation's user and tenant.
+  """
+  @spec api_system_prompt(keyword()) :: String.t()
+  def api_system_prompt(opts \\ []) do
+    guidance(opts) <>
+      "\nA user message may start with a line in square brackets saying where the user " <>
+      "was in the web UI when they sent it; the proxy adds that line, not the user."
+  end
+
+  @doc """
+  The user message of a model API turn: `text` after a bracketed line
+  saying where the user is (`opts` as for `system_prompt/2`), or `text`
+  alone when there is nothing to say. The history keeps the message as
+  sent, so a resumed session still knows where each one came from.
+  """
+  @spec api_message(t() | nil, String.t(), keyword()) :: String.t()
+  def api_message(context, text, opts \\ []) do
+    case where(context, opts) do
+      "" -> text
+      where -> "[" <> where <> "]\n\n" <> text
+    end
   end
 
   defp where(nil, _opts), do: ""
@@ -220,7 +253,7 @@ defmodule ReactiveProxy.Assistant.PageContext do
     [
       "You are the assistant in the sidebar of this reactive proxy's web UI" <>
         if(opts[:user_name], do: ", working with #{opts[:user_name]}.", else: "."),
-      "The proxy's tools are the mcp__reactive_proxy__* tools; they act at the user's role in the tenant above.",
+      "The proxy's tools are the mcp__reactive_proxy__* tools; they act at the user's role in the user's tenant.",
       "When the user asks how the proxy or one of its screens works, or how to do something in it, " <>
         "read the user guide first (search_user_docs, then get_user_doc for the section), answer " <>
         "from it rather than from memory, and link the section you used.",

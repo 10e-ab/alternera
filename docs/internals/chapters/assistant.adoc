@@ -36,7 +36,7 @@ sidebar.
 | `Assistant.ConversationKey` | Mints, renews and revokes the conversation's API key.
 | `Assistant.ToolScope` | Which MCP tools that key may use.
 | `Assistant.Permissions`, `Mcp.AssistantTools` | The permission card and the MCP tool the agent calls to ask for one.
-| `Assistant.PageContext` | Where the user is (ids only) and the system prompt built from it.
+| `Assistant.PageContext` | Where the user is (ids only), and the system prompt and (on a model API) the message line built from it.
 | `Assistant.UiForms`, `ReactiveProxyWeb.Assistant.AppLinks` | The settings forms the agent may prepare for the user, and the `app:` links it may write.
 | `Assistant.Paths` | The scratch folder, the prompt files, the stderr files, the MCP URL.
 |===
@@ -180,7 +180,8 @@ with `scripts/assistant_spike.sh`:
   (`{:spawn_failed, {:no_working_dir, cwd}}`): a `cd` into a folder that
   is gone makes the port program `erl_child_setup` exit, which takes the
   whole VM down.
-* `--append-system-prompt` from `PageContext.system_prompt/2`: where the
+* `--append-system-prompt` from `PageContext.system_prompt/2` (a model
+  API turn splits the same text, see below): where the
   user is (tenant, page, selected ids, the open test review item — never
   rendered content), the
   tenant's data-access level, how to change a pipeline through its shared
@@ -301,7 +302,18 @@ kind ran. A worker process runs the loop:
   prompt prefix at every step and reuses its cache instead of reading
   the whole prompt again.
 . The history is loaded, the user's message appended, and the model asked
-  (`Agent.Api.answer/3`), streaming.
+  (`Agent.Api.answer/3`), streaming. The system prompt is
+  `PageContext.api_system_prompt/1`: the guidance the CLI gets, without
+  where the user is, which depends only on the user and the tenant's
+  data-access level. Where the user is goes at the start of the message
+  instead, as one bracketed line before the text they typed
+  (`PageContext.api_message/3`), and the history keeps the message as
+  sent, so a resumed session still knows where each message came from.
+  The system prompt and the tools, which come first in every request, are
+  then byte-identical from turn to turn whichever page the user sends
+  from, and Ollama, or a provider that caches the prompt prefix, reads
+  only the new messages after the first turn rather than the whole prompt
+  (some 28,000 tokens, about 40 s on a local model) again.
 . Each tool call in `ToolScope.pre_approved/0` runs at once; any other
   waits for the card (`Permissions.ask/2`), as the CLI's call of
   `assistant_permission` does. No mode of the agent can skip a card here,

@@ -20,6 +20,7 @@ defmodule ReactiveProxy.Assistant.ApiBackendTest do
   alias ReactiveProxy.Assistant.Conversations
   alias ReactiveProxy.Assistant.ConversationServer
   alias ReactiveProxy.Assistant.Message
+  alias ReactiveProxy.Assistant.PageContext
   alias ReactiveProxy.Assistant.Paths
   alias ReactiveProxy.Assistant.Permissions
   alias ReactiveProxy.Assistant.Turn.Api
@@ -167,14 +168,51 @@ defmodule ReactiveProxy.Assistant.ApiBackendTest do
     [_first, second] = FakeModelApi.requests(fake)
 
     assert [
-             %{"role" => "user", "content" => "hi"},
+             %{"role" => "user", "content" => "[" <> _ = hi},
              %{"role" => "assistant", "content" => [thinking, text]},
-             %{"role" => "user", "content" => "again"}
+             %{"role" => "user", "content" => again}
            ] = second["messages"]
+
+    assert String.ends_with?(hi, "]\n\nhi")
+    assert String.ends_with?(again, "]\n\nagain")
 
     assert thinking == %{"type" => "thinking", "thinking" => "", "signature" => "sig-1"}
     assert text == %{"type" => "text", "text" => "Hello."}
   end
+
+  for backend <- ["anthropic_api", "openai_api"] do
+    test "#{backend}: turns from different pages keep the system prompt and tools identical",
+         ctx do
+      {_conversation, server, fake} =
+        open(ctx, unquote(backend), [{:text, "Hello."}, {:text, "Still here."}])
+
+      on_pipeline =
+        PageContext.new(tenant_id: ctx.tenant.id, page: :pipelines, pipeline_id: "p-1")
+
+      on_monitor = PageContext.new(tenant_id: ctx.tenant.id, page: :monitor, tab: "http")
+
+      :ok = ConversationServer.send_message(server, "hi", ctx.admin, on_pipeline)
+      await_turn()
+      :ok = ConversationServer.send_message(server, "again", ctx.admin, on_monitor)
+      assert %{outcome: :success} = await_turn()
+
+      [first, second] = FakeModelApi.requests(fake)
+      assert system(first) == system(second)
+      refute system(first) =~ "pipeline p-1"
+      assert first["tools"] == second["tools"]
+
+      # Where the user was rides on each message, and the history keeps it.
+      [hi, again] = second |> user_messages() |> Enum.map(& &1["content"])
+      assert hi =~ ~r/\A\[Where the user is in the proxy's web UI: .*pipeline p-1.*\]\n\nhi\z/
+      assert again =~ ~r/\A\[.*page monitor, tab http.*\]\n\nagain\z/
+      assert [hi] == first |> user_messages() |> Enum.map(& &1["content"])
+    end
+  end
+
+  defp system(%{"system" => system}), do: system
+  defp system(%{"messages" => [%{"role" => "system", "content" => system} | _]}), do: system
+
+  defp user_messages(request), do: Enum.filter(request["messages"], &(&1["role"] == "user"))
 
   test "a tool that needs a card waits for it; a deny keeps it from running", ctx do
     id = Ecto.UUID.generate()

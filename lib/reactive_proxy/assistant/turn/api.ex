@@ -30,7 +30,10 @@ defmodule ReactiveProxy.Assistant.Turn.Api do
      gets the same prompt prefix at every step and can reuse its cache.
   2. It loads the conversation's history for this agent session
      (`Paths.history_path/2`), appends the user's message and asks the
-     model (`Agent.Api.answer/3`).
+     model (`Agent.Api.answer/3`). The server sends where the user is at
+     the start of that message, not in `:system_prompt`
+     (`PageContext.api_message/3`), so the system prompt and the tools,
+     which open every request, stay the same from turn to turn.
   3. For each tool call: a tool in `ToolScope.pre_approved/0` runs at once;
      any other waits for the user's card in the sidebar
      (`Assistant.Permissions.ask/2`), exactly as a CLI agent's

@@ -723,12 +723,16 @@ defmodule ReactiveProxy.Assistant.ConversationServer do
     user = state.user
     tenant_id = state.conversation.tenant_id
 
-    prompt =
-      PageContext.system_prompt(page_context || PageContext.new(tenant_id: tenant_id),
-        user_name: user.name || to_string(user.email),
-        data_access: Settings.get_assistant_data_access(tenant_id),
-        working_dir: nil
-      )
+    opts = [
+      user_name: user.name || to_string(user.email),
+      data_access: Settings.get_assistant_data_access(tenant_id),
+      working_dir: nil
+    ]
+
+    # Where the user is rides on the message, not the system prompt, so the
+    # prompt prefix (system prompt, then tools) is the same on every turn.
+    message =
+      PageContext.api_message(page_context || PageContext.new(tenant_id: tenant_id), text, opts)
 
     spec = %{
       adapter: Backends.adapter(backend),
@@ -745,8 +749,8 @@ defmodule ReactiveProxy.Assistant.ConversationServer do
       session_id: session_id,
       resume?: resume?,
       history_path: Paths.history_path(state.conversation.id, session_id),
-      system_prompt: prompt,
-      message: text
+      system_prompt: PageContext.api_system_prompt(opts),
+      message: message
     }
 
     Turn.Api.start(
