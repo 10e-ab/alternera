@@ -30,6 +30,7 @@ defmodule ReactiveProxyWeb.Search.ExtraColumns do
           :text
           | :mono
           | :integer
+          | :reductions
           | :bytes
           | :duration_us
           | :duration_ms
@@ -101,6 +102,7 @@ defmodule ReactiveProxyWeb.Search.ExtraColumns do
       :bytes -> FormatHelpers.format_bytes(value)
       :duration_us -> FormatHelpers.format_duration_us(value)
       :duration_ms -> FormatHelpers.format_duration_us(value * 1000)
+      :reductions -> FormatHelpers.format_reductions(value)
       :datetime -> FormatHelpers.format_timestamp(value, assigns.timezone)
       :bool -> if value, do: "Yes", else: "No"
       :url -> value |> :binary.split("?") |> hd()
