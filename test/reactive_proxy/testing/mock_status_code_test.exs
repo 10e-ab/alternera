@@ -6,6 +6,7 @@ defmodule ReactiveProxy.Testing.MockStatusCodeTest do
   in. Covers the resource, every create-from-exchange surface, auto mode,
   the importer and the migration that disabled stored ones.
   """
+  # async: false — raises three modules' log level globally (`Logger.put_module_level/2`).
   use ReactiveProxy.DataCase, async: false
 
   import ExUnit.CaptureLog
