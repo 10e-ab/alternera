@@ -25,8 +25,8 @@ defmodule ReactiveProxyWeb.Components.InputField do
   The look of a text input, select or textarea is the `rp-input` class family
   in `assets/css/app.css`, the same one a hand-written control uses. A
   `class` passed here is the control's layout and replaces the default
-  `mt-2 block w-full sm:text-sm sm:leading-6` (so give a font size with
-  it if one is wanted); the look and the error border stay. A checkbox has
+  `mt-2 block w-full` (plus `sm:text-sm sm:leading-6` at the `md` size, so
+  give a font size with it if one is wanted); the look and the error border stay. A checkbox has
   no `rp-input` look: its `class` replaces its whole style.
   """
 
@@ -89,7 +89,7 @@ defmodule ReactiveProxyWeb.Components.InputField do
   attr :class, :any,
     default: nil,
     doc:
-      "the control's layout (width, margins, font size); replaces the default `mt-2 block w-full sm:text-sm sm:leading-6`, never the look. A checkbox's class is its whole style"
+      "the control's layout (width, margins, font size); replaces the default `mt-2 block w-full` (plus `sm:text-sm sm:leading-6` at the `md` size), never the look. A checkbox's class is its whole style"
 
   attr :rest, :global,
     include: ~w(accept autocomplete capture cols disabled form list max maxlength min minlength
@@ -225,14 +225,19 @@ defmodule ReactiveProxyWeb.Components.InputField do
   end
 
   # The look (`rp-input` at the size, its error border) and the layout: the
-  # caller's `class`, else the form default.
+  # caller's `class`, else the form default. The default's font size is the
+  # form size's only: `sm:text-sm` would beat `rp-input-xs`'s `text-xs` from
+  # the `sm` breakpoint up, being a utility.
   defp control_class(assigns) do
     [
       size_class(assigns.control_size),
       assigns.errors != [] && "rp-input-error",
-      assigns.class || "mt-2 block w-full sm:text-sm sm:leading-6"
+      assigns.class || default_layout(assigns.control_size)
     ]
   end
+
+  defp default_layout("md"), do: "mt-2 block w-full sm:text-sm sm:leading-6"
+  defp default_layout(_compact), do: "mt-2 block w-full"
 
   defp size_class("md"), do: "rp-input"
   defp size_class("sm"), do: "rp-input-sm"
