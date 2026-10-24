@@ -20,7 +20,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.Shared.InitialLoad do
     1. `start/2` where `maybe_initialize/2` used to load, with whatever the
        load needs (a page number, or nil).
     2. A first `update/2` clause for `%{initial_load: true}` that calls
-       `take/1` and loads on `{:load, arg, socket}`.
+       `take/1` and loads on `{:load, arg, socket}`, and `forget/1` at the
+       top of the tab's load.
     3. The table's `empty_message` reads "Loading ..." while `@loading`.
   """
 
@@ -41,12 +42,16 @@ defmodule ReactiveProxyWeb.ProxyMonitor.Shared.InitialLoad do
 
   @doc """
   `{:load, arg, socket}` when the first read is still due, `{:skip, socket}`
-  once it has been taken. A filter or range change that lands before it
-  loads on its own and the first read then runs once more; both read the
-  tab's current assigns, so the second only repeats the first.
+  once it has been taken or a load has answered the tab (`forget/1`).
   """
   def take(%{assigns: %{initial_load: {:pending, arg}}} = socket),
-    do: {:load, arg, assign(socket, :initial_load, nil)}
+    do: {:load, arg, forget(socket)}
 
   def take(socket), do: {:skip, socket}
+
+  @doc """
+  Drops a first read still due. The tab's own load calls it, so a filter or
+  range change that lands before the first read answers the tab alone.
+  """
+  def forget(socket), do: assign(socket, :initial_load, nil)
 end

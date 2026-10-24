@@ -719,6 +719,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
   # only an empty page past the first pays for one, to find the last page and
   # show it rather than an empty table.
   defp load_connections(socket, page \\ 1) do
+    # This read answers the tab, so a first read still due is not needed.
+    socket = InitialLoad.forget(socket)
     socket = assign(socket, :loading, true)
     time_range = get_effective_time_range(socket)
     filters = socket.assigns.conn_filters

@@ -1030,6 +1030,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketMessagesTab do
   # Data loading functions
 
   defp load_websocket_messages(socket) do
+    # This read answers the tab, so a first read still due is not needed.
+    socket = InitialLoad.forget(socket)
     # The viewer asked for a page of rows: their permission is read again
     # before the query is built and the rows are masked.
     socket =

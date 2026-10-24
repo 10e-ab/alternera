@@ -106,6 +106,12 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
   # data-requested-at, so holding the row back does not skew what it reads.
   @pending_defer_ms 500
 
+  # How many live messages the tab holds while its first page is read
+  # (hold_live_update/2). Past it they are dropped and the page is read again
+  # once the first one lands, so a slow query on a busy tenant cannot grow the
+  # held list with the live rate.
+  @max_held_live_messages 1_000
+
   @doc """
   How long a pending row is held back before it is inserted, in milliseconds.
 
@@ -191,6 +197,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
      # puts the page on screen does not drop them.
      |> assign(:initial_load_pending, false)
      |> assign(:held_live_updates, [])
+     |> assign(:held_live_count, 0)
+     |> assign(:held_overflow, false)
      |> assign(:error_message, nil)
      |> assign(:pipeline_executions_modal, nil)
      # The trace modal (feature 054): nil when closed, else what
@@ -623,31 +631,62 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
     end
   end
 
-  defp hold_live_update(socket, update),
-    do: assign(socket, :held_live_updates, [update | socket.assigns.held_live_updates])
+  defp hold_live_update(%{assigns: %{held_overflow: true}} = socket, _update), do: socket
 
-  # The rows that arrived while the first page was being read, in arrival
-  # order, onto the page that now answers the load.
-  defp end_initial_load(%{assigns: %{initial_load_pending: false}} = socket), do: socket
+  defp hold_live_update(socket, update) do
+    count = socket.assigns.held_live_count + live_message_count(update)
 
-  defp end_initial_load(socket) do
-    held = Enum.reverse(socket.assigns.held_live_updates)
-    socket = socket |> assign(:initial_load_pending, false) |> assign(:held_live_updates, [])
-
-    Enum.reduce(held, socket, fn update, socket ->
-      {:ok, socket} = update(update, socket)
+    if count > @max_held_live_messages do
       socket
-    end)
+      |> assign(:held_overflow, true)
+      |> assign(:held_live_updates, [])
+      |> assign(:held_live_count, 0)
+    else
+      socket
+      |> assign(:held_live_updates, [update | socket.assigns.held_live_updates])
+      |> assign(:held_live_count, count)
+    end
   end
 
-  # A statistics read landing (start_http_stats_read/2). LiveView hands over
-  # only the newest task's result when several were started under the same
-  # name, and a read that was dropped without a successor has `loading`
-  # cleared, so whatever arrives for it is ignored.
-  #
-  # A failed read and a crashed one end the same way: logged, no figures
-  # (the cards read "-"), and timed like any other, so the tick's back-off
-  # still applies.
+  defp live_message_count(%{http_batch: %{messages: messages}}), do: length(messages)
+  defp live_message_count(_update), do: 1
+
+  # The rows that arrived while the first page was being read, in arrival
+  # order, onto the page that now answers the load. `reread` says what to do
+  # when more arrived than were held: read the page again (the first page
+  # landing, which predates them), or nothing (a load that has just read it).
+  defp end_initial_load(socket, reread \\ :reread)
+
+  defp end_initial_load(%{assigns: %{initial_load_pending: false}} = socket, _reread),
+    do: socket
+
+  defp end_initial_load(socket, reread) do
+    %{held_live_updates: held, held_overflow: overflow?} = socket.assigns
+
+    socket =
+      socket
+      |> assign(:initial_load_pending, false)
+      |> assign(:held_live_updates, [])
+      |> assign(:held_live_count, 0)
+      |> assign(:held_overflow, false)
+
+    cond do
+      overflow? and reread == :reread ->
+        do_load_http_data(socket, socket.assigns.current_user, :keep)
+
+      overflow? ->
+        socket
+
+      true ->
+        held
+        |> Enum.reverse()
+        |> Enum.reduce(socket, fn update, socket ->
+          {:ok, socket} = update(update, socket)
+          socket
+        end)
+    end
+  end
+
   # The first page landing (start_initial_load/1). A load that started since
   # (a filter, a range) answered the tab already and ended the wait; this
   # result is for what it showed before and is dropped.
@@ -678,6 +717,14 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
     {:noreply, end_initial_load(socket)}
   end
 
+  # A statistics read landing (start_http_stats_read/2). LiveView hands over
+  # only the newest task's result when several were started under the same
+  # name, and a read that was dropped without a successor has `loading`
+  # cleared, so whatever arrives for it is ignored.
+  #
+  # A failed read and a crashed one end the same way: logged, no figures
+  # (the cards read "-"), and timed like any other, so the tick's back-off
+  # still applies.
   def handle_async(:http_stats, _result, %{assigns: %{http_stats_loading: false}} = socket) do
     {:noreply, socket}
   end
@@ -2596,7 +2643,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
     if tenant_id do
       socket
       |> do_load_http_data(current_user, Keyword.get(opts, :stats, :read))
-      |> end_initial_load()
+      |> end_initial_load(:just_read)
     else
       Logger.warning("No tenant_id available for loading HTTP data")
       socket

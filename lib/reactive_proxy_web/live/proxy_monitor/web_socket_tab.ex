@@ -881,6 +881,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketTab do
   # Data loading functions
 
   defp load_websocket_data(socket) do
+    # This read answers the tab, so a first read still due is not needed.
+    socket = InitialLoad.forget(socket)
     # The viewer asked for a page of rows: their permission is read again,
     # and the rows are drawn masked, whatever was peeked at in the rows they
     # replace.

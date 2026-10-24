@@ -856,7 +856,10 @@ lookup and the page query run in the task) and `handle_async/3` puts the
 page on screen, starting the figures' read as any list load does. Rows that
 stream in while the read is in flight are held in `held_live_updates` and
 replayed onto the page once it lands, because putting the page on screen
-resets the stream and would drop them. A list load that starts before the
+resets the stream and would drop them. At most 1,000 live messages are held
+(`@max_held_live_messages`); past that they are dropped and the page is read
+again once the first one lands, so a slow first read on a busy tenant cannot
+grow the held list with the live rate. A list load that starts before the
 task lands (a filter, a range) answers the tab itself and ends the wait;
 `handle_async/3` then drops the stale page. Every later load, and a return
 to the tab, which re-initialises it, follows the same rule: the return

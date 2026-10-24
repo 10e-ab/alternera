@@ -541,6 +541,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.SSLErrorsTab do
   end
 
   defp load_errors(socket) do
+    # This read answers the tab, so a first read still due is not needed.
+    socket = InitialLoad.forget(socket)
     socket = assign(socket, :loading, true)
     filters = socket.assigns.error_filters
     page = socket.assigns.errors_page
