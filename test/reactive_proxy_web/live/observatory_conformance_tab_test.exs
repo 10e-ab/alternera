@@ -459,6 +459,80 @@ defmodule ReactiveProxyWeb.ObservatoryConformanceTabTest do
     |> Phoenix.Flash.get(:error)
   end
 
+  describe "Compare" do
+    test "two runs of one suite list the cases whose status moved", %{conn: conn} do
+      run_a = create_conformance_run!()
+      run_b = create_conformance_run!()
+
+      for {run, status} <- [{run_a, :pass}, {run_b, :fail}],
+          do:
+            create_result!(run, %{test_file: "http2/6.10/1", test_name: "broke", status: status})
+
+      for {run, status} <- [{run_a, :fail}, {run_b, :pass}],
+          do:
+            create_result!(run, %{test_file: "http2/6.2/1", test_name: "mended", status: status})
+
+      for run <- [run_a, run_b],
+          do: create_result!(run, %{test_file: "generic/1/1", test_name: "same", status: :pass})
+
+      create_result!(run_a, %{test_file: "hpack/2/1", test_name: "graded", status: :pass})
+      create_result!(run_b, %{test_file: "hpack/2/1", test_name: "graded", status: :skip})
+      create_result!(run_b, %{test_file: "hpack/3/1", test_name: "added", status: :pass})
+
+      {:ok, view, _html} =
+        live(conn, "/observatory/compare?run1=#{run_a.id}&run2=#{run_b.id}")
+
+      assert has_element?(view, "#conformance-comparison")
+      assert has_element?(view, "#conformance-summary-a", "Run A: 3 passed, 1 failed")
+      assert has_element?(view, "#conformance-summary-b", "Run B: 3 passed, 1 failed, 1 unscored")
+      assert has_element?(view, "#conformance-unchanged", "1 case unchanged")
+
+      assert has_element?(
+               view,
+               "tr[data-conformance-case='http2/6.10/1'][data-change=regression]",
+               "Regression"
+             )
+
+      assert has_element?(
+               view,
+               "tr[data-conformance-case='http2/6.2/1'][data-change=fixed]",
+               "Fixed"
+             )
+
+      assert has_element?(
+               view,
+               "tr[data-conformance-case='hpack/2/1'][data-change=changed]",
+               "unscored"
+             )
+
+      assert has_element?(view, "tr[data-conformance-case='hpack/3/1'][data-change=added]", "New")
+      refute has_element?(view, "tr[data-conformance-case='generic/1/1']")
+      refute render(view) =~ "skipped"
+
+      # Regressions first, then fixes, then other changes, then new cases.
+      order =
+        view
+        |> render()
+        |> Floki.parse_document!()
+        |> Floki.attribute("tr[data-conformance-case]", "data-conformance-case")
+
+      assert order == ["http2/6.10/1", "http2/6.2/1", "hpack/2/1", "hpack/3/1"]
+    end
+
+    test "two runs of different suites are refused, not compared", %{conn: conn} do
+      run_a = create_conformance_run!(default_diff(), "h2spec-reverse")
+      run_b = create_conformance_run!(default_diff(), "testssl-reverse")
+
+      {:ok, view, _html} =
+        live(conn, "/observatory/compare?run1=#{run_a.id}&run2=#{run_b.id}")
+
+      assert render(view) =~
+               "Cannot compare runs of different conformance suites (h2spec-reverse vs testssl-reverse)."
+
+      refute has_element?(view, "#conformance-comparison")
+    end
+  end
+
   defp create_conformance_run!(diff \\ default_diff(), suite \\ "h2spec-reverse") do
     actor = ReactiveProxy.SystemActor.new()
     now = DateTime.utc_now() |> DateTime.truncate(:second)
