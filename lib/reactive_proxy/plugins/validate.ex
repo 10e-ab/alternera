@@ -274,7 +274,7 @@ defmodule ReactiveProxy.Plugins.Validate do
   end
 
   @impl true
-  def editor, do: ReactiveProxyWeb.PipelinesLive.Plugins.ValidateEditor
+  def editor, do: :validate
 
   @impl true
   def settings_schema do

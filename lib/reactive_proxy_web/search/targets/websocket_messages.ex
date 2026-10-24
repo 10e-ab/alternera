@@ -27,8 +27,8 @@ defmodule ReactiveProxyWeb.Search.Targets.WebSocketMessages do
       short_session_id: 1
     ]
 
-  alias ReactiveProxy.Proxy.WebSocketMessage
-  alias ReactiveProxy.Search.{Fields, MaskedSearch, QueryBuilder, Timeline, TimelineBytes}
+  alias ReactiveProxy.Search.{MaskedSearch, QueryBuilder, Timeline, TimelineBytes}
+  alias ReactiveProxy.Search.Types
   alias ReactiveProxyWeb.Live.Shared.MaskingReveal
   alias ReactiveProxyWeb.Live.Shared.WebSocketMessageLoader, as: Loader
   alias ReactiveProxyWeb.ProxyMonitor.FilterHelpers
@@ -62,7 +62,7 @@ defmodule ReactiveProxyWeb.Search.Targets.WebSocketMessages do
   @impl true
   def id, do: "websocket_messages"
   @impl true
-  def label, do: "WebSocket Messages"
+  def label, do: Types.fetch!(id()).label
   @impl true
   def subtitle, do: "Search and filter through historical WebSocket messages"
   @impl true
@@ -70,11 +70,11 @@ defmodule ReactiveProxyWeb.Search.Targets.WebSocketMessages do
   @impl true
   def help_topic, do: :search_websocket_messages
   @impl true
-  def resource, do: WebSocketMessage
+  def resource, do: Types.fetch!(id()).resource
   @impl true
-  def table, do: "websocket_messages"
+  def table, do: Types.fetch!(id()).table
   @impl true
-  def catalogue, do: Fields.WebSocketMessage
+  def catalogue, do: Types.fetch!(id()).catalogue
   @impl true
   def id_param_alias, do: "message_id"
   @impl true

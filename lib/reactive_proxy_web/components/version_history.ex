@@ -27,8 +27,8 @@ defmodule ReactiveProxyWeb.Components.VersionHistory do
   require Logger
 
   alias ReactiveProxy.ExportImport.VersionCompare
+  alias ReactiveProxy.Testing.TestDisplayMasking
   alias ReactiveProxyWeb.Components.VersionDiff
-  alias ReactiveProxyWeb.Live.Shared.TestDisplayMasking
 
   @versions_per_page 20
 

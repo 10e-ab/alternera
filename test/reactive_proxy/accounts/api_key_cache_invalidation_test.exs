@@ -15,7 +15,7 @@ defmodule ReactiveProxy.Accounts.ApiKeyCacheInvalidationTest do
   import ReactiveProxy.TestHelpers, only: [create_tenant: 1, create_user: 1, create_api_key: 2]
 
   alias ReactiveProxy.Accounts.ApiKey
-  alias ReactiveProxyWeb.Plugs.CachedApiKeyAuth
+  alias ReactiveProxy.Accounts.ApiKeyCache
 
   @table :mcp_api_key_cache
 
@@ -40,24 +40,24 @@ defmodule ReactiveProxy.Accounts.ApiKeyCacheInvalidationTest do
     end
   end
 
-  # Mirrors CachedApiKeyAuth.cache_put/2: {raw_key, subject, inserted_at}. The
+  # Mirrors ApiKeyCache.put/2: {raw_key, subject, inserted_at}. The
   # subject is the authenticated actor, which is what invalidation matches on.
   defp seed_cache(raw_key, user) do
     :ets.insert(
       @table,
-      {CachedApiKeyAuth.cache_key(raw_key), user, System.monotonic_time(:millisecond)}
+      {ApiKeyCache.cache_key(raw_key), user, System.monotonic_time(:millisecond)}
     )
   end
 
   defp cached?(raw_key),
-    do: :ets.lookup(@table, CachedApiKeyAuth.cache_key(raw_key)) != []
+    do: :ets.lookup(@table, ApiKeyCache.cache_key(raw_key)) != []
 
   describe "invalidate_user/1" do
     test "clears every cached key for that user", ctx do
       seed_cache("apikey_one", ctx.user)
       seed_cache("apikey_two", ctx.user)
 
-      :ok = CachedApiKeyAuth.invalidate_user(ctx.user.id)
+      :ok = ApiKeyCache.invalidate_user(ctx.user.id)
 
       refute cached?("apikey_one")
       refute cached?("apikey_two")
@@ -68,17 +68,17 @@ defmodule ReactiveProxy.Accounts.ApiKeyCacheInvalidationTest do
       seed_cache("mine", ctx.user)
       seed_cache("theirs", other)
 
-      :ok = CachedApiKeyAuth.invalidate_user(ctx.user.id)
+      :ok = ApiKeyCache.invalidate_user(ctx.user.id)
 
       refute cached?("mine")
       assert cached?("theirs")
     end
 
     test "is a no-op for nil and for a missing table" do
-      assert :ok = CachedApiKeyAuth.invalidate_user(nil)
+      assert :ok = ApiKeyCache.invalidate_user(nil)
 
       :ets.delete(@table)
-      assert :ok = CachedApiKeyAuth.invalidate_user(Ecto.UUID.generate())
+      assert :ok = ApiKeyCache.invalidate_user(Ecto.UUID.generate())
       ensure_table()
     end
   end

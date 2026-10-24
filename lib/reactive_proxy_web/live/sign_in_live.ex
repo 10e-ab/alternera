@@ -39,7 +39,7 @@ defmodule ReactiveProxyWeb.SignInLive do
   alias AshPhoenix.Form
   alias ReactiveProxy.Accounts.Errors.SignInThrottled
   alias ReactiveProxy.Accounts.User
-  alias ReactiveProxyWeb.Plugs.ClientIp
+  alias ReactiveProxy.TrustedProxies
 
   import AshAuthentication.Phoenix.Components.Helpers, only: [auth_path: 5]
 
@@ -110,7 +110,7 @@ defmodule ReactiveProxyWeb.SignInLive do
         Map.put(
           context,
           :sign_in_client_ip,
-          ClientIp.resolve(peer, forwarded)
+          TrustedProxies.resolve(peer, forwarded)
         )
 
       _none ->

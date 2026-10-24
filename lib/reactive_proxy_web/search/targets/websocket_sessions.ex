@@ -30,7 +30,8 @@ defmodule ReactiveProxyWeb.Search.Targets.WebSocketSessions do
 
   alias ReactiveProxy.DataMasker
   alias ReactiveProxy.Proxy.WebSocketSession
-  alias ReactiveProxy.Search.{Fields, QueryBuilder, Timeline, TimelineTransferBytes}
+  alias ReactiveProxy.Search.{QueryBuilder, Timeline, TimelineTransferBytes}
+  alias ReactiveProxy.Search.Types
   alias ReactiveProxyWeb.ProxyMonitor.FilterHelpers
   alias ReactiveProxyWeb.ProxyMonitor.Shared.FormatHelpers
   alias ReactiveProxyWeb.Search.ExtraColumns
@@ -90,7 +91,7 @@ defmodule ReactiveProxyWeb.Search.Targets.WebSocketSessions do
   @impl true
   def id, do: "websocket_sessions"
   @impl true
-  def label, do: "WebSocket Sessions"
+  def label, do: Types.fetch!(id()).label
   @impl true
   def subtitle, do: "Search and filter through historical WebSocket sessions"
   @impl true
@@ -98,11 +99,11 @@ defmodule ReactiveProxyWeb.Search.Targets.WebSocketSessions do
   @impl true
   def help_topic, do: :search_websocket_sessions
   @impl true
-  def resource, do: WebSocketSession
+  def resource, do: Types.fetch!(id()).resource
   @impl true
-  def table, do: "websocket_sessions"
+  def table, do: Types.fetch!(id()).table
   @impl true
-  def catalogue, do: Fields.WebSocketSession
+  def catalogue, do: Types.fetch!(id()).catalogue
   @impl true
   def id_param_alias, do: "session_id"
   @impl true

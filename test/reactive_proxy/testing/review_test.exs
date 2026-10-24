@@ -8,10 +8,10 @@ defmodule ReactiveProxy.Testing.ReviewTest do
 
   import ReactiveProxy.TestHelpers
 
+  alias ReactiveProxy.Testing.AssertionHelpers
   alias ReactiveProxy.Testing.Review
   alias ReactiveProxy.Testing.Test
   alias ReactiveProxy.Testing.TestUpdateCandidate
-  alias ReactiveProxyWeb.Tests.AssertionHelpers
 
   setup do
     tenant = create_tenant()

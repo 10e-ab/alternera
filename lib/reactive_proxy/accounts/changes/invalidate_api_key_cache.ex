@@ -4,6 +4,7 @@ defmodule ReactiveProxy.Accounts.Changes.InvalidateApiKeyCache do
   deleted.
 
   `ReactiveProxyWeb.Plugs.CachedApiKeyAuth` caches successful authentications
+  (in `ReactiveProxy.Accounts.ApiKeyCache`)
   for `api_key_cache_ttl_ms` (60s by default) so MCP's rapid tool calls don't
   re-query on every request. Nothing invalidated that cache — entries were only
   removed when a later lookup happened to find them expired — so deleting or
@@ -28,7 +29,7 @@ defmodule ReactiveProxy.Accounts.Changes.InvalidateApiKeyCache do
 
   use Ash.Resource.Change
 
-  alias ReactiveProxyWeb.Plugs.CachedApiKeyAuth
+  alias ReactiveProxy.Accounts.ApiKeyCache
 
   # Contributes no attribute changes, only a hook, so the actions carrying it
   # stay atomic rather than each needing `require_atomic? false`.
@@ -46,7 +47,7 @@ defmodule ReactiveProxy.Accounts.Changes.InvalidateApiKeyCache do
         # update, and data is present for destroy where the result may be
         # stripped.
         user_id = get_in_record(changeset.data, field) || get_in_record(record, field)
-        CachedApiKeyAuth.invalidate_user(user_id)
+        ApiKeyCache.invalidate_user(user_id)
         result
 
       _changeset, result ->

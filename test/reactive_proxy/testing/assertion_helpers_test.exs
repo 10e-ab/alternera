@@ -1,7 +1,7 @@
-defmodule ReactiveProxyWeb.Tests.AssertionHelpersTest do
+defmodule ReactiveProxy.Testing.AssertionHelpersTest do
   use ExUnit.Case, async: true
 
-  alias ReactiveProxyWeb.Tests.AssertionHelpers
+  alias ReactiveProxy.Testing.AssertionHelpers
 
   describe "flatten_assertion_results/1" do
     # The shape that made a failure invisible: two passing assertions at the

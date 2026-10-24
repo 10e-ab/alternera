@@ -4,7 +4,7 @@ defmodule ReactiveProxy.Search.TableLayout do
   in what order, and how wide each one is.
 
   A layout belongs to one Search type (`search_type`, a
-  `ReactiveProxyWeb.Search.Targets` id), because each type has its own
+  `ReactiveProxy.Search.Types` id), because each type has its own
   columns. `columns` is the ordered list of the columns that show, each a
   map `%{"key" => key, "width" => pixels | nil}`; a column left out is
   hidden, and a nil width leaves the column at its natural width. One

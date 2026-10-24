@@ -44,6 +44,7 @@ defmodule ReactiveProxy.Pipelines.SavedStepOutputs do
   require Logger
 
   alias ReactiveProxy.DataRedactor
+  alias ReactiveProxy.EndpointConfig
   alias ReactiveProxy.Pipelines.Body
   alias ReactiveProxy.Pipelines.PreviewUpstream
   alias ReactiveProxy.Pipelines.StepVars
@@ -99,7 +100,7 @@ defmodule ReactiveProxy.Pipelines.SavedStepOutputs do
 
   defp fingerprint_key do
     secret =
-      case Application.get_env(:reactive_proxy, ReactiveProxyWeb.Endpoint, [])[:secret_key_base] do
+      case EndpointConfig.env([])[:secret_key_base] do
         secret when is_binary(secret) and secret != "" ->
           secret
 

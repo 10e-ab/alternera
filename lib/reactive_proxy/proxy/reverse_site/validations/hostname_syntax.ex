@@ -44,6 +44,7 @@ defmodule ReactiveProxy.Proxy.ReverseSite.Validations.HostnameSyntax do
 
   require Logger
 
+  alias ReactiveProxy.EndpointConfig
   alias ReactiveProxy.HostPattern
   alias ReactiveProxy.Proxy.ReverseSite.Errors.InvalidHostname
 
@@ -104,7 +105,7 @@ defmodule ReactiveProxy.Proxy.ReverseSite.Validations.HostnameSyntax do
   @spec control_plane_host() :: String.t() | nil
   def control_plane_host do
     with config when is_list(config) <-
-           Application.get_env(:reactive_proxy, ReactiveProxyWeb.Endpoint),
+           EndpointConfig.env(),
          host when is_binary(host) and host != "" <- get_in(config, [:url, :host]),
          host = normalize(host),
          true <- host != @unconfigured_host or host_set_by_operator?() do

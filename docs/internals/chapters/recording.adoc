@@ -1012,7 +1012,7 @@ value until its row is revealed, which the server checks
 monitor's `peek_button/1`). The read-only renderings (tests list,
 execution details, update review, version history) keep the records in
 assigns, which their accept and restore actions need, and mask when they
-render (`Live.Shared.TestDisplayMasking`). `GET /tests/:id/response-body`
+render (`Testing.TestDisplayMasking`). `GET /tests/:id/response-body`
 goes through `BodyEgress` like a body download. The compiled source
 embeds the values as code and cannot be masked, so the tests page offers
 and serves it only under `:unmasked`.

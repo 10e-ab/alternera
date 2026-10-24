@@ -6,7 +6,7 @@ defmodule ReactiveProxy.Testing.Review.Assertions do
   and the MCP review tools; the writes live in `ReactiveProxy.Testing.Review`.
   """
 
-  alias ReactiveProxyWeb.Tests.AssertionHelpers
+  alias ReactiveProxy.Testing.AssertionHelpers
 
   @presence_operators ~w(is_empty not_empty)
 

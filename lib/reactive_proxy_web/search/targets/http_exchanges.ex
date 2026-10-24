@@ -17,8 +17,9 @@ defmodule ReactiveProxyWeb.Search.Targets.HttpExchanges do
 
   alias ReactiveProxy.Proxy.HttpExchange
   alias ReactiveProxy.ReverseProxy.SiteCache
-  alias ReactiveProxy.Search.{Fields, MaskedSearch, QueryBuilder, Timeline}
+  alias ReactiveProxy.Search.{MaskedSearch, QueryBuilder, Timeline}
   alias ReactiveProxy.Search.{TimelineBodySize, TimelineResponseTime, TimelineStatusCodes}
+  alias ReactiveProxy.Search.Types
   alias ReactiveProxyWeb.Components.BlockedAddressNote
   alias ReactiveProxyWeb.Live.Shared.ExchangePipelineChanges
   alias ReactiveProxyWeb.Live.Shared.MaskingReveal
@@ -144,7 +145,7 @@ defmodule ReactiveProxyWeb.Search.Targets.HttpExchanges do
   @impl true
   def id, do: "http"
   @impl true
-  def label, do: "HTTP"
+  def label, do: Types.fetch!(id()).label
   @impl true
   def subtitle, do: "Search and filter through historical proxy requests and responses"
   @impl true
@@ -152,11 +153,11 @@ defmodule ReactiveProxyWeb.Search.Targets.HttpExchanges do
   @impl true
   def help_topic, do: :search_http
   @impl true
-  def resource, do: HttpExchange
+  def resource, do: Types.fetch!(id()).resource
   @impl true
-  def table, do: "http_exchanges"
+  def table, do: Types.fetch!(id()).table
   @impl true
-  def catalogue, do: Fields.HttpExchange
+  def catalogue, do: Types.fetch!(id()).catalogue
   @impl true
   def id_param_alias, do: "exchange_id"
   @impl true

@@ -65,8 +65,10 @@ defmodule ReactiveProxyWeb.UserDocs do
       (`search_index/0`), queried by `ReactiveProxyWeb.UserDocs.Search`.
   """
 
+  @behaviour ReactiveProxy.UserGuide
+
   alias ReactiveProxy.Licensing
-  alias ReactiveProxyWeb.UserDocs.{Builder, Generated, Page}
+  alias ReactiveProxyWeb.UserDocs.{Builder, Generated, Page, Search}
 
   @docs_dir Path.expand("../../docs/user", __DIR__)
   @paths Builder.discover_files(@docs_dir)
@@ -131,6 +133,7 @@ defmodule ReactiveProxyWeb.UserDocs do
   of whether a licence is installed: a licensable installation without a key
   still reads about what a key would turn on.
   """
+  @impl true
   @spec edition() :: Page.edition()
   def edition, do: if(Licensing.pro_edition?(), do: :pro, else: :free)
 
@@ -142,6 +145,7 @@ defmodule ReactiveProxyWeb.UserDocs do
   Pages grouped by section, in reading order (empty sections omitted). With
   an `edition`, only the pages that edition shows.
   """
+  @impl true
   @spec sections(Page.edition()) :: [{String.t(), [Page.t()]}]
   def sections(edition \\ :pro) do
     @pages
@@ -151,6 +155,7 @@ defmodule ReactiveProxyWeb.UserDocs do
   end
 
   @doc "Looks a page up by slug, whichever edition would show it."
+  @impl true
   @spec fetch(String.t()) :: {:ok, Page.t()} | :error
   def fetch(slug) do
     case Enum.find(@pages, &(&1.slug == slug)) do
@@ -172,14 +177,31 @@ defmodule ReactiveProxyWeb.UserDocs do
   One entry per page and per heading, for `ReactiveProxyWeb.UserDocs.Search`.
   The Free edition's index leaves out the gated sections and pages.
   """
+  @impl true
   @spec search_index(Page.edition()) :: [Page.search_entry()]
   def search_index(edition \\ :pro)
   def search_index(:pro), do: @search_index
   def search_index(:free), do: @free_search_index
 
   @doc "The slugs of the pages gated as a whole (`licensed:`), which the Free edition leaves out."
+  @impl true
   @spec gated_slugs() :: [String.t()]
   def gated_slugs, do: @gated_slugs
+
+  @impl true
+  defdelegate chunks(page, edition), to: Page
+
+  @impl true
+  defdelegate visible?(page, edition), to: Page
+
+  @impl true
+  defdelegate search(query, opts), to: Search
+
+  @impl true
+  defdelegate slugify(text), to: Builder
+
+  @impl true
+  defdelegate tenant_placeholder(), to: Builder
 
   @doc "The release this build is: `version:` in `mix.exs`."
   @spec app_version() :: String.t()

@@ -5,7 +5,7 @@ defmodule ReactiveProxy.Mcp.UserGuideTools do
   can answer "how do I…" from the guide instead of guessing.
 
   The guide is `ReactiveProxyWeb.UserDocs`, compiled from `docs/user/*.md`
-  and the generated reference pages. These tools return what `/docs` shows
+  and the generated reference pages, read through `ReactiveProxy.UserGuide`. These tools return what `/docs` shows
   this installation (`UserDocs.edition/0`): in the licensable edition every
   page and section, with the gated ones marked (`licensed` on a page,
   `gated` on a section); in the Free edition the gated pages and sections
@@ -39,8 +39,7 @@ defmodule ReactiveProxy.Mcp.UserGuideTools do
   use Ash.Resource, domain: ReactiveProxy.Mcp, authorizers: [Ash.Policy.Authorizer]
 
   alias ReactiveProxy.Mcp.ErrorLog
-  alias ReactiveProxyWeb.UserDocs
-  alias ReactiveProxyWeb.UserDocs.{Builder, Page, Search}
+  alias ReactiveProxy.UserGuide
 
   # About 10k tokens: the largest h2 of the Pipelines page is 42 KB, so
   # asking for one h2 mostly fits, and a whole long page never floods the
@@ -131,8 +130,8 @@ defmodule ReactiveProxy.Mcp.UserGuideTools do
 
   # `UserDocs.sections/1` calls the groups sections, as the front matter does.
   defp list(group) do
-    edition = UserDocs.edition()
-    groups = UserDocs.sections(edition)
+    edition = UserGuide.edition()
+    groups = UserGuide.sections(edition)
     names = Enum.map(groups, &elem(&1, 0))
 
     selected =
@@ -165,7 +164,7 @@ defmodule ReactiveProxy.Mcp.UserGuideTools do
     end
   end
 
-  defp page_summary(%Page{} = page) do
+  defp page_summary(%{slug: _} = page) do
     %{
       slug: page.slug,
       title: page.title,
@@ -180,10 +179,10 @@ defmodule ReactiveProxy.Mcp.UserGuideTools do
   # ── get ─────────────────────────────────────────────────────────────
 
   defp get(slug, section, offset, tenant_id) do
-    edition = UserDocs.edition()
+    edition = UserGuide.edition()
 
     with {:ok, page} <- fetch_page(slug, edition),
-         chunks = Page.chunks(page, edition),
+         chunks = UserGuide.chunks(page, edition),
          {:ok, scope} <- scope(page, chunks, section),
          # Filled in before the cut, so the cap and the offsets count the
          # text that is returned; an empty introduction is no chunk at all.
@@ -213,8 +212,8 @@ defmodule ReactiveProxy.Mcp.UserGuideTools do
   end
 
   defp fetch_page(slug, edition) do
-    with {:ok, page} <- UserDocs.fetch(slug),
-         true <- Page.visible?(page, edition) do
+    with {:ok, page} <- UserGuide.fetch(slug),
+         true <- UserGuide.visible?(page, edition) do
       {:ok, page}
     else
       _ -> {:error, "the user guide has no page #{inspect(slug)}; list_user_docs lists them"}
@@ -234,7 +233,7 @@ defmodule ReactiveProxy.Mcp.UserGuideTools do
       |> String.trim()
       |> String.trim_leading("#")
       |> String.replace(~r/\s*\[pro\]\s*\z/i, "")
-      |> Builder.slugify()
+      |> UserGuide.slugify()
 
     case Enum.split_while(chunks, &(&1.anchor != anchor)) do
       {_before, [%{level: level} = first | rest]} ->
@@ -255,8 +254,9 @@ defmodule ReactiveProxy.Mcp.UserGuideTools do
   # was left out and the offset that reads on. Only the first chunk is ever
   # clipped; a later one that does not fit is omitted whole, and asking for
   # it makes it the first.
-  @spec fit([Page.chunk()], non_neg_integer(), pos_integer()) ::
-          {:ok, %{included: [Page.chunk()], omitted: [Page.chunk()], clipped: map() | nil}}
+  @spec fit([UserGuide.chunk()], non_neg_integer(), pos_integer()) ::
+          {:ok,
+           %{included: [UserGuide.chunk()], omitted: [UserGuide.chunk()], clipped: map() | nil}}
           | {:error, String.t()}
   def fit(chunks, offset, max \\ @max_chars)
 
@@ -318,7 +318,7 @@ defmodule ReactiveProxy.Mcp.UserGuideTools do
     do:
       String.replace(
         markdown,
-        "app:/tenants/" <> Builder.tenant_placeholder(),
+        "app:/tenants/" <> UserGuide.tenant_placeholder(),
         "app:/tenants/#{tenant_id}"
       )
 
@@ -327,11 +327,11 @@ defmodule ReactiveProxy.Mcp.UserGuideTools do
   # ── search ──────────────────────────────────────────────────────────
 
   defp search(query, limit) do
-    index = UserDocs.search_index(UserDocs.edition())
-    gated_pages = UserDocs.gated_slugs()
+    index = UserGuide.search_index(UserGuide.edition())
+    gated_pages = UserGuide.gated_slugs()
 
     results =
-      for result <- Search.search(query, limit: limit, index: index) do
+      for result <- UserGuide.search(query, limit: limit, index: index) do
         %{
           slug: result.slug,
           title: result.title,

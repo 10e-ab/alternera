@@ -97,7 +97,7 @@ defmodule ReactiveProxy.Mcp.QueryGuards do
   """
   def apply_scan_cap(from_date, to_date, tenant_id, table, filter_count)
       when is_binary(tenant_id) and filter_count > 0 do
-    alias ReactiveProxyWeb.ProxyMonitor.Shared.ScanCap
+    alias ReactiveProxy.Search.ScanCap
 
     # The tenant's own budget, as the monitor uses. This used to pass `nil`,
     # which reads as "no offset" in the cap query — harmless only while the

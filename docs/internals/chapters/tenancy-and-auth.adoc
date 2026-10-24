@@ -123,7 +123,8 @@ not checked. A throttled attempt is not counted. The address comes from
 the socket for a LiveView submit and from AshAuthentication's
 `ash_authentication_request` context for the POST (its dispatcher replaces
 the conn's Ash context, so nothing set in the router survives), both
-resolved through `Plugs.ClientIp.resolve/2`. The same table holds a
+resolved through `TrustedProxies.resolve/2`, the rule `Plugs.ClientIp`
+applies to every HTTP request. The same table holds a
 cooldown for password-reset requests: `Actions.GatedRequestPasswordReset`
 asks `SignInThrottle.reset_request/2` first, and an address that had a
 request in the last `reset_cooldown_ms` (60 seconds) is ignored the way an
@@ -968,7 +969,7 @@ not reachable over MCP; it takes the tenant admin page or the JSON:API
 route.
 
 `Plugs.CachedApiKeyAuth` caches successful API-key authentications in ETS
-for a short TTL, because the MCP protocol makes many rapid requests and
+(the table is `Accounts.ApiKeyCache`) for a short TTL, because the MCP protocol makes many rapid requests and
 each one otherwise costs an API key and tenant query pair. Disabling,
 re-roling or deleting a key must bite on the next request rather than at
 the end of that TTL, so `Changes.InvalidateApiKeyCache` drops the entries

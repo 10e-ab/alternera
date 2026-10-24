@@ -23,6 +23,8 @@ defmodule ReactiveProxy.Assistant.Paths do
   `ASSISTANT_DIR` at runtime); `log_dir` the logger's (`logs`, `LOG_DIR`).
   """
 
+  alias ReactiveProxy.EndpointConfig
+
   @doc "The agent's working folder when the user set none."
   @spec scratch_dir() :: String.t()
   def scratch_dir, do: Path.expand(Path.join(assistant_dir(), "scratch"))
@@ -55,9 +57,9 @@ defmodule ReactiveProxy.Assistant.Paths do
         url
 
       _ ->
-        case Keyword.get(ReactiveProxyWeb.Endpoint.config(:http) || [], :port) do
+        case Keyword.get(EndpointConfig.http() || [], :port) do
           port when is_integer(port) -> "http://127.0.0.1:#{port}/mcp"
-          _ -> ReactiveProxyWeb.Endpoint.url() <> "/mcp"
+          _ -> EndpointConfig.url() <> "/mcp"
         end
     end
   end

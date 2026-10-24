@@ -450,7 +450,7 @@ defmodule ReactiveProxy.Plugins.Transform do
   end
 
   @impl true
-  def editor, do: ReactiveProxyWeb.PipelinesLive.Plugins.TransformEditor
+  def editor, do: :transform
 
   @impl true
   def describe(settings) do

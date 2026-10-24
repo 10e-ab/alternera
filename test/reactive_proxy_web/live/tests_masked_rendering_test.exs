@@ -22,8 +22,8 @@ defmodule ReactiveProxyWeb.TestsMaskedRenderingTest do
   alias ReactiveProxy.MaskingFixtures
   alias ReactiveProxy.SettingsCache
   alias ReactiveProxy.Testing.Test
+  alias ReactiveProxy.Testing.TestDisplayMasking
   alias ReactiveProxy.Testing.TestExecution
-  alias ReactiveProxyWeb.Live.Shared.TestDisplayMasking
   alias ReactiveProxyWeb.Tests.TestsListTab
 
   @mask ReactiveProxy.Settings.default_mask_value()

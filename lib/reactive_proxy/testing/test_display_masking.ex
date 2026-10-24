@@ -1,4 +1,4 @@
-defmodule ReactiveProxyWeb.Live.Shared.TestDisplayMasking do
+defmodule ReactiveProxy.Testing.TestDisplayMasking do
   @moduledoc """
   What the tests pages show of a test, its versions and its executions to a
   viewer who may not see the tenant's recorded values
@@ -23,9 +23,9 @@ defmodule ReactiveProxyWeb.Live.Shared.TestDisplayMasking do
   alias ReactiveProxy.DataMasker
   alias ReactiveProxy.MaskingAccess
   alias ReactiveProxy.Settings.Defaults
+  alias ReactiveProxy.Testing.AssertionHelpers
   alias ReactiveProxy.Testing.Test
   alias ReactiveProxy.Testing.TestMasking
-  alias ReactiveProxyWeb.Tests.AssertionHelpers
 
   @mask_value Defaults.mask_value()
 

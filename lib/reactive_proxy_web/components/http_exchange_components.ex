@@ -23,7 +23,9 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
   alias ReactiveProxy.Settings
   alias ReactiveProxy.Settings.Defaults
   alias ReactiveProxy.SystemActor
+  alias ReactiveProxy.Testing.AssertionHelpers
   alias ReactiveProxy.Testing.Test
+  alias ReactiveProxy.Testing.TestDisplayMasking
   alias ReactiveProxy.Testing.TestExecution
   alias ReactiveProxy.Testing.TestFromExchange
   alias ReactiveProxyWeb.Components.BlockedAddressNote
@@ -32,9 +34,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
   alias ReactiveProxyWeb.Components.MaskedValue
   alias ReactiveProxyWeb.Components.PipelineExecutionComponents
   alias ReactiveProxyWeb.Components.TestExecutionComponents
-  alias ReactiveProxyWeb.Live.Shared.TestDisplayMasking
   alias ReactiveProxyWeb.ProxyMonitor.Shared.FormatHelpers
-  alias ReactiveProxyWeb.Tests.AssertionHelpers
   import ReactiveProxyWeb.Components.Icon, only: [icon: 1]
   import ReactiveProxyWeb.Components.Badge, only: [badge: 1]
   # Import details view components

@@ -124,7 +124,7 @@ defmodule ReactiveProxy.Search.SavedSearch do
     end
 
     # The traffic type this search runs over: a Search type id
-    # (`ReactiveProxyWeb.Search.Targets.all/0`).
+    # (`ReactiveProxy.Search.Types.all/0`).
     attribute :search_type, :string do
       allow_nil? false
       default "http"

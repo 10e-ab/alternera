@@ -24,9 +24,9 @@ defmodule ReactiveProxyWeb.Plugs.CachedApiKeyAuthBearerJwtTest do
   """
   use ReactiveProxyWeb.ConnCase, async: false
 
+  alias ReactiveProxy.Accounts.ApiKeyCache
   alias ReactiveProxy.Accounts.User
   alias ReactiveProxy.TestHelpers
-  alias ReactiveProxyWeb.Plugs.CachedApiKeyAuth
 
   @table :mcp_api_key_cache
 
@@ -55,7 +55,7 @@ defmodule ReactiveProxyWeb.Plugs.CachedApiKeyAuthBearerJwtTest do
 
   defp cached?(credential) do
     :ets.whereis(@table) != :undefined and
-      :ets.lookup(@table, CachedApiKeyAuth.cache_key(credential)) != []
+      :ets.lookup(@table, ApiKeyCache.cache_key(credential)) != []
   end
 
   # Revokes every stored token for the user without touching the user record,

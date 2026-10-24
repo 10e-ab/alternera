@@ -168,7 +168,7 @@ defmodule ReactiveProxy.Plugins.Authorize do
   end
 
   @impl true
-  def editor, do: ReactiveProxyWeb.PipelinesLive.Plugins.AuthorizeEditor
+  def editor, do: :authorize
 
   @impl true
   def settings_schema, do: []

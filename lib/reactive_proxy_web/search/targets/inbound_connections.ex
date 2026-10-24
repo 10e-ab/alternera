@@ -30,6 +30,7 @@ defmodule ReactiveProxyWeb.Search.Targets.InboundConnections do
   alias ReactiveProxy.Accounts.ProxyUser
   alias ReactiveProxy.Proxy.InboundConnection
   alias ReactiveProxy.Search.{Fields, Timeline, TimelineTransferBytes}
+  alias ReactiveProxy.Search.Types
   alias ReactiveProxyWeb.ProxyMonitor.Shared.FormatHelpers
   alias ReactiveProxyWeb.Search.ExtraColumns
   alias ReactiveProxyWeb.Search.Targets.ConnectionRows
@@ -95,7 +96,7 @@ defmodule ReactiveProxyWeb.Search.Targets.InboundConnections do
   @impl true
   def id, do: "inbound_connections"
   @impl true
-  def label, do: "Inbound Connections"
+  def label, do: Types.fetch!(id()).label
   @impl true
   def subtitle, do: "Search and filter through historical client connections to the proxy"
   @impl true
@@ -103,11 +104,11 @@ defmodule ReactiveProxyWeb.Search.Targets.InboundConnections do
   @impl true
   def help_topic, do: :search_inbound_connections
   @impl true
-  def resource, do: InboundConnection
+  def resource, do: Types.fetch!(id()).resource
   @impl true
-  def table, do: "inbound_connections"
+  def table, do: Types.fetch!(id()).table
   @impl true
-  def catalogue, do: Fields.InboundConnection
+  def catalogue, do: Types.fetch!(id()).catalogue
   @impl true
   def id_param_alias, do: "connection_id"
   @impl true

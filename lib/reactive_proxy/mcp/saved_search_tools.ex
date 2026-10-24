@@ -5,7 +5,7 @@ defmodule ReactiveProxy.Mcp.SavedSearchTools do
   range.
 
   A saved search is a condition tree (`ReactiveProxy.Search.SavedSearch`'s
-  `query_structure`) over one traffic type (`ReactiveProxyWeb.Search.Targets`).
+  `query_structure`) over one traffic type (`ReactiveProxy.Search.Types`).
   The tools take and return that tree as the page stores it; what a client
   may put in it is `describe_search_fields`, generated from the type's field
   catalogue.
@@ -37,7 +37,7 @@ defmodule ReactiveProxy.Mcp.SavedSearchTools do
   alias ReactiveProxy.Search.QueryEncoder
   alias ReactiveProxy.Search.QueryValidator
   alias ReactiveProxy.Search.SavedSearch
-  alias ReactiveProxyWeb.Search.Targets
+  alias ReactiveProxy.Search.Types
   require Ash.Query
   require Logger
 
@@ -188,14 +188,14 @@ defmodule ReactiveProxy.Mcp.SavedSearchTools do
   defp describe_search_fields(search_type) when search_type in [nil, ""] do
     {:ok,
      %{
-       search_types: Enum.map(Targets.all(), &%{search_type: &1.id(), label: &1.label()}),
+       search_types: Enum.map(Types.all(), &%{search_type: &1.id, label: &1.label}),
        tree: tree_shape()
      }}
   end
 
   defp describe_search_fields(search_type) do
     with {:ok, target} <- fetch_target(search_type) do
-      catalogue = target.catalogue()
+      catalogue = target.catalogue
 
       fields =
         catalogue.supported_fields()
@@ -204,8 +204,8 @@ defmodule ReactiveProxy.Mcp.SavedSearchTools do
 
       {:ok,
        %{
-         search_type: target.id(),
-         label: target.label(),
+         search_type: target.id,
+         label: target.label,
          default_field: catalogue.default_field(),
          fields: fields,
          tree: tree_shape()
@@ -328,7 +328,7 @@ defmodule ReactiveProxy.Mcp.SavedSearchTools do
         description: arguments[:description],
         query_structure: query,
         search_mode: "advanced",
-        search_type: target.id(),
+        search_type: target.id,
         simple_query: nil,
         tenant_id: tenant_id,
         user_id: actor.id,
@@ -387,7 +387,7 @@ defmodule ReactiveProxy.Mcp.SavedSearchTools do
 
       with {:ok, target} <- fetch_target(type),
            {:ok, query} <- validate_query(query, target) do
-        {:ok, Map.merge(attrs, %{search_type: target.id(), query_structure: query})}
+        {:ok, Map.merge(attrs, %{search_type: target.id, query_structure: query})}
       end
     end
   end
@@ -426,11 +426,11 @@ defmodule ReactiveProxy.Mcp.SavedSearchTools do
          {:ok, target} <- fetch_target(saved.search_type),
          scope = MaskingAccess.scope(actor, tenant_id),
          {:ok, query} <- build_run_query(saved, target, arguments, tenant_id, scope) do
-      case Ash.read(query, read_opts(target.id(), actor, tenant_id)) do
+      case Ash.read(query, read_opts(target.id, actor, tenant_id)) do
         {:ok, rows} ->
           {:ok,
            rows
-           |> format_rows(target.id(), scope)
+           |> format_rows(target.id, scope)
            |> Map.merge(%{
              count: length(rows),
              saved_search: %{id: saved.id, name: saved.name, search_type: saved.search_type}
@@ -476,13 +476,13 @@ defmodule ReactiveProxy.Mcp.SavedSearchTools do
           from_date,
           to_date,
           tenant_id,
-          target.table(),
+          target.table,
           count_conditions(saved.query_structure)
         )
 
-      base = QueryBuilder.gate_masked_search(target.resource(), scope)
+      base = QueryBuilder.gate_masked_search(target.resource, scope)
 
-      case QueryBuilder.build_query(base, saved.query_structure, target.catalogue()) do
+      case QueryBuilder.build_query(base, saved.query_structure, target.catalogue) do
         {:ok, query} ->
           {:ok,
            query
@@ -584,7 +584,7 @@ defmodule ReactiveProxy.Mcp.SavedSearchTools do
   end
 
   defp fetch_target(search_type) do
-    case Targets.fetch(search_type) do
+    case Types.fetch(search_type) do
       {:ok, target} ->
         {:ok, target}
 
@@ -593,14 +593,14 @@ defmodule ReactiveProxy.Mcp.SavedSearchTools do
 
         {:error,
          "Unknown search_type #{inspect(search_type)}; use one of " <>
-           Enum.map_join(Targets.all(), ", ", & &1.id())}
+           Enum.map_join(Types.all(), ", ", & &1.id)}
     end
   end
 
   defp optional_search_type(search_type) when search_type in [nil, ""], do: {:ok, nil}
 
   defp optional_search_type(search_type) do
-    with {:ok, target} <- fetch_target(search_type), do: {:ok, target.id()}
+    with {:ok, target} <- fetch_target(search_type), do: {:ok, target.id}
   end
 
   defp fetch_saved(id, actor, tenant_id) do
@@ -626,15 +626,15 @@ defmodule ReactiveProxy.Mcp.SavedSearchTools do
   end
 
   defp validate_query(query, target) do
-    case QueryValidator.validate(query, target.catalogue()) do
+    case QueryValidator.validate(query, target.catalogue) do
       {:ok, normalised} ->
         {:ok, normalised}
 
       {:error, errors} ->
-        Logger.warning("Saved-search query refused for #{target.id()}: #{inspect(errors)}")
+        Logger.warning("Saved-search query refused for #{target.id}: #{inspect(errors)}")
 
         {:error,
-         "The query is not valid for #{target.id()}:\n" <> Enum.map_join(errors, "\n", &"- #{&1}")}
+         "The query is not valid for #{target.id}:\n" <> Enum.map_join(errors, "\n", &"- #{&1}")}
     end
   end
 
@@ -685,7 +685,7 @@ defmodule ReactiveProxy.Mcp.SavedSearchTools do
   defp search_url(saved) do
     params =
       [{"search_tab", "advanced"}] ++
-        if(saved.search_type == Targets.default().id(),
+        if(saved.search_type == Types.default().id,
           do: [],
           else: [{"search_type", saved.search_type}]
         ) ++ [{"advanced_query", QueryEncoder.encode(saved.query_structure)}]

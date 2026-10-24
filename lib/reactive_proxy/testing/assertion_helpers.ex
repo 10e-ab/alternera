@@ -1,4 +1,4 @@
-defmodule ReactiveProxyWeb.Tests.AssertionHelpers do
+defmodule ReactiveProxy.Testing.AssertionHelpers do
   @moduledoc false
 
   alias ReactiveProxy.Testing.Assertions.IgnoreFields

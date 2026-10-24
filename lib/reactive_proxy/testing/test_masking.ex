@@ -43,7 +43,7 @@ defmodule ReactiveProxy.Testing.TestMasking do
   `ReactiveProxy.Testing.Preparations.MaskApiResults` and
   `ReactiveProxy.Mcp.TestingTools`. The web application reads the primary
   `:read` action, which stays raw, and masks what it loaded before rendering
-  it (`ReactiveProxyWeb.Live.Shared.TestDisplayMasking`), so this module
+  it (`ReactiveProxy.Testing.TestDisplayMasking`), so this module
   must never be wired into `:read`.
 
   `ReactiveProxy.Testing.Changes.RestoreMaskedWrites` is the write-side

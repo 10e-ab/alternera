@@ -1658,7 +1658,7 @@ defmodule ReactiveProxy.Plugins.Request do
   ## The editor and the reference
 
   @impl true
-  def editor, do: ReactiveProxyWeb.PipelinesLive.Plugins.RequestEditor
+  def editor, do: :request
 
   # The URL's path and query and the header values take the tenant's
   # variables, secrets included: the call goes to the service. The URL as a

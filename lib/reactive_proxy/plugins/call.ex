@@ -130,7 +130,7 @@ defmodule ReactiveProxy.Plugins.Call do
   def response_body(body, _opts, _context), do: {:ok, body, %{}}
 
   @impl true
-  def editor, do: ReactiveProxyWeb.PipelinesLive.Plugins.CallEditor
+  def editor, do: :call
 
   @impl true
   def settings_schema do
