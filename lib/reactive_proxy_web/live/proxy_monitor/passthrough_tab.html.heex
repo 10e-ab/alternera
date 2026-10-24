@@ -23,4 +23,59 @@
     filter_errors={@filter_errors}
     target={@myself}
   />
+  <%!-- Record Host where a `*.` entry covers the host: removing it records
+       every other host below it too, so the removal waits for this. --%>
+  <.reactive_modal
+    id="passthrough-record-host-confirm"
+    show={@record_host_confirm != nil}
+    title="Remove a wildcard from the passthrough hosts?"
+    on_cancel="cancel_stop_ignoring_host"
+    on_cancel_target={@myself}
+    size="lg"
+  >
+    <:body>
+      <div :if={@record_host_confirm} class="space-y-4 text-sm text-gray-700 dark:text-gray-300">
+        <p>
+          Recording <code class="font-mono">{@record_host_confirm.host}</code>
+          removes these entries from the passthrough hosts:
+        </p>
+        <ul id="passthrough-record-host-confirm-entries" class="list-disc ml-5 space-y-1">
+          <li
+            :for={entry <- @record_host_confirm.entries}
+            id={"passthrough-record-host-confirm-entry-#{entry}"}
+            class="font-mono"
+          >
+            {entry}
+          </li>
+        </ul>
+        <p
+          :for={wildcard <- @record_host_confirm.wildcards}
+          id={"passthrough-record-host-confirm-wildcard-#{wildcard}"}
+        >
+          <code class="font-mono">{wildcard}</code>
+          also covers other hosts: they will be recorded too.
+        </p>
+      </div>
+    </:body>
+    <:actions>
+      <button
+        type="button"
+        id="passthrough-record-host-cancel-button"
+        phx-click="cancel_stop_ignoring_host"
+        phx-target={@myself}
+        class="inline-flex items-center px-4 py-2 text-sm font-medium rounded-md border border-gray-300 dark:border-gray-600 text-gray-700 dark:text-gray-300 bg-white dark:bg-gray-800 hover:bg-gray-50 dark:hover:bg-gray-700"
+      >
+        Cancel
+      </button>
+      <button
+        type="button"
+        id="passthrough-record-host-confirm-button"
+        phx-click="confirm_stop_ignoring_host"
+        phx-target={@myself}
+        class="inline-flex items-center px-4 py-2 text-sm font-medium rounded-md text-white bg-red-600 hover:bg-red-700"
+      >
+        Remove and record
+      </button>
+    </:actions>
+  </.reactive_modal>
 </div>
