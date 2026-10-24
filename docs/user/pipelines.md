@@ -4530,7 +4530,11 @@ and body.
 The pipelines are the ones that ran outside this one on the previewed
 exchange, placed by priority as for the
 [inputs](#inputs-from-other-pipelines); one disabled since is left out.
-The [Values](#outputs) show the variables after them. A preview run as
+Each runs with its own variables as its request side left them on the
+exchange, so a wrapper's After reads what its Before wrote there (the
+preview does not run their request side again); a value the recording
+cut or redacted is left out. The [Values](#outputs) show this pipeline's
+own variables after them. A preview run as
 a call has no way out: the caller gets the result.
 
 An error no try caught on the request goes to [On error](#on-error) as

@@ -229,7 +229,9 @@ defmodule ReactiveProxy.Pipelines.Preview do
   steps listed are its own.
   `:outer`, the pipelines placed before this one on the exchange
   (`PreviewInputs`, outermost first), run their response side on the way
-  out (`way_out/2`), and on the request side their On error takes what
+  out (`way_out/2`), each with its own variables as its request side left
+  them on the recording (`:outer_vars`, pipeline id => vars,
+  `PreviewInputs`' `outer_vars`), and on the request side their On error takes what
   this pipeline's own leaves unanswered, as the cascade's end does
   (`request_on_error/3`): the enabled ones that wrap it, inner to outer.
   The request side's stop then names the pipeline whose On error
@@ -387,6 +389,7 @@ defmodule ReactiveProxy.Pipelines.Preview do
         source: source,
         input: response_input,
         shared: response_shared,
+        outer_vars: Keyword.get(opts, :outer_vars, %{}),
         body_opts: body_opts,
         before: response && response.after,
         before_body: own_body_after(bodies.response, response_input, body_opts)
@@ -480,6 +483,7 @@ defmodule ReactiveProxy.Pipelines.Preview do
 
   defp way_out(outer, ctx) do
     outer = Enum.filter(outer, &(Map.get(&1, :enabled) != false))
+    ctx = %{ctx | shared: with_outer_scopes(ctx.shared, ctx.outer_vars)}
 
     with [_ | _] <- outer,
          %{} = head <- way_out_head(ctx.source, ctx.exchange) do
@@ -519,9 +523,38 @@ defmodule ReactiveProxy.Pipelines.Preview do
         stop: stop
       }
 
-      {view, shared.vars}
+      {view, own_vars(shared, own)}
     else
       _nothing -> {nil, nil}
+    end
+  end
+
+  # Each outer pipeline's own variables as its request side left them on
+  # the recording (`PreviewInputs`' `outer_vars`), put where the runner
+  # keeps the scopes of the pipelines not running (`Runner`'s
+  # `enter_vars/1`): a wrapper's After then reads what its Before wrote, as
+  # on traffic. A scope the run already holds wins.
+  defp with_outer_scopes(shared, outer_vars) when map_size(outer_vars) == 0, do: shared
+
+  defp with_outer_scopes(shared, outer_vars),
+    do: Map.update(shared, :var_scopes, outer_vars, &Map.merge(outer_vars, &1 || %{}))
+
+  # This pipeline's variables after the way out (spec 063 S3: the outer
+  # pipelines' are their own), with the inner parameter values the
+  # exchange ends with, as `PreviewInputs`' `final` holds the recording's.
+  # The live map belongs to whichever pipeline ran last.
+  defp own_vars(shared, own) do
+    key = Location.outer_key()
+    id = Runner.pipeline_id(own)
+
+    vars =
+      if Map.get(shared, :var_owner) == id,
+        do: Map.delete(shared.vars, key),
+        else: Map.get(Map.get(shared, :var_scopes) || %{}, id, %{})
+
+    case Map.get(shared.vars, key) do
+      nil -> vars
+      outer -> Map.put(vars, key, outer)
     end
   end
 

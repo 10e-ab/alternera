@@ -116,11 +116,12 @@ defmodule ReactiveProxy.Pipelines.ApiActions do
       recorded = recorded_inputs(stored, draft, source, actor, tenant_id)
 
       if Keyword.get(opts, :outcomes_only, false),
-        do: run_outcomes(pipeline, exchange, source, recorded.outer),
+        do: run_outcomes(pipeline, exchange, source, recorded),
         else:
           run_preview(pipeline, exchange, source, actor, tenant_id,
             inputs: preview_inputs(arguments, recorded, actor, tenant_id),
             outer: recorded.outer,
+            outer_vars: recorded.outer_vars,
             marks: recorded.marks
           )
     end
@@ -918,8 +919,11 @@ defmodule ReactiveProxy.Pipelines.ApiActions do
   # A raise is a failed request, not a crashed caller. Its message may
   # quote a recorded value, so the caller gets a fixed text and the log
   # keeps the detail.
-  defp run_outcomes(pipeline, exchange, source, outer) do
-    {:ok, pipeline |> Preview.run(exchange, outer: outer) |> outcomes_only(source)}
+  defp run_outcomes(pipeline, exchange, source, recorded) do
+    {:ok,
+     pipeline
+     |> Preview.run(exchange, outer: recorded.outer, outer_vars: recorded.outer_vars)
+     |> outcomes_only(source)}
   rescue
     error ->
       Logger.error(

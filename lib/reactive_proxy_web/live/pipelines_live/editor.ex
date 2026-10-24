@@ -4169,13 +4169,15 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   end
 
   # The options a preview run takes: the sample, the inputs and the
-  # pipelines outside this one, whose response side runs after its own
-  # (`Preview`'s `:outer`, `PreviewInputs`' `outer`).
+  # pipelines outside this one, whose response side runs after its own,
+  # each with its own recorded variables (`Preview`'s `:outer` and
+  # `:outer_vars`, `PreviewInputs`' `outer` and `outer_vars`).
   defp preview_opts(socket) do
     [
       sample: sample_opts(socket),
       inputs: preview_input_values(socket),
       outer: Map.get(socket.assigns.preview_inputs, :outer, []),
+      outer_vars: Map.get(socket.assigns.preview_inputs, :outer_vars, %{}),
       marks: Map.get(socket.assigns.preview_inputs, :marks, %{})
     ]
   end
