@@ -48,41 +48,45 @@ defmodule ReactiveProxyWeb.ProxyMonitor.Shared.FormatHelpers do
     "#{hours}h #{minutes}m"
   end
 
-  @kb 1024
-  @mb 1024 * 1024
-  @gb 1024 * 1024 * 1024
-
   @doc """
   A byte count in binary units with one decimal: `512 B`, `1.5 KB`,
-  `2.3 MB`, `1.0 GB`. A negative count renders `0 B`. Anything that is
-  not a number renders `blank` (default `-`); pass the placeholder the
-  surrounding view uses for a missing value.
+  `2.3 MB`, `1.0 GB`. A value that rounds up to 1024 of a unit moves to the
+  next one (`1.0 MB`, not `1024.0 KB`). A negative count renders `0 B`.
+  Anything that is not a number renders `blank` (default `-`); pass the
+  placeholder the surrounding view uses for a missing value.
   """
   def format_bytes(bytes, blank \\ "-")
   def format_bytes(bytes, _blank) when is_number(bytes) and bytes < 0, do: "0 B"
-  def format_bytes(bytes, _blank) when is_number(bytes) and bytes < @kb, do: "#{round(bytes)} B"
 
-  def format_bytes(bytes, _blank) when is_number(bytes) and bytes < @mb,
-    do: "#{one_decimal(bytes / @kb)} KB"
+  def format_bytes(bytes, _blank) when is_number(bytes) and round(bytes) < 1024,
+    do: "#{round(bytes)} B"
 
-  def format_bytes(bytes, _blank) when is_number(bytes) and bytes < @gb,
-    do: "#{one_decimal(bytes / @mb)} MB"
+  def format_bytes(bytes, _blank) when is_number(bytes),
+    do: scaled(bytes / 1024, 1024, [" KB", " MB", " GB"])
 
-  def format_bytes(bytes, _blank) when is_number(bytes), do: "#{one_decimal(bytes / @gb)} GB"
   def format_bytes(_bytes, blank), do: blank
 
   @doc """
   A count in short: `842`, `12.3K`, `1.2M`. A float under a thousand keeps
   one decimal; anything that is not a number renders `0`.
   """
-  def format_number(n) when is_number(n) and n >= 1_000_000, do: "#{one_decimal(n / 1_000_000)}M"
-  def format_number(n) when is_number(n) and n >= 1_000, do: "#{one_decimal(n / 1_000)}K"
-  def format_number(n) when is_float(n), do: "#{one_decimal(n)}"
-  def format_number(n) when is_integer(n), do: Integer.to_string(n)
+  def format_number(n) when is_integer(n) and n < 1_000, do: Integer.to_string(n)
+  def format_number(n) when is_integer(n), do: scaled(n / 1_000, 1_000, ["K", "M"])
+  def format_number(n) when is_float(n), do: scaled(n, 1_000, ["", "K", "M"])
   def format_number(_), do: "0"
 
+  # `n` with one decimal in the first unit it stays under `base` in once
+  # rounded, so 1023.96 KB reads 1.0 MB.
+  defp scaled(n, base, [unit | bigger]) do
+    if Float.round(n / 1, 1) < base or bigger == [] do
+      one_decimal(n) <> unit
+    else
+      scaled(n / base, base, bigger)
+    end
+  end
+
   # `Float.round/2` then `to_string/1` writes 1000.0 as "1.0e3".
-  defp one_decimal(n), do: :erlang.float_to_binary(n / 1, decimals: 1)
+  defp one_decimal(n), do: :erlang.float_to_binary(Float.round(n / 1, 1), decimals: 1)
 
   @doc """
   Formats a timestamp for display in a specific timezone.

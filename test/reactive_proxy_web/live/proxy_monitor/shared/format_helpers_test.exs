@@ -16,13 +16,13 @@ defmodule ReactiveProxyWeb.ProxyMonitor.Shared.FormatHelpersTest do
       assert FormatHelpers.format_bytes(-5) == "0 B"
     end
 
-    test "steps through B, KB, MB and GB at each 1024 boundary" do
+    test "steps through B, KB, MB and GB, moving up when rounding reaches 1024" do
       assert FormatHelpers.format_bytes(1023) == "1023 B"
       assert FormatHelpers.format_bytes(1024) == "1.0 KB"
       assert FormatHelpers.format_bytes(1536) == "1.5 KB"
-      assert FormatHelpers.format_bytes(1_048_575) == "1024.0 KB"
+      assert FormatHelpers.format_bytes(1_048_575) == "1.0 MB"
       assert FormatHelpers.format_bytes(1_048_576) == "1.0 MB"
-      assert FormatHelpers.format_bytes(1_073_741_823) == "1024.0 MB"
+      assert FormatHelpers.format_bytes(1_073_741_823) == "1.0 GB"
       assert FormatHelpers.format_bytes(1_073_741_824) == "1.0 GB"
       assert FormatHelpers.format_bytes(5 * 1_073_741_824) == "5.0 GB"
     end
@@ -34,6 +34,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.Shared.FormatHelpersTest do
 
     test "a float under a kilobyte renders whole bytes" do
       assert FormatHelpers.format_bytes(511.6) == "512 B"
+      assert FormatHelpers.format_bytes(1023.6) == "1.0 KB"
     end
   end
 
@@ -46,12 +47,13 @@ defmodule ReactiveProxyWeb.ProxyMonitor.Shared.FormatHelpersTest do
       assert FormatHelpers.format_number(0) == "0"
       assert FormatHelpers.format_number(999) == "999"
       assert FormatHelpers.format_number(2.345) == "2.3"
+      assert FormatHelpers.format_number(999.96) == "1.0K"
     end
 
     test "thousands and millions shorten to K and M" do
       assert FormatHelpers.format_number(1_000) == "1.0K"
       assert FormatHelpers.format_number(12_345) == "12.3K"
-      assert FormatHelpers.format_number(999_999) == "1000.0K"
+      assert FormatHelpers.format_number(999_999) == "1.0M"
       assert FormatHelpers.format_number(1_000_000) == "1.0M"
       assert FormatHelpers.format_number(2_560_000) == "2.6M"
     end
