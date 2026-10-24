@@ -96,6 +96,21 @@ defmodule ReactiveProxy.Testing.DismissedChangesTest do
       refute DismissedChanges.covered?(exchange_fp(%{}, [], [], literal), dismissed)
     end
 
+    test "a header value that is a struct, or not JSON at all, still fingerprints" do
+      at = ~U[2026-10-24 10:00:00Z]
+      as_struct = %{"X-At" => %{change: "changed", old: "x", new: at}}
+      dismissed = [stored(exchange_fp(%{}, [], [], as_struct))]
+
+      assert DismissedChanges.covered?(exchange_fp(%{}, [], [], as_struct), dismissed)
+
+      not_json = %{"X-Ref" => %{change: "changed", old: "x", new: {:tuple, self()}}}
+
+      ExUnit.CaptureLog.capture_log(fn ->
+        assert %{"headers" => %{"x-ref" => hash}} = exchange_fp(%{}, [], [], not_json)
+        assert is_binary(hash)
+      end)
+    end
+
     test "a dismissal against another mock covers nothing" do
       dismissed = [stored(exchange_fp(%{"v" => 2}, ["$.v"], [], %{}, 1))]
       refute DismissedChanges.covered?(exchange_fp(%{"v" => 2}, ["$.v"], [], %{}, 2), dismissed)

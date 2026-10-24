@@ -277,10 +277,30 @@ defmodule ReactiveProxy.Testing.DismissedChanges do
   # 32-bit `phash2`; and it is JSON rather than `term_to_binary/2`, whose
   # encoding OTP only keeps stable within a release, so stored fingerprints
   # survive an upgrade.
-  defp hash(term), do: term |> canonical() |> Jason.encode!() |> sha256()
+  defp hash(term) do
+    case term |> canonical() |> Jason.encode() do
+      {:ok, json} ->
+        sha256(json)
+
+      # Not reachable from decoded JSON and header strings today; a term Jason
+      # cannot encode must not abort the candidate, so it hashes its inspect
+      # form instead (stable for the same term within a release).
+      {:error, error} ->
+        Logger.warning(
+          "Fingerprint value is not JSON-encodable, hashing its inspect form: " <>
+            Exception.message(error)
+        )
+
+        term |> inspect(limit: :infinity, printable_limit: :infinity) |> sha256()
+    end
+  end
 
   defp sha256(bytes),
     do: :sha256 |> :crypto.hash(bytes) |> binary_part(0, 16) |> Base.encode16(case: :lower)
+
+  # A struct is left to its own `Jason.Encoder` (`DateTime`, `Decimal`, ...);
+  # `Enum.map/2` over one would raise.
+  defp canonical(%_{} = struct), do: struct
 
   # Map keys sorted, so equal maps encode equally; wrapped so a map never
   # encodes like the list of its pairs.
