@@ -147,7 +147,7 @@ defmodule ReactiveProxyWeb.Filters.ReactiveFilterActionBar do
             <button
               type="submit"
               class={[
-                "py-2 bg-blue-600 text-white rounded-md hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-500 whitespace-nowrap flex items-center justify-center",
+                "rp-btn rp-btn-primary whitespace-nowrap flex",
                 "phx-click-loading:opacity-75 phx-submit-loading:opacity-75",
                 if(@submit_icon, do: "px-3 sm:px-4 sm:min-w-[120px]", else: "px-4 min-w-[120px]")
               ]}

@@ -37,7 +37,7 @@
                 tenant would silently download the wrong tenant's pipelines. --%>
           <a
             href={~p"/export/pipelines?tenant_id=#{@tenant_id}"}
-            class="inline-flex items-center px-3 py-1.5 text-xs font-medium rounded-md border border-gray-300 dark:border-gray-600 text-gray-700 dark:text-gray-300 bg-white dark:bg-gray-800 hover:bg-gray-50 dark:hover:bg-gray-700"
+            class="rp-btn rp-btn-secondary rp-btn-sm"
           >
             <.icon name="hero-arrow-down-tray" class="w-3.5 h-3.5 mr-1" /> Export
           </a>
@@ -47,7 +47,7 @@
             :if={@can_write_pipelines}
             id="pipelines-import-link"
             navigate={~p"/import"}
-            class="inline-flex items-center px-3 py-1.5 text-xs font-medium rounded-md border border-gray-300 dark:border-gray-600 text-gray-700 dark:text-gray-300 bg-white dark:bg-gray-800 hover:bg-gray-50 dark:hover:bg-gray-700"
+            class="rp-btn rp-btn-secondary rp-btn-sm"
           >
             <.icon name="hero-arrow-up-tray" class="w-3.5 h-3.5 mr-1" /> Import
           </.link>
@@ -153,7 +153,7 @@
               href={editor_path(@current_uri, ~p"/pipelines/new")}
               data-phx-link="patch"
               data-phx-link-state="push"
-              class="inline-flex items-center justify-center min-w-[90px] px-3 py-2 text-sm bg-blue-600 text-white rounded-md whitespace-nowrap hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-500"
+              class="rp-btn rp-btn-primary min-w-[90px] whitespace-nowrap"
             >
               <.icon name="hero-plus" class="w-4 h-4 sm:mr-1" />
               <span class="hidden sm:inline">New Pipeline</span>
@@ -223,7 +223,7 @@
               type="button"
               phx-click="collapse_all_labels_nodes"
               title="Collapse every group in the tree"
-              class="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded-md border border-gray-300 dark:border-gray-600 text-gray-700 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors"
+              class="rp-btn rp-btn-secondary rp-btn-xs gap-1"
             >
               <.icon name="hero-chevron-double-up" class="w-3.5 h-3.5" /> Collapse all
             </button>
@@ -575,7 +575,7 @@
                       data-actions-trigger
                       aria-haspopup="true"
                       aria-expanded="false"
-                      class="inline-flex items-center px-3 py-1.5 text-xs font-medium text-gray-700 dark:text-gray-200 bg-white dark:bg-gray-700 border border-gray-300 dark:border-gray-600 hover:bg-gray-50 dark:hover:bg-gray-600 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500 rounded-md shadow-sm"
+                      class="rp-btn rp-btn-secondary rp-btn-sm"
                     >
                       <.icon name="hero-ellipsis-vertical" class="w-4 h-4" />
                       <span class="ml-1">Actions</span>
@@ -719,7 +719,7 @@
               id="pipeline-editor-save"
               type="submit"
               form="pipeline-editor-form"
-              class="px-4 py-2 text-sm font-medium text-white bg-blue-600 hover:bg-blue-700 rounded-md flex items-center gap-2"
+              class="rp-btn rp-btn-primary flex gap-2"
             >
               Save
             </button>
@@ -780,7 +780,7 @@
                   form="pipeline-editor-form"
                   name="close"
                   value="true"
-                  class="shrink-0 px-4 py-2 text-sm font-medium text-white bg-blue-600 hover:bg-blue-700 rounded-md"
+                  class="rp-btn rp-btn-primary shrink-0"
                 >
                   Save and close
                 </button>
@@ -814,7 +814,7 @@
               id="pipeline-test-run"
               phx-click="run_test"
               phx-target="#pipeline-test"
-              class="px-4 py-2 text-sm font-medium text-white bg-blue-600 hover:bg-blue-700 rounded-md flex items-center gap-2"
+              class="rp-btn rp-btn-primary flex gap-2"
             >
               <.icon name="hero-play" class="w-4 h-4" /> Check match
             </button>

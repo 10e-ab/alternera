@@ -1014,7 +1014,7 @@ defmodule ReactiveProxyWeb.Components.ReactiveDetailsView do
         phx-value-record-id={@record_id}
         phx-value-record-type={@record_type}
         data-no-expand="true"
-        class="inline-flex items-center px-2 py-1 text-xs font-medium text-gray-700 bg-white hover:bg-gray-50 dark:bg-gray-700 dark:text-gray-300 dark:hover:bg-gray-600 border border-gray-300 dark:border-gray-600 rounded shadow-sm transition-colors duration-150"
+        class="rp-btn rp-btn-secondary rp-btn-xs"
         title="Prettify content"
       >
         <.icon name="hero-code-bracket" class="w-3 h-3 mr-1" /> Prettify
@@ -1029,7 +1029,7 @@ defmodule ReactiveProxyWeb.Components.ReactiveDetailsView do
         phx-value-record-id={@record_id}
         phx-value-record-type={@record_type}
         data-no-expand="true"
-        class="inline-flex items-center px-2 py-1 text-xs font-medium text-gray-700 bg-white hover:bg-gray-50 dark:bg-gray-700 dark:text-gray-300 dark:hover:bg-gray-600 border border-gray-300 dark:border-gray-600 rounded shadow-sm transition-colors duration-150"
+        class="rp-btn rp-btn-secondary rp-btn-xs"
         title="Show raw content"
       >
         <.icon name="hero-code-bracket" class="w-3 h-3 mr-1" /> Raw
@@ -1045,7 +1045,7 @@ defmodule ReactiveProxyWeb.Components.ReactiveDetailsView do
         phx-value-record-id={@record_id}
         phx-value-record-type={@record_type}
         data-no-expand="true"
-        class="inline-flex items-center px-2 py-1 text-xs font-medium text-gray-700 bg-white hover:bg-gray-50 dark:bg-gray-700 dark:text-gray-300 dark:hover:bg-gray-600 border border-gray-300 dark:border-gray-600 rounded shadow-sm transition-colors duration-150"
+        class="rp-btn rp-btn-secondary rp-btn-xs"
         title="Expand nested JSON strings"
       >
         <.icon name="hero-arrows-pointing-out" class="w-3 h-3 mr-1" /> Expand nested
@@ -1109,7 +1109,7 @@ defmodule ReactiveProxyWeb.Components.ReactiveDetailsView do
       data-copy-kv={@copy_kv || nil}
       data-no-expand="true"
       class={[
-        "inline-flex items-center p-1 text-gray-500 hover:text-gray-700 dark:text-gray-300 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 rounded transition-colors duration-150",
+        "rp-icon-btn",
         @class
       ]}
       title={@title}
@@ -1654,7 +1654,7 @@ defmodule ReactiveProxyWeb.Components.ReactiveDetailsView do
           phx-hook="CopyContent"
           id={@copy_button_id}
           data-container-id={@container_id}
-          class="inline-flex items-center p-1 text-gray-500 hover:text-gray-700 dark:text-gray-300 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 rounded transition-colors duration-150"
+          class="rp-icon-btn"
           title="Copy body to clipboard"
         >
           <.icon name="hero-clipboard-document" class="w-4 h-4" />
@@ -1755,7 +1755,7 @@ defmodule ReactiveProxyWeb.Components.ReactiveDetailsView do
           phx-value-body-id={@body_id}
           phx-value-record-id={@record_id}
           phx-value-record-type={@record_type}
-          class="inline-flex items-center px-2 py-1 text-xs font-medium text-gray-700 bg-white hover:bg-gray-50 dark:bg-gray-700 dark:text-gray-300 dark:hover:bg-gray-600 border border-gray-300 dark:border-gray-600 rounded shadow-sm transition-colors duration-150"
+          class="rp-btn rp-btn-secondary rp-btn-xs"
           title={"Prettify #{content_type_label(@is_json, @is_xml, @is_html)}"}
         >
           <.icon name="hero-code-bracket" class="w-3 h-3 mr-1" /> Prettify
@@ -1769,7 +1769,7 @@ defmodule ReactiveProxyWeb.Components.ReactiveDetailsView do
           phx-value-body-id={@body_id}
           phx-value-record-id={@record_id}
           phx-value-record-type={@record_type}
-          class="inline-flex items-center px-2 py-1 text-xs font-medium text-gray-700 bg-white hover:bg-gray-50 dark:bg-gray-700 dark:text-gray-300 dark:hover:bg-gray-600 border border-gray-300 dark:border-gray-600 rounded shadow-sm transition-colors duration-150"
+          class="rp-btn rp-btn-secondary rp-btn-xs"
           title={"Show raw #{content_type_label(@is_json, @is_xml, @is_html)}"}
         >
           <.icon name="hero-document-text" class="w-3 h-3 mr-1" /> Raw
@@ -1894,7 +1894,7 @@ defmodule ReactiveProxyWeb.Components.ReactiveDetailsView do
         phx-click="download_body"
         phx-value-record-id={@record_id}
         phx-value-type={@record_type}
-        class="inline-flex items-center text-xs px-2 py-1 bg-blue-500 hover:bg-blue-600 text-white rounded"
+        class="rp-btn rp-btn-primary rp-btn-xs"
       >
         <.icon name="hero-arrow-down-tray" class="w-4 h-4" />
         <span class="hidden sm:inline ml-1">

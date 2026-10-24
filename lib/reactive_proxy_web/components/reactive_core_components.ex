@@ -1267,7 +1267,7 @@ defmodule ReactiveProxyWeb.ReactiveCoreComponents do
           phx-click={@prev_event}
           phx-target={@target}
           phx-value-page={if @use_page_value, do: @prev_page, else: nil}
-          class="px-3 py-1.5 text-xs font-medium rounded-md border border-gray-300 dark:border-gray-600 text-gray-700 dark:text-gray-300 bg-white dark:bg-gray-700 hover:bg-gray-50 dark:hover:bg-gray-600"
+          class="rp-btn rp-btn-secondary rp-btn-sm"
         >
           Previous
         </button>
@@ -1278,7 +1278,7 @@ defmodule ReactiveProxyWeb.ReactiveCoreComponents do
           phx-click={@next_event}
           phx-target={@target}
           phx-value-page={if @use_page_value, do: @next_page, else: nil}
-          class="px-3 py-1.5 text-xs font-medium rounded-md border border-gray-300 dark:border-gray-600 text-gray-700 dark:text-gray-300 bg-white dark:bg-gray-700 hover:bg-gray-50 dark:hover:bg-gray-600"
+          class="rp-btn rp-btn-secondary rp-btn-sm"
         >
           Next
         </button>
@@ -1332,8 +1332,14 @@ defmodule ReactiveProxyWeb.ReactiveCoreComponents do
       ]}
     >
       <div class={@padding_class}>
-        <div class={[@action != [] && "flex items-center justify-between", "mb-4"]}>
-          <div>
+        <%!-- The actions wrap under the title when the row is too narrow
+             for both: a button label does not wrap (`rp-btn`), so without
+             this the description was squeezed to a word a line. --%>
+        <div class={[
+          @action != [] && "flex flex-wrap items-center justify-between gap-x-4 gap-y-2",
+          "mb-4"
+        ]}>
+          <div class={@action != [] && "min-w-0 flex-1 basis-64"}>
             <h2 class="text-lg font-medium text-gray-900 dark:text-white">
               {@title}
             </h2>

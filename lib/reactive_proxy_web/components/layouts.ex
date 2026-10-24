@@ -915,7 +915,7 @@ defmodule ReactiveProxyWeb.Layouts do
       <button
         type="button"
         phx-click={JS.dispatch("rp:reload")}
-        class="ml-auto px-2 py-0.5 rounded border border-gray-300 dark:border-gray-600 font-medium hover:bg-gray-100 dark:hover:bg-gray-800"
+        class="rp-btn rp-btn-secondary rp-btn-xs ml-auto"
       >
         Reload
       </button>

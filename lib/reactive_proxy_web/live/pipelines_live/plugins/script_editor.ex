@@ -642,7 +642,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.ScriptEditor do
               phx-target={@myself}
               data-confirm={generate_confirm(@source, @starter)}
               title="Build a script that returns this step's input body unchanged, from the linked exchange after the earlier steps"
-              class="px-2 py-1 text-xs font-medium text-blue-700 border border-blue-300 rounded hover:bg-blue-50 dark:text-blue-300 dark:border-blue-700 dark:hover:bg-gray-700"
+              class="rp-btn rp-btn-outline rp-btn-xs"
             >
               Generate from step input
             </button>
@@ -703,7 +703,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.ScriptEditor do
                 data-copy-selector={"##{@prefix}-source"}
                 title="Copy the script"
                 aria-label="Copy the script"
-                class="inline-flex items-center p-1 text-gray-500 hover:text-gray-700 dark:text-gray-300 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 rounded transition-colors duration-150"
+                class="rp-icon-btn"
               >
                 <.icon name="hero-clipboard-document" class="w-4 h-4" />
               </button>

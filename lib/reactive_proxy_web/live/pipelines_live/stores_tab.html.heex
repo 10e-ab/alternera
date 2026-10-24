@@ -9,7 +9,7 @@
         id="pipelines-stores-refresh"
         phx-click="refresh"
         phx-target={@myself}
-        class="inline-flex items-center px-3 py-1.5 text-xs font-medium rounded-md border border-gray-300 dark:border-gray-600 text-gray-700 dark:text-gray-300 bg-white dark:bg-gray-800 hover:bg-gray-50 dark:hover:bg-gray-700"
+        class="rp-btn rp-btn-secondary rp-btn-sm"
       >
         <.icon name="hero-arrow-path" class="w-3.5 h-3.5 mr-1" /> Refresh
       </button>
@@ -64,7 +64,7 @@
         id="pipelines-stores-new"
         phx-click="new_store"
         phx-target={@myself}
-        class="inline-flex items-center px-3 py-1.5 text-xs font-medium rounded-md border border-gray-300 dark:border-gray-600 text-gray-700 dark:text-gray-300 bg-white dark:bg-gray-800 hover:bg-gray-50 dark:hover:bg-gray-700"
+        class="rp-btn rp-btn-secondary rp-btn-sm"
       >
         <.icon name="hero-plus" class="w-3.5 h-3.5 mr-1" /> New store
       </button>
@@ -198,14 +198,14 @@
             id="pipelines-store-new-cancel"
             phx-click="cancel_new_store"
             phx-target={@myself}
-            class="px-4 py-2 text-sm font-medium rounded-md border border-gray-300 dark:border-gray-600 text-gray-700 dark:text-gray-300 bg-white dark:bg-gray-800 hover:bg-gray-50 dark:hover:bg-gray-700"
+            class="rp-btn rp-btn-secondary"
           >
             Cancel
           </button>
           <button
             type="submit"
             id="pipelines-store-new-save"
-            class="px-4 py-2 text-sm font-medium text-white bg-indigo-600 rounded-md hover:bg-indigo-700"
+            class="rp-btn rp-btn-primary"
           >
             Create store
           </button>
@@ -353,7 +353,7 @@
             </div>
             <button
               type="submit"
-              class="mb-2 px-3 py-2 text-sm font-medium text-white bg-indigo-600 rounded-md hover:bg-indigo-700"
+              class="rp-btn rp-btn-primary mb-2"
             >
               Look up
             </button>
@@ -577,7 +577,7 @@
               <button
                 type="submit"
                 id="pipelines-store-config-save"
-                class="px-4 py-2 text-sm font-medium text-white bg-indigo-600 rounded-md hover:bg-indigo-700"
+                class="rp-btn rp-btn-primary"
               >
                 Save settings
               </button>

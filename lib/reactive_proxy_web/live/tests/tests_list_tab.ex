@@ -5025,7 +5025,7 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
                     phx-target={@myself}
                     phx-value-candidate-id={candidate.id}
                     phx-value-test-id={@test.id}
-                    class="px-2 py-1 text-xs bg-blue-600 text-white rounded hover:bg-blue-700"
+                    class="rp-btn rp-btn-primary rp-btn-xs"
                   >
                     Review
                   </button>
@@ -5228,7 +5228,7 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
                 phx-target={@myself}
                 phx-value-candidate-id={candidate.id}
                 phx-value-test-id={@test.id}
-                class="flex-shrink-0 px-2 py-1 text-xs border border-gray-300 dark:border-gray-600 rounded text-gray-700 dark:text-gray-200 hover:bg-gray-50 dark:hover:bg-gray-700"
+                class="rp-btn rp-btn-secondary rp-btn-xs flex-shrink-0"
               >
                 Restore
               </button>
@@ -6716,7 +6716,7 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
             phx-click="decline_review_proposal"
             phx-target={@myself}
             phx-value-item={@proposal.item}
-            class="px-3 py-1.5 text-xs font-medium rounded border border-gray-300 dark:border-gray-600 text-gray-700 dark:text-gray-200 bg-white dark:bg-gray-800 hover:bg-gray-100 dark:hover:bg-gray-700"
+            class="rp-btn rp-btn-secondary rp-btn-sm"
           >
             Decline
           </button>

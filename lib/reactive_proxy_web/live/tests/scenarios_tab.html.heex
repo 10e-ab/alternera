@@ -63,7 +63,7 @@
         type="button"
         phx-click="new_scenario"
         phx-target={@myself}
-        class="h-[38px] px-4 inline-flex items-center bg-blue-600 text-white text-sm rounded-md hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-500"
+        class="rp-btn rp-btn-primary h-[38px]"
       >
         <.icon name="hero-plus" class="w-4 h-4 mr-1" /> New Scenario
       </button>
@@ -127,7 +127,7 @@
                   type="button"
                   phx-click="new_scenario"
                   phx-target={@myself}
-                  class="mt-4 px-4 py-2 bg-blue-600 text-white rounded-md hover:bg-blue-700"
+                  class="rp-btn rp-btn-primary mt-4"
                 >
                   Create Scenario
                 </button>
@@ -364,7 +364,7 @@
                             phx-click="show_execution_details"
                             phx-target={@myself}
                             phx-value-execution-id={execution.id}
-                            class="w-full flex items-center justify-between p-2 bg-white dark:bg-gray-700 rounded-md border border-gray-200 dark:border-gray-600 hover:border-blue-400 dark:hover:border-blue-500 hover:bg-blue-50 dark:hover:bg-blue-900/20 transition-colors cursor-pointer text-left"
+                            class="rp-btn rp-btn-secondary w-full flex justify-between p-2 cursor-pointer text-left"
                           >
                             <div class="flex items-center gap-3">
                               <span class={[
@@ -785,7 +785,7 @@
               type="button"
               phx-click="add_step"
               phx-target={@myself}
-              class="px-3 py-1 text-sm bg-blue-600 text-white rounded hover:bg-blue-700"
+              class="rp-btn rp-btn-primary rp-btn-sm text-sm"
             >
               + Add Step
             </button>

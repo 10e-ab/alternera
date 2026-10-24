@@ -9,7 +9,7 @@
         phx-target={@myself}
         data-palette-section="Actions"
         data-palette-action
-        class="inline-flex items-center whitespace-nowrap px-4 py-2 border border-transparent text-sm font-medium rounded-md shadow-sm text-white bg-blue-600 hover:bg-blue-700"
+        class="rp-btn rp-btn-primary whitespace-nowrap"
       >
         Generate New
       </button>
@@ -18,7 +18,7 @@
         phx-target={@myself}
         data-palette-section="Actions"
         data-palette-action
-        class="inline-flex items-center whitespace-nowrap px-4 py-2 border border-gray-300 text-sm font-medium rounded-md text-gray-700 bg-white hover:bg-gray-50 dark:bg-gray-700 dark:text-gray-200 dark:border-gray-600"
+        class="rp-btn rp-btn-secondary whitespace-nowrap"
       >
         Upload Existing
       </button>
@@ -159,7 +159,7 @@
             href={
               ~p"/api/certificates/tenant/#{@tenant.id}/cert/#{@selected_domain_cert_id}/bundle"
             }
-            class="inline-flex items-center whitespace-nowrap px-4 py-2 border border-gray-300 text-sm font-medium rounded-md text-gray-700 bg-white hover:bg-gray-50 dark:bg-gray-600 dark:text-gray-200 dark:border-gray-500 dark:hover:bg-gray-500"
+            class="rp-btn rp-btn-secondary whitespace-nowrap"
           >
             <.icon name="hero-arrow-down-tray" class="w-4 h-4 mr-1" /> Download Bundle
           </.link>
@@ -168,7 +168,7 @@
             phx-target={@myself}
             data-palette-section="Actions"
             data-palette-action
-            class="inline-flex items-center whitespace-nowrap px-4 py-2 border border-transparent text-sm font-medium rounded-md shadow-sm text-white bg-blue-600 hover:bg-blue-700"
+            class="rp-btn rp-btn-primary whitespace-nowrap"
           >
             Generate Domain Cert
           </button>
@@ -212,13 +212,13 @@
                 type="button"
                 phx-click="hide_domain_cert_form"
                 phx-target={@myself}
-                class="px-4 py-2 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-md hover:bg-gray-50 dark:bg-gray-800 dark:text-gray-300 dark:border-gray-600"
+                class="rp-btn rp-btn-secondary"
               >
                 Cancel
               </button>
               <button
                 type="submit"
-                class="px-4 py-2 text-sm font-medium text-white bg-blue-600 rounded-md hover:bg-blue-700"
+                class="rp-btn rp-btn-primary"
               >
                 Generate
               </button>
@@ -434,7 +434,7 @@
       <button
         type="submit"
         form="generate-cert-form"
-        class="px-4 py-2 text-sm font-medium text-white bg-blue-600 rounded-md hover:bg-blue-700"
+        class="rp-btn rp-btn-primary"
       >
         Generate Certificate
       </button>
@@ -442,7 +442,7 @@
         type="button"
         phx-click="hide_generate_cert_form"
         phx-target={@myself}
-        class="px-4 py-2 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-md hover:bg-gray-50 dark:bg-gray-800 dark:text-gray-300 dark:border-gray-600"
+        class="rp-btn rp-btn-secondary"
       >
         Cancel
       </button>
@@ -531,7 +531,7 @@
       <button
         type="submit"
         form="upload-cert-form"
-        class="px-4 py-2 text-sm font-medium text-white bg-blue-600 rounded-md hover:bg-blue-700"
+        class="rp-btn rp-btn-primary"
       >
         Upload Certificate
       </button>
@@ -539,7 +539,7 @@
         type="button"
         phx-click="hide_upload_cert_form"
         phx-target={@myself}
-        class="px-4 py-2 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-md hover:bg-gray-50 dark:bg-gray-800 dark:text-gray-300 dark:border-gray-600"
+        class="rp-btn rp-btn-secondary"
       >
         Cancel
       </button>
@@ -635,7 +635,7 @@
         :if={@selected_certificate}
         phx-click="close_cert_details"
         phx-target={@myself}
-        class="px-4 py-2 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-md hover:bg-gray-50 dark:bg-gray-800 dark:text-gray-300 dark:border-gray-600"
+        class="rp-btn rp-btn-secondary"
       >
         Close
       </button>

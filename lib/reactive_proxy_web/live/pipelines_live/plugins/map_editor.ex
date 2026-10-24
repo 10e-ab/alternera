@@ -577,7 +577,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.MapEditor do
             id={"#{@prefix}-paste-apply"}
             phx-click="paste"
             phx-target={@myself}
-            class="px-3 py-1 text-xs font-medium text-white bg-blue-600 rounded hover:bg-blue-700 disabled:opacity-50"
+            class="rp-btn rp-btn-primary rp-btn-sm"
           >
             Append rows
           </button>

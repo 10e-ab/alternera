@@ -608,7 +608,7 @@ defmodule ReactiveProxyWeb.Components.AdvancedSearch do
         phx-value-filter-key={if @key, do: @key, else: ""}
         phx-value-filter-value={@value}
         phx-value-operator={@include_op}
-        class="inline-flex items-center p-1 text-gray-700 hover:text-gray-900 dark:text-gray-300 dark:hover:text-gray-100 hover:bg-gray-100 dark:hover:bg-gray-700 rounded transition-colors duration-150"
+        class="rp-icon-btn"
         title={"Include: add filter for this #{@field}"}
       >
         <.icon name="hero-magnifying-glass-plus" class="w-4 h-4" />
@@ -620,7 +620,7 @@ defmodule ReactiveProxyWeb.Components.AdvancedSearch do
         phx-value-filter-key={if @key, do: @key, else: ""}
         phx-value-filter-value={@value}
         phx-value-operator={@exclude_op}
-        class="inline-flex items-center p-1 text-gray-700 hover:text-gray-900 dark:text-gray-300 dark:hover:text-gray-100 hover:bg-gray-100 dark:hover:bg-gray-700 rounded transition-colors duration-150"
+        class="rp-icon-btn"
         title={"Exclude: add NOT filter for this #{@field}"}
       >
         <.icon name="hero-magnifying-glass-minus" class="w-4 h-4" />

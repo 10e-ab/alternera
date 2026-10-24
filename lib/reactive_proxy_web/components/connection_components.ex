@@ -559,7 +559,7 @@ defmodule ReactiveProxyWeb.Components.ConnectionComponents do
         <.link
           navigate={SpanLink.path("http", "connection_id", @conn.id, @conn, @timezone)}
           id={"conn-http-link-#{@conn.id}"}
-          class="inline-flex items-center px-3 py-1.5 text-xs font-medium text-white rounded-md shadow-sm bg-blue-600 hover:bg-blue-700"
+          class="rp-btn rp-btn-primary rp-btn-sm"
         >
           <.icon name="hero-document-text" class="w-4 h-4 mr-1" /> HTTP Traffic
         </.link>
@@ -575,7 +575,7 @@ defmodule ReactiveProxyWeb.Components.ConnectionComponents do
         <.link
           navigate={SpanLink.path("ssl_errors", "inbound_connection_id", @conn.id, @conn, @timezone)}
           id={"conn-ssl-link-#{@conn.id}"}
-          class="inline-flex items-center px-3 py-1.5 text-xs font-medium text-white rounded-md shadow-sm bg-red-600 hover:bg-red-700"
+          class="rp-btn rp-btn-danger rp-btn-sm"
         >
           <.icon name="hero-shield-exclamation" class="w-4 h-4 mr-1" /> SSL Errors
         </.link>
@@ -591,7 +591,7 @@ defmodule ReactiveProxyWeb.Components.ConnectionComponents do
           phx-value-connection-id={@conn.id}
           phx-value-type="inbound"
           phx-value-tab="http"
-          class="inline-flex items-center px-3 py-1.5 text-xs font-medium text-white bg-blue-600 hover:bg-blue-700 rounded-md shadow-sm"
+          class="rp-btn rp-btn-primary rp-btn-sm"
           data-no-expand="true"
         >
           <.icon name="hero-document-text" class="w-4 h-4 mr-1" /> HTTP Traffic
@@ -615,7 +615,7 @@ defmodule ReactiveProxyWeb.Components.ConnectionComponents do
           phx-value-connection-id={@conn.id}
           phx-value-type="inbound"
           phx-value-tab="ssl_errors"
-          class="inline-flex items-center px-3 py-1.5 text-xs font-medium text-white bg-red-600 hover:bg-red-700 rounded-md shadow-sm"
+          class="rp-btn rp-btn-danger rp-btn-sm"
           data-no-expand="true"
         >
           <.icon name="hero-shield-exclamation" class="w-4 h-4 mr-1" /> SSL Errors
@@ -799,7 +799,7 @@ defmodule ReactiveProxyWeb.Components.ConnectionComponents do
         <.link
           navigate={SpanLink.path("http", "connection_id", @conn.id, @conn, @timezone)}
           id={"conn-http-link-#{@conn.id}"}
-          class="inline-flex items-center px-3 py-1.5 text-xs font-medium text-white rounded-md shadow-sm bg-blue-600 hover:bg-blue-700"
+          class="rp-btn rp-btn-primary rp-btn-sm"
         >
           <.icon name="hero-document-text" class="w-4 h-4 mr-1" /> HTTP Traffic
         </.link>
@@ -812,7 +812,7 @@ defmodule ReactiveProxyWeb.Components.ConnectionComponents do
           phx-value-connection-id={@conn.id}
           phx-value-type="outbound"
           phx-value-tab="http"
-          class="inline-flex items-center px-3 py-1.5 text-xs font-medium text-white bg-blue-600 hover:bg-blue-700 rounded-md shadow-sm"
+          class="rp-btn rp-btn-primary rp-btn-sm"
           data-no-expand="true"
         >
           <.icon name="hero-document-text" class="w-4 h-4 mr-1" /> HTTP Traffic

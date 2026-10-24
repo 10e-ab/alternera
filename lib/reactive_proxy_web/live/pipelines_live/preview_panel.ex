@@ -337,7 +337,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
             :if={is_nil(@copy_at)}
             id="pipeline-preview-view-exchange"
             navigate={"/search?exchange_id=#{@exchange_id}"}
-            class="inline-flex items-center px-2 py-1 text-xs font-medium text-blue-600 hover:text-blue-800 dark:text-blue-400 dark:hover:text-blue-300 border border-blue-300 dark:border-blue-600 rounded-md hover:bg-blue-50 dark:hover:bg-blue-900/20"
+            class="rp-btn rp-btn-outline rp-btn-xs"
           >
             <.icon name="hero-arrow-top-right-on-square" class="w-3.5 h-3.5 mr-1" /> View Exchange
           </.link>

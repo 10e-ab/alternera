@@ -81,7 +81,7 @@
           <button
             phx-click="delete_user"
             data-confirm="Are you sure you want to delete this user? This action cannot be undone."
-            class="px-3 sm:px-4 py-2 text-sm font-medium text-white bg-red-600 hover:bg-red-700 rounded-md flex items-center gap-2 whitespace-nowrap"
+            class="rp-btn rp-btn-danger sm:px-4 flex gap-2 whitespace-nowrap"
           >
             <.icon name="hero-trash" class="w-4 h-4" />
             <span class="hidden sm:inline">Delete User</span>
@@ -233,13 +233,13 @@
               <button
                 type="button"
                 phx-click="cancel_edit"
-                class="px-4 py-2 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-md hover:bg-gray-50 dark:bg-gray-800 dark:text-gray-300 dark:border-gray-600"
+                class="rp-btn rp-btn-secondary"
               >
                 Cancel
               </button>
               <button
                 type="submit"
-                class="px-4 py-2 text-sm font-medium text-white bg-indigo-600 rounded-md hover:bg-indigo-700"
+                class="rp-btn rp-btn-primary"
               >
                 Save
               </button>
@@ -356,7 +356,7 @@
                 <button
                   id="resend-confirmation-button"
                   phx-click="resend_confirmation"
-                  class="px-4 py-2 text-sm font-medium text-blue-700 bg-blue-50 border border-blue-300 rounded-md hover:bg-blue-100 dark:bg-blue-900/20 dark:text-blue-300 dark:border-blue-700 flex items-center gap-2"
+                  class="rp-btn rp-btn-outline flex gap-2"
                 >
                   <.icon name="hero-envelope" class="w-4 h-4" /> Resend Confirmation Email
                 </button>
@@ -368,7 +368,7 @@
                 :if={set_password_allowed?(@current_user, @user)}
                 id="set-password-button"
                 phx-click="show_set_password_modal"
-                class="px-4 py-2 text-sm font-medium text-gray-700 bg-gray-50 border border-gray-300 rounded-md hover:bg-gray-100 dark:bg-gray-900/20 dark:text-gray-300 dark:border-gray-600 flex items-center gap-2"
+                class="rp-btn rp-btn-secondary flex gap-2"
               >
                 <.icon name="hero-lock-closed" class="w-4 h-4" /> Set Password
               </button>
@@ -378,7 +378,7 @@
               <button
                 :if={@email_enabled or not ReactiveProxy.Licensing.feature_enabled?(:multi_user)}
                 phx-click="send_password_reset"
-                class="px-4 py-2 text-sm font-medium text-gray-700 bg-gray-50 border border-gray-300 rounded-md hover:bg-gray-100 dark:bg-gray-900/20 dark:text-gray-300 dark:border-gray-600 flex items-center gap-2"
+                class="rp-btn rp-btn-secondary flex gap-2"
               >
                 <.icon name="hero-key" class="w-4 h-4" /> Send Password Reset
               </button>

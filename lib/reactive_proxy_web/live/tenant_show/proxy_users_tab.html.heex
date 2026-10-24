@@ -573,7 +573,7 @@
       <button
         type="submit"
         form="create-proxy-user-form"
-        class="px-4 py-2 text-sm font-medium text-white bg-indigo-600 rounded-md hover:bg-indigo-700"
+        class="rp-btn rp-btn-primary"
       >
         Create Proxy User
       </button>
@@ -581,7 +581,7 @@
         type="button"
         phx-click="hide_create_proxy_user_modal"
         phx-target={@myself}
-        class="inline-flex items-center px-4 py-2 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-md hover:bg-gray-50 dark:bg-gray-800 dark:text-gray-300 dark:border-gray-600"
+        class="rp-btn rp-btn-secondary"
       >
         Cancel
       </button>
@@ -672,7 +672,7 @@
         :if={@editing_proxy_user}
         type="submit"
         form="edit-proxy-user-form"
-        class="px-4 py-2 text-sm font-medium text-white bg-indigo-600 rounded-md hover:bg-indigo-700"
+        class="rp-btn rp-btn-primary"
       >
         Save Changes
       </button>
@@ -681,7 +681,7 @@
         type="button"
         phx-click="hide_edit_proxy_user_modal"
         phx-target={@myself}
-        class="inline-flex items-center px-4 py-2 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-md hover:bg-gray-50 dark:bg-gray-800 dark:text-gray-300 dark:border-gray-600"
+        class="rp-btn rp-btn-secondary"
       >
         Cancel
       </button>
@@ -736,7 +736,7 @@
               type="submit"
               data-palette-section="Actions"
               data-palette-action
-              class="px-4 py-2 bg-blue-600 text-white rounded-md hover:bg-blue-700"
+              class="rp-btn rp-btn-primary"
             >
               Add IP
             </button>
@@ -832,7 +832,7 @@
         type="button"
         phx-click="close_ip_management"
         phx-target={@myself}
-        class="inline-flex items-center px-4 py-2 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-md hover:bg-gray-50 dark:bg-gray-800 dark:text-gray-300 dark:border-gray-600"
+        class="rp-btn rp-btn-secondary"
       >
         Close
       </button>

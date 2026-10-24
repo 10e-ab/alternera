@@ -61,7 +61,7 @@
           id="tenant-system-settings-link"
           navigate={~p"/admin?admin_tab=system"}
           title="Installation-wide settings, including the assistant's backends"
-          class="px-3 sm:px-4 py-2 text-sm font-medium text-gray-700 bg-white border border-gray-300 hover:bg-gray-50 dark:bg-gray-800 dark:text-gray-300 dark:border-gray-600 dark:hover:bg-gray-700 rounded-md flex items-center gap-2 whitespace-nowrap"
+          class="rp-btn rp-btn-secondary sm:px-4 flex gap-2 whitespace-nowrap"
         >
           <.icon name="hero-cog-8-tooth" class="w-4 h-4" />
           <span>System settings</span>
@@ -103,7 +103,7 @@
           <button
             phx-click="delete_tenant"
             data-confirm="Delete this tenant? It must be disabled and emptied first (other members, environments, variables, tests, pipelines, saved searches, auth profiles, API keys, certificates, reverse sites). Its proxy users and ALL recorded traffic are deleted with it. This cannot be undone."
-            class="px-3 sm:px-4 py-2 text-sm font-medium text-white bg-red-600 hover:bg-red-700 rounded-md flex items-center gap-2 whitespace-nowrap"
+            class="rp-btn rp-btn-danger sm:px-4 flex gap-2 whitespace-nowrap"
           >
             <.icon name="hero-trash" class="w-4 h-4" />
             <span class="hidden sm:inline">Delete Tenant</span>

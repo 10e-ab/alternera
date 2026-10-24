@@ -607,7 +607,7 @@ defmodule ReactiveProxyWeb.Components.AssistantSidebar do
               id="assistant-conversations-toggle"
               phx-click="toggle_list"
               phx-target={@myself}
-              class="p-1.5 rounded-md text-gray-500 hover:text-gray-800 hover:bg-gray-100 dark:text-gray-400 dark:hover:text-white dark:hover:bg-gray-800"
+              class="rp-icon-btn p-1.5 rounded-md dark:hover:text-white dark:hover:bg-gray-800"
               title="Conversations"
               aria-label="Conversations"
               aria-expanded={to_string(@show_list?)}
@@ -619,7 +619,7 @@ defmodule ReactiveProxyWeb.Components.AssistantSidebar do
               id="assistant-new-conversation"
               phx-click="new_conversation"
               phx-target={@myself}
-              class="p-1.5 rounded-md text-gray-500 hover:text-gray-800 hover:bg-gray-100 dark:text-gray-400 dark:hover:text-white dark:hover:bg-gray-800"
+              class="rp-icon-btn p-1.5 rounded-md dark:hover:text-white dark:hover:bg-gray-800"
               title="New conversation"
               aria-label="New conversation"
             >
@@ -629,7 +629,7 @@ defmodule ReactiveProxyWeb.Components.AssistantSidebar do
               type="button"
               id="assistant-close"
               phx-click="assistant_toggle"
-              class="p-1.5 rounded-md text-gray-500 hover:text-gray-800 hover:bg-gray-100 dark:text-gray-400 dark:hover:text-white dark:hover:bg-gray-800"
+              class="rp-icon-btn p-1.5 rounded-md dark:hover:text-white dark:hover:bg-gray-800"
               title="Close the assistant"
               aria-label="Close the assistant"
             >

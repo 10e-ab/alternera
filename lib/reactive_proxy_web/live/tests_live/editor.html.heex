@@ -25,7 +25,7 @@
       id="editing-start-editing"
       phx-click="editing_start_editing"
       phx-target={@myself}
-      class="mt-2 px-3 py-1 text-sm font-medium rounded-md bg-blue-600 hover:bg-blue-700 text-white"
+      class="rp-btn rp-btn-primary rp-btn-sm text-sm mt-2"
     >
       Start editing
     </button>
@@ -76,7 +76,7 @@
         phx-click="editing_confirm_resolve"
         phx-value-choice="overwrite"
         phx-target={@myself}
-        class="px-3 py-1 text-sm font-medium rounded-md bg-amber-600 hover:bg-amber-700 text-white"
+        class="rp-btn rp-btn-warning rp-btn-sm text-sm"
       >
         Overwrite
       </button>
@@ -120,7 +120,7 @@
         id="editing-overwrite-confirm"
         phx-click="editing_overwrite"
         phx-target={@myself}
-        class="shrink-0 px-3 py-1 text-sm font-medium rounded-md bg-amber-600 hover:bg-amber-700 text-white"
+        class="rp-btn rp-btn-warning rp-btn-sm text-sm shrink-0"
       >
         Yes, overwrite
       </button>

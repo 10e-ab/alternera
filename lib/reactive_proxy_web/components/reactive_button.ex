@@ -3,7 +3,9 @@ defmodule ReactiveProxyWeb.ReactiveButton do
   Reusable button component for forms and actions.
 
   Provides consistent styling for primary, secondary, and action buttons with
-  support for icons, different variants, and disabled states.
+  support for icons, different variants, and disabled states. The look is
+  the `rp-btn` class family in `assets/css/app.css`, which a hand-written
+  `<button>` or a link styled as one uses too.
 
   ## Examples
 
@@ -50,7 +52,10 @@ defmodule ReactiveProxyWeb.ReactiveButton do
     default: "primary",
     doc: "Button variant: primary, secondary, success, danger, warning, outline"
 
-  attr :size, :string, default: "medium", doc: "Button size: sm, small, medium, large"
+  attr :size, :string,
+    default: "medium",
+    doc: "Button size: xs, sm (or small), medium; large is medium"
+
   attr :disabled, :boolean, default: false, doc: "Whether button is disabled"
   attr :form, :string, default: nil, doc: "Form ID for submit buttons (optional)"
   attr :class, :string, default: "", doc: "Additional CSS classes"
@@ -63,14 +68,7 @@ defmodule ReactiveProxyWeb.ReactiveButton do
       type={@type}
       form={@form}
       disabled={@disabled}
-      class={[
-        "inline-flex items-center justify-center font-medium rounded-md transition-colors",
-        "focus:outline-none focus:ring-2 focus:ring-offset-2",
-        "disabled:opacity-50 disabled:cursor-not-allowed",
-        size_classes(@size),
-        variant_classes(@variant),
-        @class
-      ]}
+      class={["rp-btn", variant_class(@variant), size_class(@size), @class]}
       {@rest}
     >
       {render_slot(@inner_block)}
@@ -78,37 +76,15 @@ defmodule ReactiveProxyWeb.ReactiveButton do
     """
   end
 
-  defp size_classes("sm"), do: "px-3 py-1.5 text-sm"
-  defp size_classes("small"), do: "px-3 py-1.5 text-sm"
-  defp size_classes("medium"), do: "px-4 py-2 text-sm"
-  defp size_classes("large"), do: "px-6 py-3 text-base"
-  defp size_classes(_), do: "px-4 py-2 text-sm"
+  # The `rp-btn` classes in assets/css/app.css. They sit in Tailwind's
+  # components layer, so a utility in `class` always wins over them.
+  defp size_class("xs"), do: "rp-btn-xs"
+  defp size_class(size) when size in ["sm", "small"], do: "rp-btn-sm"
+  defp size_class(_medium), do: nil
 
-  defp variant_classes("primary") do
-    "bg-blue-600 text-white hover:bg-blue-700 focus:ring-blue-500"
-  end
+  defp variant_class(variant)
+       when variant in ~w(secondary danger success warning outline),
+       do: "rp-btn-#{variant}"
 
-  defp variant_classes("secondary") do
-    "bg-white text-gray-700 border border-gray-300 hover:bg-gray-50 focus:ring-indigo-500 dark:bg-gray-700 dark:text-gray-300 dark:border-gray-600 dark:hover:bg-gray-600"
-  end
-
-  defp variant_classes("success") do
-    "bg-green-700 text-white hover:bg-green-800 focus:ring-green-500"
-  end
-
-  defp variant_classes("danger") do
-    "bg-red-600 text-white hover:bg-red-700 focus:ring-red-500"
-  end
-
-  defp variant_classes("warning") do
-    "bg-orange-700 text-white hover:bg-orange-800 focus:ring-orange-500"
-  end
-
-  defp variant_classes("outline") do
-    "bg-white text-blue-700 border border-blue-300 hover:bg-blue-50 focus:ring-blue-500 dark:bg-gray-800 dark:text-blue-300 dark:border-blue-700 dark:hover:bg-blue-900/30"
-  end
-
-  defp variant_classes(_) do
-    "bg-blue-600 text-white hover:bg-blue-700 focus:ring-blue-500"
-  end
+  defp variant_class(_primary), do: "rp-btn-primary"
 end

@@ -4,19 +4,19 @@
     <a
       href={"/export/all?tenant_id=#{@tenant.id}"}
       title="Download everything for this tenant — tests, pipelines, and settings — as a ZIP archive. Use Export Settings for settings only."
-      class="inline-flex items-center px-3 py-1.5 text-xs font-medium rounded-md border border-gray-300 dark:border-gray-600 text-gray-700 dark:text-gray-300 bg-white dark:bg-gray-800 hover:bg-gray-50 dark:hover:bg-gray-700"
+      class="rp-btn rp-btn-secondary rp-btn-sm"
     >
       <.icon name="hero-arrow-down-tray" class="w-3.5 h-3.5 mr-1" /> Export All
     </a>
     <a
       href={"/export/settings?tenant_id=#{@tenant.id}"}
-      class="inline-flex items-center px-3 py-1.5 text-xs font-medium rounded-md border border-gray-300 dark:border-gray-600 text-gray-700 dark:text-gray-300 bg-white dark:bg-gray-800 hover:bg-gray-50 dark:hover:bg-gray-700"
+      class="rp-btn rp-btn-secondary rp-btn-sm"
     >
       <.icon name="hero-arrow-down-tray" class="w-3.5 h-3.5 mr-1" /> Export Settings
     </a>
     <.link
       navigate={~p"/import?tenant_id=#{@tenant.id}"}
-      class="inline-flex items-center px-3 py-1.5 text-xs font-medium rounded-md border border-gray-300 dark:border-gray-600 text-gray-700 dark:text-gray-300 bg-white dark:bg-gray-800 hover:bg-gray-50 dark:hover:bg-gray-700"
+      class="rp-btn rp-btn-secondary rp-btn-sm"
     >
       <.icon name="hero-arrow-up-tray" class="w-3.5 h-3.5 mr-1" /> Import
     </.link>
@@ -110,13 +110,13 @@
               type="button"
               phx-click="cancel_edit"
               phx-target={@myself}
-              class="px-4 py-2 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-md hover:bg-gray-50 dark:bg-gray-800 dark:text-gray-300 dark:border-gray-600"
+              class="rp-btn rp-btn-secondary"
             >
               Cancel
             </button>
             <button
               type="submit"
-              class="px-4 py-2 text-sm font-medium text-white bg-indigo-600 rounded-md hover:bg-indigo-700"
+              class="rp-btn rp-btn-primary"
             >
               Save
             </button>
@@ -337,7 +337,7 @@
                 phx-click="load_defaults"
                 phx-target={@myself}
                 phx-value-section="masking"
-                class="px-4 py-2 text-sm font-medium text-blue-700 bg-blue-50 border border-blue-300 rounded-md hover:bg-blue-100 dark:bg-blue-900/20 dark:text-blue-300 dark:border-blue-700 dark:hover:bg-blue-900/30"
+                class="rp-btn rp-btn-outline"
               >
                 Load Defaults
               </button>
@@ -346,13 +346,13 @@
                   type="button"
                   phx-click="cancel_edit"
                   phx-target={@myself}
-                  class="px-4 py-2 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-md hover:bg-gray-50 dark:bg-gray-800 dark:text-gray-300 dark:border-gray-600"
+                  class="rp-btn rp-btn-secondary"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
-                  class="px-4 py-2 text-sm font-medium text-white bg-indigo-600 rounded-md hover:bg-indigo-700"
+                  class="rp-btn rp-btn-primary"
                 >
                   Save
                 </button>
@@ -629,13 +629,13 @@
                   type="button"
                   phx-click="cancel_edit"
                   phx-target={@myself}
-                  class="px-4 py-2 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-md hover:bg-gray-50 dark:bg-gray-800 dark:text-gray-300 dark:border-gray-600"
+                  class="rp-btn rp-btn-secondary"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
-                  class="px-4 py-2 text-sm font-medium text-white bg-indigo-600 rounded-md hover:bg-indigo-700"
+                  class="rp-btn rp-btn-primary"
                 >
                   Save
                 </button>
@@ -1562,13 +1562,13 @@
                 type="button"
                 phx-click="cancel_edit"
                 phx-target={@myself}
-                class="px-4 py-2 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-md hover:bg-gray-50 dark:bg-gray-800 dark:text-gray-300 dark:border-gray-600"
+                class="rp-btn rp-btn-secondary"
               >
                 Cancel
               </button>
               <button
                 type="submit"
-                class="px-4 py-2 text-sm font-medium text-white bg-indigo-600 rounded-md hover:bg-indigo-700"
+                class="rp-btn rp-btn-primary"
               >
                 Save
               </button>
@@ -1656,7 +1656,7 @@
                 phx-target={@myself}
                 phx-value-feature="protocol_bridging"
                 data-confirm="Reset the protocol bridging policy of this tenant to its default? All bridging is allowed again and the explicit bridge list is cleared. The policy cannot be set again unless licensing covers protocol bridging."
-                class="mt-2 px-3 py-1.5 text-sm font-medium text-white bg-amber-600 rounded-md hover:bg-amber-700"
+                class="rp-btn rp-btn-warning rp-btn-sm text-sm mt-2"
               >
                 Reset bridging policy
               </button>
@@ -1928,13 +1928,13 @@
                 type="button"
                 phx-click="cancel_edit"
                 phx-target={@myself}
-                class="px-4 py-2 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-md hover:bg-gray-50 dark:bg-gray-800 dark:text-gray-300 dark:border-gray-600"
+                class="rp-btn rp-btn-secondary"
               >
                 Cancel
               </button>
               <button
                 type="submit"
-                class="px-4 py-2 text-sm font-medium text-white bg-indigo-600 rounded-md hover:bg-indigo-700"
+                class="rp-btn rp-btn-primary"
               >
                 Save
               </button>
@@ -2021,7 +2021,7 @@
           phx-target={@myself}
           phx-value-feature="rate_limiting"
           data-confirm="Reset every rate-limit setting of this tenant to its default? Rate limiting is turned off and the stored limits are removed. They cannot be set again unless licensing covers rate limiting."
-          class="mt-2 px-3 py-1.5 text-sm font-medium text-white bg-amber-600 rounded-md hover:bg-amber-700"
+          class="rp-btn rp-btn-warning rp-btn-sm text-sm mt-2"
         >
           Reset to defaults
         </button>
@@ -2285,13 +2285,13 @@
                 type="button"
                 phx-click="cancel_edit"
                 phx-target={@myself}
-                class="px-4 py-2 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-md hover:bg-gray-50 dark:bg-gray-800 dark:text-gray-300 dark:border-gray-600"
+                class="rp-btn rp-btn-secondary"
               >
                 Cancel
               </button>
               <button
                 type="submit"
-                class="px-4 py-2 text-sm font-medium text-white bg-indigo-600 rounded-md hover:bg-indigo-700"
+                class="rp-btn rp-btn-primary"
               >
                 Save
               </button>
@@ -2698,13 +2698,13 @@
                 type="button"
                 phx-click="cancel_edit"
                 phx-target={@myself}
-                class="px-4 py-2 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-md hover:bg-gray-50 dark:bg-gray-800 dark:text-gray-300 dark:border-gray-600"
+                class="rp-btn rp-btn-secondary"
               >
                 Cancel
               </button>
               <button
                 type="submit"
-                class="px-4 py-2 text-sm font-medium text-white bg-indigo-600 rounded-md hover:bg-indigo-700"
+                class="rp-btn rp-btn-primary"
               >
                 Save
               </button>
@@ -2950,13 +2950,13 @@
                 type="button"
                 phx-click="cancel_edit"
                 phx-target={@myself}
-                class="px-4 py-2 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-md hover:bg-gray-50 dark:bg-gray-800 dark:text-gray-300 dark:border-gray-600"
+                class="rp-btn rp-btn-secondary"
               >
                 Cancel
               </button>
               <button
                 type="submit"
-                class="px-4 py-2 text-sm font-medium text-white bg-indigo-600 rounded-md hover:bg-indigo-700"
+                class="rp-btn rp-btn-primary"
               >
                 Save
               </button>
@@ -3097,13 +3097,13 @@
                 type="button"
                 phx-click="cancel_edit"
                 phx-target={@myself}
-                class="px-4 py-2 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-md hover:bg-gray-50 dark:bg-gray-800 dark:text-gray-300 dark:border-gray-600"
+                class="rp-btn rp-btn-secondary"
               >
                 Cancel
               </button>
               <button
                 type="submit"
-                class="px-4 py-2 text-sm font-medium text-white bg-indigo-600 rounded-md hover:bg-indigo-700"
+                class="rp-btn rp-btn-primary"
               >
                 Save
               </button>
@@ -3212,13 +3212,13 @@
                 type="button"
                 phx-click="cancel_edit"
                 phx-target={@myself}
-                class="px-4 py-2 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-md hover:bg-gray-50 dark:bg-gray-800 dark:text-gray-300 dark:border-gray-600"
+                class="rp-btn rp-btn-secondary"
               >
                 Cancel
               </button>
               <button
                 type="submit"
-                class="px-4 py-2 text-sm font-medium text-white bg-indigo-600 rounded-md hover:bg-indigo-700"
+                class="rp-btn rp-btn-primary"
               >
                 Save
               </button>
@@ -3320,13 +3320,13 @@
                 type="button"
                 phx-click="cancel_edit"
                 phx-target={@myself}
-                class="px-4 py-2 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-md hover:bg-gray-50 dark:bg-gray-800 dark:text-gray-300 dark:border-gray-600"
+                class="rp-btn rp-btn-secondary"
               >
                 Cancel
               </button>
               <button
                 type="submit"
-                class="px-4 py-2 text-sm font-medium text-white bg-indigo-600 rounded-md hover:bg-indigo-700"
+                class="rp-btn rp-btn-primary"
               >
                 Save
               </button>
@@ -3759,13 +3759,13 @@
               type="button"
               phx-click="cancel_edit"
               phx-target={@myself}
-              class="px-4 py-2 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-md hover:bg-gray-50 dark:bg-gray-800 dark:text-gray-300 dark:border-gray-600"
+              class="rp-btn rp-btn-secondary"
             >
               Cancel
             </button>
             <button
               type="submit"
-              class="px-4 py-2 text-sm font-medium text-white bg-indigo-600 rounded-md hover:bg-indigo-700"
+              class="rp-btn rp-btn-primary"
             >
               Save
             </button>
@@ -4175,7 +4175,7 @@
         id="body-transformations-off-cancel-button"
         phx-click="cancel_body_transformations_off"
         phx-target={@myself}
-        class="inline-flex items-center px-4 py-2 text-sm font-medium rounded-md border border-gray-300 dark:border-gray-600 text-gray-700 dark:text-gray-300 bg-white dark:bg-gray-800 hover:bg-gray-50 dark:hover:bg-gray-700"
+        class="rp-btn rp-btn-secondary"
       >
         Cancel
       </button>
@@ -4184,7 +4184,7 @@
         id="body-transformations-off-confirm-button"
         phx-click="confirm_body_transformations_off"
         phx-target={@myself}
-        class="inline-flex items-center px-4 py-2 text-sm font-medium rounded-md text-white bg-red-600 hover:bg-red-700"
+        class="rp-btn rp-btn-danger"
       >
         Turn off
       </button>

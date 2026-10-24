@@ -6537,7 +6537,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
           id="test-response-script-convert"
           phx-click="convert_response_script"
           phx-target={@myself}
-          class="inline-flex items-center gap-1 text-xs px-2 py-1 border border-gray-300 dark:border-gray-600 text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 rounded transition-colors"
+          class="rp-btn rp-btn-secondary rp-btn-xs gap-1"
         >
           <.icon name="hero-code-bracket" class="w-3 h-3" /> Convert to script
         </button>
@@ -6605,7 +6605,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
           id="test-response-script-preview-run"
           phx-click="script_preview_run"
           phx-target={@myself}
-          class="inline-flex items-center gap-1 text-xs px-2 py-1 border border-gray-300 dark:border-gray-600 text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 rounded transition-colors"
+          class="rp-btn rp-btn-secondary rp-btn-xs gap-1"
           title="Run the script again on the same request"
         >
           <.icon name="hero-arrow-path" class="w-3 h-3" /> Run again
@@ -7356,7 +7356,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
         phx-click={@reveal_event}
         phx-value-row={@ref}
         phx-target={@myself}
-        class="shrink-0 inline-flex items-center gap-1 px-2 py-1 rounded-md border border-gray-300 dark:border-gray-600 hover:bg-gray-100 dark:hover:bg-gray-700"
+        class="rp-btn rp-btn-secondary rp-btn-xs shrink-0 gap-1"
       >
         <.icon name="hero-eye" class="w-3.5 h-3.5" /> Show masked content
       </button>
@@ -7406,7 +7406,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
             id={"copy-test-id-editor-#{@test.id}"}
             data-copy-text={@test.id}
             data-no-expand="true"
-            class="inline-flex items-center p-1 text-gray-500 hover:text-gray-700 dark:text-gray-300 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 rounded transition-colors duration-150"
+            class="rp-icon-btn"
             title="Copy test ID to clipboard"
           >
             <.icon name="hero-clipboard-document" class="w-4 h-4" />
@@ -7443,7 +7443,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
             phx-hook="CopyContent"
             id={"copy-exchange-id-#{Map.get(@test, :created_from_request_id)}"}
             data-copy-text={Map.get(@test, :created_from_request_id)}
-            class="inline-flex items-center p-1 text-gray-500 hover:text-gray-700 dark:text-gray-300 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 rounded transition-colors duration-150"
+            class="rp-icon-btn"
             title="Copy exchange ID"
           >
             <.icon name="hero-clipboard-document" class="w-4 h-4" />
@@ -7473,7 +7473,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
             type="button"
             phx-click="update_exchange_link"
             phx-target={@myself}
-            class="flex-1 sm:flex-none px-3 py-1 text-sm bg-blue-600 text-white rounded hover:bg-blue-700 transition-colors"
+            class="rp-btn rp-btn-primary rp-btn-sm text-sm flex-1 sm:flex-none"
           >
             Update
           </button>
@@ -7746,7 +7746,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
         <button
           type="button"
           data-role="add"
-          class="px-3 py-1 text-sm bg-blue-600 text-white rounded hover:bg-blue-700 transition-colors"
+          class="rp-btn rp-btn-primary rp-btn-sm text-sm"
         >
           Add
         </button>
@@ -8031,7 +8031,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
             phx-click="remove_request_header"
             phx-value-name={name}
             phx-target={@myself}
-            class="p-1 text-red-500 hover:text-red-700 hover:bg-red-50 dark:hover:bg-red-900/20 rounded"
+            class="rp-icon-btn text-red-500 hover:text-red-700 hover:bg-red-50 dark:hover:bg-red-900/20"
           >
             <.icon name="hero-trash" class="w-4 h-4" />
           </button>
@@ -8165,7 +8165,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
             phx-click="remove_request_query_param"
             phx-value-name={name}
             phx-target={@myself}
-            class="p-1 text-red-500 hover:text-red-700 hover:bg-red-50 dark:hover:bg-red-900/20 rounded"
+            class="rp-icon-btn text-red-500 hover:text-red-700 hover:bg-red-50 dark:hover:bg-red-900/20"
           >
             <.icon name="hero-trash" class="w-4 h-4" />
           </button>

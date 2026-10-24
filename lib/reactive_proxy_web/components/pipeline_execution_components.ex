@@ -1032,7 +1032,7 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
         :if={@execution.exchange_id}
         navigate={"/search?exchange_id=#{@execution.exchange_id}"}
         data-no-expand
-        class="inline-flex items-center px-3 py-2 text-sm font-medium text-blue-600 hover:text-blue-800 dark:text-blue-400 dark:hover:text-blue-300 border border-blue-300 dark:border-blue-600 rounded-md hover:bg-blue-50 dark:hover:bg-blue-900/20"
+        class="rp-btn rp-btn-outline"
       >
         <span class="hero-arrow-top-right-on-square w-4 h-4 mr-2" /> View Exchange
       </.link>
@@ -1048,7 +1048,7 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
         }
         data-return-to-current
         data-no-expand
-        class="inline-flex items-center px-3 py-2 text-sm font-medium text-blue-600 hover:text-blue-800 dark:text-blue-400 dark:hover:text-blue-300 border border-blue-300 dark:border-blue-600 rounded-md hover:bg-blue-50 dark:hover:bg-blue-900/20"
+        class="rp-btn rp-btn-outline"
       >
         <span class="hero-pencil w-4 h-4 mr-2" /> Edit Pipeline
       </.link>

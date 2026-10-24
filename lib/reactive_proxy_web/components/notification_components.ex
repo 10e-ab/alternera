@@ -107,7 +107,7 @@ defmodule ReactiveProxyWeb.Components.NotificationComponents do
             phx-click="acknowledge"
             phx-value-id={@notification.id}
             phx-target={@target}
-            class="p-1.5 rounded-md text-gray-400 hover:text-green-600 hover:bg-green-50 dark:hover:text-green-400 dark:hover:bg-green-900/20 transition-colors"
+            class="rp-icon-btn p-1.5 rounded-md hover:text-green-600 hover:bg-green-50 dark:hover:text-green-400 dark:hover:bg-green-900/20"
             title="Acknowledge"
             aria-label="Acknowledge notification"
           >
@@ -120,7 +120,7 @@ defmodule ReactiveProxyWeb.Components.NotificationComponents do
           phx-value-id={@notification.id}
           phx-target={@target}
           data-confirm="Delete this notification?"
-          class="p-1.5 rounded-md text-gray-400 hover:text-red-600 hover:bg-red-50 dark:hover:text-red-400 dark:hover:bg-red-900/20 transition-colors"
+          class="rp-icon-btn p-1.5 rounded-md hover:text-red-600 hover:bg-red-50 dark:hover:text-red-400 dark:hover:bg-red-900/20"
           title="Delete"
           aria-label="Delete notification"
         >

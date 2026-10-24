@@ -2787,7 +2787,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
         <button
           phx-click="test_pipeline"
           phx-value-id={@item.id}
-          class="text-indigo-600 hover:text-indigo-900 dark:text-indigo-400 dark:hover:text-indigo-300 p-1 rounded hover:bg-indigo-50 dark:hover:bg-indigo-900/20"
+          class="rp-icon-btn text-indigo-600 hover:text-indigo-900 dark:text-indigo-400 dark:hover:text-indigo-300 hover:bg-indigo-50 dark:hover:bg-indigo-900/20"
           title="Match tester"
           aria-label={"Match tester: #{@item.name}"}
         >
@@ -4365,7 +4365,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
               id="download-source-button"
               phx-click="download_source"
               phx-value-version={@selected_version}
-              class="inline-flex items-center px-3 py-2 border border-gray-300 dark:border-gray-600 text-sm leading-4 font-medium rounded-md text-gray-700 dark:text-gray-300 bg-white dark:bg-gray-700 hover:bg-gray-50 dark:hover:bg-gray-600 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-indigo-500"
+              class="rp-btn rp-btn-secondary"
               title={"Download source code for Version #{@selected_version}"}
             >
               <.icon name="hero-arrow-down-tray" class="h-4 w-4" />
@@ -4849,14 +4849,14 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
         <button
           type="button"
           phx-click="close_compile_modal"
-          class="px-4 py-2 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-md hover:bg-gray-50 dark:bg-gray-700 dark:text-gray-300 dark:border-gray-600 dark:hover:bg-gray-600"
+          class="rp-btn rp-btn-secondary"
         >
           Cancel
         </button>
         <button
           type="button"
           phx-click="compile_pipelines"
-          class="px-4 py-2 text-sm font-medium text-white bg-blue-600 rounded-md hover:bg-blue-700"
+          class="rp-btn rp-btn-primary"
         >
           Compile Pipelines
         </button>
