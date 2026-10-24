@@ -242,9 +242,14 @@ The code editor completes what a mock script has: `req` (with
 **Preview**, under the script, shows what the mock would send: the
 status, headers and body, with the script's time. It runs by itself when
 the editor opens, after **Convert to script** and as you edit the
-script, on a request the mock matches (built from its method, path and
-header conditions, shown above the result); **Run again** reruns it,
-for a script that reads the time. It uses the editor's unsaved script,
+script, on a request built from the mock's conditions and shown above
+the result: its method, its path (a template's parameters filled with
+their own names, so `/orders/{id}` previews as `/orders/id` and
+`req.path_params.id` is `"id"`), the query of a path condition that
+includes one, its `equals` header conditions, and the text of a body
+condition that equals or contains one; otherwise the body is empty
+(`""`). A negated condition adds nothing. **Run again** reruns it, for a
+script that reads the time. It uses the editor's unsaved script,
 sleeps no delay, records nothing and skips `store` writes.
 
 ### Pipelines and a mock's answer

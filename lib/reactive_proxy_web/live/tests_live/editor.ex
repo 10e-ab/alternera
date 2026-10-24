@@ -67,6 +67,9 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
   alias ReactiveProxy.Editing.TestDocument
   alias ReactiveProxy.ErrorMessage
   alias ReactiveProxy.MaskingAccess
+  alias ReactiveProxy.Matching.PathTemplate
+  alias ReactiveProxy.Pipelines.Matcher
+  alias ReactiveProxy.Pipelines.PathParams
   alias ReactiveProxy.Proxy.HttpExchange
   alias ReactiveProxy.Proxy.RewrittenBodies
   alias ReactiveProxy.Settings
@@ -6617,7 +6620,13 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
       (request["headers"] || "")
       |> String.split(["\r\n", "\n"], trim: true)
 
-    Enum.join([target | headers], " · ")
+    body =
+      case request["body"] do
+        body when is_binary(body) and body != "" -> ["body #{byte_size(body)} bytes"]
+        _ -> []
+      end
+
+    Enum.join([target | headers] ++ body, " · ")
   end
 
   attr :response, :map, required: true
@@ -6726,30 +6735,62 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
     end
   end
 
+  # The path names the exact one first: an `equals` path (its query too,
+  # for `equals_with_query`), then a template, filled with its parameters'
+  # own names (`/orders/{id}` gives `/orders/id`, so `req.path_params.id`
+  # is `"id"`), then a URL condition's path, else `/`.
   defp script_preview_prefill(test) do
     conditions = preview_conditions(Map.get(test, :conditions))
     url = Enum.find_value(conditions, &preview_url_condition/1)
+    {path, query} = preview_target(conditions, url)
 
     %{
       "method" => Enum.find_value(conditions, "GET", &preview_method/1),
-      "path" => Enum.find_value(conditions, &preview_path/1) || (url && url.path) || "/",
-      "query" => (url && url.query) || "",
+      "path" => path,
+      "query" => query,
       "host" => preview_host(Map.get(test, :host_pattern)) || (url && url.host) || "",
       "headers" => conditions |> Enum.flat_map(&preview_header/1) |> Enum.join("\n"),
-      "body" => ""
+      "body" => Enum.find_value(conditions, "", &preview_request_body/1)
     }
   end
 
-  # The enabled conditions, from the map the editor keeps or a list.
+  # `{path, query}` in the order above; `url` is the URL condition, or nil.
+  defp preview_target(conditions, url) do
+    target = Enum.find_value(conditions, &preview_path/1) || %{path: nil, query: nil}
+    url = url || %{path: nil, query: nil}
+
+    {target.path || preview_template_path(conditions) || url.path || "/",
+     target.query || url.query || ""}
+  end
+
+  # The enabled conditions that are not negated (a negated one names what
+  # the request must not be), in position order, from the map the editor
+  # keeps or a list.
   defp preview_conditions(conditions) do
     list =
       case conditions do
-        conditions when is_map(conditions) -> Map.values(conditions)
-        conditions when is_list(conditions) -> conditions
-        _ -> []
+        conditions when is_map(conditions) ->
+          conditions |> Enum.sort_by(&preview_position(elem(&1, 0))) |> Enum.map(&elem(&1, 1))
+
+        conditions when is_list(conditions) ->
+          conditions
+
+        _ ->
+          []
       end
 
-    Enum.filter(list, &(is_map(&1) and Map.get(&1, "enabled", true) not in [false, "false"]))
+    Enum.filter(
+      list,
+      &(is_map(&1) and Map.get(&1, "enabled", true) not in [false, "false"] and
+          not Matcher.negated?(&1))
+    )
+  end
+
+  defp preview_position(key) do
+    case Integer.parse(to_string(key)) do
+      {position, ""} -> {0, position, ""}
+      _ -> {1, 0, to_string(key)}
+    end
   end
 
   defp preview_method(%{"type" => "method", "value" => method})
@@ -6758,10 +6799,42 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
 
   defp preview_method(_condition), do: nil
 
+  defp preview_path(
+         %{"type" => "path", "operator" => "equals_with_query", "pattern" => "/" <> _} = condition
+       ) do
+    case String.split(condition["pattern"], "?", parts: 2) do
+      [path, query] -> %{path: path, query: query}
+      [path] -> %{path: path, query: nil}
+    end
+  end
+
   defp preview_path(%{"type" => "path", "pattern" => "/" <> _ = path} = condition),
-    do: if(preview_equals?(condition), do: path)
+    do: if(preview_equals?(condition), do: %{path: path, query: nil})
 
   defp preview_path(_condition), do: nil
+
+  # The same template `MockScript` reads `req.path_params` from
+  # (`PathParams.template/1`); one that does not parse names no path.
+  defp preview_template_path(conditions) do
+    with template when is_binary(template) <- PathParams.template(conditions),
+         {:ok, segments} <- PathTemplate.parse(template) do
+      "/" <>
+        Enum.map_join(segments, "/", fn
+          {:literal, literal} -> literal
+          {:param, name} -> name
+        end)
+    else
+      _ -> nil
+    end
+  end
+
+  # A body the mock's `request_body` condition matches: an `equals` or
+  # `contains` value is one; a regex names none.
+  defp preview_request_body(%{"type" => "request_body", "operator" => operator, "value" => value})
+       when operator in ~w(equals contains) and is_binary(value),
+       do: value
+
+  defp preview_request_body(_condition), do: nil
 
   defp preview_header(%{"type" => type, "field" => name, "value" => value} = condition)
        when type in ["header", "headers"] and is_binary(name) and name != "" do
@@ -6841,7 +6914,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
       path: path,
       query_string: sample["query"],
       headers: headers,
-      body: if(sample["body"] == "", do: nil, else: sample["body"]),
+      body: sample["body"],
       host: host,
       client_ip: "127.0.0.1"
     }
