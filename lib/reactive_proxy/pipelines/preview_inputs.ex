@@ -89,7 +89,6 @@ defmodule ReactiveProxy.Pipelines.PreviewInputs do
         }
 
   @empty %{start: [], inner: [], final: [], outer: [], way_in: [], marks: %{}, ran?: false}
-  @outer Location.outer_key()
   # A step entry's later phases, which hold entries of their own.
   @phase_keys ~w(request_body response response_body)
 
@@ -417,14 +416,16 @@ defmodule ReactiveProxy.Pipelines.PreviewInputs do
   # S3: the others' are their own), and the inner parameter values the
   # exchange ended with, under their key.
   defp final_vars(writes, own_keys) do
+    outer_key = Location.outer_key()
+
     own =
       case writes |> Enum.filter(&MapSet.member?(own_keys, &1.execution)) |> List.last() do
-        %{vars: %{} = vars} -> Map.delete(vars, @outer)
+        %{vars: %{} = vars} -> Map.delete(vars, outer_key)
         nil -> %{}
       end
 
     case List.last(writes) do
-      %{vars: %{@outer => %{} = outer}} -> Map.put(own, @outer, outer)
+      %{vars: %{^outer_key => %{} = outer}} -> Map.put(own, outer_key, outer)
       _none -> own
     end
   end
@@ -468,13 +469,15 @@ defmodule ReactiveProxy.Pipelines.PreviewInputs do
   # (`outer.<name>` for an inner parameter's value) => the name of the
   # pipeline whose write it ended with.
   defp writers(writes, place, names) do
+    outer_key = Location.outer_key()
+
     writes
     |> in_todays_order(place)
     |> Enum.reduce({%{}, %{}}, fn write, {by, wrapper} ->
       name = Map.get(names, write.execution)
 
       Enum.reduce(write.written, {by, wrapper}, fn
-        {@outer, %{} = values}, {by, wrapper} ->
+        {^outer_key, %{} = values}, {by, wrapper} ->
           changed = for {param, value} <- values, Map.get(wrapper, param) != value, do: param
 
           {Enum.reduce(changed, by, &Map.put(&2, "outer.#{&1}", name)),
@@ -542,7 +545,7 @@ defmodule ReactiveProxy.Pipelines.PreviewInputs do
 
   # `by` (input name => pipeline name, `writers/3`) names who set each.
   defp inputs(vars, by \\ %{}) do
-    {wrapper, vars} = Map.pop(vars, @outer)
+    {wrapper, vars} = Map.pop(vars, Location.outer_key())
 
     variables =
       vars
@@ -649,7 +652,7 @@ defmodule ReactiveProxy.Pipelines.PreviewInputs do
 
     if outer_values == %{},
       do: values,
-      else: Map.put(values, @outer, outer_values)
+      else: Map.put(values, Location.outer_key(), outer_values)
   end
 
   @doc "A value as the editor shows and edits it: a string as it is, anything else as JSON."

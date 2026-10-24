@@ -53,8 +53,9 @@ defmodule ReactiveProxy.Testing.TestMasking do
   alias Ash.Error.Changes.InvalidAttribute
   alias ReactiveProxy.DataMasker
   alias ReactiveProxy.MaskingAccess
+  alias ReactiveProxy.Settings.Defaults
 
-  @mask_value DataMasker.mask_value()
+  @mask_value Defaults.mask_value()
 
   @header_fields [:response_headers, :request_headers]
   @query_fields [:query_params]

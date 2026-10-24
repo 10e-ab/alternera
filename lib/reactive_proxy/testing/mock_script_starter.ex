@@ -43,10 +43,6 @@ defmodule ReactiveProxy.Testing.MockScriptStarter do
 
   """
 
-  # Above this the body is not written out: the script must stay well under
-  # the size a step takes, with room for the logic the user adds.
-  @body_budget div(Settings.max_source_bytes(), 2)
-
   # Deeper than this a literal is not written out (and Lua's own parser
   # would struggle long before a real body reaches it).
   @max_depth 64
@@ -89,6 +85,10 @@ defmodule ReactiveProxy.Testing.MockScriptStarter do
     end)
   end
 
+  # Above this the body is not written out: the script must stay well under
+  # the size a step takes, with room for the logic the user adds.
+  defp body_budget, do: div(Settings.max_source_bytes(), 2)
+
   defp body_literal(nil, _type), do: {:skip, "the editor does not hold it"}
   defp body_literal("", _type), do: {:ok, ~s("")}
 
@@ -97,7 +97,7 @@ defmodule ReactiveProxy.Testing.MockScriptStarter do
       not String.valid?(body) ->
         {:skip, "it is not text"}
 
-      byte_size(body) > @body_budget ->
+      byte_size(body) > body_budget() ->
         {:skip, "it is too large to write out here"}
 
       true ->
@@ -115,7 +115,7 @@ defmodule ReactiveProxy.Testing.MockScriptStarter do
          {:ok, value} when is_list(value) or is_struct(value, Jason.OrderedObject) <-
            Jason.decode(body, objects: :ordered_objects),
          {:ok, literal} <- literal(value, 2, 0) do
-      if byte_size(literal) <= @body_budget, do: {:ok, literal}, else: :error
+      if byte_size(literal) <= body_budget(), do: {:ok, literal}, else: :error
     else
       _not_json -> :error
     end

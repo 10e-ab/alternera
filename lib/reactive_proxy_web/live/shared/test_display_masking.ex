@@ -22,11 +22,12 @@ defmodule ReactiveProxyWeb.Live.Shared.TestDisplayMasking do
 
   alias ReactiveProxy.DataMasker
   alias ReactiveProxy.MaskingAccess
+  alias ReactiveProxy.Settings.Defaults
   alias ReactiveProxy.Testing.Test
   alias ReactiveProxy.Testing.TestMasking
   alias ReactiveProxyWeb.Tests.AssertionHelpers
 
-  @mask_value DataMasker.mask_value()
+  @mask_value Defaults.mask_value()
 
   @body_result_types ["request_body", "response_body"]
 

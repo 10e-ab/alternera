@@ -22,6 +22,7 @@ defmodule ReactiveProxy.Search.Fields.HttpExchange do
   import Ash.Expr
   require Logger
 
+  alias Ash.Resource.Info
   alias ReactiveProxy.Proxy.ExchangeMetadata
   alias ReactiveProxy.Proxy.Streaming.Termination
   alias ReactiveProxy.Proxy.TraceContext
@@ -56,15 +57,18 @@ defmodule ReactiveProxy.Search.Fields.HttpExchange do
     "test_kind" => ~w(mock spy)
   }
 
-  @pipeline_evaluation_modes ReactiveProxy.Proxy.HttpExchange
-                             |> Ash.Resource.Info.attribute(:pipeline_evaluation_mode)
-                             |> Map.fetch!(:constraints)
-                             |> Keyword.fetch!(:one_of)
+  # The values the resource accepts for `pipeline_evaluation_mode` and
+  # `test_matching_mode`, read when asked rather than at compile time so
+  # this module does not recompile with `HttpExchange`.
+  defp pipeline_evaluation_modes, do: one_of(:pipeline_evaluation_mode)
+  defp test_matching_modes, do: one_of(:test_matching_mode)
 
-  @test_matching_modes ReactiveProxy.Proxy.HttpExchange
-                       |> Ash.Resource.Info.attribute(:test_matching_mode)
-                       |> Map.fetch!(:constraints)
-                       |> Keyword.fetch!(:one_of)
+  defp one_of(attribute) do
+    ReactiveProxy.Proxy.HttpExchange
+    |> Info.attribute(attribute)
+    |> Map.fetch!(:constraints)
+    |> Keyword.fetch!(:one_of)
+  end
 
   # The two jsonb columns a header-shaped field scans: the main header maps
   # for `headers`, the trailer maps for `trailers`. Trailers are stored apart
@@ -345,7 +349,7 @@ defmodule ReactiveProxy.Search.Fields.HttpExchange do
       FieldOps.apply_atom_field(
         query,
         :pipeline_evaluation_mode,
-        @pipeline_evaluation_modes,
+        pipeline_evaluation_modes(),
         operator,
         value,
         negate
@@ -356,7 +360,7 @@ defmodule ReactiveProxy.Search.Fields.HttpExchange do
       FieldOps.apply_atom_field(
         query,
         :test_matching_mode,
-        @test_matching_modes,
+        test_matching_modes(),
         operator,
         value,
         negate
@@ -1188,8 +1192,6 @@ defmodule ReactiveProxy.Search.Fields.HttpExchange do
       is_map_key(@word_fields, field) or is_map_key(@load_test_tag_headers, field)
   end
 
-  @secret_part_names Enum.map(ExchangeMetadata.secret_parts(), &Atom.to_string/1)
-
   defp secrets_condition("any"),
     do:
       {:ok,
@@ -1200,18 +1202,21 @@ defmodule ReactiveProxy.Search.Fields.HttpExchange do
          )
        )}
 
-  defp secrets_condition(part) when part in @secret_part_names,
-    do:
-      {:ok,
-       expr(
-         fragment(
-           "jsonb_exists(COALESCE(? -> 'secrets', '[]'::jsonb), ?)",
-           ^ref(:metadata),
-           ^part
-         )
-       )}
+  defp secrets_condition(part) do
+    if part in secret_part_names(),
+      do:
+        {:ok,
+         expr(
+           fragment(
+             "jsonb_exists(COALESCE(? -> 'secrets', '[]'::jsonb), ?)",
+             ^ref(:metadata),
+             ^part
+           )
+         )},
+      else: :error
+  end
 
-  defp secrets_condition(_other), do: :error
+  defp secret_part_names, do: Enum.map(ExchangeMetadata.secret_parts(), &Atom.to_string/1)
 
   @impl true
   def default_field, do: "url"
@@ -1453,7 +1458,7 @@ defmodule ReactiveProxy.Search.Fields.HttpExchange do
       "pipeline_evaluation_mode" => %{
         type: :enum,
         operators: [:eq, :not_eq, :in, :not_in],
-        values: Enum.map(@pipeline_evaluation_modes, &Atom.to_string/1),
+        values: Enum.map(pipeline_evaluation_modes(), &Atom.to_string/1),
         label: "Pipeline Evaluation Mode"
       },
       "test_matching_time_us" => %{
@@ -1464,7 +1469,7 @@ defmodule ReactiveProxy.Search.Fields.HttpExchange do
       "test_matching_mode" => %{
         type: :enum,
         operators: [:eq, :not_eq, :in, :not_in],
-        values: Enum.map(@test_matching_modes, &Atom.to_string/1),
+        values: Enum.map(test_matching_modes(), &Atom.to_string/1),
         label: "Test Matching Mode"
       },
       "test_kind" => %{

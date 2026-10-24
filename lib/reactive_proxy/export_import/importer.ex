@@ -6,7 +6,6 @@ defmodule ReactiveProxy.ExportImport.Importer do
   require Logger
 
   alias ReactiveProxy.Accounts.Tenant
-  alias ReactiveProxy.DataMasker
   alias ReactiveProxy.ErrorMessage
   alias ReactiveProxy.ExportImport.{Archive, Exporter, Format}
   alias ReactiveProxy.HostPattern.Upgrade
@@ -21,6 +20,7 @@ defmodule ReactiveProxy.ExportImport.Importer do
   alias ReactiveProxy.Pipelines.Step
   alias ReactiveProxy.Pipelines.TenantVars
   alias ReactiveProxy.Plugins
+  alias ReactiveProxy.Settings.Defaults
   alias ReactiveProxy.Testing.Test, as: TestResource
   alias ReactiveProxy.Testing.TestMasking
   alias ReactiveProxy.Testing.Validations.StatusCode
@@ -605,7 +605,7 @@ defmodule ReactiveProxy.ExportImport.Importer do
     end)
   end
 
-  @mask_value DataMasker.mask_value()
+  @mask_value Defaults.mask_value()
 
   # A masked document (`"masked" => true`, see `ReactiveProxy.ExportImport.Exporter`)
   # creating a brand new test — no existing test to restore a mask token's
