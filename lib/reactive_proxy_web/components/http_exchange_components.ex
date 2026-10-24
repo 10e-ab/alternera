@@ -36,6 +36,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
   alias ReactiveProxyWeb.Components.TestExecutionComponents
   alias ReactiveProxyWeb.ProxyMonitor.Shared.FormatHelpers
   import ReactiveProxyWeb.Components.Icon, only: [icon: 1]
+  import ReactiveProxyWeb.Components.Disclosure, only: [disclosure_chevron: 1]
   import ReactiveProxyWeb.Components.Badge, only: [badge: 1]
   # Import details view components
   import ReactiveProxyWeb.Components.ReactiveDetailsView
@@ -4093,12 +4094,10 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
             ]}
             style={trace_indent(depth)}
           >
-            <.icon
-              name="hero-chevron-right"
-              class={[
-                "w-3.5 h-3.5 shrink-0 text-gray-400 transition-transform duration-150",
-                trace_member_open?(@modal, node.exchange.id) && "rotate-90"
-              ]}
+            <.disclosure_chevron
+              open={trace_member_open?(@modal, node.exchange.id)}
+              size={:sm}
+              class="text-gray-400"
             />
             <.icon
               :if={depth > 0}

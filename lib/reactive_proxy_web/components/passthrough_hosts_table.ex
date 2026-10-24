@@ -127,52 +127,24 @@ defmodule ReactiveProxyWeb.Components.PassthroughHostsTable do
           ],
           & &1
         ) %>
-      <%!-- Persistent chevron+label button (chevron rotates smoothly).
-           Collapsed, the bar wraps instead of squeezing the toggle: below
+      <%!-- Collapsed, the bar wraps instead of squeezing the toggle: below
            `sm` the time range and the count take a line of their own. --%>
       <div class={[
         "flex items-center gap-2",
         @filters_collapsed && "flex-wrap gap-y-2",
         !@filters_collapsed && "mb-4"
       ]}>
-        <button
-          type="button"
+        <.collapse_toggle
+          collapsed={@filters_collapsed}
+          title="Filters"
+          count={active_filter_count}
+          subtitle="Filter passthrough hosts"
           phx-click="toggle_filters"
           phx-target={@target}
           data-palette-section="Actions"
           data-palette-expand-filters={@filters_collapsed}
-          aria-expanded={to_string(!@filters_collapsed)}
-          class={[
-            "flex flex-1 items-center gap-1.5 text-left cursor-pointer hover:bg-gray-50 dark:hover:bg-gray-700 rounded transition-colors p-1 -m-1",
-            if(@filters_collapsed, do: "shrink-0", else: "min-w-0")
-          ]}
-          aria-label={if @filters_collapsed, do: "Expand Filters", else: "Collapse Filters"}
-        >
-          <div class="flex-shrink-0 p-0.5 text-gray-500 dark:text-gray-300">
-            <.icon
-              name="hero-chevron-right"
-              class={
-                "delayed-spin w-4 h-4 transition-transform duration-150 " <>
-                  if(@filters_collapsed, do: "", else: "rotate-90")
-              }
-            />
-          </div>
-          <h3
-            :if={@filters_collapsed}
-            class="text-sm font-semibold text-gray-900 dark:text-white whitespace-nowrap"
-          >
-            Filters
-          </h3>
-          <span
-            :if={@filters_collapsed && active_filter_count > 0}
-            class="px-2 py-0.5 text-xs bg-blue-600 text-white rounded-full"
-          >
-            {active_filter_count}
-          </span>
-          <p :if={!@filters_collapsed} class="flex-1 text-sm text-gray-600 dark:text-gray-300">
-            Filter passthrough hosts
-          </p>
-        </button>
+          class={["flex-1", if(@filters_collapsed, do: "shrink-0", else: "min-w-0")]}
+        />
         <div
           :if={@filters_collapsed}
           class="max-sm:order-last basis-full sm:basis-auto flex flex-wrap items-center gap-2 min-w-0"

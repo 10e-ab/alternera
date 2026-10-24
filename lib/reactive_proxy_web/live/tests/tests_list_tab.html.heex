@@ -829,14 +829,16 @@
                   phx-value-section="executions"
                   class="flex items-center gap-1 text-sm font-semibold text-gray-700 dark:text-gray-300 hover:text-gray-900 dark:hover:text-gray-100"
                 >
-                  <% is_expanded =
-                    get_in(@expanded_sections, [test.id, "executions"]) || false %>
-                  <.icon
-                    name="hero-chevron-right"
-                    class={
-                    "w-4 h-4 transition-transform duration-150 " <>
-                      if(is_expanded, do: "rotate-90", else: "")
-                  }
+                  <%!-- A literal span rather than <.icon> or
+                       <.disclosure_chevron>: this renders inside a stream row
+                       (the table's expanded details), where change tracking
+                       is off, so a component's class list would be re-sent for
+                       every row. As a literal only data-open is dynamic. See
+                       the icon carve-out in CLAUDE.md. --%>
+                  <span
+                    class="hero-chevron-right rp-chevron delayed-spin w-4 h-4"
+                    data-open={get_in(@expanded_sections, [test.id, "executions"])}
+                    aria-hidden="true"
                   /> Recent Executions
                 </button>
                 <button

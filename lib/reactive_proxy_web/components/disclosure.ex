@@ -1,0 +1,132 @@
+defmodule ReactiveProxyWeb.Components.Disclosure do
+  @moduledoc """
+  The rotating chevron of every collapsible header, tree row and section
+  toggle, and the chevron-and-title button the collapsible panels (the
+  Filters panels, Advanced search, Statistics, Timeline) put in their header.
+
+  The chevron points right and turns down when its `data-open` attribute is
+  present (`.rp-chevron[data-open]` in `assets/css/app.css`). A data
+  attribute rather than a class keeps the class list static: only the short
+  attribute changes on a toggle, and a JS toggle flips it with
+  `JS.toggle_attribute({"data-open", "true"}, to: …)`. Inside a LiveView
+  stream row, where change tracking is off, write the span out as a literal
+  (`<span class="hero-chevron-right rp-chevron …" data-open={…} />`) so the
+  class is a template static; see the icon carve-out in CLAUDE.md.
+  """
+  use Phoenix.Component
+
+  @doc """
+  A chevron that points right when closed and down when `open`.
+
+  `size` is `:md` (w-4, panel and group headers) or `:sm` (w-3.5, rows and
+  editor toggles). `spin` (the default) makes it spin while the enclosing
+  `phx-click` waits on the server for more than 200ms; pass `spin={false}`
+  where the toggle is client-side only. `class` adds colour or layout.
+
+  ## Examples
+
+      <.disclosure_chevron open={!@collapsed} class="text-gray-400" />
+      <.disclosure_chevron open={@expanded?} size={:sm} />
+  """
+  attr :open, :boolean, default: false
+  attr :size, :atom, values: [:sm, :md], default: :md
+  attr :spin, :boolean, default: true
+  attr :class, :any, default: nil
+  attr :rest, :global
+
+  def disclosure_chevron(assigns) do
+    ~H"""
+    <span
+      class={[
+        "hero-chevron-right rp-chevron",
+        if(@size == :sm, do: "w-3.5 h-3.5", else: "w-4 h-4"),
+        @spin && "delayed-spin",
+        @class
+      ]}
+      data-open={@open}
+      aria-hidden="true"
+      {@rest}
+    />
+    """
+  end
+
+  @doc """
+  The toggle button of a collapsible panel header: a chevron, then the title
+  (plus `count` as a blue pill when it is above zero) while collapsed, or the
+  `subtitle` while open. The rest of the header row (help link, compact
+  controls, actions) stays with the caller, since it differs per panel.
+
+  `label` is the noun in the button's "Expand …"/"Collapse …" name and
+  defaults to `title`. `always_title` keeps the title visible while open.
+  `rail` makes the open toggle a bare chevron at the top of a side rail (the
+  Search and Connections filter sidebars). `class` sizes the button in its row
+  (`flex-1`, `w-full`, `mb-3`); being a utility, it wins over the
+  `rp-collapse-toggle` padding and margin. Put `phx-click`, `phx-target`
+  and `data-*` on it as on a button. The `leading` slot renders between the
+  chevron and the title (an icon), the inner block after the title and count
+  (a status note).
+
+  ## Examples
+
+      <.collapse_toggle
+        collapsed={@filters_collapsed}
+        title="Filters"
+        count={@active_filter_count}
+        subtitle="Filter HTTP exchanges with multiple criteria"
+        phx-click="toggle_filters"
+        phx-target={@myself}
+        class="flex-1"
+      />
+  """
+  attr :collapsed, :boolean, required: true
+  attr :title, :string, required: true
+  attr :label, :string, default: nil
+  attr :subtitle, :string, default: nil
+  attr :count, :integer, default: nil
+  attr :heading, :string, values: ~w(h2 h3), default: "h3"
+  attr :always_title, :boolean, default: false
+  attr :rail, :boolean, default: false
+  attr :class, :any, default: nil
+  attr :rest, :global
+  slot :leading
+  slot :inner_block
+
+  def collapse_toggle(assigns) do
+    assigns = assign(assigns, :label, assigns.label || assigns.title)
+
+    ~H"""
+    <button
+      type="button"
+      aria-label={if @collapsed, do: "Expand #{@label}", else: "Collapse #{@label}"}
+      aria-expanded={to_string(!@collapsed)}
+      class={["rp-collapse-toggle", @rail && !@collapsed && "rp-collapse-toggle-rail", @class]}
+      {@rest}
+    >
+      <div class="flex-shrink-0 p-0.5 text-gray-500 dark:text-gray-300">
+        <.disclosure_chevron open={!@collapsed} />
+      </div>
+      {render_slot(@leading)}
+      <.dynamic_tag
+        :if={@collapsed || @always_title}
+        tag_name={@heading}
+        class={[
+          "text-sm font-semibold text-gray-900 dark:text-white",
+          @count && "whitespace-nowrap"
+        ]}
+      >
+        {@title}
+      </.dynamic_tag>
+      <span
+        :if={@collapsed && @count && @count > 0}
+        class="px-2 py-0.5 text-xs bg-blue-600 text-white rounded-full"
+      >
+        {@count}
+      </span>
+      {render_slot(@inner_block)}
+      <p :if={!@collapsed && @subtitle} class="flex-1 text-sm text-gray-600 dark:text-gray-300">
+        {@subtitle}
+      </p>
+    </button>
+    """
+  end
+end

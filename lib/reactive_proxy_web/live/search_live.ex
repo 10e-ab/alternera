@@ -6981,13 +6981,7 @@ defmodule ReactiveProxyWeb.SearchLive do
               ]}
               style={"padding-left: #{@depth * 20 + 12}px"}
             >
-              <.icon
-                name="hero-chevron-right"
-                class={
-                  "delayed-spin w-4 h-4 text-gray-400 flex-shrink-0 transition-transform duration-150 " <>
-                    if(is_expanded, do: "rotate-90", else: "")
-                }
-              />
+              <.disclosure_chevron open={is_expanded} class="text-gray-400" />
               <span class="text-gray-900 dark:text-white truncate font-mono min-w-0">{group.value}</span>
               <span class="ml-auto inline-flex items-center gap-2 flex-shrink-0">
                 <span
@@ -7043,13 +7037,7 @@ defmodule ReactiveProxyWeb.SearchLive do
               class="w-full flex items-center gap-2 px-3 py-1.5 text-left text-sm hover:bg-gray-50 dark:hover:bg-gray-700/50 rounded-md transition-colors"
               style={"padding-left: #{@depth * 20 + 12}px"}
             >
-              <.icon
-                name="hero-chevron-right"
-                class={
-                  "delayed-spin w-4 h-4 text-gray-400 flex-shrink-0 transition-transform duration-150 " <>
-                    if(is_exchange_expanded, do: "rotate-90", else: "")
-                }
-              />
+              <.disclosure_chevron open={is_exchange_expanded} class="text-gray-400" />
               <.target_component
                 target={@target}
                 fun={:tree_leaf}

@@ -47,7 +47,7 @@ defmodule ReactiveProxyWeb.StatisticsPanel do
       </.statistics_panel>
   """
   use Phoenix.Component
-  import ReactiveProxyWeb.CoreComponents, only: [icon: 1]
+  import ReactiveProxyWeb.Components.Disclosure, only: [collapse_toggle: 1]
 
   attr :title, :string, required: true, doc: "Panel title"
   attr :subtitle, :string, default: nil, doc: "Optional subtitle"
@@ -75,41 +75,16 @@ defmodule ReactiveProxyWeb.StatisticsPanel do
       if(@collapsed, do: "px-3 py-1.5", else: "p-4"),
       @class
     ]}>
-      <%!-- Persistent chevron+label button. Single element across states so
-           the chevron rotates smoothly via CSS. --%>
-      <button
-        type="button"
+      <.collapse_toggle
+        collapsed={@collapsed}
+        title={@title}
+        label="statistics"
+        subtitle={@subtitle}
+        heading="h2"
         phx-click="toggle_stats_panel"
         data-palette-section="Actions"
-        class={[
-          "flex items-center gap-1.5 w-full text-left cursor-pointer hover:bg-gray-50 dark:hover:bg-gray-700 rounded transition-colors p-1 -m-1",
-          !@collapsed && "mb-3"
-        ]}
-        aria-label={if @collapsed, do: "Expand statistics", else: "Collapse statistics"}
-        aria-expanded={to_string(!@collapsed)}
-      >
-        <div class="flex-shrink-0 p-0.5 text-gray-500 dark:text-gray-300">
-          <.icon
-            name="hero-chevron-right"
-            class={
-              "delayed-spin w-4 h-4 transition-transform duration-150 " <>
-                if(@collapsed, do: "", else: "rotate-90")
-            }
-          />
-        </div>
-        <h2
-          :if={@collapsed}
-          class="flex-1 text-sm font-semibold text-gray-900 dark:text-white"
-        >
-          {@title}
-        </h2>
-        <p
-          :if={!@collapsed && @subtitle}
-          class="flex-1 text-sm text-gray-600 dark:text-gray-300"
-        >
-          {@subtitle}
-        </p>
-      </button>
+        class={["w-full", !@collapsed && "mb-3"]}
+      />
 
       <%!-- Statistics Grid (collapsible) --%>
       <div :if={!@collapsed}>

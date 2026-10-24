@@ -4253,23 +4253,15 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
   defp collapsible_section(assigns) do
     ~H"""
     <div class="mb-6">
-      <button
-        type="button"
+      <.collapse_toggle
+        collapsed={@collapsed}
+        title={@title}
+        heading="h2"
+        always_title
         phx-click={@toggle_event}
-        aria-label={if(@collapsed, do: "Expand #{@title}", else: "Collapse #{@title}")}
-        aria-expanded={to_string(!@collapsed)}
         data-palette-section="Actions"
-        class="flex items-center gap-1.5 mb-3 text-left hover:bg-gray-50 dark:hover:bg-gray-800 rounded transition-colors p-1 -m-1"
-      >
-        <.icon
-          name="hero-chevron-right"
-          class={
-            "w-4 h-4 text-gray-500 transition-transform duration-150 " <>
-              if(@collapsed, do: "", else: "rotate-90")
-          }
-        />
-        <h2 class="text-sm font-semibold text-gray-900 dark:text-white">{@title}</h2>
-      </button>
+        class="mb-3"
+      />
       <div :if={!@collapsed}>
         {render_slot(@inner_block)}
       </div>

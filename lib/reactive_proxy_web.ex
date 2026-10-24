@@ -104,6 +104,9 @@ defmodule ReactiveProxyWeb do
       import ReactiveProxyWeb.Components.InputField, only: [input: 1, error: 1]
       import ReactiveProxyWeb.Components.Callout, only: [callout: 1]
 
+      import ReactiveProxyWeb.Components.Disclosure,
+        only: [disclosure_chevron: 1, collapse_toggle: 1]
+
       # This project's own component set, which the generated bundle used to
       # pull in on its way past.
       import ReactiveProxyWeb.ReactiveCoreComponents

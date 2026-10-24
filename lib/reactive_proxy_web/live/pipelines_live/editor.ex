@@ -7107,13 +7107,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
                 }
                 class="mt-0.5 p-0.5 -ml-0.5 -mr-1.5 text-gray-500 hover:text-gray-800 dark:text-gray-300 dark:hover:text-white"
               >
-                <.icon
-                  name="hero-chevron-right"
-                  class={[
-                    "w-3.5 h-3.5 transition-transform",
-                    name not in @collapsed_sections && "rotate-90"
-                  ]}
-                />
+                <.disclosure_chevron open={name not in @collapsed_sections} size={:sm} />
               </button>
               <div id={"pipeline-section-#{name}-head"} class="min-w-0 flex-1 basis-56">
                 <h4 class={[
@@ -7568,10 +7562,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
             title={if @collapsed?, do: "Expand this step", else: "Collapse this step"}
             class="p-0.5 -ml-0.5 text-gray-500 hover:text-gray-800 dark:text-gray-300 dark:hover:text-white"
           >
-            <.icon
-              name="hero-chevron-right"
-              class={["w-3.5 h-3.5 transition-transform", not @collapsed? && "rotate-90"]}
-            />
+            <.disclosure_chevron open={not @collapsed?} size={:sm} />
           </button>
           <%!-- The title takes the header's free width and toggles the
                card like the chevron (a sibling of it, so a chevron click
@@ -9158,9 +9149,10 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
           }
           class="flex flex-1 items-center gap-1 -mx-1 px-1 py-0.5 rounded text-left text-xs font-medium text-gray-600 hover:bg-gray-100 hover:text-gray-900 dark:text-gray-300 dark:hover:bg-gray-700 dark:hover:text-white"
         >
-          <.icon
-            name="hero-chevron-right"
-            class="w-3.5 h-3.5 transition-transform group-data-[open]/meta:rotate-90 group-data-[error]/meta:rotate-90"
+          <.disclosure_chevron
+            size={:sm}
+            spin={false}
+            class="group-data-[open]/meta:rotate-90 group-data-[error]/meta:rotate-90"
           /> {@label}
         </button>
         <EditingPresence.chips
@@ -9222,9 +9214,11 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
           @class
         ]}
       >
-        <.icon
-          name="hero-chevron-right"
-          class="w-3.5 h-3.5 transition-transform rotate-90 group-data-[collapsed]/code:rotate-0"
+        <.disclosure_chevron
+          open
+          size={:sm}
+          spin={false}
+          class="group-data-[collapsed]/code:rotate-0"
         />
         {render_slot(@inner_block)}
       </button>
@@ -9326,10 +9320,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
         title={if @collapsed?, do: "Expand", else: "Collapse"}
         class="p-0.5 -ml-0.5 text-gray-500 hover:text-gray-800 dark:text-gray-300 dark:hover:text-white"
       >
-        <.icon
-          name="hero-chevron-right"
-          class={["w-3.5 h-3.5 transition-transform", not @collapsed? && "rotate-90"]}
-        />
+        <.disclosure_chevron open={not @collapsed?} size={:sm} />
       </button>
       <span
         id={"#{@dom}-title"}
