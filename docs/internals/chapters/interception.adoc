@@ -1438,9 +1438,15 @@ inner parameter values under `@outer`, which is how an inner pipeline's
 On error hands an outer one what it worked out. The frame's other state
 (the message it may have rewritten, its step outputs) is not carried. When none answers the last error fails
 the exchange closed. It returns `%{summary, outcomes_by_handler: [{pipeline_id,
-outcomes}], handlers: [pipeline_id], handled_by}`: `handlers` every
+outcomes}], handlers: [pipeline_id], handled_by, vars}`: `handlers` every
 pipeline whose On error ran, in order, `handled_by` the one that
-answered, nil when none did. Each handler's outcomes are appended to its
+answered, nil when none did, and `vars` the variables the last handler
+that ran ended with, answering or not (`left_vars/1`'s `{vars, owner,
+scopes}`, nil when none ran). The run takes nothing from `vars`: on
+traffic a handler's variables go no further than the next handler. The
+two response-side callers (`on_error_outward/4` and the body phase's)
+note them on the exchange as `:on_error_vars`, and the preview reads
+them for its Values. Each handler's outcomes are appended to its
 own pipeline's (`record_handler/2`, the codecs through
 `StepOutcomes.by_handler/2`). A body phase runs over every applied
 pipeline up to the last one asking for that body
@@ -5450,10 +5456,11 @@ runs. So a wrapper's After reads what its Before recorded, not the
 variables of the pipeline it wraps. The result's `way_out` holds them per pipeline, inner
 first, the response head and body this pipeline sent against what leaves
 the outermost, and the stop; `variables` are this pipeline's own as that
-run leaves them (its scope, or the live map when it ran last), with the
+run leaves them (its scope, or the live map when it ran last; what the
+On error handlers left, `:on_error_vars`, when they ran), with the
 inner parameter values the exchange ends with, as `PreviewInputs`'
-`final` holds the recording's; `written` is still judged on this
-pipeline's own. Disabled pipelines,
+`final` holds the recording's; `written` is judged on this pipeline's
+own, On error's writes included. Disabled pipelines,
 a run as a call and an answer the proxy gave (fail closed, an answer-only
 site's 404) have no way out. The MCP and API preview
 (`ApiActions.preview/3`) pass `:outer` and `:outer_vars` too, read with
@@ -5476,7 +5483,10 @@ and the enabled outer pipelines that wrap (a Continue), inner to outer,
 each handler starting from the variables the last one left. Its own
 handler's outcomes join `request_outcomes`; an answer becomes the
 request side's, with `answered_own: false` so its After stays off it,
-and the request stop carries `handled_by`. When an outer pipeline
+and the request stop carries `handled_by`. The request then carries this
+pipeline's own variables as the handlers left them (`handled_vars/3`,
+from `handle_error`'s `vars`), with the inner parameter values they
+wrote, so the Values show what On error wrote. When an outer pipeline
 answered, the way out runs only the pipelines outside that one
 (`outside_answer/2` cuts `:outer` before it; none when the outermost
 answered). Two more things the cascade does are done here too: the

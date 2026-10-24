@@ -378,6 +378,10 @@ defmodule ReactiveProxy.Pipelines.Preview do
     # body step set.
     response = with_response_content_type(response, new_content_type(bodies.response))
 
+    # This pipeline's own variables as its run leaves them, On error's
+    # included (`ended_vars/2`).
+    ended = ended_vars(shared, prepared)
+
     {way_out, end_vars} =
       (Keyword.get(opts, :outer) || [])
       |> outside_answer(request_handled)
@@ -428,7 +432,7 @@ defmodule ReactiveProxy.Pipelines.Preview do
       },
       cut_bodies: cut_bodies(exchange, request_body, response_input, source),
       way_out: way_out,
-      variables: final_variables(shared.vars, end_vars || shared.vars, given_vars(inputs))
+      variables: final_variables(ended, end_vars || ended, given_vars(inputs))
     }
   end
 
@@ -542,19 +546,40 @@ defmodule ReactiveProxy.Pipelines.Preview do
   # This pipeline's variables after the way out (spec 063 S3: the outer
   # pipelines' are their own), with the inner parameter values the
   # exchange ends with, as `PreviewInputs`' `final` holds the recording's.
-  # The live map belongs to whichever pipeline ran last.
+  # The live map belongs to whichever pipeline ran last; when On error
+  # handlers ran, what they left (`Runner`'s `:on_error_vars`).
   defp own_vars(shared, own) do
+    left =
+      Map.get(shared, :on_error_vars) ||
+        {shared.vars, Map.get(shared, :var_owner), Map.get(shared, :var_scopes) || %{}}
+
+    vars_of(left, Runner.pipeline_id(own), %{})
+  end
+
+  # The variables this pipeline ends with when no way out ran: what its
+  # own On error left when one ran on the response side, else the run's.
+  defp ended_vars(%{on_error_vars: {_vars, _owner, _scopes}} = shared, prepared),
+    do: own_vars(shared, prepared)
+
+  defp ended_vars(shared, _prepared), do: shared.vars
+
+  # The variables a run left, `{vars, owner, scopes}` (`Runner`'s
+  # `left_vars/1`), as pipeline `id` holds them: the live map when it owns
+  # it, else its scope, else `fallback`; with the inner parameter values,
+  # which ride the live map whoever owns it.
+  defp vars_of({vars, owner, scopes}, id, fallback) do
     key = Location.outer_key()
-    id = Runner.pipeline_id(own)
 
-    vars =
-      if Map.get(shared, :var_owner) == id,
-        do: Map.delete(shared.vars, key),
-        else: Map.get(Map.get(shared, :var_scopes) || %{}, id, %{})
+    own =
+      cond do
+        owner == id -> Map.delete(vars, key)
+        Map.has_key?(scopes, id) -> Map.fetch!(scopes, id)
+        true -> Map.delete(fallback, key)
+      end
 
-    case Map.get(shared.vars, key) do
-      nil -> vars
-      outer -> Map.put(vars, key, outer)
+    case Map.get(vars, key) do
+      nil -> own
+      outer -> Map.put(own, key, outer)
     end
   end
 
@@ -1744,16 +1769,23 @@ defmodule ReactiveProxy.Pipelines.Preview do
   # then the outer pipelines', inner to outer, each starting from the
   # variables the last one left (`Runner.handle_error/5`). The own On
   # error's outcomes join the request's, an answer becomes the request
-  # side's. `{result, handled}`: `handled_by`, the pipeline whose On error
-  # answered (nil when none did), and `outer`, what each outer pipeline's
-  # On error did.
+  # side's, and the variables this pipeline ends with are those its own On
+  # error left, with the inner parameter values the handlers wrote
+  # (`handled_vars/3`), so the Values show what On error wrote. `{result,
+  # handled}`: `handled_by`, the pipeline whose On error answered (nil when
+  # none did), and `outer`, what each outer pipeline's On error did.
   defp request_on_error(%{status: :error, error: error} = result, prepared, handlers) do
     handled =
       Runner.handle_error([prepared | handlers], error, :request, result.message, result.exchange)
 
     own_id = Map.get(prepared, :id)
     {own, theirs} = Enum.split_with(handled.outcomes_by_handler, &(elem(&1, 0) == own_id))
-    result = %{result | outcomes: result.outcomes ++ Enum.flat_map(own, &elem(&1, 1))}
+
+    result = %{
+      result
+      | outcomes: result.outcomes ++ Enum.flat_map(own, &elem(&1, 1)),
+        message: handled_vars(result.message, handled.vars, own_id)
+    }
 
     result =
       case handled.summary do
@@ -1772,6 +1804,17 @@ defmodule ReactiveProxy.Pipelines.Preview do
 
   defp request_on_error(result, _prepared, _handlers),
     do: {result, %{handled_by: nil, outer: []}}
+
+  # The request with this pipeline's variables as the On error handlers
+  # left them (`Runner.handle_error/6`'s `vars`, `{vars, owner, scopes}`):
+  # the live map when this pipeline's handler ran last, else its scope (an
+  # outer handler ran after it), else what the request steps left (it has
+  # no handler). The inner parameter values ride the live map whoever owns
+  # it.
+  defp handled_vars(request, nil, _own_id), do: request
+
+  defp handled_vars(request, left, own_id),
+    do: Map.put(request, :pipeline_vars, vars_of(left, own_id, request[:pipeline_vars] || %{}))
 
   # How the request side ended: the head phase's stop, naming the pipeline
   # whose On error answered, else the request body phase's.

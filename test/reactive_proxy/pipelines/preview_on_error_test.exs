@@ -136,6 +136,36 @@ defmodule ReactiveProxy.Pipelines.PreviewOnErrorTest do
     assert %{answer?: true, after: "from the inner one"} = result.bodies.response
   end
 
+  # This pipeline's own On error: fills the inner parameter `own` of the
+  # pipeline around it, and does not answer.
+  @fill_own %{
+    "id" => "fill-own",
+    "plugin" => "script",
+    "settings" => %{
+      "language" => "lua",
+      "source" => "return 'from this one'",
+      "target" => %{"in" => "outer", "name" => "own"}
+    }
+  }
+
+  test "the Values hold what this pipeline's own On error wrote on the request side" do
+    result = run(pipeline(%{on_receive: [@fail], on_error: [@fill_own]}), outer: [answering()])
+
+    assert %{handled_by: "answering"} = result.request_stop
+    assert result.variables.outer == %{"own" => "from this one"}
+    assert "own" in result.variables.written.outer
+  end
+
+  test "the Values hold what this pipeline's own On error wrote on the response side" do
+    result =
+      run(pipeline(%{on_receive: [], on_send: [@fail], on_error: [@fill_own]}),
+        outer: [answering()]
+      )
+
+    assert result.variables.outer == %{"own" => "from this one"}
+    assert "own" in result.variables.written.outer
+  end
+
   test "on the way out only the pipelines outside the one that answered run their After" do
     outermost = outer("outermost", %{after: [header("X-Outermost")]})
     answering = %{answering() | after: [header("X-Answering")]}
