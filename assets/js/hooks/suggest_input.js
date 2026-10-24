@@ -11,9 +11,10 @@
  * right under the input.
  *
  * Filtering is a case-insensitive substring match, prefix matches first.
- * Accepting a suggestion (click, Enter or Tab on a highlighted one) sets the
- * value and dispatches an `input` event, so the input's own phx-change sends
- * it.
+ * Accepting a suggestion (a click, Enter on a highlighted one, or Tab, which
+ * takes the top match when none is highlighted) sets the value and
+ * dispatches an `input` event, so the input's own phx-change sends it. Enter
+ * with nothing highlighted is left alone, so it still submits free text.
  */
 const MAX_SHOWN = 200;
 
@@ -129,13 +130,18 @@ const SuggestInput = {
         this.render();
         break;
       case "Enter":
-      case "Tab":
         if (this.selected >= 0) {
           e.preventDefault();
           this.accept(this.matches[this.selected]);
         } else {
           this.hide();
         }
+        break;
+      case "Tab":
+        // The highlighted match, else the top one: completing is what Tab
+        // means in an input like this.
+        e.preventDefault();
+        this.accept(this.matches[Math.max(this.selected, 0)]);
         break;
       case "Escape":
         e.preventDefault();

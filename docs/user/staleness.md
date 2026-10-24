@@ -289,7 +289,9 @@ already answer it:
   ignores that path for the mock. Below them the mock's ignored paths sit
   as removable chips, the tenant's as read-only *all tests* chips, and a
   field takes a new path for **Ignore Path** or, for tenant admins,
-  **Ignore Path for all tests**. Which rule the path becomes depends on
+  **Ignore Path for all tests**. For JSON bodies the field completes as you
+  type, offering the key-paths of both bodies, changed ones first and
+  ignored ones left out. Which rule the path becomes depends on
   the mock's content type, not on how it is written: an XML mock stores it
   as an XML path, a `text/*` or JavaScript mock as `line:N` or otherwise a
   regex (**Invalid regex at position …** refuses a bad one), and every

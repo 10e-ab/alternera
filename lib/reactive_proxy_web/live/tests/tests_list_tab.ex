@@ -40,6 +40,7 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
   alias ReactiveProxyWeb.Live.Shared.ViewerModalParam
   alias ReactiveProxyWeb.PipelinesLive.EditingPresence
   alias ReactiveProxyWeb.Tests.AssertionHelpers
+  alias ReactiveProxyWeb.Tests.BodyPathSuggestions
   alias ReactiveProxyWeb.TestWriteAccess
 
   import ReactiveProxyWeb.Components.ReactiveExpandableTree
@@ -5241,7 +5242,8 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
       response_diff: nil,
       headers_diff: %{},
       diff_summary: candidate.diff_summary,
-      skipped_comparison: nil
+      skipped_comparison: nil,
+      body_path_suggestions: []
     }
   end
 
@@ -5258,7 +5260,8 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
            tenant: tenant_id
          ) do
       {:ok, exchange} ->
-        ResponseDiffer.generate_diff(test, exchange, rules)
+        view = ResponseDiffer.generate_diff(test, exchange, rules)
+        Map.put(view, :body_path_suggestions, body_path_suggestions(view, test, exchange, rules))
 
       {:error, reason} ->
         Logger.warning(
@@ -5266,7 +5269,7 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
             "falling back to the stored diff: #{inspect(reason)}"
         )
 
-        %{
+        view = %{
           status_code_changed: candidate.status_code_changed,
           status_code_old: test.status_code,
           status_code_new: nil,
@@ -5275,8 +5278,21 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
           diff_summary: candidate.diff_summary || %{},
           skipped_comparison: nil
         }
+
+        Map.put(view, :body_path_suggestions, body_path_suggestions(view, test, nil, rules))
     end
   end
+
+  # Completions for the Body Changed section's "Ignore Path" input, computed
+  # here - once per (re)build, which every rule change triggers - so a path
+  # just ignored drops out, and nothing is recomputed per render or keystroke.
+  # Only when the body section is shown at all (a body was compared).
+  defp body_path_suggestions(%{response_diff: diff}, test, exchange, rules)
+       when is_binary(diff) and diff != "" do
+    BodyPathSuggestions.suggest(test, exchange, rules)
+  end
+
+  defp body_path_suggestions(_view, _test, _exchange, _rules), do: []
 
   @doc """
   State of each reviewable section: `:none` (nothing differs), `:ignored`
