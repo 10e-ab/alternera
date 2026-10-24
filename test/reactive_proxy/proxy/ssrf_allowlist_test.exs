@@ -134,4 +134,16 @@ defmodule ReactiveProxy.Proxy.SsrfAllowlistTest do
       end
     end
   end
+
+  describe "never_allowed?/1" do
+    test "is true for a link-local or metadata literal in any form the dial reads" do
+      for host <- ~w(169.254.169.254 169.254.1.1 2852039166 0xa9fea9fe fe80::1 fd00:ec2::254),
+          do: assert(SsrfAllowlist.never_allowed?(host), host)
+    end
+
+    test "is false for a loopback or private address and for any name" do
+      for host <- ~w(127.0.0.1 10.0.0.4 192.168.1.1 ::1 localhost metadata.google.internal),
+          do: refute(SsrfAllowlist.never_allowed?(host), host)
+    end
+  end
 end

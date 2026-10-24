@@ -194,6 +194,18 @@ defmodule ReactiveProxy.Proxy.SsrfAllowlist do
     end
   end
 
+  @doc """
+  Whether `host` is an address no entry can allow: an IP literal, in any
+  form the dial reads, that is link-local or a cloud metadata address.
+  These are what `validate_entry/1` refuses as "never allowed". A name is
+  never one here, whatever it resolves to.
+  """
+  @spec never_allowed?(String.t()) :: boolean()
+  def never_allowed?(host) when is_binary(host) do
+    match?({:ok, _ip}, :inet.parse_address(String.to_charlist(host))) and
+      always_refused(host) != :ok
+  end
+
   # Read the way the dial reads it, which accepts the short and numeric
   # forms (`127.1`, `2852039166`, `0xa9fea9fe`): a strict parse would let
   # those through as names, and the forward door dials an allowed name

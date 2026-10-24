@@ -26,6 +26,12 @@ defmodule ReactiveProxyWeb.Components.BlockedAddressNote do
   never the effective one: it replaces the variable, and putting the saved
   hosts into it would copy them into the environment.
 
+  A host that is a link-local or cloud metadata IP literal
+  (`SsrfAllowlist.never_allowed?/1`) gets a note saying it is never allowed,
+  for every reader, without the allowlist, the card or the line: the card
+  refuses such an entry, and the forward door dials an allowlisted host
+  without checking its address, so the line would open the metadata service.
+
   The note renders inside LiveView stream rows (the monitor's and Search's
   expanded rows), so its icon is a literal span rather than `<.icon>`
   (CLAUDE.md's stream carve-out) and the callout's own icon is off.
@@ -208,12 +214,16 @@ defmodule ReactiveProxyWeb.Components.BlockedAddressNote do
   attr :subject, :string, required: true
 
   defp note(assigns) do
-    allowlist = SsrfProtection.allowlist()
+    allowlist = SsrfProtection.allowlist() |> Enum.uniq()
 
     assigns =
       assigns
       |> assign(:allowlist, allowlist)
       |> assign(:allowed, assigns.host != nil and assigns.host in allowlist)
+      |> assign(
+        :never_allowed,
+        assigns.host != nil and SsrfAllowlist.never_allowed?(assigns.host)
+      )
       |> assign(:card, SsrfAllowlist.saved_counts?())
       |> assign(:env_line, env_line(SsrfAllowlist.configured(), assigns.host))
       |> assign(:docs_path, Help.path(:blocked_upstream_addresses))
@@ -236,6 +246,11 @@ defmodule ReactiveProxyWeb.Components.BlockedAddressNote do
           <% end %>
         </p>
         <%= cond do %>
+          <% @never_allowed -> %>
+            <p id={"#{@id}-never"}>
+              <code class="font-mono">{@host}</code>
+              is a link-local or cloud metadata address. The proxy never connects to one, and no allowlist entry or setting changes that: send the request to another address.
+            </p>
           <% not @operator -> %>
             <p id={"#{@id}-ask"}>
               <%= if @host do %>
