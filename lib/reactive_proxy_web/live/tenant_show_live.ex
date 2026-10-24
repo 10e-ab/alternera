@@ -46,8 +46,13 @@ defmodule ReactiveProxyWeb.TenantShowLive do
   on_mount {ReactiveProxyWeb.LiveUserAuth, :live_user_required}
 
   # The certificate tabs' viewer modals' URL parameters (spec 066):
-  # `certificate` and `ca_certificate`, each the certificate the modal shows.
-  @viewer_params ReactiveProxyWeb.ViewerModals.params_for_route(__MODULE__, :show)
+  # `certificate` and `ca_certificate`, each the certificate the modal shows,
+  # as `ReactiveProxyWeb.ViewerModals.params_for_route(TenantShowLive, :show)`
+  # lists them (pinned in `ViewerModalsTest`). Written out rather than read
+  # from it: the guard in `handle_info/2` needs them at compile time, and
+  # ViewerModals names the LiveViews, which reach the proxy core, so reading
+  # it here recompiled this page on every core edit.
+  @viewer_params ~w(certificate ca_certificate)
 
   # Memory check interval (5 seconds)
   @memory_check_interval 30_000

@@ -2,7 +2,8 @@ defmodule ReactiveProxyWeb.UserDocs do
   @moduledoc """
   The user guide, compiled into this module at build time.
 
-  Every `docs/user/*.md` file is an `@external_resource`: EarmarkParser parses
+  Every `docs/user/*.md` file is an `@external_resource` of
+  `ReactiveProxyWeb.UserDocs.Written`: EarmarkParser parses
   it, Makeup highlights its fenced code blocks and `UserDocs.Html` writes the
   HTML while `mix compile` runs, so
   the release carries the rendered HTML as literals in this module and needs
@@ -68,19 +69,7 @@ defmodule ReactiveProxyWeb.UserDocs do
   @behaviour ReactiveProxy.UserGuide
 
   alias ReactiveProxy.Licensing
-  alias ReactiveProxyWeb.UserDocs.{Builder, Generated, Page, Search}
-
-  @docs_dir Path.expand("../../docs/user", __DIR__)
-  @paths Builder.discover_files(@docs_dir)
-
-  for path <- @paths, do: @external_resource(path)
-
-  @doc false
-  # `@external_resource` recompiles this module when a listed file changes,
-  # but a page added or removed afterwards is on no list, so /docs and
-  # Help's compile-time topic check kept the old set until a forced compile.
-  # Mix asks this before every compile.
-  def __mix_recompile__?, do: Builder.discover_files(@docs_dir) != @paths
+  alias ReactiveProxyWeb.UserDocs.{Builder, Generated, Page, Search, Written}
 
   # Every token colour in xcode_style is at least 5:1 on its background;
   # tango's yellow (attribute names, flags) was 2.4:1.
@@ -90,6 +79,10 @@ defmodule ReactiveProxyWeb.UserDocs do
   # The generators are called here, in the module body, so a change to a
   # settings attribute, a tool, a JSON:API route, a feature description or
   # a plugin's metadata recompiles the generator, then this module, then Help.
+  # Through the generators this module depends on most of the proxy core, so
+  # any core edit recompiles it; the written pages are rendered in
+  # `UserDocs.Written`, which a core edit leaves alone, and only the five
+  # generated pages and the guide-wide pass below run again.
   @generators [
     {"reference-settings", Generated.Settings},
     {"reference-mcp-tools", Generated.McpTools},
@@ -100,7 +93,7 @@ defmodule ReactiveProxyWeb.UserDocs do
 
   @section_order Builder.section_names() |> Enum.with_index() |> Map.new()
 
-  @built (Enum.map(@paths, &Builder.build_page/1) ++
+  @built (Written.pages() ++
             Enum.map(@generators, fn {slug, mod} ->
               Builder.build_page_from_string(slug, mod.markdown())
             end))

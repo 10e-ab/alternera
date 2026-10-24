@@ -56,8 +56,8 @@ defmodule ReactiveProxyWeb.Components.AdvancedSearch do
   attr :depth, :integer, default: 0
 
   attr :fields, :map,
-    default: Fields.HttpExchange.supported_fields(),
-    doc: "A field catalogue's supported_fields/0 map"
+    default: nil,
+    doc: "A field catalogue's supported_fields/0 map; the HTTP exchange catalogue when nil"
 
   attr :collapsed, :boolean, default: false, doc: "Whether the search builder is collapsed"
 
@@ -69,6 +69,8 @@ defmodule ReactiveProxyWeb.Components.AdvancedSearch do
   slot :action_buttons, required: false
 
   def advanced_search(assigns) do
+    assigns = default_fields(assigns)
+
     ~H"""
     <div class={[
       "advanced-search-builder transition-all",
@@ -142,8 +144,8 @@ defmodule ReactiveProxyWeb.Components.AdvancedSearch do
   attr :target, :any, default: nil
 
   attr :fields, :map,
-    default: Fields.HttpExchange.supported_fields(),
-    doc: "A field catalogue's supported_fields/0 map"
+    default: nil,
+    doc: "A field catalogue's supported_fields/0 map; the HTTP exchange catalogue when nil"
 
   def query_group(assigns) do
     # No derived assigns: the template reads `@query["..."]` directly. A
@@ -152,6 +154,8 @@ defmodule ReactiveProxyWeb.Components.AdvancedSearch do
     # condition re-sent the whole group header. Written as nested accesses,
     # LiveView can tell that a keystroke changed a condition's value and
     # nothing the header reads.
+    assigns = default_fields(assigns)
+
     ~H"""
     <div
       class={[
@@ -303,8 +307,8 @@ defmodule ReactiveProxyWeb.Components.AdvancedSearch do
   attr :target, :any, default: nil
 
   attr :fields, :map,
-    default: Fields.HttpExchange.supported_fields(),
-    doc: "A field catalogue's supported_fields/0 map"
+    default: nil,
+    doc: "A field catalogue's supported_fields/0 map; the HTTP exchange catalogue when nil"
 
   def condition_row(assigns) do
     # No derived assigns, for the reason given in `query_group/1`: the
@@ -312,6 +316,8 @@ defmodule ReactiveProxyWeb.Components.AdvancedSearch do
     # up inline, so a keystroke in the value re-renders the value input and
     # not the field and operator selects. Their options carry their own
     # `selected` for the same reason.
+    assigns = default_fields(assigns)
+
     ~H"""
     <div
       class={[
@@ -628,6 +634,15 @@ defmodule ReactiveProxyWeb.Components.AdvancedSearch do
     </div>
     """
   end
+
+  # The default catalogue is looked up per render rather than written as the
+  # attrs' `default:`, which is evaluated at compile time and would make this
+  # file recompile on every edit to the search field modules. Callers that
+  # pass `fields` (all of them outside tests) never reach the lookup.
+  defp default_fields(%{fields: nil} = assigns),
+    do: assign(assigns, :fields, Fields.HttpExchange.supported_fields())
+
+  defp default_fields(assigns), do: assigns
 
   # Field-configuration lookups for `condition_row/1`, called inline so they
   # re-run only when `@fields` or the condition's field changes.

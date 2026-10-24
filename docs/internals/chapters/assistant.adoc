@@ -463,7 +463,7 @@ parser needs before it (`Markdown.table_breaks/1`; code fences are left as
 written), or its rows would show as text with `|` in them. The streamed
 text of a turn in progress goes through the same rendering. A link is
 accepted when its path
-resolves in the router to one of the screens in `@agent_params` (the
+resolves in the router to one of the screens in `agent_params/0` (the
 monitor, search, the pipelines and tests lists and editors, the
 conversation's own tenant page, `{tenant}` resolving to it, and a page of
 the user guide), its tab

@@ -246,119 +246,123 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
 
   # One line per graph saying what it plots and in what unit. Without these the
   # tab labels are a guess — "Recording" and "Errors" in particular read as
-  # anything.
-  @timeline_captions %{
-    "requests_per_sec" =>
-      "HTTP requests per second: the average over each minute, and the busiest " <>
-        "single second inside that minute. Relayed WebSocket traffic is not " <>
-        "counted — only the upgrade request that opens a session. Across " <>
-        "several nodes both lines are the nodes added together.",
-    "response_time" =>
-      "How long an HTTP request took end to end, from arrival to the response " <>
-        "being sent, including the time the upstream spent producing it. A " <>
-        "WebSocket session's own duration is never in here — only the handshake " <>
-        "that opened it. Across several nodes the average is weighted by how " <>
-        "many requests each node timed, and P95 and max are the worst node's.",
-    "errors_refusals" =>
-      "5xx responses returned by upstreams, and requests the proxy itself " <>
-        "refused at the front door before forwarding anything. Counted across " <>
-        "every node sharing this database.",
-    "websocket_throughput" =>
-      "Relayed WebSocket traffic per second, both directions combined. This is " <>
-        "the only series that counts frames — frames are not requests and " <>
-        "appear nowhere in Req/sec or Response Time. Across several nodes the " <>
-        "rates are added together.",
-    "ssl_handshake" =>
-      "TLS negotiation time on both legs: inbound is the interception " <>
-        "handshake the proxy performs with the client inside a CONNECT " <>
-        "tunnel, upstream is the proxy dialling an origin. TCP connect time " <>
-        "is excluded from both, so they are directly comparable. Across " <>
-        "several nodes each average is weighted by its handshake count, and " <>
-        "each P95 is the worst node's.",
-    "proxy_overhead" =>
-      "Time spent inside the proxy before the upstream call, per stage: " <>
-        "authentication, pipeline matching and steps, test matching. Average " <>
-        "per minute, weighted by request count across nodes; the tooltip " <>
-        "shows the worst node's p95.",
-    "pipeline_cost" =>
-      "Average time per exchange a pipeline applied to, by part: matching, the " <>
-        "request phases and the response phases (a held body's decoding and " <>
-        "encoding included), and outbound, the part of request and response " <>
-        "the steps spent waiting on calls outside the proxy (Request steps). " <>
-        "Weighted by those exchanges across nodes; the " <>
-        "tooltip shows the worst node's p95. A minute with no such exchange is " <>
-        "a gap.",
-    "recording_depth" =>
-      "Rows captured but not yet written to the database, one line per " <>
-        "recording buffer — the deepest each queue got within the minute. " <>
-        "The buffers are shared by every tenant, so this is the whole " <>
-        "installation's recording backlog, not this tenant's. Flat and low " <>
-        "means recording is keeping up with traffic.",
-    "queue_pressure" =>
-      "Where work piled up, one line per queue — the deepest each got within " <>
-        "the minute. Inbound is connections waiting to be accepted, outbound " <>
-        "is requests waiting for an upstream connection, and the two database " <>
-        "lines are the recording path. Every queue is shared by all tenants on " <>
-        "this node, so this is the node's backlog, not this tenant's.",
-    "pools" =>
-      "This tenant's upstream connection pools: how many were alive versus how " <>
-        "many were still registered. Registered outlives alive until the idle " <>
-        "timeout, so a persistent gap between the two lines is churn. Counted " <>
-        "across every node sharing this database.",
-    "stream_budget" =>
-      "Concurrent upstream streams this tenant held, against the budget " <>
-        "allowed at the time. The budget halves when streams are refused and " <>
-        "recovers gradually, so a dip below the dashed starting value is the " <>
-        "proxy backing off under pressure. Across all nodes the budget shown " <>
-        "is the most constrained one.",
-    "memory_window" =>
-      "Available system RAM and the HTTP/2 inbound window it sets, for this " <>
-        "node. The window follows RAM in fixed steps — when RAM falls past a " <>
-        "threshold the window drops to the next tier, which caps how much " <>
-        "each connection can buffer. Both are shared by every tenant here.",
-    "cpu" =>
-      "How busy this node's schedulers were, as a percentage of the time each " <>
-        "class was awake. The runtime keeps three pools and each saturates on " <>
-        "its own. Normal carries ordinary request work. Dirty CPU runs native " <>
-        "calls too long to interrupt, which is where TLS and crypto land. " <>
-        "Dirty IO runs native calls that wait on the disk — recording writes, " <>
-        "body files, log output. Network sockets are in none of them: the " <>
-        "runtime polls those itself. Load per core is the host's own " <>
-        "one-minute average and counts everything on the machine, not just " <>
-        "the proxy — read it on the right-hand axis.",
-    "reductions" =>
-      "Work this node's runtime did, counted in reductions: one is roughly a " <>
-        "function call. No clock is involved, so a busy host or a noisy " <>
-        "neighbour does not move it, which makes per request the steadiest " <>
-        "figure for comparing two builds — lower is better. Work done in " <>
-        "native code is undercounted, TLS encryption above all. Per request " <>
-        "reads on the right-hand axis and is only drawn for a minute that " <>
-        "served at least #{PerformanceMetrics.reductions_min_requests()} " <>
-        "requests: the node's background work divided by a handful of " <>
-        "requests reads as a cost they never had. Across several nodes the " <>
-        "rates are added together, and per request is every node's " <>
-        "reductions over every node's requests.",
-    "beam_memory" =>
-      "Memory held by the proxy runtime itself, split by what holds it. " <>
-        "Binary is request and response bodies and TLS buffers, and is where a " <>
-        "leak shows first. The ceiling this is spending against — the " <>
-        "container's memory limit where one is set, otherwise the host's total " <>
-        "RAM — sits orders of magnitude above these lines and would flatten " <>
-        "them, so it is shown on the Instance Health card instead.",
-    "ports_processes" =>
-      "Open ports and live processes on this node. Sockets are the subset of " <>
-        "ports that carry network connections — not a connection count, since " <>
-        "a TLS connection holds more than one port. Processes read on the " <>
-        "right-hand axis. The runtime limits are far above these counts and " <>
-        "would flatten the lines, so they are shown on the Instance Health " <>
-        "card instead. A line climbing while traffic is flat is a leak."
-  }
+  # anything. A function rather than an attribute: the reductions caption reads
+  # `PerformanceMetrics.reductions_min_requests/0`, and calling that at compile
+  # time recompiled this file on every edit to the proxy core.
+  defp timeline_captions do
+    %{
+      "requests_per_sec" =>
+        "HTTP requests per second: the average over each minute, and the busiest " <>
+          "single second inside that minute. Relayed WebSocket traffic is not " <>
+          "counted — only the upgrade request that opens a session. Across " <>
+          "several nodes both lines are the nodes added together.",
+      "response_time" =>
+        "How long an HTTP request took end to end, from arrival to the response " <>
+          "being sent, including the time the upstream spent producing it. A " <>
+          "WebSocket session's own duration is never in here — only the handshake " <>
+          "that opened it. Across several nodes the average is weighted by how " <>
+          "many requests each node timed, and P95 and max are the worst node's.",
+      "errors_refusals" =>
+        "5xx responses returned by upstreams, and requests the proxy itself " <>
+          "refused at the front door before forwarding anything. Counted across " <>
+          "every node sharing this database.",
+      "websocket_throughput" =>
+        "Relayed WebSocket traffic per second, both directions combined. This is " <>
+          "the only series that counts frames — frames are not requests and " <>
+          "appear nowhere in Req/sec or Response Time. Across several nodes the " <>
+          "rates are added together.",
+      "ssl_handshake" =>
+        "TLS negotiation time on both legs: inbound is the interception " <>
+          "handshake the proxy performs with the client inside a CONNECT " <>
+          "tunnel, upstream is the proxy dialling an origin. TCP connect time " <>
+          "is excluded from both, so they are directly comparable. Across " <>
+          "several nodes each average is weighted by its handshake count, and " <>
+          "each P95 is the worst node's.",
+      "proxy_overhead" =>
+        "Time spent inside the proxy before the upstream call, per stage: " <>
+          "authentication, pipeline matching and steps, test matching. Average " <>
+          "per minute, weighted by request count across nodes; the tooltip " <>
+          "shows the worst node's p95.",
+      "pipeline_cost" =>
+        "Average time per exchange a pipeline applied to, by part: matching, the " <>
+          "request phases and the response phases (a held body's decoding and " <>
+          "encoding included), and outbound, the part of request and response " <>
+          "the steps spent waiting on calls outside the proxy (Request steps). " <>
+          "Weighted by those exchanges across nodes; the " <>
+          "tooltip shows the worst node's p95. A minute with no such exchange is " <>
+          "a gap.",
+      "recording_depth" =>
+        "Rows captured but not yet written to the database, one line per " <>
+          "recording buffer — the deepest each queue got within the minute. " <>
+          "The buffers are shared by every tenant, so this is the whole " <>
+          "installation's recording backlog, not this tenant's. Flat and low " <>
+          "means recording is keeping up with traffic.",
+      "queue_pressure" =>
+        "Where work piled up, one line per queue — the deepest each got within " <>
+          "the minute. Inbound is connections waiting to be accepted, outbound " <>
+          "is requests waiting for an upstream connection, and the two database " <>
+          "lines are the recording path. Every queue is shared by all tenants on " <>
+          "this node, so this is the node's backlog, not this tenant's.",
+      "pools" =>
+        "This tenant's upstream connection pools: how many were alive versus how " <>
+          "many were still registered. Registered outlives alive until the idle " <>
+          "timeout, so a persistent gap between the two lines is churn. Counted " <>
+          "across every node sharing this database.",
+      "stream_budget" =>
+        "Concurrent upstream streams this tenant held, against the budget " <>
+          "allowed at the time. The budget halves when streams are refused and " <>
+          "recovers gradually, so a dip below the dashed starting value is the " <>
+          "proxy backing off under pressure. Across all nodes the budget shown " <>
+          "is the most constrained one.",
+      "memory_window" =>
+        "Available system RAM and the HTTP/2 inbound window it sets, for this " <>
+          "node. The window follows RAM in fixed steps — when RAM falls past a " <>
+          "threshold the window drops to the next tier, which caps how much " <>
+          "each connection can buffer. Both are shared by every tenant here.",
+      "cpu" =>
+        "How busy this node's schedulers were, as a percentage of the time each " <>
+          "class was awake. The runtime keeps three pools and each saturates on " <>
+          "its own. Normal carries ordinary request work. Dirty CPU runs native " <>
+          "calls too long to interrupt, which is where TLS and crypto land. " <>
+          "Dirty IO runs native calls that wait on the disk — recording writes, " <>
+          "body files, log output. Network sockets are in none of them: the " <>
+          "runtime polls those itself. Load per core is the host's own " <>
+          "one-minute average and counts everything on the machine, not just " <>
+          "the proxy — read it on the right-hand axis.",
+      "reductions" =>
+        "Work this node's runtime did, counted in reductions: one is roughly a " <>
+          "function call. No clock is involved, so a busy host or a noisy " <>
+          "neighbour does not move it, which makes per request the steadiest " <>
+          "figure for comparing two builds — lower is better. Work done in " <>
+          "native code is undercounted, TLS encryption above all. Per request " <>
+          "reads on the right-hand axis and is only drawn for a minute that " <>
+          "served at least #{PerformanceMetrics.reductions_min_requests()} " <>
+          "requests: the node's background work divided by a handful of " <>
+          "requests reads as a cost they never had. Across several nodes the " <>
+          "rates are added together, and per request is every node's " <>
+          "reductions over every node's requests.",
+      "beam_memory" =>
+        "Memory held by the proxy runtime itself, split by what holds it. " <>
+          "Binary is request and response bodies and TLS buffers, and is where a " <>
+          "leak shows first. The ceiling this is spending against — the " <>
+          "container's memory limit where one is set, otherwise the host's total " <>
+          "RAM — sits orders of magnitude above these lines and would flatten " <>
+          "them, so it is shown on the Instance Health card instead.",
+      "ports_processes" =>
+        "Open ports and live processes on this node. Sockets are the subset of " <>
+          "ports that carry network connections — not a connection count, since " <>
+          "a TLS connection holds more than one port. Processes read on the " <>
+          "right-hand axis. The runtime limits are far above these counts and " <>
+          "would flatten the lines, so they are shown on the Instance Health " <>
+          "card instead. A line climbing while traffic is flat is a leak."
+    }
+  end
 
   @doc "The timeline series this tab can chart, as `{key, label, icon}`."
   def timeline_graphs, do: @timeline_graphs
 
   @doc "One-line description of what the given timeline graph plots."
-  def timeline_caption(graph), do: Map.get(@timeline_captions, graph)
+  def timeline_caption(graph), do: Map.get(timeline_captions(), graph)
 
   @doc """
   Which population the given timeline graph describes. The node-scoped series

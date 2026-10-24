@@ -548,7 +548,7 @@ defmodule ReactiveProxyWeb.UserDocs.Builder do
   The files the guide is compiled from: the Markdown pages in `docs_dir`
   (without `README.md`, the authoring guide for that directory), sorted.
 
-  `ReactiveProxyWeb.UserDocs` compiles from this and compares it again in
+  `ReactiveProxyWeb.UserDocs.Written` compiles from this and compares it again in
   `__mix_recompile__?/0`, so both must come from one function.
   """
   @spec discover_files(Path.t()) :: [Path.t()]

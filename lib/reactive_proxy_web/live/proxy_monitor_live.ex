@@ -37,10 +37,15 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
   @health_check_interval 5_000
 
   # Collapsible field groups in expanded HTTP exchange details (details_collapsed URL param)
-  @details_groups ReactiveProxyWeb.Components.HttpExchangeComponents.details_groups()
+  @details_groups ReactiveProxyWeb.Components.HttpExchangeDetailsGroups.all()
 
-  # The HTTP tab's viewer modals' URL parameters (spec 066).
-  @viewer_params ReactiveProxyWeb.ViewerModals.params_for_route(__MODULE__, :index)
+  # The HTTP tab's viewer modals' URL parameters (spec 066), as
+  # `ReactiveProxyWeb.ViewerModals.params_for_route(ProxyMonitorLive, :index)`
+  # lists them (pinned in `ViewerModalsTest`). Written out rather than read
+  # from it: the guard below needs them at compile time, and ViewerModals
+  # names the LiveViews, which reach the proxy core, so reading it here
+  # recompiled this page on every core edit.
+  @viewer_params ~w(trace pipeline_executions)
 
   @doc """
   What the assistant sidebar is told is selected here (spec 057, FR-014):

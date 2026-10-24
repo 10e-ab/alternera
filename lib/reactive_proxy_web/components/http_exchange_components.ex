@@ -44,13 +44,10 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
   import ReactiveProxyWeb.Components.RewrittenBodyComponents, only: [exchange_body_versions: 1]
 
   # Collapsible field groups in expanded exchange details, as rendered by the
-  # details_subsection calls in http_exchange_details/1. Single source of truth
-  # for the `details_collapsed` URL param and the toggle-event guards in
-  # ProxyMonitorLive/SearchLive. The colocated <style> block in
-  # http_exchange_details/1 below enumerates the same names (macro components
-  # forbid interpolation, so the selectors can't be generated from this list)
-  # and must be kept in sync by hand.
-  @details_groups ~w(request response client transport test_execution req_content timing pipelines called_by resp_content)
+  # details_subsection calls in http_exchange_details/1. The colocated <style>
+  # block in http_exchange_details/1 below enumerates the same names and must
+  # be kept in sync by hand (see `HttpExchangeDetailsGroups`).
+  @details_groups ReactiveProxyWeb.Components.HttpExchangeDetailsGroups.all()
 
   # What an exchange's `pipeline_evaluation_time_us` covers, for the table
   # badge's tooltip and the expanded row's title. `Pipelines.Evaluator`
@@ -81,9 +78,6 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
   # A member opened in the trace modal shows its Request Summary only; the
   # operator opens the rest group by group.
   @trace_collapsed_groups @details_groups -- ["request"]
-
-  @doc "Group keys accepted by the `details_collapsed` URL param / group toggle events."
-  def details_groups, do: @details_groups
 
   @doc """
   Actions dropdown menu for HTTP exchanges.
@@ -801,10 +795,8 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
     ~H"""
     <style :type={ReactiveProxyWeb.ColocatedCSS} phx-no-format>/* Deliberately NOT in @layer components: these rules must beat the
      * utilities on the elements they hide, and the group names below must
-     * stay in step with @details_groups at the top of this module. Macro
-     * components forbid interpolation, so the selectors cannot be generated
-     * from that list — keeping both in one file is what makes the hand-sync
-     * visible. */
+     * stay in step with HttpExchangeDetailsGroups. Macro components forbid
+     * interpolation, so the selectors cannot be generated from that list. */
     /* Collapsible detail groups in expanded exchange rows (details_collapsed URL
        param). Visibility is driven by data-collapsed-groups on an ancestor that
        sits OUTSIDE the LiveView stream — stream rows don't re-render on assign

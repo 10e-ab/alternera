@@ -24,7 +24,7 @@ defmodule ReactiveProxyWeb.Assistant.AppLinks do
   at one of its headings (`/docs/<slug>#<anchor>`, the only link that may
   carry a fragment; page and heading must be ones this installation's
   edition shows, `ReactiveProxyWeb.UserDocs.edition/0`); with each page's selection
-  parameters (`@agent_params`), whose values must be id-like, on the
+  parameters (`agent_params/0`), whose values must be id-like, on the
   monitor and Search four list filters (`url`, `status`, `methods[]`,
   `time_range`), each checked by its own rule, and on Search an
   `advanced_query`, the encoded query tree `create_saved_search` and
@@ -56,26 +56,20 @@ defmodule ReactiveProxyWeb.Assistant.AppLinks do
   @router ReactiveProxyWeb.Router
   @live_dir Path.expand("../live", __DIR__)
 
-  # The query parameter(s) that select a tab on each LiveView, and where
-  # their ids come from. A page with more than one selector (Search: the
-  # traffic type strip and the Simple/Advanced mode) lists them all.
-  @tab_params %{
-    ProxyMonitorLive => {"monitor_tab", {:template, "proxy_monitor_live.html.heex"}},
-    ReactiveProxyWeb.AdminLive => {"admin_tab", {:template, "admin_live.html.heex"}},
-    TenantShowLive => {"tenants_tab", {:template, "tenant_show_live.html.heex"}},
-    TestsLive => {"tests_tab", {:template, "tests_live.html.heex"}},
-    PipelinesLive.Index => {"pipelines_tab", {:template, "pipelines_live/index.html.heex"}},
-    SettingsLive => {"settings_tab", {:settings, nil}},
-    SearchLive => [
-      {"search_tab", {:ids, ~w(simple advanced)}},
-      {"search_type", {:template, "search_live.html.heex"}}
-    ]
-  }
-
-  @templates for {_module, selectors} <- @tab_params,
-                 {_param, {:template, template}} <- List.wrap(selectors),
-                 uniq: true,
-                 do: template
+  # The page templates whose `<:tab id="…">` literals `tab_params/0` names
+  # (`{:template, …}`), read here at compile time. Listed on their own rather
+  # than collected from `tab_params/0`: a LiveView named in a module
+  # attribute is a compile-time reference, and every LiveView reaches the
+  # proxy core, so the table as an attribute recompiled this file on every
+  # core edit. `tab_ids/1` raises on a template missing here.
+  @templates ~w(
+    proxy_monitor_live.html.heex
+    admin_live.html.heex
+    tenant_show_live.html.heex
+    tests_live.html.heex
+    pipelines_live/index.html.heex
+    search_live.html.heex
+  )
 
   for template <- @templates do
     @external_resource Path.join(@live_dir, template)
@@ -102,36 +96,6 @@ defmodule ReactiveProxyWeb.Assistant.AppLinks do
     {"time_range", :time_range}
   ]
 
-  # The screens the agent may link to, by LiveView and live action, and the
-  # parameters each reads besides its tab parameter: a bare name takes an
-  # id-like value, `{name, rule}` a value `value_ok?/2` accepts. `step` is the
-  # pipeline editor's (R2: a step's stored id), `group` the tenant settings
-  # tab's. The test editor has no steps to bring into view, so it takes none.
-  # Each route's viewer-modal parameters (`trace` on the monitor,
-  # `certificate` on the tenant page, spec 066) are added from
-  # `ReactiveProxyWeb.ViewerModals`, the list the assistant's page context is
-  # read from, so a modal the context names is one it can link to; the test
-  # version history is a route of its own.
-  @agent_params %{
-    {ProxyMonitorLive, :index} => ~w(id http_expanded websocket_expanded) ++ @traffic_filters,
-    {SearchLive, :index} =>
-      ~w(exchange_id search_expanded) ++
-        @traffic_filters ++ [{"advanced_query", :advanced_query}],
-    {PipelinesLive.Index, :index} => ~w(pipelines_row_expanded),
-    {PipelinesLive.Index, :edit} => ~w(step),
-    {TestsLive, :index} => ~w(tests_row_expanded),
-    {TestsLive, :edit} => [],
-    {TestsLive, :history} => [],
-    {TenantShowLive, :show} => ~w(group),
-    # A page of the user guide; its heading goes in the fragment, see
-    # guide_fragment/2.
-    {DocsLive, :show} => []
-  }
-  @agent_params Map.new(@agent_params, fn {{module, action} = route, params} ->
-                  {route,
-                   params ++ ReactiveProxyWeb.ViewerModals.params_for_route(module, action)}
-                end)
-
   @id_like ~r/\A[\w:.\-]{1,80}\z/u
   # Status terms as `QueryBuilder.apply_status_filter/2` reads them: codes or
   # classes, separated by `|`.
@@ -155,9 +119,26 @@ defmodule ReactiveProxyWeb.Assistant.AppLinks do
           query: [{String.t(), String.t()}]
         }
 
-  @doc "The tab-selecting parameter(s) of each LiveView, as `{param, source}`."
+  @doc """
+  The tab-selecting parameter(s) of each LiveView, as `{param, source}`. A
+  page with more than one selector (Search: the traffic type strip and the
+  Simple/Advanced mode) lists them all.
+  """
   @spec tab_params() :: %{module() => {String.t(), term()} | [{String.t(), term()}]}
-  def tab_params, do: @tab_params
+  def tab_params do
+    %{
+      ProxyMonitorLive => {"monitor_tab", {:template, "proxy_monitor_live.html.heex"}},
+      ReactiveProxyWeb.AdminLive => {"admin_tab", {:template, "admin_live.html.heex"}},
+      TenantShowLive => {"tenants_tab", {:template, "tenant_show_live.html.heex"}},
+      TestsLive => {"tests_tab", {:template, "tests_live.html.heex"}},
+      PipelinesLive.Index => {"pipelines_tab", {:template, "pipelines_live/index.html.heex"}},
+      SettingsLive => {"settings_tab", {:settings, nil}},
+      SearchLive => [
+        {"search_tab", {:ids, ~w(simple advanced)}},
+        {"search_type", {:template, "search_live.html.heex"}}
+      ]
+    }
+  end
 
   @doc "The tab ids a tab source names."
   @spec tab_ids({:template, String.t()} | {:settings, nil} | {:ids, [String.t()]}) ::
@@ -208,7 +189,7 @@ defmodule ReactiveProxyWeb.Assistant.AppLinks do
   @spec query_problems(module(), [{String.t(), String.t()}], [String.t() | {String.t(), atom()}]) ::
           [String.t()]
   def query_problems(module, query, extra \\ []) do
-    selectors = @tab_params |> Map.get(module, []) |> List.wrap()
+    selectors = tab_params() |> Map.get(module, []) |> List.wrap()
     params = Enum.map(selectors, fn {param, _source} -> param end)
 
     Enum.flat_map(query, fn {key, value} ->
@@ -246,7 +227,7 @@ defmodule ReactiveProxyWeb.Assistant.AppLinks do
   """
   @spec tab_selections(module(), [{String.t(), String.t()}]) :: [{String.t(), String.t()}]
   def tab_selections(module, query) do
-    selectors = @tab_params |> Map.get(module, []) |> List.wrap()
+    selectors = tab_params() |> Map.get(module, []) |> List.wrap()
 
     for {key, value} <- query,
         {^key, {:template, template}} <- [List.keyfind(selectors, key, 0)],
@@ -267,7 +248,7 @@ defmodule ReactiveProxyWeb.Assistant.AppLinks do
          {:ok, route} <- resolve(href, tenant_id: tenant_id),
          true <- byte_size(href) <= max_href(route.query),
          true <- valid_text?(route),
-         {:ok, extra} <- Map.fetch(@agent_params, {route.module, route.action}),
+         {:ok, extra} <- Map.fetch(agent_params(), {route.module, route.action}),
          true <- own_tenant?(route, tenant_id),
          [] <- query_problems(route.module, route.query, extra),
          true <- unique_keys?(route.query),
@@ -290,6 +271,38 @@ defmodule ReactiveProxyWeb.Assistant.AppLinks do
   end
 
   def agent_link(_href, _tenant_id), do: :error
+
+  # The screens the agent may link to, by LiveView and live action, and the
+  # parameters each reads besides its tab parameter: a bare name takes an
+  # id-like value, `{name, rule}` a value `value_ok?/2` accepts. `step` is the
+  # pipeline editor's (R2: a step's stored id), `group` the tenant settings
+  # tab's. The test editor has no steps to bring into view, so it takes none.
+  # Each route's viewer-modal parameters (`trace` on the monitor,
+  # `certificate` on the tenant page, spec 066) are added from
+  # `ReactiveProxyWeb.ViewerModals`, the list the assistant's page context is
+  # read from, so a modal the context names is one it can link to; the test
+  # version history is a route of its own. Built per call rather than held
+  # in an attribute, for the reason given at `@templates`.
+  defp agent_params do
+    %{
+      {ProxyMonitorLive, :index} => ~w(id http_expanded websocket_expanded) ++ @traffic_filters,
+      {SearchLive, :index} =>
+        ~w(exchange_id search_expanded) ++
+          @traffic_filters ++ [{"advanced_query", :advanced_query}],
+      {PipelinesLive.Index, :index} => ~w(pipelines_row_expanded),
+      {PipelinesLive.Index, :edit} => ~w(step),
+      {TestsLive, :index} => ~w(tests_row_expanded),
+      {TestsLive, :edit} => [],
+      {TestsLive, :history} => [],
+      {TenantShowLive, :show} => ~w(group),
+      # A page of the user guide; its heading goes in the fragment, see
+      # guide_fragment/2.
+      {DocsLive, :show} => []
+    }
+    |> Map.new(fn {{module, action} = route, params} ->
+      {route, params ++ ReactiveProxyWeb.ViewerModals.params_for_route(module, action)}
+    end)
+  end
 
   # By the parsed keys, so the text inside another parameter's value does
   # not earn the longer limit.
