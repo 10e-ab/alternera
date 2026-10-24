@@ -155,3 +155,14 @@ tools). The policy checks under `checks/` use the same device inside the
 core: they ask `Checks.ActorRoles`, which `:actor_roles` points at
 `Accounts.EffectiveRole`, so the resources and MCP tools that name a
 check depend at compile time on nothing beyond it.
+
+The `boundary` library's compiler (first in `mix.exs`'s `:compilers`)
+holds the rule: `ReactiveProxy` (`lib/reactive_proxy.ex`) is a boundary
+with no dependencies, `ReactiveProxyWeb` one that depends on it, and
+`ReactiveProxy.Application` a top-level boundary over both. A reference
+from the core into the web layer is a compiler warning, so
+`--warnings-as-errors` fails the build on it. The Mix tasks are classified
+into the boundary whose modules they use (`use Boundary, classify_to:`),
+and `ReactiveProxy.MaskingFixtures`, test support that serves both sides,
+is an unchecked boundary of its own. Both boundaries export every module
+for now.

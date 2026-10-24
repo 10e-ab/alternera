@@ -11,6 +11,8 @@ defmodule Mix.Tasks.TestLiveviewLoad do
       mix test_liveview_load
 
   """
+
+  use Boundary, classify_to: ReactiveProxyWeb
   use Mix.Task
   import Ecto.Query
 

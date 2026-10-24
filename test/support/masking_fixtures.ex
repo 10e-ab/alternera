@@ -9,6 +9,11 @@ defmodule ReactiveProxy.MaskingFixtures do
   in another role; `member/3` makes one, signed in to the tenant.
   """
 
+  # Test support that serves both sides (`ref/4` is the web pages' peek
+  # ref), so it is a boundary of its own that is not checked, rather than
+  # part of the core's (see `ReactiveProxy`).
+  use Boundary, top_level?: true, check: [in: false, out: false]
+
   import ReactiveProxy.TestHelpers, only: [create_user: 1, create_membership: 3]
 
   alias ReactiveProxy.BodyStorage

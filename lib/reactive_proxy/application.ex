@@ -3,6 +3,10 @@ defmodule ReactiveProxy.Application do
   # for more information on OTP Applications
   @moduledoc false
 
+  # The composition root: it starts the core and the web endpoint, so it is
+  # the one module allowed to reference both (see `ReactiveProxy`'s boundary).
+  use Boundary, top_level?: true, deps: [ReactiveProxy, ReactiveProxyWeb]
+
   use Application
   require Logger
 

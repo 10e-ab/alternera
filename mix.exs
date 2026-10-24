@@ -10,7 +10,7 @@ defmodule ReactiveProxy.MixProject do
       start_permanent: Mix.env() == :prod,
       aliases: aliases(),
       deps: deps(),
-      compilers: [:phoenix_live_view] ++ Mix.compilers(),
+      compilers: [:boundary, :phoenix_live_view] ++ Mix.compilers(),
       listeners: [Phoenix.CodeReloader],
       consolidate_protocols: Mix.env() != :dev,
       # Advisories reviewed and found not to apply; `mix hex.audit` and
@@ -57,6 +57,9 @@ defmodule ReactiveProxy.MixProject do
   defp deps do
     [
       {:usage_rules, "~> 1.2", only: :dev, runtime: false},
+      # Compile-time check that the core (`ReactiveProxy`) does not reach the
+      # web layer (`ReactiveProxyWeb`); see `ReactiveProxy`'s boundary.
+      {:boundary, "~> 0.11.0", runtime: false},
       # Direct dependency: used by prod code (SSL cert generation/validation,
       # secure ingress endpoint provisioning). Previously only transitive via
       # a dev-only dep, so prod releases shipped without it (UndefinedFunctionError).

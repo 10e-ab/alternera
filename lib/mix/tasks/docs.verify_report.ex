@@ -16,6 +16,8 @@ defmodule Mix.Tasks.Docs.VerifyReport do
   version would fail every build until each page has been re-read.
   """
 
+  use Boundary, classify_to: ReactiveProxyWeb
+
   use Mix.Task
 
   alias ReactiveProxyWeb.UserDocs

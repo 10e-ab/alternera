@@ -22,6 +22,8 @@ defmodule Mix.Tasks.ReactiveProxy.ResetAdminPassword do
       bin/reactive_proxy eval "ReactiveProxy.Release.reset_admin_password()"
   """
 
+  use Boundary, classify_to: ReactiveProxy
+
   use Mix.Task
 
   @requirements ["app.config"]

@@ -53,6 +53,8 @@ defmodule Mix.Tasks.Test.Changed do
   whole suite.
   """
 
+  use Boundary, classify_to: ReactiveProxyWeb
+
   use Mix.Task
 
   alias Mix.Tasks.Test.Changed.Graph

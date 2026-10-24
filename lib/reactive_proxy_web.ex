@@ -15,7 +15,12 @@ defmodule ReactiveProxyWeb do
   Do NOT define functions inside the quoted expressions
   below. Instead, define additional modules and import
   those modules here.
+
+  `ReactiveProxyWeb.*` is a boundary that may use the core
+  (`ReactiveProxy`) and not the other way round; see `ReactiveProxy`.
   """
+
+  use Boundary, deps: [ReactiveProxy], exports: :all
 
   def static_paths, do: ~w(assets fonts images favicon.ico robots.txt)
 
