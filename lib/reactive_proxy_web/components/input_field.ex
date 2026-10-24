@@ -25,7 +25,9 @@ defmodule ReactiveProxyWeb.Components.InputField do
   The look of a text input, select or textarea is the `rp-input` class family
   in `assets/css/app.css`, the same one a hand-written control uses. A
   `class` passed here is the control's layout and replaces the default
-  `mt-2 block w-full`; the look and the error border stay.
+  `mt-2 block w-full sm:text-sm sm:leading-6` (so give a font size with
+  it if one is wanted); the look and the error border stay. A checkbox has
+  no `rp-input` look: its `class` replaces its whole style.
   """
 
   use Phoenix.Component
@@ -87,7 +89,7 @@ defmodule ReactiveProxyWeb.Components.InputField do
   attr :class, :any,
     default: nil,
     doc:
-      "the control's layout (width, margins); replaces the default `mt-2 block w-full`, never the look"
+      "the control's layout (width, margins, font size); replaces the default `mt-2 block w-full sm:text-sm sm:leading-6`, never the look. A checkbox's class is its whole style"
 
   attr :rest, :global,
     include: ~w(accept autocomplete capture cols disabled form list max maxlength min minlength
