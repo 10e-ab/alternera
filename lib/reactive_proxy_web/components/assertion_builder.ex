@@ -14,6 +14,7 @@ defmodule ReactiveProxyWeb.Components.AssertionBuilder do
 
   use Phoenix.Component
   import ReactiveProxyWeb.Components.Icon, only: [icon: 1]
+  import ReactiveProxyWeb.Components.SuggestInput, only: [suggest_input: 1]
 
   alias ReactiveProxy.Testing.TestMasking
   alias ReactiveProxyWeb.Components.MaskedValue
@@ -716,41 +717,42 @@ defmodule ReactiveProxyWeb.Components.AssertionBuilder do
   attr :value_state, :atom, default: :plain
 
   defp response_header_inputs(assigns) do
-    # Generate unique ID for datalist
-    assigns = assign(assigns, :datalist_id, "header-list-#{assigns.path}-#{assigns.index}")
+    assigns = assign(assigns, :name_id, "assertion-#{assigns.path}-#{assigns.index}-header-name")
 
     ~H"""
     <div class="w-full">
       <%= if @operator in ["exists", "not_exists"] do %>
         <%!-- Just header name for exists/not_exists --%>
-        <input
-          type="text"
+        <.suggest_input
+          id={@name_id}
           name="header_name"
           value={@header_name}
+          suggestions={@autocomplete_options}
           placeholder="Header name"
-          list={@datalist_id}
           phx-keyup="update_assertion_header_name"
           phx-debounce="500"
           phx-value-path={@path}
           phx-value-index={@index}
           phx-target={@target}
-          class="w-full sm:max-w-[200px] h-9 px-2 rounded-md border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:border-blue-500 focus:ring-blue-500 text-sm"
+          class="w-full h-9 px-2 rounded-md border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:border-blue-500 focus:ring-blue-500 text-sm"
+          wrapper_class="w-full sm:max-w-[200px]"
         />
       <% else %>
         <%!-- Key = Value pattern for other operators --%>
         <div class="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
-          <input
-            type="text"
+          <.suggest_input
+            id={@name_id}
             name="header_name"
             value={@header_name}
+            suggestions={@autocomplete_options}
             placeholder="Header name"
-            list={@datalist_id}
             phx-keyup="update_assertion_header_name"
             phx-debounce="500"
             phx-value-path={@path}
             phx-value-index={@index}
             phx-target={@target}
-            class="w-full sm:w-auto sm:flex-1 sm:min-w-[120px] sm:max-w-[180px] h-9 px-2 rounded-md border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:border-blue-500 focus:ring-blue-500 text-sm"
+            class="w-full h-9 px-2 rounded-md border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:border-blue-500 focus:ring-blue-500 text-sm"
+            wrapper_class="w-full sm:w-auto sm:flex-1 sm:min-w-[120px] sm:max-w-[180px]"
           />
           <span class="hidden sm:block text-gray-500 dark:text-gray-300 flex-shrink-0">=</span>
           <.keyed_value_input
@@ -766,10 +768,6 @@ defmodule ReactiveProxyWeb.Components.AssertionBuilder do
           />
         </div>
       <% end %>
-      <%!-- Datalist with autocomplete options --%>
-      <datalist id={@datalist_id}>
-        <option :for={header_name <- @autocomplete_options} value={header_name}></option>
-      </datalist>
     </div>
     """
   end
@@ -978,24 +976,24 @@ defmodule ReactiveProxyWeb.Components.AssertionBuilder do
   attr :value_state, :atom, default: :plain
 
   defp request_query_inputs(assigns) do
-    # Generate unique ID for datalist
-    assigns = assign(assigns, :datalist_id, "query-list-#{assigns.path}-#{assigns.index}")
+    assigns = assign(assigns, :name_id, "assertion-#{assigns.path}-#{assigns.index}-param-name")
 
     ~H"""
     <div>
       <div class="flex items-center gap-2">
-        <input
-          type="text"
+        <.suggest_input
+          id={@name_id}
           name="header_name"
           value={@header_name}
+          suggestions={@autocomplete_options}
           placeholder="param_name"
-          list={@datalist_id}
           phx-keyup="update_assertion_header_name"
           phx-debounce="500"
           phx-value-path={@path}
           phx-value-index={@index}
           phx-target={@target}
-          class="w-48 h-9 px-2 rounded-md border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:border-blue-500 focus:ring-blue-500 text-sm font-mono"
+          class="w-full h-9 px-2 rounded-md border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:border-blue-500 focus:ring-blue-500 text-sm font-mono"
+          wrapper_class="w-48"
         />
         <%= cond do %>
           <% @operator in ["exists", "not_exists"] -> %>
@@ -1015,10 +1013,6 @@ defmodule ReactiveProxyWeb.Components.AssertionBuilder do
             <span class="text-sm text-gray-500">Unknown operator: {@operator}</span>
         <% end %>
       </div>
-      <%!-- Datalist with autocomplete options --%>
-      <datalist id={@datalist_id}>
-        <option :for={param_name <- @autocomplete_options} value={param_name}></option>
-      </datalist>
     </div>
     """
   end

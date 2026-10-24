@@ -56,6 +56,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.LocationPicker do
   """
   use ReactiveProxyWeb, :html
 
+  import ReactiveProxyWeb.Components.SuggestInput, only: [suggest_input: 1]
+
   alias ReactiveProxy.Plugins.Location
 
   @kinds [
@@ -612,31 +614,22 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.LocationPicker do
       <span :if={not @named?} class="text-xs text-gray-500 dark:text-gray-300">
         the status code
       </span>
-      <div :if={@named? and (not @body? or @paths)} class="relative min-w-0">
-        <input
-          type="text"
-          id={"#{@prefix}-loc-#{@role}-#{@address_field}"}
-          name={"#{@prefix}-loc-#{@role}-#{@address_field}"}
-          value={@address}
-          phx-change={@event}
-          phx-debounce="300"
-          phx-target={@target}
-          phx-hook={@suggestions && "SuggestInput"}
-          data-suggestions={@suggestions}
-          autocomplete="off"
-          aria-label={"#{@label}: name or path"}
-          aria-invalid={@error && "true"}
-          aria-describedby={@error && "#{@prefix}-loc-#{@role}-error"}
-          placeholder={@placeholder}
-          class={[@input_class, "font-mono", @error && "!border-red-500"]}
-        />
-        <div
-          :if={@suggestions}
-          id={"#{@prefix}-loc-#{@role}-address-suggestions"}
-          phx-update="ignore"
-          class="absolute left-0 top-full z-30 mt-1 min-w-full w-max max-w-[max(100%,24rem)]"
-        >
-        </div>
+      <.suggest_input
+        :if={@named? and (not @body? or @paths)}
+        id={"#{@prefix}-loc-#{@role}-#{@address_field}"}
+        name={"#{@prefix}-loc-#{@role}-#{@address_field}"}
+        value={@address}
+        suggestions={@suggestions}
+        phx-change={@event}
+        phx-debounce="300"
+        phx-target={@target}
+        aria-label={"#{@label}: name or path"}
+        aria-invalid={@error && "true"}
+        aria-describedby={@error && "#{@prefix}-loc-#{@role}-error"}
+        placeholder={@placeholder}
+        class={[@input_class, "font-mono", @error && "!border-red-500"]}
+        wrapper_class="min-w-0"
+      >
         <input
           :if={@var_path?}
           type="text"
@@ -651,7 +644,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.LocationPicker do
           placeholder="path inside it, e.g. items.0 (optional)"
           class={[@input_class, "font-mono mt-1"]}
         />
-      </div>
+      </.suggest_input>
       <p
         :if={@error}
         id={"#{@prefix}-loc-#{@role}-error"}

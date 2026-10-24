@@ -433,7 +433,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorRequestTest do
       view |> element("##{@card}-to-add") |> render_click()
       assert has_element?(view, "##{@card}-to-2-output option[value='headers'][selected]")
       # Without a call or an exchange to take names from: the common ones.
-      assert has_element?(view, "##{@card}-to-key-options option[value='etag']")
+      assert has_element?(view, ~s(##{@card}-to-2-key[data-suggestions*='"etag"']))
       # The whole headers go to a variable only.
       refute has_element?(view, "##{@card}-to-2-loc-target-in option[value='request_headers']")
 

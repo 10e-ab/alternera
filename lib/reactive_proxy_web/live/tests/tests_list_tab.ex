@@ -45,6 +45,7 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
 
   import ReactiveProxyWeb.Components.ReactiveExpandableTree
   import ReactiveProxyWeb.Components.ListChangeChip, only: [list_change_chip: 1, change_dot: 1]
+  import ReactiveProxyWeb.Components.SuggestInput, only: [suggest_input: 1]
 
   @page_size 20
 

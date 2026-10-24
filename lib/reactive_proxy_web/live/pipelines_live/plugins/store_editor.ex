@@ -44,6 +44,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.StoreEditor do
   use ReactiveProxyWeb, :live_component
   require Logger
 
+  import ReactiveProxyWeb.Components.SuggestInput, only: [suggest_input: 1]
+
   alias ReactiveProxy.Pipelines.Store
   alias ReactiveProxy.Pipelines.StoreConfig
   alias ReactiveProxy.Plugins.Store, as: StorePlugin
@@ -118,7 +120,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.StoreEditor do
   attr :class, :any, default: nil
 
   attr :rest, :global,
-    include: ~w(list placeholder autocomplete spellcheck min rows disabled phx-debounce)
+    include: ~w(placeholder autocomplete spellcheck min rows disabled phx-debounce)
 
   defp store_field(%{type: "select"} = assigns) do
     ~H"""
@@ -639,23 +641,22 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.StoreEditor do
             disabled={@read_only}
             class={@select_class}
           />
-          <.store_field
-            :if={@operation != "invalidate"}
-            type="text"
-            id={"#{@prefix}-store"}
-            name={"#{@prefix}-store"}
-            label="Store"
-            value={@store}
-            list={"#{@prefix}-store-names"}
-            placeholder="tokens"
-            autocomplete="off"
-            spellcheck="false"
-            phx-change="change"
-            phx-debounce="300"
-            phx-target={@myself}
-            disabled={@read_only}
-            class={@input_class <> " font-mono"}
-          />
+          <div :if={@operation != "invalidate"}>
+            <label for={"#{@prefix}-store"} class={label_class()}>Store</label>
+            <.suggest_input
+              id={"#{@prefix}-store"}
+              name={"#{@prefix}-store"}
+              value={@store}
+              suggestions={@store_names}
+              placeholder="tokens"
+              spellcheck="false"
+              phx-change="change"
+              phx-debounce="300"
+              phx-target={@myself}
+              disabled={@read_only}
+              class={@input_class <> " font-mono"}
+            />
+          </div>
           <.store_field
             :if={@operation not in ~w(list invalidate)}
             type="text"
@@ -673,9 +674,6 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.StoreEditor do
             class={@input_class <> " font-mono"}
           />
         </div>
-        <datalist id={"#{@prefix}-store-names"}>
-          <option :for={name <- @store_names} value={name} />
-        </datalist>
 
         <div :if={@operation == "list"} class="grid grid-cols-1 md:grid-cols-3 gap-3">
           <div class="md:col-span-2">

@@ -65,6 +65,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.TransformEditor do
   use ReactiveProxyWeb, :live_component
   require Logger
 
+  import ReactiveProxyWeb.Components.SuggestInput, only: [suggest_input: 1]
+
   alias ReactiveProxy.Plugins.Rewrite
   alias ReactiveProxyWeb.PipelinesLive.Editor
   alias ReactiveProxyWeb.PipelinesLive.Plugins.LocationPicker
@@ -1025,31 +1027,20 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.TransformEditor do
     ~H"""
     <div class="space-y-2">
       <%!-- The JSON paths of the source exchange's body on this side (key
-           names only, never values) are offered by the SuggestInput hook
-           in a list under the input's left edge. The hook builds that list
-           in the empty `-suggestions` container, which LiveView leaves
-           alone. --%>
-      <div :if={"field" in @fields} class="relative">
-        <.text_field
-          id_prefix={@id_prefix}
-          suffix="field"
-          value={Map.get(@transformation, "field", "")}
-          target={@target}
-          class={[@input_class, "font-mono"]}
-          phx-hook={@paths_json && "SuggestInput"}
-          data-suggestions={@paths_json}
-          autocomplete="off"
-          aria-label="JSON field"
-          placeholder="Field (e.g., $.user.name or $.items.0.price)"
-        />
-        <div
-          :if={@paths_json}
-          id={"#{@id_prefix}-field-suggestions"}
-          phx-update="ignore"
-          class="absolute left-0 top-full z-30 mt-1 min-w-full w-max max-w-[max(100%,24rem)]"
-        >
-        </div>
-      </div>
+           names only, never values) are offered under the input. --%>
+      <.suggest_input
+        :if={"field" in @fields}
+        id={"#{@id_prefix}-field"}
+        name={"#{@id_prefix}-field"}
+        value={Map.get(@transformation, "field", "")}
+        suggestions={@paths_json}
+        phx-change="change"
+        phx-debounce="300"
+        phx-target={@target}
+        class={[@input_class, "font-mono"]}
+        aria-label="JSON field"
+        placeholder="Field (e.g., $.user.name or $.items.0.price)"
+      />
       <.text_field
         :if={"to" in @fields}
         id_prefix={@id_prefix}
@@ -1132,9 +1123,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.TransformEditor do
   # One entry list of a headers or query row: an input row per entry (a
   # name, a value unless it is `remove`, a bin) and an Add button. Every
   # id is `<id_prefix>-<list>-<entry>-…`. A name offers the source
-  # exchange's names through the SuggestInput hook, whose list goes in the
-  # empty `-suggestions` container LiveView leaves alone; a value whose name
-  # was recorded shows the recorded value, masked, as its placeholder.
+  # exchange's names (`<.suggest_input>`); a value whose name was recorded
+  # shows the recorded value, masked, as its placeholder.
   attr :list, :string, required: true
   attr :label, :string, required: true
   attr :entries, :list, required: true
@@ -1155,27 +1145,19 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.TransformEditor do
       <div class="space-y-1">
         <div :for={{entry, at} <- Enum.with_index(@entries)} id={"#{@list_prefix}-#{at}"}>
           <div class="flex items-center gap-2">
-            <div class="relative flex-1 min-w-0">
-              <.text_field
-                id_prefix={"#{@list_prefix}-#{at}"}
-                suffix="name"
-                value={entry_name(entry)}
-                target={@target}
-                class={[@input_class, "font-mono"]}
-                phx-hook={@hint.suggestions && "SuggestInput"}
-                data-suggestions={@hint.suggestions}
-                autocomplete="off"
-                aria-label={"#{String.capitalize(@thing)} name"}
-                placeholder={"#{String.capitalize(@thing)} name"}
-              />
-              <div
-                :if={@hint.suggestions}
-                id={"#{@list_prefix}-#{at}-name-suggestions"}
-                phx-update="ignore"
-                class="absolute left-0 top-full z-30 mt-1 min-w-full w-max max-w-[max(100%,24rem)]"
-              >
-              </div>
-            </div>
+            <.suggest_input
+              id={"#{@list_prefix}-#{at}-name"}
+              name={"#{@list_prefix}-#{at}-name"}
+              value={entry_name(entry)}
+              suggestions={@hint.suggestions}
+              phx-change="change"
+              phx-debounce="300"
+              phx-target={@target}
+              class={[@input_class, "font-mono"]}
+              wrapper_class="flex-1 min-w-0"
+              aria-label={"#{String.capitalize(@thing)} name"}
+              placeholder={"#{String.capitalize(@thing)} name"}
+            />
             <div :if={@list != "remove"} class="flex-1 min-w-0">
               <.text_field
                 id_prefix={"#{@list_prefix}-#{at}"}

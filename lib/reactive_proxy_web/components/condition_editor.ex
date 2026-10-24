@@ -66,6 +66,7 @@ defmodule ReactiveProxyWeb.Components.ConditionEditor do
   use Phoenix.Component
 
   import ReactiveProxyWeb.Components.Icon, only: [icon: 1]
+  import ReactiveProxyWeb.Components.SuggestInput, only: [suggest_input: 1]
 
   alias ReactiveProxy.Matching
   alias ReactiveProxy.Pipelines.Matcher
@@ -360,7 +361,7 @@ defmodule ReactiveProxyWeb.Components.ConditionEditor do
   `status` slot change. `numbered_labels` names each row's controls for a
   screen reader by position and type ("Remove condition 2: Method"), which
   is what tells two conditions of the same type apart. `name_suggestions`
-  maps a header or query type to names offered in a datalist; `errors`
+  maps a header or query type to names offered under its name field; `errors`
   maps a key to a message shown under a body condition's path.
   `editing_field` marks each row as one field of an editing session, and
   `presence` draws who is in it.
@@ -593,7 +594,7 @@ defmodule ReactiveProxyWeb.Components.ConditionEditor do
           opts={@opts}
           aria_label={"#{@noun} pattern"}
           placeholder={@placeholder}
-          class="flex-1"
+          wrapper_class="flex-1"
         />
         <.operator_select
           key={@key}
@@ -640,11 +641,8 @@ defmodule ReactiveProxyWeb.Components.ConditionEditor do
         opts={@opts}
         aria_label={@noun}
         placeholder={@noun}
-        list={if(@names != [], do: "#{@opts.prefix}#{@key}-names")}
+        suggestions={@names}
       />
-      <datalist :if={@names != []} id={"#{@opts.prefix}#{@key}-names"}>
-        <option :for={name <- @names} value={name}></option>
-      </datalist>
       <.operator_select
         key={@key}
         index={@index}
@@ -754,7 +752,7 @@ defmodule ReactiveProxyWeb.Components.ConditionEditor do
         opts={@opts}
         aria_label="Text to match in the request body"
         placeholder="Text to match in request body"
-        class="flex-1"
+        wrapper_class="flex-1"
       />
     </div>
     """
@@ -1166,8 +1164,9 @@ defmodule ReactiveProxyWeb.Components.ConditionEditor do
   attr :type, :string, default: "text"
   attr :aria_label, :string, default: nil
   attr :placeholder, :string, default: nil
-  attr :list, :string, default: nil
+  attr :suggestions, :list, default: []
   attr :class, :any, default: nil
+  attr :wrapper_class, :any, default: nil
 
   defp text_input(assigns) do
     assigns =
@@ -1177,18 +1176,18 @@ defmodule ReactiveProxyWeb.Components.ConditionEditor do
       )
 
     ~H"""
-    <input
+    <.suggest_input
       type={@type}
       id={"#{@opts.prefix}#{@key}-#{@field}"}
       value={to_text(Map.get(@condition, @field))}
+      suggestions={@suggestions}
       phx-value-key={@key}
       phx-value-field={@field}
       phx-target={@opts.target}
       aria-label={@aria_label}
       placeholder={@placeholder}
-      list={@list}
-      autocomplete="off"
       class={[@input_class, @class]}
+      wrapper_class={@wrapper_class}
       {@event_attrs}
     />
     """

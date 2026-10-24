@@ -10,10 +10,10 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.TargetList do
     * an **output** select of the plugin's registered outputs, and only
       those;
     * a **key** field for a keyed output (one header by name, one name a
-      script sets), with the names the editor knows as suggestions (a
-      `<datalist>`: one for every keyed output, or one per output when
-      the editor hands a map of output name to names); blank means the
-      whole set;
+      script sets), with the names the editor knows as suggestions
+      (`<.suggest_input>`: the same names for every keyed output, or each
+      output's own when the editor hands a map of output name to names);
+      blank means the whole set;
     * a `LocationPicker` (role `target`) offering only the kinds that fit
       the output (`kinds/3`): a status goes to a variable or the response
       status, one header to a variable or one header of the side, the
@@ -44,6 +44,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.TargetList do
   rows.
   """
   use ReactiveProxyWeb, :html
+
+  import ReactiveProxyWeb.Components.SuggestInput, only: [suggest_input: 1]
 
   alias ReactiveProxyWeb.PipelinesLive.Plugins.LocationPicker
 
@@ -284,14 +286,13 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.TargetList do
   defp headers_kinds("answer"), do: ["request_headers", "response_headers"]
   defp headers_kinds(side), do: ["#{side}_headers"]
 
-  # The datalist a row's key field offers: the one list, or its output's.
-  defp key_list(prefix, suggestions, _output) when is_list(suggestions),
-    do: "#{prefix}-to-key-options"
+  # The names a row's key field offers: the one list, or its output's.
+  defp key_names(suggestions, _output) when is_list(suggestions), do: suggestions
 
-  defp key_list(prefix, suggestions, output) when is_map_key(suggestions, output),
-    do: "#{prefix}-to-key-options-#{output}"
+  defp key_names(suggestions, output) when is_map_key(suggestions, output),
+    do: suggestions[output]
 
-  defp key_list(_prefix, _suggestions, _output), do: nil
+  defp key_names(_suggestions, _output), do: nil
 
   @doc """
   The names a key is suggested from, lower-cased (an output's keys are):
@@ -361,11 +362,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.TargetList do
 
   @doc "The To list: its rows, their errors and Add target."
   def list(assigns) do
-    assigns =
-      assign(assigns,
-        list_error: list_error(assigns.errors),
-        keyed?: Enum.any?(assigns.outputs, & &1.keyed?)
-      )
+    assigns = assign(assigns, :list_error, list_error(assigns.errors))
 
     ~H"""
     <div id={"#{@prefix}-to"} class="space-y-1.5">
@@ -393,15 +390,6 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.TargetList do
       <p :if={@rows == []} id={"#{@prefix}-to-empty"} class="text-xs text-gray-500 dark:text-gray-300">
         {@empty_note}
       </p>
-      <datalist :if={@keyed? and is_list(@key_suggestions)} id={"#{@prefix}-to-key-options"}>
-        <option :for={name <- @key_suggestions} value={name} />
-      </datalist>
-      <datalist
-        :for={{output, names} <- if(is_map(@key_suggestions), do: @key_suggestions, else: [])}
-        id={"#{@prefix}-to-key-options-#{output}"}
-      >
-        <option :for={name <- names} value={name} />
-      </datalist>
       <.row
         :for={{row, at} <- Enum.with_index(@rows)}
         prefix={@prefix}
@@ -411,7 +399,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.TargetList do
         side={@side}
         error={row_error(@errors, at)}
         hints={@hints}
-        key_list={key_list(@prefix, @key_suggestions, row["output"])}
+        key_names={key_names(@key_suggestions, row["output"])}
         paths={row["output"] not in @whole_body}
         target={@target}
         input_class={@input_class}
@@ -428,7 +416,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.TargetList do
   attr :side, :string, required: true
   attr :error, :string, default: nil
   attr :hints, :map, required: true
-  attr :key_list, :string, default: nil
+  attr :key_names, :list, default: nil
   attr :paths, :boolean, default: true
   attr :target, :any, required: true
   attr :input_class, :string, required: true
@@ -479,20 +467,19 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.TargetList do
             {@row["output"]} (not an output of this step)
           </option>
         </select>
-        <input
+        <.suggest_input
           :if={@keyed?}
-          type="text"
           id={"#{@dom}-key"}
           name={"#{@dom}-key"}
           value={@row["key"] || ""}
-          list={@key_list}
+          suggestions={@key_names}
           placeholder="Name (empty: all of them)"
           aria-label={"To row #{@at + 1}: name"}
-          autocomplete="off"
           phx-change="targets"
           phx-debounce="300"
           phx-target={@target}
-          class={[@input_class, "flex-1 min-w-0 font-mono"]}
+          class={[@input_class, "w-full font-mono"]}
+          wrapper_class="flex-1 min-w-0"
         />
         <button
           type="button"

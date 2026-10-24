@@ -165,15 +165,13 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorScriptTargetTest do
 
     type_source(view, "outputs.order_id = 1\noutputs.total = 2\nreturn res.body")
 
-    assert has_element?(view, "##{@card}-to-key-options-outputs option[value='order_id']")
-    assert has_element?(view, "##{@card}-to-key-options-outputs option[value='total']")
-
     view |> element("##{@card}-to-add") |> render_click()
 
     assert has_element?(view, "##{@card}-to-0[data-output='body']")
     assert has_element?(view, "##{@card}-to-1[data-output='outputs']")
     assert has_element?(view, "##{@card}-to-1-key[value='order_id']")
-    assert has_element?(view, "##{@card}-to-1-key[list='#{@card}-to-key-options-outputs']")
+    assert has_element?(view, ~s(##{@card}-to-1-key[data-suggestions*='"order_id"']))
+    assert has_element?(view, ~s(##{@card}-to-1-key[data-suggestions*='"total"']))
     assert has_element?(view, "##{@card}-to-1-loc-target-address[value='order_id']")
 
     save(view, pipeline)
