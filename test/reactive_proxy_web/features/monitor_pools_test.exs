@@ -137,6 +137,7 @@ defmodule ReactiveProxyWeb.Features.MonitorPoolsTest do
         conn
         |> visit(@page <> "&pools_sort=host&pools_sort_dir=desc")
         |> click_button(~s(#monitor-tabs button[phx-value-tab="http"]), "HTTP")
+        |> http_loaded()
         |> click_button(~s(#monitor-tabs button[phx-value-tab="metrics"]), "Metrics")
 
       assert rows(session) == ids(p, [:zeta, :cdn, :api])
@@ -281,5 +282,13 @@ defmodule ReactiveProxyWeb.Features.MonitorPoolsTest do
       end
 
     Enum.split(hosts, 10)
+  end
+
+  # The HTTP tab reads its first page in a task; leaving the tab before it
+  # lands kills the task mid-query, which takes the test's sandboxed
+  # connection with it. Wait for it before switching away.
+  defp http_loaded(%PhoenixTest.Live{view: view} = session) do
+    Phoenix.LiveViewTest.render_async(view, 5_000)
+    session
   end
 end

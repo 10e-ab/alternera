@@ -52,6 +52,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabFilterDebounceTest do
   describe "typing in a text filter" do
     test "holds the reload and shows the loading state", %{conn: conn, keep: keep, drop: drop} do
       {:ok, view, _html} = live(conn, "/monitor")
+      render_async(view, 5_000)
 
       change_filters(view, %{"url" => "metrics"})
 
@@ -73,6 +74,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabFilterDebounceTest do
     # test above is what fails if the debounce stops engaging.
     test "the last value of a burst is the one applied", %{conn: conn, keep: keep} do
       {:ok, view, _html} = live(conn, "/monitor")
+      render_async(view, 5_000)
 
       view
       |> change_filters(%{"url" => "export"})
@@ -90,6 +92,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabFilterDebounceTest do
     # once, and a disabled Clear button beside it would contradict that.
     test "Clear is usable before the reload has run", %{conn: conn, keep: keep, drop: drop} do
       {:ok, view, _html} = live(conn, "/monitor")
+      render_async(view, 5_000)
 
       change_filters(view, %{"url" => "metrics"})
 
@@ -109,6 +112,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabFilterDebounceTest do
       drop: drop
     } do
       {:ok, view, _html} = live(conn, "/monitor?url=metrics")
+      render_async(view, 5_000)
 
       assert visible_row_ids(view, @table) == [keep.id]
 
@@ -123,6 +127,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabFilterDebounceTest do
   describe "non-text filters" do
     test "a select applies at once", %{conn: conn, keep: keep, drop: drop} do
       {:ok, view, _html} = live(conn, "/monitor")
+      render_async(view, 5_000)
 
       change_filters(view, %{"termination" => "completed"})
 

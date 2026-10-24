@@ -22,7 +22,7 @@ defmodule ReactiveProxyWeb.Admin.UsersTab do
 
   @impl true
   def mount(socket) do
-    {:ok, assign(socket, :initialized, false)}
+    {:ok, socket |> assign(:initialized, false) |> assign(:list_loading, false)}
   end
 
   @impl true
@@ -31,6 +31,14 @@ defmodule ReactiveProxyWeb.Admin.UsersTab do
   # to Phoenix adding internal keys to the assigns map in future versions.
   def update(%{show_create_modal: true}, socket) do
     {:ok, open_create_user_modal(socket)}
+  end
+
+  # The first page, read after the connected mount's first render
+  # (start_initial_load/1). A load that ran in between answered it already.
+  def update(%{initial_load: true}, socket) do
+    if socket.assigns.list_loading,
+      do: {:ok, load_users(socket)},
+      else: {:ok, socket}
   end
 
   def update(assigns, socket) do
@@ -73,8 +81,18 @@ defmodule ReactiveProxyWeb.Admin.UsersTab do
       |> assign(:per_page, @page_size)
       |> assign(:total_count, 0)
       |> assign(:total_pages, 1)
-      |> load_users()
+      |> assign(:displayed_count, 0)
+      |> start_initial_load()
     end
+  end
+
+  # LiveView renders a page twice, for the HTML and again on the socket, and
+  # the two share nothing. The page is read once: the dead render shows the
+  # loading state, and the connected mount sends itself `initial_load` so its
+  # first reply goes out without waiting for the queries.
+  defp start_initial_load(socket) do
+    if connected?(socket), do: send_update(socket.assigns.myself, %{initial_load: true})
+    assign(socket, :list_loading, true)
   end
 
   # The parent re-renders the tab on every patch; only a change to what the
@@ -261,6 +279,7 @@ defmodule ReactiveProxyWeb.Admin.UsersTab do
   defp parse_sort(_field, _direction), do: :error
 
   defp load_users(socket) do
+    socket = assign(socket, :list_loading, false)
     sort_field = socket.assigns.user_sort_field
     sort_direction = socket.assigns.user_sort_direction
     per_page = socket.assigns.per_page

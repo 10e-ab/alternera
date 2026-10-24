@@ -41,6 +41,7 @@ defmodule ReactiveProxy.Integration.RateLimiting.PassthroughStatsDisplayIntegrat
   describe "Scenario 7: Passthrough stats display" do
     test "passthrough tab is accessible and shows statistics panel", %{conn: conn} do
       {:ok, view, _html} = live(conn, "/monitor?monitor_tab=passthrough")
+      render_async(view, 5_000)
 
       # Should show the passthrough tab with statistics panel
       html = render(view)
@@ -66,6 +67,7 @@ defmodule ReactiveProxy.Integration.RateLimiting.PassthroughStatsDisplayIntegrat
       :sys.get_state(PassthroughStatsCollector)
 
       {:ok, view, _html} = live(conn, "/monitor?monitor_tab=passthrough")
+      render_async(view, 5_000)
 
       html = render(view)
       # The Rate Limited card should be visible
@@ -86,6 +88,7 @@ defmodule ReactiveProxy.Integration.RateLimiting.PassthroughStatsDisplayIntegrat
       :sys.get_state(PassthroughStatsCollector)
 
       {:ok, view, _html} = live(conn, "/monitor?monitor_tab=passthrough")
+      render_async(view, 5_000)
 
       html = render(view)
       assert html =~ "HTTP Passthrough"
@@ -105,6 +108,7 @@ defmodule ReactiveProxy.Integration.RateLimiting.PassthroughStatsDisplayIntegrat
       :sys.get_state(PassthroughStatsCollector)
 
       {:ok, view, _html} = live(conn, "/monitor?monitor_tab=passthrough")
+      render_async(view, 5_000)
 
       html = render(view)
       assert html =~ "HTTPS Passthrough"
@@ -115,6 +119,7 @@ defmodule ReactiveProxy.Integration.RateLimiting.PassthroughStatsDisplayIntegrat
   describe "Scenario 7a: Filtering rate-limited traffic" do
     test "reason filter dropdown is available", %{conn: conn} do
       {:ok, view, _html} = live(conn, "/monitor?monitor_tab=passthrough")
+      render_async(view, 5_000)
 
       html = render(view)
       # The hosts table should have filter options
@@ -132,6 +137,7 @@ defmodule ReactiveProxy.Integration.RateLimiting.PassthroughStatsDisplayIntegrat
       :sys.get_state(PassthroughStatsCollector)
 
       {:ok, view, _html} = live(conn, "/monitor?monitor_tab=passthrough")
+      render_async(view, 5_000)
 
       html = render(view)
       # The hosts table should be rendered

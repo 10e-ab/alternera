@@ -129,6 +129,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabPendingDeferTest do
     request_id: id
   } do
     {:ok, view, _html} = live(conn, "/monitor")
+    render_async(view, 5_000)
 
     send_batch(view, [{:new_request, request(id)}])
 
@@ -141,6 +142,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabPendingDeferTest do
     request_id: id
   } do
     {:ok, view, _html} = live(conn, "/monitor")
+    render_async(view, 5_000)
 
     # Separate batches: the same-batch case was already handled before the
     # deferral existed, so this is the path the deferral adds.
@@ -161,6 +163,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabPendingDeferTest do
     request_id: id
   } do
     {:ok, view, _html} = live(conn, "/monitor")
+    render_async(view, 5_000)
 
     send_batch(view, [{:new_request, request(id)}])
 
@@ -177,6 +180,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabPendingDeferTest do
     request_id: id
   } do
     {:ok, view, _html} = live(conn, "/monitor")
+    render_async(view, 5_000)
 
     send_batch(view, [{:new_request, request(id)}])
     await_pending_row(view, id)
@@ -193,6 +197,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabPendingDeferTest do
     request_id: id
   } do
     {:ok, view, _html} = live(conn, "/monitor")
+    render_async(view, 5_000)
 
     send_batch(view, [{:new_request, request(id)}, {:new_exchange, completed(id)}])
 

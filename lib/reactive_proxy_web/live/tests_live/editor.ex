@@ -448,10 +448,21 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
   # see it: the editor renders it (a mismatch's "Linked exchange has", the
   # live assertion verdicts) and copies values out of it into new conditions
   # and assertions.
-  defp get_exchange_data(test, tenant_id, current_user) do
+  # The event handlers read the permission again; the update that has just
+  # read it passes its scope.
+  defp get_exchange_data(test, tenant_id, current_user),
+    do:
+      get_exchange_data(
+        test,
+        tenant_id,
+        current_user,
+        TestDisplayMasking.scope(current_user, tenant_id)
+      )
+
+  defp get_exchange_data(test, tenant_id, current_user, scope) do
     test
     |> stored_exchange_data(tenant_id, current_user)
-    |> TestDisplayMasking.exchange_data(TestDisplayMasking.scope(current_user, tenant_id))
+    |> TestDisplayMasking.exchange_data(scope)
   end
 
   # A value copied out of the linked exchange into a condition or assertion.
@@ -1187,7 +1198,16 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
     # re-renders that steal focus from the active input.
     {exchange_data, condition_match_status, available_variables, available_environments} =
       if should_update_test do
-        ed = get_exchange_data(socket.assigns.test, assigns.tenant_id, assigns.current_user)
+        # `maybe_assign_masking/4` read the viewer's permission for this same
+        # test and tenant a moment ago; its scope is the answer.
+        ed =
+          get_exchange_data(
+            socket.assigns.test,
+            assigns.tenant_id,
+            assigns.current_user,
+            socket.assigns.masking.scope
+          )
+
         cms = build_condition_match_status(socket, ed)
 
         {av, ae} =

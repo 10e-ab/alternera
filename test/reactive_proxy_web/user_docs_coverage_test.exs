@@ -146,6 +146,7 @@ defmodule ReactiveProxyWeb.UserDocsCoverageTest do
 
     test "the monitor carries the filters help link", %{conn: conn} do
       {:ok, view, _html} = live(conn, "/monitor")
+      render_async(view, 5_000)
       assert has_element?(view, "a[data-help-topic=exchange_filters]")
       assert has_element?(view, "a[data-help-topic=monitor]")
     end
@@ -153,6 +154,7 @@ defmodule ReactiveProxyWeb.UserDocsCoverageTest do
     test "the tenant configuration tab carries one help link per settings group it edits",
          %{conn: conn, tenant: tenant} do
       {:ok, view, _html} = live(conn, "/tenants/#{tenant.id}?tenants_tab=settings")
+      render_async(view, 5_000)
 
       on_tab =
         Enum.filter(

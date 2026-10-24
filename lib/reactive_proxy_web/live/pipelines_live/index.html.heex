@@ -311,24 +311,32 @@
             class="space-y-1"
             data-palette-section="Labels View"
           >
-            <%= if @labels_tree == [] do %>
-              <div class="bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-700 shadow-sm rounded-lg text-center py-12 px-4">
-                <.icon name="hero-tag" class="mx-auto h-12 w-12 text-gray-400" />
-                <h3 class="mt-2 text-sm font-semibold text-gray-900 dark:text-white">
-                  No labeled pipelines
-                </h3>
-                <p class="mt-1 text-sm text-gray-500 dark:text-gray-300">
-                  Pipelines with labels will appear here grouped by label keys.
-                </p>
-              </div>
-            <% else %>
-              <.labels_tree_nodes
-                nodes={@labels_tree}
-                expanded={@labels_expanded}
-                node_bulk_running={@node_bulk_running}
-                ctx={@pipelines_tree_ctx}
-                change_marks={@change_marks}
-              />
+            <%= cond do %>
+              <% @labels_tree == [] and @list_loading -> %>
+                <div
+                  id="pipelines-list-loading"
+                  class="bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-700 shadow-sm rounded-lg text-center py-12 px-4 text-sm text-gray-500 dark:text-gray-300"
+                >
+                  Loading pipelines...
+                </div>
+              <% @labels_tree == [] -> %>
+                <div class="bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-700 shadow-sm rounded-lg text-center py-12 px-4">
+                  <.icon name="hero-tag" class="mx-auto h-12 w-12 text-gray-400" />
+                  <h3 class="mt-2 text-sm font-semibold text-gray-900 dark:text-white">
+                    No labeled pipelines
+                  </h3>
+                  <p class="mt-1 text-sm text-gray-500 dark:text-gray-300">
+                    Pipelines with labels will appear here grouped by label keys.
+                  </p>
+                </div>
+              <% true -> %>
+                <.labels_tree_nodes
+                  nodes={@labels_tree}
+                  expanded={@labels_expanded}
+                  node_bulk_running={@node_bulk_running}
+                  ctx={@pipelines_tree_ctx}
+                  change_marks={@change_marks}
+                />
             <% end %>
           </div>
 
@@ -340,9 +348,16 @@
               row_id={fn pipeline -> pipeline.id end}
               row_label={fn pipeline -> pipeline.name end}
               empty_message={
-                if @can_write_pipelines,
-                  do: "No pipelines found. Create a new pipeline to get started.",
-                  else: "No pipelines found."
+                cond do
+                  @list_loading ->
+                    "Loading pipelines..."
+
+                  @can_write_pipelines ->
+                    "No pipelines found. Create a new pipeline to get started."
+
+                  true ->
+                    "No pipelines found."
+                end
               }
               sort_field={@sort_field}
               sort_direction={@sort_direction}

@@ -32,6 +32,7 @@ defmodule ReactiveProxyWeb.AccessChangedReloadTest do
 
   test "demoting a tenant admin reloads their open tenant page", ctx do
     {:ok, view, _html} = live(ctx.conn, "/tenants/#{ctx.tenant.id}")
+    render_async(view, 5_000)
 
     update_membership!(ctx.membership, %{role: :log_viewer})
 
@@ -40,6 +41,7 @@ defmodule ReactiveProxyWeb.AccessChangedReloadTest do
 
   test "disabling the membership reloads the page", ctx do
     {:ok, view, _html} = live(ctx.conn, "/tenants/#{ctx.tenant.id}")
+    render_async(view, 5_000)
 
     update_membership!(ctx.membership, %{disabled: true})
 
@@ -48,6 +50,7 @@ defmodule ReactiveProxyWeb.AccessChangedReloadTest do
 
   test "removing the membership reloads the page", ctx do
     {:ok, view, _html} = live(ctx.conn, "/tests")
+    render_async(view, 5_000)
 
     Ash.destroy!(ctx.membership, authorize?: false, tenant: ctx.tenant.id)
 
@@ -56,6 +59,7 @@ defmodule ReactiveProxyWeb.AccessChangedReloadTest do
 
   test "disabling the tenant reloads its members' pages", ctx do
     {:ok, view, _html} = live(ctx.conn, "/tests")
+    render_async(view, 5_000)
 
     Ash.update!(ctx.tenant, %{disabled: true}, action: :update, authorize?: false)
 
@@ -83,6 +87,7 @@ defmodule ReactiveProxyWeb.AccessChangedReloadTest do
 
   test "a change to what the tenant masks reloads its members' pages", ctx do
     {:ok, view, _html} = live(ctx.conn, "/monitor")
+    render_async(view, 5_000)
 
     Ash.update!(ctx.tenant, %{mask_headers: ["x-secret"]}, action: :update, authorize?: false)
 
@@ -91,6 +96,7 @@ defmodule ReactiveProxyWeb.AccessChangedReloadTest do
 
   test "the member who made the change is not reloaded", ctx do
     {:ok, view, _html} = live(ctx.conn, "/tests")
+    render_async(view, 5_000)
 
     Ash.update!(ctx.tenant, %{mask_headers: ["x-secret"]}, action: :update, actor: ctx.admin)
 
@@ -99,6 +105,7 @@ defmodule ReactiveProxyWeb.AccessChangedReloadTest do
 
   test "an unrelated change to the tenant does not", ctx do
     {:ok, view, _html} = live(ctx.conn, "/tests")
+    render_async(view, 5_000)
 
     Ash.update!(ctx.tenant, %{name: "renamed"}, action: :update, authorize?: false)
 

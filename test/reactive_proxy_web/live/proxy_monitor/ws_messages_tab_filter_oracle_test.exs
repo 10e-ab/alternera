@@ -77,6 +77,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WsMessagesTabFilterOracleTest do
       query_string = encode_ws_message_filters(filters, window)
 
       {:ok, query_view, _html} = live(conn, @tab <> "&" <> query_string)
+      render_async(query_view, 5_000)
       query_set = MapSet.new(visible_row_ids(query_view, @table))
 
       # Gone before the live view mounts, so its table starts empty and every
@@ -86,6 +87,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WsMessagesTabFilterOracleTest do
       delete_ws_messages(tenant)
 
       {:ok, live_view, _html} = live(conn, @tab <> "&" <> query_string)
+      render_async(live_view, 5_000)
       assert visible_row_ids(live_view, @table) == []
 
       push_live(

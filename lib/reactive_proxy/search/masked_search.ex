@@ -450,6 +450,21 @@ defmodule ReactiveProxy.Search.MaskedSearch do
     end
   end
 
+  # A rejection is the expected answer for a list holding a bad pattern, so it
+  # is not logged here: `check_postgres_regex/1` then asks per pattern and
+  # logs what deserves it.
+  defp postgres_accepts_all?([]), do: true
+
+  defp postgres_accepts_all?(patterns) do
+    match?(
+      {:ok, _result},
+      Repo.query(
+        "SELECT count(regexp_replace('', p, '', 'g')) FROM unnest($1::text[]) AS p",
+        [patterns]
+      )
+    )
+  end
+
   @doc """
   `:ok` or `{:error, reason}` for a mask body pattern about to be saved:
   inside the supported syntax (`check_pattern_syntax/1`) and accepted by
@@ -466,11 +481,24 @@ defmodule ReactiveProxy.Search.MaskedSearch do
   or rejected by Postgres. Authoritative (never cached): the Data Masking
   settings card shows it. Empty for a list the validation would accept.
   """
+  #
+  # Postgres is asked about the whole list in one query first. A list it
+  # accepts — the usual case, and the defaults' fourteen patterns — costs that
+  # one round trip instead of one per pattern; only when it rejects the batch
+  # is each pattern asked alone, to find which and say why.
   @spec pattern_problems([String.t()]) :: [{String.t(), String.t()}]
   def pattern_problems(patterns) when is_list(patterns) do
+    patterns = Enum.filter(patterns, &is_binary/1)
+
+    check_postgres =
+      if postgres_accepts_all?(patterns),
+        do: fn _pattern -> :ok end,
+        else: &check_postgres_regex/1
+
     for pattern <- patterns,
-        is_binary(pattern),
-        {:error, reason} <- [check_mask_pattern(pattern)],
+        {:error, reason} <- [
+          with(:ok <- check_pattern_syntax(pattern), do: check_postgres.(pattern))
+        ],
         do: {pattern, reason}
   end
 

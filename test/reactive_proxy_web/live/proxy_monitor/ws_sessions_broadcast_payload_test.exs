@@ -227,6 +227,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WsSessionsBroadcastPayloadTest do
   describe "an inbound connection filter against a buffered session" do
     test "admits a session on that connection", %{conn: conn, tenant: tenant} do
       {:ok, view, _html} = live(conn, @tab <> "&inbound_connection_id=" <> @connection_id)
+      render_async(view, 5_000)
 
       payload = WebSocketRecorder.new_session_payload(session_attrs(tenant, %{}))
       push_live(view, :websocket_sessions, [{:websocket_session_created, payload}])
@@ -236,6 +237,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WsSessionsBroadcastPayloadTest do
 
     test "hides a session on a different connection", %{conn: conn, tenant: tenant} do
       {:ok, view, _html} = live(conn, @tab <> "&inbound_connection_id=" <> @connection_id)
+      render_async(view, 5_000)
 
       payload =
         WebSocketRecorder.new_session_payload(

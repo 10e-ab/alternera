@@ -119,6 +119,9 @@ defmodule ReactiveProxyWeb.TestsLiveListChangesTest do
   test "Bo deletes a test Anna sees: the row goes and a toast says so", ctx do
     test = create_test(ctx, "doomed")
     {:ok, view, _html} = live(ctx.conn, @table)
+    # The list is read on the socket after the first render; the row has to
+    # be on Anna's page before Bo deletes it.
+    render(view)
 
     Ash.destroy!(test, actor: ctx.bo, tenant: ctx.tenant.id)
 

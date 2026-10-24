@@ -40,12 +40,14 @@ defmodule ReactiveProxyWeb.ProxyMonitor.FilterLabelAssociationTest do
   describe "HTTP tab filter panel" do
     test "every input and select is named by a label", %{conn: conn} do
       {:ok, view, _html} = live(conn, "/monitor")
+      render_async(view, 5_000)
 
       assert_labelled(render(view), "#filter-form")
     end
 
     test "the methods checkbox group is named by its heading", %{conn: conn} do
       {:ok, view, _html} = live(conn, "/monitor")
+      render_async(view, 5_000)
 
       assert has_element?(view, ~s(#filter-form [role="group"][aria-labelledby]))
 
@@ -61,6 +63,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.FilterLabelAssociationTest do
   describe "WebSocket sessions tab filter panel" do
     test "every input and select is named by a label", %{conn: conn} do
       {:ok, view, _html} = live(conn, "/monitor?monitor_tab=websocket")
+      render_async(view, 5_000)
 
       assert_labelled(render(view), "#ws-session-filter-form")
     end

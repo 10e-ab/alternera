@@ -343,32 +343,40 @@
       class="space-y-1"
       data-palette-section="Labels View"
     >
-      <%= if @labels_tree == [] do %>
-        <div class="bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-700 shadow-sm rounded-lg text-center py-12 px-4">
-          <.icon name="hero-tag" class="mx-auto h-12 w-12 text-gray-400" />
-          <h3 class="mt-2 text-sm font-semibold text-gray-900 dark:text-white">
-            No labeled tests
-          </h3>
-          <p class="mt-1 text-sm text-gray-500 dark:text-gray-300">
-            Tests with labels will appear here grouped by label keys.
-          </p>
-        </div>
-      <% else %>
-        <.labels_tree_nodes
-          nodes={@labels_tree}
-          expanded={@labels_expanded}
-          myself={@myself}
-          scenarios_enabled={@scenarios_enabled}
-          staleness_checking={@staleness_checking}
-          node_bulk_running={@node_bulk_running}
-          expanded_sections={@expanded_sections}
-          test_executions={@test_executions}
-          dismissed_changes={@dismissed_changes}
-          timezone={@timezone}
-          masking_scope={@masking_scope}
-          test_drafts={@test_drafts}
-          change_marks={@change_marks}
-        />
+      <%= cond do %>
+        <% @labels_tree == [] and @list_loading -> %>
+          <div
+            id="tests-list-loading"
+            class="bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-700 shadow-sm rounded-lg text-center py-12 px-4 text-sm text-gray-500 dark:text-gray-300"
+          >
+            Loading tests...
+          </div>
+        <% @labels_tree == [] -> %>
+          <div class="bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-700 shadow-sm rounded-lg text-center py-12 px-4">
+            <.icon name="hero-tag" class="mx-auto h-12 w-12 text-gray-400" />
+            <h3 class="mt-2 text-sm font-semibold text-gray-900 dark:text-white">
+              No labeled tests
+            </h3>
+            <p class="mt-1 text-sm text-gray-500 dark:text-gray-300">
+              Tests with labels will appear here grouped by label keys.
+            </p>
+          </div>
+        <% true -> %>
+          <.labels_tree_nodes
+            nodes={@labels_tree}
+            expanded={@labels_expanded}
+            myself={@myself}
+            scenarios_enabled={@scenarios_enabled}
+            staleness_checking={@staleness_checking}
+            node_bulk_running={@node_bulk_running}
+            expanded_sections={@expanded_sections}
+            test_executions={@test_executions}
+            dismissed_changes={@dismissed_changes}
+            timezone={@timezone}
+            masking_scope={@masking_scope}
+            test_drafts={@test_drafts}
+            change_marks={@change_marks}
+          />
       <% end %>
     </div>
 
@@ -379,7 +387,7 @@
         rows={@streams.tests}
         row_id={fn test -> test.id end}
         row_label={fn test -> test.name end}
-        empty_message="No tests found"
+        empty_message={if @list_loading, do: "Loading tests...", else: "No tests found"}
         sort_field={@sort_field}
         sort_direction={@sort_direction}
         sort_event="sort"
@@ -916,7 +924,7 @@
   </div>
 
   <%!-- Empty state (shown when total_count is 0, table view only) --%>
-  <%= if @view_mode == :table and @total_count == 0 do %>
+  <%= if @view_mode == :table and @total_count == 0 and not @list_loading do %>
     <div class="bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-700 shadow-sm rounded-lg text-center py-12 px-4 mt-4">
       <.icon name="hero-document-magnifying-glass" class="mx-auto h-12 w-12 text-gray-400" />
       <h3 class="mt-2 text-sm font-semibold text-gray-900 dark:text-white">No tests found</h3>

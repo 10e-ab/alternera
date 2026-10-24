@@ -89,6 +89,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WsSessionsTabLiveUpdateTest do
     test "is removed when a close stops it matching the active filter",
          %{conn: conn, tenant: tenant} do
       {:ok, view, _html} = live(conn, @tab <> "&ws_status=active")
+      render_async(view, 5_000)
 
       session = payload(tenant, ago(1))
       push_live(view, :websocket_sessions, [{:websocket_session_created, session}])
@@ -104,6 +105,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WsSessionsTabLiveUpdateTest do
       older = create_session(tenant, ago(120))
       newer = create_session(tenant, ago(60))
       {:ok, view, _html} = live(conn, @tab)
+      render_async(view, 5_000)
 
       assert visible_row_ids(view, @table) == [newer.id, older.id]
 
@@ -123,6 +125,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WsSessionsTabLiveUpdateTest do
       older = create_session(tenant, ago(300))
       newer = create_session(tenant, ago(60))
       {:ok, view, _html} = live(conn, @tab)
+      render_async(view, 5_000)
 
       between = payload(tenant, ago(180))
       push_live(view, :websocket_sessions, [{:websocket_session_updated, between}])
@@ -134,6 +137,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WsSessionsTabLiveUpdateTest do
          %{conn: conn, tenant: tenant} do
       rows = for i <- 1..20, do: create_session(tenant, ago(i * 10))
       {:ok, view, _html} = live(conn, @tab)
+      render_async(view, 5_000)
 
       expected = Enum.map(rows, & &1.id)
       assert visible_row_ids(view, @table) == expected
@@ -155,6 +159,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WsSessionsTabLiveUpdateTest do
          %{conn: conn, tenant: tenant} do
       rows = for i <- 1..20, do: create_session(tenant, ago(i * 10))
       {:ok, view, _html} = live(conn, @tab)
+      render_async(view, 5_000)
 
       fresh = for i <- 1..21, do: payload(tenant, ago(1) |> DateTime.add(i, :millisecond))
 
@@ -182,6 +187,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WsSessionsTabLiveUpdateTest do
           "/monitor?monitor_tab=websocket&time_range=custom&date_from=#{from}&date_to=#{to}"
         )
 
+      render_async(view, 5_000)
+
       session = payload(tenant, ago(1))
       push_live(view, :websocket_sessions, [{:websocket_session_created, session}])
 
@@ -193,6 +200,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WsSessionsTabLiveUpdateTest do
     test "only a newly created session counts as new", %{conn: conn, tenant: tenant} do
       for i <- 1..21, do: create_session(tenant, ago(i * 10))
       {:ok, view, _html} = live(conn, @tab <> "&ws_page=2")
+      render_async(view, 5_000)
 
       session = payload(tenant, ago(1))
       connected = %{session | status: "connected"}

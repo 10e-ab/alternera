@@ -137,6 +137,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabTerminationTest do
     test "an in-flight row (nil status, nil termination) keeps the pulsing Pending badge",
          %{conn: conn, pending: pending} do
       {:ok, view, _html} = live(conn, "/monitor")
+      render_async(view, 5_000)
 
       assert has_element?(view, "#{row(pending.id)} #status-pending-#{pending.id}.animate-pulse")
       refute has_element?(view, "#{row(pending.id)} #status-no-response-#{pending.id}")
@@ -146,6 +147,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabTerminationTest do
     test "an aborted row with no status line shows a neutral No response chip, never Pending",
          %{conn: conn, no_response: no_response} do
       {:ok, view, _html} = live(conn, "/monitor")
+      render_async(view, 5_000)
 
       assert has_element?(
                view,
@@ -160,6 +162,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabTerminationTest do
     test "an aborted row with a status keeps the status, amber, with the outcome in its title",
          %{conn: conn, client_aborted: client_aborted} do
       {:ok, view, _html} = live(conn, "/monitor")
+      render_async(view, 5_000)
 
       badge = "#{row(client_aborted.id)} #status-aborted-#{client_aborted.id}"
       assert has_element?(view, badge, "200")
@@ -174,6 +177,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabTerminationTest do
     test "completed rows (explicit or nil) render no termination chip",
          %{conn: conn, delivered_nil: delivered_nil, delivered_explicit: delivered_explicit} do
       {:ok, view, _html} = live(conn, "/monitor")
+      render_async(view, 5_000)
 
       refute has_element?(view, "#status-aborted-#{delivered_nil.id}")
       refute has_element?(view, "#status-aborted-#{delivered_explicit.id}")
@@ -185,7 +189,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabTerminationTest do
     # fill — the eye should land on the codes that need attention. 4xx/5xx
     # keep theirs.
     test "a 2xx status badge has no colour", %{conn: conn, delivered_nil: ok} do
-      {:ok, view, html} = live(conn, "/monitor")
+      {:ok, view, _html} = live(conn, "/monitor")
+      html = render_async(view, 5_000)
 
       assert has_element?(view, row(ok.id))
 
@@ -211,6 +216,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabTerminationTest do
     test "an aborted row renders the response time muted with an explanatory title",
          %{conn: conn, client_aborted: client_aborted} do
       {:ok, view, _html} = live(conn, "/monitor")
+      render_async(view, 5_000)
 
       assert has_element?(
                view,
@@ -220,6 +226,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabTerminationTest do
 
     test "a completed row carries no such title", %{conn: conn, delivered_nil: delivered_nil} do
       {:ok, view, _html} = live(conn, "/monitor")
+      render_async(view, 5_000)
 
       refute has_element?(view, "#{row(delivered_nil.id)} span[title^='Not a latency sample']")
     end
@@ -229,12 +236,14 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabTerminationTest do
     test "an aborted row shows delivered / advertised bytes",
          %{conn: conn, client_aborted: client_aborted} do
       {:ok, view, _html} = live(conn, "/monitor")
+      render_async(view, 5_000)
 
       assert view |> element(row(client_aborted.id)) |> render() =~ "1.0 KB / 7.63 MB"
     end
 
     test "a missing advertised size renders as a dash", %{conn: conn, no_response: no_response} do
       {:ok, view, _html} = live(conn, "/monitor")
+      render_async(view, 5_000)
 
       assert view |> element(row(no_response.id)) |> render() =~ "0 B / —"
     end
@@ -243,6 +252,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabTerminationTest do
   describe "termination filter" do
     test "select is rendered inside the filter form with every option", %{conn: conn} do
       {:ok, view, _html} = live(conn, "/monitor")
+      render_async(view, 5_000)
 
       assert has_element?(view, "#filter-form #termination-filter")
 
@@ -254,6 +264,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabTerminationTest do
 
     test "client_aborted narrows to that termination", %{conn: conn} do
       {:ok, view, _html} = live(conn, "/monitor")
+      render_async(view, 5_000)
 
       view
       |> form("#filter-form", %{"filters" => %{"termination" => "client_aborted"}})
@@ -268,6 +279,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabTerminationTest do
 
     test "delivered includes rows recorded before the feature (nil termination)", %{conn: conn} do
       {:ok, view, _html} = live(conn, "/monitor")
+      render_async(view, 5_000)
 
       view
       |> form("#filter-form", %{"filters" => %{"termination" => "completed"}})
@@ -282,6 +294,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabTerminationTest do
 
     test "terminated matches every abort kind and nothing completed", %{conn: conn} do
       {:ok, view, _html} = live(conn, "/monitor")
+      render_async(view, 5_000)
 
       view
       |> form("#filter-form", %{"filters" => %{"termination" => "terminated"}})
@@ -296,6 +309,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabTerminationTest do
 
     test "round-trips through URL params", %{conn: conn} do
       {:ok, view, _html} = live(conn, "/monitor?termination=client_aborted")
+      render_async(view, 5_000)
 
       assert has_element?(view, "#termination-filter option[value='client_aborted'][selected]")
 
@@ -306,6 +320,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabTerminationTest do
 
     test "form changes are written back to the URL", %{conn: conn} do
       {:ok, view, _html} = live(conn, "/monitor")
+      render_async(view, 5_000)
 
       view
       |> form("#filter-form", %{"filters" => %{"termination" => "terminated"}})
@@ -319,6 +334,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabTerminationTest do
   describe "termination filter on live exchanges" do
     test "a broadcast map without a termination key passes a completed filter", %{conn: conn} do
       {:ok, view, _html} = live(conn, "/monitor?termination=completed")
+      render_async(view, 5_000)
 
       broadcast_exchange(view, "https://live.example.test/no-key")
 
@@ -327,6 +343,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabTerminationTest do
 
     test "a client-aborted broadcast is hidden by a completed filter", %{conn: conn} do
       {:ok, view, _html} = live(conn, "/monitor?termination=completed")
+      render_async(view, 5_000)
 
       broadcast_exchange(view, "https://live.example.test/aborted", %{
         termination: :client_aborted,
@@ -340,6 +357,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabTerminationTest do
     test "a client_aborted filter admits the aborted broadcast and hides the keyless one",
          %{conn: conn} do
       {:ok, view, _html} = live(conn, "/monitor?termination=client_aborted")
+      render_async(view, 5_000)
 
       broadcast_exchange(view, "https://live.example.test/no-key")
 
@@ -356,6 +374,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabTerminationTest do
 
     test "a terminated filter set through the form applies to live rows", %{conn: conn} do
       {:ok, view, _html} = live(conn, "/monitor")
+      render_async(view, 5_000)
 
       view
       |> form("#filter-form", %{"filters" => %{"termination" => "terminated"}})
@@ -380,6 +399,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabTerminationTest do
     test "an aborted row shows a Termination block with phase, reason and bytes",
          %{conn: conn, client_aborted: client_aborted} do
       {:ok, view, _html} = live(conn, "/monitor")
+      render_async(view, 5_000)
 
       toggle_row(view, client_aborted.id)
 
@@ -396,6 +416,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabTerminationTest do
     test "a no-response row humanises the reason and phase",
          %{conn: conn, no_response: no_response} do
       {:ok, view, _html} = live(conn, "/monitor")
+      render_async(view, 5_000)
 
       toggle_row(view, no_response.id)
 
@@ -408,6 +429,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabTerminationTest do
     test "a completed row shows the Termination block too, as completed",
          %{conn: conn, delivered_nil: delivered_nil, delivered_explicit: delivered_explicit} do
       {:ok, view, _html} = live(conn, "/monitor")
+      render_async(view, 5_000)
 
       toggle_row(view, delivered_explicit.id)
       html = view |> element("#exchange-termination-#{delivered_explicit.id}") |> render()

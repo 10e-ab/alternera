@@ -77,6 +77,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabFilterOracleTest do
       loaded = load_filters(filters, window)
 
       {:ok, query_view, _html} = live(conn, "/monitor?" <> query_string)
+      render_async(query_view, 5_000)
       query_set = MapSet.new(visible_row_ids(query_view, @table))
 
       predicate_set =
@@ -100,6 +101,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabFilterOracleTest do
       delete_http_exchanges(tenant)
 
       {:ok, live_view, _html} = live(conn, "/monitor?" <> query_string)
+      render_async(live_view, 5_000)
       assert visible_row_ids(live_view, @table) == []
 
       push_live(
@@ -163,6 +165,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabFilterOracleTest do
       drop = create_http_exchange(tenant, %{url: "https://cdn.example.net/export/v1"})
 
       {:ok, view, _html} = live(conn, "/monitor")
+      render_async(view, 5_000)
 
       assert MapSet.new(visible_row_ids(view, @table)) == MapSet.new([keep.id, drop.id])
 

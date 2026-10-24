@@ -129,6 +129,7 @@ defmodule ReactiveProxyWeb.Features.MonitorWsMessagesTest do
       session =
         conn
         |> visit("/monitor?monitor_tab=http&url=orders&direction=forward")
+        |> http_loaded()
         |> click_button(
           ~s(#monitor-tabs button[phx-value-tab="websocket_messages"]),
           "WebSocket Messages"
@@ -319,5 +320,13 @@ defmodule ReactiveProxyWeb.Features.MonitorWsMessagesTest do
         Process.sleep(25)
         await_url(session, query, deadline)
     end
+  end
+
+  # The HTTP tab reads its first page in a task; leaving the tab before it
+  # lands kills the task mid-query, which takes the test's sandboxed
+  # connection with it. Wait for it before switching away.
+  defp http_loaded(%PhoenixTest.Live{view: view} = session) do
+    Phoenix.LiveViewTest.render_async(view, 5_000)
+    session
   end
 end

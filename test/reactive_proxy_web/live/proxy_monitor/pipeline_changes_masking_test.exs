@@ -136,6 +136,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.PipelineChangesMaskingTest do
     test "the expanded row's Changes are masked for a viewer who may unmask", ctx do
       ex = ctx.exchange
       {:ok, view, _html} = live(ctx.conn, "/monitor?monitor_tab=http&time_range=60")
+      render_async(view, 5_000)
       assert_row_rendered(view, ex.id)
 
       view
@@ -149,6 +150,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.PipelineChangesMaskingTest do
     test "the Pipeline Executions modal's Changes are masked too", ctx do
       ex = ctx.exchange
       {:ok, view, _html} = live(ctx.conn, "/monitor?monitor_tab=http&time_range=60")
+      render_async(view, 5_000)
       assert_row_rendered(view, ex.id)
 
       view
@@ -181,6 +183,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.PipelineChangesMaskingTest do
     test "an expanded execution row's Changes are masked", ctx do
       exec = ctx.execution
       {:ok, view, _html} = live(ctx.conn, "/pipelines?pipelines_tab=executions&time_range=60")
+      render_async(view, 5_000)
       assert_row_rendered(view, exec.id)
 
       view

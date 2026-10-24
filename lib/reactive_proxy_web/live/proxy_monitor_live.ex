@@ -1625,6 +1625,10 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
   end
 
   defp assign_base_settings(socket, current_user, user_prefs, tenant_settings) do
+    # Mount only: the role checks below answer from the memberships the
+    # mount resolved the tenant from (`LiveUserAuth`) instead of one read each.
+    memberships = socket.assigns[:mount_memberships]
+
     socket
     |> assign(:page_title, "Live Monitor")
     |> assign(:current_scope, current_user)
@@ -1638,17 +1642,19 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     |> assign(:auto_pause_enabled, user_prefs.auto_pause_enabled)
     |> assign(:pause_on_focus_lost, user_prefs.pause_on_focus_lost)
     |> assign(:timezone, user_prefs.timezone)
-    |> MaskingReveal.assign_masking(current_user, tenant_settings.tenant_id)
+    |> MaskingReveal.assign_masking(current_user, tenant_settings.tenant_id, memberships)
     # Read here and on a tenant change, never per render. HttpTab reads it
     # again before it acts on a create event.
     |> assign(
       :can_create_test,
-      TestWriteAccess.granted?(TestWriteAccess.check(current_user, tenant_settings.tenant_id))
+      TestWriteAccess.granted?(
+        TestWriteAccess.check(current_user, tenant_settings.tenant_id, memberships)
+      )
     )
     |> assign(
       :can_create_pipeline,
       PipelineWriteAccess.granted?(
-        PipelineWriteAccess.check(current_user, tenant_settings.tenant_id)
+        PipelineWriteAccess.check(current_user, tenant_settings.tenant_id, memberships)
       )
     )
     |> assign(:mask_headers, tenant_settings.mask_headers)

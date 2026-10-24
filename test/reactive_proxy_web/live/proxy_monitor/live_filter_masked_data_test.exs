@@ -86,6 +86,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.LiveFilterMaskedDataTest do
 
     test "a header filter does not match a masked header value", %{conn: conn} do
       {:ok, view, _html} = live(conn, "/monitor")
+      render_async(view, 5_000)
       filter(view, %{"headers" => "sekrit"})
 
       broadcast_exchange(view, "hidden-header-row", %{
@@ -103,6 +104,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.LiveFilterMaskedDataTest do
 
     test "a query-param filter does not match a masked param value", %{conn: conn} do
       {:ok, view, _html} = live(conn, "/monitor")
+      render_async(view, 5_000)
       filter(view, %{"query_params" => "tok-123"})
 
       broadcast_exchange(view, "hidden-param-row", %{query_params: %{"Token" => "tok-123"}})
@@ -115,6 +117,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.LiveFilterMaskedDataTest do
 
     test "a body filter does not match inside a masked span", %{conn: conn} do
       {:ok, view, _html} = live(conn, "/monitor")
+      render_async(view, 5_000)
       filter(view, %{"body" => "hunter2"})
 
       broadcast_exchange(view, "hidden-body-row", %{
@@ -161,6 +164,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.LiveFilterMaskedDataTest do
 
     test "a payload filter does not match inside a masked span", %{conn: conn} do
       {:ok, view, _html} = live(conn, "/monitor?monitor_tab=websocket_messages")
+      render_async(view, 5_000)
 
       view
       |> form("#ws-message-filter-form", %{"ws_message_filters" => %{"payload" => "hunter2"}})
@@ -183,6 +187,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.LiveFilterMaskedDataTest do
 
     test "matches a live row on a masked header value, shown masked", %{conn: conn} do
       {:ok, view, _html} = live(conn, "/monitor")
+      render_async(view, 5_000)
       filter(view, %{"headers" => "sekrit"})
 
       broadcast_exchange(view, "admin-header-row", %{
@@ -196,6 +201,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.LiveFilterMaskedDataTest do
 
     test "matches a live message inside a masked span, shown masked", %{conn: conn} do
       {:ok, view, _html} = live(conn, "/monitor?monitor_tab=websocket_messages")
+      render_async(view, 5_000)
 
       view
       |> form("#ws-message-filter-form", %{"ws_message_filters" => %{"payload" => "hunter2"}})

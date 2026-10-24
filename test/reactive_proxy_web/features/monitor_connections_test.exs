@@ -127,6 +127,7 @@ defmodule ReactiveProxyWeb.Features.MonitorConnectionsTest do
       session =
         conn
         |> visit("/monitor?monitor_tab=http&status=500&host=cdn")
+        |> http_loaded()
         |> click_button(~s(#monitor-tabs button[phx-value-tab="connections"]), "Connections")
 
       assert inbound(session) == ids(c, [:plain, :closed, :open])
@@ -333,5 +334,13 @@ defmodule ReactiveProxyWeb.Features.MonitorConnectionsTest do
   # Oldest first.
   defp seed_api(tenant, count) do
     for _n <- 1..count, do: create_inbound_connection(tenant, %{target_host: "api.example.test"})
+  end
+
+  # The HTTP tab reads its first page in a task; leaving the tab before it
+  # lands kills the task mid-query, which takes the test's sandboxed
+  # connection with it. Wait for it before switching away.
+  defp http_loaded(%PhoenixTest.Live{view: view} = session) do
+    Phoenix.LiveViewTest.render_async(view, 5_000)
+    session
   end
 end

@@ -58,14 +58,27 @@ defmodule ReactiveProxyWeb.ImportLive do
     # as the import API demands through `Plugs.AuthorizeTenant`; the bypass
     # alone let a super admin preview and apply into a nil, malformed,
     # deleted or disabled tenant.
-    case LiveUserAuth.resolve_tenant_from_params(%{"tenant_id" => tenant_id}, user) do
+    #
+    # The first call after mount asks about the tenant `LiveUserAuth` has just
+    # resolved from these same params, so it takes that answer and the
+    # mount's memberships rather than asking again; see `mount_tenant/2`.
+    {resolution, memberships} =
+      case mount_tenant(socket, tenant_id) do
+        {:ok, _tenant} = mounted ->
+          {mounted, socket.assigns[:mount_memberships]}
+
+        :none ->
+          {LiveUserAuth.resolve_tenant_from_params(%{"tenant_id" => tenant_id}, user), nil}
+      end
+
+    case resolution do
       {:ok, tenant} ->
         {:noreply,
          socket
          |> assign(:import_tenant_id, tenant.id)
          |> assign(:import_tenant_name, tenant.name)
-         |> assign_pipeline_import_access(user, tenant.id)
-         |> assign_test_import_access(user, tenant.id)}
+         |> assign_pipeline_import_access(user, tenant.id, memberships)
+         |> assign_test_import_access(user, tenant.id, memberships)}
 
       {:error, reason} ->
         {:noreply, refuse_tenant(socket, user, tenant_id, reason)}
@@ -75,11 +88,11 @@ defmodule ReactiveProxyWeb.ImportLive do
   # Importing a pipeline is a pipeline write, which needs the tenant admin role. For
   # anyone else the pipelines in a file are left out: the Include row shows them
   # unticked and disabled, and Apply never hands them to the importer. The
-  # file's tests are gated the same way (`assign_test_import_access/3`); its
+  # file's tests are gated the same way (`assign_test_import_access/4`); its
   # settings are governed by their own policies.
-  defp assign_pipeline_import_access(socket, user, tenant_id) do
+  defp assign_pipeline_import_access(socket, user, tenant_id, memberships) do
     can_import_pipelines =
-      PipelineWriteAccess.granted?(PipelineWriteAccess.check(user, tenant_id))
+      PipelineWriteAccess.granted?(PipelineWriteAccess.check(user, tenant_id, memberships))
 
     socket
     |> assign(:can_import_pipelines, can_import_pipelines)
@@ -99,8 +112,9 @@ defmodule ReactiveProxyWeb.ImportLive do
   # Importing a test is a test write, which needs the tenant admin or test
   # admin role. For anyone else the tests in a file are left out, as its
   # pipelines are for anyone but a tenant admin.
-  defp assign_test_import_access(socket, user, tenant_id) do
-    can_import_tests = TestWriteAccess.granted?(TestWriteAccess.check(user, tenant_id))
+  defp assign_test_import_access(socket, user, tenant_id, memberships) do
+    can_import_tests =
+      TestWriteAccess.granted?(TestWriteAccess.check(user, tenant_id, memberships))
 
     socket
     |> assign(:can_import_tests, can_import_tests)
@@ -115,6 +129,24 @@ defmodule ReactiveProxyWeb.ImportLive do
     |> assign(:can_import_tests, false)
     |> assign(:include_tests, false)
     |> assign(:error, TestWriteAccess.refusal_message(access, "import tests"))
+  end
+
+  # `LiveUserAuth` admits a mount only into a tenant the user may use: an
+  # enabled membership or the licensed bypass, an existing row, not disabled.
+  # When that tenant is the one asked for, it is `resolve_tenant_from_params/2`'s
+  # answer already. Only before the first resolution (no `:import_tenant_id`
+  # yet): later calls ask again, as every tenant switch does.
+  defp mount_tenant(socket, tenant_id) do
+    case socket.assigns do
+      %{import_tenant_id: _} ->
+        :none
+
+      %{current_tenant: %{id: id, disabled: false} = tenant} when id == tenant_id ->
+        {:ok, tenant}
+
+      _ ->
+        :none
+    end
   end
 
   defp refuse_tenant(socket, user, tenant_id, reason) do

@@ -90,6 +90,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabExchangeCallsTest do
   describe "the Calls of filter" do
     test "the URL filter shows the calls of one exchange under a chip", ctx do
       {:ok, view, _html} = live(ctx.conn, "/monitor?parent_exchange_id=#{ctx.parent.id}")
+      render_async(view, 5_000)
 
       assert has_element?(view, "#parent-exchange-filter-chip", "Calls of")
       assert has_element?(view, "#parent-exchange-filter-chip", short(ctx.parent.id))
@@ -101,6 +102,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabExchangeCallsTest do
 
     test "removing the chip brings every row back and drops the URL param", ctx do
       {:ok, view, _html} = live(ctx.conn, "/monitor?parent_exchange_id=#{ctx.parent.id}")
+      render_async(view, 5_000)
 
       view |> element("#remove-parent-exchange-filter") |> render_click()
 
@@ -112,6 +114,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabExchangeCallsTest do
 
     test "a change of the filter form keeps it", ctx do
       {:ok, view, _html} = live(ctx.conn, "/monitor?parent_exchange_id=#{ctx.parent.id}")
+      render_async(view, 5_000)
 
       # A select applies at once (a text field waits out the debounce).
       view
@@ -127,6 +130,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabExchangeCallsTest do
 
     test "Clear removes it with the other filters", ctx do
       {:ok, view, _html} = live(ctx.conn, "/monitor?parent_exchange_id=#{ctx.parent.id}")
+      render_async(view, 5_000)
 
       view |> element("[phx-click='clear_filters']") |> render_click()
 
@@ -136,6 +140,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabExchangeCallsTest do
 
     test "a live call of the filtered exchange is shown, another's is not", ctx do
       {:ok, view, _html} = live(ctx.conn, "/monitor?parent_exchange_id=#{ctx.parent.id}")
+      render_async(view, 5_000)
 
       ours = live_exchange("https://billing.example.test/live", ctx.parent.id)
       theirs = live_exchange("https://billing.example.test/other", ctx.plain.id)
@@ -159,6 +164,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabExchangeCallsTest do
   describe "an expanded exchange" do
     test "a parent links to its calls, and the link filters to them", ctx do
       {:ok, view, _html} = live(ctx.conn, "/monitor")
+      render_async(view, 5_000)
 
       toggle_row(view, ctx.parent.id)
 
@@ -180,6 +186,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabExchangeCallsTest do
 
     test "a call links to its parent, which opens on its own, expanded", ctx do
       {:ok, view, _html} = live(ctx.conn, "/monitor")
+      render_async(view, 5_000)
 
       toggle_row(view, ctx.call_1.id)
 
@@ -210,6 +217,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabExchangeCallsTest do
       })
 
       {:ok, view, _html} = live(ctx.conn, "/monitor")
+      render_async(view, 5_000)
 
       toggle_row(view, lone.id)
 
@@ -236,6 +244,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabExchangeCallsTest do
       on_exit(fn -> Logger.delete_module_level(ExchangeCalls) end)
 
       {:ok, view, _html} = live(ctx.conn, "/monitor")
+      render_async(view, 5_000)
 
       log = capture_log(fn -> toggle_row(view, orphan.id) end)
       assert log =~ "#{gone_id} that made call #{orphan.id}"
@@ -247,6 +256,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabExchangeCallsTest do
 
     test "an exchange that is neither shows no call links", ctx do
       {:ok, view, _html} = live(ctx.conn, "/monitor")
+      render_async(view, 5_000)
 
       toggle_row(view, ctx.plain.id)
       assert has_element?(view, row(ctx.plain.id) <> "[data-expanded]")

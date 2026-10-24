@@ -84,6 +84,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.PassthroughTabWindowTest do
     tenant: tenant
   } do
     {:ok, view, _html} = live(conn, @tab <> "&" <> custom_range(-60, 60))
+    render_async(view, 5_000)
 
     push_live(view, :passthrough_stats, [tunnel_closed(tenant, "live.example.test")])
 
@@ -97,6 +98,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.PassthroughTabWindowTest do
     # Yesterday, and exactly as long as the old fallback: under the duration
     # behaviour this was indistinguishable from "the last 60 minutes".
     {:ok, view, _html} = live(conn, @tab <> "&" <> custom_range(-24 * 60 - 60, -24 * 60))
+    render_async(view, 5_000)
 
     push_live(view, :passthrough_stats, [tunnel_closed(tenant, "late.example.test")])
 
@@ -108,6 +110,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.PassthroughTabWindowTest do
     tenant: tenant
   } do
     {:ok, view, _html} = live(conn, @tab <> "&" <> custom_range(60, 120))
+    render_async(view, 5_000)
 
     push_live(view, :passthrough_stats, [tunnel_closed(tenant, "early.example.test")])
 
@@ -118,6 +121,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.PassthroughTabWindowTest do
   # LiveView on every periodic stats update, so the monitor remounted forever.
   test "a periodic stats update refreshes the tab without crashing it", %{conn: conn} do
     {:ok, view, _html} = live(conn, @tab)
+    render_async(view, 5_000)
 
     send(
       view.pid,
@@ -134,6 +138,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.PassthroughTabWindowTest do
     tunnel_closed(tenant, host, 100, 1000)
 
     {:ok, view, _html} = live(conn, @tab)
+    render_async(view, 5_000)
 
     push_live(view, :passthrough_stats, [
       tunnel_closed(tenant, host, 100, 1000),
@@ -156,6 +161,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.PassthroughTabWindowTest do
     for _ <- 1..4, do: tunnel_closed(tenant, "quiet.example.test", 100, 1000)
 
     {:ok, view, _html} = live(conn, @tab)
+    render_async(view, 5_000)
     refute "host-quiet.example.test" in visible_row_ids(view, @table)
 
     # Two more tunnels: 6 connections, past every busy host's 5.

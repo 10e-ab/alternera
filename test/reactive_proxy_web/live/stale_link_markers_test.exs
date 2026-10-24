@@ -31,6 +31,7 @@ defmodule ReactiveProxyWeb.StaleLinkMarkersTest do
 
   test "tenant switcher links are rebuilt from the live URL at click time", %{conn: conn} do
     {:ok, view, _html} = live(conn, "/monitor?monitor_tab=http&time_range=60")
+    render_async(view, 5_000)
 
     links =
       view
@@ -45,6 +46,7 @@ defmodule ReactiveProxyWeb.StaleLinkMarkersTest do
 
   test "the rendered href survives as a no-JS fallback", %{conn: conn, tenant: tenant} do
     {:ok, view, _html} = live(conn, "/monitor?monitor_tab=http&time_range=60")
+    render_async(view, 5_000)
 
     href =
       view

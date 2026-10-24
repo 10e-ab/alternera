@@ -77,6 +77,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.FrozenPauseTest do
 
   test "pausing puts the anchor in the URL and resuming takes it out", %{conn: conn} do
     {:ok, view, _html} = live(conn, "/monitor")
+    render_async(view, 5_000)
 
     assert_anchor(toggle_pause(view))
 
@@ -88,6 +89,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.FrozenPauseTest do
     anchor: anchor
   } do
     {:ok, view, _html} = live(conn, frozen_path(anchor))
+    render_async(view, 5_000)
 
     assert render(view) =~ @before_url
     refute render(view) =~ @during_url
@@ -96,6 +98,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.FrozenPauseTest do
     # so this is the reload that used to leak the newer row onto the page.
     view |> element("[phx-click='switch_tab'][phx-value-tab='connections']") |> render_click()
     view |> element("[phx-click='switch_tab'][phx-value-tab='http']") |> render_click()
+    # The re-created tab reads its first page in a task again.
+    render_async(view, 5_000)
 
     html = render(view)
 
@@ -105,6 +109,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.FrozenPauseTest do
 
   test "resuming reveals the traffic hidden by the anchor", %{conn: conn, anchor: anchor} do
     {:ok, view, _html} = live(conn, frozen_path(anchor))
+    render_async(view, 5_000)
 
     refute render(view) =~ @during_url
 
@@ -119,10 +124,12 @@ defmodule ReactiveProxyWeb.ProxyMonitor.FrozenPauseTest do
     user: user,
     anchor: anchor
   } do
-    {:ok, _view, _html} = live(conn, frozen_path(anchor))
+    {:ok, view, _html} = live(conn, frozen_path(anchor))
+    render_async(view, 5_000)
 
     # A different session opening the same link sees the frozen view, not "now"
-    {:ok, _fresh_view, html} = live(log_in_user(build_conn(), user), frozen_path(anchor))
+    {:ok, fresh_view, _html} = live(log_in_user(build_conn(), user), frozen_path(anchor))
+    html = render_async(fresh_view, 5_000)
 
     assert html =~ @before_url
     refute html =~ @during_url
@@ -133,6 +140,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.FrozenPauseTest do
     anchor: anchor
   } do
     {:ok, view, _html} = live(conn, frozen_path(anchor))
+    render_async(view, 5_000)
 
     refute render(view) =~ @during_url
 

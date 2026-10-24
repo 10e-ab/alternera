@@ -28,16 +28,23 @@ defmodule ReactiveProxyWeb.PipelineWriteAccess do
 
   @type t :: :granted | :denied | :unknown
 
-  @spec check(struct() | nil, Ash.UUID.t() | String.t() | nil) :: t()
-  def check(nil, _tenant_id), do: :denied
-  def check(_user, nil), do: :denied
+  @doc """
+  `memberships` is the user's enabled memberships from a read already made,
+  passed by a LiveView mount (`:mount_memberships`); see "Answering from
+  memberships already read" in `ReactiveProxy.Accounts.EffectiveRole`. An
+  event handler passes nothing and reads the row again.
+  """
+  @spec check(struct() | nil, Ash.UUID.t() | String.t() | nil, [struct()] | nil) :: t()
+  def check(user, tenant_id, memberships \\ nil)
+  def check(nil, _tenant_id, _memberships), do: :denied
+  def check(_user, nil, _memberships), do: :denied
 
-  def check(user, tenant_id) do
+  def check(user, tenant_id, memberships) do
     if SuperAdminCheck.match?(user, %{}, []) do
       :granted
     else
       # A failed read is logged by TenantRole.
-      case TenantRole.tenant_admin(user, tenant_id) do
+      case TenantRole.tenant_admin(user, tenant_id, memberships) do
         {:ok, true} -> :granted
         {:ok, false} -> :denied
         {:error, _error} -> :unknown

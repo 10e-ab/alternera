@@ -42,6 +42,8 @@ defmodule ReactiveProxyWeb.ProxyMonitorValidationTest do
           "/monitor?monitor_tab=http&time_range=custom&date_from=2026-01-01T08%3A00&date_to=2026-01-01T18%3A00"
         )
 
+      render_async(view, 5_000)
+
       # Clear date_from to trigger validation error
       view
       |> element("[name='date_from'][phx-change='change_date_range']")
@@ -68,6 +70,8 @@ defmodule ReactiveProxyWeb.ProxyMonitorValidationTest do
           "/monitor?monitor_tab=http&time_range=custom&date_from=2026-01-01T08%3A00&date_to=2026-01-01T18%3A00"
         )
 
+      render_async(view, 5_000)
+
       view
       |> element("[name='date_to'][phx-change='change_date_range']")
       |> render_change(%{"date_to" => ""})
@@ -92,6 +96,8 @@ defmodule ReactiveProxyWeb.ProxyMonitorValidationTest do
           "/monitor?monitor_tab=http&time_range=custom&date_from=2026-01-01T08%3A00&date_to=2026-01-01T18%3A00"
         )
 
+      render_async(view, 5_000)
+
       view
       |> element("[name='date_from'][phx-change='change_date_range']")
       |> render_change(%{"date_from" => ""})
@@ -111,6 +117,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorValidationTest do
     test "shows error for invalid UUID in id filter", %{conn: conn, user: user} do
       conn = log_in_user(conn, user)
       {:ok, view, _html} = live(conn, "/monitor?monitor_tab=http")
+      render_async(view, 5_000)
 
       view
       |> form("#filter-form", %{"filters" => %{"id" => "not-a-uuid"}})
@@ -123,6 +130,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorValidationTest do
     test "shows error for invalid UUID in connection_id filter", %{conn: conn, user: user} do
       conn = log_in_user(conn, user)
       {:ok, view, _html} = live(conn, "/monitor?monitor_tab=http")
+      render_async(view, 5_000)
 
       view
       |> form("#filter-form", %{"filters" => %{"connection_id" => "bad-id"}})
@@ -135,6 +143,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorValidationTest do
     test "clears UUID error when valid UUID is entered", %{conn: conn, user: user} do
       conn = log_in_user(conn, user)
       {:ok, view, _html} = live(conn, "/monitor?monitor_tab=http")
+      render_async(view, 5_000)
 
       view
       |> form("#filter-form", %{"filters" => %{"id" => "bad"}})
@@ -154,6 +163,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorValidationTest do
     test "no error for empty id field", %{conn: conn, user: user} do
       conn = log_in_user(conn, user)
       {:ok, view, _html} = live(conn, "/monitor?monitor_tab=http")
+      render_async(view, 5_000)
 
       view
       |> form("#filter-form", %{"filters" => %{"id" => ""}})
@@ -172,6 +182,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorValidationTest do
     test "shows error for invalid request_body_size format", %{conn: conn, user: user} do
       conn = log_in_user(conn, user)
       {:ok, view, _html} = live(conn, "/monitor?monitor_tab=http")
+      render_async(view, 5_000)
 
       view
       |> form("#filter-form", %{"filters" => %{"request_body_size" => "invalid"}})
@@ -184,6 +195,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorValidationTest do
     test "shows error for invalid response_body_size format", %{conn: conn, user: user} do
       conn = log_in_user(conn, user)
       {:ok, view, _html} = live(conn, "/monitor?monitor_tab=http")
+      render_async(view, 5_000)
 
       view
       |> form("#filter-form", %{"filters" => %{"response_body_size" => "not-a-size"}})
@@ -196,6 +208,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorValidationTest do
     test "accepts valid size formats", %{conn: conn, user: user} do
       conn = log_in_user(conn, user)
       {:ok, view, _html} = live(conn, "/monitor?monitor_tab=http")
+      render_async(view, 5_000)
 
       for valid <- [">100", ">100KB", ">=1MB", "<500KB", ">100&<1MB"] do
         view
@@ -210,6 +223,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorValidationTest do
     test "clears size error when field is cleared", %{conn: conn, user: user} do
       conn = log_in_user(conn, user)
       {:ok, view, _html} = live(conn, "/monitor?monitor_tab=http")
+      render_async(view, 5_000)
 
       view
       |> form("#filter-form", %{"filters" => %{"request_body_size" => "bad"}})
@@ -241,6 +255,8 @@ defmodule ReactiveProxyWeb.ProxyMonitorValidationTest do
           "/monitor?monitor_tab=websocket&time_range=custom&date_from=2026-01-01T08%3A00&date_to=2026-01-01T18%3A00"
         )
 
+      render_async(view, 5_000)
+
       view
       |> element("[name='ws_date_from'][phx-change='change_ws_date_range']")
       |> render_change(%{"ws_date_from" => ""})
@@ -258,6 +274,8 @@ defmodule ReactiveProxyWeb.ProxyMonitorValidationTest do
           "/monitor?monitor_tab=websocket&time_range=custom&date_from=2026-01-01T08%3A00&date_to=2026-01-01T18%3A00"
         )
 
+      render_async(view, 5_000)
+
       view
       |> element("[name='ws_date_to'][phx-change='change_ws_date_range']")
       |> render_change(%{"ws_date_to" => ""})
@@ -269,6 +287,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorValidationTest do
     test "shows error for invalid UUID in inbound_connection_id", %{conn: conn, user: user} do
       conn = log_in_user(conn, user)
       {:ok, view, _html} = live(conn, "/monitor?monitor_tab=websocket")
+      render_async(view, 5_000)
 
       view
       |> form("#ws-session-filter-form", %{
@@ -283,6 +302,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorValidationTest do
     test "clears UUID error when valid UUID is entered", %{conn: conn, user: user} do
       conn = log_in_user(conn, user)
       {:ok, view, _html} = live(conn, "/monitor?monitor_tab=websocket")
+      render_async(view, 5_000)
 
       view
       |> form("#ws-session-filter-form", %{"filters" => %{"inbound_connection_id" => "bad"}})
@@ -316,6 +336,8 @@ defmodule ReactiveProxyWeb.ProxyMonitorValidationTest do
           "/monitor?monitor_tab=ssl_errors&time_range=custom&date_from=2026-01-01T08%3A00&date_to=2026-01-01T18%3A00"
         )
 
+      render_async(view, 5_000)
+
       view
       |> element("[name='errors_date_from'][phx-change='change_errors_date_range']")
       |> render_change(%{"errors_date_from" => ""})
@@ -333,6 +355,8 @@ defmodule ReactiveProxyWeb.ProxyMonitorValidationTest do
           "/monitor?monitor_tab=ssl_errors&time_range=custom&date_from=2026-01-01T08%3A00&date_to=2026-01-01T18%3A00"
         )
 
+      render_async(view, 5_000)
+
       view
       |> element("[name='errors_date_to'][phx-change='change_errors_date_range']")
       |> render_change(%{"errors_date_to" => ""})
@@ -344,6 +368,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorValidationTest do
     test "shows error for invalid UUID in inbound_connection_id", %{conn: conn, user: user} do
       conn = log_in_user(conn, user)
       {:ok, view, _html} = live(conn, "/monitor?monitor_tab=ssl_errors")
+      render_async(view, 5_000)
 
       view
       |> form("#error-filter-form", %{
@@ -358,6 +383,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorValidationTest do
     test "no error for empty inbound_connection_id", %{conn: conn, user: user} do
       conn = log_in_user(conn, user)
       {:ok, view, _html} = live(conn, "/monitor?monitor_tab=ssl_errors")
+      render_async(view, 5_000)
 
       view
       |> form("#error-filter-form", %{"error_filters" => %{"inbound_connection_id" => ""}})
@@ -375,6 +401,8 @@ defmodule ReactiveProxyWeb.ProxyMonitorValidationTest do
           conn,
           "/monitor?monitor_tab=ssl_errors&time_range=custom&date_from=2026-01-01T08%3A00&date_to=2026-01-01T18%3A00"
         )
+
+      render_async(view, 5_000)
 
       view
       |> element("[name='errors_date_from'][phx-change='change_errors_date_range']")
@@ -399,6 +427,8 @@ defmodule ReactiveProxyWeb.ProxyMonitorValidationTest do
           "/monitor?monitor_tab=connections&time_range=custom&date_from=2026-01-01T08%3A00&date_to=2026-01-01T18%3A00"
         )
 
+      render_async(view, 5_000)
+
       view
       |> element("[name='conn_date_from'][phx-change='change_conn_date_range']")
       |> render_change(%{"conn_date_from" => ""})
@@ -416,6 +446,8 @@ defmodule ReactiveProxyWeb.ProxyMonitorValidationTest do
           "/monitor?monitor_tab=connections&time_range=custom&date_from=2026-01-01T08%3A00&date_to=2026-01-01T18%3A00"
         )
 
+      render_async(view, 5_000)
+
       view
       |> element("[name='conn_date_to'][phx-change='change_conn_date_range']")
       |> render_change(%{"conn_date_to" => ""})
@@ -427,6 +459,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorValidationTest do
     test "shows error for invalid connection_id filter", %{conn: conn, user: user} do
       conn = log_in_user(conn, user)
       {:ok, view, _html} = live(conn, "/monitor?monitor_tab=connections")
+      render_async(view, 5_000)
 
       view
       |> form("#conn-filter-form", %{"conn_filters" => %{"connection_id" => "bad-uuid"}})
@@ -442,6 +475,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorValidationTest do
     } do
       conn = log_in_user(conn, user)
       {:ok, view, _html} = live(conn, "/monitor?monitor_tab=connections")
+      render_async(view, 5_000)
 
       view
       |> form("#conn-filter-form", %{"conn_filters" => %{"connection_id" => "28898"}})
@@ -454,6 +488,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorValidationTest do
     test "clears connection_id error when valid UUID is entered", %{conn: conn, user: user} do
       conn = log_in_user(conn, user)
       {:ok, view, _html} = live(conn, "/monitor?monitor_tab=connections")
+      render_async(view, 5_000)
 
       view
       |> form("#conn-filter-form", %{"conn_filters" => %{"connection_id" => "bad"}})
@@ -481,6 +516,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorValidationTest do
     test "shows error for invalid size_min format", %{conn: conn, user: user} do
       conn = log_in_user(conn, user)
       {:ok, view, _html} = live(conn, "/monitor?monitor_tab=websocket_messages")
+      render_async(view, 5_000)
 
       view
       |> form("#ws-message-filter-form", %{"ws_message_filters" => %{"size_min" => "bad-size"}})
@@ -493,6 +529,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorValidationTest do
     test "shows error for invalid size_max format", %{conn: conn, user: user} do
       conn = log_in_user(conn, user)
       {:ok, view, _html} = live(conn, "/monitor?monitor_tab=websocket_messages")
+      render_async(view, 5_000)
 
       view
       |> form("#ws-message-filter-form", %{"ws_message_filters" => %{"size_max" => "xyz"}})
@@ -505,6 +542,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorValidationTest do
     test "accepts valid size formats for size_min", %{conn: conn, user: user} do
       conn = log_in_user(conn, user)
       {:ok, view, _html} = live(conn, "/monitor?monitor_tab=websocket_messages")
+      render_async(view, 5_000)
 
       for valid <- [">100", ">=1KB", "<500", ">10&<1000"] do
         view
@@ -519,6 +557,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorValidationTest do
     test "shows error for invalid session_id UUID", %{conn: conn, user: user} do
       conn = log_in_user(conn, user)
       {:ok, view, _html} = live(conn, "/monitor?monitor_tab=websocket_messages")
+      render_async(view, 5_000)
 
       view
       |> form("#ws-message-filter-form", %{
@@ -533,6 +572,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorValidationTest do
     test "no error for empty session_id", %{conn: conn, user: user} do
       conn = log_in_user(conn, user)
       {:ok, view, _html} = live(conn, "/monitor?monitor_tab=websocket_messages")
+      render_async(view, 5_000)
 
       view
       |> form("#ws-message-filter-form", %{"ws_message_filters" => %{"session_id" => ""}})
@@ -550,6 +590,8 @@ defmodule ReactiveProxyWeb.ProxyMonitorValidationTest do
           conn,
           "/monitor?monitor_tab=websocket_messages&time_range=custom&date_from=2026-01-01T08%3A00&date_to=2026-01-01T18%3A00"
         )
+
+      render_async(view, 5_000)
 
       # Date inputs are inside the ws-message-filter-form (phx-change on the form, not the input)
       view

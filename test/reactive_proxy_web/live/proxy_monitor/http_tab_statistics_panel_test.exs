@@ -66,10 +66,20 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabStatisticsPanelTest do
     end
   end
 
+  # The first page is read in a task and the figures' read starts only once it
+  # has landed, so a fresh mount has two reads to wait for, one after the
+  # other. `render_async/2` waits for the tasks running when it is called.
+  # The 5 s: the read is a real query, and the 500 ms default ran out on a
+  # loaded CI runner.
+  defp await_reads(view) do
+    render_async(view, 5_000)
+    render_async(view, 5_000)
+  end
+
   # How many times this view read the figures since this was last asked,
   # once every read it started has landed.
   defp statistics_reads(view) do
-    render_async(view, 5_000)
+    await_reads(view)
     count_statistics_reads(view.pid, 0)
   end
 
@@ -124,7 +134,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabStatisticsPanelTest do
   # query: `render_async/2`'s 500 ms default ran out on a loaded CI runner.
   defp open_monitor(conn, path \\ "/monitor") do
     {:ok, view, _html} = live(conn, path)
-    render_async(view, 5_000)
+    await_reads(view)
     view
   end
 
@@ -326,7 +336,9 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabStatisticsPanelTest do
       hold_statistics_reads()
 
       {:ok, view, _html} = live(conn, "/monitor")
-      assert_receive {:statistics_held, task}, 1_000
+      # Not render_async/2: it would wait for the held statistics read too.
+      # The figures are read once the first page has landed.
+      assert_receive {:statistics_held, task}, 5_000
 
       # The list is there; the figures are not, and say so rather than zero.
       assert has_element?(view, "[data-row-id='#{record.id}']")
@@ -789,7 +801,9 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabStatisticsPanelTest do
       hold_statistics_reads()
 
       {:ok, view, _html} = live(conn, "/monitor")
-      assert_receive {:statistics_held, task}, 1_000
+      # Not await_reads/1: it would wait for the held statistics read too.
+      # The figures are read once the first page has landed.
+      assert_receive {:statistics_held, task}, 5_000
 
       # Nothing read yet, which alone would make the page turn read.
       go_to_page(view, 2)

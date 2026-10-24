@@ -90,6 +90,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabDropPendingTest do
 
   test "a drop after the pending row went out removes the row", %{conn: conn, request_id: id} do
     {:ok, view, _html} = live(conn, "/monitor")
+    render_async(view, 5_000)
 
     send_batch(view, [{:new_request, request(id)}])
     await_pending_row(view, id)
@@ -106,6 +107,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabDropPendingTest do
     request_id: id
   } do
     {:ok, view, _html} = live(conn, "/monitor")
+    render_async(view, 5_000)
 
     send_batch(view, [{:new_request, request(id)}])
     assert Map.has_key?(http_tab_assigns(view).deferred_pending, id)
@@ -121,6 +123,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabDropPendingTest do
 
   test "a drop for an unknown id changes nothing", %{conn: conn, request_id: id} do
     {:ok, view, _html} = live(conn, "/monitor")
+    render_async(view, 5_000)
 
     send_batch(view, [{:new_request, request(id)}])
     await_pending_row(view, id)

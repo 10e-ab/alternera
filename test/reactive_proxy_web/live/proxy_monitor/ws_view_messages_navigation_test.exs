@@ -27,6 +27,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WsViewMessagesNavigationTest do
   test "View Messages patches the URL with the messages tab and session_id", %{conn: conn} do
     # A stale messages-tab filter in the URL must be replaced, not kept
     {:ok, view, _html} = live(conn, "/monitor?monitor_tab=websocket&payload=stale-filter")
+    render_async(view, 5_000)
 
     session_id = Ecto.UUID.generate()
 

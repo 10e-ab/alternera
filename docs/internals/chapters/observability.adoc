@@ -846,6 +846,32 @@ the scan-cap budget, the masked-search gating and Ash's own preparations all
 read it. The Passthrough panel is different again, fed by
 `PassthroughStatsCollector` rather than by a query.
 
+The HTTP list's first page is read once per mount, not once per render.
+LiveView mounts a page twice, for the HTML response and again when the
+socket connects, and the two share nothing, so a page that read its list in
+both read it twice. `HttpTab.start_initial_load/1` reads nothing on the dead
+render, which shows "Loading exchanges..." in the table; the connected mount
+starts the read with `start_async` under `:initial_list` (the scan-cap
+lookup and the page query run in the task) and `handle_async/3` puts the
+page on screen, starting the figures' read as any list load does. Rows that
+stream in while the read is in flight are held in `held_live_updates` and
+replayed onto the page once it lands, because putting the page on screen
+resets the stream and would drop them. At most 1,000 live messages are held
+(`@max_held_live_messages`); past that they are dropped and the page is read
+again once the first one lands, so a slow first read on a busy tenant cannot
+grow the held list with the live rate. A list load that starts before the
+task lands (a filter, a range) answers the tab itself and ends the wait;
+`handle_async/3` then drops the stale page. Every later load, and a return
+to the tab, which re-initialises it, follows the same rule: the return
+reads in a task, the others in the process. The other list tabs read their
+first page once too, in the process, after the connected mount's first
+reply (`ProxyMonitor.Shared.InitialLoad`, <<web-application>>). Measured on a frozen hour of
+1.26 million exchanges: navigating to the monitor from another page shows
+the tab about 55 ms sooner and the rows about 25 ms sooner, because the
+socket's reply no longer waits for the query and the rows; a full page load
+shows the rows about 70 ms later, after the socket connects instead of in the
+HTML.
+
 `Telemetry.RecordingBufferDepth` samples every recording buffer's ETS
 depth and mailbox every second, emits a telemetry event per buffer, tracks
 high-water marks and logs a throttled warning past a threshold. It is

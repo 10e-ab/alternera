@@ -83,6 +83,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabLiveFilterTest do
   describe "URL filter applied at mount (from URL params)" do
     test "a non-matching live exchange is not shown", %{conn: conn} do
       {:ok, view, _html} = live(conn, "/monitor?url=translate-sapi%2Fv1%2Fping")
+      render_async(view, 5_000)
 
       broadcast_exchange(view, @other_url)
 
@@ -92,6 +93,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabLiveFilterTest do
 
     test "a matching live exchange is shown", %{conn: conn} do
       {:ok, view, _html} = live(conn, "/monitor?url=translate-sapi%2Fv1%2Fping")
+      render_async(view, 5_000)
 
       broadcast_exchange(view, @matching_url)
 
@@ -103,6 +105,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabLiveFilterTest do
   describe "URL filter applied through the form" do
     test "a non-matching live exchange is not shown", %{conn: conn} do
       {:ok, view, _html} = live(conn, "/monitor")
+      render_async(view, 5_000)
 
       view
       |> form("#filter-form", %{"filters" => %{"url" => "translate-sapi/v1/ping"}})
@@ -116,6 +119,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabLiveFilterTest do
 
     test "a narrowed filter applies before the debounce elapses", %{conn: conn} do
       {:ok, view, _html} = live(conn, "/monitor")
+      render_async(view, 5_000)
 
       # The FIRST change takes the immediate path (switching away from the
       # defaults counts as clearing a field). A second text-only change with
@@ -144,6 +148,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabLiveFilterTest do
 
     test "a matching live exchange is shown", %{conn: conn} do
       {:ok, view, _html} = live(conn, "/monitor")
+      render_async(view, 5_000)
 
       view
       |> form("#filter-form", %{"filters" => %{"url" => "translate-sapi/v1/ping"}})
@@ -164,6 +169,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabLiveFilterTest do
 
     test "a live exchange whose term is only in the query string is not shown", %{conn: conn} do
       {:ok, view, _html} = live(conn, "/monitor?url=application")
+      render_async(view, 5_000)
 
       broadcast_exchange(view, @query_only_url)
 
@@ -172,6 +178,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabLiveFilterTest do
 
     test "the same exchange still matches on its path", %{conn: conn} do
       {:ok, view, _html} = live(conn, "/monitor?url=complete%2Fsearch")
+      render_async(view, 5_000)
 
       broadcast_exchange(view, @query_only_url)
 
@@ -182,6 +189,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabLiveFilterTest do
   describe "method filter" do
     test "a live exchange with a non-matching method is not shown", %{conn: conn} do
       {:ok, view, _html} = live(conn, "/monitor?methods=POST")
+      render_async(view, 5_000)
 
       broadcast_exchange(view, @other_url, %{method: "GET"})
 
@@ -192,6 +200,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabLiveFilterTest do
   describe "clearing filters" do
     test "live exchanges are shown again after the filter is cleared", %{conn: conn} do
       {:ok, view, _html} = live(conn, "/monitor?url=translate-sapi%2Fv1%2Fping")
+      render_async(view, 5_000)
 
       # Filtered out while the filter is active
       broadcast_exchange(view, @other_url)
@@ -208,6 +217,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabLiveFilterTest do
   describe "pending (in-flight) requests" do
     test "a non-matching pending request is not shown", %{conn: conn} do
       {:ok, view, _html} = live(conn, "/monitor?url=translate-sapi%2Fv1%2Fping")
+      render_async(view, 5_000)
 
       request = %{
         # UUIDv7, as `Uniq.UUID.uuid7()` produces in production. The tab's time

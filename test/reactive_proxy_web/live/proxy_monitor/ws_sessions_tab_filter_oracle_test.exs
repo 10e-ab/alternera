@@ -68,7 +68,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WsSessionsTabFilterOracleTest do
       records = Enum.map(rows, &create_ws_session(tenant, &1))
       query_string = encode_ws_session_filters(filters)
 
-      {:ok, query_view, query_html} = live(conn, @tab <> "&" <> query_string)
+      {:ok, query_view, _html} = live(conn, @tab <> "&" <> query_string)
+      query_html = render_async(query_view, 5_000)
       listed = MapSet.new(visible_row_ids(query_view, @table))
       counted = total_sessions(query_html)
 
@@ -77,6 +78,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WsSessionsTabFilterOracleTest do
       delete_ws_sessions(tenant)
 
       {:ok, live_view, _html} = live(conn, @tab <> "&" <> query_string)
+      render_async(live_view, 5_000)
       assert visible_row_ids(live_view, @table) == []
 
       push_live(

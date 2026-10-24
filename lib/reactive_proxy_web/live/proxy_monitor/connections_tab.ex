@@ -21,6 +21,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
   alias ReactiveProxyWeb.ProxyMonitor.PaginationHelpers
   alias ReactiveProxyWeb.ProxyMonitor.Shared.DatetimeHelpers
   alias ReactiveProxyWeb.ProxyMonitor.Shared.FormatHelpers
+  alias ReactiveProxyWeb.ProxyMonitor.Shared.InitialLoad
   alias ReactiveProxyWeb.ProxyMonitor.Shared.RowExpansion
   alias ReactiveProxyWeb.ProxyMonitor.Shared.StatsRefresh
   alias ReactiveProxyWeb.ProxyMonitor.Shared.TabVisit
@@ -95,6 +96,15 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
   end
 
   @impl true
+  # The first page, after the connected mount's first render
+  # (`Shared.InitialLoad`).
+  def update(%{initial_load: true}, socket) do
+    case InitialLoad.take(socket) do
+      {:load, page, socket} -> {:ok, load_connections(socket, page)}
+      {:skip, socket} -> {:ok, socket}
+    end
+  end
+
   def update(%{inbound_batch: batch}, socket) do
     socket = process_connection_batch(socket, batch, "inbound")
     {:ok, socket}
@@ -260,7 +270,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
       |> assign(:filter_errors, initial_filter_errors)
 
     if map_size(initial_filter_errors) == 0 do
-      load_connections(socket, SafeParams.to_page(assigns[:initial_page]))
+      InitialLoad.start(socket, SafeParams.to_page(assigns[:initial_page]))
     else
       socket
     end
@@ -709,6 +719,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
   # only an empty page past the first pays for one, to find the last page and
   # show it rather than an empty table.
   defp load_connections(socket, page \\ 1) do
+    # This read answers the tab, so a first read still due is not needed.
+    socket = InitialLoad.forget(socket)
     socket = assign(socket, :loading, true)
     time_range = get_effective_time_range(socket)
     filters = socket.assigns.conn_filters

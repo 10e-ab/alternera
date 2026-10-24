@@ -106,6 +106,12 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
   # data-requested-at, so holding the row back does not skew what it reads.
   @pending_defer_ms 500
 
+  # How many live messages the tab holds while its first page is read
+  # (hold_live_update/2). Past it they are dropped and the page is read again
+  # once the first one lands, so a slow query on a busy tenant cannot grow the
+  # held list with the live rate.
+  @max_held_live_messages 1_000
+
   @doc """
   How long a pending row is held back before it is inserted, in milliseconds.
 
@@ -185,6 +191,14 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
      |> assign(:message_queue_len, 0)
      |> assign(:rate_limit_stats, default_rate_limit_stats())
      |> assign(:loading, false)
+     # The first page of rows is read once, on the connected mount, in a task
+     # (start_initial_load/1). While it is in flight live rows are held here
+     # and replayed onto the page when it lands, so the stream reset that
+     # puts the page on screen does not drop them.
+     |> assign(:initial_load_pending, false)
+     |> assign(:held_live_updates, [])
+     |> assign(:held_live_count, 0)
+     |> assign(:held_overflow, false)
      |> assign(:error_message, nil)
      |> assign(:pipeline_executions_modal, nil)
      # The trace modal (feature 054): nil when closed, else what
@@ -202,6 +216,12 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
   end
 
   @impl true
+  def update(%{http_exchange: _} = update, %{assigns: %{initial_load_pending: true}} = socket),
+    do: {:ok, hold_live_update(socket, update)}
+
+  def update(%{http_batch: _} = update, %{assigns: %{initial_load_pending: true}} = socket),
+    do: {:ok, hold_live_update(socket, update)}
+
   def update(%{http_exchange: exchange}, socket) do
     # Handle real-time HTTP exchange updates from parent
     socket = handle_exchange_update(socket, exchange, :pending, id_window(socket))
@@ -570,9 +590,131 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
       |> assign(:paused, initial_paused)
       |> assign(:http_page, SafeParams.to_page(assigns[:initial_page]))
       |> then(fn socket ->
-        if map_size(initial_filter_errors) == 0, do: load_http_data(socket), else: socket
+        if map_size(initial_filter_errors) == 0, do: start_initial_load(socket), else: socket
       end)
     end
+  end
+
+  # The first page, read once. The dead render draws the loading state and
+  # reads nothing: the connected mount that follows would read the same page
+  # again. The connected mount reads it in a task, so the tab is on screen
+  # while the query runs; handle_async(:initial_list, ...) puts it there.
+  # Every later load (a filter, a page, a range) reads in the process as
+  # before.
+  defp start_initial_load(socket) do
+    cond do
+      is_nil(socket.assigns.tenant_id) ->
+        load_http_data(socket)
+
+      not connected?(socket) ->
+        assign(socket, :loading, true)
+
+      true ->
+        socket =
+          socket
+          |> MaskingReveal.refresh_component("HttpTab")
+          |> MaskingReveal.forget_all()
+
+        %{filters: filters, tenant_id: tenant_id, current_user: user} = socket.assigns
+        {from_date, to_date} = calculate_date_range(socket, socket.assigns.timezone)
+        page_opts = page_opts(socket)
+        pdict = SettingsCache.instance_pdict_entries()
+
+        socket
+        |> assign(:loading, true)
+        |> assign(:initial_load_pending, true)
+        |> start_async(:initial_list, fn ->
+          Enum.each(pdict, fn {key, value} -> Process.put(key, value) end)
+          window = tighten_window(from_date, to_date, filters, tenant_id)
+          {window, read_page(window, filters, user, page_opts)}
+        end)
+    end
+  end
+
+  defp hold_live_update(%{assigns: %{held_overflow: true}} = socket, _update), do: socket
+
+  defp hold_live_update(socket, update) do
+    count = socket.assigns.held_live_count + live_message_count(update)
+
+    if count > @max_held_live_messages do
+      socket
+      |> assign(:held_overflow, true)
+      |> assign(:held_live_updates, [])
+      |> assign(:held_live_count, 0)
+    else
+      socket
+      |> assign(:held_live_updates, [update | socket.assigns.held_live_updates])
+      |> assign(:held_live_count, count)
+    end
+  end
+
+  defp live_message_count(%{http_batch: %{messages: messages}}), do: length(messages)
+  defp live_message_count(_update), do: 1
+
+  # The rows that arrived while the first page was being read, in arrival
+  # order, onto the page that now answers the load. `reread` says what to do
+  # when more arrived than were held: read the page again (the first page
+  # landing, which predates them), or nothing (a load that has just read it).
+  defp end_initial_load(socket, reread \\ :reread)
+
+  defp end_initial_load(%{assigns: %{initial_load_pending: false}} = socket, _reread),
+    do: socket
+
+  defp end_initial_load(socket, reread) do
+    %{held_live_updates: held, held_overflow: overflow?} = socket.assigns
+
+    socket =
+      socket
+      |> assign(:initial_load_pending, false)
+      |> assign(:held_live_updates, [])
+      |> assign(:held_live_count, 0)
+      |> assign(:held_overflow, false)
+
+    cond do
+      overflow? and reread == :reread ->
+        do_load_http_data(socket, socket.assigns.current_user, :keep)
+
+      overflow? ->
+        socket
+
+      true ->
+        held
+        |> Enum.reverse()
+        |> Enum.reduce(socket, fn update, socket ->
+          {:ok, socket} = update(update, socket)
+          socket
+        end)
+    end
+  end
+
+  # The first page landing (start_initial_load/1). A load that started since
+  # (a filter, a range) answered the tab already and ended the wait; this
+  # result is for what it showed before and is dropped.
+  @impl true
+  def handle_async(:initial_list, _result, %{assigns: %{initial_load_pending: false}} = socket),
+    do: {:noreply, socket}
+
+  def handle_async(:initial_list, {:ok, {window, query_result}}, socket) do
+    socket = apply_page(socket, window, query_result, socket.assigns.current_user, :read)
+    {:noreply, end_initial_load(socket)}
+  end
+
+  def handle_async(:initial_list, {:exit, reason}, socket) do
+    Logger.error(
+      "[HTTP Tab] First page read crashed for tenant #{socket.assigns.tenant_id}: " <>
+        inspect(reason)
+    )
+
+    socket =
+      apply_page(
+        socket,
+        list_window(socket),
+        {:error, reason},
+        socket.assigns.current_user,
+        :read
+      )
+
+    {:noreply, end_initial_load(socket)}
   end
 
   # A statistics read landing (start_http_stats_read/2). LiveView hands over
@@ -583,7 +725,6 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
   # A failed read and a crashed one end the same way: logged, no figures
   # (the cards read "-"), and timed like any other, so the tick's back-off
   # still applies.
-  @impl true
   def handle_async(:http_stats, _result, %{assigns: %{http_stats_loading: false}} = socket) do
     {:noreply, socket}
   end
@@ -2500,7 +2641,9 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
     current_user = socket.assigns.current_user
 
     if tenant_id do
-      do_load_http_data(socket, current_user, Keyword.get(opts, :stats, :read))
+      socket
+      |> do_load_http_data(current_user, Keyword.get(opts, :stats, :read))
+      |> end_initial_load(:just_read)
     else
       Logger.warning("No tenant_id available for loading HTTP data")
       socket
@@ -2508,11 +2651,31 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
   end
 
   defp do_load_http_data(socket, current_user, stats) do
+    window = list_window(socket)
+    query_result = read_page(window, socket.assigns.filters, current_user, page_opts(socket))
+    apply_page(socket, window, query_result, current_user, stats)
+  end
+
+  # What a page read needs of the socket, taken out so the first page can be
+  # read in a task (start_initial_load/1).
+  defp page_opts(socket) do
+    [
+      page: socket.assigns.http_page,
+      per_page: socket.assigns.http_per_page,
+      paused_at: socket.assigns[:paused_at],
+      search_scope: socket.assigns.search_scope
+    ]
+  end
+
+  # One row past the page is read as the sentinel that says a next page
+  # exists (no COUNT query needed); `load_http_exchanges/5` adds it.
+  defp read_page(window, filters, current_user, page_opts),
+    do: load_http_exchanges(window.from_date, window.to_date, filters, current_user, page_opts)
+
+  defp apply_page(socket, window, query_result, current_user, stats) do
     filters = socket.assigns.filters
     page = socket.assigns.http_page
     per_page = socket.assigns.http_per_page
-
-    window = list_window(socket)
 
     %{
       from_date: from_date,
@@ -2520,16 +2683,6 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
       scan_capped_from: scan_capped_from,
       scan_cap_limit: scan_cap_limit
     } = window
-
-    # One row past the page is read as the sentinel that says a next page
-    # exists (no COUNT query needed); `load_http_exchanges/5` adds it.
-    query_result =
-      load_http_exchanges(from_date, to_date, filters, current_user,
-        page: page,
-        per_page: per_page,
-        paused_at: socket.assigns[:paused_at],
-        search_scope: socket.assigns.search_scope
-      )
 
     {all_results, error_message, socket} =
       case query_result do

@@ -67,6 +67,8 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
      # The execution modal's URL parameter, `execution_id` (spec 066).
      |> ViewerModalParam.init()
      |> assign(:initialized, false)
+     # The first list has not been read yet (start_initial_load/1).
+     |> assign(:list_loading, false)
      |> assign(:can_create_test, false)
      |> assign(:total_count, 0)
      |> assign(:displayed_count, 0)
@@ -176,6 +178,14 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
 
   def update(%{list_changes: :prune_list_changes}, socket),
     do: {:ok, ListChanges.handle_prune(socket, DateTime.utc_now())}
+
+  # The first list, read after the connected mount's first render
+  # (start_initial_load/1). A load that ran in between answered it already.
+  def update(%{initial_load: true}, socket) do
+    if socket.assigns.list_loading,
+      do: {:ok, load_tests(socket)},
+      else: {:ok, socket}
+  end
 
   def update(assigns, socket) do
     # Handle row expand/collapse forwarded from parent LiveView
@@ -306,8 +316,8 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
     # gates the create controls and the row menu's Run Probe: both need the
     # same role.
     |> assign(:can_create_test, assigns[:can_create_test] == true)
-    |> assign_new(:is_tenant_admin, fn -> tenant_admin?(current_user, tenant_id) end)
-    |> assign_masking_scope(current_user, tenant_id)
+    |> assign_is_tenant_admin(assigns[:tenant_admin], current_user, tenant_id)
+    |> assign_masking_scope(current_user, tenant_id, assigns[:masking_permitted])
     |> maybe_refresh_after_editor_close(assigns)
   end
 
@@ -318,17 +328,36 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
   # renders of them passes this scope first. Read when the tab gets its
   # viewer and again when the viewer or the tenant changes, not on every
   # update of the tab.
-  defp assign_masking_scope(socket, current_user, tenant_id) do
+  #
+  # The page passes `masking_permitted`, which it reads at mount and on a
+  # tenant change, so the scope is that answer rather than a read of its own.
+  defp assign_masking_scope(socket, current_user, tenant_id, masking_permitted) do
     viewer = {current_user && Map.get(current_user, :id), tenant_id}
 
-    if socket.assigns[:masking_viewer] == viewer do
-      socket
-    else
-      socket
-      |> assign(:masking_viewer, viewer)
-      |> assign(:masking_scope, TestDisplayMasking.scope(current_user, tenant_id))
+    cond do
+      socket.assigns[:masking_viewer] == viewer ->
+        socket
+
+      is_boolean(masking_permitted) ->
+        socket
+        |> assign(:masking_viewer, viewer)
+        |> assign(:masking_scope, if(masking_permitted, do: :unmasked, else: tenant_id))
+
+      true ->
+        socket
+        |> assign(:masking_viewer, viewer)
+        |> assign(:masking_scope, TestDisplayMasking.scope(current_user, tenant_id))
     end
   end
+
+  # The page's answer when it passes one (TestsLive's `:tenant_admin`, kept
+  # current across tenant changes); otherwise read once per tab.
+  defp assign_is_tenant_admin(socket, tenant_admin, _current_user, _tenant_id)
+       when is_boolean(tenant_admin),
+       do: assign(socket, :is_tenant_admin, tenant_admin)
+
+  defp assign_is_tenant_admin(socket, _tenant_admin, current_user, tenant_id),
+    do: assign_new(socket, :is_tenant_admin, fn -> tenant_admin?(current_user, tenant_id) end)
 
   defp maybe_refresh_after_editor_close(socket, _assigns), do: socket
 
@@ -432,7 +461,7 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
         socket
         |> assign(:initialized, true)
         |> load_filters_from_url(assigns[:url_params] || %{})
-        |> load_tests()
+        |> start_initial_load()
 
       Map.has_key?(assigns, :test_type) and socket.assigns[:test_type] != assigns[:test_type] ->
         socket
@@ -3524,8 +3553,20 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
     end
   end
 
+  # LiveView renders a page twice, for the HTML and again on the socket, and
+  # the two share nothing. The list is read once: the dead render shows the
+  # loading state, and the connected mount sends itself `initial_load` so its
+  # first reply goes out without waiting for the queries.
+  defp start_initial_load(socket) do
+    if connected?(socket),
+      do: send_update(self(), __MODULE__, id: socket.assigns.id, initial_load: true)
+
+    assign(socket, :list_loading, true)
+  end
+
   defp load_tests(socket) do
-    socket = socket |> load_drafts() |> track_shown_list()
+    socket =
+      socket |> assign(:list_loading, false) |> load_drafts() |> track_shown_list()
 
     if socket.assigns.view_mode == :labels do
       maybe_load_labels_view(socket)

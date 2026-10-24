@@ -285,6 +285,9 @@
   <div data-palette-section="WebSocket Sessions">
     <.websocket_session_table
       stream={@streams.websocket_sessions}
+      empty_message={
+        if @loading, do: "Loading WebSocket sessions...", else: "No WebSocket sessions found"
+      }
       timezone={@timezone}
       target={@myself}
       expanded_rows={@expanded_rows}

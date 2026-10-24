@@ -39,11 +39,9 @@ defmodule ReactiveProxyWeb.SettingsLive do
   def mount(params, _session, socket) do
     current_user = socket.assigns[:current_user]
 
-    # Get the user's current tenant
-    tenant = get_current_tenant(current_user)
-
-    # Get user's membership in the current tenant
-    membership = get_user_membership(current_user, tenant)
+    # The tenant `LiveUserAuth` resolved for this tab, already loaded; the
+    # read below is the fallback for a mount it left without one.
+    tenant = socket.assigns[:current_tenant] || get_current_tenant(current_user)
 
     # Read active tab from URL params, default to "user"
     active_tab = Map.get(params, "settings_tab", "user")
@@ -81,7 +79,6 @@ defmodule ReactiveProxyWeb.SettingsLive do
       |> assign(:url_params, url_params)
       |> assign(:current_uri, current_uri)
       |> assign(:current_tenant, tenant)
-      |> assign(:current_membership, membership)
       |> assign(:tabs, tabs)
       |> assign(:active_tab, active_tab)
       |> assign(:is_super_admin, current_user.is_super_admin || false)
@@ -202,11 +199,8 @@ defmodule ReactiveProxyWeb.SettingsLive do
               "[SettingsLive] Switching tenant from #{current_tenant_id} to #{tenant.id}"
             )
 
-            membership = get_user_membership(user, tenant)
-
             socket
             |> assign(:current_tenant, tenant)
-            |> assign(:current_membership, membership)
             |> assign(
               :current_user,
               %{user | current_tenant: tenant, current_tenant_id: tenant.id}
@@ -257,22 +251,6 @@ defmodule ReactiveProxyWeb.SettingsLive do
         # This shouldn't happen if migration ran correctly
         Logger.error("User #{user.id} has no tenant memberships!")
         nil
-    end
-  end
-
-  defp get_user_membership(_user, nil), do: nil
-
-  defp get_user_membership(user, tenant) do
-    user_id = user.id
-    tenant_id = tenant.id
-
-    query =
-      ReactiveProxy.Accounts.UserTenantMembership
-      |> Ash.Query.filter(user_id == ^user_id and tenant_id == ^tenant_id)
-
-    case Ash.read(query, actor: user) do
-      {:ok, [membership | _]} -> membership
-      _ -> nil
     end
   end
 

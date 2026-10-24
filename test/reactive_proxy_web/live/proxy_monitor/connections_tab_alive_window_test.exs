@@ -73,7 +73,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTabAliveWindowTest do
   test "a connection still open from before the window is listed", %{conn: conn, tenant: tenant} do
     create_connection(tenant, "stillopen.example.test", hours_ago(3))
 
-    {:ok, _view, html} = live(conn, @tab)
+    {:ok, view, _html} = live(conn, @tab)
+    html = render_async(view, 5_000)
 
     assert html =~ "stillopen.example.test"
   end
@@ -83,7 +84,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTabAliveWindowTest do
       disconnected_at: minutes_ago(5)
     )
 
-    {:ok, _view, html} = live(conn, @tab)
+    {:ok, view, _html} = live(conn, @tab)
+    html = render_async(view, 5_000)
 
     assert html =~ "closedinside.example.test"
   end
@@ -93,7 +95,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTabAliveWindowTest do
       disconnected_at: hours_ago(2)
     )
 
-    {:ok, _view, html} = live(conn, @tab)
+    {:ok, view, _html} = live(conn, @tab)
+    html = render_async(view, 5_000)
 
     refute html =~ "closedbefore.example.test"
   end

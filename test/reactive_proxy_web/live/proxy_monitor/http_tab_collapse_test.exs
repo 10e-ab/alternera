@@ -46,6 +46,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabCollapseTest do
     exchange: exchange
   } do
     {:ok, view, _html} = live(conn, "/monitor")
+    render_async(view, 5_000)
 
     refute row_expanded?(view, exchange.id)
 
@@ -61,6 +62,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabCollapseTest do
     exchange: exchange
   } do
     {:ok, view, _html} = live(conn, "/monitor")
+    render_async(view, 5_000)
 
     toggle_row(view, exchange.id)
     assert row_expanded?(view, exchange.id)

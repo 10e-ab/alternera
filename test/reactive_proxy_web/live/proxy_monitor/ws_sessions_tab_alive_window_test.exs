@@ -98,7 +98,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WsSessionsTabAliveWindowTest do
     test "is listed while it is still open", %{conn: conn, tenant: tenant} do
       create_session(tenant, "stillopen.example.test", hours_ago(3))
 
-      {:ok, _view, html} = live(conn, @tab)
+      {:ok, view, _html} = live(conn, @tab)
+      html = render_async(view, 5_000)
 
       assert html =~ "stillopen.example.test"
     end
@@ -108,7 +109,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WsSessionsTabAliveWindowTest do
         disconnected_at: minutes_ago(5)
       )
 
-      {:ok, _view, html} = live(conn, @tab)
+      {:ok, view, _html} = live(conn, @tab)
+      html = render_async(view, 5_000)
 
       assert html =~ "closedinside.example.test"
     end
@@ -118,7 +120,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WsSessionsTabAliveWindowTest do
         disconnected_at: hours_ago(2)
       )
 
-      {:ok, _view, html} = live(conn, @tab)
+      {:ok, view, _html} = live(conn, @tab)
+      html = render_async(view, 5_000)
 
       refute html =~ "closedbefore.example.test"
     end
@@ -136,7 +139,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WsSessionsTabAliveWindowTest do
         disconnected_at: hours_ago(2)
       )
 
-      {:ok, _view, html} = live(conn, @tab)
+      {:ok, view, _html} = live(conn, @tab)
+      html = render_async(view, 5_000)
 
       assert total_sessions(html) == 2
     end
@@ -144,7 +148,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WsSessionsTabAliveWindowTest do
     test "reports a socket open since before the window as active", %{conn: conn, tenant: tenant} do
       create_session(tenant, "stillopen.example.test", hours_ago(3))
 
-      {:ok, _view, html} = live(conn, @tab)
+      {:ok, view, _html} = live(conn, @tab)
+      html = render_async(view, 5_000)
 
       assert active_sessions(html) == 1
     end

@@ -466,21 +466,34 @@ defmodule ReactiveProxyWeb.Components.ReplayModal do
   # licensed super admins and (non-disabled) tenant admins only — mirror that
   # gate so the modal never renders a "Manage" link the target page would
   # bounce. Computed once per modal instance (assign_new).
+  #
+  # A page that already knows the answer passes it as `tenant_admin` (its
+  # `:can_create_pipeline`, which is the same licensed-super-admin-or-tenant-
+  # admin check, made at mount from the mount's memberships), and the modal
+  # does not read the membership again.
   defp assign_can_manage_auth(socket) do
     assign_new(socket, :can_manage_auth_profiles, fn ->
-      manage_auth_profiles_allowed?(socket.assigns[:current_user], socket.assigns[:tenant_id])
+      manage_auth_profiles_allowed?(
+        socket.assigns[:current_user],
+        socket.assigns[:tenant_id],
+        socket.assigns[:tenant_admin]
+      )
     end)
   end
 
-  defp manage_auth_profiles_allowed?(nil, _tenant_id), do: false
-  defp manage_auth_profiles_allowed?(_user, nil), do: false
+  defp manage_auth_profiles_allowed?(nil, _tenant_id, _tenant_admin), do: false
+  defp manage_auth_profiles_allowed?(_user, nil, _tenant_admin), do: false
 
-  defp manage_auth_profiles_allowed?(user, tenant_id) do
+  defp manage_auth_profiles_allowed?(user, tenant_id, tenant_admin) do
     # Auth profiles are a licensed feature — hide every management affordance
     # (the "Manage" link and the no-match "add one" hint) on the free tier.
     ReactiveProxy.Licensing.feature_enabled?(:auth_profiles) and
-      ((user.is_super_admin and ReactiveProxy.Licensing.feature_enabled?(:super_admin_bypass)) or
-         TenantRole.tenant_admin?(user, tenant_id))
+      if is_boolean(tenant_admin) do
+        tenant_admin
+      else
+        (user.is_super_admin and ReactiveProxy.Licensing.feature_enabled?(:super_admin_bypass)) or
+          TenantRole.tenant_admin?(user, tenant_id)
+      end
   end
 
   # Recomputes the host-bound auth-profile match (025 FR-008/FR-009/FR-023)

@@ -117,6 +117,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.TestExecutionAssertionGroupsTest do
 
   defp expand(conn, ex) do
     {:ok, view, _html} = live(conn, "/monitor")
+    render_async(view, 5_000)
     view |> element("[data-row-id='#{ex.id}'] .main-row-content") |> render_click()
     view
   end

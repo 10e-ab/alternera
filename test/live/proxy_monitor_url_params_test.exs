@@ -38,6 +38,8 @@ defmodule ReactiveProxyWeb.ProxyMonitorUrlParamsTest do
       {:ok, view, _html} =
         live(conn, "/monitor?monitor_tab=websocket&ws_url=example.com&time_range=60")
 
+      render_async(view, 5_000)
+
       html = render(view)
 
       # The component must render the value in the input
@@ -50,6 +52,8 @@ defmodule ReactiveProxyWeb.ProxyMonitorUrlParamsTest do
       {:ok, view, _html} =
         live(conn, "/monitor?monitor_tab=websocket&upstream_host=api.myservice.com&time_range=60")
 
+      render_async(view, 5_000)
+
       html = render(view)
       assert html =~ ~r/value="api\.myservice\.com"/
     end
@@ -59,6 +63,8 @@ defmodule ReactiveProxyWeb.ProxyMonitorUrlParamsTest do
 
       {:ok, view, _html} =
         live(conn, "/monitor?monitor_tab=websocket&ws_status=active&time_range=60")
+
+      render_async(view, 5_000)
 
       html = render(view)
       # The select for status should have "active" selected
@@ -74,6 +80,8 @@ defmodule ReactiveProxyWeb.ProxyMonitorUrlParamsTest do
       # Start on websocket tab with filter
       {:ok, view, _html} =
         live(conn, "/monitor?monitor_tab=websocket&ws_url=myws.example.com&time_range=60")
+
+      render_async(view, 5_000)
 
       # Switch to http tab
       view
@@ -93,6 +101,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorUrlParamsTest do
     test "updates URL when url filter is typed", %{conn: conn, user: user} do
       conn = log_in_user(conn, user)
       {:ok, view, _html} = live(conn, "/monitor?monitor_tab=websocket")
+      render_async(view, 5_000)
 
       # Type in the URL filter
       view
@@ -111,6 +120,8 @@ defmodule ReactiveProxyWeb.ProxyMonitorUrlParamsTest do
           conn,
           "/monitor?monitor_tab=websocket&time_range=custom&date_from=2026-01-01T08%3A00&date_to=2026-01-01T18%3A00"
         )
+
+      render_async(view, 5_000)
 
       html = render(view)
       assert html =~ "2026-01-01T08:00"
@@ -133,6 +144,8 @@ defmodule ReactiveProxyWeb.ProxyMonitorUrlParamsTest do
           "/monitor?monitor_tab=websocket_messages&session_id=#{fake_session_id}&time_range=60"
         )
 
+      render_async(view, 5_000)
+
       html = render(view)
       assert html =~ fake_session_id
     end
@@ -142,6 +155,8 @@ defmodule ReactiveProxyWeb.ProxyMonitorUrlParamsTest do
 
       {:ok, view, _html} =
         live(conn, "/monitor?monitor_tab=websocket_messages&payload=my-payload&time_range=60")
+
+      render_async(view, 5_000)
 
       html = render(view)
       assert html =~ ~r/value="my-payload"/
@@ -159,6 +174,8 @@ defmodule ReactiveProxyWeb.ProxyMonitorUrlParamsTest do
       {:ok, view, _html} =
         live(conn, "/monitor?monitor_tab=http&url=api.example.com&time_range=60")
 
+      render_async(view, 5_000)
+
       html = render(view)
       assert html =~ ~r/value="api\.example\.com"/
     end
@@ -167,6 +184,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorUrlParamsTest do
       conn = log_in_user(conn, user)
 
       {:ok, view, _html} = live(conn, "/monitor?monitor_tab=http&status=404&time_range=60")
+      render_async(view, 5_000)
 
       html = render(view)
       assert html =~ ~r/value="404"/
@@ -181,6 +199,8 @@ defmodule ReactiveProxyWeb.ProxyMonitorUrlParamsTest do
           "/monitor?monitor_tab=http&time_range=custom&date_from=2026-02-01T09%3A00&date_to=2026-02-01T17%3A00"
         )
 
+      render_async(view, 5_000)
+
       html = render(view)
       assert html =~ "2026-02-01T09:00"
       assert html =~ "2026-02-01T17:00"
@@ -192,8 +212,10 @@ defmodule ReactiveProxyWeb.ProxyMonitorUrlParamsTest do
     } do
       conn = log_in_user(conn, user)
 
-      {:ok, _view, html} =
+      {:ok, view, _html} =
         live(conn, "/monitor?monitor_tab=http&time_range=custom&date_to=2026-01-02T00%3A00")
+
+      html = render_async(view, 5_000)
 
       assert html =~ "From date is required"
     end
@@ -204,8 +226,10 @@ defmodule ReactiveProxyWeb.ProxyMonitorUrlParamsTest do
     } do
       conn = log_in_user(conn, user)
 
-      {:ok, _view, html} =
+      {:ok, view, _html} =
         live(conn, "/monitor?monitor_tab=http&time_range=custom&date_from=2026-01-01T00%3A00")
+
+      html = render_async(view, 5_000)
 
       assert html =~ "To date is required"
     end
@@ -225,6 +249,8 @@ defmodule ReactiveProxyWeb.ProxyMonitorUrlParamsTest do
           "/monitor?monitor_tab=ssl_errors&error_host=badhost.com&error_message=timeout&time_range=60"
         )
 
+      render_async(view, 5_000)
+
       html = render(view)
       assert html =~ ~r/value="badhost\.com"/
       assert html =~ ~r/value="timeout"/
@@ -233,6 +259,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorUrlParamsTest do
     test "error filters update URL when changed", %{conn: conn, user: user} do
       conn = log_in_user(conn, user)
       {:ok, view, _html} = live(conn, "/monitor?monitor_tab=ssl_errors")
+      render_async(view, 5_000)
 
       view
       |> form("#error-filter-form", %{
@@ -258,6 +285,8 @@ defmodule ReactiveProxyWeb.ProxyMonitorUrlParamsTest do
           "/monitor?monitor_tab=ssl_errors&time_range=custom&date_from=2026-03-01T10%3A00&date_to=2026-03-01T20%3A00"
         )
 
+      render_async(view, 5_000)
+
       html = render(view)
       assert html =~ "2026-03-01T10:00"
       assert html =~ "2026-03-01T20:00"
@@ -271,6 +300,8 @@ defmodule ReactiveProxyWeb.ProxyMonitorUrlParamsTest do
           conn,
           "/monitor?monitor_tab=ssl_errors&time_range=custom&date_to=2026-01-02T00%3A00"
         )
+
+      render_async(view, 5_000)
 
       html = render(view)
       # The date_to is preserved and date_from is auto-filled (not empty)
@@ -289,6 +320,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorUrlParamsTest do
       conn = log_in_user(conn, user)
 
       {:ok, view, _html} = live(conn, "/monitor?monitor_tab=connections&time_range=480")
+      render_async(view, 5_000)
 
       html = render(view)
       # The 3h / 180 option should be selected in the dropdown
@@ -303,6 +335,8 @@ defmodule ReactiveProxyWeb.ProxyMonitorUrlParamsTest do
           conn,
           "/monitor?monitor_tab=connections&time_range=custom&date_from=2026-01-10T06%3A00&date_to=2026-01-10T12%3A00"
         )
+
+      render_async(view, 5_000)
 
       html = render(view)
       assert html =~ "2026-01-10T06:00"
@@ -321,6 +355,8 @@ defmodule ReactiveProxyWeb.ProxyMonitorUrlParamsTest do
       {:ok, view, _html} =
         live(conn, "/monitor?monitor_tab=passthrough&pt_host=cdn.example.com&time_range=60")
 
+      render_async(view, 5_000)
+
       html = render(view)
       assert html =~ ~r/value="cdn\.example\.com"/
     end
@@ -334,6 +370,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorUrlParamsTest do
     test "time_range is preserved when switching between tabs", %{conn: conn, user: user} do
       conn = log_in_user(conn, user)
       {:ok, view, _html} = live(conn, "/monitor?monitor_tab=http&time_range=480")
+      render_async(view, 5_000)
 
       # Switch to ssl_errors tab
       view

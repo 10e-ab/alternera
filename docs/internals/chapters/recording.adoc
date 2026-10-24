@@ -1075,7 +1075,10 @@ applied, and one Postgres rejects is dropped from the strip; both are
 logged, and `MaskedSearch.config/1` raises a tenant-scoped `:security`
 notification (`masked_search_pattern:<tenant id>`, once per problem list
 per node) that links to the Data Masking card, which lists the same
-patterns from `MaskedSearch.pattern_problems/1`. A Tenant `after_action`
+patterns from `MaskedSearch.pattern_problems/1`. That function asks
+Postgres about the whole list in one query and asks per pattern only when
+the batch is rejected, so a clean list costs one round trip, not one per
+pattern. A Tenant `after_action`
 resolves the notification when `mask_body_patterns` is saved, which the
 validation only allows once every pattern passes.
 `MaskedSearchSyntaxTest` is a property test that

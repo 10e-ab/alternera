@@ -59,6 +59,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.SslErrorInstanceFieldTest do
   # select list.
   defp expand_row(conn, id) do
     {:ok, view, _html} = live(conn, "/monitor?monitor_tab=ssl_errors&time_range=60")
+    render_async(view, 5_000)
     assert_row_rendered(view, id)
 
     view
@@ -75,6 +76,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.SslErrorInstanceFieldTest do
 
     {:ok, view, _html} =
       live(conn, "/monitor?monitor_tab=ssl_errors&time_range=60&ssl_errors_expanded=#{short}")
+
+    render_async(view, 5_000)
 
     assert_row_rendered(view, id)
 

@@ -14,7 +14,7 @@ defmodule ReactiveProxyWeb.Features.MonitorHttpTest do
 
   use ReactiveProxyWeb.FeatureCase, async: true
 
-  import Phoenix.LiveViewTest, only: [has_element?: 2]
+  import Phoenix.LiveViewTest, only: [has_element?: 2, render_async: 2]
   import ReactiveProxy.TestHelpers
 
   alias ReactiveProxyWeb.Live.Shared.ExpansionIds
@@ -61,7 +61,7 @@ defmodule ReactiveProxyWeb.Features.MonitorHttpTest do
     test "each field narrows the rows and is written to the URL", %{conn: conn, tenant: tenant} do
       e = seed(tenant)
 
-      session = visit(conn, @page)
+      session = visit_loaded(conn, @page)
       assert rows(session) == ids(e, [:billing, :v2, :v1])
 
       session = session |> within(@form, &fill_in(&1, "URL", with: "orders")) |> settle()
@@ -93,7 +93,7 @@ defmodule ReactiveProxyWeb.Features.MonitorHttpTest do
     } do
       e = seed(tenant)
 
-      session = visit(conn, @page <> "&url=orders&protocol=http2")
+      session = visit_loaded(conn, @page <> "&url=orders&protocol=http2")
       assert rows(session) == ids(e, [:v2])
 
       session
@@ -108,7 +108,7 @@ defmodule ReactiveProxyWeb.Features.MonitorHttpTest do
 
       session =
         conn
-        |> visit(@page <> "&url=orders&protocol=http2")
+        |> visit_loaded(@page <> "&url=orders&protocol=http2")
         |> click_button(~s(#http-tab [aria-label="Clear Filters"]), "Clear")
 
       assert rows(session) == ids(e, [:billing, :v2, :v1])
@@ -130,7 +130,7 @@ defmodule ReactiveProxyWeb.Features.MonitorHttpTest do
       newest_first = matching |> Enum.reverse() |> Enum.map(& &1.id)
       {page_one, page_two} = Enum.split(newest_first, 20)
 
-      session = conn |> visit(@page) |> within(@form, &fill_in(&1, "URL", with: "orders"))
+      session = conn |> visit_loaded(@page) |> within(@form, &fill_in(&1, "URL", with: "orders"))
       session = settle(session)
       assert rows(session) == page_one
 
@@ -145,7 +145,7 @@ defmodule ReactiveProxyWeb.Features.MonitorHttpTest do
       |> assert_url("/monitor", query_params: paged)
 
       # The page is in the URL, so a reload lands on it.
-      reloaded = visit(conn, "/monitor?" <> URI.encode_query(paged))
+      reloaded = visit_loaded(conn, "/monitor?" <> URI.encode_query(paged))
       assert rows(reloaded) == page_two
       assert_has(reloaded, "span", text: "Page 2")
 
@@ -166,7 +166,7 @@ defmodule ReactiveProxyWeb.Features.MonitorHttpTest do
 
       session =
         conn
-        |> visit(@page <> "&url=orders&http_page=2")
+        |> visit_loaded(@page <> "&url=orders&http_page=2")
         |> click_button(~s(#http-tab [aria-label="Clear Filters"]), "Clear")
 
       assert length(rows(session)) == 20
@@ -179,7 +179,7 @@ defmodule ReactiveProxyWeb.Features.MonitorHttpTest do
     } do
       seed_orders(tenant, 22)
 
-      session = visit(conn, @page <> "&url=orders&http_page=2")
+      session = visit_loaded(conn, @page <> "&url=orders&http_page=2")
       assert length(rows(session)) == 2
 
       Phoenix.LiveViewTest.render_change(
@@ -198,7 +198,7 @@ defmodule ReactiveProxyWeb.Features.MonitorHttpTest do
       matching = seed_orders(tenant, 22)
       page_two = matching |> Enum.take(2) |> Enum.reverse() |> Enum.map(& &1.id)
 
-      session = conn |> visit(@page <> "&url=orders&http_page=9") |> settle_path()
+      session = conn |> visit_loaded(@page <> "&url=orders&http_page=9") |> settle_path()
 
       assert rows(session) == page_two
       assert_has(session, "span", text: "Page 2")
@@ -211,7 +211,7 @@ defmodule ReactiveProxyWeb.Features.MonitorHttpTest do
     test "Go to Page 1 returns from page 2 and drops the param", %{conn: conn, tenant: tenant} do
       seed_orders(tenant, 22)
 
-      session = visit(conn, @page <> "&url=orders&http_page=2")
+      session = visit_loaded(conn, @page <> "&url=orders&http_page=2")
       assert length(rows(session)) == 2
 
       # A live row arriving while on page 2 is counted, not shown, and offers
@@ -242,11 +242,12 @@ defmodule ReactiveProxyWeb.Features.MonitorHttpTest do
 
       session =
         conn
-        |> visit(
+        |> visit_loaded(
           "/monitor?monitor_tab=connections&connection_subtab=inbound&http_page=2&connections_expanded=" <>
             connection.id
         )
         |> click_button("HTTP Traffic")
+        |> loaded()
 
       # The connection's expanded row stays in the URL for the way back.
       assert_url(session, "/monitor",
@@ -263,7 +264,7 @@ defmodule ReactiveProxyWeb.Features.MonitorHttpTest do
 
   describe "live exchanges" do
     test "only a live exchange matching the filter is added", %{conn: conn, tenant: tenant} do
-      session = visit(conn, @page <> "&url=orders")
+      session = visit_loaded(conn, @page <> "&url=orders")
       assert rows(session) == []
 
       match = create_http_exchange(tenant, %{url: "https://orders.example.test/live"})
@@ -286,6 +287,16 @@ defmodule ReactiveProxyWeb.Features.MonitorHttpTest do
   defp seed_orders(tenant, count) do
     for n <- 1..count,
         do: create_http_exchange(tenant, %{url: "https://orders.example.test/#{n}"})
+  end
+
+  # The monitor reads its first page in a task on the connected mount
+  # (`HttpTab.start_initial_load/1`), so a fresh visit waits for it before
+  # reading rows.
+  defp visit_loaded(conn, path), do: conn |> visit(path) |> loaded()
+
+  defp loaded(%PhoenixTest.Live{view: view} = session) do
+    render_async(view, 5_000)
+    session
   end
 
   # Waits out the text-filter debounce, then settles the URL.

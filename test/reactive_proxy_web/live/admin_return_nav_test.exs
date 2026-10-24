@@ -47,6 +47,7 @@ defmodule ReactiveProxyWeb.AdminReturnNavTest do
     } do
       conn = log_in_user(conn, super_admin)
       {:ok, view, _html} = live(conn, "/tenants/#{tenant.id}")
+      render_async(view, 5_000)
 
       assert nav_points_at?(view, "/tenants/#{tenant.id}")
       assert nav_carries?(view, "admin_tenant=#{tenant.id}")
@@ -62,6 +63,7 @@ defmodule ReactiveProxyWeb.AdminReturnNavTest do
       # The tenant page hands this query to every nav link, so arriving at
       # /monitor with it is exactly what a click on "Monitor" produces.
       {:ok, view, _html} = live(conn, "/monitor?admin_tenant=#{tenant.id}")
+      render_async(view, 5_000)
 
       assert nav_points_at?(view, "/tenants/#{tenant.id}")
     end
@@ -73,6 +75,7 @@ defmodule ReactiveProxyWeb.AdminReturnNavTest do
     } do
       conn = log_in_user(conn, super_admin)
       {:ok, view, _html} = live(conn, "/tenants/#{tenant.id}")
+      render_async(view, 5_000)
 
       render_click(view, "switch_tab", %{"tab" => "proxy"})
       assert_patch(view)
@@ -89,6 +92,7 @@ defmodule ReactiveProxyWeb.AdminReturnNavTest do
       conn = log_in_user(conn, super_admin)
       # Deep link: no admin_tab, so /admin would otherwise default to users.
       {:ok, view, _html} = live(conn, "/tenants/#{tenant.id}")
+      render_async(view, 5_000)
 
       assert has_element?(view, @back_link, "Back to Tenants")
       assert has_element?(view, @back_link <> ~s([href^="/admin"]))
@@ -105,6 +109,7 @@ defmodule ReactiveProxyWeb.AdminReturnNavTest do
     } do
       conn = log_in_user(conn, super_admin)
       {:ok, view, _html} = live(conn, "/users/#{other.id}")
+      render_async(view, 5_000)
 
       assert nav_points_at?(view, "/users/#{other.id}")
       assert nav_carries?(view, "admin_user=#{other.id}")
@@ -119,11 +124,13 @@ defmodule ReactiveProxyWeb.AdminReturnNavTest do
       conn = log_in_user(conn, super_admin)
 
       {:ok, user_view, _html} = live(conn, "/users/#{other.id}?admin_tenant=#{tenant.id}")
+      render_async(user_view, 5_000)
 
       assert nav_points_at?(user_view, "/users/#{other.id}")
       refute nav_carries?(user_view, "admin_tenant")
 
       {:ok, tenant_view, _html} = live(conn, "/tenants/#{tenant.id}?admin_user=#{other.id}")
+      render_async(tenant_view, 5_000)
 
       assert nav_points_at?(tenant_view, "/tenants/#{tenant.id}")
       refute nav_carries?(tenant_view, "admin_user")
@@ -136,6 +143,7 @@ defmodule ReactiveProxyWeb.AdminReturnNavTest do
     } do
       conn = log_in_user(conn, super_admin)
       {:ok, view, _html} = live(conn, "/users/#{other.id}?admin_tab=tenants")
+      render_async(view, 5_000)
 
       assert has_element?(view, @back_link, "Back to Users")
       assert has_element?(view, @back_link <> ~s([href="/admin?admin_tab=users"]))
@@ -150,6 +158,7 @@ defmodule ReactiveProxyWeb.AdminReturnNavTest do
     } do
       conn = log_in_user(conn, super_admin)
       {:ok, view, _html} = live(conn, "/admin?admin_tab=tenants&admin_tenant=#{tenant.id}")
+      render_async(view, 5_000)
 
       assert nav_points_at?(view, "/admin")
       assert nav_carries?(view, "admin_tab=tenants")
@@ -164,6 +173,7 @@ defmodule ReactiveProxyWeb.AdminReturnNavTest do
     } do
       conn = log_in_user(conn, super_admin)
       {:ok, view, _html} = live(conn, "/monitor?admin_tenant=not-a-uuid")
+      render_async(view, 5_000)
 
       assert nav_points_at?(view, "/admin")
     end

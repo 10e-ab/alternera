@@ -42,6 +42,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabDirectionFilterTest do
   test "direction filter select is rendered inside the filter form", %{conn: conn, user: user} do
     conn = log_in_user(conn, user)
     {:ok, view, _html} = live(conn, "/monitor")
+    render_async(view, 5_000)
 
     assert has_element?(view, "#filter-form #direction-filter")
     assert has_element?(view, "#direction-filter option[value='forward']")
@@ -51,6 +52,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabDirectionFilterTest do
   test "shows forward and reverse exchanges together by default", %{conn: conn, user: user} do
     conn = log_in_user(conn, user)
     {:ok, view, _html} = live(conn, "/monitor")
+    render_async(view, 5_000)
 
     html = render(view)
     assert html =~ "only-forward"
@@ -60,6 +62,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabDirectionFilterTest do
   test "filtering by reverse narrows to inbound exchanges", %{conn: conn, user: user} do
     conn = log_in_user(conn, user)
     {:ok, view, _html} = live(conn, "/monitor")
+    render_async(view, 5_000)
 
     view
     |> form("#filter-form", %{"filters" => %{"direction" => "reverse"}})
@@ -73,6 +76,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabDirectionFilterTest do
   test "filtering by forward narrows to outbound exchanges", %{conn: conn, user: user} do
     conn = log_in_user(conn, user)
     {:ok, view, _html} = live(conn, "/monitor")
+    render_async(view, 5_000)
 
     view
     |> form("#filter-form", %{"filters" => %{"direction" => "forward"}})
@@ -86,6 +90,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabDirectionFilterTest do
   test "resetting the filter to all shows both directions again", %{conn: conn, user: user} do
     conn = log_in_user(conn, user)
     {:ok, view, _html} = live(conn, "/monitor")
+    render_async(view, 5_000)
 
     view
     |> form("#filter-form", %{"filters" => %{"direction" => "reverse"}})
@@ -105,6 +110,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabDirectionFilterTest do
   test "direction filter round-trips through URL params", %{conn: conn, user: user} do
     conn = log_in_user(conn, user)
     {:ok, view, _html} = live(conn, "/monitor?direction=reverse")
+    render_async(view, 5_000)
 
     assert has_element?(view, "#direction-filter option[value='reverse'][selected]")
 
@@ -120,6 +126,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabDirectionFilterTest do
 
       conn = log_in_user(conn, user)
       {:ok, view, _html} = live(conn, "/monitor")
+      render_async(view, 5_000)
 
       refute has_element?(view, "#direction-filter")
     end
@@ -129,7 +136,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabDirectionFilterTest do
       put_reverse_proxy_enabled(false)
 
       conn = log_in_user(conn, user)
-      {:ok, _view, html} = live(conn, "/monitor")
+      {:ok, view, _html} = live(conn, "/monitor")
+      html = render_async(view, 5_000)
 
       # Gating hides the affordance, never the recorded data — an operator
       # who turns the flag off must not lose sight of traffic already

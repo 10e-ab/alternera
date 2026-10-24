@@ -118,6 +118,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabUpstreamTest do
   describe "the filters" do
     test "both selects are in the filter form with every option", %{conn: conn} do
       {:ok, view, _html} = live(conn, "/monitor")
+      render_async(view, 5_000)
 
       for {value, label} <- [
             {"", "All"},
@@ -141,11 +142,13 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabUpstreamTest do
 
     test "All shows every row", %{conn: conn, rows: rows} do
       {:ok, view, _html} = live(conn, "/monitor")
+      render_async(view, 5_000)
       assert shown(view, rows) == names(rows)
     end
 
     test "each upstream value narrows to its rows", %{conn: conn, rows: rows} do
       {:ok, view, _html} = live(conn, "/monitor")
+      render_async(view, 5_000)
 
       for {value, expected} <- [
             {"called", [:called]},
@@ -160,6 +163,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabUpstreamTest do
 
     test "On error is apart from Failed", %{conn: conn, rows: rows} do
       {:ok, view, _html} = live(conn, "/monitor")
+      render_async(view, 5_000)
 
       for {value, expected} <- [
             {"any", [:failed_answered, :failed_ran]},
@@ -173,6 +177,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabUpstreamTest do
 
     test "round-trip through URL params", %{conn: conn, rows: rows} do
       {:ok, view, _html} = live(conn, "/monitor?upstream=failed&on_error=ran")
+      render_async(view, 5_000)
 
       assert has_element?(view, "#upstream-filter option[value='failed'][selected]")
       assert has_element?(view, "#on-error-filter option[value='ran'][selected]")
@@ -181,6 +186,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabUpstreamTest do
 
     test "form changes are written back to the URL", %{conn: conn} do
       {:ok, view, _html} = live(conn, "/monitor")
+      render_async(view, 5_000)
 
       change(view, %{"upstream" => "not_called"})
 
@@ -190,6 +196,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabUpstreamTest do
 
     test "Clear resets both to All", %{conn: conn, rows: rows} do
       {:ok, view, _html} = live(conn, "/monitor?upstream=failed&on_error=any")
+      render_async(view, 5_000)
 
       view |> element("[phx-click='clear_filters']") |> render_click()
 
@@ -200,6 +207,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabUpstreamTest do
 
     test "unknown values are ignored", %{conn: conn, rows: rows} do
       {:ok, view, _html} = live(conn, "/monitor?upstream=nobody&on_error=sometimes")
+      render_async(view, 5_000)
       assert shown(view, rows) == names(rows)
     end
   end
@@ -208,6 +216,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabUpstreamTest do
     test "an upstream filter admits a matching broadcast and hides a keyless one",
          %{conn: conn} do
       {:ok, view, _html} = live(conn, "/monitor?upstream=not_called")
+      render_async(view, 5_000)
 
       keyless = broadcast_exchange(view, "https://live.example.test/no-key", %{})
 
@@ -220,6 +229,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabUpstreamTest do
 
     test "an On error filter admits a broadcast whose On error ran", %{conn: conn} do
       {:ok, view, _html} = live(conn, "/monitor?on_error=any")
+      render_async(view, 5_000)
 
       failed =
         broadcast_exchange(view, "https://live.example.test/failed", %{upstream: "failed"})
@@ -273,6 +283,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabUpstreamTest do
 
     test "the monitor row carries them in its Pipelines column", %{conn: conn, rows: rows} do
       {:ok, view, _html} = live(conn, "/monitor")
+      render_async(view, 5_000)
 
       assert has_element?(view, "#upstream-#{rows.failed_ran.id}", "Upstream failed")
       assert has_element?(view, "#on-error-#{rows.failed_ran.id}", "On error ran")
@@ -283,6 +294,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabUpstreamTest do
 
     test "the Pipelines cell stays blank when no pipeline ran", %{conn: conn} do
       {:ok, view, _html} = live(conn, "/monitor")
+      render_async(view, 5_000)
 
       mock =
         broadcast_exchange(view, "https://live.example.test/mock", %{
@@ -300,6 +312,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabUpstreamTest do
     test "the pills sit under the timing badge, compact only with two of them",
          %{conn: conn} do
       {:ok, view, _html} = live(conn, "/monitor")
+      render_async(view, 5_000)
 
       applied =
         broadcast_exchange(view, "https://live.example.test/applied", %{
@@ -384,6 +397,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabUpstreamTest do
         })
 
       {:ok, view, _html} = live(conn, "/monitor")
+      render_async(view, 5_000)
 
       for exchange <- [rows.not_called, refused] do
         view
@@ -416,6 +430,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabUpstreamTest do
         })
 
       {:ok, view, _html} = live(conn, "/monitor")
+      render_async(view, 5_000)
 
       view
       |> element("[data-row-id='#{exchange.id}'] .main-row-content")

@@ -47,7 +47,8 @@ defmodule ReactiveProxyWeb.ChangePasswordLiveTest do
     end
 
     test "changing the password clears the gate and signs out", %{conn: conn, user: user} do
-      {:ok, view, html} = live(conn, "/change-password")
+      {:ok, view, _html} = live(conn, "/change-password")
+      html = render_async(view, 5_000)
       assert html =~ "set your own to continue"
 
       view
@@ -75,6 +76,7 @@ defmodule ReactiveProxyWeb.ChangePasswordLiveTest do
 
     test "a wrong current password shows an error and keeps the gate", %{conn: conn} do
       {:ok, view, _html} = live(conn, "/change-password")
+      render_async(view, 5_000)
 
       view
       |> form("#change-password-form",
@@ -94,7 +96,8 @@ defmodule ReactiveProxyWeb.ChangePasswordLiveTest do
     user = create_user(%{})
     conn = log_in(conn, user)
 
-    {:ok, _view, html} = live(conn, "/change-password")
+    {:ok, view, _html} = live(conn, "/change-password")
+    html = render_async(view, 5_000)
     refute html =~ "set your own to continue"
   end
 

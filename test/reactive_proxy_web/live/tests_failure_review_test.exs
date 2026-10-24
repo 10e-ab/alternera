@@ -964,7 +964,9 @@ defmodule ReactiveProxyWeb.TestsFailureReviewTest do
       record_execution(tenant, second, :failure)
       record_execution(tenant, passing, :success)
 
-      {:ok, view, html} = live(conn, "/tests")
+      {:ok, view, _html} = live(conn, "/tests")
+      # The list is read on the socket after the first render.
+      html = render(view)
 
       assert html =~ "Review 2 failures"
 

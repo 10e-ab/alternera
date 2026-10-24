@@ -20,6 +20,17 @@ defmodule ReactiveProxy.Accounts.EffectiveRole do
   `ReactiveProxyWeb.OperationalApiAccess` computes the same minimum for
   `/api/system` and `/api/test`, from the membership row its reach check has
   already read.
+
+  ## Answering from memberships already read
+
+  `fetch/3` and `fetch_standing/3` take an optional `memberships`: the actor's ENABLED
+  memberships as one read returned them (each with `user_id`, `tenant_id`,
+  `role` and `view_unmasked`), or `nil` to read the one row asked about. A
+  LiveView mount passes the list `ReactiveProxyWeb.LiveUserAuth` resolved the
+  tab's tenant from (`:mount_memberships`), so the page's role checks and its
+  tenant access agree and cost no further reads. Pass it only to checks made
+  while mounting: an event handler or a tenant switch passes nothing and reads
+  the row again, so a change made since the mount is what it acts on.
   """
 
   require Logger
@@ -37,14 +48,17 @@ defmodule ReactiveProxy.Accounts.EffectiveRole do
   With no tenant only the installation-wide answer exists: `:super_admin`
   under the licensed bypass, bounded by the key, and none otherwise.
   """
-  @spec fetch(term(), Ash.UUID.t() | String.t() | nil) :: {:ok, role() | nil} | {:error, term()}
-  def fetch(%{id: _} = actor, tenant_id) do
-    with {:ok, %{role: user_role}} <- user_standing(actor, tenant_id) do
+  @spec fetch(term(), Ash.UUID.t() | String.t() | nil, [struct()] | nil) ::
+          {:ok, role() | nil} | {:error, term()}
+  def fetch(actor, tenant_id, memberships \\ nil)
+
+  def fetch(%{id: _} = actor, tenant_id, memberships) do
+    with {:ok, %{role: user_role}} <- user_standing(actor, tenant_id, memberships) do
       {:ok, bound_by_key(user_role, ApiKey.from_actor(actor))}
     end
   end
 
-  def fetch(_actor, _tenant_id), do: {:ok, nil}
+  def fetch(_actor, _tenant_id, _memberships), do: {:ok, nil}
 
   @doc """
   `{:ok, standing}` with the actor's OWN standing in the tenant — never
@@ -59,10 +73,15 @@ defmodule ReactiveProxy.Accounts.EffectiveRole do
   role and the flag (`ReactiveProxy.MaskingAccess`) does not read the
   membership row twice.
   """
-  @spec fetch_standing(term(), Ash.UUID.t() | String.t() | nil) ::
+  @spec fetch_standing(term(), Ash.UUID.t() | String.t() | nil, [struct()] | nil) ::
           {:ok, %{role: role() | nil, view_unmasked: boolean()}} | {:error, term()}
-  def fetch_standing(%{id: _} = actor, tenant_id), do: user_standing(actor, tenant_id)
-  def fetch_standing(_actor, _tenant_id), do: {:ok, %{role: nil, view_unmasked: false}}
+  def fetch_standing(actor, tenant_id, memberships \\ nil)
+
+  def fetch_standing(%{id: _} = actor, tenant_id, memberships),
+    do: user_standing(actor, tenant_id, memberships)
+
+  def fetch_standing(_actor, _tenant_id, _memberships),
+    do: {:ok, %{role: nil, view_unmasked: false}}
 
   @doc """
   Whether the actor's effective role in the tenant reaches `required`. A
@@ -100,12 +119,33 @@ defmodule ReactiveProxy.Accounts.EffectiveRole do
     if ApiKey.role_weight(lowest) == 0, do: nil, else: lowest
   end
 
-  defp user_standing(actor, tenant_id) do
+  defp user_standing(actor, tenant_id, memberships) do
     cond do
       SuperAdminCheck.match?(actor, %{}, []) -> {:ok, %{role: :super_admin, view_unmasked: true}}
       is_nil(tenant_id) -> {:ok, %{role: nil, view_unmasked: false}}
+      is_list(memberships) -> {:ok, listed_standing(memberships, actor, tenant_id)}
       true -> membership_standing(actor, tenant_id)
     end
+  end
+
+  # The same question `:enabled_for_user_and_tenant` asks, of a list that read
+  # already answered. A row of another user, or a disabled one, is no answer:
+  # a list handed in by mistake denies rather than grants.
+  defp listed_standing(memberships, actor, tenant_id) do
+    case Enum.find(memberships, &enabled_membership?(&1, actor.id, tenant_id)) do
+      nil -> %{role: nil, view_unmasked: false}
+      membership -> %{role: membership.role, view_unmasked: membership.view_unmasked == true}
+    end
+  end
+
+  @doc false
+  # Shared with `ReactiveProxy.Accounts.TenantRole`, which answers from the
+  # same lists. `disabled` is non-null in the table, so only `false` counts as
+  # enabled: a row read without the field (nil) denies rather than grants.
+  def enabled_membership?(membership, user_id, tenant_id) do
+    membership.disabled == false and
+      to_string(membership.user_id) == to_string(user_id) and
+      to_string(membership.tenant_id) == to_string(tenant_id)
   end
 
   defp membership_standing(actor, tenant_id) do

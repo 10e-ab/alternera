@@ -140,6 +140,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MaskingRevealTest do
     test "a log viewer sees masked values, no button and no stored value", ctx do
       ex = exchange(ctx.tenant)
       {:ok, view, _html} = live(log_in_user(ctx.conn, ctx.viewer), "/monitor")
+      render_async(view, 5_000)
 
       html = expand_exchange(view, ex.id)
       refute has_element?(view, "[data-peek]")
@@ -153,6 +154,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MaskingRevealTest do
     test "a peek pushed by hand is refused for a viewer without the permission", ctx do
       ex = exchange(ctx.tenant)
       {:ok, view, _html} = live(log_in_user(ctx.conn, ctx.viewer), "/monitor")
+      render_async(view, 5_000)
       expand_exchange(view, ex.id)
 
       for ref <- [
@@ -177,6 +179,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MaskingRevealTest do
     test "an Administrator peeks at one header, and only that one is shown", ctx do
       ex = exchange(ctx.tenant)
       {:ok, view, _html} = live(log_in_user(ctx.conn, ctx.admin), "/monitor")
+      render_async(view, 5_000)
 
       html = expand_exchange(view, ex.id)
       refute html =~ @bearer
@@ -259,6 +262,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MaskingRevealTest do
     test "a body with masked parts gets one button, which swaps it", ctx do
       ex = exchange(ctx.tenant)
       {:ok, view, _html} = live(log_in_user(ctx.conn, ctx.admin), "/monitor")
+      render_async(view, 5_000)
       expand_exchange(view, ex.id)
 
       ref = MaskingFixtures.ref("http", ex, "response_body")
@@ -290,6 +294,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MaskingRevealTest do
     test "a body without masked parts gets no button", ctx do
       ex = exchange(ctx.tenant, %{response_text_body: ~s({"note": "lunch"})})
       {:ok, view, _html} = live(log_in_user(ctx.conn, ctx.admin), "/monitor")
+      render_async(view, 5_000)
       expand_exchange(view, ex.id)
 
       refute peekable?(view, MaskingFixtures.ref("http", ex, "response_body"))
@@ -312,12 +317,14 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MaskingRevealTest do
         })
 
       {:ok, viewer_view, _html} = live(log_in_user(ctx.conn, ctx.viewer), "/monitor")
+      render_async(viewer_view, 5_000)
       html = expand_exchange(viewer_view, ex.id)
       assert html =~ "lunch"
       refute html =~ @card
       refute has_element?(viewer_view, "[data-peek]")
 
       {:ok, view, _html} = live(log_in_user(build_conn(), ctx.admin), "/monitor")
+      render_async(view, 5_000)
       html = expand_exchange(view, ex.id)
       refute html =~ @card
 
@@ -327,6 +334,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MaskingRevealTest do
     test "what was peeked at goes when the row collapses or the page is loaded again", ctx do
       ex = exchange(ctx.tenant)
       {:ok, view, _html} = live(log_in_user(ctx.conn, ctx.admin), "/monitor")
+      render_async(view, 5_000)
       expand_exchange(view, ex.id)
 
       header = MaskingFixtures.ref("http", ex, "request_header", "Authorization")
@@ -360,6 +368,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MaskingRevealTest do
       {:ok, view, _html} =
         live(log_in_user(ctx.conn, ctx.admin), "/monitor?monitor_tab=websocket_messages")
 
+      render_async(view, 5_000)
+
       view
       |> element("[phx-click=toggle_expand][phx-value-id='#{message.id}']")
       |> render_click()
@@ -380,6 +390,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MaskingRevealTest do
     test "gets the buttons while the gate is on", ctx do
       Licensing.put_test_override(:features, %{masking_access: true})
       {:ok, view, _html} = live(log_in_user(ctx.conn, ctx.viewer), "/monitor")
+      render_async(view, 5_000)
 
       html = expand_exchange(view, ctx.ex.id)
       refute html =~ @bearer
@@ -391,6 +402,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MaskingRevealTest do
     test "gets none while the gate is off, and is refused", ctx do
       Licensing.put_test_override(:features, %{masking_access: false})
       {:ok, view, _html} = live(log_in_user(ctx.conn, ctx.viewer), "/monitor")
+      render_async(view, 5_000)
 
       html = expand_exchange(view, ctx.ex.id)
       refute html =~ @bearer
@@ -432,6 +444,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MaskingRevealTest do
 
     test "is masked for a log viewer", ctx do
       {:ok, view, _html} = live(log_in_user(ctx.conn, ctx.viewer), "/monitor")
+      render_async(view, 5_000)
 
       {content, filename} = download(view, ctx.ex)
       refute content =~ @card
@@ -442,6 +455,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MaskingRevealTest do
 
     test "is the stored bytes for an Administrator, peeking or not", ctx do
       {:ok, view, _html} = live(log_in_user(ctx.conn, ctx.admin), "/monitor")
+      render_async(view, 5_000)
 
       assert {content, _filename} = download(view, ctx.ex)
       assert content == ctx.body
@@ -462,6 +476,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MaskingRevealTest do
         })
 
       {:ok, view, _html} = live(log_in_user(ctx.conn, ctx.viewer), "/monitor")
+      render_async(view, 5_000)
 
       render_click(view, "download_body", %{"record-id" => ex.id, "type" => "response"})
       assert_push_event(view, "notification", %{type: "error", message: message})
@@ -499,6 +514,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MaskingRevealTest do
     test "a session's URL, header and query param are peeked at one by one", ctx do
       {:ok, view, _html} =
         live(log_in_user(ctx.conn, ctx.admin), "/monitor?monitor_tab=websocket")
+
+      render_async(view, 5_000)
 
       html = expand(view, ctx.session.id)
       assert html =~ "ws.example.test/sock"
@@ -542,6 +559,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MaskingRevealTest do
       {:ok, view, _html} =
         live(log_in_user(ctx.conn, ctx.admin), "/monitor?monitor_tab=websocket")
 
+      render_async(view, 5_000)
+
       expand(view, plain.id)
       refute peekable?(view, MaskingFixtures.ref("wss", plain, "url"))
     end
@@ -549,6 +568,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MaskingRevealTest do
     test "a log viewer gets no button on the session tab", ctx do
       {:ok, view, _html} =
         live(log_in_user(ctx.conn, ctx.viewer), "/monitor?monitor_tab=websocket")
+
+      render_async(view, 5_000)
 
       html = expand(view, ctx.session.id)
       refute has_element?(view, "[data-peek]")
@@ -568,6 +589,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MaskingRevealTest do
     test "a message's payload and its session's header are peeked at", ctx do
       {:ok, view, _html} =
         live(log_in_user(ctx.conn, ctx.admin), "/monitor?monitor_tab=websocket_messages")
+
+      render_async(view, 5_000)
 
       html = expand(view, ctx.message.id)
       assert html =~ "lunch"
@@ -596,11 +619,15 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MaskingRevealTest do
       {:ok, view, _html} =
         live(log_in_user(ctx.conn, ctx.admin), "/monitor?monitor_tab=websocket_messages")
 
+      render_async(view, 5_000)
+
       expand(view, plain.id)
       refute peekable?(view, MaskingFixtures.ref("wsm", plain, "payload"))
 
       {:ok, viewer_view, _html} =
         live(log_in_user(build_conn(), ctx.viewer), "/monitor?monitor_tab=websocket_messages")
+
+      render_async(viewer_view, 5_000)
 
       html = expand(viewer_view, ctx.message.id)
       refute has_element?(viewer_view, "[data-peek]")
@@ -611,6 +638,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MaskingRevealTest do
       path = "/monitor?monitor_tab=websocket_messages&payload=#{@card}&time_range=60"
 
       {:ok, admin_view, _html} = live(log_in_user(ctx.conn, ctx.admin), path)
+      render_async(admin_view, 5_000)
       # Found, and shown masked. (The page as a whole carries the term in
       # the filter field.)
       row = admin_view |> element("[data-row-id='#{ctx.message.id}']") |> render()
@@ -618,6 +646,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MaskingRevealTest do
       refute row =~ @card
 
       {:ok, viewer_view, _html} = live(log_in_user(build_conn(), ctx.viewer), path)
+      render_async(viewer_view, 5_000)
       refute render(viewer_view) =~ "data-row-id=\"#{ctx.message.id}\""
     end
   end
@@ -646,10 +675,14 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MaskingRevealTest do
         {:ok, view, _html} =
           live(conn, "/monitor?monitor_tab=websocket&ws_url=#{@param}&time_range=60")
 
+        render_async(view, 5_000)
+
         refute has_element?(view, "[data-row-id='#{ctx.session.id}']")
 
         {:ok, view, _html} =
           live(conn, "/monitor?monitor_tab=websocket&ws_url=urlfilter.example&time_range=60")
+
+        render_async(view, 5_000)
 
         assert has_element?(view, "[data-row-id='#{ctx.session.id}']")
       end
@@ -660,6 +693,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MaskingRevealTest do
         {:ok, view, _html} =
           live(conn, "/monitor?monitor_tab=websocket_messages&msg_url=#{@param}&time_range=60")
 
+        render_async(view, 5_000)
+
         refute has_element?(view, "[data-row-id='#{ctx.message.id}']")
 
         {:ok, view, _html} =
@@ -667,6 +702,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MaskingRevealTest do
             conn,
             "/monitor?monitor_tab=websocket_messages&msg_url=urlfilter.example&time_range=60"
           )
+
+        render_async(view, 5_000)
 
         assert has_element?(view, "[data-row-id='#{ctx.message.id}']")
       end
@@ -676,6 +713,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MaskingRevealTest do
 
         {:ok, view, _html} =
           live(conn, "/monitor?monitor_tab=websocket&ws_url=#{@param}&time_range=60")
+
+        render_async(view, 5_000)
 
         live_session = %{
           ctx.session
@@ -711,6 +750,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MaskingRevealTest do
     test "matches masked from the next query on", ctx do
       path = "/monitor?monitor_tab=websocket_messages&payload=#{@card}&time_range=60"
       {:ok, view, _html} = live(log_in_user(ctx.conn, ctx.admin), path)
+      render_async(view, 5_000)
       assert has_element?(view, "[data-row-id='#{ctx.message.id}']")
 
       MaskingFixtures.set_role_unannounced(ctx.admin, ctx.tenant, "log_viewer")
@@ -728,6 +768,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MaskingRevealTest do
     test "loses the buttons and what they were peeking at on the next query", ctx do
       ex = exchange(ctx.tenant)
       {:ok, view, _html} = live(log_in_user(ctx.conn, ctx.admin), "/monitor")
+      render_async(view, 5_000)
       expand_exchange(view, ex.id)
 
       header = MaskingFixtures.ref("http", ex, "request_header", "Authorization")
@@ -747,6 +788,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MaskingRevealTest do
     test "is refused the next peek, and loses what was shown", ctx do
       ex = exchange(ctx.tenant)
       {:ok, view, _html} = live(log_in_user(ctx.conn, ctx.admin), "/monitor")
+      render_async(view, 5_000)
       expand_exchange(view, ex.id)
 
       assert peek(view, MaskingFixtures.ref("http", ex, "request_header", "Authorization")) =~
@@ -775,6 +817,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MaskingRevealTest do
         })
 
       {:ok, view, _html} = live(log_in_user(ctx.conn, ctx.viewer), "/monitor")
+      render_async(view, 5_000)
       expand_exchange(view, ex.id)
 
       view
@@ -880,6 +923,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MaskingRevealTest do
 
     test "a result with masked values is peeked at, the others have no button", ctx do
       {:ok, view, _html} = live(log_in_user(ctx.conn, ctx.admin), "/monitor")
+      render_async(view, 5_000)
 
       html = expand_exchange(view, ctx.ex.id)
       assert html =~ "plain-observed"
@@ -901,6 +945,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MaskingRevealTest do
 
     test "the panel is a collapsible Test Execution group in the Request column", ctx do
       {:ok, view, _html} = live(log_in_user(ctx.conn, ctx.admin), "/monitor")
+      render_async(view, 5_000)
       expand_exchange(view, ctx.ex.id)
 
       section = "#exchange-test-section-#{ctx.ex.id}"
@@ -923,6 +968,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MaskingRevealTest do
 
     test "a log viewer gets the results masked and no button", ctx do
       {:ok, view, _html} = live(log_in_user(ctx.conn, ctx.viewer), "/monitor")
+      render_async(view, 5_000)
 
       html = expand_exchange(view, ctx.ex.id)
       assert html =~ "plain-observed"
@@ -975,6 +1021,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MaskingRevealTest do
 
     test "carries no masked value and no button for a test admin", ctx do
       {:ok, view, _html} = live(log_in_user(ctx.conn, ctx.tester), "/monitor")
+      render_async(view, 5_000)
 
       html = open_replay(view, ctx.ex)
       assert html =~ "shown-header"
@@ -995,6 +1042,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MaskingRevealTest do
 
     test "an Administrator peeks at a header, which becomes editable", ctx do
       {:ok, view, _html} = live(log_in_user(ctx.conn, ctx.admin), "/monitor")
+      render_async(view, 5_000)
 
       html = open_replay(view, ctx.ex)
       refute html =~ @bearer
@@ -1021,6 +1069,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MaskingRevealTest do
 
     test "a peeked query param shows in the URL field, a peeked body is unlocked", ctx do
       {:ok, view, _html} = live(log_in_user(ctx.conn, ctx.admin), "/monitor")
+      render_async(view, 5_000)
       open_replay(view, ctx.ex)
 
       html = peek_in_modal(view, "params:0")
@@ -1097,6 +1146,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MaskingRevealTest do
 
     test "a test admin is refused a replay to another host", ctx do
       {:ok, view, _html} = live(log_in_user(ctx.conn, ctx.tester), "/monitor")
+      render_async(view, 5_000)
       open_replay(view, ctx.ex)
       change_url(view, "https://elsewhere.example.test/pay?token=#{@mask}")
 
@@ -1109,6 +1159,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MaskingRevealTest do
 
     test "nor to the recorded host on another scheme or port", ctx do
       {:ok, view, _html} = live(log_in_user(ctx.conn, ctx.tester), "/monitor")
+      render_async(view, 5_000)
       open_replay(view, ctx.ex)
 
       for url <- [
@@ -1122,6 +1173,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MaskingRevealTest do
 
     test "a test admin replays to the recorded host, on any path", ctx do
       {:ok, view, _html} = live(log_in_user(ctx.conn, ctx.tester), "/monitor")
+      render_async(view, 5_000)
       open_replay(view, ctx.ex)
 
       assert {true, _html} = send_replay(view)
@@ -1132,6 +1184,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MaskingRevealTest do
 
     test "another host is allowed once no masked value would be sent", ctx do
       {:ok, view, _html} = live(log_in_user(ctx.conn, ctx.tester), "/monitor")
+      render_async(view, 5_000)
       open_replay(view, ctx.ex)
 
       # The masked query parameter is taken out of the URL; the masked header
@@ -1145,6 +1198,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MaskingRevealTest do
 
     test "a body with masked content is not sent to another host", ctx do
       {:ok, view, _html} = live(log_in_user(ctx.conn, ctx.tester), "/monitor")
+      render_async(view, 5_000)
       open_replay(view, ctx.with_body)
 
       change_url(view, "https://elsewhere.example.test/pay?room=shown-param")
@@ -1156,6 +1210,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MaskingRevealTest do
 
     test "a viewer who may see masked values replays anywhere", ctx do
       {:ok, view, _html} = live(log_in_user(ctx.conn, ctx.admin), "/monitor")
+      render_async(view, 5_000)
       open_replay(view, ctx.with_body)
       change_url(view, "https://elsewhere.example.test/pay?token=#{@mask}")
 
@@ -1205,6 +1260,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MaskingRevealTest do
 
     test "stays masked, without a button, for a test admin", ctx do
       {:ok, view, _html} = live(log_in_user(ctx.conn, ctx.tester), "/monitor")
+      render_async(view, 5_000)
 
       html = with_response(view, ctx.ex)
       assert html =~ "shown-header"
@@ -1228,6 +1284,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MaskingRevealTest do
 
     test "an Administrator peeks at a header and at the body, one by one", ctx do
       {:ok, view, _html} = live(log_in_user(ctx.conn, ctx.admin), "/monitor")
+      render_async(view, 5_000)
 
       html = with_response(view, ctx.ex)
       refute html =~ @resp_bearer
@@ -1276,6 +1333,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MaskingRevealTest do
       })
 
     {:ok, view, _html} = live(log_in_user(ctx.conn, ctx.admin), "/monitor")
+    render_async(view, 5_000)
     html = expand_exchange(view, plain.id)
 
     assert html =~ "shown-header"

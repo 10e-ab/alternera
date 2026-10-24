@@ -34,6 +34,7 @@ defmodule ReactiveProxyWeb.DocsLiveTest do
 
     test "renders the first page with a nav entry for every page", %{conn: conn} do
       {:ok, view, _html} = live(conn, "/docs")
+      render_async(view, 5_000)
 
       assert has_element?(view, "#docs-content")
       assert has_element?(view, "#docs-nav")
@@ -49,6 +50,7 @@ defmodule ReactiveProxyWeb.DocsLiveTest do
 
     test "the nav link opens the target page in place", %{conn: conn} do
       {:ok, view, _html} = live(conn, "/docs")
+      render_async(view, 5_000)
 
       view
       |> element("#docs-nav-pipelines")
@@ -63,6 +65,7 @@ defmodule ReactiveProxyWeb.DocsLiveTest do
 
     test "recording carries highlighted code", %{conn: conn} do
       {:ok, view, _html} = live(conn, "/docs/recording")
+      render_async(view, 5_000)
 
       assert has_element?(view, "#docs-content pre.highlight")
       assert has_element?(view, "#docs-nav-recording[aria-current=page]")
@@ -70,6 +73,7 @@ defmodule ReactiveProxyWeb.DocsLiveTest do
 
     test "getting-started carries a mermaid hook and a heading toc", %{conn: conn} do
       {:ok, view, _html} = live(conn, "/docs/getting-started")
+      render_async(view, 5_000)
 
       assert has_element?(view, "#docs-content pre.mermaid[phx-hook=MermaidDiagram]")
       assert has_element?(view, "#docs-content pre.mermaid[phx-update=ignore]")
@@ -80,6 +84,7 @@ defmodule ReactiveProxyWeb.DocsLiveTest do
 
     test "the header shows the release the page was verified against", %{conn: conn} do
       {:ok, view, _html} = live(conn, "/docs/getting-started")
+      render_async(view, 5_000)
 
       assert view |> element("#docs-verified") |> render() =~
                "Verified against release #{UserDocs.app_version()}"
@@ -92,17 +97,20 @@ defmodule ReactiveProxyWeb.DocsLiveTest do
          %{conn: conn} do
       ReactiveProxy.Licensing.put_test_override(:features, %{reverse_proxy: true})
       {:ok, view, _html} = live(conn, "/docs/reverse-proxy")
+      render_async(view, 5_000)
       assert has_element?(view, "#docs-pro-badge")
       refute has_element?(view, "#docs-not-enabled")
 
       ReactiveProxy.Licensing.put_test_override(:features, %{reverse_proxy: false})
       {:ok, view, _html} = live(conn, "/docs/reverse-proxy")
+      render_async(view, 5_000)
       assert has_element?(view, "#docs-pro-badge")
       assert has_element?(view, "#docs-not-enabled")
     end
 
     test "a generated page says so instead of showing a verified marker", %{conn: conn} do
       {:ok, view, _html} = live(conn, "/docs/reference-licensing")
+      render_async(view, 5_000)
       assert has_element?(view, "#docs-generated")
       refute has_element?(view, "#docs-verified")
     end
@@ -110,10 +118,12 @@ defmodule ReactiveProxyWeb.DocsLiveTest do
     test "only pages with diagrams carry the mermaid hook and the module bundle URL",
          %{conn: conn} do
       {:ok, view, _html} = live(conn, "/docs/getting-started")
+      render_async(view, 5_000)
       assert has_element?(view, "#docs-content pre.mermaid")
       assert has_element?(view, "#docs-content[data-docs-js$='/docs/docs.js']")
 
       {:ok, view, _html} = live(conn, "/docs/recording")
+      render_async(view, 5_000)
       refute has_element?(view, "#docs-content pre.mermaid")
     end
 
@@ -139,6 +149,7 @@ defmodule ReactiveProxyWeb.DocsLiveTest do
     test "a tenant link carries the reader's current tenant and navigates live",
          %{conn: conn, user: user} do
       {:ok, view, _html} = live(conn, "/docs/#{tenant_link_page().slug}")
+      render_async(view, 5_000)
 
       assert has_element?(
                view,
@@ -154,6 +165,7 @@ defmodule ReactiveProxyWeb.DocsLiveTest do
 
       conn = log_in_user(conn, user)
       {:ok, view, _html} = live(conn, "/docs/#{tenant_link_page().slug}")
+      render_async(view, 5_000)
 
       content = view |> element("#docs-content") |> render()
       refute has_element?(view, "#docs-content a[href^='/tenants/']")
@@ -165,6 +177,7 @@ defmodule ReactiveProxyWeb.DocsLiveTest do
       other = create_tenant()
       create_membership(user, other)
       {:ok, view, _html} = live(conn, "/docs/#{tenant_link_page().slug}?tenant_id=#{other.id}")
+      render_async(view, 5_000)
 
       assert has_element?(view, "#docs-content a[href^='/tenants/#{other.id}?']")
       refute has_element?(view, "#docs-content a[href^='/tenants/#{user.current_tenant_id}']")
@@ -201,6 +214,7 @@ defmodule ReactiveProxyWeb.DocsLiveTest do
 
     test "typing lists results with the Mocks page first for \"mock\"", %{conn: conn} do
       {:ok, view, _html} = live(conn, "/docs")
+      render_async(view, 5_000)
       assert has_element?(view, "#docs-search[phx-debounce='150']")
 
       html =
@@ -216,6 +230,7 @@ defmodule ReactiveProxyWeb.DocsLiveTest do
 
     test "Enter opens the first result", %{conn: conn} do
       {:ok, view, _html} = live(conn, "/docs")
+      render_async(view, 5_000)
 
       view
       |> form("#docs-search-form", %{"q" => "mock"})
@@ -228,12 +243,14 @@ defmodule ReactiveProxyWeb.DocsLiveTest do
 
     test "?q= pre-fills the box and runs the search", %{conn: conn} do
       {:ok, view, _html} = live(conn, "/docs?q=mock")
+      render_async(view, 5_000)
       assert has_element?(view, "#docs-search[value='mock']")
       assert has_element?(view, "#docs-search-results a[href^='/docs/mocks']")
     end
 
     test "a query without hits says so", %{conn: conn} do
       {:ok, view, _html} = live(conn, "/docs?q=zzzzqqq")
+      render_async(view, 5_000)
       assert has_element?(view, "#docs-search-empty")
     end
   end
@@ -255,6 +272,7 @@ defmodule ReactiveProxyWeb.DocsLiveTest do
       refute is_nil(licensed)
 
       {:ok, view, _html} = live(conn, "/docs")
+      render_async(view, 5_000)
       refute has_element?(view, "#docs-nav-#{@gated_page}")
       assert has_element?(view, "#docs-nav-getting-started")
       refute has_element?(view, "#docs-palette-entries a[href='/docs/#{@gated_page}']")
@@ -270,6 +288,7 @@ defmodule ReactiveProxyWeb.DocsLiveTest do
 
     test "a page shows neither its gated sections nor a badge", %{conn: conn} do
       {:ok, view, _html} = live(conn, "/docs/tenant-settings")
+      render_async(view, 5_000)
 
       refute has_element?(view, "#docs-content h2#rate-limits")
       refute has_element?(view, "#docs-content .docs-pro-badge")
@@ -284,12 +303,14 @@ defmodule ReactiveProxyWeb.DocsLiveTest do
       assert recording.html =~ ~s(href="#{@gated_href}")
 
       {:ok, view, _html} = live(conn, "/docs/recording")
+      render_async(view, 5_000)
       refute has_element?(view, "#docs-content a[href='#{@gated_href}']")
       assert view |> element("#docs-content") |> render() =~ "Rate Limiting"
     end
 
     test "search leaves out the gated sections and pages", %{conn: conn} do
       {:ok, view, _html} = live(conn, "/docs?q=rate limit")
+      render_async(view, 5_000)
 
       assert has_element?(view, "#docs-search-results a")
       refute has_element?(view, "#docs-search-results a[href='#{@gated_href}']")
@@ -297,18 +318,21 @@ defmodule ReactiveProxyWeb.DocsLiveTest do
       refute has_element?(view, "#docs-search-results .docs-pro-badge")
 
       {:ok, view, _html} = live(conn, "/docs?q=reverse proxy")
+      render_async(view, 5_000)
       refute has_element?(view, "#docs-search-results a[href^='/docs/#{@gated_page}']")
     end
 
     test "the licensable edition shows the same page in full", %{conn: conn} do
       ReactiveProxy.Licensing.put_test_override(:pro_edition, true)
       {:ok, view, _html} = live(conn, "/docs/tenant-settings")
+      render_async(view, 5_000)
 
       assert has_element?(view, "#docs-content h2#rate-limits .docs-pro-badge")
       assert has_element?(view, "#docs-toc a[href='#rate-limits']")
       assert has_element?(view, "#docs-nav-#{@gated_page}")
 
       {:ok, view, _html} = live(conn, "/docs/recording")
+      render_async(view, 5_000)
       assert has_element?(view, "#docs-content a[href='#{@gated_href}']")
     end
   end
@@ -320,6 +344,7 @@ defmodule ReactiveProxyWeb.DocsLiveTest do
     # visually hidden list in the layout, not inside #palette-panel.
     test "the layout lists every docs page for the palette scanner", %{conn: conn} do
       {:ok, view, _html} = live(conn, "/monitor")
+      render_async(view, 5_000)
 
       for page <- UserDocs.all() do
         assert has_element?(

@@ -139,7 +139,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
       socket
       |> assign(:memory_usage, format_memory(get_memory()))
       |> assign(:tenant_id, tenant_id)
-      |> assign_pipeline_write_access()
+      |> assign_pipeline_write_access(socket.assigns[:mount_memberships])
       |> assign(:timezone, (current_user && current_user.timezone) || "UTC")
       # Tab navigation state - nil until handle_params resolves the pipelines_tab
       # param, so the first handle_params always syncs the active streams
@@ -196,6 +196,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
       |> assign(:sort_direction, :asc)
       # Tree view / labels state
       |> assign(:view_mode, :labels)
+      # The list has not been read yet (start_initial_load/1).
+      |> assign(:list_loading, true)
       |> assign(:group_by_keys, [])
       |> assign(:group_by_keys_initialized, false)
       |> assign(:available_label_keys, [])
@@ -210,12 +212,22 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
       |> assign(:page_pipeline_ids, MapSet.new())
       |> ListChanges.init()
       |> then(fn s ->
-        if tenant_id do
-          s
-          |> load_compilation_status()
-          |> maybe_load_view()
-        else
-          s
+        cond do
+          is_nil(tenant_id) ->
+            s
+
+          # `handle_params/3` loads the list for `:index` straight after, with
+          # the URL's view, filters and tab applied; loading it here as well
+          # read every pipeline of the tenant twice per render. The editor
+          # actions do not load it there, so the list behind the editor is
+          # loaded here.
+          s.assigns.live_action == :index ->
+            load_compilation_status(s)
+
+          true ->
+            s
+            |> load_compilation_status()
+            |> start_initial_load()
         end
       end)
 
@@ -654,8 +666,21 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
       # The Executions and Stores tabs own their own data - skip reloading the
       # (hidden) pipelines view; switching back re-enters here with
       # active_tab == "pipelines"
-      if s.assigns.active_tab != "pipelines" or skip_reload?, do: s, else: maybe_load_view(s)
+      cond do
+        s.assigns.active_tab != "pipelines" or skip_reload? -> s
+        s.assigns.list_loading -> start_initial_load(s)
+        true -> maybe_load_view(s)
+      end
     end)
+  end
+
+  # LiveView renders a page twice, for the HTML and again on the socket, and
+  # the two share nothing. The list is read once: the dead render shows the
+  # loading state, and the connected mount sends itself `:initial_list_load`
+  # so its first reply goes out without waiting for the queries.
+  defp start_initial_load(socket) do
+    if connected?(socket), do: send(self(), :initial_list_load)
+    socket
   end
 
   # A blank pipeline, or one seeded from a recorded exchange when the monitor
@@ -1553,6 +1578,14 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
   defp build_version_update_message(version), do: "Active version updated to Version #{version}"
 
   @impl true
+  # The first list (start_initial_load/1). A load that ran in between, or a
+  # tab that is not the pipelines list, answered it already.
+  def handle_info(:initial_list_load, socket) do
+    if socket.assigns.list_loading and socket.assigns.active_tab in [nil, "pipelines"],
+      do: {:noreply, maybe_load_view(socket)},
+      else: {:noreply, socket}
+  end
+
   def handle_info(:check_compilation_progress, socket) do
     # Only check if we're still compiling
     if socket.assigns[:compiling] do
@@ -1978,6 +2011,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
   end
 
   defp maybe_load_view(socket) do
+    socket = assign(socket, :list_loading, false)
+
     case socket.assigns[:view_mode] do
       :labels ->
         socket
@@ -4076,9 +4111,16 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
   # (the membership read failed) renders read-only like `:denied`; the two
   # differ only in what a refused event tells the user. The tree context is
   # kept as one assign so the tree's renderer components get the same map on
-  # every render and nothing is re-sent.
-  defp assign_pipeline_write_access(socket) do
-    access = PipelineWriteAccess.check(socket.assigns[:current_user], socket.assigns[:tenant_id])
+  # every render and nothing is re-sent. Only the mount passes `memberships`
+  # (its `:mount_memberships`); a tenant change reads again.
+  defp assign_pipeline_write_access(socket, memberships \\ nil) do
+    access =
+      PipelineWriteAccess.check(
+        socket.assigns[:current_user],
+        socket.assigns[:tenant_id],
+        memberships
+      )
+
     can_write? = PipelineWriteAccess.granted?(access)
 
     socket

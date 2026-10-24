@@ -192,6 +192,16 @@ defmodule ReactiveProxyWeb.LiveUserAuth do
         licensed_tenants(memberships)
       end)
 
+    # The same uncapped list, for the page's own mount-time role checks:
+    # `MaskingAccess`, `TestWriteAccess`, `PipelineWriteAccess` and
+    # `TenantRole` answer from it instead of reading the membership row once
+    # each (four reads per render on /monitor). It is a snapshot of THIS
+    # mount, so only checks made while mounting may use it; event handlers and
+    # `handle_params` tenant switches read again, for the same reason the
+    # list is not cached on `:current_user` (see above). Between mounts,
+    # `:access_changed` reloads the page whenever a membership changes.
+    socket = assign(socket, :mount_memberships, memberships)
+
     # The assistant sidebar's page context and event hooks: a super admin
     # while the assistant is available, nothing for anyone else (spec 057).
     socket = AssistantHook.attach(socket)
@@ -297,7 +307,9 @@ defmodule ReactiveProxyWeb.LiveUserAuth do
     query =
       UserTenantMembership
       |> Ash.Query.for_read(:enabled_for_user, %{user_id: current_user.id})
-      |> Ash.Query.select([:id, :tenant_id, :role, :disabled])
+      # `user_id` and `view_unmasked` are for the role checks that answer from
+      # this list (`:mount_memberships`), not for anything here.
+      |> Ash.Query.select([:id, :user_id, :tenant_id, :role, :view_unmasked, :disabled])
       |> Ash.Query.load(
         tenant: Ash.Query.select(ReactiveProxy.Accounts.Tenant, [:id, :name, :disabled])
       )
@@ -646,13 +658,23 @@ defmodule ReactiveProxyWeb.LiveUserAuth do
 
   defp get_tenant(tenant_id), do: TenantCache.fetch(tenant_id)
 
+  # A get by primary key rather than `Ash.load(user, :current_tenant)`: the
+  # load re-reads the user row first (`id, current_tenant_id`), a query per
+  # render that only repeats what `:current_user` already holds. A tenant row
+  # that is gone comes back as nil, the same "loaded and nil" the load gave.
   defp load_user_with_tenant(user) do
     # Only load if current_tenant relationship is not already loaded
     case user.current_tenant do
+      %Ash.NotLoaded{} when is_nil(user.current_tenant_id) ->
+        %{user | current_tenant: nil}
+
       %Ash.NotLoaded{} ->
-        case Ash.load(user, [:current_tenant], actor: ReactiveProxy.SystemActor.new()) do
-          {:ok, loaded_user} ->
-            loaded_user
+        case Ash.get(ReactiveProxy.Accounts.Tenant, user.current_tenant_id,
+               actor: ReactiveProxy.SystemActor.new(),
+               not_found_error?: false
+             ) do
+          {:ok, tenant} ->
+            %{user | current_tenant: tenant}
 
           {:error, error} ->
             # The user is handed back with `current_tenant` still
