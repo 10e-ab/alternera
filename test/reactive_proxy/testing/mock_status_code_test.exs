@@ -11,6 +11,8 @@ defmodule ReactiveProxy.Testing.MockStatusCodeTest do
 
   import ExUnit.CaptureLog
 
+  require Ash.Query
+
   import ReactiveProxy.TestHelpers
 
   alias ReactiveProxy.ExportImport.{Exporter, Importer}
@@ -155,6 +157,50 @@ defmodule ReactiveProxy.Testing.MockStatusCodeTest do
 
       assert {:ok, %Test{enabled: true, status_code: 200}} =
                update_test(disabled, %{enabled: true, status_code: 200})
+    end
+  end
+
+  # The tests tree's bulk enable/disable: `Ash.bulk_update/4` with
+  # `strategy: :stream` on rows read with that view's narrow select.
+  describe "the bulk enable of the tests tree" do
+    setup %{tenant: tenant} do
+      {:ok, test} = create_test(tenant, %{})
+      store_status(test, 101, false)
+
+      rows =
+        Test
+        |> Ash.Query.select([:id, :type, :enabled, :status_code])
+        |> Ash.read!(authorize?: false, tenant: tenant.id)
+
+      %{rows: rows}
+    end
+
+    defp bulk(rows, tenant, enabled) do
+      Ash.bulk_update(rows, :update, %{enabled: enabled},
+        authorize?: false,
+        tenant: tenant.id,
+        strategy: :stream,
+        return_errors?: true
+      )
+    end
+
+    test "refuses to enable a stored 1xx mock", %{rows: rows, tenant: tenant} do
+      assert %Ash.BulkResult{error_count: 1, errors: [error]} = bulk(rows, tenant, true)
+      assert status_error?(error)
+      assert [%Test{enabled: false}] = tests_of(tenant)
+    end
+
+    test "still disables one", %{tenant: tenant} do
+      {:ok, test} = create_test(tenant, %{name: "on"})
+      store_status(test, 101, true)
+
+      rows =
+        Test
+        |> Ash.Query.filter(id == ^test.id)
+        |> Ash.Query.select([:id, :type, :enabled, :status_code])
+        |> Ash.read!(authorize?: false, tenant: tenant.id)
+
+      assert %Ash.BulkResult{error_count: 0} = bulk(rows, tenant, false)
     end
   end
 
