@@ -5,7 +5,8 @@ defmodule ReactiveProxyWeb.Components.VariableInput do
   Features:
   - Password-style hidden input for sensitive fields
   - Visibility toggle
-  - Autocomplete dropdown for {{VARIABLE}} references
+  - Suggestions for {{VARIABLE}} references (`<.suggest_input>` in
+    `"variable"` mode: typing `{{` offers the variables)
   - Visual indicator when value contains variables
   """
 
@@ -13,6 +14,7 @@ defmodule ReactiveProxyWeb.Components.VariableInput do
   alias Phoenix.HTML.Form
   alias Phoenix.LiveView.JS
   import ReactiveProxyWeb.CoreComponents, only: [icon: 1]
+  import ReactiveProxyWeb.Components.SuggestInput, only: [suggest_input: 1]
 
   # Accepts either a Phoenix.HTML.FormField or a simple map with :id, :name, :value keys
   attr :field, :any, default: nil, doc: "Phoenix.HTML.FormField struct"
@@ -43,37 +45,31 @@ defmodule ReactiveProxyWeb.Components.VariableInput do
       end
 
     ~H"""
-    <div
-      class="relative"
-      id={"variable-input-#{@field_id}"}
-      phx-hook="VariableInput"
-      data-variables={Jason.encode!(Enum.map(@variables, &variable_to_json/1))}
-    >
+    <div id={"variable-input-#{@field_id}"}>
       <label :if={@label} class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
         {@label}
       </label>
 
-      <div class="relative">
-        <input
-          type={if @is_sensitive, do: "password", else: "text"}
-          name={@field_name}
-          id={@field_id}
-          value={normalize_value(@field_value)}
-          placeholder={@placeholder}
-          required={@required}
-          class={[
-            "block w-full rounded-lg pr-20",
-            "border-gray-300 dark:border-gray-600",
-            "focus:border-blue-500 focus:ring-blue-500",
-            "dark:bg-gray-800 dark:text-white",
-            has_variable?(@field_value) &&
-              "border-purple-400 dark:border-purple-500 bg-purple-50 dark:bg-purple-900/20",
-            @class
-          ]}
-          autocomplete="off"
-          {@rest}
-        />
-
+      <.suggest_input
+        type={if @is_sensitive, do: "password", else: "text"}
+        id={@field_id}
+        name={@field_name}
+        value={normalize_value(@field_value)}
+        suggestions={Enum.map(@variables, &variable_option/1)}
+        mode="variable"
+        placeholder={@placeholder}
+        required={@required}
+        class={[
+          "block w-full rounded-lg pr-20",
+          "border-gray-300 dark:border-gray-600",
+          "focus:border-blue-500 focus:ring-blue-500",
+          "dark:bg-gray-800 dark:text-white",
+          has_variable?(@field_value) &&
+            "border-purple-400 dark:border-purple-500 bg-purple-50 dark:bg-purple-900/20",
+          @class
+        ]}
+        {@rest}
+      >
         <%!-- Variable indicator badge --%>
         <div
           :if={has_variable?(@field_value)}
@@ -98,45 +94,7 @@ defmodule ReactiveProxyWeb.Components.VariableInput do
             <.icon name="hero-eye-slash" class="w-5 h-5" />
           </span>
         </button>
-
-        <%!-- Autocomplete dropdown --%>
-        <div
-          id={"#{@field_id}-autocomplete"}
-          class="hidden absolute z-50 mt-1 w-full bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg shadow-lg max-h-48 overflow-y-auto"
-        >
-          <div
-            :for={var <- @variables}
-            class="variable-option px-4 py-2 hover:bg-gray-100 dark:hover:bg-gray-700 cursor-pointer border-b border-gray-100 dark:border-gray-700 last:border-b-0"
-          >
-            <button type="button" class="w-full text-left" data-key={var.key}>
-              <div class="flex items-center justify-between">
-                <span class="font-mono text-sm text-purple-600 dark:text-purple-400">
-                  {"{{#{var.key}}}"}
-                </span>
-                <span :if={var.is_secret} class="text-xs text-gray-400">
-                  <.icon name="hero-key" class="w-3 h-3" />
-                </span>
-              </div>
-              <div :if={var.description} class="text-xs text-gray-500 mt-0.5 truncate">
-                {var.description}
-              </div>
-              <div
-                :if={not var.is_secret and var.preview}
-                class="text-xs text-gray-400 mt-0.5 truncate"
-              >
-                = {var.preview}
-              </div>
-            </button>
-          </div>
-
-          <div
-            :if={@variables == []}
-            class="px-4 py-2 text-sm text-gray-500 dark:text-gray-300"
-          >
-            No variables available
-          </div>
-        </div>
-      </div>
+      </.suggest_input>
     </div>
     """
   end
@@ -149,13 +107,26 @@ defmodule ReactiveProxyWeb.Components.VariableInput do
   defp has_variable?(value) when is_binary(value), do: String.contains?(value, "{{")
   defp has_variable?(_), do: false
 
-  defp variable_to_json(var) when is_map(var) do
-    %{
-      key: Map.get(var, :key) || Map.get(var, "key"),
-      description: Map.get(var, :description) || Map.get(var, "description"),
-      is_secret: Map.get(var, :is_secret) || Map.get(var, "is_secret") || false,
-      preview: if(Map.get(var, :is_secret), do: nil, else: truncate_value(Map.get(var, :value)))
-    }
+  # A variable as a suggestion: `{{KEY}}` over one line of what it is, its
+  # description and, unless it is a secret, the start of its value.
+  defp variable_option(var) when is_map(var) do
+    key = Map.get(var, :key) || Map.get(var, "key")
+    secret? = Map.get(var, :is_secret) || Map.get(var, "is_secret") || false
+    preview = truncate_value(Map.get(var, :value) || Map.get(var, "value"))
+
+    shown =
+      cond do
+        secret? -> "secret"
+        preview -> "= #{preview}"
+        true -> nil
+      end
+
+    description =
+      [Map.get(var, :description) || Map.get(var, "description"), shown]
+      |> Enum.reject(&(&1 in [nil, ""]))
+      |> Enum.join(" · ")
+
+    %{value: key, label: "{{#{key}}}", description: description}
   end
 
   defp truncate_value(nil), do: nil
@@ -169,6 +140,6 @@ defmodule ReactiveProxyWeb.Components.VariableInput do
   defp toggle_visibility(field_id) do
     JS.toggle_class("hidden", to: "##{field_id}-eye")
     |> JS.toggle_class("hidden", to: "##{field_id}-eye-slash")
-    |> JS.dispatch("toggle-visibility", to: "##{field_id}")
+    |> JS.toggle_attribute({"type", "text", "password"}, to: "##{field_id}")
   end
 end

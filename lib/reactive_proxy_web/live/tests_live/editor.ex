@@ -54,6 +54,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
   """
   use ReactiveProxyWeb, :live_component
 
+  import ReactiveProxyWeb.Components.SuggestInput, only: [suggest_input: 1]
   import ReactiveProxyWeb.Components.VariableInput
   require Logger
 
@@ -94,6 +95,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
   alias ReactiveProxyWeb.Live.Shared.TestDisplayMasking
   alias ReactiveProxyWeb.PipelinesLive.EditingPanels
   alias ReactiveProxyWeb.PipelinesLive.EditingPresence
+  alias ReactiveProxyWeb.Tests.BodyPathSuggestions
   alias ReactiveProxyWeb.TestsLive.EditorSync
   alias ReactiveProxyWeb.TestWriteAccess
 
@@ -466,6 +468,22 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
     test
     |> stored_exchange_data(tenant_id, current_user)
     |> TestDisplayMasking.exchange_data(scope)
+    |> put_body_paths()
+  end
+
+  # The id part of a probe header or query parameter name input: a hash of
+  # the name, which may hold any character and may end in `-suggestions`,
+  # the suffix of another input's suggestion list.
+  defp name_id(name), do: :erlang.phash2(name)
+
+  # The JSON key-paths of the linked bodies (`BodyPathSuggestions.paths/1`),
+  # which a body assertion's JSON path and Ignore fields suggest. Taken from
+  # the bodies as the viewer is shown them: names only, never values.
+  defp put_body_paths(data) do
+    Map.merge(data, %{
+      request_body_paths: BodyPathSuggestions.paths(data.request_body),
+      response_body_paths: BodyPathSuggestions.paths(data.response_body)
+    })
   end
 
   # A value copied out of the linked exchange into a condition or assertion.
@@ -708,6 +726,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
       response_header_names: [],
       query_param_names: []
     }
+    |> put_body_paths()
   end
 
   # Convert list to map for UI editing
@@ -6170,6 +6189,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
   attr :read_only, :boolean, default: false
   attr :script_preview_request, :map, default: nil
   attr :script_preview_result, :any, default: nil
+  attr :exchange_data, :map, default: %{}
 
   def mock_response_section(assigns) do
     assigns =
@@ -6268,6 +6288,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
       <.response_headers_section
         test={@test}
         myself={@myself}
+        name_suggestions={Map.get(@exchange_data, :response_header_names, [])}
         tenant_id={@tenant_id}
         masking={@masking}
         errors={Map.get(@field_errors, :response_headers, [])}
@@ -7074,6 +7095,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
   attr :errors, :list, default: []
   attr :collab, :map, default: nil
   attr :session_errors, :map, default: %{}
+  attr :name_suggestions, :list, default: [], doc: "the linked exchange's response header names"
 
   def response_headers_section(assigns) do
     assigns = assign_masking_default(assigns)
@@ -7148,17 +7170,18 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
               />
             <% end %>
 
-            <input
-              type="text"
+            <.suggest_input
               id={"response-header-name-#{key}"}
               value={Map.get(header, "name", "")}
+              suggestions={@name_suggestions}
+              wrapper_class="flex-1"
               phx-blur="update_response_header"
               phx-value-key={key}
               phx-value-field="name"
               phx-target={@myself}
               placeholder="Header-Name"
               class={[
-                "flex-1 px-2 py-1 text-sm border rounded focus:outline-none focus:ring-1 dark:bg-gray-700 dark:text-white",
+                "w-full px-2 py-1 text-sm border rounded focus:outline-none focus:ring-1 dark:bg-gray-700 dark:text-white",
                 if(
                   Map.get(header, "name", "") != "" &&
                     !valid_header_name?(Map.get(header, "name", "")),
@@ -7747,6 +7770,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
   attr :body_masking, :map, default: nil
   attr :field_errors, :map, default: %{}
   attr :collab, :map, default: nil
+  attr :exchange_data, :map, default: %{}
 
   def probe_request_config_section(assigns) do
     assigns =
@@ -7844,6 +7868,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
           <.probe_request_headers
             test={@test}
             myself={@myself}
+            name_suggestions={Map.get(@exchange_data, :request_header_names, [])}
             tenant_id={@tenant_id}
             masking={@masking}
             errors={Map.get(@field_errors, :request_headers, [])}
@@ -7854,6 +7879,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
           <.probe_query_params
             test={@test}
             myself={@myself}
+            name_suggestions={Map.get(@exchange_data, :query_param_names, [])}
             tenant_id={@tenant_id}
             masking={@masking}
             errors={Map.get(@field_errors, :query_params, [])}
@@ -7916,6 +7942,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
   attr :masking, :map, default: nil
   attr :errors, :list, default: []
   attr :collab, :map, default: nil
+  attr :name_suggestions, :list, default: [], doc: "the linked exchange's request header names"
 
   def probe_request_headers(assigns) do
     assigns = assign_masking_default(assigns)
@@ -7958,14 +7985,16 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
             class="right-8 -top-2"
             overlay
           />
-          <input
-            type="text"
+          <.suggest_input
+            id={"header-name-#{name_id(name)}"}
             value={name}
+            suggestions={@name_suggestions}
+            wrapper_class="flex-1"
             phx-blur="update_request_header_name"
             phx-value-old-name={name}
             phx-target={@myself}
             placeholder="Header-Name"
-            class="flex-1 px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-1 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+            class="w-full px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-1 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
           />
           <MaskedValue.masked_value
             :if={row.state == :masked}
@@ -8047,6 +8076,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
   attr :masking, :map, default: nil
   attr :errors, :list, default: []
   attr :collab, :map, default: nil
+  attr :name_suggestions, :list, default: [], doc: "the linked exchange's query parameter names"
 
   def probe_query_params(assigns) do
     assigns = assign_masking_default(assigns)
@@ -8089,14 +8119,16 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
             class="right-8 -top-2"
             overlay
           />
-          <input
-            type="text"
+          <.suggest_input
+            id={"query-param-name-#{name_id(name)}"}
             value={name}
+            suggestions={@name_suggestions}
+            wrapper_class="flex-1"
             phx-blur="update_request_query_param_name"
             phx-value-old-name={name}
             phx-target={@myself}
             placeholder="param_name"
-            class="flex-1 px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-1 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+            class="w-full px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-1 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
           />
           <MaskedValue.masked_value
             :if={row.state == :masked}

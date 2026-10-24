@@ -82,4 +82,64 @@ defmodule ReactiveProxyWeb.Tests.BodyPathSuggestionsTest do
 
     assert IgnoreRuleMatcher.uncovered_json_diff_paths(diff, rules(changed)) == []
   end
+
+  describe "paths/1" do
+    test "writes each body path for Ignore fields and for a JSONPath" do
+      body =
+        ~s({"a":{"b":1},"@odata.etag":"x","grid":[[{"v":1}]],"o'k":1,"user-agent":2,"$ref":3})
+
+      assert BodyPathSuggestions.paths(body) == %{
+               ignore: [
+                 ~s($."o'k"),
+                 "$.$ref",
+                 "$.'@odata.etag'",
+                 "$.a",
+                 "$.a.b",
+                 "$.grid",
+                 "$.grid[*].v",
+                 "$.user-agent"
+               ],
+               jsonpath: [
+                 "$.a",
+                 "$.a.b",
+                 "$.grid",
+                 "$.grid[*][*].v",
+                 "$.user-agent",
+                 ~s($["$ref"]),
+                 ~s($["@odata.etag"]),
+                 ~s($["o'k"])
+               ]
+             }
+    end
+
+    test "every JSONPath reads back the value it names" do
+      json = %{
+        "a" => %{"b" => 1},
+        "@odata.etag" => "x",
+        "grid" => [[%{"v" => 5}]],
+        ~s(q"z) => 2,
+        "o'k" => 3
+      }
+
+      body = Jason.encode!(json)
+
+      for path <- BodyPathSuggestions.paths(body).jsonpath do
+        assert {:ok, value} = Warpath.query(json, path)
+        refute value in [nil, []], "#{path} reads nothing"
+      end
+    end
+
+    test "a key holding a comma is left out of the Ignore fields paths only" do
+      paths = BodyPathSuggestions.paths(~s({"a,b": {"c": 1}, "d": 2}))
+
+      assert paths.ignore == ["$.d"]
+      assert paths.jsonpath == ["$.d", ~s($["a,b"]), ~s($["a,b"].c)]
+    end
+
+    test "a body that is not a JSON object or array has no paths" do
+      for body <- [nil, "", "plain text", "<xml/>", "42", ~s("str"), "{not json"] do
+        assert BodyPathSuggestions.paths(body) == %{ignore: [], jsonpath: []}
+      end
+    end
+  end
 end
