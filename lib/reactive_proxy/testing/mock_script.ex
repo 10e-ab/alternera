@@ -242,8 +242,7 @@ defmodule ReactiveProxy.Testing.MockScript do
     do:
       Map.new(headers, fn {k, v} -> {k |> to_string() |> String.downcase(), header_value(v)} end)
 
-  defp lowercase(headers) when is_list(headers),
-    do: headers |> Enum.map(fn {k, v} -> {k, v} end) |> Map.new() |> lowercase()
+  defp lowercase(headers) when is_list(headers), do: headers |> Map.new() |> lowercase()
 
   defp header_value(values) when is_list(values), do: Enum.map_join(values, ", ", &to_string/1)
   defp header_value(value), do: to_string(value)
