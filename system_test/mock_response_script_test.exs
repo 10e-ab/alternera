@@ -13,7 +13,8 @@ defmodule ReactiveProxy.SystemTest.MockResponseScriptTest do
   The unit tests cover the script runner and the executor; what only the
   wire can show is pinned here: both doors (HTTP/1.1, and HTTP/2 through
   the CONNECT tunnel) serve what the script returned, framed from its
-  bytes; a template path condition fills `req.path_params`; a table's
+  bytes; a POST body reaches `req.body` though no condition reads it; a
+  template path condition fills `req.path_params`; a table's
   `delay` is waited; a failing script answers instead of the stored
   response; and the recorded exchange holds the scripted body. See
   "Response scripts" in `docs/internals/chapters/interception.adoc`.
@@ -207,7 +208,7 @@ defmodule ReactiveProxy.SystemTest.MockResponseScriptTest do
 
   # An HTTPS request through the proxy's CONNECT tunnel with ALPN h2, so the
   # inner request rides the H2 door.
-  defp h2_request(path) do
+  defp h2_request(path, opts \\ []) do
     uri = URI.parse(TestServer.url(path))
     test_id = "mock-script-h2-#{System.unique_integer([:positive])}"
     proxy = {:http, @proxy_host, @proxy_port, [transport_opts: TestIdentity.bind_opts(:primary)]}
@@ -226,9 +227,15 @@ defmodule ReactiveProxy.SystemTest.MockResponseScriptTest do
 
     assert conn.__struct__ == Mint.HTTP2, "expected ALPN to negotiate h2 with the proxy"
 
-    headers = [{"host", "#{uri.host}:#{uri.port}"}, {"x-test-request-id", test_id}]
+    method = Keyword.get(opts, :method, "GET")
+    body = Keyword.get(opts, :body)
+
+    headers =
+      [{"host", "#{uri.host}:#{uri.port}"}, {"x-test-request-id", test_id}] ++
+        if(body, do: [{"content-length", Integer.to_string(byte_size(body))}], else: [])
+
     target = uri.path <> if(uri.query, do: "?" <> uri.query, else: "")
-    {:ok, conn, ref} = Mint.HTTP.request(conn, "GET", target, headers, nil)
+    {:ok, conn, ref} = Mint.HTTP.request(conn, method, target, headers, body)
     response = receive_h2_response(conn, ref)
     Mint.HTTP.close(conn)
     {response, test_id}
@@ -286,6 +293,14 @@ defmodule ReactiveProxy.SystemTest.MockResponseScriptTest do
     end
   end
 
+  # Echoes what the client sent, transformed: no condition of the mock reads
+  # the body, so it is read for the script alone (`MockScript.reads_request_body?/1`).
+  @echo_script """
+  local sent = json.decode(req.body)
+  sent.total = sent.qty * sent.price
+  return { status = 201, body = json.encode(sent) }
+  """
+
   defp unique_path(name), do: "/mock-script-#{name}-#{System.unique_integer([:positive])}"
 
   # -- tests ------------------------------------------------------------------------
@@ -332,6 +347,18 @@ defmodule ReactiveProxy.SystemTest.MockResponseScriptTest do
       assert_mock_answered(created)
       assert created.status == 201
       assert Jason.decode!(created.body)["method"] == "POST"
+    end
+
+    test "a POST body reaches req.body and is echoed", %{tenant: tenant, api_key: api_key} do
+      path = unique_path("echo")
+      {:ok, _mock} = create_mock(tenant.id, api_key, path, @echo_script)
+
+      {response, _} =
+        request(path, method: :post, body: ~s({"sku":"A-1","qty":3,"price":5}))
+
+      assert_mock_answered(response)
+      assert response.status == 201
+      assert Jason.decode!(response.body) == %{"sku" => "A-1", "qty" => 3, "price" => 5, "total" => 15}
     end
 
     test "a 204 or 304 goes out without a body, and the connection stays usable", %{
@@ -456,6 +483,19 @@ defmodule ReactiveProxy.SystemTest.MockResponseScriptTest do
       assert_mock_answered(missing)
       assert missing.status == 404
       assert header_value(missing.headers, "x-order-id") == "404"
+    end
+
+    @tag :h2
+    test "a POST body reaches req.body and is echoed", %{tenant: tenant, api_key: api_key} do
+      path = unique_path("h2-echo")
+      {:ok, _mock} = create_mock(tenant.id, api_key, path, @echo_script)
+
+      {response, _} =
+        h2_request(path, method: "POST", body: ~s({"sku":"B-2","qty":2,"price":7}))
+
+      assert_mock_answered(response)
+      assert response.status == 201
+      assert Jason.decode!(response.body) == %{"sku" => "B-2", "qty" => 2, "price" => 7, "total" => 14}
     end
   end
 end

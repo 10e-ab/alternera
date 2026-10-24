@@ -545,6 +545,15 @@ each; a pipeline that needs more sets its own `body_max_bytes`
 every buffer credits what it takes in. The match was made on the head and stays made: the request keeps
 its `:unavailable` marker while the assertion reads the body.
 
+A mock whose response script reads `req.body` is read the same way, after
+its head match (`H1PoolForwarder.body_capture_cap/2` and its
+`H2HolderCodec` namesake pick the cap; <<response-scripts>>). It is read up
+to `body_match_max_bytes`, not the inspection cap, because a mock answers
+from it as it would from a body matched on, and `body_matching_enabled` is
+not consulted: nothing is matched on it. A test that both asserts on the
+body and has such a script is read up to `body_inspect_max_bytes`, as
+assertions always are.
+
 === Pipelines
 
 A pipeline belongs to a tenant and has a `host_pattern`, a `priority`, an
@@ -6167,6 +6176,7 @@ ordinary recorder (<<recording>>), which decompresses it like any
 upstream response when the tenant has response decompression on.
 
 [[mock-response-scripts]]
+[[response-scripts]]
 ==== Response scripts
 
 A mock's nullable `response_script` is Lua run on every serve, so a mock
@@ -6182,9 +6192,32 @@ loaded per serve, and only for a script whose source contains
 `tenant.`.
 
 `req` is the request the matcher held: headers in lower case, the query
-from `query_params` (else `query_string`), the body when a condition made
-the codec read it (else empty), and the request facts
-`Proxy.HttpUtils.request_facts/0` reads. `res` is the stored response with
+from `query_params` (else `query_string`), the decoded body, and the
+request facts `Proxy.HttpUtils.request_facts/0` reads.
+
+The body is there whenever the script reads it, not only when a condition
+made the codec read it. `MockScript.reads_request_body?/1` answers from
+`Script.Reads` (a script that hands `req` on where the analysis cannot
+follow counts as reading it). `TestsCompiler` bakes the answer as
+`response_script_reads_body`, so a compiled mock pays the parse once; a
+record or a module compiled before the key is analysed per serve. After
+the head match, both codecs read the body of a mock that reads it before
+serving, as they do for a test that asserts on it
+(<<body-matching>>): H1 off the socket in
+`capture_request_body_for_assertions/4`, through `InspectionBuffer`, so
+a chunked or compressed body arrives de-chunked and decoded; H2 by holding
+the stream until END_STREAM (`body_match: :unavailable` on the deferred
+entry) and re-running `TestExecutor` on the bytes. The cap is
+`body_match_max_bytes`. A body the codec did not read reaches the script
+as nil: the request still has its `:unavailable` marker, its `:has_body`
+is true and the placeholder is empty. That is a declared length or a
+chunked or decoded body over the cap, a coding the buffer cannot decode,
+and on H2 a body without a `content-length`, which the codec does not
+hold; the codec emits its `body_inspection` `:skipped` event,
+`MockScript` logs at info and puts `response_script_request_body:
+:unread` in the response metadata. A request without a body has `""`. A
+script that never names `req.body` costs no read: the body is drained or
+replayed as for any mock. `res` is the stored response with
 its `status` (the one `message` key only a mock's script gets). An
 inline `res.body` is the binary the executor already holds, shared with
 the call process rather than copied. A file-backed one is read from disk
@@ -6252,9 +6285,10 @@ whose `template/1` takes a mock's map of conditions in key order):
 from `:path_template`, which `TestsCompiler` bakes, since the inline
 data carries no conditions, else from `:conditions`.
 
-`TestsCompiler` bakes `response_script` and `path_template` into a
-compiled mock's inline data, and `TestMatcher.servable_from_compiled_data?/1`
-requires both keys,
+`TestsCompiler` bakes `response_script`, `response_script_reads_body`
+and `path_template` into a compiled mock's inline data, and
+`TestMatcher.servable_from_compiled_data?/1` requires `response_script`
+and `path_template`,
 so a module compiled before it existed loads the record rather than
 serve a scripted mock's stored body. The save-time check is
 `Testing.Validations.ResponseScript`: a script over

@@ -10,9 +10,14 @@ defmodule ReactiveProxy.Testing.MockScript do
   reads:
 
     * `req`, the request the mock answers: `method`, `path`, `query`,
-      `headers` (lower-case names), `body` (what the matcher holds: the
-      body when a condition needed it, else empty), `content_type`,
-      `client_ip`, `request_id` and `timestamp` (Unix seconds);
+      `headers` (lower-case names), `body`, `content_type`, `client_ip`,
+      `request_id` and `timestamp` (Unix seconds). `body` is the decoded
+      request body: a codec reads it before serving a mock whose script
+      reads `req.body` (`reads_request_body?/1`), up to the tenant's
+      `body_match_max_bytes`. A body it did not read (over that cap, a
+      coding it cannot decode, an H2 body without a `content-length`) is
+      nil, and the metadata says `response_script_request_body: :unread`;
+      a request without a body has `""`;
     * `res`, the stored response: `status`, `headers`, `content_type`
       and `body`. An inline body is the binary already held; a file-backed
       one is read off disk only when the script reads `res.body`
@@ -76,6 +81,37 @@ defmodule ReactiveProxy.Testing.MockScript do
   def scripted?(test), do: script(test) != nil
 
   @doc """
+  Whether `test`'s script reads `req.body`, so a codec reads the request
+  body before serving it. A compiled mock bakes the answer
+  (`response_script_reads_body`, by `script_reads_request_body?/1`); a
+  test without it, an Ash record or a module compiled before the key, is
+  analysed here.
+  """
+  @spec reads_request_body?(map()) :: boolean()
+  def reads_request_body?(test) do
+    case script(test) do
+      nil ->
+        false
+
+      source ->
+        case Map.fetch(test, :response_script_reads_body) do
+          {:ok, reads?} when is_boolean(reads?) -> reads?
+          _none -> script_reads_request_body?(source)
+        end
+    end
+  end
+
+  @doc """
+  Whether the script `source` reads `req.body` (`Script.Reads`: a script
+  that passes `req` on where the analysis cannot follow reads it too).
+  """
+  @spec script_reads_request_body?(String.t() | nil) :: boolean()
+  def script_reads_request_body?(source) when is_binary(source),
+    do: String.trim(source) != "" and Reads.reads_body?(Reads.analyse(source), "req")
+
+  def script_reads_request_body?(_none), do: false
+
+  @doc """
   Applies `test`'s response script to `response`, the stored response
   `TestExecutor` built, for `request`. Without a script the response comes
   back as it was. The metadata gets `response_script: :ok | :skipped |
@@ -107,6 +143,8 @@ defmodule ReactiveProxy.Testing.MockScript do
     started = System.monotonic_time(:microsecond)
     result = Sandbox.run(source, Settings.hash(source), env, limits)
     elapsed_us = System.monotonic_time(:microsecond) - started
+
+    response = note_unread_body(response, env.req, test, tenant_id)
 
     case settle(response, result) do
       {:ok, outcome, response} ->
@@ -164,7 +202,7 @@ defmodule ReactiveProxy.Testing.MockScript do
     message = %{
       headers: headers,
       query: query(request),
-      body: request_body(Map.get(request, :body)),
+      body: request_body(request),
       content_type: Map.get(headers, "content-type"),
       path_params: path_params(test, request)
     }
@@ -211,8 +249,40 @@ defmodule ReactiveProxy.Testing.MockScript do
   defp query_value([first | _rest]), do: to_string(first)
   defp query_value(value), do: to_string(value)
 
-  defp request_body(body) when is_binary(body), do: body
-  defp request_body(_none), do: nil
+  # A request whose head declares a body the codec did not read
+  # (`BodyMatch.unavailable/1`, its `:has_body` true and the placeholder
+  # still empty) has a nil body; one without a body has "".
+  defp request_body(request) do
+    case Map.get(request, :body) do
+      body when is_binary(body) and body != "" -> body
+      _empty -> if unread_body?(request), do: nil, else: ""
+    end
+  end
+
+  defp unread_body?(request),
+    do: Map.get(request, :body_match) == :unavailable and Map.get(request, :has_body) == true
+
+  # A script that reads `req.body` and got nil says so, in the metadata the
+  # editor's preview shows and in the log: the body was over the cap or not
+  # readable, and the script answered without it.
+  defp note_unread_body(response, %{body: nil}, test, tenant_id) do
+    if reads_request_body?(test) do
+      Logger.info(
+        "[MockScript] Response script of mock #{Map.get(test, :id)} (tenant #{tenant_id}) " <>
+          "reads req.body, but the request body was not read (over body_match_max_bytes " <>
+          "or not decodable): req.body is nil"
+      )
+
+      metadata =
+        Map.put(Map.get(response, :metadata) || %{}, :response_script_request_body, :unread)
+
+      Map.put(response, :metadata, metadata)
+    else
+      response
+    end
+  end
+
+  defp note_unread_body(response, _req, _test, _tenant_id), do: response
 
   # An inline body is passed as it is: the binary is shared with the call
   # process, not copied. Only a file-backed body costs a read, so only then

@@ -54,6 +54,7 @@ defmodule ReactiveProxy.Testing.TestsCompiler do
   alias ReactiveProxy.SettingsCache
   alias ReactiveProxy.Testing.Assertions.IgnoreFields
   alias ReactiveProxy.Testing.ConditionEvaluator
+  alias ReactiveProxy.Testing.MockScript
   alias ReactiveProxy.Testing.TestHost
   alias ReactiveProxy.Testing.TestsStorage
 
@@ -1482,6 +1483,11 @@ defmodule ReactiveProxy.Testing.TestsCompiler do
       # module compiled before it was baked would serve the stored body of a
       # scripted mock, so `servable_from_compiled_data?/1` reads its presence.
       response_script: get_field(test, "response_script"),
+      # Whether the script reads `req.body`, so a codec reads the request
+      # body before serving (`MockScript.reads_request_body?/1`): analysed
+      # once here rather than on every serve.
+      response_script_reads_body:
+        MockScript.script_reads_request_body?(get_field(test, "response_script")),
       # The template path condition's pattern, for the script's
       # `req.path_params`: the baked map carries no conditions.
       path_template: PathParams.template(get_field(test, "conditions")),

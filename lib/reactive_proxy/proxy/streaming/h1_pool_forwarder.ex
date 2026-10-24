@@ -92,7 +92,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   alias ReactiveProxy.Proxy.Streaming.BodyRewrite.Unheld
   alias ReactiveProxy.Proxy.Streaming.Bridge.{H1ToH2Translator, HeaderTranslator}
 
-  alias ReactiveProxy.Testing.{AutoMockDispatch, BodyMatch, TestExecutor}
+  alias ReactiveProxy.Testing.{AutoMockDispatch, BodyMatch, MockScript, TestExecutor}
 
   @recv_timeout_default 30_000
 
@@ -2416,22 +2416,26 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     end
   end
 
-  # Take the request body off the socket for a test that asserts on it.
+  # Take the request body off the socket for a test that asserts on it, or
+  # for a mock whose response script reads `req.body`
+  # (`MockScript.reads_request_body?/1`).
   #
-  # Only reached once a test has MATCHED, so an assertion never costs the
-  # tenant anything on requests it doesn't apply to. The mock path drains
-  # this body anyway (`drain_request_body_for_mock/2`) and the forward path
-  # replays it from `:prebuffered_body`, so the bytes are read exactly once
-  # either way.
+  # Only reached once a test has MATCHED, so an assertion or a script never
+  # costs the tenant anything on requests it doesn't apply to. The mock path
+  # drains this body anyway (`drain_request_body_for_mock/2`) and the forward
+  # path replays it from `:prebuffered_body`, so the bytes are read exactly
+  # once either way.
   #
   # Returns the (possibly advanced) socket state, `parsed` carrying the raw
   # bytes for replay, the rule request carrying the DECODED body for
-  # evaluation, and whether anything was captured.
+  # evaluation, and whether anything was captured. A body that is not read
+  # leaves the request's empty placeholder, which a script reads as nil.
   defp capture_request_body_for_assertions(state, parsed, pipeline_request, test) do
     no_capture = {state, parsed, pipeline_request, :none}
+    cap = body_capture_cap(state, test)
 
     cond do
-      not SpyInjection.assertions_touch_request_body?(Map.get(test, :assertions)) ->
+      cap == nil ->
         no_capture
 
       parsed.body_mode == :none ->
@@ -2441,29 +2445,38 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
       Map.has_key?(parsed, :prebuffered_body) or Map.get(parsed, :skip_body_inspection) ->
         no_capture
 
-      not body_within_cap?(parsed, inspection_buf_cap(state)) ->
+      not body_within_cap?(parsed, cap) ->
         # Declared larger than the cap: the assertion evaluates against the
-        # empty default rather than half a payload, and the skip is visible.
-        emit_body_inspection_skipped(
-          state,
-          parsed,
-          declared_body_size(parsed),
-          :over_cap,
-          inspection_buf_cap(state)
-        )
-
+        # empty default rather than half a payload, a script reads nil, and
+        # the skip is visible.
+        emit_body_inspection_skipped(state, parsed, declared_body_size(parsed), :over_cap, cap)
         no_capture
 
       true ->
-        prebuffer_body_for_assertions(state, parsed, pipeline_request)
+        prebuffer_body_for_assertions(state, parsed, pipeline_request, cap)
     end
   end
 
-  defp prebuffer_body_for_assertions(state, parsed, pipeline_request) do
+  # The cap a matched test's body is read up to, or nil when nothing it does
+  # reads the body: `body_inspect_max_bytes` for assertions, as before, and
+  # `body_match_max_bytes` for a response script, the cap of every body read
+  # to answer a mock. Mirrors `H2HolderCodec.body_capture_cap/2`.
+  defp body_capture_cap(state, test) do
+    cond do
+      SpyInjection.assertions_touch_request_body?(Map.get(test, :assertions)) ->
+        inspection_buf_cap(state)
+
+      MockScript.reads_request_body?(test) ->
+        body_match_cap(state)
+
+      true ->
+        nil
+    end
+  end
+
+  defp prebuffer_body_for_assertions(state, parsed, pipeline_request, cap) do
     buf =
-      InspectionBuffer.allocate(
-        inspection_buf_cap(state),
-        inspection_content_encoding(parsed),
+      InspectionBuffer.allocate(cap, inspection_content_encoding(parsed),
         tenant_id: state.tenant_id
       )
 
