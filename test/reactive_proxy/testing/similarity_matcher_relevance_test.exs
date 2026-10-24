@@ -210,6 +210,22 @@ defmodule ReactiveProxy.Testing.SimilarityMatcherRelevanceTest do
       refute MapSet.member?(ids(analysis.matches ++ analysis.drift_pool), other.id)
     end
 
+    test "a port condition, stored as an integer, narrows the endpoint to that port",
+         %{tenant: tenant} do
+      mock =
+        host_path_mock(tenant, %{
+          "3" => %{"type" => "port", "operator" => "equals", "value" => 8091}
+        })
+
+      own = create_exchange(tenant, %{url: "http://localhost:8091/v1/forecast"})
+      other_port = create_exchange(tenant, %{url: "http://localhost:9000/v1/forecast"})
+
+      analysis = analyze(tenant, mock)
+
+      assert MapSet.member?(ids(analysis.matches), own.id)
+      refute MapSet.member?(ids(analysis.matches ++ analysis.drift_pool), other_port.id)
+    end
+
     test "a path-only mock matches that path on any host", %{tenant: tenant} do
       mock =
         mock_map(tenant, %{

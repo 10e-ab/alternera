@@ -435,8 +435,15 @@ defmodule ReactiveProxy.Testing.SimilarityMatcher do
       not String.contains?(pattern, ["*", "{", "?"])
   end
 
+  # The condition's pattern as text. A port condition stores its value as an
+  # integer (`%{"type" => "port", "value" => 8091}`), and an empty "pattern"
+  # must not hide a filled "value".
   defp endpoint_pattern(condition) do
-    String.trim(condition["pattern"] || condition["value"] || "")
+    Enum.find_value([condition["pattern"], condition["value"]], "", fn
+      value when is_binary(value) -> if String.trim(value) != "", do: String.trim(value)
+      value when is_integer(value) -> Integer.to_string(value)
+      _ -> nil
+    end)
   end
 
   # The normalized URL never carries a default port, but stored exchange URLs
