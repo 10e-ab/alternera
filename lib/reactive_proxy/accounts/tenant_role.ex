@@ -40,7 +40,11 @@ defmodule ReactiveProxy.Accounts.TenantRole do
   def tenant_admin(user, tenant_id, nil) do
     case UserTenantMembership.by_user_and_tenant(user.id, tenant_id, actor: user) do
       {:ok, [membership | _]} ->
-        {:ok, membership.role == :tenant_admin and not membership.disabled}
+        # The same rule the list branch applies; the read already narrowed to
+        # this user and tenant, so only the `disabled` flag decides here.
+        {:ok,
+         EffectiveRole.enabled_membership?(membership, user.id, tenant_id) and
+           membership.role == :tenant_admin}
 
       {:ok, []} ->
         {:ok, false}
