@@ -49,6 +49,7 @@ defmodule ReactiveProxy.Testing.SimilarityMatcher do
   require Ash.Query
   import Ash.Expr
 
+  alias ReactiveProxy.HostPattern
   alias ReactiveProxy.RegexCache
   alias ReactiveProxy.Testing.ResponseComparability, as: Comparability
 
@@ -56,7 +57,8 @@ defmodule ReactiveProxy.Testing.SimilarityMatcher do
     ConditionEvaluator,
     EndpointTemplate,
     RequestIdentity,
-    ResponseDiffer
+    ResponseDiffer,
+    TestMatcher
   }
 
   @default_threshold 0.7
@@ -141,7 +143,11 @@ defmodule ReactiveProxy.Testing.SimilarityMatcher do
     * `:drift_pool` - exchanges that are evidence of endpoint drift but never
       update sources: template-only matches (sibling ids, reason
       `:template_only`) and relevance-gate failures (reasons `:conditions`,
-      `:query_values`, `:body`, `:unknown_body`).
+      `:query_values`, `:body`, `:unknown_body`). Each entry's `:via` says why
+      it is this endpoint's traffic: `:url` (the mock's literal URL),
+      `:url_template` (a sibling of it), `:url_condition` (the mock's url
+      pattern) or `:host_path` (the mock's host and path conditions). A mock
+      with none of those has no endpoint and an empty drift pool.
     * `:status_counts` - how many identity-matching exchanges came back with
       each status code, across *all* classes. This is the honest denominator
       for "this mock records 200, but 14 of 60 matching exchanges returned
@@ -158,7 +164,7 @@ defmodule ReactiveProxy.Testing.SimilarityMatcher do
     weights = Keyword.get(opts, :weights, @default_weights)
 
     test_method = get_test_method_from_conditions(test)
-    strategy = matching_strategy(get_test_url_condition(test))
+    strategy = matching_strategy(get_test_url_condition(test), endpoint_definition(test))
     like_variants = pool_like_variants(strategy)
 
     Logger.info(
@@ -182,21 +188,32 @@ defmodule ReactiveProxy.Testing.SimilarityMatcher do
   # -- Matching strategy -------------------------------------------------------
 
   # How the mock's own URL definition classifies pool exchanges:
-  #   :none                            - no usable url condition; the score is
-  #                                      the filter (URL-less mocks).
+  #   :none                            - no url, host or path condition: the
+  #                                      score is the filter, and there is no
+  #                                      endpoint to call drift evidence from.
   #   {:literal, normalized, template} - literal URL; exact match = identity,
   #                                      template match = drift evidence.
   #   {:condition, condition}          - wildcard/regex/... url condition;
   #                                      matching delegates to ConditionEvaluator.
-  defp matching_strategy(nil), do: :none
+  #   {:endpoint, endpoint}            - no url condition, but a Host field
+  #                                      (`host_pattern`) and/or path and port
+  #                                      conditions (the editor's split form):
+  #                                      they define the endpoint, matched as
+  #                                      serving matches them. Without this such
+  #                                      a mock fell to `:none`, scored every
+  #                                      exchange 1.0 on path (its URL pattern
+  #                                      is "*"), and took any unrelated traffic
+  #                                      as drift.
+  defp matching_strategy(nil, %{host_pattern: nil, conditions: []}), do: :none
+  defp matching_strategy(nil, endpoint), do: {:endpoint, endpoint}
 
-  defp matching_strategy(condition) do
+  defp matching_strategy(condition, endpoint) do
     pattern = String.trim(condition["pattern"] || "")
     operator = Map.get(condition, "operator", "equals")
 
     cond do
       pattern == "" ->
-        :none
+        matching_strategy(nil, endpoint)
 
       operator in @pattern_operators ->
         {:condition, condition}
@@ -207,13 +224,25 @@ defmodule ReactiveProxy.Testing.SimilarityMatcher do
     end
   end
 
-  defp strategy_label(:none), do: "score only (no url condition)"
+  defp strategy_label(:none), do: "score only (no url, host or path condition)"
+
+  defp strategy_label({:endpoint, %{host_pattern: host_pattern, conditions: conditions}}),
+    do:
+      "host #{inspect(host_pattern || "any")}, " <>
+        Enum.map_join(
+          conditions,
+          ", ",
+          &"#{&1["type"]} #{&1["operator"]} #{inspect(&1["pattern"])}"
+        )
+
   defp strategy_label({:literal, normalized, _template}), do: "URL #{inspect(normalized)}"
 
   defp strategy_label({:condition, condition}),
     do: "url condition #{inspect(condition["operator"])} #{inspect(condition["pattern"])}"
 
   defp pool_like_variants(:none), do: []
+
+  defp pool_like_variants({:endpoint, endpoint}), do: endpoint_like_variants(endpoint)
 
   defp pool_like_variants({:literal, normalized, template}) do
     prefix = if template, do: EndpointTemplate.db_prefix(template), else: normalized
@@ -345,6 +374,71 @@ defmodule ReactiveProxy.Testing.SimilarityMatcher do
     Ash.Query.filter(query, expr(like(url, ^p1) or like(url, ^p2)))
   end
 
+  defp apply_url_prefix_filter(query, patterns) do
+    Ash.Query.filter(query, expr(fragment("? LIKE ANY(?)", url, ^patterns)))
+  end
+
+  # DB-side narrowing for a host/path mock, over-inclusive like the rest: an
+  # exact host gives every scheme and port spelling of that host, a
+  # `*.example.com` host every host below it; without a host, a literal path
+  # gives a contains-match on it; anything else (a regex host, a pattern
+  # path) leaves the pool unnarrowed for Elixir to filter.
+  defp endpoint_like_variants(%{host_pattern: host_pattern, conditions: conditions}) do
+    path =
+      Enum.find_value(conditions, fn condition ->
+        if condition["type"] == "path" and literal_endpoint_pattern?(condition),
+          do: endpoint_pattern(condition)
+      end)
+
+    case host_like_heads(host_pattern || legacy_host(conditions)) do
+      [_ | _] = heads ->
+        for head <- heads, sep <- ["/", ":", "?"], do: head <> escape_like(sep) <> "%"
+
+      [] when is_binary(path) ->
+        ["%" <> escape_like(path) <> "%"]
+
+      [] ->
+        []
+    end
+  end
+
+  defp host_like_heads(nil), do: []
+
+  defp host_like_heads(pattern) do
+    case HostPattern.parse(pattern) do
+      {:ok, {:exact, host, _port}} ->
+        for scheme <- ["http", "https"], do: escape_like("#{scheme}://#{host}")
+
+      {:ok, {:suffix, suffix, _port}} ->
+        for scheme <- ["http", "https"],
+            do: escape_like("#{scheme}://") <> "%" <> escape_like(".#{suffix}")
+
+      _ ->
+        []
+    end
+  end
+
+  # A host condition from before the Host field (`NoHostConditions` refuses
+  # new ones), read as an exact host when its operator allows.
+  defp legacy_host(conditions) do
+    Enum.find_value(conditions, fn condition ->
+      if condition["type"] == "host" and literal_endpoint_pattern?(condition),
+        do: endpoint_pattern(condition)
+    end)
+  end
+
+  defp literal_endpoint_pattern?(condition) do
+    pattern = endpoint_pattern(condition)
+    operator = Map.get(condition, "operator", "equals")
+
+    pattern != "" and operator in ["equals", "starts_with", "equals_with_query"] and
+      not String.contains?(pattern, ["*", "{", "?"])
+  end
+
+  defp endpoint_pattern(condition) do
+    String.trim(condition["pattern"] || condition["value"] || "")
+  end
+
   # The normalized URL never carries a default port, but stored exchange URLs
   # might ("https://host:443/path"), so match both spellings.
   defp url_prefix_variants(test_url_without_query) do
@@ -451,8 +545,18 @@ defmodule ReactiveProxy.Testing.SimilarityMatcher do
       |> sample_with_recency_bias(limit)
       |> Enum.sort_by(fn %{score: score} -> score end, :desc)
 
+    # Every drift entry says how it joined this endpoint's traffic (`via`), so
+    # the review can show why the sample is evidence. A score-only mock has no
+    # endpoint at all: a gate failure there is just other traffic, never drift.
     drift_pool =
-      Enum.map(template_drift, &%{exchange: &1, reason: :template_only}) ++ gate_failures
+      case strategy do
+        :none ->
+          []
+
+        _ ->
+          Enum.map(template_drift, &%{exchange: &1, reason: :template_only, via: :url_template}) ++
+            Enum.map(gate_failures, &Map.put(&1, :via, pool_via(strategy)))
+      end
 
     %{
       matches: matches,
@@ -491,7 +595,20 @@ defmodule ReactiveProxy.Testing.SimilarityMatcher do
     {Enum.filter(exchanges, &url_condition_matches?(condition, &1)), []}
   end
 
-  # Per-exchange matching for wildcard/regex url conditions delegates to the
+  defp classify_exchanges(
+         exchanges,
+         {:endpoint, %{host_pattern: host_pattern, conditions: conditions}}
+       ) do
+    {Enum.filter(exchanges, fn exchange ->
+       request = RequestIdentity.build_request(exchange, fn -> nil end)
+
+       TestMatcher.host_pattern_matches?(host_pattern, request) and
+         Enum.all?(conditions, &ConditionEvaluator.condition_matches?(&1, request))
+     end), []}
+  end
+
+  # Per-exchange matching for wildcard/regex url conditions (and the host and
+  # path conditions of an `{:endpoint, _}` mock) delegates to the
   # serving-time evaluator — literal equality on a pattern can never match
   # (the historical zero-coverage defect for such mocks).
   defp url_condition_matches?(condition, exchange) do
@@ -768,6 +885,38 @@ defmodule ReactiveProxy.Testing.SimilarityMatcher do
   end
 
   defp get_test_url_condition(_test), do: nil
+
+  # What defines the endpoint of a mock that has no url condition: its Host
+  # field and its enabled path and port conditions (and a legacy host
+  # condition, from before the Host field).
+  defp endpoint_definition(test) do
+    conditions =
+      case Map.get(test, :conditions) do
+        conditions when is_map(conditions) ->
+          conditions
+          |> Map.values()
+          |> Enum.filter(fn condition ->
+            is_map(condition) and condition["type"] in ["host", "path", "port"] and
+              Map.get(condition, "enabled", true) and endpoint_pattern(condition) != ""
+          end)
+
+        _ ->
+          []
+      end
+
+    host_pattern =
+      case Map.get(test, :host_pattern) do
+        pattern when is_binary(pattern) and pattern != "" -> pattern
+        _ -> nil
+      end
+
+    %{host_pattern: host_pattern, conditions: conditions}
+  end
+
+  # How an identity-pool exchange came to be this endpoint's traffic.
+  defp pool_via({:literal, _normalized, _template}), do: :url
+  defp pool_via({:condition, _condition}), do: :url_condition
+  defp pool_via({:endpoint, _endpoint}), do: :host_path
 
   # Extract method from test conditions
   defp get_test_method_from_conditions(%{conditions: conditions}) when is_map(conditions) do

@@ -1825,6 +1825,24 @@
               &middot; {body_identity_label(match["body_identity"])}
             </span>
           </.callout>
+          <%!-- The drift-finding counterpart: why its representative sample
+               counts as this mock's endpoint, and what about it differs.
+               Hidden for findings recorded before the endpoint was stored. --%>
+          <% drift_pairing = drift_match(@diff_candidate) %>
+          <.callout
+            :if={drift_pairing}
+            id="drift-match-explanation"
+            kind={:info}
+            size={:sm}
+            icon={nil}
+          >
+            <span class="font-semibold">Same endpoint:</span>
+            <span class="font-mono break-all">{drift_pairing.endpoint}</span>
+            <span :if={drift_pairing.via}>&middot; {drift_pairing.via}</span>
+            <span :if={drift_pairing.differs_in}>
+              &middot; differs in: {drift_pairing.differs_in}
+            </span>
+          </.callout>
           <%!-- Paths whose values also differ between live responses: the diff
                below flags them, but they are churn, not drift. Each chip is the
                same per-path ignore shortcut as the input in the body section;

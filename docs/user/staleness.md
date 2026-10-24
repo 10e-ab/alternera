@@ -179,6 +179,10 @@ host and port with the same number of path segments, so a sub-resource
 such as `/person/1/addresses` matches nothing; the query string is not
 compared. Only a mock whose URL condition is a literal URL gets a
 template; a wildcard or regex URL feeds drift from gate failures alone.
+A mock with no URL condition is matched on its **Host** field and its
+path and port conditions instead: only traffic to that host and path is
+its endpoint. A mock with none of these has no endpoint to speak of and
+gets no drift finding.
 Traffic that matches the template but is not this mock's request —
 sibling ids, or exchanges that failed the relevance gate — feeds the
 **body drift** finding only. It is never offered as an update, however
@@ -210,7 +214,10 @@ automated scan runs at all, which is how findings normally arrive.
 The finding offers **Dismiss** and **Ignore this path** per path. Below
 the paths it shows one **Representative response** — the newest sample
 carrying the top added path — with that response's diff against the mock,
-a note saying which identity check it failed (a different URL on the same
+a **Same endpoint** line saying why the sample counts as this mock's
+traffic (its URL without the query, and whether it matched the mock's URL,
+the same URL shape, the mock's URL pattern, or its host and path), a note
+saying which identity check it failed (a different URL on the same
 template, unmet conditions, other query values, another request body),
 and, when the body is still available, **Update mock from this response**
 behind a confirmation, because the response answered a different request.

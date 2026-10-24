@@ -6500,11 +6500,29 @@ changed JSON payload; `ResponseDiffer` gives such a candidate the
 constant diff summary `body_not_compared`, and the header change carries
 the evidence.
 
+What counts as the test's endpoint comes from its definition, in this
+order. A literal url condition is the endpoint, and traffic on the same
+`EndpointTemplate` (sibling ids) is drift evidence; a wildcard, regex or
+other url pattern is matched through `ConditionEvaluator`. A test with no
+url condition but a Host field (`host_pattern`) or path or port conditions,
+the editor's split form, is matched on those, the host through
+`TestMatcher.host_pattern_matches?/2` as serving matches it (a legacy host
+condition is still read). A test with none of these is scored against any
+traffic and has no endpoint, so it gets no drift evidence: before the
+split form was read, such a test's URL pattern was `"*"`, every exchange
+scored 1.0 on path, and unrelated traffic through the proxy became its
+"drift". Each drift-pool entry carries `:via` (`:url`, `:url_template`,
+`:url_condition` or `:host_path`), and the finding stores it with the
+sample's URL without its query (`representative_via`,
+`representative_endpoint`) beside `representative_reason`, for the review
+to say why the sample is this endpoint's traffic.
+
 The exchanges a check reads are bounded twice. `SimilarityMatcher` fetches
-a pool of at most 1000 exchanges for a test that has a URL to narrow on,
-and the relevance gate below evaluates at most 100 of those that scored
-above the threshold and share the test's status class, the two newest
-plus a random draw from the rest.
+a pool of at most 1000 exchanges for a test that has a URL, Host field or
+literal path to narrow on (a `LIKE` on the URL, matched for real in
+Elixir), and the relevance gate below evaluates at most 100 of those that
+scored above the threshold and share the test's status class, the two
+newest plus a random draw from the rest.
 
 Three rules then decide what is reported. A live response is *comparable* only
 when it answered the same request: the test's own conditions must accept

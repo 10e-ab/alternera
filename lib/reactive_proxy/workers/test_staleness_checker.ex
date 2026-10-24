@@ -104,6 +104,10 @@ defmodule ReactiveProxy.Workers.TestStalenessChecker do
   # Of those, this many slots always go to the newest evidence.
   @drift_newest_bias_slots 2
 
+  # What a drift finding records about its representative sample; kept on
+  # every refresh, since the finding keeps that exchange.
+  @representative_keys ~w(representative_reason representative_via representative_endpoint)
+
   # Fallbacks for the per-tenant staleness_* settings, used only when no
   # tenant record is available (e.g. tenant load failure on the per-test path).
   # These mirror the attribute defaults on Accounts.Tenant.
@@ -733,11 +737,13 @@ defmodule ReactiveProxy.Workers.TestStalenessChecker do
   # The evidence grows between runs, so the counts on an open finding are kept
   # current rather than frozen at first detection - "1 of 60" and "55 of 60" ask
   # for very different answers. Shared by the status and body-drift findings.
-  defp carry_representative_reason(summary, existing) do
-    case Map.get(existing.diff_summary || %{}, "representative_reason") do
-      reason when is_binary(reason) -> Map.put(summary, "representative_reason", reason)
-      _ -> summary
-    end
+  defp carry_representative(summary, existing) do
+    kept =
+      (existing.diff_summary || %{})
+      |> Map.take(@representative_keys)
+      |> Map.filter(fn {_key, value} -> is_binary(value) end)
+
+    Map.merge(summary, kept)
   end
 
   defp refresh_finding(candidate, tenant_id, summary) do
@@ -847,7 +853,7 @@ defmodule ReactiveProxy.Workers.TestStalenessChecker do
           |> Enum.flat_map(fn %{exchange: exchange} = entry ->
             case decoded_response_body(exchange) do
               nil -> []
-              json -> [{exchange, json, Map.get(entry, :reason)}]
+              json -> [{exchange, json, entry}]
             end
           end)
 
@@ -909,9 +915,9 @@ defmodule ReactiveProxy.Workers.TestStalenessChecker do
 
         existing ->
           # The pending finding keeps its own `exchange_id`, so its recorded
-          # `representative_reason` describes THAT exchange and must survive a
+          # `representative_*` keys describe THAT exchange and must survive a
           # refresh — the recomputed summary has no reason of its own.
-          refresh_finding(existing, tenant_id, carry_representative_reason(summary, existing))
+          refresh_finding(existing, tenant_id, carry_representative(summary, existing))
           0
       end
     end
@@ -920,13 +926,20 @@ defmodule ReactiveProxy.Workers.TestStalenessChecker do
   defp sample_jsons(samples), do: Enum.map(samples, &elem(&1, 1))
 
   defp create_drift_finding(test, tenant_id, samples, added, summary) do
-    {exchange, reason} = representative_drift_exchange(samples, added)
+    {exchange, entry} = representative_drift_exchange(samples, added)
 
-    # Why this sample was drift evidence rather than an update source. The
-    # review modal shows it verbatim next to the "update the mock from this
+    # Why this sample was drift evidence rather than an update source, and why
+    # it is this endpoint's traffic at all. The review modal shows them as the
+    # drift finding's "paired on" line, next to the "update the mock from this
     # response" override, so the operator can see WHICH part of the request
-    # identity did not match before repointing the mock at it.
-    summary = Map.put(summary, "representative_reason", to_string(reason || "unknown"))
+    # identity did not match before repointing the mock at it. The endpoint
+    # is the URL without its query, which may carry values.
+    summary =
+      Map.merge(summary, %{
+        "representative_reason" => to_string(Map.get(entry, :reason) || "unknown"),
+        "representative_via" => to_string(Map.get(entry, :via) || "unknown"),
+        "representative_endpoint" => endpoint_of(exchange.url)
+      })
 
     params = %{
       tenant_id: tenant_id,
@@ -958,12 +971,13 @@ defmodule ReactiveProxy.Workers.TestStalenessChecker do
 
   # The newest sampled exchange exhibiting the top added path; the newest
   # sample when only removals are reported (data-model.md). Returns the
-  # exchange with the gate reason that made it drift evidence.
+  # exchange with its drift-pool entry: the gate reason that made it drift
+  # evidence and how it joined the endpoint's traffic (`:via`).
   defp representative_drift_exchange(samples, added) do
     by_newest =
       Enum.sort_by(
         samples,
-        fn {exchange, _json, _reason} -> exchange.created_at end,
+        fn {exchange, _json, _entry} -> exchange.created_at end,
         {:desc, DateTime}
       )
 
@@ -973,14 +987,27 @@ defmodule ReactiveProxy.Workers.TestStalenessChecker do
           hd(by_newest)
 
         top_path ->
-          Enum.find(by_newest, hd(by_newest), fn {_exchange, json, _reason} ->
+          Enum.find(by_newest, hd(by_newest), fn {_exchange, json, _entry} ->
             MapSet.member?(BodyPaths.extract_paths(json), top_path)
           end)
       end
 
-    {exchange, _json, reason} = chosen
-    {exchange, reason}
+    {exchange, _json, entry} = chosen
+    {exchange, entry}
   end
+
+  defp endpoint_of(url) when is_binary(url) do
+    uri = URI.parse(url)
+
+    port =
+      if is_integer(uri.port) and uri.port != URI.default_port(uri.scheme || ""),
+        do: ":#{uri.port}",
+        else: ""
+
+    "#{uri.scheme}://#{uri.host}#{port}#{uri.path}"
+  end
+
+  defp endpoint_of(_url), do: "unknown"
 
   defp top_added_path(added) when added == %{}, do: nil
 

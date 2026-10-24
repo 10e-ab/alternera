@@ -104,6 +104,154 @@ defmodule ReactiveProxy.Testing.SimilarityMatcherRelevanceTest do
     end
   end
 
+  describe "host and path condition mocks" do
+    # The editor's split form: no url condition, the endpoint is the Host
+    # field and a path condition. These used to fall back to score-only
+    # matching, where every exchange scored 1.0 on path and any other traffic
+    # became drift.
+    defp host_path_mock(tenant, extra \\ %{}) do
+      mock_map(tenant, %{
+        host_pattern: "localhost",
+        conditions:
+          Map.merge(
+            %{
+              "0" => %{"type" => "method", "operator" => "equals", "value" => "GET"},
+              "2" => %{"type" => "path", "operator" => "equals", "pattern" => "/v1/forecast"}
+            },
+            extra
+          )
+      })
+    end
+
+    defp ids(entries), do: MapSet.new(entries, fn %{exchange: e} -> e.id end)
+
+    test "only the mock's host and path are its traffic; unrelated URLs are neither match nor drift",
+         %{tenant: tenant} do
+      own = create_exchange(tenant, %{url: "http://localhost:8091/v1/forecast?latitude=1"})
+
+      other =
+        create_exchange(tenant, %{url: "https://cdn.jsdelivr.net/npm/lodash@4.17.21/package.json"})
+
+      other_path = create_exchange(tenant, %{url: "http://localhost:8091/v1/archive"})
+
+      analysis = analyze(tenant, host_path_mock(tenant))
+
+      assert MapSet.member?(ids(analysis.matches), own.id)
+      refute MapSet.member?(ids(analysis.matches), other.id)
+
+      for e <- [other, other_path] do
+        refute MapSet.member?(ids(analysis.drift_pool), e.id)
+      end
+    end
+
+    test "same-endpoint traffic that fails another condition is drift, tagged :host_path",
+         %{tenant: tenant} do
+      mock =
+        host_path_mock(tenant, %{
+          "3" => %{
+            "type" => "header",
+            "operator" => "equals",
+            "header" => "x-tenant",
+            "key" => "x-tenant",
+            "name" => "x-tenant",
+            "value" => "acme",
+            "pattern" => "acme"
+          }
+        })
+
+      sibling = create_exchange(tenant, %{url: "http://localhost:8091/v1/forecast"})
+      create_exchange(tenant, %{url: "https://cdn.jsdelivr.net/npm/lodash@4.17.21/package.json"})
+
+      analysis = analyze(tenant, mock)
+
+      assert [%{exchange: %{id: id}, via: :host_path, reason: :conditions}] = analysis.drift_pool
+      assert id == sibling.id
+    end
+
+    test "a *.example.com Host field takes every host below it, and no other",
+         %{tenant: tenant} do
+      mock =
+        mock_map(tenant, %{
+          host_pattern: "*.open-meteo.com",
+          conditions: %{
+            "0" => %{"type" => "method", "operator" => "equals", "value" => "GET"},
+            "1" => %{"type" => "path", "operator" => "equals", "pattern" => "/v1/forecast"}
+          }
+        })
+
+      own = create_exchange(tenant, %{url: "https://api.open-meteo.com/v1/forecast"})
+      other = create_exchange(tenant, %{url: "https://open-meteo.example.org/v1/forecast"})
+
+      analysis = analyze(tenant, mock)
+
+      assert MapSet.member?(ids(analysis.matches), own.id)
+      refute MapSet.member?(ids(analysis.matches ++ analysis.drift_pool), other.id)
+    end
+
+    test "a legacy host condition, from before the Host field, still defines the endpoint",
+         %{tenant: tenant} do
+      mock =
+        mock_map(tenant, %{
+          conditions: %{
+            "0" => %{"type" => "method", "operator" => "equals", "value" => "GET"},
+            "1" => %{"type" => "host", "operator" => "equals", "pattern" => "localhost"},
+            "2" => %{"type" => "path", "operator" => "equals", "pattern" => "/v1/forecast"}
+          }
+        })
+
+      own = create_exchange(tenant, %{url: "http://localhost:8091/v1/forecast"})
+
+      other =
+        create_exchange(tenant, %{url: "https://cdn.jsdelivr.net/npm/lodash@4.17.21/package.json"})
+
+      analysis = analyze(tenant, mock)
+
+      assert MapSet.member?(ids(analysis.matches), own.id)
+      refute MapSet.member?(ids(analysis.matches ++ analysis.drift_pool), other.id)
+    end
+
+    test "a path-only mock matches that path on any host", %{tenant: tenant} do
+      mock =
+        mock_map(tenant, %{
+          conditions: %{
+            "0" => %{"type" => "method", "operator" => "equals", "value" => "GET"},
+            "1" => %{"type" => "path", "operator" => "equals", "pattern" => "/v1/forecast"}
+          }
+        })
+
+      own = create_exchange(tenant, %{url: "https://api.open-meteo.com/v1/forecast"})
+      other = create_exchange(tenant, %{url: "https://api.open-meteo.com/v1/archive"})
+
+      analysis = analyze(tenant, mock)
+
+      assert MapSet.member?(ids(analysis.matches), own.id)
+      refute MapSet.member?(ids(analysis.matches ++ analysis.drift_pool), other.id)
+    end
+
+    test "a mock with no url, host or path condition has no endpoint and no drift",
+         %{tenant: tenant} do
+      mock =
+        mock_map(tenant, %{
+          conditions: %{
+            "0" => %{"type" => "method", "operator" => "equals", "value" => "GET"},
+            "1" => %{
+              "type" => "header",
+              "operator" => "equals",
+              "header" => "x-tenant",
+              "key" => "x-tenant",
+              "name" => "x-tenant",
+              "value" => "acme",
+              "pattern" => "acme"
+            }
+          }
+        })
+
+      create_exchange(tenant, %{url: "https://cdn.jsdelivr.net/npm/lodash@4.17.21/package.json"})
+
+      assert analyze(tenant, mock).drift_pool == []
+    end
+  end
+
   describe "template widening and classification (§2)" do
     test "exact-URL exchanges classify as identity matches, siblings as drift", %{tenant: tenant} do
       mock = mock_map(tenant, %{})

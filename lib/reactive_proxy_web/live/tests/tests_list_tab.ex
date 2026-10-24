@@ -7364,22 +7364,64 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
     end
   end
 
+  # The `SimilarityMatcher` drift-pool reasons, each as {what differs from
+  # this mock's identity, the sentence the sample caveat uses}. One table so
+  # the "differs in" line and the caveat cannot drift apart.
+  @drift_reasons %{
+    "template_only" => {"URL", "a different URL matching the same endpoint template"},
+    "conditions" =>
+      {"match conditions", "a request that does not satisfy this mock's match conditions"},
+    "query_values" =>
+      {"query parameter values", "a request with different query parameter values"},
+    "body" => {"request body", "a request with a different request body"},
+    "unknown_body" =>
+      {"request body (could not be read)",
+       "a request whose body could not be read for comparison"}
+  }
+
   @doc false
   # Plain-English rendering of the relevance-gate reason recorded on the
-  # finding. These are the `SimilarityMatcher` drift-pool reasons.
-  def drift_reason_label("template_only"),
-    do: "a different URL matching the same endpoint template"
+  # finding.
+  def drift_reason_label(reason) do
+    case Map.fetch(@drift_reasons, reason) do
+      {:ok, {_differs_in, label}} -> label
+      :error -> "a request that did not match this mock's identity"
+    end
+  end
 
-  def drift_reason_label("conditions"),
-    do: "a request that does not satisfy this mock's match conditions"
+  @doc false
+  # The same reason as the part of the identity that differs, for the
+  # "Same endpoint" line; nil for a reason this table does not know.
+  def drift_reason_differs_in(reason) do
+    case Map.fetch(@drift_reasons, reason) do
+      {:ok, {differs_in, _label}} -> differs_in
+      :error -> nil
+    end
+  end
 
-  def drift_reason_label("query_values"), do: "a request with different query parameter values"
-  def drift_reason_label("body"), do: "a request with a different request body"
+  @doc false
+  # Why the drift finding's representative sample counts as this mock's
+  # endpoint, as the staleness run recorded it. Read off the candidate like
+  # `candidate_match/1`. nil for findings recorded before the endpoint was
+  # stored, so the line is hidden rather than half-empty.
+  def drift_match(%{diff_summary: %{"representative_endpoint" => endpoint} = summary})
+      when is_binary(endpoint) and endpoint != "" do
+    %{
+      endpoint: endpoint,
+      via: drift_via_label(Map.get(summary, "representative_via")),
+      differs_in: drift_reason_differs_in(Map.get(summary, "representative_reason"))
+    }
+  end
 
-  def drift_reason_label("unknown_body"),
-    do: "a request whose body could not be read for comparison"
+  def drift_match(_), do: nil
 
-  def drift_reason_label(_), do: "a request that did not match this mock's identity"
+  @doc false
+  # How the sample joined this endpoint's traffic (`representative_via`).
+  def drift_via_label("url"), do: "has this mock's exact URL"
+  def drift_via_label("url_template"), do: "same URL shape as this mock's URL"
+  def drift_via_label("url_condition"), do: "matches this mock's URL pattern"
+  def drift_via_label("host_path"), do: "matches this mock's host and path"
+  def drift_via_label(_), do: nil
 
   @doc false
   # Added/removed paths off a drift summary, most frequent first, as

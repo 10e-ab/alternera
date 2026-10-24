@@ -768,6 +768,64 @@ defmodule ReactiveProxy.Workers.TestStalenessCheckerTest do
       # The review modal names this next to the "update from this response"
       # override, so the operator can see what they are overriding.
       assert finding.diff_summary["representative_reason"] == "template_only"
+      # And why it is this endpoint's traffic at all: the sibling URL, without
+      # its query, and that it shares the mock's URL shape.
+      assert finding.diff_summary["representative_via"] == "url_template"
+
+      assert finding.diff_summary["representative_endpoint"] ==
+               "https://api.example.com/users/456"
+    end
+
+    test "a host and path mock takes drift only from its own host and path, and says so",
+         %{tenant: tenant} do
+      mock =
+        create_mock_test(tenant, %{
+          response_text_body: ~s({"latitude":1,"longitude":2}),
+          host_pattern: "localhost",
+          conditions: %{
+            "0" => %{"type" => "method", "operator" => "equals", "value" => "GET"},
+            "2" => %{"type" => "path", "operator" => "equals", "pattern" => "/v1/forecast"},
+            "3" => %{
+              "type" => "query",
+              "operator" => "equals",
+              "name" => "city",
+              "value" => "lund"
+            }
+          }
+        })
+
+      # Unrelated traffic through the same proxy, which used to be the
+      # whole drift pool of a mock like this.
+      for _ <- 1..5 do
+        create_exchange(tenant, %{
+          url: "https://cdn.jsdelivr.net/npm/lodash@4.17.21/package.json",
+          response_text_body: ~s({"name":"lodash","version":"4.17.21"}),
+          requested_at: DateTime.utc_now()
+        })
+      end
+
+      assert {:ok, _} = run_check(tenant, mock)
+      assert drift_findings(tenant, mock) == []
+
+      # The same endpoint, another city: that is drift evidence.
+      for _ <- 1..3 do
+        create_exchange(tenant, %{
+          url: "http://localhost:8091/v1/forecast?city=malmo",
+          request_headers: %{"host" => "localhost:8091"},
+          query_params: %{"city" => "malmo"},
+          response_text_body: ~s({"latitude":1,"longitude":2,"elevation":3}),
+          requested_at: DateTime.utc_now()
+        })
+      end
+
+      assert {:ok, _} = run_check(tenant, mock)
+      assert [finding] = drift_findings(tenant, mock)
+      assert finding.diff_summary["representative_via"] == "host_path"
+
+      assert finding.diff_summary["representative_endpoint"] ==
+               "http://localhost:8091/v1/forecast"
+
+      assert Map.has_key?(finding.diff_summary["paths_added"], "$.elevation")
     end
 
     test "a refresh keeps the representative reason, which describes the stored exchange",
@@ -799,6 +857,7 @@ defmodule ReactiveProxy.Workers.TestStalenessCheckerTest do
       assert refreshed.id == finding.id
       assert refreshed.exchange_id == finding.exchange_id
       assert refreshed.diff_summary["representative_reason"] == "template_only"
+      assert refreshed.diff_summary["representative_via"] == "url_template"
     end
 
     test "a cross-class sibling response never feeds the drift finding, even when a rule allows the status change",
