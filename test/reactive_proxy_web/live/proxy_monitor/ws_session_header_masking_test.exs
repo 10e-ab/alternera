@@ -66,6 +66,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WsSessionHeaderMaskingTest do
 
   test "the Sessions tab masks the expanded session", %{conn: conn, session: session} do
     {:ok, view, _html} = live(conn, "/monitor?monitor_tab=websocket")
+    render_async(view, 5_000)
 
     view
     |> element("[phx-click=toggle_expand][phx-value-id='#{session.id}']")
@@ -76,6 +77,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WsSessionHeaderMaskingTest do
 
   test "the Sessions tab's row tooltip does not carry a masked param", %{conn: conn} do
     {:ok, view, _html} = live(conn, "/monitor?monitor_tab=websocket")
+    render_async(view, 5_000)
 
     html = render(view)
     assert html =~ "app.example.test/sock"
@@ -126,6 +128,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WsSessionHeaderMaskingTest do
       |> Ash.create!(authorize?: false, tenant: tenant.id)
 
     {:ok, view, _html} = live(conn, "/monitor?monitor_tab=websocket_messages")
+    render_async(view, 5_000)
 
     view
     |> element("[phx-click=toggle_expand][phx-value-id='#{message.id}']")

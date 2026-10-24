@@ -84,6 +84,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.SslErrorsExtractAccessTest do
     {:ok, view, _html} =
       live(log_in_user(conn, user), "/monitor?monitor_tab=ssl_errors&time_range=60")
 
+    render_async(view, 5_000)
+
     row = "#ssl-errors-tab [data-row-id='#{error.id}']"
     assert_eventually(fn -> assert has_element?(view, row) end)
 

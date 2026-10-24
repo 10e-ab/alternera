@@ -80,7 +80,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTabCustomRangeTest do
     create_connection(tenant, "inwindow.example.test", hours_ago(5))
     create_connection(tenant, "afterwindow.example.test", hours_ago(1))
 
-    {:ok, _view, html} = live(conn, custom_range_url(hours_ago(6), hours_ago(4), "UTC"))
+    {:ok, view, _html} = live(conn, custom_range_url(hours_ago(6), hours_ago(4), "UTC"))
+    html = render_async(view, 5_000)
 
     assert html =~ "inwindow.example.test"
     refute html =~ "afterwindow.example.test"
@@ -93,7 +94,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTabCustomRangeTest do
     create_connection(tenant, "inwindow.example.test", hours_ago(5))
     create_connection(tenant, "afterwindow.example.test", hours_ago(1))
 
-    {:ok, _view, html} = live(conn, custom_range_url(hours_ago(6), hours_ago(4), timezone))
+    {:ok, view, _html} = live(conn, custom_range_url(hours_ago(6), hours_ago(4), timezone))
+    html = render_async(view, 5_000)
 
     assert html =~ "inwindow.example.test"
     refute html =~ "afterwindow.example.test"
@@ -104,7 +106,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTabCustomRangeTest do
 
     create_connection(tenant, "recent.example.test", hours_ago(1))
 
-    {:ok, _view, html} = live(conn, custom_range_url(hours_ago(2), DateTime.utc_now(), "UTC"))
+    {:ok, view, _html} = live(conn, custom_range_url(hours_ago(2), DateTime.utc_now(), "UTC"))
+    html = render_async(view, 5_000)
 
     assert html =~ "recent.example.test"
   end

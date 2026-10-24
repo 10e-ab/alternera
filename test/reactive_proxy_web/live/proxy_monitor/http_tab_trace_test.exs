@@ -198,7 +198,11 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabTraceTest do
     on_exit(fn -> :telemetry.detach(handler) end)
   end
 
-  defp monitor(ctx, query \\ ""), do: live(ctx.conn, "/monitor?monitor_tab=http" <> query)
+  # The tab reads its first page in a task; the tests act on its rows.
+  defp monitor(ctx, query \\ "") do
+    {:ok, view, _html} = live(ctx.conn, "/monitor?monitor_tab=http" <> query)
+    {:ok, view, render_async(view, 5_000)}
+  end
 
   defp members(ctx), do: [ctx.root, ctx.child, ctx.grandchild, ctx.orphan]
 
@@ -220,6 +224,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabTraceTest do
   describe "the trace panel of an expanded exchange" do
     test "shows the trace as 32 hex, its member count and a Show trace button", ctx do
       {:ok, view, _html} = live(ctx.conn, "/monitor")
+      render_async(view, 5_000)
 
       toggle_row(view, ctx.child.id)
 
@@ -253,6 +258,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabTraceTest do
       })
 
       {:ok, view, _html} = live(ctx.conn, "/monitor")
+      render_async(view, 5_000)
 
       toggle_row(view, middle.id)
       assert has_element?(view, "#exchange-trace-#{middle.id}")
@@ -272,6 +278,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabTraceTest do
 
     test "an exchange alone in a trace of its own id gets no trace panel", ctx do
       {:ok, view, _html} = live(ctx.conn, "/monitor")
+      render_async(view, 5_000)
 
       toggle_row(view, ctx.plain.id)
 
@@ -282,6 +289,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabTraceTest do
 
     test "a trace of one is answered without reading the trace", ctx do
       {:ok, view, _html} = live(ctx.conn, "/monitor")
+      render_async(view, 5_000)
       watch_trace_reads()
 
       toggle_row(view, ctx.plain.id)
@@ -298,6 +306,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabTraceTest do
         })
 
       {:ok, view, _html} = live(ctx.conn, "/monitor")
+      render_async(view, 5_000)
 
       toggle_row(view, adopted.id)
 
@@ -313,6 +322,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabTraceTest do
 
     test "the expand reads only the count; opening the modal reads the members once", ctx do
       {:ok, view, _html} = live(ctx.conn, "/monitor")
+      render_async(view, 5_000)
       watch_trace_reads()
 
       # The root minted its trace: its own id is the floor, so the count is
@@ -336,6 +346,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabTraceTest do
 
     test "a stored trace costs one count, bounded to 60 minutes either side", ctx do
       {:ok, view, _html} = live(ctx.conn, "/monitor")
+      render_async(view, 5_000)
       watch_trace_reads()
 
       toggle_row(view, ctx.grandchild.id)
@@ -354,6 +365,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabTraceTest do
       on_exit(fn -> Logger.delete_module_level(ReactiveProxyWeb.ProxyMonitor.HttpTab) end)
 
       {:ok, view, _html} = live(ctx.conn, "/monitor")
+      render_async(view, 5_000)
 
       log =
         capture_log(fn ->
@@ -371,6 +383,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabTraceTest do
   describe "the trace modal" do
     test "lists the members as a tree with waterfall bars, the current one marked", ctx do
       {:ok, view, _html} = live(ctx.conn, "/monitor")
+      render_async(view, 5_000)
 
       toggle_row(view, ctx.child.id)
       open_modal(view, ctx.child.id)
@@ -410,6 +423,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabTraceTest do
 
     test "the table, its filters and the URL stay as they were, open and closed", ctx do
       {:ok, view, _html} = live(ctx.conn, "/monitor?monitor_tab=http&methods=GET")
+      render_async(view, 5_000)
 
       # The GET members and the plain exchange are rows; the POST call is not.
       assert has_element?(view, row(ctx.plain.id))
@@ -448,6 +462,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabTraceTest do
 
     test "Escape closes it", ctx do
       {:ok, view, _html} = live(ctx.conn, "/monitor")
+      render_async(view, 5_000)
 
       toggle_row(view, ctx.child.id)
       open_modal(view, ctx.child.id)
@@ -460,6 +475,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabTraceTest do
 
     test "Open on another member closes the modal and opens that exchange", ctx do
       {:ok, view, _html} = live(ctx.conn, "/monitor")
+      render_async(view, 5_000)
 
       toggle_row(view, ctx.child.id)
       open_modal(view, ctx.child.id)
@@ -474,6 +490,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabTraceTest do
 
     test "marks a member whose parent is gone with a placeholder above it", ctx do
       {:ok, view, _html} = live(ctx.conn, "/monitor")
+      render_async(view, 5_000)
 
       toggle_row(view, ctx.child.id)
       open_modal(view, ctx.child.id)
@@ -486,6 +503,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabTraceTest do
     test "a trace over the limit shows the footer, and Show all applies the filter", ctx do
       ScopedEnv.put_test_override(:monitor_trace_limit, 2)
       {:ok, view, _html} = live(ctx.conn, "/monitor")
+      render_async(view, 5_000)
 
       toggle_row(view, ctx.grandchild.id)
       open_modal(view, ctx.grandchild.id)
@@ -507,6 +525,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabTraceTest do
 
     test "a trace that fits shows no footer", ctx do
       {:ok, view, _html} = live(ctx.conn, "/monitor")
+      render_async(view, 5_000)
 
       toggle_row(view, ctx.child.id)
       open_modal(view, ctx.child.id)
@@ -519,6 +538,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabTraceTest do
   describe "a member's details in the trace modal" do
     test "open under the member's line, inside the modal, and close again", ctx do
       {:ok, view, _html} = live(ctx.conn, "/monitor?monitor_tab=http&methods=GET")
+      render_async(view, 5_000)
 
       toggle_row(view, ctx.root.id)
       _expansion = patches(view)
@@ -567,6 +587,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabTraceTest do
 
     test "several members can be open at once", ctx do
       {:ok, view, _html} = live(ctx.conn, "/monitor")
+      render_async(view, 5_000)
 
       toggle_row(view, ctx.child.id)
       open_modal(view, ctx.child.id)
@@ -581,6 +602,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabTraceTest do
     test "opening one reads the exchange once; closing and opening it again reads nothing",
          ctx do
       {:ok, view, _html} = live(ctx.conn, "/monitor")
+      render_async(view, 5_000)
 
       toggle_row(view, ctx.child.id)
       open_modal(view, ctx.child.id)
@@ -606,6 +628,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabTraceTest do
 
     test "the reads go with the modal", ctx do
       {:ok, view, _html} = live(ctx.conn, "/monitor")
+      render_async(view, 5_000)
 
       toggle_row(view, ctx.child.id)
       open_modal(view, ctx.child.id)
@@ -622,6 +645,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabTraceTest do
 
     test "the exchange it was opened from opens beside its table row, no id repeated", ctx do
       {:ok, view, _html} = live(ctx.conn, "/monitor")
+      render_async(view, 5_000)
 
       toggle_row(view, ctx.child.id)
       open_modal(view, ctx.child.id)
@@ -656,6 +680,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabTraceTest do
     test "open with only Request Summary showing; the table row keeps every group open",
          ctx do
       {:ok, view, _html} = live(ctx.conn, "/monitor")
+      render_async(view, 5_000)
 
       toggle_row(view, ctx.child.id)
       open_modal(view, ctx.child.id)
@@ -696,6 +721,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabTraceTest do
 
     test "a collapsed group opens on its title, on the client, by the modal's ids", ctx do
       {:ok, view, _html} = live(ctx.conn, "/monitor")
+      render_async(view, 5_000)
 
       toggle_row(view, ctx.child.id)
       open_modal(view, ctx.child.id)
@@ -740,6 +766,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabTraceTest do
 
     test "a member opened again after closing shows only Request Summary again", ctx do
       {:ok, view, _html} = live(ctx.conn, "/monitor")
+      render_async(view, 5_000)
 
       toggle_row(view, ctx.child.id)
       open_modal(view, ctx.child.id)
@@ -763,6 +790,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabTraceTest do
 
     test "a member that cannot be read shows one line saying so", ctx do
       {:ok, view, _html} = live(ctx.conn, "/monitor")
+      render_async(view, 5_000)
 
       toggle_row(view, ctx.child.id)
       open_modal(view, ctx.child.id)
@@ -790,6 +818,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabTraceTest do
 
     test "a toggle for an exchange that is not a member is ignored", ctx do
       {:ok, view, _html} = live(ctx.conn, "/monitor")
+      render_async(view, 5_000)
 
       toggle_row(view, ctx.child.id)
       open_modal(view, ctx.child.id)
@@ -973,6 +1002,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabTraceTest do
       {:ok, view, _html} =
         live(ctx.conn, "/monitor?monitor_tab=http&trace_id=#{hex(ctx.root.id)}&methods=GET")
 
+      render_async(view, 5_000)
+
       refute has_element?(view, row(ctx.child.id))
 
       view |> element("#remove-trace-filter") |> render_click()
@@ -990,6 +1021,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabTraceTest do
       {:ok, view, _html} =
         live(ctx.conn, "/monitor?monitor_tab=http&trace_id=#{hex(ctx.root.id)}")
 
+      render_async(view, 5_000)
+
       assert has_element?(view, "#trace-filter-chip")
       assert_only_members(view, ctx)
     end
@@ -1000,12 +1033,15 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabTraceTest do
       {:ok, view, _html} =
         live(ctx.conn, "/monitor?monitor_tab=http&trace_id=#{traceparent}")
 
+      render_async(view, 5_000)
+
       assert has_element?(view, "#trace-filter-chip")
       assert_only_members(view, ctx)
     end
 
     test "an invalid value shows an error in the chip", ctx do
       {:ok, view, _html} = live(ctx.conn, "/monitor?monitor_tab=http&trace_id=not-a-trace")
+      render_async(view, 5_000)
 
       assert has_element?(view, "#trace-filter-chip #trace-filter-error")
     end
@@ -1013,6 +1049,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabTraceTest do
     test "Clear removes it with the other filters", ctx do
       {:ok, view, _html} =
         live(ctx.conn, "/monitor?monitor_tab=http&trace_id=#{hex(ctx.root.id)}")
+
+      render_async(view, 5_000)
 
       view |> element("[phx-click='clear_filters']") |> render_click()
 
@@ -1023,6 +1061,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabTraceTest do
     test "a live row of the trace is shown, one of another trace is not", ctx do
       {:ok, view, _html} =
         live(ctx.conn, "/monitor?monitor_tab=http&trace_id=#{hex(ctx.root.id)}")
+
+      render_async(view, 5_000)
 
       ours = live_exchange(%{trace_id: ctx.root.id, parent_exchange_id: ctx.root.id})
       theirs = live_exchange(%{trace_id: ctx.plain.id, parent_exchange_id: ctx.plain.id})
@@ -1039,6 +1079,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabTraceTest do
       root_id = Uniq.UUID.uuid7()
 
       {:ok, view, _html} = live(ctx.conn, "/monitor?monitor_tab=http&trace_id=#{hex(root_id)}")
+      render_async(view, 5_000)
 
       root = live_exchange(%{id: root_id})
       call = live_exchange(%{trace_id: root_id, parent_exchange_id: root_id})

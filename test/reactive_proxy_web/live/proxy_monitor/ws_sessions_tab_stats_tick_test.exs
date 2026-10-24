@@ -81,6 +81,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WsSessionsTabStatsTickTest do
 
   test "a tick shortly after the load reads nothing", %{conn: conn, tenant: tenant} do
     {:ok, view, _html} = live(conn, @tab)
+    render_async(view, 5_000)
     view_pid = view.pid
 
     assert card_value?(view, "total", "2")
@@ -103,6 +104,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WsSessionsTabStatsTickTest do
     tenant: tenant
   } do
     {:ok, view, _html} = live(conn, @tab)
+    render_async(view, 5_000)
     view_pid = view.pid
 
     assert card_value?(view, "total", "2")
@@ -126,6 +128,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WsSessionsTabStatsTickTest do
 
   test "a tick reads nothing while the panel is collapsed", %{conn: conn, tenant: tenant} do
     {:ok, view, _html} = live(conn, @tab <> "&stats_collapsed=true")
+    render_async(view, 5_000)
     view_pid = view.pid
 
     # This tab reads its statistics with the list whether or not the panel
@@ -144,6 +147,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WsSessionsTabStatsTickTest do
     paused_at = DateTime.to_unix(DateTime.utc_now(), :millisecond)
 
     {:ok, view, _html} = live(conn, @tab <> "&paused_at=#{paused_at}")
+    render_async(view, 5_000)
     view_pid = view.pid
 
     assert card_value?(view, "total", "2")

@@ -195,8 +195,10 @@ defmodule ReactiveProxyWeb.CreateFromExchangeNavigationTest do
     } do
       exchange = create_exchange(tenant)
 
-      {:ok, view, html} =
+      {:ok, view, _html} =
         live(conn, ~p"/tests/new?type=mock&from_exchange=#{exchange.id}&return_to=/monitor")
+
+      html = render_async(view, 5_000)
 
       assert has_element?(view, @editor_form)
       assert html =~ "GET https://api.example.com/users/123"
@@ -211,6 +213,8 @@ defmodule ReactiveProxyWeb.CreateFromExchangeNavigationTest do
 
       {:ok, view, _html} =
         live(conn, ~p"/tests/new?type=mock&from_exchange=#{exchange.id}&return_to=/monitor")
+
+      render_async(view, 5_000)
 
       view |> form(@editor_form, test: %{}) |> render_submit()
 
@@ -227,6 +231,8 @@ defmodule ReactiveProxyWeb.CreateFromExchangeNavigationTest do
 
       {:ok, view, _html} =
         live(conn, ~p"/tests/new?type=mock&from_exchange=#{exchange.id}&return_to=/monitor")
+
+      render_async(view, 5_000)
 
       view |> form(@editor_form, test: %{}) |> render_submit()
 
@@ -254,6 +260,8 @@ defmodule ReactiveProxyWeb.CreateFromExchangeNavigationTest do
       {:ok, view, _html} =
         live(conn, ~p"/tests/new?type=spy&from_exchange=#{exchange.id}&return_to=/monitor")
 
+      render_async(view, 5_000)
+
       view |> form(@editor_form, test: %{}) |> render_submit()
 
       assert_push_event(view, "notification", %{link_text: "Edit spy"})
@@ -264,6 +272,8 @@ defmodule ReactiveProxyWeb.CreateFromExchangeNavigationTest do
 
       {:ok, view, _html} =
         live(conn, ~p"/tests/new?type=mock&from_exchange=#{exchange.id}&return_to=/monitor")
+
+      render_async(view, 5_000)
 
       view
       |> form(@editor_form,
@@ -285,6 +295,8 @@ defmodule ReactiveProxyWeb.CreateFromExchangeNavigationTest do
 
       {:ok, view, _html} =
         live(conn, ~p"/tests/new?type=mock&from_exchange=#{exchange.id}&return_to=/monitor")
+
+      render_async(view, 5_000)
 
       assert flash_error(view) =~ "no recorded response"
       # A blank editor rather than a half-seeded one.
@@ -315,6 +327,8 @@ defmodule ReactiveProxyWeb.CreateFromExchangeNavigationTest do
           conn,
           ~p"/tests/new?type=mock&from_exchange=#{Ash.UUID.generate()}&return_to=/monitor"
         )
+
+      render_async(view, 5_000)
 
       assert flash_error(view) =~ "Request not found"
       assert has_element?(view, @editor_form)

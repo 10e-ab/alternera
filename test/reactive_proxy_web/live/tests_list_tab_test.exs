@@ -774,8 +774,10 @@ defmodule ReactiveProxyWeb.TestsListTabTest do
           execution_result: :success
         })
 
-      {:ok, view, html} =
+      {:ok, view, _html} =
         live(conn, "/tests?execution_id=#{execution.id}&return_to=%2Fmonitor")
+
+      html = render_async(view, 5_000)
 
       assert html =~ "Execution Details"
 
@@ -1024,7 +1026,9 @@ defmodule ReactiveProxyWeb.TestsListTabTest do
 
       create_test_record(tenant, %{update_available: false})
 
-      {:ok, _view, html} = live(conn, "/tests?tests_view=table")
+      {:ok, view, _html} = live(conn, "/tests?tests_view=table")
+      # The list is read on the socket after the first render.
+      html = render(view)
 
       assert html =~ "Review 2 updates"
     end
@@ -1316,7 +1320,9 @@ defmodule ReactiveProxyWeb.TestsListTabTest do
         candidate_for(tenant, t, "- a\n+ b")
       end
 
-      {:ok, _view, html} = live(conn, "/tests?tests_view=table")
+      {:ok, view, _html} = live(conn, "/tests?tests_view=table")
+      # The list is read on the socket after the first render.
+      html = render(view)
 
       assert html =~ "Review 20 updates"
       refute html =~ "Review 25 updates"

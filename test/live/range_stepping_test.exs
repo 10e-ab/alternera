@@ -69,6 +69,8 @@ defmodule ReactiveProxyWeb.RangeSteppingTest do
           "&date_from=2026-10-01T08:00&date_to=2026-10-01T10:00"
       )
 
+    render_async(view, 5_000)
+
     # A rolling range leaves the page's own dates empty; the tab keeps its.
     render_hook(view, "change_time_range", %{"time_range" => "60"})
     render_hook(view, "change_time_range", %{"time_range" => "custom"})

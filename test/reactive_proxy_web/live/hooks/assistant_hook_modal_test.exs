@@ -36,6 +36,7 @@ defmodule ReactiveProxyWeb.Live.Hooks.AssistantHookModalTest do
 
   test "the monitor names the trace modal its URL opens", %{conn: conn, child: child} do
     {:ok, view, _html} = live(conn, "/monitor?monitor_tab=http&trace=#{child.id}")
+    render_async(view, 5_000)
 
     assert has_element?(view, "#trace-modal")
     assert %{page: :monitor, modal: :trace, modal_id: modal_id} = context(view)
@@ -44,6 +45,7 @@ defmodule ReactiveProxyWeb.Live.Hooks.AssistantHookModalTest do
 
   test "a patch without the parameter forgets the modal", %{conn: conn, child: child} do
     {:ok, view, _html} = live(conn, "/monitor?monitor_tab=http&trace=#{child.id}")
+    render_async(view, 5_000)
     render_patch(view, "/monitor?monitor_tab=http")
 
     assert %{modal: nil, modal_id: nil} = context(view)
@@ -53,6 +55,7 @@ defmodule ReactiveProxyWeb.Live.Hooks.AssistantHookModalTest do
     # The refusal's warning is captured rather than printed.
     ExUnit.CaptureLog.capture_log(fn ->
       {:ok, view, _html} = live(conn, "/monitor?monitor_tab=http&trace=#{Uniq.UUID.uuid7()}")
+      render_async(view, 5_000)
       _ = render(view)
 
       assert %{modal: nil, modal_id: nil} = context(view)
@@ -78,6 +81,7 @@ defmodule ReactiveProxyWeb.Live.Hooks.AssistantHookModalTest do
       |> Ash.create!(authorize?: false, tenant: tenant.id)
 
     {:ok, view, _html} = live(conn, "/tests/#{test.id}/history")
+    render_async(view, 5_000)
 
     assert %{modal: :test_history, modal_id: modal_id} = context(view)
     assert modal_id == test.id
@@ -85,6 +89,7 @@ defmodule ReactiveProxyWeb.Live.Hooks.AssistantHookModalTest do
 
   test "a parameter of another page's modal is not a modal here", %{conn: conn, child: child} do
     {:ok, view, _html} = live(conn, "/search?search_type=http&trace=#{child.id}")
+    render_async(view, 5_000)
 
     assert %{page: :search, modal: nil, modal_id: nil} = context(view)
   end

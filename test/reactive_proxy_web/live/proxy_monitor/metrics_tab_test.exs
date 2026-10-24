@@ -121,6 +121,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTabTest do
   defp mount_metrics_tab(conn) do
     PerformanceMetrics.enable()
     {:ok, view, _html} = live(conn, ~p"/monitor?monitor_tab=metrics")
+    render_async(view, 5_000)
     view
   end
 
@@ -137,6 +138,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTabTest do
     ]
 
     {:ok, view, _html} = live(conn, ~p"/monitor?#{params}")
+    render_async(view, 5_000)
     view
   end
 
@@ -147,6 +149,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTabTest do
   describe "metrics tab rendering" do
     test "renders metrics tab button in monitor", %{conn: conn} do
       {:ok, view, _html} = live(conn, ~p"/monitor")
+      render_async(view, 5_000)
 
       # Use specific selector for tab button
       assert has_element?(view, "[data-tab-item][phx-value-tab='metrics']")
@@ -154,6 +157,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTabTest do
 
     test "switches to metrics tab when clicked", %{conn: conn} do
       {:ok, view, _html} = live(conn, ~p"/monitor")
+      render_async(view, 5_000)
 
       view
       |> element("[data-tab-item][phx-value-tab='metrics']")
@@ -164,6 +168,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTabTest do
 
     test "can access metrics tab via URL param", %{conn: conn} do
       {:ok, view, _html} = live(conn, ~p"/monitor?monitor_tab=metrics")
+      render_async(view, 5_000)
 
       assert has_element?(view, "#metrics-tab")
     end
@@ -184,6 +189,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTabTest do
 
     test "displays pool statistics overview", %{conn: conn} do
       {:ok, view, _html} = live(conn, ~p"/monitor?monitor_tab=metrics")
+      render_async(view, 5_000)
 
       html = render(view)
       # Check for pool statistics section
@@ -194,6 +200,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTabTest do
 
     test "displays current pool configuration", %{conn: conn} do
       {:ok, view, _html} = live(conn, ~p"/monitor?monitor_tab=metrics")
+      render_async(view, 5_000)
 
       html = render(view)
       # Check for pool configuration section
@@ -204,6 +211,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTabTest do
 
     test "displays HTTP/1.1 pool settings", %{conn: conn} do
       {:ok, view, _html} = live(conn, ~p"/monitor?monitor_tab=metrics")
+      render_async(view, 5_000)
 
       html = render(view)
       # Check for HTTP/1.1 settings
@@ -214,6 +222,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTabTest do
 
     test "displays HTTP/2 connection settings", %{conn: conn} do
       {:ok, view, _html} = live(conn, ~p"/monitor?monitor_tab=metrics")
+      render_async(view, 5_000)
 
       html = render(view)
       # Check for HTTP/2 settings (the legacy pool's queue/retry rows are gone)
@@ -225,6 +234,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTabTest do
 
     test "displays pools by host section", %{conn: conn} do
       {:ok, view, _html} = live(conn, ~p"/monitor?monitor_tab=metrics")
+      render_async(view, 5_000)
 
       html = render(view)
       # Check for pools by host section
@@ -237,6 +247,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTabTest do
   describe "metrics refresh" do
     test "has manual refresh button", %{conn: conn} do
       {:ok, view, _html} = live(conn, ~p"/monitor?monitor_tab=metrics")
+      render_async(view, 5_000)
 
       # Check for refresh button with phx-click="refresh_metrics"
       assert has_element?(view, "button[phx-click='refresh_metrics']")
@@ -244,6 +255,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTabTest do
 
     test "refresh button updates metrics", %{conn: conn} do
       {:ok, view, _html} = live(conn, ~p"/monitor?monitor_tab=metrics")
+      render_async(view, 5_000)
 
       # Click refresh button
       view
@@ -2726,6 +2738,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTabTest do
           ~p"/monitor?monitor_tab=metrics&summary_host=example&summary_sort=host&summary_sort_dir=asc"
         )
 
+      render_async(view, 5_000)
+
       render_async(view)
 
       assert has_element?(view, "#metrics-summary-search-form input[value='example']")
@@ -3088,6 +3102,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTabTest do
           conn,
           ~p"/monitor?monitor_tab=metrics&pipelines_name=checkout&pipelines_sort=matched&pipelines_sort_dir=asc"
         )
+
+      render_async(view, 5_000)
 
       render_async(view)
 

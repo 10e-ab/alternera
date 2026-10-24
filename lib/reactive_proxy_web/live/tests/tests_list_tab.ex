@@ -66,6 +66,8 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
      # The execution modal's URL parameter, `execution_id` (spec 066).
      |> ViewerModalParam.init()
      |> assign(:initialized, false)
+     # The first list has not been read yet (start_initial_load/1).
+     |> assign(:list_loading, false)
      |> assign(:can_create_test, false)
      |> assign(:total_count, 0)
      |> assign(:displayed_count, 0)
@@ -175,6 +177,14 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
 
   def update(%{list_changes: :prune_list_changes}, socket),
     do: {:ok, ListChanges.handle_prune(socket, DateTime.utc_now())}
+
+  # The first list, read after the connected mount's first render
+  # (start_initial_load/1). A load that ran in between answered it already.
+  def update(%{initial_load: true}, socket) do
+    if socket.assigns.list_loading,
+      do: {:ok, load_tests(socket)},
+      else: {:ok, socket}
+  end
 
   def update(assigns, socket) do
     # Handle row expand/collapse forwarded from parent LiveView
@@ -450,7 +460,7 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
         socket
         |> assign(:initialized, true)
         |> load_filters_from_url(assigns[:url_params] || %{})
-        |> load_tests()
+        |> start_initial_load()
 
       Map.has_key?(assigns, :test_type) and socket.assigns[:test_type] != assigns[:test_type] ->
         socket
@@ -3542,8 +3552,20 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
     end
   end
 
+  # LiveView renders a page twice, for the HTML and again on the socket, and
+  # the two share nothing. The list is read once: the dead render shows the
+  # loading state, and the connected mount sends itself `initial_load` so its
+  # first reply goes out without waiting for the queries.
+  defp start_initial_load(socket) do
+    if connected?(socket),
+      do: send_update(self(), __MODULE__, id: socket.assigns.id, initial_load: true)
+
+    assign(socket, :list_loading, true)
+  end
+
   defp load_tests(socket) do
-    socket = socket |> load_drafts() |> track_shown_list()
+    socket =
+      socket |> assign(:list_loading, false) |> load_drafts() |> track_shown_list()
 
     if socket.assigns.view_mode == :labels do
       maybe_load_labels_view(socket)

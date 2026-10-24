@@ -66,6 +66,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTabFilterOracleTest do
       query_string = encode_inbound_connection_filters(filters, window)
 
       {:ok, query_view, _html} = live(conn, @tab <> "&" <> query_string)
+      render_async(query_view, 5_000)
       listed = MapSet.new(visible_row_ids(query_view, @table))
 
       # Gone before the live view mounts, so its table starts empty and every
@@ -73,6 +74,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTabFilterOracleTest do
       delete_inbound_connections(tenant)
 
       {:ok, live_view, _html} = live(conn, @tab <> "&" <> query_string)
+      render_async(live_view, 5_000)
       assert visible_row_ids(live_view, @table) == []
 
       push_live(
@@ -133,6 +135,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTabFilterOracleTest do
       # Yesterday, and exactly 60 minutes wide: under the old duration
       # behaviour this was indistinguishable from "the last 60 minutes".
       {:ok, view, _html} = live(conn, @tab <> "&" <> custom_range(-24 * 60 - 60, -24 * 60))
+      render_async(view, 5_000)
 
       assert visible_row_ids(view, @table) == []
     end
@@ -141,6 +144,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTabFilterOracleTest do
       record = create_inbound_connection(tenant, %{target_host: "api.example.test"})
 
       {:ok, view, _html} = live(conn, @tab <> "&" <> custom_range(-60, 60))
+      render_async(view, 5_000)
 
       assert visible_row_ids(view, @table) == [to_string(record.id)]
     end
@@ -150,6 +154,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTabFilterOracleTest do
       tenant: tenant
     } do
       {:ok, view, _html} = live(conn, @tab <> "&" <> custom_range(-24 * 60 - 60, -24 * 60))
+      render_async(view, 5_000)
 
       record = create_inbound_connection(tenant, %{target_host: "api.example.test"})
 
@@ -169,6 +174,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTabFilterOracleTest do
       record = create_inbound_connection(tenant, %{target_host: "api.example.test"})
 
       {:ok, view, _html} = live(conn, @tab <> "&" <> custom_range(-5, 60))
+      render_async(view, 5_000)
 
       assert visible_row_ids(view, @table) == [to_string(record.id)]
     end

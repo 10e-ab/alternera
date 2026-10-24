@@ -78,6 +78,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WsMessagesTabLiveFilterTest do
   describe "url filter" do
     test "a message whose session url does not match is not shown", %{conn: conn} do
       {:ok, view, _html} = live(conn, @tab)
+      render_async(view, 5_000)
       set_filter(view, %{"url" => "chat.example.test"})
 
       broadcast_message(view, %{
@@ -90,6 +91,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WsMessagesTabLiveFilterTest do
 
     test "a message whose session url matches is shown", %{conn: conn} do
       {:ok, view, _html} = live(conn, @tab)
+      render_async(view, 5_000)
       set_filter(view, %{"url" => "chat.example.test"})
 
       broadcast_message(view, %{payload_preview: "matched-url-marker"})
@@ -101,6 +103,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WsMessagesTabLiveFilterTest do
     # would be invisible in the table. Same rule as the HTTP tab's URL filter.
     test "a term only in the session url's query string does not match", %{conn: conn} do
       {:ok, view, _html} = live(conn, @tab)
+      render_async(view, 5_000)
       set_filter(view, %{"url" => "token"})
 
       broadcast_message(view, %{
@@ -113,6 +116,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WsMessagesTabLiveFilterTest do
 
     test "the same session url still matches on its path", %{conn: conn} do
       {:ok, view, _html} = live(conn, @tab)
+      render_async(view, 5_000)
       set_filter(view, %{"url" => "chat.example.test/socket"})
 
       broadcast_message(view, %{
@@ -127,6 +131,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WsMessagesTabLiveFilterTest do
   describe "payload filter" do
     test "a message whose payload does not match is not shown", %{conn: conn} do
       {:ok, view, _html} = live(conn, @tab)
+      render_async(view, 5_000)
       set_filter(view, %{"payload" => "subscribe"})
 
       broadcast_message(view, %{payload_preview: "unmatched-payload-marker"})
@@ -136,6 +141,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WsMessagesTabLiveFilterTest do
 
     test "a message whose payload matches is shown", %{conn: conn} do
       {:ok, view, _html} = live(conn, @tab)
+      render_async(view, 5_000)
       set_filter(view, %{"payload" => "subscribe"})
 
       broadcast_message(view, %{payload_preview: "subscribe matched-payload-marker"})
@@ -147,6 +153,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WsMessagesTabLiveFilterTest do
   describe "size filters" do
     test "a message below size_min is not shown", %{conn: conn} do
       {:ok, view, _html} = live(conn, @tab)
+      render_async(view, 5_000)
       set_filter(view, %{"size_min" => "1KB"})
 
       broadcast_message(view, %{payload_size: 100, payload_preview: "too-small-marker"})
@@ -156,6 +163,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WsMessagesTabLiveFilterTest do
 
     test "a message above size_max is not shown", %{conn: conn} do
       {:ok, view, _html} = live(conn, @tab)
+      render_async(view, 5_000)
       set_filter(view, %{"size_max" => "1KB"})
 
       broadcast_message(view, %{payload_size: 5000, payload_preview: "too-big-marker"})
@@ -165,6 +173,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WsMessagesTabLiveFilterTest do
 
     test "a message inside the size range is shown", %{conn: conn} do
       {:ok, view, _html} = live(conn, @tab)
+      render_async(view, 5_000)
       set_filter(view, %{"size_min" => "1KB", "size_max" => "10KB"})
 
       broadcast_message(view, %{payload_size: 5000, payload_preview: "in-range-marker"})
@@ -176,6 +185,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WsMessagesTabLiveFilterTest do
   describe "filters already covered before this fix" do
     test "direction filter still applies to live messages", %{conn: conn} do
       {:ok, view, _html} = live(conn, @tab)
+      render_async(view, 5_000)
       set_filter(view, %{"direction" => "server_to_client"})
 
       broadcast_message(view, %{
@@ -188,6 +198,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WsMessagesTabLiveFilterTest do
 
     test "message type filter still applies to live messages", %{conn: conn} do
       {:ok, view, _html} = live(conn, @tab)
+      render_async(view, 5_000)
       set_filter(view, %{"message_type" => "binary"})
 
       broadcast_message(view, %{message_type: "text", payload_preview: "wrong-type-marker"})

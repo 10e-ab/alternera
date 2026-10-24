@@ -22,6 +22,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.SSLErrorsTab do
   alias ReactiveProxyWeb.PipelineWriteAccess
   alias ReactiveProxyWeb.ProxyMonitor.PaginationHelpers
   alias ReactiveProxyWeb.ProxyMonitor.Shared.DatetimeHelpers
+  alias ReactiveProxyWeb.ProxyMonitor.Shared.InitialLoad
   alias ReactiveProxyWeb.ProxyMonitor.Shared.RowExpansion
   alias ReactiveProxyWeb.ProxyMonitor.Shared.ScanCap
   alias ReactiveProxyWeb.ProxyMonitor.Shared.TabVisit
@@ -70,6 +71,15 @@ defmodule ReactiveProxyWeb.ProxyMonitor.SSLErrorsTab do
   end
 
   @impl true
+  # The first page, after the connected mount's first render
+  # (`Shared.InitialLoad`).
+  def update(%{initial_load: true}, socket) do
+    case InitialLoad.take(socket) do
+      {:load, _arg, socket} -> {:ok, load_errors(socket)}
+      {:skip, socket} -> {:ok, socket}
+    end
+  end
+
   def update(%{new_error: error}, socket) when not is_nil(error) do
     # Handle real-time error from parent
     socket = handle_new_error(socket, error)
@@ -240,7 +250,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.SSLErrorsTab do
         |> assign(:date_to, date_to)
         |> assign(:errors_page, SafeParams.to_page(assigns[:initial_page]))
 
-      if map_size(initial_filter_errors) == 0, do: load_errors(socket), else: socket
+      if map_size(initial_filter_errors) == 0, do: InitialLoad.start(socket), else: socket
     end
   end
 

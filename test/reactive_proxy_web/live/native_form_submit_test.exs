@@ -41,6 +41,7 @@ defmodule ReactiveProxyWeb.NativeFormSubmitTest do
     assert html_response(get(conn, "/search?" <> query), 200)
 
     {:ok, view, _html} = live(conn, "/search?" <> query)
+    render_async(view, 5_000)
 
     assert input_value(view, "filters[url]") == "example.com"
     assert input_value(view, "filters[date_from]") == "2026-09-01T08:07"

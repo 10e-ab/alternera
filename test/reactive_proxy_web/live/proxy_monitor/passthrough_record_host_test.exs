@@ -59,6 +59,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.PassthroughRecordHostTest do
   test "an exact entry is removed at once, with no confirmation", %{conn: conn, tenant: tenant} do
     set_ignored_hosts(tenant, [@host])
     {:ok, view, _html} = live(conn, @tab)
+    render_async(view, 5_000)
 
     click_record_host(view)
 
@@ -69,6 +70,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.PassthroughRecordHostTest do
   test "a wildcard covering the host waits for the confirmation", %{conn: conn, tenant: tenant} do
     set_ignored_hosts(tenant, ["*.example.test", "other.test"])
     {:ok, view, _html} = live(conn, @tab)
+    render_async(view, 5_000)
 
     click_record_host(view)
 
@@ -93,6 +95,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.PassthroughRecordHostTest do
        %{conn: conn, tenant: tenant} do
     set_ignored_hosts(tenant, ["*.example.test", "other.test"])
     {:ok, view, _html} = live(conn, @tab)
+    render_async(view, 5_000)
 
     click_record_host(view)
     set_ignored_hosts(tenant, ["*.example.test", "*.test", "other.test"])
@@ -111,6 +114,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.PassthroughRecordHostTest do
   test "cancel leaves the list unchanged and closes the modal", %{conn: conn, tenant: tenant} do
     set_ignored_hosts(tenant, ["*.example.test", "other.test"])
     {:ok, view, _html} = live(conn, @tab)
+    render_async(view, 5_000)
 
     click_record_host(view)
     assert has_element?(view, @modal)

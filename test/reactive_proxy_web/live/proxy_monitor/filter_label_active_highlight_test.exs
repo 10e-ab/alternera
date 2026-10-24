@@ -33,11 +33,14 @@ defmodule ReactiveProxyWeb.ProxyMonitor.FilterLabelActiveHighlightTest do
   describe "websocket sessions tab" do
     test "Inbound Conn ID label is gray when empty and amber when set", %{conn: conn} do
       {:ok, view, _html} = live(conn, "/monitor?monitor_tab=websocket")
+      render_async(view, 5_000)
 
       refute label_active?(view, "Inbound Conn ID")
 
       {:ok, view, _html} =
         live(conn, "/monitor?monitor_tab=websocket&inbound_connection_id=#{@conn_id}")
+
+      render_async(view, 5_000)
 
       assert label_active?(view, "Inbound Conn ID")
       # A sibling filter that already worked stays correct
@@ -48,11 +51,14 @@ defmodule ReactiveProxyWeb.ProxyMonitor.FilterLabelActiveHighlightTest do
   describe "ssl errors tab" do
     test "Inbound Conn ID label is gray when empty and amber when set", %{conn: conn} do
       {:ok, view, _html} = live(conn, "/monitor?monitor_tab=ssl_errors")
+      render_async(view, 5_000)
 
       refute label_active?(view, "Inbound Conn ID")
 
       {:ok, view, _html} =
         live(conn, "/monitor?monitor_tab=ssl_errors&inbound_connection_id=#{@conn_id}")
+
+      render_async(view, 5_000)
 
       assert label_active?(view, "Inbound Conn ID")
       refute label_active?(view, "Error Message")

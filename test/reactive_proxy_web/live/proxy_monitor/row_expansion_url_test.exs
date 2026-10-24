@@ -77,6 +77,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.RowExpansionUrlTest do
       exchange = create_exchange(tenant)
 
       {:ok, view, _html} = live(conn, "/monitor?monitor_tab=http&time_range=60")
+      render_async(view, 5_000)
       assert_row_rendered(view, exchange.id)
 
       view
@@ -96,6 +97,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.RowExpansionUrlTest do
       exchange = create_exchange(tenant)
 
       {:ok, view, _html} = live(conn, "/monitor?monitor_tab=http&time_range=60")
+      render_async(view, 5_000)
       assert_row_rendered(view, exchange.id)
 
       view
@@ -105,6 +107,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.RowExpansionUrlTest do
       path = assert_patch(view)
 
       {:ok, view2, _html} = live(conn, path)
+      render_async(view2, 5_000)
       assert_row_rendered(view2, exchange.id)
 
       assert has_element?(view2, "[data-row-id='#{exchange.id}'][data-expanded]"),
@@ -120,6 +123,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.RowExpansionUrlTest do
 
       {:ok, view, _html} =
         live(conn, "/monitor?monitor_tab=http&time_range=60&http_expanded=#{stale_id}")
+
+      render_async(view, 5_000)
 
       assert_row_rendered(view, exchange.id)
 
@@ -234,6 +239,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.RowExpansionUrlTest do
         |> Ash.create!(authorize?: false, tenant: tenant.id)
 
       {:ok, view, _html} = live(conn, "/monitor?monitor_tab=connections&time_range=60")
+      render_async(view, 5_000)
       assert_row_rendered(view, connection.id)
 
       view
@@ -273,6 +279,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.RowExpansionUrlTest do
       exchange = create_exchange(tenant)
 
       {:ok, view, _html} = live(conn, "/monitor?monitor_tab=http&time_range=60")
+      render_async(view, 5_000)
       assert_row_rendered(view, exchange.id)
 
       # Expanding a row is same-tab state: it replaces, so a session of
@@ -305,6 +312,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.RowExpansionUrlTest do
       exchange = create_exchange(tenant)
 
       {:ok, view, _html} = live(conn, "/monitor?monitor_tab=http&time_range=60")
+      render_async(view, 5_000)
       assert_row_rendered(view, exchange.id)
 
       view
@@ -348,6 +356,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.RowExpansionUrlTest do
   # the row comes back expanded.
   defp assert_expand_survives_reload(conn, path, tab_selector, row_id, param) do
     {:ok, view, _html} = live(conn, path)
+    render_async(view, 5_000)
     assert_row_rendered(view, row_id)
 
     view
@@ -361,6 +370,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.RowExpansionUrlTest do
     assert patched =~ "#{param}=#{short_id(row_id)}"
 
     {:ok, view2, _html} = live(conn, patched)
+    render_async(view2, 5_000)
     assert_row_rendered(view2, row_id)
 
     assert has_element?(view2, "[data-row-id='#{row_id}'][data-expanded]"),

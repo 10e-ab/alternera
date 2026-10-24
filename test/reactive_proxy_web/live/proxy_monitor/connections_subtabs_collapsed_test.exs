@@ -20,6 +20,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsSubtabsCollapsedTest do
 
   test "sub-tab buttons render with the filter panel collapsed and switch", %{conn: conn} do
     {:ok, view, _html} = live(conn, @tab <> "&monitor_filters_collapsed=true")
+    render_async(view, 5_000)
 
     assert has_element?(view, "button[phx-value-subtab='inbound']")
     assert has_element?(view, "button[phx-value-subtab='outbound']")
@@ -31,6 +32,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsSubtabsCollapsedTest do
 
   test "sub-tab buttons render with the filter panel expanded too", %{conn: conn} do
     {:ok, view, _html} = live(conn, @tab <> "&monitor_filters_collapsed=false")
+    render_async(view, 5_000)
 
     assert has_element?(view, "button[phx-value-subtab='inbound']")
     assert has_element?(view, "button[phx-value-subtab='outbound']")

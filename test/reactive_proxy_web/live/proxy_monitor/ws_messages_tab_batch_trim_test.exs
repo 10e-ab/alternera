@@ -93,6 +93,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WsMessagesTabBatchTrimTest do
   test "a batch larger than a page sends only the newest page, newest on top",
        %{conn: conn} do
     {:ok, view, _html} = live(conn, @tab)
+    render_async(view, 5_000)
     # "Newest" is by id, as the page loads (`sort(id: :desc)`). Ids made in
     # the same millisecond are not in generation order, so sort to know.
     messages = Enum.map(1..30, &message/1)

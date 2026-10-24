@@ -41,6 +41,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTabProxyUserNameTest do
 
   defp expanded_html(conn, user, row) do
     {:ok, view, _html} = live(log_in_user(conn, user), @tab)
+    render_async(view, 5_000)
 
     view
     |> with_target("#connections-tab")

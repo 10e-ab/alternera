@@ -246,6 +246,11 @@
   <div data-palette-section="SSL Errors">
     <.certificate_error_table
       stream={@streams.error_exchanges}
+      empty_message={
+        if @loading,
+          do: "Loading certificate errors...",
+          else: "No certificate errors found. All SSL/TLS connections are working correctly."
+      }
       timezone={@timezone}
       displayed_count={@errors_displayed_count}
       tenant_id={@tenant_id}

@@ -30,6 +30,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketTab do
   alias ReactiveProxyWeb.Periods
   alias ReactiveProxyWeb.ProxyMonitor.PaginationHelpers
   alias ReactiveProxyWeb.ProxyMonitor.Shared.DatetimeHelpers
+  alias ReactiveProxyWeb.ProxyMonitor.Shared.InitialLoad
   alias ReactiveProxyWeb.ProxyMonitor.Shared.RowExpansion
   alias ReactiveProxyWeb.ProxyMonitor.Shared.ScanCap
   alias ReactiveProxyWeb.ProxyMonitor.Shared.StatsRefresh
@@ -97,6 +98,15 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketTab do
   end
 
   @impl true
+  # The first page, after the connected mount's first render
+  # (`Shared.InitialLoad`).
+  def update(%{initial_load: true}, socket) do
+    case InitialLoad.take(socket) do
+      {:load, _arg, socket} -> {:ok, load_websocket_data(socket)}
+      {:skip, socket} -> {:ok, socket}
+    end
+  end
+
   def update(%{websocket_session: session, session_event: event}, socket) do
     # Handle real-time WebSocket session updates from parent
     socket = handle_session_update(socket, event, session)
@@ -278,7 +288,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketTab do
       |> assign(:date_from, initial_date_from)
       |> assign(:date_to, initial_date_to)
       |> assign(:ws_page, SafeParams.to_page(assigns[:initial_page]))
-      |> load_websocket_data()
+      |> InitialLoad.start()
     end
   end
 

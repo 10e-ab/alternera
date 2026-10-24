@@ -471,6 +471,9 @@
     <%= if @subtab == "inbound" do %>
       <.inbound_connection_table
         stream={@streams.connections}
+        empty_message={
+          if @loading, do: "Loading connections...", else: "No inbound connections found."
+        }
         timezone={@timezone}
         displayed_count={@conn_displayed_count}
         target={@myself}
@@ -480,6 +483,9 @@
     <% else %>
       <.outbound_connection_table
         stream={@streams.connections}
+        empty_message={
+          if @loading, do: "Loading connections...", else: "No outbound connections found."
+        }
         timezone={@timezone}
         displayed_count={@conn_displayed_count}
         target={@myself}

@@ -751,7 +751,13 @@
         stream={@streams.http_exchanges}
         timezone={@timezone}
         displayed_count={@displayed_count}
-        empty_message={@error_message || "No HTTP exchanges found"}
+        empty_message={
+          cond do
+            @error_message -> @error_message
+            @loading -> "Loading exchanges..."
+            true -> "No HTTP exchanges found"
+          end
+        }
         show_ignore_buttons={true}
         show_extract_cert_button={true}
         show_file_storage_buttons={true}

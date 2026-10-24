@@ -12,16 +12,18 @@ defmodule ReactiveProxyWeb.PageMountQueryCountTest do
     tenant from. The page's role checks (`MaskingAccess`, `TestWriteAccess`,
     `PipelineWriteAccess`, `TenantRole`) answer from it through
     `:mount_memberships` instead of reading the row once each — five reads
-    per render on the monitor before. The monitor's second read is
-    `MaskingReveal.refresh/2` as the HTTP tab loads its rows, a deliberate
-    re-check that every search makes; the tenant page's connected second is
-    its member list (`fetch_tenant_users/2`), page data.
+    per render on the monitor before. The monitor's connected second is
+    `MaskingReveal.refresh/2` as the HTTP tab starts reading its first page, a
+    deliberate re-check that every list load makes; its dead render reads no
+    page and makes no re-check. The tenant page's connected second is its
+    member list (`fetch_tenant_users/2`), page data.
   * **Saved searches** are only shown in the Load dialog, so the search
     page's dead render does not read them.
 
   Not async: the counter listens to the global Ecto query telemetry event.
   """
 
+  # async: false — attaches a global :telemetry handler for Ecto queries.
   use ReactiveProxyWeb.ConnCase, async: false
 
   import Phoenix.LiveViewTest
@@ -35,7 +37,7 @@ defmodule ReactiveProxyWeb.PageMountQueryCountTest do
   @pages [
     {"/search", 1, 1},
     {"/tests", 1, 1},
-    {"/monitor", 2, 2},
+    {"/monitor", 1, 2},
     {"/settings", 1, 1},
     {"/import", 1, 1},
     {"/pipelines", 1, 1},

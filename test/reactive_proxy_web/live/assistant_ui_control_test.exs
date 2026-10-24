@@ -94,6 +94,7 @@ defmodule ReactiveProxyWeb.AssistantUiControlTest do
     )
 
     {:ok, view, _html} = live(ctx.conn, ~p"/monitor")
+    render_async(view, 5_000)
 
     link = "#assistant-sidebar a[data-assistant-link]"
     assert has_element?(view, link, "Rate limiting")
@@ -111,6 +112,7 @@ defmodule ReactiveProxyWeb.AssistantUiControlTest do
     propose(ctx, "tenant_settings.monitor", %{"monitor_max_scan_rows" => 4321})
 
     {:ok, view, _html} = live(ctx.conn, ~p"/monitor")
+    render_async(view, 5_000)
 
     card = "#assistant-sidebar [data-kind='proposal']"
     assert has_element?(view, card, "monitor_max_scan_rows: (empty) → 4321")
@@ -145,6 +147,7 @@ defmodule ReactiveProxyWeb.AssistantUiControlTest do
     param = propose(ctx, "tenant_settings.monitor", %{"monitor_max_scan_rows" => 4321})
 
     {:ok, page, _html} = live(ctx.conn, fill_path(ctx, param))
+    render_async(page, 5_000)
     assert has_element?(page, "#{@input}[value='4321']")
 
     page |> element("#assistant-fill-discard") |> render_click()
@@ -159,6 +162,7 @@ defmodule ReactiveProxyWeb.AssistantUiControlTest do
     param = propose(ctx, "tenant_settings.monitor", %{"monitor_max_scan_rows" => 4321})
 
     {:ok, page, _html} = live(ctx.conn, fill_path(ctx, param))
+    render_async(page, 5_000)
     page |> element("#{@form} [phx-click='cancel_edit']") |> render_click()
 
     refute has_element?(page, "#assistant-fill-notice")
@@ -168,8 +172,10 @@ defmodule ReactiveProxyWeb.AssistantUiControlTest do
   test "a proposal opens once; its link again says it is gone", ctx do
     param = propose(ctx, "tenant_settings.monitor", %{"monitor_max_scan_rows" => 4321})
 
-    {:ok, _page, _html} = live(ctx.conn, fill_path(ctx, param))
+    {:ok, page, _html} = live(ctx.conn, fill_path(ctx, param))
+    render_async(page, 5_000)
     {:ok, again, _html} = live(ctx.conn, fill_path(ctx, param))
+    render_async(again, 5_000)
 
     refute has_element?(again, "#assistant-fill-notice")
     refute has_element?(again, @form)
@@ -182,6 +188,7 @@ defmodule ReactiveProxyWeb.AssistantUiControlTest do
     conn = log_in_user(build_conn(), other)
 
     {:ok, page, _html} = live(conn, fill_path(ctx, param))
+    render_async(page, 5_000)
     refute has_element?(page, "#assistant-fill-notice")
     refute has_element?(page, @form)
   end
@@ -189,6 +196,8 @@ defmodule ReactiveProxyWeb.AssistantUiControlTest do
   test "?group= brings a settings card into view", ctx do
     {:ok, page, _html} =
       live(ctx.conn, ~p"/tenants/#{ctx.tenant.id}?tenants_tab=settings&group=monitor")
+
+    render_async(page, 5_000)
 
     assert has_element?(page, "#settings-card-monitor")
     assert_push_event(page, "assistant:scroll_to", %{id: "settings-card-monitor"})

@@ -81,6 +81,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.NewFromExchangeTest do
         })
 
       {:ok, view, _html} = live(ctx.conn, new_path(rewritten.id))
+      render_async(view, 5_000)
 
       assert has_element?(view, "#pipeline_name[value='POST seed.example.test/orders/7']")
       assert has_element?(view, "#pipeline_host_pattern[value='seed.example.test']")
@@ -89,6 +90,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.NewFromExchangeTest do
 
     test "gets the editor seeded from the exchange", ctx do
       {:ok, view, _html} = live(ctx.conn, new_path(ctx.exchange.id))
+      render_async(view, 5_000)
 
       assert has_element?(view, "#pipeline-editor-save", "Save")
       assert has_element?(view, "#pipeline_name[value='POST seed.example.test/orders/7']")
@@ -123,6 +125,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.NewFromExchangeTest do
     test "creates the seeded pipeline on save, stays open on it, and Close goes back to return_to",
          ctx do
       {:ok, view, _html} = live(ctx.conn, new_path(ctx.exchange.id, "/monitor?http_page=2"))
+      render_async(view, 5_000)
 
       view |> form("#pipeline-editor-form") |> render_submit()
 
@@ -153,6 +156,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.NewFromExchangeTest do
 
     test "goes back to return_to on Cancel", ctx do
       {:ok, view, _html} = live(ctx.conn, new_path(ctx.exchange.id, "/search?url=x"))
+      render_async(view, 5_000)
 
       view |> element("#pipeline-editor-cancel") |> render_click()
 
@@ -164,6 +168,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.NewFromExchangeTest do
       log =
         capture_log(fn ->
           {:ok, view, _html} = live(ctx.conn, new_path(Ecto.UUID.generate()))
+          render_async(view, 5_000)
 
           assert flash_error(view) == "Request not found."
           assert has_element?(view, "#pipeline-editor-save", "Save")

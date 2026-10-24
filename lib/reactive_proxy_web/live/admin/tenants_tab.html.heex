@@ -48,7 +48,7 @@
     <.reactive_simple_table
       id="admin-tenants-table"
       rows={@streams.tenants}
-      empty_message="No tenants found"
+      empty_message={if @list_loading, do: "Loading tenants...", else: "No tenants found"}
       timezone={@timezone}
       sort_field={@tenant_sort_field}
       sort_direction={@tenant_sort_direction}

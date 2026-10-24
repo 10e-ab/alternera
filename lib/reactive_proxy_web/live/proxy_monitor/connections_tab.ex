@@ -21,6 +21,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
   alias ReactiveProxyWeb.ProxyMonitor.PaginationHelpers
   alias ReactiveProxyWeb.ProxyMonitor.Shared.DatetimeHelpers
   alias ReactiveProxyWeb.ProxyMonitor.Shared.FormatHelpers
+  alias ReactiveProxyWeb.ProxyMonitor.Shared.InitialLoad
   alias ReactiveProxyWeb.ProxyMonitor.Shared.RowExpansion
   alias ReactiveProxyWeb.ProxyMonitor.Shared.StatsRefresh
   alias ReactiveProxyWeb.ProxyMonitor.Shared.TabVisit
@@ -95,6 +96,15 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
   end
 
   @impl true
+  # The first page, after the connected mount's first render
+  # (`Shared.InitialLoad`).
+  def update(%{initial_load: true}, socket) do
+    case InitialLoad.take(socket) do
+      {:load, page, socket} -> {:ok, load_connections(socket, page)}
+      {:skip, socket} -> {:ok, socket}
+    end
+  end
+
   def update(%{inbound_batch: batch}, socket) do
     socket = process_connection_batch(socket, batch, "inbound")
     {:ok, socket}
@@ -260,7 +270,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
       |> assign(:filter_errors, initial_filter_errors)
 
     if map_size(initial_filter_errors) == 0 do
-      load_connections(socket, SafeParams.to_page(assigns[:initial_page]))
+      InitialLoad.start(socket, SafeParams.to_page(assigns[:initial_page]))
     else
       socket
     end

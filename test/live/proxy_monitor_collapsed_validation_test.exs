@@ -39,6 +39,8 @@ defmodule ReactiveProxyWeb.ProxyMonitorCollapsedValidationTest do
       {:ok, view, _html} =
         live(conn, "/monitor?monitor_tab=http&time_range=60&monitor_filters_collapsed=true")
 
+      render_async(view, 5_000)
+
       view
       |> form("[phx-change='change_http_time_range']", %{"time_range" => "custom"})
       |> render_change()
@@ -61,6 +63,8 @@ defmodule ReactiveProxyWeb.ProxyMonitorCollapsedValidationTest do
           "/monitor?monitor_tab=http&time_range=custom&date_from=2026-01-01T08%3A00&date_to=2026-01-01T18%3A00&monitor_filters_collapsed=true"
         )
 
+      render_async(view, 5_000)
+
       view
       |> form("[phx-change='change_date_range']", %{
         "date_from" => "",
@@ -79,11 +83,13 @@ defmodule ReactiveProxyWeb.ProxyMonitorCollapsedValidationTest do
       conn = log_in_user(conn, user)
 
       # Load with only date_to — date_from missing triggers error
-      {:ok, _view, html} =
+      {:ok, view, _html} =
         live(
           conn,
           "/monitor?monitor_tab=http&time_range=custom&date_to=2026-01-01T18%3A00&monitor_filters_collapsed=true"
         )
+
+      html = render_async(view, 5_000)
 
       assert html =~ "cursor-not-allowed"
     end
@@ -91,11 +97,13 @@ defmodule ReactiveProxyWeb.ProxyMonitorCollapsedValidationTest do
     test "custom dates shown in collapsed bar from URL", %{conn: conn, user: user} do
       conn = log_in_user(conn, user)
 
-      {:ok, _view, html} =
+      {:ok, view, _html} =
         live(
           conn,
           "/monitor?monitor_tab=http&time_range=custom&date_from=2026-06-01T09%3A00&date_to=2026-06-01T17%3A00&monitor_filters_collapsed=true"
         )
+
+      html = render_async(view, 5_000)
 
       assert html =~ "2026-06-01T09:00"
       assert html =~ "2026-06-01T17:00"
@@ -116,6 +124,8 @@ defmodule ReactiveProxyWeb.ProxyMonitorCollapsedValidationTest do
           "/monitor?monitor_tab=connections&time_range=60&monitor_filters_collapsed=true"
         )
 
+      render_async(view, 5_000)
+
       view
       |> form("[phx-change='change_conn_time_range']", %{"time_range" => "custom"})
       |> render_change()
@@ -133,6 +143,8 @@ defmodule ReactiveProxyWeb.ProxyMonitorCollapsedValidationTest do
           conn,
           "/monitor?monitor_tab=connections&time_range=custom&date_from=2026-01-01T08%3A00&date_to=2026-01-01T18%3A00&monitor_filters_collapsed=true"
         )
+
+      render_async(view, 5_000)
 
       view
       |> form("[phx-change='change_conn_date_range']", %{
@@ -160,6 +172,8 @@ defmodule ReactiveProxyWeb.ProxyMonitorCollapsedValidationTest do
           "/monitor?monitor_tab=ssl_errors&time_range=60&monitor_filters_collapsed=true"
         )
 
+      render_async(view, 5_000)
+
       view
       |> form("[phx-change='change_errors_time_range']", %{"time_range" => "custom"})
       |> render_change()
@@ -178,6 +192,8 @@ defmodule ReactiveProxyWeb.ProxyMonitorCollapsedValidationTest do
           "/monitor?monitor_tab=ssl_errors&time_range=custom&date_from=2026-01-01T08%3A00&date_to=2026-01-01T18%3A00&monitor_filters_collapsed=true"
         )
 
+      render_async(view, 5_000)
+
       view
       |> form("[phx-change='change_errors_date_range']", %{
         "errors_date_from" => "",
@@ -195,11 +211,13 @@ defmodule ReactiveProxyWeb.ProxyMonitorCollapsedValidationTest do
     } do
       conn = log_in_user(conn, user)
 
-      {:ok, _view, html} =
+      {:ok, view, _html} =
         live(
           conn,
           "/monitor?monitor_tab=ssl_errors&time_range=custom&date_to=2026-01-01T18%3A00&monitor_filters_collapsed=true"
         )
+
+      html = render_async(view, 5_000)
 
       assert html =~ "cursor-not-allowed"
     end
@@ -219,6 +237,8 @@ defmodule ReactiveProxyWeb.ProxyMonitorCollapsedValidationTest do
           "/monitor?monitor_tab=websocket&time_range=60&monitor_filters_collapsed=true"
         )
 
+      render_async(view, 5_000)
+
       view
       |> form("[phx-change='change_ws_time_range']", %{"time_range" => "custom"})
       |> render_change()
@@ -237,6 +257,8 @@ defmodule ReactiveProxyWeb.ProxyMonitorCollapsedValidationTest do
           "/monitor?monitor_tab=websocket&time_range=custom&date_from=2026-01-01T08%3A00&date_to=2026-01-01T18%3A00&monitor_filters_collapsed=true"
         )
 
+      render_async(view, 5_000)
+
       view
       |> form("[phx-change='change_ws_date_range']", %{
         "ws_date_from" => "",
@@ -254,11 +276,13 @@ defmodule ReactiveProxyWeb.ProxyMonitorCollapsedValidationTest do
     } do
       conn = log_in_user(conn, user)
 
-      {:ok, _view, html} =
+      {:ok, view, _html} =
         live(
           conn,
           "/monitor?monitor_tab=websocket&time_range=custom&date_to=2026-01-01T18%3A00&monitor_filters_collapsed=true"
         )
+
+      html = render_async(view, 5_000)
 
       assert html =~ "cursor-not-allowed"
     end
@@ -277,6 +301,8 @@ defmodule ReactiveProxyWeb.ProxyMonitorCollapsedValidationTest do
           conn,
           "/monitor?monitor_tab=websocket_messages&monitor_filters_collapsed=true"
         )
+
+      render_async(view, 5_000)
 
       # Switch to custom first (fills defaults)
       view
@@ -307,6 +333,8 @@ defmodule ReactiveProxyWeb.ProxyMonitorCollapsedValidationTest do
           conn,
           "/monitor?monitor_tab=websocket_messages&monitor_filters_collapsed=true"
         )
+
+      render_async(view, 5_000)
 
       # Switch to custom
       view

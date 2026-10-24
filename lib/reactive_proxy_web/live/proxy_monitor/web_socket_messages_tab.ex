@@ -26,6 +26,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketMessagesTab do
   alias ReactiveProxyWeb.Periods
   alias ReactiveProxyWeb.ProxyMonitor.PaginationHelpers
   alias ReactiveProxyWeb.ProxyMonitor.Shared.DatetimeHelpers
+  alias ReactiveProxyWeb.ProxyMonitor.Shared.InitialLoad
   alias ReactiveProxyWeb.ProxyMonitor.Shared.RowExpansion
   alias ReactiveProxyWeb.ProxyMonitor.Shared.ScanCap
   alias ReactiveProxyWeb.ProxyMonitor.Shared.TabVisit
@@ -85,6 +86,15 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketMessagesTab do
   end
 
   @impl true
+  # The first page, after the connected mount's first render
+  # (`Shared.InitialLoad`).
+  def update(%{initial_load: true}, socket) do
+    case InitialLoad.take(socket) do
+      {:load, _arg, socket} -> {:ok, load_websocket_messages(socket)}
+      {:skip, socket} -> {:ok, socket}
+    end
+  end
+
   def update(%{ws_message_batch: batch}, socket) do
     # Handle batched WebSocket message updates from parent
     socket = process_message_batch(socket, batch)
@@ -307,7 +317,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketMessagesTab do
       |> assign(:ws_messages_page, SafeParams.to_page(assigns[:initial_page]))
       |> then(fn socket ->
         if map_size(initial_filter_errors) == 0 do
-          load_websocket_messages(socket)
+          InitialLoad.start(socket)
         else
           socket
         end

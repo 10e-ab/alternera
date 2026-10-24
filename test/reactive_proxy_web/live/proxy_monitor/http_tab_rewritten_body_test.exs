@@ -100,6 +100,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabRewrittenBodyTest do
     ex = exchange(ctx.tenant, %{"request" => inline(after_body)})
 
     {:ok, view, _html} = live(ctx.conn, "/monitor")
+    render_async(view, 5_000)
     expand(view, ex.id)
 
     base = "#request-body-container-#{ex.id}"
@@ -160,6 +161,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabRewrittenBodyTest do
       })
 
     {:ok, view, _html} = live(ctx.conn, "/monitor")
+    render_async(view, 5_000)
     expand(view, ex.id)
 
     after_pipelines = text_of(view, "#response-body-container-#{ex.id}-after-pipelines")
@@ -185,6 +187,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabRewrittenBodyTest do
       })
 
     {:ok, view, _html} = live(ctx.conn, "/monitor")
+    render_async(view, 5_000)
     expand(view, ex.id)
 
     after_pipelines = text_of(view, "#response-body-container-#{ex.id}-after-pipelines")
@@ -204,6 +207,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabRewrittenBodyTest do
       })
 
     {:ok, view, _html} = live(ctx.conn, "/monitor")
+    render_async(view, 5_000)
     expand(view, ex.id)
 
     base = "#response-body-container-#{ex.id}"

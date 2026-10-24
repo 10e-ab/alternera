@@ -78,7 +78,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WsMessagesTabDisplayMaskingTest do
     session = create_session(tenant)
     message = create_message(tenant, session, payload)
 
-    {:ok, view, html} = live(conn, @tab)
+    {:ok, view, _html} = live(conn, @tab)
+    html = render_async(view, 5_000)
 
     refute html =~ "4111-1111"
     assert html =~ @mask

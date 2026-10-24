@@ -39,6 +39,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.ExecutionsTabTest do
 
   test "default view shows the Pipelines tab with tab navigation", %{conn: conn} do
     {:ok, view, _html} = live(conn, "/pipelines")
+    render_async(view, 5_000)
 
     assert has_element?(view, "#pipelines-tabs")
     assert has_element?(view, "#pipelines-filter-form")
@@ -48,7 +49,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.ExecutionsTabTest do
   test "pipelines_tab=executions shows the executions view and hides the pipelines view", %{
     conn: conn
   } do
-    {:ok, view, html} = live(conn, "/pipelines?pipelines_tab=executions")
+    {:ok, view, _html} = live(conn, "/pipelines?pipelines_tab=executions")
+    html = render_async(view, 5_000)
 
     assert has_element?(view, "#pipeline-executions-tab")
     assert has_element?(view, "#pipeline-executions-filter-form")
@@ -59,6 +61,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.ExecutionsTabTest do
 
   test "switching to the Executions tab patches pipelines_tab into the URL", %{conn: conn} do
     {:ok, view, _html} = live(conn, "/pipelines")
+    render_async(view, 5_000)
 
     view
     |> element("#pipelines-tabs button[phx-value-tab='executions']")
@@ -71,6 +74,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.ExecutionsTabTest do
 
   test "switching back to the Pipelines tab drops pipelines_tab from the URL", %{conn: conn} do
     {:ok, view, _html} = live(conn, "/pipelines?pipelines_tab=executions")
+    render_async(view, 5_000)
 
     view
     |> element("#pipelines-tabs button[phx-value-tab='pipelines']")
@@ -96,6 +100,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.ExecutionsTabTest do
 
   test "Refresh button reloads the executions list", %{conn: conn} do
     {:ok, view, _html} = live(conn, "/pipelines?pipelines_tab=executions")
+    render_async(view, 5_000)
 
     view
     |> element("#pipeline-executions-refresh")
@@ -119,7 +124,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.ExecutionsTabTest do
   end
 
   test "the monitor no longer offers a tab of pipeline executions", %{conn: conn} do
-    {:ok, view, html} = live(conn, "/monitor")
+    {:ok, view, _html} = live(conn, "/monitor")
+    html = render_async(view, 5_000)
 
     assert has_element?(view, "#monitor-tabs")
     refute html =~ "Applied Rules"

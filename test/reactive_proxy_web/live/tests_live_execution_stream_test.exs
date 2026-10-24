@@ -77,7 +77,9 @@ defmodule ReactiveProxyWeb.TestsLiveExecutionStreamTest do
     } do
       mock = create_mock(tenant)
 
-      {:ok, view, html} = live(conn, "/tests")
+      {:ok, view, _html} = live(conn, "/tests")
+      # The list is read on the socket after the first render.
+      html = render(view)
 
       assert html =~ mock.name
       refute html =~ "View latest execution details"

@@ -104,7 +104,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WsMessagesTabSessionColumnTest do
     create_message(tenant, app_socket, 1)
     create_message(tenant, live_reload_socket, 1)
 
-    {:ok, _view, html} = live(conn, @tab)
+    {:ok, view, _html} = live(conn, @tab)
+    html = render_async(view, 5_000)
 
     cells = session_cells(html)
 

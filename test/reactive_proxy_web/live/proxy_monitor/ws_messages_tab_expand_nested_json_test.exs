@@ -59,6 +59,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WsMessagesTabExpandNestedJsonTest do
     body_id = "ws-message-body-#{message.id}"
 
     {:ok, view, _html} = live(conn, @tab)
+    render_async(view, 5_000)
 
     expand(view, body_id, message.id)
 
@@ -83,6 +84,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WsMessagesTabExpandNestedJsonTest do
     _present = create_ws_message(tenant, session, %{payload_text: @nested_payload})
 
     {:ok, view, _html} = live(conn, @tab)
+    render_async(view, 5_000)
 
     expand(view, "ws-message-body-missing", Ecto.UUID.generate())
 
@@ -99,6 +101,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WsMessagesTabExpandNestedJsonTest do
     message = create_ws_message(tenant, session, %{payload_text: "heartbeat"})
 
     {:ok, view, _html} = live(conn, @tab)
+    render_async(view, 5_000)
 
     expand(view, "ws-message-body-#{message.id}", message.id)
 

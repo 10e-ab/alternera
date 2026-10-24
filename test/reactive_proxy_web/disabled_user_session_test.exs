@@ -66,6 +66,7 @@ defmodule ReactiveProxyWeb.DisabledUserSessionTest do
       |> AuthPlugHelpers.store_in_session(signed_in)
 
     {:ok, view, _html} = live(conn, "/monitor")
+    render_async(view, 5_000)
 
     Ash.update!(user, %{disabled: true}, action: :update_admin_status, authorize?: false)
 
@@ -92,6 +93,7 @@ defmodule ReactiveProxyWeb.DisabledUserSessionTest do
       |> AuthPlugHelpers.store_in_session(signed_in)
 
     {:ok, view, _html} = live(conn, "/monitor")
+    render_async(view, 5_000)
 
     # e.g. a console reset, or the owner rotating a compromised password in
     # another tab — token revocation alone would leave this socket working.

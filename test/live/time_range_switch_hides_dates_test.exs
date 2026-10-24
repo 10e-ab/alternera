@@ -125,6 +125,8 @@ defmodule ReactiveProxyWeb.TimeRangeSwitchHidesDatesTest do
           "/monitor?monitor_tab=http&time_range=custom&date_from=2026-01-01T08%3A00&date_to=2026-01-01T18%3A00&monitor_filters_collapsed=true"
         )
 
+      render_async(view, 5_000)
+
       view
       |> form("[phx-change='change_http_time_range']", %{"time_range" => "10080"})
       |> render_change()
@@ -144,6 +146,8 @@ defmodule ReactiveProxyWeb.TimeRangeSwitchHidesDatesTest do
           conn,
           "/monitor?monitor_tab=http&time_range=custom&date_from=2026-01-01T08%3A00&date_to=2026-01-01T18%3A00"
         )
+
+      render_async(view, 5_000)
 
       view
       |> element("#time-range-filter")
@@ -169,6 +173,8 @@ defmodule ReactiveProxyWeb.TimeRangeSwitchHidesDatesTest do
           "/monitor?monitor_tab=connections&time_range=custom&date_from=2026-01-01T08%3A00&date_to=2026-01-01T18%3A00&monitor_filters_collapsed=true"
         )
 
+      render_async(view, 5_000)
+
       view
       |> form("[phx-change='change_conn_time_range']", %{"time_range" => "10080"})
       |> render_change()
@@ -188,6 +194,8 @@ defmodule ReactiveProxyWeb.TimeRangeSwitchHidesDatesTest do
           conn,
           "/monitor?monitor_tab=connections&time_range=custom&date_from=2026-01-01T08%3A00&date_to=2026-01-01T18%3A00"
         )
+
+      render_async(view, 5_000)
 
       view
       |> element("#conn-time-range-filter")
@@ -213,6 +221,8 @@ defmodule ReactiveProxyWeb.TimeRangeSwitchHidesDatesTest do
           "/monitor?monitor_tab=ssl_errors&time_range=custom&date_from=2026-01-01T08%3A00&date_to=2026-01-01T18%3A00&monitor_filters_collapsed=true"
         )
 
+      render_async(view, 5_000)
+
       view
       |> form("[phx-change='change_errors_time_range']", %{"time_range" => "10080"})
       |> render_change()
@@ -233,6 +243,8 @@ defmodule ReactiveProxyWeb.TimeRangeSwitchHidesDatesTest do
           conn,
           "/monitor?monitor_tab=ssl_errors&time_range=custom&date_from=2026-01-01T08%3A00&date_to=2026-01-01T18%3A00&monitor_filters_collapsed=true"
         )
+
+      render_async(view, 5_000)
 
       # Clear date_from to trigger a filter error → refresh button becomes disabled
       view
@@ -260,6 +272,8 @@ defmodule ReactiveProxyWeb.TimeRangeSwitchHidesDatesTest do
           "/monitor?monitor_tab=ssl_errors&time_range=custom&date_from=2026-01-01T08%3A00&date_to=2026-01-01T18%3A00"
         )
 
+      render_async(view, 5_000)
+
       view
       |> element("#error-time-range-filter")
       |> render_change(%{"time_range" => "10080"})
@@ -284,6 +298,8 @@ defmodule ReactiveProxyWeb.TimeRangeSwitchHidesDatesTest do
           "/monitor?monitor_tab=websocket&time_range=custom&date_from=2026-01-01T08%3A00&date_to=2026-01-01T18%3A00&monitor_filters_collapsed=true"
         )
 
+      render_async(view, 5_000)
+
       view
       |> form("[phx-change='change_ws_time_range']", %{"time_range" => "10080"})
       |> render_change()
@@ -304,6 +320,8 @@ defmodule ReactiveProxyWeb.TimeRangeSwitchHidesDatesTest do
           conn,
           "/monitor?monitor_tab=websocket&time_range=custom&date_from=2026-01-01T08%3A00&date_to=2026-01-01T18%3A00&monitor_filters_collapsed=true"
         )
+
+      render_async(view, 5_000)
 
       # Clear date_from to trigger a filter error → refresh button becomes disabled
       view
@@ -331,6 +349,8 @@ defmodule ReactiveProxyWeb.TimeRangeSwitchHidesDatesTest do
           "/monitor?monitor_tab=websocket&time_range=custom&date_from=2026-01-01T08%3A00&date_to=2026-01-01T18%3A00"
         )
 
+      render_async(view, 5_000)
+
       view
       |> element("#ws-time-range")
       |> render_change(%{"time_range" => "10080"})
@@ -351,6 +371,8 @@ defmodule ReactiveProxyWeb.TimeRangeSwitchHidesDatesTest do
 
       {:ok, view, _html} =
         live(conn, "/monitor?monitor_tab=websocket_messages&monitor_filters_collapsed=true")
+
+      render_async(view, 5_000)
 
       # First switch to custom (fills defaults)
       view
@@ -379,6 +401,8 @@ defmodule ReactiveProxyWeb.TimeRangeSwitchHidesDatesTest do
 
       {:ok, view, _html} =
         live(conn, "/monitor?monitor_tab=websocket_messages&monitor_filters_collapsed=true")
+
+      render_async(view, 5_000)
 
       # Switch to custom
       view

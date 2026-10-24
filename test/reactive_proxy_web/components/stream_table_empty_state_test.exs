@@ -69,6 +69,7 @@ defmodule ReactiveProxyWeb.Components.StreamTableEmptyStateTest do
       for i <- 1..20, do: create_http_exchange(tenant, %{url: "https://db.example.test/#{i}"})
 
     {:ok, view, _html} = live(conn, "/monitor")
+    render_async(view, 5_000)
 
     assert length(visible_row_ids(view, @table)) == 20
 
@@ -84,6 +85,7 @@ defmodule ReactiveProxyWeb.Components.StreamTableEmptyStateTest do
 
   test "the empty state survives more live rows than a page holds", %{conn: conn} do
     {:ok, view, _html} = live(conn, "/monitor")
+    render_async(view, 5_000)
 
     for i <- 1..25 do
       push_live(view, :http_exchanges, [{:new_exchange, live_exchange(i)}])
@@ -95,6 +97,7 @@ defmodule ReactiveProxyWeb.Components.StreamTableEmptyStateTest do
 
   test "the empty state is not a child of the stream container", %{conn: conn} do
     {:ok, view, _html} = live(conn, "/monitor")
+    render_async(view, 5_000)
 
     refute has_element?(view, "#{@table} > #{@table}-empty")
     assert has_element?(view, "#{@table}-empty")

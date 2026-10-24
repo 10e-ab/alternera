@@ -74,7 +74,9 @@ defmodule ReactiveProxyWeb.AdminLiveTest do
     } do
       conn = log_in_user(conn, admin_user)
 
-      {:ok, _view, html} = live(conn, "/admin?admin_tab=users")
+      {:ok, view, _html} = live(conn, "/admin?admin_tab=users")
+      # The table is read on the socket after the first render.
+      html = render(view)
 
       # Should show both users
       assert html =~ to_string(admin_user.email)
@@ -271,7 +273,9 @@ defmodule ReactiveProxyWeb.AdminLiveTest do
 
       conn = log_in_user(conn, admin_user)
 
-      {:ok, view, html} = live(conn, "/admin?admin_tab=users")
+      {:ok, view, _html} = live(conn, "/admin?admin_tab=users")
+      # The table is read on the socket after the first render.
+      html = render(view)
 
       assert stream_row_count(html, "users") == 20
       assert html =~ "Page 1"

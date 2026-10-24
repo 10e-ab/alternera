@@ -57,6 +57,35 @@ user, per-tab tenant selection and the notification banner, is in
 <<tenancy-and-auth>>, including how it kills the open pages of a user who
 was just disabled.
 
+=== First load
+
+LiveView mounts a page twice, for the HTML response and again when the
+socket connects, in two processes that share nothing. The lists are read
+once, on the socket: the HTML shows each list's loading state, and the rows
+follow the connected mount's first reply rather than holding it back. Two
+mechanisms do it.
+
+* *A message to itself.* The connected mount sends the list's owner a
+  message and returns; the read runs when it arrives, in the page's own
+  process, so live updates that come after it are applied after it and
+  nothing has to be held. `TestsListTab` (`initial_load` through
+  `send_update/3`), `PipelinesLive.Index` (`:initial_list_load`), the admin
+  page's `TenantsTab` and `UsersTab`, and the monitor's Connections,
+  WebSocket Sessions, WebSocket Messages and SSL Errors tabs
+  (`ProxyMonitor.Shared.InitialLoad`) work this way.
+* *A task.* The monitor's HTTP tab reads its first page in a `start_async`
+  task and holds live rows until it lands (<<observability>>).
+
+Loads after the first (a filter, a page, a sort) read in the process as
+before. A table's empty message reads "Loading ..." while its list is
+unread. A test that reads rows straight after `live/2` calls `render/1`
+first for the message kind and `render_async/2` for the task kind; a test
+that leaves the HTTP tab straight after landing on it waits for the task
+too, because LiveView kills a removed component's tasks and a task killed
+mid-query takes its sandboxed connection with it. The Search page reads no
+list on mount (a search runs on request), and its table layouts stay on
+both renders because they decide the columns the HTML draws.
+
 === Live data
 
 Live pages never subscribe to PubSub topics directly for traffic. They

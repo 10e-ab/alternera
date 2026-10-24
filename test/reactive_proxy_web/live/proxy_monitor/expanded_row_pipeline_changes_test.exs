@@ -224,6 +224,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ExpandedRowPipelineChangesTest do
       other = transformed_exchange(ctx)
 
       {:ok, view, _html} = live(ctx.conn, "/monitor?monitor_tab=http&time_range=60")
+      render_async(view, 5_000)
       assert_row_rendered(view, ex.id)
       assert_row_rendered(view, other.id)
 
@@ -257,6 +258,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ExpandedRowPipelineChangesTest do
       plain = transformed_exchange(ctx)
 
       {:ok, view, _html} = live(ctx.conn, "/monitor?monitor_tab=http&time_range=60")
+      render_async(view, 5_000)
       assert_row_rendered(view, ex.id)
 
       toggle_monitor_row(view, ex.id)
@@ -274,6 +276,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ExpandedRowPipelineChangesTest do
       ex = transformed_exchange(ctx)
 
       {:ok, view, _html} = live(ctx.conn, "/monitor?monitor_tab=http&time_range=60")
+      render_async(view, 5_000)
       assert_row_rendered(view, ex.id)
       toggle_monitor_row(view, ex.id)
 
@@ -295,6 +298,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ExpandedRowPipelineChangesTest do
           "/monitor?monitor_tab=http&time_range=60&http_expanded=#{RowExpansion.to_param(MapSet.new([ex.id]))}"
         )
 
+      render_async(view, 5_000)
+
       assert_row_rendered(view, ex.id)
       assert_pipelines_in_response_column(view, ex.id)
     end
@@ -303,6 +308,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ExpandedRowPipelineChangesTest do
       ex = transformed_exchange(ctx)
 
       {:ok, view, _html} = live(ctx.conn, "/monitor?monitor_tab=http&time_range=60")
+      render_async(view, 5_000)
       assert_row_rendered(view, ex.id)
       refute has_element?(view, "#pipeline-executions-modal-content")
 
@@ -316,6 +322,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ExpandedRowPipelineChangesTest do
       ex = exchange(ctx.tenant, %{})
 
       {:ok, view, _html} = live(ctx.conn, "/monitor?monitor_tab=http&time_range=60")
+      render_async(view, 5_000)
       assert_row_rendered(view, ex.id)
       toggle_monitor_row(view, ex.id)
 
@@ -330,6 +337,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ExpandedRowPipelineChangesTest do
       ex = exchange_without_executions(ctx)
 
       {:ok, view, _html} = live(ctx.conn, "/monitor?monitor_tab=http&time_range=60")
+      render_async(view, 5_000)
       assert_row_rendered(view, ex.id)
       toggle_monitor_row(view, ex.id)
 
@@ -340,6 +348,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ExpandedRowPipelineChangesTest do
       ex = exchange_without_executions(ctx)
 
       {:ok, view, _html} = live(ctx.conn, "/search?url=rowchanges.example.test&time_range=1440")
+      render_async(view, 5_000)
       assert_row_rendered(view, ex.id)
 
       render_click(view, "toggle_expand", %{"id" => ex.id})
@@ -353,6 +362,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ExpandedRowPipelineChangesTest do
         })
 
       {:ok, view, _html} = live(ctx.conn, "/monitor?monitor_tab=http&time_range=60")
+      render_async(view, 5_000)
       assert_row_rendered(view, ex.id)
       toggle_monitor_row(view, ex.id)
 
@@ -506,6 +516,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ExpandedRowPipelineChangesTest do
       ex = transformed_exchange(ctx)
 
       {:ok, view, _html} = live(ctx.conn, "/search?url=rowchanges.example.test&time_range=1440")
+      render_async(view, 5_000)
       assert_row_rendered(view, ex.id)
       refute has_element?(view, "#exchange-pipeline-changes-#{ex.id}")
 
@@ -517,6 +528,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ExpandedRowPipelineChangesTest do
       ex = transformed_exchange(ctx)
 
       {:ok, view, _html} = live(ctx.conn, "/search?url=rowchanges.example.test&time_range=1440")
+      render_async(view, 5_000)
       assert_row_rendered(view, ex.id)
 
       view |> element("#pipelines-badge-#{ex.id}") |> render_click()
@@ -531,6 +543,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ExpandedRowPipelineChangesTest do
     test "the badge adds the parameter, and closing goes back", ctx do
       ex = transformed_exchange(ctx)
       {:ok, view, _html} = live(ctx.conn, "/monitor?monitor_tab=http&time_range=60")
+      render_async(view, 5_000)
       assert_row_rendered(view, ex.id)
 
       view |> element("#http-tab #pipelines-badge-#{ex.id}") |> render_click()
@@ -549,6 +562,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ExpandedRowPipelineChangesTest do
 
       {:ok, view, _html} =
         live(ctx.conn, "/monitor?monitor_tab=http&time_range=60&pipeline_executions=#{ex.id}")
+
+      render_async(view, 5_000)
 
       assert has_element?(view, "#pipeline-executions-modal-content")
 
@@ -584,6 +599,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ExpandedRowPipelineChangesTest do
         log =
           capture_log(fn ->
             {:ok, view, _html} = live(ctx.conn, path <> "&pipeline_executions=#{value}")
+            render_async(view, 5_000)
 
             refute has_element?(view, "#pipeline-executions-modal-content"), "#{path} #{value}"
             refute assert_patch(view) =~ "pipeline_executions="

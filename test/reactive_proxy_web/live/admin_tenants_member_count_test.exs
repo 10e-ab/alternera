@@ -22,7 +22,9 @@ defmodule ReactiveProxyWeb.AdminTenantsMemberCountTest do
     parked = create_membership(create_user(), tenant, "log_viewer")
     UserTenantMembership.update!(parked, %{disabled: true}, authorize?: false)
 
-    {:ok, _view, html} = live(log_in_user(conn, admin), "/admin?admin_tab=tenants&tenant=Counted")
+    {:ok, view, _html} = live(log_in_user(conn, admin), "/admin?admin_tab=tenants&tenant=Counted")
+    # The table is read on the socket after the first render.
+    html = render(view)
 
     assert [_, count] =
              Regex.run(

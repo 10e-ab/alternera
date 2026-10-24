@@ -68,6 +68,7 @@ defmodule ReactiveProxyWeb.CreateTestFromExchangeNeedsTestAdminTest do
 
   defp open_monitor_row(conn, exchange) do
     {:ok, view, _html} = live(conn, "/monitor")
+    render_async(view, 5_000)
 
     view
     |> element("[data-row-id='#{exchange.id}'] .main-row-content")
@@ -79,6 +80,7 @@ defmodule ReactiveProxyWeb.CreateTestFromExchangeNeedsTestAdminTest do
 
   defp open_search_row(conn, exchange) do
     {:ok, view, _html} = live(conn, @by_url)
+    render_async(view, 5_000)
     assert_row_rendered(view, exchange.id)
     render_click(view, "toggle_expand", %{"id" => exchange.id})
     assert_menu_rendered(view, exchange.id)
@@ -160,6 +162,7 @@ defmodule ReactiveProxyWeb.CreateTestFromExchangeNeedsTestAdminTest do
 
     test "has no command palette event that creates a test", ctx do
       {:ok, view, _html} = live(ctx.conn, "/monitor")
+      render_async(view, 5_000)
 
       log =
         capture_log(fn ->
@@ -185,6 +188,7 @@ defmodule ReactiveProxyWeb.CreateTestFromExchangeNeedsTestAdminTest do
 
     test "is refused when a search create event is pushed by hand", ctx do
       {:ok, view, _html} = live(ctx.conn, "/search")
+      render_async(view, 5_000)
 
       for event <- @events do
         log =

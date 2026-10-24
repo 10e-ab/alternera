@@ -155,6 +155,7 @@ defmodule ReactiveProxyWeb.AssistantSidebarTest do
   describe "who sees it" do
     test "a super admin sees the toggle and the panel element", %{conn: conn} do
       {:ok, view, _html} = live(conn, ~p"/search")
+      render_async(view, 5_000)
       assert has_element?(view, @toggle)
       assert has_element?(view, @sidebar <> "[data-state='closed']")
     end
@@ -162,6 +163,7 @@ defmodule ReactiveProxyWeb.AssistantSidebarTest do
     test "a member does not", %{conn: conn, tenant: tenant} do
       member = create_user(%{current_tenant_id: tenant.id})
       {:ok, view, _html} = live(log_in_user(conn, member), ~p"/search")
+      render_async(view, 5_000)
       refute has_element?(view, @toggle)
       refute has_element?(view, @sidebar)
     end
@@ -169,6 +171,7 @@ defmodule ReactiveProxyWeb.AssistantSidebarTest do
     test "nobody does while the assistant is switched off", %{conn: conn} do
       SystemSettings.put_test_override(:assistant, %{enabled: false})
       {:ok, view, _html} = live(conn, ~p"/search")
+      render_async(view, 5_000)
       refute has_element?(view, @toggle)
       refute has_element?(view, @sidebar)
     end
@@ -176,6 +179,7 @@ defmodule ReactiveProxyWeb.AssistantSidebarTest do
 
   test "the toggle opens the panel and persists the state", %{conn: conn, admin: admin} do
     {:ok, view, _html} = live(conn, ~p"/search")
+    render_async(view, 5_000)
 
     view |> element(@toggle) |> render_click()
 
@@ -196,6 +200,7 @@ defmodule ReactiveProxyWeb.AssistantSidebarTest do
     test "a turn: the user row, streamed text, then the assistant and result rows", ctx do
       {_conversation, _server} = conversation_with_server(ctx, "simple_text")
       {:ok, view, _html} = live(ctx.conn, ~p"/search")
+      render_async(view, 5_000)
 
       send_message(view, "hello")
 
@@ -221,6 +226,7 @@ defmodule ReactiveProxyWeb.AssistantSidebarTest do
     test "the conversation heading names its backend beside the tenant", ctx do
       {_conversation, _server} = conversation_with_server(ctx, "simple_text")
       {:ok, view, _html} = live(ctx.conn, ~p"/search")
+      render_async(view, 5_000)
 
       assert has_element?(view, "#assistant-tenant", ctx.tenant.name)
 
@@ -239,6 +245,7 @@ defmodule ReactiveProxyWeb.AssistantSidebarTest do
         conversation_with_server(ctx, "simple_text", sleep_before_result: 30)
 
       {:ok, view, _html} = live(ctx.conn, ~p"/search")
+      render_async(view, 5_000)
       send_message(view, "edit it")
       assert_receive {:assistant, _, {:turn_started, _, _}}, 5_000
 
@@ -281,6 +288,7 @@ defmodule ReactiveProxyWeb.AssistantSidebarTest do
 
       conversation_with_server(ctx, "tool_call")
       {:ok, view, _html} = live(ctx.conn, ~p"/search")
+      render_async(view, 5_000)
 
       send_message(view, "list my pipelines")
       assert %{kind: :result} = await_turn()
@@ -299,6 +307,7 @@ defmodule ReactiveProxyWeb.AssistantSidebarTest do
 
       conversation_with_server(ctx, "tool_call")
       {:ok, view, _html} = live(ctx.conn, ~p"/search")
+      render_async(view, 5_000)
       send_message(view, "list my pipelines")
       assert %{kind: :result} = await_turn()
       eventually(view, "#assistant-transcript [data-kind='tool_call']")
@@ -322,6 +331,7 @@ defmodule ReactiveProxyWeb.AssistantSidebarTest do
 
       {conversation, _server} = conversation_with_server(ctx, "simple_text")
       {:ok, view, _html} = live(ctx.conn, ~p"/search")
+      render_async(view, 5_000)
       eventually(view, "#assistant-model option[value='sonnet']")
 
       view |> form("#assistant-model-form", %{"model" => "sonnet"}) |> render_change()
@@ -342,6 +352,7 @@ defmodule ReactiveProxyWeb.AssistantSidebarTest do
       Phoenix.PubSub.subscribe(ReactiveProxy.PubSub, ConversationServer.topic(conversation.id))
 
       {:ok, view, _html} = live(ctx.conn, ~p"/search")
+      render_async(view, 5_000)
       eventually(view, "#assistant-effort option[value='high']")
 
       for {value, label} <- [{"", "Default (Off)"}, {"none", "Off"}, {"low", "Low"}] do
@@ -357,6 +368,7 @@ defmodule ReactiveProxyWeb.AssistantSidebarTest do
     test "a claude_code conversation has no reasoning picker", ctx do
       conversation_with_server(ctx, "simple_text")
       {:ok, view, _html} = live(ctx.conn, ~p"/search")
+      render_async(view, 5_000)
 
       eventually(view, "#assistant-conversation-heading")
       refute has_element?(view, "#assistant-effort")
@@ -366,6 +378,7 @@ defmodule ReactiveProxyWeb.AssistantSidebarTest do
       put_openai_backend()
 
       {:ok, view, _html} = live(ctx.conn, ~p"/search")
+      render_async(view, 5_000)
       assert has_element?(view, "#assistant-new-heading #assistant-effort option[value='low']")
 
       view |> form("#assistant-effort-form", %{"effort" => "low"}) |> render_change()
@@ -379,6 +392,7 @@ defmodule ReactiveProxyWeb.AssistantSidebarTest do
     test "Clear context draws the separator and resets the context share", ctx do
       conversation_with_server(ctx, "simple_text")
       {:ok, view, _html} = live(ctx.conn, ~p"/search")
+      render_async(view, 5_000)
       send_message(view, "hello")
       assert %{kind: :result} = await_turn()
       eventually(view, "#assistant-context")
@@ -392,6 +406,7 @@ defmodule ReactiveProxyWeb.AssistantSidebarTest do
     test "a second message mid-turn shows the wait notice", ctx do
       conversation_with_server(ctx, "simple_text", sleep_before_result: 5)
       {:ok, view, _html} = live(ctx.conn, ~p"/search")
+      render_async(view, 5_000)
 
       send_message(view, "first")
       assert_receive {:assistant, _, {:turn_started, _, _}}, 5_000
@@ -403,6 +418,7 @@ defmodule ReactiveProxyWeb.AssistantSidebarTest do
     test "Stop ends the turn with a stopped result", ctx do
       conversation_with_server(ctx, "simple_text", sleep_before_result: 30)
       {:ok, view, _html} = live(ctx.conn, ~p"/search")
+      render_async(view, 5_000)
 
       send_message(view, "go")
       assert_receive {:assistant, _, {:message, _, %{kind: :assistant}}}, 5_000
@@ -421,6 +437,7 @@ defmodule ReactiveProxyWeb.AssistantSidebarTest do
     test "a permission card shows tool, target and change, and Allow answers it", ctx do
       {conversation, _server} = conversation_with_server(ctx, "simple_text")
       {:ok, view, _html} = live(ctx.conn, ~p"/search")
+      render_async(view, 5_000)
 
       asker =
         Task.async(fn ->
@@ -455,6 +472,7 @@ defmodule ReactiveProxyWeb.AssistantSidebarTest do
     test "the conversation list: new, switch and delete", ctx do
       {conversation, _server} = conversation_with_server(ctx, "simple_text")
       {:ok, view, _html} = live(ctx.conn, ~p"/search")
+      render_async(view, 5_000)
 
       assert has_element?(view, "#assistant-stream-#{conversation.id}")
 
@@ -475,6 +493,7 @@ defmodule ReactiveProxyWeb.AssistantSidebarTest do
 
     test "a message without a conversation starts one", ctx do
       {:ok, view, _html} = live(ctx.conn, ~p"/search")
+      render_async(view, 5_000)
       assert has_element?(view, "#assistant-empty")
 
       # No fixture for the server the sidebar starts, so the turn fails; the
@@ -494,6 +513,7 @@ defmodule ReactiveProxyWeb.AssistantSidebarTest do
       on_exit(fn -> SystemSettings.delete_test_override(:assistant) end)
 
       {:ok, view, _html} = live(ctx.conn, ~p"/search")
+      render_async(view, 5_000)
       assert has_element?(view, "#assistant-new-heading #assistant-model option[value='sonnet']")
 
       view |> form("#assistant-model-form", %{"model" => "sonnet"}) |> render_change()
@@ -509,11 +529,13 @@ defmodule ReactiveProxyWeb.AssistantSidebarTest do
         conversation_with_server(ctx, "simple_text", sleep_before_result: 2)
 
       {:ok, view, _html} = live(ctx.conn, ~p"/search")
+      render_async(view, 5_000)
 
       send_message(view, "go")
       assert_receive {:assistant, _, {:message, _, %{kind: :assistant}}}, 5_000
 
       {:ok, next, _html} = live(ctx.conn, ~p"/pipelines")
+      render_async(next, 5_000)
       assert has_element?(next, "#assistant-stream-#{conversation.id}")
       assert has_element?(next, "#assistant-working")
       assert has_element?(next, "#assistant-transcript [data-kind='assistant']", "Hello")
@@ -526,6 +548,7 @@ defmodule ReactiveProxyWeb.AssistantSidebarTest do
       put_env(:assistant_argv_sink, self())
       conversation_with_server(ctx, "simple_text")
       {:ok, view, _html} = live(ctx.conn, ~p"/monitor")
+      render_async(view, 5_000)
 
       # What the monitor's HTTP tab tells its LiveView when a row is expanded.
       exchange_id = Ecto.UUID.generate()

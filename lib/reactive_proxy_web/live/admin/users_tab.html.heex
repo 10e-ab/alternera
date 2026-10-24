@@ -49,7 +49,7 @@
     <.reactive_simple_table
       id="admin-users-table"
       rows={@streams.users}
-      empty_message="No users found"
+      empty_message={if @list_loading, do: "Loading users...", else: "No users found"}
       timezone={@timezone}
       sort_field={@user_sort_field}
       sort_direction={@user_sort_direction}
