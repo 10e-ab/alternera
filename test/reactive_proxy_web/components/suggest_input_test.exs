@@ -58,4 +58,27 @@ defmodule ReactiveProxyWeb.Components.SuggestInputTest do
     assert LazyHTML.attribute(input(html), "phx-debounce") == ["300"]
     assert html =~ ~s(class="relative flex-1")
   end
+
+  test "a mode other than value is written for the hook" do
+    html = render(id: "name", suggestions: ["a"], mode: "list")
+    assert LazyHTML.attribute(input(html), "data-suggest-mode") == ["list"]
+
+    html = render(id: "name", suggestions: ["a"])
+    assert LazyHTML.attribute(input(html), "data-suggest-mode") == []
+  end
+
+  test "option maps are encoded with their label and description" do
+    html =
+      render(
+        id: "name",
+        suggestions: [%{value: "HOST", label: "{{HOST}}", description: "= api"}],
+        mode: "variable"
+      )
+
+    assert [json] = LazyHTML.attribute(input(html), "data-suggestions")
+
+    assert Jason.decode!(json) == [
+             %{"value" => "HOST", "label" => "{{HOST}}", "description" => "= api"}
+           ]
+  end
 end

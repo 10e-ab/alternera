@@ -1,22 +1,34 @@
 /**
  * SuggestInput: suggests values from a list under a text input (JSON paths
- * such as $.user.name, header or query parameter names).
+ * such as $.user.name, header or query parameter names, {{VARIABLE}}
+ * references).
  *
  * Sits on the input itself, which stays LiveView-controlled; the
- * suggestions come from `data-suggestions` (a JSON array of strings) and are
- * re-read on every update. The list is built inside the sibling
- * `#<input id>-suggestions` container, which the template renders empty with
- * phx-update="ignore", so LiveView leaves it to this hook. That container is
- * absolutely positioned at the left edge of the input's `relative` wrapper,
- * right under the input.
+ * suggestions come from `data-suggestions` and are re-read on every update.
+ * Each is a string, or an object `{value, label, description}` whose label
+ * (default: the value) is shown with the description on a second line. The
+ * list is built inside the sibling `#<input id>-suggestions` container, which
+ * the template renders empty with phx-update="ignore", so LiveView leaves it
+ * to this hook. That container is absolutely positioned at the left edge of
+ * the input's `relative` wrapper, right under the input.
  *
- * Filtering is a case-insensitive substring match, prefix matches first.
- * Accepting a suggestion (a click, Enter on a highlighted one, or Tab, which
- * takes the top match when none is highlighted and the field is not empty)
- * sets the value and
- * dispatches an `input` event, so the input's own phx-change sends it, and a
- * `keyup` on an input with phx-keyup. Enter with nothing highlighted is left
- * alone, so it still submits free text.
+ * `data-suggest-mode` says which part of the value is completed:
+ *
+ *   * `value` (default): the whole value;
+ *   * `list`: the item of a comma-separated list the cursor is in;
+ *   * `variable`: a `{{NAME` reference just before the cursor, which a pick
+ *     completes to `{{NAME}}` (replacing the rest of the name and its `}}`
+ *     when the cursor is inside one). Nothing is offered outside one, and the top
+ *     match starts highlighted, so Enter inserts it.
+ *
+ * Filtering is a case-insensitive substring match on the value, prefix
+ * matches first. Accepting a suggestion (a click, Enter on a highlighted one,
+ * or Tab, which takes the top match when none is highlighted and something
+ * has been typed) writes it into
+ * the value, puts the cursor after it and dispatches an `input` event, so the
+ * input's own phx-change sends it, and a `keyup` on an input with phx-keyup;
+ * a phx-blur input reports when it loses focus. Enter with nothing
+ * highlighted is left alone, so it still submits free text.
  *
  * Templates render this through `<.suggest_input>`
  * (`ReactiveProxyWeb.Components.SuggestInput`), which owns the markup.
@@ -38,14 +50,15 @@ const SuggestInput = {
 
     this.el.addEventListener("focus", () => this.show());
     this.el.addEventListener("input", () => this.show());
+    this.el.addEventListener("click", () => this.visible() && this.show());
     this.el.addEventListener("keydown", (e) => this.keydown(e));
     this.el.addEventListener("blur", () => setTimeout(() => this.hide(), 150));
     // mousedown, not click: a click would blur the input first.
     this.list.addEventListener("mousedown", (e) => {
-      const item = e.target.closest("li[data-suggestion]");
+      const item = e.target.closest("li[data-index]");
       if (!item) return;
       e.preventDefault();
-      this.accept(item.dataset.suggestion);
+      this.accept(this.matches[Number(item.dataset.index)]);
     });
   },
 
@@ -58,28 +71,72 @@ const SuggestInput = {
   },
 
   readSuggestions() {
+    this.mode = this.el.dataset.suggestMode || "value";
+
+    let raw;
     try {
-      this.suggestions = JSON.parse(this.el.dataset.suggestions || "[]");
+      raw = JSON.parse(this.el.dataset.suggestions || "[]");
     } catch (error) {
       console.error("SuggestInput: data-suggestions is not JSON", error);
-      this.suggestions = [];
+      raw = [];
+    }
+
+    this.suggestions = raw.map((s) =>
+      typeof s === "string" ? { value: s, label: s } : { label: s.value, ...s }
+    );
+  },
+
+  // The part of the value a pick replaces, `{start, end, query}`, or null
+  // when the cursor is where this mode offers nothing.
+  token() {
+    const value = this.el.value;
+    const cursor = this.el.selectionStart ?? value.length;
+
+    switch (this.mode) {
+      case "list": {
+        const before = cursor === 0 ? 0 : value.lastIndexOf(",", cursor - 1) + 1;
+        const after = value.indexOf(",", cursor);
+        const end = after === -1 ? value.length : after;
+        const item = value.slice(before, end);
+        const start = before + item.length - item.trimStart().length;
+        return { start, end, query: value.slice(start, Math.max(start, cursor)) };
+      }
+      case "variable": {
+        const match = value.slice(0, cursor).match(/\{\{([A-Za-z0-9_]*)$/);
+        if (!match) return null;
+        // The rest of a name the cursor sits in, and its closing braces, are
+        // replaced too, so a pick inside `{{OLD_NAME}}` leaves one reference.
+        const rest = value.slice(cursor).match(/^[A-Za-z0-9_]*(\}\})?/)[0];
+        return { start: cursor - match[0].length, end: cursor + rest.length, query: match[1] };
+      }
+      default:
+        return { start: 0, end: value.length, query: value };
     }
   },
 
   show() {
-    const query = this.el.value.toLowerCase();
+    const token = this.token();
+    if (!token) return this.hide();
+
+    const query = token.query.toLowerCase();
     const prefix = [];
     const contains = [];
+    // A list does not offer what it already holds.
+    const taken =
+      this.mode === "list"
+        ? new Set(this.el.value.split(",").map((item) => item.trim().toLowerCase()))
+        : new Set();
 
     for (const suggestion of this.suggestions) {
-      const lower = suggestion.toLowerCase();
-      if (lower === query) continue;
+      const lower = suggestion.value.toLowerCase();
+      if (lower === query && this.mode !== "variable") continue;
+      if (taken.has(lower)) continue;
       if (lower.startsWith(query)) prefix.push(suggestion);
       else if (lower.includes(query)) contains.push(suggestion);
     }
 
     this.matches = prefix.concat(contains).slice(0, MAX_SHOWN);
-    this.selected = -1;
+    this.selected = this.mode === "variable" && this.matches.length > 0 ? 0 : -1;
     this.render();
   },
 
@@ -89,15 +146,29 @@ const SuggestInput = {
     this.list.replaceChildren(
       ...this.matches.map((suggestion, index) => {
         const item = document.createElement("li");
-        item.dataset.suggestion = suggestion;
-        item.title = suggestion;
-        item.textContent = suggestion;
+        item.dataset.index = index;
+        item.title = suggestion.description
+          ? `${suggestion.label}\n${suggestion.description}`
+          : suggestion.label;
         item.setAttribute("role", "option");
         item.setAttribute("aria-selected", index === this.selected ? "true" : "false");
         item.className =
-          "px-2 py-1 truncate cursor-pointer text-gray-800 dark:text-gray-200 " +
+          "px-2 py-1 cursor-pointer text-gray-800 dark:text-gray-200 " +
           "hover:bg-gray-100 dark:hover:bg-gray-700 " +
           (index === this.selected ? "bg-blue-100 dark:bg-blue-900/60" : "");
+
+        const label = document.createElement("div");
+        label.className = "truncate";
+        label.textContent = suggestion.label;
+        item.appendChild(label);
+
+        if (suggestion.description) {
+          const description = document.createElement("div");
+          description.className = "truncate font-sans text-gray-500 dark:text-gray-400";
+          description.textContent = suggestion.description;
+          item.appendChild(description);
+        }
+
         return item;
       })
     );
@@ -144,10 +215,10 @@ const SuggestInput = {
         break;
       case "Tab":
         // The highlighted match, else the top one: completing is what Tab
-        // means in an input like this. An empty field shows every
-        // suggestion on focus, so there Tab only moves on, unless the
+        // means in an input like this. An empty field (or list item) shows
+        // every suggestion on focus, so there Tab only moves on, unless the
         // user picked one with the arrows.
-        if (this.selected < 0 && this.el.value === "") {
+        if (this.selected < 0 && (this.token()?.query ?? "") === "") {
           this.hide();
           break;
         }
@@ -162,7 +233,14 @@ const SuggestInput = {
   },
 
   accept(suggestion) {
-    this.el.value = suggestion;
+    const token = this.token() || { start: 0, end: this.el.value.length };
+    const text = this.mode === "variable" ? `{{${suggestion.value}}}` : suggestion.value;
+    const value = this.el.value;
+
+    this.el.value = value.slice(0, token.start) + text + value.slice(token.end);
+    const cursor = token.start + text.length;
+    this.el.setSelectionRange?.(cursor, cursor);
+
     this.el.dispatchEvent(new Event("input", { bubbles: true }));
     // An input that reports on phx-keyup sees no key for a pick.
     if (this.el.hasAttribute("phx-keyup")) {

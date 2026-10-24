@@ -646,7 +646,8 @@ the staleness check compares against; only a mock's can be edited.
 as** (**Not compressed**, gzip, br, zstd, deflate or **Negotiate with
 client**), **Response Headers** and **Response Body**. **Add Header**
 adds a row; a row whose checkbox is off is dropped when you save, so
-untick to delete. Names that look like credentials are shown as
+untick to delete. With a linked exchange, a header's name field suggests
+the names of its recorded response headers. Names that look like credentials are shown as
 password fields with an eye toggle; a value the tenant masks is handled
 as described under [masked values in a test](#masked-values-in-a-test). An invalid name refuses the save,
 and so does a reserved one: `content-length`, `transfer-encoding`,
@@ -689,7 +690,11 @@ Pass. The types and the operators the editor offers:
 Header names are matched case-insensitively and values
 case-sensitively. A body **equals** can list **Ignore fields** (JSONPath
 expressions dropped from both sides) and **Normalize JSON before
-comparison**; either switches the comparison to parsed JSON. **+ Add
+comparison**; either switches the comparison to parsed JSON. With a
+linked exchange, the JSONPath of a **json_path_equals** and the **Ignore
+fields** suggest the key paths of the recorded body on that side (names
+only, never values); in **Ignore fields** a pick completes the path the
+cursor is in and leaves the rest of the list as it is. **+ Add
 Assertion** prefills from the linked exchange: the request body, else
 the method, on the request side; the response body on the response
 side. A disabled assertion or group is skipped; an empty group passes.

@@ -26,6 +26,14 @@ defmodule ReactiveProxyWeb.Tests.BodyPathSuggestions do
   body first — those are what a reviewer ignores — then the rest, each group
   sorted. Paths an `ignored_field_patterns` entry (test or tenant, already
   merged into `rules`) covers are left out. Capped at `@max_suggestions`.
+
+  `paths/1` gives the key-paths of one body for the tests editor's body
+  assertions: as above for **Ignore fields** (`IgnoreFields` reads the same
+  grammar; a key holding a comma is left out, since the list is split on
+  commas), and as Warpath reads them for **JSON path**, where a key outside
+  `[A-Za-z_][A-Za-z0-9_-]*` is bracketed (`$["@odata.etag"]`; Warpath
+  refuses `$.'@odata.etag'` and `$.@id`) and every array level keeps its own
+  `[*]` (Warpath does not flatten `[*].y` over nested arrays).
   """
 
   alias ReactiveProxy.Testing.IgnoreRuleMatcher
@@ -37,6 +45,47 @@ defmodule ReactiveProxyWeb.Tests.BodyPathSuggestions do
 
   @doc false
   def max_suggestions, do: @max_suggestions
+
+  @doc """
+  The key-paths of a JSON body, written for an `ignore_fields` list
+  (`:ignore`) and for a `json_path_equals` path (`:jsonpath`), each sorted
+  and capped at `@max_suggestions`. A body that is not a JSON object or
+  array gives none.
+  """
+  @spec paths(String.t() | nil) :: %{ignore: [String.t()], jsonpath: [String.t()]}
+  def paths(body) when is_binary(body) do
+    case json_tree(body) do
+      nil ->
+        %{ignore: [], jsonpath: []}
+
+      json ->
+        %{
+          ignore: tree_paths(json, &ignore_list_segment/2, true),
+          jsonpath: tree_paths(json, &jsonpath_segment/2, false)
+        }
+    end
+  end
+
+  def paths(_body), do: %{ignore: [], jsonpath: []}
+
+  # Only a body that looks like an object or an array is decoded: text, XML
+  # and empty bodies are common and simply have no paths.
+  defp json_tree(body) do
+    with <<first, _::binary>> when first in [?{, ?[] <- String.trim_leading(body),
+         {:ok, json} when is_map(json) or is_list(json) <- Jason.decode(body) do
+      json
+    else
+      _ -> nil
+    end
+  end
+
+  defp tree_paths(json, segment, collapse_arrays?) do
+    json
+    |> walk("$", %{paths: MapSet.new(), values: %{}}, segment, collapse_arrays?)
+    |> Map.fetch!(:paths)
+    |> Enum.sort()
+    |> Enum.take(@max_suggestions)
+  end
 
   @doc """
   Suggestions for a mock (`test`) against the live response it is compared
@@ -82,7 +131,7 @@ defmodule ReactiveProxyWeb.Tests.BodyPathSuggestions do
          body when is_binary(body) <- ResponseDiffer.response_body(record) do
       case Jason.decode(body) do
         {:ok, json} when is_map(json) or is_list(json) ->
-          walk(json, "$", %{paths: MapSet.new(), values: %{}})
+          walk(json, "$", %{paths: MapSet.new(), values: %{}}, &ignore_segment/2, true)
 
         {:ok, _scalar} ->
           nil
@@ -100,25 +149,29 @@ defmodule ReactiveProxyWeb.Tests.BodyPathSuggestions do
     end
   end
 
-  defp walk(map, prefix, acc) when is_map(map) do
+  # `segment` writes a key under its parent's path (nil: the key cannot be
+  # written, and nothing under it is offered); `collapse?` folds nested arrays
+  # into one `[*]`.
+  defp walk(map, prefix, acc, segment, collapse?) when is_map(map) do
     Enum.reduce(map, acc, fn {key, value}, acc ->
-      case render_key(to_string(key)) do
+      case segment.(prefix, to_string(key)) do
         nil ->
           acc
 
-        segment ->
-          path = prefix <> "." <> segment
-          walk(value, path, %{acc | paths: MapSet.put(acc.paths, path)})
+        path ->
+          walk(value, path, %{acc | paths: MapSet.put(acc.paths, path)}, segment, collapse?)
       end
     end)
   end
 
-  defp walk(list, prefix, acc) when is_list(list) do
-    array = if String.ends_with?(prefix, "[*]"), do: prefix, else: prefix <> "[*]"
-    Enum.reduce(list, acc, &walk(&1, array, &2))
+  defp walk(list, prefix, acc, segment, collapse?) when is_list(list) do
+    array =
+      if collapse? and String.ends_with?(prefix, "[*]"), do: prefix, else: prefix <> "[*]"
+
+    Enum.reduce(list, acc, &walk(&1, array, &2, segment, collapse?))
   end
 
-  defp walk(scalar, path, acc) do
+  defp walk(scalar, path, acc, _segment, _collapse?) do
     %{acc | values: Map.update(acc.values, path, [scalar], &[scalar | &1])}
   end
 
@@ -139,6 +192,28 @@ defmodule ReactiveProxyWeb.Tests.BodyPathSuggestions do
 
   defp leaf(tree, path) do
     {Map.get(tree.values, path), Map.get(tree.values, path <> "[*]")}
+  end
+
+  defp ignore_segment(prefix, key) do
+    case render_key(key) do
+      nil -> nil
+      rendered -> prefix <> "." <> rendered
+    end
+  end
+
+  # An Ignore fields list is split on commas, so a key holding one cannot be
+  # written in it.
+  defp ignore_list_segment(prefix, key) do
+    if String.contains?(key, ","), do: nil, else: ignore_segment(prefix, key)
+  end
+
+  defp jsonpath_segment(prefix, key) do
+    cond do
+      key =~ ~r/^[A-Za-z_][A-Za-z0-9_-]*$/ -> prefix <> "." <> key
+      key == "" or (String.contains?(key, "\"") and String.contains?(key, "'")) -> nil
+      String.contains?(key, "\"") -> prefix <> "['" <> key <> "']"
+      true -> prefix <> ~s([") <> key <> ~s("])
+    end
   end
 
   defp render_key(""), do: nil

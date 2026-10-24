@@ -453,6 +453,7 @@ defmodule ReactiveProxyWeb.Components.AssertionBuilder do
               schema={Map.get(@assertion, "schema", nil)}
               target={@target}
               response_body={Map.get(@exchange_data, :response_body, "")}
+              body_paths={Map.get(@exchange_data, :response_body_paths, %{})}
             />
             <%!-- Request assertion types (reuse response components) --%>
           <% "request_header" -> %>
@@ -480,6 +481,7 @@ defmodule ReactiveProxyWeb.Components.AssertionBuilder do
               schema={Map.get(@assertion, "schema", nil)}
               target={@target}
               response_body={Map.get(@exchange_data, :request_body, "")}
+              body_paths={Map.get(@exchange_data, :request_body_paths, %{})}
             />
           <% "request_method" -> %>
             <.request_method_inputs
@@ -784,6 +786,11 @@ defmodule ReactiveProxyWeb.Components.AssertionBuilder do
   attr :target, :any, required: true
   attr :response_body, :string, default: ""
 
+  attr :body_paths, :map,
+    default: %{},
+    doc:
+      "the body's key-paths, `%{ignore: [...], jsonpath: [...]}` (`BodyPathSuggestions.paths/1`)"
+
   defp response_body_inputs(assigns) do
     ~H"""
     <%= cond do %>
@@ -809,11 +816,13 @@ defmodule ReactiveProxyWeb.Components.AssertionBuilder do
             <label class="text-sm font-medium text-gray-700 dark:text-gray-300">
               Ignore fields (optional)
             </label>
-            <input
+            <.suggest_input
+              id={"assertion-#{@path}-#{@index}-ignore-fields"}
               aria-label="Ignore fields (optional)"
-              type="text"
               name="ignore_fields"
               value={@ignore_fields}
+              suggestions={Map.get(@body_paths, :ignore, [])}
+              mode="list"
               placeholder="$.timestamp, $.metadata.updated_at"
               phx-blur="update_assertion_ignore_fields"
               phx-value-path={@path}
@@ -866,17 +875,19 @@ defmodule ReactiveProxyWeb.Components.AssertionBuilder do
         />
       <% @operator == "json_path_equals" -> %>
         <div class="flex items-center gap-2">
-          <input
-            type="text"
+          <.suggest_input
+            id={"assertion-#{@path}-#{@index}-json-path"}
             name="path"
             value={@json_path}
+            suggestions={Map.get(@body_paths, :jsonpath, [])}
             placeholder="$.user.email"
             phx-keyup="update_assertion_json_path"
             phx-debounce="300"
             phx-value-path={@path}
             phx-value-index={@index}
             phx-target={@target}
-            class="w-48 h-9 px-2 rounded-md border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:border-blue-500 focus:ring-blue-500 text-sm font-mono"
+            wrapper_class="w-48"
+            class="w-full h-9 px-2 rounded-md border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:border-blue-500 focus:ring-blue-500 text-sm font-mono"
           />
           <span class="text-gray-500 dark:text-gray-300">=</span>
           <input
