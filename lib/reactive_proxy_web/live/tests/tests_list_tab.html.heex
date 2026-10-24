@@ -2669,12 +2669,9 @@
                     <% end %>
                   </div>
                 <% end %>
-                <%!-- Add Path Input. The SuggestInput hook offers the JSON
-                      key-paths of the two compared bodies (changed ones
-                      first, computed with the diff view) in a list right
-                      under the input's left edge; a native <datalist> popup
-                      is placed by the browser, off to the right on a wide
-                      input. Free text still submits as before. --%>
+                <%!-- Add Path Input. It offers the JSON key-paths of the two
+                      compared bodies (changed ones first, computed with the
+                      diff view); free text still submits as before. --%>
                 <form
                   id="body-ignore-path-form"
                   phx-submit="add_body_ignore_path"
@@ -2682,26 +2679,14 @@
                   class="flex items-center gap-2 mt-1"
                 >
                   <input type="hidden" name="test-id" value={@diff_test.id} />
-                  <% path_suggestions = Map.get(@diff_view, :body_path_suggestions, []) %>
-                  <div class="relative flex-1">
-                    <input
-                      id="body-ignore-path-input"
-                      type="text"
-                      name="path"
-                      autocomplete="off"
-                      phx-hook={path_suggestions != [] && "SuggestInput"}
-                      data-suggestions={path_suggestions != [] && Jason.encode!(path_suggestions)}
-                      placeholder="$.timestamp or $.'@odata.etag' (JSON/XML) - line:5 / ^Disallow: (text)"
-                      class="w-full px-2.5 py-1 text-xs font-mono bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-600 rounded text-gray-900 dark:text-gray-100 placeholder-gray-400 dark:placeholder-gray-500 focus:ring-1 focus:ring-purple-500 focus:border-purple-500"
-                    />
-                    <div
-                      :if={path_suggestions != []}
-                      id="body-ignore-path-input-suggestions"
-                      phx-update="ignore"
-                      class="absolute left-0 top-full z-30 mt-1 min-w-full w-max max-w-[max(100%,24rem)]"
-                    >
-                    </div>
-                  </div>
+                  <.suggest_input
+                    id="body-ignore-path-input"
+                    name="path"
+                    suggestions={Map.get(@diff_view, :body_path_suggestions, [])}
+                    placeholder="$.timestamp or $.'@odata.etag' (JSON/XML) - line:5 / ^Disallow: (text)"
+                    class="w-full px-2.5 py-1 text-xs font-mono bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-600 rounded text-gray-900 dark:text-gray-100 placeholder-gray-400 dark:placeholder-gray-500 focus:ring-1 focus:ring-purple-500 focus:border-purple-500"
+                    wrapper_class="flex-1"
+                  />
                   <button
                     type="submit"
                     class="px-2.5 py-1 text-xs font-medium bg-purple-600 text-white rounded hover:bg-purple-700"

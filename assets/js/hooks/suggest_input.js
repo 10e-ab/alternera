@@ -12,9 +12,14 @@
  *
  * Filtering is a case-insensitive substring match, prefix matches first.
  * Accepting a suggestion (a click, Enter on a highlighted one, or Tab, which
- * takes the top match when none is highlighted) sets the value and
- * dispatches an `input` event, so the input's own phx-change sends it. Enter
- * with nothing highlighted is left alone, so it still submits free text.
+ * takes the top match when none is highlighted and the field is not empty)
+ * sets the value and
+ * dispatches an `input` event, so the input's own phx-change sends it, and a
+ * `keyup` on an input with phx-keyup. Enter with nothing highlighted is left
+ * alone, so it still submits free text.
+ *
+ * Templates render this through `<.suggest_input>`
+ * (`ReactiveProxyWeb.Components.SuggestInput`), which owns the markup.
  */
 const MAX_SHOWN = 200;
 
@@ -139,7 +144,13 @@ const SuggestInput = {
         break;
       case "Tab":
         // The highlighted match, else the top one: completing is what Tab
-        // means in an input like this.
+        // means in an input like this. An empty field shows every
+        // suggestion on focus, so there Tab only moves on, unless the
+        // user picked one with the arrows.
+        if (this.selected < 0 && this.el.value === "") {
+          this.hide();
+          break;
+        }
         e.preventDefault();
         this.accept(this.matches[Math.max(this.selected, 0)]);
         break;
@@ -153,6 +164,10 @@ const SuggestInput = {
   accept(suggestion) {
     this.el.value = suggestion;
     this.el.dispatchEvent(new Event("input", { bubbles: true }));
+    // An input that reports on phx-keyup sees no key for a pick.
+    if (this.el.hasAttribute("phx-keyup")) {
+      this.el.dispatchEvent(new KeyboardEvent("keyup", { bubbles: true }));
+    }
     this.hide();
     this.el.focus();
   },

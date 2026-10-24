@@ -264,7 +264,7 @@ defmodule ReactiveProxyWeb.TestsLive.EditorConditionsTest do
       {:ok, view, _html} = live(ctx.conn, "/tests/#{mock.id}/edit")
 
       key = added_key(view, "header")
-      assert has_element?(view, "datalist#condition-#{key}-names option[value='x-trace']")
+      assert has_element?(view, ~s(#condition-#{key}-field[data-suggestions*='"x-trace"']))
 
       view |> element("#condition-#{key}-field") |> render_keyup(%{"value" => "x-trace"})
       assert has_element?(view, "#condition-#{key}-value[value='abc']")

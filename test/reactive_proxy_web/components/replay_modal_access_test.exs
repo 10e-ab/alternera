@@ -187,11 +187,10 @@ defmodule ReactiveProxyWeb.Components.ReplayModalAccessTest do
 
       assert has_element?(
                view,
-               "#replay-modal-header-names option[value='reactive-proxy-test-id']"
+               ~s(input[name^='headers['][data-suggestions*='"reactive-proxy-test-id"'])
              )
 
-      assert has_element?(view, "input[name^='headers['][list='replay-modal-header-names']")
-      refute has_element?(view, "input[name^='params['][list]")
+      refute has_element?(view, "input[name^='params['][data-suggestions]")
     end
 
     test "gets the form and the re-authorize control, on by default", ctx do

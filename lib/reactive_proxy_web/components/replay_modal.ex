@@ -55,6 +55,7 @@ defmodule ReactiveProxyWeb.Components.ReplayModal do
   require Logger
 
   import ReactiveProxyWeb.ReactiveCoreComponents, only: [reactive_modal: 1]
+  import ReactiveProxyWeb.Components.SuggestInput, only: [suggest_input: 1]
 
   alias ReactiveProxy.Accounts.TenantRole
   alias ReactiveProxy.BinarySlice
@@ -1792,6 +1793,7 @@ defmodule ReactiveProxyWeb.Components.ReplayModal do
                   <.kv_rows
                     rows={@params}
                     field="params"
+                    id_prefix={"#{@id}-params"}
                     remove_event="remove_param"
                     key_placeholder="key"
                     value_placeholder="value"
@@ -1815,8 +1817,8 @@ defmodule ReactiveProxyWeb.Components.ReplayModal do
                     remove_event="remove_header"
                     key_placeholder="Header-Name"
                     value_placeholder="value"
+                    id_prefix={"#{@id}-headers"}
                     name_suggestions={header_name_suggestions()}
-                    suggestions_id={"#{@id}-header-names"}
                     myself={@myself}
                     allow_override={true}
                     peek_permitted={@masking_permitted}
@@ -2018,8 +2020,8 @@ defmodule ReactiveProxyWeb.Components.ReplayModal do
   attr :myself, :any, required: true
   attr :allow_override, :boolean, default: false
   attr :peek_permitted, :boolean, default: false
+  attr :id_prefix, :string, required: true
   attr :name_suggestions, :list, default: []
-  attr :suggestions_id, :string, default: nil
 
   defp kv_rows(assigns) do
     ~H"""
@@ -2027,9 +2029,6 @@ defmodule ReactiveProxyWeb.Components.ReplayModal do
       <p :if={@rows == []} class="text-sm text-gray-500 dark:text-gray-300 italic">
         None
       </p>
-      <datalist :if={@name_suggestions != []} id={@suggestions_id}>
-        <option :for={name <- @name_suggestions} value={name}></option>
-      </datalist>
       <div :for={{row, index} <- Enum.with_index(@rows)} class="flex items-center gap-2">
         <input
           type="checkbox"
@@ -2041,16 +2040,16 @@ defmodule ReactiveProxyWeb.Components.ReplayModal do
         <%!-- Masked rows: disabled inputs (not submitted), key shown, value
              rendered as the mask token — the real value stays server-side and
              is sent as recorded on replay. --%>
-        <input
+        <.suggest_input
           :if={!row.masked}
-          type="text"
+          id={"#{@id_prefix}-#{index}-key"}
           name={"#{@field}[#{index}][key]"}
           value={row.key}
+          suggestions={@name_suggestions}
           placeholder={@key_placeholder}
-          list={if(@name_suggestions != [], do: @suggestions_id)}
-          autocomplete="off"
           spellcheck="false"
-          class={[input_class(), "w-1/3 font-mono"]}
+          class={[input_class(), "w-full font-mono"]}
+          wrapper_class="w-1/3"
         />
         <input
           :if={row.masked}
