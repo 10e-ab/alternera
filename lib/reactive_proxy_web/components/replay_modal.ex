@@ -1651,7 +1651,7 @@ defmodule ReactiveProxyWeb.Components.ReplayModal do
                   <button
                     type="submit"
                     disabled={@sending || @url == ""}
-                    class="inline-flex items-center px-4 py-2 text-sm font-medium text-white bg-blue-600 hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed rounded-md shadow-sm focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500"
+                    class="rp-btn rp-btn-primary"
                   >
                     <.icon :if={@sending} name="hero-arrow-path" class="w-4 h-4 mr-1.5 animate-spin" />
                     <.icon :if={!@sending} name="hero-paper-airplane" class="w-4 h-4 mr-1.5" />
@@ -1663,7 +1663,7 @@ defmodule ReactiveProxyWeb.Components.ReplayModal do
                     type="button"
                     phx-click="cancel_replay"
                     phx-target={@myself}
-                    class="inline-flex items-center px-4 py-2 text-sm font-medium text-gray-700 dark:text-gray-200 bg-white dark:bg-gray-700 border border-gray-300 dark:border-gray-600 hover:bg-gray-50 dark:hover:bg-gray-600 rounded-md shadow-sm focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-gray-400"
+                    class="rp-btn rp-btn-secondary"
                   >
                     <.icon name="hero-x-mark" class="w-4 h-4 mr-1.5" /> Cancel
                   </button>
@@ -2015,7 +2015,7 @@ defmodule ReactiveProxyWeb.Components.ReplayModal do
             type="button"
             phx-click="close_replay"
             phx-target={@myself}
-            class="inline-flex items-center px-4 py-2 text-sm font-medium text-gray-700 dark:text-gray-200 bg-white dark:bg-gray-700 border border-gray-300 dark:border-gray-600 hover:bg-gray-50 dark:hover:bg-gray-600 rounded-md shadow-sm"
+            class="rp-btn rp-btn-secondary"
           >
             Close
           </button>

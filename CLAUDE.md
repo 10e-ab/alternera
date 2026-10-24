@@ -120,6 +120,7 @@ Instead, use one of these methods:
 - **Always** use the imported `<.input>` component for form inputs from `core_components.ex` when available. `<.input>` is imported and using it will will save steps and prevent errors
 - A `class` passed to `<.input>` is the control's layout (width, margins) and replaces only the default `mt-2 block w-full` (plus `sm:text-sm sm:leading-6` at the default size); the look and the error border stay (a checkbox is the exception: its `class` is its whole style). Pick a compact size with `control_size="sm"` or `control_size="xs"`
 - **Always** style a hand-written text input, select or textarea with the `rp-input` classes in `assets/css/app.css` (`rp-input`, `rp-input-sm`, `rp-input-xs`, plus `rp-input-error` for the error state), adding only layout utilities beside them (`class="rp-input-sm w-48 font-mono"`). **Never** write out the border, background, padding and focus utilities again: they are in Tailwind's components layer, so any utility on the element wins over them
+- **Always** style a button, or a link styled as one, with `<.reactive_button>` or the `rp-btn` classes: `rp-btn` plus one of `rp-btn-primary`, `rp-btn-secondary`, `rp-btn-danger`, `rp-btn-success`, `rp-btn-warning`, `rp-btn-outline`, optionally `rp-btn-sm` or `rp-btn-xs`; a button holding only an icon is `rp-icon-btn`. Add only layout utilities beside them. Text links, menu rows (`rp-menu-item`) and toggle groups whose look follows their state keep their own classes
 
 <!-- usage-rules-start -->
 <!-- usage-rules-header -->

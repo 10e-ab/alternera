@@ -527,7 +527,7 @@ defmodule ReactiveProxyWeb.ImportLive do
                 phx-click="apply_import"
                 disabled={!@preview.valid}
                 title={if @preview.valid, do: nil, else: "Fix the errors above first"}
-                class="inline-flex items-center px-4 py-2 text-sm font-medium text-white bg-indigo-600 hover:bg-indigo-700 rounded-md disabled:opacity-50 disabled:cursor-not-allowed"
+                class="rp-btn rp-btn-primary"
               >
                 Apply Import
               </button>
@@ -612,7 +612,7 @@ defmodule ReactiveProxyWeb.ImportLive do
                 :if={written?(@results.tests)}
                 id="import-results-go-to-tests"
                 navigate={~p"/tests"}
-                class="inline-flex items-center px-4 py-2 text-sm font-medium text-white bg-indigo-600 hover:bg-indigo-700 rounded-md"
+                class="rp-btn rp-btn-primary"
               >
                 Go to Tests
               </.link>
@@ -620,7 +620,7 @@ defmodule ReactiveProxyWeb.ImportLive do
                 :if={written?(@results.pipelines)}
                 id="import-results-go-to-pipelines"
                 navigate={~p"/pipelines"}
-                class="inline-flex items-center px-4 py-2 text-sm font-medium text-white bg-indigo-600 hover:bg-indigo-700 rounded-md"
+                class="rp-btn rp-btn-primary"
               >
                 Go to Pipelines
               </.link>

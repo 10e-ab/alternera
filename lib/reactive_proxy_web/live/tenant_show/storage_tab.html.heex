@@ -74,7 +74,7 @@
               phx-target={@myself}
               data-palette-section="Actions"
               data-palette-action
-              class="px-4 py-2 text-sm font-medium text-white bg-indigo-600 hover:bg-indigo-700 rounded-md focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-indigo-500"
+              class="rp-btn rp-btn-primary"
             >
               <.icon name="hero-play" class="w-4 h-4 inline mr-1.5" /> Run Cleanup Now
             </button>
@@ -84,7 +84,7 @@
               phx-target={@myself}
               data-palette-section="Actions"
               data-palette-action
-              class="px-4 py-2 text-sm font-medium text-gray-700 dark:text-gray-200 bg-white dark:bg-gray-700 border border-gray-300 dark:border-gray-600 hover:bg-gray-50 dark:hover:bg-gray-600 rounded-md focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-indigo-500"
+              class="rp-btn rp-btn-secondary"
             >
               <.icon name="hero-arrow-path" class="w-4 h-4 inline mr-1.5" /> Refresh Stats
             </button>
@@ -269,7 +269,7 @@
               <div class="flex items-center gap-3 pt-4">
                 <button
                   type="submit"
-                  class="px-4 py-2 text-sm font-medium text-white bg-blue-600 hover:bg-blue-700 rounded-md focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500"
+                  class="rp-btn rp-btn-primary"
                 >
                   <.icon name="hero-check" class="w-4 h-4 inline mr-1.5" />
                   Save Retention Policies
@@ -278,7 +278,7 @@
                   type="button"
                   phx-click="cancel_edit"
                   phx-target={@myself}
-                  class="px-4 py-2 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-md hover:bg-gray-50 dark:bg-gray-800 dark:text-gray-300 dark:border-gray-600"
+                  class="rp-btn rp-btn-secondary"
                 >
                   Cancel
                 </button>
@@ -430,7 +430,7 @@
               phx-target={@myself}
               data-palette-section="Actions"
               data-palette-action
-              class="px-4 py-2 text-sm font-medium text-white bg-red-600 hover:bg-red-700 rounded-md focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-red-500"
+              class="rp-btn rp-btn-danger"
             >
               <.icon name="hero-trash" class="w-4 h-4 inline mr-1.5" /> Delete Body Files…
             </button>
@@ -442,7 +442,7 @@
             phx-target={@myself}
             data-palette-section="Actions"
             data-palette-action
-            class="px-4 py-2 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-md hover:bg-gray-50 dark:bg-gray-800 dark:text-gray-300 dark:border-gray-600"
+            class="rp-btn rp-btn-secondary"
           >
             <.icon name="hero-arrow-path" class="w-4 h-4 inline mr-1.5" /> Refresh Stats
           </button>
@@ -690,7 +690,7 @@
         type="button"
         phx-click="confirm_cleanup"
         phx-target={@myself}
-        class="px-4 py-2 text-sm font-medium text-white bg-red-600 rounded-md hover:bg-red-700"
+        class="rp-btn rp-btn-danger"
       >
         Delete All Body Files
       </button>
@@ -698,7 +698,7 @@
         type="button"
         phx-click="cancel_cleanup"
         phx-target={@myself}
-        class="px-4 py-2 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-md hover:bg-gray-50 dark:bg-gray-800 dark:text-gray-300 dark:border-gray-600"
+        class="rp-btn rp-btn-secondary"
       >
         Cancel
       </button>

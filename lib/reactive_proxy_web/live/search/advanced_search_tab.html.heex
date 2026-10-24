@@ -247,7 +247,7 @@
               type="button"
               phx-click="show_save_dialog"
               phx-target={@myself}
-              class="inline-flex items-center justify-center px-2 sm:px-3 py-1.5 text-sm font-medium text-white bg-blue-600 hover:bg-blue-700 rounded-md transition-colors"
+              class="rp-btn rp-btn-primary rp-btn-sm text-sm sm:px-3"
             >
               <.icon name="hero-bookmark" class="w-4 h-4" />
               <span class="hidden sm:inline sm:ml-1">
@@ -367,7 +367,7 @@
                       phx-click="advanced_search"
                       aria-label="Run Search"
                       class={[
-                        "inline-flex items-center justify-center min-w-[90px] px-3 py-2 text-sm bg-blue-600 hover:bg-blue-700 text-white rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500",
+                        "rp-btn rp-btn-primary min-w-[90px]",
                         @search_loading && "opacity-75"
                       ]}
                     >
@@ -487,7 +487,7 @@
       <button
         type="submit"
         form="save-search-form"
-        class="px-4 py-2 text-sm font-medium text-white bg-blue-600 hover:bg-blue-700 rounded-md transition-colors"
+        class="rp-btn rp-btn-primary"
       >
         {if @current_saved_search, do: "Update", else: "Save"}
       </button>
@@ -539,7 +539,7 @@
                   phx-click="load_search"
                   phx-value-id={search.id}
                   phx-target={@myself}
-                  class="px-3 py-1.5 text-sm font-medium text-white bg-blue-600 hover:bg-blue-700 rounded-md transition-colors"
+                  class="rp-btn rp-btn-primary rp-btn-sm text-sm"
                 >
                   Load
                 </button>

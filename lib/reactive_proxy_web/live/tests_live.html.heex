@@ -31,13 +31,13 @@
             tenant would silently download the wrong tenant's tests. --%>
       <a
         href={~p"/export/tests?tenant_id=#{@tenant_id}"}
-        class="inline-flex items-center px-3 py-1.5 text-xs font-medium rounded-md border border-gray-300 dark:border-gray-600 text-gray-700 dark:text-gray-300 bg-white dark:bg-gray-800 hover:bg-gray-50 dark:hover:bg-gray-700"
+        class="rp-btn rp-btn-secondary rp-btn-sm"
       >
         <span class="hero-arrow-down-tray w-3.5 h-3.5 mr-1" /> Export
       </a>
       <.link
         navigate={~p"/import"}
-        class="inline-flex items-center px-3 py-1.5 text-xs font-medium rounded-md border border-gray-300 dark:border-gray-600 text-gray-700 dark:text-gray-300 bg-white dark:bg-gray-800 hover:bg-gray-50 dark:hover:bg-gray-700"
+        class="rp-btn rp-btn-secondary rp-btn-sm"
       >
         <span class="hero-arrow-up-tray w-3.5 h-3.5 mr-1" /> Import
       </.link>
@@ -241,7 +241,7 @@
         type="submit"
         id="test-editor-save"
         form="test-editor-form"
-        class="inline-flex items-center justify-center px-4 py-2 text-sm font-medium text-white bg-blue-600 border border-transparent rounded-md shadow-sm hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500"
+        class="rp-btn rp-btn-primary"
       >
         <.icon name="hero-check" class="w-4 h-4 sm:mr-1" />
         <span class="hidden sm:inline">
@@ -252,7 +252,7 @@
         type="button"
         id="test-editor-cancel"
         phx-click="close_editor"
-        class="inline-flex items-center justify-center px-4 py-2 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-md shadow-sm hover:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500 dark:bg-gray-700 dark:text-gray-300 dark:border-gray-600 dark:hover:bg-gray-600"
+        class="rp-btn rp-btn-secondary"
       >
         Close
       </button>
@@ -304,7 +304,7 @@
             form="test-editor-form"
             name="close"
             value="true"
-            class="shrink-0 px-4 py-2 text-sm font-medium text-white bg-blue-600 hover:bg-blue-700 rounded-md"
+            class="rp-btn rp-btn-primary shrink-0"
           >
             Save and close
           </button>
@@ -616,7 +616,7 @@
         type="button"
         id="compile-options-cancel"
         phx-click="close_compile_modal"
-        class="inline-flex items-center px-3 py-2 text-sm font-medium rounded-md border border-gray-300 dark:border-gray-600 text-gray-700 dark:text-gray-300 bg-white dark:bg-gray-700 hover:bg-gray-50 dark:hover:bg-gray-600"
+        class="rp-btn rp-btn-secondary"
       >
         Cancel
       </button>

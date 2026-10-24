@@ -19,7 +19,7 @@ defmodule ReactiveProxyWeb.Search.TableLayoutComponents do
       id="search-columns-button"
       phx-click="open_columns_modal"
       title="Choose, order and size the table's columns"
-      class="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium rounded-md border bg-white dark:bg-gray-700 text-gray-700 dark:text-gray-200 border-gray-300 dark:border-gray-600 hover:bg-gray-50 dark:hover:bg-gray-600"
+      class="rp-btn rp-btn-secondary rp-btn-sm gap-1"
     >
       <.icon name="hero-view-columns" class="w-3.5 h-3.5" />
       <span>Columns</span>
@@ -60,7 +60,7 @@ defmodule ReactiveProxyWeb.Search.TableLayoutComponents do
           do: "Save the column changes to \"#{@table_layout.name}\"",
           else: "Save the column changes as a new layout"
       }
-      class="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium rounded-md text-white bg-blue-600 hover:bg-blue-700"
+      class="rp-btn rp-btn-primary rp-btn-sm gap-1"
     >
       <.icon name="hero-check" class="w-3.5 h-3.5" />
       {if @owned?, do: "Save", else: "Save as…"}
@@ -302,7 +302,7 @@ defmodule ReactiveProxyWeb.Search.TableLayoutComponents do
               type="button"
               id="table-layout-save"
               phx-click="save_table_layout"
-              class="px-3 py-1.5 text-sm font-medium rounded-md text-white bg-blue-600 hover:bg-blue-700"
+              class="rp-btn rp-btn-primary rp-btn-sm text-sm"
             >
               Save to "{@table_layout.name}"
             </button>
@@ -311,7 +311,7 @@ defmodule ReactiveProxyWeb.Search.TableLayoutComponents do
               type="button"
               id="table-layout-discard"
               phx-click="discard_table_layout_changes"
-              class="px-3 py-1.5 text-sm font-medium rounded-md border border-gray-300 dark:border-gray-600 text-gray-700 dark:text-gray-200 hover:bg-gray-50 dark:hover:bg-gray-700"
+              class="rp-btn rp-btn-secondary rp-btn-sm text-sm"
             >
               Discard changes
             </button>
@@ -328,7 +328,7 @@ defmodule ReactiveProxyWeb.Search.TableLayoutComponents do
                 type="button"
                 id="table-layout-set-default"
                 phx-click="set_default_table_layout"
-                class="px-3 py-1.5 text-sm font-medium rounded-md border border-gray-300 dark:border-gray-600 text-gray-700 dark:text-gray-200 hover:bg-gray-50 dark:hover:bg-gray-700"
+                class="rp-btn rp-btn-secondary rp-btn-sm text-sm"
               >
                 <.icon name="hero-star" class="w-3.5 h-3.5" /> Use as my default
               </button>
@@ -365,7 +365,7 @@ defmodule ReactiveProxyWeb.Search.TableLayoutComponents do
           type="button"
           id="table-layout-use"
           phx-click="close_columns_modal"
-          class="inline-flex items-center px-4 py-2 text-sm font-medium text-white bg-blue-600 hover:bg-blue-700 rounded-md transition-colors"
+          class="rp-btn rp-btn-primary"
         >
           Use
         </button>
@@ -418,7 +418,7 @@ defmodule ReactiveProxyWeb.Search.TableLayoutComponents do
       <button
         type="submit"
         id="table-layout-save-as"
-        class="px-3 py-1.5 text-sm font-medium rounded-md text-white bg-blue-600 hover:bg-blue-700"
+        class="rp-btn rp-btn-primary rp-btn-sm text-sm"
       >
         Save as new
       </button>

@@ -33,7 +33,7 @@ defmodule ReactiveProxyWeb.Components.PassthroughHostsTable do
         data-actions-trigger
         aria-haspopup="true"
         aria-expanded="false"
-        class="inline-flex items-center px-3 py-1.5 text-xs font-medium text-gray-700 dark:text-gray-200 bg-white dark:bg-gray-700 border border-gray-300 dark:border-gray-600 hover:bg-gray-50 dark:hover:bg-gray-600 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500 rounded-md shadow-sm"
+        class="rp-btn rp-btn-secondary rp-btn-sm"
         data-no-expand="true"
       >
         <.icon name="hero-ellipsis-vertical" class="w-4 h-4" />
@@ -244,7 +244,7 @@ defmodule ReactiveProxyWeb.Components.PassthroughHostsTable do
           type="button"
           phx-click="refresh"
           phx-target={@target}
-          class="p-1.5 text-blue-600 hover:text-blue-700 dark:text-blue-400 dark:hover:text-blue-300 hover:bg-blue-100 dark:hover:bg-blue-900/30 rounded transition-colors"
+          class="rp-icon-btn p-1.5 text-blue-600 hover:text-blue-700 dark:text-blue-400 dark:hover:text-blue-300 hover:bg-blue-100 dark:hover:bg-blue-900/30"
           title="Refresh"
           aria-label="Refresh"
         >

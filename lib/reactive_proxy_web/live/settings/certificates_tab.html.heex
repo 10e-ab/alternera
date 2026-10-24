@@ -45,7 +45,7 @@
                 ~p"/api/certificates/tenant/#{@active_ca.id}/download?tenant_id=#{@current_tenant.id}"
               }
               aria-label="Download tenant CA certificate"
-              class="self-start inline-flex items-center px-4 py-2 bg-blue-600 text-white text-sm font-medium rounded-lg hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-2 whitespace-nowrap"
+              class="rp-btn rp-btn-primary self-start whitespace-nowrap"
             >
               <.icon name="hero-arrow-down-tray" class="w-4 h-4" />
               <span class="hidden sm:inline ml-1">
@@ -1091,7 +1091,7 @@ systemProp.https.proxyPort=8888</pre>
                     ~p"/api/certificates/tenant/#{cert.id}/download?tenant_id=#{@current_tenant.id}"
                   }
                   aria-label={"Download #{cert.name} Certificate"}
-                  class="self-start inline-flex items-center px-4 py-2 bg-blue-600 text-white text-sm font-medium rounded-lg hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-2 whitespace-nowrap"
+                  class="rp-btn rp-btn-primary self-start whitespace-nowrap"
                 >
                   <.icon name="hero-arrow-down-tray" class="w-4 h-4" />
                   <span class="hidden sm:inline ml-1">
@@ -1104,7 +1104,7 @@ systemProp.https.proxyPort=8888</pre>
                       ~p"/api/certificates/tenant/#{@current_tenant.id}/cert/#{cert.id}/bundle"
                     }
                     aria-label={"Download #{cert.name} Bundle"}
-                    class="self-start inline-flex items-center px-4 py-2 bg-green-700 text-white text-sm font-medium rounded-lg hover:bg-green-800 focus:outline-none focus:ring-2 focus:ring-green-500 focus:ring-offset-2 whitespace-nowrap"
+                    class="rp-btn rp-btn-success self-start whitespace-nowrap"
                   >
                     <.icon name="hero-arrow-down-tray" class="w-4 h-4" />
                     <span class="hidden sm:inline ml-1">
@@ -1160,7 +1160,7 @@ systemProp.https.proxyPort=8888</pre>
             <a
               href={~p"/api/certificates/tenant/#{@current_tenant.id}/domain-bundle"}
               aria-label="Download Domain Certificate Bundle"
-              class="ml-4 inline-flex items-center px-4 py-2 bg-blue-600 text-white text-sm font-medium rounded-lg hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-2"
+              class="rp-btn rp-btn-primary ml-4"
             >
               <.icon name="hero-arrow-down-tray" class="w-4 h-4" />
               <span class="hidden sm:inline ml-1">

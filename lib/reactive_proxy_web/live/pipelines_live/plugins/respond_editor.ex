@@ -290,7 +290,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.RespondEditor do
               id={"#{@prefix}-header-add"}
               phx-click="add_header"
               phx-target={@myself}
-              class="inline-flex items-center gap-1 px-2 py-0.5 text-xs font-medium rounded border border-gray-300 text-gray-700 hover:bg-gray-100 dark:border-gray-600 dark:text-gray-200 dark:hover:bg-gray-700"
+              class="rp-btn rp-btn-secondary rp-btn-xs gap-1"
             >
               <.icon name="hero-plus" class="w-3 h-3" /> Add header
             </button>

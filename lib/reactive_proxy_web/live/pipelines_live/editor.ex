@@ -5928,7 +5928,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
             phx-click="add_parameter"
             phx-target={@myself}
             disabled={@full?}
-            class="inline-flex items-center px-3 py-1 text-xs font-medium rounded-md bg-blue-600 text-white hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-50 disabled:cursor-not-allowed"
+            class="rp-btn rp-btn-primary rp-btn-sm"
           >
             <.icon name="hero-plus" class="w-3 h-3 mr-1" /> Add
           </button>
@@ -6120,7 +6120,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
           phx-click="add_context"
           phx-target={@myself}
           disabled={@full?}
-          class="inline-flex items-center px-3 py-1 text-xs font-medium rounded-md bg-blue-600 text-white hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-50 disabled:cursor-not-allowed"
+          class="rp-btn rp-btn-primary rp-btn-sm"
         >
           <.icon name="hero-plus" class="w-3 h-3 mr-1" /> Add
         </button>
@@ -7844,7 +7844,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
                 "Send the request as the steps above leave it to the upstream, and run the steps below on its response"
             end
           }
-          class="inline-flex items-center px-2 py-0.5 font-medium rounded-md border border-gray-300 bg-white text-gray-700 hover:bg-gray-100 disabled:opacity-50 disabled:cursor-not-allowed dark:border-gray-600 dark:bg-gray-800 dark:text-gray-200 dark:hover:bg-gray-700"
+          class="rp-btn rp-btn-secondary rp-btn-xs"
         >
           <%= cond do %>
             <% @running? -> %>
@@ -7881,7 +7881,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
               "This sends #{PreviewPanel.upstream_call(@upstream.forwarded)} to the upstream again. Continue?"
           }
           title="Send the request as the steps above leave it to the upstream, and run the steps below on its response"
-          class="inline-flex items-center px-2 py-0.5 font-medium rounded-md border border-gray-300 bg-white text-gray-700 hover:bg-gray-100 disabled:opacity-50 disabled:cursor-not-allowed dark:border-gray-600 dark:bg-gray-800 dark:text-gray-200 dark:hover:bg-gray-700"
+          class="rp-btn rp-btn-secondary rp-btn-xs"
         >
           <%= if @running? do %>
             <.icon name="hero-arrow-path" class="w-3.5 h-3.5 mr-1 animate-spin" /> Calling…
@@ -8002,7 +8002,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
                 "Send this step's call for real, record it, and keep its output for later previews"
             end
           }
-          class="inline-flex items-center px-2 py-0.5 font-medium rounded-md border border-gray-300 bg-white text-gray-700 hover:bg-gray-100 disabled:opacity-50 disabled:cursor-not-allowed dark:border-gray-600 dark:bg-gray-800 dark:text-gray-200 dark:hover:bg-gray-700"
+          class="rp-btn rp-btn-secondary rp-btn-xs"
         >
           <%= if @running? do %>
             <.icon name="hero-arrow-path" class="w-3.5 h-3.5 mr-1 animate-spin" /> Running…
@@ -8862,7 +8862,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
           phx-value-key={@node.key}
           phx-target={@ctx.myself}
           title="Remove this cache and keep its Upstream step, uncached"
-          class="inline-flex items-center gap-1 px-2 py-1 text-xs font-medium text-gray-700 dark:text-gray-300 border border-gray-300 dark:border-gray-600 rounded hover:bg-gray-50 dark:hover:bg-gray-700"
+          class="rp-btn rp-btn-secondary rp-btn-xs gap-1"
         >
           <.icon name="hero-x-mark" class="w-3.5 h-3.5" /> Remove the cache
         </button>
@@ -9723,7 +9723,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
             phx-hook="CopyContent"
             id={"copy-exchange-id-#{@linked_exchange_id}"}
             data-copy-text={@linked_exchange_id}
-            class="inline-flex items-center p-1 text-gray-500 hover:text-gray-700 dark:text-gray-300 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 rounded transition-colors duration-150"
+            class="rp-icon-btn"
             title="Copy exchange ID"
           >
             <.icon name="hero-clipboard-document" class="w-4 h-4" />
@@ -9758,7 +9758,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
             id="pipeline-linked-exchange-update"
             phx-click="update_exchange_link"
             phx-target={@myself}
-            class="px-3 py-1 text-sm bg-blue-600 text-white rounded hover:bg-blue-700 transition-colors"
+            class="rp-btn rp-btn-primary rp-btn-sm text-sm"
           >
             Update
           </button>
@@ -9774,7 +9774,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
                 do: "Link the exchange this pipeline last matched",
                 else: "No match in the last hour"
             }
-            class="px-3 py-1 text-sm bg-blue-600 text-white rounded hover:bg-blue-700 transition-colors whitespace-nowrap disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:bg-blue-600"
+            class="rp-btn rp-btn-primary rp-btn-sm text-sm whitespace-nowrap"
           >
             Link to last match
           </button>
@@ -10175,7 +10175,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
           id="editing-start-editing"
           phx-click="editing_start_editing"
           phx-target={@myself}
-          class="mt-2 px-3 py-1 text-sm font-medium rounded-md bg-blue-600 hover:bg-blue-700 text-white"
+          class="rp-btn rp-btn-primary rp-btn-sm text-sm mt-2"
         >
           Start editing
         </button>
@@ -10232,7 +10232,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
             phx-click="editing_confirm_resolve"
             phx-value-choice="overwrite"
             phx-target={@myself}
-            class="px-3 py-1 text-sm font-medium rounded-md bg-amber-600 hover:bg-amber-700 text-white"
+            class="rp-btn rp-btn-warning rp-btn-sm text-sm"
           >
             Overwrite
           </button>
@@ -10276,7 +10276,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
             id="editing-overwrite-confirm"
             phx-click="editing_overwrite"
             phx-target={@myself}
-            class="shrink-0 px-3 py-1 text-sm font-medium rounded-md bg-amber-600 hover:bg-amber-700 text-white"
+            class="rp-btn rp-btn-warning rp-btn-sm text-sm shrink-0"
           >
             Yes, overwrite
           </button>
@@ -10715,7 +10715,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
                           type="button"
                           phx-click="add_label"
                           phx-target={@myself}
-                          class="flex-shrink-0 inline-flex items-center px-3 py-1 text-xs font-medium rounded-md bg-blue-600 text-white hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                          class="rp-btn rp-btn-primary rp-btn-sm flex-shrink-0"
                         >
                           <.icon name="hero-plus" class="w-3 h-3 mr-1" /> Add
                         </button>

@@ -144,7 +144,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
         data-actions-trigger
         aria-haspopup="true"
         aria-expanded="false"
-        class="inline-flex items-center px-3 py-1.5 text-xs font-medium text-gray-700 dark:text-gray-200 bg-white dark:bg-gray-700 border border-gray-300 dark:border-gray-600 hover:bg-gray-50 dark:hover:bg-gray-600 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500 rounded-md shadow-sm"
+        class="rp-btn rp-btn-secondary rp-btn-sm"
         data-no-expand="true"
       >
         <.icon name="hero-ellipsis-vertical" class="w-4 h-4" />
@@ -1697,7 +1697,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
                   phx-hook="CopyContent"
                   id={"#{@dom_id_prefix}copy-pipeline-id-expanded-#{applied_pipeline_id(pipeline_info)}-#{@exchange.id}"}
                   data-copy-text={applied_pipeline_id(pipeline_info)}
-                  class="inline-flex items-center p-1 text-gray-500 hover:text-gray-700 dark:text-gray-300 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 rounded transition-colors duration-150"
+                  class="rp-icon-btn"
                   title="Copy pipeline ID to clipboard"
                 >
                   <.icon name="hero-clipboard-document" class="w-3 h-3" />
@@ -3729,7 +3729,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
             phx-hook="CopyContent"
             id={"#{@dom_id_prefix}copy-test-id-expanded-#{@test.id}"}
             data-copy-text={@test.id}
-            class="inline-flex items-center p-1 text-gray-500 hover:text-gray-700 dark:text-gray-300 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 rounded transition-colors duration-150"
+            class="rp-icon-btn"
             title="Copy test ID to clipboard"
           >
             <.icon name="hero-clipboard-document" class="w-3 h-3" />
@@ -3755,7 +3755,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
               phx-hook="CopyContent"
               id={"#{@dom_id_prefix}copy-execution-id-expanded-#{@test_execution.id}"}
               data-copy-text={@test_execution.id}
-              class="inline-flex items-center p-1 text-gray-500 hover:text-gray-700 dark:text-gray-300 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 rounded transition-colors duration-150"
+              class="rp-icon-btn"
               title="Copy execution ID to clipboard"
             >
               <.icon name="hero-clipboard-document" class="w-3 h-3" />

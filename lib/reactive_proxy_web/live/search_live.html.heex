@@ -218,7 +218,7 @@
                 do: "Ascending — click for descending",
                 else: "Descending — click for ascending"
             }
-            class="px-2 py-1.5 text-xs border border-gray-300 rounded-md hover:bg-gray-50 dark:bg-gray-700 dark:border-gray-600 dark:text-white dark:hover:bg-gray-600"
+            class="rp-btn rp-btn-secondary rp-btn-xs"
           >
             <.icon
               name={
@@ -236,7 +236,7 @@
           id="search-tree-collapse-all"
           phx-click="collapse_all_tree_nodes"
           title="Collapse every group in the tree"
-          class="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded-md border border-gray-300 dark:border-gray-600 text-gray-700 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors"
+          class="rp-btn rp-btn-secondary rp-btn-xs gap-1"
         >
           <.icon name="hero-chevron-double-up" class="w-3.5 h-3.5" /> Collapse all
         </button>
@@ -445,14 +445,14 @@
               Map.get(edit_pipeline_execution, :exchange_id)
             )
           }
-          class="w-full inline-flex justify-center items-center rounded-md border border-transparent shadow-sm px-4 py-2 bg-blue-600 text-base font-medium text-white hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500 sm:w-auto sm:text-sm"
+          class="rp-btn rp-btn-primary w-full sm:w-auto"
         >
           <.icon name="hero-pencil" class="w-4 h-4 mr-1.5" /> Edit Pipeline
         </.link>
         <button
           type="button"
           phx-click="close_pipeline_executions_modal"
-          class="w-full inline-flex justify-center rounded-md border border-gray-300 shadow-sm px-4 py-2 bg-white text-base font-medium text-gray-700 hover:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500 sm:w-auto sm:text-sm dark:bg-gray-600 dark:text-gray-200 dark:border-gray-500 dark:hover:bg-gray-500"
+          class="rp-btn rp-btn-secondary w-full sm:w-auto"
         >
           Close
         </button>
