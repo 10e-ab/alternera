@@ -38,6 +38,7 @@ defmodule ReactiveProxy.Proxy.SecureIngress do
   # records and leaves reading them to each caller's policy code.
   require ReactiveProxy.SSL.X509
 
+  alias ReactiveProxy.EndpointConfig
   alias ReactiveProxy.Licensing
   alias ReactiveProxy.Proxy.Authenticator
   alias ReactiveProxy.Proxy.AuthRateLimiter
@@ -2137,7 +2138,7 @@ defmodule ReactiveProxy.Proxy.SecureIngress do
   # keeps the advisory quiet. Silence on bad evidence beats a false alarm.
   defp web_host do
     with cfg when is_list(cfg) <-
-           Application.get_env(:reactive_proxy, ReactiveProxyWeb.Endpoint, []),
+           EndpointConfig.env([]),
          url when is_list(url) <- Keyword.get(cfg, :url, []),
          host when is_binary(host) <- Keyword.get(url, :host, "localhost") do
       host

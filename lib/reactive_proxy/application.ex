@@ -35,7 +35,7 @@ defmodule ReactiveProxy.Application do
   alias ReactiveProxy.Testing.TestMatcher
   alias ReactiveProxy.Testing.TestsStorage
   alias ReactiveProxy.Testing.VariableSubstitutor
-  alias ReactiveProxyWeb.Plugs.ClientIp
+  alias ReactiveProxy.TrustedProxies
   alias ReactiveProxyWeb.Search.ResultCache
 
   @impl true
@@ -47,7 +47,7 @@ defmodule ReactiveProxy.Application do
     # release's config provider runs before this app's modules are loadable),
     # and before the endpoint starts, so a malformed WEB_TRUSTED_PROXIES stops
     # the boot instead of being discovered by the first request that needed it.
-    ClientIp.configure!(Application.get_env(:reactive_proxy, :web_trusted_proxies))
+    TrustedProxies.configure!(Application.get_env(:reactive_proxy, :web_trusted_proxies))
 
     # Resolve and cache this instance's stable identity (INSTANCE_ID env var,
     # falling back to node()). Must run before anything that stamps rows with

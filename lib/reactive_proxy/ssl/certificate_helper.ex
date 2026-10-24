@@ -5,6 +5,7 @@ defmodule ReactiveProxy.SSL.CertificateHelper do
 
   require Logger
 
+  alias ReactiveProxy.EndpointConfig
   alias ReactiveProxy.SSL.OpenSSL
 
   # Generating an RSA key is the one openssl call here whose duration depends
@@ -312,8 +313,7 @@ defmodule ReactiveProxy.SSL.CertificateHelper do
          tenant_id
        )
        when byte_size(ciphertext) > 0 do
-    secret_key_base =
-      Application.get_env(:reactive_proxy, ReactiveProxyWeb.Endpoint)[:secret_key_base]
+    secret_key_base = EndpointConfig.env()[:secret_key_base]
 
     key = :crypto.hash(:sha256, "#{secret_key_base}:#{tenant_id}")
 

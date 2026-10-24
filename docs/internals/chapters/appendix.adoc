@@ -138,8 +138,17 @@ Where to look under `lib/reactive_proxy/`, by chapter.
 | `workers/` | Oban workers | <<background-jobs>>
 | `observatory/`, `conformance/`, `download/` | Scheduled runs, conformance runners, download verification | <<testing-and-observatory>>
 | `partition/` | Partition naming, periods, maintenance, file cleanup | <<recording>>
-| `search/` | Query building and timelines | <<web-application>>
+| `search/` | Query building, timelines, the searchable types (`Search.Types`) and the scan cap | <<web-application>>
 |===
 
 `lib/reactive_proxy_web/` holds the endpoint, router, plugs, controllers
-and the LiveViews under `live/`.
+and the LiveViews under `live/`. Nothing under `lib/reactive_proxy/`
+references it except `ReactiveProxy.Application`, which starts the
+endpoint, `ReactiveProxyWeb.Telemetry` and the search result cache. The
+core reaches the two web pieces it needs through modules of its own that
+`config/config.exs` points at the web implementation:
+`ReactiveProxy.EndpointConfig` (`:web_endpoint`: the endpoint's
+environment, `:http` settings and public URL, which the email senders'
+links are built on) and `ReactiveProxy.UserGuide` (`:user_guide`: the
+behaviour `ReactiveProxyWeb.UserDocs` implements for the user-guide MCP
+tools).

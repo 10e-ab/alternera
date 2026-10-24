@@ -195,7 +195,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   worded apart from the Continue step) and, when
   its plugin's `stoppable?/1` says a timeout interrupts it (Script, Call),
   **Timeout (ms)** (`set_step_timeout`); the card's header badge says
-  "Goes on after a failure" whatever the toggle shows. Its plugin's editor (`plugin.editor/0`) is a
+  "Goes on after a failure" whatever the toggle shows. Its plugin's editor (`plugin.editor/0`
+  names it, `step_editor/1` maps the name to the module) is a
   LiveComponent given `id`, `prefix`, `node_key`, `plugin`, `section`,
   `settings`, `errors`, `tenant_id`, `read_only`, `json_paths`,
   `name_hints`, `step_input?`, `starter`, `pipelines`,
@@ -455,8 +456,20 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   alias ReactiveProxyWeb.PipelinesLive.EditorTree
   alias ReactiveProxyWeb.PipelinesLive.LastMatch
   alias ReactiveProxyWeb.PipelinesLive.NameHints
+  alias ReactiveProxyWeb.PipelinesLive.Plugins.AuthorizeEditor
+  alias ReactiveProxyWeb.PipelinesLive.Plugins.CallEditor
+  alias ReactiveProxyWeb.PipelinesLive.Plugins.ConfigurationEditor
+  alias ReactiveProxyWeb.PipelinesLive.Plugins.FailEditor
   alias ReactiveProxyWeb.PipelinesLive.Plugins.LocationPicker
+  alias ReactiveProxyWeb.PipelinesLive.Plugins.MapEditor
+  alias ReactiveProxyWeb.PipelinesLive.Plugins.PivotEditor
   alias ReactiveProxyWeb.PipelinesLive.Plugins.RequestEditor
+  alias ReactiveProxyWeb.PipelinesLive.Plugins.RespondEditor
+  alias ReactiveProxyWeb.PipelinesLive.Plugins.ReturnEditor
+  alias ReactiveProxyWeb.PipelinesLive.Plugins.ScriptEditor
+  alias ReactiveProxyWeb.PipelinesLive.Plugins.StoreEditor
+  alias ReactiveProxyWeb.PipelinesLive.Plugins.TransformEditor
+  alias ReactiveProxyWeb.PipelinesLive.Plugins.ValidateEditor
   alias ReactiveProxyWeb.PipelinesLive.PreviewPanel
   alias ReactiveProxyWeb.PipelineWriteAccess
 
@@ -8260,7 +8273,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
             overlay
           />
           <.live_component
-            module={plugin.editor()}
+            module={step_editor(plugin)}
             id={"pipeline-step-editor-#{@node.key}"}
             prefix={@dom}
             node_key={@node.key}
@@ -9244,6 +9257,25 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   # "id …" as a sentence: only the first letter changes.
   defp sentence(<<first::utf8, rest::binary>>), do: String.upcase(<<first::utf8>>) <> rest
   defp sentence(""), do: ""
+
+  # A plugin names its step editor (`editor/0`); the LiveComponent for each
+  # name lives here, on the web side. Clauses rather than a module
+  # attribute, so the editors are runtime references, not compile-time ones.
+  defp step_editor(plugin), do: editor_module(plugin.editor())
+
+  defp editor_module(:authorize), do: AuthorizeEditor
+  defp editor_module(:call), do: CallEditor
+  defp editor_module(:configuration), do: ConfigurationEditor
+  defp editor_module(:fail), do: FailEditor
+  defp editor_module(:map), do: MapEditor
+  defp editor_module(:pivot), do: PivotEditor
+  defp editor_module(:request), do: RequestEditor
+  defp editor_module(:respond), do: RespondEditor
+  defp editor_module(:return), do: ReturnEditor
+  defp editor_module(:script), do: ScriptEditor
+  defp editor_module(:store), do: StoreEditor
+  defp editor_module(:transform), do: TransformEditor
+  defp editor_module(:validate), do: ValidateEditor
 
   defp settings_errors(step_errors, key) do
     step_errors

@@ -277,7 +277,7 @@ defmodule ReactiveProxy.Plugins.Respond do
   def templates(_settings), do: []
 
   @impl true
-  def editor, do: ReactiveProxyWeb.PipelinesLive.Plugins.RespondEditor
+  def editor, do: :respond
 
   @impl true
   def settings_schema do

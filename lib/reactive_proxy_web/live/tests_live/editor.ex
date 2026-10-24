@@ -79,6 +79,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
   alias ReactiveProxy.Testing.Environment
   alias ReactiveProxy.Testing.IgnoreRuleMatcher
   alias ReactiveProxy.Testing.MockScriptStarter
+  alias ReactiveProxy.Testing.TestDisplayMasking
   alias ReactiveProxy.Testing.TestExecutor
   alias ReactiveProxy.Testing.TestFromExchange
   alias ReactiveProxy.Testing.TestMasking
@@ -92,7 +93,6 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
   alias ReactiveProxyWeb.Components.ProxyUserCondition
   alias ReactiveProxyWeb.EditingFeedback
   alias ReactiveProxyWeb.EditingPostedFields
-  alias ReactiveProxyWeb.Live.Shared.TestDisplayMasking
   alias ReactiveProxyWeb.PipelinesLive.EditingPanels
   alias ReactiveProxyWeb.PipelinesLive.EditingPresence
   alias ReactiveProxyWeb.Tests.BodyPathSuggestions

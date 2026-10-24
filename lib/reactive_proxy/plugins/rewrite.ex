@@ -170,7 +170,7 @@ defmodule ReactiveProxy.Plugins.Rewrite do
   defp prepared(%{rewrites: rewrites}), do: Head.prepare(rewrites)
 
   @impl true
-  def editor, do: ReactiveProxyWeb.PipelinesLive.Plugins.TransformEditor
+  def editor, do: :transform
 
   @impl true
   def describe(settings), do: Settings.describe(settings, @shape)

@@ -23,6 +23,7 @@ defmodule ReactiveProxyWeb.Search.Targets.OutboundConnections do
 
   alias ReactiveProxy.Proxy.OutboundConnection
   alias ReactiveProxy.Search.{Fields, Timeline, TimelineTransferBytes}
+  alias ReactiveProxy.Search.Types
   alias ReactiveProxyWeb.ProxyMonitor.FilterHelpers
   alias ReactiveProxyWeb.ProxyMonitor.Shared.FormatHelpers
   alias ReactiveProxyWeb.Search.ExtraColumns
@@ -80,7 +81,7 @@ defmodule ReactiveProxyWeb.Search.Targets.OutboundConnections do
   @impl true
   def id, do: "outbound_connections"
   @impl true
-  def label, do: "Outbound Connections"
+  def label, do: Types.fetch!(id()).label
   @impl true
   def subtitle, do: "Search and filter through historical proxy connections to upstreams"
   @impl true
@@ -88,11 +89,11 @@ defmodule ReactiveProxyWeb.Search.Targets.OutboundConnections do
   @impl true
   def help_topic, do: :search_outbound_connections
   @impl true
-  def resource, do: OutboundConnection
+  def resource, do: Types.fetch!(id()).resource
   @impl true
-  def table, do: "outbound_connections"
+  def table, do: Types.fetch!(id()).table
   @impl true
-  def catalogue, do: Fields.OutboundConnection
+  def catalogue, do: Types.fetch!(id()).catalogue
   @impl true
   def id_param_alias, do: "connection_id"
   @impl true

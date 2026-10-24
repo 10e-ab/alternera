@@ -1,4 +1,4 @@
-defmodule ReactiveProxyWeb.Live.Shared.TestDisplayMaskingTest do
+defmodule ReactiveProxy.Testing.TestDisplayMaskingTest do
   @moduledoc """
   What the tests pages render of an execution and of an update review for a
   viewer who may not see the tenant's recorded values, and what the monitor
@@ -15,10 +15,10 @@ defmodule ReactiveProxyWeb.Live.Shared.TestDisplayMaskingTest do
   alias ReactiveProxy.DataMasker
   alias ReactiveProxy.SettingsCache
   alias ReactiveProxy.Testing.Test
+  alias ReactiveProxy.Testing.TestDisplayMasking
   alias ReactiveProxy.Testing.TestExecution
   alias ReactiveProxyWeb.Components.HttpExchangeComponents
   alias ReactiveProxyWeb.Components.MaskedValue
-  alias ReactiveProxyWeb.Live.Shared.TestDisplayMasking
 
   @mask DataMasker.mask_value()
   @header "X-Customer-Ref"

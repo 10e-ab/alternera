@@ -42,7 +42,7 @@ defmodule ReactiveProxy.Plugins.Upstream do
   def outputs, do: Pivot.outputs()
 
   @impl true
-  def editor, do: ReactiveProxyWeb.PipelinesLive.Plugins.PivotEditor
+  def editor, do: :pivot
 
   @impl true
   def describe(_settings), do: "Upstream: the site's upstream, now"

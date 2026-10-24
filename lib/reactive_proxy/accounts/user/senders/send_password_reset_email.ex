@@ -13,13 +13,13 @@ defmodule ReactiveProxy.Accounts.User.Senders.SendPasswordResetEmail do
   """
 
   use AshAuthentication.Sender
-  use ReactiveProxyWeb, :verified_routes
 
   import Swoosh.Email
 
   require Logger
 
   alias ReactiveProxy.Email
+  alias ReactiveProxy.EndpointConfig
 
   @impl true
   def send(user, token, _) do
@@ -54,7 +54,7 @@ defmodule ReactiveProxy.Accounts.User.Senders.SendPasswordResetEmail do
   end
 
   defp body(params) do
-    url = url(~p"/password-reset/#{params[:token]}")
+    url = EndpointConfig.url(["password-reset", params[:token]])
 
     if params[:is_invite] do
       """

@@ -838,7 +838,7 @@ defmodule ReactiveProxy.Plugins.Store do
   end
 
   @impl true
-  def editor, do: ReactiveProxyWeb.PipelinesLive.Plugins.StoreEditor
+  def editor, do: :store
 
   @impl true
   def describe(%{"operation" => "invalidate", "cache" => cache}) when is_binary(cache),

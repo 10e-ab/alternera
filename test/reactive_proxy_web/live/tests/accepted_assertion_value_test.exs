@@ -9,7 +9,7 @@ defmodule ReactiveProxyWeb.Tests.AcceptedAssertionValueTest do
 
   use ExUnit.Case, async: true
 
-  alias ReactiveProxyWeb.Tests.AssertionHelpers
+  alias ReactiveProxy.Testing.AssertionHelpers
 
   test "a JSON object stays the raw string" do
     body = ~s({"referencedObject":[{"source":"3DSpace"}]})

@@ -16,7 +16,7 @@ defmodule ReactiveProxy.Accounts.Preparations.ThrottleSignIn do
   AshAuthentication's own `:ash_authentication_request` — its dispatcher
   replaces the conn's Ash context with it, so nothing set earlier in the
   router survives — holding the socket peer and `X-Forwarded-For`, which
-  `ReactiveProxyWeb.Plugs.ClientIp.resolve/2` turns into the client by the
+  `ReactiveProxy.TrustedProxies.resolve/2` turns into the client by the
   same trusted-proxy rules as every other request. A caller with neither (a
   direct call of the action) is limited per account only.
   """
@@ -26,7 +26,7 @@ defmodule ReactiveProxy.Accounts.Preparations.ThrottleSignIn do
 
   alias ReactiveProxy.Accounts.Errors.SignInThrottled
   alias ReactiveProxy.Accounts.SignInThrottle
-  alias ReactiveProxyWeb.Plugs.ClientIp
+  alias ReactiveProxy.TrustedProxies
 
   @impl true
   def prepare(query, _opts, _context) do
@@ -77,7 +77,7 @@ defmodule ReactiveProxy.Accounts.Preparations.ThrottleSignIn do
       %{ash_authentication_request: %{remote_ip: peer} = request} when is_binary(peer) ->
         case :inet.parse_address(String.to_charlist(peer)) do
           {:ok, peer} ->
-            ClientIp.resolve(peer, Map.get(request, :x_forwarded_for, []))
+            TrustedProxies.resolve(peer, Map.get(request, :x_forwarded_for, []))
 
           {:error, _reason} ->
             nil

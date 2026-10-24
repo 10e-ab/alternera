@@ -813,8 +813,11 @@ the licence feature that gates the plugin, or `nil`, and defines
   holds a body only when some step asks it to, and a plugin that exports
   phases on both sides (Rewrite, Transform) runs on the one its settings
   pick.
-* `editor/0` and `describe/1` serve the pipelines page: the step's
-  LiveComponent and a one-line summary of its settings.
+* `editor/0` and `describe/1` serve the pipelines page: the id of the
+  step's editor (an atom such as `:transform`; Rewrite and Transform share
+  one, as Continue and Upstream do) and a one-line summary of its
+  settings. The pipeline editor maps the id to its LiveComponent, so no
+  plugin names a web module.
 * `settings_schema/0` describes the settings `init/1` takes as plain
   data, one map per key: `key`, `type` (`:enum`, `:integer`, `:string`,
   `:map` or `:list`), `required`, `description`, and by type `values` and

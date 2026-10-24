@@ -480,7 +480,9 @@ defmodule ReactiveProxy.Plugin do
   @callback response(map(), opts(), context()) :: head_result()
   @callback request_body(binary(), opts(), context()) :: body_result()
   @callback response_body(binary(), opts(), context()) :: body_result()
-  @callback editor() :: module()
+  # The id of the step editor for the plugin's settings; the web layer
+  # maps it to the LiveComponent, so plugins do not reference web modules.
+  @callback editor() :: atom()
   @callback describe(settings()) :: String.t()
   @callback settings_schema() :: [schema_field()]
   @callback exchange?(opts()) :: boolean()

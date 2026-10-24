@@ -747,7 +747,7 @@ defmodule ReactiveProxy.Plugins.Script do
   end
 
   @impl true
-  def editor, do: ReactiveProxyWeb.PipelinesLive.Plugins.ScriptEditor
+  def editor, do: :script
 
   # The script reads the tenant's variables by name (`tenant.var`,
   # `tenant.secret`): the runner loads them for it. A name only known when

@@ -714,6 +714,13 @@ config :reactive_proxy, :secure_ingress,
 # ingress is the only one that enables tickets.
 config :ssl, server_session_tickets_amount: 1
 
+# The web endpoint, as the core reads it (`ReactiveProxy.EndpointConfig`):
+# named here so no module under lib/reactive_proxy/ references the web layer.
+config :reactive_proxy, :web_endpoint, ReactiveProxyWeb.Endpoint
+
+# The user guide's implementation, as the core reads it (`ReactiveProxy.UserGuide`).
+config :reactive_proxy, :user_guide, ReactiveProxyWeb.UserDocs
+
 # Configures the endpoint
 config :reactive_proxy, ReactiveProxyWeb.Endpoint,
   url: [host: "localhost"],

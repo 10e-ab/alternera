@@ -160,7 +160,7 @@ defmodule ReactiveProxy.Plugins.Fail do
   def templates(_settings), do: []
 
   @impl true
-  def editor, do: ReactiveProxyWeb.PipelinesLive.Plugins.FailEditor
+  def editor, do: :fail
 
   @impl true
   def settings_schema do

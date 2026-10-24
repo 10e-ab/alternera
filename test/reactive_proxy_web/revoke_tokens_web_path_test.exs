@@ -63,7 +63,7 @@ defmodule ReactiveProxyWeb.RevokeTokensWebPathTest do
 
   alias AshAuthentication.Plug.Helpers, as: AuthPlugHelpers
   alias ReactiveProxy.Accounts.{ApiKey, Tenant, User}
-  alias ReactiveProxyWeb.Plugs.CachedApiKeyAuth
+  alias ReactiveProxy.Accounts.ApiKeyCache
 
   @password "password123"
   @cache_table :mcp_api_key_cache
@@ -127,14 +127,14 @@ defmodule ReactiveProxyWeb.RevokeTokensWebPathTest do
       # to 0 so every lookup is treated as expired, isolating what THIS
       # change is responsible for: `:load_from_bearer` itself rejecting a
       # revoked token.
-      previous = :persistent_term.get({CachedApiKeyAuth, :ttl_ms}, :not_set)
-      :persistent_term.put({CachedApiKeyAuth, :ttl_ms}, 0)
+      previous = :persistent_term.get({ApiKeyCache, :ttl_ms}, :not_set)
+      :persistent_term.put({ApiKeyCache, :ttl_ms}, 0)
       if :ets.whereis(@cache_table) != :undefined, do: :ets.delete_all_objects(@cache_table)
 
       on_exit(fn ->
         case previous do
-          :not_set -> :persistent_term.erase({CachedApiKeyAuth, :ttl_ms})
-          value -> :persistent_term.put({CachedApiKeyAuth, :ttl_ms}, value)
+          :not_set -> :persistent_term.erase({ApiKeyCache, :ttl_ms})
+          value -> :persistent_term.put({ApiKeyCache, :ttl_ms}, value)
         end
 
         if :ets.whereis(@cache_table) != :undefined, do: :ets.delete_all_objects(@cache_table)

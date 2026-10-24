@@ -24,7 +24,7 @@ defmodule ReactiveProxyWeb.WebhookControllerTest do
   alias ReactiveProxy.Proxy.AuthRateLimiter
   alias ReactiveProxy.Settings.Defaults
   alias ReactiveProxy.Testing.{Scenario, ScenarioExecution}
-  alias ReactiveProxyWeb.Plugs.ClientIp
+  alias ReactiveProxy.TrustedProxies
 
   setup %{conn: conn} do
     AuthRateLimiter.clear_all()
@@ -245,8 +245,8 @@ defmodule ReactiveProxyWeb.WebhookControllerTest do
   } do
     # Without this the rate limiter keys on the balancer's address, so one
     # token guesser locks out every other webhook caller behind it.
-    ClientIp.configure!("127.0.0.1")
-    on_exit(fn -> ClientIp.configure!(nil) end)
+    TrustedProxies.configure!("127.0.0.1")
+    on_exit(fn -> TrustedProxies.configure!(nil) end)
 
     guesser = fn -> put_req_header(recycle(conn), "x-forwarded-for", "203.0.113.9") end
     bystander = put_req_header(recycle(conn), "x-forwarded-for", "203.0.113.10")

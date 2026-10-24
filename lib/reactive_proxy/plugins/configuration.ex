@@ -89,7 +89,7 @@ defmodule ReactiveProxy.Plugins.Configuration do
     do: {:cont, request, %{directives: overrides, summary: %{overrides: overrides}}}
 
   @impl true
-  def editor, do: ReactiveProxyWeb.PipelinesLive.Plugins.ConfigurationEditor
+  def editor, do: :configuration
 
   # Every key is optional: an absent one, or one holding a "use the tenant
   # setting" spelling (`Overrides.no_override/0`), leaves the tenant's value.

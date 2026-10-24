@@ -15,6 +15,7 @@ defmodule ReactiveProxy.Testing.LoadTestSetup do
   alias ReactiveProxy.Accounts.Tenant
   alias ReactiveProxy.Accounts.UserTenantMembership
   alias ReactiveProxy.Conformance.Fixtures
+  alias ReactiveProxy.EndpointConfig
   alias ReactiveProxy.ScopedEnv
   alias ReactiveProxy.Testing.PipelineProbe
   alias ReactiveProxy.Testing.PipelineProfiles
@@ -472,7 +473,7 @@ defmodule ReactiveProxy.Testing.LoadTestSetup do
          {:ok, api_key} <- ensure_api_key(tenant) do
       api =
         Fixtures.new(
-          api_base_url: ReactiveProxyWeb.Endpoint.url(),
+          api_base_url: EndpointConfig.url(),
           api_key: api_key,
           tenant_id: tenant.id,
           tag: "loadtest"

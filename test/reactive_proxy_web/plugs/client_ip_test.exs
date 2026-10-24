@@ -14,14 +14,15 @@ defmodule ReactiveProxyWeb.Plugs.ClientIpTest do
 
   import Plug.Test, only: [conn: 3]
 
+  alias ReactiveProxy.TrustedProxies
   alias ReactiveProxyWeb.Plugs.ClientIp
 
   setup do
-    on_exit(fn -> ClientIp.configure!(nil) end)
+    on_exit(fn -> TrustedProxies.configure!(nil) end)
     :ok
   end
 
-  defp trust(entries), do: ClientIp.configure!(entries)
+  defp trust(entries), do: TrustedProxies.configure!(entries)
 
   defp call(peer, forwarded_values) do
     conn =
@@ -42,7 +43,7 @@ defmodule ReactiveProxyWeb.Plugs.ClientIpTest do
 
   describe "with no trusted proxies configured (the default)" do
     test "the header is ignored and the peer address stands" do
-      ClientIp.configure!(nil)
+      TrustedProxies.configure!(nil)
 
       assert call({203, 0, 113, 9}, ["1.2.3.4"]) == {203, 0, 113, 9}
     end
@@ -84,9 +85,9 @@ defmodule ReactiveProxyWeb.Plugs.ClientIpTest do
     # connect info, and a form POST's from AshAuthentication's request
     # context: no conn in either, same rules.
     test "resolve/2 applies the same rules without a conn" do
-      assert ClientIp.resolve({10, 0, 0, 5}, ["1.2.3.4, 203.0.113.9"]) == {203, 0, 113, 9}
-      assert ClientIp.resolve({192, 0, 2, 7}, ["203.0.113.9"]) == {192, 0, 2, 7}
-      assert ClientIp.resolve({10, 0, 0, 5}, []) == {10, 0, 0, 5}
+      assert TrustedProxies.resolve({10, 0, 0, 5}, ["1.2.3.4, 203.0.113.9"]) == {203, 0, 113, 9}
+      assert TrustedProxies.resolve({192, 0, 2, 7}, ["203.0.113.9"]) == {192, 0, 2, 7}
+      assert TrustedProxies.resolve({10, 0, 0, 5}, []) == {10, 0, 0, 5}
     end
 
     test "a forged prefix is discarded and the proxy's own appended entry wins" do
@@ -147,36 +148,36 @@ defmodule ReactiveProxyWeb.Plugs.ClientIpTest do
 
   describe "parse_trusted_proxies/1" do
     test "accepts a bare address as a single-address block" do
-      assert ClientIp.parse_trusted_proxies("192.168.1.5") == [{{192, 168, 1, 5}, 32}]
+      assert TrustedProxies.parse_trusted_proxies("192.168.1.5") == [{{192, 168, 1, 5}, 32}]
 
-      assert ClientIp.parse_trusted_proxies("2001:db8::1") == [
+      assert TrustedProxies.parse_trusted_proxies("2001:db8::1") == [
                {{8193, 3512, 0, 0, 0, 0, 0, 1}, 128}
              ]
     end
 
     test "accepts CIDR blocks and a comma-separated list with spaces" do
-      assert ClientIp.parse_trusted_proxies(" 10.0.0.0/8 ,192.168.1.5 ") ==
+      assert TrustedProxies.parse_trusted_proxies(" 10.0.0.0/8 ,192.168.1.5 ") ==
                [{{10, 0, 0, 0}, 8}, {{192, 168, 1, 5}, 32}]
     end
 
     test "unset is an empty list" do
-      assert ClientIp.parse_trusted_proxies(nil) == []
-      assert ClientIp.parse_trusted_proxies("") == []
+      assert TrustedProxies.parse_trusted_proxies(nil) == []
+      assert TrustedProxies.parse_trusted_proxies("") == []
     end
 
     test "raises on an unparseable entry rather than trusting nothing quietly" do
       assert_raise ArgumentError, ~r/not an IP address or CIDR block/, fn ->
-        ClientIp.parse_trusted_proxies("10.0.0.0/8,haproxy.internal")
+        TrustedProxies.parse_trusted_proxies("10.0.0.0/8,haproxy.internal")
       end
     end
 
     test "raises on a prefix length outside the address family's range" do
       assert_raise ArgumentError, ~r/prefix length outside 0\.\.32/, fn ->
-        ClientIp.parse_trusted_proxies("10.0.0.0/33")
+        TrustedProxies.parse_trusted_proxies("10.0.0.0/33")
       end
 
       assert_raise ArgumentError, ~r/prefix length outside 0\.\.128/, fn ->
-        ClientIp.parse_trusted_proxies("2001:db8::/129")
+        TrustedProxies.parse_trusted_proxies("2001:db8::/129")
       end
     end
   end

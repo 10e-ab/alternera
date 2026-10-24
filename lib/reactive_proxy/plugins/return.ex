@@ -145,7 +145,7 @@ defmodule ReactiveProxy.Plugins.Return do
   def templates(_settings), do: []
 
   @impl true
-  def editor, do: ReactiveProxyWeb.PipelinesLive.Plugins.ReturnEditor
+  def editor, do: :return
 
   @impl true
   def settings_schema do

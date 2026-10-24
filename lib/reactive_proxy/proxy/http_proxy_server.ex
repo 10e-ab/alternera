@@ -96,7 +96,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     )
 
     :persistent_term.put(
-      {ReactiveProxyWeb.Plugs.CachedApiKeyAuth, :ttl_ms},
+      {ReactiveProxy.Accounts.ApiKeyCache, :ttl_ms},
       Defaults.api_key_cache_ttl_ms()
     )
 

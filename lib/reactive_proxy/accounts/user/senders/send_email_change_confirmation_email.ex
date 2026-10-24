@@ -49,7 +49,6 @@ defmodule ReactiveProxy.Accounts.User.Senders.SendEmailChangeConfirmationEmail d
   """
 
   use AshAuthentication.Sender
-  use ReactiveProxyWeb, :verified_routes
 
   import Swoosh.Email
 
@@ -59,6 +58,7 @@ defmodule ReactiveProxy.Accounts.User.Senders.SendEmailChangeConfirmationEmail d
   alias AshAuthentication.Info, as: AuthInfo
   alias ReactiveProxy.Accounts.User
   alias ReactiveProxy.Email
+  alias ReactiveProxy.EndpointConfig
 
   @impl true
   def send(user, token, opts) do
@@ -199,7 +199,7 @@ defmodule ReactiveProxy.Accounts.User.Senders.SendEmailChangeConfirmationEmail d
   end
 
   defp body(params) do
-    url = url(~p"/confirm_change/#{params[:token]}")
+    url = EndpointConfig.url(["confirm_change", params[:token]])
 
     """
     <p>Click this link to confirm your new email address:</p>

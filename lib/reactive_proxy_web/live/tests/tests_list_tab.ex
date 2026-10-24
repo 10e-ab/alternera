@@ -18,6 +18,7 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
   alias ReactiveProxy.Proxy.TrafficQuery
   alias ReactiveProxy.Review.Session, as: ReviewSession
   alias ReactiveProxy.Review.Sessions, as: ReviewSessions
+  alias ReactiveProxy.Testing.AssertionHelpers
   alias ReactiveProxy.Testing.Assertions.Evaluator
   alias ReactiveProxy.Testing.Assertions.IgnoreFields
   alias ReactiveProxy.Testing.ProbeExecutor
@@ -25,6 +26,7 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
   alias ReactiveProxy.Testing.Review.Assertions, as: ReviewAssertions
   alias ReactiveProxy.Testing.Scenario
   alias ReactiveProxy.Testing.Test
+  alias ReactiveProxy.Testing.TestDisplayMasking
   alias ReactiveProxy.Testing.TestExecution
   alias ReactiveProxy.Testing.TestMatcher
   alias ReactiveProxy.Testing.TestsRuntime
@@ -35,11 +37,9 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
   alias ReactiveProxyWeb.{JsonFormatter, XmlFormatter}
   alias ReactiveProxyWeb.ListChanges
   alias ReactiveProxyWeb.Live.Shared.ExpansionIds
-  alias ReactiveProxyWeb.Live.Shared.TestDisplayMasking
   alias ReactiveProxyWeb.Live.Shared.TreePaths
   alias ReactiveProxyWeb.Live.Shared.ViewerModalParam
   alias ReactiveProxyWeb.PipelinesLive.EditingPresence
-  alias ReactiveProxyWeb.Tests.AssertionHelpers
   alias ReactiveProxyWeb.Tests.BodyPathSuggestions
   alias ReactiveProxyWeb.TestWriteAccess
 

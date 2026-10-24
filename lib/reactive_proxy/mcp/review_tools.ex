@@ -55,9 +55,9 @@ defmodule ReactiveProxy.Mcp.ReviewTools do
   alias ReactiveProxy.Testing.Review
   alias ReactiveProxy.Testing.Review.Assertions
   alias ReactiveProxy.Testing.Test
+  alias ReactiveProxy.Testing.TestDisplayMasking
   alias ReactiveProxy.Testing.TestExecution
   alias ReactiveProxy.Testing.TestUpdateCandidate
-  alias ReactiveProxyWeb.Live.Shared.TestDisplayMasking
 
   @list_cap 200
   @diff_cut 64 * 1024

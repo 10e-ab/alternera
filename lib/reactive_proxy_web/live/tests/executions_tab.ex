@@ -10,15 +10,15 @@ defmodule ReactiveProxyWeb.Tests.ExecutionsTab do
   import ReactiveProxyWeb.Components.ExecutionModeBadge
   import ReactiveProxyWeb.NotificationHelpers
   alias ReactiveProxy.StreamTypes
+  alias ReactiveProxy.Testing.AssertionHelpers
   alias ReactiveProxy.Testing.Test
+  alias ReactiveProxy.Testing.TestDisplayMasking
   alias ReactiveProxy.Testing.TestExecution
   alias ReactiveProxyWeb.Components.TestExecutionComponents
   alias ReactiveProxyWeb.Live.Shared.ExpansionIds
-  alias ReactiveProxyWeb.Live.Shared.TestDisplayMasking
   alias ReactiveProxyWeb.Periods
   alias ReactiveProxyWeb.ProxyMonitor.FilterHelpers
   alias ReactiveProxyWeb.ProxyMonitor.Shared.{DatetimeHelpers, FormatHelpers}
-  alias ReactiveProxyWeb.Tests.AssertionHelpers
 
   @page_size 50
 

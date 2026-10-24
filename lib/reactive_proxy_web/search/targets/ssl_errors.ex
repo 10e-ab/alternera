@@ -32,6 +32,7 @@ defmodule ReactiveProxyWeb.Search.Targets.SslErrors do
 
   alias ReactiveProxy.Proxy.CertificateError
   alias ReactiveProxy.Search.{Fields, QueryBuilder, Timeline, TimelineErrorDirections}
+  alias ReactiveProxy.Search.Types
   alias ReactiveProxyWeb.ProxyMonitor.FilterHelpers
   alias ReactiveProxyWeb.Search.ExtraColumns
 
@@ -77,7 +78,7 @@ defmodule ReactiveProxyWeb.Search.Targets.SslErrors do
   @impl true
   def id, do: "ssl_errors"
   @impl true
-  def label, do: "SSL Errors"
+  def label, do: Types.fetch!(id()).label
   @impl true
   def subtitle, do: "Search and filter through historical TLS handshake failures"
   @impl true
@@ -85,11 +86,11 @@ defmodule ReactiveProxyWeb.Search.Targets.SslErrors do
   @impl true
   def help_topic, do: :search_ssl_errors
   @impl true
-  def resource, do: CertificateError
+  def resource, do: Types.fetch!(id()).resource
   @impl true
-  def table, do: "certificate_errors"
+  def table, do: Types.fetch!(id()).table
   @impl true
-  def catalogue, do: Fields.CertificateError
+  def catalogue, do: Types.fetch!(id()).catalogue
   @impl true
   def id_param_alias, do: "error_id"
   @impl true

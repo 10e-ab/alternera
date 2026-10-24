@@ -143,7 +143,7 @@ defmodule ReactiveProxy.Plugins.Map do
   end
 
   @impl true
-  def editor, do: ReactiveProxyWeb.PipelinesLive.Plugins.MapEditor
+  def editor, do: :map
 
   @impl true
   def describe(settings), do: Settings.describe(settings)
