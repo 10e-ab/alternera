@@ -78,7 +78,8 @@ defmodule ReactiveProxyWeb.Components.InputField do
   attr :options, :list, doc: "the options to pass to Phoenix.HTML.Form.options_for_select/2"
   attr :multiple, :boolean, default: false, doc: "the multiple flag for select inputs"
 
-  attr :size, :string,
+  # Not `size`: that is the native input attribute, passed through `rest`.
+  attr :control_size, :string,
     default: "md",
     values: ~w(md sm xs),
     doc: "the control's size: `rp-input`, `rp-input-sm` or `rp-input-xs`"
@@ -225,7 +226,7 @@ defmodule ReactiveProxyWeb.Components.InputField do
   # caller's `class`, else the form default.
   defp control_class(assigns) do
     [
-      size_class(assigns.size),
+      size_class(assigns.control_size),
       assigns.errors != [] && "rp-input-error",
       assigns.class || "mt-2 block w-full sm:text-sm sm:leading-6"
     ]
