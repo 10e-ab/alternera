@@ -16,6 +16,7 @@ defmodule ReactiveProxy.Accounts.TenantRole do
 
   require Logger
 
+  alias ReactiveProxy.Accounts.EffectiveRole
   alias ReactiveProxy.Accounts.UserTenantMembership
 
   @doc """
@@ -24,9 +25,19 @@ defmodule ReactiveProxy.Accounts.TenantRole do
   membership could not be read. The error is logged here so no caller has
   to remember to.
   """
-  @spec tenant_admin(struct(), Ash.UUID.t() | String.t()) ::
+  @spec tenant_admin(struct(), Ash.UUID.t() | String.t(), [struct()] | nil) ::
           {:ok, boolean()} | {:error, term()}
-  def tenant_admin(user, tenant_id) do
+  def tenant_admin(user, tenant_id, memberships \\ nil)
+
+  def tenant_admin(user, tenant_id, memberships) when is_list(memberships) do
+    {:ok,
+     Enum.any?(memberships, fn membership ->
+       EffectiveRole.enabled_membership?(membership, user.id, tenant_id) and
+         membership.role == :tenant_admin
+     end)}
+  end
+
+  def tenant_admin(user, tenant_id, nil) do
     case UserTenantMembership.by_user_and_tenant(user.id, tenant_id, actor: user) do
       {:ok, [membership | _]} ->
         {:ok, membership.role == :tenant_admin and not membership.disabled}
@@ -50,9 +61,9 @@ defmodule ReactiveProxy.Accounts.TenantRole do
   hiding an edit affordance — never where the user is then told they lack
   permission.
   """
-  @spec tenant_admin?(struct(), Ash.UUID.t() | String.t()) :: boolean()
-  def tenant_admin?(user, tenant_id) do
-    case tenant_admin(user, tenant_id) do
+  @spec tenant_admin?(struct(), Ash.UUID.t() | String.t(), [struct()] | nil) :: boolean()
+  def tenant_admin?(user, tenant_id, memberships \\ nil) do
+    case tenant_admin(user, tenant_id, memberships) do
       {:ok, admin?} -> admin?
       {:error, _error} -> false
     end

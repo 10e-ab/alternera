@@ -29,9 +29,16 @@ about the patterns the pages share, not a tour of each page.
 === Page authentication
 
 Live routes are not gated by an authentication plug. They sit in
-`ash_authentication_live_session :authenticated_routes` under the plain
-`:browser` pipeline, which loads the session and runs one gate of its
-own, `require_password_changed`, which redirects the dead render to
+`live_session :authenticated_routes` under the plain `:browser` pipeline,
+with the options `ReactiveProxyWeb.LiveSessionAuth.opts/1` builds:
+AshAuthentication's own, with its `on_mount` hook swapped for
+`LiveSessionAuth`. That hook runs AshAuthentication's token check on the
+connected mount only. On the dead render the pipeline's
+`:load_from_session` has just verified the same token in the same
+request, so the hook takes `current_user` from the conn's assigns instead
+of checking it a second time (two queries); a route outside that
+pipeline would find no user there and be sent to sign-in. The pipeline
+loads the session and runs one gate of its own, `require_password_changed`, which redirects the dead render to
 `/change-password`, exempting only `/change-password`, `/auth`, `/sign-in`
 and `/sign-out` by exact path or true sub-path so a future
 `/sign-in-history` cannot slip through a prefix match. The live session

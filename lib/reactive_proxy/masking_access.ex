@@ -34,6 +34,11 @@ defmodule ReactiveProxy.MaskingAccess do
   chose that. At `:unmasked` the ordinary key and user rules decide, so the
   assistant never sees more than the person asking.
 
+  `unmasked?/3`, `user_permits_unmasked?/3` and `scope/3` take an optional
+  list of the user's enabled memberships from a read already made — see
+  "Answering from memberships already read" in
+  `ReactiveProxy.Accounts.EffectiveRole`.
+
   With the `:masking_access` feature OFF, a stored `view_unmasked` flag on
   either side is ignored, not cleared — the flag reappears if the feature is
   relicensed.
@@ -54,11 +59,14 @@ defmodule ReactiveProxy.MaskingAccess do
   Whether `actor` may see `tenant_id`'s recorded data unmasked: the user side
   (`user_permits_unmasked?/2`) AND the key side, when the actor has one.
   """
-  @spec unmasked?(term(), Ash.UUID.t() | String.t() | nil) :: boolean()
-  def unmasked?(_actor, nil), do: false
+  @spec unmasked?(term(), Ash.UUID.t() | String.t() | nil, [struct()] | nil) :: boolean()
+  def unmasked?(actor, tenant_id, memberships \\ nil)
 
-  def unmasked?(actor, tenant_id) do
-    user_permits_unmasked?(actor, tenant_id) and key_permits_unmasked?(actor, tenant_id)
+  def unmasked?(_actor, nil, _memberships), do: false
+
+  def unmasked?(actor, tenant_id, memberships) do
+    user_permits_unmasked?(actor, tenant_id, memberships) and
+      key_permits_unmasked?(actor, tenant_id)
   end
 
   @doc """
@@ -76,9 +84,10 @@ defmodule ReactiveProxy.MaskingAccess do
   lower-role key currently in hand cannot itself widen what its holder may
   grant a new key.
   """
-  @spec user_permits_unmasked?(term(), Ash.UUID.t() | String.t() | nil) :: boolean()
-  def user_permits_unmasked?(actor, tenant_id) do
-    case EffectiveRole.fetch_standing(actor, tenant_id) do
+  @spec user_permits_unmasked?(term(), Ash.UUID.t() | String.t() | nil, [struct()] | nil) ::
+          boolean()
+  def user_permits_unmasked?(actor, tenant_id, memberships \\ nil) do
+    case EffectiveRole.fetch_standing(actor, tenant_id, memberships) do
       {:ok, standing} -> standing_permits?(standing)
       {:error, _reason} -> false
     end
@@ -116,8 +125,9 @@ defmodule ReactiveProxy.MaskingAccess do
   under: `:unmasked` when `unmasked?/2`, the tenant id otherwise. It goes
   wherever a masking function takes a tenant id.
   """
-  @spec scope(term(), Ash.UUID.t() | String.t() | nil) :: ReactiveProxy.DataMasker.scope()
-  def scope(actor, tenant_id) do
-    if unmasked?(actor, tenant_id), do: :unmasked, else: tenant_id
+  @spec scope(term(), Ash.UUID.t() | String.t() | nil, [struct()] | nil) ::
+          ReactiveProxy.DataMasker.scope()
+  def scope(actor, tenant_id, memberships \\ nil) do
+    if unmasked?(actor, tenant_id, memberships), do: :unmasked, else: tenant_id
   end
 end

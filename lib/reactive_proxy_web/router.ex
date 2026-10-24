@@ -197,8 +197,13 @@ defmodule ReactiveProxyWeb.Router do
   scope "/", ReactiveProxyWeb do
     pipe_through :browser
 
-    ash_authentication_live_session :authenticated_routes,
-      on_mount: [{ReactiveProxyWeb.StaticVersion, :default}] do
+    # `ash_authentication_live_session`, but the dead render takes the user
+    # `:load_from_session` already verified instead of checking the token
+    # again (ReactiveProxyWeb.LiveSessionAuth).
+    live_session :authenticated_routes,
+                 ReactiveProxyWeb.LiveSessionAuth.opts(
+                   on_mount: [{ReactiveProxyWeb.StaticVersion, :default}]
+                 ) do
       # in each liveview, add one of the following at the top of the module:
       #
       # If an authenticated user must be present:

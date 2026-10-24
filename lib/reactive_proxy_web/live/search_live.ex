@@ -269,6 +269,7 @@ defmodule ReactiveProxyWeb.SearchLive do
     current_user = socket.assigns.current_user
     current_tenant = socket.assigns.current_tenant
     tenant_id = if current_tenant, do: current_tenant.id, else: nil
+    memberships = socket.assigns[:mount_memberships]
     browser_tab_id = if connected?(socket), do: get_connect_params(socket)["tab_id"]
 
     # Load settings and filters
@@ -281,7 +282,11 @@ defmodule ReactiveProxyWeb.SearchLive do
 
     active_count = count_active_filters(initial_filters, target)
     query_structure = initialize_query_structure(params, target)
-    saved_searches = load_saved_searches(tenant_id, current_user)
+    # Shown only in the Load dialog, which an event opens, so the dead render
+    # never draws them and the connected mount reads them alone.
+    saved_searches =
+      if connected?(socket), do: load_saved_searches(tenant_id, current_user), else: []
+
     current_uri = build_uri_with_all_params("/search", params, initial_filters)
 
     # Attach visibility hook for hibernation support
@@ -315,12 +320,12 @@ defmodule ReactiveProxyWeb.SearchLive do
       |> assign(:url_params, params)
       |> assign(:current_uri, current_uri)
       |> assign(:timezone, timezone)
-      |> MaskingReveal.assign_masking(current_user, tenant_id)
+      |> MaskingReveal.assign_masking(current_user, tenant_id, memberships)
       |> assign(:mask_headers, mask_headers)
       |> assign(:mask_query_params, mask_query_params)
       |> assign(:recording_mode, recording_mode)
       |> assign(:probes_enabled, ReactiveProxy.Features.probes_enabled?())
-      |> assign_write_access(current_user, tenant_id)
+      |> assign_write_access(current_user, tenant_id, memberships)
       # A refused address's note shows the allowlist to the operator only.
       |> assign(:operator, BlockedAddressNote.operator?(current_user))
       |> assign(:query_structure, query_structure)
@@ -3624,13 +3629,17 @@ defmodule ReactiveProxyWeb.SearchLive do
     end
   end
 
-  # Computed at mount and on a tenant change, never per render.
-  defp assign_write_access(socket, user, tenant_id) do
+  # Computed at mount and on a tenant change, never per render. The mount
+  # passes its `:mount_memberships`; a tenant change passes nothing and reads.
+  defp assign_write_access(socket, user, tenant_id, memberships \\ nil) do
     socket
-    |> assign(:can_create_test, TestWriteAccess.granted?(TestWriteAccess.check(user, tenant_id)))
+    |> assign(
+      :can_create_test,
+      TestWriteAccess.granted?(TestWriteAccess.check(user, tenant_id, memberships))
+    )
     |> assign(
       :can_create_pipeline,
-      PipelineWriteAccess.granted?(PipelineWriteAccess.check(user, tenant_id))
+      PipelineWriteAccess.granted?(PipelineWriteAccess.check(user, tenant_id, memberships))
     )
   end
 

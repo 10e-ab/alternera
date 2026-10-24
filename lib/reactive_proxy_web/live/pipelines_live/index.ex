@@ -139,7 +139,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
       socket
       |> assign(:memory_usage, format_memory(get_memory()))
       |> assign(:tenant_id, tenant_id)
-      |> assign_pipeline_write_access()
+      |> assign_pipeline_write_access(socket.assigns[:mount_memberships])
       |> assign(:timezone, (current_user && current_user.timezone) || "UTC")
       # Tab navigation state - nil until handle_params resolves the pipelines_tab
       # param, so the first handle_params always syncs the active streams
@@ -210,12 +210,22 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
       |> assign(:page_pipeline_ids, MapSet.new())
       |> ListChanges.init()
       |> then(fn s ->
-        if tenant_id do
-          s
-          |> load_compilation_status()
-          |> maybe_load_view()
-        else
-          s
+        cond do
+          is_nil(tenant_id) ->
+            s
+
+          # `handle_params/3` loads the list for `:index` straight after, with
+          # the URL's view, filters and tab applied; loading it here as well
+          # read every pipeline of the tenant twice per render. The editor
+          # actions do not load it there, so the list behind the editor is
+          # loaded here.
+          s.assigns.live_action == :index ->
+            load_compilation_status(s)
+
+          true ->
+            s
+            |> load_compilation_status()
+            |> maybe_load_view()
         end
       end)
 
@@ -4076,9 +4086,16 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
   # (the membership read failed) renders read-only like `:denied`; the two
   # differ only in what a refused event tells the user. The tree context is
   # kept as one assign so the tree's renderer components get the same map on
-  # every render and nothing is re-sent.
-  defp assign_pipeline_write_access(socket) do
-    access = PipelineWriteAccess.check(socket.assigns[:current_user], socket.assigns[:tenant_id])
+  # every render and nothing is re-sent. Only the mount passes `memberships`
+  # (its `:mount_memberships`); a tenant change reads again.
+  defp assign_pipeline_write_access(socket, memberships \\ nil) do
+    access =
+      PipelineWriteAccess.check(
+        socket.assigns[:current_user],
+        socket.assigns[:tenant_id],
+        memberships
+      )
+
     can_write? = PipelineWriteAccess.granted?(access)
 
     socket

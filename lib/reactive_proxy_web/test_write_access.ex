@@ -34,13 +34,20 @@ defmodule ReactiveProxyWeb.TestWriteAccess do
 
   @writer_roles [:super_admin, :tenant_admin, :test_admin]
 
-  @spec check(struct() | nil, Ash.UUID.t() | String.t() | nil) :: t()
-  def check(nil, _tenant_id), do: :denied
-  def check(_user, nil), do: :denied
+  @doc """
+  `memberships` is the user's enabled memberships from a read already made,
+  passed by a LiveView mount (`:mount_memberships`); see "Answering from
+  memberships already read" in `ReactiveProxy.Accounts.EffectiveRole`. An
+  event handler passes nothing and reads the row again.
+  """
+  @spec check(struct() | nil, Ash.UUID.t() | String.t() | nil, [struct()] | nil) :: t()
+  def check(user, tenant_id, memberships \\ nil)
+  def check(nil, _tenant_id, _memberships), do: :denied
+  def check(_user, nil, _memberships), do: :denied
 
-  def check(user, tenant_id) do
+  def check(user, tenant_id, memberships) do
     # A failed read is logged by EffectiveRole.
-    case EffectiveRole.fetch(user, tenant_id) do
+    case EffectiveRole.fetch(user, tenant_id, memberships) do
       {:ok, role} when role in @writer_roles -> :granted
       {:ok, _role} -> :denied
       {:error, _error} -> :unknown

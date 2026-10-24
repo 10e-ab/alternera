@@ -91,12 +91,13 @@ defmodule ReactiveProxyWeb.Live.Shared.MaskingReveal do
   @doc """
   Reads the viewer's permission in `tenant_id` and assigns the masking
   state, with nothing peeked. Called at mount and whenever the page's tenant
-  changes.
+  changes; a mount passes its `:mount_memberships` so the permission is
+  answered without another read (`MaskingAccess.unmasked?/3`).
   """
-  @spec assign_masking(socket(), term(), String.t() | nil) :: socket()
-  def assign_masking(socket, user, tenant_id) do
+  @spec assign_masking(socket(), term(), String.t() | nil, [struct()] | nil) :: socket()
+  def assign_masking(socket, user, tenant_id, memberships \\ nil) do
     socket
-    |> put_permission(MaskingAccess.unmasked?(user, tenant_id), tenant_id)
+    |> put_permission(MaskingAccess.unmasked?(user, tenant_id, memberships), tenant_id)
     |> assign(:masking_enabled, true)
     |> assign(:peeked, %{})
   end

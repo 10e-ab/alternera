@@ -8,10 +8,12 @@ defmodule ReactiveProxyWeb.TestsLive do
   require Logger
   require Ash.Query
   import ReactiveProxyWeb.NotificationHelpers
+  alias ReactiveProxy.Accounts.TenantRole
   alias ReactiveProxy.Features
   alias ReactiveProxy.MaskingAccess
   alias ReactiveProxy.Matching
   alias ReactiveProxy.Pipelines.Calculations.NeedsRecompile
+  alias ReactiveProxy.Policies.SuperAdminCheck
   alias ReactiveProxy.Proxy.HttpExchange
   alias ReactiveProxy.Proxy.TrafficQuery
   alias ReactiveProxy.StreamTypes
@@ -160,9 +162,17 @@ defmodule ReactiveProxyWeb.TestsLive do
       |> assign(:tenant_id, tenant_id)
       # Whether the viewer may see the stored values of the tenant's tests.
       # Read here and when the tenant changes; what needs it to be current
-      # (the compiled source download) reads it again.
-      |> assign(:masking_permitted, MaskingAccess.unmasked?(current_user, tenant_id))
-      |> assign_test_write_access()
+      # (the compiled source download) reads it again. Both checks answer
+      # from the memberships the mount resolved the tenant from.
+      |> assign(
+        :masking_permitted,
+        MaskingAccess.unmasked?(current_user, tenant_id, socket.assigns[:mount_memberships])
+      )
+      |> assign_test_write_access(socket.assigns[:mount_memberships])
+      |> assign_tenant_admin(socket.assigns[:mount_memberships])
+      # The write access above was read for this mount; the `:new` action of
+      # the `handle_params/3` that follows takes it rather than read it again.
+      |> assign(:write_access_fresh, true)
       # Filter state - used for URL param handling, passed to TestsListTab
       |> assign(:filters, initial_filters)
       |> assign(:active_filter_count, 0)
@@ -296,7 +306,10 @@ defmodule ReactiveProxyWeb.TestsLive do
 
     # Note: Tests are loaded by TestsListTab component, not here (avoids duplicate loading)
 
-    {:noreply, apply_action(socket, socket.assigns.live_action, params)}
+    {:noreply,
+     socket
+     |> apply_action(socket.assigns.live_action, params)
+     |> assign(:write_access_fresh, false)}
   end
 
   # Apply a `paused_at` URL-param change: update StreamBuffer delivery and inform
@@ -465,9 +478,13 @@ defmodule ReactiveProxyWeb.TestsLive do
   # refused before it opens, so nobody fills in a form the save then refuses.
   # The role is read here rather than taken from the assigns: the monitor and
   # the search page navigate to this route, and a role can change while a
-  # page is open.
+  # page is open. The one exception is the call straight after mount, whose
+  # assigns were read moments ago (`:write_access_fresh`).
   defp apply_action(socket, :new, params) do
-    socket = assign_test_write_access(socket)
+    socket =
+      if socket.assigns[:write_access_fresh],
+        do: socket,
+        else: assign_test_write_access(socket)
 
     case socket.assigns.test_write_access do
       :granted ->
@@ -3548,6 +3565,7 @@ defmodule ReactiveProxyWeb.TestsLive do
             )
             |> assign(:masking_permitted, MaskingAccess.unmasked?(user, tenant.id))
             |> assign_test_write_access()
+            |> assign_tenant_admin()
             |> load_compilation_status()
 
           {:error, _reason} ->
@@ -3627,13 +3645,34 @@ defmodule ReactiveProxyWeb.TestsLive do
 
   # Computed at mount and on a tenant change, never per render. `:unknown`
   # (the membership read failed) renders like `:denied`; the two differ only
-  # in what a refused event tells the user.
-  defp assign_test_write_access(socket) do
-    access = TestWriteAccess.check(socket.assigns[:current_user], socket.assigns[:tenant_id])
+  # in what a refused event tells the user. Only the mount passes
+  # `memberships` (its `:mount_memberships`); a tenant change reads again.
+  defp assign_test_write_access(socket, memberships \\ nil) do
+    access =
+      TestWriteAccess.check(
+        socket.assigns[:current_user],
+        socket.assigns[:tenant_id],
+        memberships
+      )
 
     socket
     |> assign(:test_write_access, access)
     |> assign(:can_create_test, TestWriteAccess.granted?(access))
+  end
+
+  # For TestsListTab, which shows tenant-admin-only controls: the licensed
+  # super admin or an enabled tenant admin. Read here, at mount and on a
+  # tenant change, so the tab does not read the membership itself.
+  defp assign_tenant_admin(socket, memberships \\ nil) do
+    %{current_user: user, tenant_id: tenant_id} = socket.assigns
+
+    assign(
+      socket,
+      :tenant_admin,
+      not is_nil(user) and not is_nil(tenant_id) and
+        (SuperAdminCheck.match?(user, %{}, []) or
+           TenantRole.tenant_admin?(user, tenant_id, memberships))
+    )
   end
 
   defp refuse_test_create(socket, event, access),

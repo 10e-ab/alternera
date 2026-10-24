@@ -109,8 +109,11 @@ defmodule ReactiveProxyWeb.TenantShowLive do
   # A failed membership read is not a permissions decision. Telling the user
   # they lack access when the question was never answered sends them chasing
   # an access-control problem that does not exist, so the two are kept apart.
+  #
+  # Answered from the memberships `LiveUserAuth` read for this mount (every
+  # enabled one, whichever tenant the tab is in), not a read of its own.
   defp mount_as_tenant_admin(tenant_id, current_user, socket, current_uri, params) do
-    case TenantRole.tenant_admin(current_user, tenant_id) do
+    case TenantRole.tenant_admin(current_user, tenant_id, socket.assigns[:mount_memberships]) do
       {:ok, true} ->
         mount_tenant_page(tenant_id, current_user, socket, false, current_uri, params)
 
@@ -233,7 +236,9 @@ defmodule ReactiveProxyWeb.TenantShowLive do
          current_uri,
          active_tab
        ) do
-    is_tenant_admin = TenantRole.tenant_admin?(current_user, tenant.id)
+    # Mount only, so from the mount's memberships.
+    is_tenant_admin =
+      TenantRole.tenant_admin?(current_user, tenant.id, socket.assigns[:mount_memberships])
 
     socket
     |> assign(:page_title, "Tenant: #{tenant.name}")

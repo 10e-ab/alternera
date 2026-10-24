@@ -718,7 +718,9 @@ about that moment, so no surface trusts the key's role alone.
 tenant now: the lower, by `ApiKey.role_weight/1`, of the key's role and
 the user's, where the user's is `:super_admin` under `SuperAdminCheck`,
 otherwise the role of their enabled membership, otherwise none. It costs
-one read of `:enabled_for_user_and_tenant`. A demotion, a disabled or
+one read of `:enabled_for_user_and_tenant`, or none when the caller hands
+it the user's enabled memberships from a read already made (see
+<<tenant-context-web>>). A demotion, a disabled or
 removed membership and a lapsed licence therefore reach the keys that
 already exist, and restoring the membership restores them. Four places
 apply it:
@@ -885,6 +887,27 @@ there would outlive the mount, while the `handle_params` tenant switches
 re-ask `resolve_tenant_from_params/2` on every switch precisely so a
 mid-session revocation lands. Only the mount has a list to offer; every
 other caller of that function pays for its own read.
+
+The mount does offer the list to the page, as the `:mount_memberships`
+assign, for the page's own role checks while it mounts.
+`EffectiveRole.fetch/3` and `fetch_standing/3`, `TenantRole.tenant_admin/3`,
+`MaskingAccess.unmasked?/3` and `scope/3`, `TestWriteAccess.check/3`,
+`PipelineWriteAccess.check/3` and `MaskingReveal.assign_masking/4` take it
+as an optional last argument and answer from it instead of reading the
+membership row; the list carries `user_id` and `view_unmasked` for them, and
+a row of another user or a disabled one answers "no membership". The
+search, monitor, tests, pipelines and tenant pages pass it from
+`mount/3` (the import page from its first `handle_params/3`, which asks
+about the tenant the mount has just resolved), and pass the
+answers on to `ReplayModal` (`tenant_admin`, their `:can_create_pipeline`)
+and `TestsListTab` (`tenant_admin` and `masking_permitted`) rather than
+let the components read again. That takes a page's mount from one
+membership read per check (five on the monitor) to the one read the
+tenant was resolved from, and the role the page shows and the tenant it
+admitted come from the same row. The rule for the snapshot is the one
+above: event handlers and `handle_params` tenant switches pass nothing
+and read again, and between mounts `:access_changed` reloads the page
+whenever a membership changes.
 
 The footer submits a form: `POST /switch-tenant/:tenant_id` is the only
 route to that controller, because promoting a tenant writes
