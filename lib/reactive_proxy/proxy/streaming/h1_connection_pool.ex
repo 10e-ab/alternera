@@ -45,6 +45,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1ConnectionPool do
   require Logger
 
   alias ReactiveProxy.Proxy.PoolManager
+  alias ReactiveProxy.Settings.Defaults
 
   alias ReactiveProxy.Proxy.Streaming.{
     H1Connection,
@@ -54,13 +55,12 @@ defmodule ReactiveProxy.Proxy.Streaming.H1ConnectionPool do
     H1PoolSweeper
   }
 
-  @default_size 16
   @default_checkout_timeout_ms 5_000
   @max_pools_per_tenant 1_000
 
   @doc "Workers per pool key when the tenant sets no `streaming_h1_pool_size`."
   @spec default_size() :: pos_integer()
-  def default_size, do: @default_size
+  def default_size, do: Defaults.streaming_h1_pool_size()
 
   @doc """
   Pools one tenant may hold before a spawn evicts its least recently used
@@ -419,7 +419,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1ConnectionPool do
 
     pool_opts = [
       worker: {H1NimbleWorker, worker_args},
-      pool_size: Keyword.get(opts, :size, @default_size),
+      pool_size: Keyword.get(opts, :size, default_size()),
       max_idle_time: :infinity,
       lazy: true,
       name: {:via, Registry, {H1PoolRegistry, key}}
