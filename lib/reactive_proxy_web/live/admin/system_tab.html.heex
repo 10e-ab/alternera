@@ -397,7 +397,7 @@
         <% else %>
           <ul id="system-ssrf-allowlist-configured-hosts" class="flex flex-wrap gap-1.5">
             <li :for={host <- @ssrf_configured}>
-              <code class="font-mono text-xs rounded bg-gray-100 dark:bg-gray-700 px-1.5 py-0.5 text-gray-900 dark:text-gray-100">
+              <code class="rp-pill rp-pill-gray font-mono">
                 {host}
               </code>
             </li>

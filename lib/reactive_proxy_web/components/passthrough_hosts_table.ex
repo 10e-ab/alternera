@@ -672,20 +672,16 @@ defmodule ReactiveProxyWeb.Components.PassthroughHostsTable do
   # Helper functions
 
   defp type_badge_class(:https_passthrough),
-    do:
-      "inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-green-100 text-green-800 dark:bg-green-800 dark:text-green-100"
+    do: "rp-pill rp-pill-green"
 
   defp type_badge_class(:https_fallback),
-    do:
-      "inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-yellow-100 text-yellow-800 dark:bg-yellow-800 dark:text-yellow-100"
+    do: "rp-pill rp-pill-yellow"
 
   defp type_badge_class(:http_passthrough),
-    do:
-      "inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-blue-100 text-blue-800 dark:bg-blue-800 dark:text-blue-100"
+    do: "rp-pill rp-pill-blue"
 
   defp type_badge_class(_),
-    do:
-      "inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-gray-100 text-gray-800 dark:bg-gray-800 dark:text-gray-100"
+    do: "rp-pill rp-pill-gray"
 
   defp format_type(:https_passthrough), do: "HTTPS"
   defp format_type(:https_fallback), do: "Fallback"

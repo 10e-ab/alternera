@@ -1657,8 +1657,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
           class={[
             "px-1.5 py-0.5 rounded text-xs font-medium",
             if(@match.matched?,
-              do: "bg-green-100 text-green-800 dark:bg-green-900/40 dark:text-green-300",
-              else: "bg-gray-100 text-gray-700 dark:bg-gray-700 dark:text-gray-300"
+              do: "rp-pill-green",
+              else: "rp-pill-gray"
             )
           ]}
         >

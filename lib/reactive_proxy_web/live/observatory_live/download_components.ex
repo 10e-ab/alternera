@@ -112,9 +112,9 @@ defmodule ReactiveProxyWeb.ObservatoryLive.DownloadComponents do
     <span class={[
       "px-2 py-0.5 rounded text-xs font-medium",
       case @reason do
-        "hash_mismatch" -> "bg-red-100 text-red-800 dark:bg-red-900/40 dark:text-red-300"
-        "missing" -> "bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300"
-        _ -> "bg-gray-100 text-gray-800 dark:bg-gray-700 dark:text-gray-200"
+        "hash_mismatch" -> "rp-pill-red"
+        "missing" -> "rp-pill-amber"
+        _ -> "rp-pill-gray"
       end
     ]}>
       {@reason}

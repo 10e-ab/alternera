@@ -160,7 +160,7 @@ defmodule ReactiveProxyWeb.Layouts do
         >
           <span
             :if={@navbar_hibernating}
-            class="inline-flex items-center px-2 py-0.5 rounded text-xs font-mono bg-green-100 dark:bg-green-900 text-green-600 dark:text-green-400 animate-pulse"
+            class="rp-pill rp-pill-green font-mono animate-pulse"
             title="Just woke from hibernation - memory was compacted"
           >
             <.icon name="hero-sun" class="w-3 h-3 mr-1" />
@@ -168,7 +168,7 @@ defmodule ReactiveProxyWeb.Layouts do
           </span>
           <span
             :if={!@navbar_hibernating}
-            class="inline-flex items-center px-2 py-0.5 rounded text-xs font-mono bg-gray-100 dark:bg-gray-700 text-gray-600 dark:text-gray-300"
+            class="rp-pill rp-pill-gray font-mono"
             title="LiveView process memory"
           >
             <.icon name="hero-cpu-chip" class="w-3 h-3 mr-1" />
@@ -965,7 +965,7 @@ defmodule ReactiveProxyWeb.Layouts do
       data-shortcut={@shortcut}
       class={[
         "inline-flex items-center px-2 py-2 rounded-md text-sm font-medium whitespace-nowrap",
-        @active && "bg-blue-100 text-blue-700 dark:bg-blue-900 dark:text-blue-200",
+        @active && "rp-pill-blue",
         !@active &&
           "text-gray-700 hover:text-gray-900 hover:bg-gray-100 dark:text-gray-300 dark:hover:text-white dark:hover:bg-gray-700"
       ]}

@@ -973,29 +973,29 @@ defmodule ReactiveProxyWeb.Tests.ExecutionsTab do
   end
 
   def result_badge_class(:success),
-    do: "bg-blue-100 text-blue-800 dark:bg-blue-900/30 dark:text-blue-400"
+    do: "rp-pill-blue"
 
   def result_badge_class(:failure),
-    do: "bg-red-100 text-red-800 dark:bg-red-900/30 dark:text-red-400"
+    do: "rp-pill-red"
 
   def result_badge_class(:error),
-    do: "bg-orange-100 text-orange-800 dark:bg-orange-900/30 dark:text-orange-400"
+    do: "rp-pill-orange"
 
   def result_badge_class(:timeout),
-    do: "bg-yellow-100 text-yellow-800 dark:bg-yellow-900/30 dark:text-yellow-400"
+    do: "rp-pill-yellow"
 
-  def result_badge_class(_), do: "bg-gray-100 text-gray-800 dark:bg-gray-700 dark:text-gray-300"
+  def result_badge_class(_), do: "rp-pill-gray"
 
   def type_badge_class(:mock),
-    do: "bg-purple-100 text-purple-800 dark:bg-purple-900/30 dark:text-purple-400"
+    do: "rp-pill-purple"
 
   def type_badge_class(:spy),
-    do: "bg-cyan-100 text-cyan-800 dark:bg-cyan-900/30 dark:text-cyan-400"
+    do: "rp-pill-cyan"
 
   def type_badge_class(:probe),
-    do: "bg-blue-100 text-blue-800 dark:bg-blue-900/30 dark:text-blue-400"
+    do: "rp-pill-blue"
 
-  def type_badge_class(_), do: "bg-gray-100 text-gray-800 dark:bg-gray-700 dark:text-gray-300"
+  def type_badge_class(_), do: "rp-pill-gray"
 
   @doc """
   Display name for an execution.

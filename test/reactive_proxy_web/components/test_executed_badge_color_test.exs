@@ -62,7 +62,7 @@ defmodule ReactiveProxyWeb.Components.TestExecutedBadgeColorTest do
 
     html = badge(tenant, mock, execution)
 
-    assert html =~ "bg-orange-100"
+    assert html =~ "rp-pill-orange"
     refute html =~ "bg-red-700"
     assert html =~ "hero-beaker", "the mock DID answer — an x-circle would misreport it"
     assert html =~ "served, but its request assertions failed"
@@ -75,7 +75,7 @@ defmodule ReactiveProxyWeb.Components.TestExecutedBadgeColorTest do
     html = badge(tenant, spy, execution)
 
     assert html =~ "bg-red-700"
-    refute html =~ "bg-orange-100"
+    refute html =~ "rp-pill-orange"
     assert html =~ "hero-x-circle"
   end
 
@@ -85,8 +85,8 @@ defmodule ReactiveProxyWeb.Components.TestExecutedBadgeColorTest do
 
     html = badge(tenant, mock, execution)
 
-    assert html =~ "bg-green-100"
-    refute html =~ "bg-orange-100"
+    assert html =~ "rp-pill-green"
+    refute html =~ "rp-pill-orange"
   end
 
   test "an assertion-free mock hit with no execution loaded is green, as when loaded", %{
@@ -102,9 +102,9 @@ defmodule ReactiveProxyWeb.Components.TestExecutedBadgeColorTest do
         test_assertion_failed: false
       )
 
-    assert html =~ "bg-green-100"
+    assert html =~ "rp-pill-green"
     assert html =~ "hero-check-circle"
-    refute html =~ "bg-orange-100"
+    refute html =~ "rp-pill-orange"
   end
 
   test "the row's recorded kind names the badge over the loaded test's", %{tenant: tenant} do
@@ -122,7 +122,7 @@ defmodule ReactiveProxyWeb.Components.TestExecutedBadgeColorTest do
       )
 
     assert html =~ "bg-red-700"
-    refute html =~ "bg-orange-100"
+    refute html =~ "rp-pill-orange"
     assert html =~ "Spy"
   end
 
@@ -133,7 +133,7 @@ defmodule ReactiveProxyWeb.Components.TestExecutedBadgeColorTest do
 
     html = badge(tenant, mock, nil)
 
-    assert html =~ "bg-orange-100"
+    assert html =~ "rp-pill-orange"
     assert html =~ "hero-beaker"
   end
 end

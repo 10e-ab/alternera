@@ -306,13 +306,13 @@ defmodule ReactiveProxyWeb.Components.BeforeAfterComponents do
   defp new_value_class(_status), do: "text-gray-600 dark:text-gray-300"
 
   defp status_badge_class(status) when status in [:added, :set],
-    do: "bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200"
+    do: "rp-pill-green"
 
   defp status_badge_class(:removed),
-    do: "bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-200"
+    do: "rp-pill-red"
 
   defp status_badge_class(:changed),
-    do: "bg-yellow-100 text-yellow-800 dark:bg-yellow-900 dark:text-yellow-200"
+    do: "rp-pill-yellow"
 
   @doc """
   A body before and after: the line diff when it changed ("Unchanged"

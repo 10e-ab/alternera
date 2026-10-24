@@ -119,7 +119,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditingPanels do
         <:aside>
           <span
             id="editing-draft-changes-count"
-            class="inline-flex items-center px-1.5 py-0.5 rounded text-xs font-medium bg-gray-100 text-gray-700 dark:bg-gray-700 dark:text-gray-200"
+            class="rp-pill rp-pill-gray"
           >
             {length(@items)}
           </span>

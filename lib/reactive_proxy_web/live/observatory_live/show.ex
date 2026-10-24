@@ -5,6 +5,8 @@ defmodule ReactiveProxyWeb.ObservatoryLive.Show do
   """
 
   use ReactiveProxyWeb, :live_view
+
+  alias ReactiveProxyWeb.ObservatoryLive.StatusColours
   require Ash.Query
   require Logger
 
@@ -180,7 +182,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive.Show do
               <span
                 :if={PipelineAxes.label(@run)}
                 id="run-pipeline-axes"
-                class="ml-2 align-middle px-1.5 py-0.5 text-xs font-normal rounded bg-indigo-50 text-indigo-700 dark:bg-indigo-900/40 dark:text-indigo-300"
+                class="rp-pill rp-pill-indigo ml-2 align-middle font-normal"
                 title="Pipeline profile · door · mode"
               >
                 {PipelineAxes.label(@run)}
@@ -554,30 +556,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive.Show do
     """
   end
 
-  defp run_status_class(:passed),
-    do: "bg-green-100 text-green-800 dark:bg-green-900/30 dark:text-green-400"
-
-  defp run_status_class(:pass),
-    do: "bg-green-100 text-green-800 dark:bg-green-900/30 dark:text-green-400"
-
-  defp run_status_class(:failed),
-    do: "bg-red-100 text-red-800 dark:bg-red-900/30 dark:text-red-400"
-
-  defp run_status_class(:fail), do: "bg-red-100 text-red-800 dark:bg-red-900/30 dark:text-red-400"
-
-  defp run_status_class(:running),
-    do: "bg-yellow-100 text-yellow-800 dark:bg-yellow-900/30 dark:text-yellow-400"
-
-  defp run_status_class(:pending),
-    do: "bg-gray-100 text-gray-600 dark:bg-gray-700 dark:text-gray-300"
-
-  defp run_status_class(:error),
-    do: "bg-orange-100 text-orange-800 dark:bg-orange-900/30 dark:text-orange-400"
-
-  defp run_status_class(:skip),
-    do: "bg-gray-100 text-gray-600 dark:bg-gray-700 dark:text-gray-300"
-
-  defp run_status_class(_), do: "bg-gray-100 text-gray-600"
+  defp run_status_class(status), do: StatusColours.status_pill(status)
 
   defp target_snapshot(%{config: %{"target_snapshot" => %{} = snapshot}}), do: snapshot
   defp target_snapshot(_run), do: nil

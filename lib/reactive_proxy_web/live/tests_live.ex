@@ -3321,7 +3321,7 @@ defmodule ReactiveProxyWeb.TestsLive do
       <%= cond do %>
         <% @selected_version && @selected_version == @active_version -> %>
           <span
-            class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-green-100 text-green-700 dark:bg-green-900 dark:text-green-300"
+            class="rp-pill rp-pill-round rp-pill-green"
             title={"This #{@type_str} version is currently active"}
           >
             <.icon name="hero-check-circle" class="h-3 w-3 mr-1" /> Active

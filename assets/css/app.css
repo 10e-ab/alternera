@@ -231,6 +231,38 @@
     @apply border-blue-300 bg-white text-blue-700 hover:bg-blue-50 dark:border-blue-700 dark:bg-gray-800 dark:text-blue-300 dark:hover:bg-blue-900/30;
   }
 
+  /* Badges and pills: `rp-pill` is the shape (small text in a tight box,
+   * rounded; add `rp-pill-round` for a fully round one), `rp-pill-<colour>`
+   * the colour, light and dark. The colour classes stand alone, so a helper
+   * that picks a colour for a status returns just `rp-pill-green`. About 300
+   * pills and helpers wrote out their own recipe, in four dark-mode styles;
+   * the dark one now is a translucent tint with a light text, which keeps a
+   * pill quiet on a gray-800 card. The monitor table's filled `.rp-tbadge`
+   * is a different, deliberately loud look and stays its own. */
+  .rp-pill {
+    @apply inline-flex items-center whitespace-nowrap rounded px-2 py-0.5 text-xs font-medium;
+  }
+
+  .rp-pill-round {
+    @apply rounded-full;
+  }
+
+  .rp-pill-gray { @apply bg-gray-100 text-gray-800 dark:bg-gray-700/50 dark:text-gray-300; }
+  .rp-pill-blue { @apply bg-blue-100 text-blue-800 dark:bg-blue-900/30 dark:text-blue-400; }
+  .rp-pill-sky { @apply bg-sky-100 text-sky-800 dark:bg-sky-900/30 dark:text-sky-400; }
+  .rp-pill-indigo { @apply bg-indigo-100 text-indigo-800 dark:bg-indigo-900/30 dark:text-indigo-400; }
+  .rp-pill-purple { @apply bg-purple-100 text-purple-800 dark:bg-purple-900/30 dark:text-purple-400; }
+  .rp-pill-fuchsia { @apply bg-fuchsia-100 text-fuchsia-800 dark:bg-fuchsia-900/30 dark:text-fuchsia-400; }
+  .rp-pill-pink { @apply bg-pink-100 text-pink-800 dark:bg-pink-900/30 dark:text-pink-400; }
+  .rp-pill-red { @apply bg-red-100 text-red-800 dark:bg-red-900/30 dark:text-red-400; }
+  .rp-pill-orange { @apply bg-orange-100 text-orange-800 dark:bg-orange-900/30 dark:text-orange-400; }
+  .rp-pill-amber { @apply bg-amber-100 text-amber-800 dark:bg-amber-900/30 dark:text-amber-400; }
+  .rp-pill-yellow { @apply bg-yellow-100 text-yellow-800 dark:bg-yellow-900/30 dark:text-yellow-400; }
+  .rp-pill-green { @apply bg-green-100 text-green-800 dark:bg-green-900/30 dark:text-green-400; }
+  .rp-pill-emerald { @apply bg-emerald-100 text-emerald-800 dark:bg-emerald-900/30 dark:text-emerald-400; }
+  .rp-pill-cyan { @apply bg-cyan-100 text-cyan-800 dark:bg-cyan-900/30 dark:text-cyan-400; }
+  .rp-pill-teal { @apply bg-teal-100 text-teal-800 dark:bg-teal-900/30 dark:text-teal-400; }
+
   /* A small square button holding only an icon. A coloured one (a red bin)
    * keeps its colour utilities beside this. */
   .rp-icon-btn {

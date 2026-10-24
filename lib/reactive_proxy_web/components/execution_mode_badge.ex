@@ -32,9 +32,9 @@ defmodule ReactiveProxyWeb.Components.ExecutionModeBadge do
       class={[
         "inline-flex items-center gap-1 px-2 py-1 text-xs font-medium rounded-full",
         @mode == :compiled &&
-          "bg-green-100 text-green-800 dark:bg-green-900/30 dark:text-green-300",
+          "rp-pill-green",
         @mode == :interpreted &&
-          "bg-blue-100 text-blue-800 dark:bg-blue-900/30 dark:text-blue-300"
+          "rp-pill-blue"
       ]}
       title={
         if @mode == :compiled,

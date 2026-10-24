@@ -474,9 +474,9 @@ defmodule ReactiveProxyWeb.ImportLive do
                     <span class={[
                       "inline-flex items-center px-1.5 py-0.5 text-[10px] font-semibold rounded",
                       change.action == :create &&
-                        "bg-green-100 text-green-700 dark:bg-green-900/50 dark:text-green-300",
+                        "rp-pill-green",
                       change.action == :update &&
-                        "bg-blue-100 text-blue-700 dark:bg-blue-900/50 dark:text-blue-300"
+                        "rp-pill-blue"
                     ]}>
                       {change.action}
                     </span>

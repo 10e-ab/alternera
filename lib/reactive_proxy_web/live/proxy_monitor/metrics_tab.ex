@@ -2054,7 +2054,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
       :if={@source == :aggregated}
       data-source="aggregated"
       title="Snapshot-backed. Saved every minute and shared by every instance using this database."
-      class="inline-flex items-center gap-1 px-2 py-0.5 rounded text-xs font-medium bg-blue-50 text-blue-700 dark:bg-blue-900/40 dark:text-blue-300"
+      class="rp-pill rp-pill-blue gap-1"
     >
       <.icon name="hero-circle-stack" class="w-3 h-3" /> aggregated
     </span>
@@ -2062,7 +2062,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
       :if={@source == :recorded && !@excluded}
       data-source="recorded"
       title="Read from the recorded connection tables, shared by every instance using this database. A connection's bytes land when it closes; a WebSocket session's are refreshed every second."
-      class="inline-flex items-center gap-1 px-2 py-0.5 rounded text-xs font-medium bg-indigo-50 text-indigo-700 dark:bg-indigo-900/40 dark:text-indigo-300"
+      class="rp-pill rp-pill-indigo gap-1"
     >
       <.icon name="hero-globe-alt" class="w-3 h-3" /> recorded, all instances
     </span>
@@ -2071,7 +2071,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
       data-source="recorded"
       data-recorded-excluded
       title="Read from the recorded connection tables. Rows carry the recorder's instance id, which need not be a node name, so the node filter does not apply to them."
-      class="inline-flex items-center gap-1 px-2 py-0.5 rounded text-xs font-medium bg-amber-50 text-amber-800 dark:bg-amber-900/40 dark:text-amber-200"
+      class="rp-pill rp-pill-amber gap-1"
     >
       <.icon name="hero-globe-alt" class="w-3 h-3" /> recorded, all instances — not filtered
     </span>
@@ -2079,7 +2079,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
       :if={@source == :live && !@excluded}
       data-source="live"
       title="Point-in-time read from the instance serving this page. Other instances sharing this database are not included."
-      class="inline-flex items-center gap-1 px-2 py-0.5 rounded text-xs font-medium bg-emerald-50 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300"
+      class="rp-pill rp-pill-emerald gap-1"
     >
       <.icon name="hero-bolt" class="w-3 h-3" />
       {@node || "this instance"}, live
@@ -2089,7 +2089,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
       data-source="live"
       data-live-excluded
       title="Point-in-time read from the instance serving this page. It cannot be read for another node, so the node filter does not apply to it."
-      class="inline-flex items-center gap-1 px-2 py-0.5 rounded text-xs font-medium bg-amber-50 text-amber-800 dark:bg-amber-900/40 dark:text-amber-200"
+      class="rp-pill rp-pill-amber gap-1"
     >
       <.icon name="hero-bolt" class="w-3 h-3" />
       {@node || "this instance"}, live — not filtered
@@ -2232,7 +2232,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
   defp scope_chip_label(:installation), do: "installation"
 
   defp scope_chip_class(:tenant),
-    do: "bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-amber-300"
+    do: "rp-pill-amber"
 
   defp scope_chip_class(:installation),
     do: "bg-gray-200 text-gray-600 dark:bg-gray-600 dark:text-gray-300"

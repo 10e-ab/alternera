@@ -4102,10 +4102,10 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
       "Body transformations are off for this tenant: this pipeline's body steps are skipped and the body goes on unchanged (Over the limit: Bypass)"
 
   defp body_steps_class(:refuse),
-    do: "bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-200"
+    do: "rp-pill-amber"
 
   defp body_steps_class(:bypass),
-    do: "bg-gray-100 text-gray-700 dark:bg-gray-700 dark:text-gray-300"
+    do: "rp-pill-gray"
 
   # Computed at mount and on a tenant change, never per render. `:unknown`
   # (the membership read failed) renders read-only like `:denied`; the two
@@ -4412,7 +4412,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
     <div class="flex flex-wrap items-center gap-2">
       <%= cond do %>
         <% @compiling -> %>
-          <span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-yellow-100 text-yellow-800 dark:bg-yellow-900 dark:text-yellow-200">
+          <span class="rp-pill rp-pill-round rp-pill-yellow">
             <svg class="animate-pulse -ml-0.5 mr-1 h-2 w-2" fill="currentColor" viewBox="0 0 8 8">
               <circle cx="4" cy="4" r="3" />
             </svg>
@@ -4430,7 +4430,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
             Map.get(selected_options, :debug_mode) || Map.get(selected_options, "debug_mode", false) %>
           <%= if @selected_version == @active_version do %>
             <span
-              class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-green-100 text-green-700 dark:bg-green-900 dark:text-green-300"
+              class="rp-pill rp-pill-round rp-pill-green"
               title="This version is currently active"
             >
               <.icon name="hero-check-circle" class="h-3 w-3 mr-1" /> Active
@@ -4438,7 +4438,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
           <% end %>
           <%= if record_execution do %>
             <span
-              class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-blue-100 text-blue-700 dark:bg-blue-900 dark:text-blue-300"
+              class="rp-pill rp-pill-round rp-pill-blue"
               title="Recording pipeline execution metrics"
             >
               <.icon name="hero-chart-bar" class="h-3 w-3 mr-1" /> Metrics
@@ -4446,7 +4446,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
           <% end %>
           <%= if record_exchanges do %>
             <span
-              class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-purple-100 text-purple-700 dark:bg-purple-900 dark:text-purple-300"
+              class="rp-pill rp-pill-round rp-pill-purple"
               title="Recording HTTP exchanges"
             >
               <.icon name="hero-arrows-right-left" class="h-3 w-3 mr-1" /> Recording
@@ -4454,7 +4454,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
           <% end %>
           <%= if debug_mode do %>
             <span
-              class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-yellow-100 text-yellow-700 dark:bg-yellow-900 dark:text-yellow-300"
+              class="rp-pill rp-pill-round rp-pill-yellow"
               title="Debug mode enabled"
             >
               <.icon name="hero-bug-ant" class="h-3 w-3 mr-1" /> Debug
@@ -4462,7 +4462,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
           <% end %>
           <%= if !record_execution && !record_exchanges do %>
             <span
-              class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-gray-100 text-gray-700 dark:bg-gray-700 dark:text-gray-300"
+              class="rp-pill rp-pill-round rp-pill-gray"
               title="No recording enabled"
             >
               <.icon name="hero-x-circle" class="h-3 w-3 mr-1" /> No Recording
@@ -4475,7 +4475,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
             stale or failed compile matters. --%>
       <%= if !@compiling && @compilation_status && @compilation_status.status == "failed" do %>
         <span
-          class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-200"
+          class="rp-pill rp-pill-round rp-pill-red"
           title={@compilation_status.error_message}
         >
           <svg class="-ml-0.5 mr-1 h-2 w-2" fill="currentColor" viewBox="0 0 8 8">
@@ -4486,7 +4486,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
       <% end %>
       <%= if !@compiling && @pipelines_changed do %>
         <span
-          class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-orange-100 text-orange-800 dark:bg-orange-900 dark:text-orange-200"
+          class="rp-pill rp-pill-round rp-pill-orange"
           title={"A pipeline was saved after Version #{@active_version} was compiled"}
         >
           <.icon name="hero-exclamation-circle" class="h-3 w-3 mr-1" /> Pipelines changed
@@ -4501,7 +4501,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
                ) do %>
         <span
           id="pipelines-recompile-needed"
-          class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-orange-100 text-orange-800 dark:bg-orange-900 dark:text-orange-200"
+          class="rp-pill rp-pill-round rp-pill-orange"
           title={
             "Compiled under matching semantics v#{@compilation_status.semantics_version || "?"}; " <>
               "the proxy now runs v#{Matching.semantics_version()}. Interpreted until recompiled."

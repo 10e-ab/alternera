@@ -431,7 +431,7 @@
               :if={draft = @test_drafts[to_string(test.id)]}
               id={"test-draft-#{test.id}"}
               title={draft_title(draft)}
-              class="flex-shrink-0 inline-flex items-center px-1.5 py-0.5 text-xs font-medium rounded-full bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-200"
+              class="rp-pill rp-pill-round rp-pill-amber flex-shrink-0"
             >
               Draft
             </span>
@@ -481,7 +481,7 @@
             </span>
             <%= if has_pending_updates do %>
               <span
-                class="flex-shrink-0 inline-flex items-center px-1.5 py-0.5 text-xs font-semibold rounded-full bg-yellow-100 text-yellow-800 dark:bg-yellow-900 dark:text-yellow-200"
+                class="rp-pill rp-pill-round rp-pill-yellow flex-shrink-0 font-semibold"
                 title="Update available - newer exchange found"
               >
                 <.icon name="hero-exclamation-circle" class="w-3 h-3 mr-0.5" />Update
@@ -497,9 +497,9 @@
                 class={[
                   "flex-shrink-0 inline-flex items-center px-1.5 py-0.5 text-xs font-semibold rounded-full cursor-pointer hover:opacity-80",
                   test.last_execution_result == :error &&
-                    "bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-200",
+                    "rp-pill-red",
                   test.last_execution_result == :failure &&
-                    "bg-orange-100 text-orange-800 dark:bg-orange-900 dark:text-orange-200"
+                    "rp-pill-orange"
                 ]}
                 title="View latest execution details"
               >
@@ -525,9 +525,9 @@
           <span class={[
             "inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium",
             test.type == :mock &&
-              "bg-purple-100 text-purple-800 dark:bg-purple-900/50 dark:text-purple-300",
+              "rp-pill-purple",
             test.type == :spy &&
-              "bg-cyan-100 text-cyan-800 dark:bg-cyan-900/50 dark:text-cyan-300"
+              "rp-pill-cyan"
           ]}>
             {if test.type == :mock, do: "Mock", else: "Spy"}
           </span>
@@ -575,9 +575,9 @@
             class={[
               "inline-flex px-2 py-1 text-xs font-semibold rounded-full cursor-pointer",
               test.enabled &&
-                "bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200",
+                "rp-pill-green",
               !test.enabled &&
-                "bg-gray-100 text-gray-800 dark:bg-gray-700 dark:text-gray-300"
+                "rp-pill-gray"
             ]}
             title={if test.enabled, do: "Disable", else: "Enable"}
           >
@@ -773,7 +773,7 @@
                     <span class="text-sm font-medium text-gray-700 dark:text-gray-300">
                       Updates Available:
                     </span>
-                    <span class="px-1.5 py-0.5 text-xs font-semibold rounded-full bg-yellow-100 text-yellow-800 dark:bg-yellow-900 dark:text-yellow-200">
+                    <span class="rp-pill rp-pill-round rp-pill-yellow font-semibold">
                       {length(pending)}
                     </span>
                   </div>
@@ -1119,11 +1119,11 @@
             <span class={[
               "px-2 py-1 text-xs font-medium rounded-full",
               @selected_execution.execution_result == :success &&
-                "bg-blue-100 text-blue-800 dark:bg-blue-900/30 dark:text-blue-400",
+                "rp-pill-blue",
               @selected_execution.execution_result == :failure &&
-                "bg-red-100 text-red-800 dark:bg-red-900/30 dark:text-red-400",
+                "rp-pill-red",
               @selected_execution.execution_result == :error &&
-                "bg-orange-100 text-orange-800 dark:bg-orange-900/30 dark:text-orange-400"
+                "rp-pill-orange"
             ]}>
               {@selected_execution.execution_result}
             </span>
@@ -1258,13 +1258,13 @@
                                 only means the value was written back. --%>
                           <span
                             :if={accepted}
-                            class="ml-auto text-xs px-1.5 py-0.5 rounded-full bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200"
+                            class="rp-pill rp-pill-round rp-pill-green ml-auto"
                           >
                             {if passes_now, do: "passes now", else: "accepted"}
                           </span>
                           <span
                             :if={not accepted and assertion_state == :failing}
-                            class="ml-auto text-xs px-1.5 py-0.5 rounded-full bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-200"
+                            class="rp-pill rp-pill-round rp-pill-red ml-auto"
                           >
                             still fails
                           </span>
@@ -1274,7 +1274,7 @@
                                 leaving a live failure looking settled. --%>
                           <span
                             :if={not accepted and not passed and assertion_state != :failing}
-                            class="ml-auto text-xs px-1.5 py-0.5 rounded-full bg-gray-200 text-gray-700 dark:bg-gray-600 dark:text-gray-200"
+                            class="rp-pill rp-pill-round rp-pill-gray ml-auto"
                             title="This assertion could not be re-checked against the recorded value"
                           >
                             not re-checked
@@ -2236,7 +2236,7 @@
                           {header_name}
                         </span>
                         <%= if is_ignored do %>
-                          <span class="text-xs px-1.5 py-0.5 rounded bg-gray-200 text-gray-600 dark:bg-gray-700 dark:text-gray-300">
+                          <span class="rp-pill rp-pill-gray">
                             {case ignore_source do
                               :test -> "ignored (test)"
                               :tenant -> "ignored (all tests)"
@@ -2248,11 +2248,11 @@
                           "text-xs px-1.5 py-0.5 rounded",
                           muted && "bg-gray-100 text-gray-600 dark:bg-gray-800 dark:text-gray-400",
                           !muted && change_type == "added" &&
-                            "bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200",
+                            "rp-pill-green",
                           !muted && change_type == "removed" &&
-                            "bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-200",
+                            "rp-pill-red",
                           !muted && change_type == "changed" &&
-                            "bg-yellow-100 text-yellow-800 dark:bg-yellow-900 dark:text-yellow-200"
+                            "rp-pill-yellow"
                         ]}>
                           {change_type}
                         </span>
@@ -2563,7 +2563,7 @@
                 <%= if ignored_paths != [] or ignored_xml_paths != [] or ignored_text_patterns != [] do %>
                   <div class="flex flex-wrap gap-1.5 mt-1">
                     <%= for pattern <- ignored_paths do %>
-                      <span class="inline-flex items-center gap-1 px-2 py-0.5 text-xs font-mono rounded-full border border-purple-300 dark:border-purple-600 text-purple-700 dark:text-purple-300 bg-purple-100 dark:bg-purple-900/40">
+                      <span class="rp-pill rp-pill-round rp-pill-purple gap-1 font-mono border border-purple-300 dark:border-purple-600">
                         {pattern["path"]}
                         <button
                           aria-label="Remove ignore rule"
@@ -2579,7 +2579,7 @@
                       </span>
                     <% end %>
                     <%= for pattern <- ignored_xml_paths do %>
-                      <span class="inline-flex items-center gap-1 px-2 py-0.5 text-xs font-mono rounded-full border border-cyan-300 dark:border-cyan-600 text-cyan-700 dark:text-cyan-300 bg-cyan-100 dark:bg-cyan-900/40">
+                      <span class="rp-pill rp-pill-round rp-pill-cyan gap-1 font-mono border border-cyan-300 dark:border-cyan-600">
                         {pattern["path"]}
                         <button
                           aria-label="Remove ignore rule"
@@ -2607,7 +2607,7 @@
                           true ->
                             {"?", "", "text_regex"}
                         end %>
-                      <span class="inline-flex items-center gap-1 px-2 py-0.5 text-xs font-mono rounded-full border border-pink-300 dark:border-pink-600 text-pink-700 dark:text-pink-300 bg-pink-100 dark:bg-pink-900/40">
+                      <span class="rp-pill rp-pill-round rp-pill-pink gap-1 font-mono border border-pink-300 dark:border-pink-600">
                         {label}
                         <button
                           aria-label="Remove ignore rule"
