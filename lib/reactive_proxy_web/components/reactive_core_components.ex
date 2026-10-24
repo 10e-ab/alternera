@@ -970,9 +970,14 @@ defmodule ReactiveProxyWeb.ReactiveCoreComponents do
       "indigo",
       "amber",
       "orange",
-      "cyan"
+      "cyan",
+      "sky",
+      "emerald",
+      "teal",
+      "pink",
+      "fuchsia"
     ],
-    doc: "badge color variant"
+    doc: "badge color variant: every `rp-pill-<color>` in assets/css/app.css"
 
   attr :variant, :string,
     default: "default",
