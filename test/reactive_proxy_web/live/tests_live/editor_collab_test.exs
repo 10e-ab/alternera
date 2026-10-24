@@ -92,8 +92,13 @@ defmodule ReactiveProxyWeb.TestsLive.EditorCollabTest do
     )
   end
 
+  # The tests list under the editor is read on the socket after the first
+  # render; let it land, so the page is idle when the test drives the editor
+  # and a presence update forwarded to the editor is not overtaken by the
+  # test's next call.
   defp open(conn, ctx) do
     {:ok, view, _html} = live(conn, "/tests/#{ctx.mock.id}/edit")
+    render(view)
     view
   end
 
