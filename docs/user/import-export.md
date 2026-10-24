@@ -115,8 +115,11 @@ means "keep what is stored", whoever imports it:
   is how to export, edit a name or an unmasked header, and import again
   without touching a secret.
 - A test the tenant does not have cannot be created from a file that
-  holds the token in it. The preview names it, the import counts it as
-  **Failed**, and the rest of the file is imported.
+  holds the token in it. The preview names it under "This file cannot be
+  imported" and keeps **Apply Import** disabled, and the API refuses to
+  apply the file, so nothing in it is imported until that test is taken
+  out of the file or the file is exported by someone who may see the
+  values.
 - A body that was edited around a masked part is refused for that test.
 
 To move tests with their recorded values to another tenant or
@@ -198,7 +201,8 @@ inline, so a test whose body takes the file past 10 MB has to travel in a
 ZIP export, where a large body is a file of its own under `bodies/`.
 
 **Validate & Preview** parses the file and shows four tiles — **New**,
-**Changed** and **Unchanged** for tests and pipelines together, and
+**Changed** and **Unchanged** (**Skipped** under Create only) for tests
+and pipelines together, and
 **Settings**, 1 when the file carries a settings block — with a
 **Changes** list showing the field-level diff of every update; an update
 whose diff is empty counts as unchanged. The diff shows the value a
@@ -208,11 +212,15 @@ the tenant's recorded values
 value of a masked field is shown as the mask token. The preview answers for the
 **Import Mode** below it and is recomputed when you change it, because
 the same file does different things per mode: under Create only every
-matching record is unchanged, while under Overwrite all the fields the
-file leaves unstated show as changes to their default or to empty.
+matching record is skipped, whatever the file says about it, while under
+Overwrite all the fields the file leaves unstated show as changes to
+their default or to empty.
 Settings are never diffed:
 a settings block is applied whole. When nothing would change the
-preview says "Everything is up to date. No changes needed." A file that
+preview says "Everything is up to date. No changes needed."; under
+Create only it says "Nothing to add", since the tenant already has
+every test and pipeline in the file and that mode leaves them as they
+are. A file that
 cannot be imported — a test or pipeline without a `name`, a pipeline
 whose save would be refused (a step that reads a variable no step of
 that pipeline writes, say), a single-file export whose `resource_type`

@@ -98,6 +98,13 @@ defmodule ReactiveProxy.ErrorMessage do
 
   defp label(_error, _style), do: ""
 
+  # An invalid attribute whose value is nil says "Value: nil" after its
+  # message. Ash puts that nil there itself when it builds the error from a
+  # field and a message (`Ash.Changeset.add_error/2` with a keyword list), so
+  # it is not the value that was refused, and it is left out.
+  defp clean_message(%Ash.Error.Changes.InvalidAttribute{value: nil} = error),
+    do: Exception.message(%{error | has_value?: false, bread_crumbs: []})
+
   # Splode (Ash) errors prepend a "Bread Crumbs:" block naming the action path
   # to their message — useful in logs, noise in a message for a person.
   defp clean_message(%{bread_crumbs: _} = error),

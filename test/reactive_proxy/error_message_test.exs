@@ -62,6 +62,25 @@ defmodule ReactiveProxy.ErrorMessageTest do
       assert message =~ "is required"
     end
 
+    # `Ash.Changeset.add_error/2` given a field and a message builds the
+    # error with `value: nil`, which Ash then prints as "Value: nil": not the
+    # value that was refused.
+    test "leaves out a nil value, and keeps a real one" do
+      without =
+        ErrorMessage.human(
+          InvalidAttribute.exception(field: :after, message: "needs a new field", value: nil)
+        )
+
+      with_value =
+        ErrorMessage.human(
+          InvalidAttribute.exception(field: :priority, message: "too high", value: 7)
+        )
+
+      assert without =~ "needs a new field"
+      refute without =~ "Value:"
+      assert with_value =~ "Value: 7"
+    end
+
     test "renders Forbidden as a plain denial, never the policy breakdown" do
       message = ErrorMessage.human(forbidden())
 
