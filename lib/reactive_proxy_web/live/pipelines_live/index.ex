@@ -4316,7 +4316,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
               id="version-select"
               aria-label="Select compiled version"
               disabled={@compiling}
-              class="block w-48 px-3 py-2 text-sm border border-gray-300 dark:border-gray-600 rounded-md shadow-sm focus:outline-none focus:ring-indigo-500 focus:border-indigo-500 dark:bg-gray-700 dark:text-white"
+              class="rp-input block w-48 text-sm"
             >
               <option value="" selected={@selected_version == nil}>None (Use Interpreted)</option>
               <%= for version <- @available_versions do %>
@@ -4777,7 +4777,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
               phx-keyup="update_version_name"
               phx-debounce="200"
               placeholder="e.g., Production v1, Testing headers..."
-              class="mt-1 block w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-md shadow-sm placeholder-gray-400 focus:outline-none focus:ring-green-500 focus:border-green-500 dark:bg-gray-700 dark:text-white sm:text-sm"
+              class="rp-input mt-1 block w-full sm:text-sm"
             />
             <p class="mt-1 text-xs text-gray-500 dark:text-gray-300">
               Give this version a descriptive name to identify it later

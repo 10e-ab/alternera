@@ -183,7 +183,7 @@
             <select
               name="key"
               aria-label="Add a grouping level"
-              class="px-2.5 py-1.5 text-xs border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+              class="rp-input-xs"
             >
               <option value="">+ Add level</option>
               <option :for={key <- unused_keys} value={key}>{key}</option>
@@ -199,7 +199,7 @@
           <select
             name="sort"
             aria-label="Sort page by"
-            class="px-2.5 py-1.5 text-xs border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+            class="rp-input-xs"
           >
             <option
               :for={{sort, label} <- @target.tree_sorts()}

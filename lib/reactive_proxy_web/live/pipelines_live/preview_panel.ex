@@ -70,7 +70,6 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
 
   import ReactiveProxyWeb.Components.Icon, only: [icon: 1]
   import ReactiveProxyWeb.Components.Callout, only: [callout: 1]
-  import ReactiveProxyWeb.CoreComponents, only: [input: 1]
   alias ReactiveProxyWeb.Components.Callout
   alias ReactiveProxyWeb.CoreComponents
 
@@ -573,11 +572,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
                     phx-debounce="500"
                     aria-invalid={to_string(row.invalid?)}
                     class={[
-                      "w-full rounded-md border px-2 py-1 font-mono text-xs bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100",
-                      if(row.invalid?,
-                        do: "border-red-500",
-                        else: "border-gray-300 dark:border-gray-600"
-                      ),
+                      "rp-input-xs w-full font-mono",
+                      row.invalid? && "rp-input-error",
                       row.edited? && "ring-1 ring-blue-400"
                     ]}
                   />
@@ -737,7 +733,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
                 value={row.text}
                 phx-debounce="500"
                 class={[
-                  "w-full rounded-md border border-gray-300 dark:border-gray-600 px-2 py-1 font-mono text-xs bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100",
+                  "rp-input-xs w-full font-mono",
                   row.edited? && "ring-1 ring-blue-400"
                 ]}
               />
@@ -799,7 +795,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
             autocomplete="off"
             spellcheck="false"
             phx-debounce="500"
-            class="w-40 min-w-0 rounded-md border border-gray-300 dark:border-gray-600 px-2 py-1 font-mono text-xs bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100"
+            class="rp-input-xs w-40 min-w-0 font-mono"
           />
           <input
             type="text"
@@ -810,7 +806,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
             aria-label={"Value of context #{row.name}"}
             autocomplete="off"
             phx-debounce="500"
-            class="flex-1 min-w-0 rounded-md border border-gray-300 dark:border-gray-600 px-2 py-1 font-mono text-xs bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100"
+            class="rp-input-xs flex-1 min-w-0 font-mono"
           />
           <button
             type="button"
@@ -1857,43 +1853,49 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
       id="pipeline-preview-sampling"
       phx-change="preview_sampling"
       phx-target={@target}
-      class="mb-2 flex flex-wrap items-end gap-x-3 text-xs text-gray-700 dark:text-gray-200 [&_.label]:text-gray-700 dark:[&_.label]:text-gray-200"
+      class="mb-2 flex flex-wrap items-end gap-x-3 text-xs text-gray-700 dark:text-gray-200"
     >
-      <%!-- `<.input>`'s labels carry daisyUI's `label`, drawn at 60% of
-           the text colour, which read as disabled here; the form sets
-           their colour back. --%>
-      <.input
-        type="checkbox"
-        id="pipeline-preview-sampling-enabled"
-        name="sampling[enabled]"
-        checked={@sampling.enabled}
-        label={" The response is over #{@threshold_kb} KB: preview it on a sample"}
-        class="rounded border-gray-300 dark:border-gray-600"
-      />
-      <.input
-        type="number"
-        id="pipeline-preview-sampling-items"
-        name="sampling[max_items]"
-        value={@sampling.max_items}
-        label="Items kept of each array"
-        min="1"
-        max="10000"
-        phx-debounce="500"
-        disabled={not @sampling.enabled}
-        class="w-20 px-1 py-0.5 text-xs bg-white text-gray-900 border border-gray-300 rounded dark:bg-gray-700 dark:border-gray-600 dark:text-white disabled:opacity-50"
-      />
-      <.input
-        type="number"
-        id="pipeline-preview-sampling-max-kb"
-        name="sampling[max_kb]"
-        value={@sampling.max_kb}
-        label="then cut to at most (KB)"
-        min="1"
-        max="16384"
-        phx-debounce="500"
-        disabled={not @sampling.enabled}
-        class="w-24 px-1 py-0.5 text-xs bg-white text-gray-900 border border-gray-300 rounded dark:bg-gray-700 dark:border-gray-600 dark:text-white disabled:opacity-50"
-      />
+      <%!-- Plain controls in a compact row, not `<.input>`: its labels and
+           margins are a form's, too large beside the preview. --%>
+      <label for="pipeline-preview-sampling-enabled" class="flex items-center gap-2 mb-2">
+        <input type="hidden" name="sampling[enabled]" value="false" />
+        <input
+          type="checkbox"
+          id="pipeline-preview-sampling-enabled"
+          name="sampling[enabled]"
+          value="true"
+          checked={@sampling.enabled}
+          class="rounded border-gray-300 text-blue-600 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600"
+        /> The response is over {@threshold_kb} KB: preview it on a sample
+      </label>
+      <label for="pipeline-preview-sampling-items" class="flex flex-col gap-1 mb-2">
+        Items kept of each array
+        <input
+          type="number"
+          id="pipeline-preview-sampling-items"
+          name="sampling[max_items]"
+          value={@sampling.max_items}
+          min="1"
+          max="10000"
+          phx-debounce="500"
+          disabled={not @sampling.enabled}
+          class="rp-input-xs w-20"
+        />
+      </label>
+      <label for="pipeline-preview-sampling-max-kb" class="flex flex-col gap-1 mb-2">
+        then cut to at most (KB)
+        <input
+          type="number"
+          id="pipeline-preview-sampling-max-kb"
+          name="sampling[max_kb]"
+          value={@sampling.max_kb}
+          min="1"
+          max="16384"
+          phx-debounce="500"
+          disabled={not @sampling.enabled}
+          class="rp-input-xs w-24"
+        />
+      </label>
     </form>
     """
   end

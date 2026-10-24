@@ -265,11 +265,8 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
                 phx-change="change_executions_date_range"
                 phx-target={@target}
                 class={[
-                  "w-full px-3 py-2 text-sm border rounded-md focus:outline-none focus:ring-2 dark:bg-gray-700 dark:text-white",
-                  if(Map.get(@filter_errors, :date_from),
-                    do: "border-red-500 focus:ring-red-500 dark:border-red-500",
-                    else: "border-gray-300 focus:ring-blue-500 dark:border-gray-600"
-                  )
+                  "rp-input w-full text-sm",
+                  Map.get(@filter_errors, :date_from) && "rp-input-error"
                 ]}
               />
               <p
@@ -291,11 +288,8 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
                 phx-change="change_executions_date_range"
                 phx-target={@target}
                 class={[
-                  "w-full px-3 py-2 text-sm border rounded-md focus:outline-none focus:ring-2 dark:bg-gray-700 dark:text-white",
-                  if(Map.get(@filter_errors, :date_to),
-                    do: "border-red-500 focus:ring-red-500 dark:border-red-500",
-                    else: "border-gray-300 focus:ring-blue-500 dark:border-gray-600"
-                  )
+                  "rp-input w-full text-sm",
+                  Map.get(@filter_errors, :date_to) && "rp-input-error"
                 ]}
               />
               <p

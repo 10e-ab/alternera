@@ -5,7 +5,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorCollapsedValidationTest do
 
   Covers in collapsed state:
   - Switching to custom fills default dates (non-empty)
-  - Clearing a date shows a red border on that input (border-red-500)
+  - Clearing a date shows a red border on that input (rp-input-error)
   - Refresh button is disabled when there are validation errors
   - Dates persist from URL params in collapsed state
   """
@@ -73,7 +73,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorCollapsedValidationTest do
       |> render_change()
 
       html = render(view)
-      assert html =~ "border-red-500"
+      assert html =~ "rp-input-error"
     end
 
     test "refresh button disabled when validation error in collapsed bar", %{
@@ -154,7 +154,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorCollapsedValidationTest do
       |> render_change()
 
       html = render(view)
-      assert html =~ "border-red-500"
+      assert html =~ "rp-input-error"
     end
   end
 
@@ -202,7 +202,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorCollapsedValidationTest do
       |> render_change()
 
       html = render(view)
-      assert html =~ "border-red-500"
+      assert html =~ "rp-input-error"
     end
 
     test "refresh button disabled when validation error in collapsed bar", %{
@@ -267,7 +267,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorCollapsedValidationTest do
       |> render_change()
 
       html = render(view)
-      assert html =~ "border-red-500"
+      assert html =~ "rp-input-error"
     end
 
     test "refresh button disabled when validation error in collapsed bar", %{
@@ -319,7 +319,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorCollapsedValidationTest do
       |> render_change()
 
       html = render(view)
-      assert html =~ "border-red-500"
+      assert html =~ "rp-input-error"
     end
 
     test "refresh button disabled when validation error in collapsed bar", %{
@@ -393,7 +393,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorCollapsedValidationTest do
       |> render_change()
 
       html = render(view)
-      assert html =~ "border-red-500"
+      assert html =~ "rp-input-error"
     end
   end
 
@@ -435,7 +435,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorCollapsedValidationTest do
       |> render_change()
 
       html = render(view)
-      assert html =~ "border-red-500"
+      assert html =~ "rp-input-error"
     end
   end
 end

@@ -21,6 +21,13 @@ defmodule ReactiveProxyWeb.Components.InputField do
   - **Custom Styling:** Provides options for custom classes, labels, and other HTML attributes.
 
   This component is designed to simplify form handling and user input validation in Phoenix applications.
+
+  The look of a text input, select or textarea is the `rp-input` class family
+  in `assets/css/app.css`, the same one a hand-written control uses. A
+  `class` passed here is the control's layout and replaces the default
+  `mt-2 block w-full` (plus `sm:text-sm sm:leading-6` at the `md` size, so
+  give a font size with it if one is wanted); the look and the error border stay. A checkbox has
+  no `rp-input` look: its `class` replaces its whole style.
   """
 
   use Phoenix.Component
@@ -73,6 +80,17 @@ defmodule ReactiveProxyWeb.Components.InputField do
   attr :options, :list, doc: "the options to pass to Phoenix.HTML.Form.options_for_select/2"
   attr :multiple, :boolean, default: false, doc: "the multiple flag for select inputs"
 
+  # Not `size`: that is the native input attribute, passed through `rest`.
+  attr :control_size, :string,
+    default: "md",
+    values: ~w(md sm xs),
+    doc: "the control's size: `rp-input`, `rp-input-sm` or `rp-input-xs`"
+
+  attr :class, :any,
+    default: nil,
+    doc:
+      "the control's layout (width, margins, font size); replaces the default `mt-2 block w-full` (plus `sm:text-sm sm:leading-6` at the `md` size), never the look. A checkbox's class is its whole style"
+
   attr :rest, :global,
     include: ~w(accept autocomplete capture cols disabled form list max maxlength min minlength
                 multiple pattern placeholder readonly required rows size step),
@@ -96,6 +114,8 @@ defmodule ReactiveProxyWeb.Components.InputField do
         Form.normalize_value("checkbox", assigns[:value])
       end)
 
+    # A checkbox has no rp-input look: its class is its whole style.
+
     ~H"""
     <div>
       <label class="flex items-center gap-4 text-sm leading-6 text-zinc-600 dark:text-zinc-200">
@@ -106,7 +126,10 @@ defmodule ReactiveProxyWeb.Components.InputField do
           name={@name}
           value="true"
           checked={@checked}
-          class="rounded border-zinc-300 text-zinc-900 focus:ring-0"
+          class={
+            @class ||
+              "rounded border-gray-300 text-blue-600 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600"
+          }
           {@rest}
         /> {@label}
       </label>
@@ -121,17 +144,10 @@ defmodule ReactiveProxyWeb.Components.InputField do
     <div>
       <.label for={@id}>{@label}</.label>
 
-      <%!-- Styled as the text input below, light and dark, with its error
-           border: a select had only light-theme colours, and in the dark
-           theme showed light text on a white field. --%>
       <select
         id={@id}
         name={@name}
-        class={[
-          "mt-2 block w-full rounded-lg border bg-white px-3 py-2 text-zinc-900 shadow-sm dark:bg-gray-700 dark:text-zinc-200 focus:ring-0 sm:text-sm sm:leading-6",
-          @errors == [] && "border-zinc-300 focus:border-zinc-400 dark:border-gray-600",
-          @errors != [] && "border-rose-400 focus:border-rose-400"
-        ]}
+        class={control_class(assigns)}
         multiple={@multiple}
         {@rest}
       >
@@ -151,11 +167,7 @@ defmodule ReactiveProxyWeb.Components.InputField do
       <textarea
         id={@id}
         name={@name}
-        class={[
-          "mt-2 block w-full rounded-lg border px-3 py-2 text-zinc-900 dark:bg-gray-700 dark:text-zinc-200 focus:ring-0 sm:text-sm sm:leading-6 min-h-[6rem]",
-          @errors == [] && "border-zinc-300 focus:border-zinc-400 dark:border-gray-600",
-          @errors != [] && "border-rose-400 focus:border-rose-400"
-        ]}
+        class={[control_class(assigns), "min-h-[6rem]"]}
         {@rest}
       >{Phoenix.HTML.Form.normalize_value("textarea", @value)}</textarea>
       <.error :for={msg <- @errors}>{msg}</.error>
@@ -174,15 +186,7 @@ defmodule ReactiveProxyWeb.Components.InputField do
         name={@name}
         id={@id}
         value={Phoenix.HTML.Form.normalize_value(@type, @value)}
-        class={
-          [
-            # `border` gives the width the colour classes below need: without it
-            # the field renders with no border at all.
-            "mt-2 block w-full rounded-lg border px-3 py-2 text-zinc-900 dark:bg-gray-700 dark:text-zinc-200 focus:ring-0 sm:text-sm sm:leading-6",
-            @errors == [] && "border-zinc-300 focus:border-zinc-400 dark:border-gray-600",
-            @errors != [] && "border-rose-400 focus:border-rose-400"
-          ]
-        }
+        class={control_class(assigns)}
         {@rest}
       />
       <.error :for={msg <- @errors}>{msg}</.error>
@@ -219,6 +223,25 @@ defmodule ReactiveProxyWeb.Components.InputField do
     </p>
     """
   end
+
+  # The look (`rp-input` at the size, its error border) and the layout: the
+  # caller's `class`, else the form default. The default's font size is the
+  # form size's only: `sm:text-sm` would beat `rp-input-xs`'s `text-xs` from
+  # the `sm` breakpoint up, being a utility.
+  defp control_class(assigns) do
+    [
+      size_class(assigns.control_size),
+      assigns.errors != [] && "rp-input-error",
+      assigns.class || default_layout(assigns.control_size)
+    ]
+  end
+
+  defp default_layout("md"), do: "mt-2 block w-full sm:text-sm sm:leading-6"
+  defp default_layout(_compact), do: "mt-2 block w-full"
+
+  defp size_class("md"), do: "rp-input"
+  defp size_class("sm"), do: "rp-input-sm"
+  defp size_class("xs"), do: "rp-input-xs"
 
   defp translate_error({msg, opts}) do
     # When using gettext, we typically pass the strings we want

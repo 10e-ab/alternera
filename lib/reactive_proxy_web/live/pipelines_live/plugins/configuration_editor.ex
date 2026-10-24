@@ -179,7 +179,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.ConfigurationEditor do
                 name={"#{@prefix}-retry-policy"}
                 phx-change="change"
                 phx-target={@myself}
-                class="w-full px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                class="rp-input-sm w-full"
               >
                 <option value="">Use Tenant Default</option>
                 <option value="disabled" selected={@overrides[:retry_policy] == :disabled}>
@@ -215,7 +215,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.ConfigurationEditor do
                 min={@timeout_min}
                 max={@timeout_max}
                 placeholder="Leave empty for tenant default"
-                class="w-full px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                class="rp-input-sm w-full"
               />
             </div>
 
@@ -231,7 +231,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.ConfigurationEditor do
                 name={"#{@prefix}-protocol-preference"}
                 phx-change="change"
                 phx-target={@myself}
-                class="w-full px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                class="rp-input-sm w-full"
               >
                 <option value="">Use Tenant Default</option>
                 <option value="http1" selected={@overrides[:protocol_preference] == :http1}>
@@ -265,7 +265,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.ConfigurationEditor do
                 step="1024"
                 placeholder="Leave empty for tenant default"
                 aria-describedby={"#{@prefix}-spool-threshold-bytes-help"}
-                class="w-full px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                class="rp-input-sm w-full"
               />
               <p
                 id={"#{@prefix}-spool-threshold-bytes-help"}
@@ -288,7 +288,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.ConfigurationEditor do
                 phx-change="change"
                 phx-target={@myself}
                 aria-describedby={"#{@prefix}-large-body-recording-help"}
-                class="w-full px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                class="rp-input-sm w-full"
               >
                 <option value="">Use Tenant Default</option>
                 <option
@@ -408,7 +408,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.ConfigurationEditor do
         phx-change="change"
         phx-target={@myself}
         aria-describedby={"#{@prefix}-#{@suffix}-help"}
-        class="w-full px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+        class="rp-input-sm w-full"
       >
         <option value="">Use Tenant Default</option>
         <option value="true" selected={@value == true}>On</option>
@@ -447,7 +447,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.ConfigurationEditor do
         rows="3"
         placeholder="One per line"
         aria-describedby={"#{@prefix}-#{@suffix}-help"}
-        class="w-full px-2 py-1 text-sm font-mono border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+        class="rp-input-sm w-full font-mono"
       >{Phoenix.HTML.Form.normalize_value("textarea", @value)}</textarea>
       <p id={"#{@prefix}-#{@suffix}-help"} class="text-xs text-gray-500 dark:text-gray-300 mt-1">
         {render_slot(@inner_block)}

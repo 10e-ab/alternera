@@ -191,11 +191,8 @@
             name="date_from"
             value={@date_from}
             class={[
-              "text-xs border rounded px-2 py-1 bg-white dark:bg-gray-700 dark:text-gray-300 focus:outline-none focus:ring-1",
-              if(Map.get(@filter_errors, :date_from),
-                do: "border-red-500 dark:border-red-500 focus:ring-red-500",
-                else: "border-gray-300 dark:border-gray-600 focus:ring-blue-500"
-              )
+              "rp-input-xs",
+              Map.get(@filter_errors, :date_from) && "rp-input-error"
             ]}
           />
           <label class="text-xs text-gray-500 dark:text-gray-300 whitespace-nowrap">To</label>
@@ -205,11 +202,8 @@
             name="date_to"
             value={@date_to}
             class={[
-              "text-xs border rounded px-2 py-1 bg-white dark:bg-gray-700 dark:text-gray-300 focus:outline-none focus:ring-1",
-              if(Map.get(@filter_errors, :date_to),
-                do: "border-red-500 dark:border-red-500 focus:ring-red-500",
-                else: "border-gray-300 dark:border-gray-600 focus:ring-blue-500"
-              )
+              "rp-input-xs",
+              Map.get(@filter_errors, :date_to) && "rp-input-error"
             ]}
           />
         </form>
@@ -343,7 +337,7 @@
             value={@filters["body"] || ""}
             placeholder="error|success"
             id="body-filter"
-            class="w-full h-[38px] px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+            class="rp-input w-full h-[38px] text-sm"
           />
         </div>
         <%!-- Headers Filter --%>

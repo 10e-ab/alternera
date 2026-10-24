@@ -623,7 +623,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.TransformEditor do
   defp row_label("body"), do: "Body"
   defp row_label(type), do: type || "Transformation"
 
-  @input_class "w-full px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+  @input_class "rp-input-sm w-full"
 
   @impl true
   def render(assigns) do
@@ -677,7 +677,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.TransformEditor do
               phx-change="add"
               phx-target={@myself}
               aria-label={add_label(@plugin)}
-              class="px-2 py-1 text-xs border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+              class="rp-input-xs"
             >
               <option value="" selected>{add_label(@plugin)}</option>
               <option :for={{label, value} <- types(@plugin, @side)} value={value}>

@@ -181,7 +181,7 @@ defmodule ReactiveProxyWeb.Components.ConditionEditor do
 
   @error_fields ~w(type message step_id status target attempt outputs step request response cause)
 
-  @input_class "w-full px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+  @input_class "rp-input-sm w-full"
 
   @doc """
   The types the match offers, `{label, type}`. `header_type:` names the
@@ -343,7 +343,7 @@ defmodule ReactiveProxyWeb.Components.ConditionEditor do
       phx-target={@target}
       name={if @owner, do: "node_condition_type[#{@owner}]", else: "condition_type"}
       aria-label={@aria_label}
-      class="px-2 py-1 text-xs border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+      class="rp-input-xs"
     >
       <option value="" selected>Add condition...</option>
       <option :for={{label, value} <- @types} value={value}>
@@ -783,7 +783,7 @@ defmodule ReactiveProxyWeb.Components.ConditionEditor do
               do: "JSON path (e.g., $.user.role)",
               else: "XPath (e.g., //user/@role or //*[local-name()='identifier'])"
           }
-          class={@error && "border-red-500 dark:border-red-400"}
+          class={@error && "rp-input-error"}
         />
         <p
           :if={@error}
@@ -1222,7 +1222,7 @@ defmodule ReactiveProxyWeb.Components.ConditionEditor do
       aria-label={@aria_label}
       phx-change="update_condition_operator"
       phx-target={@opts.target}
-      class="px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+      class="rp-input-sm"
     >
       <option :for={{label, value} <- @options} value={value} selected={@value == value}>
         {label}
@@ -1278,7 +1278,7 @@ defmodule ReactiveProxyWeb.Components.ConditionEditor do
       aria-label={@label}
       phx-change="update_condition_field"
       phx-target={@opts.target}
-      class="w-full px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+      class="rp-input-sm w-full"
     >
       <option :for={{label, value} <- @options} value={value} selected={@value == value}>
         {label}

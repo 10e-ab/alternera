@@ -509,8 +509,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.ScriptEditor do
       do: "Replace the script with one built from this step's input body?"
   end
 
-  @input_class "w-full px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-  @select_class "px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+  @input_class "rp-input-sm w-full"
+  @select_class "rp-input-sm"
 
   @impl true
   def render(assigns) do

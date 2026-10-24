@@ -196,7 +196,7 @@
                 id="edit_api_key_name"
                 name="edit_api_key[name]"
                 value={@edit_api_key.name}
-                class="mt-1 block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-indigo-500 focus:border-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                class="rp-input mt-1 block w-full"
                 placeholder="e.g., Production API Key"
               />
             </div>
@@ -228,7 +228,7 @@
               <select
                 id="edit_api_key_role"
                 name="edit_api_key[role]"
-                class="mt-1 block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-indigo-500 focus:border-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                class="rp-input mt-1 block w-full"
               >
                 <%= for {label, value} <- @edit_form_available_roles do %>
                   <option value={value} selected={value == @edit_form_selected_role}>
@@ -260,7 +260,7 @@
                 <select
                   id="edit_api_key_default_tenant"
                   name="edit_api_key[default_tenant_id]"
-                  class="mt-1 block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-indigo-500 focus:border-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                  class="rp-input mt-1 block w-full"
                 >
                   <option value="" selected={is_nil(@edit_api_key.default_tenant_id)}>
                     None
@@ -335,7 +335,7 @@
               <select
                 id="regen_expires_in_days"
                 name="expires_in_days"
-                class="mt-1 block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-indigo-500 focus:border-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                class="rp-input mt-1 block w-full"
               >
                 <option value="7">7 days</option>
                 <option value="30" selected>30 days</option>
@@ -424,7 +424,7 @@
                 id="create_api_key_name"
                 name="create_api_key[name]"
                 value={@create_form_name}
-                class="mt-1 block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-indigo-500 focus:border-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                class="rp-input mt-1 block w-full"
                 placeholder="e.g., Production API Key"
               />
             </div>
@@ -440,7 +440,7 @@
                 <select
                   id="create_api_key_tenant"
                   name="create_api_key[tenant_id]"
-                  class="mt-1 block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-indigo-500 focus:border-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                  class="rp-input mt-1 block w-full"
                 >
                   <%= if @current_user.is_super_admin do %>
                     <option value="">— No tenant (Super Admin key) —</option>
@@ -473,7 +473,7 @@
               <select
                 id="create_api_key_role"
                 name="create_api_key[role]"
-                class="mt-1 block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-indigo-500 focus:border-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                class="rp-input mt-1 block w-full"
               >
                 <%= for {label, value} <- @create_form_available_roles do %>
                   <option value={value} selected={value == @create_form_selected_role}>
@@ -505,7 +505,7 @@
                 <select
                   id="create_api_key_default_tenant"
                   name="create_api_key[default_tenant_id]"
-                  class="mt-1 block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-indigo-500 focus:border-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                  class="rp-input mt-1 block w-full"
                 >
                   <option value="">None</option>
                   <%= for membership <- @user_memberships do %>
@@ -529,7 +529,7 @@
                 id="create_api_key_expires"
                 name="create_api_key[expires_in_days]"
                 required
-                class="mt-1 block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-indigo-500 focus:border-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                class="rp-input mt-1 block w-full"
               >
                 <option value="7" selected={@create_form_selected_expires == "7"}>7 days</option>
                 <option value="30" selected={@create_form_selected_expires == "30"}>

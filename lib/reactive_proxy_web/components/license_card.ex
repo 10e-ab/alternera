@@ -253,7 +253,7 @@ defmodule ReactiveProxyWeb.Components.LicenseCard do
           spellcheck="false"
           autocomplete="off"
           placeholder="RPL1-…"
-          class="w-full px-3 py-2 border rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white border-gray-300 font-mono text-xs"
+          class="rp-input w-full font-mono text-xs"
         >{@key}</textarea>
       </div>
 

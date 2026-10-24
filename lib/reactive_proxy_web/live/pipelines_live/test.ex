@@ -1,5 +1,7 @@
 defmodule ReactiveProxyWeb.PipelinesLive.Test do
   use ReactiveProxyWeb, :live_component
+
+  import ReactiveProxyWeb.Components.HttpMethodSelect, only: [http_method_select: 1]
   require Logger
 
   @moduledoc """
@@ -224,7 +226,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Test do
               id="test_protocol"
               name="test_protocol"
               value={@test_protocol}
-              class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+              class="rp-input w-full"
             >
               <option value="http" selected={@test_protocol == "http"}>HTTP</option>
               <option value="https" selected={@test_protocol == "https"}>HTTPS</option>
@@ -238,18 +240,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Test do
             >
               Method
             </label>
-            <select
-              id="test_method"
-              name="test_method"
-              value={@test_method}
-              class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-            >
-              <option value="GET" selected={@test_method == "GET"}>GET</option>
-              <option value="POST" selected={@test_method == "POST"}>POST</option>
-              <option value="PUT" selected={@test_method == "PUT"}>PUT</option>
-              <option value="PATCH" selected={@test_method == "PATCH"}>PATCH</option>
-              <option value="DELETE" selected={@test_method == "DELETE"}>DELETE</option>
-            </select>
+            <.http_method_select id="test_method" name="test_method" value={@test_method} />
           </div>
         </div>
 
@@ -265,7 +256,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Test do
             id="test_host"
             name="test_host"
             value={@test_host}
-            class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+            class="rp-input w-full"
             placeholder="example.com or example.com:8080"
           />
         </div>
@@ -282,7 +273,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Test do
             id="test_path"
             name="test_path"
             value={@test_path}
-            class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+            class="rp-input w-full"
             placeholder="/api/endpoint"
           />
         </div>
@@ -299,7 +290,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Test do
             id="test_query_params"
             name="test_query_params"
             value={@test_query_params}
-            class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+            class="rp-input w-full"
             placeholder="key1=value1&key2=value2"
           />
         </div>
@@ -315,7 +306,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Test do
             id="test_headers"
             name="test_headers"
             rows="3"
-            class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+            class="rp-input w-full"
             placeholder="Host: example.com&#10;X-Custom-Header: value"
           >{@test_headers}</textarea>
         </div>

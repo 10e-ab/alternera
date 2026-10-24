@@ -94,8 +94,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.RequestEditor do
 
   @fixed_origin "The scheme, host and port are fixed; only the path and query take ${…}"
 
-  @input_class "w-full px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-  @select_class "px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+  @input_class "rp-input-sm w-full"
+  @select_class "rp-input-sm"
 
   @doc """
   The settings a Request step added from a picker starts with: a GET to
@@ -518,7 +518,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.RequestEditor do
               phx-target={@myself}
               aria-invalid={@url_error && "true"}
               aria-describedby={@url_error && "#{@prefix}-url-error"}
-              class={[@input_class, "font-mono", @url_error && "border-red-500 dark:border-red-400"]}
+              class={[@input_class, "font-mono", @url_error && "rp-input-error"]}
             />
           </div>
         </div>

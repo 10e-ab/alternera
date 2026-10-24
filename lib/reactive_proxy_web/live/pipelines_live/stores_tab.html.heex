@@ -102,7 +102,7 @@
             maxlength="64"
             autocomplete="off"
             placeholder="letters, digits, _ . -"
-            class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+            class="rp-input w-full"
           />
         </div>
         <div class="grid grid-cols-1 md:grid-cols-2 gap-x-4">
@@ -117,7 +117,7 @@
               name={@new_form[:default_ttl_seconds].name}
               value={@new_form[:default_ttl_seconds].value}
               min="0"
-              class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+              class="rp-input w-full"
             />
           </div>
           <div class="mb-2">
@@ -131,7 +131,7 @@
               name={@new_form[:max_entries].name}
               value={@new_form[:max_entries].value}
               min="1"
-              class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+              class="rp-input w-full"
             />
           </div>
           <div class="mb-2">
@@ -145,7 +145,7 @@
               name={@new_form[:max_value_bytes].name}
               value={@new_form[:max_value_bytes].value}
               min="1"
-              class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+              class="rp-input w-full"
             />
           </div>
           <div class="mb-2">
@@ -159,7 +159,7 @@
               name={@new_form[:max_bytes].name}
               value={@new_form[:max_bytes].value}
               min="1"
-              class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+              class="rp-input w-full"
             />
           </div>
         </div>
@@ -174,7 +174,7 @@
             name={@new_form[:secret].name}
             value="true"
             checked={Phoenix.HTML.Form.normalize_value("checkbox", @new_form[:secret].value)}
-            class="h-4 w-4 rounded border-gray-300 text-indigo-600 focus:ring-indigo-500 dark:border-gray-600 dark:bg-gray-700"
+            class="h-4 w-4 rounded border-gray-300 text-blue-600 focus:ring-blue-500 dark:border-gray-600 dark:bg-gray-700"
           /> Secret: never show or record this store's values
         </label>
         <div>
@@ -188,7 +188,7 @@
             name={@new_form[:description].name}
             value={@new_form[:description].value}
             maxlength="500"
-            class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+            class="rp-input w-full"
           />
         </div>
         <.callout :if={@new_error} kind={:error} size={:sm}>{@new_error}</.callout>
@@ -348,7 +348,7 @@
                 placeholder="key"
                 autocomplete="off"
                 aria-label="Key"
-                class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white mb-2"
+                class="rp-input w-full mb-2"
               />
             </div>
             <button
@@ -495,7 +495,7 @@
                     name={@config_form[:default_ttl_seconds].name}
                     value={@config_form[:default_ttl_seconds].value}
                     min="0"
-                    class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                    class="rp-input w-full"
                   />
                 </div>
                 <div class="mb-2">
@@ -509,7 +509,7 @@
                     name={@config_form[:max_entries].name}
                     value={@config_form[:max_entries].value}
                     min="1"
-                    class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                    class="rp-input w-full"
                   />
                 </div>
                 <div class="mb-2">
@@ -523,7 +523,7 @@
                     name={@config_form[:max_value_bytes].name}
                     value={@config_form[:max_value_bytes].value}
                     min="1"
-                    class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                    class="rp-input w-full"
                   />
                 </div>
                 <div class="mb-2">
@@ -537,7 +537,7 @@
                     name={@config_form[:max_bytes].name}
                     value={@config_form[:max_bytes].value}
                     min="1"
-                    class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                    class="rp-input w-full"
                   />
                 </div>
               </div>
@@ -554,7 +554,7 @@
                   checked={
                     Phoenix.HTML.Form.normalize_value("checkbox", @config_form[:secret].value)
                   }
-                  class="h-4 w-4 rounded border-gray-300 text-indigo-600 focus:ring-indigo-500 dark:border-gray-600 dark:bg-gray-700"
+                  class="h-4 w-4 rounded border-gray-300 text-blue-600 focus:ring-blue-500 dark:border-gray-600 dark:bg-gray-700"
                 /> Secret: never show or record this store's values
               </label>
               <div>
@@ -568,7 +568,7 @@
                   name={@config_form[:description].name}
                   value={@config_form[:description].value}
                   maxlength="500"
-                  class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                  class="rp-input w-full"
                 />
               </div>
             </fieldset>
