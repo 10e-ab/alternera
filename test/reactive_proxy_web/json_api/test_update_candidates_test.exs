@@ -11,6 +11,7 @@ defmodule ReactiveProxyWeb.JsonApi.TestUpdateCandidatesTest do
 
   import ReactiveProxy.TestHelpers
 
+  alias ReactiveProxy.Testing.CandidateSweeper
   alias ReactiveProxy.Testing.DismissedChanges
   alias ReactiveProxy.Testing.Test
   alias ReactiveProxy.Testing.TestUpdateCandidate
@@ -163,7 +164,7 @@ defmodule ReactiveProxyWeb.JsonApi.TestUpdateCandidatesTest do
       })
       |> Ash.create!(authorize?: false, tenant: tenant.id)
       |> TestUpdateCandidate.dismiss_update!(
-        %{dismissed_reason: ReactiveProxy.Testing.CandidateSweeper.dismissed_reason()},
+        %{dismissed_reason: CandidateSweeper.dismissed_reason()},
         tenant: tenant.id,
         authorize?: false
       )
