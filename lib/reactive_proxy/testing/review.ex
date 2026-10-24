@@ -609,14 +609,19 @@ defmodule ReactiveProxy.Testing.Review do
   def dismissed_candidates(test_id, opts) do
     swept = CandidateSweeper.dismissed_reason()
 
+    tenant_id = tenant(opts)
+
     # Everything is filtered in the query, before the limit, so dismissals
-    # against earlier versions of the mock cannot push a current one out.
+    # against earlier versions of the mock cannot push a current one out. The
+    # tenant is filtered here too, as `DismissedChanges.load/3` does, rather
+    # than only through Ash's multitenancy.
     with {:ok, test} <- Ash.get(Test, test_id, ash_opts(opts)),
          digest = DismissedChanges.mock_digest(test),
          {:ok, candidates} <-
            TestUpdateCandidate
            |> Ash.Query.filter(
-             test_id == ^test_id and not is_nil(dismissed_at) and is_nil(applied_at) and
+             tenant_id == ^tenant_id and test_id == ^test_id and not is_nil(dismissed_at) and
+               is_nil(applied_at) and
                (is_nil(dismissed_reason) or dismissed_reason != ^swept) and
                fragment("(? -> 'fingerprint' ->> 'mock') = ?", diff_summary, ^digest)
            )
