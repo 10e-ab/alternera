@@ -98,7 +98,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeMetadataDisplayTest do
         |> Enum.map(&LazyHTML.text/1)
 
       assert lines == [
-               "Pipeline time: matching 5μs, request 3μs, response 2.89ms",
+               "Pipeline time: matching 5µs, request 3µs, response 2.89ms",
                "Test: spy"
              ]
     end
@@ -124,7 +124,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeMetadataDisplayTest do
         |> Enum.map(&LazyHTML.text/1)
 
       assert lines == [
-               "Pipeline time: matching 504μs, request 325.67ms, response 207μs, " <>
+               "Pipeline time: matching 504µs, request 325.67ms, response 207µs, " <>
                  "of which outbound 320.12ms"
              ]
     end
@@ -151,7 +151,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeMetadataDisplayTest do
         |> Enum.map(&LazyHTML.text/1)
 
       assert lines == [
-               "Pipeline time: matching 5μs, request 3μs, response 2.89ms, 12.3k reductions"
+               "Pipeline time: matching 5µs, request 3µs, response 2.89ms, 12.3k reductions"
              ]
     end
 
@@ -202,7 +202,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeMetadataDisplayTest do
 
       assert title(badge) ==
                "Mode: Compiled · Version: v4 · " <>
-                 "Pipelines 2.9ms: match 5μs, execution 2.89ms (request 3μs, response 2.89ms)"
+                 "Pipelines 2.9ms: match 5µs, execution 2.89ms (request 3µs, response 2.89ms)"
     end
 
     test "names the outbound part in the tooltip" do
@@ -228,7 +228,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeMetadataDisplayTest do
     test "without the pieces shows the request-head time, explained" do
       badge = pipelines_badge(exchange(%{pipeline_evaluation_time_us: 8, metadata: %{}}))
 
-      assert badge |> LazyHTML.text() |> String.trim() == "8μs"
+      assert badge |> LazyHTML.text() |> String.trim() == "8µs"
       assert title(badge) =~ "Request-head pipeline time"
       refute title(badge) =~ "matching 5"
     end
@@ -263,7 +263,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeMetadataDisplayTest do
       [span] = doc |> LazyHTML.query("#exchange-pipeline-time-#{exchange.id}") |> Enum.to_list()
 
       assert span |> LazyHTML.text() |> String.trim() ==
-               "matching 5μs · request 3μs · response 2.89ms"
+               "matching 5µs · request 3µs · response 2.89ms"
 
       assert span |> LazyHTML.attribute("title") |> hd() =~ "Matching: host check"
       assert Enum.empty?(LazyHTML.query(doc, "#exchange-pipeline-head-time-#{exchange.id}"))
@@ -273,8 +273,8 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeMetadataDisplayTest do
       time = %{"match" => 5, "request" => 3_100, "response" => 2_889}
 
       for {outbound, expected} <- [
-            {2_500, "matching 5μs · request 3.1ms · response 2.89ms · of which outbound 2.5ms"},
-            {0, "matching 5μs · request 3.1ms · response 2.89ms"}
+            {2_500, "matching 5µs · request 3.1ms · response 2.89ms · of which outbound 2.5ms"},
+            {0, "matching 5µs · request 3.1ms · response 2.89ms"}
           ] do
         exchange = applied(%{metadata: %{"pipeline_time" => Map.put(time, "outbound", outbound)}})
         doc = details(exchange)
@@ -290,7 +290,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeMetadataDisplayTest do
 
       assert doc
              |> LazyHTML.query("#exchange-pipeline-head-time-#{exchange.id}")
-             |> LazyHTML.text() =~ "8μs request head (matching and head steps)"
+             |> LazyHTML.text() =~ "8µs request head (matching and head steps)"
 
       assert Enum.empty?(LazyHTML.query(doc, "#exchange-pipeline-time-#{exchange.id}"))
     end

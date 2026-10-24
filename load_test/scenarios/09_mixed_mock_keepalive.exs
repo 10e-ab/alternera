@@ -284,7 +284,7 @@ case :gen_tcp.connect(String.to_charlist(proxy_host), proxy_port,
 
         IO.puts(
           "#{kind}: count=#{length(lat)} " <>
-            "p50=#{p.(lat, 0.50)}μs p95=#{p.(lat, 0.95)}μs p99=#{p.(lat, 0.99)}μs"
+            "p50=#{p.(lat, 0.50)}µs p95=#{p.(lat, 0.95)}µs p99=#{p.(lat, 0.99)}µs"
         )
       end
     end)

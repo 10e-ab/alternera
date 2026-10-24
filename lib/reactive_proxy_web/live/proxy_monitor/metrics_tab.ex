@@ -1044,7 +1044,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
   # latency to measure". The sample count is the only honest gate. Half the
   # minutes on a busy box have `latency_samples = 0` (a tenant relaying
   # WebSocket frames or terminating TLS but serving no HTTP), and every one of
-  # them used to draw a 0μs floor.
+  # them used to draw a 0µs floor.
   defp measured(row, field, samples_field) do
     if num(row, samples_field) > 0, do: Map.get(row, field), else: nil
   end
@@ -1887,11 +1887,11 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
     cond do
       us >= 1_000_000 -> "#{Float.round(us / 1_000_000, 2)}s"
       us >= 1_000 -> "#{Float.round(us / 1_000, 1)}ms"
-      true -> "#{round(us)}μs"
+      true -> "#{round(us)}µs"
     end
   end
 
-  def format_microseconds(us) when is_number(us), do: "0μs"
+  def format_microseconds(us) when is_number(us), do: "0µs"
   def format_microseconds(_), do: "–"
 
   def format_number(n) when is_number(n) do
@@ -2760,7 +2760,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
   # standing — the flush will settle the bucket either way.
   defp live_bucket(_graph_type, _stats), do: nil
 
-  # The value-shaped series gap with null, never 0 — "0μs latency" from a
+  # The value-shaped series gap with null, never 0 — "0µs latency" from a
   # minute with no samples is the lie this tab was rebuilt to stop telling.
   # A window can be structurally non-empty (WS frames, pool events) while
   # having no samples for the selected graph; skip the push and let the
@@ -2838,7 +2838,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
   end
 
   # Gated on the exchanges a pipeline applied to: a minute with none timed
-  # nothing, and its 0.0 columns must draw a gap, not a 0μs floor.
+  # nothing, and its 0.0 columns must draw a gap, not a 0µs floor.
   def format_snapshots_as_buckets("pipeline_cost", snapshots) do
     snapshots
     |> group_by_minute()
@@ -2891,7 +2891,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
       merged = PerformanceMetrics.merge_node_rows(rows)
 
       # The two legs are metered independently: a minute can terminate client
-      # TLS without dialing anyone, and an upstream 0μs there reads as an
+      # TLS without dialing anyone, and an upstream 0µs there reads as an
       # impossibly fast handshake rather than as no handshake at all.
       %{
         t: DateTime.to_iso8601(at),

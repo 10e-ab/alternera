@@ -503,7 +503,7 @@ defmodule ReactiveProxyWeb.Search.Targets.HttpExchanges do
   end
 
   def format_timeline_buckets("response_time", buckets) do
-    # Convert from milliseconds (DB) to microseconds (JS formatMicroseconds expects μs)
+    # Convert from milliseconds (DB) to microseconds (JS formatMicroseconds expects µs)
     Enum.map(buckets, fn b ->
       %{
         t: DateTime.to_iso8601(b.bucket_start),

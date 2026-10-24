@@ -6988,7 +6988,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
     |> push_event("observatory:init", %{
       chart_id: "node-cpu-chart",
       series_names: Enum.map(node_cpu_series, & &1.name),
-      y_label: "CPU per Request (μs)",
+      y_label: "CPU per Request (µs)",
       # Plain microseconds: the hook's "us" format switches to ms from 1000
       # up, which is where these values sit, and would split the axis
       # between two units.

@@ -1195,7 +1195,7 @@ defmodule ReactiveProxy.Proxy.StreamBudget do
 
   defp broadcast_budget_update(tenant_id, budget, min_per_connection) do
     # Registry.dispatch runs synchronously in the calling process. Under high tenant
-    # counts this blocks tick completion, but send/2 is very cheap (~μs each) so the
+    # counts this blocks tick completion, but send/2 is very cheap (~µs each) so the
     # total cost stays well under one tick period for realistic tenant×connection counts.
     # Compute per_connection inside the dispatch callback so the connection count
     # is taken from the live entry list — avoids a TOCTOU where a separate
