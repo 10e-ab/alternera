@@ -38,98 +38,99 @@ defmodule ReactiveProxy.Search.Fields.OutboundConnection do
 
   @count_fields ~w(connection_reuse_count tcp_connect_duration_us max_concurrent_streams)
 
-  @supported_fields %{
-                      "id" => %{
-                        type: :string,
-                        operators: [:eq, :not_eq, :contains, :not_contains],
-                        label: "Connection ID"
-                      },
-                      "host" => %{
-                        type: :string,
-                        operators: [:contains, :not_contains, :eq, :not_eq],
-                        label: "Host"
-                      },
-                      "port" => %{
-                        type: :integer,
-                        operators: [:eq, :not_eq, :in, :not_in, :gt, :gte, :lt, :lte],
-                        label: "Port"
-                      },
-                      "pool" => %{
-                        type: :enum,
-                        operators: [:eq, :not_eq, :in, :not_in],
-                        values: Enum.map(@pools, &Atom.to_string/1),
-                        label: "Pool"
-                      },
-                      "type" => %{
-                        type: :enum,
-                        operators: [:eq, :not_eq],
-                        values: Enum.map(@types, &Atom.to_string/1),
-                        label: "Type"
-                      },
-                      "status" => ConnectionOps.status_field(),
-                      "tls_version" => %{
-                        type: :string,
-                        operators: [:eq, :not_eq, :contains, :not_contains],
-                        label: "TLS Version"
-                      },
-                      "alpn_protocol" => %{
-                        type: :string,
-                        operators: [:eq, :not_eq, :contains, :not_contains],
-                        label: "ALPN Protocol"
-                      },
-                      "server_cert_subject" => %{
-                        type: :string,
-                        operators: [:contains, :not_contains, :eq, :not_eq],
-                        label: "Server Cert Subject"
-                      },
-                      "close_reason" => %{
-                        type: :text,
-                        operators: [:contains, :not_contains, :eq, :not_eq],
-                        label: "Close Reason"
-                      },
-                      "goaway_error_code" => %{
-                        type: :string,
-                        operators: [:eq, :not_eq, :contains, :not_contains],
-                        label: "GOAWAY Error"
-                      },
-                      "connection_reuse_count" => %{
-                        type: :integer,
-                        operators: [:eq, :not_eq, :gt, :gte, :lt, :lte],
-                        label: "Reuse Count"
-                      },
-                      "tls_session_resumed" => %{
-                        type: :enum,
-                        operators: [:eq],
-                        values: ["true", "false"],
-                        label: "TLS Session Resumed"
-                      },
-                      "server_cert_issuer" => %{
-                        type: :string,
-                        operators: [:contains, :not_contains, :eq, :not_eq],
-                        label: "Server Cert Issuer"
-                      },
-                      "cipher_suite" => %{
-                        type: :string,
-                        operators: [:eq, :not_eq, :contains, :not_contains],
-                        label: "Cipher Suite"
-                      },
-                      "tcp_connect_duration_us" => %{
-                        type: :integer,
-                        operators: [:eq, :not_eq, :gt, :gte, :lt, :lte],
-                        label: "TCP Connect Time (µs)"
-                      },
-                      "max_concurrent_streams" => %{
-                        type: :integer,
-                        operators: [:eq, :not_eq, :gt, :gte, :lt, :lte],
-                        label: "Max Streams"
-                      },
-                      "instance_id" => %{
-                        type: :string,
-                        operators: [:eq, :not_eq, :contains, :not_contains],
-                        label: "Instance"
-                      }
-                    }
-                    |> Map.merge(ConnectionOps.counter_fields())
+  # The fields of this resource's own; `supported_fields/0` adds the
+  # status and counter fields both connection kinds share (`ConnectionOps`)
+  # when asked, so this module does not recompile with `ConnectionOps`.
+  @own_fields %{
+    "id" => %{
+      type: :string,
+      operators: [:eq, :not_eq, :contains, :not_contains],
+      label: "Connection ID"
+    },
+    "host" => %{
+      type: :string,
+      operators: [:contains, :not_contains, :eq, :not_eq],
+      label: "Host"
+    },
+    "port" => %{
+      type: :integer,
+      operators: [:eq, :not_eq, :in, :not_in, :gt, :gte, :lt, :lte],
+      label: "Port"
+    },
+    "pool" => %{
+      type: :enum,
+      operators: [:eq, :not_eq, :in, :not_in],
+      values: Enum.map(@pools, &Atom.to_string/1),
+      label: "Pool"
+    },
+    "type" => %{
+      type: :enum,
+      operators: [:eq, :not_eq],
+      values: Enum.map(@types, &Atom.to_string/1),
+      label: "Type"
+    },
+    "tls_version" => %{
+      type: :string,
+      operators: [:eq, :not_eq, :contains, :not_contains],
+      label: "TLS Version"
+    },
+    "alpn_protocol" => %{
+      type: :string,
+      operators: [:eq, :not_eq, :contains, :not_contains],
+      label: "ALPN Protocol"
+    },
+    "server_cert_subject" => %{
+      type: :string,
+      operators: [:contains, :not_contains, :eq, :not_eq],
+      label: "Server Cert Subject"
+    },
+    "close_reason" => %{
+      type: :text,
+      operators: [:contains, :not_contains, :eq, :not_eq],
+      label: "Close Reason"
+    },
+    "goaway_error_code" => %{
+      type: :string,
+      operators: [:eq, :not_eq, :contains, :not_contains],
+      label: "GOAWAY Error"
+    },
+    "connection_reuse_count" => %{
+      type: :integer,
+      operators: [:eq, :not_eq, :gt, :gte, :lt, :lte],
+      label: "Reuse Count"
+    },
+    "tls_session_resumed" => %{
+      type: :enum,
+      operators: [:eq],
+      values: ["true", "false"],
+      label: "TLS Session Resumed"
+    },
+    "server_cert_issuer" => %{
+      type: :string,
+      operators: [:contains, :not_contains, :eq, :not_eq],
+      label: "Server Cert Issuer"
+    },
+    "cipher_suite" => %{
+      type: :string,
+      operators: [:eq, :not_eq, :contains, :not_contains],
+      label: "Cipher Suite"
+    },
+    "tcp_connect_duration_us" => %{
+      type: :integer,
+      operators: [:eq, :not_eq, :gt, :gte, :lt, :lte],
+      label: "TCP Connect Time (µs)"
+    },
+    "max_concurrent_streams" => %{
+      type: :integer,
+      operators: [:eq, :not_eq, :gt, :gte, :lt, :lte],
+      label: "Max Streams"
+    },
+    "instance_id" => %{
+      type: :string,
+      operators: [:eq, :not_eq, :contains, :not_contains],
+      label: "Instance"
+    }
+  }
 
   @doc "The `pool_type` values the resource accepts."
   @spec pools() :: [atom()]
@@ -139,10 +140,14 @@ defmodule ReactiveProxy.Search.Fields.OutboundConnection do
   def default_field, do: "host"
 
   @impl true
-  def supported_fields, do: @supported_fields
+  def supported_fields do
+    @own_fields
+    |> Map.put("status", ConnectionOps.status_field())
+    |> Map.merge(ConnectionOps.counter_fields())
+  end
 
   @impl true
-  def valid_field?(field), do: is_map_key(@supported_fields, field)
+  def valid_field?(field), do: is_map_key(supported_fields(), field)
 
   @impl true
   def apply_condition(query, "id", operator, value, negate),

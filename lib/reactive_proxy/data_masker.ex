@@ -13,8 +13,9 @@ defmodule ReactiveProxy.DataMasker do
   alias ReactiveProxy.BodyPatterns
   alias ReactiveProxy.BodyStorage
   alias ReactiveProxy.Settings
+  alias ReactiveProxy.Settings.Defaults
 
-  @mask_value Settings.default_mask_value()
+  @mask_value Defaults.mask_value()
 
   @typedoc "The tenant whose masking applies, or `:unmasked` for none."
   @type scope :: Ash.UUID.t() | String.t() | nil | :unmasked

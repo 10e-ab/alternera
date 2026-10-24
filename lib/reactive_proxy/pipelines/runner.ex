@@ -6927,10 +6927,9 @@ defmodule ReactiveProxy.Pipelines.Runner do
   defp call_rows(%{opts: %{targets: rows}}) when is_list(rows), do: rows
   defp call_rows(_step), do: []
 
-  @content_type_header elem(
-                         Location.parse(%{"in" => "response_headers", "name" => "Content-Type"}),
-                         1
-                       )
+  # The response's Content-Type header as a location.
+  defp content_type_header,
+    do: elem(Location.parse(%{"in" => "response_headers", "name" => "Content-Type"}), 1)
 
   # A JSON result (a map or a list) written as the whole response body
   # makes it `application/json`, unless the response already says it is
@@ -6945,7 +6944,7 @@ defmodule ReactiveProxy.Pipelines.Runner do
   defp json_type(_writes, _result, _frame), do: nil
 
   defp json_type_write(nil), do: []
-  defp json_type_write(type), do: [{@content_type_header, type}]
+  defp json_type_write(type), do: [{content_type_header(), type}]
 
   defp json_content_type?(type) when is_binary(type),
     do: String.contains?(String.downcase(type), "json")
@@ -6960,7 +6959,7 @@ defmodule ReactiveProxy.Pipelines.Runner do
         do: head_view(frame, frame.msg),
         else: body_view(frame, frame.body || {:inline, <<>>})
 
-    case view.response && Location.read(@content_type_header, view) do
+    case view.response && Location.read(content_type_header(), view) do
       {:ok, type} -> type
       _none -> if head_phase?(frame), do: nil, else: frame.content_type
     end

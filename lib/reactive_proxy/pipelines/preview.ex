@@ -114,9 +114,6 @@ defmodule ReactiveProxy.Pipelines.Preview do
     body: "Not Found"
   }
 
-  # `stored_body/2`'s reason for a body the recording kept only part of.
-  @cut_body "the body " <> RecordedBody.describe(:truncated)
-
   @type body_result ::
           nil
           | {:skipped, String.t()}
@@ -925,9 +922,12 @@ defmodule ReactiveProxy.Pipelines.Preview do
     host = exchange |> Map.get(:url) |> url_host()
 
     [request: request_body, response: if(source == :recorded, do: response_input)]
-    |> Enum.filter(fn {_side, input} -> input == {:error, @cut_body} end)
+    |> Enum.filter(fn {_side, input} -> input == {:error, cut_body()} end)
     |> Map.new(fn {side, _input} -> {side, %{host: host}} end)
   end
+
+  # `stored_body/2`'s reason for a body the recording kept only part of.
+  defp cut_body, do: "the body " <> RecordedBody.describe(:truncated)
 
   defp url_host(url) when is_binary(url), do: URI.parse(url).host
   defp url_host(_url), do: nil

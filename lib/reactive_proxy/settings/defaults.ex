@@ -75,6 +75,15 @@ defmodule ReactiveProxy.Settings.Defaults do
   def in_memory_hold_max_bytes, do: 16_777_216
 
   @doc """
+  The token a masked value is replaced with: `"**********"`
+  (`DataMasker.mask_value/0`). It lives here, in a module with no
+  dependencies, because callers match on it in patterns and so read it at
+  compile time.
+  """
+  @spec mask_value() :: String.t()
+  def mask_value, do: "**********"
+
+  @doc """
   Workers per streaming HTTP/1.1 pool key when the tenant sets no
   `streaming_h1_pool_size`: 16 (`Proxy.Streaming.H1ConnectionPool`).
   """

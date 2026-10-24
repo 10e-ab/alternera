@@ -143,9 +143,6 @@ defmodule ReactiveProxy.Plugins.Request do
   @max_redirects 5
   @redirect_statuses [301, 302, 303, 307, 308]
 
-  # Headers the call is framed with; a step may not set them.
-  @framing_headers ForwardCall.framing_headers()
-
   # A secret reference as `resolve_path/2` percent-encodes it, unstamped.
   @encoded_reference ~r/%7[Bb]%7[Bb]secret\.([A-Z0-9_]+)%7[Dd]%7[Dd]/
 
@@ -267,7 +264,8 @@ defmodule ReactiveProxy.Plugins.Request do
       not Regex.match?(~r/\A[!#$%&'*+\-.^_`|~0-9A-Za-z]+\z/, name) ->
         {:halt, {:error, "header name #{inspect(name)} is not a token"}}
 
-      String.downcase(name) in @framing_headers ->
+      # Headers the call is framed with; a step may not set them.
+      String.downcase(name) in ForwardCall.framing_headers() ->
         {:halt, {:error, "header #{name} is the proxy's to set"}}
 
       not is_binary(value) ->

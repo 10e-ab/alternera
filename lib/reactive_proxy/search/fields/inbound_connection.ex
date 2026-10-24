@@ -44,133 +44,134 @@ defmodule ReactiveProxy.Search.Fields.InboundConnection do
   # comparison.
   @count_fields ~w(time_to_first_request_ms idle_ms_at_close streams_refused_count)
 
-  @supported_fields %{
-                      "id" => %{
-                        type: :string,
-                        operators: [:eq, :not_eq, :contains, :not_contains],
-                        label: "Connection UUID"
-                      },
-                      "connection_number" => %{
-                        type: :string,
-                        operators: [:eq, :not_eq],
-                        label: "Connection ID"
-                      },
-                      "host" => %{
-                        type: :string,
-                        operators: [:contains, :not_contains, :eq, :not_eq],
-                        label: "Target Host"
-                      },
-                      "target_port" => %{
-                        type: :integer,
-                        operators: [:eq, :not_eq, :in, :not_in, :gt, :gte, :lt, :lte],
-                        label: "Target Port"
-                      },
-                      "type" => %{
-                        type: :enum,
-                        operators: [:eq, :not_eq, :in, :not_in],
-                        values: Enum.map(@types, &Atom.to_string/1),
-                        label: "Type"
-                      },
-                      "status" => ConnectionOps.status_field(),
-                      "client_ip" => %{
-                        type: :string,
-                        operators: [:eq, :not_eq, :contains, :not_contains],
-                        label: "Client IP"
-                      },
-                      "sni_hostname" => %{
-                        type: :string,
-                        operators: [:contains, :not_contains, :eq, :not_eq],
-                        label: "SNI Hostname"
-                      },
-                      "tls_version" => %{
-                        type: :string,
-                        operators: [:eq, :not_eq, :contains, :not_contains],
-                        label: "TLS Version"
-                      },
-                      "alpn_protocol" => %{
-                        type: :string,
-                        operators: [:eq, :not_eq, :contains, :not_contains],
-                        label: "ALPN Protocol"
-                      },
-                      "close_reason" => %{
-                        type: :text,
-                        operators: [:contains, :not_contains, :eq, :not_eq],
-                        label: "Close Reason"
-                      },
-                      "close_initiator" => %{
-                        type: :string,
-                        operators: [:eq, :not_eq, :contains, :not_contains],
-                        label: "Close Initiator"
-                      },
-                      "auth_method" => %{
-                        type: :string,
-                        operators: [:eq, :not_eq, :contains, :not_contains],
-                        label: "Auth Method"
-                      },
-                      "proxy_user_id" => %{
-                        type: :string,
-                        operators: [:eq, :not_eq, :contains, :not_contains],
-                        label: "Proxy User ID"
-                      },
-                      "tls_to_proxy" => %{
-                        type: :enum,
-                        operators: [:eq],
-                        values: ["true", "false"],
-                        label: "TLS To Proxy"
-                      },
-                      "client_port" => %{
-                        type: :integer,
-                        operators: [:eq, :not_eq, :in, :not_in, :gt, :gte, :lt, :lte],
-                        label: "Client Port"
-                      },
-                      "local_port" => %{
-                        type: :integer,
-                        operators: [:eq, :not_eq, :in, :not_in, :gt, :gte, :lt, :lte],
-                        label: "Local Port"
-                      },
-                      "cipher_suite" => %{
-                        type: :string,
-                        operators: [:eq, :not_eq, :contains, :not_contains],
-                        label: "Cipher Suite"
-                      },
-                      "tls_session_resumed" => %{
-                        type: :enum,
-                        operators: [:eq],
-                        values: ["true", "false"],
-                        label: "TLS Session Resumed"
-                      },
-                      "client_cert_fingerprint" => %{
-                        type: :string,
-                        operators: [:eq, :not_eq, :contains, :not_contains],
-                        label: "Client Cert Fingerprint"
-                      },
-                      "time_to_first_request_ms" => %{
-                        type: :integer,
-                        operators: [:eq, :not_eq, :gt, :gte, :lt, :lte],
-                        label: "First Request After (ms)"
-                      },
-                      "idle_ms_at_close" => %{
-                        type: :integer,
-                        operators: [:eq, :not_eq, :gt, :gte, :lt, :lte],
-                        label: "Idle At Close (ms)"
-                      },
-                      "goaway_error_code" => %{
-                        type: :string,
-                        operators: [:eq, :not_eq, :contains, :not_contains],
-                        label: "GOAWAY Error"
-                      },
-                      "streams_refused_count" => %{
-                        type: :integer,
-                        operators: [:eq, :not_eq, :gt, :gte, :lt, :lte],
-                        label: "Streams Refused"
-                      },
-                      "instance_id" => %{
-                        type: :string,
-                        operators: [:eq, :not_eq, :contains, :not_contains],
-                        label: "Instance"
-                      }
-                    }
-                    |> Map.merge(ConnectionOps.counter_fields())
+  # The fields of this resource's own; `supported_fields/0` adds the
+  # status and counter fields both connection kinds share (`ConnectionOps`)
+  # when asked, so this module does not recompile with `ConnectionOps`.
+  @own_fields %{
+    "id" => %{
+      type: :string,
+      operators: [:eq, :not_eq, :contains, :not_contains],
+      label: "Connection UUID"
+    },
+    "connection_number" => %{
+      type: :string,
+      operators: [:eq, :not_eq],
+      label: "Connection ID"
+    },
+    "host" => %{
+      type: :string,
+      operators: [:contains, :not_contains, :eq, :not_eq],
+      label: "Target Host"
+    },
+    "target_port" => %{
+      type: :integer,
+      operators: [:eq, :not_eq, :in, :not_in, :gt, :gte, :lt, :lte],
+      label: "Target Port"
+    },
+    "type" => %{
+      type: :enum,
+      operators: [:eq, :not_eq, :in, :not_in],
+      values: Enum.map(@types, &Atom.to_string/1),
+      label: "Type"
+    },
+    "client_ip" => %{
+      type: :string,
+      operators: [:eq, :not_eq, :contains, :not_contains],
+      label: "Client IP"
+    },
+    "sni_hostname" => %{
+      type: :string,
+      operators: [:contains, :not_contains, :eq, :not_eq],
+      label: "SNI Hostname"
+    },
+    "tls_version" => %{
+      type: :string,
+      operators: [:eq, :not_eq, :contains, :not_contains],
+      label: "TLS Version"
+    },
+    "alpn_protocol" => %{
+      type: :string,
+      operators: [:eq, :not_eq, :contains, :not_contains],
+      label: "ALPN Protocol"
+    },
+    "close_reason" => %{
+      type: :text,
+      operators: [:contains, :not_contains, :eq, :not_eq],
+      label: "Close Reason"
+    },
+    "close_initiator" => %{
+      type: :string,
+      operators: [:eq, :not_eq, :contains, :not_contains],
+      label: "Close Initiator"
+    },
+    "auth_method" => %{
+      type: :string,
+      operators: [:eq, :not_eq, :contains, :not_contains],
+      label: "Auth Method"
+    },
+    "proxy_user_id" => %{
+      type: :string,
+      operators: [:eq, :not_eq, :contains, :not_contains],
+      label: "Proxy User ID"
+    },
+    "tls_to_proxy" => %{
+      type: :enum,
+      operators: [:eq],
+      values: ["true", "false"],
+      label: "TLS To Proxy"
+    },
+    "client_port" => %{
+      type: :integer,
+      operators: [:eq, :not_eq, :in, :not_in, :gt, :gte, :lt, :lte],
+      label: "Client Port"
+    },
+    "local_port" => %{
+      type: :integer,
+      operators: [:eq, :not_eq, :in, :not_in, :gt, :gte, :lt, :lte],
+      label: "Local Port"
+    },
+    "cipher_suite" => %{
+      type: :string,
+      operators: [:eq, :not_eq, :contains, :not_contains],
+      label: "Cipher Suite"
+    },
+    "tls_session_resumed" => %{
+      type: :enum,
+      operators: [:eq],
+      values: ["true", "false"],
+      label: "TLS Session Resumed"
+    },
+    "client_cert_fingerprint" => %{
+      type: :string,
+      operators: [:eq, :not_eq, :contains, :not_contains],
+      label: "Client Cert Fingerprint"
+    },
+    "time_to_first_request_ms" => %{
+      type: :integer,
+      operators: [:eq, :not_eq, :gt, :gte, :lt, :lte],
+      label: "First Request After (ms)"
+    },
+    "idle_ms_at_close" => %{
+      type: :integer,
+      operators: [:eq, :not_eq, :gt, :gte, :lt, :lte],
+      label: "Idle At Close (ms)"
+    },
+    "goaway_error_code" => %{
+      type: :string,
+      operators: [:eq, :not_eq, :contains, :not_contains],
+      label: "GOAWAY Error"
+    },
+    "streams_refused_count" => %{
+      type: :integer,
+      operators: [:eq, :not_eq, :gt, :gte, :lt, :lte],
+      label: "Streams Refused"
+    },
+    "instance_id" => %{
+      type: :string,
+      operators: [:eq, :not_eq, :contains, :not_contains],
+      label: "Instance"
+    }
+  }
 
   @doc "The `connection_type` values the resource accepts."
   @spec types() :: [atom()]
@@ -180,10 +181,14 @@ defmodule ReactiveProxy.Search.Fields.InboundConnection do
   def default_field, do: "host"
 
   @impl true
-  def supported_fields, do: @supported_fields
+  def supported_fields do
+    @own_fields
+    |> Map.put("status", ConnectionOps.status_field())
+    |> Map.merge(ConnectionOps.counter_fields())
+  end
 
   @impl true
-  def valid_field?(field), do: is_map_key(@supported_fields, field)
+  def valid_field?(field), do: is_map_key(supported_fields(), field)
 
   @impl true
   def apply_condition(query, field, operator, value, negate)

@@ -37,14 +37,13 @@ defmodule ReactiveProxy.Settings do
   defdelegate update_tenant_settings(tenant_id, tenant), to: ReactiveProxy.SettingsCache
 
   # Constants - Default values
-  @default_mask_value "**********"
   @default_boolean false
   @default_empty_list []
 
   # Public API - Default value accessors
 
   @doc "The value used to mask sensitive data in the UI"
-  def default_mask_value, do: @default_mask_value
+  def default_mask_value, do: Defaults.mask_value()
 
   # Public API - Type-safe field accessors
   # These provide IDE autocomplete and compile-time error detection
