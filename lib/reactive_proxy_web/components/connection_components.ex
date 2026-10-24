@@ -8,6 +8,7 @@ defmodule ReactiveProxyWeb.Components.ConnectionComponents do
   import ReactiveProxyWeb.Components.ReactiveDetailsView
   alias ReactiveProxyWeb.Components.BlockedAddressNote
   alias ReactiveProxyWeb.ProxyMonitor.Shared.FormatHelpers
+  import ReactiveProxyWeb.ProxyMonitor.Shared.FormatHelpers, only: [format_bytes: 1]
   alias ReactiveProxyWeb.Search.SpanLink
 
   # --- Inbound connection table ---
@@ -1051,20 +1052,6 @@ defmodule ReactiveProxyWeb.Components.ConnectionComponents do
 
     if breakdown == "", do: count, else: "#{count} (#{breakdown})"
   end
-
-  defp format_bytes(nil), do: "-"
-  defp format_bytes(bytes) when is_integer(bytes) and bytes < 0, do: "0 B"
-
-  defp format_bytes(bytes) when is_integer(bytes) do
-    cond do
-      bytes < 1_024 -> "#{bytes} B"
-      bytes < 1_048_576 -> "#{Float.round(bytes / 1_024, 1)} KB"
-      bytes < 1_073_741_824 -> "#{Float.round(bytes / 1_048_576, 1)} MB"
-      true -> "#{Float.round(bytes / 1_073_741_824, 2)} GB"
-    end
-  end
-
-  defp format_bytes(_), do: "-"
 
   defp format_duration_ms(nil), do: "-"
   defp format_duration_ms(ms) when ms < 1_000, do: "#{ms}ms"

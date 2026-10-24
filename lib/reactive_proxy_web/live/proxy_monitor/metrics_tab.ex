@@ -60,6 +60,9 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
 
   import ReactiveProxyWeb.DerivedAssigns, only: [derive: 4]
 
+  import ReactiveProxyWeb.ProxyMonitor.Shared.FormatHelpers,
+    only: [format_bytes: 1, format_number: 1]
+
   @default_per_page 10
   @valid_sort_fields ~w(host port http1_count http1_registered http2_count http2_registered total_pools)a
   @valid_sort_directions ~w(asc desc)a
@@ -1893,32 +1896,6 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
 
   def format_microseconds(us) when is_number(us), do: "0µs"
   def format_microseconds(_), do: "–"
-
-  def format_number(n) when is_number(n) do
-    cond do
-      n >= 1_000_000 -> "#{Float.round(n / 1_000_000, 1)}M"
-      n >= 1_000 -> "#{Float.round(n / 1_000, 1)}K"
-      is_float(n) -> "#{Float.round(n, 1)}"
-      true -> "#{n}"
-    end
-  end
-
-  def format_number(_), do: "0"
-
-  def format_bytes(bytes) when is_integer(bytes) and bytes >= 1_073_741_824 do
-    "#{Float.round(bytes / 1_073_741_824, 1)} GB"
-  end
-
-  def format_bytes(bytes) when is_integer(bytes) and bytes >= 1_048_576 do
-    "#{Float.round(bytes / 1_048_576, 1)} MB"
-  end
-
-  def format_bytes(bytes) when is_integer(bytes) and bytes >= 1_024 do
-    "#{Float.round(bytes / 1_024, 1)} KB"
-  end
-
-  def format_bytes(bytes) when is_integer(bytes), do: "#{bytes} B"
-  def format_bytes(_), do: "-"
 
   @doc """
   The held-bytes figure of the "Held for pipeline bodies" card: held / limit,

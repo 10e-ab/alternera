@@ -15,6 +15,7 @@ defmodule ReactiveProxyWeb.TenantShow.StorageTab do
   alias ReactiveProxy.Settings
   alias ReactiveProxy.Settings.Defaults
   alias ReactiveProxy.Workers.DataCleanupWorker
+  alias ReactiveProxyWeb.ProxyMonitor.Shared.FormatHelpers
 
   @impl true
   def mount(socket) do
@@ -764,16 +765,6 @@ defmodule ReactiveProxyWeb.TenantShow.StorageTab do
   defp format_transition_date(%Date{} = date) do
     Calendar.strftime(date, "%b %-d, %Y")
   end
-
-  defp format_disk_size(nil), do: "—"
-  defp format_disk_size(bytes) when not is_integer(bytes), do: "—"
-  defp format_disk_size(bytes) when bytes < 1024, do: "#{bytes} B"
-  defp format_disk_size(bytes) when bytes < 1_048_576, do: "#{Float.round(bytes / 1024, 1)} KB"
-
-  defp format_disk_size(bytes) when bytes < 1_073_741_824,
-    do: "#{Float.round(bytes / 1_048_576, 1)} MB"
-
-  defp format_disk_size(bytes), do: "#{Float.round(bytes / 1_073_741_824, 2)} GB"
 
   defp retention_unit(:day), do: "days"
   defp retention_unit(:month), do: "months"

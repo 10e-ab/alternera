@@ -32,7 +32,7 @@ defmodule ReactiveProxyWeb.TenantShow.SettingsTab do
   alias ReactiveProxy.Search.MaskedSearch
   alias ReactiveProxy.Settings
   alias ReactiveProxy.Settings.Defaults
-  alias ReactiveProxyWeb.ProxyMonitor.Shared.FormatHelpers
+  import ReactiveProxyWeb.ProxyMonitor.Shared.FormatHelpers, only: [format_bytes: 1]
 
   # Valid section names for settings - prevents atom table exhaustion from user input
   @valid_sections ~w(basic masking redaction proxy file_storage rate_limits pool_tuning storage_tuning monitor store testing)a
@@ -1297,8 +1297,6 @@ defmodule ReactiveProxyWeb.TenantShow.SettingsTab do
   # `Tenant.update/3` returns an `Ash.Error.Invalid`, never a changeset;
   # ErrorMessage renders its inner errors with their field names.
   defp format_changeset_errors(error), do: ReactiveProxy.ErrorMessage.human(error)
-
-  defp format_bytes(bytes), do: FormatHelpers.format_bytes(bytes)
 
   # The Store and cache card's fields, in the order it shows them: label,
   # unit, the attribute's range and one sentence on what the limit bounds.

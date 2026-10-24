@@ -501,7 +501,7 @@
             <div>
               <dt class="text-xs font-medium text-gray-500 dark:text-gray-300">Database Size</dt>
               <dd class="text-2xl font-semibold text-gray-900 dark:text-white">
-                {format_disk_size(db_total_bytes)}
+                {FormatHelpers.format_bytes(db_total_bytes, "—")}
               </dd>
             </div>
             <div>
@@ -583,7 +583,7 @@
                       ~{format_number(stats.total)}
                     </td>
                     <td class="py-2 px-2 sm:px-3 text-right text-gray-700 dark:text-gray-300 tabular-nums whitespace-nowrap">
-                      {format_disk_size(Map.get(stats, :total_bytes, 0))}
+                      {FormatHelpers.format_bytes(Map.get(stats, :total_bytes, 0), "—")}
                     </td>
                     <td class="hidden sm:table-cell py-2 px-3 text-right text-gray-700 dark:text-gray-300">
                       <%= if stats[:retention] && stats.retention > 0 do %>
@@ -605,7 +605,7 @@
                           ~{format_number(part.rows)}
                         </td>
                         <td class="py-1.5 px-2 sm:px-3 text-right text-gray-500 dark:text-gray-300 tabular-nums text-xs whitespace-nowrap">
-                          {format_disk_size(part.bytes)}
+                          {FormatHelpers.format_bytes(part.bytes, "—")}
                         </td>
                         <td class="hidden sm:table-cell py-1.5 px-3"></td>
                         <td class="hidden sm:table-cell py-1.5 px-3"></td>
@@ -655,7 +655,7 @@
                     ~{format_number(db_total_rows)}
                   </td>
                   <td class="py-2 px-2 sm:px-3 text-right text-gray-900 dark:text-white tabular-nums whitespace-nowrap">
-                    {format_disk_size(db_total_bytes)}
+                    {FormatHelpers.format_bytes(db_total_bytes, "—")}
                   </td>
                   <td class="hidden sm:table-cell py-2 px-3"></td>
                   <td class="hidden sm:table-cell py-2 px-3"></td>

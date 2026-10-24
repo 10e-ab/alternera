@@ -7,6 +7,9 @@ defmodule ReactiveProxyWeb.Components.PassthroughStatsComponent do
   use ReactiveProxyWeb, :html
   import ReactiveProxyWeb.Components.PassthroughHostsTable
 
+  import ReactiveProxyWeb.ProxyMonitor.Shared.FormatHelpers,
+    only: [format_bytes: 1, format_number: 1]
+
   attr :stats, :map, required: true
   attr :tenant_id, :string, required: true
   attr :hosts_data, :map, default: nil
@@ -240,32 +243,6 @@ defmodule ReactiveProxyWeb.Components.PassthroughStatsComponent do
   end
 
   # Helper functions
-
-  defp format_number(num) when is_integer(num) and num >= 1_000_000 do
-    "#{Float.round(num / 1_000_000, 1)}M"
-  end
-
-  defp format_number(num) when is_integer(num) and num >= 1_000 do
-    "#{Float.round(num / 1_000, 1)}K"
-  end
-
-  defp format_number(num) when is_integer(num), do: Integer.to_string(num)
-  defp format_number(_num), do: "0"
-
-  defp format_bytes(bytes) when is_integer(bytes) and bytes >= 1_073_741_824 do
-    "#{Float.round(bytes / 1_073_741_824, 2)} GB"
-  end
-
-  defp format_bytes(bytes) when is_integer(bytes) and bytes >= 1_048_576 do
-    "#{Float.round(bytes / 1_048_576, 2)} MB"
-  end
-
-  defp format_bytes(bytes) when is_integer(bytes) and bytes >= 1024 do
-    "#{Float.round(bytes / 1024, 2)} KB"
-  end
-
-  defp format_bytes(bytes) when is_integer(bytes), do: "#{bytes} B"
-  defp format_bytes(_), do: "0 B"
 
   defp format_percentage(rate) when is_number(rate) do
     "#{Float.round(rate, 1)}%"

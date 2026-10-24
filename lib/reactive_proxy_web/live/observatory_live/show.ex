@@ -214,7 +214,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive.Show do
             </div>
             <div>
               <div class="text-gray-500 dark:text-gray-300">Duration</div>
-              <div>{format_duration(@run.started_at, @run.finished_at)}</div>
+              <div>{FormatHelpers.format_duration(@run.started_at, @run.finished_at)}</div>
             </div>
             <div>
               <div class="text-gray-500 dark:text-gray-300">Target</div>
@@ -578,19 +578,6 @@ defmodule ReactiveProxyWeb.ObservatoryLive.Show do
     do: "bg-gray-100 text-gray-600 dark:bg-gray-700 dark:text-gray-300"
 
   defp run_status_class(_), do: "bg-gray-100 text-gray-600"
-
-  defp format_duration(nil, _), do: "—"
-  defp format_duration(_, nil), do: "Running..."
-
-  defp format_duration(started_at, finished_at) do
-    diff = DateTime.diff(finished_at, started_at, :second)
-
-    cond do
-      diff < 60 -> "#{diff}s"
-      diff < 3600 -> "#{div(diff, 60)}m #{rem(diff, 60)}s"
-      true -> "#{div(diff, 3600)}h #{div(rem(diff, 3600), 60)}m"
-    end
-  end
 
   defp target_snapshot(%{config: %{"target_snapshot" => %{} = snapshot}}), do: snapshot
   defp target_snapshot(_run), do: nil

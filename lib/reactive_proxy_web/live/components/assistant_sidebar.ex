@@ -58,6 +58,7 @@ defmodule ReactiveProxyWeb.Components.AssistantSidebar do
   alias ReactiveProxyWeb.Assistant.Markdown
   alias ReactiveProxyWeb.Components.ReactiveDetailsView
   alias ReactiveProxyWeb.Live.Hooks.AssistantHook
+  alias ReactiveProxyWeb.ProxyMonitor.Shared.FormatHelpers
 
   @proxy_tool_prefix "mcp__reactive_proxy__"
 
@@ -1062,7 +1063,9 @@ defmodule ReactiveProxyWeb.Components.AssistantSidebar do
       </div>
       <details :if={@row.result_preview} class="mt-1">
         <summary class="cursor-pointer text-gray-500 dark:text-gray-400">
-          Result{if @row.result_size, do: " (#{format_size(@row.result_size)})", else: ""}
+          Result{if @row.result_size,
+            do: " (#{FormatHelpers.format_bytes(@row.result_size)})",
+            else: ""}
         </summary>
         <div class="mt-1">
           <%!-- The monitor's body viewer, without its buttons: they reread a
@@ -1358,10 +1361,6 @@ defmodule ReactiveProxyWeb.Components.AssistantSidebar do
   end
 
   defp result_line(_row), do: "Done."
-
-  defp format_size(bytes) when bytes < 1024, do: "#{bytes} B"
-  defp format_size(bytes) when bytes < 1_048_576, do: "#{Float.round(bytes / 1024, 1)} KB"
-  defp format_size(bytes), do: "#{Float.round(bytes / 1_048_576, 1)} MB"
 
   # The server-rendered start of the countdown; the AssistantTranscript hook
   # ticks it every second from the `datetime` attribute.

@@ -166,7 +166,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabRewrittenBodyTest do
 
     after_pipelines = text_of(view, "#response-body-container-#{ex.id}-after-pipelines")
     assert after_pipelines =~ "after-pipelines-marker"
-    assert after_pipelines =~ "Large content truncated to 64KB - Original size: 71.38 KB"
+    assert after_pipelines =~ "Large content truncated to 64KB - Original size: 71.4 KB"
     assert after_pipelines =~ "Domain not configured for file storage"
     refute after_pipelines =~ "Showing the start"
   end
