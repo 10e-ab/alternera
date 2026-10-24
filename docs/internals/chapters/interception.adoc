@@ -6185,11 +6185,14 @@ loaded per serve, and only for a script whose source contains
 from `query_params` (else `query_string`), the body when a condition made
 the codec read it (else empty), and the request facts
 `Proxy.HttpUtils.request_facts/0` reads. `res` is the stored response with
-its `status` (the one `message` key only a mock's script gets). `res.body`
-is read only when `Script.Reads` finds the script reading it; a
-file-backed body is read from disk when it is at most
-`Settings.Defaults.body_inspect_max_bytes_ceiling/0` (2 MiB) and is nil
-above.
+its `status` (the one `message` key only a mock's script gets). An
+inline `res.body` is the binary the executor already holds, shared with
+the call process rather than copied. A file-backed one is read from disk
+only when `Script.Reads` finds the script reading it, and only when it
+is at most `Settings.Defaults.body_inspect_max_bytes_ceiling/0` (2 MiB);
+it is nil otherwise. The analysis is a parse of the source, about
+0.6 ms for a 23 KB starter, so it runs only for a file-backed body and
+not on every serve.
 
 The script runs in `Script.Lua`'s `:response` mode. A string return is
 the body, as in a whole-body Script step: a second value is the

@@ -375,6 +375,21 @@ defmodule ReactiveProxy.Testing.MockScriptTest do
     end
   end
 
+  test "a failing script's answer is re-compressed like any other", %{tenant: tenant} do
+    mock =
+      compiled_mock(tenant, %{
+        "response_content_encoding" => "gzip",
+        "response_script" => ~s|fail("not_found", "no such order", 404)|
+      })
+
+    response = serve(mock, tenant, %{headers: %{"accept-encoding" => "gzip"}})
+
+    assert response.status_code == 404
+    assert response.headers["content-encoding"] == "gzip"
+    assert response.headers["content-type"] =~ "text/plain"
+    assert :zlib.gunzip(response.body) =~ "Mock response script failed: no such order"
+  end
+
   test "scripted?/1 ignores a blank script" do
     refute MockScript.scripted?(%{response_script: "  \n"})
     refute MockScript.scripted?(%{})

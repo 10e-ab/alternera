@@ -14,10 +14,10 @@ defmodule ReactiveProxy.Testing.MockScript do
       body when a condition needed it, else empty), `content_type`,
       `client_ip`, `request_id` and `timestamp` (Unix seconds);
     * `res`, the stored response: `status`, `headers`, `content_type`
-      and `body` (nil for a file-backed body over
-      `Settings.Defaults.body_inspect_max_bytes_ceiling/0`, or one the
-      script never reads, so a large stored body is read only when it is
-      used);
+      and `body`. An inline body is the binary already held; a file-backed
+      one is read off disk only when the script reads `res.body`
+      (`Script.Reads`) and is at most
+      `Settings.Defaults.body_inspect_max_bytes_ceiling/0`, else nil;
     * `store.*` and `tenant.var` / `tenant.secret`, as a pipeline's
       script does; `vars`, `steps` and `input` are empty.
 
@@ -100,8 +100,7 @@ defmodule ReactiveProxy.Testing.MockScript do
 
   defp run(response, source, test, request, tenant_id, opts) do
     {dry_run?, limits} = Keyword.pop(opts, :dry_run, false)
-    reads = Reads.analyse(source)
-    env = env(response, source, reads, test, request, tenant_id, dry_run?)
+    env = env(response, source, test, request, tenant_id, dry_run?)
     limits = Keyword.put_new(limits, :tenant_id, tenant_id)
 
     started = System.monotonic_time(:microsecond)
@@ -128,10 +127,9 @@ defmodule ReactiveProxy.Testing.MockScript do
     end
   end
 
-  # What the script reads. `res.body` is read off disk only when the
-  # script reads it (`Script.Reads`), and only up to the body cap.
-  defp env(response, source, reads, test, request, tenant_id, dry_run?) do
-    res_body = if Reads.reads_body?(reads, "res"), do: stored_body(response.body), else: nil
+  # What the script reads.
+  defp env(response, source, test, request, tenant_id, dry_run?) do
+    res_body = res_body(response.body, source)
     headers = lowercase(response.headers)
 
     %{
@@ -211,6 +209,16 @@ defmodule ReactiveProxy.Testing.MockScript do
 
   defp request_body(body) when is_binary(body), do: body
   defp request_body(_none), do: nil
+
+  # An inline body is passed as it is: the binary is shared with the call
+  # process, not copied. Only a file-backed body costs a read, so only then
+  # is the source analysed (`Script.Reads`, a parse: about 0.6 ms for a
+  # 23 KB script, too much to pay on every serve of every mock).
+  defp res_body({:stream_file, _path, _size} = body, source) do
+    if Reads.reads_body?(Reads.analyse(source), "res"), do: stored_body(body)
+  end
+
+  defp res_body(body, _source), do: stored_body(body)
 
   defp stored_body(body) when is_binary(body), do: body
   defp stored_body(nil), do: nil
