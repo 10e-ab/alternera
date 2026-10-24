@@ -727,7 +727,9 @@ defmodule ReactiveProxy.Testing.TestExecutor do
     {:ok, response_body} = retrieve_response_body(test, tenant_id)
 
     # A response script (`MockScript`) runs on the stored response before
-    # it is compressed: what it returns is the body that is served.
+    # it is compressed: what it returns is the body that is served. A serve
+    # passes no opts, so the script's `store.*` writes happen; only the
+    # editor's preview (`preview_mock/3`) passes `dry_run: true`.
     response =
       test
       |> build_mock_response(response_body)
