@@ -51,6 +51,7 @@ defmodule ReactiveProxy.Mcp.ReviewTools do
   alias ReactiveProxy.Proxy.TrafficQuery
   alias ReactiveProxy.Review.Session
   alias ReactiveProxy.Review.Sessions
+  alias ReactiveProxy.Testing.DismissedChanges
   alias ReactiveProxy.Testing.Review
   alias ReactiveProxy.Testing.Review.Assertions
   alias ReactiveProxy.Testing.Test
@@ -240,7 +241,12 @@ defmodule ReactiveProxy.Mcp.ReviewTools do
           case Review.dismissed_candidates(input.arguments.test_id, opts) do
             {:ok, candidates} ->
               views = Enum.map(candidates, &dismissed_item/1)
-              {:ok, jsonify(%{dismissed: views, count: length(views)})}
+
+              # As list_review_items says so: a full page may have been cut at
+              # the limit the check itself consults.
+              truncated = length(views) >= DismissedChanges.load_limit()
+
+              {:ok, jsonify(%{dismissed: views, count: length(views), truncated: truncated})}
 
             {:error, reason} ->
               review_error("list dismissed changes", reason, nil)

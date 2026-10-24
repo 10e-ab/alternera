@@ -502,8 +502,9 @@ defmodule ReactiveProxy.Mcp do
       while the mock's response stays as it was. Each has item (for
       restore_dismissed_change), comparison (update, status_only,
       body_drift), changes (body, headers, status), detected_at,
-      dismissed_at and dismissed_reason. Newest first, at most 200. No
-      recorded values. Needs no session.
+      dismissed_at and dismissed_reason. Newest first, at most 200
+      (truncated: true says the list was cut there; older dismissals of the
+      mock are not consulted either). No recorded values. Needs no session.
       """
     end
 

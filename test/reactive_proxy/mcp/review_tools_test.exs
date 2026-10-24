@@ -610,7 +610,7 @@ defmodule ReactiveProxy.Mcp.ReviewToolsTest do
       candidate = dismissed_candidate(tenant)
       item = "candidate:#{candidate.id}"
 
-      assert {:ok, %{"count" => 1, "dismissed" => [listed]}} =
+      assert {:ok, %{"count" => 1, "truncated" => false, "dismissed" => [listed]}} =
                call(:list_dismissed_changes, %{test_id: candidate.test_id}, admin, tenant)
 
       assert listed["item"] == item
