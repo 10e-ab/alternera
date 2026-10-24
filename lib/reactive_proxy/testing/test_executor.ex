@@ -740,7 +740,7 @@ defmodule ReactiveProxy.Testing.TestExecutor do
     # MEASURED rather than assumed: Process.sleep/1 can overshoot under
     # scheduler pressure, and subtracting the configured value would bill
     # that overshoot as work.
-    slept_us = sleep_for_response_delay(%{response_delay_ms: response.metadata.response_delay_ms})
+    slept_us = sleep_for_response_delay(Map.get(response.metadata, :response_delay_ms))
 
     # Carried in metadata, which already flows back up to the timing code.
     {:ok, put_metadata(response, :response_delay_us, slept_us)}
@@ -766,6 +766,21 @@ defmodule ReactiveProxy.Testing.TestExecutor do
 
     {:ok, response}
   end
+
+  # A 1xx, a 204, a 205 and a 304 carry no content (RFC 9110 15.2,
+  # 15.3.5, 15.3.6, 15.4.5), whatever the mock holds or its script returned:
+  # both codecs frame what they are handed, so a body here would go out
+  # with a Content-Length and be read by a keep-alive client as the start
+  # of the next response. The pipelines' local answers drop it the same way
+  # (`H1PoolForwarder.answer_has_body?/2`). Emptied before re-compression,
+  # which would otherwise turn the empty body into a gzip frame.
+  @bodyless_statuses [204, 205, 304]
+
+  defp drop_body_for_status(%{status_code: status} = response)
+       when status in 100..199 or status in @bodyless_statuses,
+       do: %{response | body: <<>>}
+
+  defp drop_body_for_status(response), do: response
 
   # A mock built from a response the recorder decompressed stores plaintext
   # and remembers the origin's coding in `response_content_encoding`. Re-apply
@@ -797,21 +812,6 @@ defmodule ReactiveProxy.Testing.TestExecutor do
   # Candidate order is the list's own — `Compression.negotiate/2` breaks q-ties
   # by the first candidate, and `Compression.serve_time_encodings/0` is ordered
   # for exactly that.
-  # A 1xx, a 204, a 205 and a 304 carry no content (RFC 9110 15.2,
-  # 15.3.5, 15.3.6, 15.4.5), whatever the mock holds or its script returned:
-  # both codecs frame what they are handed, so a body here would go out
-  # with a Content-Length and be read by a keep-alive client as the start
-  # of the next response. The pipelines' local answers drop it the same way
-  # (`H1PoolForwarder.answer_has_body?/2`). Emptied before re-compression,
-  # which would otherwise turn the empty body into a gzip frame.
-  @bodyless_statuses [204, 205, 304]
-
-  defp drop_body_for_status(%{status_code: status} = response)
-       when status in 100..199 or status in @bodyless_statuses,
-       do: %{response | body: <<>>}
-
-  defp drop_body_for_status(response), do: response
-
   @negotiable_codings Compression.serve_time_encodings()
   @serve_compression_opts [brotli_quality: 5, zstd_level: 3]
   @reframed_headers ~w(content-encoding content-length transfer-encoding)
@@ -902,13 +902,13 @@ defmodule ReactiveProxy.Testing.TestExecutor do
 
   defp materialize_body(other), do: {:error, {:unexpected_body, other}}
 
-  defp sleep_for_response_delay(%{response_delay_ms: ms}) when is_integer(ms) and ms > 0 do
+  defp sleep_for_response_delay(ms) when is_integer(ms) and ms > 0 do
     started = System.monotonic_time(:microsecond)
     Process.sleep(ms)
     System.monotonic_time(:microsecond) - started
   end
 
-  defp sleep_for_response_delay(_test), do: 0
+  defp sleep_for_response_delay(_ms), do: 0
 
   defp put_metadata(response, _key, 0), do: response
 
