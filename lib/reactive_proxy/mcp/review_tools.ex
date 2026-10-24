@@ -51,6 +51,7 @@ defmodule ReactiveProxy.Mcp.ReviewTools do
   alias ReactiveProxy.Proxy.TrafficQuery
   alias ReactiveProxy.Review.Session
   alias ReactiveProxy.Review.Sessions
+  alias ReactiveProxy.Testing.DismissedChanges
   alias ReactiveProxy.Testing.Review
   alias ReactiveProxy.Testing.Review.Assertions
   alias ReactiveProxy.Testing.Test
@@ -228,6 +229,55 @@ defmodule ReactiveProxy.Mcp.ReviewTools do
       end
     end
 
+    action :list_dismissed_changes, :map do
+      description "A mock's dismissed changes that the staleness check now keeps hidden."
+
+      argument :test_id, :string, allow_nil?: false, description: "The mock test's id"
+
+      run fn input, context ->
+        with {:ok, tenant_id} <- tenant(context) do
+          opts = [actor: context.actor, tenant: tenant_id]
+
+          case Review.dismissed_candidates(input.arguments.test_id, opts) do
+            {:ok, candidates} ->
+              views = Enum.map(candidates, &dismissed_item/1)
+
+              # As list_review_items says so: a full page may have been cut at
+              # the limit the check itself consults.
+              truncated = length(views) >= DismissedChanges.load_limit()
+
+              {:ok, jsonify(%{dismissed: views, count: length(views), truncated: truncated})}
+
+            {:error, reason} ->
+              review_error("list dismissed changes", reason, nil)
+          end
+        end
+      end
+    end
+
+    action :restore_dismissed_change, :map do
+      description "Take a dismissal back so the change is pending again."
+
+      argument :item, :string,
+        allow_nil?: false,
+        description: ~s|"candidate:<id>" from list_dismissed_changes|
+
+      run fn input, context ->
+        with {:ok, tenant_id} <- tenant(context),
+             {:ok, {:candidate, id}} <- parse_dismissed_item(input.arguments.item) do
+          opts = [actor: context.actor, tenant: tenant_id]
+
+          case Review.restore_candidate(id, opts) do
+            {:ok, restored} ->
+              {:ok, jsonify(Map.put(dismissed_item(restored), :state, "pending"))}
+
+            {:error, reason} ->
+              review_error("restore dismissed change", reason, nil)
+          end
+        end
+      end
+    end
+
     action :leave_review_session, :map do
       description "Leave the review."
 
@@ -257,10 +307,17 @@ defmodule ReactiveProxy.Mcp.ReviewTools do
              :get_review_item,
              :propose_review_verdict,
              :apply_review_verdict,
-             :leave_review_session
+             :leave_review_session,
+             :list_dismissed_changes
            ]) do
       authorize_if {ReactiveProxy.Checks.ApiKeyRole,
                     roles: [:tenant_admin, :test_admin, :log_viewer]}
+    end
+
+    # Restoring is a write with no session in front of it, so the role is
+    # checked here rather than at join.
+    policy action(:restore_dismissed_change) do
+      authorize_if {ReactiveProxy.Checks.ApiKeyRole, roles: [:tenant_admin, :test_admin]}
     end
   end
 
@@ -735,6 +792,23 @@ defmodule ReactiveProxy.Mcp.ReviewTools do
     end
   end
 
+  # A dismissed candidate as the review names it, `item` included so the
+  # restore tool takes what the list gave. No recorded value
+  # (`Review.dismissed_view/1`), so nothing to mask.
+  defp dismissed_item(candidate) do
+    candidate
+    |> Review.dismissed_view()
+    |> Map.put(:item, "candidate:#{candidate.id}")
+  end
+
+  defp parse_dismissed_item(item) do
+    case parse_item(item) do
+      {:ok, {:candidate, _id}} = ok -> ok
+      {:ok, _other} -> {:error, "invalid: a dismissed change is a \"candidate:<id>\" item"}
+      error -> error
+    end
+  end
+
   defp skip_headers(names) when is_list(names), do: Enum.map(names, &to_string/1)
   defp skip_headers(_names), do: []
 
@@ -760,6 +834,16 @@ defmodule ReactiveProxy.Mcp.ReviewTools do
     do: "busy: the test kept changing under the edit; try again"
 
   defp error_text(_operation, :not_found, _pid), do: "not_found: the item is gone"
+
+  defp error_text(_operation, :covered_by_rules, _pid),
+    do:
+      "covered_by_rules: ignore rules dismissed this candidate and would again; " <>
+        "change the rule instead"
+
+  defp error_text(_operation, :not_dismissed, _pid),
+    do:
+      "not_dismissed: the candidate is not dismissed (it never was, it was applied, or " <>
+        "it was restored already)"
 
   defp error_text(_operation, :exchange_not_found, _pid),
     do: "not_found: the exchange behind this candidate has been removed"

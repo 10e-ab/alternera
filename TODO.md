@@ -20,6 +20,24 @@ repositories"). Do them right after the visibility flip.
   ```
 
 ## Web UI
+- [ ] Build one shared autocomplete component and move every suggestion field onto it.
+  Today there are three kinds, each with its own gaps:
+  - The `SuggestInput` hook (`assets/js/hooks/suggest_input.js`): the pipeline
+    editor's JSON path and name fields (`transform_editor.ex`,
+    `location_picker.ex`) and the review modal's Ignore Path field. The best
+    of the three: a list under the input's left edge, prefix matches first,
+    arrow keys, Tab takes the top match.
+  - The `VariableInput` hook (`assets/js/hooks/variable_input.js`) for
+    `{{VARIABLE}}` completion, written separately.
+  - Native `<datalist>` in `assertion_builder.ex`, `condition_editor.ex`,
+    `replay_modal.ex`, `store_editor.ex` and `target_list.ex`. The browser
+    places the popup (off to the right on a wide input, as the Ignore Path
+    field showed), it cannot be styled or screenshotted, and Tab does not
+    complete.
+  The component should be one function component plus one hook: the list
+  under the cursor's input, keyboard (arrows, Enter on a highlighted item,
+  Tab takes the top match, Escape), the same filtering, dark mode, a cap on
+  what is shown, and an `id`-based container LiveView leaves alone.
 - [ ] The host pattern for pipelines is in a different place than the rest of the conditions. Can we unify and use the same matching we have for Tests?
 - [ ] In Live - If we reach the cap to X (1000000) rows we should indicate this to the user, even when there is no filter. Because if effects the Stats Card
 - [ ] Should we reduce the scan default limit in Live to 100 000?

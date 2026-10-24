@@ -363,6 +363,7 @@
           node_bulk_running={@node_bulk_running}
           expanded_sections={@expanded_sections}
           test_executions={@test_executions}
+          dismissed_changes={@dismissed_changes}
           timezone={@timezone}
           masking_scope={@masking_scope}
           test_drafts={@test_drafts}
@@ -780,14 +781,7 @@
                           </span>
                         <% else %>
                           <span class="text-gray-600 dark:text-gray-300">
-                            <% changes =
-                              [
-                                if(has_diff_changes?(candidate.response_diff), do: "Body"),
-                                if(candidate.headers_diff != %{}, do: "Headers"),
-                                if(candidate.status_code_changed, do: "Status")
-                              ]
-                              |> Enum.reject(&is_nil/1)
-                              |> Enum.join(", ") %> Changes: {changes}
+                            {candidate_change_label(candidate)}
                           </span>
                         <% end %>
                         <button
@@ -807,6 +801,13 @@
                 </div>
               <% end %>
             <% end %>
+
+            <.dismissed_changes_section
+              test={test}
+              myself={@myself}
+              dismissed={Map.get(@dismissed_changes, to_string(test.id))}
+              timezone={@timezone}
+            />
 
             <%!-- Recent Executions Section --%>
             <div>
@@ -1824,6 +1825,24 @@
               &middot; {body_identity_label(match["body_identity"])}
             </span>
           </.callout>
+          <%!-- The drift-finding counterpart: why its representative sample
+               counts as this mock's endpoint, and what about it differs.
+               Hidden for findings recorded before the endpoint was stored. --%>
+          <% drift_pairing = drift_match(@diff_candidate) %>
+          <.callout
+            :if={drift_pairing}
+            id="drift-match-explanation"
+            kind={:info}
+            size={:sm}
+            icon={nil}
+          >
+            <span class="font-semibold">Same endpoint:</span>
+            <span class="font-mono break-all">{drift_pairing.endpoint}</span>
+            <span :if={drift_pairing.via}>&middot; {drift_pairing.via}</span>
+            <span :if={drift_pairing.differs_in}>
+              &middot; differs in: {drift_pairing.differs_in}
+            </span>
+          </.callout>
           <%!-- Paths whose values also differ between live responses: the diff
                below flags them, but they are churn, not drift. Each chip is the
                same per-path ignore shortcut as the input in the body section;
@@ -2650,19 +2669,39 @@
                     <% end %>
                   </div>
                 <% end %>
-                <%!-- Add Path Input --%>
+                <%!-- Add Path Input. The SuggestInput hook offers the JSON
+                      key-paths of the two compared bodies (changed ones
+                      first, computed with the diff view) in a list right
+                      under the input's left edge; a native <datalist> popup
+                      is placed by the browser, off to the right on a wide
+                      input. Free text still submits as before. --%>
                 <form
+                  id="body-ignore-path-form"
                   phx-submit="add_body_ignore_path"
                   phx-target={@myself}
                   class="flex items-center gap-2 mt-1"
                 >
                   <input type="hidden" name="test-id" value={@diff_test.id} />
-                  <input
-                    type="text"
-                    name="path"
-                    placeholder="$.timestamp or $.'@odata.etag' (JSON/XML) - line:5 / ^Disallow: (text)"
-                    class="flex-1 px-2.5 py-1 text-xs font-mono bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-600 rounded text-gray-900 dark:text-gray-100 placeholder-gray-400 dark:placeholder-gray-500 focus:ring-1 focus:ring-purple-500 focus:border-purple-500"
-                  />
+                  <% path_suggestions = Map.get(@diff_view, :body_path_suggestions, []) %>
+                  <div class="relative flex-1">
+                    <input
+                      id="body-ignore-path-input"
+                      type="text"
+                      name="path"
+                      autocomplete="off"
+                      phx-hook={path_suggestions != [] && "SuggestInput"}
+                      data-suggestions={path_suggestions != [] && Jason.encode!(path_suggestions)}
+                      placeholder="$.timestamp or $.'@odata.etag' (JSON/XML) - line:5 / ^Disallow: (text)"
+                      class="w-full px-2.5 py-1 text-xs font-mono bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-600 rounded text-gray-900 dark:text-gray-100 placeholder-gray-400 dark:placeholder-gray-500 focus:ring-1 focus:ring-purple-500 focus:border-purple-500"
+                    />
+                    <div
+                      :if={path_suggestions != []}
+                      id="body-ignore-path-input-suggestions"
+                      phx-update="ignore"
+                      class="absolute left-0 top-full z-30 mt-1 min-w-full w-max max-w-[max(100%,24rem)]"
+                    >
+                    </div>
+                  </div>
                   <button
                     type="submit"
                     class="px-2.5 py-1 text-xs font-medium bg-purple-600 text-white rounded hover:bg-purple-700"

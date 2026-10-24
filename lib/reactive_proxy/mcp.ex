@@ -452,7 +452,8 @@ defmodule ReactiveProxy.Mcp do
       you take (others then skip it), get_review_item to read it, then
       propose_review_verdict (a person sees it in their review and takes it
       with one click) or apply_review_verdict (writes immediately, no draft
-      and no commit; a dismissed update is never offered again), and
+      and no commit; a dismissed change is not offered again until
+      restore_dismissed_change or an edit of the mock), and
       leave_review_session. Returns a token for the other review tools, your
       client_id, the clients in the review, open proposals and seq. Your
       place expires after 5 minutes without a call; any review call renews
@@ -494,6 +495,29 @@ defmodule ReactiveProxy.Mcp do
       """
     end
 
+    tool :list_dismissed_changes, ReactiveProxy.Mcp.ReviewTools, :list_dismissed_changes do
+      description """
+      List a mock's dismissed changes that the staleness check now keeps
+      hidden: a later exchange carrying the same change is not offered again
+      while the mock's response stays as it was. Each has item (for
+      restore_dismissed_change), comparison (update, status_only,
+      body_drift), changes (body, headers, status), detected_at,
+      dismissed_at and dismissed_reason. Newest first, at most 200
+      (truncated: true says the list was cut there; older dismissals of the
+      mock are not consulted either). No recorded values. Needs no session.
+      """
+    end
+
+    tool :restore_dismissed_change, ReactiveProxy.Mcp.ReviewTools, :restore_dismissed_change do
+      description """
+      Take a dismissal back: the candidate is pending again (back in
+      list_review_items, the mock shows update_available) and later checks
+      offer its change again. item is from list_dismissed_changes. Writes at
+      once; not_dismissed when it was applied or already restored. Needs
+      test_admin or tenant_admin. Needs no session.
+      """
+    end
+
     tool :propose_review_verdict, ReactiveProxy.Mcp.ReviewTools, :propose_review_verdict do
       description """
       Leave a suggested verdict on an item with a reason; a person sees it
@@ -510,7 +534,8 @@ defmodule ReactiveProxy.Mcp do
       draft. Update candidate: accept_all (status, headers and body into the
       mock, candidate applied; not for body_drift or status_only), accept_body,
       accept_headers (args.skip_headers: names to keep as they are),
-      accept_status, dismiss (args.reason; never offered again),
+      accept_status, dismiss (args.reason; the change stays hidden until
+      restore_dismissed_change or an edit of the mock),
       mark_applied, ignore_body_path (args.path) and ignore_header
       (args.name), which add a rule to this test. Failure: accept_assertions
       (args.assertion_ids, default every acceptable assertion) copies the

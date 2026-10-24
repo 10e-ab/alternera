@@ -12,11 +12,49 @@ defmodule ReactiveProxy.Testing.TestUpdateCandidate do
     otp_app: :reactive_proxy,
     domain: ReactiveProxy.Testing,
     data_layer: AshPostgres.DataLayer,
-    authorizers: [Ash.Policy.Authorizer]
+    authorizers: [Ash.Policy.Authorizer],
+    extensions: [AshJsonApi.Resource]
+
+  alias ReactiveProxy.Testing.Errors.NotDismissed
+  alias ReactiveProxy.Testing.Review
+
+  # The shape of `Review.dismissed_view/1`, typed so the JSON:API's generated
+  # OpenAPI spec and reference page document what `list_dismissed` and
+  # `restore` answer.
+  @dismissed_view_fields [
+    id: [type: :uuid, allow_nil?: false],
+    test_id: [type: :uuid, allow_nil?: false],
+    comparison: [
+      type: :string,
+      allow_nil?: false,
+      description: "update, status_only or body_drift"
+    ],
+    changes: [
+      type: {:array, :string},
+      allow_nil?: false,
+      description: "The parts of the response the change touches: body, headers, status"
+    ],
+    detected_at: [type: :utc_datetime_usec, allow_nil?: false],
+    dismissed_at: [type: :utc_datetime_usec, description: "nil once restored"],
+    dismissed_reason: [type: :string]
+  ]
 
   postgres do
     table "test_update_candidates"
     repo ReactiveProxy.Repo
+  end
+
+  # Only the dismissal round-trip is on the JSON:API: a candidate's diff is
+  # recorded traffic, and these two actions answer with `Review.dismissed_view/1`,
+  # which carries no value, rather than the record.
+  json_api do
+    type "test_update_candidate"
+
+    routes do
+      base "/tenants/:tenant_id/test-update-candidates"
+      route :get, "/dismissed/:test_id", :list_dismissed
+      route :post, "/:id/restore", :restore
+    end
   end
 
   code_interface do
@@ -25,6 +63,7 @@ defmodule ReactiveProxy.Testing.TestUpdateCandidate do
     define :update
     define :apply_update
     define :dismiss_update
+    define :restore_dismissed
   end
 
   actions do
@@ -90,6 +129,73 @@ defmodule ReactiveProxy.Testing.TestUpdateCandidate do
         )
       end
     end
+
+    action :list_dismissed, {:array, :map} do
+      description "The test's dismissals that still hide a change from the staleness check, newest first."
+
+      constraints items: [fields: @dismissed_view_fields]
+
+      argument :test_id, :uuid, allow_nil?: false
+
+      run fn input, context ->
+        opts = [actor: context.actor, tenant: context.tenant]
+
+        with {:ok, candidates} <-
+               Review.dismissed_candidates(input.arguments.test_id, opts) do
+          {:ok, Enum.map(candidates, &Review.dismissed_view/1)}
+        end
+      end
+    end
+
+    action :restore, :map do
+      description "Take a dismissal back: the candidate is pending again and later checks offer its change."
+
+      constraints fields:
+                    @dismissed_view_fields ++
+                      [state: [type: :string, allow_nil?: false, description: "pending"]]
+
+      argument :id, :uuid, allow_nil?: false
+
+      run fn input, context ->
+        opts = [actor: context.actor, tenant: context.tenant]
+
+        case Review.restore_candidate(input.arguments.id, opts) do
+          {:ok, restored} ->
+            {:ok,
+             restored
+             |> Review.dismissed_view()
+             |> Map.put(:state, "pending")}
+
+          # Logged by `Review.restore_candidate/2`; an atom is not an Ash error,
+          # so it is turned into one the JSON:API renders as a 409.
+          {:error, :not_dismissed} ->
+            {:error, NotDismissed.exception(candidate_id: input.arguments.id)}
+
+          {:error, :covered_by_rules} ->
+            {:error,
+             NotDismissed.exception(candidate_id: input.arguments.id, covered_by_rules?: true)}
+
+          {:error, error} ->
+            {:error, error}
+        end
+      end
+    end
+
+    # Takes a dismissal back: the candidate is pending again, and the change
+    # it shows stops hiding later ones (`Testing.DismissedChanges`). Only a
+    # dismissed, never-applied row matches the UPDATE, so restoring twice or
+    # restoring an applied candidate answers `StaleRecord`.
+    update :restore_dismissed do
+      accept []
+      require_atomic? false
+
+      change fn changeset, _context ->
+        changeset
+        |> Ash.Changeset.filter(expr(not is_nil(dismissed_at) and is_nil(applied_at)))
+        |> Ash.Changeset.force_change_attribute(:dismissed_at, nil)
+        |> Ash.Changeset.force_change_attribute(:dismissed_reason, nil)
+      end
+    end
   end
 
   policies do
@@ -118,6 +224,21 @@ defmodule ReactiveProxy.Testing.TestUpdateCandidate do
     policy always() do
       forbid_unless {ReactiveProxy.Policies.FeatureEnabled, feature: :test_staleness}
       authorize_if always()
+    end
+
+    # The dismissal round-trip over the JSON:API. Listing is a read; restoring
+    # is a write and needs the role every other candidate write needs, from a
+    # key as from a session (the update it runs re-checks the membership).
+    policy action(:list_dismissed) do
+      authorize_if {ReactiveProxy.Checks.ActorTenantMembership,
+                    roles: [:tenant_admin, :test_admin, :log_viewer]}
+    end
+
+    policy action(:restore) do
+      forbid_if {ReactiveProxy.Checks.ApiKeyInsufficientRole, roles: [:tenant_admin, :test_admin]}
+
+      authorize_if {ReactiveProxy.Checks.ActorTenantMembership,
+                    roles: [:tenant_admin, :test_admin]}
     end
 
     # For create actions, check actor's membership directly

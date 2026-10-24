@@ -3,7 +3,9 @@ defmodule ReactiveProxy.Workers.TestStalenessCheckerTest do
 
   import ReactiveProxy.TestHelpers
 
+  alias ReactiveProxy.Testing.CandidateSweeper
   alias ReactiveProxy.Testing.Test
+  alias ReactiveProxy.Testing.TestUpdateCandidate
   alias ReactiveProxy.Workers.TestStalenessChecker
 
   setup do
@@ -766,6 +768,64 @@ defmodule ReactiveProxy.Workers.TestStalenessCheckerTest do
       # The review modal names this next to the "update from this response"
       # override, so the operator can see what they are overriding.
       assert finding.diff_summary["representative_reason"] == "template_only"
+      # And why it is this endpoint's traffic at all: the sibling URL, without
+      # its query, and that it shares the mock's URL shape.
+      assert finding.diff_summary["representative_via"] == "url_template"
+
+      assert finding.diff_summary["representative_endpoint"] ==
+               "https://api.example.com/users/456"
+    end
+
+    test "a host and path mock takes drift only from its own host and path, and says so",
+         %{tenant: tenant} do
+      mock =
+        create_mock_test(tenant, %{
+          response_text_body: ~s({"latitude":1,"longitude":2}),
+          host_pattern: "localhost",
+          conditions: %{
+            "0" => %{"type" => "method", "operator" => "equals", "value" => "GET"},
+            "2" => %{"type" => "path", "operator" => "equals", "pattern" => "/v1/forecast"},
+            "3" => %{
+              "type" => "query",
+              "operator" => "equals",
+              "name" => "city",
+              "value" => "lund"
+            }
+          }
+        })
+
+      # Unrelated traffic through the same proxy, which used to be the
+      # whole drift pool of a mock like this.
+      for _ <- 1..5 do
+        create_exchange(tenant, %{
+          url: "https://cdn.jsdelivr.net/npm/lodash@4.17.21/package.json",
+          response_text_body: ~s({"name":"lodash","version":"4.17.21"}),
+          requested_at: DateTime.utc_now()
+        })
+      end
+
+      assert {:ok, _} = run_check(tenant, mock)
+      assert drift_findings(tenant, mock) == []
+
+      # The same endpoint, another city: that is drift evidence.
+      for _ <- 1..3 do
+        create_exchange(tenant, %{
+          url: "http://localhost:8091/v1/forecast?city=malmo",
+          request_headers: %{"host" => "localhost:8091"},
+          query_params: %{"city" => "malmo"},
+          response_text_body: ~s({"latitude":1,"longitude":2,"elevation":3}),
+          requested_at: DateTime.utc_now()
+        })
+      end
+
+      assert {:ok, _} = run_check(tenant, mock)
+      assert [finding] = drift_findings(tenant, mock)
+      assert finding.diff_summary["representative_via"] == "host_path"
+
+      assert finding.diff_summary["representative_endpoint"] ==
+               "http://localhost:8091/v1/forecast"
+
+      assert Map.has_key?(finding.diff_summary["paths_added"], "$.elevation")
     end
 
     test "a refresh keeps the representative reason, which describes the stored exchange",
@@ -797,6 +857,7 @@ defmodule ReactiveProxy.Workers.TestStalenessCheckerTest do
       assert refreshed.id == finding.id
       assert refreshed.exchange_id == finding.exchange_id
       assert refreshed.diff_summary["representative_reason"] == "template_only"
+      assert refreshed.diff_summary["representative_via"] == "url_template"
     end
 
     test "a cross-class sibling response never feeds the drift finding, even when a rule allows the status change",
@@ -1096,6 +1157,437 @@ defmodule ReactiveProxy.Workers.TestStalenessCheckerTest do
 
       # Should create 2 candidates since the diffs are different
       assert count == 2, "Expected 2 candidates (distinct diffs), got #{count}"
+    end
+  end
+
+  describe "dismissed changes are not offered again" do
+    defp insert_pending_candidate!(tenant, mock) do
+      ReactiveProxy.Testing.TestUpdateCandidate
+      |> Ash.Changeset.for_create(:create, %{
+        tenant_id: tenant.id,
+        test_id: mock.id,
+        exchange_id: Uniq.UUID.uuid7(),
+        similarity_score: 0.9,
+        diff_summary: %{"content_type" => "json", "n" => System.unique_integer([:positive])},
+        response_diff: "  {\n- \"z\": 1\n+ \"z\": 2\n  }",
+        headers_diff: %{},
+        status_code_changed: false,
+        detected_at: DateTime.utc_now()
+      })
+      |> Ash.create!(authorize?: false, tenant: tenant.id)
+    end
+
+    defp delete_exchange!(exchange) do
+      ReactiveProxy.Repo.query!("DELETE FROM http_exchanges WHERE id = $1", [
+        Ecto.UUID.dump!(exchange.id)
+      ])
+    end
+
+    defp dismiss!(tenant, candidate, reason \\ "User dismissed") do
+      TestUpdateCandidate.dismiss_update!(
+        candidate,
+        %{dismissed_reason: reason},
+        tenant: tenant.id,
+        authorize?: false
+      )
+    end
+
+    test "the same change from a newer exchange stays dismissed", %{tenant: tenant} do
+      mock = create_mock_test(tenant, %{response_text_body: ~s({"name":"Alice","version":1})})
+      changed = ~s({"name":"Bob","version":1})
+
+      create_exchange(tenant, %{response_text_body: changed, requested_at: DateTime.utc_now()})
+      assert {:ok, %{candidates_created: 1}} = run_check(tenant, mock)
+      assert [candidate] = pending_candidates(tenant, mock)
+      dismiss!(tenant, candidate)
+
+      # Every press of "Check" sees another exchange carrying the same change.
+      for _ <- 1..3 do
+        create_exchange(tenant, %{response_text_body: changed, requested_at: DateTime.utc_now()})
+        assert {:ok, %{candidates_created: 0}} = run_check(tenant, mock)
+        assert pending_candidates(tenant, mock) == []
+      end
+    end
+
+    test "a volatile field's next value stays dismissed, and the check says so",
+         %{tenant: tenant} do
+      mock = create_mock_test(tenant, %{response_text_body: ~s({"name":"Alice","ts":1})})
+
+      # `ts` differs between the live responses themselves: volatile.
+      create_exchange(tenant, %{
+        response_text_body: ~s({"name":"Bob","ts":2}),
+        requested_at: DateTime.utc_now()
+      })
+
+      create_exchange(tenant, %{
+        response_text_body: ~s({"name":"Bob","ts":3}),
+        requested_at: DateTime.utc_now()
+      })
+
+      assert {:ok, %{candidates_created: 1}} = check(tenant, mock)
+      [candidate] = pending_candidates(tenant, mock)
+      dismiss!(tenant, candidate)
+
+      create_exchange(tenant, %{
+        response_text_body: ~s({"name":"Bob","ts":4}),
+        requested_at: DateTime.utc_now()
+      })
+
+      assert {:ok, %{candidates_created: 0, hidden_by_dismissal: hidden}} = check(tenant, mock)
+      assert hidden >= 1
+      assert pending_candidates(tenant, mock) == []
+    end
+
+    test "a new value on a stable field comes back", %{tenant: tenant} do
+      mock = create_mock_test(tenant, %{response_text_body: ~s({"name":"Alice","version":1})})
+
+      first =
+        create_exchange(tenant, %{
+          response_text_body: ~s({"name":"Alice","version":2}),
+          requested_at: DateTime.utc_now()
+        })
+
+      assert {:ok, %{candidates_created: 1}} = check(tenant, mock)
+      [candidate] = pending_candidates(tenant, mock)
+      dismiss!(tenant, candidate)
+
+      # The `version: 2` traffic ages out; only `version: 3` is left, so the
+      # field is not volatile and its new value is a new answer.
+      delete_exchange!(first)
+
+      create_exchange(tenant, %{
+        response_text_body: ~s({"name":"Alice","version":3}),
+        requested_at: DateTime.utc_now()
+      })
+
+      assert {:ok, %{candidates_created: 1}} = check(tenant, mock)
+    end
+
+    test "a mock near its pending cap still judges volatility on a full sample",
+         %{tenant: tenant} do
+      mock = create_mock_test(tenant, %{response_text_body: ~s({"name":"Alice","ts":1})})
+
+      # Nine pending candidates leave one slot: the sample used to shrink to
+      # one exchange, too few to call `ts` volatile, so each new timestamp
+      # brought the dismissed change straight back.
+      for _ <- 1..9, do: insert_pending_candidate!(tenant, mock)
+
+      for ts <- [2, 3] do
+        create_exchange(tenant, %{
+          response_text_body: ~s({"name":"Bob","ts":#{ts}}),
+          requested_at: DateTime.utc_now()
+        })
+      end
+
+      assert {:ok, %{candidates_created: 1}} = check(tenant, mock)
+
+      [candidate] =
+        tenant
+        |> pending_candidates(mock)
+        |> Enum.filter(&(&1.diff_summary["fingerprint"] != nil))
+
+      dismiss!(tenant, candidate)
+
+      create_exchange(tenant, %{
+        response_text_body: ~s({"name":"Bob","ts":4}),
+        requested_at: DateTime.utc_now()
+      })
+
+      assert {:ok, %{candidates_created: 0, hidden_by_dismissal: hidden}} = check(tenant, mock)
+      assert hidden >= 1
+    end
+
+    test "a change touching something new is offered again", %{tenant: tenant} do
+      mock = create_mock_test(tenant, %{response_text_body: ~s({"name":"Alice","version":1})})
+
+      create_exchange(tenant, %{
+        response_text_body: ~s({"name":"Bob","version":1}),
+        requested_at: DateTime.utc_now()
+      })
+
+      assert {:ok, %{candidates_created: 1}} = run_check(tenant, mock)
+      [candidate] = pending_candidates(tenant, mock)
+      dismiss!(tenant, candidate)
+
+      create_exchange(tenant, %{
+        response_text_body: ~s({"name":"Bob","version":1,"extra":true}),
+        requested_at: DateTime.utc_now()
+      })
+
+      assert {:ok, %{candidates_created: 1}} = run_check(tenant, mock)
+      assert [_] = pending_candidates(tenant, mock)
+    end
+
+    test "editing the mock brings a dismissed change back", %{tenant: tenant} do
+      mock = create_mock_test(tenant, %{response_text_body: ~s({"name":"Alice","version":1})})
+      changed = ~s({"name":"Bob","version":1})
+
+      create_exchange(tenant, %{response_text_body: changed, requested_at: DateTime.utc_now()})
+      assert {:ok, %{candidates_created: 1}} = run_check(tenant, mock)
+      [candidate] = pending_candidates(tenant, mock)
+      dismiss!(tenant, candidate)
+
+      # Same JSON, different stored bytes: the dismissal was a decision about
+      # the mock as it was then.
+      {:ok, mock} =
+        Test.update(mock, %{response_text_body: ~s({"name": "Alice", "version": 1})},
+          tenant: tenant.id,
+          actor: ReactiveProxy.SystemActor.new()
+        )
+
+      create_exchange(tenant, %{response_text_body: changed, requested_at: DateTime.utc_now()})
+      assert {:ok, %{candidates_created: 1}} = run_check(tenant, mock)
+    end
+
+    test "a dismissal by the ignore-rule sweeper does not count", %{tenant: tenant} do
+      mock = create_mock_test(tenant, %{response_text_body: ~s({"name":"Alice","version":1})})
+      changed = ~s({"name":"Bob","version":1})
+
+      create_exchange(tenant, %{response_text_body: changed, requested_at: DateTime.utc_now()})
+      assert {:ok, %{candidates_created: 1}} = run_check(tenant, mock)
+      [candidate] = pending_candidates(tenant, mock)
+      dismiss!(tenant, candidate, CandidateSweeper.dismissed_reason())
+
+      create_exchange(tenant, %{response_text_body: changed, requested_at: DateTime.utc_now()})
+      assert {:ok, %{candidates_created: 1}} = run_check(tenant, mock)
+    end
+
+    test "a dismissed status finding returns once its share becomes the majority",
+         %{tenant: tenant} do
+      mock = create_mock_test(tenant, %{status_code: 200})
+
+      for _ <- 1..3, do: create_exchange(tenant, %{requested_at: DateTime.utc_now()})
+      create_exchange(tenant, %{status_code: 201, requested_at: DateTime.utc_now()})
+
+      # 1 of 4.
+      assert {:ok, %{candidates_created: 1}} = check(tenant, mock)
+      [finding] = pending_candidates(tenant, mock)
+      dismiss!(tenant, finding)
+
+      # 1 of 5: the same answer.
+      create_exchange(tenant, %{requested_at: DateTime.utc_now()})
+      assert {:ok, %{candidates_created: 0}} = check(tenant, mock)
+
+      # 6 of 10: the endpoint has moved, which is a different question.
+      for _ <- 1..5,
+          do: create_exchange(tenant, %{status_code: 201, requested_at: DateTime.utc_now()})
+
+      assert {:ok, %{candidates_created: 1}} = check(tenant, mock)
+
+      assert [%{diff_summary: %{"comparison" => "status_only"}}] =
+               pending_candidates(tenant, mock)
+    end
+
+    test "a dismissed status finding stays dismissed until a new status shows up",
+         %{tenant: tenant} do
+      mock = create_mock_test(tenant, %{status_code: 200})
+
+      create_exchange(tenant, %{status_code: 201, requested_at: DateTime.utc_now()})
+      assert {:ok, %{candidates_created: 1}} = run_check(tenant, mock)
+      [finding] = pending_candidates(tenant, mock)
+      assert finding.diff_summary["comparison"] == "status_only"
+      dismiss!(tenant, finding)
+
+      create_exchange(tenant, %{status_code: 201, requested_at: DateTime.utc_now()})
+      assert {:ok, %{candidates_created: 0}} = run_check(tenant, mock)
+      assert pending_candidates(tenant, mock) == []
+
+      create_exchange(tenant, %{status_code: 202, requested_at: DateTime.utc_now()})
+      assert {:ok, %{candidates_created: 1}} = run_check(tenant, mock)
+
+      assert [%{diff_summary: %{"comparison" => "status_only"}}] =
+               pending_candidates(tenant, mock)
+    end
+  end
+
+  describe "restoring a dismissal" do
+    alias ReactiveProxy.Testing.Review
+
+    setup %{tenant: tenant} do
+      user =
+        create_user(%{
+          email: "restore-#{System.unique_integer([:positive])}@test.com",
+          password: "Password123!",
+          password_confirmation: "Password123!",
+          current_tenant_id: tenant.id
+        })
+
+      {:ok, opts: [actor: user, tenant: tenant.id]}
+    end
+
+    defp dismissed_change(tenant, opts) do
+      mock = create_mock_test(tenant, %{response_text_body: ~s({"name":"Alice","version":1})})
+      changed = ~s({"name":"Bob","version":1})
+
+      create_exchange(tenant, %{response_text_body: changed, requested_at: DateTime.utc_now()})
+      {:ok, %{candidates_created: 1}} = check(tenant, mock)
+      [candidate] = pending_candidates(tenant, mock)
+      {:ok, _} = Review.dismiss_candidate(candidate.id, "User dismissed", opts)
+
+      {mock, candidate, changed}
+    end
+
+    test "lists the dismissals that hide changes, and restoring brings the change back",
+         %{tenant: tenant, opts: opts} do
+      {mock, candidate, changed} = dismissed_change(tenant, opts)
+
+      assert {:ok, [listed]} = Review.dismissed_candidates(mock.id, opts)
+      assert listed.id == candidate.id
+
+      create_exchange(tenant, %{response_text_body: changed, requested_at: DateTime.utc_now()})
+      assert {:ok, %{candidates_created: 0, hidden_by_dismissal: 1}} = check(tenant, mock)
+
+      assert {:ok, restored} = Review.restore_candidate(candidate.id, opts)
+      assert is_nil(restored.dismissed_at)
+      assert is_nil(restored.dismissed_reason)
+      assert [%{id: id}] = pending_candidates(tenant, mock)
+      assert id == candidate.id
+      assert {:ok, []} = Review.dismissed_candidates(mock.id, opts)
+
+      reloaded = Ash.get!(Test, mock.id, authorize?: false, tenant: tenant.id)
+      assert reloaded.update_available
+
+      # Dismissed again, the change is hidden again - and only once.
+      {:ok, _} = Review.dismiss_candidate(candidate.id, "User dismissed", opts)
+      assert {:ok, %{candidates_created: 0}} = check(tenant, mock)
+    end
+
+    test "dismissals against an earlier mock never crowd a current one out", %{
+      tenant: tenant,
+      opts: opts
+    } do
+      {mock, candidate, changed} = dismissed_change(tenant, opts)
+
+      # More newer dismissals against an older version of the mock than either
+      # reader's limit (200) takes.
+      stale = %{"kind" => "exchange", "mock" => "an-earlier-mock", "paths" => []}
+
+      Ash.bulk_create!(
+        for _ <- 1..201 do
+          %{
+            tenant_id: tenant.id,
+            test_id: mock.id,
+            exchange_id: Uniq.UUID.uuid7(),
+            similarity_score: 0.9,
+            diff_summary: %{"fingerprint" => stale},
+            detected_at: DateTime.utc_now()
+          }
+        end,
+        TestUpdateCandidate,
+        :create,
+        tenant: tenant.id,
+        authorize?: false,
+        return_records?: true
+      ).records
+      |> Enum.each(
+        &TestUpdateCandidate.dismiss_update!(&1, %{dismissed_reason: "User dismissed"},
+          tenant: tenant.id,
+          authorize?: false
+        )
+      )
+
+      assert {:ok, [listed]} = Review.dismissed_candidates(mock.id, opts)
+      assert listed.id == candidate.id
+
+      create_exchange(tenant, %{response_text_body: changed, requested_at: DateTime.utc_now()})
+      assert {:ok, %{candidates_created: 0, hidden_by_dismissal: 1}} = check(tenant, mock)
+    end
+
+    test "another tenant's admin cannot restore a dismissal, from either tenant",
+         %{tenant: tenant, opts: opts} do
+      {_mock, candidate, _changed} = dismissed_change(tenant, opts)
+
+      other_tenant = create_tenant()
+
+      outsider =
+        create_user(%{
+          email: "outsider-#{System.unique_integer([:positive])}@test.com",
+          password: "Password123!",
+          password_confirmation: "Password123!",
+          current_tenant_id: other_tenant.id
+        })
+
+      # `current_tenant_id` makes them an admin of the other tenant.
+      # In their own tenant the candidate does not exist; in the candidate's
+      # tenant they hold no membership. Listing is scoped the same way.
+      for tenant_id <- [other_tenant.id, tenant.id] do
+        ExUnit.CaptureLog.capture_log(fn ->
+          assert {:error, _} =
+                   Review.restore_candidate(candidate.id, actor: outsider, tenant: tenant_id)
+
+          refute match?(
+                   {:ok, [_ | _]},
+                   Review.dismissed_candidates(candidate.test_id,
+                     actor: outsider,
+                     tenant: tenant_id
+                   )
+                 )
+        end)
+      end
+
+      reloaded = Ash.get!(TestUpdateCandidate, candidate.id, authorize?: false, tenant: tenant.id)
+      refute is_nil(reloaded.dismissed_at)
+    end
+
+    test "a candidate ignore rules dismissed is not restored: the sweeper would dismiss it again",
+         %{tenant: tenant, opts: opts} do
+      mock = create_mock_test(tenant, %{response_text_body: ~s({"name":"Alice","version":1})})
+
+      create_exchange(tenant, %{
+        response_text_body: ~s({"name":"Bob","version":1}),
+        requested_at: DateTime.utc_now()
+      })
+
+      {:ok, %{candidates_created: 1}} = check(tenant, mock)
+      [candidate] = pending_candidates(tenant, mock)
+      dismiss!(tenant, candidate, CandidateSweeper.dismissed_reason())
+
+      ExUnit.CaptureLog.capture_log(fn ->
+        assert {:error, :covered_by_rules} = Review.restore_candidate(candidate.id, opts)
+      end)
+
+      reloaded = Ash.get!(TestUpdateCandidate, candidate.id, authorize?: false, tenant: tenant.id)
+      assert reloaded.dismissed_reason == CandidateSweeper.dismissed_reason()
+    end
+
+    test "a candidate that is not dismissed cannot be restored", %{tenant: tenant, opts: opts} do
+      {_mock, candidate, _changed} = dismissed_change(tenant, opts)
+
+      assert {:ok, _} = Review.restore_candidate(candidate.id, opts)
+      assert {:error, :not_dismissed} = Review.restore_candidate(candidate.id, opts)
+    end
+
+    test "dismissals against an earlier mock, or by the sweeper, are not listed",
+         %{tenant: tenant, opts: opts} do
+      {mock, _candidate, _changed} = dismissed_change(tenant, opts)
+
+      {:ok, mock} =
+        Test.update(mock, %{response_text_body: ~s({"name":"Alice","version":2})},
+          tenant: tenant.id,
+          actor: ReactiveProxy.SystemActor.new()
+        )
+
+      assert {:ok, []} = Review.dismissed_candidates(mock.id, opts)
+
+      other = create_mock_test(tenant, %{response_text_body: ~s({"name":"Alice","version":1})})
+
+      create_exchange(tenant, %{
+        response_text_body: ~s({"name":"Carol","version":1}),
+        requested_at: DateTime.utc_now()
+      })
+
+      {:ok, _} = check(tenant, other)
+
+      for c <- pending_candidates(tenant, other) do
+        TestUpdateCandidate.dismiss_update!(
+          c,
+          %{dismissed_reason: CandidateSweeper.dismissed_reason()},
+          tenant: tenant.id,
+          authorize?: false
+        )
+      end
+
+      assert {:ok, []} = Review.dismissed_candidates(other.id, opts)
     end
   end
 end

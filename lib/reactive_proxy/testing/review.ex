@@ -33,6 +33,8 @@ defmodule ReactiveProxy.Testing.Review do
   alias ReactiveProxy.Licensing
   alias ReactiveProxy.Proxy.HttpExchange
   alias ReactiveProxy.Proxy.TrafficQuery
+  alias ReactiveProxy.Testing.CandidateSweeper
+  alias ReactiveProxy.Testing.DismissedChanges
   alias ReactiveProxy.Testing.Errors.StaleTest
   alias ReactiveProxy.Testing.IgnoreRuleMatcher
   alias ReactiveProxy.Testing.Review.Assertions
@@ -594,6 +596,152 @@ defmodule ReactiveProxy.Testing.Review do
     with :ok <- licensed(opts, "dismiss_candidate #{candidate_id}"),
          {:ok, candidate} <- pending_candidate(candidate_id, opts) do
       settle_candidate(candidate, {:dismissed, reason}, opts)
+    end
+  end
+
+  @doc """
+  The test's dismissals that still hide changes from the staleness check:
+  dismissed by a person (not by the ignore-rule sweeper) against the mock as
+  it is now — a dismissal made before the mock was edited hides nothing.
+  Newest first.
+  """
+  @spec dismissed_candidates(String.t(), opts()) :: {:ok, [struct()]} | {:error, term()}
+  def dismissed_candidates(test_id, opts) do
+    swept = CandidateSweeper.dismissed_reason()
+
+    tenant_id = tenant(opts)
+
+    # Everything is filtered in the query, before the limit, so dismissals
+    # against earlier versions of the mock cannot push a current one out. The
+    # tenant is filtered here too, as `DismissedChanges.load/3` does, rather
+    # than only through Ash's multitenancy.
+    with {:ok, test} <- Ash.get(Test, test_id, ash_opts(opts)),
+         digest = DismissedChanges.mock_digest(test),
+         {:ok, candidates} <-
+           TestUpdateCandidate
+           |> Ash.Query.filter(
+             tenant_id == ^tenant_id and test_id == ^test_id and not is_nil(dismissed_at) and
+               is_nil(applied_at) and
+               (is_nil(dismissed_reason) or dismissed_reason != ^swept) and
+               fragment("(? -> 'fingerprint' ->> 'mock') = ?", diff_summary, ^digest)
+           )
+           |> Ash.Query.sort(dismissed_at: :desc)
+           |> Ash.Query.limit(DismissedChanges.load_limit())
+           |> Ash.read(ash_opts(opts)) do
+      {:ok, candidates}
+    else
+      {:error, error} ->
+        Logger.error(
+          "[Testing.Review] Failed to list dismissed candidates of test #{test_id}: " <>
+            inspect(error)
+        )
+
+        {:error, error}
+    end
+  end
+
+  @doc """
+  What an API caller is told about a dismissed candidate: what kind of change
+  it is and which parts of the response it touches, when and why it was
+  dismissed. No recorded value, so it needs no masking (the MCP tools and the
+  JSON:API share it).
+  """
+  @spec dismissed_view(struct()) :: map()
+  def dismissed_view(candidate) do
+    summary = candidate.diff_summary || %{}
+
+    %{
+      id: candidate.id,
+      test_id: candidate.test_id,
+      comparison:
+        case summary["comparison"] do
+          comparison when comparison in @drift_comparisons -> comparison
+          _ -> "update"
+        end,
+      changes:
+        [
+          if(present?(candidate.response_diff), do: "body"),
+          if(candidate.headers_diff not in [nil, %{}], do: "headers"),
+          if(candidate.status_code_changed, do: "status")
+        ]
+        |> Enum.reject(&is_nil/1),
+      detected_at: candidate.detected_at,
+      dismissed_at: candidate.dismissed_at,
+      dismissed_reason: candidate.dismissed_reason
+    }
+  end
+
+  defp present?(text), do: is_binary(text) and String.trim(text) != ""
+
+  @doc """
+  Takes a dismissal back: the candidate is pending again and the change it
+  shows is offered by later checks. A candidate that is not dismissed (never
+  was, or somebody restored it first) answers `{:error, :not_dismissed}`; one
+  that ignore rules dismissed answers `{:error, :covered_by_rules}`, since the
+  sweeper would dismiss it again on the next check.
+  """
+  @spec restore_candidate(String.t(), opts()) :: {:ok, struct()} | {:error, term()}
+  def restore_candidate(candidate_id, opts) do
+    with :ok <- licensed(opts, "restore_candidate #{candidate_id}"),
+         {:ok, candidate} <- fetch_candidate(candidate_id, opts),
+         :ok <- not_covered_by_rules(candidate),
+         {:ok, restored} <- restore_dismissed(candidate, opts) do
+      refresh_update_available(restored.test_id, opts)
+      decided(restored.test_id, "candidate:#{restored.id}", :restored, opts)
+      {:ok, restored}
+    end
+  end
+
+  # The sweeper dismissed it because ignore rules cover its whole change, and
+  # would dismiss it again on the next check: a restore that silently undoes
+  # itself. `dismissed_candidates/2` never lists these; the rule is what to
+  # change.
+  defp not_covered_by_rules(candidate) do
+    if candidate.dismissed_reason == CandidateSweeper.dismissed_reason() do
+      Logger.warning(
+        "[Testing.Review] Candidate #{candidate.id} was dismissed by ignore rules; " <>
+          "not restoring it"
+      )
+
+      {:error, :covered_by_rules}
+    else
+      :ok
+    end
+  end
+
+  defp fetch_candidate(candidate_id, opts) do
+    case Ash.get(TestUpdateCandidate, candidate_id, ash_opts(opts)) do
+      {:ok, %{} = candidate} ->
+        {:ok, candidate}
+
+      {:error, error} ->
+        Logger.error(
+          "[Testing.Review] Failed to load candidate #{candidate_id}: #{inspect(error)}"
+        )
+
+        {:error, error}
+    end
+  end
+
+  defp restore_dismissed(candidate, opts) do
+    case TestUpdateCandidate.restore_dismissed(candidate, ash_opts(opts)) do
+      {:ok, restored} ->
+        {:ok, restored}
+
+      {:error, error} ->
+        if stale_record?(error) do
+          Logger.warning(
+            "[Testing.Review] Candidate #{candidate.id} is not dismissed; nothing to restore"
+          )
+
+          {:error, :not_dismissed}
+        else
+          Logger.error(
+            "[Testing.Review] Failed to restore candidate #{candidate.id}: #{inspect(error)}"
+          )
+
+          {:error, error}
+        end
     end
   end
 

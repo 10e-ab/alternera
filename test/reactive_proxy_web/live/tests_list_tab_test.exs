@@ -2606,4 +2606,127 @@ defmodule ReactiveProxyWeb.TestsListTabTest do
       assert has_element?(view, "#diff-modal-edit-test")
     end
   end
+
+  describe "ignore path suggestions in the diff modal" do
+    # The "Ignore Path" input completes (SuggestInput hook, `data-suggestions`)
+    # from the compared bodies' JSON key-paths: changed ones first,
+    # already-ignored ones left out.
+    defp suggestion_candidate(tenant) do
+      test_record =
+        create_test_record(tenant, %{
+          update_available: true,
+          response_content_type: "application/json",
+          response_headers: %{"content-type" => "application/json"},
+          response_text_body:
+            ~s({"latitude":59.3,"longitude":18.0,"current":{"time":"10:00","temp":5}}),
+          ignored_diff_patterns: %{
+            "body" => %{"ignored_field_patterns" => [%{"path" => "$.current.temp"}]}
+          }
+        })
+
+      exchange =
+        ReactiveProxy.Proxy.HttpExchange
+        |> Ash.Changeset.for_create(:create, %{
+          tenant_id: tenant.id,
+          method: "GET",
+          url: "https://api.example.com/api/test",
+          status_code: 200,
+          request_headers: %{"host" => "api.example.com"},
+          response_headers: %{"content-type" => "application/json"},
+          response_text_body:
+            ~s({"latitude":59.3,"longitude":18.1,"current":{"time":"10:15","temp":6}}),
+          response_content_type: "application/json",
+          response_time_us: 1000,
+          client_ip: "127.0.0.1",
+          requested_at: DateTime.utc_now()
+        })
+        |> Ash.create!(authorize?: false, tenant: tenant.id)
+
+      candidate =
+        TestUpdateCandidate
+        |> Ash.Changeset.for_create(
+          :create,
+          %{
+            tenant_id: tenant.id,
+            test_id: test_record.id,
+            exchange_id: exchange.id,
+            similarity_score: 0.95,
+            diff_summary: %{"content_type" => "json"},
+            response_diff: "- {}\n+ {}",
+            headers_diff: %{},
+            status_code_changed: false,
+            detected_at: DateTime.utc_now()
+          },
+          authorize?: false
+        )
+        |> Ash.create!(authorize?: false, tenant: tenant.id)
+
+      {test_record, candidate}
+    end
+
+    # The list the SuggestInput hook reads off the input.
+    defp suggestions(view) do
+      view
+      |> element("#body-ignore-path-input")
+      |> render()
+      |> LazyHTML.from_fragment()
+      |> LazyHTML.attribute("data-suggestions")
+      |> case do
+        [json] -> Jason.decode!(json)
+        [] -> []
+      end
+    end
+
+    test "offers the changed paths first and leaves out ignored ones",
+         %{conn: conn, tenant: tenant} do
+      {test_record, candidate} = suggestion_candidate(tenant)
+      view = open_diff_modal(conn, test_record, candidate)
+
+      assert has_element?(view, ~s(#body-ignore-path-input[phx-hook="SuggestInput"]))
+      assert has_element?(view, "#body-ignore-path-input-suggestions")
+
+      # Changed paths, sorted, ahead of the unchanged ones.
+      assert ["$.current.time", "$.longitude" | rest] = suggestions(view)
+      assert "$.current" in rest
+      assert "$.latitude" in rest
+
+      # Already covered by the test's own rule.
+      refute "$.current.temp" in suggestions(view)
+    end
+
+    test "a path added through the form drops out of the suggestions",
+         %{conn: conn, tenant: tenant} do
+      {test_record, candidate} = suggestion_candidate(tenant)
+      view = open_diff_modal(conn, test_record, candidate)
+
+      assert "$.longitude" in suggestions(view)
+
+      view
+      |> form("#body-ignore-path-form", %{"path" => "$.longitude"})
+      |> render_submit()
+
+      reloaded = Ash.get!(Test, test_record.id, authorize?: false, tenant: tenant.id)
+
+      assert "$.longitude" in Enum.map(
+               get_in(reloaded.ignored_diff_patterns, ["body", "ignored_field_patterns"]),
+               & &1["path"]
+             )
+
+      refute "$.longitude" in suggestions(view)
+      assert "$.current.time" in suggestions(view)
+    end
+
+    test "a tenant-wide path is not offered either", %{conn: conn, tenant: tenant} do
+      {test_record, candidate} = suggestion_candidate(tenant)
+      view = open_diff_modal(conn, test_record, candidate)
+
+      view
+      |> form("#body-ignore-path-form", %{"path" => "$.current"})
+      |> render_submit(%{"scope" => "tenant"})
+
+      refute "$.current" in suggestions(view)
+      refute "$.current.time" in suggestions(view)
+      assert "$.longitude" in suggestions(view)
+    end
+  end
 end

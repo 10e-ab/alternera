@@ -97,6 +97,47 @@ paths as **likely volatile** in the review. It takes at least two live
 responses to the same request to call a field volatile; with one, nothing
 is flagged.
 
+A dismissal also covers later exchanges, for as long as the mock's
+response stays as it was. A change is not offered again when every field
+and header it touches was part of a change you dismissed and arrives at
+the same value; a volatile field only has to match by name. So a
+dismissed `version: 2` stays dismissed, `version: 3` comes back, and a
+timestamp that differs every time does not. A status or drift finding
+stays dismissed until a new status or path shows up, or until its share
+of the traffic grows by 25 percentage points or becomes the majority:
+"201 seen 1 of 60" and "201 seen 55 of 60" are different questions.
+Editing the mock's status, headers or body ends every dismissal. A check
+consults the 200 newest dismissals of the mock as it is now, so a very old
+one can come back once more than 200 newer ones exist. A check that hid
+something says so: **No updates found (2 already dismissed, not shown
+again)**. Candidates the sweeper dismissed because ignore rules
+cover them do not count; remove the rule and the change comes back.
+
+To see what a mock's dismissals are hiding, expand its row on the
+[tests list](tests.md#the-tests-list) and open **Dismissed changes**. It
+lists every dismissal that still hides a change, newest first, with when
+and why it was dismissed. **Restore** takes one back: the candidate is
+pending again, the mock shows **Updates Available**, and later checks
+offer that change again. A restore does not count against
+`staleness_max_pending_candidates`, so it can take a mock past the cap;
+checks then skip that mock until enough of its candidates are settled.
+
+An agent does the same with the [MCP tools](mcp.md)
+`list_dismissed_changes` and `restore_dismissed_change`, and a script with
+the JSON:API:
+
+- `GET /api/tenants/:tenant_id/test-update-candidates/dismissed/:test_id`
+  lists the dismissals that hide a change.
+- `POST /api/tenants/:tenant_id/test-update-candidates/:id/restore` takes
+  one back. It needs `test_admin` or `tenant_admin`, and answers 409
+  `not_dismissed` for a candidate that is not dismissed, and 409
+  `covered_by_rules` for one that ignore rules dismissed: those come back
+  only when the rule changes.
+
+Both answer with the kind of change, the parts it touches (`body`,
+`headers`, `status`) and when and why it was dismissed, never the
+recorded values.
+
 The status finding's "14 of 60" counts every similar exchange in the
 window, whichever status class it carried; only the ones in the mock's
 own class can ever become sources. Until the finding is answered, traffic
@@ -144,6 +185,10 @@ host and port with the same number of path segments, so a sub-resource
 such as `/person/1/addresses` matches nothing; the query string is not
 compared. Only a mock whose URL condition is a literal URL gets a
 template; a wildcard or regex URL feeds drift from gate failures alone.
+A mock with no URL condition is matched on its **Host** field and its
+path and port conditions instead: only traffic to that host and path is
+its endpoint. A mock with none of these has no endpoint to speak of and
+gets no drift finding.
 Traffic that matches the template but is not this mock's request —
 sibling ids, or exchanges that failed the relevance gate — feeds the
 **body drift** finding only. It is never offered as an update, however
@@ -175,7 +220,10 @@ automated scan runs at all, which is how findings normally arrive.
 The finding offers **Dismiss** and **Ignore this path** per path. Below
 the paths it shows one **Representative response** — the newest sample
 carrying the top added path — with that response's diff against the mock,
-a note saying which identity check it failed (a different URL on the same
+a **Same endpoint** line saying why the sample counts as this mock's
+traffic (its URL without the query, and whether it matched the mock's URL,
+the same URL shape, the mock's URL pattern, or its host and path), a note
+saying which identity check it failed (a different URL on the same
 template, unmet conditions, other query values, another request body),
 and, when the body is still available, **Update mock from this response**
 behind a confirmation, because the response answered a different request.
@@ -241,7 +289,9 @@ already answer it:
   ignores that path for the mock. Below them the mock's ignored paths sit
   as removable chips, the tenant's as read-only *all tests* chips, and a
   field takes a new path for **Ignore Path** or, for tenant admins,
-  **Ignore Path for all tests**. Which rule the path becomes depends on
+  **Ignore Path for all tests**. For JSON bodies the field completes as you
+  type, offering the key-paths of both bodies, changed ones first and
+  ignored ones left out. Which rule the path becomes depends on
   the mock's content type, not on how it is written: an XML mock stores it
   as an XML path, a `text/*` or JavaScript mock as `line:N` or otherwise a
   regex (**Invalid regex at position …** refuses a bad one), and every
@@ -260,8 +310,9 @@ The footer holds the two candidate-wide actions:
   differ or the content-type family changed — and for drift findings, so
   it can never write back a body the modal refused to look at.
 - **Dismiss** — settles the candidate with the reason "User dismissed".
-  The same exchange is never offered again; a later exchange with the
-  same diff can be.
+  Neither the same exchange nor a later one carrying the same change is
+  offered again (see above for what counts as the same change, and for
+  **Restore**).
 
 The section buttons never close the modal or settle the candidate by
 themselves. Once every section is accepted or covered the candidate

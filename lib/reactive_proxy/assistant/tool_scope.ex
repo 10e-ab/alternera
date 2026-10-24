@@ -161,6 +161,8 @@ defmodule ReactiveProxy.Assistant.ToolScope do
     :propose_review_verdict,
     :apply_review_verdict,
     :leave_review_session,
+    :list_dismissed_changes,
+    :restore_dismissed_change,
     :list_pipeline_versions,
     :list_test_versions,
     :list_settings_versions,
@@ -343,8 +345,10 @@ defmodule ReactiveProxy.Assistant.ToolScope do
     # a variable is read by live pipelines and auth profiles.
     :create_test,
     :update_test,
-    # A review verdict is the save: no draft, and a dismissal is final.
+    # A review verdict is the save: no draft, and a dismissal hides the
+    # change from later checks. Restoring one writes at once too.
     :apply_review_verdict,
+    :restore_dismissed_change,
     :create_variable,
     :update_variable,
     # The same, made from a recorded exchange: both create enabled records.

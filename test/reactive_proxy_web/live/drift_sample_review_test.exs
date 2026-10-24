@@ -122,6 +122,44 @@ defmodule ReactiveProxyWeb.DriftSampleReviewTest do
     assert html =~ "Update mock from this response"
   end
 
+  test "the modal says why the sample counts as this mock's endpoint",
+       %{conn: conn, tenant: tenant} do
+    {view, _html, _mock, _exchange, _finding} =
+      open_review(conn, tenant, %{
+        "representative_endpoint" => "http://localhost:8091/v1/forecast",
+        "representative_via" => "host_path",
+        "representative_reason" => "conditions"
+      })
+
+    assert has_element?(view, "#drift-match-explanation", "Same endpoint:")
+    assert has_element?(view, "#drift-match-explanation", "http://localhost:8091/v1/forecast")
+    assert has_element?(view, "#drift-match-explanation", "matches this mock's host and path")
+    assert has_element?(view, "#drift-match-explanation", "differs in: match conditions")
+    # A drift finding carries no pairing of its own.
+    refute has_element?(view, "#candidate-match-explanation")
+  end
+
+  test "an unknown via is left out of the endpoint line",
+       %{conn: conn, tenant: tenant} do
+    {view, _html, _mock, _exchange, _finding} =
+      open_review(conn, tenant, %{
+        "representative_endpoint" => "https://api.example.com/users/456",
+        "representative_via" => "something_new"
+      })
+
+    assert has_element?(view, "#drift-match-explanation", "https://api.example.com/users/456")
+    assert has_element?(view, "#drift-match-explanation", "differs in: URL")
+    refute has_element?(view, "#drift-match-explanation", "this mock's")
+  end
+
+  test "a finding recorded without the endpoint shows no endpoint line",
+       %{conn: conn, tenant: tenant} do
+    {view, _html, _mock, _exchange, finding} = open_review(conn, tenant)
+
+    assert has_element?(view, "#drift-review-#{finding.id}")
+    refute has_element?(view, "#drift-match-explanation")
+  end
+
   test "path counts are shown against the whole window when every sample carried the parent",
        %{conn: conn, tenant: tenant} do
     {_view, html, _mock, _exchange, _finding} = open_review(conn, tenant)

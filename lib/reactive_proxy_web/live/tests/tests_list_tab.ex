@@ -40,6 +40,7 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
   alias ReactiveProxyWeb.Live.Shared.ViewerModalParam
   alias ReactiveProxyWeb.PipelinesLive.EditingPresence
   alias ReactiveProxyWeb.Tests.AssertionHelpers
+  alias ReactiveProxyWeb.Tests.BodyPathSuggestions
   alias ReactiveProxyWeb.TestWriteAccess
 
   import ReactiveProxyWeb.Components.ReactiveExpandableTree
@@ -75,6 +76,9 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
      |> assign(:expanded_rows, MapSet.new())
      |> assign(:expanded_sections, %{})
      |> assign(:test_executions, %{})
+     # Opened "Dismissed changes" sections, by test id: `{:ok, candidates}`
+     # or `:error`. Loaded on open, dropped on close and on row collapse.
+     |> assign(:dismissed_changes, %{})
      |> assign(:current_page, 1)
      |> assign(:per_page, @page_size)
      |> assign(:total_pages, 0)
@@ -1428,6 +1432,7 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
         # Clean up test_executions to free memory when collapsing
         socket
         |> assign(:test_executions, Map.delete(test_executions, test_id))
+        |> assign(:dismissed_changes, Map.delete(socket.assigns.dismissed_changes, test_id))
         |> force_restream_test(test_id)
       end
 
@@ -1462,6 +1467,7 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
       socket
       |> assign(:expanded_rows, expanded_rows)
       |> assign(:test_executions, test_executions)
+      |> assign(:dismissed_changes, Map.delete(socket.assigns.dismissed_changes, test_id))
       |> force_restream_test(test_id)
 
     {:noreply, socket}
@@ -1477,6 +1483,7 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
       socket
       |> assign(:expanded_rows, expanded_rows)
       |> assign(:test_executions, test_executions)
+      |> assign(:dismissed_changes, Map.delete(socket.assigns.dismissed_changes, test_id))
       |> force_restream_test(test_id)
 
     {:noreply, socket}
@@ -1504,6 +1511,55 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
     socket = force_restream_test(socket, test_id)
 
     {:noreply, socket}
+  end
+
+  defp do_handle_event("toggle_dismissed_changes", %{"test-id" => test_id}, socket) do
+    socket =
+      if Map.has_key?(socket.assigns.dismissed_changes, test_id) do
+        assign(socket, :dismissed_changes, Map.delete(socket.assigns.dismissed_changes, test_id))
+      else
+        load_dismissed_changes(socket, test_id)
+      end
+
+    {:noreply, force_restream_test(socket, test_id)}
+  end
+
+  # Takes a dismissal back (`Review.restore_candidate/2`): the candidate is
+  # pending again, so the row is restreamed to show it among the updates and
+  # the opened list is re-read without it. The decision is broadcast too and
+  # arrives through `handle_review_decided/2`.
+  defp do_handle_event(
+         "restore_dismissed",
+         %{"candidate-id" => candidate_id, "test-id" => test_id},
+         socket
+       ) do
+    if staleness_blocked?("restore_dismissed (candidate_id=#{candidate_id})") do
+      send(self(), {:tests_list_tab_notify, :error, "Test staleness updates are not available"})
+      {:noreply, socket}
+    else
+      case Review.restore_candidate(candidate_id, review_opts(socket)) do
+        {:ok, _restored} ->
+          send(self(), {:tests_list_tab_notify, :success, "Dismissed change restored"})
+          {:noreply, refresh_after_restore(socket, test_id)}
+
+        {:error, :not_dismissed} ->
+          Logger.warning(
+            "[TestsListTab] Restore of candidate #{candidate_id} refused: not dismissed"
+          )
+
+          send(self(), {:tests_list_tab_notify, :info, "That change was already restored"})
+          {:noreply, refresh_after_restore(socket, test_id)}
+
+        {:error, error} ->
+          Logger.error(
+            "[TestsListTab] Failed to restore dismissed candidate #{candidate_id}: " <>
+              inspect(error)
+          )
+
+          send(self(), {:tests_list_tab_notify, :error, "Failed to restore the dismissed change"})
+          {:noreply, socket}
+      end
+    end
   end
 
   defp do_handle_event("refresh_executions", %{"test-id" => test_id}, socket) do
@@ -3268,6 +3324,41 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
     |> assign(:diff_candidate, settled)
   end
 
+  # Reads the mock's dismissals that still hide a change into the opened
+  # section. A failed read shows as such in the section (and is logged by
+  # `Review.dismissed_candidates/2`).
+  defp load_dismissed_changes(socket, test_id) do
+    entry =
+      case Review.dismissed_candidates(test_id, review_opts(socket)) do
+        {:ok, candidates} ->
+          {:ok, candidates}
+
+        {:error, error} ->
+          Logger.error(
+            "[TestsListTab] Failed to load dismissed changes of test #{test_id}: " <>
+              inspect(error)
+          )
+
+          :error
+      end
+
+    assign(socket, :dismissed_changes, Map.put(socket.assigns.dismissed_changes, test_id, entry))
+  end
+
+  # Re-reads an opened dismissed list (after a restore, or a decision on the
+  # test made anywhere); a closed one stays closed and unread.
+  defp refresh_dismissed_changes(socket, test_id) do
+    if Map.has_key?(socket.assigns.dismissed_changes, test_id),
+      do: load_dismissed_changes(socket, test_id),
+      else: socket
+  end
+
+  defp refresh_after_restore(socket, test_id) do
+    socket
+    |> refresh_dismissed_changes(test_id)
+    |> force_restream_test(test_id)
+  end
+
   # Predicate form so the staleness handlers keep their deny branch first
   # without a negated if-else condition.
   defp staleness_blocked?(context) do
@@ -4344,6 +4435,7 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
   attr :node_bulk_running, :any, default: MapSet.new()
   attr :expanded_sections, :map, default: %{}
   attr :test_executions, :map, default: %{}
+  attr :dismissed_changes, :map, default: %{}
   attr :timezone, :string, default: "UTC"
   attr :masking_scope, :any, default: nil
   attr :test_drafts, :map, default: %{}
@@ -4360,6 +4452,7 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
           @staleness_checking,
           @expanded_sections,
           @test_executions,
+          @dismissed_changes,
           @change_marks
         )
       }
@@ -4388,6 +4481,7 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
          staleness_checking,
          expanded_sections,
          test_executions,
+         dismissed_changes,
          change_marks
        ) do
     ReactiveExpandableTree.entries(
@@ -4402,6 +4496,7 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
           staleness_checking?: MapSet.member?(staleness_checking, test.id),
           expanded_sections: if(expanded?, do: Map.take(expanded_sections, [test.id]), else: %{}),
           test_executions: if(expanded?, do: Map.take(test_executions, [test.id]), else: %{}),
+          dismissed: if(expanded?, do: Map.get(dismissed_changes, to_string(test.id))),
           # The live list's mark (spec 061): in the leaf's own state, not the
           # shared ctx, so a mark re-sends only its leaf.
           change_mark: change_marks[to_string(test.id)]
@@ -4772,6 +4867,7 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
         myself={@ctx.myself}
         expanded_sections={@state.expanded_sections}
         test_executions={@state.test_executions}
+        dismissed={@state.dismissed}
         timezone={@ctx.timezone}
         scenarios_enabled={@ctx.scenarios_enabled}
         masking_scope={Map.get(@ctx, :masking_scope)}
@@ -4819,6 +4915,7 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
   attr :timezone, :string, default: "UTC"
   attr :scenarios_enabled, :boolean, default: false
   attr :masking_scope, :any, default: nil
+  attr :dismissed, :any, default: nil
 
   def tree_test_details(assigns) do
     ~H"""
@@ -4877,14 +4974,7 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
                     </span>
                   <% else %>
                     <span class="text-gray-600 dark:text-gray-300">
-                      <% changes =
-                        [
-                          if(has_diff_changes?(candidate.response_diff), do: "Body"),
-                          if(candidate.headers_diff != %{}, do: "Headers"),
-                          if(candidate.status_code_changed, do: "Status")
-                        ]
-                        |> Enum.reject(&is_nil/1)
-                        |> Enum.join(", ") %> Changes: {changes}
+                      {candidate_change_label(candidate)}
                     </span>
                   <% end %>
                   <button
@@ -4903,6 +4993,13 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
           </div>
         <% end %>
       <% end %>
+
+      <.dismissed_changes_section
+        test={@test}
+        myself={@myself}
+        dismissed={@dismissed}
+        timezone={@timezone}
+      />
 
       <%!-- Recent Executions Section --%>
       <div>
@@ -4994,6 +5091,112 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
     """
   end
 
+  @doc false
+  # What a candidate's row says changed: the drift label for a drift finding,
+  # otherwise the parts of the response that differ. Shared by the pending
+  # and the dismissed lists so both name a change the same way.
+  def candidate_change_label(candidate) do
+    if drift_finding?(candidate) do
+      drift_row_label(candidate.diff_summary)
+    else
+      changes =
+        [
+          if(has_diff_changes?(candidate.response_diff), do: "Body"),
+          if(candidate.headers_diff not in [nil, %{}], do: "Headers"),
+          if(candidate.status_code_changed, do: "Status")
+        ]
+        |> Enum.reject(&is_nil/1)
+        |> Enum.join(", ")
+
+      "Changes: #{changes}"
+    end
+  end
+
+  attr :test, :any, required: true
+  attr :myself, :any, required: true
+  # nil while closed; `{:ok, candidates}` or `:error` once opened.
+  attr :dismissed, :any, default: nil
+  attr :timezone, :string, default: "UTC"
+
+  @doc false
+  # A mock's dismissals that still hide a change (`Review.dismissed_candidates/2`),
+  # each with a Restore. Read only when the person opens it: the rows render
+  # inside the tests stream, and a query per row would run on every insert.
+  # No icons here, so the stream carve-out for `<.icon>` does not come up.
+  def dismissed_changes_section(assigns) do
+    ~H"""
+    <div :if={@test.type == :mock} id={"dismissed-changes-#{@test.id}"} class="text-xs">
+      <button
+        type="button"
+        data-no-expand
+        id={"dismissed-changes-toggle-#{@test.id}"}
+        phx-click="toggle_dismissed_changes"
+        phx-target={@myself}
+        phx-value-test-id={@test.id}
+        aria-expanded={to_string(@dismissed != nil)}
+        class="text-gray-500 hover:text-gray-700 hover:underline dark:text-gray-400 dark:hover:text-gray-200"
+      >
+        {if(@dismissed, do: "Hide dismissed changes", else: "Dismissed changes")}<span
+          :if={match?({:ok, _}, @dismissed)}
+          id={"dismissed-changes-count-#{@test.id}"}
+        > ({length(elem(@dismissed, 1))})</span>
+      </button>
+      <%= case @dismissed do %>
+        <% nil -> %>
+        <% :error -> %>
+          <p
+            id={"dismissed-changes-error-#{@test.id}"}
+            class="mt-1 text-red-600 dark:text-red-400"
+          >
+            Could not load the dismissed changes.
+          </p>
+        <% {:ok, []} -> %>
+          <p
+            id={"dismissed-changes-empty-#{@test.id}"}
+            class="mt-1 text-gray-500 dark:text-gray-400"
+          >
+            No dismissed changes hide anything for this mock.
+          </p>
+        <% {:ok, candidates} -> %>
+          <ul
+            id={"dismissed-changes-list-#{@test.id}"}
+            class="mt-1 bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded p-2 space-y-2"
+          >
+            <li
+              :for={candidate <- candidates}
+              id={"dismissed-change-#{candidate.id}"}
+              class="flex items-center justify-between gap-2"
+            >
+              <div class="min-w-0">
+                <div class="text-sm text-gray-600 dark:text-gray-300 truncate">
+                  {candidate_change_label(candidate)}
+                </div>
+                <div class="text-gray-500 dark:text-gray-400">
+                  Dismissed {if(candidate.dismissed_at,
+                    do: format_datetime(candidate.dismissed_at, @timezone),
+                    else: "at an unknown time"
+                  )}<span :if={candidate.dismissed_reason}> · {candidate.dismissed_reason}</span>
+                </div>
+              </div>
+              <button
+                type="button"
+                data-no-expand
+                id={"restore-dismissed-#{candidate.id}"}
+                phx-click="restore_dismissed"
+                phx-target={@myself}
+                phx-value-candidate-id={candidate.id}
+                phx-value-test-id={@test.id}
+                class="flex-shrink-0 px-2 py-1 text-xs border border-gray-300 dark:border-gray-600 rounded text-gray-700 dark:text-gray-200 hover:bg-gray-50 dark:hover:bg-gray-700"
+              >
+                Restore
+              </button>
+            </li>
+          </ul>
+      <% end %>
+    </div>
+    """
+  end
+
   # Deduplicates pending update candidates by diff_summary, keeping the most recent one.
   # Multiple exchanges can produce identical diffs; users only need to see one entry per unique diff.
   def dedup_pending_candidates(candidates) do
@@ -5039,7 +5242,8 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
       response_diff: nil,
       headers_diff: %{},
       diff_summary: candidate.diff_summary,
-      skipped_comparison: nil
+      skipped_comparison: nil,
+      body_path_suggestions: []
     }
   end
 
@@ -5056,7 +5260,8 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
            tenant: tenant_id
          ) do
       {:ok, exchange} ->
-        ResponseDiffer.generate_diff(test, exchange, rules)
+        view = ResponseDiffer.generate_diff(test, exchange, rules)
+        Map.put(view, :body_path_suggestions, body_path_suggestions(view, test, exchange, rules))
 
       {:error, reason} ->
         Logger.warning(
@@ -5064,7 +5269,7 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
             "falling back to the stored diff: #{inspect(reason)}"
         )
 
-        %{
+        view = %{
           status_code_changed: candidate.status_code_changed,
           status_code_old: test.status_code,
           status_code_new: nil,
@@ -5073,8 +5278,21 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
           diff_summary: candidate.diff_summary || %{},
           skipped_comparison: nil
         }
+
+        Map.put(view, :body_path_suggestions, body_path_suggestions(view, test, nil, rules))
     end
   end
+
+  # Completions for the Body Changed section's "Ignore Path" input, computed
+  # here - once per (re)build, which every rule change triggers - so a path
+  # just ignored drops out, and nothing is recomputed per render or keystroke.
+  # Only when the body section is shown at all (a body was compared).
+  defp body_path_suggestions(%{response_diff: diff}, test, exchange, rules)
+       when is_binary(diff) and diff != "" do
+    BodyPathSuggestions.suggest(test, exchange, rules)
+  end
+
+  defp body_path_suggestions(_view, _test, _exchange, _rules), do: []
 
   @doc """
   State of each reviewable section: `:none` (nothing differs), `:ignored`
@@ -5864,7 +6082,10 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
   # settled candidate leaves this view's queue; the item on screen is
   # re-read when the decision moved it.
   defp handle_review_decided(socket, %{test_id: test_id, item: item} = event) do
-    socket = restream_decided_test(socket, to_string(test_id))
+    socket =
+      socket
+      |> refresh_dismissed_changes(to_string(test_id))
+      |> restream_decided_test(to_string(test_id))
 
     case item do
       "candidate:" <> candidate_id ->
@@ -6037,6 +6258,9 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
 
   defp outside_decision_text(%{verdict: :dismissed} = event),
     do: "Dismissed by #{Map.get(event, :by)}"
+
+  defp outside_decision_text(%{verdict: :restored} = event),
+    do: "Restored by #{Map.get(event, :by)}"
 
   defp outside_decision_text(event), do: "Updated by #{Map.get(event, :by)}"
 
@@ -7156,22 +7380,64 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
     end
   end
 
+  # The `SimilarityMatcher` drift-pool reasons, each as {what differs from
+  # this mock's identity, the sentence the sample caveat uses}. One table so
+  # the "differs in" line and the caveat cannot drift apart.
+  @drift_reasons %{
+    "template_only" => {"URL", "a different URL matching the same endpoint template"},
+    "conditions" =>
+      {"match conditions", "a request that does not satisfy this mock's match conditions"},
+    "query_values" =>
+      {"query parameter values", "a request with different query parameter values"},
+    "body" => {"request body", "a request with a different request body"},
+    "unknown_body" =>
+      {"request body (could not be read)",
+       "a request whose body could not be read for comparison"}
+  }
+
   @doc false
   # Plain-English rendering of the relevance-gate reason recorded on the
-  # finding. These are the `SimilarityMatcher` drift-pool reasons.
-  def drift_reason_label("template_only"),
-    do: "a different URL matching the same endpoint template"
+  # finding.
+  def drift_reason_label(reason) do
+    case Map.fetch(@drift_reasons, reason) do
+      {:ok, {_differs_in, label}} -> label
+      :error -> "a request that did not match this mock's identity"
+    end
+  end
 
-  def drift_reason_label("conditions"),
-    do: "a request that does not satisfy this mock's match conditions"
+  @doc false
+  # The same reason as the part of the identity that differs, for the
+  # "Same endpoint" line; nil for a reason this table does not know.
+  def drift_reason_differs_in(reason) do
+    case Map.fetch(@drift_reasons, reason) do
+      {:ok, {differs_in, _label}} -> differs_in
+      :error -> nil
+    end
+  end
 
-  def drift_reason_label("query_values"), do: "a request with different query parameter values"
-  def drift_reason_label("body"), do: "a request with a different request body"
+  @doc false
+  # Why the drift finding's representative sample counts as this mock's
+  # endpoint, as the staleness run recorded it. Read off the candidate like
+  # `candidate_match/1`. nil for findings recorded before the endpoint was
+  # stored, so the line is hidden rather than half-empty.
+  def drift_match(%{diff_summary: %{"representative_endpoint" => endpoint} = summary})
+      when is_binary(endpoint) and endpoint != "" do
+    %{
+      endpoint: endpoint,
+      via: drift_via_label(Map.get(summary, "representative_via")),
+      differs_in: drift_reason_differs_in(Map.get(summary, "representative_reason"))
+    }
+  end
 
-  def drift_reason_label("unknown_body"),
-    do: "a request whose body could not be read for comparison"
+  def drift_match(_), do: nil
 
-  def drift_reason_label(_), do: "a request that did not match this mock's identity"
+  @doc false
+  # How the sample joined this endpoint's traffic (`representative_via`).
+  def drift_via_label("url"), do: "has this mock's exact URL"
+  def drift_via_label("url_template"), do: "same URL shape as this mock's URL"
+  def drift_via_label("url_condition"), do: "matches this mock's URL pattern"
+  def drift_via_label("host_path"), do: "matches this mock's host and path"
+  def drift_via_label(_), do: nil
 
   @doc false
   # Added/removed paths off a drift summary, most frequent first, as

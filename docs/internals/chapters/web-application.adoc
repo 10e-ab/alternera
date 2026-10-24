@@ -631,7 +631,7 @@ its position in this tab's queue, `here` or `elsewhere`; a click sends
 assistant's page context. A proposal's **Take** dispatches to the event of the modal's
 own button, so it runs the same path as a click.
 
-*Agents.* `Mcp.ReviewTools` puts eight tools on top:
+*Agents.* `Mcp.ReviewTools` puts ten tools on top:
 `list_review_items` (pending candidates and failing tests, 200 of each at
 most, with `claimed_by` from `Review.Sessions.claims`; no session
 needed), `join_review_session`, `get_review_changes`,
@@ -639,8 +639,15 @@ needed), `join_review_session`, `get_review_changes`,
 diffs or the latest failing execution's assertions, masked with
 `TestDisplayMasking` for a masked caller, whose `diff_summary` is cut to a
 whitelist of keys), `propose_review_verdict`, `apply_review_verdict`
-(behind a card for the assistant, <<assistant>>) and
-`leave_review_session`. The token is URL-safe Base64 of
+(behind a card for the assistant, <<assistant>>),
+`leave_review_session`, and two that need no session:
+`list_dismissed_changes` (a mock's dismissals that still hide a change,
+from `Review.dismissed_candidates/2`) and `restore_dismissed_change`
+(`Review.restore_candidate/2`; `test_admin` or `tenant_admin`, behind a
+card for the assistant). Both answer with `Review.dismissed_view/1`, which
+carries no recorded value, so neither masks. The same pair is on the
+JSON:API as the `list_dismissed` and `restore` generic actions of
+`TestUpdateCandidate`, the only routes that resource has. The token is URL-safe Base64 of
 `tenant_id|review|client_id`, checked like the editing token
 (`Session.held_by?/3`). Lease clients renew a five-minute lease with every
 call and count against 20 calls a second, as in an editing session.
