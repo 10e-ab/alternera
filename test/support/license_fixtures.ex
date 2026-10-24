@@ -58,7 +58,9 @@ defmodule ReactiveProxy.LicenseFixtures do
 
   @doc """
   Suspends `Licensing.Loader` until the test exits. Its periodic reload
-  (`Loader.reload_interval_ms/0`, a minute) re-reads the store, empty in a
+  (`Loader.reload_interval_ms/0`, set to a day in `config/test.exs` so it
+  does not fire mid-suite, but a minute anywhere a test env overrides it)
+  re-reads the store, empty in a
   test, and activates that, dropping a key the test loaded with
   `Licensing.activate/1` between the load and the assertion. Call it
   before loading a key; the resume runs after the test's own `on_exit`

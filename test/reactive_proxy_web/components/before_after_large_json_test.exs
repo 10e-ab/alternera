@@ -37,13 +37,29 @@ defmodule ReactiveProxyWeb.Components.BeforeAfterLargeJsonTest do
     after_body = body([%{"id" => 1, "name" => "Renamed", "notes" => "n"} | tl(list)])
     assert byte_size(before) > 262_144
 
-    {us, doc} = :timer.tc(fn -> render(before, after_body) end)
+    doc = render(before, after_body)
     diff = doc |> LazyHTML.query("#body-diff") |> LazyHTML.text()
 
     assert diff =~ "Renamed"
     assert doc |> LazyHTML.query("#body-diff-prefix") |> LazyHTML.text() =~ "first 4999 lines"
-    # Decoding and re-encoding both bodies took ~400 ms; the prefix far less.
-    assert us < 400_000
+  end
+
+  # Decoding and re-encoding both bodies took ~400 ms, which is why only a
+  # prefix is formatted. This used to be a wall-clock bound, which a loaded
+  # CI runner broke while the code was fine (447 ms there against ~30 ms
+  # locally); a tail that is not JSON proves the same thing on any machine,
+  # because only a whole-body decode would ever read it.
+  test "the diff never decodes the whole body: a tail that is not JSON does not matter" do
+    list = items(3000)
+    tail = ~s(,"cut off mid-record)
+    before = body(list) <> tail
+    after_body = body([%{"id" => 1, "name" => "Renamed", "notes" => "n"} | tl(list)]) <> tail
+    assert {:error, _} = Jason.decode(before)
+
+    doc = render(before, after_body)
+
+    assert doc |> LazyHTML.query("#body-diff") |> LazyHTML.text() =~ "Renamed"
+    assert doc |> LazyHTML.query("#body-diff-prefix") |> LazyHTML.text() =~ "first 4999 lines"
   end
 
   test "the full-body panes show the start pretty-printed, in the body's own key order" do

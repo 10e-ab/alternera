@@ -76,6 +76,16 @@ config :reactive_proxy, ReactiveProxy.Proxy.WebSocketSessionStatsSweeper,
 # EndpointCertificateProvisioner tests call it directly instead.
 config :reactive_proxy, :secure_ingress, provision_endpoint_cert: false
 
+# `Licensing.Loader`'s periodic reload re-reads a store that is empty in a
+# test, and nothing tests it through the timer. Left at a minute it fired
+# during the suite: a reload landing in a database checkout whose owner (a
+# test that just ended) had exited killed the loader, and the restarted
+# loader then spent up to 30 s in `init/1` retrying its boot read with no
+# checkout, where `:sys.suspend/1` cannot reach it - so
+# `LicenseFixtures.pause_loader/1` raised "could not be suspended" on CI.
+# A day is longer than any test run.
+config :reactive_proxy, :license_reload_interval_ms, :timer.hours(24)
+
 # Lets tests scope :features / :pro overrides to their own process tree
 # (`Licensing.put_test_override/2`) instead of mutating the global app env,
 # so feature-gate tests can run `async: true`. Compiled out in every other env.
