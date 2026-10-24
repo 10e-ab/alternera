@@ -1,3 +1,17 @@
+// The browser fires a click after the mouseup that ends a drag, on the handle
+// or the header around it, and the header's phx-click would sort the column.
+// LiveView listens for clicks on window in the bubble phase, so a capturing
+// window listener sees the click first and stops it. Dropped on the next tick
+// in case no click follows (released outside the window or off the header).
+function swallowNextClick() {
+  const swallow = (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+  };
+  window.addEventListener('click', swallow, { capture: true, once: true });
+  setTimeout(() => window.removeEventListener('click', swallow, { capture: true }), 0);
+}
+
 /**
  * ResizableTable hook for drag-to-resize table columns
  *
@@ -177,6 +191,7 @@ const ResizableTable = {
 
     document.removeEventListener('mousemove', this.boundMouseMove);
     document.removeEventListener('mouseup', this.boundMouseUp);
+    swallowNextClick();
 
     this.resizing = null;
   },
