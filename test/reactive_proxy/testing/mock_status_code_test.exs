@@ -341,6 +341,42 @@ defmodule ReactiveProxy.Testing.MockStatusCodeTest do
     end
   end
 
+  # The preview reads the write as each mode makes it, against a mock stored
+  # with a 101 before the check: the same writes `Validations.StatusCode`
+  # refuses at apply time.
+  describe "the importer, over a stored 1xx mock" do
+    setup %{tenant: tenant} do
+      {:ok, test} = create_test(tenant, %{name: "Old handshake"})
+      old = store_status(test, 101, false)
+
+      %{old: old, export: Exporter.export_test(old)}
+    end
+
+    defp preview_errors(document, tenant, mode) do
+      {:ok, preview} = Importer.validate(Exporter.to_yaml(document), tenant.id, mode: mode)
+      Enum.filter(preview.errors, &(&1 =~ "not a final status"))
+    end
+
+    test "Create only skips it, whatever the file says", %{export: export, tenant: tenant} do
+      document = export |> put_in(["response", "status_code"], 102) |> Map.put("enabled", true)
+      assert preview_errors(document, tenant, :create_only) == []
+    end
+
+    test "re-importing it unchanged and disabled is not refused", %{
+      export: export,
+      tenant: tenant
+    } do
+      assert preview_errors(export, tenant, :update_existing) == []
+      assert preview_errors(export, tenant, :overwrite_all) == []
+    end
+
+    test "an import that enables it is refused", %{export: export, tenant: tenant} do
+      assert [_] = preview_errors(Map.put(export, "enabled", true), tenant, :update_existing)
+      # Overwrite fills an unstated `enabled` with true.
+      assert [_] = preview_errors(Map.delete(export, "enabled"), tenant, :overwrite_all)
+    end
+  end
+
   describe "the migration" do
     test "disables enabled mocks with a non-final status, leaving the rest", %{tenant: tenant} do
       {:ok, bad} = create_test(tenant, %{name: "bad"})
