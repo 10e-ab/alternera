@@ -429,6 +429,57 @@ defmodule ReactiveProxy.Testing.MockScriptTest do
     end
   end
 
+  describe "req.body" do
+    @echo ~s|if req.body == nil then return "unread" end return "got:" .. req.body|
+
+    test "whether the script reads it is baked into the compiled map", %{tenant: tenant} do
+      reads = compiled_mock(tenant, %{"response_script" => @echo})
+      assert reads.response_script_reads_body
+      assert MockScript.reads_request_body?(reads)
+
+      other = compiled_mock(tenant, %{"response_script" => "return req.path"})
+      refute other.response_script_reads_body
+      refute MockScript.reads_request_body?(other)
+    end
+
+    test "a test without the baked flag is analysed" do
+      assert MockScript.reads_request_body?(%{response_script: @echo})
+      refute MockScript.reads_request_body?(%{response_script: "return res.body"})
+      refute MockScript.reads_request_body?(%{response_script: "  "})
+      refute MockScript.reads_request_body?(%{})
+
+      # `req` handed on where the analysis cannot follow counts as a read.
+      assert MockScript.reads_request_body?(%{response_script: "local r = req\nreturn r[1]"})
+    end
+
+    test "the body the codec read is the script's", %{tenant: tenant} do
+      response =
+        tenant
+        |> compiled_mock(%{"response_script" => @echo})
+        |> serve(tenant, %{method: "POST", body: ~s({"a":1}), has_body: true})
+
+      assert response.body == ~s(got:{"a":1})
+      refute Map.has_key?(response.metadata, :response_script_request_body)
+    end
+
+    test "a request without a body has the empty string", %{tenant: tenant} do
+      # Matched with body conditions failing, as a tenant without body
+      # matching matches every request, but its head declares no body.
+      request = %{body: "", has_body: false, body_match: :unavailable}
+      response = tenant |> compiled_mock(%{"response_script" => @echo}) |> serve(tenant, request)
+
+      assert response.body == "got:"
+    end
+
+    test "a body the codec did not read is nil, and the metadata says so", %{tenant: tenant} do
+      request = %{method: "POST", body: "", has_body: true, body_match: :unavailable}
+      response = tenant |> compiled_mock(%{"response_script" => @echo}) |> serve(tenant, request)
+
+      assert response.body == "unread"
+      assert response.metadata.response_script_request_body == :unread
+    end
+  end
+
   test "scripted?/1 ignores a blank script" do
     refute MockScript.scripted?(%{response_script: "  \n"})
     refute MockScript.scripted?(%{})

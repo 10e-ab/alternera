@@ -166,8 +166,15 @@ The script reads:
 
 - `req` — the request: `method`, `path`, `query`, `headers` (lower-case
   names), `content_type`, `client_ip`, `request_id`, `timestamp` (Unix
-  seconds) and `body`. The body is there only when one of the mock's
-  conditions reads it; otherwise it is empty.
+  seconds) and `body`, the request body as the client sent it,
+  decompressed. A script that reads `req.body` has the body read before
+  the mock answers, whether or not a condition needs it and whether or
+  not **Allow body matching** is on, up to the tenant's
+  [**Body matching cap**](tenant-settings.md#request-body-matching-and-inspection). A larger body
+  is not read and `req.body` is `nil`, as it is for a body in a coding
+  the proxy cannot decompress, or one sent over HTTP/2 without a
+  `Content-Length`; a request without a body has `""`. A script that
+  never names `req.body` leaves the body unread.
 - `res` — the stored response: `status`, `headers`, `content_type` and
   `body` (nil for a body stored as a file over 2 MB).
 - `req.path_params` — the values a template path condition matched: with

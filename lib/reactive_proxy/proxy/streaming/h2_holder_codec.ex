@@ -78,6 +78,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   alias ReactiveProxy.Settings.Defaults
   alias ReactiveProxy.Testing.AutoMockDispatch
   alias ReactiveProxy.Testing.BodyMatch
+  alias ReactiveProxy.Testing.MockScript
   alias ReactiveProxy.Testing.TestExecutor
 
   @h2_refused_stream 0x7
@@ -1354,6 +1355,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
     #     which test matches. Held up to `body_match_max_bytes`.
     #   * the matched test asserts on the REQUEST body. Held up to
     #     `body_inspect_max_bytes`; the match itself already stands.
+    #   * the matched mock's response script reads `req.body`. Held up to
+    #     `body_match_max_bytes`; the match stands here too.
     #
     # Every other stream is answered or forwarded here, unbuffered.
     {match, lookup_us, mode} =
@@ -1426,13 +1429,14 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   defp dispatch_match(state, sid, decoded, end_stream?, match) do
     case match do
       {:matched, test, matched} ->
-        cap = inspection_cap_bytes(state)
+        cap = body_capture_cap(state, test)
 
-        if SpyInjection.assertions_touch_request_body?(Map.get(test, :assertions)) and
-             body_deferrable?(decoded, end_stream?, cap) do
+        if cap != nil and body_deferrable?(decoded, end_stream?, cap) do
           # This test reads a body that hasn't arrived; the deferred path
           # re-runs the executor once it has, against the real bytes. The
-          # match was decided on the head, and stays decided on it.
+          # match was decided on the head, and stays decided on it. A body
+          # that cannot be held is not read: an assertion sees the empty
+          # placeholder, a response script nil (`MockScript`).
           defer_phase_b(state, sid, decoded, cap, :unavailable)
         else
           dispatch_executed(state, sid, decoded, end_stream?, matched)
@@ -2540,6 +2544,24 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
     case content_length_for(decoded) do
       {:ok, n} -> n >= 0 and n <= cap
       _ -> false
+    end
+  end
+
+  # The cap a matched test's body is held up to, or nil when nothing it does
+  # reads the body: `body_inspect_max_bytes` for assertions on it, and
+  # `body_match_max_bytes` for a mock whose response script reads `req.body`
+  # (`MockScript.reads_request_body?/1`). Mirrors
+  # `H1PoolForwarder.body_capture_cap/2`.
+  defp body_capture_cap(state, test) do
+    cond do
+      SpyInjection.assertions_touch_request_body?(Map.get(test, :assertions)) ->
+        inspection_cap_bytes(state)
+
+      MockScript.reads_request_body?(test) ->
+        BodyMatch.cap_bytes(state.tenant_id)
+
+      true ->
+        nil
     end
   end
 

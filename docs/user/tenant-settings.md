@@ -329,7 +329,7 @@ moments, and changing one does not change the other.
 |---------|---------|----------------|
 | **Allow body matching** | off | Whether a [body condition](tests.md#body-conditions) of a mock or spy, or of a [pipeline](pipelines.md#body-conditions), is evaluated at all |
 | **Allow body transformations** | off | Whether a pipeline's [body transformations](pipelines.md#body-transformations) are applied |
-| **Body matching cap (bytes)** | 65,536 (64 KiB), 1 to 1,048,576 (1 MiB) | The request body read *before* pipelines are applied and a test is chosen, to evaluate a body condition. Nothing else |
+| **Body matching cap (bytes)** | 65,536 (64 KiB), 1 to 1,048,576 (1 MiB) | The request body read *before* pipelines are applied and a test is chosen, to evaluate a body condition, and the request body a [mock's response script](mocks.md#a-response-script) reads as `req.body` |
 | **Body inspection cap (bytes)** | 1,048,576 (1 MiB), 0 to 2,097,152 (2 MiB) | Bodies read *after* a test has matched, for assertions; response bodies recorded on bridged exchanges; bodies a pipeline transforms, unless its [body limit](pipelines.md#body-size) is larger; the largest a pipeline variable may be (never under 64 KiB). Not body conditions |
 | **Spool threshold (bytes)** | 1,048,576 (1 MiB), at least 65,536 (64 KiB), at most 1,073,741,824 (1 GiB) | How much of a body a pipeline holds for its body steps stays in memory; the rest is written to disk while the steps run. A pipeline's [Configuration](pipelines.md#the-configuration-plugin) step can set its own |
 | **Script cache (scripts)** | 256, 1 to 2,048 | How many [Script](pipelines.md#the-script-plugin) steps stay compiled between runs |
@@ -386,7 +386,9 @@ or compressed body that grows past it — is not matched on its content:
 body conditions do not match for that request, which is matched on the
 rest of its head and forwarded. Nothing is truncated or refused, and
 recording is not affected. Over HTTP/2 a body without a `Content-Length`
-header is not read for matching either. Emptying the box writes the
+header is not read for matching either. The same cap bounds the body
+read for a mock whose response script reads `req.body`; over it the
+script gets `nil`. Emptying the box writes the
 default back. The cap cannot exceed 1,048,576 bytes (1 MiB), because
 the body is held in memory before the request is forwarded; a larger
 value is refused when you save. A value stored before this maximum
