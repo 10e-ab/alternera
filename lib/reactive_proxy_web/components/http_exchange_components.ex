@@ -2266,7 +2266,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
 
   defp format_evaluation_time(microseconds) when is_number(microseconds) do
     cond do
-      microseconds < 1000 -> "#{microseconds}μs"
+      microseconds < 1000 -> "#{microseconds}µs"
       microseconds < 1_000_000 -> "#{Float.round(microseconds / 1000, 2)}ms"
       true -> "#{Float.round(microseconds / 1_000_000, 2)}s"
     end
@@ -2361,7 +2361,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
   defp pipeline_time_total(%{match: match, request: request, response: response}),
     do: match + request + response
 
-  # `matching 5μs<sep>request 3μs<sep>response 2.89ms`, then
+  # `matching 5µs<sep>request 3µs<sep>response 2.89ms`, then
   # `<sep>of which outbound 2.5ms` when the steps waited on calls outside the
   # proxy: a part of request and response, not a fourth piece. Then
   # `<sep>12.3k reductions`, the steps' work count, when the row has it.
@@ -2886,8 +2886,8 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
 
   # Tooltip for the table badge. With the row's `pipeline_time` pieces the
   # badge shows their sum, and the tooltip names match and execution and the
-  # execution's phases: `Pipelines 2.9ms: match 5μs, execution 2.89ms
-  # (request 3μs, response 2.89ms)`. Without them (a row
+  # execution's phases: `Pipelines 2.9ms: match 5µs, execution 2.89ms
+  # (request 3µs, response 2.89ms)`. Without them (a row
   # recorded before the metadata) the badge shows
   # `pipeline_evaluation_time_us`, the request-head pass only — host check,
   # pipeline-list lookup (interpreted only), mode resolution, matching and

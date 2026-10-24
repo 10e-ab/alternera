@@ -2126,11 +2126,11 @@ defmodule ReactiveProxy.Proxy.Connect do
     {client_port, _} = ProxyHelpers.get_socket_peername_port(ssl_socket)
     auth_method = Map.get(auth_info, :method)
 
-    # Extract TLS info inline (fast, ~1-5μs)
+    # Extract TLS info inline (fast, ~1-5µs)
     tls_info = TlsInfoExtractor.extract_tls_info(ssl_socket)
     alpn = TlsInfoExtractor.extract_alpn_protocol(ssl_socket)
 
-    # Extract proxy cert info (cached, ~1μs after first call)
+    # Extract proxy cert info (cached, ~1µs after first call)
     proxy_cert = TlsInfoExtractor.extract_proxy_cert_info(cert_file)
 
     # Determine connection type based on ALPN

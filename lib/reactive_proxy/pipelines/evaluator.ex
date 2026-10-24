@@ -826,7 +826,7 @@ defmodule ReactiveProxy.Pipelines.Evaluator do
     )
 
     Logger.debug(
-      "Pipeline evaluation (#{mode}) for tenant #{tenant_id}: #{pipelines_matched} pipelines matched in #{duration}μs"
+      "Pipeline evaluation (#{mode}) for tenant #{tenant_id}: #{pipelines_matched} pipelines matched in #{duration}µs"
     )
   end
 

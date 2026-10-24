@@ -97,7 +97,7 @@ defmodule ReactiveProxy.Telemetry.PipelinesHandler do
 
     Logger.debug(
       "Pipelines cache #{cache_result} for tenant #{metadata.tenant_id}, " <>
-        "pipelines: #{measurements.pipelines_count}, duration: #{duration_us}μs"
+        "pipelines: #{measurements.pipelines_count}, duration: #{duration_us}µs"
     )
 
     report_metric(:counter, "pipelines.cache.#{cache_result}", 1, metadata)

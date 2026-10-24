@@ -503,7 +503,7 @@ defmodule ReactiveProxyWeb.Search.Targets.HttpExchanges do
   end
 
   def format_timeline_buckets("response_time", buckets) do
-    # Convert from milliseconds (DB) to microseconds (JS formatMicroseconds expects μs)
+    # Convert from milliseconds (DB) to microseconds (JS formatMicroseconds expects µs)
     Enum.map(buckets, fn b ->
       %{
         t: DateTime.to_iso8601(b.bucket_start),
@@ -740,7 +740,7 @@ defmodule ReactiveProxyWeb.Search.Targets.HttpExchanges do
       ExtraColumns.column("Pipeline Response", :pipeline_response_us, :duration_us, "w-36"),
       ExtraColumns.column("Pipeline Outbound", :pipeline_outbound_us, :duration_us, "w-32"),
       ExtraColumns.column("Pipeline Engine", :pipeline_evaluation_time_us, :duration_us, "w-32"),
-      ExtraColumns.column("Pipeline Reductions", :pipeline_reductions, :integer, "w-32"),
+      ExtraColumns.column("Pipeline Reductions", :pipeline_reductions, :reductions, "w-32"),
       ExtraColumns.column("Evaluation Mode", :pipeline_evaluation_mode, :text, "w-32"),
       ExtraColumns.column("Test Matching", :test_matching_time_us, :duration_us, "w-32"),
       ExtraColumns.column("Test Matching Mode", :test_matching_mode, :text, "w-36"),

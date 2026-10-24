@@ -136,13 +136,13 @@ IO.puts("Errors:             #{length(errors)}")
 
 if connect_times != [] do
   IO.puts(
-    "Connect time (μs):  p50=#{Burst.percentile(connect_times, 0.50)} " <>
+    "Connect time (µs):  p50=#{Burst.percentile(connect_times, 0.50)} " <>
       "p95=#{Burst.percentile(connect_times, 0.95)} " <>
       "p99=#{Burst.percentile(connect_times, 0.99)}"
   )
 
   IO.puts(
-    "Total time   (μs):  p50=#{Burst.percentile(total_times, 0.50)} " <>
+    "Total time   (µs):  p50=#{Burst.percentile(total_times, 0.50)} " <>
       "p95=#{Burst.percentile(total_times, 0.95)} " <>
       "p99=#{Burst.percentile(total_times, 0.99)}"
   )

@@ -58,7 +58,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeDetailsTestMatchingTest do
       |> exchange(%{test_matching_time_us: 12, test_matching_mode: :no_host_tests})
       |> details()
 
-    assert html =~ "12μs"
+    assert html =~ "12µs"
     assert html =~ ~s(title="Mode: no host tests")
   end
 
@@ -86,7 +86,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeDetailsTestMatchingTest do
       })
 
     assert html =~ "Test matching"
-    assert html =~ "450μs"
+    assert html =~ "450µs"
     assert html =~ ~s(title="Mode: interpreted")
   end
 end

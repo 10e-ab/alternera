@@ -769,7 +769,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTabTest do
       refute_push_event(view, "timeline:append", %{graph_type: _, bucket: _})
     end
 
-    test "a window with no latency samples never paints a 0μs response time", %{
+    test "a window with no latency samples never paints a 0µs response time", %{
       conn: conn,
       tenant: tenant
     } do
@@ -777,7 +777,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTabTest do
       render_async(view)
 
       # Structurally non-empty window (WS frames ticked) but zero latency
-      # samples: a provisional response-time point of 0μs would be a lie.
+      # samples: a provisional response-time point of 0µs would be a lie.
       current_window =
         Map.merge(PerformanceMetrics.empty_aggregated_metrics(), %{
           ws_messages_c2u: 40,
@@ -1216,7 +1216,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTabTest do
     test "response_time reports nil, not zero, for a minute it never timed", %{tenant: tenant} do
       # A tenant that relayed WebSocket frames but served no HTTP request still
       # gets a snapshot row — and the row stores 0, not NULL, for the latency it
-      # never sampled. Reporting that 0 draws a 0μs floor for a measurement that
+      # never sampled. Reporting that 0 draws a 0µs floor for a measurement that
       # did not happen.
       snapshot =
         seed_tenant_snapshot(tenant.id, %{
@@ -1234,7 +1234,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTabTest do
 
     test "ssl_handshake gates each leg on its own sample count", %{tenant: tenant} do
       # Client TLS was terminated; nothing was dialed upstream. The upstream
-      # numbers must not come back as an impossibly fast 0μs handshake.
+      # numbers must not come back as an impossibly fast 0µs handshake.
       snapshot =
         seed_tenant_snapshot(tenant.id, %{
           ssl_handshake_samples: 4,
@@ -1729,7 +1729,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTabTest do
       assert [bucket] = MetricsTab.format_snapshots_as_buckets("ssl_handshake", [a, b])
       assert bucket.avg == 25_000.0
       assert bucket.p95 == 50_000.0
-      # Node A dialled nothing: its 0μs is not a handshake and weighs nothing.
+      # Node A dialled nothing: its 0µs is not a handshake and weighs nothing.
       assert bucket.upstream_avg == 8_000.0
       assert bucket.upstream_p95 == 9_000.0
     end
@@ -2926,8 +2926,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTabTest do
       assert tile(view, "exchanges") =~ ">50<"
       assert tile(view, "exchanges") =~ "25.0 % of requests"
 
-      assert tile(view, "match") =~ "120μs"
-      assert tile(view, "match") =~ "300μs"
+      assert tile(view, "match") =~ "120µs"
+      assert tile(view, "match") =~ "300µs"
       assert tile(view, "request") =~ "4.5ms"
       assert tile(view, "request") =~ "9.0ms"
       assert tile(view, "response") =~ "2.5s"
@@ -2988,8 +2988,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTabTest do
       for {col, value} <- [
             {"request-avg", "1.5ms"},
             {"request-p95", "2.0ms"},
-            {"response-avg", "800μs"},
-            {"response-p95", "950μs"},
+            {"response-avg", "800µs"},
+            {"response-p95", "950µs"},
             {"reductions-avg", "9.4k"},
             {"reductions-p95", "21.0k"}
           ] do

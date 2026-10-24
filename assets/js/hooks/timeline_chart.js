@@ -410,7 +410,7 @@ const TimelineChart = {
   // What a minute with nothing in it is worth — used both for a bucket with no
   // row at all and for a row whose metric was never sampled.
   //
-  // A latency of 0μs is a lie: nothing was timed, so the honest answer is a
+  // A latency of 0µs is a lie: nothing was timed, so the honest answer is a
   // gap. A request count of 0, a throughput of 0, and a queue depth of 0 are
   // all facts — the queue really was empty — so those series stay continuous.
   gapValueFor(graphType) {
@@ -744,8 +744,8 @@ const TimelineChart = {
 
   formatMicroseconds(us) {
     if (us == null || isNaN(us)) return '—';
-    if (us === 0) return '0μs';
-    if (us < 1000) return Math.round(us) + 'μs';
+    if (us === 0) return '0µs';
+    if (us < 1000) return Math.round(us) + 'µs';
     if (us < 1000000) return (us / 1000).toFixed(1) + 'ms';
     return (us / 1000000).toFixed(2) + 's';
   },
@@ -1013,7 +1013,7 @@ const TimelineChart = {
       colors: this.colors[graphType] || this.colors.requests,
       dataLabels: { enabled: false },
       // An empty window says so, rather than autoscaling an all-zero series
-      // to a meaningless 0–2 axis (the "0–2μs latency" defect).
+      // to a meaningless 0–2 axis (the "0–2µs latency" defect).
       noData: {
         text: "No data in this window",
         align: "center",
@@ -1667,11 +1667,11 @@ const TimelineChart = {
   transformResponseTimeData(buckets, mode) {
     const s0 = [], s1 = [], s2 = [];
     const gap = this.gapValueFor("response_time");
-    // Server sends response times in microseconds (search_live multiplies ms → μs for formatMicroseconds)
+    // Server sends response times in microseconds (search_live multiplies ms → µs for formatMicroseconds)
     buckets.forEach(b => {
       const t = this.snapToBucket(new Date(b.t).getTime());
       // `?? gap`, not `|| 0`: the server sends null for a minute it never
-      // measured, and coercing that to 0 is what drew the 0μs floor.
+      // measured, and coercing that to 0 is what drew the 0µs floor.
       s0.push({ x: t, y: b.avg ?? gap });
       s1.push({ x: t, y: b.p95 ?? gap });
       s2.push({ x: t, y: b.max ?? gap });
@@ -1855,7 +1855,7 @@ const TimelineChart = {
    *
    * An empty series still returns nothing, so the chart keeps its "No data in
    * this window" state instead of autoscaling an all-zero series to a
-   * meaningless 0–2 axis labelled in μs.
+   * meaningless 0–2 axis labelled in µs.
    *
    * A missing bucket is filled with `defaultValue`, and that value is the whole
    * judgement: `gapValueFor` gives 0 to the count-shaped series and null to the
@@ -1906,7 +1906,7 @@ const TimelineChart = {
     // the same statement as having no buckets — so say so the same way. Left
     // as points it draws no line and no marker, but it is still a non-empty
     // series, so the chart skips its "No data" state and autoscales the axis
-    // to a range it invented: an empty latency graph labelled 0μs to 1.00s.
+    // to a range it invented: an empty latency graph labelled 0µs to 1.00s.
     if (filled.every(p => p.y === null)) return [];
 
     return filled;
