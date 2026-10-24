@@ -634,6 +634,16 @@ schedule and git attribution plus the batch's `config["suites"]`, so the
 batch reads as one thing in history. An abort stops the batch; a suite
 that merely fails does not, because the rest are independent evidence.
 
+The run's own diff is against the previous run of its suite. Compare
+(`ObservatoryLive.Compare`) diffs any two runs of one suite: it pairs
+their `TestResult` rows by case id and lists only the cases whose status
+moved, regressions first, then fixes, then other changes and cases one
+run lacks, each class in spec order (`Conformance.case_sort_key/1`), with
+both runs' passed, failed and unscored counts and the number of unchanged
+cases. Two runs of different suites share no case ids, so Compare refuses
+them with a message and a log line, as it does two runs of different
+types and two download runs.
+
 === Download verification
 
 A download run resolves a large, real Maven dependency tree twice, once

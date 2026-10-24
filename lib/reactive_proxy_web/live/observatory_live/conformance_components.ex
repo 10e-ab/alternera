@@ -43,13 +43,25 @@ defmodule ReactiveProxyWeb.ObservatoryLive.ConformanceComponents do
     |> Enum.chunk_by(&Conformance.case_section(&1.test_file))
     |> Enum.map(fn [first | _] = cases ->
       {Conformance.case_section(first.test_file),
-       %{
-         passed: Enum.count(cases, &(&1.status == :pass)),
-         failed: Enum.count(cases, &(&1.status in [:fail, :error])),
-         unscored: Enum.count(cases, &(&1.status == :skip)),
-         cases: cases
-       }}
+       cases |> status_counts() |> Map.put(:cases, cases)}
     end)
+  end
+
+  @doc """
+  Counts results as `%{passed: n, failed: n, unscored: n}`; an `:error`
+  case counts as failed.
+  """
+  @spec status_counts([map()]) :: %{
+          passed: non_neg_integer(),
+          failed: non_neg_integer(),
+          unscored: non_neg_integer()
+        }
+  def status_counts(results) do
+    %{
+      passed: Enum.count(results, &(&1.status == :pass)),
+      failed: Enum.count(results, &(&1.status in [:fail, :error])),
+      unscored: Enum.count(results, &(&1.status == :skip))
+    }
   end
 
   @doc """
@@ -188,7 +200,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive.ConformanceComponents do
                   {section}
                 </span>
                 <span class="ml-2 text-gray-500 dark:text-gray-300">
-                  {section_summary_line(summary)}
+                  {summary_line(summary)}
                 </span>
               </td>
             </tr>
@@ -226,22 +238,30 @@ defmodule ReactiveProxyWeb.ObservatoryLive.ConformanceComponents do
     """
   end
 
-  # Built here rather than inline in the template: an inline `<%= if %>` puts
-  # newlines and indentation into the middle of the sentence, which renders
-  # fine but makes the text untestable and awkward to read in the DOM.
-  defp section_summary_line(%{passed: p, failed: f, unscored: 0}),
+  @doc """
+  "N passed, N failed[, N unscored]" for a `status_counts/1` map.
+
+  Built here rather than inline in a template: an inline `<%= if %>` puts
+  newlines and indentation into the middle of the sentence, which renders
+  fine but makes the text untestable and awkward to read in the DOM.
+  """
+  @spec summary_line(map()) :: String.t()
+  def summary_line(%{passed: p, failed: f, unscored: 0}),
     do: "#{p} passed, #{f} failed"
 
-  defp section_summary_line(%{passed: p, failed: f, unscored: u}),
+  def summary_line(%{passed: p, failed: f, unscored: u}),
     do: "#{p} passed, #{f} failed, #{u} unscored"
 
-  # `:skip` is shown as "unscored", never "skipped": the case ran and returned
-  # a verdict — the suite declined to GRADE it (MAY-level, informational, not
-  # decidable from the response alone), or it is waived with a reason in the
-  # Detail column. "Skipped" reads as "switched off", which is the one thing
-  # it does not mean.
-  defp case_status_label(:skip), do: "unscored"
-  defp case_status_label(status), do: status
+  @doc """
+  The label of a case status. `:skip` is shown as "unscored", never
+  "skipped": the case ran and returned a verdict — the suite declined to
+  GRADE it (MAY-level, informational, not decidable from the response
+  alone), or it is waived with a reason in the Detail column. "Skipped"
+  reads as "switched off", which is the one thing it does not mean.
+  """
+  @spec case_status_label(atom()) :: String.t() | atom()
+  def case_status_label(:skip), do: "unscored"
+  def case_status_label(status), do: status
 
   defp status_class(status), do: StatusColours.status_pill(status)
 end

@@ -1,7 +1,8 @@
 defmodule ReactiveProxyWeb.ObservatoryLive.Compare do
   @moduledoc """
   LiveView for comparing two test runs side-by-side.
-  Shows status changes for system tests, metric deltas for load tests.
+  Shows status changes for system tests, metric deltas for load tests and
+  per-case status changes for conformance runs of the same suite.
   """
 
   use ReactiveProxyWeb, :live_view
@@ -12,7 +13,9 @@ defmodule ReactiveProxyWeb.ObservatoryLive.Compare do
 
   on_mount {ReactiveProxyWeb.LiveUserAuth, :live_user_required}
 
+  alias ReactiveProxy.Conformance
   alias ReactiveProxy.Observatory.{PerformanceMetric, TestResult, TestRun}
+  alias ReactiveProxyWeb.ObservatoryLive.ConformanceComponents
   alias ReactiveProxyWeb.ObservatoryLive.MetricLabels
   alias ReactiveProxyWeb.ObservatoryLive.PipelineAxes
 
@@ -78,19 +81,21 @@ defmodule ReactiveProxyWeb.ObservatoryLive.Compare do
 
     with {:ok, run1} <- Ash.get(TestRun, run1_id, actor: actor),
          {:ok, run2} <- Ash.get(TestRun, run2_id, actor: actor) do
-      if run1.type != run2.type do
-        assign(socket,
-          error: "Cannot compare runs of different types (#{run1.type} vs #{run2.type})."
-        )
-      else
-        comparison = build_comparison(run1, run2, actor)
+      case build_comparison(run1, run2, actor) do
+        {:ok, comparison} ->
+          assign(socket,
+            run1: run1,
+            run2: run2,
+            comparison: comparison,
+            error: nil
+          )
 
-        assign(socket,
-          run1: run1,
-          run2: run2,
-          comparison: comparison,
-          error: nil
-        )
+        {:error, message} ->
+          Logger.warning(
+            "Observatory: refused to compare runs #{run1.id} and #{run2.id}: #{message}"
+          )
+
+          assign(socket, error: message)
       end
     else
       {:error, error} ->
@@ -99,43 +104,44 @@ defmodule ReactiveProxyWeb.ObservatoryLive.Compare do
     end
   end
 
-  defp build_comparison(run1, run2, actor) do
-    case run1.type do
-      :system -> build_system_comparison(run1, run2, actor)
-      :load -> build_load_comparison(run1, run2, actor)
+  defp build_comparison(%{type: type1}, %{type: type2}, _actor) when type1 != type2,
+    do: {:error, "Cannot compare runs of different types (#{type1} vs #{type2})."}
+
+  defp build_comparison(%{type: :system} = run1, run2, actor),
+    do: {:ok, build_system_comparison(run1, run2, actor)}
+
+  defp build_comparison(%{type: :load} = run1, run2, actor),
+    do: {:ok, build_load_comparison(run1, run2, actor)}
+
+  # A conformance run's `protocol` is its suite id. Two suites share no case
+  # ids, so a comparison across them would list every case as new or removed.
+  defp build_comparison(%{type: :conformance, protocol: suite1}, %{protocol: suite2}, _actor)
+       when suite1 != suite2,
+       do:
+         {:error, "Cannot compare runs of different conformance suites (#{suite1} vs #{suite2})."}
+
+  defp build_comparison(%{type: :conformance} = run1, run2, actor),
+    do: {:ok, build_conformance_comparison(run1, run2, actor)}
+
+  defp build_comparison(%{type: type}, _run2, _actor),
+    do: {:error, "Comparing #{type} runs is not supported."}
+
+  defp load_results(run, actor) do
+    case TestResult
+         |> Ash.Query.filter(test_run_id == ^run.id)
+         |> Ash.read(actor: actor) do
+      {:ok, results} ->
+        results
+
+      {:error, error} ->
+        Logger.error("Observatory: failed to load results for run #{run.id}: #{inspect(error)}")
+        []
     end
   end
 
   defp build_system_comparison(run1, run2, actor) do
-    results1 =
-      case TestResult
-           |> Ash.Query.filter(test_run_id == ^run1.id)
-           |> Ash.read(actor: actor) do
-        {:ok, results} ->
-          Map.new(results, fn r -> {r.test_file, r.status} end)
-
-        {:error, error} ->
-          Logger.error(
-            "Observatory: failed to load results for run #{run1.id}: #{inspect(error)}"
-          )
-
-          %{}
-      end
-
-    results2 =
-      case TestResult
-           |> Ash.Query.filter(test_run_id == ^run2.id)
-           |> Ash.read(actor: actor) do
-        {:ok, results} ->
-          Map.new(results, fn r -> {r.test_file, r.status} end)
-
-        {:error, error} ->
-          Logger.error(
-            "Observatory: failed to load results for run #{run2.id}: #{inspect(error)}"
-          )
-
-          %{}
-      end
+    results1 = run1 |> load_results(actor) |> Map.new(fn r -> {r.test_file, r.status} end)
+    results2 = run2 |> load_results(actor) |> Map.new(fn r -> {r.test_file, r.status} end)
 
     all_files = MapSet.union(MapSet.new(Map.keys(results1)), MapSet.new(Map.keys(results2)))
 
@@ -150,6 +156,42 @@ defmodule ReactiveProxyWeb.ObservatoryLive.Compare do
       |> Enum.sort_by(fn c -> {change_priority(c.change), c.file} end)
 
     %{type: :system, changes: changes}
+  end
+
+  # Per case rather than per file, and only the cases whose status moved: a
+  # suite runs up to a few hundred cases and the unchanged ones are what the
+  # run page is for. Within a change class the cases keep spec order.
+  defp build_conformance_comparison(run1, run2, actor) do
+    results1 = run1 |> load_results(actor) |> Map.new(&{&1.test_file, &1})
+    results2 = run2 |> load_results(actor) |> Map.new(&{&1.test_file, &1})
+    all_cases = MapSet.union(MapSet.new(Map.keys(results1)), MapSet.new(Map.keys(results2)))
+
+    {unchanged, changes} =
+      all_cases
+      |> Enum.map(fn case_id ->
+        old = Map.get(results1, case_id)
+        new = Map.get(results2, case_id)
+        old_status = old && old.status
+        new_status = new && new.status
+
+        %{
+          file: case_id,
+          title: (new || old).test_name,
+          old_status: old_status,
+          new_status: new_status,
+          change: classify_change(old_status, new_status)
+        }
+      end)
+      |> Enum.split_with(&(&1.change == :unchanged))
+
+    %{
+      type: :conformance,
+      changes:
+        Enum.sort_by(changes, &{change_priority(&1.change), Conformance.case_sort_key(&1.file)}),
+      unchanged_count: length(unchanged),
+      summary1: results1 |> Map.values() |> ConformanceComponents.status_counts(),
+      summary2: results2 |> Map.values() |> ConformanceComponents.status_counts()
+    }
   end
 
   defp build_load_comparison(run1, run2, actor) do
@@ -292,6 +334,11 @@ defmodule ReactiveProxyWeb.ObservatoryLive.Compare do
           <%= if @comparison && @comparison.type == :load do %>
             <.load_comparison deltas={@comparison.deltas} />
           <% end %>
+
+          <%!-- Conformance Comparison --%>
+          <%= if @comparison && @comparison.type == :conformance do %>
+            <.conformance_comparison comparison={@comparison} />
+          <% end %>
         <% end %>
       </div>
     </Layouts.app>
@@ -404,6 +451,93 @@ defmodule ReactiveProxyWeb.ObservatoryLive.Compare do
     """
   end
 
+  defp conformance_comparison(assigns) do
+    ~H"""
+    <div
+      id="conformance-comparison"
+      class="bg-white dark:bg-gray-800 rounded-lg shadow-sm border border-gray-200 dark:border-gray-700 overflow-hidden"
+    >
+      <div class="px-4 py-3 border-b border-gray-200 dark:border-gray-700">
+        <h2 class="font-medium">Case Changes</h2>
+        <div class="mt-1 flex flex-wrap gap-x-4 gap-y-1 text-xs text-gray-500 dark:text-gray-300">
+          <span id="conformance-summary-a">
+            Run A: {ConformanceComponents.summary_line(@comparison.summary1)}
+          </span>
+          <span id="conformance-summary-b">
+            Run B: {ConformanceComponents.summary_line(@comparison.summary2)}
+          </span>
+          <span id="conformance-unchanged">
+            {@comparison.unchanged_count} {if @comparison.unchanged_count == 1,
+              do: "case",
+              else: "cases"} unchanged
+          </span>
+        </div>
+      </div>
+      <%= if @comparison.changes == [] do %>
+        <p class="px-4 py-3 text-sm text-gray-500 dark:text-gray-300">
+          No case changed status between the two runs.
+        </p>
+      <% else %>
+        <div
+          tabindex="0"
+          role="region"
+          aria-label="Changed conformance cases"
+          class="overflow-x-auto"
+        >
+          <table class="min-w-full divide-y divide-gray-200 dark:divide-gray-700">
+            <thead class="bg-gray-50 dark:bg-gray-900">
+              <tr>
+                <th class="px-4 py-2 text-left text-xs font-medium text-gray-500 dark:text-gray-300 uppercase">
+                  Case
+                </th>
+                <th class="px-4 py-2 text-left text-xs font-medium text-gray-500 dark:text-gray-300 uppercase">
+                  Title
+                </th>
+                <th class="px-4 py-2 text-center text-xs font-medium text-gray-500 dark:text-gray-300 uppercase">
+                  Run A
+                </th>
+                <th class="px-4 py-2 text-center text-xs font-medium text-gray-500 dark:text-gray-300 uppercase">
+                  <span class="sr-only">versus</span>
+                </th>
+                <th class="px-4 py-2 text-center text-xs font-medium text-gray-500 dark:text-gray-300 uppercase">
+                  Run B
+                </th>
+                <th class="px-4 py-2 text-left text-xs font-medium text-gray-500 dark:text-gray-300 uppercase">
+                  Change
+                </th>
+              </tr>
+            </thead>
+            <tbody class="divide-y divide-gray-200 dark:divide-gray-700">
+              <tr
+                :for={c <- @comparison.changes}
+                data-conformance-case={c.file}
+                data-change={c.change}
+                class={change_row_class(c.change)}
+              >
+                <td class="px-4 py-2 text-sm font-mono whitespace-nowrap">{c.file}</td>
+                <td class="px-4 py-2 text-xs text-gray-700 dark:text-gray-300 min-w-64">{c.title}</td>
+                <td class="px-4 py-2 text-center">
+                  <.status_pill status={c.old_status} label={case_label(c.old_status)} />
+                </td>
+                <td class="px-4 py-2 text-center text-gray-400">&rarr;</td>
+                <td class="px-4 py-2 text-center">
+                  <.status_pill status={c.new_status} label={case_label(c.new_status)} />
+                </td>
+                <td class="px-4 py-2">
+                  <.change_badge change={c.change} />
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      <% end %>
+    </div>
+    """
+  end
+
+  defp case_label(nil), do: nil
+  defp case_label(status), do: ConformanceComponents.case_status_label(status)
+
   defp load_comparison(assigns) do
     grouped = Enum.group_by(assigns.deltas, & &1.scenario_number) |> Enum.sort_by(&elem(&1, 0))
     assigns = assign(assigns, grouped: grouped)
@@ -479,12 +613,14 @@ defmodule ReactiveProxyWeb.ObservatoryLive.Compare do
   end
 
   defp status_pill(assigns) do
+    assigns = assign_new(assigns, :label, fn -> assigns.status end)
+
     ~H"""
     <span class={[
       "inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium",
       status_class(@status)
     ]}>
-      {@status}
+      {@label}
     </span>
     """
   end
