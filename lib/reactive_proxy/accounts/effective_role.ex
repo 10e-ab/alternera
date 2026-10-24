@@ -140,9 +140,10 @@ defmodule ReactiveProxy.Accounts.EffectiveRole do
 
   @doc false
   # Shared with `ReactiveProxy.Accounts.TenantRole`, which answers from the
-  # same lists.
+  # same lists. `disabled` is non-null in the table, so only `false` counts as
+  # enabled: a row read without the field (nil) denies rather than grants.
   def enabled_membership?(membership, user_id, tenant_id) do
-    membership.disabled != true and
+    membership.disabled == false and
       to_string(membership.user_id) == to_string(user_id) and
       to_string(membership.tenant_id) == to_string(tenant_id)
   end
