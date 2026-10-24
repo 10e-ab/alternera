@@ -504,8 +504,10 @@ session must stick to one node.
   is not enough here — it is the key's binding that confines it, whatever
   its owner's other memberships say.
   The importer's preview is computed for one `import_mode` and carries
-  it back as `mode`: `create_only` previews a matching record as
-  unchanged, `update_existing` diffs only the fields the file states, and
+  it back as `mode`: `create_only` counts a matching record in `skip`
+  whatever the file says about it (the page's tile reads Skipped there,
+  Unchanged in the other modes), `update_existing` diffs only the fields
+  the file states, and
   `overwrite_all` diffs the unstated ones against the defaults it will
   write, bodies included. The import page recomputes the preview when
   the selector changes, so what it shows is what Apply does. For each

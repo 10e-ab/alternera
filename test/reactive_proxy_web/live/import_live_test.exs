@@ -107,6 +107,48 @@ defmodule ReactiveProxyWeb.ImportLiveTest do
       assert has_element?(view, "#import-mode-help", "only the fields the file states")
     end
 
+    # Create only skips what the tenant already has, changed or not; the
+    # preview used to call that "Unchanged" and "up to date".
+    test "under Create only an existing test is skipped, not called up to date", %{
+      conn: conn,
+      user: user
+    } do
+      conn = log_in_user(conn, user)
+
+      doc = fn status ->
+        Exporter.to_yaml(%{
+          "format_version" => 1,
+          "resource_type" => "test",
+          "name" => "Skipped Wording Test",
+          "type" => "mock",
+          "response" => %{"status_code" => status}
+        })
+      end
+
+      apply_upload(conn, "test.yaml", doc.(200))
+
+      {:ok, view, _html} = live(conn, "/import")
+
+      view
+      |> file_input("#import-upload-form", :import_file, [
+        %{name: "test.yaml", content: doc.(201), type: "application/x-yaml"}
+      ])
+      |> render_upload("test.yaml")
+
+      view |> element("#import-upload-form") |> render_submit()
+
+      assert has_element?(view, "#import-preview-unchanged-label", "Skipped")
+      assert has_element?(view, "#import-preview-nothing-to-do", "Nothing to add")
+      refute has_element?(view, "#import-preview-nothing-to-do", "up to date")
+
+      view
+      |> form("#import-mode-form", %{"mode" => "update_existing"})
+      |> render_change()
+
+      assert has_element?(view, "#import-preview-unchanged-label", "Unchanged")
+      refute has_element?(view, "#import-preview-nothing-to-do")
+    end
+
     test "a mode the importer does not know is ignored", %{conn: conn, user: user} do
       conn = log_in_user(conn, user)
       {:ok, view, _html} = live(conn, "/import")

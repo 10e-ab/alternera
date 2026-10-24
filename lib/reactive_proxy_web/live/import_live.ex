@@ -283,7 +283,14 @@ defmodule ReactiveProxyWeb.ImportLive do
                 <p class="text-2xl font-bold text-gray-600 dark:text-gray-300">
                   {total_unchanged}
                 </p>
-                <p class="text-xs text-gray-500 dark:text-gray-300">Unchanged</p>
+                <%!-- Create only never writes a test or pipeline the tenant
+                     has, so there every match is skipped, changed or not. --%>
+                <p
+                  id="import-preview-unchanged-label"
+                  class="text-xs text-gray-500 dark:text-gray-300"
+                >
+                  {if @import_mode == "create_only", do: "Skipped", else: "Unchanged"}
+                </p>
               </div>
               <div class="bg-gray-50 dark:bg-gray-700 border border-gray-200 dark:border-gray-700 rounded-lg p-4 text-center">
                 <p
@@ -315,10 +322,10 @@ defmodule ReactiveProxyWeb.ImportLive do
 
             <%= if @preview.valid and total_create == 0 and total_update == 0 and
                      total_settings == 0 do %>
-              <div class="text-center py-6 mb-6">
+              <div id="import-preview-nothing-to-do" class="text-center py-6 mb-6">
                 <span class="hero-check-circle w-10 h-10 mx-auto text-green-400 mb-2" />
                 <p class="text-sm text-gray-600 dark:text-gray-300">
-                  Everything is up to date. No changes needed.
+                  {nothing_to_do_text(@import_mode)}
                 </p>
               </div>
             <% end %>
@@ -817,6 +824,16 @@ defmodule ReactiveProxyWeb.ImportLive do
         "a field the file does not state is reset to its default or cleared, bodies included."
 
   defp import_mode_help(_mode), do: ""
+
+  # The preview has nothing to write. Under Create only that does not mean
+  # the file matches the tenant: the tests and pipelines it already has are
+  # skipped whatever the file says about them.
+  defp nothing_to_do_text("create_only"),
+    do:
+      "Nothing to add: the tenant already has every test and pipeline in the file, " <>
+        "and Create only leaves them as they are. Update existing or Overwrite all writes them."
+
+  defp nothing_to_do_text(_mode), do: "Everything is up to date. No changes needed."
 
   defp step_class(current, step) do
     if current == step do

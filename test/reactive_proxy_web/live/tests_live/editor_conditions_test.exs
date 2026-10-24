@@ -208,6 +208,56 @@ defmodule ReactiveProxyWeb.TestsLive.EditorConditionsTest do
       refute has_element?(view, "#condition-item_1-enabled[checked]")
     end
 
+    test "a header the linked exchange lacks is named in the mismatch, not shown as nil", ctx do
+      exchange = create_exchange(ctx.tenant)
+
+      mock =
+        create_test(ctx.tenant, %{
+          created_from_request_id: exchange.id,
+          conditions: %{
+            "0" => %{"type" => "header", "field" => "REACTIVE-PROXY-TEST-ID", "value" => "abc"}
+          }
+        })
+
+      {:ok, view, _html} = live(ctx.conn, "/tests/#{mock.id}/edit")
+
+      assert has_element?(view, "#condition-0", "Mismatch")
+      assert has_element?(view, "#condition-0-mismatch", "Linked exchange has no")
+      assert has_element?(view, "#condition-0-mismatch .font-mono", "REACTIVE-PROXY-TEST-ID")
+
+      assert has_element?(
+               view,
+               "#condition-0 [title='Linked exchange has no REACTIVE-PROXY-TEST-ID header']"
+             )
+
+      refute view |> element("#condition-0") |> render() =~ "nil"
+    end
+
+    test "a disabled condition shows no match badge", ctx do
+      exchange = create_exchange(ctx.tenant)
+
+      mock =
+        create_test(ctx.tenant, %{
+          created_from_request_id: exchange.id,
+          conditions: %{
+            "0" => %{
+              "type" => "header",
+              "field" => "REACTIVE-PROXY-TEST-ID",
+              "value" => "abc",
+              "enabled" => false
+            }
+          }
+        })
+
+      {:ok, view, _html} = live(ctx.conn, "/tests/#{mock.id}/edit")
+
+      refute has_element?(view, "#condition-0-enabled[checked]")
+      refute has_element?(view, "#condition-0-mismatch")
+      refute has_element?(view, "#condition-0", "Mismatch")
+      refute has_element?(view, "#condition-0 [title='Condition matches source request']")
+      refute has_element?(view, "#condition-0 [title='Evaluating...']")
+    end
+
     test "a header condition keeps its name under \"field\" and fills its value", ctx do
       exchange = create_exchange(ctx.tenant)
       mock = create_test(ctx.tenant, %{created_from_request_id: exchange.id})
