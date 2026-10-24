@@ -118,6 +118,9 @@ defmodule ReactiveProxy.Testing.MockScript do
             "(tenant #{tenant_id}) failed: #{message}"
         )
 
+        # The metadata, and with it the stored Response Delay, is kept on
+        # purpose: a mock keeps its latency whether its script answers or
+        # fails, as a slow upstream that errors would.
         response
         |> Map.merge(%{
           status_code: status,
