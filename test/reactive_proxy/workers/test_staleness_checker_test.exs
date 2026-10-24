@@ -1493,6 +1493,34 @@ defmodule ReactiveProxy.Workers.TestStalenessCheckerTest do
       assert {:ok, %{candidates_created: 0, hidden_by_dismissal: 1}} = check(tenant, mock)
     end
 
+    test "another tenant's admin cannot restore a dismissal, from either tenant",
+         %{tenant: tenant, opts: opts} do
+      {_mock, candidate, _changed} = dismissed_change(tenant, opts)
+
+      other_tenant = create_tenant()
+
+      outsider =
+        create_user(%{
+          email: "outsider-#{System.unique_integer([:positive])}@test.com",
+          password: "Password123!",
+          password_confirmation: "Password123!",
+          current_tenant_id: other_tenant.id
+        })
+
+      # `current_tenant_id` makes them an admin of the other tenant.
+      # In their own tenant the candidate does not exist; in the candidate's
+      # tenant they hold no membership.
+      for tenant_id <- [other_tenant.id, tenant.id] do
+        ExUnit.CaptureLog.capture_log(fn ->
+          assert {:error, _} =
+                   Review.restore_candidate(candidate.id, actor: outsider, tenant: tenant_id)
+        end)
+      end
+
+      reloaded = Ash.get!(TestUpdateCandidate, candidate.id, authorize?: false, tenant: tenant.id)
+      refute is_nil(reloaded.dismissed_at)
+    end
+
     test "a candidate that is not dismissed cannot be restored", %{tenant: tenant, opts: opts} do
       {_mock, candidate, _changed} = dismissed_change(tenant, opts)
 

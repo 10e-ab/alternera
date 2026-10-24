@@ -54,6 +54,13 @@ defmodule ReactiveProxy.Testing.DismissedChanges do
   # Newest dismissals against the current mock only.
   @load_limit 200
 
+  @doc """
+  The most dismissals of one mock that are ever consulted: `load/3` reads no
+  more, so `Review.dismissed_candidates/2` lists no more.
+  """
+  @spec load_limit() :: pos_integer()
+  def load_limit, do: @load_limit
+
   # How far a finding's share may grow before a dismissal stops covering it.
   @share_growth 0.25
 

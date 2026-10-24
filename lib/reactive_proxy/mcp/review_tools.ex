@@ -830,7 +830,9 @@ defmodule ReactiveProxy.Mcp.ReviewTools do
   defp error_text(_operation, :not_found, _pid), do: "not_found: the item is gone"
 
   defp error_text(_operation, :not_dismissed, _pid),
-    do: "not_dismissed: the change is not dismissed (applied, or restored already)"
+    do:
+      "not_dismissed: the candidate is not dismissed (it never was, it was applied, or " <>
+        "it was restored already)"
 
   defp error_text(_operation, :exchange_not_found, _pid),
     do: "not_found: the exchange behind this candidate has been removed"

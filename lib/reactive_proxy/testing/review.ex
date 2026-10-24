@@ -43,9 +43,6 @@ defmodule ReactiveProxy.Testing.Review do
   alias ReactiveProxy.Testing.TestUpdateCandidate
 
   @max_attempts 3
-  # Matches `DismissedChanges`' own load limit: no more than this many
-  # dismissals are ever consulted, so no more are worth listing.
-  @dismissed_limit 200
   @drift_comparisons ["body_drift", "status_only"]
 
   @type opts :: keyword()
@@ -624,7 +621,7 @@ defmodule ReactiveProxy.Testing.Review do
                fragment("(? -> 'fingerprint' ->> 'mock') = ?", diff_summary, ^digest)
            )
            |> Ash.Query.sort(dismissed_at: :desc)
-           |> Ash.Query.limit(@dismissed_limit)
+           |> Ash.Query.limit(DismissedChanges.load_limit())
            |> Ash.read(ash_opts(opts)) do
       {:ok, candidates}
     else
