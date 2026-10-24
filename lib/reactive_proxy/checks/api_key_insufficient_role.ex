@@ -25,7 +25,7 @@ defmodule ReactiveProxy.Checks.ApiKeyInsufficientRole do
 
   use Ash.Policy.SimpleCheck
 
-  alias ReactiveProxy.Accounts.ApiKey
+  alias ReactiveProxy.Checks.ActorRoles
   alias ReactiveProxy.Checks.ApiKeyRole
 
   @impl Ash.Policy.Check
@@ -38,7 +38,7 @@ defmodule ReactiveProxy.Checks.ApiKeyInsufficientRole do
   def match?(nil, _context, _opts), do: false
 
   def match?(actor, context, opts) do
-    case ApiKey.from_actor(actor) do
+    case ActorRoles.api_key(actor) do
       # No API key (session user) — don't forbid.
       nil -> false
       _key -> not ApiKeyRole.match?(actor, context, opts)

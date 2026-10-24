@@ -440,8 +440,5 @@ defmodule ReactiveProxy.Accounts.ApiKey do
   longer repeat is where to find it.
   """
   @spec from_actor(term()) :: map() | nil
-  def from_actor(%{__metadata__: metadata}) when is_map(metadata),
-    do: Map.get(metadata, :api_key)
-
-  def from_actor(_actor), do: nil
+  defdelegate from_actor(actor), to: ReactiveProxy.Checks.ActorRoles, as: :api_key
 end
