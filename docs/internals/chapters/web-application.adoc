@@ -857,7 +857,12 @@ only the assistant reads that entry. Create forms and confirmations never
 go in the URL: a link must not open a dialog that asks to confirm a change.
 `execution_id` keeps the name a link from an exchange's details already
 used; the tests list's failure review steps through several executions in
-the one modal and stays out of the URL.
+the one modal and stays out of the URL. Each page writes its own
+parameters out where it matches the `{:viewer_modal, …}` message (a
+literal in the clause head, or `@viewer_params` in the guard) rather than
+reading them from `ViewerModals` at compile time: `ViewerModals` names
+the LiveViews, and through them the page would recompile on every edit to
+the proxy core. `ViewerModalsTest` pins each route's list.
 
 `Live.Shared.ViewerModalParam` carries the rules for both sides. The side
 that shows the modal, a LiveComponent or the page itself, calls `sync/4`
@@ -1501,15 +1506,21 @@ always false there.
 
 `/docs` and `/docs/:slug` are `DocsLive`, and the pages it shows are
 literals in `ReactiveProxyWeb.UserDocs`: every `docs/user/*.md` file is an
-`@external_resource`, parsed by EarmarkParser, highlighted by Makeup and
-written out as HTML by `UserDocs.Html` while `mix compile` runs
-(`UserDocs.Builder`, a separate module because a module cannot call its
-own functions while it is being defined). `UserDocs.Html` escapes
-attribute values as well as text; `Earmark.Transform`, which it replaces,
-did not (CVE-2026-48591). An external
+`@external_resource` of `UserDocs.Written`, parsed by EarmarkParser,
+highlighted by Makeup and written out as HTML by `UserDocs.Html` while
+`mix compile` runs (`UserDocs.Builder`, a separate module because a module
+cannot call its own functions while it is being defined). `UserDocs` reads
+the written pages from `UserDocs.Written.pages/0` at compile time, adds the
+generated ones and runs the guide-wide pass (order, duplicate slugs, the
+Free edition's unlinking, the search index). The written pages are a
+module of their own because the generators make `UserDocs` depend on most
+of the proxy core, so a core edit recompiles it; rendering the Markdown is
+most of the cost, and a core edit leaves `Written` alone. `UserDocs.Html`
+escapes attribute values as well as text; `Earmark.Transform`, which it
+replaces, did not (CVE-2026-48591). An external
 resource only covers the files that existed when the module compiled, so
-`UserDocs.__mix_recompile__?/0` compares the page list on disk with the
-compiled one and asks for a recompile when a page was added or removed. A
+`UserDocs.Written.__mix_recompile__?/0` compares the page list on disk with
+the compiled one and asks for a recompile when a page was added or removed. A
 release carries the rendered HTML and needs neither the Markdown nor the
 renderers. The builder enforces the page format: the eight section names,
 a `verified:` release marker on every written page, `licensed:` naming a
@@ -1575,11 +1586,12 @@ early would risk a compile cycle);
 link in every compiled page with `Phoenix.Router.route_info/4`, checks
 the tab parameter against the target template's `<:tab id="…">` literals
 (or `SettingsLive.tabs/0`) and refuses a surface in
-`Coverage.undocumented/0`, so a renamed route or tab fails CI. Four pages
+`Coverage.undocumented/0`, so a renamed route or tab fails CI. Five pages
 are not files: the generators under
 `UserDocs.Generated` emit Markdown from `Tenant.settings_field_groups/0`,
 `AshAi.Info.tools/1` on the MCP domain, the JSON:API routes of the mounted
-domains and `Licensing.features/0`, and it goes through the same builder,
+domains, `Licensing.features/0` and `Plugins.shipped/0`, and it goes
+through the same builder,
 so the reference cannot drift from the code. `UserDocs.Omitted` names the
 tools, tools modules, JSON:API resources and domains, and features the
 generators skip (the unfinished scenario and probe surfaces, and the

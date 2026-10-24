@@ -2,7 +2,7 @@ defmodule ReactiveProxyWeb.UserDocsTest do
   use ExUnit.Case, async: true
 
   alias ReactiveProxyWeb.UserDocs
-  alias ReactiveProxyWeb.UserDocs.{Builder, Page}
+  alias ReactiveProxyWeb.UserDocs.{Builder, Page, Written}
 
   @moduletag :tmp_dir
 
@@ -38,7 +38,7 @@ defmodule ReactiveProxyWeb.UserDocsTest do
     end
 
     test "the compiled guide asks for no recompile while the files are unchanged" do
-      refute UserDocs.__mix_recompile__?()
+      refute Written.__mix_recompile__?()
     end
   end
 

@@ -208,7 +208,7 @@ defmodule ReactiveProxyWeb.SearchLive do
   end
 
   # Collapsible field groups in expanded HTTP exchange details (details_collapsed URL param)
-  @details_groups ReactiveProxyWeb.Components.HttpExchangeComponents.details_groups()
+  @details_groups ReactiveProxyWeb.Components.HttpExchangeDetailsGroups.all()
 
   # View state that must survive modals, navigation away and back, and remounts
   # is round-tripped through the URL (like details_collapsed): which rows are

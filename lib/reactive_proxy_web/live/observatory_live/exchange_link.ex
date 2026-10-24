@@ -16,16 +16,6 @@ defmodule ReactiveProxyWeb.ObservatoryLive.ExchangeLink do
   # before/after the run process boundaries (clock skew, async writes).
   @padding_seconds 5
 
-  # Header name -> the search field that matches it directly, for the headers
-  # that have one. A link built through a named field lands on the Search
-  # page showing "Load Test Run ID equals <uuid>" rather than a raw
-  # headers-key/value pair, so the condition can be read, edited and saved
-  # like any other. Headers without a field (the system-test run id) keep the
-  # generic `headers eq {key, value}` form.
-  @field_for_header QueryBuilder.load_test_tag_headers()
-                    |> Enum.flat_map(fn {field, keys} -> Enum.map(keys, &{&1, field}) end)
-                    |> Map.new()
-
   @doc """
   Build the `/search` URL that filters exchanges by a test run using
   advanced-query mode: an exact match on the run id, scoped to the right
@@ -87,7 +77,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive.ExchangeLink do
   # Only a load-test run has scenarios; the load harness tags its warmup
   # with the scenario name "warmup".
   defp warmup_conditions(header_name) do
-    case Map.fetch(@field_for_header, header_name) do
+    case Map.fetch(field_for_header(), header_name) do
       {:ok, "load_test_run_id"} ->
         [
           %{
@@ -132,7 +122,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive.ExchangeLink do
   defp run_id_condition(header_name, run_id) do
     base = %{"operator" => "eq", "enabled" => true, "id" => "run-id-filter"}
 
-    case Map.fetch(@field_for_header, header_name) do
+    case Map.fetch(field_for_header(), header_name) do
       {:ok, field} ->
         Map.merge(base, %{"field" => field, "value" => run_id})
 
@@ -176,6 +166,20 @@ defmodule ReactiveProxyWeb.ObservatoryLive.ExchangeLink do
       _ ->
         [{"time_range", ""}]
     end
+  end
+
+  # Header name -> the search field that matches it directly, for the headers
+  # that have one. A link built through a named field lands on the Search
+  # page showing "Load Test Run ID equals <uuid>" rather than a raw
+  # headers-key/value pair, so the condition can be read, edited and saved
+  # like any other. Headers without a field (the system-test run id) keep the
+  # generic `headers eq {key, value}` form. Built per call, not as a module
+  # attribute: reading the field catalogue at compile time recompiled this
+  # file on every edit to the proxy core.
+  defp field_for_header do
+    QueryBuilder.load_test_tag_headers()
+    |> Enum.flat_map(fn {field, keys} -> Enum.map(keys, &{&1, field}) end)
+    |> Map.new()
   end
 
   defp local_iso(%DateTime{} = utc_dt, timezone) do
