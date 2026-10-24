@@ -29,6 +29,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabStatisticsPanelTest do
   import ReactiveProxy.TestHelpers
   import ReactiveProxy.ListFixtures
   import ReactiveProxyWeb.ListHelpers, only: [push_live: 3]
+  import ReactiveProxy.LogLevelHelpers, only: [raise_module_level: 2]
 
   alias ReactiveProxyWeb.ProxyMonitor.HttpTab
 
@@ -475,8 +476,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabStatisticsPanelTest do
     # A failing aggregate or a crashing task cannot be provoked through the
     # mounted monitor, so the callback the result lands in is called with one.
     setup do
-      Logger.put_module_level(HttpTab, :error)
-      on_exit(fn -> Logger.delete_module_level(HttpTab) end)
+      raise_module_level(HttpTab, :error)
 
       started_at = System.monotonic_time(:millisecond) - 40
 
@@ -538,8 +538,9 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabStatisticsPanelTest do
         with_log(fn -> HttpTab.handle_async(:http_stats, {:exit, :killed}, dropped) end)
 
       assert result == {:noreply, dropped}
-      # The capture is node-wide: another test's warning can land in it.
-      refute log =~ "[HTTP Tab]"
+      # The capture is node-wide: another test's HttpTab log can land in it,
+      # so only this socket's tenant is refuted.
+      refute log =~ "tenant-under-test"
     end
 
     test "shows as a dash on every card", %{conn: conn, tenant: tenant} do

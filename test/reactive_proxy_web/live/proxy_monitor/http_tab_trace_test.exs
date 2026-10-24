@@ -25,6 +25,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabTraceTest do
   import ReactiveProxy.TestHelpers
   import ReactiveProxy.ListFixtures, only: [create_http_exchange: 2]
   import ReactiveProxy.PipelineFactory, only: [insert_pipeline: 1]
+  import ReactiveProxy.LogLevelHelpers, only: [raise_module_level: 2]
 
   alias ReactiveProxy.Proxy.TraceContext
   alias ReactiveProxy.ScopedEnv
@@ -361,8 +362,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabTraceTest do
 
     test "an open for a row that is not expanded, or a malformed id, is ignored", ctx do
       # The suite logs at :none; the warning is what this asserts on.
-      Logger.put_module_level(ReactiveProxyWeb.ProxyMonitor.HttpTab, :warning)
-      on_exit(fn -> Logger.delete_module_level(ReactiveProxyWeb.ProxyMonitor.HttpTab) end)
+      raise_module_level(ReactiveProxyWeb.ProxyMonitor.HttpTab, :warning)
 
       {:ok, view, _html} = live(ctx.conn, "/monitor")
       render_async(view, 5_000)

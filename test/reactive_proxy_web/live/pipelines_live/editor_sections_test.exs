@@ -17,6 +17,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorSectionsTest do
   import Phoenix.LiveViewTest
   import ReactiveProxy.TestHelpers
   import ExUnit.CaptureLog
+  import ReactiveProxy.LogLevelHelpers, only: [raise_module_level: 2]
 
   alias ReactiveProxy.Pipelines.Flow
   alias ReactiveProxy.Pipelines.Pipeline
@@ -293,8 +294,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorSectionsTest do
     # A pivot sent anyway (the picker holds no such option, so the event
     # goes straight to the editor) is refused beside the step, and logged.
     # The test build mutes Logger; the level is raised for the editor alone.
-    Logger.put_module_level(ReactiveProxyWeb.PipelinesLive.Editor, :warning)
-    on_exit(fn -> Logger.delete_module_level(ReactiveProxyWeb.PipelinesLive.Editor) end)
+    raise_module_level(ReactiveProxyWeb.PipelinesLive.Editor, :warning)
 
     log =
       capture_log(fn ->
@@ -474,8 +474,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorSectionsTest do
     {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
 
     # The test build mutes Logger; the level is raised for the editor alone.
-    Logger.put_module_level(ReactiveProxyWeb.PipelinesLive.Editor, :warning)
-    on_exit(fn -> Logger.delete_module_level(ReactiveProxyWeb.PipelinesLive.Editor) end)
+    raise_module_level(ReactiveProxyWeb.PipelinesLive.Editor, :warning)
 
     log = capture_log(fn -> drop(view, "pipeline-step-before-0", "nowhere", 0) end)
 
@@ -730,8 +729,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorSectionsTest do
       params = %{"body_max_bytes" => "#{over}", "over_limit" => "bypass"}
 
       # The test env runs at `level: :none`.
-      Logger.put_module_level(ReactiveProxyWeb.PipelinesLive.Editor, :error)
-      on_exit(fn -> Logger.delete_module_level(ReactiveProxyWeb.PipelinesLive.Editor) end)
+      raise_module_level(ReactiveProxyWeb.PipelinesLive.Editor, :error)
 
       view
       |> form("#pipeline-editor-form", %{"pipeline" => params})

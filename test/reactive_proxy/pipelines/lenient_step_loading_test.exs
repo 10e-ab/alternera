@@ -10,6 +10,7 @@ defmodule ReactiveProxy.Pipelines.LenientStepLoadingTest do
   use ReactiveProxy.DataCase, async: true
 
   import ExUnit.CaptureLog
+  import ReactiveProxy.LogLevelHelpers, only: [raise_module_level: 2]
 
   alias ReactiveProxy.Licensing
   alias ReactiveProxy.Pipelines
@@ -111,8 +112,7 @@ defmodule ReactiveProxy.Pipelines.LenientStepLoadingTest do
     test "skips the unusable entry, logs it with the pipeline and the step, and records it" do
       # Test logging is off (`config/test.exs`); this module's warnings are
       # what is asserted.
-      Logger.put_module_level(Runner, :warning)
-      on_exit(fn -> Logger.delete_module_level(Runner) end)
+      raise_module_level(Runner, :warning)
 
       log =
         capture_log(fn ->
