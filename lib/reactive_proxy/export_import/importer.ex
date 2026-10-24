@@ -23,6 +23,7 @@ defmodule ReactiveProxy.ExportImport.Importer do
   alias ReactiveProxy.Plugins
   alias ReactiveProxy.Testing.Test, as: TestResource
   alias ReactiveProxy.Testing.TestMasking
+  alias ReactiveProxy.Testing.Validations.StatusCode
 
   @type import_mode :: :create_only | :update_existing | :overwrite_all
 
@@ -540,6 +541,7 @@ defmodule ReactiveProxy.ExportImport.Importer do
 
         errs = unresolved_body_errors(test_data, errs)
         errs = masked_create_errors(test_data, existing, errs)
+        errs = status_code_errors(test_data, existing, mode, errs)
 
         cond do
           name == nil ->
@@ -788,6 +790,63 @@ defmodule ReactiveProxy.ExportImport.Importer do
     schedule_enabled: false,
     use_host_auth: true
   }
+
+  # A mock answering a 1xx or an out-of-range status is refused at apply time
+  # (`Testing.Validations.StatusCode`), which checks a create, a write that
+  # changes the status or the type, and a write that enables the row. Said in
+  # the preview for the same writes, read as the mode writes them: a merge
+  # keeps what the document leaves out, an overwrite fills it from
+  # `@test_defaults`, and Create only skips an existing test. An existing
+  # mock that already carries one can still be imported over unchanged.
+  defp status_code_errors(_test_data, existing, :create_only, errs) when existing != nil,
+    do: errs
+
+  defp status_code_errors(test_data, existing, mode, errs) do
+    {type, status, enabled} = written_status_fields(test_data, existing, mode)
+
+    if type == :mock and is_integer(status) and not StatusCode.final?(status) and
+         status_write_checked?(existing, type, status, enabled) do
+      [
+        "Test #{inspect(test_data["name"])}: status #{status} is not a final status " <>
+          "(200..599); a mock cannot answer with it"
+        | errs
+      ]
+    else
+      errs
+    end
+  end
+
+  defp written_status_fields(test_data, existing, mode) do
+    stated = %{
+      type: test_data["type"],
+      status: get_in(test_data, ["response", "status_code"]),
+      enabled: test_data["enabled"]
+    }
+
+    fallback =
+      if existing != nil and mode == :update_existing,
+        do: %{type: existing.type, status: existing.status_code, enabled: existing.enabled},
+        else:
+          Map.take(@test_defaults, [:type, :enabled])
+          |> Map.put(:status, @test_defaults.status_code)
+
+    type =
+      case stated.type do
+        nil -> fallback.type
+        name when is_binary(name) -> if name == "mock", do: :mock, else: :other
+        _ -> :other
+      end
+
+    {type, stated.status || fallback.status,
+     if(is_nil(stated.enabled), do: fallback.enabled, else: stated.enabled)}
+  end
+
+  defp status_write_checked?(nil, _type, _status, _enabled), do: true
+
+  defp status_write_checked?(existing, type, status, enabled) do
+    existing.status_code != status or existing.type != type or
+      (enabled == true and existing.enabled != true)
+  end
 
   @pipeline_defaults %{
     host_pattern: "*",

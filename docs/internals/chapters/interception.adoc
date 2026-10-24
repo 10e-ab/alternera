@@ -6295,6 +6295,25 @@ serve a scripted mock's stored body. The save-time check is
 `Script.Settings.max_source_bytes/0` (64 KiB) or one `Script.Lua.check/1`
 cannot parse is refused on the field.
 
+A mock's own `status_code` is held to a final status, 200..599, by
+`Testing.Validations.StatusCode`, the range `MockScript` holds a script's
+`status` to: a stored 1xx was served as the final answer and left the
+client waiting. The check fires on a create, on a write that changes
+`status_code` or `type` against the stored value (the editor sends every
+field, so renaming a stored 101 sends the 101 back unchanged), and on a
+write that enables the row, so an older bad mock can still be renamed or
+disabled. Spies and probes are not checked: neither serves the stored
+status. The data migration `20261024120000_disable_mocks_with_interim_status`
+disabled the enabled mocks holding one. A recorded WebSocket handshake
+carries 101, so `TestFromExchange.mockable_status?/1` gates every
+create-mock surface ahead of the validation: the `create_from_exchange`
+action and the MCP tool refuse with "Exchange answered 101, not a final
+status (200..599); a mock cannot serve it", the test editor flashes it,
+the exchange Actions menu leaves **Create Mock** out, and
+`AutoMockCreator` returns `{:skipped, :not_final_status}` with an info
+line, on UPDATE keeping the mock as it was. The importer's preview names
+such a mock before Apply.
+
 ==== Creating mocks from traffic
 
 `AutoMockCreator` turns real exchanges into mocks on request. A client

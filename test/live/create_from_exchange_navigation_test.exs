@@ -292,6 +292,20 @@ defmodule ReactiveProxyWeb.CreateFromExchangeNavigationTest do
       refute has_element?(view, "#copy-exchange-id-#{exchange.id}")
     end
 
+    test "a mock from a WebSocket handshake (101) is refused and seeds nothing", %{
+      conn: conn,
+      tenant: tenant
+    } do
+      exchange = create_exchange(tenant, %{status_code: 101, response_text_body: nil})
+
+      {:ok, view, _html} =
+        live(conn, ~p"/tests/new?type=mock&from_exchange=#{exchange.id}&return_to=/monitor")
+
+      assert flash_error(view) =~ "Exchange answered 101, not a final status (200..599)"
+      assert has_element?(view, @editor_form)
+      refute has_element?(view, "#copy-exchange-id-#{exchange.id}")
+    end
+
     test "an exchange that does not exist says so rather than failing silently", %{
       conn: conn,
       tenant: tenant

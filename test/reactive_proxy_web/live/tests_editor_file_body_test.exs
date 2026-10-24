@@ -345,14 +345,15 @@ defmodule ReactiveProxyWeb.TestsEditorFileBodyTest do
 
       render_upload(upload, "body.json")
 
-      # A status code outside int4 fails the DB write AFTER the upload entry
-      # has already been consumed.
+      # A 1xx status is refused by the write, which runs inside the upload's
+      # consume callback (`Validations.StatusCode`).
       html =
         view
-        |> form("#test-editor-form", test: %{"status_code" => "99999999999"})
+        |> form("#test-editor-form", test: %{"status_code" => "101"})
         |> render_submit()
 
-      assert html =~ "Failed to save test"
+      assert html =~ "The test was not saved."
+      assert html =~ "must be a final status, 200..599"
       # The entry is postponed, not consumed: still listed, still ready.
       assert html =~ "replaces the body on save"
 

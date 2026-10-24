@@ -221,7 +221,9 @@ preview says "Everything is up to date. No changes needed."; under
 Create only it says "Nothing to add", since the tenant already has
 every test and pipeline in the file and that mode leaves them as they
 are. A file that
-cannot be imported — a test or pipeline without a `name`, a pipeline
+cannot be imported — a test or pipeline without a `name`, a mock whose
+status is not a final one (200 to 599) where the import would write it,
+a pipeline
 whose save would be refused (a step that reads a variable no step of
 that pipeline writes, say), a single-file export whose `resource_type`
 is not `test`, `pipeline` or `tenant_settings`, or a document that is

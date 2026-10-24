@@ -66,6 +66,7 @@ defmodule ReactiveProxy.Testing.TestFromExchange do
   alias ReactiveProxy.Testing.ExchangeSnapshot
   alias ReactiveProxy.Testing.Test
   alias ReactiveProxy.Testing.TestIdHeader
+  alias ReactiveProxy.Testing.Validations.StatusCode
 
   # Headers the proxy owns on the wire — serving a recorded copy of these would
   # contradict the response actually being sent.
@@ -573,5 +574,21 @@ defmodule ReactiveProxy.Testing.TestFromExchange do
   @spec not_completed_message(map()) :: String.t()
   def not_completed_message(exchange) do
     "Exchange did not complete (#{Map.get(exchange, :termination)}, #{Map.get(exchange, :termination_phase)})"
+  end
+
+  @doc """
+  Whether a mock can be built from `exchange`: its recorded status is a final
+  one (`Validations.StatusCode`). A WebSocket handshake records 101, which a
+  mock would serve as a final answer and leave the client waiting. A spy or
+  probe does not serve the status and is not held to this.
+  """
+  @spec mockable_status?(map()) :: boolean()
+  def mockable_status?(exchange), do: StatusCode.final?(Map.get(exchange, :status_code))
+
+  @doc "The refusal every create-mock surface shows for an exchange whose status is not final."
+  @spec not_mockable_status_message(map()) :: String.t()
+  def not_mockable_status_message(exchange) do
+    "Exchange answered #{Map.get(exchange, :status_code)}, not a final status (200..599); " <>
+      "a mock cannot serve it"
   end
 end

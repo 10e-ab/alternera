@@ -551,6 +551,22 @@ defmodule ReactiveProxyWeb.TestsLive do
            "That request has no recorded response, so there is nothing to build a test from."
          ), build_new_test(test_type)}
 
+      {:ok, exchange} when test_type == :mock ->
+        if TestFromExchange.mockable_status?(exchange) do
+          {socket, TestFromExchange.params(exchange, test_type, socket.assigns[:tenant_id])}
+        else
+          Logger.warning(
+            "[TestsLive] Refused mock from exchange #{exchange_id}: " <>
+              TestFromExchange.not_mockable_status_message(exchange)
+          )
+
+          {put_flash(
+             socket,
+             :error,
+             TestFromExchange.not_mockable_status_message(exchange) <> "."
+           ), build_new_test(test_type)}
+        end
+
       {:ok, exchange} ->
         {socket, TestFromExchange.params(exchange, test_type, socket.assigns[:tenant_id])}
 
