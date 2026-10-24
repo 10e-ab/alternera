@@ -55,6 +55,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
   use ReactiveProxyWeb, :live_component
 
   import ReactiveProxyWeb.Components.SuggestInput, only: [suggest_input: 1]
+  import ReactiveProxyWeb.Components.HttpMethodSelect, only: [http_method_select: 1]
   import ReactiveProxyWeb.Components.VariableInput
   require Logger
 
@@ -6229,7 +6230,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
             value={Map.get(@test, :status_code, 200)}
             min="200"
             max="599"
-            class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+            class="rp-input w-full"
           />
         </div>
 
@@ -6248,7 +6249,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
             value={Map.get(@test, :response_delay_ms, 0)}
             min="0"
             max="60000"
-            class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+            class="rp-input w-full"
           />
         </div>
 
@@ -6267,7 +6268,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
           <select
             id="test_response_content_encoding"
             name="test[response_content_encoding]"
-            class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+            class="rp-input w-full"
           >
             <option
               :for={{value, label} <- @content_encoding_options}
@@ -6390,7 +6391,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
           <textarea
             id="test_response_body_replacement"
             name="test[response_text_body]"
-            class="mt-2 w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white font-mono text-xs h-48 overflow-y-auto resize-y"
+            class="rp-input mt-2 w-full font-mono h-48 overflow-y-auto resize-y text-xs"
             placeholder="Type a new response body to replace the stored file. Leave empty to keep it."
           ></textarea>
           <p class="mt-1 text-xs text-gray-500 dark:text-gray-300">
@@ -6443,7 +6444,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
           name="test[response_text_body]"
           readonly={@body_state == :locked}
           class={[
-            "w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white font-mono text-xs h-96 overflow-y-auto resize-y",
+            "rp-input w-full font-mono h-96 overflow-y-auto resize-y text-xs",
             @body_state == :locked && "bg-gray-50 dark:bg-gray-800 cursor-not-allowed"
           ]}
           placeholder="Response body content, served exactly as stored."
@@ -6564,7 +6565,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
           rows="16"
           spellcheck="false"
           autocomplete="off"
-          class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white font-mono text-xs leading-5 resize-y"
+          class="rp-input w-full font-mono leading-5 resize-y text-xs"
         >{@script}</textarea>
         <p class="mt-1 text-xs text-gray-500 dark:text-gray-300">
           Runs on every serve; what it returns is the response, and a field it leaves out keeps the stored one.
@@ -7181,13 +7182,9 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
               phx-target={@myself}
               placeholder="Header-Name"
               class={[
-                "w-full px-2 py-1 text-sm border rounded focus:outline-none focus:ring-1 dark:bg-gray-700 dark:text-white",
-                if(
-                  Map.get(header, "name", "") != "" &&
-                    !valid_header_name?(Map.get(header, "name", "")),
-                  do: "border-red-500 focus:ring-red-500 focus:border-red-500",
-                  else: "border-gray-300 focus:ring-blue-500 dark:border-gray-600"
-                )
+                "rp-input-sm w-full",
+                Map.get(header, "name", "") != "" &&
+                  !valid_header_name?(Map.get(header, "name", "")) && "rp-input-error"
               ]}
               title={
                 if Map.get(header, "name", "") != "" &&
@@ -7223,7 +7220,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
                 }
                 id={"response-header-value-#{key}"}
                 class={[
-                  "w-full px-2 py-1 text-sm border rounded focus:outline-none focus:ring-1 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white",
+                  "rp-input-sm w-full",
                   (sensitive? or row.state == :open) &&
                     "pr-8 border-amber-400 dark:border-amber-500"
                 ]}
@@ -7469,7 +7466,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
           phx-change="set_exchange_id_input"
           phx-target={@myself}
           name="exchange_id"
-          class="flex-1 px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-1 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+          class="rp-input-sm flex-1"
         />
         <div class="flex gap-2">
           <button
@@ -7512,7 +7509,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
       <select
         id="test_environment_id"
         name="test[environment_id]"
-        class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+        class="rp-input w-full"
       >
         <option value="" selected={is_nil(Map.get(@test, :environment_id))}>
           (Global variables only)
@@ -7551,7 +7548,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
         name="test[name]"
         value={Map.get(@test, :name, "")}
         required
-        class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+        class="rp-input w-full"
         placeholder="Enter test name"
       />
     </div>
@@ -7572,7 +7569,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
         id="test_description"
         name="test[description]"
         rows="2"
-        class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+        class="rp-input w-full"
         placeholder="Describe what this test does"
       ><%= Map.get(@test, :description, "") %></textarea>
     </div>
@@ -7608,7 +7605,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
         min="1"
         max="1000"
         required
-        class="w-full max-w-xs px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+        class="rp-input w-full max-w-xs"
         placeholder="100"
       />
     </div>
@@ -7738,13 +7735,13 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
           type="text"
           data-role="key"
           placeholder="Key"
-          class="flex-1 px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-1 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+          class="rp-input-sm flex-1"
         />
         <input
           type="text"
           data-role="value"
           placeholder="Value"
-          class="flex-1 px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-1 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+          class="rp-input-sm flex-1"
         />
         <button
           type="button"
@@ -7820,27 +7817,11 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
               >
                 HTTP Method
               </label>
-              <select
+              <.http_method_select
                 id="test_target_method"
                 name="test[target_method]"
-                class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-              >
-                <option value="GET" selected={Map.get(@test, :target_method, "GET") == "GET"}>
-                  GET
-                </option>
-                <option value="POST" selected={Map.get(@test, :target_method) == "POST"}>
-                  POST
-                </option>
-                <option value="PUT" selected={Map.get(@test, :target_method) == "PUT"}>
-                  PUT
-                </option>
-                <option value="PATCH" selected={Map.get(@test, :target_method) == "PATCH"}>
-                  PATCH
-                </option>
-                <option value="DELETE" selected={Map.get(@test, :target_method) == "DELETE"}>
-                  DELETE
-                </option>
-              </select>
+                value={Map.get(@test, :target_method) || "GET"}
+              />
             </div>
 
             <div class="relative" data-editing-node="meta" data-editing-field="timeout_ms">
@@ -7858,7 +7839,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
                 value={Map.get(@test, :timeout_ms, 30000)}
                 min="1000"
                 max="300000"
-                class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                class="rp-input w-full"
                 placeholder="30000"
               />
             </div>
@@ -7901,7 +7882,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
               rows="4"
               readonly={@body_state == :locked}
               class={[
-                "w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white font-mono text-sm",
+                "rp-input w-full font-mono text-sm",
                 has_variable?(@body_text) &&
                   "border-purple-400 dark:border-purple-500 bg-purple-50 dark:bg-purple-900/20",
                 @body_state == :locked && "cursor-not-allowed"
@@ -7994,7 +7975,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
             phx-value-old-name={name}
             phx-target={@myself}
             placeholder="Header-Name"
-            class="w-full px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-1 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+            class="rp-input-sm w-full"
           />
           <MaskedValue.masked_value
             :if={row.state == :masked}
@@ -8019,7 +8000,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
               }
               id={"header-value-#{name}"}
               class={[
-                "w-full px-2 py-1 text-sm border rounded focus:outline-none focus:ring-1 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white",
+                "rp-input-sm w-full",
                 (sensitive? or row.state == :open) && "pr-8 border-amber-400 dark:border-amber-500"
               ]}
             />
@@ -8128,7 +8109,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
             phx-value-old-name={name}
             phx-target={@myself}
             placeholder="param_name"
-            class="w-full px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-1 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+            class="rp-input-sm w-full"
           />
           <MaskedValue.masked_value
             :if={row.state == :masked}
@@ -8153,7 +8134,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
               }
               id={"query-param-value-#{name}"}
               class={[
-                "w-full px-2 py-1 text-sm border rounded focus:outline-none focus:ring-1 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white",
+                "rp-input-sm w-full",
                 (sensitive? or row.state == :open) && "pr-8 border-amber-400 dark:border-amber-500"
               ]}
             />

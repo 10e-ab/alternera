@@ -97,7 +97,7 @@
                 name="form[name]"
                 value={@form_data["name"]}
                 required
-                class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                class="rp-input w-full"
               />
             </div>
 
@@ -207,7 +207,7 @@
                 id="tenant-settings-mask-headers"
                 name="form[mask_headers]"
                 rows="3"
-                class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                class="rp-input w-full"
                 placeholder={Enum.join(@defaults.mask_headers || [], "\n")}
               >{@form_data["mask_headers"]}</textarea>
               <p class="text-xs text-gray-500 dark:text-gray-300 mt-1">
@@ -226,7 +226,7 @@
                 id="tenant-settings-mask-query-params"
                 name="form[mask_query_params]"
                 rows="3"
-                class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                class="rp-input w-full"
                 placeholder={Enum.join(@defaults.mask_query_params || [], "\n")}
               >{@form_data["mask_query_params"]}</textarea>
               <p class="text-xs text-gray-500 dark:text-gray-300 mt-1">
@@ -245,7 +245,7 @@
                 id="tenant-settings-mask-body-patterns"
                 name="form[mask_body_patterns]"
                 rows="4"
-                class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white font-mono text-sm"
+                class="rp-input w-full font-mono text-sm"
                 placeholder={Enum.join(@defaults.mask_body_patterns || [], "\n")}
               >{@form_data["mask_body_patterns"]}</textarea>
               <p class="text-xs text-gray-500 dark:text-gray-300 mt-1">
@@ -263,7 +263,7 @@
               <select
                 id="tenant-settings-assistant-data-access"
                 name="form[assistant_data_access]"
-                class="w-full max-w-sm px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                class="rp-input w-full max-w-sm"
               >
                 <option
                   :for={{label, value} <- assistant_data_access_options()}
@@ -297,7 +297,7 @@
                   }
                   disabled={not @masking_access}
                   aria-describedby={not @masking_access && "masked-search-gate-note"}
-                  class="rounded border-gray-300 text-indigo-600 focus:ring-indigo-500 dark:border-gray-600 dark:bg-gray-700"
+                  class="rounded border-gray-300 text-blue-600 focus:ring-blue-500 dark:border-gray-600 dark:bg-gray-700"
                 />
                 <span class="ml-2 text-sm text-gray-700 dark:text-gray-300">
                   Allow filtering on masked data
@@ -481,7 +481,7 @@
                   name="form[redaction_enabled]"
                   value="true"
                   checked={@form_data["redaction_enabled"] == "true"}
-                  class="rounded border-gray-300 text-indigo-600 focus:ring-indigo-500 dark:border-gray-600 dark:bg-gray-700"
+                  class="rounded border-gray-300 text-blue-600 focus:ring-blue-500 dark:border-gray-600 dark:bg-gray-700"
                 />
                 <span class="ml-2 text-sm font-medium text-gray-700 dark:text-gray-300">
                   Enable permanent data redaction
@@ -525,7 +525,7 @@
                 name="form[redact_headers]"
                 rows="3"
                 class={[
-                  "w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:border-gray-600",
+                  "rp-input w-full",
                   if(redaction_editable?(@form_data),
                     do: "dark:bg-gray-700 dark:text-white",
                     else:
@@ -552,7 +552,7 @@
                 name="form[redact_query_params]"
                 rows="3"
                 class={[
-                  "w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:border-gray-600",
+                  "rp-input w-full",
                   if(redaction_editable?(@form_data),
                     do: "dark:bg-gray-700 dark:text-white",
                     else:
@@ -579,7 +579,7 @@
                 name="form[redact_body_patterns]"
                 rows="4"
                 class={[
-                  "w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:border-gray-600",
+                  "rp-input w-full",
                   "font-mono text-sm",
                   if(redaction_editable?(@form_data),
                     do: "dark:bg-gray-700 dark:text-white",
@@ -739,7 +739,7 @@
                     name="form[allowed_inbound_protocols][]"
                     value="http1"
                     checked={"http1" in (@form_data["allowed_inbound_protocols"] || [])}
-                    class="h-4 w-4 rounded border-gray-300 text-indigo-600 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600"
+                    class="h-4 w-4 rounded border-gray-300 text-blue-600 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600"
                   />
                   <span class="ml-2 text-sm text-gray-700 dark:text-gray-300">
                     HTTP/1.1 (cleartext)
@@ -751,7 +751,7 @@
                     name="form[allowed_inbound_protocols][]"
                     value="https1"
                     checked={"https1" in (@form_data["allowed_inbound_protocols"] || [])}
-                    class="h-4 w-4 rounded border-gray-300 text-indigo-600 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600"
+                    class="h-4 w-4 rounded border-gray-300 text-blue-600 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600"
                   />
                   <span class="ml-2 text-sm text-gray-700 dark:text-gray-300">
                     HTTPS/1.1 (TLS)
@@ -763,7 +763,7 @@
                     name="form[allowed_inbound_protocols][]"
                     value="h2c"
                     checked={"h2c" in (@form_data["allowed_inbound_protocols"] || [])}
-                    class="h-4 w-4 rounded border-gray-300 text-indigo-600 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600"
+                    class="h-4 w-4 rounded border-gray-300 text-blue-600 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600"
                   />
                   <span class="ml-2 text-sm text-gray-700 dark:text-gray-300">
                     HTTP/2 (cleartext, h2c)
@@ -775,7 +775,7 @@
                     name="form[allowed_inbound_protocols][]"
                     value="h2"
                     checked={"h2" in (@form_data["allowed_inbound_protocols"] || [])}
-                    class="h-4 w-4 rounded border-gray-300 text-indigo-600 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600"
+                    class="h-4 w-4 rounded border-gray-300 text-blue-600 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600"
                   />
                   <span class="ml-2 text-sm text-gray-700 dark:text-gray-300">
                     HTTP/2 (TLS, h2)
@@ -787,7 +787,7 @@
                     name="form[allowed_inbound_protocols][]"
                     value="ws"
                     checked={"ws" in (@form_data["allowed_inbound_protocols"] || [])}
-                    class="h-4 w-4 rounded border-gray-300 text-indigo-600 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600"
+                    class="h-4 w-4 rounded border-gray-300 text-blue-600 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600"
                   />
                   <span class="ml-2 text-sm text-gray-700 dark:text-gray-300">
                     WebSocket (ws)
@@ -799,7 +799,7 @@
                     name="form[allowed_inbound_protocols][]"
                     value="wss"
                     checked={"wss" in (@form_data["allowed_inbound_protocols"] || [])}
-                    class="h-4 w-4 rounded border-gray-300 text-indigo-600 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600"
+                    class="h-4 w-4 rounded border-gray-300 text-blue-600 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600"
                   />
                   <span class="ml-2 text-sm text-gray-700 dark:text-gray-300">
                     WebSocket Secure (wss)
@@ -822,7 +822,7 @@
                     name="form[allowed_outbound_protocols][]"
                     value="http1"
                     checked={"http1" in (@form_data["allowed_outbound_protocols"] || [])}
-                    class="h-4 w-4 rounded border-gray-300 text-indigo-600 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600"
+                    class="h-4 w-4 rounded border-gray-300 text-blue-600 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600"
                   />
                   <span class="ml-2 text-sm text-gray-700 dark:text-gray-300">
                     HTTP/1.1 (cleartext)
@@ -834,7 +834,7 @@
                     name="form[allowed_outbound_protocols][]"
                     value="https1"
                     checked={"https1" in (@form_data["allowed_outbound_protocols"] || [])}
-                    class="h-4 w-4 rounded border-gray-300 text-indigo-600 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600"
+                    class="h-4 w-4 rounded border-gray-300 text-blue-600 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600"
                   />
                   <span class="ml-2 text-sm text-gray-700 dark:text-gray-300">
                     HTTPS/1.1 (TLS)
@@ -846,7 +846,7 @@
                     name="form[allowed_outbound_protocols][]"
                     value="h2c"
                     checked={"h2c" in (@form_data["allowed_outbound_protocols"] || [])}
-                    class="h-4 w-4 rounded border-gray-300 text-indigo-600 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600"
+                    class="h-4 w-4 rounded border-gray-300 text-blue-600 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600"
                   />
                   <span class="ml-2 text-sm text-gray-700 dark:text-gray-300">
                     HTTP/2 (cleartext, h2c)
@@ -858,7 +858,7 @@
                     name="form[allowed_outbound_protocols][]"
                     value="h2"
                     checked={"h2" in (@form_data["allowed_outbound_protocols"] || [])}
-                    class="h-4 w-4 rounded border-gray-300 text-indigo-600 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600"
+                    class="h-4 w-4 rounded border-gray-300 text-blue-600 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600"
                   />
                   <span class="ml-2 text-sm text-gray-700 dark:text-gray-300">
                     HTTP/2 (TLS, h2)
@@ -895,7 +895,7 @@
                     name="form[body_matching_enabled]"
                     value="true"
                     checked={@form_data["body_matching_enabled"] == "true"}
-                    class="h-4 w-4 text-indigo-600 focus:ring-indigo-500 border-gray-300 rounded"
+                    class="h-4 w-4 text-blue-600 focus:ring-blue-500 border-gray-300 rounded"
                   />
                   <span class="ml-2 text-sm font-medium text-gray-700 dark:text-gray-300">
                     Allow body matching
@@ -924,7 +924,7 @@
                     name="form[body_transformations_enabled]"
                     value="true"
                     checked={@form_data["body_transformations_enabled"] == "true"}
-                    class="h-4 w-4 text-indigo-600 focus:ring-indigo-500 border-gray-300 rounded"
+                    class="h-4 w-4 text-blue-600 focus:ring-blue-500 border-gray-300 rounded"
                   />
                   <span class="ml-2 text-sm font-medium text-gray-700 dark:text-gray-300">
                     Allow body transformations
@@ -967,7 +967,7 @@
                   min="1"
                   max={Defaults.body_match_max_bytes_ceiling()}
                   step="1"
-                  class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                  class="rp-input w-full"
                 />
                 <p
                   id="tenant-settings-body-match-max-bytes-help"
@@ -994,7 +994,7 @@
                   min="0"
                   max={Defaults.body_inspect_max_bytes_ceiling()}
                   step="1024"
-                  class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                  class="rp-input w-full"
                 />
                 <div
                   id="tenant-settings-body-inspect-max-bytes-help"
@@ -1038,7 +1038,7 @@
                   min={Defaults.spool_threshold_min_bytes()}
                   max={Defaults.spool_threshold_max_bytes()}
                   step="1024"
-                  class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                  class="rp-input w-full"
                 />
                 <p
                   id="tenant-settings-spool-threshold-bytes-help"
@@ -1063,7 +1063,7 @@
                   min="1"
                   max={Defaults.script_cache_max_entries_ceiling()}
                   step="1"
-                  class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                  class="rp-input w-full"
                 />
                 <p
                   id="tenant-settings-script-cache-max-entries-help"
@@ -1083,7 +1083,7 @@
                 <select
                   id="tenant-settings-pipeline-error-detail"
                   name="form[pipeline_error_detail]"
-                  class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                  class="rp-input w-full"
                 >
                   <option value="none" selected={@form_data["pipeline_error_detail"] == "none"}>
                     None - the error's code, a fixed message and the request id (default)
@@ -1117,7 +1117,7 @@
               <select
                 id="tenant-settings-protocol-bridging"
                 name="form[protocol_bridging]"
-                class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                class="rp-input w-full"
               >
                 <option value="any" selected={@form_data["protocol_bridging"] == "any"}>
                   Allow all bridging
@@ -1158,7 +1158,7 @@
                     name="form[allowed_protocol_bridges][]"
                     value="http1_http1"
                     checked={"http1_http1" in (@form_data["allowed_protocol_bridges"] || [])}
-                    class="h-4 w-4 rounded border-gray-300 text-indigo-600 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600"
+                    class="h-4 w-4 rounded border-gray-300 text-blue-600 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600"
                   />
                   <span class="ml-2 text-xs text-gray-700 dark:text-gray-300">
                     HTTP/1.1 &rarr; HTTP/1.1
@@ -1170,7 +1170,7 @@
                     name="form[allowed_protocol_bridges][]"
                     value="http1_h2c"
                     checked={"http1_h2c" in (@form_data["allowed_protocol_bridges"] || [])}
-                    class="h-4 w-4 rounded border-gray-300 text-indigo-600 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600"
+                    class="h-4 w-4 rounded border-gray-300 text-blue-600 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600"
                   />
                   <span class="ml-2 text-xs text-gray-700 dark:text-gray-300">
                     HTTP/1.1 &rarr; h2c
@@ -1182,7 +1182,7 @@
                     name="form[allowed_protocol_bridges][]"
                     value="h2c_http1"
                     checked={"h2c_http1" in (@form_data["allowed_protocol_bridges"] || [])}
-                    class="h-4 w-4 rounded border-gray-300 text-indigo-600 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600"
+                    class="h-4 w-4 rounded border-gray-300 text-blue-600 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600"
                   />
                   <span class="ml-2 text-xs text-gray-700 dark:text-gray-300">
                     h2c &rarr; HTTP/1.1
@@ -1194,7 +1194,7 @@
                     name="form[allowed_protocol_bridges][]"
                     value="h2c_h2c"
                     checked={"h2c_h2c" in (@form_data["allowed_protocol_bridges"] || [])}
-                    class="h-4 w-4 rounded border-gray-300 text-indigo-600 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600"
+                    class="h-4 w-4 rounded border-gray-300 text-blue-600 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600"
                   />
                   <span class="ml-2 text-xs text-gray-700 dark:text-gray-300">
                     h2c &rarr; h2c
@@ -1206,7 +1206,7 @@
                     name="form[allowed_protocol_bridges][]"
                     value="https1_https1"
                     checked={"https1_https1" in (@form_data["allowed_protocol_bridges"] || [])}
-                    class="h-4 w-4 rounded border-gray-300 text-indigo-600 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600"
+                    class="h-4 w-4 rounded border-gray-300 text-blue-600 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600"
                   />
                   <span class="ml-2 text-xs text-gray-700 dark:text-gray-300">
                     HTTPS/1.1 &rarr; HTTPS/1.1
@@ -1218,7 +1218,7 @@
                     name="form[allowed_protocol_bridges][]"
                     value="https1_h2"
                     checked={"https1_h2" in (@form_data["allowed_protocol_bridges"] || [])}
-                    class="h-4 w-4 rounded border-gray-300 text-indigo-600 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600"
+                    class="h-4 w-4 rounded border-gray-300 text-blue-600 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600"
                   />
                   <span class="ml-2 text-xs text-gray-700 dark:text-gray-300">
                     HTTPS/1.1 &rarr; h2
@@ -1230,7 +1230,7 @@
                     name="form[allowed_protocol_bridges][]"
                     value="h2_https1"
                     checked={"h2_https1" in (@form_data["allowed_protocol_bridges"] || [])}
-                    class="h-4 w-4 rounded border-gray-300 text-indigo-600 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600"
+                    class="h-4 w-4 rounded border-gray-300 text-blue-600 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600"
                   />
                   <span class="ml-2 text-xs text-gray-700 dark:text-gray-300">
                     h2 &rarr; HTTPS/1.1
@@ -1242,7 +1242,7 @@
                     name="form[allowed_protocol_bridges][]"
                     value="h2_h2"
                     checked={"h2_h2" in (@form_data["allowed_protocol_bridges"] || [])}
-                    class="h-4 w-4 rounded border-gray-300 text-indigo-600 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600"
+                    class="h-4 w-4 rounded border-gray-300 text-blue-600 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600"
                   />
                   <span class="ml-2 text-xs text-gray-700 dark:text-gray-300">
                     h2 &rarr; h2
@@ -1264,7 +1264,7 @@
               <select
                 id="tenant-settings-retry-policy"
                 name="form[retry_policy]"
-                class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                class="rp-input w-full"
               >
                 <option
                   value="disabled"
@@ -1301,7 +1301,7 @@
                   name="form[enable_response_decompression]"
                   value="true"
                   checked={@form_data["enable_response_decompression"] == "true"}
-                  class="h-4 w-4 text-indigo-600 focus:ring-indigo-500 border-gray-300 rounded"
+                  class="h-4 w-4 text-blue-600 focus:ring-blue-500 border-gray-300 rounded"
                 />
                 <span class="ml-2 text-sm font-medium text-gray-700 dark:text-gray-300">
                   Enable Response Decompression
@@ -1324,7 +1324,7 @@
               <select
                 id="tenant-settings-streaming-bridge-h2-to-h1"
                 name="form[streaming_bridge_h2_to_h1]"
-                class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                class="rp-input w-full"
               >
                 <option
                   value="auto"
@@ -1362,7 +1362,7 @@
               <select
                 id="tenant-settings-streaming-bridge-h1-to-h2"
                 name="form[streaming_bridge_h1_to_h2]"
-                class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                class="rp-input w-full"
               >
                 <option
                   value="auto"
@@ -1400,7 +1400,7 @@
               <select
                 id="tenant-settings-bridge-refusal-action"
                 name="form[bridge_refusal_action]"
-                class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                class="rp-input w-full"
               >
                 <option
                   value="error"
@@ -1433,7 +1433,7 @@
                     name="form[recording_mode]"
                     value="record_all"
                     checked={@form_data["recording_mode"] == "record_all"}
-                    class="h-4 w-4 text-indigo-600 focus:ring-indigo-500 border-gray-300"
+                    class="h-4 w-4 text-blue-600 focus:ring-blue-500 border-gray-300"
                   />
                   <span class="ml-2 text-sm text-gray-700 dark:text-gray-300">
                     <span class="font-medium">Record All</span>
@@ -1446,7 +1446,7 @@
                     name="form[recording_mode]"
                     value="record_selected"
                     checked={@form_data["recording_mode"] == "record_selected"}
-                    class="h-4 w-4 text-indigo-600 focus:ring-indigo-500 border-gray-300"
+                    class="h-4 w-4 text-blue-600 focus:ring-blue-500 border-gray-300"
                   />
                   <span class="ml-2 text-sm text-gray-700 dark:text-gray-300">
                     <span class="font-medium">Record Selected</span>
@@ -1467,7 +1467,7 @@
                 id="tenant-settings-ignored-hosts"
                 name="form[ignored_hosts]"
                 rows="3"
-                class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                class="rp-input w-full"
                 placeholder={lines_placeholder(["internal-api.com", "*.trusted-service.com"])}
               >{@form_data["ignored_hosts"]}</textarea>
               <p class="text-xs text-gray-500 dark:text-gray-300 mt-1">
@@ -1497,7 +1497,7 @@
                 id="tenant-settings-recorded-hosts"
                 name="form[recorded_hosts]"
                 rows="3"
-                class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                class="rp-input w-full"
                 placeholder={lines_placeholder(["api.example.com", "app.mysite.com"])}
               >{@form_data["recorded_hosts"]}</textarea>
               <p class="text-xs text-gray-500 dark:text-gray-300 mt-1">
@@ -1523,7 +1523,7 @@
                   name="form[websocket_close_on_recording_stop]"
                   value="true"
                   checked={@form_data["websocket_close_on_recording_stop"] == "true"}
-                  class="h-4 w-4 text-indigo-600 focus:ring-indigo-500 border-gray-300 rounded"
+                  class="h-4 w-4 text-blue-600 focus:ring-blue-500 border-gray-300 rounded"
                 />
                 <span class="ml-2 text-sm font-medium text-gray-700 dark:text-gray-300">
                   Close a WebSocket session when its recording stops
@@ -1542,7 +1542,7 @@
                   name="form[pipeline_calls_send_traceparent]"
                   value="true"
                   checked={@form_data["pipeline_calls_send_traceparent"] == "true"}
-                  class="h-4 w-4 text-indigo-600 focus:ring-indigo-500 border-gray-300 rounded"
+                  class="h-4 w-4 text-blue-600 focus:ring-blue-500 border-gray-300 rounded"
                 />
                 <span class="ml-2 text-sm font-medium text-gray-700 dark:text-gray-300">
                   Send a traceparent on pipeline calls
@@ -1908,7 +1908,7 @@
                 id="tenant-settings-save-large-payload-to-file-domains"
                 name="form[save_large_payload_to_file_domains]"
                 rows="3"
-                class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                class="rp-input w-full"
                 placeholder={lines_placeholder(["googleapis.com", "*.googleapis.com"])}
               >{@form_data["save_large_payload_to_file_domains"]}</textarea>
               <p class="text-xs text-gray-500 dark:text-gray-300 mt-1">
@@ -2046,7 +2046,7 @@
                   name="form[rate_limit_enabled]"
                   value="true"
                   checked={@form_data["rate_limit_enabled"] == "true"}
-                  class="rounded border-gray-300 text-indigo-600 focus:ring-indigo-500 dark:border-gray-600 dark:bg-gray-700"
+                  class="rounded border-gray-300 text-blue-600 focus:ring-blue-500 dark:border-gray-600 dark:bg-gray-700"
                 />
                 <span class="ml-2 text-sm font-medium text-gray-700 dark:text-gray-300">
                   Enable Rate Limiting
@@ -2074,7 +2074,7 @@
                     value={@form_data["rate_limit_http_per_second"]}
                     placeholder="e.g., 100"
                     min="1"
-                    class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                    class="rp-input w-full"
                   />
                 </div>
                 <div>
@@ -2091,7 +2091,7 @@
                     value={@form_data["rate_limit_http_per_minute"]}
                     placeholder="e.g., 1000"
                     min="1"
-                    class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                    class="rp-input w-full"
                   />
                 </div>
                 <div>
@@ -2108,7 +2108,7 @@
                     value={@form_data["rate_limit_http_per_hour"]}
                     placeholder="e.g., 10000"
                     min="1"
-                    class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                    class="rp-input w-full"
                   />
                 </div>
                 <div>
@@ -2125,7 +2125,7 @@
                     value={@form_data["rate_limit_http_per_day"]}
                     placeholder="e.g., 100000"
                     min="1"
-                    class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                    class="rp-input w-full"
                   />
                 </div>
                 <div>
@@ -2142,7 +2142,7 @@
                     value={@form_data["rate_limit_http_per_week"]}
                     placeholder="e.g., 500000"
                     min="1"
-                    class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                    class="rp-input w-full"
                   />
                 </div>
                 <div>
@@ -2159,7 +2159,7 @@
                     value={@form_data["rate_limit_http_per_month"]}
                     placeholder="e.g., 2000000"
                     min="1"
-                    class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                    class="rp-input w-full"
                   />
                 </div>
               </div>
@@ -2185,7 +2185,7 @@
                     value={@form_data["rate_limit_websocket_per_second"]}
                     placeholder="e.g., 200"
                     min="1"
-                    class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                    class="rp-input w-full"
                   />
                 </div>
                 <div>
@@ -2202,7 +2202,7 @@
                     value={@form_data["rate_limit_websocket_per_minute"]}
                     placeholder="e.g., 2000"
                     min="1"
-                    class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                    class="rp-input w-full"
                   />
                 </div>
                 <div>
@@ -2219,7 +2219,7 @@
                     value={@form_data["rate_limit_websocket_per_hour"]}
                     placeholder="e.g., 20000"
                     min="1"
-                    class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                    class="rp-input w-full"
                   />
                 </div>
                 <div>
@@ -2236,7 +2236,7 @@
                     value={@form_data["rate_limit_websocket_per_day"]}
                     placeholder="e.g., 200000"
                     min="1"
-                    class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                    class="rp-input w-full"
                   />
                 </div>
                 <div>
@@ -2253,7 +2253,7 @@
                     value={@form_data["rate_limit_websocket_per_week"]}
                     placeholder="e.g., 1000000"
                     min="1"
-                    class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                    class="rp-input w-full"
                   />
                 </div>
                 <div>
@@ -2270,7 +2270,7 @@
                     value={@form_data["rate_limit_websocket_per_month"]}
                     placeholder="e.g., 4000000"
                     min="1"
-                    class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                    class="rp-input w-full"
                   />
                 </div>
               </div>
@@ -2440,7 +2440,7 @@
                     placeholder={"#{ReactiveProxy.Proxy.Streaming.H1ConnectionPool.default_size()} (default)"}
                     min="1"
                     max="32"
-                    class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                    class="rp-input w-full"
                   />
                   <p class="text-xs text-gray-500 dark:text-gray-300 mt-1">
                     Streaming H1 pool workers per (host, port, scheme) (1-32)
@@ -2460,7 +2460,7 @@
                     value={@form_data["http1_pool_timeout_ms"]}
                     placeholder={"#{@defaults.http1_pool_timeout_ms} (default)"}
                     min="100"
-                    class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                    class="rp-input w-full"
                   />
                   <p class="text-xs text-gray-500 dark:text-gray-300 mt-1">
                     Checkout wait time
@@ -2481,7 +2481,7 @@
                     placeholder={"#{@defaults.http1_idle_timeout_ms} (default)"}
                     min="1000"
                     max="300000"
-                    class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                    class="rp-input w-full"
                   />
                   <p class="text-xs text-gray-500 dark:text-gray-300 mt-1">
                     Connection idle time before close
@@ -2511,7 +2511,7 @@
                     placeholder={"#{@defaults.http2_max_connections_per_host} (default)"}
                     min="1"
                     max="50"
-                    class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                    class="rp-input w-full"
                   />
                   <p class="text-xs text-gray-500 dark:text-gray-300 mt-1">
                     Upstream HTTP/2 connections per host (1-50); at the limit new streams share the least-loaded one
@@ -2533,7 +2533,7 @@
                     min="0.1"
                     max="1.0"
                     step="0.1"
-                    class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                    class="rp-input w-full"
                   />
                   <p class="text-xs text-gray-500 dark:text-gray-300 mt-1">
                     Share of a connection's stream limit at which another connection is opened (0.1-1.0)
@@ -2549,7 +2549,7 @@
                   <select
                     id="tenant-settings-http2-fallback-to-http1"
                     name="form[http2_fallback_to_http1]"
-                    class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                    class="rp-input w-full"
                   >
                     <option value="" selected={is_nil(@form_data["http2_fallback_to_http1"])}>
                       Use default ({if @defaults.http2_fallback_to_http1,
@@ -2587,7 +2587,7 @@
                     value={@form_data["http2_idle_timeout_ms"]}
                     placeholder={"#{@defaults.http2_idle_timeout_ms} (default)"}
                     min="10000"
-                    class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                    class="rp-input w-full"
                   />
                   <p class="text-xs text-gray-500 dark:text-gray-300 mt-1">
                     Close an upstream HTTP/2 connection with no open stream after this time (min 10000)
@@ -2639,7 +2639,7 @@
                     value={@form_data["read_timeout_ms"]}
                     placeholder={"#{@defaults.read_timeout_ms} (default)"}
                     min="1000"
-                    class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                    class="rp-input w-full"
                   />
                   <p class="text-xs text-gray-500 dark:text-gray-300 mt-1">
                     Timeout between receiving data chunks
@@ -2659,7 +2659,7 @@
                     value={@form_data["inbound_body_min_rate_bytes_per_sec"]}
                     placeholder={"#{@defaults.inbound_body_min_rate_bytes_per_sec} (default)"}
                     min="0"
-                    class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                    class="rp-input w-full"
                   />
                   <p class="text-xs text-gray-500 dark:text-gray-300 mt-1">
                     Slowest upload the proxy waits for, measured only while waiting on the client. 0 disables
@@ -2680,7 +2680,7 @@
                     placeholder={"#{@defaults.upstream_connect_timeout_ms} (default)"}
                     min="100"
                     max="120000"
-                    class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                    class="rp-input w-full"
                   />
                   <p class="text-xs text-gray-500 dark:text-gray-300 mt-1">
                     TCP/TLS/H2 handshake timeout when opening a new upstream connection (100-120000)
@@ -2902,7 +2902,7 @@
                     placeholder={"#{format_bytes(@defaults.body_max_size_bytes)} (default)"}
                     min="0"
                     max="524288000"
-                    class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                    class="rp-input w-full"
                   />
                   <p class="text-xs text-gray-500 dark:text-gray-300 mt-1">
                     Bodies larger than this won't be recorded (traffic still passes through). Set to 0 for no limit.
@@ -2932,7 +2932,7 @@
                     placeholder={"#{format_bytes(@defaults.websocket_max_body_size_bytes)} (default)"}
                     min="0"
                     max="524288000"
-                    class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                    class="rp-input w-full"
                   />
                   <p class="text-xs text-gray-500 dark:text-gray-300 mt-1">
                     Messages larger than this won't be recorded. Set to 0 for no limit.
@@ -3059,7 +3059,7 @@
                   placeholder={"#{format_integer(@defaults.monitor_max_scan_rows)} (default)"}
                   min="1000"
                   max="10000000"
-                  class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                  class="rp-input w-full"
                 />
                 <p class="text-xs text-gray-500 dark:text-gray-300 mt-1">
                   Maximum rows scanned when column filters (URL, headers, body) are active. Limits scan depth to keep filtered queries fast.
@@ -3080,7 +3080,7 @@
                   placeholder={"#{format_integer(@defaults.search_sort_row_threshold)} (default)"}
                   min="1000"
                   max="10000000"
-                  class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                  class="rp-input w-full"
                 />
                 <p class="text-xs text-gray-500 dark:text-gray-300 mt-1">
                   Largest result set the Search page sorts by URL, Method, Status, Time or Pipelines. Higher values make those sorts slower on large tenants.
@@ -3192,7 +3192,7 @@
                   placeholder={"#{format_integer(Map.fetch!(@defaults, spec.field))} (default)"}
                   min={spec.min}
                   max={spec.max}
-                  class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                  class="rp-input w-full"
                 />
                 <p class="text-xs text-gray-500 dark:text-gray-300 mt-1">
                   {spec.help} Default: {format_store_value(
@@ -3306,7 +3306,7 @@
                 name={"form[#{field}]"}
                 value={@form_data[field]}
                 placeholder={placeholder}
-                class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                class="rp-input w-full"
               />
               <p class="mt-1 text-xs text-gray-500 dark:text-gray-300">{help}</p>
             </div>
@@ -3418,7 +3418,7 @@
                 name="form[strip_mock_response_headers]"
                 value={@form_data["strip_mock_response_headers"]}
                 rows="3"
-                class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white font-mono text-sm"
+                class="block w-full font-mono text-sm"
                 placeholder={Enum.join(@defaults.strip_mock_response_headers || [], "\n")}
               />
               <p class="text-xs text-gray-500 dark:text-gray-300 mt-1">
@@ -3506,7 +3506,7 @@
                     min="1"
                     max="100"
                     step="1"
-                    class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                    class="block w-full"
                   />
                   <p class="text-xs text-gray-500 dark:text-gray-300 mt-1">
                     Max update candidates created per test per staleness check (random sample size). Default 10.
@@ -3528,7 +3528,7 @@
                     min="0"
                     max="1"
                     step="0.05"
-                    class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                    class="block w-full"
                   />
                   <p class="text-xs text-gray-500 dark:text-gray-300 mt-1">
                     Minimum similarity score (0.0&ndash;1.0) for an exchange to count as a staleness match. Default 0.7.
@@ -3550,7 +3550,7 @@
                     min="1"
                     max="720"
                     step="1"
-                    class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                    class="block w-full"
                   />
                   <p class="text-xs text-gray-500 dark:text-gray-300 mt-1">
                     How far back the staleness check looks for similar exchanges. Default 24 hours, max 720 (30 days).
@@ -3572,7 +3572,7 @@
                     min="1"
                     max="168"
                     step="1"
-                    class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                    class="block w-full"
                   />
                   <p class="text-xs text-gray-500 dark:text-gray-300 mt-1">
                     Minimum hours between automated staleness checks of the same test. Default 4, max 168 (7 days).
@@ -3594,7 +3594,7 @@
                     min="1"
                     max="100"
                     step="1"
-                    class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                    class="block w-full"
                   />
                   <p class="text-xs text-gray-500 dark:text-gray-300 mt-1">
                     Pending update-candidate cap per test; staleness checks are skipped for a test above this. Default 10.
@@ -3625,7 +3625,7 @@
                     id="tenant-settings-ignored-diff-headers"
                     name="form[ignored_diff_headers]"
                     rows="3"
-                    class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white font-mono text-sm"
+                    class="rp-input w-full font-mono text-sm"
                     placeholder="x-request-id&#10;x-trace-id&#10;x-correlation-id"
                   >{@form_data["ignored_diff_headers"]}</textarea>
                   <p class="text-xs text-gray-500 dark:text-gray-300 mt-1">
@@ -3645,7 +3645,7 @@
                     id="tenant-settings-ignored-diff-header-patterns"
                     name="form[ignored_diff_header_patterns]"
                     rows="3"
-                    class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white font-mono text-sm"
+                    class="rp-input w-full font-mono text-sm"
                     placeholder="x-trace-*&#10;x-amz-*&#10;x-debug-*"
                   >{@form_data["ignored_diff_header_patterns"]}</textarea>
                   <p class="text-xs text-gray-500 dark:text-gray-300 mt-1">
@@ -3665,7 +3665,7 @@
                     id="tenant-settings-ignored-diff-body-fields"
                     name="form[ignored_diff_body_fields]"
                     rows="3"
-                    class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white font-mono text-sm"
+                    class="rp-input w-full font-mono text-sm"
                     placeholder="$.timestamp&#10;$.requestId&#10;$.*.updatedAt"
                   >{@form_data["ignored_diff_body_fields"]}</textarea>
                   <p class="text-xs text-gray-500 dark:text-gray-300 mt-1">
@@ -3686,7 +3686,7 @@
                     id="tenant-settings-ignored-diff-xml-elements"
                     name="form[ignored_diff_xml_elements]"
                     rows="3"
-                    class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white font-mono text-sm"
+                    class="rp-input w-full font-mono text-sm"
                     placeholder="root.envelope.timestamp&#10;$.*.requestId"
                   >{@form_data["ignored_diff_xml_elements"]}</textarea>
                   <p class="text-xs text-gray-500 dark:text-gray-300 mt-1">
@@ -3706,7 +3706,7 @@
                     id="tenant-settings-ignored-diff-text-lines"
                     name="form[ignored_diff_text_lines]"
                     rows="3"
-                    class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white font-mono text-sm"
+                    class="rp-input w-full font-mono text-sm"
                     placeholder="line:5&#10;timestamp=\d+&#10;request_id=[a-f0-9]+"
                   >{@form_data["ignored_diff_text_lines"]}</textarea>
                   <p class="text-xs text-gray-500 dark:text-gray-300 mt-1">
@@ -3741,7 +3741,7 @@
                   id="tenant-assertion-ignored-fields"
                   name="form[assertion_ignored_fields]"
                   rows="3"
-                  class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white font-mono text-sm"
+                  class="rp-input w-full font-mono text-sm"
                   placeholder="$.created_date&#10;$.correlation_id&#10;$.items[*].id"
                 >{@form_data["assertion_ignored_fields"]}</textarea>
                 <p class="text-xs text-gray-500 dark:text-gray-300 mt-1">

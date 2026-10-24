@@ -178,7 +178,7 @@
                   <select
                     id={"proxy-user-version-mock-#{user.id}-select"}
                     name="version"
-                    class="text-xs py-0.5 px-1.5 border border-gray-300 dark:border-gray-600 rounded bg-white dark:bg-gray-800 text-gray-700 dark:text-gray-300"
+                    class="rp-input-xs"
                   >
                     <option value="" selected={user.mock_version == nil}>
                       Tenant Default {if(active_v = Map.get(@active_versions, "mock"),
@@ -215,7 +215,7 @@
                   <select
                     id={"proxy-user-version-spy-#{user.id}-select"}
                     name="version"
-                    class="text-xs py-0.5 px-1.5 border border-gray-300 dark:border-gray-600 rounded bg-white dark:bg-gray-800 text-gray-700 dark:text-gray-300"
+                    class="rp-input-xs"
                   >
                     <option value="" selected={user.spy_version == nil}>
                       Tenant Default {if(active_v = Map.get(@active_versions, "spy"),
@@ -252,7 +252,7 @@
                   <select
                     id={"proxy-user-version-pipeline-#{user.id}-select"}
                     name="version"
-                    class="text-xs py-0.5 px-1.5 border border-gray-300 dark:border-gray-600 rounded bg-white dark:bg-gray-800 text-gray-700 dark:text-gray-300"
+                    class="rp-input-xs"
                   >
                     <option value="" selected={user.compiled_pipelines_version == nil}>
                       Tenant Default {if(@pipeline_active_version,
@@ -303,7 +303,7 @@
                 id={"proxy-user-lapsed-pin-#{type}-#{user.id}-select"}
                 name="version"
                 title="Not covered by the current licence. The pin keeps applying until it is cleared."
-                class="text-xs py-0.5 px-1.5 border border-amber-300 dark:border-amber-700 rounded bg-white dark:bg-gray-800 text-gray-700 dark:text-gray-300"
+                class="rp-input-xs border-amber-300 dark:border-amber-700"
               >
                 <option value="">Tenant Default (clear pin)</option>
                 <option value={version} selected disabled>
@@ -530,7 +530,7 @@
               name="create_proxy_user_form[display_name]"
               value={@create_proxy_user_form["display_name"]}
               required
-              class="mt-1 block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-indigo-500 focus:border-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+              class="rp-input mt-1 block w-full"
               placeholder="e.g., Mobile App, CI/CD Pipeline"
             />
             <p class="mt-1 text-xs text-gray-500 dark:text-gray-300">
@@ -625,7 +625,7 @@
                 name="edit_proxy_user_form[display_name]"
                 value={@edit_proxy_user_form["display_name"]}
                 required
-                class="mt-1 block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-indigo-500 focus:border-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                class="rp-input mt-1 block w-full"
               />
             </div>
 
@@ -723,19 +723,14 @@
               phx-keyup="clear_ip_error"
               phx-target={@myself}
               phx-debounce="500"
-              class={"flex-1 px-3 py-2 border rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:text-white " <>
-                  if @ip_error do
-                    "border-red-500 dark:border-red-500"
-                  else
-                    "border-gray-300 dark:border-gray-600"
-                  end}
+              class={["rp-input flex-1", @ip_error && "rp-input-error"]}
             />
             <input
               type="text"
               id="new_ip_description"
               name="description"
               placeholder="Description (optional)"
-              class="flex-1 px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+              class="rp-input flex-1"
             />
             <button
               type="submit"

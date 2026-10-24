@@ -395,7 +395,7 @@ defmodule ReactiveProxyWeb.ImportLive do
                     disabled={not @can_import_tests}
                     phx-click="toggle_include"
                     phx-value-group="tests"
-                    class="rounded border-gray-300 text-indigo-600 focus:ring-indigo-500 dark:border-gray-600 dark:bg-gray-800"
+                    class="rounded border-gray-300 text-blue-600 focus:ring-blue-500 dark:border-gray-600 dark:bg-gray-800"
                   />
                   <span class="text-sm text-gray-700 dark:text-gray-300">Tests</span>
                   <span
@@ -429,7 +429,7 @@ defmodule ReactiveProxyWeb.ImportLive do
                     disabled={not @can_import_pipelines}
                     phx-click="toggle_include"
                     phx-value-group="pipelines"
-                    class="rounded border-gray-300 text-indigo-600 focus:ring-indigo-500 dark:border-gray-600 dark:bg-gray-800"
+                    class="rounded border-gray-300 text-blue-600 focus:ring-blue-500 dark:border-gray-600 dark:bg-gray-800"
                   />
                   <span class="text-sm text-gray-700 dark:text-gray-300">Pipelines</span>
                   <span
@@ -446,7 +446,7 @@ defmodule ReactiveProxyWeb.ImportLive do
                     checked={@include_settings}
                     phx-click="toggle_include"
                     phx-value-group="settings"
-                    class="rounded border-gray-300 text-indigo-600 focus:ring-indigo-500 dark:border-gray-600 dark:bg-gray-800"
+                    class="rounded border-gray-300 text-blue-600 focus:ring-blue-500 dark:border-gray-600 dark:bg-gray-800"
                   />
                   <span class="text-sm text-gray-700 dark:text-gray-300">Settings</span>
                 </label>

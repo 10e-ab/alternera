@@ -589,11 +589,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.LocationPicker do
         aria-invalid={@error && "true"}
         aria-describedby={@error && "#{@prefix}-loc-#{@role}-error"}
         class={[
-          "px-2 py-1 text-xs border rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:text-white",
-          if(@error,
-            do: "border-red-500 dark:border-red-500",
-            else: "border-gray-300 dark:border-gray-600"
-          )
+          "rp-input-xs",
+          @error && "rp-input-error"
         ]}
       >
         <option :for={{value, label} <- @kinds} value={value} selected={value == @kind}>

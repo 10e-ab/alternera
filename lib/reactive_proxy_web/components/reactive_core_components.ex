@@ -1111,13 +1111,7 @@ defmodule ReactiveProxyWeb.ReactiveCoreComponents do
           readonly={@readonly}
           minlength={@minlength}
           maxlength={@maxlength}
-          class={[
-            "w-full px-3 py-2 border rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500",
-            "dark:bg-gray-700 dark:border-gray-600 dark:text-white",
-            @error && "border-red-500 dark:border-red-500",
-            !@error && "border-gray-300",
-            @class
-          ]}
+          class={["rp-input w-full", @error && "rp-input-error", @class]}
           {@rest}
         ><%= @value %></textarea>
       <% else %>
@@ -1134,13 +1128,7 @@ defmodule ReactiveProxyWeb.ReactiveCoreComponents do
           maxlength={@maxlength}
           min={@min}
           max={@max}
-          class={[
-            "w-full px-3 py-2 border rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500",
-            "dark:bg-gray-700 dark:border-gray-600 dark:text-white",
-            @error && "border-red-500 dark:border-red-500",
-            !@error && "border-gray-300",
-            @class
-          ]}
+          class={["rp-input w-full", @error && "rp-input-error", @class]}
           {@rest}
         />
       <% end %>
@@ -1410,13 +1398,7 @@ defmodule ReactiveProxyWeb.ReactiveCoreComponents do
         name={@name}
         required={@required}
         disabled={@disabled}
-        class={[
-          "w-full px-3 py-2 border rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500",
-          "dark:bg-gray-700 dark:border-gray-600 dark:text-white",
-          @error && "border-red-500 dark:border-red-500",
-          !@error && "border-gray-300",
-          @class
-        ]}
+        class={["rp-input w-full", @error && "rp-input-error", @class]}
         {@rest}
       >
         <option :if={@prompt} value="">{@prompt}</option>

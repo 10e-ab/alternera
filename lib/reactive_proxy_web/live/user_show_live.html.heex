@@ -169,7 +169,7 @@
                     name="form[name]"
                     value={@form_data["name"]}
                     placeholder="Enter user name"
-                    class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                    class="rp-input w-full"
                   />
                 </div>
 
@@ -183,7 +183,7 @@
                     name="form[email]"
                     value={@form_data["email"]}
                     required
-                    class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                    class="rp-input w-full"
                   />
                 </div>
               </div>
@@ -199,7 +199,7 @@
                   <select
                     id="user-form-timezone"
                     name="form[timezone]"
-                    class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                    class="rp-input w-full"
                   >
                     <%= for {value, label} <- @timezone_options do %>
                       <option value={value} selected={@form_data["timezone"] == value}>
@@ -216,7 +216,7 @@
                       name="form[auto_pause_on_expand]"
                       value="true"
                       checked={@form_data["auto_pause_on_expand"] == "true"}
-                      class="rounded border-gray-300 text-indigo-600 focus:ring-indigo-500 dark:border-gray-600 dark:bg-gray-700"
+                      class="rounded border-gray-300 text-blue-600 focus:ring-blue-500 dark:border-gray-600 dark:bg-gray-700"
                     />
                     <span class="ml-2 text-sm text-gray-700 dark:text-gray-300">
                       Auto-pause on row expand

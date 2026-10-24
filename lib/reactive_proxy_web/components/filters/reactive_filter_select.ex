@@ -92,7 +92,7 @@ defmodule ReactiveProxyWeb.Filters.ReactiveFilterSelect do
       <select
         id={@id || id_from_name(@name)}
         name={@name}
-        class="w-full h-[38px] px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+        class="rp-input w-full h-[38px] text-sm"
         {@rest}
       >
         <%= if @prompt do %>

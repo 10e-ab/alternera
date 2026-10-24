@@ -228,7 +228,7 @@
           <select
             id="access-certificate-proxy-user"
             name="access_certificate_form[proxy_user_id]"
-            class="w-full px-3 py-2 border rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white border-gray-300"
+            class="rp-input w-full"
           >
             <option value="" selected={@certificate_form["proxy_user_id"] in [nil, ""]}>
               Leave unassigned for now
@@ -336,7 +336,7 @@
           <select
             id="generate-access-certificate-proxy-user"
             name="generate_access_certificate_form[proxy_user_id]"
-            class="w-full px-3 py-2 border rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white border-gray-300"
+            class="rp-input w-full"
           >
             <option value="" selected={@generate_form["proxy_user_id"] in [nil, ""]}>
               Leave unassigned for now
@@ -443,7 +443,7 @@
             id="generated-cert-pem"
             readonly
             rows="8"
-            class="w-full px-3 py-2 border rounded-md font-mono text-xs dark:bg-gray-700 dark:border-gray-600 dark:text-white border-gray-300"
+            class="rp-input w-full font-mono text-xs"
           >{@generated_certificate.cert_pem}</textarea>
         </div>
 
@@ -474,7 +474,7 @@
             id="generated-key-pem"
             readonly
             rows="8"
-            class="w-full px-3 py-2 border rounded-md font-mono text-xs dark:bg-gray-700 dark:border-gray-600 dark:text-white border-gray-300"
+            class="rp-input w-full font-mono text-xs"
           >{@generated_certificate.private_key_pem}</textarea>
         </div>
 

@@ -733,7 +733,7 @@
             name="scenario[name]"
             value={@selected_scenario.name}
             required
-            class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+            class="rp-input w-full"
           />
         </div>
 
@@ -746,7 +746,7 @@
             aria-label="Description"
             name="scenario[description]"
             rows="2"
-            class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+            class="rp-input w-full"
           >{@selected_scenario.description}</textarea>
         </div>
 
@@ -758,7 +758,7 @@
           <select
             aria-label="Failure Mode"
             name="scenario[failure_mode]"
-            class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+            class="rp-input w-full"
           >
             <option
               value="stop_on_first_failure"
@@ -821,7 +821,7 @@
                       name={"step[#{index}][step_type]"}
                       phx-change="update_step_field"
                       phx-target={@myself}
-                      class="flex-shrink-0 px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-1 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                      class="rp-input-sm flex-shrink-0"
                     >
                       <option
                         value="enable_mock"
@@ -867,7 +867,7 @@
                       phx-debounce="300"
                       value={step["name"]}
                       placeholder="Step name (optional)"
-                      class="flex-grow px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-1 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                      class="rp-input-sm flex-grow"
                     />
 
                     <%!-- Enable/disable checkbox --%>
@@ -905,7 +905,7 @@
                         name={"step[#{index}][test_id]"}
                         phx-change="update_step_field"
                         phx-target={@myself}
-                        class="w-full px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-1 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                        class="rp-input-sm w-full"
                       >
                         <option value="">-- Select a test --</option>
                         <%= for test <- tests_for_step_type(@available_tests, step["step_type"]) do %>
@@ -938,7 +938,7 @@
                         phx-debounce="300"
                         value={step["config"]["duration_ms"] || 1000}
                         min="0"
-                        class="w-24 px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-1 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                        class="rp-input-sm w-24"
                       />
                     </div>
                   <% end %>
@@ -1076,7 +1076,7 @@
               value={@selected_scenario.cron_schedule || ""}
               placeholder="*/5 * * * * (every 5 minutes)"
               required
-              class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+              class="rp-input w-full"
             />
             <p class="mt-1 text-xs text-gray-500 dark:text-gray-300">
               Standard cron format: minute hour day month weekday

@@ -832,7 +832,7 @@ defmodule ReactiveProxyWeb.Components.AssistantSidebar do
               aria-label="Message to the assistant"
               phx-hook="AssistantInput"
               phx-update="ignore"
-              class="block w-full min-h-[7rem] max-h-[40vh] overflow-y-auto resize-y rounded-lg border border-zinc-300 dark:border-gray-600 bg-white dark:bg-gray-800 px-3 py-2 text-sm leading-6 text-zinc-900 dark:text-zinc-100 placeholder:text-gray-400 dark:placeholder:text-gray-500 focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
+              class="rp-input block w-full min-h-[7rem] max-h-[40vh] overflow-y-auto resize-y leading-6 dark:text-zinc-100 placeholder:text-gray-400 dark:placeholder:text-gray-500 text-sm"
             >{Phoenix.HTML.Form.normalize_value("textarea", @form[:text].value)}</textarea>
             <div class="flex items-center justify-end gap-2">
               <p id="assistant-input-hint" class="mr-auto text-xs text-gray-500 dark:text-gray-400">

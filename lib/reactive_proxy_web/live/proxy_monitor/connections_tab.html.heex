@@ -184,11 +184,8 @@
               name="conn_date_from"
               value={@date_from}
               class={[
-                "text-xs border rounded px-2 py-1 bg-white dark:bg-gray-700 dark:text-gray-300 focus:outline-none focus:ring-1",
-                if(Map.get(@filter_errors, :date_from),
-                  do: "border-red-500 dark:border-red-500 focus:ring-red-500",
-                  else: "border-gray-300 dark:border-gray-600 focus:ring-blue-500"
-                )
+                "rp-input-xs",
+                Map.get(@filter_errors, :date_from) && "rp-input-error"
               ]}
             />
             <label class="text-xs text-gray-500 dark:text-gray-300 whitespace-nowrap">To</label>
@@ -198,11 +195,8 @@
               name="conn_date_to"
               value={@date_to}
               class={[
-                "text-xs border rounded px-2 py-1 bg-white dark:bg-gray-700 dark:text-gray-300 focus:outline-none focus:ring-1",
-                if(Map.get(@filter_errors, :date_to),
-                  do: "border-red-500 dark:border-red-500 focus:ring-red-500",
-                  else: "border-gray-300 dark:border-gray-600 focus:ring-blue-500"
-                )
+                "rp-input-xs",
+                Map.get(@filter_errors, :date_to) && "rp-input-error"
               ]}
             />
           </form>
@@ -282,25 +276,14 @@
               placeholder="google|api"
             />
             <%!-- Connection ID Filter --%>
-            <div class="relative">
-              <.reactive_filter_text_input
-                label="Connection ID"
-                name="conn_filters[connection_id]"
-                value={@conn_filters["connection_id"] || ""}
-                placeholder={if(@subtab == "inbound", do: "28898 or UUID...", else: "UUID...")}
-                id="conn-id-filter"
-                class={
-                  if Map.has_key?(@filter_errors, :connection_id),
-                    do: "border-red-500 dark:border-red-500",
-                    else: ""
-                }
-              />
-              <%= if Map.has_key?(@filter_errors, :connection_id) do %>
-                <p class="absolute top-full left-0 z-10 mt-0.5 text-xs text-red-600 dark:text-red-400 bg-white dark:bg-gray-800 border border-red-200 dark:border-red-700 rounded px-1.5 py-0.5 whitespace-nowrap">
-                  {@filter_errors[:connection_id]}
-                </p>
-              <% end %>
-            </div>
+            <.reactive_filter_text_input
+              label="Connection ID"
+              name="conn_filters[connection_id]"
+              value={@conn_filters["connection_id"] || ""}
+              placeholder={if(@subtab == "inbound", do: "28898 or UUID...", else: "UUID...")}
+              id="conn-id-filter"
+              error={@filter_errors[:connection_id]}
+            />
             <%!-- Close Reason Filter --%>
             <.reactive_filter_text_input
               label="Close Reason"

@@ -32,7 +32,7 @@
             name="node"
             aria-label="Node"
             title="Which instance's rows to report"
-            class="text-xs border border-gray-300 dark:border-gray-600 rounded px-2 py-1 bg-white dark:bg-gray-700 dark:text-gray-300 focus:outline-none focus:ring-1 focus:ring-blue-500 cursor-pointer"
+            class="rp-input-xs cursor-pointer"
           >
             <option value="" selected={is_nil(@metrics_node)}>All nodes</option>
             <option :for={node <- @metrics_nodes} value={node} selected={@metrics_node == node}>
@@ -73,11 +73,8 @@
                   name="metrics_date_from"
                   value={@date_from}
                   class={[
-                    "text-xs rounded px-2 py-1 bg-white dark:bg-gray-700 dark:text-gray-300 border focus:outline-none focus:ring-1 focus:ring-blue-500",
-                    if(Map.get(@filter_errors, :date_from),
-                      do: "border-red-500 dark:border-red-500",
-                      else: "border-gray-300 dark:border-gray-600"
-                    )
+                    "rp-input-xs",
+                    Map.get(@filter_errors, :date_from) && "rp-input-error"
                   ]}
                 />
                 <p
@@ -97,11 +94,8 @@
                   name="metrics_date_to"
                   value={@date_to}
                   class={[
-                    "text-xs rounded px-2 py-1 bg-white dark:bg-gray-700 dark:text-gray-300 border focus:outline-none focus:ring-1 focus:ring-blue-500",
-                    if(Map.get(@filter_errors, :date_to),
-                      do: "border-red-500 dark:border-red-500",
-                      else: "border-gray-300 dark:border-gray-600"
-                    )
+                    "rp-input-xs",
+                    Map.get(@filter_errors, :date_to) && "rp-input-error"
                   ]}
                 />
                 <p
@@ -288,7 +282,7 @@
                 aria-label="Search summary hosts"
                 placeholder="Search hosts..."
                 phx-debounce="300"
-                class="block w-full px-3 py-2 rounded-md border-gray-300 shadow-sm focus:border-blue-500 focus:ring-blue-500 text-sm dark:bg-gray-700 dark:border-gray-600 dark:text-white dark:placeholder-gray-400"
+                class="rp-input block w-full text-sm"
               />
             </form>
           </div>
@@ -640,7 +634,7 @@
                   aria-label="Search pipelines"
                   placeholder="Search pipelines..."
                   phx-debounce="300"
-                  class="block w-full px-3 py-2 rounded-md border-gray-300 shadow-sm focus:border-blue-500 focus:ring-blue-500 text-sm dark:bg-gray-700 dark:border-gray-600 dark:text-white dark:placeholder-gray-400"
+                  class="rp-input block w-full text-sm"
                 />
               </form>
             </div>
@@ -1617,7 +1611,7 @@
                 aria-label="Search hosts"
                 placeholder="Search hosts..."
                 phx-debounce="300"
-                class="block w-full px-3 py-2 rounded-md border-gray-300 shadow-sm focus:border-blue-500 focus:ring-blue-500 text-sm dark:bg-gray-700 dark:border-gray-600 dark:text-white dark:placeholder-gray-400"
+                class="rp-input block w-full text-sm"
               />
             </form>
           </div>

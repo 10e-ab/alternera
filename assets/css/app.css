@@ -154,6 +154,39 @@
     @apply w-full text-left px-4 py-2 text-sm text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 flex items-center;
   }
 
+  /* Text inputs, selects and textareas: one look, light and dark, with a
+   * blue focus ring. About 350 controls used to write out their own copy of
+   * this, in six variants and two focus colours. In the components layer, so
+   * a utility on the element (a width, `font-mono`, `mt-1`, `h-9`) always
+   * wins over these; two utilities that clash win by stylesheet order, which
+   * is how a passed `w-48` used to lose to a component's `w-full`.
+   *
+   * The classes carry no width and no margin: those belong to the layout the
+   * control sits in. `rp-input` is the form size and keeps the inherited font
+   * size; `rp-input-sm` and `rp-input-xs` are the compact sizes of editor rows
+   * and filter bars. `rp-input-error` goes beside any of them. */
+  .rp-input,
+  .rp-input-sm,
+  .rp-input-xs {
+    @apply border border-gray-300 bg-white text-gray-900 placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500 disabled:opacity-60 disabled:cursor-not-allowed dark:bg-gray-700 dark:border-gray-600 dark:text-white dark:placeholder-gray-400;
+  }
+
+  .rp-input {
+    @apply px-3 py-2 rounded-md;
+  }
+
+  .rp-input-sm {
+    @apply px-2 py-1 text-sm rounded;
+  }
+
+  .rp-input-xs {
+    @apply px-2 py-1 text-xs rounded;
+  }
+
+  .rp-input-error {
+    @apply border-red-500 focus:ring-red-500 focus:border-red-500 dark:border-red-500;
+  }
+
   /* Expandable-table rows. The hover and border utilities are identical on
    * every row, and at 112 bytes they were 6% of the ~1950-byte diff an
    * inserted row costs — paid twice per exchange on the monitor, with change

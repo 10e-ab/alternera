@@ -5958,7 +5958,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
               phx-change="parameter_change"
               phx-debounce="300"
               phx-target={@myself}
-              class="grow basis-32 min-w-0 px-2 py-1 text-sm font-mono border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+              class="rp-input-sm grow basis-32 min-w-0 font-mono"
             />
             <div class="flex grow basis-[26rem] items-center gap-2 min-w-0">
               <select
@@ -5967,7 +5967,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
                 aria-label="Parameter kind"
                 phx-change="parameter_change"
                 phx-target={@myself}
-                class="flex-1 min-w-0 px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                class="rp-input-sm flex-1 min-w-0"
               >
                 {Phoenix.HTML.Form.options_for_select(
                   kind_options(@continue?, row["kind"]),
@@ -5980,7 +5980,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
                 aria-label="Parameter type"
                 phx-change="parameter_change"
                 phx-target={@myself}
-                class="w-24 shrink-0 px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                class="rp-input-sm w-24 shrink-0"
               >
                 {Phoenix.HTML.Form.options_for_select(@types, row["type"] || "text")}
               </select>
@@ -6025,7 +6025,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
               phx-change="parameter_change"
               phx-debounce="300"
               phx-target={@myself}
-              class="w-1/3 min-w-0 px-2 py-1 text-sm font-mono border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+              class="rp-input-sm w-1/3 min-w-0 font-mono"
             />
             <input
               type="text"
@@ -6043,7 +6043,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
               phx-change="parameter_change"
               phx-debounce="300"
               phx-target={@myself}
-              class="flex-1 min-w-0 px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+              class="rp-input-sm flex-1 min-w-0"
             />
           </div>
         </div>
@@ -6141,7 +6141,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
             phx-change="context_change"
             phx-debounce="300"
             phx-target={@myself}
-            class="w-40 min-w-0 px-2 py-1 text-sm font-mono border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+            class="rp-input-sm w-40 min-w-0 font-mono"
           />
           <select
             id={"pipeline-context-#{index}-type"}
@@ -6149,7 +6149,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
             aria-label="Context type"
             phx-change="context_change"
             phx-target={@myself}
-            class="px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+            class="rp-input-sm"
           >
             {Phoenix.HTML.Form.options_for_select(@types, row["type"] || "text")}
           </select>
@@ -6164,7 +6164,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
             phx-change="context_change"
             phx-debounce="300"
             phx-target={@myself}
-            class="flex-1 min-w-0 px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+            class="rp-input-sm flex-1 min-w-0"
           />
           <button
             :if={not @read_only}
@@ -7359,7 +7359,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
         phx-change="add_step"
         phx-target={@ctx.myself}
         aria-label="Add step"
-        class="peer px-2 py-1 text-xs border border-gray-300 rounded hover:border-gray-400 focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white dark:hover:border-gray-500"
+        class="rp-input-xs peer hover:border-gray-400 dark:hover:border-gray-500"
       >
         <option value="" selected>{@prompt}</option>
         <%!-- Continue and Upstream first, where a pivot may stand alone:
@@ -8335,7 +8335,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
             phx-change="set_step_on_error"
             phx-target={@ctx.myself}
             title="Fail: the error goes to the nearest try, else On error, else the exchange fails. Go on: the failure is recorded and the exchange goes on."
-            class="mt-1 px-2 py-1 text-xs border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+            class="rp-input-xs mt-1"
           >
             <%!-- Worded apart from the Continue step, which hands the
                  exchange to the next pipeline. --%>
@@ -8367,7 +8367,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
             phx-change="set_step_timeout"
             phx-target={@ctx.myself}
             phx-debounce="300"
-            class="mt-1 w-28 px-2 py-1 text-xs border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+            class="rp-input-xs mt-1 w-28"
           />
           <EditingPresence.in_field
             collab={@ctx.collab}
@@ -8614,7 +8614,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
               phx-change="set_catch_errors"
               phx-target={@ctx.myself}
               phx-debounce="300"
-              class="mt-1 w-full px-2 py-1 text-sm font-mono border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+              class="rp-input-sm mt-1 w-full font-mono"
             />
             <EditingPresence.in_field
               collab={@ctx.collab}
@@ -8651,7 +8651,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
               data-editing-field="then"
               phx-change="set_catch_then"
               phx-target={@ctx.myself}
-              class="px-2 py-1 text-xs border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+              class="rp-input-xs"
             >
               <%!-- Worded apart from the Continue step. --%>
               <option value="continue" selected={handler.then == "continue"}>Go on</option>
@@ -8929,7 +8929,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
         phx-target={@ctx.myself}
         phx-debounce="300"
         class={[
-          "mt-1 w-full px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white",
+          "rp-input-sm mt-1 w-full",
           @mono && "font-mono"
         ]}
         {@rest}
@@ -9372,7 +9372,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
         phx-change="set_branch_id"
         phx-target={@myself}
         phx-debounce="300"
-        class="mt-1 w-full px-2 py-1 text-sm font-mono border rounded focus:outline-none focus:ring-2 focus:ring-blue-500 border-gray-300 dark:border-gray-600 dark:bg-gray-700 dark:text-white"
+        class="rp-input-sm mt-1 w-full font-mono"
       />
       <EditingPresence.in_field collab={@collab} node={Map.get(@branch, :eid)} field="step_id" />
     </div>
@@ -9405,7 +9405,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
         phx-change="set_branch_description"
         phx-target={@myself}
         phx-debounce="300"
-        class="mt-1 w-full px-2 py-1 text-sm border rounded focus:outline-none focus:ring-2 focus:ring-blue-500 border-gray-300 dark:border-gray-600 dark:bg-gray-700 dark:text-white"
+        class="rp-input-sm mt-1 w-full"
       >{Phoenix.HTML.Form.normalize_value("textarea", @branch.description)}</textarea>
       <EditingPresence.in_field collab={@collab} node={Map.get(@branch, :eid)} field="description" />
     </div>
@@ -9447,11 +9447,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
         aria-invalid={to_string(@error != nil)}
         aria-describedby={@error && "#{@dom}-id-error"}
         class={[
-          "mt-1 w-full px-2 py-1 text-sm font-mono border rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:text-white",
-          if(@error,
-            do: "border-red-500 dark:border-red-400",
-            else: "border-gray-300 dark:border-gray-600"
-          )
+          "rp-input-sm mt-1 w-full font-mono",
+          @error && "rp-input-error"
         ]}
       />
       <p
@@ -9499,11 +9496,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
         aria-invalid={to_string(@error != nil)}
         aria-describedby={@error && "#{@dom}-description-error"}
         class={[
-          "mt-1 w-full px-2 py-1 text-sm border rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:text-white",
-          if(@error,
-            do: "border-red-500 dark:border-red-400",
-            else: "border-gray-300 dark:border-gray-600"
-          )
+          "rp-input-sm mt-1 w-full",
+          @error && "rp-input-error"
         ]}
       >{Phoenix.HTML.Form.normalize_value("textarea", @node.description)}</textarea>
       <p
@@ -9724,7 +9718,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
           phx-change="set_exchange_id_input"
           phx-target={@myself}
           name="exchange_id"
-          class="flex-1 basis-40 min-w-0 px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-1 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+          class="rp-input-sm flex-1 basis-40 min-w-0"
         />
         <div class="flex flex-wrap gap-2">
           <button
@@ -10432,7 +10426,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
                       data-editing-field="name"
                       phx-debounce="300"
                       required
-                      class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                      class="rp-input w-full"
                       placeholder="Enter pipeline name"
                     />
                     <EditingPresence.in_field collab={@collab} node="meta" field="name" />
@@ -10452,7 +10446,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
                       data-editing-node="meta"
                       data-editing-field="description"
                       phx-debounce="300"
-                      class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                      class="rp-input w-full"
                       placeholder="Enter pipeline description"
                     >{@form[:description].value}</textarea>
                     <EditingPresence.in_field collab={@collab} node="meta" field="description" />
@@ -10486,7 +10480,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
                         phx-debounce="300"
                         required
                         aria-describedby="pipeline_priority-hint"
-                        class="w-full px-2 py-1.5 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                        class="rp-input-sm w-full"
                         placeholder="100"
                       />
                       <EditingPresence.in_field collab={@collab} node="meta" field="priority" />
@@ -10515,7 +10509,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
                         data-editing-field="deadline_ms"
                         phx-debounce="300"
                         aria-describedby="pipeline_deadline_ms-hint"
-                        class="w-full px-2 py-1.5 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                        class="rp-input-sm w-full"
                         placeholder="10000"
                       />
                       <EditingPresence.in_field collab={@collab} node="meta" field="deadline_ms" />
@@ -10543,7 +10537,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
                         data-editing-field="body_max_bytes"
                         phx-debounce="300"
                         aria-describedby="pipeline_body_max_bytes-hint"
-                        class="w-full px-2 py-1.5 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                        class="rp-input-sm w-full"
                         placeholder="Tenant cap"
                       />
                       <EditingPresence.in_field collab={@collab} node="meta" field="body_max_bytes" />
@@ -10593,7 +10587,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
                       data-editing-node="meta"
                       data-editing-field="over_limit"
                       aria-describedby="pipeline_over_limit-hint"
-                      class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                      class="rp-input w-full"
                     >
                       {Phoenix.HTML.Form.options_for_select(
                         [
@@ -10641,7 +10635,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
                           phx-blur="update_label_value"
                           phx-value-key={key}
                           phx-target={@myself}
-                          class="flex-1 px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                          class="rp-input-sm flex-1"
                         />
                         <button
                           type="button"
@@ -10673,7 +10667,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
                           phx-value-field="key"
                           phx-target={@myself}
                           placeholder="Key (e.g., env)"
-                          class="flex-1 min-w-0 px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                          class="rp-input-sm flex-1 min-w-0"
                         />
                         <input
                           type="text"
@@ -10683,7 +10677,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
                           phx-value-field="value"
                           phx-target={@myself}
                           placeholder="Value (e.g., prod)"
-                          class="flex-1 min-w-0 px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                          class="rp-input-sm flex-1 min-w-0"
                         />
                         <button
                           type="button"

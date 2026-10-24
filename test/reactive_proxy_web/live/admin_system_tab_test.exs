@@ -278,8 +278,8 @@ defmodule ReactiveProxyWeb.AdminSystemTabTest do
       |> render_submit()
 
       assert has_element?(view, "#{@form} p", "is required when email is enabled")
-      assert has_element?(view, "#system-email-relay.border-red-500")
-      refute has_element?(view, "#system-email-sender-address.border-red-500")
+      assert has_element?(view, "#system-email-relay.rp-input-error")
+      refute has_element?(view, "#system-email-sender-address.rp-input-error")
 
       view
       |> form(@form,
@@ -288,7 +288,7 @@ defmodule ReactiveProxyWeb.AdminSystemTabTest do
       |> render_submit()
 
       assert has_element?(view, "#{@form} p", "must contain @")
-      assert has_element?(view, "#system-email-sender-address.border-red-500")
+      assert has_element?(view, "#system-email-sender-address.rp-input-error")
 
       # No row was written: the facade still reports the test-env default.
       assert SystemSettings.email().relay == nil
@@ -308,7 +308,7 @@ defmodule ReactiveProxyWeb.AdminSystemTabTest do
       )
       |> render_submit()
 
-      assert has_element?(view, "#system-email-port.border-red-500")
+      assert has_element?(view, "#system-email-port.rp-input-error")
       assert SystemSettings.email().relay == nil
     end
   end
@@ -541,7 +541,7 @@ defmodule ReactiveProxyWeb.AdminSystemTabTest do
           ] do
         view |> form(@form, email: Map.put(base, field, bad)) |> render_submit()
 
-        assert has_element?(view, "#{input}.border-red-500"),
+        assert has_element?(view, "#{input}.rp-input-error"),
                "expected #{inspect(field)} = #{inspect(bad)} to mark #{input}"
 
         for other <- [
@@ -551,7 +551,7 @@ defmodule ReactiveProxyWeb.AdminSystemTabTest do
               "#system-email-username"
             ],
             other != input do
-          refute has_element?(view, "#{other}.border-red-500")
+          refute has_element?(view, "#{other}.rp-input-error")
         end
       end
 
@@ -632,7 +632,7 @@ defmodule ReactiveProxyWeb.AdminSystemTabTest do
         view |> form(@form, email: %{m365_tenant_id: bad}) |> render_change()
         view |> element("#system-email-m365-apply") |> render_click()
 
-        assert has_element?(view, "#system-email-m365-tenant-id.border-red-500"),
+        assert has_element?(view, "#system-email-m365-tenant-id.rp-input-error"),
                "expected #{inspect(bad)} to be refused"
 
         assert has_element?(view, "#system-email-oauth-token-url[value='']")

@@ -145,7 +145,7 @@
             <select
               name="cert_id"
               aria-label="Domain certificate"
-              class="block max-w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm text-sm focus:outline-none focus:ring-blue-500 focus:border-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+              class="rp-input block max-w-full text-sm"
             >
               <%= for cert <- @all_certificates do %>
                 <option value={cert.id} selected={cert.id == @selected_domain_cert_id}>
@@ -201,7 +201,7 @@
                 value={@domain_cert_form[:domain].value}
                 required
                 placeholder="*.example.com or example.com"
-                class="mt-1 block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-blue-500 focus:border-blue-500 dark:bg-gray-600 dark:border-gray-500 dark:text-white"
+                class="rp-input mt-1 block w-full dark:bg-gray-600"
               />
               <p class="mt-1 text-xs text-gray-500 dark:text-gray-300">
                 Use *.domain.com for wildcard certificates that cover all subdomains.
@@ -303,7 +303,7 @@
                 id="cert_name"
                 name="certificate[name]"
                 required
-                class="mt-1 block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-blue-500 focus:border-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                class="rp-input mt-1 block w-full"
               />
             </div>
 
@@ -319,7 +319,7 @@
                 id="cert_organization"
                 name="certificate[organization]"
                 required
-                class="mt-1 block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-blue-500 focus:border-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                class="rp-input mt-1 block w-full"
               />
             </div>
           </div>
@@ -339,7 +339,7 @@
                 maxlength="2"
                 placeholder="US"
                 required
-                class="mt-1 block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-blue-500 focus:border-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                class="rp-input mt-1 block w-full"
               />
             </div>
 
@@ -355,7 +355,7 @@
                 id="cert_state"
                 name="certificate[state]"
                 required
-                class="mt-1 block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-blue-500 focus:border-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                class="rp-input mt-1 block w-full"
               />
             </div>
 
@@ -371,7 +371,7 @@
                 id="cert_city"
                 name="certificate[city]"
                 required
-                class="mt-1 block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-blue-500 focus:border-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                class="rp-input mt-1 block w-full"
               />
             </div>
           </div>
@@ -391,7 +391,7 @@
                 value="3650"
                 min="1"
                 required
-                class="mt-1 block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-blue-500 focus:border-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                class="rp-input mt-1 block w-full"
               />
             </div>
 
@@ -405,7 +405,7 @@
               <select
                 id="cert_key_size"
                 name="certificate[key_size]"
-                class="mt-1 block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-blue-500 focus:border-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                class="rp-input mt-1 block w-full"
               >
                 <option value="2048">2048 bits</option>
                 <option value="4096" selected>4096 bits</option>
@@ -424,7 +424,7 @@
               id="cert_description"
               name="certificate[description]"
               rows="2"
-              class="mt-1 block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-blue-500 focus:border-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+              class="rp-input mt-1 block w-full"
             ></textarea>
           </div>
         </div>
@@ -473,7 +473,7 @@
               id="upload_cert_name"
               name="certificate[name]"
               required
-              class="mt-1 block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-blue-500 focus:border-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+              class="rp-input mt-1 block w-full"
             />
           </div>
 
@@ -490,7 +490,7 @@
               rows="6"
               required
               placeholder="-----BEGIN CERTIFICATE-----&#10;...&#10;-----END CERTIFICATE-----"
-              class="mt-1 block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-blue-500 focus:border-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white font-mono text-sm"
+              class="rp-input mt-1 block w-full font-mono text-sm"
             ></textarea>
           </div>
 
@@ -506,7 +506,7 @@
               name="certificate[key_pem]"
               rows="6"
               placeholder="-----BEGIN PRIVATE KEY-----&#10;...&#10;-----END PRIVATE KEY-----"
-              class="mt-1 block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-blue-500 focus:border-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white font-mono text-sm"
+              class="rp-input mt-1 block w-full font-mono text-sm"
             ></textarea>
           </div>
 
@@ -521,7 +521,7 @@
               id="upload_cert_description"
               name="certificate[description]"
               rows="2"
-              class="mt-1 block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-blue-500 focus:border-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+              class="rp-input mt-1 block w-full"
             ></textarea>
           </div>
         </div>

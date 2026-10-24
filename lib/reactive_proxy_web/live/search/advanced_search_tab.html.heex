@@ -86,11 +86,8 @@
               name="filters[date_from]"
               value={@filters["date_from"] || ""}
               class={[
-                "text-xs border rounded px-2 py-1 bg-white dark:bg-gray-700 dark:text-gray-300 focus:outline-none focus:ring-1",
-                if(Map.get(@filter_errors, :date_from),
-                  do: "border-red-500 dark:border-red-500 focus:ring-red-500",
-                  else: "border-gray-300 dark:border-gray-600 focus:ring-blue-500"
-                )
+                "rp-input-xs",
+                Map.get(@filter_errors, :date_from) && "rp-input-error"
               ]}
             />
             <label class="text-xs text-gray-500 dark:text-gray-300 whitespace-nowrap">To</label>
@@ -100,11 +97,8 @@
               name="filters[date_to]"
               value={@filters["date_to"] || ""}
               class={[
-                "text-xs border rounded px-2 py-1 bg-white dark:bg-gray-700 dark:text-gray-300 focus:outline-none focus:ring-1",
-                if(Map.get(@filter_errors, :date_to),
-                  do: "border-red-500 dark:border-red-500 focus:ring-red-500",
-                  else: "border-gray-300 dark:border-gray-600 focus:ring-blue-500"
-                )
+                "rp-input-xs",
+                Map.get(@filter_errors, :date_to) && "rp-input-error"
               ]}
             />
           </form>
@@ -426,7 +420,7 @@
                   (@current_saved_search && @current_saved_search.name) || ""
               }
               required
-              class="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-md bg-white dark:bg-gray-700 text-gray-900 dark:text-white"
+              class="rp-input w-full"
               placeholder="Enter search name"
             />
           </div>
@@ -438,7 +432,7 @@
               aria-label="Description"
               name="description"
               rows="3"
-              class="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-md bg-white dark:bg-gray-700 text-gray-900 dark:text-white"
+              class="rp-input w-full"
               placeholder="Optional description"
             >{@save_form[:description].value || (@current_saved_search && @current_saved_search.description) || ""}</textarea>
           </div>

@@ -380,7 +380,7 @@ defmodule ReactiveProxyWeb.Components.AdvancedSearch do
           name="field"
           size="1"
           aria-label="Condition field"
-          class="w-full h-9 px-1 rounded-md border-gray-400 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:border-blue-500 focus:ring-blue-500 text-sm"
+          class="rp-input-sm w-full h-9"
         >
           <option
             :for={{field_key, label, selected?} <- field_options(@fields, @condition["field"])}
@@ -407,7 +407,7 @@ defmodule ReactiveProxyWeb.Components.AdvancedSearch do
             name="operator"
             size="1"
             aria-label="Condition operator"
-            class="w-full h-9 px-1 rounded-md border-gray-400 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:border-blue-500 focus:ring-blue-500 text-sm"
+            class="rp-input-sm w-full h-9"
           >
             <option
               :for={
@@ -442,7 +442,7 @@ defmodule ReactiveProxyWeb.Components.AdvancedSearch do
               aria-label="Condition key"
               value={condition_value(@condition["value"], "key", "")}
               placeholder="Key (optional)"
-              class="flex-1 min-w-[100px] max-w-[150px] h-9 px-2 rounded-md border-gray-400 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:border-blue-500 focus:ring-blue-500 text-sm"
+              class="rp-input-sm flex-1 min-w-[100px] max-w-[150px] h-9"
             />
             <span class="flex-shrink-0 text-gray-500 dark:text-gray-300">=</span>
             <input
@@ -451,7 +451,7 @@ defmodule ReactiveProxyWeb.Components.AdvancedSearch do
               aria-label="Condition value"
               value={condition_value(@condition["value"], "value", @condition["value"] || "")}
               placeholder="Value (optional)"
-              class="flex-1 min-w-[100px] max-w-[150px] h-9 px-2 rounded-md border-gray-400 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:border-blue-500 focus:ring-blue-500 text-sm"
+              class="rp-input-sm flex-1 min-w-[100px] max-w-[150px] h-9"
             />
           </div>
         </form>
@@ -472,7 +472,7 @@ defmodule ReactiveProxyWeb.Components.AdvancedSearch do
                 name="value[]"
                 multiple
                 aria-label="Condition values"
-                class="w-full rounded-md border-gray-400 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:border-blue-500 focus:ring-blue-500 text-sm"
+                class="rp-input w-full text-sm"
                 size="3"
               >
                 <option
@@ -499,7 +499,7 @@ defmodule ReactiveProxyWeb.Components.AdvancedSearch do
                 name="value"
                 size="1"
                 aria-label="Condition value"
-                class="w-full h-9 px-1 rounded-md border-gray-400 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:border-blue-500 focus:ring-blue-500 text-sm"
+                class="rp-input-sm w-full h-9"
               >
                 <option value="">Select...</option>
                 <option
@@ -536,7 +536,7 @@ defmodule ReactiveProxyWeb.Components.AdvancedSearch do
                   operator(@condition["operator"])
                 )
               }
-              class="w-full h-9 px-2 rounded-md border-gray-400 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:border-blue-500 focus:ring-blue-500 text-sm"
+              class="rp-input-sm w-full h-9"
             />
           </form>
         <% end %>

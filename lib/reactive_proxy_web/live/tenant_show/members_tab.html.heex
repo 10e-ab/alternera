@@ -60,7 +60,7 @@
           <select
             name="role"
             aria-label="Role"
-            class="text-sm rounded-md border-gray-300 dark:border-gray-600 dark:bg-gray-700 dark:text-gray-200"
+            class="rp-input text-sm"
           >
             <option value="tenant_admin" selected={@editing_member_role == "tenant_admin"}>
               Administrator
@@ -233,7 +233,7 @@
               name="email"
               value={@add_member_form["email"]}
               required
-              class="mt-1 block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-indigo-500 focus:border-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+              class="rp-input mt-1 block w-full"
               placeholder="user@example.com"
             />
           </div>
@@ -249,7 +249,7 @@
               id="role"
               name="role"
               required
-              class="mt-1 block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-indigo-500 focus:border-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+              class="rp-input mt-1 block w-full"
             >
               <option value="log_viewer" selected={@add_member_form["role"] == "log_viewer"}>
                 Log Viewer

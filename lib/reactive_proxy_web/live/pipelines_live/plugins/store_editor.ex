@@ -76,8 +76,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.StoreEditor do
   }
   @all_keys @common ++ Enum.uniq(Enum.flat_map(Map.values(@op_keys), & &1))
 
-  @input_class "w-full px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-  @select_class "px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+  @input_class "rp-input-sm w-full"
+  @select_class "rp-input-sm"
   @checkbox_class "h-4 w-4 rounded border-gray-300 text-blue-600 focus:ring-blue-500 dark:border-gray-600 dark:bg-gray-700"
 
   @impl true

@@ -3254,7 +3254,7 @@ defmodule ReactiveProxyWeb.TestsLive do
           id={"version-select-#{@type_str}"}
           aria-label={"Select #{@type_str} version"}
           disabled={@compiling}
-          class="block w-48 px-3 py-2 text-sm border border-gray-300 dark:border-gray-600 rounded-md shadow-sm focus:outline-none focus:ring-indigo-500 focus:border-indigo-500 dark:bg-gray-700 dark:text-white"
+          class="rp-input block w-48 text-sm"
         >
           <option value="" selected={@selected_version == nil}>None (Interpreted)</option>
           <%= for version <- @available_versions do %>

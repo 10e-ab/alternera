@@ -3080,11 +3080,8 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
                 name="date_from"
                 value={@date_from}
                 class={[
-                  "text-xs border rounded px-2 py-1 bg-white dark:bg-gray-700 dark:text-gray-300 focus:outline-none focus:ring-1",
-                  if(Map.get(@filter_errors, :date_from),
-                    do: "border-red-500 dark:border-red-500 focus:ring-red-500",
-                    else: "border-gray-300 dark:border-gray-600 focus:ring-blue-500"
-                  )
+                  "rp-input-xs",
+                  Map.get(@filter_errors, :date_from) && "rp-input-error"
                 ]}
               />
               <label class="text-xs text-gray-500 dark:text-gray-300 whitespace-nowrap">To</label>
@@ -3094,11 +3091,8 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
                 name="date_to"
                 value={@date_to}
                 class={[
-                  "text-xs border rounded px-2 py-1 bg-white dark:bg-gray-700 dark:text-gray-300 focus:outline-none focus:ring-1",
-                  if(Map.get(@filter_errors, :date_to),
-                    do: "border-red-500 dark:border-red-500 focus:ring-red-500",
-                    else: "border-gray-300 dark:border-gray-600 focus:ring-blue-500"
-                  )
+                  "rp-input-xs",
+                  Map.get(@filter_errors, :date_to) && "rp-input-error"
                 ]}
               />
             </form>
@@ -3788,7 +3782,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
                               phx-change="change_load_warmup"
                               name="warmup"
                               aria-label="Warmup rounds"
-                              class="text-sm rounded border-gray-300 dark:border-gray-600 dark:bg-gray-800 py-0.5 px-2"
+                              class="rp-input-sm"
                             >
                               <option
                                 :for={w <- @warmup_options}
@@ -3812,7 +3806,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
                               min="1"
                               max="100"
                               phx-change="change_load_multiplier"
-                              class="text-sm rounded border-gray-300 dark:border-gray-600 dark:bg-gray-800 py-0.5 px-2 w-16 text-right"
+                              class="rp-input-sm w-16 text-right"
                             />
                           </div>
                         </div>
