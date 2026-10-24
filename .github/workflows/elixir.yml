@@ -188,10 +188,39 @@ jobs:
       run: runuser -u ci -- mix ash.codegen --check
     - name: Set up database
       run: runuser -u ci -- sh -c "mix ecto.create && mix ecto.migrate"
+    # The test VM sometimes dies mid-suite with "erl_child_setup closed" and
+    # no test failure: the port helper that forks every OS command was
+    # killed, and ERTS writes a crash dump and exits 1. The path is set
+    # explicitly so the upload below finds the dump whichever step wrote it.
     - name: Run tests
-      run: runuser -u ci -- mix test --warnings-as-errors
+      run: ERL_CRASH_DUMP="$GITHUB_WORKSPACE/erl_crash.dump" runuser -u ci -- mix test --warnings-as-errors
     - name: Run integration tests
-      run: runuser -u ci -- mix test --only integration
+      run: ERL_CRASH_DUMP="$GITHUB_WORKSPACE/erl_crash.dump" runuser -u ci -- mix test --only integration
+    # erl_child_setup prints its own reason before it aborts; dying silently
+    # means a signal, from the kernel's OOM killer or from a stray kill. The
+    # container's cgroup counters tell those apart: oom_kill > 0 is memory.
+    # Paths are cgroup v2 first, v1 second; a host with neither prints less.
+    - name: Memory state after a failure
+      if: failure()
+      run: |
+        # The slim image has no procps, so no `free`.
+        grep -E '^(MemTotal|MemAvailable|SwapTotal|SwapFree):' /proc/meminfo
+        for f in /sys/fs/cgroup/memory.events /sys/fs/cgroup/memory.peak \
+                 /sys/fs/cgroup/memory.max /sys/fs/cgroup/memory.current \
+                 /sys/fs/cgroup/memory/memory.failcnt \
+                 /sys/fs/cgroup/memory/memory.max_usage_in_bytes \
+                 /sys/fs/cgroup/memory/memory.limit_in_bytes; do
+          [ -r "$f" ] && echo "$f: $(tr '\n' ' ' < "$f")"
+        done
+        ls -la "$GITHUB_WORKSPACE"/erl_crash.dump 2>/dev/null || echo "no erl_crash.dump"
+    - name: Keep the crash dump
+      if: failure()
+      uses: actions/upload-artifact@v7
+      with:
+        name: erl-crash-dump-${{ github.run_id }}-${{ github.run_attempt }}
+        path: erl_crash.dump
+        if-no-files-found: ignore
+        retention-days: 7
 
   # Credo and Sobelow read the source, not a database, and took ~3.5 minutes
   # at the end of a hosted build. Here they run beside it. Always on a hosted
