@@ -355,7 +355,7 @@
       />
     <% "history" -> %>
       <%= if ReactiveProxy.Licensing.feature_enabled?(:version_history) do %>
-        <div class="bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-700 shadow-sm rounded-lg p-6">
+        <div class="rp-card p-6">
           <h2 class="text-lg font-semibold text-gray-900 dark:text-white mb-4 flex items-center gap-2">
             Settings History <.help_link topic={:version_history} />
           </h2>

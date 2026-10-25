@@ -71,7 +71,7 @@ defmodule ReactiveProxyWeb.StatisticsPanel do
   def statistics_panel(assigns) do
     ~H"""
     <div class={[
-      "bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-700 shadow-sm rounded-lg transition-all",
+      "rp-card transition-all",
       if(@collapsed, do: "px-3 py-1.5", else: "p-4"),
       @class
     ]}>

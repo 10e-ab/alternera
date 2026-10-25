@@ -347,7 +347,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive.Compare do
 
   defp run_header(assigns) do
     ~H"""
-    <div class="bg-white dark:bg-gray-800 rounded-lg p-4 shadow-sm border border-gray-200 dark:border-gray-700">
+    <div class="rp-card p-4">
       <div class="text-xs text-gray-400 uppercase mb-1">{@label}</div>
       <div class="flex items-center gap-2 mb-2">
         <span class={[
@@ -405,7 +405,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive.Compare do
 
   defp system_comparison(assigns) do
     ~H"""
-    <div class="bg-white dark:bg-gray-800 rounded-lg shadow-sm border border-gray-200 dark:border-gray-700 overflow-hidden">
+    <div class="rp-card overflow-hidden">
       <div class="px-4 py-3 border-b border-gray-200 dark:border-gray-700">
         <h2 class="font-medium">Test File Changes</h2>
       </div>
@@ -455,7 +455,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive.Compare do
     ~H"""
     <div
       id="conformance-comparison"
-      class="bg-white dark:bg-gray-800 rounded-lg shadow-sm border border-gray-200 dark:border-gray-700 overflow-hidden"
+      class="rp-card overflow-hidden"
     >
       <div class="px-4 py-3 border-b border-gray-200 dark:border-gray-700">
         <h2 class="font-medium">Case Changes</h2>
@@ -545,7 +545,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive.Compare do
     ~H"""
     <div class="space-y-4">
       <%= for {scenario_num, deltas} <- @grouped do %>
-        <div class="bg-white dark:bg-gray-800 rounded-lg shadow-sm border border-gray-200 dark:border-gray-700 overflow-hidden">
+        <div class="rp-card overflow-hidden">
           <div class="px-4 py-3 border-b border-gray-200 dark:border-gray-700">
             <h2 class="font-medium">{scenario_label(scenario_num)}</h2>
           </div>

@@ -20,7 +20,7 @@
   <%!-- Tenant totals on this instance --%>
   <div
     id="pipelines-stores-tenant-totals"
-    class="grid grid-cols-2 md:grid-cols-4 gap-4 bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-700 shadow rounded-lg p-4"
+    class="rp-card grid grid-cols-2 md:grid-cols-4 gap-4 p-4"
   >
     <div>
       <div class="text-xs text-gray-500 dark:text-gray-300">Entries</div>
@@ -55,7 +55,7 @@
   </div>
 
   <%!-- Named stores --%>
-  <div class="bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-700 shadow rounded-lg">
+  <div class="rp-card">
     <div class="px-4 py-3 border-b border-gray-200 dark:border-gray-700 flex items-center justify-between gap-4">
       <h2 class="text-lg font-medium text-gray-900 dark:text-white">Named stores</h2>
       <button
@@ -294,7 +294,7 @@
     <div
       id="pipelines-store-panel"
       data-store={store.name}
-      class="bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-700 shadow rounded-lg"
+      class="rp-card"
     >
       <div class="px-4 py-3 border-b border-gray-200 dark:border-gray-700 flex items-center justify-between">
         <h2 class="text-lg font-medium text-gray-900 dark:text-white font-mono">
@@ -589,7 +589,7 @@
   <% end %>
 
   <%!-- Private stores of cache containers --%>
-  <div class="bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-700 shadow rounded-lg">
+  <div class="rp-card">
     <div class="px-4 py-3 border-b border-gray-200 dark:border-gray-700">
       <h2 class="text-sm font-medium text-gray-900 dark:text-white">Cache containers</h2>
       <p class="text-xs text-gray-500 dark:text-gray-300">

@@ -172,7 +172,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive.Show do
         </.link>
 
         <%!-- Header --%>
-        <div class="bg-white dark:bg-gray-800 rounded-lg p-6 shadow-sm border border-gray-200 dark:border-gray-700 mb-6">
+        <div class="rp-card p-6 mb-6">
           <div class="flex items-center justify-between mb-4">
             <h1 class="text-xl font-bold">
               {String.capitalize(to_string(@run.type))} Test Run
@@ -262,7 +262,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive.Show do
 
         <%!-- System Test Results --%>
         <%= if @run.type == :system and @test_results != [] do %>
-          <div class="bg-white dark:bg-gray-800 rounded-lg shadow-sm border border-gray-200 dark:border-gray-700 mb-6 overflow-hidden">
+          <div class="rp-card mb-6 overflow-hidden">
             <div class="px-4 py-3 border-b border-gray-200 dark:border-gray-700">
               <h2 class="font-medium">
                 Test Results
@@ -325,7 +325,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive.Show do
 
         <%!-- Conformance Results --%>
         <%= if @run.type == :conformance do %>
-          <div class="grid grid-cols-2 md:grid-cols-4 gap-4 text-sm bg-white dark:bg-gray-800 rounded-lg p-6 shadow-sm border border-gray-200 dark:border-gray-700 mb-6">
+          <div class="rp-card grid grid-cols-2 md:grid-cols-4 gap-4 text-sm p-6 mb-6">
             <div>
               <div class="text-gray-500 dark:text-gray-300">Total</div>
               <div>{@run.total_tests || 0}</div>
@@ -358,7 +358,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive.Show do
             <.conformance_diff_block id="conformance-diff" diff={@conformance_diff} />
           </div>
           <%= if @test_results != [] do %>
-            <div class="bg-white dark:bg-gray-800 rounded-lg shadow-sm border border-gray-200 dark:border-gray-700 mb-6 overflow-hidden">
+            <div class="rp-card mb-6 overflow-hidden">
               <div class="px-4 py-3 border-b border-gray-200 dark:border-gray-700">
                 <h2 class="font-medium">
                   Cases
@@ -376,7 +376,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive.Show do
             <.download_summary_block id="download-summary" figures={@download_figures} />
           <% end %>
           <%= if @test_results != [] do %>
-            <div class="bg-white dark:bg-gray-800 rounded-lg shadow-sm border border-gray-200 dark:border-gray-700 mb-6 overflow-hidden">
+            <div class="rp-card mb-6 overflow-hidden">
               <div class="px-4 py-3 border-b border-gray-200 dark:border-gray-700">
                 <h2 class="font-medium">
                   Differing artifacts
@@ -394,7 +394,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive.Show do
             <%= for {scenario_number, scenario_metrics} <- group_metrics(@metrics) do %>
               <% {proxy_metrics, direct_metrics, context_metrics, node_metrics} =
                 split_metrics(scenario_metrics) %>
-              <div class="bg-white dark:bg-gray-800 rounded-lg shadow-sm border border-gray-200 dark:border-gray-700 overflow-hidden">
+              <div class="rp-card overflow-hidden">
                 <div class="px-4 py-3 border-b border-gray-200 dark:border-gray-700">
                   <h2 class="font-medium">{scenario_name(scenario_number)}</h2>
                   <%= if context_metrics != [] do %>
@@ -520,7 +520,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive.Show do
 
         <%!-- Raw Output --%>
         <%= if @run.raw_output do %>
-          <div class="bg-white dark:bg-gray-800 rounded-lg shadow-sm border border-gray-200 dark:border-gray-700 overflow-hidden">
+          <div class="rp-card overflow-hidden">
             <button
               phx-click="toggle_raw_output"
               class="w-full px-4 py-3 text-left text-sm font-medium hover:bg-gray-50 dark:hover:bg-gray-700/50 flex items-center justify-between"

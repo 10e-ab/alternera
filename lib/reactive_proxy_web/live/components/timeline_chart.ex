@@ -111,7 +111,7 @@ defmodule ReactiveProxyWeb.Components.TimelineChart do
     ~H"""
     <div
       class={[
-        "mb-4 bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-700 shadow-sm rounded-lg",
+        "rp-card mb-4",
         @class
       ]}
       data-palette-section="Timeline"

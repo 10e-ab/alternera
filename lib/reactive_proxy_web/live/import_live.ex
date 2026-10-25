@@ -204,7 +204,7 @@ defmodule ReactiveProxyWeb.ImportLive do
 
         <%!-- Step 1: Upload --%>
         <%= if @step == :upload and assigns[:uploads] do %>
-          <div class="bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-700 shadow-sm rounded-lg p-6">
+          <div class="rp-card p-6">
             <h2 class="text-lg font-semibold text-gray-900 dark:text-white mb-4">
               Upload YAML or ZIP file
             </h2>
@@ -280,7 +280,7 @@ defmodule ReactiveProxyWeb.ImportLive do
 
         <%!-- Step 2: Preview --%>
         <%= if @step == :preview && @preview do %>
-          <div class="bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-700 shadow-sm rounded-lg p-6">
+          <div class="rp-card p-6">
             <h2 class="text-lg font-semibold text-gray-900 dark:text-white mb-4">
               Import Preview
             </h2>
@@ -539,7 +539,7 @@ defmodule ReactiveProxyWeb.ImportLive do
         <%= if @step == :results && @results do %>
           <div
             id="import-results"
-            class="bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-700 shadow-sm rounded-lg p-6"
+            class="rp-card p-6"
           >
             <h2 class="text-lg font-semibold text-gray-900 dark:text-white mb-4">
               Import Complete

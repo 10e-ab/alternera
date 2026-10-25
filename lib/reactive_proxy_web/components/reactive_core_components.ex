@@ -598,7 +598,7 @@ defmodule ReactiveProxyWeb.ReactiveCoreComponents do
         data-table-id={@id}
         data-palette-table
         class={[
-          "bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-700 shadow-sm rounded-lg overflow-hidden",
+          "rp-card overflow-hidden",
           @bordered && "border border-gray-200 dark:border-gray-600"
         ]}
       >
@@ -1295,7 +1295,7 @@ defmodule ReactiveProxyWeb.ReactiveCoreComponents do
     <div
       data-palette-section={@title}
       class={[
-        "bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-700 shadow rounded-lg",
+        "rp-card",
         @class
       ]}
     >

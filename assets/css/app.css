@@ -309,6 +309,16 @@
   .rp-pill-cyan { @apply bg-cyan-100 text-cyan-800 dark:bg-cyan-900/30 dark:text-cyan-400; }
   .rp-pill-teal { @apply bg-teal-100 text-teal-800 dark:bg-teal-900/30 dark:text-teal-400; }
 
+  /* A card: the white (dark: gray-800) box with a border, a light shadow and
+   * rounded corners that holds a section, a table or a panel. About a hundred
+   * blocks wrote it out in three looks (gray-200 or gray-300 border, `shadow`
+   * or `shadow-sm`); this is the one look they share now. Padding, margins
+   * and overflow stay utilities beside it, since they differ per card. A
+   * status box is a `<.callout>`, not a tinted card. */
+  .rp-card {
+    @apply rounded-lg border border-gray-300 bg-white shadow-sm dark:border-gray-700 dark:bg-gray-800;
+  }
+
   /* A small square button holding only an icon. A coloured one (a red bin)
    * keeps its colour utilities beside this. */
   .rp-icon-btn {

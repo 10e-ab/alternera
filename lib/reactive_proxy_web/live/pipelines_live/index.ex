@@ -4228,7 +4228,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
       id="compilation-status-bar"
       data-palette-section="Actions"
       data-licensed={to_string(@licensed)}
-      class="bg-white dark:bg-gray-800 rounded-lg shadow mb-4"
+      class="rp-card mb-4"
     >
       <div class="p-4">
         <p

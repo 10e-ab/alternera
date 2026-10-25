@@ -135,7 +135,7 @@ defmodule ReactiveProxyWeb.Filters.ReactiveFilterPanel do
     <div
       data-palette-section={@palette_section}
       class={[
-        "mb-6 bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-700 shadow-sm rounded-lg transition-all",
+        "rp-card mb-6 transition-all",
         if(@collapsed, do: "px-3 py-1.5", else: "p-4"),
         @class
       ]}

@@ -71,7 +71,7 @@ defmodule ReactiveProxyWeb.ReactiveEmptyState do
     <%= cond do %>
       <% @variant == "card" -> %>
         <div class={[
-          "bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-700 shadow-sm rounded-lg text-center py-12 px-4",
+          "rp-card text-center py-12 px-4",
           @class
         ]}>
           <.icon :if={@icon} name={@icon} class="mx-auto h-12 w-12 text-gray-400" />
