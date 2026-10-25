@@ -423,6 +423,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   alias ReactiveProxy.Pipelines.JsonPaths
   alias ReactiveProxy.Pipelines.Nesting
   alias ReactiveProxy.Pipelines.Node
+  alias ReactiveProxy.Pipelines.PathLabel
   alias ReactiveProxy.Pipelines.PathParams
   alias ReactiveProxy.Pipelines.PreviewInputs
   alias ReactiveProxy.Pipelines.PreviewUpstream
@@ -2743,6 +2744,13 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
     updated_pipeline = Map.put(pipeline, :labels, updated_labels)
 
     {:noreply, assign(socket, :pipeline, updated_pipeline)}
+  end
+
+  # The suggested path label's chip. Not `update_label_value`: a clicked
+  # button sends its own (empty) `value`, which would replace a
+  # `phx-value-value`.
+  defp editor_event("add_path_label", %{"path" => path}, socket) do
+    editor_event("update_label_value", %{"key" => PathLabel.key(), "value" => path}, socket)
   end
 
   defp editor_event("update_label_value", %{"key" => key, "value" => value}, socket) do
@@ -5568,6 +5576,25 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
 
   defp prepare_labels(_), do: %{}
 
+  # The path label offered to a new pipeline (`PathLabel.suggest/2`), its
+  # match conditions in the condition editor's row order.
+  defp suggested_path_label(%{id: nil} = pipeline) do
+    pipeline
+    |> Map.get(:conditions)
+    |> ordered_conditions()
+    |> PathLabel.suggest(Map.get(pipeline, :labels))
+  end
+
+  defp suggested_path_label(_pipeline), do: nil
+
+  defp ordered_conditions(conditions) when is_map(conditions) do
+    conditions
+    |> Enum.sort_by(fn {key, _condition} -> {ConditionEditor.key_number(key), key} end)
+    |> Enum.map(&elem(&1, 1))
+  end
+
+  defp ordered_conditions(conditions), do: convert_map_to_list(conditions)
+
   defp convert_map_to_list(value) when is_map(value) do
     # Convert map to list of values for Ash
     Map.values(value)
@@ -6481,6 +6508,33 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
                             field={key}
                             class="right-8 -top-2"
                           />
+                        </div>
+
+                        <%!-- A new pipeline without a path label is offered its path
+                        condition's pattern (`PathLabel`); nothing is added unasked. The `:for`
+                        binds the suggestion once (none or one). --%>
+                        <div
+                          :for={
+                            path <-
+                              if(@read_only, do: [], else: List.wrap(suggested_path_label(@pipeline)))
+                          }
+                          id="pipeline-path-label-suggestion"
+                          class="flex items-center gap-2 text-xs text-gray-500 dark:text-gray-300"
+                        >
+                          <span>Suggested:</span>
+                          <button
+                            type="button"
+                            phx-click="add_path_label"
+                            phx-value-path={path}
+                            phx-target={@myself}
+                            class="rp-btn rp-btn-outline rp-btn-xs min-w-0"
+                            title={"Add the label #{PathLabel.key()}: #{path}"}
+                          >
+                            <.icon name="hero-plus" class="w-3 h-3 mr-1 flex-shrink-0" />
+                            <span class="truncate font-mono">
+                              {PathLabel.key()}: {path}
+                            </span>
+                          </button>
                         </div>
 
                         <%!-- Not a <form>: nesting forms is invalid HTML and would break

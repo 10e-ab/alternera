@@ -643,6 +643,16 @@ are enabled without a migration (`Step.enabled?/1`); a disabled choice or
 try disables everything in it. A pipeline may answer the exchange itself
 (`Plugins.Respond`, or On error answering an error): <<local-answers>>.
 
+`labels` is a map of string keys to string values for organizing
+pipelines: the pipelines list filters and groups by them (Organize by)
+and the MCP tools read and write them; matching never reads them. No
+action writes a label on its own. While a pipeline is new, the editor offers a
+`path` label when it has none: `Pipelines.PathLabel.suggest/2` takes the
+pattern of the first enabled, not negated path condition with `equals`
+(or no operator) or `template`, else the first with `starts_with`, as
+written, and `PipelinesLive.Editor` shows it as a chip whose click adds
+it like a typed label.
+
 [[pipeline-sections-migration]]
 Migration `20261007200000_pipeline_sections` adds the three section
 columns and `deadline_ms`, moves each stored step by its
