@@ -21,6 +21,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.ReturnEditor do
   require Logger
 
   alias ReactiveProxyWeb.PipelinesLive.Editor
+  alias ReactiveProxyWeb.PipelinesLive.Editor.StepFields
   alias ReactiveProxyWeb.PipelinesLive.Plugins.LocationPicker
 
   @modes [{"Value", "value"}, {"From", "from"}]
@@ -151,7 +152,9 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.ReturnEditor do
 
     ~H"""
     <div id={@id} data-step-editor="return" class="group/code">
-      <Editor.section_toggle id={@id} editing={@editing_in}>Configuration</Editor.section_toggle>
+      <StepFields.section_toggle id={@id} editing={@editing_in}>
+        Configuration
+      </StepFields.section_toggle>
       <div id={"#{@id}-content"} class="mt-2 space-y-3 group-data-[collapsed]/code:hidden">
         <p class="text-xs text-gray-500 dark:text-gray-300">
           Ends a called pipeline's flow: the value is the result of the Call step that ran it, and the steps after this one do not run. In a pipeline that is not being called it ends this side's steps, and the value is not used.

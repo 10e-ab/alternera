@@ -1291,7 +1291,7 @@ sticky across the patches every editor change brings, and the
 the state (`open` or `closed`) under `pipelinePreview.<section>` in
 `localStorage` and replays the toggle on mount when it differs. The same
 hook remembers a step editor's help (`pipelineEditor.help.script`), which
-sits under a **Help** toggle, `PipelinesLive.Editor.disclosure/1`, the
+sits under a **Help** toggle, `PipelinesLive.Editor.StepFields.disclosure/1`, the
 component the step card's Id & description toggle uses too. Header lists in the preview and in the
 Pipeline Executions modal's Changes view are
 `BeforeAfterComponents.header_diff/1`, drawn as the expanded exchange's

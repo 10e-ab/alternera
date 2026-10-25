@@ -29,6 +29,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.ValidateEditor do
 
   alias ReactiveProxy.Plugins.Validate
   alias ReactiveProxyWeb.PipelinesLive.Editor
+  alias ReactiveProxyWeb.PipelinesLive.Editor.StepFields
   alias ReactiveProxyWeb.PipelinesLive.Plugins.LocationPicker
   alias ReactiveProxyWeb.PipelinesLive.Plugins.TargetList
 
@@ -194,7 +195,9 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.ValidateEditor do
 
     ~H"""
     <div id={@id} data-step-editor="validate" class="group/code">
-      <Editor.section_toggle id={@id} editing={@editing_in}>Configuration</Editor.section_toggle>
+      <StepFields.section_toggle id={@id} editing={@editing_in}>
+        Configuration
+      </StepFields.section_toggle>
       <div id={"#{@id}-content"} class="mt-2 space-y-2 group-data-[collapsed]/code:hidden">
         <p class="text-xs text-gray-500 dark:text-gray-300">
           Checks the body of this section's message against a JSON Schema (draft 4, 6 or 7). A body that does not match, is not JSON or could not be held fails with type validation and status 400 on a request, 502 on a response, which On error can answer with.

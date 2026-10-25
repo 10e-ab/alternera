@@ -66,6 +66,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.CallEditor do
   alias ReactiveProxy.Plugins.Call
   alias ReactiveProxy.Plugins.Location
   alias ReactiveProxyWeb.PipelinesLive.Editor
+  alias ReactiveProxyWeb.PipelinesLive.Editor.StepFields
   alias ReactiveProxyWeb.PipelinesLive.Plugins.LocationPicker
   alias ReactiveProxyWeb.PipelinesLive.Plugins.TargetList
 
@@ -428,7 +429,9 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.CallEditor do
 
     ~H"""
     <div id={@id} data-step-editor="call" class="group/code">
-      <Editor.section_toggle id={@id} editing={@editing_in}>Configuration</Editor.section_toggle>
+      <StepFields.section_toggle id={@id} editing={@editing_in}>
+        Configuration
+      </StepFields.section_toggle>
       <div id={"#{@id}-content"} class="mt-2 space-y-2 group-data-[collapsed]/code:hidden">
         <p class="text-xs text-gray-500 dark:text-gray-300">
           Runs the chosen pipeline's steps on this exchange, on the side this step stands on. A called pipeline may hold a Continue or Upstream step; the call skips it. Its host pattern, conditions and priority do not apply to the call; its failures are this step's.

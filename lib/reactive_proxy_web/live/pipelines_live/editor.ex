@@ -183,13 +183,14 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   Enabled switch (`toggle_step_enabled`: a disabled node keeps its card,
   muted and badged "Disabled", is stored with `"enabled" => false` and
   does not run; a disabled container skips everything in it) and remove.
-  Under it, behind an "Id & description" toggle (`step_meta/1`), the
-  node's Id and optional Description, checked as they are typed (`set_step_id`,
-  `set_step_description`): an id that is not a slug, or that another node
-  has anywhere in the pipeline, is flagged under the field.
+  Under it, behind an "Id & description" toggle
+  (`StepFields.step_meta/1`), the node's Id and optional Description,
+  checked as they are typed (`set_step_id`, `set_step_description`): an
+  id that is not a slug, or that another node has anywhere in the
+  pipeline, is flagged under the field.
 
   A plugin step has, under its plugin's editor and behind an "Advanced"
-  toggle (`disclosure/1`, shown when the timeout has an error), an
+  toggle (`StepFields.disclosure/1`, shown when the timeout has an error), an
   **On failure** select
   (`set_step_on_error`: **Fail**, the default, or **on failure: go on**,
   worded apart from the Continue step) and, when
@@ -452,6 +453,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   alias ReactiveProxyWeb.PipelinesLive.EditingInside
   alias ReactiveProxyWeb.PipelinesLive.EditingPanels
   alias ReactiveProxyWeb.PipelinesLive.EditingPresence
+  alias ReactiveProxyWeb.PipelinesLive.Editor.StepFields
   alias ReactiveProxyWeb.PipelinesLive.EditorSync
   alias ReactiveProxyWeb.PipelinesLive.EditorTree
   alias ReactiveProxyWeb.PipelinesLive.LastMatch
@@ -6731,7 +6733,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
       group
       |> EditorTree.walk()
       |> Enum.find_value(fn {node, list, _index} ->
-        if node.kind == :step and node_enabled?(node) and
+        if node.kind == :step and EditorTree.enabled?(node) and
              body_step?(node.plugin, node.settings, node_side(sections, section, list)),
            do: node.key
       end)
@@ -6756,7 +6758,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
           side = node_side(sections, section, list)
 
           cond do
-            node.kind != :step or not node_enabled?(node) ->
+            node.kind != :step or not EditorTree.enabled?(node) ->
               []
 
             body_step?(node.plugin, node.settings, side) ->
@@ -6795,7 +6797,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
           node.kind != :step ->
             {:cont, acc}
 
-          node_enabled?(node) and
+          EditorTree.enabled?(node) and
               body_step?(node.plugin, node.settings, node_side(sections, section, list)) ->
             {:halt, MapSet.put(acc, node.key)}
 
@@ -6885,8 +6887,6 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
 
       false
   end
-
-  defp node_enabled?(node), do: Map.get(node, :enabled, true) != false
 
   # The sections and On error, each a list of nodes with its picker, and
   # Implementation's mode control. Everything a node needs from the editor
@@ -7243,32 +7243,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
     ~H"""
     <span class="flex h-5 min-w-0 flex-[0_1000_auto] items-center gap-1 overflow-hidden">
       <EditingPresence.chips id={"#{@dom}-editing-inside"} clients={@inside} where="inside" />
-      <.folded_note dom={@dom} region={@region} ctx={@ctx} />
-    </span>
-    """
-  end
-
-  attr :dom, :string, required: true
-  attr :region, :any, required: true
-  attr :ctx, :map, required: true
-
-  defp folded_note(assigns) do
-    assigns = assign(assigns, :note, Map.get(assigns.ctx.notes, assigns.region))
-
-    ~H"""
-    <span
-      :if={@note}
-      id={"#{@dom}-editing-note"}
-      data-note-id={@note.id}
-      role="status"
-      class={[
-        "inline-flex h-5 min-w-0 flex-[0_1000_auto] items-center gap-1 px-2 rounded-full text-xs leading-none font-medium text-white whitespace-nowrap overflow-hidden",
-        @note.color
-      ]}
-    >
-      <span class="truncate">
-        {@note.text}<code :if={@note.code} class="ml-1 font-mono">{@note.code}</code>
-      </span>
+      <StepFields.folded_note dom={@dom} region={@region} ctx={@ctx} />
     </span>
     """
   end
@@ -7495,7 +7470,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
       |> assign(:effective_id, info.id)
       |> assign(:error?, error?)
       |> assign(:collapsed?, Map.get(node, :collapsed, false) and not error?)
-      |> assign(:enabled?, node_enabled?(node))
+      |> assign(:enabled?, EditorTree.enabled?(node))
       # The pivot and the Try and cache around it stay where they are: no
       # drag handle, no move up or down.
       |> assign(:pinned?, pinned?(node, ctx))
@@ -7599,7 +7574,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
             region={{:card, @node.key}}
             ctx={@ctx}
           />
-          <.folded_note
+          <StepFields.folded_note
             :if={@collapsed? and @node.kind == :step}
             dom={@dom}
             region={{:card, @node.key}}
@@ -7654,7 +7629,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
           >
             <.icon name="hero-arrow-down" class="h-3 w-3" />
           </button>
-          <.step_enabled_switch
+          <StepFields.step_enabled_switch
             dom={@dom}
             label={@effective_id || "Step"}
             node={@node}
@@ -7678,7 +7653,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
       </div>
 
       <%!-- An error about a From or To shows at its row instead. --%>
-      <.step_errors
+      <StepFields.step_errors
         id={"#{@dom}-errors"}
         errors={
           @ctx.step_errors
@@ -7714,13 +7689,13 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
       <%!-- Collapsed, the body is hidden, not dropped: a step editor (a live
            component, with the Lua editor's hook) keeps its state. --%>
       <div id={"#{@dom}-card-body"} class={@collapsed? && "hidden"}>
-        <.step_meta
+        <StepFields.step_meta
           dom={@dom}
           node={Map.get(@node, :doc_id)}
           collab={@ctx.collab}
           error?={Map.has_key?(@ctx.field_errors, @node.key)}
         >
-          <.step_id_field
+          <StepFields.step_id_field
             dom={@dom}
             node={@node}
             placeholder={@effective_id}
@@ -7728,14 +7703,14 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
             collab={@ctx.collab}
             myself={@ctx.myself}
           />
-          <.step_description_field
+          <StepFields.step_description_field
             dom={@dom}
             node={@node}
             error={field_error(@ctx.field_errors, @node.key, :description)}
             collab={@ctx.collab}
             myself={@ctx.myself}
           />
-        </.step_meta>
+        </StepFields.step_meta>
 
         <%= case @node.kind do %>
           <% :step -> %>
@@ -8179,9 +8154,9 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
 
   # The fields each subsection of a card holds, as `data-editing-field`
   # marks them inside it: who is in one of them shows on the subsection's
-  # heading line (`disclosure/1`, `section_toggle/1`). A plugin's
-  # Configuration holds its settings, one field; its Help holds none.
-  @meta_fields ["step_id", "description"]
+  # heading line (`StepFields.disclosure/1`,
+  # `StepFields.section_toggle/1`). A plugin's Configuration holds its
+  # settings, one field; its Help holds none.
   @advanced_fields ["on_error", "timeout_ms"]
   @settings_fields ["settings"]
 
@@ -8204,7 +8179,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
       |> assign(:node_id, Map.get(node, :doc_id))
 
     # Who is in the step's settings, for its editor's Configuration line
-    # (`section_toggle/1`); the Advanced line's fields are the card's own.
+    # (`StepFields.section_toggle/1`); the Advanced line's fields are the
+    # card's own.
     assigns =
       assigns
       |> assign(:editing_in, %{
@@ -8250,8 +8226,9 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
         <%!-- A step's settings are one field (they travel as one
              `set_settings`): the fieldset marks the plugin's whole editor
              as that field, and the others in it show on its Configuration
-             line (`editing_in`, `section_toggle/1`), or above it for an
-             editor without one (`data-settings-heading` hides these). --%>
+             line (`editing_in`, `StepFields.section_toggle/1`), or above
+             it for an editor without one (`data-settings-heading` hides
+             these). --%>
         <fieldset
           id={"#{@dom}-step-settings"}
           data-editing-node={Map.get(@node, :doc_id)}
@@ -8292,13 +8269,13 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
             notify={@ctx.myself}
           />
         </fieldset>
-        <.body_transformations_off_note
+        <StepFields.body_transformations_off_note
           :if={@node.key == @ctx.body_note_key and not @ctx.body_transformations?}
           dom={@dom}
           tenant_id={@ctx.tenant_id}
           over_limit={@ctx.over_limit}
         />
-        <.skipped_entries dom={@dom} skipped={step_skipped(@node)} />
+        <StepFields.skipped_entries dom={@dom} skipped={step_skipped(@node)} />
       <% {:unlicensed, plugin} -> %>
         <div id={"#{@dom}-unlicensed"} class="text-sm space-y-1">
           <p class="text-gray-700 dark:text-gray-300">{plugin.describe(@node.settings)}</p>
@@ -8316,7 +8293,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
          like Id & description, under the plugin's own form: the card
          header's badge still says when a step continues on failure, so
          the policy stays in view folded. --%>
-    <.disclosure
+    <StepFields.disclosure
       id={"#{@dom}-advanced"}
       label="Advanced"
       error?={not is_nil(field_error(@ctx.field_errors, @node.key, :timeout_ms))}
@@ -8382,7 +8359,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
           />
         </div>
       </div>
-    </.disclosure>
+    </StepFields.disclosure>
     """
   end
 
@@ -8399,7 +8376,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
       assigns
       |> assign(:types, ConditionEditor.node_types(assigns.section))
       |> assign(:last_branch, length(assigns.node.branches) - 1)
-      |> assign(:meta_fields, @meta_fields)
+      |> assign(:meta_fields, StepFields.meta_fields())
 
     ~H"""
     <div class="space-y-3">
@@ -8414,7 +8391,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
         class="pl-3 border-l-2 border-indigo-300 dark:border-indigo-700 space-y-2"
       >
         <div class="flex items-center justify-between gap-2">
-          <.part_header
+          <StepFields.part_header
             dom={"#{@dom}-branch-#{i}"}
             part={branch}
             label={"Branch #{i + 1}"}
@@ -8441,7 +8418,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
           id={"#{@dom}-branch-#{i}-body"}
           class={["space-y-2", Map.get(branch, :collapsed, false) && "hidden"]}
         >
-          <.disclosure
+          <StepFields.disclosure
             id={"#{@dom}-branch-#{i}-meta"}
             label="Id & description"
             class="mb-1"
@@ -8449,19 +8426,19 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
             fields={@meta_fields}
             clients={EditingPresence.in_fields(@ctx.collab, Map.get(branch, :eid), @meta_fields)}
           >
-            <.branch_id_field
+            <StepFields.branch_id_field
               dom={"#{@dom}-branch-#{i}"}
               branch={branch}
               collab={@ctx.collab}
               myself={@ctx.myself}
             />
-            <.branch_description_field
+            <StepFields.branch_description_field
               dom={"#{@dom}-branch-#{i}"}
               branch={branch}
               collab={@ctx.collab}
               myself={@ctx.myself}
             />
-          </.disclosure>
+          </StepFields.disclosure>
           <.when_conditions
             dom={"#{@dom}-branch-#{i}"}
             owner={branch.key}
@@ -8574,7 +8551,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
         class="pl-3 border-l-2 border-amber-300 dark:border-amber-700 space-y-2"
       >
         <div class="flex items-center justify-between gap-2">
-          <.part_header
+          <StepFields.part_header
             dom={"#{@dom}-catch-#{i}"}
             part={handler}
             label={"Catch #{i + 1}"}
@@ -9012,48 +8989,6 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
     end
   end
 
-  # A node's Enabled switch: a button with the switch role (not a checkbox:
-  # the cards sit inside the pipeline form, whose change event a checkbox
-  # would also fire). Its accessible name says which node it switches, and
-  # its tooltip what a click does.
-  attr :dom, :string, required: true
-  attr :label, :string, required: true
-  attr :node, :map, required: true
-  attr :myself, :any, required: true
-
-  defp step_enabled_switch(assigns) do
-    assigns = assign(assigns, :enabled?, node_enabled?(assigns.node))
-
-    ~H"""
-    <button
-      type="button"
-      role="switch"
-      id={"#{@dom}-enabled"}
-      aria-checked={to_string(@enabled?)}
-      aria-label={"#{@label} enabled"}
-      title={
-        if @enabled?,
-          do: "Enabled: click to disable this step",
-          else: "Disabled: click to enable this step"
-      }
-      phx-click="toggle_step_enabled"
-      phx-value-key={@node.key}
-      phx-target={@myself}
-      class="inline-flex items-center"
-    >
-      <span class={[
-        "relative inline-flex h-4 w-7 shrink-0 rounded-full transition-colors",
-        if(@enabled?, do: "bg-blue-600", else: "bg-gray-300 dark:bg-gray-600")
-      ]}>
-        <span class={[
-          "absolute top-0.5 h-3 w-3 rounded-full bg-white shadow transition-transform",
-          if(@enabled?, do: "translate-x-3.5", else: "translate-x-0.5")
-        ]} />
-      </span>
-    </button>
-    """
-  end
-
   # The errors of each node's Id and Description fields, key =>
   # %{id: message | nil, description: message | nil}, only for a node with
   # one: the live check first, else what the last save was refused with.
@@ -9075,165 +9010,6 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
 
   defp field_error(field_errors, key, field),
     do: field_errors |> Map.get(key, %{}) |> Map.get(field)
-
-  # A node's Id and Description fields, collapsed under a toggle
-  # (`disclosure/1`); a section whose fields have an error is shown.
-  attr :dom, :string, required: true
-  attr :node, :string, default: nil
-  attr :collab, :map, default: nil
-  attr :error?, :boolean, required: true
-  slot :inner_block, required: true
-
-  defp step_meta(assigns) do
-    assigns = assign(assigns, :fields, @meta_fields)
-
-    ~H"""
-    <.disclosure
-      id={"#{@dom}-meta"}
-      label="Id & description"
-      error?={@error?}
-      class="mb-2"
-      node={@node}
-      fields={@fields}
-      clients={EditingPresence.in_fields(@collab, @node, @fields)}
-    >
-      {render_slot(@inner_block)}
-    </.disclosure>
-    """
-  end
-
-  @doc """
-  A part of a step card behind a small chevron toggle, collapsed at first:
-  the step's Id & description (`step_meta/1`) and a step editor's help
-  (`Plugins.ScriptEditor`). The toggle flips `data-open` on the section
-  (`<id>`) and `aria-expanded` on the button (`<id>-toggle`) with `JS`, on
-  the client; LiveView keeps both through the re-render every edit brings.
-  `error?` (the server's) shows the content whatever the toggle says, and a
-  focused field inside keeps it shown while it is edited (`focus-within`
-  on the content, `<id>-fields`, not the section: the toggle keeps focus
-  after a click, and would hold it open). With `remember`, the
-  `RememberCollapse` hook keeps the open or closed state per browser under
-  that `localStorage` key and puts it back when the toggle is drawn.
-
-  `clients`, the others in one of its `fields` of `node`
-  (`EditingPresence.in_fields/3`), show on its heading line
-  (`<id>-editing`), open or closed, in a row that never changes the
-  line's height.
-  """
-  attr :id, :string, required: true
-  attr :label, :string, required: true
-  attr :error?, :boolean, default: false
-  attr :remember, :string, default: nil
-  attr :class, :string, default: nil
-  attr :clients, :list, default: []
-  attr :node, :string, default: nil
-  attr :fields, :list, default: nil
-  slot :inner_block, required: true
-
-  def disclosure(assigns) do
-    ~H"""
-    <div id={@id} data-error={@error? && "true"} class={["group/meta", @class]}>
-      <div class="flex items-center gap-2">
-        <%!-- The button spans the row, so the whole line toggles, as the
-             Configuration toggle's row does. --%>
-        <button
-          type="button"
-          id={"#{@id}-toggle"}
-          aria-controls={"#{@id}-fields"}
-          aria-expanded={to_string(@error?)}
-          phx-hook={@remember && "RememberCollapse"}
-          data-remember={@remember}
-          phx-click={
-            JS.toggle_attribute({"data-open", "true"}, to: "##{@id}")
-            |> JS.toggle_attribute({"aria-expanded", "true", "false"})
-          }
-          class="flex flex-1 items-center gap-1 -mx-1 px-1 py-0.5 rounded text-left text-xs font-medium text-gray-600 hover:bg-gray-100 hover:text-gray-900 dark:text-gray-300 dark:hover:bg-gray-700 dark:hover:text-white"
-        >
-          <.disclosure_chevron
-            size={:sm}
-            spin={false}
-            class="group-data-[open]/meta:rotate-90 group-data-[error]/meta:rotate-90"
-          /> {@label}
-        </button>
-        <EditingPresence.chips
-          id={"#{@id}-editing"}
-          clients={@clients}
-          node={@node}
-          fields={@fields}
-          where={"in " <> @label}
-          size={:sm}
-        />
-      </div>
-      <div
-        id={"#{@id}-fields"}
-        class="hidden mt-1 group-data-[open]/meta:block group-data-[error]/meta:block focus-within:block"
-      >
-        {render_slot(@inner_block)}
-      </div>
-    </div>
-    """
-  end
-
-  @doc """
-  The toggle of a step editor's Configuration section (a Transform or
-  Rewrite step's direction and list, a Script step's direction and code, a
-  Configuration step's overrides), open at first: a chevron, and the inner
-  block as its text. It flips `data-collapsed` on the section
-  (`<id>`, which carries `group/code`) and `aria-expanded` on itself
-  (`<id>-toggle`) with `JS`, on the client, so LiveView keeps both through
-  the re-render every edit brings. The section's content (`<id>-content`)
-  hides with `group-data-[collapsed]/code:hidden`.
-
-  `editing` (`%{node, clients}`, what the pipeline editor hands a plugin's
-  editor as `editing_in`) puts the others in the step's settings on the
-  toggle's line (`<id>-editing`), open or closed; the line carries
-  `data-settings-heading`, which hides the settings fieldset's own field
-  chips while it is there.
-  """
-  attr :id, :string, required: true
-  attr :aria_label, :string, default: nil
-  attr :class, :string, default: nil
-  attr :editing, :map, default: nil
-  slot :inner_block
-
-  def section_toggle(assigns) do
-    ~H"""
-    <div class="flex items-center gap-2" data-settings-heading>
-      <button
-        type="button"
-        id={"#{@id}-toggle"}
-        aria-controls={"#{@id}-content"}
-        aria-expanded="true"
-        aria-label={@aria_label}
-        phx-click={
-          JS.toggle_attribute({"data-collapsed", "true"}, to: "##{@id}")
-          |> JS.toggle_attribute({"aria-expanded", "false", "true"})
-        }
-        class={[
-          "flex flex-1 items-center gap-1 -mx-1 px-1 py-0.5 rounded text-left text-xs font-medium text-gray-700 hover:bg-gray-100 hover:text-gray-900 dark:text-gray-300 dark:hover:bg-gray-700 dark:hover:text-white",
-          @class
-        ]}
-      >
-        <.disclosure_chevron
-          open
-          size={:sm}
-          spin={false}
-          class="group-data-[collapsed]/code:rotate-0"
-        />
-        {render_slot(@inner_block)}
-      </button>
-      <EditingPresence.chips
-        :if={@editing}
-        id={"#{@id}-editing"}
-        clients={@editing.clients}
-        node={@editing.node}
-        fields={["settings"]}
-        where="in this step's configuration"
-        size={:sm}
-      />
-    </div>
-    """
-  end
 
   # A save error about a node's id ("id …", `Pipelines.FlowCheck`)
   # shows under its Id field, one about its description ("description …")
@@ -9279,78 +9055,6 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
     |> Enum.reject(&String.starts_with?(&1, @own_field_prefixes))
   end
 
-  # The header of a branch or catch: a chevron and a title that fold the
-  # block (`toggle_part_collapsed`), with a summary of what is folded. Who
-  # else is in it (on the part, a condition of it or a node inside,
-  # `EditingInside.clients_inside/3`) shows after the title, open or
-  # folded (`<dom>-editing-inside`); folded, so does what one of them just
-  # did there (`<dom>-editing-note`). The title keeps its width; those give
-  # way first.
-  attr :dom, :string, required: true
-  attr :part, :map, required: true
-  attr :label, :string, required: true
-  attr :id_text, :string, default: nil
-  attr :summary, :string, required: true
-  attr :ctx, :map, required: true
-
-  defp part_header(assigns) do
-    assigns =
-      assigns
-      |> assign(:collapsed?, Map.get(assigns.part, :collapsed, false))
-      |> assign(
-        :inside,
-        EditingInside.clients_inside(
-          assigns.ctx.collab,
-          assigns.ctx.places,
-          {:part, assigns.part.key}
-        )
-      )
-
-    ~H"""
-    <span class="flex min-w-0 flex-1 items-center gap-1">
-      <button
-        type="button"
-        id={"#{@dom}-collapse"}
-        phx-click="toggle_part_collapsed"
-        phx-value-key={@part.key}
-        phx-target={@ctx.myself}
-        aria-controls={"#{@dom}-body"}
-        aria-expanded={to_string(not @collapsed?)}
-        aria-label={"#{@label} details"}
-        title={if @collapsed?, do: "Expand", else: "Collapse"}
-        class="p-0.5 -ml-0.5 text-gray-500 hover:text-gray-800 dark:text-gray-300 dark:hover:text-white"
-      >
-        <.disclosure_chevron open={not @collapsed?} size={:sm} />
-      </button>
-      <span
-        id={"#{@dom}-title"}
-        phx-click="toggle_part_collapsed"
-        phx-value-key={@part.key}
-        phx-target={@ctx.myself}
-        class="min-w-0 flex-[1_1_auto] truncate rounded px-1 -mx-1 py-0.5 cursor-pointer select-none text-xs font-semibold text-gray-700 hover:bg-gray-100 dark:text-gray-200 dark:hover:bg-gray-700"
-      >
-        {@label}<span :if={@id_text}> · {@id_text}</span>
-        <span
-          :if={@collapsed?}
-          id={"#{@dom}-summary"}
-          class="ml-1 font-normal text-gray-500 dark:text-gray-400"
-        >
-          {@summary}
-        </span>
-      </span>
-      <span class="flex h-5 min-w-0 flex-[0_1000_auto] items-center gap-1 overflow-hidden">
-        <EditingPresence.chips
-          id={"#{@dom}-editing-inside"}
-          clients={@inside}
-          where={"in " <> String.downcase(@label)}
-          size={:sm}
-        />
-        <.folded_note :if={@collapsed?} dom={@dom} region={{:part, @part.key}} ctx={@ctx} />
-      </span>
-    </span>
-    """
-  end
-
   # What a folded branch or catch holds.
   defp part_summary(part) do
     conditions = map_size(Map.get(part, :conditions) || %{})
@@ -9369,289 +9073,6 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
       "" -> nil
       id -> id
     end
-  end
-
-  attr :dom, :string, required: true
-  attr :branch, :map, required: true
-  attr :collab, :map, default: nil
-  attr :myself, :any, required: true
-
-  defp branch_id_field(assigns) do
-    assigns = assign(assigns, :max_length, Pipelines.Step.max_id_length())
-
-    ~H"""
-    <div class="relative mb-2">
-      <label for={"#{@dom}-id"} class="block text-xs font-medium text-gray-600 dark:text-gray-300">
-        Id <span class="font-normal text-gray-500 dark:text-gray-400">(optional)</span>
-      </label>
-      <input
-        type="text"
-        id={"#{@dom}-id"}
-        name={"branch_id[#{@branch.key}]"}
-        value={@branch.step_id}
-        data-editing-node={Map.get(@branch, :eid)}
-        data-editing-field="step_id"
-        maxlength={@max_length}
-        autocomplete="off"
-        spellcheck="false"
-        phx-change="set_branch_id"
-        phx-target={@myself}
-        phx-debounce="300"
-        class="rp-input-sm mt-1 w-full font-mono"
-      />
-      <EditingPresence.in_field collab={@collab} node={Map.get(@branch, :eid)} field="step_id" />
-    </div>
-    """
-  end
-
-  attr :dom, :string, required: true
-  attr :branch, :map, required: true
-  attr :collab, :map, default: nil
-  attr :myself, :any, required: true
-
-  defp branch_description_field(assigns) do
-    assigns = assign(assigns, :max_length, Pipelines.Step.max_description_length())
-
-    ~H"""
-    <div class="relative mb-2">
-      <label
-        for={"#{@dom}-description"}
-        class="block text-xs font-medium text-gray-600 dark:text-gray-300"
-      >
-        Description <span class="font-normal text-gray-500 dark:text-gray-400">(optional)</span>
-      </label>
-      <textarea
-        id={"#{@dom}-description"}
-        name={"branch_description[#{@branch.key}]"}
-        rows="2"
-        data-editing-node={Map.get(@branch, :eid)}
-        data-editing-field="description"
-        maxlength={@max_length}
-        phx-change="set_branch_description"
-        phx-target={@myself}
-        phx-debounce="300"
-        class="rp-input-sm mt-1 w-full"
-      >{Phoenix.HTML.Form.normalize_value("textarea", @branch.description)}</textarea>
-      <EditingPresence.in_field collab={@collab} node={Map.get(@branch, :eid)} field="description" />
-    </div>
-    """
-  end
-
-  # A node's Id field. Its own `phx-change` (`set_step_id`) inside the
-  # pipeline form, which names the field in `_target`; save reads it from
-  # the submitted form too.
-  attr :dom, :string, required: true
-  attr :node, :map, required: true
-  attr :placeholder, :string, default: nil
-  attr :error, :string, default: nil
-  attr :collab, :map, default: nil
-  attr :myself, :any, required: true
-
-  defp step_id_field(assigns) do
-    assigns = assign(assigns, :max_length, Pipelines.Step.max_id_length())
-
-    ~H"""
-    <div class="relative mb-2">
-      <label for={"#{@dom}-id"} class="block text-xs font-medium text-gray-600 dark:text-gray-300">
-        Id
-      </label>
-      <input
-        type="text"
-        id={"#{@dom}-id"}
-        name={"step_id[#{@node.key}]"}
-        value={@node.step_id}
-        data-editing-node={Map.get(@node, :doc_id)}
-        data-editing-field="step_id"
-        placeholder={@placeholder}
-        maxlength={@max_length}
-        autocomplete="off"
-        spellcheck="false"
-        phx-change="set_step_id"
-        phx-target={@myself}
-        phx-debounce="300"
-        aria-invalid={to_string(@error != nil)}
-        aria-describedby={@error && "#{@dom}-id-error"}
-        class={[
-          "rp-input-sm mt-1 w-full font-mono",
-          @error && "rp-input-error"
-        ]}
-      />
-      <p
-        :if={@error}
-        id={"#{@dom}-id-error"}
-        role="alert"
-        class="mt-1 text-xs text-red-600 dark:text-red-400"
-      >
-        {@error}
-      </p>
-      <EditingPresence.in_field collab={@collab} node={Map.get(@node, :doc_id)} field="step_id" />
-    </div>
-    """
-  end
-
-  # A node's Description field, under its Id: `set_step_description`, as
-  # the Id field.
-  attr :dom, :string, required: true
-  attr :node, :map, required: true
-  attr :error, :string, default: nil
-  attr :collab, :map, default: nil
-  attr :myself, :any, required: true
-
-  defp step_description_field(assigns) do
-    assigns = assign(assigns, :max_length, Pipelines.Step.max_description_length())
-
-    ~H"""
-    <div class="relative mb-2">
-      <label
-        for={"#{@dom}-description"}
-        class="block text-xs font-medium text-gray-600 dark:text-gray-300"
-      >
-        Description <span class="font-normal text-gray-500 dark:text-gray-400">(optional)</span>
-      </label>
-      <textarea
-        id={"#{@dom}-description"}
-        name={"step_description[#{@node.key}]"}
-        rows="2"
-        data-editing-node={Map.get(@node, :doc_id)}
-        data-editing-field="description"
-        maxlength={@max_length}
-        phx-change="set_step_description"
-        phx-target={@myself}
-        phx-debounce="300"
-        aria-invalid={to_string(@error != nil)}
-        aria-describedby={@error && "#{@dom}-description-error"}
-        class={[
-          "rp-input-sm mt-1 w-full",
-          @error && "rp-input-error"
-        ]}
-      >{Phoenix.HTML.Form.normalize_value("textarea", @node.description)}</textarea>
-      <p
-        :if={@error}
-        id={"#{@dom}-description-error"}
-        role="alert"
-        class="mt-1 text-xs text-red-600 dark:text-red-400"
-      >
-        {@error}
-      </p>
-      <EditingPresence.in_field collab={@collab} node={Map.get(@node, :doc_id)} field="description" />
-    </div>
-    """
-  end
-
-  @doc """
-  The save errors of one node, in a red box under the node's header (the
-  pipeline editor renders it there, for every plugin and container), so
-  the message is the first thing in the marked node, however long its
-  editor. `id` is the box's DOM id (`<node dom id>-errors`).
-  """
-  attr :id, :string, required: true
-  attr :errors, :list, required: true
-
-  def step_errors(assigns) do
-    ~H"""
-    <.callout
-      :if={@errors != []}
-      id={@id}
-      role="alert"
-      kind={:error}
-      size={:sm}
-      icon="hero-exclamation-triangle"
-      class="mb-2"
-    >
-      <ul class="space-y-1 break-words">
-        <li :for={error <- @errors}>{error}</li>
-      </ul>
-    </.callout>
-    """
-  end
-
-  # Under the first step that works on a body while the tenant has body
-  # transformations off: the proxy holds no body for it, so the pipeline's
-  # Over the limit decides (`Runner.refuses_unheld?/1`) whether the body
-  # steps fail with body_unavailable or are skipped, and the setting that
-  # turns transformations on.
-  attr :dom, :string, required: true
-  attr :tenant_id, :string, default: nil
-  attr :over_limit, :string, default: nil
-
-  defp body_transformations_off_note(assigns) do
-    ~H"""
-    <.callout
-      id={"#{@dom}-body-transformation-off-note"}
-      data-note="body-transformation-off"
-      role="alert"
-      kind={:warning}
-      size={:sm}
-      class="mt-3"
-    >
-      <:title>
-        <%= if @over_limit == "bypass" do %>
-          Body transformations are off for this tenant, so this pipeline's body steps are skipped and the body goes on unchanged (Over the limit: Bypass).
-        <% else %>
-          Body transformations are off for this tenant, so this pipeline's body steps fail with body_unavailable (Over the limit: Refuse).
-        <% end %>
-      </:title>
-      Turn on
-      <.link
-        :if={@tenant_id}
-        id={"#{@dom}-body-transformation-settings-link"}
-        navigate={~p"/tenants/#{@tenant_id}?tenants_tab=settings"}
-        class="font-medium underline"
-      >
-        Allow body transformations
-      </.link>
-      <span :if={!@tenant_id}>Allow body transformations</span>
-      in the tenant's Proxy Settings to apply it.
-    </.callout>
-    """
-  end
-
-  # The tenant variables the pipeline references that the tenant does not
-  # define (`assign_variable_warnings/1`): a note above the form, never a
-  # refusal, since the variable can be added after the pipeline.
-  attr :warnings, :list, required: true
-
-  defp variable_warnings(assigns) do
-    ~H"""
-    <.callout
-      :if={@warnings != []}
-      id="pipeline-editor-variable-warnings"
-      role="status"
-      kind={:warning}
-      size={:sm}
-      class="mb-4"
-    >
-      <:title>
-        Some tenant variable references do not resolve. The pipeline still saves; a step that reads such a variable fails with <code>unresolved_variable</code>.
-      </:title>
-      <ul class="list-disc pl-4">
-        <li :for={warning <- @warnings} data-variable-warning>{warning}</li>
-      </ul>
-    </.callout>
-    """
-  end
-
-  # The entries of a stored step that traffic skips, under the step.
-  attr :dom, :string, required: true
-  attr :skipped, :list, required: true
-
-  defp skipped_entries(assigns) do
-    ~H"""
-    <div
-      :if={@skipped != []}
-      id={"#{@dom}-skipped"}
-      class="mt-2 text-xs text-amber-700 dark:text-amber-300"
-    >
-      <p>
-        {length(@skipped)} {if length(@skipped) == 1,
-          do: "entry is not applied",
-          else: "entries are not applied"}: {Enum.join(@skipped, "; ")}
-      </p>
-      <p class="text-gray-500 dark:text-gray-300">
-        The step's other entries apply. Fix or remove the entry to save a change to this step.
-      </p>
-    </div>
-    """
   end
 
   defp step_state(id) do
@@ -10353,7 +9774,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
         &nbsp;
       </p>
 
-      <.variable_warnings warnings={@variable_warnings} />
+      <StepFields.variable_warnings warnings={@variable_warnings} />
 
       <%!-- The preview sits to the right of the form on wide screens, each
            column scrolling on its own so the preview stays in view while
