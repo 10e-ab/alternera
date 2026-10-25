@@ -1865,6 +1865,11 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
     default: nil,
     doc: "the title of a streaming step's cue, when it should say more than the default"
 
+  attr :called_states, :boolean,
+    default: false,
+    doc:
+      "a called pipeline's steps in the editor's preview: a step that reaches outside shows what its dry run used (`output_state_badge/1`), read-only, as the slot `step_state` shows it for the previewed pipeline's own"
+
   slot :step_state,
     doc:
       "rendered at the right of the header line of a step that reaches outside, given `%{step_id, saved_output}` (the editor's preview: what the step's dry run uses)"
@@ -1901,8 +1906,8 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
           "py-2 first:pt-0",
           depth_class(row.depth),
           row.outcome == "disabled" && "opacity-60",
-          @step_state != [] and stated?(row, @controls_for) and
-            saved_edge(row.saved_output)
+          ((@step_state != [] and stated?(row, @controls_for)) or
+             (@called_states and row.outside?)) and saved_edge(row.saved_output)
         ]}
       >
         <div class="flex flex-wrap items-center gap-2 text-sm">
@@ -2013,6 +2018,16 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
           >
             {render_slot(@step_state, %{step_id: row.step_id, saved_output: row.saved_output})}
           </span>
+          <span
+            :if={@called_states and row.outside?}
+            id={"#{@id}-#{row.position}-state"}
+            class="ml-auto"
+          >
+            <.output_state_badge
+              id={"#{@id}-#{row.position}-state-badge"}
+              saved={row.saved_output}
+            />
+          </span>
         </div>
         <p
           :if={row.description}
@@ -2045,6 +2060,7 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
             proxy_user_names={@proxy_user_names}
             settings_tenant_id={@settings_tenant_id}
             call_links={@call_links}
+            called_states={@called_states or @step_state != []}
           />
         </div>
         <div

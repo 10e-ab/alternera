@@ -28,6 +28,7 @@ defmodule ReactiveProxy.Pipelines.ApiActions do
   alias ReactiveProxy.Pipelines.Preview
   alias ReactiveProxy.Pipelines.PreviewInputs
   alias ReactiveProxy.Pipelines.PreviewUpstream
+  alias ReactiveProxy.Pipelines.Runner
   alias ReactiveProxy.Pipelines.SavedStepOutputs
   alias ReactiveProxy.Pipelines.Step
   alias ReactiveProxy.Pipelines.StepVars
@@ -114,15 +115,17 @@ defmodule ReactiveProxy.Pipelines.ApiActions do
         end
 
       recorded = recorded_inputs(stored, draft, source, actor, tenant_id)
+      outputs = recorded_step_outputs(pipeline, source, actor, tenant_id)
 
       if Keyword.get(opts, :outcomes_only, false),
-        do: run_outcomes(pipeline, exchange, source, recorded),
+        do: run_outcomes(pipeline, exchange, source, recorded, outputs),
         else:
           run_preview(pipeline, exchange, source, actor, tenant_id,
             inputs: preview_inputs(arguments, recorded, actor, tenant_id),
             outer: recorded.outer,
             outer_vars: recorded.outer_vars,
-            marks: recorded.marks
+            marks: recorded.marks,
+            recorded_outputs: outputs
           )
     end
   end
@@ -136,6 +139,14 @@ defmodule ReactiveProxy.Pipelines.ApiActions do
   # draft's priority places it, as the editor's form does. None for an
   # unsaved pipeline (no execution names it) or the copy of a deleted
   # exchange (its executions went with it).
+  # The outputs of the calls the steps made on the previewed exchange
+  # (`recorded_outputs/4`). None for the copy of a deleted exchange: its
+  # executions went with it.
+  defp recorded_step_outputs(_pipeline, %{copy_at: _}, _actor, _tenant_id), do: %{}
+
+  defp recorded_step_outputs(pipeline, %{id: exchange_id}, actor, tenant_id),
+    do: recorded_outputs(pipeline, exchange_id, actor, tenant_id)
+
   defp recorded_inputs(nil, _draft, _source, _actor, _tenant_id), do: PreviewInputs.none()
 
   defp recorded_inputs(_stored, _draft, %{copy_at: _}, _actor, _tenant_id),
@@ -512,6 +523,128 @@ defmodule ReactiveProxy.Pipelines.ApiActions do
 
       _none ->
         %{}
+    end
+  end
+
+  @doc """
+  The outputs a preview of `pipeline` against `exchange_id` takes for its
+  steps that reach outside and have no saved output, `%{pipeline_id =>
+  %{step_id => entry}}` (the `:recorded_outputs` of `Preview.run/3`): each
+  built, as "Use the recorded call" builds one, from the call the step made
+  when the exchange went through the pipeline on live traffic. That covers
+  the pipeline's own steps and those of the pipelines its Call steps ran,
+  each under that pipeline's id. Read from the recording: nothing is sent.
+  `%{}` without an execution; a call that can no longer be read or used is
+  left out (logged).
+  """
+  @spec recorded_outputs(map(), String.t() | nil, term(), String.t()) :: map()
+  def recorded_outputs(%{id: id} = pipeline, exchange_id, actor, tenant_id)
+      when is_binary(id) and is_binary(exchange_id) do
+    case execution(id, exchange_id, actor, tenant_id) do
+      {:ok, %{summary: summary}} ->
+        summary
+        |> detail(:steps)
+        |> List.wrap()
+        |> collect_recorded(pipeline, %{}, {exchange_id, actor, tenant_id}, 0)
+
+      _none ->
+        %{}
+    end
+  end
+
+  def recorded_outputs(_pipeline, _exchange_id, _actor, _tenant_id), do: %{}
+
+  # A Call step's entry lists the called pipeline's step outcomes under
+  # `calls`; they are found under the called pipeline's id, as far down as
+  # calls nest.
+  defp collect_recorded(entries, pipeline, acc, read, depth) do
+    Enum.reduce(entries, acc, fn entry, acc ->
+      step_id = detail(entry, :id)
+
+      cond do
+        not is_binary(step_id) ->
+          acc
+
+        detail(entry, :plugin) == "call" ->
+          if depth < Runner.max_call_depth(),
+            do: recorded_in_callee(entry, pipeline, acc, read, depth),
+            else: acc
+
+        saved_output?(pipeline, step_id) ->
+          acc
+
+        true ->
+          case last_call_id(entry) do
+            call_id when is_binary(call_id) ->
+              put_recorded(acc, pipeline, step_id, call_id, entry, read)
+
+            _no_call ->
+              acc
+          end
+      end
+    end)
+  end
+
+  defp saved_output?(pipeline, step_id),
+    do: is_map_key(Map.get(pipeline, :step_outputs) || %{}, step_id)
+
+  defp recorded_in_callee(entry, pipeline, acc, {_exchange_id, actor, tenant_id} = read, depth) do
+    callee_id =
+      case find_step(pipeline, detail(entry, :id)) do
+        %{} = node ->
+          get_in(node, ["settings", "pipeline_id"]) || get_in(node, [:settings, :pipeline_id])
+
+        nil ->
+          nil
+      end
+
+    with id when is_binary(id) <- callee_id,
+         {:ok, %Pipeline{} = stored} <-
+           Ash.get(Pipeline, String.trim(id), actor: actor, tenant: tenant_id) do
+      entry
+      |> detail(:calls)
+      |> List.wrap()
+      |> collect_recorded(preview_pipeline(stored, %{}, tenant_id), acc, read, depth + 1)
+    else
+      other ->
+        Logger.info(
+          "Pipeline #{inspect(Map.get(pipeline, :id))}: the pipeline step " <>
+            "#{inspect(detail(entry, :id))} called could not be read for its recorded calls: " <>
+            inspect(other)
+        )
+
+        acc
+    end
+  end
+
+  defp put_recorded(acc, pipeline, step_id, call_id, entry, {exchange_id, actor, tenant_id}) do
+    with {:ok, module} <- outside_step(pipeline, step_id),
+         {:ok, call} <- read_call(call_id, actor, tenant_id),
+         {:ok, opts} <- step_opts(module, pipeline, step_id),
+         {:ok, writes, summary, record} <- replay(module, opts, call, step_id) do
+      output =
+        SavedStepOutputs.entry(
+          %{
+            plugin: module.__plugin__().id,
+            # The recorded call's own, so the preview reads it as current
+            # while the step resolves the same call.
+            fingerprint: entry |> detail(:summary) |> detail(:fingerprint),
+            writes: writes,
+            summary: summary,
+            record: record
+          },
+          %{tenant_id: tenant_id, source: "recorded", preview_exchange_id: exchange_id}
+        )
+
+      Map.update(acc, pipeline.id, %{step_id => output}, &Map.put(&1, step_id, output))
+    else
+      other ->
+        Logger.info(
+          "Pipeline #{inspect(Map.get(pipeline, :id))}: the call step #{step_id} recorded " <>
+            "(exchange #{call_id}) cannot stand in for it in a preview: #{inspect(other)}"
+        )
+
+        acc
     end
   end
 
@@ -919,10 +1052,14 @@ defmodule ReactiveProxy.Pipelines.ApiActions do
   # A raise is a failed request, not a crashed caller. Its message may
   # quote a recorded value, so the caller gets a fixed text and the log
   # keeps the detail.
-  defp run_outcomes(pipeline, exchange, source, recorded) do
+  defp run_outcomes(pipeline, exchange, source, recorded, outputs) do
     {:ok,
      pipeline
-     |> Preview.run(exchange, outer: recorded.outer, outer_vars: recorded.outer_vars)
+     |> Preview.run(exchange,
+       outer: recorded.outer,
+       outer_vars: recorded.outer_vars,
+       recorded_outputs: outputs
+     )
      |> outcomes_only(source)}
   rescue
     error ->

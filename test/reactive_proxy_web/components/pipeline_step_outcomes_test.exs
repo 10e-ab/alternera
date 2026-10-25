@@ -18,6 +18,40 @@ defmodule ReactiveProxyWeb.Components.PipelineStepOutcomesTest do
 
   defp text(doc, selector), do: doc |> LazyHTML.query(selector) |> LazyHTML.text()
 
+  # The editor's preview: a called pipeline's step that reaches outside
+  # says what its dry run used, as the previewed pipeline's own do.
+  test "a called pipeline's step shows what its dry run used, in the preview only" do
+    steps = [
+      %{
+        id: "get",
+        plugin: "call",
+        outcome: :called,
+        summary: %{},
+        calls: [
+          %{
+            id: "fetch",
+            plugin: "request",
+            outcome: :applied,
+            summary: %{saved_output: %{source: "recorded", stale?: false, status: 200}}
+          }
+        ]
+      }
+    ]
+
+    preview =
+      render_component(&PipelineExecutionComponents.step_outcomes/1,
+        id: "steps",
+        steps: steps,
+        called_states: true
+      )
+      |> LazyHTML.from_fragment()
+
+    badge = LazyHTML.query(preview, "#steps-1-calls-list-1-state-badge[data-state='recorded']")
+    assert LazyHTML.text(badge) =~ "Using recorded call"
+
+    assert render_steps(steps) |> LazyHTML.query("[id$='-state-badge']") |> Enum.count() == 0
+  end
+
   test "a live record: plugin names, outcomes, summaries and errors" do
     doc =
       render_steps([

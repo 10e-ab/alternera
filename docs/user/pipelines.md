@@ -4249,8 +4249,14 @@ A step whose plugin reaches outside the proxy, a
 [Request](#the-request-plugin) step today, is marked with a small globe
 beside its plugin's name on its card and in the preview, and with ↗ in
 the list you add steps from. The preview never runs such a step on its
-own, so a step after it that reads what it wrote (`${var.response}`, a
-Transform, a Validate, a Respond) sees nothing.
+own. When the exchange you preview against went through the pipeline on
+live traffic and the step made its call then, the preview uses the
+response that call got, read from the recording: nothing is sent and
+nothing is kept. The same holds for the steps of a pipeline a
+[Call](#the-call-pipeline-plugin) step runs, so a called pipeline answers
+in the preview as it did on that exchange. Otherwise a step after it
+that reads what it wrote (`${var.response}`, a Transform, a Validate, a
+Respond) sees nothing.
 
 Such a step's card has a strip under its header, shown while the card
 is folded too. **Run** there runs that one step for real, with the
@@ -4279,7 +4285,8 @@ preview says what the preview uses for the step:
   what it would call.
 - **Using output of a run**: the output of the last **Run**.
 - **Using recorded call**: the output of the call the step made on live
-  traffic (**Use the recorded call**, below).
+  traffic (**Use the recorded call**, below), or, with nothing kept, of
+  the call it made on the exchange you preview against.
 - **… · stale**, in amber: the output was made by another call than the
   step makes now (below). It is still used.
 - **Output too large to keep**: the step wrote a value over 64 KB, which

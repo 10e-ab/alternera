@@ -208,7 +208,10 @@ defmodule ReactiveProxy.Pipelines.Preview do
   what its staleness compares. The cap and the limit still judge the
   whole body, so a body live traffic would not hold is not held here
   either. The pipeline's `:step_outputs`, when given, are the outputs
-  saved of its played steps. `:answer_only`, true when the exchange came
+  saved of its played steps. `:recorded_outputs` (`ApiActions.recorded_outputs/4`,
+  pipeline id => step id => entry) stand in, read off the recorded
+  exchange, for the steps that reach outside and have no saved output,
+  this pipeline's and those of the pipelines it calls. `:answer_only`, true when the exchange came
   through an answer-only reverse site (no upstream; by default what
   `load_exchange/3` put in the exchange's metadata): a request no step
   answered and no step moved to another host or port gets the proxy's own
@@ -264,6 +267,7 @@ defmodule ReactiveProxy.Pipelines.Preview do
       exchange
       |> preview_request(tenant_id, request_body, inputs)
       |> with_path_params(pipeline, call)
+      |> with_recorded_outputs(Keyword.get(opts, :recorded_outputs))
 
     {request_result, request_handled} =
       prepared
@@ -865,6 +869,13 @@ defmodule ReactiveProxy.Pipelines.Preview do
     |> with_start_vars(Map.get(inputs, :start))
     |> with_given_context(Map.get(inputs, :context))
   end
+
+  # The outputs read off the recorded exchange (`:recorded_outputs`), on the
+  # request as the runner takes them (`Runner`'s `with_recorded_output/3`).
+  defp with_recorded_outputs(request, outputs) when is_map(outputs) and map_size(outputs) > 0,
+    do: Map.put(request, :pipeline_recorded_outputs, outputs)
+
+  defp with_recorded_outputs(request, _none), do: request
 
   # The context the pipelines around this one wrote (`:inputs`' `context`,
   # spec 063), on the runner's state as a door's request carries it. It

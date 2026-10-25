@@ -374,6 +374,100 @@ defmodule ReactiveProxy.Pipelines.ApiActionsRunTest do
     end
   end
 
+  describe "preview/2 against an exchange whose calls were recorded" do
+    test "a step with no saved output takes the call it made there, sending and saving nothing",
+         %{pipeline: pipeline, tenant: tenant, exchange: exchange, context: context} do
+      call = exchange(tenant, @url, ~s({"ok":"recorded"}), %{response_storage_type: :inline_text})
+
+      PipelineFactory.insert_pipeline_execution(%{
+        tenant_id: tenant.id,
+        pipeline_id: pipeline.id,
+        exchange_id: exchange.id,
+        summary: %{steps: [%{id: "call-1", summary: %{calls: [%{exchange_id: call.id}]}}]}
+      })
+
+      assert {:ok, result} = ApiActions.preview(%{pipeline_id: pipeline.id}, context)
+      refute_received {:called, _}
+
+      saved = step_outcome(result, "call-1").summary.saved_output
+      assert saved.source == "recorded"
+      assert Jason.decode!(result.variables.vars["checked"]) == %{"ok" => "recorded"}
+      assert outputs(pipeline, tenant) == %{}
+    end
+
+    test "a called pipeline's step takes the call it made inside the Call",
+         %{tenant: tenant, proxy_user: proxy_user, exchange: exchange, context: context} do
+      call = exchange(tenant, @url, ~s({"ok":"inside"}), %{response_storage_type: :inline_text})
+
+      callee =
+        Pipeline
+        |> Ash.Changeset.for_create(:create, %{
+          tenant_id: tenant.id,
+          name: "callee #{System.unique_integer([:positive])}",
+          host_pattern: "callee.example.test",
+          implementation: [
+            put_in(request_step(proxy_user), ["settings", "target"], %{
+              "in" => "vars",
+              "name" => "found"
+            })
+          ]
+        })
+        |> Ash.create!(authorize?: false, tenant: tenant.id)
+
+      caller =
+        Pipeline
+        |> Ash.Changeset.for_create(:create, %{
+          tenant_id: tenant.id,
+          name: "caller #{System.unique_integer([:positive])}",
+          host_pattern: "runs.example.test",
+          source_exchange_id: exchange.id,
+          before: [
+            %{
+              "id" => "get",
+              "plugin" => "call",
+              "settings" => %{
+                "pipeline_id" => callee.id,
+                "targets" => [%{"output" => "body", "to" => %{"in" => "vars", "name" => "got"}}]
+              }
+            }
+          ],
+          implementation: [@upstream]
+        })
+        |> Ash.create!(authorize?: false, tenant: tenant.id)
+
+      PipelineFactory.insert_pipeline_execution(%{
+        tenant_id: tenant.id,
+        pipeline_id: caller.id,
+        exchange_id: exchange.id,
+        summary: %{
+          steps: [
+            %{
+              id: "get",
+              plugin: "call",
+              calls: [
+                %{id: "call-1", plugin: "request", summary: %{calls: [%{exchange_id: call.id}]}}
+              ]
+            }
+          ]
+        }
+      })
+
+      outputs =
+        ApiActions.recorded_outputs(
+          %{id: caller.id, before: caller.before, implementation: caller.implementation},
+          exchange.id,
+          context.actor,
+          tenant.id
+        )
+
+      assert %{"call-1" => %{"source" => "recorded"}} = outputs[callee.id]
+
+      assert {:ok, result} = ApiActions.preview(%{pipeline_id: caller.id}, context)
+      refute_received {:called, _}
+      assert Jason.decode!(result.variables.vars["got"]) == %{"ok" => "inside"}
+    end
+  end
+
   describe "the MCP tool run_pipeline_step" do
     test "runs the step for a tenant admin, refuses a log viewer",
          %{pipeline: pipeline, tenant: tenant} do
