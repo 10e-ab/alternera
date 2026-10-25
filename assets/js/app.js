@@ -1434,18 +1434,25 @@ const CopyContent = {
       if (textContent) {
         navigator.clipboard.writeText(textContent)
           .then(() => {
-            // Show success feedback
-            const originalHTML = this.el.innerHTML;
-            // The check takes the size of the icon it replaces, so a
-            // small button does not grow for the two seconds it shows.
-            const icon = this.el.querySelector('[class*="hero-"]');
-            const size = icon
-              ? [...icon.classList].filter((c) => /^[wh]-/.test(c)).join(" ")
-              : "w-4 h-4";
-            this.el.innerHTML = '<svg class="' + size + '" fill="currentColor" viewBox="0 0 20 20"><path fill-rule="evenodd" d="M16.707 5.293a1 1 0 010 1.414l-8 8a1 1 0 01-1.414 0l-4-4a1 1 0 011.414-1.414L8 12.586l7.293-7.293a1 1 0 011.414 0z" clip-rule="evenodd"></path></svg>';
-            
-            setTimeout(() => {
-              this.el.innerHTML = originalHTML;
+            // Show success feedback. A click while the check still shows
+            // only restarts its timer: the button's own icon was saved by
+            // the first click, and saving again would save the check.
+            if (this.resetTimer) {
+              clearTimeout(this.resetTimer);
+            } else {
+              this.originalHTML = this.el.innerHTML;
+              // The check takes the size of the icon it replaces, so a
+              // small button does not grow for the two seconds it shows.
+              const icon = this.el.querySelector('[class*="hero-"]');
+              const size = icon
+                ? [...icon.classList].filter((c) => /^[wh]-/.test(c)).join(" ")
+                : "w-4 h-4";
+              this.el.innerHTML = '<svg class="' + size + '" fill="currentColor" viewBox="0 0 20 20"><path fill-rule="evenodd" d="M16.707 5.293a1 1 0 010 1.414l-8 8a1 1 0 01-1.414 0l-4-4a1 1 0 011.414-1.414L8 12.586l7.293-7.293a1 1 0 011.414 0z" clip-rule="evenodd"></path></svg>';
+            }
+
+            this.resetTimer = setTimeout(() => {
+              this.el.innerHTML = this.originalHTML;
+              this.resetTimer = null;
             }, 2000);
           })
           .catch(err => {
