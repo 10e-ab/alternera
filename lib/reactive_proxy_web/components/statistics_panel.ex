@@ -80,7 +80,6 @@ defmodule ReactiveProxyWeb.StatisticsPanel do
         title={@title}
         label="statistics"
         subtitle={@subtitle}
-        heading="h2"
         phx-click="toggle_stats_panel"
         data-palette-section="Actions"
         class={["w-full", !@collapsed && "mb-3"]}
