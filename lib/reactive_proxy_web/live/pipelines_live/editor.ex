@@ -411,7 +411,6 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   alias ReactiveProxy.Editing.Session
   alias ReactiveProxy.Editing.Sessions
   alias ReactiveProxy.HostPattern
-  alias ReactiveProxy.MaskingAccess
   alias ReactiveProxy.Partition.UUIDv7
   alias ReactiveProxy.Pipelines
   alias ReactiveProxy.Pipelines.ApiActions
@@ -430,7 +429,6 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   alias ReactiveProxy.Pipelines.Runner
   alias ReactiveProxy.Pipelines.SavedStepOutputs
   alias ReactiveProxy.Pipelines.SiteUpstream
-  alias ReactiveProxy.Pipelines.StepVars
   alias ReactiveProxy.Pipelines.TenantVars
   alias ReactiveProxy.Pipelines.VarRefs
   alias ReactiveProxy.Plugins
@@ -452,6 +450,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   alias ReactiveProxyWeb.PipelinesLive.EditingPresence
   alias ReactiveProxyWeb.PipelinesLive.Editor.Layout
   alias ReactiveProxyWeb.PipelinesLive.Editor.Panels
+  alias ReactiveProxyWeb.PipelinesLive.Editor.PreviewFields
   alias ReactiveProxyWeb.PipelinesLive.Editor.Sections
   alias ReactiveProxyWeb.PipelinesLive.Editor.StepFields
   alias ReactiveProxyWeb.PipelinesLive.EditorSync
@@ -2430,23 +2429,6 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   def node_info(sections, previous),
     do: EditorTree.info(sections, stored_sections(sections), previous)
 
-  # The description of each step by its effective step id, for the
-  # preview's step lists (`PipelineExecutionComponents.step_outcomes/1`).
-  defp step_descriptions(sections, previous) do
-    info = node_info(sections, previous)
-
-    sections
-    |> EditorTree.walk()
-    |> Enum.reduce(%{}, fn {node, _list, _index}, acc ->
-      description = String.trim(Map.get(node, :description) || "")
-
-      case Map.get(info, node.key) do
-        %{id: id} when is_binary(id) and description != "" -> Map.put_new(acc, id, description)
-        _without -> acc
-      end
-    end)
-  end
-
   # `streaming_cues/1` keyed by the step's effective id rather than its
   # node key, for the preview's step rows, which know a step by its id.
   defp step_streaming(sections, previous) do
@@ -3668,12 +3650,12 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
 
   # The preview's Context group (spec 063): a row more, or one less.
   defp editor_event("preview_context_add", _params, socket) do
-    rows = preview_context_rows(socket.assigns) ++ [%{"name" => "", "value" => ""}]
+    rows = PreviewFields.preview_context_rows(socket.assigns) ++ [%{"name" => "", "value" => ""}]
     {:noreply, socket |> assign(:preview_context, rows) |> refresh_preview()}
   end
 
   defp editor_event("preview_context_remove", %{"index" => index}, socket) do
-    rows = preview_context_rows(socket.assigns)
+    rows = PreviewFields.preview_context_rows(socket.assigns)
 
     case parameter_index(index, rows) do
       {:ok, at} ->
@@ -3908,17 +3890,6 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
     end
   end
 
-  # The variables the steps read (`VarRefs.reads/1`), and those of them no
-  # step of this pipeline (as the editor holds it) writes: a pipeline's
-  # variables are its own (spec 063 S3, E8), so nothing else sets them.
-  defp var_refs(assigns) do
-    stored = stored_sections(assigns.sections)
-    reads = VarRefs.reads(stored)
-    known = stored |> VarRefs.writes() |> MapSet.new()
-
-    %{reads: reads, unknown: Enum.reject(reads, &MapSet.member?(known, &1))}
-  end
-
   # The inputs of the pipeline on the previewed exchange, read with it:
   # none for a pipeline not stored yet (no execution names it) or the copy
   # of a deleted exchange (its executions went with it).
@@ -3937,7 +3908,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
     socket =
       case Map.get(params, "call") do
         %{} = typed ->
-          started = Map.new(socket.assigns.preview_parameters, &{&1.name, field_text(&1)})
+          started =
+            Map.new(socket.assigns.preview_parameters, &{&1.name, PreviewFields.field_text(&1)})
 
           edits =
             for {name, text} <- typed,
@@ -3965,7 +3937,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   # inputs its steps read. The copy of a deleted exchange has no
   # executions: the declaration's defaults alone.
   defp sync_preview_parameters(socket, exchange_id) do
-    pipeline = call_preview_pipeline(socket.assigns)
+    pipeline = PreviewFields.call_preview_pipeline(socket.assigns)
 
     source =
       case pipeline.parameters do
@@ -3985,49 +3957,6 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
         PreviewInputs.load_parameters(exchange_id, pipeline, user, tenant_id)
       )
       |> assign(:preview_parameters_for, source)
-    end
-  end
-
-  # The pipeline as `PreviewInputs.load_parameters/4` reads it: its id, the
-  # declaration as saved and the steps as stored.
-  defp call_preview_pipeline(assigns) do
-    stored = stored_sections(assigns.sections)
-
-    Flow.keys()
-    |> Map.new(&{&1, Map.get(stored, Atom.to_string(&1), [])})
-    |> Map.put(:id, assigns.pipeline.id)
-    |> Map.put(:parameters, stored_parameters(Map.get(assigns.pipeline, :parameters)))
-  end
-
-  # "Run as a call": as the user set it, else on when the pipeline
-  # declares parameters (off when it only reads inputs).
-  defp preview_as_call?(assigns) do
-    case assigns.preview_as_call do
-      nil -> (Map.get(assigns.pipeline, :parameters) || []) != []
-      set -> set
-    end
-  end
-
-  # The parameters' text as the fields show it: typed, else the value
-  # they started from (`PreviewInputs.text/1`), "" for none.
-  defp parameter_text(field, edits) do
-    Map.get_lazy(edits, field.name, fn -> field_text(field) end)
-  end
-
-  defp field_text(%{value: nil}), do: ""
-  defp field_text(%{value: value}), do: PreviewInputs.text(value)
-
-  # What a caller passes (`Preview`'s `:inputs` `call`): the fields that
-  # have a value, as the text typed; binding converts them. None while
-  # "Run as a call" is off or the pipeline cannot be called.
-  defp preview_call(assigns) do
-    fields = assigns.preview_parameters
-
-    if fields != [] and preview_as_call?(assigns) do
-      fields
-      |> Enum.map(&{&1.name, parameter_text(&1, assigns.preview_parameter_edits)})
-      |> Enum.reject(fn {_name, text} -> text == "" end)
-      |> Map.new()
     end
   end
 
@@ -4052,12 +3981,12 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
     values = recorded_input_values(socket)
 
     values =
-      case preview_context_values(socket.assigns) do
+      case PreviewFields.preview_context_values(socket.assigns) do
         context when map_size(context) == 0 -> values
         context -> Map.put(values, :context, context)
       end
 
-    case preview_call(socket.assigns) do
+    case PreviewFields.preview_call(socket.assigns) do
       nil -> values
       call -> Map.put(values, :call, call)
     end
@@ -4098,123 +4027,6 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   defp posted_text(value) when is_binary(value), do: value
   defp posted_text(_value), do: ""
 
-  # The Context group's rows: as the user left them, else the names the
-  # wrappers around this pipeline declare and the names its steps read,
-  # less those it declares itself, each with its recorded value.
-  defp preview_context_rows(%{preview_context: rows}) when is_list(rows), do: rows
-
-  defp preview_context_rows(assigns) do
-    recorded = recorded_context(assigns)
-
-    for name <- preview_context_names(assigns),
-        do: %{"name" => name, "value" => Map.get(recorded, name, "")}
-  end
-
-  defp preview_context_names(assigns) do
-    stored = stored_sections(assigns.sections)
-    own = context_names(Map.get(assigns.pipeline, :context) || [])
-
-    wrapper_names =
-      assigns
-      |> preview_context_wrappers(stored)
-      |> Enum.flat_map(& &1.context)
-
-    (wrapper_names ++ ContextRefs.reads(stored))
-    |> Enum.uniq()
-    |> Enum.reject(&(&1 in own))
-  end
-
-  defp preview_context_wrappers(assigns, stored) do
-    subject = nesting_subject(assigns.pipeline, stored, assigns.form)
-    Nesting.wrappers(subject, Map.get(assigns, :nesting_pipelines) || [])
-  end
-
-  # The context the outer pipelines wrote on the previewed exchange, as
-  # recorded (`PreviewInputs`' `way_in`, each step's `context`): a value
-  # recorded whole, not redacted and shown to the viewer unmasked, as
-  # text; any other is left out (its row starts empty).
-  defp recorded_context(assigns) do
-    way_in = Map.get(assigns.preview_inputs, :way_in, [])
-
-    written =
-      for pipeline <- way_in,
-          step <- Map.get(pipeline, :steps, []),
-          is_map(step),
-          context = Map.get(step, :context) || Map.get(step, "context"),
-          is_map(context),
-          {name, value} <- context,
-          into: %{},
-          do: {to_string(name), value}
-
-    if written == %{} do
-      %{}
-    else
-      scope = MaskingAccess.scope(assigns.current_user, assigns.tenant_id)
-      shown = StepVars.shown(written, assigns.tenant_id, scope)
-
-      for {name, value} <- written,
-          not match?(%{"$cut" => true}, value),
-          not redacted_name?(name, assigns.tenant_id),
-          text = PreviewInputs.text(value),
-          Map.get(shown, name) == text,
-          into: %{},
-          do: {name, text}
-    end
-  end
-
-  defp redacted_name?(name, tenant_id) do
-    probe = %{name => "probe"}
-    ReactiveProxy.DataRedactor.redact_headers(probe, tenant_id) != probe
-  end
-
-  # What the preview runs with as `inputs.context` (name => value): the
-  # rows with a valid name and a value, each converted to the type the
-  # wrapper declaring it gives it (as typed when it does not convert).
-  defp preview_context_values(assigns) do
-    rows = preview_context_rows(assigns)
-
-    if rows == [] do
-      %{}
-    else
-      stored = stored_sections(assigns.sections)
-
-      declared =
-        assigns
-        |> preview_context_wrappers(stored)
-        |> Enum.flat_map(&(Map.get(&1.pipeline, :context) || []))
-
-      for %{"name" => name, "value" => value} <- rows,
-          name = String.trim(name),
-          CallInputs.name?(name),
-          value != "",
-          into: %{},
-          do: {name, preview_context_value(value, ContextDeclarations.type_of(declared, name))}
-    end
-  end
-
-  defp preview_context_value(text, nil), do: text
-
-  defp preview_context_value(text, type) do
-    case ContextDeclarations.convert(text, type) do
-      {:ok, value} -> value
-      :error -> text
-    end
-  end
-
-  # The Context group as the preview panel lists it (`PreviewPanel.inputs/1`):
-  # nil while there is nothing to fill (no row, and no wrapper declares a
-  # name nor do the steps read one).
-  defp preview_context_group(assigns) do
-    rows = preview_context_rows(assigns)
-
-    if rows == [] and (is_nil(assigns.preview_context) or preview_context_names(assigns) == []),
-      do: nil,
-      else: %{
-        rows: Enum.map(rows, &%{name: &1["name"], value: &1["value"]}),
-        edited?: not is_nil(assigns.preview_context)
-      }
-  end
-
   defp recorded_input_values(socket) do
     %{preview_inputs: inputs, preview_input_edits: edits} = socket.assigns
 
@@ -4234,99 +4046,6 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
 
     PreviewInputs.values(inputs, parsed)
   end
-
-  # The inputs as the preview panel lists them (`PreviewPanel.inputs/1`):
-  # each with its text masked for the viewer, whether it can be typed over
-  # (recorded whole and shown unmasked), the text typed and whether it
-  # reads back.
-  defp preview_input_rows(assigns) do
-    %{preview_inputs: inputs, preview_input_edits: edits} = assigns
-    scope = MaskingAccess.scope(assigns.current_user, assigns.tenant_id)
-    # A recorded variable written from a response header is masked as that
-    # header (`PreviewInputs`' `marks`), and so cannot be typed over.
-    marks = Map.get(inputs, :marks, %{})
-
-    rows =
-      for group <- [:start, :inner], input <- Map.fetch!(inputs, group) do
-        recorded_text = PreviewInputs.text(input.value)
-
-        shown =
-          input.name
-          |> then(&StepVars.shown(%{&1 => input.value}, assigns.tenant_id, scope, marks))
-          |> Map.fetch!(input.name)
-
-        editable? = input.state == :ok and shown == recorded_text
-        typed = get_in(edits, [group, input.name])
-
-        %{
-          group: group,
-          name: input.name,
-          state: input.state,
-          editable?: editable?,
-          masked?: input.state == :ok and not editable?,
-          by: Map.get(input, :by),
-          text: if(editable?, do: typed || recorded_text, else: shown),
-          edited?: editable? and typed != nil,
-          invalid?:
-            editable? and typed != nil and PreviewInputs.parse(typed, input.value) == :error
-        }
-      end
-
-    %{
-      rows: rows,
-      ran?: inputs.ran?,
-      parameters: preview_parameter_rows(assigns),
-      context: preview_context_group(assigns),
-      recorded: recorded_output_rows(inputs, assigns.tenant_id, scope, marks),
-      # The outer pipelines' recorded request side, and the scope its
-      # variables and URLs are masked under (`step_outcomes/1`).
-      way_in: Map.get(inputs, :way_in, []),
-      scope: scope
-    }
-  end
-
-  # What the exchange ended with on the recording (`PreviewInputs`'
-  # `final`), as the Outputs block sets it beside the preview's: an inner
-  # parameter's value by its own name, masked as a variable of that name
-  # is (as `Preview.mask/2` masks the preview's).
-  defp recorded_output_rows(inputs, tenant_id, scope, marks) do
-    for input <- Map.get(inputs, :final, []) do
-      outer? = Map.has_key?(input, :outer)
-      name = if outer?, do: input.outer, else: input.name
-
-      text =
-        if name,
-          do:
-            %{name => input.value}
-            |> StepVars.shown(tenant_id, scope, if(outer?, do: %{}, else: marks))
-            |> Map.fetch!(name)
-
-      %{kind: if(outer?, do: :outer, else: :var), name: name, state: input.state, text: text}
-    end
-  end
-
-  # The Parameters group (`PreviewPanel.inputs/1`): nil for a pipeline
-  # nothing can call (it declares nothing and its steps read no input).
-  defp preview_parameter_rows(%{preview_parameters: []}), do: nil
-
-  defp preview_parameter_rows(assigns) do
-    edits = assigns.preview_parameter_edits
-
-    rows =
-      for field <- assigns.preview_parameters do
-        field
-        |> Map.take([:name, :required?, :type, :description, :source])
-        |> Map.merge(%{
-          text: parameter_text(field, edits),
-          edited?: Map.has_key?(edits, field.name)
-        })
-      end
-
-    %{as_call?: preview_as_call?(assigns), rows: rows}
-  end
-
-  # The step descriptions the preview shows.
-  defp preview_descriptions(assigns), do: step_descriptions(assigns.sections, assigns.previous)
 
   # What the preview samples (`Preview`'s `:sample`): the editor session's
   # sampling settings, none while they are off or for a full run.
@@ -5345,15 +5064,17 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
       "description" => ""
     }
 
-  # The rows as they are saved: a required parameter has no default.
-  defp stored_parameters(rows) when is_list(rows) do
+  @doc """
+  The rows as they are saved: a required parameter has no default.
+  """
+  def stored_parameters(rows) when is_list(rows) do
     Enum.map(rows, fn
       %{"required" => true} = row -> Map.delete(row, "default")
       row -> row
     end)
   end
 
-  defp stored_parameters(_rows), do: []
+  def stored_parameters(_rows), do: []
 
   defp put_parameters(socket, rows) do
     socket
@@ -5488,8 +5209,10 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
     |> Enum.reject(&(&1 in declared))
   end
 
-  # The declared context names that can be one, once each, in order.
-  defp context_names(rows) do
+  @doc """
+  The declared context names that can be one, once each, in order.
+  """
+  def context_names(rows) do
     rows
     |> ContextDeclarations.names()
     |> Enum.filter(&CallInputs.name?/1)
@@ -6800,7 +6523,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
                     variables_licensed?={@variables_licensed?}
                     site={@site}
                     myself={@myself}
-                    var_refs={var_refs(assigns)}
+                    var_refs={PreviewFields.var_refs(assigns)}
                     step_refs={VarRefs.step_reads(stored_sections(@sections))}
                     run={
                       %{
@@ -6890,7 +6613,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
               preview={@preview}
               copy_at={@preview_copy_at}
               current_user={@current_user}
-              descriptions={preview_descriptions(assigns)}
+              descriptions={PreviewFields.preview_descriptions(assigns)}
               streaming={step_streaming(@sections, @previous)}
               proxy_user_names={Map.new(@granted_proxy_users, &{&1.id, &1.display_name})}
               target={@myself}
@@ -6900,7 +6623,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
               failed={@preview_failed}
               sampling={if @preview_large, do: @preview_sampling}
               full_body={@preview_full}
-              inputs={preview_input_rows(assigns)}
+              inputs={PreviewFields.preview_input_rows(assigns)}
             />
           </div>
         </aside>

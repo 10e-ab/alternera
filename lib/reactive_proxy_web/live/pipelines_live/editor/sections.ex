@@ -120,7 +120,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.Sections do
 
   attr :var_refs, :map,
     default: %{reads: [], unknown: []},
-    doc: "the variables the steps read and those of them nothing sets (`var_refs/1`)"
+    doc:
+      "the variables the steps read and those of them nothing sets (`PreviewFields.var_refs/1`)"
 
   attr :step_refs, :map,
     default: %{reads: [], any?: false},
