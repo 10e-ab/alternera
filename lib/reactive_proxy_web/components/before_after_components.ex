@@ -136,7 +136,7 @@ defmodule ReactiveProxyWeb.Components.BeforeAfterComponents do
       |> assign(:empty?, rows == [])
 
     ~H"""
-    <div id={@id} class="text-xs" data-kv-list data-copy-pair-sep=": " data-copy-line-sep="\n">
+    <div id={@id} class="text-xs" data-kv-list data-copy-pair-sep=": " data-copy-line-sep="&#10;">
       <div class="flex items-center justify-between">
         <span class="text-sm font-medium text-gray-700 dark:text-gray-300">{@label}:</span>
         <ReactiveDetailsView.copy_button
