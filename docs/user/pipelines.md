@@ -3908,7 +3908,12 @@ its help text behind the ⓘ beside its label: **Priority** from 1 to
 (bytes)** (empty for the tenant's cap, 0 for no limit), then **Over the
 limit** ([body size](#body-size); **Bypass** only up to 16,777,216),
 **Labels**
-(key, value, **Add**; a blank key is ignored, the bin removes a label)
+(key, value, **Add**; a blank key is ignored, the bin removes a label;
+while a new pipeline has no `path` label and its match conditions hold a
+path condition with **equals**, **template** or **starts with**, a
+**Suggested:** chip offers `path:` and that path as written, an exact one
+before a prefix, and a click adds it; nothing is added unless you click,
+and a saved pipeline, an import or the API never gets one)
 and **Match Conditions**: first the **Host Pattern** (**Any host** or a
 pattern of up to 255 characters, [above](#conditions)), then the
 conditions, added from **Add condition...**. The **Enabled**
