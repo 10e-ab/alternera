@@ -1,0 +1,812 @@
+defmodule ReactiveProxyWeb.PipelinesLive.Editor.Panels do
+  @moduledoc """
+  The pipeline editor's Details column (`PipelinesLive.Editor`), apart
+  from the linked exchange: the pipeline's Enabled switch in the heading
+  (`pipeline_enabled_switch/1`), a field's help mark (`field_hint/1`),
+  the host pattern (`host_pattern_field/1`), the note under the match
+  conditions when one reads the body (`pipeline_body_matching_note/1`,
+  which the tests editor's note mirrors), and the panels under the
+  form: **Parameters** (`parameters_panel/1`), **Context**
+  (`context_panel/1`) and the nesting over the tenant's other pipelines
+  (`nesting_section/1`).
+
+  Function components only: the editor's events go to the editor, whose
+  `myself` each takes as `myself`.
+  """
+
+  use Phoenix.Component
+  use ReactiveProxyWeb, :verified_routes
+
+  require Logger
+
+  import ReactiveProxyWeb.Components.Callout, only: [callout: 1]
+  import ReactiveProxyWeb.Components.HelpLink, only: [help_link: 1]
+  import ReactiveProxyWeb.Components.Icon, only: [icon: 1]
+
+  alias ReactiveProxy.Pipelines
+  alias ReactiveProxy.Pipelines.CallInputs
+  alias ReactiveProxy.Pipelines.ContextDeclarations
+  alias ReactiveProxy.Pipelines.ContextRefs
+  alias ReactiveProxy.Pipelines.Declarations
+  alias ReactiveProxy.Pipelines.Flow
+  alias ReactiveProxy.Pipelines.Nesting
+  alias ReactiveProxyWeb.Components.EnabledSwitch
+  alias ReactiveProxyWeb.Components.HostPatternField
+  alias ReactiveProxyWeb.PipelinesLive.EditingPresence
+  alias ReactiveProxyWeb.PipelinesLive.Editor
+
+  @doc """
+  The pipeline's Enabled field, in the sticky heading (`EnabledSwitch`).
+  The heading sits outside `#pipeline-editor-form`, so the switch joins
+  it through `form`, and outside the fieldset that disables the form for
+  a reader, so it takes `read_only` itself.
+  """
+  attr :form, Phoenix.HTML.Form, required: true
+  attr :read_only, :boolean, required: true
+
+  def pipeline_enabled_switch(assigns) do
+    # The value is the saved boolean or, after a change, the posted string.
+    assigns = assign(assigns, :checked, assigns.form[:enabled].value in [true, "true"])
+
+    ~H"""
+    <EnabledSwitch.enabled_switch
+      id="pipeline_enabled"
+      name="pipeline[enabled]"
+      checked={@checked}
+      form="pipeline-editor-form"
+      read_only={@read_only}
+    />
+    """
+  end
+
+  @doc """
+  An ⓘ beside a field label whose help text opens on hover or keyboard
+  focus. The text stays in the DOM, so the field's aria-describedby
+  reads it out. The popover anchors to the field's nearest positioned
+  ancestor (its column), not the icon, so `align` keeps a popover wider
+  than its column inside the panel: left for the first column, center
+  for the middle, right for the last.
+  """
+  attr :id, :string, required: true
+  attr :align, :string, default: "left", values: ~w(left center right)
+  slot :inner_block, required: true
+
+  def field_hint(assigns) do
+    ~H"""
+    <span class="group inline-flex flex-shrink-0">
+      <span
+        tabindex="0"
+        aria-label="More about this field"
+        class="inline-flex text-gray-400 hover:text-gray-600 focus:text-gray-600 focus:outline-none dark:text-gray-500 dark:hover:text-gray-300 dark:focus:text-gray-300 cursor-help"
+      >
+        <.icon name="hero-information-circle" class="w-3.5 h-3.5" />
+      </span>
+      <span
+        id={@id}
+        role="tooltip"
+        class={[
+          "invisible opacity-0 group-hover:visible group-hover:opacity-100 group-focus-within:visible group-focus-within:opacity-100",
+          "absolute top-6 z-20 w-64 max-w-[calc(100vw-2rem)] rounded-md border border-gray-200 bg-white px-2.5 py-2 text-xs font-normal text-gray-600 shadow-lg transition-opacity",
+          "dark:border-gray-700 dark:bg-gray-800 dark:text-gray-300",
+          case @align do
+            "left" -> "left-0"
+            "center" -> "left-1/2 -translate-x-1/2"
+            "right" -> "right-0"
+          end
+        ]}
+      >
+        {render_slot(@inner_block)}
+      </span>
+    </span>
+    """
+  end
+
+  @doc """
+  The Parameters panel (spec 059 FR-008, Q10): the parameters a Call
+  passes and, on a wrapper, the ones the pipelines inside it fill, one
+  row each, `parameters[<index>][<field>]`, each field its own change
+  (`parameter_change`). One editing field, `{"meta", "parameters"}`: the
+  rows travel to the session as one `set_parameters`. The kind select
+  offers From the inner pipelines only while the Implementation is a Continue
+  (`continue?`); a wrapper row on another pipeline keeps its kind shown,
+  and save refuses it.
+  """
+  attr :parameters, :list, required: true
+  attr :continue?, :boolean, required: true
+  attr :undeclared, :list, required: true
+  attr :errors, :list, required: true
+  attr :read_only, :boolean, required: true
+  attr :collab, :any, required: true
+  attr :myself, :any, required: true
+
+  def parameters_panel(assigns) do
+    assigns =
+      assign(assigns,
+        types: Declarations.types(),
+        full?: length(assigns.parameters) >= Declarations.max()
+      )
+
+    ~H"""
+    <div
+      id="pipeline-parameters"
+      data-editing-node="meta"
+      data-editing-field="parameters"
+      class="relative border-t border-gray-200 dark:border-gray-700 pt-4"
+    >
+      <div class="flex items-center justify-between gap-2 mb-1">
+        <h4 class="text-sm font-medium text-gray-700 dark:text-gray-300">Parameters</h4>
+        <div :if={not @read_only} class="flex items-center gap-2">
+          <button
+            type="button"
+            id="pipeline-parameters-declare"
+            phx-click="declare_parameters"
+            phx-target={@myself}
+            disabled={@undeclared == [] or @full?}
+            class="text-xs text-blue-600 hover:text-blue-700 dark:text-blue-400 dark:hover:text-blue-300 disabled:opacity-50 disabled:cursor-not-allowed"
+          >
+            Declare from the steps
+          </button>
+          <button
+            type="button"
+            id="pipeline-parameters-add"
+            phx-click="add_parameter"
+            phx-target={@myself}
+            disabled={@full?}
+            class="rp-btn rp-btn-primary rp-btn-sm"
+          >
+            <.icon name="hero-plus" class="w-3 h-3 mr-1" /> Add
+          </button>
+        </div>
+      </div>
+      <EditingPresence.in_field collab={@collab} node="meta" field="parameters" />
+      <p id="pipeline-parameters-kinds" class="mb-2 text-xs text-gray-500 dark:text-gray-300">
+        What this pipeline takes, like a function's arguments, each read as <code class="font-mono">input.&lt;name&gt;</code>.
+        A parameter from the caller is passed by a Call step.<span :if={@continue?}> A parameter from the inner pipelines is filled by the pipelines inside this one with a To row to Outer pipeline parameter, and read once they have answered: in After, On error, or a catch around the Continue.</span>
+        Once one is declared, the steps may read only the declared names, an omitted optional one gets its default, and each value is converted to its type.
+      </p>
+      <p
+        :if={@parameters == []}
+        id="pipeline-parameters-empty"
+        class="text-xs text-gray-500 dark:text-gray-300"
+      >
+        None declared: a Call passes any input.
+      </p>
+      <div class="space-y-2">
+        <div
+          :for={{row, index} <- Enum.with_index(@parameters)}
+          id={"pipeline-parameter-#{index}-row"}
+          class="p-2 space-y-1.5 bg-gray-50 dark:bg-gray-800 rounded"
+        >
+          <%!-- One line while the column has room; the kind, type, Required
+               and remove wrap to a second line together before the name
+               shrinks below ~8rem (basis-32 / basis-[26rem]). The kind takes
+               what the type leaves; the type needs 6rem for its longest
+               option. --%>
+          <div class="flex flex-wrap items-center gap-2">
+            <input
+              type="text"
+              id={"pipeline-parameter-#{index}-name"}
+              name={"parameters[#{index}][name]"}
+              value={row["name"]}
+              placeholder="name"
+              aria-label="Parameter name"
+              autocomplete="off"
+              spellcheck="false"
+              phx-change="parameter_change"
+              phx-debounce="300"
+              phx-target={@myself}
+              class="rp-input-sm grow basis-32 min-w-0 font-mono"
+            />
+            <div class="flex grow basis-[26rem] items-center gap-2 min-w-0">
+              <select
+                id={"pipeline-parameter-#{index}-kind"}
+                name={"parameters[#{index}][kind]"}
+                aria-label="Parameter kind"
+                phx-change="parameter_change"
+                phx-target={@myself}
+                class="rp-input-sm flex-1 min-w-0"
+              >
+                {Phoenix.HTML.Form.options_for_select(
+                  kind_options(@continue?, row["kind"]),
+                  row["kind"] || "input"
+                )}
+              </select>
+              <select
+                id={"pipeline-parameter-#{index}-type"}
+                name={"parameters[#{index}][type]"}
+                aria-label="Parameter type"
+                phx-change="parameter_change"
+                phx-target={@myself}
+                class="rp-input-sm w-24 shrink-0"
+              >
+                {Phoenix.HTML.Form.options_for_select(@types, row["type"] || "text")}
+              </select>
+              <label class="inline-flex items-center gap-1 text-xs text-gray-700 dark:text-gray-300">
+                <input type="hidden" name={"parameters[#{index}][required]"} value="false" />
+                <input
+                  type="checkbox"
+                  id={"pipeline-parameter-#{index}-required"}
+                  name={"parameters[#{index}][required]"}
+                  value="true"
+                  checked={row["required"] == true}
+                  phx-change="parameter_change"
+                  phx-target={@myself}
+                  class="rounded border-gray-300 text-blue-600 focus:ring-blue-500 dark:border-gray-600 dark:bg-gray-700"
+                /> Required
+              </label>
+              <button
+                :if={not @read_only}
+                type="button"
+                id={"pipeline-parameter-#{index}-remove"}
+                phx-click="remove_parameter"
+                phx-value-index={index}
+                phx-target={@myself}
+                class="text-red-600 hover:text-red-700 dark:text-red-400 dark:hover:text-red-300 flex-shrink-0"
+                aria-label={"Remove parameter #{row["name"]}"}
+              >
+                <.icon name="hero-trash" class="h-3 w-3" />
+              </button>
+            </div>
+          </div>
+          <div class="flex items-center gap-2">
+            <input
+              :if={row["required"] != true}
+              type="text"
+              id={"pipeline-parameter-#{index}-default"}
+              name={"parameters[#{index}][default]"}
+              value={default_text(row)}
+              placeholder="Default (none)"
+              aria-label="Parameter default"
+              autocomplete="off"
+              spellcheck="false"
+              phx-change="parameter_change"
+              phx-debounce="300"
+              phx-target={@myself}
+              class="rp-input-sm w-1/3 min-w-0 font-mono"
+            />
+            <input
+              type="text"
+              id={"pipeline-parameter-#{index}-description"}
+              name={"parameters[#{index}][description]"}
+              value={row["description"]}
+              placeholder={
+                if(row["kind"] == "inner",
+                  do: "Description, shown to the pipelines inside",
+                  else: "Description, shown to callers"
+                )
+              }
+              aria-label="Parameter description"
+              autocomplete="off"
+              phx-change="parameter_change"
+              phx-debounce="300"
+              phx-target={@myself}
+              class="rp-input-sm flex-1 min-w-0"
+            />
+          </div>
+        </div>
+      </div>
+      <p
+        :if={@parameters != [] and @undeclared != []}
+        id="pipeline-parameters-undeclared"
+        role="note"
+        class="mt-2 flex items-start gap-1 text-xs text-amber-700 dark:text-amber-300"
+      >
+        <.icon name="hero-exclamation-triangle" class="mt-px h-3.5 w-3.5 shrink-0" />
+        <span>Reads {Enum.join(@undeclared, ", ")}, not declared</span>
+      </p>
+      <.callout
+        :if={@errors != []}
+        id="pipeline-parameters-errors"
+        kind={:error}
+        size={:sm}
+        class="mt-2"
+      >
+        <p :for={message <- @errors}>{message}</p>
+      </.callout>
+    </div>
+    """
+  end
+
+  @doc """
+  The Context panel (spec 063 FR-020): the names this pipeline
+  establishes for itself, the pipelines inside it and those they call,
+  one row each, `context[<index>][<field>]`, each field its own change
+  (`context_change`). One editing field, `{"meta", "context"}`: the rows
+  travel to the session as one `set_context`.
+  """
+  attr :context, :list, required: true
+  attr :undeclared, :list, required: true
+  attr :errors, :list, required: true
+  attr :read_only, :boolean, required: true
+  attr :collab, :any, required: true
+  attr :myself, :any, required: true
+
+  def context_panel(assigns) do
+    assigns =
+      assign(assigns,
+        types: Declarations.types(),
+        full?: length(assigns.context) >= ContextDeclarations.max()
+      )
+
+    ~H"""
+    <div
+      id="pipeline-context"
+      data-editing-node="meta"
+      data-editing-field="context"
+      class="relative border-t border-gray-200 dark:border-gray-700 pt-4"
+    >
+      <div class="flex items-center justify-between gap-2 mb-1">
+        <h4 class="text-sm font-medium text-gray-700 dark:text-gray-300">
+          Context <.help_link topic={:pipeline_context} />
+        </h4>
+        <button
+          :if={not @read_only}
+          type="button"
+          id="pipeline-context-add"
+          phx-click="add_context"
+          phx-target={@myself}
+          disabled={@full?}
+          class="rp-btn rp-btn-primary rp-btn-sm"
+        >
+          <.icon name="hero-plus" class="w-3 h-3 mr-1" /> Add
+        </button>
+      </div>
+      <EditingPresence.in_field collab={@collab} node="meta" field="context" />
+      <p id="pipeline-context-note" class="mb-2 text-xs text-gray-500 dark:text-gray-300">
+        Values this pipeline establishes once, from a Before step with a To row to Context, for itself, the pipelines inside it and the pipelines they call, each read as <code class="font-mono">context.&lt;name&gt;</code>.
+      </p>
+      <p
+        :if={@context == []}
+        id="pipeline-context-empty"
+        class="text-xs text-gray-500 dark:text-gray-300"
+      >
+        None declared.
+      </p>
+      <div class="space-y-2">
+        <div
+          :for={{row, index} <- Enum.with_index(@context)}
+          id={"pipeline-context-#{index}-row"}
+          class="p-2 flex flex-wrap items-center gap-2 bg-gray-50 dark:bg-gray-800 rounded"
+        >
+          <input
+            type="text"
+            id={"pipeline-context-#{index}-name"}
+            name={"context[#{index}][name]"}
+            value={row["name"]}
+            placeholder="name"
+            aria-label="Context name"
+            autocomplete="off"
+            spellcheck="false"
+            phx-change="context_change"
+            phx-debounce="300"
+            phx-target={@myself}
+            class="rp-input-sm w-40 min-w-0 font-mono"
+          />
+          <select
+            id={"pipeline-context-#{index}-type"}
+            name={"context[#{index}][type]"}
+            aria-label="Context type"
+            phx-change="context_change"
+            phx-target={@myself}
+            class="rp-input-sm"
+          >
+            {Phoenix.HTML.Form.options_for_select(@types, row["type"] || "text")}
+          </select>
+          <input
+            type="text"
+            id={"pipeline-context-#{index}-description"}
+            name={"context[#{index}][description]"}
+            value={row["description"]}
+            placeholder="Description, shown to the pipelines inside"
+            aria-label="Context description"
+            autocomplete="off"
+            phx-change="context_change"
+            phx-debounce="300"
+            phx-target={@myself}
+            class="rp-input-sm flex-1 min-w-0"
+          />
+          <button
+            :if={not @read_only}
+            type="button"
+            id={"pipeline-context-#{index}-remove"}
+            phx-click="remove_context"
+            phx-value-index={index}
+            phx-target={@myself}
+            class="text-red-600 hover:text-red-700 dark:text-red-400 dark:hover:text-red-300 flex-shrink-0"
+            aria-label={"Remove context #{row["name"]}"}
+          >
+            <.icon name="hero-trash" class="h-3 w-3" />
+          </button>
+        </div>
+      </div>
+      <p
+        :if={@undeclared != []}
+        id="pipeline-context-undeclared"
+        role="note"
+        class="mt-2 flex items-start gap-1 text-xs text-amber-700 dark:text-amber-300"
+      >
+        <.icon name="hero-exclamation-triangle" class="mt-px h-3.5 w-3.5 shrink-0" />
+        <span>Writes {Enum.join(@undeclared, ", ")}, not declared</span>
+      </p>
+      <.callout
+        :if={@errors != []}
+        id="pipeline-context-errors"
+        kind={:error}
+        size={:sm}
+        class="mt-2"
+      >
+        <p :for={message <- @errors}>{message}</p>
+      </.callout>
+    </div>
+    """
+  end
+
+  # The kinds a parameter row's select offers (spec 063 D7): From the
+  # inner pipelines only on a wrapper, or on a row that already is one
+  # (kept shown; save refuses it).
+  defp kind_options(continue?, kind) do
+    inner? = continue? or kind == "inner"
+
+    [{"From the caller", "input"}] ++
+      if(inner?, do: [{"From the inner pipelines", "inner"}], else: [])
+  end
+
+  @doc """
+  The nesting lists under the Parameters panel (spec 059 FR-027),
+  worked out here from the pipeline as edited so the parent's render
+  does not redo it on every change.
+  """
+  attr :pipeline, :map, required: true
+  attr :sections, :any, required: true
+  attr :form, :any, required: true
+  attr :nesting_pipelines, :list, required: true
+
+  def nesting_section(assigns) do
+    stored = Editor.stored_sections(assigns.sections)
+    subject = Editor.nesting_subject(assigns.pipeline, stored, assigns.form)
+    pipelines = assigns.nesting_pipelines
+
+    inner =
+      if Flow.pivot_kind(stored) == :continue,
+        do:
+          Enum.map(Nesting.inner(subject, pipelines), fn entry ->
+            %{entry | outer_fills: entry.pipeline.outer_fills}
+          end),
+        else: []
+
+    assigns =
+      assign(assigns,
+        inner: inner,
+        wrappers: Nesting.wrappers(subject, pipelines),
+        names: wrapper_names(Map.get(assigns.pipeline, :parameters) || []),
+        fills: Nesting.outer_fills(stored),
+        context_reads: ContextRefs.reads(stored)
+      )
+
+    ~H"""
+    <.nesting_panel
+      inner={@inner}
+      wrappers={@wrappers}
+      names={@names}
+      fills={@fills}
+      context_reads={@context_reads}
+    />
+    """
+  end
+
+  # How this pipeline nests with the tenant's others (`Pipelines.Nesting`):
+  # on a wrapper, the endpoints inside it, each with whether it fills each
+  # of this pipeline's inner parameters (`names`); on any pipeline, the
+  # wrappers around it, each with its inner parameters and whether this
+  # pipeline fills each (`fills`, from its sections as edited). Shown only
+  # when there is either.
+  attr :inner, :list, required: true
+  attr :wrappers, :list, required: true
+  attr :names, :list, required: true
+  attr :fills, :list, required: true
+  attr :context_reads, :list, default: []
+
+  defp nesting_panel(assigns) do
+    ~H"""
+    <div
+      :if={@inner != [] or @wrappers != []}
+      id="pipeline-nesting"
+      class="mt-3 space-y-3"
+    >
+      <div :if={@inner != []} id="pipeline-nesting-inner">
+        <h5 class="text-xs font-medium text-gray-700 dark:text-gray-300 mb-1">
+          Endpoints inside this pipeline
+        </h5>
+        <ul class="space-y-1">
+          <li
+            :for={entry <- @inner}
+            id={"pipeline-nesting-inner-#{entry.pipeline.id}"}
+            class="flex flex-wrap items-center gap-2 text-xs"
+          >
+            <.link
+              navigate={~p"/pipelines/#{entry.pipeline.id}/edit"}
+              class="font-medium text-blue-600 hover:text-blue-700 dark:text-blue-400 dark:hover:text-blue-300"
+            >
+              {entry.pipeline.name}
+            </.link>
+            <.nesting_class_badge
+              id={"pipeline-nesting-inner-#{entry.pipeline.id}-class"}
+              class={entry.class}
+            />
+            <.fills_mark
+              :for={name <- @names}
+              id={"pipeline-nesting-inner-#{entry.pipeline.id}-value-#{name}"}
+              name={name}
+              fills?={name in entry.outer_fills}
+            />
+            <span
+              :if={entry.pipeline.context_reads != []}
+              id={"pipeline-nesting-inner-#{entry.pipeline.id}-reads"}
+              class="inline-flex flex-wrap items-center gap-1 text-gray-600 dark:text-gray-300"
+            >
+              reads
+              <span
+                :for={name <- entry.pipeline.context_reads}
+                id={"pipeline-nesting-inner-#{entry.pipeline.id}-reads-#{name}"}
+                class="font-mono"
+              >
+                context.{name}
+              </span>
+            </span>
+          </li>
+        </ul>
+      </div>
+      <div :if={@wrappers != []} id="pipeline-nesting-wrappers">
+        <h5 class="text-xs font-medium text-gray-700 dark:text-gray-300 mb-1">
+          Wrappers around this pipeline
+        </h5>
+        <ul class="space-y-1">
+          <li
+            :for={entry <- @wrappers}
+            id={"pipeline-nesting-wrapper-#{entry.pipeline.id}"}
+            class="flex flex-wrap items-center gap-2 text-xs"
+          >
+            <.link
+              navigate={~p"/pipelines/#{entry.pipeline.id}/edit"}
+              class="font-medium text-blue-600 hover:text-blue-700 dark:text-blue-400 dark:hover:text-blue-300"
+            >
+              {entry.pipeline.name}
+            </.link>
+            <.nesting_class_badge
+              id={"pipeline-nesting-wrapper-#{entry.pipeline.id}-class"}
+              class={entry.class}
+            />
+            <span
+              :if={wrapper_names(entry.parameters) == []}
+              id={"pipeline-nesting-wrapper-#{entry.pipeline.id}-none"}
+              class="text-gray-500 dark:text-gray-300"
+            >
+              no inner parameters
+            </span>
+            <.fills_mark
+              :for={value <- entry.parameters}
+              :if={CallInputs.name?(value["name"])}
+              id={"pipeline-nesting-wrapper-#{entry.pipeline.id}-value-#{value["name"]}"}
+              name={value["name"]}
+              required?={value["required"] == true}
+              fills?={value["name"] in @fills}
+            />
+            <span
+              :if={entry.context != []}
+              id={"pipeline-nesting-wrapper-#{entry.pipeline.id}-context"}
+              class="inline-flex flex-wrap items-center gap-1 text-gray-600 dark:text-gray-300"
+            >
+              context
+              <span
+                :for={name <- entry.context}
+                id={"pipeline-nesting-wrapper-#{entry.pipeline.id}-context-#{name}"}
+                data-reads={to_string(name in @context_reads)}
+                title={
+                  if(name in @context_reads,
+                    do: "this pipeline reads context.#{name}",
+                    else: "this pipeline does not read context.#{name}"
+                  )
+                }
+                class={[
+                  "font-mono",
+                  if(name in @context_reads,
+                    do: "font-semibold text-green-700 dark:text-green-300",
+                    else: "text-gray-500 dark:text-gray-400"
+                  )
+                ]}
+              >
+                {name}
+              </span>
+            </span>
+          </li>
+        </ul>
+      </div>
+    </div>
+    """
+  end
+
+  attr :id, :string, required: true
+  attr :class, :atom, required: true
+
+  defp nesting_class_badge(assigns) do
+    ~H"""
+    <span
+      id={@id}
+      data-class={@class}
+      class={[
+        "px-1.5 py-0.5 rounded",
+        if(@class == :matches,
+          do: "rp-pill-blue",
+          else: "rp-pill-gray"
+        )
+      ]}
+    >
+      {nesting_class(@class)}
+    </span>
+    """
+  end
+
+  attr :id, :string, required: true
+  attr :name, :string, required: true
+  attr :fills?, :boolean, required: true
+  attr :required?, :boolean, default: false
+
+  defp fills_mark(assigns) do
+    ~H"""
+    <span
+      id={@id}
+      data-fills={to_string(@fills?)}
+      title={if(@fills?, do: "fills #{@name}", else: "does not fill #{@name}")}
+      class={[
+        "inline-flex items-center gap-0.5 font-mono",
+        if(@fills?,
+          do: "text-green-700 dark:text-green-300",
+          else: "text-gray-500 dark:text-gray-400"
+        )
+      ]}
+    >
+      <.icon
+        name={if(@fills?, do: "hero-check-circle", else: "hero-minus-circle")}
+        class="h-3.5 w-3.5"
+      />
+      {@name}{if(@required?, do: " (required)")}
+    </span>
+    """
+  end
+
+  @doc """
+  The pipeline's host field (`Components.HostPatternField`): "Any host"
+  is stored as `*`, never shown as one.
+  """
+  attr :form, :any, required: true
+  attr :myself, :any, required: true
+  attr :class, :any, default: nil
+
+  def host_pattern_field(assigns) do
+    value = assigns.form[:host_pattern].value
+    assigns = assign(assigns, value: value, any_host: HostPatternField.any_host_pattern?(value))
+
+    ~H"""
+    <HostPatternField.field
+      id_prefix="pipeline-host"
+      input_id="pipeline_host_pattern"
+      name="pipeline[host_pattern]"
+      value={@value}
+      any_host={@any_host}
+      any_value="*"
+      target={@myself}
+      group_label="Hosts this pipeline matches"
+      class={@class}
+    />
+    """
+  end
+
+  @doc """
+  The one note under a pipeline's match conditions when the pipeline has a
+  body condition: that the condition never holds while the tenant has body
+  matching off, or what evaluating it costs while it is on. Renders nothing
+  without a body condition. The pipeline counterpart of
+  `ReactiveProxyWeb.TestsLive.Editor.body_matching_note/1`, whose wording is
+  about tests.
+  """
+  attr :conditions, :any, required: true
+  attr :enabled, :boolean, required: true
+  attr :max_bytes, :integer, required: true
+  attr :tenant_id, :string, default: nil
+
+  def pipeline_body_matching_note(assigns) do
+    conditions =
+      case assigns.conditions do
+        map when is_map(map) -> Map.values(map)
+        list when is_list(list) -> list
+        _ -> []
+      end
+
+    assigns =
+      assign(assigns, :body?, Enum.any?(conditions, &Pipelines.Matcher.body_condition?/1))
+
+    ~H"""
+    <.callout
+      :if={@body? and not @enabled}
+      id="pipeline-body-matching-off-note"
+      role="alert"
+      kind={:warning}
+      size={:sm}
+      class="mt-3"
+    >
+      <:title>
+        Body matching is off for this tenant, so a body condition never holds and this pipeline never applies.
+      </:title>
+      Turn on
+      <.link
+        :if={@tenant_id}
+        id="pipeline-body-matching-settings-link"
+        navigate={~p"/tenants/#{@tenant_id}?tenants_tab=settings"}
+        class="font-medium underline"
+      >
+        Allow body matching
+      </.link>
+      <span :if={!@tenant_id}>Allow body matching</span>
+      in the tenant's Proxy Settings to use body conditions.
+    </.callout>
+    <.callout
+      :if={@body? and @enabled}
+      id="pipeline-body-matching-cost-note"
+      kind={:info}
+      size={:sm}
+      class="mt-3"
+    >
+      <div class="space-y-1">
+        <p>
+          To evaluate a body condition the proxy reads the request body, up to the tenant's body matching cap ({format_kb(
+            @max_bytes
+          )}), before it applies pipelines.
+        </p>
+        <p>
+          This happens for every request that matches this pipeline's other conditions, and holds each of those requests until the client has sent the whole body, so keep those conditions narrow.
+        </p>
+      </div>
+    </.callout>
+    """
+  end
+
+  # A default as the panel's text field shows it.
+  defp default_text(%{"default" => value}) when is_binary(value), do: value
+
+  defp default_text(%{"default" => value}) do
+    case Jason.encode(value) do
+      {:ok, json} ->
+        json
+
+      {:error, reason} ->
+        Logger.warning(
+          "PipelinesLive.Editor: a parameter default is not JSON: #{inspect(reason)}"
+        )
+
+        inspect(value)
+    end
+  end
+
+  defp default_text(_row), do: ""
+
+  # The inner parameters' names that can be one (a row still being
+  # typed may not), once each, in order.
+  defp wrapper_names(parameters) do
+    parameters
+    |> Declarations.inner_parameters()
+    |> Declarations.names()
+    |> Enum.filter(&CallInputs.name?/1)
+    |> Enum.uniq()
+  end
+
+  defp nesting_class(:matches), do: "matches"
+  defp nesting_class(:may_match), do: "may match"
+
+  # The cap as the note shows it: whole kilobytes when it is a multiple of
+  # 1024 (the default 65,536 reads "64 KB"), one decimal otherwise.
+  defp format_kb(bytes) when is_integer(bytes) and rem(bytes, 1024) == 0,
+    do: "#{div(bytes, 1024)} KB"
+
+  defp format_kb(bytes) when is_integer(bytes),
+    do: "#{:erlang.float_to_binary(bytes / 1024, decimals: 1)} KB"
+end
