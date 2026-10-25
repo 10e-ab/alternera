@@ -1,8 +1,9 @@
 defmodule ReactiveProxyWeb.Components.AssistantSidebar do
   @moduledoc """
   The assistant sidebar (spec 057, R8, contracts/sidebar-events.md): a fixed
-  right panel that `ReactiveProxyWeb.Layouts.app/1` renders for a super admin
-  while the assistant is available, on every page.
+  right panel that `ReactiveProxyWeb.Layouts.app/1` renders, on every page,
+  for a user the assistant is offered to in their current tenant
+  (`ReactiveProxy.Assistant.Access.offered?/2`).
 
   ## State
 
@@ -49,6 +50,7 @@ defmodule ReactiveProxyWeb.Components.AssistantSidebar do
   require Logger
 
   alias ReactiveProxy.Accounts.TenantCache
+  alias ReactiveProxy.Assistant.Access
   alias ReactiveProxy.Assistant.Backends
   alias ReactiveProxy.Assistant.Conversation
   alias ReactiveProxy.Assistant.Conversations
@@ -301,6 +303,7 @@ defmodule ReactiveProxyWeb.Components.AssistantSidebar do
     text =
       case reason do
         :not_available -> "The assistant is not available right now."
+        :not_allowed -> "This tenant does not let you use the assistant."
         _ -> "The message could not be sent. See the server log for details."
       end
 
@@ -583,6 +586,8 @@ defmodule ReactiveProxyWeb.Components.AssistantSidebar do
 
   @impl true
   def render(assigns) do
+    assigns = assign_backend(assigns)
+
     ~H"""
     <aside
       id="assistant-sidebar"
@@ -669,11 +674,13 @@ defmodule ReactiveProxyWeb.Components.AssistantSidebar do
             </span>
             <.model_picker
               backend={@conversation.backend}
+              source={@backend_source}
               value={@conversation.model}
               myself={@myself}
             />
             <.effort_picker
               backend={@conversation.backend}
+              source={@backend_source}
               value={@conversation.effort}
               myself={@myself}
             />
@@ -747,20 +754,22 @@ defmodule ReactiveProxyWeb.Components.AssistantSidebar do
 
         <div id="assistant-transcript" class="flex-1 overflow-y-auto px-4 py-3 space-y-3 text-sm">
           <div
-            :if={@conversation == nil and Backends.for_user(@current_user)}
+            :if={@conversation == nil and @backend}
             id="assistant-new-heading"
             class="flex items-center gap-3 text-xs text-gray-600 dark:text-gray-300"
           >
             <span class="px-1.5 py-0.5 rounded bg-gray-100 dark:bg-gray-800">
-              {Backends.label(Backends.for_user(@current_user))}
+              {Backends.label(@backend)}
             </span>
             <.model_picker
-              backend={Backends.for_user(@current_user)}
+              backend={@backend}
+              source={@backend_source}
               value={@next_model}
               myself={@myself}
             />
             <.effort_picker
-              backend={Backends.for_user(@current_user)}
+              backend={@backend}
+              source={@backend_source}
               value={@next_effort}
               myself={@myself}
             />
@@ -860,17 +869,36 @@ defmodule ReactiveProxyWeb.Components.AssistantSidebar do
     """
   end
 
+  # The backend the heading shows and whose settings its pickers read: the
+  # conversation's, or the one a new conversation would start on in the
+  # user's current tenant (`Access.for_user/2`); the tenant's own settings
+  # when the tenant runs it, else the installation's.
+  defp assign_backend(assigns) do
+    user = assigns.current_user
+
+    {tenant_id, backend} =
+      case assigns.conversation do
+        nil -> {user.current_tenant_id, Access.for_user(user, user.current_tenant_id)}
+        conversation -> {conversation.tenant_id, conversation.backend}
+      end
+
+    assigns
+    |> assign(:backend, backend)
+    |> assign(:backend_source, backend && Access.settings_source(user, tenant_id, backend))
+  end
+
   # The open card stands in for its own row.
   attr :backend, :string, required: true
+  attr :source, :any, required: true
   attr :value, :string, default: nil
   attr :myself, :any, required: true
 
-  # The model a conversation uses: shown for the backend whenever the
-  # installation lists models for it.
+  # The model a conversation uses: shown for the backend whenever its
+  # settings (the tenant's or the installation's) list models for it.
   defp model_picker(assigns) do
     ~H"""
     <.form
-      :if={Backends.models(@backend) != []}
+      :if={Backends.models(@backend, @source) != []}
       for={%{}}
       id="assistant-model-form"
       phx-change="set_model"
@@ -882,21 +910,22 @@ defmodule ReactiveProxyWeb.Components.AssistantSidebar do
         name="model"
         label="Model"
         value={@value || ""}
-        options={model_options(@backend)}
+        options={model_options(@backend, @source)}
         class="py-0.5 text-xs"
       />
     </.form>
     """
   end
 
-  defp model_options(backend) do
+  defp model_options(backend, source) do
     [
-      {"", "Default (#{Backends.default_model_label(backend)})"}
-      | Enum.map(Backends.models(backend), &{&1, &1})
+      {"", "Default (#{Backends.default_model_label(backend, source)})"}
+      | Enum.map(Backends.models(backend, source), &{&1, &1})
     ]
   end
 
   attr :backend, :string, required: true
+  attr :source, :any, required: true
   attr :value, :string, default: nil
   attr :myself, :any, required: true
 
@@ -917,7 +946,7 @@ defmodule ReactiveProxyWeb.Components.AssistantSidebar do
         name="effort"
         label="Reasoning"
         value={@value || ""}
-        options={effort_options(@backend)}
+        options={effort_options(@backend, @source)}
         title="Reasoning level for this conversation"
         class="py-0.5 text-xs"
       />
@@ -925,8 +954,11 @@ defmodule ReactiveProxyWeb.Components.AssistantSidebar do
     """
   end
 
-  defp effort_options(backend),
-    do: [{"", "Default (#{Backends.default_effort_label(backend)})"} | Backends.efforts(backend)]
+  defp effort_options(backend, source),
+    do: [
+      {"", "Default (#{Backends.default_effort_label(backend, source)})"}
+      | Backends.efforts(backend)
+    ]
 
   # How full the context was at the end of the latest turn that reported it,
   # nothing once the context was cleared since (`ConversationServer` records it on the `:result` row; a row read back

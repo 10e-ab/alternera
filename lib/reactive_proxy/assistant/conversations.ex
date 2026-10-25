@@ -11,7 +11,7 @@ defmodule ReactiveProxy.Assistant.Conversations do
 
   require Logger
 
-  alias ReactiveProxy.Assistant.Backends
+  alias ReactiveProxy.Assistant.Access
   alias ReactiveProxy.Assistant.Conversation
   alias ReactiveProxy.Assistant.ConversationKey
   alias ReactiveProxy.Assistant.ConversationServer
@@ -32,14 +32,14 @@ defmodule ReactiveProxy.Assistant.Conversations do
 
   @doc """
   Starts a conversation for `user` working in `tenant_id`, on the backend
-  `Assistant.Backends.for_user/1` picks (kept for the conversation's life).
-  Refused unless the user is a super admin and the assistant is available
-  (licensed, switched on, a backend usable).
+  `Assistant.Access.for_user/2` picks (kept for the conversation's life).
+  Refused unless the tenant lets the user use the assistant and a backend
+  is offered to them there (`Assistant.Access`).
   """
   @spec start(struct(), String.t()) :: {:ok, Conversation.t()} | {:error, term()}
   def start(user, tenant_id) do
     attrs =
-      case Backends.for_user(user) do
+      case Access.for_user(user, tenant_id) do
         nil -> %{tenant_id: tenant_id}
         backend -> %{tenant_id: tenant_id, backend: backend}
       end

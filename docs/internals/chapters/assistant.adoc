@@ -1,9 +1,9 @@
 [[assistant]]
 == The assistant
 
-The assistant is a sidebar in which a super admin chats with an agent
-that works through the proxy's own MCP tools (<<programmatic-surfaces>>),
-with a key minted for the conversation. The agent runs on one of three
+The assistant is a sidebar in which a user chats with an agent that works
+through the proxy's own MCP tools (<<programmatic-surfaces>>), with a key
+minted for the conversation at the user's role in the tenant. The agent runs on one of three
 backends (<<assistant-backends>>): the Claude Code CLI on the proxy's own
 machine (`claude`, checked against 2.1.302), which the proxy starts once
 per message and whose JSON lines it reads; or a model API, the Anthropic
@@ -12,13 +12,25 @@ proxy calls itself, running the agent's tool loop in its own process.
 Either way the sidebar, the transcript, the permission cards and the key
 are the same.
 
-Everything sits behind the `:assistant` licensing gate and two more
-conditions, combined in `Assistant.Availability.enabled?/0`: the gate
-(read live; it is in `Licensing`'s free features, so it is on without a
-licence unless the configuration turns it off), the installation
-switch (`SystemSettings.assistant_enabled?/0`), and at least one usable
-backend (`Assistant.Backends.usable/0`). Only super admins see the
-sidebar.
+Whether a user gets the sidebar is `Assistant.Access.offered?/2`, asked
+for their current tenant. Three layers must all allow:
+
+. *The installation* (`Access.installation_on?/0`): the `:assistant`
+  licensing gate (read live; it is in `Licensing`'s free features, so it is
+  on without a licence unless the configuration turns it off) and the
+  installation switch (`SystemSettings.assistant_enabled?/0`, Admin →
+  System).
+. *The tenant* (`Access.may_use?/2`): the tenant's own switch and its rule
+  of who may use the assistant (`Assistant.TenantConfig`, below), against
+  the user's enabled membership. A super admin passes the rule (they work
+  in tenants they are not a member of); the tenant's switch holds for them
+  too.
+. *A backend* (`Access.usable/2`, <<assistant-backends>>): at least one
+  offered to this user in this tenant.
+
+`Availability.enabled?/0` is the installation's own answer (licensed,
+switched on, a backend usable on the installation), which the System tab
+shows; nothing that decides for a user asks it.
 
 [cols="1,2"]
 |===
@@ -28,7 +40,9 @@ sidebar.
 | `Assistant.Conversation`, `Assistant.Message` | Ash resources of the `ReactiveProxy.Assistant` domain, tables `assistant_conversations` and `assistant_messages`. A conversation belongs to a user and works in one tenant; its messages are the transcript, one row per event, ordered by a per-conversation `seq` that `Changes.AssignSeq` assigns as the highest stored plus one (a unique index backs it).
 | `Assistant.Conversations` | Start, list, delete; lookup-or-start of a conversation's server; the retention sweep.
 | `Assistant.ConversationServer` | One process per active conversation: runs its turns one at a time, writes the rows, holds the open permission card, broadcasts to the sidebars.
-| `Assistant.Backends` | The three backends, which are usable, and which one a new conversation gets.
+| `Assistant.Backends` | The three backends, which can run on the installation, whether the installation shares each with its tenants, and each backend's settings from the installation or from a tenant (a `source`).
+| `Assistant.TenantSettings`, `Assistant.TenantConfig` | A tenant's assistant settings (table `assistant_tenant_settings`, one row per tenant) and their cached read and one write path.
+| `Assistant.Access` | Who may use the assistant in a tenant, on which backends, from whose settings.
 | `Assistant.Turn`, `Assistant.Turn.Parser` | One turn of the CLI: the agent's Port and the stream-json parser.
 | `Assistant.Agent.Claude` | The argument list, environment and stdin line of one CLI turn.
 | `Assistant.Turn.Api`, `Assistant.McpClient` | One turn on a model API: the tool loop, run by the proxy, and its client of the proxy's own MCP endpoint.
@@ -175,8 +189,11 @@ with `scripts/assistant_spike.sh`:
   developer of the proxy usually has with their own unnarrowed key.
 * `--tools ""` with no working folder (no built-in tools at all), else
   `--tools default` plus `--add-dir` per extra folder, with the folder as
-  the working directory. With no folder the agent runs in
-  `<assistant_dir>/scratch`, empty. `Turn` checks the folder is there
+  the working directory. The folders are the user's own settings and
+  count only for a super admin: they give the agent file and command tools
+  on the proxy's machine, so `ConversationServer` ignores them for anyone
+  else (and their settings page does not offer them). With no folder the
+  agent runs in `<assistant_dir>/scratch`, empty. `Turn` checks the folder is there
   right before it opens the port and otherwise fails the turn
   (`{:spawn_failed, {:no_working_dir, cwd}}`): a `cd` into a folder that
   is gone makes the port program `erl_child_setup` exit, which takes the
@@ -276,13 +293,82 @@ installation's default (`backends[id]["effort"]`), and
 `Backends.effective_effort/2` replaces that default with the
 conversation's level when the backend takes it.
 
+*Who gets which backend.* `Access.source/3` answers where a backend runs
+from for a user in a tenant:
+
+* `:tenant` — an API backend the tenant switched on with what it needs
+  (`Access.tenant_problem/2`: a key, and for the OpenAI-compatible one a
+  model; a key may be missing when the tenant names a base URL, since a
+  server on an allowlisted address may take none). It wins over the
+  installation's.
+* `:installation` — a backend usable on the installation
+  (`Backends.usable?/1`), for a super admin always, and for anyone else
+  only while the installation shares it (`backends[id]["shared"]`,
+  `Backends.shared?/1`, off by default). The coding agent is only ever
+  here: it runs on the proxy's machine, signed in as whoever signed it in
+  there.
+* nil — not offered; `Access.problem/3` says why (the tenant's backend's
+  problem, the installation's, or `:not_shared`).
+
+The functions that read a backend's settings take that as a
+`Backends.source/0`: `:installation` or `{:tenant, tenant_id}`
+(`Access.settings_source/3`). `models/2`, `effective_model/3`,
+`default_model_label/2` and `default_effort_label/2` read the tenant's
+`backends[id]` for a tenant's backend, so the sidebar's pickers list the
+tenant's models.
+
 A user picks a backend in their own settings (`User.assistant_backend`;
-nil means the installation's default). `Backends.for_user/1` gives a new
-conversation the user's choice when usable, else the default when usable,
-else the first usable backend, and `Conversation.backend` keeps it: an
-agent session cannot move between backends. A turn on a backend that is no
-longer usable is refused with an `:error` row that names the backend and
-what it lacks.
+nil means the default). `Access.for_user/2` gives a new conversation the
+user's choice when offered, else the tenant's `default_backend`, else the
+installation's, else the first offered, and `Conversation.backend` keeps
+it: an agent session cannot move between backends. Each turn asks
+`Access.problem/3` again; a backend no longer offered refuses the turn with
+an `:error` row that names the backend and what it lacks.
+
+*A tenant's own settings.* `Assistant.TenantSettings` holds, per tenant,
+`enabled` (default true), `users` (`:everyone`, the default;
+`:tenant_admins`; `:chosen`, which admits tenant admins and the members
+whose `UserTenantMembership.assistant_allowed` is set), the tenant's own
+API backends (`backends`: `enabled`, `model`, `models`, `effort`, and
+`base_url` for the OpenAI-compatible one; `TenantConfig.put/3` drops any
+other key, so a program path never lands there), `default_backend`, and
+the two API keys, Vault-encrypted like the installation's and written the
+same way (`Changes.SetEncryptedSecret`: blank keeps, a clear removes, and
+only the touched key columns go into the upsert). Its own table rather than
+`tenants` columns, so the keys stay out of the tenant's version history,
+export and settings cache; attribute multitenancy on `tenant_id`, as every
+tenant-owned resource has, with the one-row identity `all_tenants?`. Its policies let a tenant admin of the tenant
+(and a super admin) write it, and `Validations.NotByAssistant` refuses
+every field to a conversation key: the agent may not choose who uses it,
+whose keys it spends or where its requests go. The same validation guards
+`assistant_allowed` on the membership's `update`.
+
+`TenantConfig.get/1` serves the settings from a `RecordCache` entry of 30
+seconds (the layout asks on every render), dropped on this node by a save;
+a read error answers the defaults with the tenant switched off and is not
+cached. `TenantConfig.api_key/2` decrypts a key on each call and nothing
+caches it. `Access` keeps each user's standing in a tenant (role and
+`assistant_allowed`) in `RecordCache` for 30 seconds as well;
+`Changes.DropAssistantStanding` drops a member's entries on this node when
+their membership is created, changed or removed, and a tenant save drops
+all of them. A LiveView mount hands over the memberships `LiveUserAuth` already
+read (`:mount_memberships`, `Access.remember/3`), so a page reads no
+membership row for the assistant; the tenant page's Assistant card takes
+the page's own tenant-admin answer the same way.
+
+*A tenant's OpenAI-compatible address.* A tenant admin's base URL is a host
+the proxy connects to, so it gets a reverse site's upstream check
+(`SsrfProtection.resolve_reverse_upstream/3`, <<reverse-ingress>>): the
+installation's SSRF allowlist admits loopback and private hosts, a
+link-local or metadata address never. `TenantConfig.put/3` refuses an
+address that fails as written (`check_reverse_upstream_literal/2`); a name
+is looked up when it is called. `Backends.api_config/2` then dials the
+address it checked: the URL's host is replaced by that address and the
+name goes to Mint as `connect_options: [hostname: name]` (the `Host`
+header, SNI and certificate verification), carried to `Req` through the
+config's `:req_options`. The Anthropic API always goes to its own address
+for a tenant. The installation's own backends are configured by a super
+admin and are not checked this way.
 
 *A turn on a model API.* `ConversationServer` starts `Turn.Api` instead of
 `Turn`. It sends the server the same messages (`{:init, …}`, batched
@@ -364,9 +450,11 @@ needs no key.
 `ConversationKey.mint/2` creates an `Accounts.ApiKey` with
 `conversation_id` set, through the system-only `:create_for_conversation`
 action: pinned to the conversation's tenant, at the user's membership role
-there (`:tenant_admin` without one), `view_unmasked` false, expiring after
-24 hours, named `assistant:<conversation id>`. It refuses without the
-`:assistant` gate. A conversation has at most one key: minting revokes the
+there (`:tenant_admin` for a super admin without one; anyone else without
+one gets no key), `view_unmasked` false, expiring after 24 hours, named
+`assistant:<conversation id>`. It refuses without the `:assistant` gate,
+and when the tenant does not let the user use the assistant
+(`Access.may_use?/2`). A conversation has at most one key: minting revokes the
 previous one, a tenant switch (between turns only) revokes and mints in
 the new tenant, and deleting or sweeping the conversation revokes it before
 the row goes, so the API-key cache forgets it at once. Policies keep every
@@ -548,11 +636,11 @@ form's own Save.
 
 The sidebar is `ReactiveProxyWeb.Components.AssistantSidebar`, a
 LiveComponent rendered by `Layouts.app` with a toggle in the navbar
-(shortcut `G ?`) for a super admin while `Availability.enabled?/0` holds.
-`LiveUserAuth` calls `Live.Hooks.AssistantHook.attach/1` on every
+(shortcut `G ?`) for a user `Access.offered?/2` admits in their current
+tenant. `LiveUserAuth` calls `Live.Hooks.AssistantHook.attach/1` on every
 authenticated mount; for anyone else it does nothing, so a page whose user
 cannot have the assistant pays no subscription and no process. For a
-super admin it assigns the default page context and attaches three hooks
+user it admits it assigns the default page context and attaches three hooks
 to the LiveView: one for `handle_info`, one for `handle_event`, and one
 for `handle_params` that keeps the open viewer modal (below). A
 LiveComponent cannot subscribe or read its parent's assigns, so the

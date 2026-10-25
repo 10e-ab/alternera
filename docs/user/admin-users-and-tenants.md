@@ -499,8 +499,11 @@ has its **Assistant** card, for the [assistant](assistant.md).
 
 Without the licensing that lets a super admin act in every tenant, the
 top bar's **Admin** opens the current tenant's page instead of the Admin
-Panel. Its **System settings** button, shown to super admins, opens the
-System tab, which is then the only tab of the Admin Panel they see.
+Panel. With more than one user, its **System settings** button, shown to
+super admins, opens the System tab, which is then the only tab of the
+Admin Panel they see. On an installation with a single user there is no
+such button: the installation's **Assistant** card is on the tenant's
+Configuration tab, below the tenant's own Assistant card.
 
 ### Email [pro]
 
@@ -697,17 +700,23 @@ super admin.
 
 ### Assistant
 
-The **Assistant** card's switch, **Offer the assistant to super admins**
-(**Turn on the assistant** on an installation with a single user),
-turns the [assistant](assistant.md) sidebar off for the whole
+The **Assistant** card's switch, **Allow the assistant on this
+installation** (**Turn on the assistant** on an installation with a single
+user), turns the [assistant](assistant.md) sidebar off for the whole
 installation; it is on by default, and the sidebar shows only while at
-least one backend is ready. **Keep conversations for** sets how many days
+least one backend is ready. Each tenant also has its own switch, its rule
+of who may use the assistant and its own API backends, on its
+[Configuration](assistant.md#tenant-settings) tab. **Keep conversations for** sets how many days
 an unused conversation is kept (30 by default) before the hourly cleanup
 removes it with its messages.
 
 Under **Backends** each of the three
 [backends](assistant.md#backends) has its own switch and a line saying
-whether it is ready or what it lacks:
+whether it is ready or what it lacks. With more than one user, each
+also has **Share with every tenant**: super admins may always use the
+installation's backends, everyone else only the shared ones. A shared
+coding agent runs on this machine signed in as whoever signed it in here,
+and a shared API backend spends the installation's key.
 
 - **Coding agent (local CLI)** says whether the program was found on the
   proxy's machine, with its path and version, or why not. It is on unless

@@ -20,6 +20,7 @@ defmodule ReactiveProxy.Assistant.ConversationServerTest do
   alias ReactiveProxy.Assistant.Message
   alias ReactiveProxy.Assistant.PageContext
   alias ReactiveProxy.Assistant.Permissions
+  alias ReactiveProxy.Assistant.TenantConfig
   alias ReactiveProxy.Editing.Session
   alias ReactiveProxy.Editing.Sessions
   alias ReactiveProxy.FakeAgent
@@ -330,6 +331,24 @@ defmodule ReactiveProxy.Assistant.ConversationServerTest do
              rows(ctx.conversation),
              &(&1.kind == :system and &1.text =~ "Now working in")
            )
+  end
+
+  test "a tenant that switches the assistant off gets no further turn, nor a conversation moved in",
+       ctx do
+    server = open(ctx, "simple_text")
+    other = create_tenant()
+
+    {:ok, _} =
+      TenantConfig.put(other.id, %{enabled: false}, ctx.admin)
+
+    assert {:error, :not_allowed} = ConversationServer.switch_tenant(server, other.id, ctx.admin)
+    assert ConversationServer.conversation(server).tenant_id == ctx.tenant.id
+
+    {:ok, _} =
+      TenantConfig.put(ctx.tenant.id, %{enabled: false}, ctx.admin)
+
+    assert {:error, :not_allowed} = ConversationServer.send_message(server, "hi", ctx.admin)
+    assert rows(ctx.conversation) == []
   end
 
   defp conversation_keys(conversation) do

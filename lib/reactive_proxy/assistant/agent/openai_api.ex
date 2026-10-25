@@ -49,7 +49,7 @@ defmodule ReactiveProxy.Assistant.Agent.OpenaiApi do
     headers =
       if present(config[:api_key]), do: [{"authorization", "Bearer " <> config.api_key}], else: []
 
-    Sse.get_model_ids(url, headers, [])
+    Sse.get_model_ids(url, headers, req_options: Map.get(config, :req_options, []))
   end
 
   @impl true
@@ -79,7 +79,8 @@ defmodule ReactiveProxy.Assistant.Agent.OpenaiApi do
 
     acc = %{text: "", calls: %{}, finish: nil, usage: %{}, error: nil, on_text: on_text}
 
-    with {:ok, acc} <- Sse.post(url, headers, body, acc, &event/3),
+    with {:ok, acc} <-
+           Sse.post(url, headers, body, acc, &event/3, Map.get(config, :req_options, [])),
          :ok <- stream_error(acc) do
       {:ok, finish(acc)}
     end

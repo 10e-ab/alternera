@@ -2,6 +2,8 @@ defmodule ReactiveProxyWeb.TenantShow.SettingsTab do
   @moduledoc """
   LiveComponent for managing tenant settings in the tenant page.
   Handles basic info, data masking, redaction, proxy settings, file storage, and rate limits.
+  The assistant's card is `ReactiveProxyWeb.TenantShow.AssistantSection`,
+  rendered here while the `:assistant` licensing gate is on.
 
   ## The assistant's fills (spec 058, R4)
 
@@ -25,6 +27,7 @@ defmodule ReactiveProxyWeb.TenantShow.SettingsTab do
   alias Ash.Resource.Info, as: ResourceInfo
   alias ReactiveProxy.Accounts.EffectiveRole
   alias ReactiveProxy.Accounts.Tenant
+  alias ReactiveProxy.Assistant.Availability
   alias ReactiveProxy.Pipelines.BodySteps
   alias ReactiveProxy.Pipelines.Pipeline
   alias ReactiveProxy.Proxy.PoolManager
@@ -158,8 +161,12 @@ defmodule ReactiveProxyWeb.TenantShow.SettingsTab do
       |> assign(:id, id)
       |> assign(:tenant, tenant)
       |> assign(:current_user, current_user)
+      # The page's mount answered it from its memberships; the Assistant
+      # card reads no membership row of its own.
+      |> assign(:is_tenant_admin, Map.get(assigns, :is_tenant_admin, false))
       |> assign(:lapsed_gates, lapsed_gates(tenant))
       |> assign(:masking_access, masking_access?())
+      |> assign(:assistant_licensed?, Availability.licensed?())
       |> assign_mask_pattern_problems(tenant)
       |> once(assigns[:scroll_to], &scroll_to_card/2)
       |> once(assigns[:assistant_fill], &apply_assistant_fill/2)

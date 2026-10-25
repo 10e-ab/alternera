@@ -3,7 +3,9 @@ defmodule ReactiveProxyWeb.UserDocs.Coverage do
   The registry of user-facing surfaces and the help topic each one carries.
 
   A surface is a routed LiveView page (`:page`), a `<:tab>` of a tab bar
-  (`:tab`) or a tenant settings group (`:settings_group`). Every surface
+  (`:tab`), a tenant settings group (`:settings_group`) or a settings card
+  whose fields belong to another resource than `Tenant` (`:section`, such
+  as the tenant's Assistant card over `Assistant.TenantSettings`). Every surface
   names the template that holds its `<.help_link topic={…} />` and the
   topic (an atom of `ReactiveProxyWeb.UserDocs.Help`).
   `test/reactive_proxy_web/user_docs_coverage_test.exs` derives the
@@ -32,7 +34,7 @@ defmodule ReactiveProxyWeb.UserDocs.Coverage do
 
   @type surface :: %{
           required(:id) => atom(),
-          required(:kind) => :page | :tab | :settings_group,
+          required(:kind) => :page | :tab | :settings_group | :section,
           required(:where) => String.t(),
           required(:topic) => atom(),
           required(:template) => Path.t(),
@@ -69,6 +71,13 @@ defmodule ReactiveProxyWeb.UserDocs.Coverage do
       topic: topic,
       template: @web <> template
     }
+  end
+
+  # Derived from no registry (the test cannot find a new one on its own),
+  # so listing it here is the whole contract: a topic and a help link in
+  # the template.
+  section = fn id, where, topic, template ->
+    %{id: id, kind: :section, where: where, topic: topic, template: @web <> template}
   end
 
   @monitor_bar "proxy_monitor_live.html.heex"
@@ -586,6 +595,14 @@ defmodule ReactiveProxyWeb.UserDocs.Coverage do
       "tenant.settings.reverse_proxy (Reverse Sites tab)",
       :settings_reverse_proxy,
       "tenant_show/reverse_sites_tab.html.heex"
+    ),
+
+    # ── settings cards over another resource ───────────────────────────
+    section.(
+      :section_tenant_assistant,
+      "/tenants/:id?tenants_tab=settings (Assistant card, Assistant.TenantSettings)",
+      :settings_assistant,
+      "tenant_show/assistant_section.html.heex"
     )
   ]
 

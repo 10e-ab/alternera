@@ -17,16 +17,31 @@ defmodule ReactiveProxy.Assistant.Backends do
   the OpenAI-compatible one, a model.
 
   A conversation keeps the backend it started on (`Conversation.backend`):
-  an agent session cannot move between backends. `for_user/1` is what a
-  new conversation gets: the user's choice when it is usable, else the
-  installation's default when that is, else the first usable one.
+  an agent session cannot move between backends. Which backends a user may
+  start one on in a tenant, and whether each runs on the installation's
+  settings or the tenant's own, is `ReactiveProxy.Assistant.Access`.
+
+  ## Sources
+
+  The functions that read a backend's settings come in two forms: the
+  one-argument form reads the installation's (Admin → System), the form
+  that takes a `t:source/0` reads `:installation` or `{:tenant, tenant_id}`,
+  a tenant's own API backend (`ReactiveProxy.Assistant.TenantConfig`). A
+  tenant has no coding agent of its own.
   """
+
+  require Logger
 
   alias ReactiveProxy.Assistant.Agent.AnthropicApi
   alias ReactiveProxy.Assistant.Agent.OpenaiApi
   alias ReactiveProxy.Assistant.Availability
   alias ReactiveProxy.Assistant.ContextWindow
+  alias ReactiveProxy.Assistant.TenantConfig
+  alias ReactiveProxy.Proxy.SsrfProtection
   alias ReactiveProxy.SystemSettings
+
+  @typedoc "Whose settings a backend runs on: the installation's or a tenant's own."
+  @type source :: :installation | {:tenant, String.t()}
 
   @ids ~w(claude_code anthropic_api openai_api)
 
@@ -58,6 +73,19 @@ defmodule ReactiveProxy.Assistant.Backends do
   @spec config(String.t()) :: map()
   def config(id), do: Map.get(SystemSettings.assistant().backends, id) || %{}
 
+  @doc "The config of `id` from `source` (string keys), with nothing set as `%{}`."
+  @spec config(String.t(), source()) :: map()
+  def config(id, :installation), do: config(id)
+  def config(id, {:tenant, tenant_id}), do: TenantConfig.backend(tenant_id, id)
+
+  @doc """
+  Whether the installation shares `id` with its tenants
+  (`backends[id]["shared"]`): users who are not super admins may run on it
+  only then. Off unless switched on.
+  """
+  @spec shared?(String.t()) :: boolean()
+  def shared?(id), do: config(id)["shared"] == true
+
   @doc """
   The models a user may pick for a conversation on `id` (the sidebar's
   model picker), as the installation lists them (`backends[id]["models"]`):
@@ -65,8 +93,12 @@ defmodule ReactiveProxy.Assistant.Backends do
   picker, the backend's default only.
   """
   @spec models(String.t()) :: [String.t()]
-  def models(id) do
-    case config(id)["models"] do
+  def models(id), do: models(id, :installation)
+
+  @doc "The models of `id` as `source` lists them; see `models/1`."
+  @spec models(String.t(), source()) :: [String.t()]
+  def models(id, source) do
+    case config(id, source)["models"] do
       list when is_list(list) -> Enum.filter(list, &(is_binary(&1) and String.trim(&1) != ""))
       _ -> []
     end
@@ -78,8 +110,12 @@ defmodule ReactiveProxy.Assistant.Backends do
   default).
   """
   @spec effective_model(String.t(), String.t() | nil) :: String.t() | nil
-  def effective_model(id, model) do
-    if is_binary(model) and model in models(id), do: model, else: nil
+  def effective_model(id, model), do: effective_model(id, model, :installation)
+
+  @doc "The model a turn on `id` from `source` runs with; see `effective_model/2`."
+  @spec effective_model(String.t(), String.t() | nil, source()) :: String.t() | nil
+  def effective_model(id, model, source) do
+    if is_binary(model) and model in models(id, source), do: model, else: nil
   end
 
   # The reasoning levels an API backend takes, in the order the pickers
@@ -118,8 +154,12 @@ defmodule ReactiveProxy.Assistant.Backends do
 
   @doc "What the installation's default reasoning level is, for the sidebar's first option."
   @spec default_effort_label(String.t()) :: String.t()
-  def default_effort_label(id) do
-    effort = present(config(id)["effort"])
+  def default_effort_label(id), do: default_effort_label(id, :installation)
+
+  @doc "What `source`'s default reasoning level of `id` is; see `default_effort_label/1`."
+  @spec default_effort_label(String.t(), source()) :: String.t()
+  def default_effort_label(id, source) do
+    effort = present(config(id, source)["effort"])
 
     case List.keyfind(efforts(id), effort, 0) do
       {_value, label} -> label
@@ -147,10 +187,28 @@ defmodule ReactiveProxy.Assistant.Backends do
   def fetch_models(id) when id in ["anthropic_api", "openai_api"],
     do: adapter(id).list_models(api_config(id))
 
+  @doc """
+  The models a tenant's own API backend `id` offers, for the tenant's
+  **Fetch models**, read with its saved settings and key.
+  """
+  @spec fetch_models(String.t(), source()) :: {:ok, [String.t()]} | {:error, term()}
+  def fetch_models(id, :installation), do: fetch_models(id)
+
+  def fetch_models(id, {:tenant, _tenant_id} = source)
+      when id in ["anthropic_api", "openai_api"] do
+    with {:ok, config} <- api_config(id, source), do: adapter(id).list_models(config)
+  end
+
   @doc "What the backend's default model is, for the picker's first option."
   @spec default_model_label(String.t()) :: String.t()
-  def default_model_label("claude_code"), do: "the agent's own"
-  def default_model_label(id), do: present(config(id)["model"]) || default_model(id) || "none set"
+  def default_model_label(id), do: default_model_label(id, :installation)
+
+  @doc "What `source`'s default model of `id` is; see `default_model_label/1`."
+  @spec default_model_label(String.t(), source()) :: String.t()
+  def default_model_label("claude_code", _source), do: "the agent's own"
+
+  def default_model_label(id, source),
+    do: present(config(id, source)["model"]) || default_model(id) || "none set"
 
   @doc """
   Whether the installation has `id` switched on. Claude Code is on unless
@@ -191,19 +249,6 @@ defmodule ReactiveProxy.Assistant.Backends do
   def usable, do: Enum.filter(@ids, &usable?/1)
 
   @doc """
-  The backend a new conversation of `user` runs on: their choice
-  (`assistant_backend`) when usable, else the installation's default when
-  usable, else the first usable one; nil when none is.
-  """
-  @spec for_user(%{assistant_backend: String.t() | nil}) :: String.t() | nil
-  def for_user(user) do
-    usable = usable()
-    default = SystemSettings.assistant().default_backend
-
-    Enum.find([Map.get(user, :assistant_backend), default], &(&1 in usable)) || List.first(usable)
-  end
-
-  @doc """
   The `Agent.Api` config of an API backend: its key, model and address,
   the installation's defaults filled in.
   """
@@ -218,6 +263,70 @@ defmodule ReactiveProxy.Assistant.Backends do
       base_url: present(config["base_url"]) || adapter.default_base_url(),
       effort: present(config["effort"])
     }
+  end
+
+  @doc """
+  The `Agent.Api` config of API backend `id` from `source`. The
+  installation's is `api_config/1`'s. A tenant's has the tenant's key,
+  model and reasoning level; the Anthropic API always goes to its own
+  address, and an OpenAI-compatible one goes to the tenant's base URL,
+  checked as a reverse site's upstream is
+  (`SsrfProtection.resolve_reverse_upstream/3`, the installation's SSRF
+  allowlist applying) and dialed at the address that was checked:
+  `:base_url` names that address and `:req_options` carries the name for
+  the `Host` header, SNI and certificate verification.
+
+  `{:error, {:base_url, reason}}` (logged) when the address is refused or
+  does not resolve.
+  """
+  @spec api_config(String.t(), source()) :: {:ok, map()} | {:error, term()}
+  def api_config(id, :installation), do: {:ok, api_config(id)}
+
+  def api_config(id, {:tenant, tenant_id} = source) do
+    config = config(id, source)
+
+    base_url =
+      (id == "openai_api" && present(config["base_url"])) || adapter(id).default_base_url()
+
+    case pin(base_url) do
+      {:ok, pinned_url, req_options} ->
+        {:ok,
+         %{
+           api_key: TenantConfig.api_key(tenant_id, id),
+           model: present(config["model"]) || default_model(id),
+           base_url: pinned_url,
+           effort: present(config["effort"]),
+           req_options: req_options
+         }}
+
+      {:error, reason} ->
+        Logger.warning(
+          "[Assistant] tenant #{tenant_id}'s #{id} address #{base_url} refused: #{inspect(reason)}"
+        )
+
+        {:error, {:base_url, reason}}
+    end
+  end
+
+  # The URL with its host replaced by the address the check passed, and the
+  # name kept for Mint's `:hostname`. An address in the URL is checked as
+  # it stands.
+  defp pin(url) do
+    with {:ok, %URI{host: host} = uri} when is_binary(host) and host != "" <- URI.new(url),
+         name = String.trim_leading(String.trim_trailing(host, "]"), "["),
+         {:ok, [address | _]} <-
+           SsrfProtection.resolve_reverse_upstream(name, uri.port,
+             allowlist: SsrfProtection.allowlist()
+           ) do
+      ip = address |> :inet.ntoa() |> to_string()
+      ip = if String.contains?(ip, ":"), do: "[#{ip}]", else: ip
+
+      {:ok, URI.to_string(%{uri | host: ip}), [connect_options: [hostname: name]]}
+    else
+      {:ok, []} -> {:error, :no_address}
+      {:error, reason} -> {:error, reason}
+      _ -> {:error, :invalid}
+    end
   end
 
   @doc "The model an API backend uses when none is set (none for the OpenAI-compatible one)."

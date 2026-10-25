@@ -10,6 +10,10 @@ defmodule ReactiveProxy.Assistant.Agent.Sse do
   accumulator. A non-2xx answer is not read as events: its body, up to
   4096 bytes, is returned as `{:error, {:http, status, body}}`. Redirects
   are not followed, so the key never goes to another host.
+
+  `req_options` are added to the request's own: a tenant's model server is
+  dialed at a checked address and named through
+  `connect_options: [hostname: ...]` (`Assistant.Backends.api_config/2`).
   """
 
   require Logger
@@ -18,11 +22,17 @@ defmodule ReactiveProxy.Assistant.Agent.Sse do
   # whole answer.
   @receive_timeout_ms 10 * 60_000
 
-  @spec post(String.t(), [{String.t(), String.t()}], map(), acc, (String.t() | nil, term(), acc ->
-                                                                    acc)) ::
+  @spec post(
+          String.t(),
+          [{String.t(), String.t()}],
+          map(),
+          acc,
+          (String.t() | nil, term(), acc -> acc),
+          keyword()
+        ) ::
           {:ok, acc} | {:error, term()}
         when acc: term()
-  def post(url, headers, body, acc, handle) do
+  def post(url, headers, body, acc, handle, req_options \\ []) do
     into = fn {:data, chunk}, {req, resp} ->
       resp =
         if resp.status in 200..299 do
@@ -36,14 +46,17 @@ defmodule ReactiveProxy.Assistant.Agent.Sse do
       {:cont, {req, resp}}
     end
 
-    case Req.post(url,
-           json: body,
-           headers: headers,
-           into: into,
-           retry: false,
-           # A redirect could carry the key to another host.
-           redirect: false,
-           receive_timeout: @receive_timeout_ms
+    case Req.post(
+           url,
+           [
+             json: body,
+             headers: headers,
+             into: into,
+             retry: false,
+             # A redirect could carry the key to another host.
+             redirect: false,
+             receive_timeout: @receive_timeout_ms
+           ] ++ req_options
          ) do
       {:ok, %Req.Response{status: status} = resp} when status in 200..299 ->
         %{buffer: buffer, acc: acc} =
@@ -70,17 +83,21 @@ defmodule ReactiveProxy.Assistant.Agent.Sse do
   @doc """
   GETs a provider's model list (`{"data": [{"id": ...}, ...]}`, the shape
   both the Anthropic and the OpenAI-compatible APIs answer) and returns the
-  ids in the provider's order. No redirect is followed, as for `post/5`.
+  ids in the provider's order. No redirect is followed, as for `post/6`.
+  `opts`: `:params` (the query) and `:req_options`, as for `post/6`.
   """
   @spec get_model_ids(String.t(), [{String.t(), String.t()}], keyword()) ::
           {:ok, [String.t()]} | {:error, term()}
   def get_model_ids(url, headers, opts) do
-    case Req.get(url,
-           headers: headers,
-           params: Keyword.get(opts, :params, []),
-           retry: false,
-           redirect: false,
-           receive_timeout: 15_000
+    case Req.get(
+           url,
+           [
+             headers: headers,
+             params: Keyword.get(opts, :params, []),
+             retry: false,
+             redirect: false,
+             receive_timeout: 15_000
+           ] ++ Keyword.get(opts, :req_options, [])
          ) do
       {:ok, %Req.Response{status: 200, body: %{"data" => models}}} when is_list(models) ->
         {:ok, for(%{"id" => id} <- models, is_binary(id), do: id)}

@@ -2,8 +2,9 @@ defmodule ReactiveProxyWeb.TenantSystemSettingsLinkTest do
   @moduledoc """
   The tenant page's "System settings" link (C6): without
   `:super_admin_bypass` the top bar's Admin link leads to the tenant page, so
-  a super admin reaches the assistant's System tab from there. Shown on the
-  rule `AdminLive.system_only_offered?/1` admits by.
+  a super admin reaches the System tab from there. Shown on the rule
+  `AdminLive.system_only_offered?/1` admits by, which needs `:multi_user`:
+  without it the assistant's installation card is on the tenant page.
   """
 
   use ReactiveProxyWeb.ConnCase, async: true
@@ -35,7 +36,7 @@ defmodule ReactiveProxyWeb.TenantSystemSettingsLinkTest do
 
   test "a super admin without the bypass sees the link, and it leads to the System tab",
        %{conn: conn, tenant: tenant} do
-    features(%{super_admin_bypass: false, multi_user: false, assistant: true})
+    features(%{super_admin_bypass: false, multi_user: true, assistant: true})
     conn = super_admin(conn, tenant)
 
     {:ok, view, _html} = live(conn, tenant_path(tenant))
@@ -48,6 +49,14 @@ defmodule ReactiveProxyWeb.TenantSystemSettingsLinkTest do
       |> follow_redirect(conn, "/admin?admin_tab=system")
 
     assert has_element?(admin_view, "#system-assistant-card")
+  end
+
+  test "a single-user install has no link", %{conn: conn, tenant: tenant} do
+    features(%{super_admin_bypass: false, multi_user: false, assistant: true})
+
+    {:ok, view, _html} = live(super_admin(conn, tenant), tenant_path(tenant))
+
+    refute has_element?(view, @link)
   end
 
   test "without the assistant gate the link is absent", %{conn: conn, tenant: tenant} do

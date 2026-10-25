@@ -1,11 +1,11 @@
 defmodule ReactiveProxyWeb.SettingsUserTabAssistantTest do
   @moduledoc """
-  The "Assistant" card on the user's Settings page (spec 057, D3): a super
-  admin on an installation where the assistant is available names the
-  folders it works in. The folders are checked on save; a member never sees
-  the card, nor does anyone while the assistant is unavailable.
-  The same form picks the user's backend (spec 059): the installation's
-  default or a usable backend, with a note while it is an API backend.
+  The "Assistant" card on the user's Settings page (spec 057, D3): shown to
+  whoever the assistant is offered to in their current tenant. It picks the
+  user's backend (spec 059): the default or a backend offered to them, with
+  a note while it is an API backend. A super admin also names the folders
+  the coding agent works in, checked on save; nobody else is offered them.
+  Nobody sees the card while the assistant is unavailable to them.
   """
 
   use ReactiveProxyWeb.ConnCase, async: true
@@ -100,7 +100,7 @@ defmodule ReactiveProxyWeb.SettingsUserTabAssistantTest do
       assert has_element?(
                view,
                "#settings-assistant-backend option[value='']",
-               "Installation default (#{Backends.label("claude_code")})"
+               "Default (#{Backends.label("claude_code")})"
              )
 
       assert has_element?(view, "#settings-assistant-backend option[value='claude_code']")
@@ -172,11 +172,40 @@ defmodule ReactiveProxyWeb.SettingsUserTabAssistantTest do
     end
   end
 
-  test "a member never sees the card", %{conn: conn} do
-    tenant = create_tenant()
-    user = create_user(%{current_tenant_id: tenant.id})
-    {:ok, view, _html} = live(log_in_user(conn, user), @path)
+  describe "a member" do
+    setup %{conn: conn} do
+      tenant = create_tenant()
+      # Setting the current tenant makes the user a member of it.
+      user = create_user(%{current_tenant_id: tenant.id})
+      {:ok, conn: log_in_user(conn, user), user: user}
+    end
 
-    refute has_element?(view, @card)
+    test "does not see the card while no backend is offered to them", %{conn: conn} do
+      {:ok, view, _html} = live(conn, @path)
+      refute has_element?(view, @card)
+    end
+
+    test "picks a backend once one is shared, and is offered no folders", %{
+      conn: conn,
+      user: user
+    } do
+      SystemSettings.put_test_override(:assistant, %{
+        backends: %{"claude_code" => %{"shared" => true}}
+      })
+
+      {:ok, view, _html} = live(conn, @path)
+      assert has_element?(view, @card)
+      assert has_element?(view, "#settings-assistant-backend option[value='claude_code']")
+      refute has_element?(view, "#settings-assistant-working-dir-wrap")
+      refute has_element?(view, "#settings-assistant-extra-dirs-wrap")
+
+      view
+      |> form(@form, %{"assistant" => %{"backend" => "claude_code"}})
+      |> render_submit()
+
+      user = reload(user)
+      assert user.assistant_backend == "claude_code"
+      assert user.assistant_working_dir == nil
+    end
   end
 end

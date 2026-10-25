@@ -2,10 +2,12 @@ defmodule ReactiveProxyWeb.Live.Hooks.AssistantHook do
   @moduledoc """
   The LiveView side of the assistant sidebar (spec 057, R8,
   contracts/sidebar-events.md). `ReactiveProxyWeb.LiveUserAuth` calls
-  `attach/1` on every authenticated mount; it does anything only for a super
-  admin while `ReactiveProxy.Assistant.Availability.enabled?/0` holds, so
-  every other user pays one pattern match — no subscription, no process, no
-  query.
+  `attach/1` on every authenticated mount; it does anything only for a user
+  the assistant is offered to in their current tenant
+  (`ReactiveProxy.Assistant.Access.offered?/2`: the installation's switch,
+  the tenant's switch and its rule of who may use it, and a backend to run
+  on), so every other user pays a cached lookup — no subscription, no
+  process.
 
   For those it assigns the default `:assistant_page_context` (tenant and
   page) and, on the connected mount, attaches three hooks to the LiveView:
@@ -55,7 +57,7 @@ defmodule ReactiveProxyWeb.Live.Hooks.AssistantHook do
 
   require Logger
 
-  alias ReactiveProxy.Assistant.Availability
+  alias ReactiveProxy.Assistant.Access
   alias ReactiveProxy.Assistant.ConversationServer
   alias ReactiveProxy.Assistant.PageContext
   alias ReactiveProxyWeb.Assistant.Markdown
@@ -64,9 +66,11 @@ defmodule ReactiveProxyWeb.Live.Hooks.AssistantHook do
 
   @component_id "assistant-sidebar"
 
-  @doc "Whether the sidebar is offered to `user` now."
+  @doc "Whether the sidebar is offered to `user` now, in their current tenant."
   @spec offered?(term()) :: boolean()
-  def offered?(%{is_super_admin: true}), do: Availability.enabled?()
+  def offered?(%{id: _, current_tenant_id: tenant_id} = user),
+    do: Access.offered?(user, tenant_id)
+
   def offered?(_user), do: false
 
   @doc "The sidebar component's DOM and `send_update` id."
@@ -75,7 +79,12 @@ defmodule ReactiveProxyWeb.Live.Hooks.AssistantHook do
   @doc "Assigns the default page context and attaches the hooks; see the moduledoc."
   @spec attach(Phoenix.LiveView.Socket.t()) :: Phoenix.LiveView.Socket.t()
   def attach(socket) do
-    if offered?(socket.assigns[:current_user]) do
+    user = socket.assigns[:current_user]
+    # The memberships this mount read answer the tenant's rule, here and in
+    # the layout on every render after.
+    Access.remember(user, user && user.current_tenant_id, socket.assigns[:mount_memberships])
+
+    if offered?(user) do
       socket = assign(socket, :assistant_page_context, default_context(socket))
 
       if connected?(socket) do

@@ -77,13 +77,10 @@ defmodule ReactiveProxyWeb.Admin.SystemTabSsrfAllowlistTest do
   end
 
   describe "the licensing gate" do
-    test "without multi_user the card is absent", %{conn: conn} do
+    test "without multi_user there is no System tab to hold it", %{conn: conn} do
       features(%{super_admin_bypass: false, multi_user: false, assistant: true})
 
-      view = open(conn)
-
-      assert has_element?(view, "#system-tab")
-      refute has_element?(view, @card)
+      assert {:error, {:redirect, %{to: "/"}}} = live(conn, @path)
     end
   end
 

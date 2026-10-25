@@ -12,8 +12,10 @@ defmodule ReactiveProxy.Assistant.BackendsTest do
   use ReactiveProxy.DataCase, async: false
 
   alias ReactiveProxy.Accounts.InstallationSettings
+  alias ReactiveProxy.Assistant.Access
   alias ReactiveProxy.Assistant.Availability
   alias ReactiveProxy.Assistant.Backends
+  alias ReactiveProxy.Assistant.TenantConfig
   alias ReactiveProxy.SystemSettings
 
   setup do
@@ -139,7 +141,7 @@ defmodule ReactiveProxy.Assistant.BackendsTest do
     end
   end
 
-  describe "for_user/1" do
+  describe "Access.for_user/2" do
     setup do
       detection(true)
 
@@ -149,21 +151,33 @@ defmodule ReactiveProxy.Assistant.BackendsTest do
         default_backend: "anthropic_api"
       })
 
-      :ok
+      %{tenant: ReactiveProxy.TestHelpers.create_tenant()}
     end
 
-    test "the user's choice when usable" do
-      assert Backends.for_user(%{assistant_backend: "claude_code"}) == "claude_code"
+    defp admin(backend),
+      do: %{id: Ecto.UUID.generate(), is_super_admin: true, assistant_backend: backend}
+
+    test "the user's choice when offered", %{tenant: tenant} do
+      assert Access.for_user(admin("claude_code"), tenant.id) == "claude_code"
     end
 
-    test "else the installation's default" do
-      assert Backends.for_user(%{assistant_backend: nil}) == "anthropic_api"
-      assert Backends.for_user(%{assistant_backend: "openai_api"}) == "anthropic_api"
+    test "else the tenant's default, else the installation's", %{tenant: tenant} do
+      assert Access.for_user(admin(nil), tenant.id) == "anthropic_api"
+      assert Access.for_user(admin("openai_api"), tenant.id) == "anthropic_api"
+
+      {:ok, _} =
+        TenantConfig.put(
+          tenant.id,
+          %{default_backend: "claude_code"},
+          ReactiveProxy.SystemActor.new()
+        )
+
+      assert Access.for_user(admin(nil), tenant.id) == "claude_code"
     end
 
-    test "else the first usable one" do
+    test "else the first offered one", %{tenant: tenant} do
       SystemSettings.put_test_override(:assistant, %{default_backend: "openai_api"})
-      assert Backends.for_user(%{assistant_backend: nil}) == "claude_code"
+      assert Access.for_user(admin(nil), tenant.id) == "claude_code"
     end
   end
 

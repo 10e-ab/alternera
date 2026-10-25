@@ -577,7 +577,7 @@ defmodule ReactiveProxy.Accounts.InstallationSettings do
       default true
       public? true
 
-      description "Offer the assistant sidebar to super admins when a coding agent is found on this machine."
+      description "Allow the assistant on this installation. Each tenant then switches it on for itself and chooses who may use it; off, no tenant offers it."
     end
 
     attribute :assistant_retention_days, :integer do
@@ -598,7 +598,8 @@ defmodule ReactiveProxy.Accounts.InstallationSettings do
       Non-secret per-backend assistant config keyed by backend id, e.g.
       %{"anthropic_api" => %{"enabled" => true, "model" => "claude-sonnet-5-5"},
       "openai_api" => %{"enabled" => false, "model" => "gpt-5", "base_url" => "https://api.openai.com/v1"},
-      "claude_code" => %{"enabled" => true}}.
+      "claude_code" => %{"enabled" => true}}. A backend's "shared" => true lets
+      users other than super admins run on it in every tenant.
       """
     end
 

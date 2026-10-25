@@ -111,30 +111,47 @@ defmodule ReactiveProxyWeb.AdminSystemTabAssistantTest do
              )
     end
 
-    test "the switch names super admins where there can be several", %{conn: conn} do
+    test "the switch is the installation's, where tenants have their own", %{conn: conn} do
       {:ok, view, _html} = live(conn, @path)
 
-      assert has_element?(view, "#system-assistant-form", "super admins")
+      assert has_element?(
+               view,
+               "#system-assistant-form",
+               "Allow the assistant on this installation"
+             )
+
+      assert has_element?(view, "#system-assistant-tenants-note")
+      assert has_element?(view, "#system-assistant-backend-claude_code-shared")
     end
   end
 
-  describe "C6: without multi_user" do
-    test "with the assistant licensed and an agent found, a super admin without the bypass gets the System tab",
-         %{conn: conn} do
-      features(%{super_admin_bypass: false, multi_user: false, assistant: true})
+  describe "C6: a super admin without the bypass" do
+    test "gets the System tab alone with multi_user", %{conn: conn} do
+      features(%{super_admin_bypass: false, multi_user: true, assistant: true})
 
       {:ok, view, _html} = live(conn, @path)
 
       assert has_element?(view, "#system-tab")
       assert has_element?(view, @card)
-      refute has_element?(view, "#system-email-card")
       refute has_element?(view, "#admin-tabs [data-tab-item][phx-value-tab='tenants']")
+      assert {:error, {:redirect, %{to: "/"}}} = live(conn, "/admin?admin_tab=tenants")
     end
 
-    test "a super admin without the bypass cannot reach the other tabs", %{conn: conn} do
+    test "on a single-user install finds the card on the tenant page instead", %{
+      conn: conn,
+      admin: admin
+    } do
       features(%{super_admin_bypass: false, multi_user: false, assistant: true})
+      tenant = create_tenant()
+      create_membership(admin, tenant, "tenant_admin")
 
-      assert {:error, {:redirect, %{to: "/"}}} = live(conn, "/admin?admin_tab=tenants")
+      assert {:error, {:redirect, %{to: "/"}}} = live(conn, @path)
+
+      {:ok, view, _html} = live(conn, "/tenants/#{tenant.id}?tenants_tab=settings")
+
+      assert has_element?(view, "#tenant-settings-assistant")
+      assert has_element?(view, "#system-assistant-form", "Turn on the assistant")
+      refute has_element?(view, "#system-assistant-backend-claude_code-shared")
     end
 
     test "with neither, /admin redirects as before", %{conn: conn} do
@@ -143,31 +160,26 @@ defmodule ReactiveProxyWeb.AdminSystemTabAssistantTest do
       assert {:error, {:redirect, %{to: "/"}}} = live(conn, @path)
     end
 
-    test "with the assistant licensed but no agent found, the System tab is still offered",
-         %{conn: conn} do
-      features(%{super_admin_bypass: false, multi_user: false, assistant: true})
-      Availability.put_test_override(:detection, %{found?: false, reason: :not_on_path})
-
-      {:ok, view, _html} = live(conn, @path)
-
-      assert has_element?(view, @card)
-      assert has_element?(view, "#system-assistant-backend-anthropic_api")
-    end
-
-    test "the switch does not mention super admins on a single-user install", %{conn: conn} do
-      features(%{super_admin_bypass: false, multi_user: false, assistant: true})
-
-      {:ok, view, _html} = live(conn, @path)
-
-      assert has_element?(view, "#system-assistant-form", "Turn on the assistant")
-      refute has_element?(view, "#system-assistant-form", "super admins")
-    end
-
     test "a member is still redirected", %{conn: conn} do
-      features(%{super_admin_bypass: false, multi_user: false, assistant: true})
+      features(%{super_admin_bypass: false, multi_user: true, assistant: true})
       member = create_user(%{})
 
       assert {:error, {:redirect, %{to: "/"}}} = live(log_in_user(conn, member), @path)
+    end
+  end
+
+  describe "sharing with tenants" do
+    test "a backend's share box is saved with the card", %{conn: conn} do
+      on_exit(fn -> ReactiveProxy.SystemSettings.clear_assistant_cache() end)
+      {:ok, view, _html} = live(conn, @path)
+
+      view
+      |> form("#system-assistant-form", %{"assistant" => %{"anthropic_api_shared" => "true"}})
+      |> render_submit()
+
+      assert Backends.shared?("anthropic_api")
+      refute Backends.shared?("openai_api")
+      assert has_element?(view, "#system-assistant-backend-anthropic_api-shared[checked]")
     end
   end
 

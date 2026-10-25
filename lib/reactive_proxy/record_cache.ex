@@ -83,6 +83,18 @@ defmodule ReactiveProxy.RecordCache do
   end
 
   @doc """
+  Drop every entry whose key matches `key_pattern`, an `:ets` match pattern
+  (`{:my_tag, :_, :_}`).
+  """
+  @spec match_delete(term()) :: :ok
+  def match_delete(key_pattern) do
+    :ets.match_delete(@table, {key_pattern, :_, :_})
+    :ok
+  rescue
+    ArgumentError -> :ok
+  end
+
+  @doc """
   Cache `value` under `key` for `ttl_ms` milliseconds. Returns `value` so it can
   be used inline at a load site.
   """

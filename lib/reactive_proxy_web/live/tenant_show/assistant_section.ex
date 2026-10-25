@@ -1,0 +1,561 @@
+defmodule ReactiveProxyWeb.TenantShow.AssistantSection do
+  @moduledoc """
+  The Configuration tab's **Assistant** card: this tenant's assistant
+  settings (`ReactiveProxy.Assistant.TenantConfig`), rendered by
+  `ReactiveProxyWeb.TenantShow.SettingsTab` while the `:assistant`
+  licensing gate is on (`Assistant.Availability.licensed?/0`).
+
+  It holds the tenant's switch, who may use it (the `users` rule, shown
+  only with the `:multi_user` gate: without it there is one user), the
+  backends the installation shares with tenants (`Backends.usable/0` and
+  `Backends.shared?/1`, read-only), the tenant's own Anthropic and
+  OpenAI-compatible API backends, and the tenant's default backend. Who may
+  run on which backend is `ReactiveProxy.Assistant.Access`. The
+  `assistant_data_access` select stays on the Data Masking card (the
+  assistant's form fills map fields to sections), and this card points
+  there.
+
+  The card shows the saved values with an **Edit** button, like the other
+  cards of the tab, and its form saves with one `TenantConfig.put/3` call
+  acting as the current user, whose policy is the authorization: a tenant
+  admin of this tenant, or a super admin with `:super_admin_bypass`. Anyone
+  else gets the card read-only. `put/3` drops the cached settings, so the
+  sidebar sees the change on the next render.
+
+  ## The API keys
+
+  The rules of Admin → System (`ReactiveProxyWeb.Admin.AssistantCard`): a
+  key is never in an assign; each key input sits in a `phx-update="ignore"`
+  wrapper whose id carries `@form_version`, which a save bumps for an empty
+  input; a blank key keeps the stored one, and **Remove the stored key** is
+  the only way to clear it.
+
+  ## The OpenAI-compatible address
+
+  `TenantConfig.put/3` refuses an address the reverse-upstream rules refuse
+  as written (`{:error, {:base_url, reason}}`), shown under the field: a
+  loopback or private address must first be allowed in the installation's
+  allowed upstream addresses, and a link-local or metadata address never is.
+
+  ## The installation's card in the Free edition
+
+  Without `:multi_user` the one user is the super admin, and Admin → System
+  would hold nothing for them but the assistant's card
+  (`AdminLive.system_only_offered?/1` no longer sends them there). This card
+  therefore renders `ReactiveProxyWeb.Admin.AssistantCard` below its own
+  settings for a super admin, and leaves out the list of shared backends,
+  which the installation's card shows itself.
+  """
+
+  use ReactiveProxyWeb, :live_component
+
+  import ReactiveProxyWeb.ReactiveActionLink
+
+  require Logger
+
+  alias ReactiveProxy.Assistant.Access
+  alias ReactiveProxy.Assistant.Backends
+  alias ReactiveProxy.Assistant.TenantConfig
+  alias ReactiveProxy.ErrorMessage
+  alias ReactiveProxy.Proxy.SsrfAllowlist
+  alias ReactiveProxy.SystemSettings
+
+  @users_options [
+    {"Every member", "everyone"},
+    {"Tenant admins only", "tenant_admins"},
+    {"Tenant admins and chosen members", "chosen"}
+  ]
+
+  @users_values %{
+    "everyone" => :everyone,
+    "tenant_admins" => :tenant_admins,
+    "chosen" => :chosen
+  }
+
+  # {label, value}, the shape `<.input type="select">` takes.
+  @effort_options [
+    {"The model's default", ""}
+    | Enum.map(Backends.efforts("anthropic_api"), fn {value, label} -> {label, value} end)
+  ]
+  @reasoning_options [
+    {"The model's default", ""}
+    | Enum.map(Backends.efforts("openai_api"), fn {value, label} -> {label, value} end)
+  ]
+
+  # Backend id => {key form field, clear form field}
+  @key_fields %{
+    "anthropic_api" => {"anthropic_api_key", "clear_anthropic_api_key"},
+    "openai_api" => {"openai_api_key", "clear_openai_api_key"}
+  }
+
+  @impl true
+  def mount(socket) do
+    {:ok,
+     socket
+     |> assign(:editing?, false)
+     |> assign(:form_version, 0)
+     |> assign(:tenant_id, nil)
+     |> assign(:users_options, @users_options)
+     |> assign(:effort_options, @effort_options)
+     |> assign(:reasoning_options, @reasoning_options)
+     |> assign(:api_backends, TenantConfig.api_backends())}
+  end
+
+  @impl true
+  def update(%{tenant: tenant, current_user: current_user} = assigns, socket) do
+    socket =
+      socket
+      |> assign(:id, assigns.id)
+      |> assign(:tenant, tenant)
+      |> assign(:current_user, current_user)
+
+    socket =
+      if socket.assigns.tenant_id == tenant.id do
+        socket
+      else
+        socket
+        |> assign(:tenant_id, tenant.id)
+        |> assign(:can_edit?, can_edit?(current_user, assigns[:is_tenant_admin] == true))
+        |> assign(:editing?, false)
+        |> load()
+      end
+
+    {:ok, socket}
+  end
+
+  @impl true
+  def handle_event("edit", _params, socket) do
+    if socket.assigns.can_edit? do
+      {:noreply,
+       socket
+       |> load()
+       |> assign(:editing?, true)}
+    else
+      Logger.warning(
+        "[TenantShow.AssistantSection] edit refused for user #{socket.assigns.current_user.id} " <>
+          "in tenant #{socket.assigns.tenant_id}: not a tenant admin"
+      )
+
+      {:noreply, socket}
+    end
+  end
+
+  def handle_event("cancel", _params, socket) do
+    {:noreply,
+     socket
+     |> assign(:editing?, false)
+     |> update(:form_version, &(&1 + 1))
+     |> load()}
+  end
+
+  def handle_event("validate", %{"tenant_assistant" => params}, socket) do
+    {:noreply, assign_form(socket, params, field_errors(params, socket))}
+  end
+
+  # Fills a backend's model list from its provider, with the SAVED settings
+  # and key; nothing is stored until Save.
+  def handle_event("fetch_models", %{"backend" => backend}, socket)
+      when backend in ["anthropic_api", "openai_api"] do
+    %{tenant_id: tenant_id, current_user: user} = socket.assigns
+
+    case Backends.fetch_models(backend, {:tenant, tenant_id}) do
+      {:ok, []} ->
+        Logger.warning(
+          "[TenantShow.AssistantSection] #{backend} model list of tenant #{tenant_id} was empty (#{user.id})"
+        )
+
+        notify_parent({:error, "The provider listed no models."})
+        {:noreply, socket}
+
+      {:ok, models} ->
+        Logger.info(
+          "[TenantShow.AssistantSection] #{length(models)} #{backend} models fetched for tenant #{tenant_id} by #{user.id}"
+        )
+
+        params = Map.put(socket.assigns.form.params, "#{backend}_models", Enum.join(models, ", "))
+
+        notify_parent(
+          {:success,
+           "#{length(models)} models filled in. Remove the ones not to offer, then Save."}
+        )
+
+        {:noreply, assign_form(socket, params, socket.assigns.errors)}
+
+      {:error, reason} ->
+        Logger.warning(
+          "[TenantShow.AssistantSection] #{backend} models of tenant #{tenant_id} not fetched for #{user.id}: #{inspect(reason)}"
+        )
+
+        notify_parent({:error, "Models not fetched: " <> fetch_error(reason)})
+        {:noreply, socket}
+    end
+  end
+
+  def handle_event("save", %{"tenant_assistant" => params}, socket) do
+    %{tenant_id: tenant_id, current_user: user} = socket.assigns
+
+    case field_errors(params, socket) do
+      errors when errors == %{} ->
+        case TenantConfig.put(tenant_id, put_params(params, socket), user) do
+          {:ok, _settings} ->
+            Logger.info(
+              "[TenantShow.AssistantSection] assistant settings of tenant #{tenant_id} saved by #{user.id}"
+            )
+
+            notify_parent({:success, "Assistant settings saved"})
+
+            {:noreply,
+             socket
+             |> assign(:editing?, false)
+             |> update(:form_version, &(&1 + 1))
+             |> load()}
+
+          {:error, {:base_url, reason}} ->
+            # `TenantConfig.put/3` logged it.
+            Logger.warning(
+              "[TenantShow.AssistantSection] base URL of tenant #{tenant_id} refused for #{user.id}: #{inspect(reason)}"
+            )
+
+            notify_parent({:error, "Assistant settings were not saved — check the marked fields"})
+
+            {:noreply,
+             assign_form(socket, params, %{openai_api_base_url: base_url_error(reason)})}
+
+          {:error, error} ->
+            Logger.error(
+              "[TenantShow.AssistantSection] assistant settings of tenant #{tenant_id} not saved for #{user.id}: #{inspect(error)}"
+            )
+
+            notify_parent(
+              {:error, "Assistant settings were not saved: " <> ErrorMessage.human(error)}
+            )
+
+            {:noreply, assign_form(socket, params, %{})}
+        end
+
+      errors ->
+        Logger.warning(
+          "[TenantShow.AssistantSection] assistant settings of tenant #{tenant_id} rejected for #{user.id}: #{inspect(errors)}"
+        )
+
+        notify_parent({:error, "Assistant settings were not saved — check the marked fields"})
+        {:noreply, assign_form(socket, params, errors)}
+    end
+  end
+
+  ## State
+
+  defp load(socket) do
+    tenant_id = socket.assigns.tenant_id
+    config = TenantConfig.get(tenant_id)
+    multi_user? = ReactiveProxy.Licensing.feature_enabled?(:multi_user)
+    user = socket.assigns.current_user
+
+    socket
+    |> assign(:config, config)
+    |> assign(:multi_user?, multi_user?)
+    |> assign(:multi_tenant?, ReactiveProxy.Licensing.feature_enabled?(:multi_tenant))
+    |> assign(:installation_on?, SystemSettings.assistant_enabled?())
+    |> assign(:installation_card?, not multi_user? and user.is_super_admin == true)
+    |> assign(:shared_backends, Enum.filter(Backends.usable(), &Backends.shared?/1))
+    |> assign(
+      :problems,
+      Map.new(TenantConfig.api_backends(), &{&1, Access.tenant_problem(tenant_id, &1)})
+    )
+    |> assign(:default_options, default_options(tenant_id, multi_user?))
+    |> assign_form(form_params(config), %{})
+  end
+
+  # The typed keys never reach an assign: their inputs keep what was typed
+  # themselves (phx-update="ignore").
+  defp assign_form(socket, params, errors) do
+    params = Map.drop(params, ["anthropic_api_key", "openai_api_key"])
+
+    form_errors = Enum.map(errors, fn {field, message} -> {field, {message, []}} end)
+
+    socket
+    |> assign(:form, to_form(params, as: :tenant_assistant, errors: form_errors))
+    |> assign(:errors, errors)
+  end
+
+  defp form_params(config) do
+    anthropic = Map.get(config.backends, "anthropic_api") || %{}
+    openai = Map.get(config.backends, "openai_api") || %{}
+
+    %{
+      "enabled" => to_string(config.enabled),
+      "users" => to_string(config.users),
+      "default_backend" => config.default_backend || "",
+      "anthropic_api_enabled" => to_string(anthropic["enabled"] == true),
+      "anthropic_api_model" => string_value(anthropic["model"]),
+      "anthropic_api_models" => Enum.join(model_values(anthropic["models"]), ", "),
+      "anthropic_api_effort" => string_value(anthropic["effort"]),
+      "openai_api_enabled" => to_string(openai["enabled"] == true),
+      "openai_api_base_url" => string_value(openai["base_url"]),
+      "openai_api_model" => string_value(openai["model"]),
+      "openai_api_models" => Enum.join(model_values(openai["models"]), ", "),
+      "openai_api_effort" => string_value(openai["effort"]),
+      "clear_anthropic_api_key" => "false",
+      "clear_openai_api_key" => "false"
+    }
+  end
+
+  # The backends a new conversation in this tenant may default to: the
+  # tenant's own ready ones, and the installation's usable ones it shares
+  # (every usable one without `:multi_user`, whose one user is the super
+  # admin). The saved default stays listed while it is not among them.
+  defp default_options(tenant_id, multi_user?) do
+    offered =
+      Enum.filter(Backends.ids(), fn id ->
+        (Backends.kind(id) == :api and Access.tenant_problem(tenant_id, id) == nil) or
+          (Backends.usable?(id) and (Backends.shared?(id) or not multi_user?))
+      end)
+
+    saved = TenantConfig.get(tenant_id).default_backend
+
+    ids =
+      if saved in Backends.ids() and saved not in offered, do: offered ++ [saved], else: offered
+
+    installation = SystemSettings.assistant().default_backend
+
+    [
+      {"Installation default (#{Backends.label(installation)})", ""}
+      | Enum.map(ids, &{Backends.label(&1), &1})
+    ]
+  end
+
+  # `is_tenant_admin` is the tenant page's answer, from its mount's
+  # memberships.
+  defp can_edit?(user, tenant_admin?) do
+    tenant_admin? or
+      (user.is_super_admin == true and
+         ReactiveProxy.Licensing.feature_enabled?(:super_admin_bypass))
+  end
+
+  ## Save
+
+  defp field_errors(params, socket) do
+    default_values = Enum.map(socket.assigns.default_options, &elem(&1, 1))
+
+    %{}
+    |> put_error_if(
+      not valid_base_url?(params["openai_api_base_url"]),
+      :openai_api_base_url,
+      "must be an http:// or https:// address"
+    )
+    |> put_error_if(
+      Map.has_key?(params, "users") and not Map.has_key?(@users_values, params["users"]),
+      :users,
+      "is not a known choice"
+    )
+    |> put_error_if(
+      Map.has_key?(params, "default_backend") and params["default_backend"] not in default_values,
+      :default_backend,
+      "is not a backend this tenant offers"
+    )
+    |> put_error_if(
+      Map.has_key?(params, "anthropic_api_effort") and
+        params["anthropic_api_effort"] not in Enum.map(@effort_options, &elem(&1, 1)),
+      :anthropic_api_effort,
+      "is not a known effort"
+    )
+    |> put_error_if(
+      Map.has_key?(params, "openai_api_effort") and
+        params["openai_api_effort"] not in Enum.map(@reasoning_options, &elem(&1, 1)),
+      :openai_api_effort,
+      "is not a known reasoning setting"
+    )
+  end
+
+  defp put_error_if(errors, true, field, message), do: Map.put(errors, field, message)
+  defp put_error_if(errors, false, _field, _message), do: errors
+
+  # Every field in one call. `backends` replaces the stored map, so each
+  # backend's stored config is the base the form's fields go over. The
+  # users rule is sent only while its select is on the page.
+  defp put_params(params, socket) do
+    stored = socket.assigns.config.backends
+
+    backends =
+      stored
+      |> put_backend("anthropic_api", %{
+        "enabled" => params["anthropic_api_enabled"] == "true",
+        "model" => trimmed(params["anthropic_api_model"]),
+        "effort" => trimmed(params["anthropic_api_effort"]),
+        "models" => model_list(params["anthropic_api_models"])
+      })
+      |> put_backend("openai_api", %{
+        "enabled" => params["openai_api_enabled"] == "true",
+        "base_url" => trimmed(params["openai_api_base_url"]),
+        "model" => trimmed(params["openai_api_model"]),
+        "effort" => trimmed(params["openai_api_effort"]),
+        "models" => model_list(params["openai_api_models"])
+      })
+
+    base = %{
+      enabled: params["enabled"] == "true",
+      backends: backends,
+      default_backend: params["default_backend"] || "",
+      anthropic_api_key: params["anthropic_api_key"] || "",
+      clear_anthropic_api_key: params["clear_anthropic_api_key"] == "true",
+      openai_api_key: params["openai_api_key"] || "",
+      clear_openai_api_key: params["clear_openai_api_key"] == "true"
+    }
+
+    case Map.fetch(@users_values, params["users"] || "") do
+      {:ok, users} when socket.assigns.multi_user? -> Map.put(base, :users, users)
+      _ -> base
+    end
+  end
+
+  defp put_backend(backends, id, fields) do
+    Map.put(backends, id, Map.merge(Map.get(backends, id) || %{}, fields))
+  end
+
+  defp valid_base_url?(value) do
+    case trimmed(value) do
+      "" ->
+        true
+
+      url ->
+        case URI.parse(url) do
+          %URI{scheme: scheme, host: host}
+          when scheme in ["http", "https"] and host not in [nil, ""] ->
+            true
+
+          _ ->
+            false
+        end
+    end
+  end
+
+  defp base_url_error(reason) when reason in [:loopback_address, :private_ip] do
+    "is refused: a loopback or private address must first be allowed in the " <>
+      "installation's allowed upstream addresses (#{SsrfAllowlist.where_to_allow()})"
+  end
+
+  defp base_url_error(reason) when reason in [:link_local, :metadata_service] do
+    "is refused: a link-local or cloud metadata address is never allowed"
+  end
+
+  defp base_url_error(:invalid), do: "must be an http:// or https:// address"
+
+  defp base_url_error(reason) do
+    "is refused (#{reason |> inspect() |> String.trim_leading(":") |> String.replace("_", " ")})"
+  end
+
+  defp fetch_error(:no_key), do: "no API key is saved"
+  defp fetch_error({:http, status, _body}), do: "the provider answered HTTP #{status}"
+  defp fetch_error({:unreachable, _error}), do: "the provider could not be reached"
+  defp fetch_error({:base_url, reason}), do: "the base URL " <> base_url_error(reason)
+  defp fetch_error(other), do: inspect(other)
+
+  # "a, b" -> ["a", "b"], duplicates and blanks dropped.
+  defp model_list(value) do
+    value
+    |> trimmed()
+    |> String.split(",")
+    |> Enum.map(&String.trim/1)
+    |> Enum.reject(&(&1 == ""))
+    |> Enum.uniq()
+  end
+
+  defp model_values(list) when is_list(list), do: Enum.filter(list, &is_binary/1)
+  defp model_values(_value), do: []
+
+  defp trimmed(value) when is_binary(value), do: String.trim(value)
+  defp trimmed(_value), do: ""
+
+  defp string_value(value) when is_binary(value), do: value
+  defp string_value(_value), do: ""
+
+  defp notify_parent(msg), do: send(self(), {:settings_tab_notify, msg})
+
+  ## Template helpers
+
+  defp users_label(users) do
+    value = to_string(users)
+    Enum.find_value(@users_options, value, fn {label, v} -> v == value && label end)
+  end
+
+  defp default_label(nil), do: "Installation default"
+  defp default_label(id), do: Backends.label(id)
+
+  defp effort_label(id, value) do
+    case List.keyfind(Backends.efforts(id), value, 0) do
+      {_value, label} -> label
+      nil -> "The model's default"
+    end
+  end
+
+  defp status_text(:disabled), do: "Switched off"
+  defp status_text(:no_key), do: "No API key"
+  defp status_text(:no_model), do: "No model"
+  defp status_text(nil), do: "Ready"
+
+  # Sky and orange stay apart with red-green colour blindness; the words
+  # carry the state either way.
+  defp status_color(nil), do: "sky"
+  defp status_color(:disabled), do: "gray"
+  defp status_color(_problem), do: "orange"
+
+  defp key_field(id), do: @key_fields |> Map.fetch!(id) |> elem(0)
+  defp clear_field(id), do: @key_fields |> Map.fetch!(id) |> elem(1)
+
+  defp key_set?(config, "anthropic_api"), do: config.anthropic_api_key_set?
+  defp key_set?(config, "openai_api"), do: config.openai_api_key_set?
+
+  defp backend_config(config, id), do: Map.get(config.backends, id) || %{}
+
+  ## Template parts
+
+  # The installation's backends a member who is not a super admin may run
+  # on here: usable and shared (`Access.source/3`'s `:installation`).
+  attr :shared_backends, :list, required: true
+
+  defp installation_backends(assigns) do
+    ~H"""
+    <div id="tenant-assistant-installation-backends" class="space-y-2">
+      <h3 class="text-sm font-semibold text-gray-900 dark:text-white">
+        Shared by the installation
+      </h3>
+      <%= if @shared_backends == [] do %>
+        <p
+          id="tenant-assistant-installation-none"
+          class="text-sm text-gray-600 dark:text-gray-300"
+        >
+          The installation shares none of its backends with tenants. Super admins may still use
+          them; every other member needs a backend of this tenant's own, below.
+        </p>
+      <% else %>
+        <ul class="space-y-1 text-sm text-gray-700 dark:text-gray-300">
+          <li
+            :for={id <- @shared_backends}
+            id={"tenant-assistant-installation-backend-#{id}"}
+            class="flex items-center gap-2"
+          >
+            <.icon name="hero-check-circle" class="w-4 h-4 text-sky-600 dark:text-sky-400" />
+            {Backends.label(id)}
+          </li>
+        </ul>
+        <p class="text-xs text-gray-500 dark:text-gray-300">
+          Set up by a super admin on Admin → System; every member who may use the assistant
+          here may run on these.
+        </p>
+      <% end %>
+    </div>
+    """
+  end
+
+  # The tenant's `assistant_data_access` is edited on the Data Masking card.
+  defp data_access_pointer(assigns) do
+    ~H"""
+    <p id="tenant-assistant-data-access-pointer" class="text-sm text-gray-600 dark:text-gray-300">
+      What the assistant may read of this tenant's recorded traffic is set under <a
+        href="#settings-card-masking"
+        class="text-indigo-600 dark:text-indigo-300 hover:underline"
+      >Data Masking → Assistant data access</a>.
+    </p>
+    """
+  end
+end

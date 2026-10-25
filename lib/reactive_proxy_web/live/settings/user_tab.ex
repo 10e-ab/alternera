@@ -3,28 +3,29 @@ defmodule ReactiveProxyWeb.Settings.UserTab do
   User personal preferences tab for Settings.
   Handles timezone selection, auto-pause preference, and theme toggle.
 
-  A super admin also gets the **Assistant** card while the assistant is
-  available (`ReactiveProxy.Assistant.Availability.enabled?/0`, spec 057 D3):
-  the folder the assistant works in and extra folders it may read and, with
-  the user's approval, edit. Saved through the user's own
-  `:update_assistant_preferences` action, which checks each folder on the
-  proxy's machine; a refused folder is shown under its field.
+  A user the assistant is offered to in their current tenant
+  (`ReactiveProxy.Assistant.Access.offered?/2`) also gets the **Assistant**
+  card. It picks the user's backend (spec 059, `assistant_backend`): the
+  default (nil: the tenant's, else the installation's) or one of the
+  backends offered to them there (`Access.usable/2`); a stored choice that
+  is not offered stays listed, marked, so a save does not silently drop it.
+  New conversations start on it (`Access.for_user/2`); a conversation keeps
+  the backend it started on.
 
-  The same form picks the user's backend (spec 059, `assistant_backend`):
-  the installation's default (nil) or one of the usable backends
-  (`ReactiveProxy.Assistant.Backends.usable/0`); a stored choice that is no
-  longer usable stays listed, marked, so a save does not silently drop it.
-  New conversations start on it (`Backends.for_user/1`); a conversation
-  keeps the backend it started on. While the chosen or effective backend is
-  an API backend the card notes that the folders apply to the coding agent
-  only: an API backend has no file or command tools.
+  A super admin's card also holds the folder the coding agent works in and
+  extra folders it may read and, with the user's approval, edit: they give
+  the agent file and command tools on the proxy's machine, so nobody else
+  is offered them (and `ConversationServer` ignores them for anyone else).
+  Saved through the user's own `:update_assistant_preferences` action, which
+  checks each folder on the proxy's machine; a refused folder is shown under
+  its field. While the chosen or effective backend is an API backend the
+  card notes that the folders apply to the coding agent only.
   """
   use ReactiveProxyWeb, :live_component
   require Logger
   import ReactiveProxyWeb.NotificationHelpers
-  alias ReactiveProxy.Assistant.Availability
+  alias ReactiveProxy.Assistant.Access
   alias ReactiveProxy.Assistant.Backends
-  alias ReactiveProxy.SystemSettings
   alias ReactiveProxyWeb.Settings.Shared.TimezoneHelpers
 
   @impl true
@@ -60,13 +61,13 @@ defmodule ReactiveProxyWeb.Settings.UserTab do
       |> assign(:timezone_options, TimezoneHelpers.get_timezone_options())
       |> assign(:saved, false)
       |> assign(:assistant_card?, assistant_card?(current_user))
+      |> assign(:assistant_folders?, current_user.is_super_admin == true)
       |> assign_assistant_form(assistant_params(current_user), %{})
     end
   end
 
-  # Super admins only (D4), and only while the assistant is offered.
-  defp assistant_card?(%{is_super_admin: true}), do: Availability.enabled?()
-  defp assistant_card?(_user), do: false
+  # Whoever the assistant is offered to in their current tenant.
+  defp assistant_card?(user), do: Access.offered?(user, user.current_tenant_id)
 
   defp assistant_params(user) do
     %{
@@ -76,11 +77,11 @@ defmodule ReactiveProxyWeb.Settings.UserTab do
     }
   end
 
-  # "" = the installation's default, then the usable backends, plus a
-  # stored choice that is no longer usable.
+  # "" = the default, then the backends offered in the current tenant, plus
+  # a stored choice that is not offered there.
   defp backend_options(user) do
-    default = SystemSettings.assistant().default_backend
-    usable = Backends.usable()
+    default = Access.for_user(%{user | assistant_backend: nil}, user.current_tenant_id)
+    usable = Access.usable(user, user.current_tenant_id)
 
     stale =
       if user.assistant_backend in [nil | usable],
@@ -89,20 +90,23 @@ defmodule ReactiveProxyWeb.Settings.UserTab do
           {"#{Backends.label(user.assistant_backend)} (not available)", user.assistant_backend}
         ]
 
-    [{"Installation default (#{Backends.label(default)})", ""}] ++
+    [{"Default (#{Backends.label(default)})", ""}] ++
       Enum.map(usable, &{Backends.label(&1), &1}) ++ stale
   end
 
   # The backend a new conversation would get with the form's choice.
-  defp effective_backend(params) do
-    Backends.for_user(%{assistant_backend: blank_to_nil(params["backend"])})
+  defp effective_backend(user, params) do
+    Access.for_user(
+      %{user | assistant_backend: blank_to_nil(params["backend"])},
+      user.current_tenant_id
+    )
   end
 
   defp blank_to_nil(value) when value in [nil, ""], do: nil
   defp blank_to_nil(value), do: value
 
   defp assign_assistant_form(socket, params, errors) do
-    effective = effective_backend(params)
+    effective = effective_backend(socket.assigns.current_user, params)
 
     socket
     |> assign(:assistant_form, to_form(params, as: :assistant))
@@ -145,11 +149,16 @@ defmodule ReactiveProxyWeb.Settings.UserTab do
     current_user = socket.assigns.current_user
 
     if assistant_card?(current_user) do
-      attrs = %{
-        assistant_working_dir: params["working_dir"],
-        assistant_extra_dirs: split_lines(params["extra_dirs"]),
-        assistant_backend: blank_to_nil(params["backend"])
-      }
+      attrs =
+        if current_user.is_super_admin do
+          %{
+            assistant_working_dir: params["working_dir"],
+            assistant_extra_dirs: split_lines(params["extra_dirs"]),
+            assistant_backend: blank_to_nil(params["backend"])
+          }
+        else
+          %{assistant_backend: blank_to_nil(params["backend"])}
+        end
 
       case Ash.update(current_user, attrs,
              action: :update_assistant_preferences,

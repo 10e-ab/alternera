@@ -83,6 +83,7 @@ defmodule ReactiveProxy.Assistant.ConversationServer do
 
   alias ReactiveProxy.Accounts.Tenant
   alias ReactiveProxy.Accounts.User
+  alias ReactiveProxy.Assistant.Access
   alias ReactiveProxy.Assistant.Agent.Claude
   alias ReactiveProxy.Assistant.Availability
   alias ReactiveProxy.Assistant.Backends
@@ -329,7 +330,7 @@ defmodule ReactiveProxy.Assistant.ConversationServer do
       text == "" ->
         {:reply, {:error, :empty}, state}
 
-      not Availability.enabled?() ->
+      not Access.installation_on?() ->
         Logger.warning(
           "Assistant conversation #{state.conversation.id}: turn refused, the assistant is not available"
         )
@@ -359,7 +360,7 @@ defmodule ReactiveProxy.Assistant.ConversationServer do
 
         {:reply, {:error, :not_owner}, state}
 
-      model != nil and model not in Backends.models(backend) ->
+      model != nil and model not in Backends.models(backend, settings_source(state)) ->
         Logger.warning(
           "Assistant conversation #{state.conversation.id}: model #{inspect(model)} is not offered for #{backend}"
         )
@@ -648,6 +649,7 @@ defmodule ReactiveProxy.Assistant.ConversationServer do
 
   defp start_turn(state, text, page_context) do
     with {:ok, state} <- reload_user(state),
+         :ok <- may_use(state),
          {:ok, state} <- ensure_key(state),
          {:ok, state} <- ensure_title(state, text),
          {:ok, conversation} <- touch(state.conversation) do
@@ -699,10 +701,26 @@ defmodule ReactiveProxy.Assistant.ConversationServer do
     end
   end
 
+  # The tenant's rule, asked again on every turn: a member the tenant no
+  # longer lets use the assistant gets no further turn in an open
+  # conversation.
+  defp may_use(state) do
+    if Access.may_use?(state.user, state.conversation.tenant_id),
+      do: :ok,
+      else: {:error, :not_allowed}
+  end
+
+  # Whose settings the conversation's backend runs on now: the tenant's own
+  # when it runs it, else the installation's.
+  defp settings_source(state) do
+    Access.settings_source(state.user, state.conversation.tenant_id, state.conversation.backend)
+  end
+
   defp spawn_turn(state, turn_id, text, page_context, session_id, resume?) do
     backend = state.conversation.backend
+    tenant_id = state.conversation.tenant_id
 
-    case Backends.problem(backend) do
+    case Access.problem(state.user, tenant_id, backend) do
       nil ->
         if Backends.kind(backend) == :cli,
           do: spawn_cli_turn(state, turn_id, text, page_context, session_id, resume?),
@@ -720,6 +738,18 @@ defmodule ReactiveProxy.Assistant.ConversationServer do
   # A model API backend: the proxy runs the tool loop (`Turn.Api`). It has
   # no file or command tools, so the working folder plays no part.
   defp spawn_api_turn(state, backend, text, page_context, session_id, resume?) do
+    source = settings_source(state)
+
+    case Backends.api_config(backend, source) do
+      {:ok, config} ->
+        do_spawn_api_turn(state, backend, source, config, text, page_context, session_id, resume?)
+
+      {:error, reason} ->
+        {:error, {:backend_unusable, backend, reason}}
+    end
+  end
+
+  defp do_spawn_api_turn(state, backend, source, config, text, page_context, session_id, resume?) do
     user = state.user
     tenant_id = state.conversation.tenant_id
 
@@ -737,9 +767,8 @@ defmodule ReactiveProxy.Assistant.ConversationServer do
     spec = %{
       adapter: Backends.adapter(backend),
       config:
-        backend
-        |> Backends.api_config()
-        |> put_model(Backends.effective_model(backend, state.conversation.model))
+        config
+        |> put_model(Backends.effective_model(backend, state.conversation.model, source))
         |> put_effort(Backends.effective_effort(backend, state.conversation.effort))
         |> Map.merge(state.api_config),
       mcp_url: Paths.mcp_url(),
@@ -769,7 +798,9 @@ defmodule ReactiveProxy.Assistant.ConversationServer do
   defp spawn_cli_turn(state, turn_id, text, page_context, session_id, resume?) do
     user = state.user
     tenant_id = state.conversation.tenant_id
-    working_dir = present(user.assistant_working_dir)
+    # A working folder gives the agent its file and command tools on the
+    # proxy's machine: a super admin's only, whatever a user row holds.
+    working_dir = if user.is_super_admin, do: present(user.assistant_working_dir)
 
     prompt =
       PageContext.system_prompt(page_context || PageContext.new(tenant_id: tenant_id),
@@ -1021,6 +1052,10 @@ defmodule ReactiveProxy.Assistant.ConversationServer do
   defp backend_problem(:not_found), do: "the CLI was not found"
   defp backend_problem(:no_key), do: "no API key"
   defp backend_problem(:no_model), do: "no model set"
+  defp backend_problem(:not_shared), do: "the installation does not share it with tenants"
+  defp backend_problem(:not_offered), do: "not offered in that tenant"
+  defp backend_problem(:not_allowed), do: "this tenant does not let you use the assistant"
+  defp backend_problem({:base_url, _reason}), do: "its address is refused"
 
   # --- Permission cards ----------------------------------------------------
 
@@ -1251,7 +1286,8 @@ defmodule ReactiveProxy.Assistant.ConversationServer do
   end
 
   defp do_switch_tenant(state, tenant_id) do
-    with {:ok, tenant} <- Ash.get(Tenant, tenant_id, actor: SystemActor.new()),
+    with :ok <- may_work_in(state, tenant_id),
+         {:ok, tenant} <- Ash.get(Tenant, tenant_id, actor: SystemActor.new()),
          :ok <- ConversationKey.revoke(state.conversation.id),
          {:ok, conversation} <-
            Conversation.switch_tenant(state.conversation, %{tenant_id: tenant_id},
@@ -1271,6 +1307,21 @@ defmodule ReactiveProxy.Assistant.ConversationServer do
         )
 
         {:reply, {:error, reason}, state}
+    end
+  end
+
+  # A conversation moves only to a tenant that lets its user use the
+  # assistant and offers them the backend it runs on.
+  defp may_work_in(state, tenant_id) do
+    cond do
+      not Access.may_use?(state.user, tenant_id) ->
+        {:error, :not_allowed}
+
+      state.conversation.backend not in Access.usable(state.user, tenant_id) ->
+        {:error, {:backend_unusable, state.conversation.backend, :not_offered}}
+
+      true ->
+        :ok
     end
   end
 

@@ -75,7 +75,8 @@ defmodule ReactiveProxy.Assistant.Agent.AnthropicApi do
       String.trim_trailing(present(config[:base_url]) || @default_base_url, "/") <> "/v1/models"
 
     Sse.get_model_ids(url, [{"x-api-key", config.api_key}, {"anthropic-version", @version}],
-      params: [limit: 1000]
+      params: [limit: 1000],
+      req_options: Map.get(config, :req_options, [])
     )
   end
 
@@ -119,7 +120,8 @@ defmodule ReactiveProxy.Assistant.Agent.AnthropicApi do
       on_text: on_text
     }
 
-    with {:ok, acc} <- Sse.post(url, headers, body, acc, &event/3),
+    with {:ok, acc} <-
+           Sse.post(url, headers, body, acc, &event/3, Map.get(config, :req_options, [])),
          :ok <- stream_error(acc) do
       {:ok, finish(acc)}
     end

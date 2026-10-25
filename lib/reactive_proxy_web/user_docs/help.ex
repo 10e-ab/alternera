@@ -107,6 +107,9 @@ defmodule ReactiveProxyWeb.UserDocs.Help do
     settings_testing: {"tenant-settings", "testing"},
     settings_tree_views: {"tenant-settings", "tree-views"},
     settings_reverse_proxy: {"tenant-settings", "reverse-proxy"},
+    # The tenant's Assistant card (`TenantShow.AssistantSection`), whose
+    # settings live in their own resource, not in a Tenant settings group.
+    settings_assistant: {"assistant", "tenant-settings"},
     # monitor notes
     blocked_upstream_addresses:
       {"blocked-upstream-addresses", "why-the-proxy-refuses-these-addresses"}

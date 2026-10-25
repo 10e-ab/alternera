@@ -53,10 +53,13 @@
   >
     <.reactive_section title="Assistant">
       <:action><.help_link topic={:assistant} /></:action>
-      <p class="text-sm text-gray-600 dark:text-gray-300 mb-4">
+      <p :if={@assistant_folders?} class="text-sm text-gray-600 dark:text-gray-300 mb-4">
         Folders on the proxy's machine the assistant may use. It reads them without asking;
         every write and command waits for your answer in the sidebar. With no folder the assistant
         has only the proxy's own tools.
+      </p>
+      <p :if={!@assistant_folders?} class="text-sm text-gray-600 dark:text-gray-300 mb-4">
+        The assistant works through the proxy's own tools, with your role in the tenant it works in.
       </p>
       <.form
         for={@assistant_form}
@@ -79,7 +82,7 @@
             help="New conversations run on it; a conversation keeps the backend it started on."
           />
           <p
-            :if={@assistant_api_backend?}
+            :if={@assistant_folders? and @assistant_api_backend?}
             id="settings-assistant-api-backend-note"
             class="mt-2 text-xs text-gray-500 dark:text-gray-300"
           >
@@ -87,7 +90,7 @@
             no file or command tools; it works through the proxy's own tools only.
           </p>
         </div>
-        <div id="settings-assistant-working-dir-wrap">
+        <div :if={@assistant_folders?} id="settings-assistant-working-dir-wrap">
           <.reactive_input
             id="settings-assistant-working-dir"
             name={@assistant_form[:working_dir].name}
@@ -99,7 +102,7 @@
             class="font-mono text-sm"
           />
         </div>
-        <div id="settings-assistant-extra-dirs-wrap">
+        <div :if={@assistant_folders?} id="settings-assistant-extra-dirs-wrap">
           <.reactive_input
             id="settings-assistant-extra-dirs"
             name={@assistant_form[:extra_dirs].name}

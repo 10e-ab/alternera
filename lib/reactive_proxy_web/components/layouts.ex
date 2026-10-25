@@ -436,9 +436,10 @@ defmodule ReactiveProxyWeb.Layouts do
     """
   end
 
-  # The assistant sidebar and its toggle (spec 057, D4/D5): a super admin
-  # while the assistant is available. A plain map without the flag (a
-  # component test's user) gets neither.
+  # The assistant sidebar and its toggle (spec 057, D4/D5): a user the
+  # assistant is offered to in their current tenant
+  # (`Assistant.Access.offered?/2`). A plain map without an id and a
+  # current tenant (a component test's user) gets neither.
   defp assistant_sidebar?(user), do: AssistantHook.offered?(user)
 
   defp assistant_sidebar_open?(%{assistant_sidebar_open: true} = user),
