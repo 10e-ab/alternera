@@ -2850,8 +2850,11 @@ part of the `401` has been read by then.
 
 The exchange is recorded once, with the answer the client got; its
 **Timing** section says **Auth token: renewed after a 401, request sent
-again**, or **Auth token: rejected with a 401 and not renewed**, and the
-new token's fetch is an exchange of its own in the same trace. A step
+again**, **Auth token: rejected with a 401 and not renewed** (the
+renewal failed: no new token, or a `401` too large to hold), or **Auth
+token: rejected with a 401; the request could not be sent again, so not
+renewed** (one of the requests above that cannot go again), and the new
+token's fetch is an exchange of its own in the same trace. A step
 that writes `Authorization` after the Authorize step takes the header
 over: its `401` is the client's.
 

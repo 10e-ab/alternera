@@ -28,7 +28,12 @@ defmodule ReactiveProxy.Proxy.AuthRenewal do
   The outcome is reported once (`[:reactive_proxy, :auth, :renewal]`
   with `outcome`, and a log line): `renew/4` reports a renewal that got
   no token, the door reports `resent/2` when the request went out again
-  with the new one, or `not_resent/3` when it could not.
+  with the new one, or `not_resent/3` when it could not. A 401 to a
+  request the door could not send again (its body streamed on, passed
+  `body_bytes/0`, or ended with trailers) is not renewed for at all: the
+  door reports it with `unrenewable/3` (outcome `:unrenewable`) and
+  records the fact `auth_renewal: :unrenewable`, so the exchange says
+  why the client got the 401.
   """
 
   require Logger
@@ -180,6 +185,21 @@ defmodule ReactiveProxy.Proxy.AuthRenewal do
   def not_resent(tenant_id, %{url: url}, reason) do
     Logger.warning("[AuthRenewal] #{url} answered 401 and #{reason}")
     emit(tenant_id, :failed)
+  end
+
+  @doc """
+  A 401 to an Authorize step's token, to a request the door cannot send
+  again, so it renewed nothing: `reason` says why, and names no
+  credential. The client gets the 401.
+  """
+  @spec unrenewable(String.t() | nil, entry() | %{url: String.t()}, String.t()) :: :ok
+  def unrenewable(tenant_id, %{url: url}, reason) do
+    Logger.warning(
+      "[AuthRenewal] #{url} answered 401 to the Authorize step's token and the request " <>
+        "cannot be sent again (#{reason}); the token was not renewed, the client gets the 401"
+    )
+
+    emit(tenant_id, :unrenewable)
   end
 
   defp emit(tenant_id, outcome) do

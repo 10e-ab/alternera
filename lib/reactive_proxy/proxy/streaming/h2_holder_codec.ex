@@ -9381,9 +9381,11 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
             |> then(&if(end_stream?, do: start_renewal(&1, sid), else: &1))
 
           # A final head that is not held: there is nothing left to renew
-          # for, and the kept body goes.
+          # for, and the kept body goes. A 401 to the token is passed on and
+          # said to be `:unrenewable`.
           not interim_response_head?(decoded) ->
             state
+            |> note_unrenewable(sid, renewal, decoded)
             |> update_stream_entry(sid, &Map.put(&1, :renewal, nil))
             |> dispatch_to_inbound(sid, event)
 
@@ -9400,6 +9402,29 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   defp renewal_candidate?(state, sid, renewal, decoded) do
     is_nil(renewal.outcome) and is_tuple(renewal.body) and inbound_done?(state, sid) and
       h2_header_value(decoded, ":status") == "401"
+  end
+
+  # A 401 that `renewal_candidate?/4` turned down because the request is
+  # not whole in hand (`AuthRenewal.unrenewable/3`).
+  defp note_unrenewable(state, sid, renewal, decoded) do
+    if is_nil(renewal.outcome) and h2_header_value(decoded, ":status") == "401" do
+      reason =
+        if is_tuple(renewal.body),
+          do: "its body was still arriving (stream #{sid})",
+          else:
+            "its body was not kept: a step held or streamed it, it was over " <>
+              "#{AuthRenewal.body_bytes()} bytes, or it ended with trailers (stream #{sid})"
+
+      AuthRenewal.unrenewable(state.tenant_id, renewal.entry, reason)
+
+      update_stream_entry(
+        state,
+        sid,
+        &%{&1 | metadata: put_renewal_fact(&1.metadata, :unrenewable)}
+      )
+    else
+      state
+    end
   end
 
   defp update_renewal(state, sid, fun),

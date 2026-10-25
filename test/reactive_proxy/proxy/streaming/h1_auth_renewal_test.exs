@@ -5,7 +5,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1AuthRenewalTest do
   and the request sent once more; the client sees only the answer to the
   renewed request. A renewal that fails passes the upstream's 401 on, a
   second 401 is not renewed again, and a request whose body streamed is
-  not sent twice.
+  not sent twice: its 401 is passed on and recorded as `unrenewable`.
 
   Harness: the forwarder on a loopback socket pair, a raw HTTP/1.1
   upstream that answers 401 to every token but the one it is told to
@@ -22,6 +22,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1AuthRenewalTest do
   import ReactiveProxy.TestHelpers
 
   alias ReactiveProxy.Pipelines
+  alias ReactiveProxy.Proxy.AuthRenewal
   alias ReactiveProxy.Proxy.Streaming.H1PoolForwarder
   alias ReactiveProxy.TelemetryHelpers
   alias ReactiveProxy.Test.StubInternalHttpClient, as: Stub
@@ -238,6 +239,29 @@ defmodule ReactiveProxy.Proxy.Streaming.H1AuthRenewalTest do
       "Connection: close\r\n\r\n" <> body
   end
 
+  # The recorded exchange's `auth_renewal` fact (`ExchangeMetadata`), as
+  # the recorder wrote it; nil when it has none.
+  defp await_renewal_fact(tenant_id, attempts \\ 150) do
+    result =
+      ReactiveProxy.TrafficRepo.query(
+        "SELECT metadata->>'auth_renewal' FROM http_exchanges WHERE tenant_id = $1 " <>
+          "ORDER BY requested_at DESC LIMIT 1",
+        [Ecto.UUID.dump!(tenant_id)]
+      )
+
+    case result do
+      {:ok, %{rows: [[fact]]}} ->
+        fact
+
+      _ when attempts > 0 ->
+        Process.sleep(20)
+        await_renewal_fact(tenant_id, attempts - 1)
+
+      other ->
+        flunk("no recorded exchange: #{inspect(other)}")
+    end
+  end
+
   # ── tests ───────────────────────────────────────────────────────────────
 
   test "a 401 renews the token and the request goes once more", %{
@@ -259,6 +283,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H1AuthRenewalTest do
     TelemetryHelpers.assert_event(ref, @renewal,
       metadata: %{tenant_id: tenant.id, outcome: :renewed}
     )
+
+    assert await_renewal_fact(tenant.id) == "renewed"
   end
 
   test "a renewal that fails passes the upstream's 401 on", %{tenant: tenant, tokens: tokens} do
@@ -303,11 +329,18 @@ defmodule ReactiveProxy.Proxy.Streaming.H1AuthRenewalTest do
     authorize_pipeline!(tenant)
     ref = TelemetryHelpers.attach(@renewal)
 
-    assert exchange(tenant, post(port, ~s({"part":"P1"}))) == {401, "expired"}
+    {response, _log} =
+      ExUnit.CaptureLog.with_log(fn -> exchange(tenant, post(port, ~s({"part":"P1"}))) end)
 
+    assert response == {401, "expired"}
     assert_received {:upstream_got, "Bearer tok-1", ~s({"part":"P1"})}
     refute_received {:upstream_got, _, _}
-    TelemetryHelpers.refute_event(ref, @renewal)
+
+    TelemetryHelpers.assert_event(ref, @renewal,
+      metadata: %{tenant_id: tenant.id, outcome: :unrenewable}
+    )
+
+    assert await_renewal_fact(tenant.id) == "unrenewable"
   end
 
   describe "through the bridge to an HTTP/2 upstream" do
@@ -360,6 +393,29 @@ defmodule ReactiveProxy.Proxy.Streaming.H1AuthRenewalTest do
       assert exchange(tenant, post(port, body)) == {200, "ok" <> body}
       assert_received {:upstream_got, :"HTTP/2", "Bearer tok-1", ^body}
       assert_received {:upstream_got, :"HTTP/2", "Bearer tok-2", ^body}
+    end
+
+    test "a body over the kept size is not sent again", %{tokens: tokens} do
+      tenant = h2_tenant()
+      token_endpoint(tokens)
+      port = h2_upstream(["Bearer tok-2"])
+      profile!(tenant, port)
+      authorize_pipeline!(tenant)
+      ref = TelemetryHelpers.attach(@renewal)
+      body = String.duplicate("x", AuthRenewal.body_bytes() + 1)
+
+      {response, _log} =
+        ExUnit.CaptureLog.with_log(fn -> exchange(tenant, post(port, body)) end)
+
+      assert response == {401, "expired"}
+      assert_received {:upstream_got, :"HTTP/2", "Bearer tok-1", ^body}
+      refute_received {:upstream_got, _, _, _}
+
+      TelemetryHelpers.assert_event(ref, @renewal,
+        metadata: %{tenant_id: tenant.id, outcome: :unrenewable}
+      )
+
+      assert await_renewal_fact(tenant.id) == "unrenewable"
     end
 
     test "a renewal that fails passes the upstream's 401 on", %{tokens: tokens} do

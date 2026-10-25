@@ -337,13 +337,18 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H2ToH1Translator do
             end
 
             # Only a request without a body is sent again: the body the
-            # client streamed is not kept.
+            # client streamed is not kept, so a 401 to one is only said to
+            # be `:unrenewable`.
             # The tenant rides along for the outcome's report.
             renewal =
-              with true <- end_stream?,
-                   %{} = entry <- Keyword.get(opts, :auth_renewal),
-                   do: Map.put(entry, :tenant_id, Keyword.get(opts, :tenant_id)),
-                   else: (_ -> nil)
+              case Keyword.get(opts, :auth_renewal) do
+                %{} = entry ->
+                  entry = Map.put(entry, :tenant_id, Keyword.get(opts, :tenant_id))
+                  if end_stream?, do: entry, else: {:unrenewable, entry}
+
+                _none ->
+                  nil
+              end
 
             decoded_request_headers
             |> attempt.(renewal)
@@ -532,6 +537,17 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H2ToH1Translator do
         send(owner_pid, {:translator, ref, {:auth_renewal, :failed}})
         {:error, {:auth_renewal_failed, reason}, %{conn | discard?: true}}
     end
+  end
+
+  defp hold_for_renewal({owner_pid, ref}, {:unrenewable, entry}, 401, _headers, _conn, _timeout) do
+    AuthRenewal.unrenewable(
+      entry.tenant_id,
+      entry,
+      "its body went on to the upstream as it arrived"
+    )
+
+    send(owner_pid, {:translator, ref, {:auth_renewal, :unrenewable}})
+    :pass
   end
 
   defp hold_for_renewal(_owner, _renewal, _status, _headers, _conn, _recv_timeout), do: :pass

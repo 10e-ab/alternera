@@ -1085,9 +1085,13 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
         hold_for_renewal(state, event, end_stream?)
 
       # A final head that is not held ends the chance of a renewal: the
-      # kept request body goes.
+      # kept request body goes. A 401 to the token is passed on and said
+      # to be `:unrenewable`.
       final_head?(decoded_h2_headers) ->
-        handle_outbound_event(%{state | renewal_body: :unreplayable}, event)
+        state
+        |> note_unrenewable(decoded_h2_headers)
+        |> Map.put(:renewal_body, :unreplayable)
+        |> handle_outbound_event(event)
 
       true ->
         handle_outbound_event(state, event)
@@ -1109,6 +1113,39 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
         state.decoded_h2_headers,
         401
       ) != :none
+  end
+
+  # A 401 to the Authorize step's token that `renewal_candidate?/2` turned
+  # down because the request is not whole in hand.
+  defp note_unrenewable(state, decoded_h2_headers) do
+    if is_map(state.auth_renewal) and is_nil(state.auth_renewal_outcome) and
+         response_status(decoded_h2_headers) == 401 and
+         AuthRenewal.renewable(
+           %{AuthRenewal.key() => state.auth_renewal},
+           state.decoded_h2_headers,
+           401
+         ) != :none do
+      AuthRenewal.unrenewable(state.tenant_id, state.auth_renewal, unrenewable_reason(state))
+      %{state | auth_renewal_outcome: :unrenewable}
+    else
+      state
+    end
+  end
+
+  defp unrenewable_reason(state) do
+    cond do
+      not state.request_done? ->
+        "its body was still arriving"
+
+      state.renewal_body == :unreplayable ->
+        "its body was over #{AuthRenewal.body_bytes()} bytes or ended with trailers"
+
+      state.inbound_closed? ->
+        "the client closed its side"
+
+      true ->
+        "a response to it had already begun"
+    end
   end
 
   defp final_head?(decoded_h2_headers) do

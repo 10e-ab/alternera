@@ -595,12 +595,25 @@ acted on it), and only for a request the door still has whole:
    renewed for (`renew_token/2`) and the handshake made again on a new
    upstream connection.
 
+A 401 that `AuthRenewal.renewable/3` accepts, to a request the door
+cannot send again, is passed on without a renewal and said to be
+`:unrenewable` (`AuthRenewal.unrenewable/3`): in `H1PoolForwarder` a body
+that went on as it arrived (no `prebuffered_body`); in `H1ToH2Translator`
+a request not yet whole, a body past `body_bytes/0` or trailers
+(`note_unrenewable/2`, when a final head is not held); in
+`H2HolderCodec` a stream whose kept body is gone or still arriving
+(`note_unrenewable/4`); in `H2ToH1Translator` any request with a body
+(`{:unrenewable, entry}` in place of the renewal entry). A Request step's
+call is not told (`report_auth_renewal/2` skips it): the step has its
+call whole and renews it itself.
+
 The exchange is recorded once, as the client's answer, with the fact
-`auth_renewal` (`:renewed` or `:failed`) in its metadata. The outcome is
-reported once, as `[:reactive_proxy, :auth, :renewal]` with `outcome` and a
-log line: `AuthRenewal.renew/4` reports a renewal that got no token, the
-door `AuthRenewal.resent/2` once the request went out again with the new
-one, or `AuthRenewal.not_resent/3` when it could not. With two Authorize
+`auth_renewal` (`:renewed`, `:failed` or `:unrenewable`) in its metadata.
+The outcome is reported once, as `[:reactive_proxy, :auth, :renewal]` with
+`outcome` and a log line: `AuthRenewal.renew/4` reports a renewal that got
+no token, the door `AuthRenewal.resent/2` once the request went out again
+with the new one, `AuthRenewal.not_resent/3` when it could not, or
+`AuthRenewal.unrenewable/3` when it did not try. With two Authorize
 steps on one exchange the last one's directive stands
 (`Runner.merge_directives/1` lets the last writer win
 `authorization_renewal`), since its token is the one on the wire.
