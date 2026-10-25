@@ -8,7 +8,6 @@ defmodule ReactiveProxyWeb.Components.ReactiveDetailsView do
   - `details_field` - Label-value pair with copy/filter support
   - `details_kv_list` - Key-value list (headers, query params)
   - `details_loading` - Loading state with spinner
-  - `copy_button` - Standalone copy-to-clipboard button
 
   ## Body Display Components
 
@@ -26,6 +25,7 @@ defmodule ReactiveProxyWeb.Components.ReactiveDetailsView do
   use Phoenix.Component
   import ReactiveProxyWeb.Components.Icon, only: [icon: 1]
   import ReactiveProxyWeb.Components.Callout, only: [callout: 1]
+  import ReactiveProxyWeb.Components.CopyButton, only: [copy_button: 1]
 
   alias Phoenix.LiveView.JS
   alias ReactiveProxy.DataMasker
@@ -1055,71 +1055,6 @@ defmodule ReactiveProxyWeb.Components.ReactiveDetailsView do
   end
 
   @doc """
-  Renders a copy-to-clipboard button.
-
-  Uses the CopyContent JS hook. Supports copying either:
-  - Direct text via `text` attribute
-  - Container content via `container_id` attribute
-
-  ## Attributes
-
-    * `id` - DOM ID for the button (required)
-    * `text` - Text to copy to clipboard
-    * `container_id` - ID of container whose text content to copy
-    * `title` - Tooltip text (default: "Copy to clipboard")
-    * `class` - Additional CSS classes
-
-  ## Examples
-
-  ```heex
-  <.copy_button
-    id={"copy-id-\#{@exchange.id}"}
-    text={@exchange.id}
-    title="Copy Exchange ID"
-  />
-
-  <.copy_button
-    id={"copy-body-\#{@id}"}
-    container_id={"body-container-\#{@id}"}
-    title="Copy body content"
-  />
-  ```
-  """
-  attr :id, :string, required: true
-  attr :text, :string, default: nil
-  attr :container_id, :string, default: nil
-
-  attr :copy_kv, :boolean,
-    default: false,
-    doc:
-      "Rebuild the text from the enclosing [data-kv-list]'s rendered rows instead " <>
-        "of carrying a copy of them in an attribute."
-
-  attr :title, :string, default: "Copy to clipboard"
-  attr :class, :string, default: nil
-
-  def copy_button(assigns) do
-    ~H"""
-    <button
-      type="button"
-      phx-hook="CopyContent"
-      id={@id}
-      data-copy-text={@text}
-      data-container-id={@container_id}
-      data-copy-kv={@copy_kv || nil}
-      data-no-expand="true"
-      class={[
-        "rp-icon-btn",
-        @class
-      ]}
-      title={@title}
-    >
-      <.icon name="hero-clipboard-document" class="w-4 h-4" />
-    </button>
-    """
-  end
-
-  @doc """
   Renders an empty state message for when no content is available.
 
   ## Attributes
@@ -1640,17 +1575,12 @@ defmodule ReactiveProxyWeb.Components.ReactiveDetailsView do
           shown={@peek_state == :shown}
           target={@peek_target}
         />
-        <button
+        <.copy_button
           :if={@show_copy}
-          type="button"
-          phx-hook="CopyContent"
           id={@copy_button_id}
-          data-container-id={@container_id}
-          class="rp-icon-btn"
+          container_id={@container_id}
           title="Copy body to clipboard"
-        >
-          <.icon name="hero-clipboard-document" class="w-4 h-4" />
-        </button>
+        />
       </div>
     </div>
     """

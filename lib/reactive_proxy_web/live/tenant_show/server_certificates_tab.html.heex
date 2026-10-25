@@ -81,18 +81,12 @@
           <code class="text-xs font-mono text-gray-600 dark:text-gray-300">
             {truncated_fingerprint(cert.fingerprint_sha256)}
           </code>
-          <button
+          <.copy_button
             :if={cert.fingerprint_sha256}
-            type="button"
             id={"copy-fingerprint-#{cert.id}"}
-            phx-hook="CopyContent"
-            data-copy-text={cert.fingerprint_sha256}
-            class="p-1 text-gray-400 hover:text-gray-600 dark:hover:text-gray-300 rounded transition-colors"
-            aria-label="Copy full fingerprint"
+            text={cert.fingerprint_sha256}
             title="Copy full fingerprint"
-          >
-            <.icon name="hero-clipboard-document" class="w-4 h-4" />
-          </button>
+          />
         </div>
       </:col>
       <:col :let={cert} label="Actions" class="w-20 flex-shrink-0">

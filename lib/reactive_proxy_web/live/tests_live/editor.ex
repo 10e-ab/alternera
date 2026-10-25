@@ -7400,17 +7400,11 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
           <code class="flex-1 text-sm font-mono text-gray-900 dark:text-gray-100">
             {@test.id}
           </code>
-          <button
-            type="button"
-            phx-hook="CopyContent"
+          <.copy_button
             id={"copy-test-id-editor-#{@test.id}"}
-            data-copy-text={@test.id}
-            data-no-expand="true"
-            class="rp-icon-btn"
+            text={@test.id}
             title="Copy test ID to clipboard"
-          >
-            <.icon name="hero-clipboard-document" class="w-4 h-4" />
-          </button>
+          />
         </div>
       </div>
     <% end %>
@@ -7438,16 +7432,11 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
           <%!-- Keyed on the exchange, not the test: a test seeded from an exchange
                but not yet saved carries a `created_from_request_id` and no `id`
                at all, and `@test.id` raised on it. --%>
-          <button
-            type="button"
-            phx-hook="CopyContent"
+          <.copy_button
             id={"copy-exchange-id-#{Map.get(@test, :created_from_request_id)}"}
-            data-copy-text={Map.get(@test, :created_from_request_id)}
-            class="rp-icon-btn"
+            text={Map.get(@test, :created_from_request_id)}
             title="Copy exchange ID"
-          >
-            <.icon name="hero-clipboard-document" class="w-4 h-4" />
-          </button>
+          />
         </div>
       <% else %>
         <p class="text-sm text-gray-500 dark:text-gray-300 mb-2">

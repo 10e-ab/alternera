@@ -697,17 +697,11 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.ScriptEditor do
               </label>
               <%!-- Copies the source as it stands in the field, typed but not
                 yet sent included (`CopyContent` reads a field's value). --%>
-              <button
-                type="button"
+              <.copy_button
                 id={"#{@prefix}-source-copy"}
-                phx-hook="CopyContent"
-                data-copy-selector={"##{@prefix}-source"}
+                selector={"##{@prefix}-source"}
                 title="Copy the script"
-                aria-label="Copy the script"
-                class="rp-icon-btn"
-              >
-                <.icon name="hero-clipboard-document" class="w-4 h-4" />
-              </button>
+              />
             </div>
             <%!-- The code editor (LuaEditor, CodeMirror) draws into this element
               and hides the textarea, which stays the form's field: the hook

@@ -39,6 +39,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
   import ReactiveProxyWeb.Components.Icon, only: [icon: 1]
   import ReactiveProxyWeb.Components.Disclosure, only: [disclosure_chevron: 1]
   import ReactiveProxyWeb.Components.Badge, only: [badge: 1]
+  import ReactiveProxyWeb.Components.CopyButton, only: [copy_button: 1]
   # Import details view components
   import ReactiveProxyWeb.Components.ReactiveDetailsView
   # Import expandable table component
@@ -1686,16 +1687,12 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
                 <code class="text-xs text-gray-600 dark:text-gray-300 font-mono">
                   {applied_pipeline_id(pipeline_info)}
                 </code>
-                <button
-                  type="button"
-                  phx-hook="CopyContent"
+                <.copy_button
                   id={"#{@dom_id_prefix}copy-pipeline-id-expanded-#{applied_pipeline_id(pipeline_info)}-#{@exchange.id}"}
-                  data-copy-text={applied_pipeline_id(pipeline_info)}
-                  class="rp-icon-btn"
+                  text={applied_pipeline_id(pipeline_info)}
                   title="Copy pipeline ID to clipboard"
-                >
-                  <.icon name="hero-clipboard-document" class="w-3 h-3" />
-                </button>
+                  size={:sm}
+                />
                 <.link
                   :if={pipeline_info.id}
                   id={"#{@dom_id_prefix}show-pipeline-#{pipeline_info.id}-#{@exchange.id}"}
@@ -3755,16 +3752,12 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
         <span class="text-sm font-medium text-gray-700 dark:text-gray-300">Test ID:</span>
         <div class="mt-1 flex items-center gap-2">
           <code class="text-xs text-gray-600 dark:text-gray-300 font-mono">{@test.id}</code>
-          <button
-            type="button"
-            phx-hook="CopyContent"
+          <.copy_button
             id={"#{@dom_id_prefix}copy-test-id-expanded-#{@test.id}"}
-            data-copy-text={@test.id}
-            class="rp-icon-btn"
+            text={@test.id}
             title="Copy test ID to clipboard"
-          >
-            <.icon name="hero-clipboard-document" class="w-3 h-3" />
-          </button>
+            size={:sm}
+          />
           <.link
             navigate={build_edit_link("/tests/#{@test.id}/edit", @return_to)}
             data-return-to-current
@@ -3781,16 +3774,12 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
             <code class="text-xs text-gray-600 dark:text-gray-300 font-mono">
               {@test_execution.id}
             </code>
-            <button
-              type="button"
-              phx-hook="CopyContent"
+            <.copy_button
               id={"#{@dom_id_prefix}copy-execution-id-expanded-#{@test_execution.id}"}
-              data-copy-text={@test_execution.id}
-              class="rp-icon-btn"
+              text={@test_execution.id}
               title="Copy execution ID to clipboard"
-            >
-              <.icon name="hero-clipboard-document" class="w-3 h-3" />
-            </button>
+              size={:sm}
+            />
             <.link
               navigate={"/tests?execution_id=#{@test_execution.id}" <> if(@return_to, do: "&return_to=#{URI.encode_www_form(@return_to)}", else: "")}
               data-return-to-current

@@ -112,18 +112,12 @@
           <code class="text-xs font-mono text-gray-600 dark:text-gray-300">
             {truncated_fingerprint(cert.fingerprint_sha256)}
           </code>
-          <button
+          <.copy_button
             :if={cert.fingerprint_sha256}
-            type="button"
             id={"copy-access-fingerprint-#{cert.id}"}
-            phx-hook="CopyContent"
-            data-copy-text={cert.fingerprint_sha256}
-            class="p-1 text-gray-400 hover:text-gray-600 dark:hover:text-gray-300 rounded transition-colors"
-            aria-label="Copy full fingerprint"
+            text={cert.fingerprint_sha256}
             title="Copy full fingerprint"
-          >
-            <.icon name="hero-clipboard-document" class="w-4 h-4" />
-          </button>
+          />
         </div>
       </:col>
       <:col :let={cert} label="Actions" class="w-28 flex-shrink-0">
@@ -427,17 +421,11 @@
             >
               Certificate (PEM)
             </label>
-            <button
-              type="button"
+            <.copy_button
               id="copy-generated-cert-pem"
-              phx-hook="CopyContent"
-              data-copy-text={@generated_certificate.cert_pem}
-              class="inline-flex items-center gap-1 text-xs text-gray-500 hover:text-gray-700 dark:text-gray-300 dark:hover:text-gray-200"
-              aria-label="Copy certificate PEM"
+              text={@generated_certificate.cert_pem}
               title="Copy certificate PEM"
-            >
-              <.icon name="hero-clipboard-document" class="w-4 h-4" /> Copy
-            </button>
+            />
           </div>
           <textarea
             id="generated-cert-pem"
@@ -458,17 +446,11 @@
                 shown once
               </span>
             </label>
-            <button
-              type="button"
+            <.copy_button
               id="copy-generated-key-pem"
-              phx-hook="CopyContent"
-              data-copy-text={@generated_certificate.private_key_pem}
-              class="inline-flex items-center gap-1 text-xs text-gray-500 hover:text-gray-700 dark:text-gray-300 dark:hover:text-gray-200"
-              aria-label="Copy private key PEM"
+              text={@generated_certificate.private_key_pem}
               title="Copy private key PEM"
-            >
-              <.icon name="hero-clipboard-document" class="w-4 h-4" /> Copy
-            </button>
+            />
           </div>
           <textarea
             id="generated-key-pem"
@@ -531,17 +513,11 @@
                   </span>
                 </span>
               </span>
-              <button
-                type="button"
+              <.copy_button
                 id="copy-generated-p12-passphrase"
-                phx-hook="CopyContent"
-                data-copy-text={@generated_certificate.p12_passphrase}
-                class="inline-flex items-center gap-1 text-xs text-gray-500 hover:text-gray-700 dark:text-gray-300 dark:hover:text-gray-200"
-                aria-label="Copy PKCS#12 passphrase"
+                text={@generated_certificate.p12_passphrase}
                 title="Copy PKCS#12 passphrase"
-              >
-                <.icon name="hero-clipboard-document" class="w-4 h-4" /> Copy
-              </button>
+              />
             </div>
             <code
               id="generated-p12-passphrase"

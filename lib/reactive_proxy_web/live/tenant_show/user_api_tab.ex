@@ -20,8 +20,6 @@ defmodule ReactiveProxyWeb.TenantShow.UserApiTab do
 
   use ReactiveProxyWeb, :live_component
 
-  import ReactiveProxyWeb.Components.ReactiveDetailsView
-
   import ReactiveProxyWeb.Components.UnmaskedAccess,
     only: [view_unmasked_field: 1, view_unmasked_mark: 1]
 

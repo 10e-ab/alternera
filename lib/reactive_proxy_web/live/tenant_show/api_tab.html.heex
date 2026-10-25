@@ -182,17 +182,11 @@
             <code class="flex-1 px-3 py-2 bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-600 rounded text-sm font-mono">
               {@regenerated_key_value}
             </code>
-            <.clipboard
+            <.copy_button
+              id="copy-regenerated-api-key"
               text={@regenerated_key_value}
-              class="inline-flex items-center"
-              status_class="inline ml-1 text-xs text-green-700 dark:text-green-300"
-            >
-              <:trigger>
-                <span class="px-2 py-1 bg-green-700 text-white rounded hover:bg-green-800 cursor-pointer inline-flex items-center">
-                  <.icon name="hero-clipboard-document" class="w-4 h-4" />
-                </span>
-              </:trigger>
-            </.clipboard>
+              title="Copy API key"
+            />
           </div>
         </div>
         <button

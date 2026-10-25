@@ -8192,16 +8192,11 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
           >
             {@linked_exchange_id}
           </span>
-          <button
-            type="button"
-            phx-hook="CopyContent"
+          <.copy_button
             id={"copy-exchange-id-#{@linked_exchange_id}"}
-            data-copy-text={@linked_exchange_id}
-            class="rp-icon-btn"
+            text={@linked_exchange_id}
             title="Copy exchange ID"
-          >
-            <.icon name="hero-clipboard-document" class="w-4 h-4" />
-          </button>
+          />
         </div>
       <% else %>
         <p id="pipeline-linked-exchange-none" class="text-sm text-gray-500 dark:text-gray-300 mb-2">
