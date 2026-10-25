@@ -15,7 +15,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.StepBodies do
     * a cache (`cache_body/1`): its settings, its two condition lists and,
       around the Upstream, its response rules, then its steps.
 
-  A container's lists are the editor's node lists (`Editor.node_list/1`),
+  A container's lists are the editor's node lists (`Sections.node_list/1`),
   so the bodies and the cards nest. Function components only: the
   editor's events go to the editor, whose `myself` each takes in `ctx`.
   """
@@ -32,6 +32,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.StepBodies do
   alias ReactiveProxyWeb.PipelinesLive.EditingPresence
   alias ReactiveProxyWeb.PipelinesLive.Editor
   alias ReactiveProxyWeb.PipelinesLive.Editor.NodeCard
+  alias ReactiveProxyWeb.PipelinesLive.Editor.Sections
   alias ReactiveProxyWeb.PipelinesLive.Editor.StepFields
   alias ReactiveProxyWeb.PipelinesLive.EditorTree
   alias ReactiveProxyWeb.PipelinesLive.Plugins.AuthorizeEditor
@@ -347,7 +348,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.StepBodies do
             steps_before={Map.get(@ctx.steps_before, @node.key, [])}
             ctx={@ctx}
           />
-          <Editor.node_list
+          <Sections.node_list
             nodes={branch.steps}
             list_key={branch.key}
             list_path={"#{@path}/branch:#{i}"}
@@ -401,7 +402,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.StepBodies do
             <.icon name="hero-trash" class="h-3 w-3" />
           </button>
         </div>
-        <Editor.node_list
+        <Sections.node_list
           nodes={@node.otherwise}
           list_key={@node.key <> "/otherwise"}
           list_path={"#{@path}/otherwise"}
@@ -436,7 +437,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.StepBodies do
         class="pl-3 border-l-2 border-indigo-300 dark:border-indigo-700 space-y-2"
       >
         <span class="text-xs font-semibold text-gray-700 dark:text-gray-200">Try</span>
-        <Editor.node_list
+        <Sections.node_list
           nodes={@node.steps}
           list_key={@node.key <> "/try"}
           list_path={"#{@path}/try"}
@@ -515,7 +516,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.StepBodies do
             steps_before={Map.get(@ctx.steps_before, @node.key, [])}
             ctx={@ctx}
           />
-          <Editor.node_list
+          <Sections.node_list
             nodes={handler.steps}
             list_key={handler.key}
             list_path={"#{@path}/catch:#{i}"}
@@ -692,7 +693,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.StepBodies do
         class="pl-3 border-l-2 border-indigo-300 dark:border-indigo-700 space-y-2"
       >
         <span class="text-xs font-semibold text-gray-700 dark:text-gray-200">Steps</span>
-        <Editor.node_list
+        <Sections.node_list
           nodes={@node.steps}
           list_key={@node.key <> "/cache"}
           list_path={"#{@path}/cache"}
