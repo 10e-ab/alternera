@@ -91,6 +91,7 @@ defmodule ReactiveProxy.Assistant.ConversationServer do
   alias ReactiveProxy.Assistant.Conversation
   alias ReactiveProxy.Assistant.ConversationKey
   alias ReactiveProxy.Assistant.Conversations
+  alias ReactiveProxy.Assistant.Folders
   alias ReactiveProxy.Assistant.Message
   alias ReactiveProxy.Assistant.PageContext
   alias ReactiveProxy.Assistant.Paths
@@ -798,9 +799,10 @@ defmodule ReactiveProxy.Assistant.ConversationServer do
   defp spawn_cli_turn(state, turn_id, text, page_context, session_id, resume?) do
     user = state.user
     tenant_id = state.conversation.tenant_id
-    # A working folder gives the agent its file and command tools on the
-    # proxy's machine: a super admin's only, whatever a user row holds.
-    working_dir = if user.is_super_admin, do: present(user.assistant_working_dir)
+    # The installation's folders give the agent its file and command tools
+    # on the proxy's machine: in a super admin's conversations only.
+    {working_dir, extra_dirs} =
+      if user.is_super_admin, do: Folders.configured(), else: {nil, []}
 
     prompt =
       PageContext.system_prompt(page_context || PageContext.new(tenant_id: tenant_id),
@@ -820,7 +822,7 @@ defmodule ReactiveProxy.Assistant.ConversationServer do
       stdin_path: Paths.stdin_path(turn_id),
       stderr_path: Paths.stderr_path(state.conversation.id),
       working_dir: working_dir,
-      extra_dirs: (working_dir && user.assistant_extra_dirs) || [],
+      extra_dirs: extra_dirs,
       system_prompt: prompt,
       model: Backends.effective_model("claude_code", state.conversation.model)
     }
@@ -1194,8 +1196,8 @@ defmodule ReactiveProxy.Assistant.ConversationServer do
     end
   end
 
-  # The user's working folders may change while the server runs (the
-  # settings page writes them); each turn reads them afresh.
+  # The user may change while the server runs (their backend choice, a
+  # super admin flag, a role); each turn reads them afresh.
   defp reload_user(state) do
     case Ash.get(User, state.user.id, actor: SystemActor.new()) do
       {:ok, user} -> {:ok, %{state | user: user}}
@@ -1565,7 +1567,4 @@ defmodule ReactiveProxy.Assistant.ConversationServer do
       do: text,
       else: String.slice(text, 0, @preview_chars - 1) <> "…"
   end
-
-  defp present(value) when is_binary(value) and value != "", do: value
-  defp present(_value), do: nil
 end

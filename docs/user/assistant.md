@@ -113,6 +113,13 @@ A tenant administrator sets up the assistant for the tenant on the
 - **Default backend** is what a new conversation in this tenant runs on
   for a user who has not picked one.
 
+On an installation with a single user there is one **Assistant** card
+on the Configuration tab: the installation's, with its switch, the
+backends and, beside the retention, what the assistant may read. The
+tenant has no switch, backends or default of its own there.
+- **What it may read of recorded traffic**: see
+  [What the agent may read](#what-the-agent-may-read).
+
 The OpenAI-compatible **Base URL** is an address the proxy connects to,
 so it is checked like a reverse site's upstream: a loopback or private
 address (a model server on the proxy's own machine or network) is allowed
@@ -122,8 +129,7 @@ proxy reaches the server over IPv4, so use a name or an IPv4 address: an
 IPv6 address is refused. A server at an allowed address may take no key.
 
 The agent always acts with your own role in the tenant: a log viewer's
-agent can only read what a log viewer can. What it may read of recorded
-traffic is the tenant's separate choice, below.
+agent can only read what a log viewer can.
 
 The switch is on by default and the coding agent backend is on unless
 switched off, so an installation whose machine has the coding agent
@@ -182,9 +188,10 @@ and says so.
 The agent acts at your role in the tenant, through a key of its own that
 exists only for the conversation and is never listed among your API keys.
 What it may read of the tenant's recorded traffic is the tenant's choice,
-set by a tenant administrator in the **Assistant data access** setting of
-the [**Data Masking Settings**](app:/tenants/{tenant}?tenants_tab=settings)
-card:
+set by a tenant administrator in **What it may read of recorded traffic**
+on the tenant's [**Assistant**](app:/tenants/{tenant}?tenants_tab=settings)
+card (on an installation with a single user, the one Assistant card
+there):
 
 | Setting               | What the agent reads                                                      |
 |-----------------------|---------------------------------------------------------------------------|
@@ -213,11 +220,14 @@ Only the coding agent has file or command tools; on an API backend the agent
 has the proxy's tools alone, and the working folder plays no part.
 
 By default the agent has no file or command tools, only the proxy's. A
-super admin can let it work on a project on the machine by setting
-**Assistant works in** on the
-[**User**](app:/settings?settings_tab=user) tab of your settings to that
-folder, and optionally extra folders. The folder must exist and be
-readable by the proxy's operating-system user. The folder's own project
+super admin can let it work on a project on the machine with **Works in**
+and **Extra folders** under the coding agent on the
+[**System**](app:/admin?admin_tab=system) tab's **Assistant** card (on an
+installation with a single user, the same card on the tenant's
+Configuration tab). They are the installation's, not a user's, and are
+used in super admins' conversations only: anyone else's agent has the
+proxy's tools alone. The folder must exist and be readable by the proxy's
+operating-system user. The folder's own project
 files, such as its agent instructions, apply as when you run the agent
 there yourself.
 

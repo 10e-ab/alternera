@@ -9,15 +9,17 @@ defmodule ReactiveProxyWeb.TenantShow.AssistantSection do
   only with the `:multi_user` gate: without it there is one user), the
   backends the installation shares with tenants (`Backends.usable/0` and
   `Backends.shared?/1`, read-only), the tenant's own Anthropic and
-  OpenAI-compatible API backends, and the tenant's default backend. Who may
-  run on which backend is `ReactiveProxy.Assistant.Access`. The
-  `assistant_data_access` select stays on the Data Masking card (the
-  assistant's form fills map fields to sections), and this card points
-  there.
+  OpenAI-compatible API backends, the tenant's default backend, and what
+  the assistant may read of the tenant's recorded traffic. Who may run on
+  which backend is `ReactiveProxy.Assistant.Access`. The last is the
+  tenant's own `assistant_data_access` (a masking-group field of
+  `Accounts.Tenant`, saved through `:update_masking`, which refuses it to a
+  conversation key); the rest are `TenantConfig`'s.
 
   The card shows the saved values with an **Edit** button, like the other
-  cards of the tab, and its form saves with one `TenantConfig.put/3` call
-  acting as the current user, whose policy is the authorization: a tenant
+  cards of the tab, and its form saves the data access level (when it
+  changed) and then one `TenantConfig.put/3` call, both acting as the
+  current user, whose policies are the authorization: a tenant
   admin of this tenant, or a super admin with `:super_admin_bypass`. Anyone
   else gets the card read-only. `put/3` drops the cached settings, so the
   sidebar sees the change on the next render.
@@ -41,10 +43,14 @@ defmodule ReactiveProxyWeb.TenantShow.AssistantSection do
 
   Without `:multi_user` the one user is the super admin, and Admin → System
   would hold nothing for them but the assistant's card
-  (`AdminLive.system_only_offered?/1` no longer sends them there). This card
-  therefore renders `ReactiveProxyWeb.Admin.AssistantCard` below its own
-  settings for a super admin, and leaves out the list of shared backends,
-  which the installation's card shows itself.
+  (`AdminLive.system_only_offered?/1` no longer sends them there). For a
+  super admin this section therefore renders
+  `ReactiveProxyWeb.Admin.AssistantCard` in place of its own card, passing
+  the tenant: that is then the one Assistant card, and it saves the tenant's
+  data access too (`ReactiveProxyWeb.Assistant.DataAccess`). The tenant's
+  own switch, backends and default are not shown, and `Access` ignores any
+  the tenant had stored. Without a super admin (no such Free installation)
+  the card renders with the same fields hidden.
   """
 
   use ReactiveProxyWeb, :live_component
@@ -59,6 +65,7 @@ defmodule ReactiveProxyWeb.TenantShow.AssistantSection do
   alias ReactiveProxy.ErrorMessage
   alias ReactiveProxy.Proxy.SsrfAllowlist
   alias ReactiveProxy.SystemSettings
+  alias ReactiveProxyWeb.Assistant.DataAccess
 
   @users_options [
     {"Every member", "everyone"},
@@ -96,6 +103,7 @@ defmodule ReactiveProxyWeb.TenantShow.AssistantSection do
      |> assign(:form_version, 0)
      |> assign(:tenant_id, nil)
      |> assign(:users_options, @users_options)
+     |> assign(:data_access_options, DataAccess.options())
      |> assign(:effort_options, @effort_options)
      |> assign(:reasoning_options, @reasoning_options)
      |> assign(:api_backends, TenantConfig.api_backends())}
@@ -196,8 +204,8 @@ defmodule ReactiveProxyWeb.TenantShow.AssistantSection do
 
     case field_errors(params, socket) do
       errors when errors == %{} ->
-        case TenantConfig.put(tenant_id, put_params(params, socket), user) do
-          {:ok, _settings} ->
+        case save(socket, params) do
+          {:ok, socket} ->
             Logger.info(
               "[TenantShow.AssistantSection] assistant settings of tenant #{tenant_id} saved by #{user.id}"
             )
@@ -263,7 +271,7 @@ defmodule ReactiveProxyWeb.TenantShow.AssistantSection do
       Map.new(TenantConfig.api_backends(), &{&1, Access.tenant_problem(tenant_id, &1)})
     )
     |> assign(:default_options, default_options(tenant_id, user, multi_user?))
-    |> assign_form(form_params(config), %{})
+    |> assign_form(form_params(config, socket.assigns.tenant), %{})
   end
 
   # The typed keys never reach an assign: their inputs keep what was typed
@@ -278,7 +286,7 @@ defmodule ReactiveProxyWeb.TenantShow.AssistantSection do
     |> assign(:errors, errors)
   end
 
-  defp form_params(config) do
+  defp form_params(config, tenant) do
     anthropic = Map.get(config.backends, "anthropic_api") || %{}
     openai = Map.get(config.backends, "openai_api") || %{}
 
@@ -295,6 +303,7 @@ defmodule ReactiveProxyWeb.TenantShow.AssistantSection do
       "openai_api_model" => string_value(openai["model"]),
       "openai_api_models" => Enum.join(model_values(openai["models"]), ", "),
       "openai_api_effort" => string_value(openai["effort"]),
+      "assistant_data_access" => DataAccess.value(tenant.assistant_data_access),
       "clear_anthropic_api_key" => "false",
       "clear_openai_api_key" => "false"
     }
@@ -339,6 +348,12 @@ defmodule ReactiveProxyWeb.TenantShow.AssistantSection do
     %{}
     |> put_base_url_error(params["openai_api_base_url"])
     |> put_error_if(
+      Map.has_key?(params, "assistant_data_access") and
+        DataAccess.level(params["assistant_data_access"]) == nil,
+      :assistant_data_access,
+      "is not a known choice"
+    )
+    |> put_error_if(
       Map.has_key?(params, "users") and not Map.has_key?(@users_values, params["users"]),
       :users,
       "is not a known choice"
@@ -376,9 +391,34 @@ defmodule ReactiveProxyWeb.TenantShow.AssistantSection do
   defp put_error_if(errors, true, field, message), do: Map.put(errors, field, message)
   defp put_error_if(errors, false, _field, _message), do: errors
 
-  # Every field in one call. `backends` replaces the stored map, so each
-  # backend's stored config is the base the form's fields go over. The
-  # users rule is sent only while its select is on the page.
+  # The data access level, then the assistant settings; `{:ok, socket}` with
+  # the tenant as saved, or the first error.
+  defp save(socket, params) do
+    %{tenant_id: tenant_id, current_user: user} = socket.assigns
+
+    with {:ok, socket} <- save_data_access(socket, params["assistant_data_access"]),
+         {:ok, _settings} <- TenantConfig.put(tenant_id, put_params(params, socket), user) do
+      {:ok, socket}
+    end
+  end
+
+  # The tenant's own attribute, saved before the rest when it changed
+  # (`DataAccess.save/3`).
+  defp save_data_access(socket, value) do
+    %{tenant: tenant, current_user: user} = socket.assigns
+
+    with {:ok, tenant} <- DataAccess.save(tenant, value, user),
+         do: {:ok, assign(socket, :tenant, tenant)}
+  end
+
+  # Every field on the page in one call. `backends` replaces the stored
+  # map, so each backend's stored config is the base the form's fields go
+  # over. The users rule, the tenant's own backends and its default are on
+  # the page only with `:multi_user`; without it they are left out, so the
+  # stored values stay (`Access` ignores them there).
+  defp put_params(params, %{assigns: %{multi_user?: false}}),
+    do: %{enabled: params["enabled"] == "true"}
+
   defp put_params(params, socket) do
     stored = socket.assigns.config.backends
 
@@ -539,18 +579,6 @@ defmodule ReactiveProxyWeb.TenantShow.AssistantSection do
         </p>
       <% end %>
     </div>
-    """
-  end
-
-  # The tenant's `assistant_data_access` is edited on the Data Masking card.
-  defp data_access_pointer(assigns) do
-    ~H"""
-    <p id="tenant-assistant-data-access-pointer" class="text-sm text-gray-600 dark:text-gray-300">
-      What the assistant may read of this tenant's recorded traffic is set under <a
-        href="#settings-card-masking"
-        class="text-indigo-600 dark:text-indigo-300 hover:underline"
-      >Data Masking → Assistant data access</a>.
-    </p>
     """
   end
 end

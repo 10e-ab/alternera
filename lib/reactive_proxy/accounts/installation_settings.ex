@@ -598,8 +598,10 @@ defmodule ReactiveProxy.Accounts.InstallationSettings do
       Non-secret per-backend assistant config keyed by backend id, e.g.
       %{"anthropic_api" => %{"enabled" => true, "model" => "claude-sonnet-5-5"},
       "openai_api" => %{"enabled" => false, "model" => "gpt-5", "base_url" => "https://api.openai.com/v1"},
-      "claude_code" => %{"enabled" => true}}. A backend's "shared" => true lets
-      users other than super admins run on it in every tenant.
+      "claude_code" => %{"enabled" => true, "working_dir" => "/srv/api", "extra_dirs" => []}}.
+      A backend's "shared" => true lets users other than super admins run on it
+      in every tenant. The coding agent's "working_dir" and "extra_dirs" are the
+      folders it may work in, in super admins' conversations only.
       """
     end
 

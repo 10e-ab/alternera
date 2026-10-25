@@ -18,6 +18,8 @@ defmodule ReactiveProxyWeb.AdminSystemTabAssistantTest do
 
   alias ReactiveProxy.Assistant.Availability
   alias ReactiveProxy.Assistant.Backends
+  alias ReactiveProxy.Assistant.Folders
+  alias ReactiveProxy.Assistant.TenantConfig
   alias ReactiveProxy.Licensing
   alias ReactiveProxy.SystemSettings
 
@@ -144,14 +146,61 @@ defmodule ReactiveProxyWeb.AdminSystemTabAssistantTest do
       features(%{super_admin_bypass: false, multi_user: false, assistant: true})
       tenant = create_tenant()
       create_membership(admin, tenant, "tenant_admin")
+      # The card's save fills the settings cache, which outlives the sandbox.
+      on_exit(fn -> SystemSettings.clear_assistant_cache() end)
 
       assert {:error, {:redirect, %{to: "/"}}} = live(conn, @path)
 
       {:ok, view, _html} = live(conn, "/tenants/#{tenant.id}?tenants_tab=settings")
 
-      assert has_element?(view, "#tenant-settings-assistant")
+      # One Assistant card: the installation's, with the tenant's data
+      # access in it. No tenant card, so no second switch. Like the page's
+      # other sections it shows the saved settings; Edit opens the form.
+      refute has_element?(view, "#tenant-settings-assistant")
+      refute has_element?(view, "#system-assistant-form")
+      assert has_element?(view, "#system-assistant-data-access-value", "Configuration only")
+      assert has_element?(view, "#system-assistant-backend-claude_code-summary", "Ready")
+
+      # Cancel closes the form and keeps what was saved.
+      view |> element("#system-assistant-edit") |> render_click()
       assert has_element?(view, "#system-assistant-form", "Turn on the assistant")
       refute has_element?(view, "#system-assistant-backend-claude_code-shared")
+
+      view
+      |> form("#system-assistant-form", %{"assistant" => %{"retention_days" => "abc"}})
+      |> render_change()
+
+      view |> element("#system-assistant-cancel") |> render_click()
+      refute has_element?(view, "#system-assistant-form")
+      assert has_element?(view, "#system-assistant-retention-days-value", "30 days")
+
+      view |> element("#system-assistant-edit") |> render_click()
+      refute has_element?(view, "#system-assistant-retention-days-wrap", "whole number")
+
+      assert has_element?(
+               view,
+               "#system-assistant-data-access option[value='config_only'][selected]"
+             )
+
+      # A switch the tenant had turned off before counts for nothing here.
+      {:ok, _} = TenantConfig.put(tenant.id, %{enabled: false}, admin)
+      assert ReactiveProxy.Assistant.Access.may_use?(admin, tenant.id)
+
+      view
+      |> form("#system-assistant-form", %{"assistant" => %{"assistant_data_access" => "masked"}})
+      |> render_submit()
+
+      assert Ash.get!(ReactiveProxy.Accounts.Tenant, tenant.id, authorize?: false).assistant_data_access ==
+               :masked
+
+      # Save closes the form too, and the summary shows the saved level.
+      refute has_element?(view, "#system-assistant-form")
+      assert has_element?(view, "#system-assistant-data-access-value", "Traffic, masked")
+    end
+
+    test "the System tab's own card has no data access select", %{conn: conn} do
+      {:ok, view, _html} = live(conn, @path)
+      refute has_element?(view, "#system-assistant-data-access")
     end
 
     test "with neither, /admin redirects as before", %{conn: conn} do
@@ -168,6 +217,17 @@ defmodule ReactiveProxyWeb.AdminSystemTabAssistantTest do
     end
   end
 
+  describe "on the System tab" do
+    test "the card is an open form with Save only, like the tab's other cards", %{conn: conn} do
+      {:ok, view, _html} = live(conn, @path)
+
+      assert has_element?(view, "#system-assistant-form")
+      refute has_element?(view, "#system-assistant-edit")
+      refute has_element?(view, "#system-assistant-cancel")
+      refute has_element?(view, "#system-assistant-summary")
+    end
+  end
+
   describe "sharing with tenants" do
     test "a backend's share box is saved with the card", %{conn: conn} do
       on_exit(fn -> ReactiveProxy.SystemSettings.clear_assistant_cache() end)
@@ -180,6 +240,75 @@ defmodule ReactiveProxyWeb.AdminSystemTabAssistantTest do
       assert Backends.shared?("anthropic_api")
       refute Backends.shared?("openai_api")
       assert has_element?(view, "#system-assistant-backend-anthropic_api-shared[checked]")
+    end
+  end
+
+  describe "the coding agent folders" do
+    @describetag :tmp_dir
+
+    setup do
+      on_exit(fn -> SystemSettings.clear_assistant_cache() end)
+      :ok
+    end
+
+    test "are saved with the card and read by the agent", %{conn: conn, tmp_dir: dir} do
+      extra = Path.join(dir, "extra")
+      File.mkdir_p!(extra)
+      {:ok, view, _html} = live(conn, @path)
+
+      view
+      |> form("#system-assistant-form", %{
+        "assistant" => %{
+          "claude_code_working_dir" => " #{dir} ",
+          "claude_code_extra_dirs" => extra <> "\n\n" <> extra
+        }
+      })
+      |> render_submit()
+
+      assert Folders.configured() == {dir, [extra]}
+      assert view |> element("#system-assistant-claude-working-dir") |> render() =~ dir
+    end
+
+    test "a folder that is not usable shows why and nothing is saved", %{
+      conn: conn,
+      tmp_dir: dir
+    } do
+      missing = Path.join(dir, "missing")
+      {:ok, view, _html} = live(conn, @path)
+
+      view
+      |> form("#system-assistant-form", %{
+        "assistant" => %{
+          "claude_code_working_dir" => dir,
+          "claude_code_extra_dirs" => "relative/dir\n" <> missing
+        }
+      })
+      |> render_submit()
+
+      assert has_element?(
+               view,
+               "#system-assistant-claude-extra-dirs-wrap",
+               "must be an absolute path"
+             )
+
+      assert has_element?(view, "#system-assistant-claude-extra-dirs-wrap", "does not exist")
+      assert Folders.configured() == {nil, []}
+    end
+
+    test "extra folders need a working folder", %{conn: conn, tmp_dir: dir} do
+      {:ok, view, _html} = live(conn, @path)
+
+      view
+      |> form("#system-assistant-form", %{
+        "assistant" => %{"claude_code_working_dir" => "", "claude_code_extra_dirs" => dir}
+      })
+      |> render_submit()
+
+      assert has_element?(
+               view,
+               "#system-assistant-claude-extra-dirs-wrap",
+               "need a working folder"
+             )
     end
   end
 

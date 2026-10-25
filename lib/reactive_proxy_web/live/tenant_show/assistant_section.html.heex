@@ -1,5 +1,8 @@
 <div id={@id} class="space-y-6">
+  <%!-- Without :multi_user the installation's card below is the one
+       Assistant card, with this tenant's data access in it. --%>
   <div
+    :if={not @installation_card?}
     id="tenant-settings-assistant"
     data-palette-section="Assistant"
     class="rp-card"
@@ -11,7 +14,11 @@
             Assistant <.help_link topic={:settings_assistant} />
           </h2>
           <p class="mt-1 text-sm text-gray-500 dark:text-gray-300">
-            Whether this tenant offers the assistant, to whom, and the backends it runs on.
+            {if @multi_user?,
+              do:
+                "Whether this tenant offers the assistant, to whom, and the backends it runs on.",
+              else:
+                "Whether this tenant offers the assistant, and what it may read. Its backends are set on the installation's card below."}
           </p>
         </div>
         <.reactive_action_link
@@ -85,11 +92,11 @@
           </div>
 
           <.installation_backends
-            :if={not @installation_card?}
+            :if={@multi_user?}
             shared_backends={@shared_backends}
           />
 
-          <div id="tenant-assistant-own-backends" class="space-y-3">
+          <div :if={@multi_user?} id="tenant-assistant-own-backends" class="space-y-3">
             <h3 class="text-sm font-semibold text-gray-900 dark:text-white">
               This tenant's own API backends
             </h3>
@@ -225,7 +232,7 @@
             </div>
           </div>
 
-          <div class="max-w-sm">
+          <div :if={@multi_user?} class="max-w-sm">
             <.input
               id="tenant-assistant-default-backend"
               type="select"
@@ -240,12 +247,25 @@
             </p>
           </div>
 
-          <.data_access_pointer />
+          <div id="tenant-assistant-data-access-wrap">
+            <.input
+              id="tenant-assistant-data-access"
+              type="select"
+              field={@form[:assistant_data_access]}
+              label="What it may read of recorded traffic"
+              options={@data_access_options}
+            />
+            <p class="mt-1 text-xs text-gray-500 dark:text-gray-300">
+              Configuration only: pipelines, tests and settings, no traffic. Traffic, masked:
+              traffic with masked values kept masked. Traffic, unmasked: traffic as the asking
+              user may see it. Whatever it reads goes to the model provider of the conversation's
+              backend.
+            </p>
+          </div>
 
-          <div class="flex gap-2" data-palette-section="Actions">
-            <.reactive_button type="submit" id="tenant-assistant-save">
-              Save
-            </.reactive_button>
+          <%!-- Where the tab's other forms put them: bottom right, Cancel
+               first (reactive_inline_form's actions). --%>
+          <div class="flex justify-end space-x-3" data-palette-section="Actions">
             <.reactive_button
               type="button"
               id="tenant-assistant-cancel"
@@ -254,6 +274,9 @@
               phx-target={@myself}
             >
               Cancel
+            </.reactive_button>
+            <.reactive_button type="submit" id="tenant-assistant-save">
+              Save
             </.reactive_button>
           </div>
         </.form>
@@ -285,19 +308,24 @@
                 <% end %>
               </span>
             </:item>
-            <:item label="Default backend">
+            <:item :if={@multi_user?} label="Default backend">
               <span id="tenant-assistant-default-backend-value">
                 {default_label(@config.default_backend)}
+              </span>
+            </:item>
+            <:item label="What it may read of recorded traffic">
+              <span id="tenant-assistant-data-access-value">
+                {DataAccess.label(@tenant.assistant_data_access)}
               </span>
             </:item>
           </.reactive_detail_list>
 
           <.installation_backends
-            :if={not @installation_card?}
+            :if={@multi_user?}
             shared_backends={@shared_backends}
           />
 
-          <div id="tenant-assistant-own-backends" class="space-y-2">
+          <div :if={@multi_user?} id="tenant-assistant-own-backends" class="space-y-2">
             <h3 class="text-sm font-semibold text-gray-900 dark:text-white">
               This tenant's own API backends
             </h3>
@@ -343,8 +371,6 @@
               </li>
             </ul>
           </div>
-
-          <.data_access_pointer />
         </div>
       <% end %>
     </div>
@@ -356,5 +382,6 @@
     id="tenant-installation-assistant"
     current_user={@current_user}
     multi_user?={false}
+    tenant={@tenant}
   />
 </div>

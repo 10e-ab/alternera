@@ -37,7 +37,8 @@ defmodule ReactiveProxyWeb.Admin.AssistantCard do
   ## The API keys
 
   Never in an assign: each input sits in a `phx-update="ignore"` wrapper
-  whose id carries `@assistant_form_version` (bumped by a save), a blank
+  whose id carries `@assistant_form_version` (bumped by a save and by
+  **Cancel**), a blank
   key keeps the stored one, and **Remove the stored key** is the only way
   to clear it. A key set by the environment (`ASSISTANT_ANTHROPIC_API_KEY`,
   `ASSISTANT_OPENAI_API_KEY`) wins over a stored one, and the card says so
@@ -51,12 +52,16 @@ defmodule ReactiveProxyWeb.Admin.AssistantCard do
 
   import ReactiveProxyWeb.NotificationHelpers
 
+  import ReactiveProxyWeb.ReactiveActionLink
+
   require Logger
 
   alias ReactiveProxy.Assistant.Availability
   alias ReactiveProxy.Assistant.Backends
+  alias ReactiveProxy.Assistant.Folders
   alias ReactiveProxy.ErrorMessage
   alias ReactiveProxy.SystemSettings
+  alias ReactiveProxyWeb.Assistant.DataAccess
 
   # The installation's default reasoning level per API backend: the levels
   # the sidebar offers per conversation (`Backends.efforts/1`), after "the
@@ -91,6 +96,13 @@ defmodule ReactiveProxyWeb.Admin.AssistantCard do
       |> assign(:id, assigns.id)
       |> assign(:current_user, assigns.current_user)
       |> assign(:multi_user?, Map.get(assigns, :multi_user?, true))
+      # The Free edition's tenant page passes its tenant: this card is then
+      # the one Assistant card and holds that tenant's data access too.
+      |> assign(:tenant, Map.get(assigns, :tenant))
+      # On the tenant page the card works like the page's other sections: a
+      # read view, Edit, and a form that Save and Cancel close. On Admin →
+      # System it is an always-open form, like that tab's other cards.
+      |> assign(:collapsible?, Map.has_key?(assigns, :tenant))
 
     socket =
       if socket.assigns.initialized do
@@ -98,6 +110,7 @@ defmodule ReactiveProxyWeb.Admin.AssistantCard do
       else
         socket
         |> assign(:initialized, true)
+        |> assign(:editing?, not socket.assigns.collapsible?)
         |> load_assistant()
       end
 
@@ -166,6 +179,21 @@ defmodule ReactiveProxyWeb.Admin.AssistantCard do
      )}
   end
 
+  # Puts back the saved settings: the form, its errors, and the key inputs,
+  # which keep what was typed themselves until the version bump replaces
+  # them.
+  def handle_event("edit_assistant", _params, socket) do
+    {:noreply, socket |> load_assistant() |> assign(:editing?, true)}
+  end
+
+  def handle_event("cancel_assistant", _params, socket) do
+    {:noreply,
+     socket
+     |> load_assistant()
+     |> update(:assistant_form_version, &(&1 + 1))
+     |> assign(:editing?, not socket.assigns.collapsible?)}
+  end
+
   def handle_event("save_assistant", %{"assistant" => params}, socket) do
     user_id = socket.assigns.current_user.id
 
@@ -179,8 +207,8 @@ defmodule ReactiveProxyWeb.Admin.AssistantCard do
       errors when errors == %{} ->
         path_changed? = executable_changed?(params)
 
-        case SystemSettings.put_assistant(put_assistant_params(params)) do
-          {:ok, _settings} ->
+        case save(socket, params) do
+          {:ok, socket} ->
             Logger.info("[Admin.AssistantCard] assistant settings saved by #{user_id}")
 
             if path_changed? do
@@ -196,6 +224,7 @@ defmodule ReactiveProxyWeb.Admin.AssistantCard do
              socket
              |> load_assistant()
              |> update(:assistant_form_version, &(&1 + 1))
+             |> assign(:editing?, not socket.assigns.collapsible?)
              |> notify_success("Assistant settings saved")}
 
           {:error, error} ->
@@ -219,6 +248,23 @@ defmodule ReactiveProxyWeb.Admin.AssistantCard do
          |> assign_assistant_form(params, errors)
          |> notify_error("Assistant settings were not saved — check the marked fields")}
     end
+  end
+
+  # The tenant's data access (Free edition only), then the installation's
+  # settings; `{:ok, socket}` with the tenant as saved, or the first error.
+  defp save(socket, params) do
+    with {:ok, socket} <- save_data_access(socket, params["assistant_data_access"]),
+         {:ok, _settings} <- SystemSettings.put_assistant(put_assistant_params(params)) do
+      {:ok, socket}
+    end
+  end
+
+  defp save_data_access(%{assigns: %{tenant: nil}} = socket, _value), do: {:ok, socket}
+
+  defp save_data_access(socket, value) do
+    with {:ok, tenant} <-
+           DataAccess.save(socket.assigns.tenant, value, socket.assigns.current_user),
+         do: {:ok, assign(socket, :tenant, tenant)}
   end
 
   defp load_assistant(socket) do
@@ -251,9 +297,14 @@ defmodule ReactiveProxyWeb.Admin.AssistantCard do
       Map.merge(shared, %{
         "enabled" => to_string(saved.enabled),
         "retention_days" => to_string(saved.retention_days),
+        "assistant_data_access" =>
+          DataAccess.value(socket.assigns.tenant && socket.assigns.tenant.assistant_data_access),
         "default_backend" => saved.default_backend,
         "claude_code_enabled" => to_string(Backends.enabled?("claude_code")),
         "claude_code_executable" => string_value(claude["executable"]),
+        "claude_code_working_dir" => string_value(claude["working_dir"]),
+        "claude_code_extra_dirs" =>
+          claude["extra_dirs"] |> List.wrap() |> Enum.filter(&is_binary/1) |> Enum.join("\n"),
         "claude_code_models" => Enum.join(Backends.models("claude_code"), ", "),
         "anthropic_api_models" => Enum.join(Backends.models("anthropic_api"), ", "),
         "openai_api_models" => Enum.join(Backends.models("openai_api"), ", "),
@@ -292,6 +343,13 @@ defmodule ReactiveProxyWeb.Admin.AssistantCard do
       not valid_base_url?(params["openai_api_base_url"]),
       :openai_api_base_url,
       "must be an http:// or https:// address"
+    )
+    |> put_folder_errors(params)
+    |> put_error_if(
+      Map.has_key?(params, "assistant_data_access") and
+        DataAccess.level(params["assistant_data_access"]) == nil,
+      :assistant_data_access,
+      "is not a known choice"
     )
     |> put_error_if(
       not valid_executable_path?(params["claude_code_executable"]),
@@ -420,13 +478,52 @@ defmodule ReactiveProxyWeb.Admin.AssistantCard do
     end
   end
 
+  # The working folder and extra folders as the form has them, tidied.
+  defp folders(params) do
+    Folders.normalize(
+      {params["claude_code_working_dir"],
+       String.split(params["claude_code_extra_dirs"] || "", ["\r\n", "\n"])}
+    )
+  end
+
+  # Each folder must be usable on this machine; the messages name the path,
+  # so the form shows which of several extra folders is wrong. Extra folders
+  # without a working folder are refused: they are added to it.
+  defp put_folder_errors(errors, params) do
+    {working_dir, extra_dirs} = folders(params)
+
+    errors
+    |> put_folder_error(:claude_code_working_dir, List.wrap(working_dir))
+    |> put_folder_error(:claude_code_extra_dirs, extra_dirs)
+    |> put_error_if(
+      working_dir == nil and extra_dirs != [],
+      :claude_code_extra_dirs,
+      "need a working folder above"
+    )
+  end
+
+  defp put_folder_error(errors, field, paths) do
+    case for(path <- paths, problem = Folders.problem(path), do: "#{path}: #{problem}") do
+      [] ->
+        errors
+
+      messages ->
+        Logger.warning("[Admin.AssistantCard] refused folders for #{field}: #{inspect(messages)}")
+        Map.put_new(errors, field, Enum.join(messages, "; "))
+    end
+  end
+
   # The path is left as stored when the field was not sent (the
   # configuration's path is in force and the field is disabled).
   defp claude_code_config(params) do
+    {working_dir, extra_dirs} = folders(params)
+
     config =
       shared_config(params, "claude_code", %{
         "enabled" => params["claude_code_enabled"] == "true",
-        "models" => model_list(params["claude_code_models"])
+        "models" => model_list(params["claude_code_models"]),
+        "working_dir" => working_dir,
+        "extra_dirs" => extra_dirs
       })
 
     case Map.fetch(params, "claude_code_executable") do
@@ -602,6 +699,10 @@ defmodule ReactiveProxyWeb.Admin.AssistantCard do
     </div>
     """
   end
+
+  # The read view's status pills (the tenant page only).
+  defp backend_status_color(nil), do: "green"
+  defp backend_status_color(_problem), do: "gray"
 
   defp backend_status_text(:disabled), do: "Switched off"
   defp backend_status_text(:not_found), do: "Not found on this machine"

@@ -6,7 +6,8 @@ defmodule ReactiveProxy.Assistant.Access do
 
     * **The installation** (`installation_on?/0`): the `:assistant` licensing
       gate and the switch on Admin → System.
-    * **The tenant** (`may_use?/2`): its switch, and its `users` rule
+    * **The tenant** (`may_use?/2`): its switch (with `:multi_user` only; the
+      Free edition has the installation's alone), and its `users` rule
       (`ReactiveProxy.Assistant.TenantConfig`) against the user's enabled
       membership — `:everyone`, `:tenant_admins`, or `:chosen` (tenant
       admins and the members with `assistant_allowed`). A super admin always
@@ -14,7 +15,9 @@ defmodule ReactiveProxy.Assistant.Access do
       tenant's switch still applies to them.
     * **A backend** (`source/3`): where the conversation's model comes from.
       An API backend the tenant switched on with its own key (and, for the
-      OpenAI-compatible one, a model) is the tenant's (`:tenant`). Otherwise
+      OpenAI-compatible one, a model) is the tenant's (`:tenant`), with
+      `:multi_user` only: without it the one user sets the backends on the
+      installation's card, and a tenant's stored ones are ignored. Otherwise
       a backend usable on the installation (`Assistant.Backends.usable?/1`)
       is offered to a super admin, and to everyone else only while the
       installation shares it with tenants (`Backends.shared?/1`)
@@ -117,7 +120,9 @@ defmodule ReactiveProxy.Assistant.Access do
   @spec problem(map(), String.t() | nil, String.t()) :: problem() | nil
   def problem(user, tenant_id, id) do
     config = TenantConfig.get(tenant_id)
-    tenant_problem = Backends.kind(id) == :api && tenant_problem_in(config, id)
+
+    tenant_problem =
+      tenant_backends?() and Backends.kind(id) == :api and tenant_problem_in(config, id)
 
     cond do
       source_in(user, config, id) != nil -> nil
@@ -147,7 +152,7 @@ defmodule ReactiveProxy.Assistant.Access do
     Enum.find(
       [
         Map.get(user, :assistant_backend),
-        config.default_backend,
+        tenant_backends?() && config.default_backend,
         SystemSettings.assistant().default_backend
       ],
       &(&1 in usable)
@@ -158,7 +163,9 @@ defmodule ReactiveProxy.Assistant.Access do
 
   defp may_use_in(%{id: user_id} = user, tenant_id, config) do
     cond do
-      not config.enabled -> false
+      # Without `:multi_user` the installation's switch is the only one:
+      # the tenant's is not shown there.
+      tenant_backends?() and not config.enabled -> false
       super_admin?(user) -> true
       true -> rule_allows?(config.users, standing(user_id, tenant_id))
     end
@@ -169,9 +176,14 @@ defmodule ReactiveProxy.Assistant.Access do
 
   defp source_in(user, config, id) do
     cond do
-      Backends.kind(id) == :api and tenant_problem_in(config, id) == nil -> :tenant
-      Backends.usable?(id) and (super_admin?(user) or Backends.shared?(id)) -> :installation
-      true -> nil
+      tenant_backends?() and Backends.kind(id) == :api and tenant_problem_in(config, id) == nil ->
+        :tenant
+
+      Backends.usable?(id) and (super_admin?(user) or Backends.shared?(id)) ->
+        :installation
+
+      true ->
+        nil
     end
   end
 
@@ -230,6 +242,11 @@ defmodule ReactiveProxy.Assistant.Access do
   defp rule_allows?(_users, _standing), do: false
 
   defp super_admin?(user), do: Map.get(user, :is_super_admin) == true
+
+  # A tenant's own switch, backends and default backend count only with
+  # `:multi_user`. Without it the one user is the super admin, whose one
+  # Assistant card is the installation's.
+  defp tenant_backends?, do: ReactiveProxy.Licensing.feature_enabled?(:multi_user)
 
   # The user's enabled membership in the tenant (`role`, `assistant_allowed`),
   # or nil; cached, see the moduledoc. A read error is logged, answers nil and

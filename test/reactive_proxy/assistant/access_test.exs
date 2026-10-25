@@ -300,6 +300,31 @@ defmodule ReactiveProxy.Assistant.AccessTest do
 
       assert Access.offered?(admin, tenant.id)
     end
+
+    test "a tenant's own backends and default count for nothing there", %{
+      tenant: tenant,
+      admin: admin,
+      owner: owner
+    } do
+      put!(
+        tenant,
+        %{
+          backends: %{"anthropic_api" => %{"enabled" => true}},
+          anthropic_api_key: "sk-tenant",
+          default_backend: "anthropic_api"
+        },
+        owner
+      )
+
+      assert Access.source(admin, tenant.id, "anthropic_api") == :tenant
+
+      Licensing.put_test_override(:pro, false)
+      Licensing.put_test_override(:features, %{multi_user: false})
+
+      assert Access.source(admin, tenant.id, "anthropic_api") == nil
+      assert Access.usable(admin, tenant.id) == ["claude_code"]
+      assert Access.for_user(admin, tenant.id) == "claude_code"
+    end
   end
 
   describe "the assistant itself" do

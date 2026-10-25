@@ -189,10 +189,13 @@ with `scripts/assistant_spike.sh`:
   developer of the proxy usually has with their own unnarrowed key.
 * `--tools ""` with no working folder (no built-in tools at all), else
   `--tools default` plus `--add-dir` per extra folder, with the folder as
-  the working directory. The folders are the user's own settings and
-  count only for a super admin: they give the agent file and command tools
-  on the proxy's machine, so `ConversationServer` ignores them for anyone
-  else (and their settings page does not offer them). With no folder the
+  the working directory. The folders are the installation's
+  (`Assistant.Folders`, `backends["claude_code"]` keys `working_dir` and
+  `extra_dirs`), set and checked on the installation's Assistant card, and
+  count only in a super admin's conversations: they give the agent file and
+  command tools on the proxy's machine, so `ConversationServer` passes none
+  for anyone else. They were a user setting until migration
+  `20261025125901`, which carried the oldest super admin's over. With no folder the
   agent runs in `<assistant_dir>/scratch`, empty. `Turn` checks the folder is there
   right before it opens the port and otherwise fails the turn
   (`{:spawn_failed, {:no_working_dir, cwd}}`): a `cd` into a folder that

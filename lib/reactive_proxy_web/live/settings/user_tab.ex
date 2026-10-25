@@ -12,14 +12,10 @@ defmodule ReactiveProxyWeb.Settings.UserTab do
   New conversations start on it (`Access.for_user/2`); a conversation keeps
   the backend it started on.
 
-  A super admin's card also holds the folder the coding agent works in and
-  extra folders it may read and, with the user's approval, edit: they give
-  the agent file and command tools on the proxy's machine, so nobody else
-  is offered them (and `ConversationServer` ignores them for anyone else).
-  Saved through the user's own `:update_assistant_preferences` action, which
-  checks each folder on the proxy's machine; a refused folder is shown under
-  its field. While the chosen or effective backend is an API backend the
-  card notes that the folders apply to the coding agent only.
+  Saved through the user's own `:update_assistant_preferences` action. The
+  folders the coding agent works in are the installation's
+  (`ReactiveProxy.Assistant.Folders`, on the installation's Assistant card),
+  not a user's.
   """
   use ReactiveProxyWeb, :live_component
   require Logger
@@ -61,7 +57,6 @@ defmodule ReactiveProxyWeb.Settings.UserTab do
       |> assign(:timezone_options, TimezoneHelpers.get_timezone_options())
       |> assign(:saved, false)
       |> assign(:assistant_card?, assistant_card?(current_user))
-      |> assign(:assistant_folders?, current_user.is_super_admin == true)
       |> assign_assistant_form(assistant_params(current_user), %{})
     end
   end
@@ -71,8 +66,6 @@ defmodule ReactiveProxyWeb.Settings.UserTab do
 
   defp assistant_params(user) do
     %{
-      "working_dir" => user.assistant_working_dir || "",
-      "extra_dirs" => Enum.join(user.assistant_extra_dirs || [], "\n"),
       "backend" => user.assistant_backend || ""
     }
   end
@@ -94,43 +87,20 @@ defmodule ReactiveProxyWeb.Settings.UserTab do
       Enum.map(usable, &{Backends.label(&1), &1}) ++ stale
   end
 
-  # The backend a new conversation would get with the form's choice.
-  defp effective_backend(user, params) do
-    Access.for_user(
-      %{user | assistant_backend: blank_to_nil(params["backend"])},
-      user.current_tenant_id
-    )
-  end
-
   defp blank_to_nil(value) when value in [nil, ""], do: nil
   defp blank_to_nil(value), do: value
 
   defp assign_assistant_form(socket, params, errors) do
-    effective = effective_backend(socket.assigns.current_user, params)
-
     socket
     |> assign(:assistant_form, to_form(params, as: :assistant))
     |> assign(:assistant_errors, errors)
     |> assign(:assistant_backend_options, backend_options(socket.assigns.current_user))
-    |> assign(:assistant_api_backend?, effective != nil and Backends.kind(effective) == :api)
   end
 
-  defp split_lines(value) when is_binary(value) do
-    value
-    |> String.split(["\r\n", "\n"])
-    |> Enum.map(&String.trim/1)
-    |> Enum.reject(&(&1 == ""))
-  end
-
-  defp split_lines(_value), do: []
-
-  # The folder validation names the field; several messages for the extra
-  # folders are joined.
+  # The backend validation names the field.
   defp assistant_errors(%Ash.Error.Invalid{errors: errors}) do
     errors
     |> Enum.flat_map(fn
-      %{field: :assistant_working_dir, message: message} -> [{:working_dir, message}]
-      %{field: :assistant_extra_dirs, message: message} -> [{:extra_dirs, message}]
       %{field: :assistant_backend, message: message} -> [{:backend, message}]
       _ -> []
     end)
@@ -149,16 +119,7 @@ defmodule ReactiveProxyWeb.Settings.UserTab do
     current_user = socket.assigns.current_user
 
     if assistant_card?(current_user) do
-      attrs =
-        if current_user.is_super_admin do
-          %{
-            assistant_working_dir: params["working_dir"],
-            assistant_extra_dirs: split_lines(params["extra_dirs"]),
-            assistant_backend: blank_to_nil(params["backend"])
-          }
-        else
-          %{assistant_backend: blank_to_nil(params["backend"])}
-        end
+      attrs = %{assistant_backend: blank_to_nil(params["backend"])}
 
       case Ash.update(current_user, attrs,
              action: :update_assistant_preferences,

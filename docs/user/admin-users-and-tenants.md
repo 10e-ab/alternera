@@ -503,7 +503,8 @@ Panel. With more than one user, its **System settings** button, shown to
 super admins, opens the System tab, which is then the only tab of the
 Admin Panel they see. On an installation with a single user there is no
 such button: the installation's **Assistant** card is on the tenant's
-Configuration tab, below the tenant's own Assistant card.
+Configuration tab instead, as its one Assistant card, with the tenant's
+**What it may read of recorded traffic** in it.
 
 ### Email [pro]
 
@@ -731,7 +732,13 @@ and a shared API backend spends the installation's key.
   again** looks for the program again without restarting the proxy, after
   installing or signing in to it. When the proxy's configuration sets the
   path (`assistant_executable`), the field shows that path and cannot be
-  changed here.
+  changed here. **Works in** names a folder on this machine the agent may
+  work in, and **Extra folders** more folders added to it, one absolute
+  path per line; each must exist and be readable by the proxy's
+  operating-system user, and the card names the one that is not. They give
+  the agent file and command tools, every write and command waiting for an
+  answer in the sidebar, and are used in super admins' conversations only.
+  See [files and commands](assistant.md#files-and-commands).
 - **Anthropic API** takes a model (`claude-opus-5-5` when blank), an
   default **Effort** (blank leaves the model's default) and an API key.
 - **OpenAI-compatible API** takes a base URL (`https://api.openai.com/v1`
