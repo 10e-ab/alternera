@@ -174,10 +174,13 @@ defmodule ReactiveProxyWeb.PipelinesLive.ActivityLinks do
         <% end %>
       </div>
 
+      <%!-- A flex row centres the text, the icons and the padded refresh
+            button on one axis; the info icon and the button wrap together. --%>
       <div
         :if={@last_match}
         id={"#{@dom_id}-last-match"}
         title="Based on recorded pipeline executions"
+        class="flex flex-wrap items-center gap-x-1"
       >
         <%= case @last_match do %>
           <% {:ok, match} -> %>
@@ -211,22 +214,24 @@ defmodule ReactiveProxyWeb.PipelinesLive.ActivityLinks do
           <% :error -> %>
             <span id={"#{@dom_id}-last-match-error"}>Last match could not be read</span>
         <% end %>
-        <.icon
-          name="hero-information-circle"
-          class="w-3.5 h-3.5 ml-0.5 align-text-bottom text-gray-400 dark:text-gray-500"
-        />
-        <button
-          :if={@refresh_target}
-          type="button"
-          id="pipeline-last-match-refresh"
-          phx-click="refresh_last_match"
-          phx-target={@refresh_target}
-          title="Look up the last match again"
-          aria-label="Look up the last match again"
-          class="ml-1 inline-flex items-center p-0.5 align-text-bottom rounded text-gray-500 hover:text-gray-700 hover:bg-gray-100 dark:text-gray-400 dark:hover:text-gray-200 dark:hover:bg-gray-700"
-        >
-          <.icon name="hero-arrow-path" class="w-3.5 h-3.5" />
-        </button>
+        <span class="inline-flex items-center gap-1">
+          <.icon
+            name="hero-information-circle"
+            class="w-3.5 h-3.5 text-gray-400 dark:text-gray-500"
+          />
+          <button
+            :if={@refresh_target}
+            type="button"
+            id="pipeline-last-match-refresh"
+            phx-click="refresh_last_match"
+            phx-target={@refresh_target}
+            title="Look up the last match again"
+            aria-label="Look up the last match again"
+            class="inline-flex items-center p-0.5 rounded text-gray-500 hover:text-gray-700 hover:bg-gray-100 dark:text-gray-400 dark:hover:text-gray-200 dark:hover:bg-gray-700"
+          >
+            <.icon name="hero-arrow-path" class="w-3.5 h-3.5" />
+          </button>
+        </span>
       </div>
     </div>
     """
