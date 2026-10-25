@@ -94,7 +94,6 @@ function refresh(stack, entry) {
 // The bigger of two `reactive_modal` sizes.
 export const bigger = (a, b) => (sizeRank(a) >= sizeRank(b) ? a : b);
 
-// A new stack, started by a modal opened from a page.
 // The `reactive_modal` sizes, smallest first ("md" is the default).
 export const SIZES = ["sm", "md", "lg", "xl", "2xl", "3xl", "4xl", "full"];
 
@@ -122,6 +121,7 @@ export function frameSize(stack) {
 // until it ends.
 export const stacked = (stack) => stack.entries.length > 1 || stack.frame !== null;
 
+// A new stack, started by a modal opened from a page.
 export function start(base, entry) {
   return { ...emptyStack(), base, entries: [entry], current: entry.key };
 }
@@ -348,4 +348,20 @@ export function servedBy(routes, url, origin = "http://localhost") {
         )
       );
     });
+}
+
+// `url` as a path on `origin` (path, query and fragment), or null for
+// anything else. The stack's URLs come back from sessionStorage, which only
+// this origin's scripts write, but the hook goes to none that is not this
+// origin's own page.
+export function sameOriginPath(url, origin = "http://localhost") {
+  if (typeof url !== "string" || !url.startsWith("/") || url.startsWith("//")) return null;
+
+  try {
+    const parsed = new URL(url, origin);
+    if (parsed.origin !== new URL(origin).origin) return null;
+    return parsed.pathname + parsed.search + parsed.hash;
+  } catch (_e) {
+    return null;
+  }
 }

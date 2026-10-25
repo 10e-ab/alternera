@@ -181,7 +181,8 @@ function applyFrame(stack) {
 // (its routes are the strip's `data-stack-patch`; two pipeline editors are
 // both PipelinesLive.Index's), so the page behind stays mounted and only
 // the modal's content changes; a live navigation otherwise.
-function navigate(hook, url) {
+function navigate(hook, to) {
+  const url = Stack.sameOriginPath(to, window.location.origin);
   if (!url) return;
   try {
     if (Stack.servedBy(hook.el.dataset.stackPatch, url, window.location.origin)) {
@@ -218,7 +219,9 @@ function settle(loadStartedAt) {
     return;
   }
 
-  const { stack, navigate: url } = Stack.settledWithoutModal(load(), Date.now(), currentUrl());
+  const settled = Stack.settledWithoutModal(load(), Date.now(), currentUrl());
+  const stack = settled.stack;
+  const url = settled.navigate && Stack.sameOriginPath(settled.navigate, window.location.origin);
   save(stack);
   if (stack.entries.length === 0) delete document.documentElement.dataset[FRAME_ATTR];
 

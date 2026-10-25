@@ -258,3 +258,12 @@ test("a patched switch and a patched close keep the stack in order", () => {
   assert.equal(s.current, A.key);
   assert.equal(s.popTarget, null);
 });
+
+test("sameOriginPath keeps this origin's paths and refuses anything else", () => {
+  const o = "http://localhost:4000";
+  assert.equal(S.sameOriginPath("/pipelines?a=1#x", o), "/pipelines?a=1#x");
+  assert.equal(S.sameOriginPath("https://evil.example/x", o), null);
+  assert.equal(S.sameOriginPath("//evil.example/x", o), null);
+  assert.equal(S.sameOriginPath("javascript:alert(1)", o), null);
+  assert.equal(S.sameOriginPath(null, o), null);
+});
