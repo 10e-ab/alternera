@@ -443,7 +443,6 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   alias ReactiveProxyWeb.Components.ConditionEditor
   alias ReactiveProxyWeb.Components.EnabledSwitch
   alias ReactiveProxyWeb.Components.HostPatternField
-  alias ReactiveProxyWeb.Components.PipelineExecutionComponents
   alias ReactiveProxyWeb.Components.ProxyUserCondition
   alias ReactiveProxyWeb.Components.ReactiveDetailsView
   alias ReactiveProxyWeb.EditingFeedback
@@ -452,13 +451,12 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   alias ReactiveProxyWeb.PipelinesLive.EditingInside
   alias ReactiveProxyWeb.PipelinesLive.EditingPanels
   alias ReactiveProxyWeb.PipelinesLive.EditingPresence
-  alias ReactiveProxyWeb.PipelinesLive.Editor.StepBodies
+  alias ReactiveProxyWeb.PipelinesLive.Editor.NodeCard
   alias ReactiveProxyWeb.PipelinesLive.Editor.StepFields
   alias ReactiveProxyWeb.PipelinesLive.EditorSync
   alias ReactiveProxyWeb.PipelinesLive.EditorTree
   alias ReactiveProxyWeb.PipelinesLive.LastMatch
   alias ReactiveProxyWeb.PipelinesLive.NameHints
-  alias ReactiveProxyWeb.PipelinesLive.Plugins.LocationPicker
   alias ReactiveProxyWeb.PipelinesLive.Plugins.RequestEditor
   alias ReactiveProxyWeb.PipelinesLive.PreviewPanel
   alias ReactiveProxyWeb.PipelineWriteAccess
@@ -1614,12 +1612,6 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   defp node_parts(%{kind: :choice, branches: branches}), do: branches
   defp node_parts(%{kind: :try, catches: catches}), do: catches
   defp node_parts(_step), do: []
-
-  # The save's refusals and the session's live check, per node: the card's
-  # error box shows both.
-  defp node_errors(step_errors, session_errors) do
-    Map.merge(session_errors, step_errors, fn _key, live, saved -> Enum.uniq(saved ++ live) end)
-  end
 
   # ── where this client is ────────────────────────────────────────────────
   #
@@ -7184,15 +7176,17 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   # there, and no drop.
   defp pivot_lists(sections), do: EditorTree.pivot_lists(sections)
 
-  # On a folded section's or container card's header: chips of the others
-  # inside it (`EditingInside.clients_inside/3`) and the note of what one
-  # of them just did there. One line of a fixed height that cuts off what
-  # does not fit, so the header keeps its size.
+  @doc """
+  On a folded section's or container card's header: chips of the others
+  inside it (`EditingInside.clients_inside/3`) and the note of what one
+  of them just did there. One line of a fixed height that cuts off what
+  does not fit, so the header keeps its size.
+  """
   attr :dom, :string, required: true
   attr :region, :any, required: true
   attr :ctx, :map, required: true
 
-  defp folded_signals(assigns) do
+  def folded_signals(assigns) do
     assigns =
       assign(
         assigns,
@@ -7254,7 +7248,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
         phx-target={@ctx.myself}
         class="space-y-3 min-h-2"
       >
-        <.node_card
+        <NodeCard.node_card
           :for={{node, index} <- Enum.with_index(@nodes)}
           node={node}
           index={index}
@@ -7398,450 +7392,6 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
         &(not pivot_plugin?(&1) and Plugins.allowed_in?(&1, plugin_side(side)))
       )
 
-  # Whether a node is the pivot or the Try or cache around it.
-  defp pinned?(node, ctx) do
-    node.key == ctx.pivot_key or (ctx.pivot_try != nil and node.key == ctx.pivot_try.key) or
-      (ctx.pivot_cache != nil and node.key == ctx.pivot_cache.key)
-  end
-
-  # One node's card: a plugin step, a choice or a try.
-  attr :node, :map, required: true
-  attr :index, :integer, required: true
-  attr :last?, :boolean, required: true
-  attr :section, :string, required: true
-  attr :ctx, :map, required: true
-
-  defp node_card(assigns) do
-    %{node: node, ctx: ctx} = assigns
-    info = Map.get(ctx.info, node.key, %{id: nil, path: node.key})
-
-    error? =
-      Map.has_key?(ctx.step_errors, node.key) or Map.has_key?(ctx.field_errors, node.key) or
-        Map.has_key?(ctx.live_errors, node.key)
-
-    assigns =
-      assigns
-      |> assign(:path, info.path)
-      |> assign(:dom, "pipeline-step-" <> EditorTree.dom(info.path))
-      |> assign(:effective_id, info.id)
-      |> assign(:error?, error?)
-      |> assign(:collapsed?, Map.get(node, :collapsed, false) and not error?)
-      |> assign(:enabled?, EditorTree.enabled?(node))
-      # The pivot and the Try and cache around it stay where they are: no
-      # drag handle, no move up or down.
-      |> assign(:pinned?, pinned?(node, ctx))
-      |> assign(
-        :accent,
-        EditingPresence.node_accent(ctx.collab, Map.get(node, :doc_id), ring: not error?)
-      )
-
-    ~H"""
-    <div
-      id={@dom}
-      data-pipeline-step
-      data-node-item
-      data-node-key={@node.key}
-      data-editing-node={Map.get(@node, :doc_id)}
-      data-node-kind={@node.kind}
-      data-plugin={Map.get(@node, :plugin)}
-      data-path={@path}
-      data-disabled={not @enabled? && "true"}
-      data-collapsed={@collapsed? && "true"}
-      data-error={@error? && "true"}
-      class={
-        [
-          "p-3 border rounded-md",
-          cond do
-            @error? ->
-              "border-red-400 ring-1 ring-red-400 bg-red-50/40 dark:border-red-500 dark:ring-red-500 dark:bg-red-900/10"
-
-            not @enabled? ->
-              "border-dashed border-gray-300 dark:border-gray-600 bg-gray-50 dark:bg-gray-900 opacity-70"
-
-            @node.kind == :step ->
-              "border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800"
-
-            true ->
-              "border-indigo-200 dark:border-indigo-800 bg-indigo-50/30 dark:bg-indigo-900/10"
-          end,
-          # Someone else is in this step: a left border and a ring in their
-          # colour (an error keeps its red ring, the border still shows who).
-          @accent
-        ]
-      }
-      data-editing-others={@accent && "true"}
-    >
-      <div class={["flex items-center justify-between gap-2", not @collapsed? && "mb-2"]}>
-        <span class="flex min-w-0 flex-1 items-center gap-2 text-sm font-medium text-gray-800 dark:text-gray-200">
-          <span
-            :if={not @pinned?}
-            class="node-drag-handle cursor-move text-gray-400 hover:text-gray-700 dark:hover:text-gray-200"
-            title="Drag to move"
-            aria-hidden="true"
-          >
-            <.icon name="hero-bars-3" class="w-3.5 h-3.5" />
-          </span>
-          <button
-            type="button"
-            id={"#{@dom}-collapse"}
-            phx-click="toggle_step_collapsed"
-            phx-value-key={@node.key}
-            phx-target={@ctx.myself}
-            aria-controls={"#{@dom}-card-body"}
-            aria-expanded={to_string(not @collapsed?)}
-            aria-label={"#{@effective_id || "Step"} details"}
-            title={if @collapsed?, do: "Expand this step", else: "Collapse this step"}
-            class="p-0.5 -ml-0.5 text-gray-500 hover:text-gray-800 dark:text-gray-300 dark:hover:text-white"
-          >
-            <.disclosure_chevron open={not @collapsed?} size={:sm} />
-          </button>
-          <%!-- The title takes the header's free width and toggles the
-               card like the chevron (a sibling of it, so a chevron click
-               fires once), as the section headers do. It keeps its own
-               width (`flex-[1_1_auto]`): the presence chips after it give
-               way first (`EditingPresence.chips/1`), so a narrow header
-               still shows the step's number, id and plugin. --%>
-          <span
-            id={"#{@dom}-title"}
-            phx-click="toggle_step_collapsed"
-            phx-value-key={@node.key}
-            phx-target={@ctx.myself}
-            class="min-w-[4rem] flex-[1_1_auto] truncate rounded px-1 -mx-1 py-0.5 cursor-pointer select-none hover:bg-gray-100 dark:hover:bg-gray-700"
-          >
-            {@index + 1}. {@effective_id} · {node_name(@node)}
-            <.outside_cue
-              :if={@node.kind == :step and side_effect?(@node.plugin)}
-              id={"#{@dom}-outside"}
-            />
-            <PipelineExecutionComponents.streaming_cue
-              :if={@node.kind == :step and Map.has_key?(@ctx.streaming, @node.key)}
-              dom={@dom}
-              streams={Map.fetch!(@ctx.streaming, @node.key)}
-            />
-          </span>
-          <EditingPresence.node_chips
-            id={"#{@dom}-editing-clients"}
-            node={Map.get(@node, :doc_id)}
-            collab={@ctx.collab}
-          />
-          <.folded_signals
-            :if={@collapsed? and @node.kind != :step}
-            dom={@dom}
-            region={{:card, @node.key}}
-            ctx={@ctx}
-          />
-          <StepFields.folded_note
-            :if={@collapsed? and @node.kind == :step}
-            dom={@dom}
-            region={{:card, @node.key}}
-            ctx={@ctx}
-          />
-          <%!-- The two state pills keep one line and, in a crowded header,
-               shrink before the title (`shrink-[3]`, the title keeps 4rem)
-               and end in an ellipsis; the tooltip has the whole text. --%>
-          <span
-            :if={not @enabled?}
-            id={"#{@dom}-disabled"}
-            title="Disabled"
-            class="rp-pill rp-pill-gray inline-block min-w-[2rem] shrink-[3] truncate"
-          >
-            Disabled
-          </span>
-          <span
-            :if={@node.kind == :step and Map.get(@node, :on_error) == "continue"}
-            id={"#{@dom}-continues"}
-            title="Goes on after a failure: a failure of this step is recorded and the exchange goes on"
-            class="rp-pill rp-pill-amber inline-block min-w-[2rem] shrink-[3] truncate"
-          >
-            Goes on after a failure
-          </span>
-        </span>
-        <div class="flex items-center gap-1">
-          <button
-            :if={not @pinned?}
-            type="button"
-            id={"#{@dom}-move-up"}
-            phx-click="move_node"
-            phx-value-key={@node.key}
-            phx-value-direction="up"
-            phx-target={@ctx.myself}
-            disabled={@index == 0}
-            aria-label={"Move #{@effective_id} up"}
-            class="p-1 text-gray-600 hover:text-gray-900 disabled:opacity-30 dark:text-gray-300 dark:hover:text-white"
-          >
-            <.icon name="hero-arrow-up" class="h-3 w-3" />
-          </button>
-          <button
-            :if={not @pinned?}
-            type="button"
-            id={"#{@dom}-move-down"}
-            phx-click="move_node"
-            phx-value-key={@node.key}
-            phx-value-direction="down"
-            phx-target={@ctx.myself}
-            disabled={@last?}
-            aria-label={"Move #{@effective_id} down"}
-            class="p-1 text-gray-600 hover:text-gray-900 disabled:opacity-30 dark:text-gray-300 dark:hover:text-white"
-          >
-            <.icon name="hero-arrow-down" class="h-3 w-3" />
-          </button>
-          <StepFields.step_enabled_switch
-            dom={@dom}
-            label={@effective_id || "Step"}
-            node={@node}
-            myself={@ctx.myself}
-          />
-          <button
-            type="button"
-            id={"#{@dom}-remove"}
-            phx-click="remove_node"
-            phx-value-key={@node.key}
-            phx-target={@ctx.myself}
-            data-confirm={
-              @node.kind != :step && "Remove this #{node_name(@node)} and everything in it?"
-            }
-            aria-label={"Remove #{@effective_id}"}
-            class="p-1 text-red-600 hover:text-red-700 dark:text-red-400 dark:hover:text-red-300"
-          >
-            <.icon name="hero-trash" class="h-3 w-3" />
-          </button>
-        </div>
-      </div>
-
-      <%!-- An error about a From or To shows at its row instead. --%>
-      <StepFields.step_errors
-        id={"#{@dom}-errors"}
-        errors={
-          @ctx.step_errors
-          |> node_errors(@ctx.live_errors)
-          |> StepFields.settings_errors(@node.key)
-          |> Enum.reject(&LocationPicker.role_of_error/1)
-        }
-      />
-
-      <.step_run
-        :if={@node.kind == :step and side_effect?(@node.plugin) and is_binary(@effective_id)}
-        step_id={@effective_id}
-        run={@ctx.run}
-        myself={@ctx.myself}
-      />
-
-      <%!-- What an agent changed in this step, opened from its heading's
-           pill (EditingPresence.node_chips/1). --%>
-      <EditingPresence.node_mark_panel
-        id={"#{@dom}-mark-panel"}
-        node={Map.get(@node, :doc_id)}
-        collab={@ctx.collab}
-      />
-
-      <p
-        :if={@collapsed? and node_description(@node)}
-        id={"#{@dom}-summary"}
-        class="mt-1 ml-5 truncate text-xs text-gray-500 dark:text-gray-300"
-      >
-        {node_description(@node)}
-      </p>
-
-      <%!-- Collapsed, the body is hidden, not dropped: a step editor (a live
-           component, with the Lua editor's hook) keeps its state. --%>
-      <div id={"#{@dom}-card-body"} class={@collapsed? && "hidden"}>
-        <StepFields.step_meta
-          dom={@dom}
-          node={Map.get(@node, :doc_id)}
-          collab={@ctx.collab}
-          error?={Map.has_key?(@ctx.field_errors, @node.key)}
-        >
-          <StepFields.step_id_field
-            dom={@dom}
-            node={@node}
-            placeholder={@effective_id}
-            error={StepFields.field_error(@ctx.field_errors, @node.key, :id)}
-            collab={@ctx.collab}
-            myself={@ctx.myself}
-          />
-          <StepFields.step_description_field
-            dom={@dom}
-            node={@node}
-            error={StepFields.field_error(@ctx.field_errors, @node.key, :description)}
-            collab={@ctx.collab}
-            myself={@ctx.myself}
-          />
-        </StepFields.step_meta>
-
-        <%= case @node.kind do %>
-          <% :step -> %>
-            <StepBodies.step_body
-              node={@node}
-              dom={@dom}
-              section={@section}
-              ctx={@ctx}
-              effective_id={@effective_id}
-            />
-          <% :choice -> %>
-            <StepBodies.choice_body
-              node={@node}
-              dom={@dom}
-              path={@path}
-              section={@section}
-              ctx={@ctx}
-            />
-          <% :try -> %>
-            <StepBodies.try_body node={@node} dom={@dom} path={@path} section={@section} ctx={@ctx} />
-          <% :cache -> %>
-            <StepBodies.cache_body node={@node} dom={@dom} path={@path} section={@section} ctx={@ctx} />
-        <% end %>
-      </div>
-    </div>
-    """
-  end
-
-  @doc """
-  The upstream call in the pivot's card, drawn by
-  `PreviewPanel.upstream_node/1` as in the preview (`title` nil on an
-  Upstream card, whose title says it). On a Continue card (`kind`
-  `:continue`) it is "Inner pipelines, then the upstream", the response
-  After runs on, with no call of its own. For an Upstream, Call upstream now
-  (Call again once called; not when a step answers locally; confirmed
-  for a method that is not safe) and, once called, Use the recording
-  again (Forget).
-  """
-  attr :run, :map, required: true
-  attr :myself, :any, required: true
-  attr :title, :string, default: "Upstream"
-  attr :kind, :atom, default: :upstream
-
-  def upstream_node(assigns) do
-    %{run: run} = assigns
-    key = PreviewUpstream.key()
-    upstream = run.upstream
-
-    assigns =
-      assigns
-      |> assign(:upstream, upstream)
-      |> assign(:running?, run.running == key)
-      |> assign(:called?, is_map(upstream) and upstream.state == "called")
-      |> assign(:callable?, is_map(upstream) and upstream.playable? == true)
-      |> assign(:hold_max, in_memory_hold_max_bytes())
-      |> assign(
-        :error,
-        case run.run_error do
-          %{step_id: ^key, message: message} -> message
-          _other -> upstream && Map.get(upstream, :play_error)
-        end
-      )
-
-    ~H"""
-    <PreviewPanel.upstream_node
-      id="pipeline-upstream-node"
-      prefix="pipeline-upstream"
-      title={@title}
-      kind={@kind}
-      upstream={@upstream}
-      recorded={@run.recorded}
-      current_user={@run.current_user}
-      hint={
-        (@kind == :upstream and not @run.read_only) &&
-          "Call upstream now sends this request to #{PreviewPanel.upstream_host(@upstream)} once and uses its answer instead of the recording."
-      }
-      stale_tail={not @run.read_only && "Call upstream now to get a fresh response."}
-    >
-      <:actions :if={
-        @kind == :upstream and not @run.read_only and
-          (is_nil(@upstream) or @upstream.state not in ["answered", "no_upstream"])
-      }>
-        <button
-          type="button"
-          id="pipeline-upstream-call"
-          phx-click="run_step"
-          phx-value-step-id={PreviewUpstream.key()}
-          phx-target={@myself}
-          disabled={not @run.can_call or not @callable? or not is_nil(@run.running)}
-          data-running={@running? && "true"}
-          data-confirm={
-            @upstream && not @upstream.safe_method? &&
-              "This sends #{PreviewPanel.upstream_call(@upstream.forwarded)} to the upstream again. Continue?"
-          }
-          title={
-            cond do
-              not @run.can_call ->
-                "Link an exchange first: the call sends its request as the steps above leave it"
-
-              not @callable? ->
-                upstream_uncallable(@upstream)
-
-              @running? ->
-                "Sending the request to the upstream"
-
-              true ->
-                "Send the request as the steps above leave it to the upstream, and run the steps below on its response"
-            end
-          }
-          class="rp-btn rp-btn-secondary rp-btn-xs"
-        >
-          <%= cond do %>
-            <% @running? -> %>
-              <.icon name="hero-arrow-path" class="w-3.5 h-3.5 mr-1 animate-spin" /> Calling…
-            <% @called? -> %>
-              <.icon name="hero-play" class="w-3.5 h-3.5 mr-1" /> Call again
-            <% true -> %>
-              <.icon name="hero-play" class="w-3.5 h-3.5 mr-1" /> Call upstream now
-          <% end %>
-        </button>
-        <button
-          :if={@called?}
-          type="button"
-          id="pipeline-upstream-forget"
-          phx-click="forget_step_output"
-          phx-value-step-id={PreviewUpstream.key()}
-          phx-target={@myself}
-          title="Forget the response of your call: the steps below run on the recorded one again"
-          class="text-blue-600 hover:text-blue-800 hover:underline dark:text-blue-400 dark:hover:text-blue-300"
-        >
-          Use the recording again
-        </button>
-      </:actions>
-      <:cut_action :if={@kind == :upstream and not @run.read_only and @callable? and @run.can_call}>
-        <button
-          type="button"
-          id="pipeline-upstream-cut-call"
-          phx-click="run_step"
-          phx-value-step-id={PreviewUpstream.key()}
-          phx-target={@myself}
-          disabled={not is_nil(@run.running)}
-          data-confirm={
-            not @upstream.safe_method? &&
-              "This sends #{PreviewPanel.upstream_call(@upstream.forwarded)} to the upstream again. Continue?"
-          }
-          title="Send the request as the steps above leave it to the upstream, and run the steps below on its response"
-          class="rp-btn rp-btn-secondary rp-btn-xs"
-        >
-          <%= if @running? do %>
-            <.icon name="hero-arrow-path" class="w-3.5 h-3.5 mr-1 animate-spin" /> Calling…
-          <% else %>
-            <.icon name="hero-play" class="w-3.5 h-3.5 mr-1" /> Call upstream now
-          <% end %>
-        </button>
-        <span>
-          gets the whole response, up to {ReactiveProxyWeb.CoreComponents.format_bytes(@hold_max)}, and the preview runs the steps below on it.
-        </span>
-      </:cut_action>
-      <p
-        :if={@error}
-        id="pipeline-upstream-call-error"
-        role="alert"
-        class="mt-1 ml-6 text-xs text-red-700 dark:text-red-400 break-words"
-      >
-        {@error}
-      </p>
-    </PreviewPanel.upstream_node>
-    """
-  end
-
-  defp upstream_uncallable(%{unplayable_reason: reason}) when is_binary(reason),
-    do: "Cannot call: " <> reason
-
-  defp upstream_uncallable(_upstream), do: "No exchange to call the upstream against"
-
   # The recorded response the upstream node says is in use: its status (the
   # response side's before) and when the exchange was recorded.
   defp recorded_status({:ok, %{response: %{before: %{status: status}}}}), do: status
@@ -7876,127 +7426,6 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   # The preview's upstream node, nil before a preview has run.
   defp preview_upstream({:ok, %{upstream: %{} = upstream}}), do: upstream
   defp preview_upstream(_preview), do: nil
-
-  # A step that reaches outside: what its dry run uses
-  # (`PipelineExecutionComponents.output_state_badge/1`), Run (Run again
-  # once it has an output) and Use the recorded call (editors only), the
-  # error of the last try, then the output saved for it, as the preview
-  # judges it (`card_outputs/2`), with why it is stale. Under the card's header, so a
-  # collapsed card shows it too.
-  attr :step_id, :string, required: true
-  attr :run, :map, required: true
-  attr :myself, :any, required: true
-
-  defp step_run(assigns) do
-    %{run: run, step_id: step_id} = assigns
-
-    assigns =
-      assigns
-      |> assign(:running?, run.running == step_id)
-      |> assign(:recorded?, Map.has_key?(run.recorded_calls, step_id))
-      |> assign(:saved, Map.get(run.outputs, step_id))
-      |> assign(
-        :error,
-        case run.run_error do
-          %{step_id: ^step_id, message: message} -> message
-          _other -> nil
-        end
-      )
-
-    ~H"""
-    <div
-      id={"pipeline-step-run-row-#{@step_id}"}
-      class="mb-2 space-y-1 rounded border border-gray-200 bg-gray-50 px-2 py-1.5 text-xs dark:border-gray-700 dark:bg-gray-900/40"
-    >
-      <div class="flex flex-wrap items-center gap-2">
-        <PipelineExecutionComponents.output_state_badge
-          id={"pipeline-step-state-#{@step_id}"}
-          saved={@saved}
-        />
-        <button
-          :if={not @run.read_only}
-          type="button"
-          id={"pipeline-step-run-#{@step_id}"}
-          phx-click="run_step"
-          phx-value-step-id={@step_id}
-          phx-target={@myself}
-          disabled={not @run.can_run or not is_nil(@run.running)}
-          data-running={@running? && "true"}
-          title={
-            cond do
-              not @run.can_run ->
-                "Save the pipeline first: a step's run output is kept on the saved pipeline"
-
-              @running? ->
-                "Sending the step's call"
-
-              true ->
-                "Send this step's call for real, record it, and keep its output for later previews"
-            end
-          }
-          class="rp-btn rp-btn-secondary rp-btn-xs"
-        >
-          <%= if @running? do %>
-            <.icon name="hero-arrow-path" class="w-3.5 h-3.5 mr-1 animate-spin" /> Running…
-          <% else %>
-            <.icon name="hero-play" class="w-3.5 h-3.5 mr-1" /> {if @saved,
-              do: "Run again",
-              else: "Run"}
-          <% end %>
-        </button>
-        <button
-          :if={not @run.read_only and @recorded?}
-          type="button"
-          id={"pipeline-step-run-use-recorded-#{@step_id}"}
-          phx-click="use_recorded_call"
-          phx-value-step-id={@step_id}
-          phx-target={@myself}
-          disabled={not @run.can_run or not is_nil(@run.running)}
-          title="Keep, as this step's output, the call it made when the preview's exchange went through the pipeline. Sends nothing."
-          class="text-blue-600 hover:text-blue-800 hover:underline disabled:opacity-50 disabled:cursor-not-allowed disabled:no-underline dark:text-blue-400 dark:hover:text-blue-300"
-        >
-          Use the recorded call
-        </button>
-      </div>
-      <p
-        :if={@error}
-        id={"pipeline-step-run-error-#{@step_id}"}
-        role="alert"
-        class="text-red-700 dark:text-red-400 break-words"
-      >
-        {@error}
-      </p>
-      <PreviewPanel.saved_output
-        :if={@saved}
-        ids={
-          %{
-            line: "pipeline-step-output-#{@step_id}",
-            stale_reason: "pipeline-step-stale-reason-#{@step_id}",
-            exchange: "pipeline-step-output-exchange-#{@step_id}",
-            dropped: "pipeline-step-output-dropped-#{@step_id}"
-          }
-        }
-        saved={@saved}
-        current_user={@run.current_user}
-      >
-        <:actions>
-          <button
-            :if={not @run.read_only}
-            type="button"
-            id={"pipeline-step-output-forget-#{@step_id}"}
-            phx-click="forget_step_output"
-            phx-value-step-id={@step_id}
-            phx-target={@myself}
-            title="Forget this output: the step runs dry again in the preview"
-            class="text-red-600 hover:text-red-800 dark:text-red-400 dark:hover:text-red-300"
-          >
-            Forget
-          </button>
-        </:actions>
-      </PreviewPanel.saved_output>
-    </div>
-    """
-  end
 
   # Each run step's saved output for its card, `step id => shown output`
   # (`SavedStepOutputs.shown/2`): as the last preview run judged it (stale or
@@ -8035,34 +7464,6 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   defp outcomes_of(%{outcomes: outcomes}) when is_list(outcomes), do: outcomes
   defp outcomes_of(_none), do: []
 
-  # The cue that a step's plugin reaches outside the proxy (D9): one muted
-  # icon beside its name, nothing louder.
-  attr :id, :string, required: true
-
-  defp outside_cue(assigns) do
-    ~H"""
-    <span
-      id={@id}
-      data-outside
-      title="Reaches outside the proxy"
-      aria-label="Reaches outside the proxy"
-      role="img"
-      class="inline-flex align-middle ml-0.5"
-    >
-      <.icon name="hero-globe-alt" class="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
-    </span>
-    """
-  end
-
-  defp side_effect?(plugin_id) when is_binary(plugin_id) do
-    case Plugins.fetch(plugin_id) do
-      {:ok, module} -> Catalogue.side_effect?(module)
-      _error -> false
-    end
-  end
-
-  defp side_effect?(_plugin_id), do: false
-
   # Per node key, the earlier steps whose outputs it may read
   # (`EditorTree.steps_before/2`), as the location picker and the `step`
   # condition offer them: `%{id, outputs}`, the id it has or gets on save
@@ -8099,19 +7500,6 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
     end
   end
 
-  defp node_name(%{kind: :choice}), do: "Choice"
-  defp node_name(%{kind: :try}), do: "Try"
-  defp node_name(%{kind: :cache}), do: "Cache"
-  defp node_name(%{plugin: plugin}), do: plugin_name(plugin)
-
-  # The description a collapsed node shows under its header, nil for none.
-  defp node_description(node) do
-    case node |> Map.get(:description) |> to_string() |> String.trim() do
-      "" -> nil
-      description -> description
-    end
-  end
-
   # The errors of each node's Id and Description fields, key =>
   # %{id: message | nil, description: message | nil}, only for a node with
   # one: the live check first, else what the last save was refused with.
@@ -8144,13 +7532,6 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   # "id …" as a sentence: only the first letter changes.
   defp sentence(<<first::utf8, rest::binary>>), do: String.upcase(<<first::utf8>>) <> rest
   defp sentence(""), do: ""
-
-  defp plugin_name(id) do
-    case Plugins.fetch(id) do
-      {:ok, plugin} -> plugin.__plugin__().name
-      :error -> id
-    end
-  end
 
   # The time of the saved pipeline's copy of its linked exchange, while the
   # editor still links that exchange.

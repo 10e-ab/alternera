@@ -6,7 +6,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.StepBodies do
     * a plugin step (`step_body/1`): its plugin's editor (`step_editor/1`
       maps the plugin's `editor/0` to the LiveComponent), or why it has
       none, then its error policy and timeout behind Advanced; on the
-      pivot, the call (`Editor.upstream_node/1`) and, on a bare Upstream,
+      pivot, the call (`NodeCard.upstream_node/1`) and, on a bare Upstream,
       "Cache its response";
     * a choice (`choice_body/1`): its branches, each with its When
       conditions and steps, Add branch and Otherwise;
@@ -31,6 +31,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.StepBodies do
   alias ReactiveProxyWeb.Components.ConditionEditor
   alias ReactiveProxyWeb.PipelinesLive.EditingPresence
   alias ReactiveProxyWeb.PipelinesLive.Editor
+  alias ReactiveProxyWeb.PipelinesLive.Editor.NodeCard
   alias ReactiveProxyWeb.PipelinesLive.Editor.StepFields
   alias ReactiveProxyWeb.PipelinesLive.EditorTree
   alias ReactiveProxyWeb.PipelinesLive.Plugins.AuthorizeEditor
@@ -91,7 +92,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.StepBodies do
       <% {:ok, plugin} when plugin in [Plugins.Continue, Plugins.Upstream] -> %>
         <%!-- A pivot has no settings: its card shows the call, not the
              plugin's description, which the title already names. --%>
-        <Editor.upstream_node
+        <NodeCard.upstream_node
           :if={@node.key == @ctx.pivot_key}
           run={@ctx.run}
           myself={@ctx.myself}
