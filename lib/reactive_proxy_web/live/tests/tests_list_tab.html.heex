@@ -877,6 +877,12 @@
     on_cancel="close_execution_details"
     on_cancel_target={@myself}
     size={if @failure_queue != [], do: "4xl", else: "3xl"}
+    stack_key={
+      if @selected_execution && @failure_queue == [] && !@failure_review_complete,
+        do: "test-execution:#{@selected_execution.id}"
+    }
+    stack_title={@selected_execution && "Execution · #{@selected_execution.test_name}"}
+    stack_param="execution_id"
   >
     <:title_extra>
       <.review_clients

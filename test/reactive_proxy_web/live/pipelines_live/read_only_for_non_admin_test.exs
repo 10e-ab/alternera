@@ -264,7 +264,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.ReadOnlyForNonAdminTest do
         log =
           capture_log(fn ->
             view
-            |> with_target("#pipeline-editor")
+            |> with_target("[id^='pipeline-editor-component-']")
             |> render_submit("save", valid_pipeline_params("Overwritten"))
 
             assert_refused(view, "You don't have permission to change pipelines")
@@ -280,7 +280,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.ReadOnlyForNonAdminTest do
       test "has the editor's editing events refused", %{conn: conn, tenant: tenant} = ctx do
         before = snapshot(tenant)
         {:ok, view, _html} = live(conn, "/pipelines/#{ctx.enabled_pipeline.id}/edit")
-        editor = with_target(view, "#pipeline-editor")
+        editor = with_target(view, "[id^='pipeline-editor-component-']")
 
         for {event, params} <- [
               {"validate", valid_pipeline_params("Changed")},

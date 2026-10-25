@@ -391,6 +391,9 @@
       title="Pipeline Executions"
       size="4xl"
       on_cancel="close_pipeline_executions_modal"
+      stack_key={"executions:#{@pipeline_executions_modal.exchange_id}"}
+      stack_title={"Executions · #{String.slice(@pipeline_executions_modal.exchange_id, 0, 8)}…"}
+      stack_param="pipeline_executions"
     >
       <:body>
         <.pipeline_executions_modal_body

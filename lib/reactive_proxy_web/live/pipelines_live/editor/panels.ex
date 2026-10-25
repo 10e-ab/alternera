@@ -523,8 +523,13 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.Panels do
             id={"pipeline-nesting-inner-#{entry.pipeline.id}"}
             class="flex flex-wrap items-center gap-2 text-xs"
           >
+            <%!-- The modal stack: Close of the editor this opens comes
+                 back here (data-return-to-current, assets/js/hooks/
+                 live_link_urls.js). A patch: the page stays mounted. --%>
             <.link
-              navigate={~p"/pipelines/#{entry.pipeline.id}/edit"}
+              id={"pipeline-nesting-inner-#{entry.pipeline.id}-open"}
+              patch={~p"/pipelines/#{entry.pipeline.id}/edit"}
+              data-return-to-current
               class="font-medium text-blue-600 hover:text-blue-700 dark:text-blue-400 dark:hover:text-blue-300"
             >
               {entry.pipeline.name}
@@ -566,8 +571,13 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.Panels do
             id={"pipeline-nesting-wrapper-#{entry.pipeline.id}"}
             class="flex flex-wrap items-center gap-2 text-xs"
           >
+            <%!-- The modal stack: Close of the editor this opens comes
+                 back here (data-return-to-current, assets/js/hooks/
+                 live_link_urls.js). A patch: the page stays mounted. --%>
             <.link
-              navigate={~p"/pipelines/#{entry.pipeline.id}/edit"}
+              id={"pipeline-nesting-wrapper-#{entry.pipeline.id}-open"}
+              patch={~p"/pipelines/#{entry.pipeline.id}/edit"}
+              data-return-to-current
               class="font-medium text-blue-600 hover:text-blue-700 dark:text-blue-400 dark:hover:text-blue-300"
             >
               {entry.pipeline.name}

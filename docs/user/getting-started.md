@@ -216,6 +216,24 @@ palette's footer lists them too:
 Every page of this guide is listed as **Docs: <title>**, so the palette
 is the quickest way into the documentation from anywhere.
 
+### Dialogs opened from dialogs
+
+A dialog that opens another, such as a pipeline's executions opening the
+pipeline's editor, or a Call step's **Edit** opening the pipeline it
+calls, stacks the new one on the first. A strip of titles above the
+dialog then lists the stack, the open one highlighted: click a title to
+switch to that dialog, × on a title to drop it, **Close all** to go back
+to the page you started from. **Close** and **Escape** close the top
+dialog and show the one beneath it. While two or more are stacked, each
+takes the size of the biggest, so the strip and the frame stay where
+they are as you switch. Only the open dialog is live:
+switching opens the other one again, so an editor comes back with its
+unsaved changes from its draft and its preview runs again. The stack
+belongs to the browser tab; opening a dialog from a page, rather than
+from another dialog, starts a new one. The pipeline and test editors,
+pipeline executions, a trace, a test execution and the certificate
+dialogs stack this way.
+
 ### Keyboard shortcuts
 
 Press **G**, then within one second a second key:

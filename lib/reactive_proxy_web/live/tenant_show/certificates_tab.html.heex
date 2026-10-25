@@ -554,6 +554,9 @@
     on_cancel="close_cert_details"
     on_cancel_target={@myself}
     size="xl"
+    stack_key={@selected_certificate && "certificate:#{@selected_certificate.id}"}
+    stack_title={@selected_certificate && "Certificate · #{@selected_certificate.name}"}
+    stack_param="certificate"
   >
     <:body>
       <%= if @selected_certificate do %>

@@ -408,7 +408,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorOpenedExchangeTest do
     view = edit(conn, pipeline, "?exchange=#{opened.id}&preview=opened")
 
     render_click(view, "close_editor", %{})
-    {path, _flash} = assert_redirect(view)
+    path = assert_patch(view)
 
     refute path =~ "exchange="
     refute path =~ "preview="

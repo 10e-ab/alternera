@@ -1800,6 +1800,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
       |> put_read_only()
       |> assign_snapshot_state(snapshot)
       |> show_document(shown)
+      |> tell_session()
     else
       error ->
         Logger.error(
@@ -1861,6 +1862,16 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
   end
 
   defp leave_session(socket), do: socket
+
+  # The session this editor is in, for the page: a live component has no
+  # unmount, so the page leaves it once it shows another editor or none
+  # (`Live.Shared.ModalEditorNav.release_session/2`).
+  defp tell_session(%{assigns: %{editing: %{pid: pid, client_id: client_id}}} = socket) do
+    send(self(), {:test_editor_session, socket.assigns.id, pid, client_id})
+    socket
+  end
+
+  defp tell_session(socket), do: socket
 
   # The editor is read-only for a member who may not change tests
   # (`read_only_access`) and while it watches someone else edit. The page,
@@ -2551,7 +2562,8 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
          |> assign(:editing_watching, nil)
          |> assign(:editing_focus, nil)
          |> put_read_only()
-         |> take_snapshot(snapshot)}
+         |> take_snapshot(snapshot)
+         |> tell_session()}
 
       {:error, {:editor_cap, names}} ->
         Logger.warning("TestsLive.Editor: start editing refused, #{Enum.join(names, ", ")} edits")

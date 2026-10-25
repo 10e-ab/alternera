@@ -165,7 +165,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorSessionTest do
     |> form("#pipeline-editor-form")
     |> render_submit(%{"close" => "true"})
 
-    assert_redirect(view)
+    assert_patch(view)
     assert stored(ctx.tenant, ctx.pipeline).name == "Saved and closed"
   end
 
@@ -258,7 +258,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorSessionTest do
       refute has_element?(view, "#pipeline-editor-save-close")
 
       view |> element("#pipeline-editor-cancel", "Close") |> render_click()
-      assert_redirect(view)
+      assert_patch(view)
     end
 
     # In the page, not data-confirm: a browser that suppresses dialogs
@@ -285,7 +285,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorSessionTest do
 
       view |> element("#pipeline-editor-cancel") |> render_click()
       view |> element("#pipeline-editor-close-keep") |> render_click()
-      assert_redirect(view)
+      assert_patch(view)
 
       assert draft(ctx.tenant, ctx.pipeline).dirty
       assert stored(ctx.tenant, ctx.pipeline).name == ctx.pipeline.name
@@ -309,7 +309,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorSessionTest do
       # What the button submits: the editor's form, with close=true.
       view |> form("#pipeline-editor-form") |> render_submit(%{"close" => "true"})
 
-      assert_redirect(view)
+      assert_patch(view)
       assert stored(ctx.tenant, ctx.pipeline).name == "Saved on the way out"
       refute draft(ctx.tenant, ctx.pipeline).dirty
     end
@@ -325,8 +325,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorSessionTest do
       assert has_element?(view, "#pipeline-editor-close-warning", "discard them for everyone")
 
       view |> element("#pipeline-editor-close-discard", "Discard and close") |> render_click()
-      {_path, flash} = assert_redirect(view)
-      assert inspect(flash) =~ "Unsaved changes discarded"
+      assert_patch(view)
+      assert_push_event(view, "notification", %{message: "Unsaved changes discarded"})
 
       refute draft(ctx.tenant, ctx.pipeline).dirty
       assert stored(ctx.tenant, ctx.pipeline).name == ctx.pipeline.name
@@ -342,7 +342,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorSessionTest do
 
       view |> element("#pipeline-editor-cancel") |> render_click()
       view |> element("#pipeline-editor-close-discard") |> render_click()
-      assert_redirect(view)
+      assert_patch(view)
 
       refute ctx.tenant.id
              |> Sessions.drafts(:pipeline)
@@ -432,7 +432,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorSessionTest do
       assert has_element?(view, "#pipeline-editor-form")
 
       view |> element("#pipeline-editor-cancel") |> render_click()
-      assert_redirect(view)
+      assert_patch(view)
     end
   end
 
@@ -481,7 +481,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorSessionTest do
     view |> element("#editing-discard") |> render_click()
     view |> element("#editing-discard-confirm") |> render_click()
 
-    assert_redirect(view)
+    assert_patch(view)
 
     refute ctx.tenant.id
            |> Sessions.drafts(:pipeline)

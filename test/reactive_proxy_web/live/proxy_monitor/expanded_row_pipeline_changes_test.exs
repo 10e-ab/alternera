@@ -567,6 +567,16 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ExpandedRowPipelineChangesTest do
 
       assert has_element?(view, "#pipeline-executions-modal-content")
 
+      # It joins the modal stack, and its Edit link sends the editor's Close
+      # back to this modal (the URL at click time, with the parameter).
+      assert has_element?(
+               view,
+               "#http-pipeline-executions-modal-stack[data-stack-key='executions:#{ex.id}']" <>
+                 "[data-stack-param='pipeline_executions']"
+             )
+
+      assert has_element?(view, "#http-pipeline-executions-modal-edit[data-return-to-current]")
+
       render_patch(view, "/monitor?monitor_tab=http&time_range=60")
       refute has_element?(view, "#pipeline-executions-modal-content")
     end

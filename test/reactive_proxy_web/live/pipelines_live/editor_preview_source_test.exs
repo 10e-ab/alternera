@@ -262,7 +262,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorPreviewSourceTest do
       view = edit(conn, pipeline, "?preview=last")
 
       render_click(view, "close_editor", %{})
-      {path, _flash} = assert_redirect(view)
+      path = assert_patch(view)
 
       refute path =~ "preview="
     end

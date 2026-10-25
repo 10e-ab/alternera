@@ -65,6 +65,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
   alias ReactiveProxyWeb.Live.Shared.CompiledVersions
   alias ReactiveProxyWeb.Live.Shared.ExpansionIds
   alias ReactiveProxyWeb.Live.Shared.FrozenWindow
+  alias ReactiveProxyWeb.Live.Shared.ModalEditorNav
   alias ReactiveProxyWeb.Live.Shared.TreePaths
   alias ReactiveProxyWeb.Periods
   alias ReactiveProxyWeb.PipelinesLive.ExecutionsTab
@@ -161,6 +162,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
       |> assign(:current_scope, current_user)
       |> assign(:current_uri, current_uri)
       |> assign(:selected_pipeline, nil)
+      |> assign(:editor_session, nil)
       |> assign(:show_editor, false)
       |> assign(:editor_new_draft, nil)
       |> assign(:editor_dirty, false)
@@ -331,6 +333,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
       socket
       |> apply_action(socket.assigns.live_action, params)
       |> reveal_step_param(params, url)
+      |> then(&ModalEditorNav.release_session(&1, shown_editor_id(&1.assigns)))
 
     {:noreply, socket}
   end
@@ -613,7 +616,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
       if(socket.assigns.can_write_pipelines, do: "Edit Pipeline", else: "View Pipeline")
     )
     |> assign(:selected_pipeline, pipeline)
-    |> assign(:editor_watching, false)
+    |> reset_editor_state()
     |> assign(:show_editor, true)
     |> assign(:return_to, Map.get(params, "return_to"))
   rescue
@@ -652,7 +655,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
     |> assign(:editor_reveal_step, nil)
     |> assign(:page_title, "New Pipeline")
     |> assign(:selected_pipeline, pipeline)
-    |> assign(:editor_watching, false)
+    |> reset_editor_state()
     |> assign(:show_editor, true)
     |> assign(:return_to, new_return_to(params))
   end
@@ -745,6 +748,21 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
       failure_log_level: "debug"
     }
   end
+
+  # Another editor than the one shown (a patch from one pipeline's editor
+  # to another's, or to a new one): what the page knew of the last one's
+  # draft is not this one's. The editor sends its own state once it joins.
+  defp reset_editor_state(socket) do
+    socket
+    |> assign(:editor_watching, false)
+    |> assign(:editor_dirty, false)
+    |> assign(:editor_close_warning, false)
+    |> assign(:editor_new_draft, nil)
+  end
+
+  # The editor component shown now (its live component id), nil when none.
+  defp shown_editor_id(%{show_editor: true, selected_pipeline: %{id: id}}), do: id || :new
+  defp shown_editor_id(_assigns), do: nil
 
   defp new_return_to(%{"return_to" => return_to}) when is_binary(return_to) and return_to != "",
     do: return_to
@@ -1720,6 +1738,19 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
      |> push_patch(to: ~p"/pipelines/#{pipeline.id}/edit?#{query}")}
   end
 
+  # The editing session the shown editor joined, left when the page moves
+  # on to another editor or to the list (`ModalEditorNav`).
+  def handle_info({:pipeline_editor_session, editor_id, pid, client_id}, socket) do
+    {:noreply,
+     ModalEditorNav.track_session(
+       socket,
+       editor_id,
+       pid,
+       client_id,
+       shown_editor_id(socket.assigns)
+     )}
+  end
+
   # The draft of the new pipeline open in the editor, for the assistant's
   # page context.
   def handle_info({:pipeline_editor_new_draft, document_id}, socket),
@@ -1776,7 +1807,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
       |> assign(:selected_pipeline, nil)
       |> maybe_load_view()
       |> mark_pipelines_changed()
-      |> push_navigate(to: return_path)
+      |> ModalEditorNav.push_return(return_path)
 
     {:noreply, socket}
   end
@@ -1799,7 +1830,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
      |> assign(:editor_dirty, false)
      |> assign(:editor_close_warning, false)
      |> assign(:selected_pipeline, nil)
-     |> push_navigate(to: get_return_path(socket))}
+     |> ModalEditorNav.push_return(get_return_path(socket))}
   end
 
   @impl true
@@ -3993,7 +4024,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
     |> assign(:editor_dirty, false)
     |> assign(:editor_close_warning, false)
     |> assign(:selected_pipeline, nil)
-    |> push_navigate(to: get_return_path(socket))
+    |> ModalEditorNav.push_return(get_return_path(socket))
   end
 
   # The live list (spec 061, `ListChanges`). What the page shows: the table's
@@ -4912,6 +4943,19 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
         base <> "?" <> URI.encode_query(%{key => value})
     end
   end
+
+  # The editor's place in the browser tab's modal stack (`reactive_modal`
+  # `stack_key`): one entry per pipeline; a new one, not saved yet, is the
+  # one new pipeline of the tab.
+  defp editor_stack_key(%{id: id}) when is_binary(id), do: "pipeline:" <> id
+  defp editor_stack_key(_new), do: "pipeline:new"
+
+  defp editor_stack_title(%{id: id, name: name}, can_write?) when is_binary(id) do
+    verb = if can_write?, do: "Edit", else: "View"
+    verb <> " · " <> (name || "pipeline")
+  end
+
+  defp editor_stack_title(_new, _can_write?), do: "New pipeline"
 
   # Get the return path from socket assigns, defaulting to current_uri so
   # view-state query params (e.g. pipelines_group_by=) survive editor close.

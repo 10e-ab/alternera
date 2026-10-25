@@ -128,7 +128,7 @@ defmodule ReactiveProxyWeb.TestsLive.EditorSessionTest do
 
     view |> form("#test-editor-form") |> render_submit(%{"close" => "true"})
 
-    assert_redirect(view)
+    assert_patch(view)
     assert stored(ctx).name == "Saved and closed"
   end
 
@@ -236,7 +236,7 @@ defmodule ReactiveProxyWeb.TestsLive.EditorSessionTest do
     test "with no unsaved changes closes at once", ctx do
       view = open(ctx)
       view |> element("#test-editor-cancel", "Close") |> render_click()
-      assert_redirect(view)
+      assert_patch(view)
     end
 
     test "with unsaved changes asks; Keep editing stays; Close and keep the draft keeps it",
@@ -259,7 +259,7 @@ defmodule ReactiveProxyWeb.TestsLive.EditorSessionTest do
 
       view |> element("#test-editor-cancel") |> render_click()
       view |> element("#test-editor-close-keep") |> render_click()
-      assert_redirect(view)
+      assert_patch(view)
 
       assert draft(ctx).dirty
       assert stored(ctx).name == ctx.mock.name
@@ -279,7 +279,7 @@ defmodule ReactiveProxyWeb.TestsLive.EditorSessionTest do
 
       view |> form("#test-editor-form") |> render_submit(%{"close" => "true"})
 
-      assert_redirect(view)
+      assert_patch(view)
       assert stored(ctx).name == "Saved on the way out"
       refute draft(ctx).dirty
     end
@@ -293,8 +293,8 @@ defmodule ReactiveProxyWeb.TestsLive.EditorSessionTest do
       assert has_element?(view, "#test-editor-close-warning", "discard them for everyone")
 
       view |> element("#test-editor-close-discard") |> render_click()
-      {_path, flash} = assert_redirect(view)
-      assert inspect(flash) =~ "Unsaved changes discarded"
+      assert_patch(view)
+      assert_push_event(view, "notification", %{message: "Unsaved changes discarded"})
 
       refute draft(ctx).dirty
       assert stored(ctx).name == ctx.mock.name
@@ -318,7 +318,7 @@ defmodule ReactiveProxyWeb.TestsLive.EditorSessionTest do
       assert has_element?(view, "#test-editor-close-discard")
 
       view |> element("#test-editor-close-discard") |> render_click()
-      assert_redirect(view)
+      assert_patch(view)
 
       refute ctx.tenant.id
              |> Sessions.drafts(:test)
@@ -334,7 +334,7 @@ defmodule ReactiveProxyWeb.TestsLive.EditorSessionTest do
       assert has_element?(view, "#test-editor-form")
 
       view |> element("#test-editor-cancel") |> render_click()
-      assert_redirect(view)
+      assert_patch(view)
     end
   end
 

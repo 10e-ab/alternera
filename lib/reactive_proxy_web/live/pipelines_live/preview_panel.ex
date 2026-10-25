@@ -637,8 +637,9 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
               </summary>
               <div class="mt-2 space-y-1">
                 <.link
-                  navigate={"/pipelines/#{pipeline.id}/edit"}
+                  patch={"/pipelines/#{pipeline.id}/edit"}
                   id={"pipeline-preview-way-in-#{pipeline.id}-open"}
+                  data-return-to-current
                   class="text-xs text-blue-600 hover:underline dark:text-blue-400"
                 >
                   Open its editor
@@ -1215,8 +1216,9 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
                 </summary>
                 <div class="mt-2 space-y-1">
                   <.link
-                    navigate={"/pipelines/#{pipeline.id}/edit"}
+                    patch={"/pipelines/#{pipeline.id}/edit"}
                     id={"pipeline-preview-way-out-#{pipeline.id}-open"}
+                    data-return-to-current
                     class="text-xs text-blue-600 hover:underline dark:text-blue-400"
                   >
                     Open its editor

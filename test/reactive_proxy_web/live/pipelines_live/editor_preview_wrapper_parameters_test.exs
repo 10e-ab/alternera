@@ -242,6 +242,11 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorPreviewWrapperParametersTest do
 
     assert has_element?(view, "#{row}:not([open]) summary", "health-header")
     assert has_element?(view, "#{row} #pipeline-preview-way-out-#{ctx.wrapper.id}-steps")
+
+    assert has_element?(
+             view,
+             "#pipeline-preview-way-out-#{ctx.wrapper.id}-open[data-return-to-current]"
+           )
   end
 
   test "Inputs hold Values and, for the pipelines outside, On the way in", ctx do
@@ -253,6 +258,12 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorPreviewWrapperParametersTest do
              view,
              "details#pipeline-preview-way-in-#{ctx.wrapper.id} summary",
              ctx.wrapper.name
+           )
+
+    # "Open its editor" stacks that editor over this one.
+    assert has_element?(
+             view,
+             "#pipeline-preview-way-in-#{ctx.wrapper.id}-open[data-return-to-current]"
            )
 
     # The wrapper's own editor has nothing outside it.

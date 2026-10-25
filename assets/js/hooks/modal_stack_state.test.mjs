@@ -1,0 +1,178 @@
+// Tests for the modal stack's logic. No test runner in assets/: run with
+// Node's own, `node --test assets/js/hooks/modal_stack_state.test.mjs`.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import * as S from "./modal_stack_state.js";
+
+const A = { key: "pipeline:1", title: "Edit · one", url: "/pipelines/1/edit?return_to=%2Fpipelines" };
+const B = { key: "pipeline:2", title: "Edit · two", url: "/pipelines/2/edit?return_to=%2Fpipelines%2F1%2Fedit" };
+const C = { key: "executions:x", title: "Executions · x", url: "/monitor?pipeline_executions=x" };
+
+const keys = (s) => s.entries.map((e) => e.key);
+
+test("a modal opened from a page starts a new stack", () => {
+  const s = S.mounted(S.emptyStack(), A, "/pipelines", 0);
+  assert.deepEqual(keys(s), [A.key]);
+  assert.equal(s.base, "/pipelines");
+  assert.equal(s.current, A.key);
+});
+
+test("a link from inside a modal pushes the next one", () => {
+  let s = S.mounted(S.emptyStack(), A, "/pipelines", 0);
+  s = S.markPush(s, A.key, 10);
+  s = S.destroyed(s, A.key, 20);
+  s = S.mounted(s, B, "/ignored", 30);
+  assert.deepEqual(keys(s), [A.key, B.key]);
+  assert.equal(s.current, B.key);
+  assert.equal(s.base, "/pipelines");
+  assert.equal(s.pending, null);
+});
+
+test("pushing a modal already in the stack moves it to the top", () => {
+  let s = S.start("/p", A);
+  s = S.push(s, B);
+  s = S.markPush(s, B.key, 10);
+  s = S.mounted(s, { ...A, url: "/pipelines/1/edit?x=1" }, "/p", 20);
+  assert.deepEqual(keys(s), [B.key, A.key]);
+  assert.equal(s.entries[1].url, "/pipelines/1/edit?x=1");
+});
+
+test("switching to an entry keeps the order and marks it current", () => {
+  let s = S.push(S.start("/p", A), B);
+  s = S.markSwitch(s, A.key, 10);
+  s = S.destroyed(s, B.key, 15);
+  s = S.mounted(s, A, "/p", 20);
+  assert.deepEqual(keys(s), [A.key, B.key]);
+  assert.equal(s.current, A.key);
+});
+
+test("closing the top modal pops it; the one beneath becomes current", () => {
+  let s = S.push(S.start("/p", A), B);
+  s = S.markPop(s, B.key, 10);
+  s = S.destroyed(s, B.key, 20);
+  assert.deepEqual(keys(s), [A.key]);
+  s = S.mounted(s, A, "/p", 30);
+  assert.equal(s.current, A.key);
+  assert.deepEqual(keys(s), [A.key]);
+});
+
+test("a pop landing on a page without a modal goes on to the one beneath", () => {
+  let s = S.push(S.start("/p", A), C);
+  s = S.markPop(s, C.key, 10);
+  s = S.destroyed(s, C.key, 20);
+  const { stack, navigate } = S.settledWithoutModal(s, 30);
+  assert.equal(navigate, A.url);
+  assert.deepEqual(keys(stack), [A.key]);
+});
+
+test("closing the last modal ends the stack", () => {
+  let s = S.start("/p", A);
+  s = S.markPop(s, A.key, 10);
+  s = S.destroyed(s, A.key, 20);
+  const { stack, navigate } = S.settledWithoutModal(s, 30);
+  assert.equal(navigate, null);
+  assert.deepEqual(stack, S.emptyStack());
+});
+
+test("leaving the modals for a plain page ends the stack", () => {
+  const s = S.push(S.start("/p", A), B);
+  const { stack, navigate } = S.settledWithoutModal(S.destroyed(s, B.key, 5), 10);
+  assert.equal(navigate, null);
+  assert.equal(stack.entries.length, 0);
+});
+
+test("a link followed a moment ago still waits for a late modal", () => {
+  let s = S.markPush(S.start("/p", A), A.key, 100);
+  s = S.destroyed(s, A.key, 110);
+  const { stack } = S.settledWithoutModal(s, 100 + S.LATE_MOUNT_MS - 1);
+  assert.deepEqual(keys(stack), [A.key]);
+  assert.deepEqual(keys(S.mounted(stack, B, "/x", 200)), [A.key, B.key]);
+});
+
+test("a cancelled close keeps the pop for a later close; other markers expire", () => {
+  let s = S.markPop(S.start("/p", A), A.key, 10);
+  s = S.settledWithModal(s, A, 20);
+  assert.equal(s.pending.kind, "pop");
+
+  s = S.markPush(s, A.key, 30);
+  s = S.settledWithModal(s, A, 40);
+  assert.equal(s.pending, null);
+
+  const late = S.destroyed(S.markPop(S.start("/p", A), A.key, 0), A.key, S.PENDING_TTL_MS + 1);
+  assert.deepEqual(keys(late), [A.key]);
+});
+
+test("removing an entry that is not on screen leaves the rest", () => {
+  const s = S.remove(S.push(S.push(S.start("/p", A), B), C), B.key, 0);
+  assert.deepEqual(keys(s), [A.key, C.key]);
+});
+
+test("Close all goes to the base and empties the stack", () => {
+  const { stack, navigate } = S.closeAll(S.push(S.start("/p", A), B));
+  assert.equal(navigate, "/p");
+  assert.deepEqual(stack, S.emptyStack());
+});
+
+test("normalize turns anything malformed into an empty stack", () => {
+  assert.deepEqual(S.normalize(null), S.emptyStack());
+  assert.deepEqual(S.normalize({ entries: "no" }), S.emptyStack());
+  assert.deepEqual(keys(S.normalize({ entries: [{ key: "a", url: "/a" }, { nope: 1 }] })), ["a"]);
+});
+
+test("a stack of two or more takes its biggest modal's size; one keeps its own", () => {
+  const editor = { ...A, size: "full" };
+  const executions = { ...C, size: "4xl" };
+  assert.equal(S.frameSize(S.start("/p", executions)), null);
+  assert.equal(S.frameSize(S.push(S.start("/p", executions), editor)), "full");
+  assert.equal(S.frameSize(S.push(S.start("/p", editor), executions)), "full");
+  assert.equal(S.frameSize(S.push(S.start("/p", { ...B, size: "sm" }), { ...C })), "md");
+});
+
+test("normalize keeps an entry's size", () => {
+  const s = S.normalize({ entries: [{ key: "a", url: "/a", size: "xl" }, { key: "b", url: "/b" }] });
+  assert.deepEqual(s.entries.map((e) => e.size), ["xl", null]);
+});
+
+test("servedBy matches a URL's path against the LiveView's route patterns", () => {
+  const routes = "/pipelines /pipelines/new /pipelines/:id/edit";
+  assert.equal(S.servedBy(routes, "/pipelines/2/edit?return_to=%2Fpipelines%2F1%2Fedit"), true);
+  assert.equal(S.servedBy(routes, "/pipelines?pipelines_view=table"), true);
+  assert.equal(S.servedBy(routes, "/pipelines/new"), true);
+  assert.equal(S.servedBy(routes, "/pipelines/2"), false);
+  assert.equal(S.servedBy(routes, "/pipelines//edit"), false);
+  assert.equal(S.servedBy(routes, "/pipelines-old"), false);
+  assert.equal(S.servedBy(routes, "/monitor?pipeline_executions=x"), false);
+  assert.equal(S.servedBy(routes, "http://localhost/pipelines/2/edit"), true);
+  assert.equal(S.servedBy(routes, "https://elsewhere.example/pipelines/2/edit"), false);
+  assert.equal(S.servedBy("", "/pipelines"), false);
+  assert.equal(S.servedBy(undefined, "/pipelines"), false);
+  assert.equal(S.servedBy(routes, ""), false);
+});
+
+// A patch keeps the modal (and its strip's hook) mounted: the hook sees
+// its key change before the browser's URL does, so the entry it adds
+// carries the old URL until the patch lands and the entry is refreshed.
+test("a patched link: the same modal takes the next key, then its URL", () => {
+  let s = S.markPush(S.start("/pipelines", A), A.key, 10);
+  s = S.mounted(S.destroyed(s, A.key, 11), { ...B, url: A.url }, "/pipelines", 11);
+  assert.deepEqual(keys(s), [A.key, B.key]);
+  assert.equal(s.current, B.key);
+
+  s = S.settledWithModal(s, B);
+  assert.equal(s.entries[1].url, B.url);
+  assert.equal(s.entries[0].url, A.url);
+});
+
+test("a patched switch and a patched close keep the stack in order", () => {
+  let s = S.push(S.start("/pipelines", A), B);
+
+  const switched = S.mounted(S.destroyed(S.markSwitch(s, A.key, 10), B.key, 11), A, "/x", 11);
+  assert.deepEqual(keys(switched), [A.key, B.key]);
+  assert.equal(switched.current, A.key);
+
+  s = S.markPop(s, B.key, 20);
+  s = S.mounted(S.destroyed(s, B.key, 21), A, "/x", 21);
+  assert.deepEqual(keys(s), [A.key]);
+  assert.equal(s.current, A.key);
+  assert.equal(s.popTarget, null);
+});

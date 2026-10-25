@@ -264,7 +264,7 @@ defmodule ReactiveProxyWeb.TestsEditorMaskedValuesTest do
         html =
           capture_log_html(fn ->
             view
-            |> with_target("#test-editor")
+            |> with_target("[id^='test-editor-component-']")
             |> render_click("reveal_masked_value", %{"row" => ref})
           end)
 

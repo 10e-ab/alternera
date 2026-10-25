@@ -68,11 +68,11 @@ defmodule ReactiveProxyWeb.PipelinesLive.DraftBadgeTest do
     |> form("#pipeline-editor-form", %{"pipeline" => %{"name" => "Edited by Ada"}})
     |> render_change()
 
-    ref = Process.monitor(editor.pid)
     render_click(editor, "close_editor")
-    # Unsaved changes: Close asks first.
+    # Unsaved changes: Close asks first. Back on the list (a patch), the
+    # page has left the editor's session.
     render_click(editor, "close_editor_keep")
-    assert_receive {:DOWN, ^ref, :process, _pid, _reason}, 2_000
+    assert_patch(editor, "/pipelines")
     _ = :sys.get_state(Sessions.lookup(ctx.key))
 
     {:ok, list, _html} = live(ctx.bob, "/pipelines?pipelines_view=table")

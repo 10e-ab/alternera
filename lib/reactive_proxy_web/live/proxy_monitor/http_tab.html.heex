@@ -794,6 +794,9 @@
     size="4xl"
     on_cancel="close_pipeline_executions_modal"
     on_cancel_target={@myself}
+    stack_key={"executions:#{@pipeline_executions_modal.exchange_id}"}
+    stack_title={"Executions · #{String.slice(@pipeline_executions_modal.exchange_id, 0, 8)}…"}
+    stack_param="pipeline_executions"
   >
     <:body>
       <.pipeline_executions_modal_body
@@ -818,6 +821,8 @@
             Map.get(edit_pipeline_execution, :exchange_id)
           )
         }
+        id="http-pipeline-executions-modal-edit"
+        data-return-to-current
         class="rp-btn rp-btn-primary w-full sm:w-auto"
       >
         <.icon name="hero-pencil" class="w-4 h-4 mr-1.5" /> Edit Pipeline
@@ -843,6 +848,9 @@
     size="full"
     on_cancel="close_trace_modal"
     on_cancel_target={@myself}
+    stack_key={"trace:#{@trace_modal.opened_from}"}
+    stack_title={"Trace · " <> String.slice(@trace_modal.trace_hex, 0, 8) <> "…"}
+    stack_param="trace"
   >
     <:body>
       <%!-- A member's details open in the modal as the table's do, masked

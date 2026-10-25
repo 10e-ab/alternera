@@ -1154,3 +1154,30 @@ body:has(#assistant-sidebar[data-state="open"]) .modal-assistant-toggle {
   border-color: var(--color-blue-700);
   color: var(--color-blue-300);
 }
+
+/* A move within the modal stack swaps one modal for another (`ModalStack`):
+   no fade out and fade in, which would show the page between them. */
+html.rp-modal-stack-quiet [role="dialog"][aria-modal="true"],
+html.rp-modal-stack-quiet [role="dialog"][aria-modal="true"] * {
+  transition-duration: 0s !important;
+  animation-duration: 0s !important;
+}
+
+/* A stack of two or more modals gives each the biggest one's frame
+   (`ModalStack`): its width and the full height, so the strip and the frame
+   stay where they are when the user switches. The widths are
+   `reactive_modal`'s size classes. */
+html[data-modal-stack-frame] [data-stack-panel] {
+  height: calc(100dvh - 2rem);
+}
+@media (min-width: 640px) {
+  html[data-modal-stack-frame] [data-stack-panel] { height: calc(100dvh - 4rem); }
+  html[data-modal-stack-frame="sm"] [data-stack-panel] { max-width: 24rem !important; }
+  html[data-modal-stack-frame="md"] [data-stack-panel] { max-width: 32rem !important; }
+  html[data-modal-stack-frame="lg"] [data-stack-panel] { max-width: 36rem !important; }
+  html[data-modal-stack-frame="xl"] [data-stack-panel] { max-width: 42rem !important; }
+  html[data-modal-stack-frame="2xl"] [data-stack-panel] { max-width: 56rem !important; }
+  html[data-modal-stack-frame="3xl"] [data-stack-panel] { max-width: 72rem !important; }
+  html[data-modal-stack-frame="4xl"] [data-stack-panel] { max-width: min(92%, 1600px) !important; }
+  html[data-modal-stack-frame="full"] [data-stack-panel] { max-width: min(98%, 2000px) !important; }
+}

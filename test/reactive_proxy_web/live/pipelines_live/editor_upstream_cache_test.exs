@@ -207,7 +207,9 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorUpstreamCacheTest do
     pipeline = pipeline!(ctx.tenant, [%{"type" => "cache", "id" => "rc", "steps" => [@upstream]}])
     {:ok, view, _html} = live(ctx.conn, "/pipelines/#{pipeline.id}/edit")
 
-    view |> with_target("#pipeline-editor") |> render_click("cache_upstream", %{})
+    view
+    |> with_target("[id^='pipeline-editor-component-']")
+    |> render_click("cache_upstream", %{})
 
     assert has_element?(view, "#pipeline-step-implementation-0-cache-0[data-plugin='upstream']")
     refute has_element?(view, "#pipeline-step-implementation-0-cache-0-cache-response")

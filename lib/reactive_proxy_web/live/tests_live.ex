@@ -27,6 +27,7 @@ defmodule ReactiveProxyWeb.TestsLive do
   alias ReactiveProxyWeb.Live.Shared.CompiledVersions
   alias ReactiveProxyWeb.Live.Shared.ExpansionIds
   alias ReactiveProxyWeb.Live.Shared.FrozenWindow
+  alias ReactiveProxyWeb.Live.Shared.ModalEditorNav
   alias ReactiveProxyWeb.Live.Shared.ViewerModalParam
   alias ReactiveProxyWeb.ProxyMonitor.Shared.DatetimeHelpers
   alias ReactiveProxyWeb.Tests.ExecutionsTab
@@ -184,6 +185,7 @@ defmodule ReactiveProxyWeb.TestsLive do
       # Close is asking first.
       |> assign(:editor_dirty, false)
       |> assign(:editor_watching, false)
+      |> assign(:editor_session, nil)
       |> assign(:editor_close_warning, false)
       |> assign(:show_history_modal, false)
       |> assign(:selected_test, nil)
@@ -306,10 +308,30 @@ defmodule ReactiveProxyWeb.TestsLive do
 
     # Note: Tests are loaded by TestsListTab component, not here (avoids duplicate loading)
 
-    {:noreply,
-     socket
-     |> apply_action(socket.assigns.live_action, params)
-     |> assign(:write_access_fresh, false)}
+    socket =
+      socket
+      |> apply_action(socket.assigns.live_action, params)
+      |> assign(:write_access_fresh, false)
+
+    {:noreply, ModalEditorNav.release_session(socket, shown_editor_id(socket.assigns))}
+  end
+
+  # The editor component shown now (its live component id), nil when none.
+  defp shown_editor_id(%{show_editor: true, selected_test: %{} = test}), do: editor_id(test)
+  defp shown_editor_id(_assigns), do: nil
+
+  # Another test's editor than the one shown (a patch from one test's
+  # editor to another's): what the page knew of the last one's draft is not
+  # this one's. The editor sends its own state once it joins.
+  defp reset_editor_state(socket, test) do
+    if shown_editor_id(socket.assigns) == editor_id(test) do
+      socket
+    else
+      socket
+      |> assign(:editor_dirty, false)
+      |> assign(:editor_close_warning, false)
+      |> assign(:editor_watching, false)
+    end
   end
 
   # Apply a `paused_at` URL-param change: update StreamBuffer delivery and inform
@@ -430,6 +452,7 @@ defmodule ReactiveProxyWeb.TestsLive do
           end
 
         socket
+        |> reset_editor_state(test)
         |> assign(:page_title, "Edit Test")
         |> assign(:selected_test, test)
         |> assign(:show_editor, true)
@@ -533,6 +556,7 @@ defmodule ReactiveProxyWeb.TestsLive do
     {socket, selected_test} = new_test_for(socket, params, test_type)
 
     socket
+    |> reset_editor_state(selected_test)
     |> assign(:page_title, "New #{type_label(test_type)}")
     |> assign(:selected_test, selected_test)
     |> assign(:show_editor, true)
@@ -637,6 +661,16 @@ defmodule ReactiveProxyWeb.TestsLive do
       base_test
     end
   end
+
+  # The editor's place in the browser tab's modal stack (`reactive_modal`
+  # `stack_key`): one entry per test; a new one is the one new test of the tab.
+  defp test_editor_stack_key(%{id: id}) when is_binary(id), do: "test:" <> id
+  defp test_editor_stack_key(_new), do: "test:new"
+
+  defp test_editor_stack_title(%{id: id} = test) when is_binary(id),
+    do: "Edit · " <> (Map.get(test, :name) || "test")
+
+  defp test_editor_stack_title(_new), do: "New test"
 
   defp build_return_path(%{"return_to" => return_to}) when is_binary(return_to), do: return_to
 
@@ -1953,6 +1987,19 @@ defmodule ReactiveProxyWeb.TestsLive do
      |> push_patch(to: ~p"/tests/#{test.id}/edit?#{query}")}
   end
 
+  # The editing session the shown editor joined, left when the page moves
+  # on to another editor or to the list (`ModalEditorNav`).
+  def handle_info({:test_editor_session, editor_id, pid, client_id}, socket) do
+    {:noreply,
+     ModalEditorNav.track_session(
+       socket,
+       editor_id,
+       pid,
+       client_id,
+       shown_editor_id(socket.assigns)
+     )}
+  end
+
   # The open editor only reads or watches: no Save.
   def handle_info({:test_editor_watching, watching?}, socket),
     do: {:noreply, assign(socket, :editor_watching, watching?)}
@@ -2004,7 +2051,7 @@ defmodule ReactiveProxyWeb.TestsLive do
       |> assign(:editor_close_warning, false)
       |> assign(:selected_test, nil)
       |> load_tests()
-      |> push_navigate(to: return_path)
+      |> ModalEditorNav.push_return(return_path)
 
     {:noreply, socket}
   end
@@ -3716,7 +3763,7 @@ defmodule ReactiveProxyWeb.TestsLive do
           |> assign(:show_editor, false)
           |> assign(:selected_test, nil)
           |> load_tests()
-          |> push_navigate(to: return_path)
+          |> ModalEditorNav.push_return(return_path)
 
         {:noreply, socket}
 
@@ -3859,7 +3906,7 @@ defmodule ReactiveProxyWeb.TestsLive do
     |> assign(:editor_dirty, false)
     |> assign(:editor_close_warning, false)
     |> assign(:selected_test, nil)
-    |> push_navigate(to: get_return_path(socket))
+    |> ModalEditorNav.push_return(get_return_path(socket))
   end
 
   # The editor component's id: the test's, or `:new` for one not saved.

@@ -125,7 +125,7 @@ defmodule ReactiveProxyWeb.TestsLiveMountTest do
       })
 
       # After save, should redirect back without crashing
-      {_path, _flash} = assert_redirect(view)
+      assert_patch(view)
     end
   end
 

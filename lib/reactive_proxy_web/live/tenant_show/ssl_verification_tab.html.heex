@@ -396,6 +396,9 @@
     on_cancel="close_ca_cert_modal"
     on_cancel_target={@myself}
     size="2xl"
+    stack_key={@selected_ca_cert && "ca-certificate:#{@selected_ca_cert.id}"}
+    stack_title={@selected_ca_cert && "CA certificate · #{@selected_ca_cert.name}"}
+    stack_param="ca_certificate"
   >
     <:body>
       <%= if @selected_ca_cert do %>

@@ -295,6 +295,12 @@ defmodule ReactiveProxyWeb.PipelinesLive.WrapperParametersPanelTest do
                "filler"
              )
 
+      # The editor it opens goes on the modal stack, its Close back here.
+      assert has_element?(
+               view,
+               "#pipeline-nesting-inner-#{filler.id}-open[data-return-to-current]"
+             )
+
       assert has_element?(view, "#pipeline-nesting-inner-#{filler.id}-class", "matches")
 
       assert has_element?(
@@ -324,6 +330,12 @@ defmodule ReactiveProxyWeb.PipelinesLive.WrapperParametersPanelTest do
 
       assert has_element?(view, "#pipeline-nesting-wrappers")
       assert has_element?(view, "#pipeline-nesting-wrapper-#{wrapper.id}-class", "matches")
+
+      assert has_element?(
+               view,
+               "#pipeline-nesting-wrapper-#{wrapper.id}-open[href='/pipelines/#{wrapper.id}/edit']" <>
+                 "[data-return-to-current]"
+             )
 
       assert has_element?(
                view,
