@@ -1522,26 +1522,17 @@
           <h4 class="text-md font-semibold text-gray-900 dark:text-white mb-3">
             HTTP/1.1 Settings
           </h4>
-          <dl class="space-y-2">
-            <div class="flex justify-between">
-              <dt class="text-sm text-gray-500 dark:text-gray-300">Streaming Pool Size</dt>
-              <dd class="text-sm font-medium text-gray-900 dark:text-white">
-                {@pool_config.streaming_h1_pool_size}
-              </dd>
-            </div>
-            <div class="flex justify-between">
-              <dt class="text-sm text-gray-500 dark:text-gray-300">Pool Timeout</dt>
-              <dd class="text-sm font-medium text-gray-900 dark:text-white">
-                {@pool_config.http1_pool_timeout_ms} ms
-              </dd>
-            </div>
-            <div class="flex justify-between">
-              <dt class="text-sm text-gray-500 dark:text-gray-300">Idle Timeout</dt>
-              <dd class="text-sm font-medium text-gray-900 dark:text-white">
-                {@pool_config.http1_idle_timeout_ms} ms
-              </dd>
-            </div>
-          </dl>
+          <.reactive_detail_list layout="rows">
+            <:item label="Streaming Pool Size" class="font-medium">
+              {@pool_config.streaming_h1_pool_size}
+            </:item>
+            <:item label="Pool Timeout" class="font-medium">
+              {@pool_config.http1_pool_timeout_ms} ms
+            </:item>
+            <:item label="Idle Timeout" class="font-medium">
+              {@pool_config.http1_idle_timeout_ms} ms
+            </:item>
+          </.reactive_detail_list>
         </div>
 
         <%!-- HTTP/2 Settings --%>
@@ -1549,43 +1540,31 @@
           <h4 class="text-md font-semibold text-gray-900 dark:text-white mb-3">
             HTTP/2 Settings
           </h4>
-          <dl class="space-y-2">
-            <div class="flex justify-between">
-              <dt class="text-sm text-gray-500 dark:text-gray-300">Max Connections</dt>
-              <dd class="text-sm font-medium text-gray-900 dark:text-white">
-                {@pool_config.http2_max_connections_per_host}
-              </dd>
-            </div>
-            <div class="flex justify-between">
-              <dt class="text-sm text-gray-500 dark:text-gray-300">Busy Threshold</dt>
-              <dd class="text-sm font-medium text-gray-900 dark:text-white">
-                {@pool_config.http2_busy_threshold}
-              </dd>
-            </div>
-            <div class="flex justify-between">
-              <dt class="text-sm text-gray-500 dark:text-gray-300">Fallback to HTTP/1.1</dt>
-              <dd class="text-sm font-medium text-gray-900 dark:text-white">
-                {if @pool_config.http2_fallback_to_http1, do: "Enabled", else: "Disabled"}
-              </dd>
-            </div>
-            <div class="flex justify-between">
-              <dt class="text-sm text-gray-500 dark:text-gray-300">Idle Timeout</dt>
-              <dd class="text-sm font-medium text-gray-900 dark:text-white">
-                {@pool_config.http2_idle_timeout_ms} ms
-              </dd>
-            </div>
-          </dl>
+          <.reactive_detail_list layout="rows">
+            <:item label="Max Connections" class="font-medium">
+              {@pool_config.http2_max_connections_per_host}
+            </:item>
+            <:item label="Busy Threshold" class="font-medium">
+              {@pool_config.http2_busy_threshold}
+            </:item>
+            <:item label="Fallback to HTTP/1.1" class="font-medium">
+              {if @pool_config.http2_fallback_to_http1, do: "Enabled", else: "Disabled"}
+            </:item>
+            <:item label="Idle Timeout" class="font-medium">
+              {@pool_config.http2_idle_timeout_ms} ms
+            </:item>
+          </.reactive_detail_list>
         </div>
       </div>
 
-      <dl class="mt-4 pt-4 border-t border-gray-200 dark:border-gray-700">
-        <div class="flex justify-between">
-          <dt class="text-sm text-gray-500 dark:text-gray-300">Read Timeout</dt>
-          <dd class="text-sm font-medium text-gray-900 dark:text-white">
-            {@pool_config.read_timeout_ms} ms
-          </dd>
-        </div>
-      </dl>
+      <.reactive_detail_list
+        layout="rows"
+        class="mt-4 pt-4 border-t border-gray-200 dark:border-gray-700"
+      >
+        <:item label="Read Timeout" class="font-medium">
+          {@pool_config.read_timeout_ms} ms
+        </:item>
+      </.reactive_detail_list>
     </div>
   </div>
 

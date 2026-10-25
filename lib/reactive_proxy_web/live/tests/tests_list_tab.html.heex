@@ -1473,32 +1473,21 @@
                   <h3 class="text-sm font-semibold text-gray-700 dark:text-gray-300 mb-3">
                     Request
                   </h3>
-                  <dl class="space-y-2 text-sm">
-                    <%= if req["method"] || req[:method] do %>
-                      <div class="flex gap-4">
-                        <dt class="text-gray-500 dark:text-gray-300 w-20">Method:</dt>
-                        <dd class="text-gray-900 dark:text-gray-100 font-mono">
-                          {req["method"] || req[:method]}
-                        </dd>
-                      </div>
-                    <% end %>
-                    <%= if req["host"] || req[:host] do %>
-                      <div class="flex gap-4">
-                        <dt class="text-gray-500 dark:text-gray-300 w-20">Host:</dt>
-                        <dd class="text-gray-900 dark:text-gray-100 font-mono">
-                          {req["host"] || req[:host]}
-                        </dd>
-                      </div>
-                    <% end %>
-                    <%= if req["path"] || req[:path] do %>
-                      <div class="flex gap-4">
-                        <dt class="text-gray-500 dark:text-gray-300 w-20">Path:</dt>
-                        <dd class="text-gray-900 dark:text-gray-100 font-mono break-all">
-                          {req["path"] || req[:path]}
-                        </dd>
-                      </div>
-                    <% end %>
-                  </dl>
+                  <.reactive_detail_list layout="inline" label_width="w-20">
+                    <:item :if={req["method"] || req[:method]} label="Method:" class="font-mono">
+                      {req["method"] || req[:method]}
+                    </:item>
+                    <:item :if={req["host"] || req[:host]} label="Host:" class="font-mono">
+                      {req["host"] || req[:host]}
+                    </:item>
+                    <:item
+                      :if={req["path"] || req[:path]}
+                      label="Path:"
+                      class="font-mono break-all"
+                    >
+                      {req["path"] || req[:path]}
+                    </:item>
+                  </.reactive_detail_list>
                 </div>
               <% end %>
             </div>
@@ -1509,16 +1498,15 @@
                 <h3 class="text-sm font-semibold text-gray-700 dark:text-gray-300 mb-3">
                   Response
                 </h3>
-                <dl class="space-y-2 text-sm">
-                  <%= if resp["status_code"] || resp[:status_code] do %>
-                    <div class="flex gap-4">
-                      <dt class="text-gray-500 dark:text-gray-300 w-24">Status Code:</dt>
-                      <dd class="text-gray-900 dark:text-gray-100 font-mono">
-                        {resp["status_code"] || resp[:status_code]}
-                      </dd>
-                    </div>
-                  <% end %>
-                </dl>
+                <.reactive_detail_list layout="inline" label_width="w-24">
+                  <:item
+                    :if={resp["status_code"] || resp[:status_code]}
+                    label="Status Code:"
+                    class="font-mono"
+                  >
+                    {resp["status_code"] || resp[:status_code]}
+                  </:item>
+                </.reactive_detail_list>
                 <%!-- The shared body component, so a recorded payload gets the
                       same prettifying, masking and copy control it gets in the
                       monitor. This was a raw <pre> of the stored snapshot. --%>

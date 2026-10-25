@@ -219,20 +219,20 @@
       </p>
     <% else %>
       <div class="overflow-x-auto">
-        <table id="pipelines-stores-table" class="min-w-full text-sm">
-          <thead class="text-left text-xs text-gray-500 dark:text-gray-300">
+        <table id="pipelines-stores-table" class="rp-table">
+          <thead>
             <tr>
-              <th class="px-4 py-2">Store</th>
-              <th class="px-4 py-2 text-right">Entries</th>
-              <th class="px-4 py-2 text-right">Memory</th>
-              <th class="px-4 py-2 text-right">Evictions</th>
-              <th class="px-4 py-2 text-right">Hits</th>
-              <th class="px-4 py-2 text-right">Misses</th>
-              <th class="px-4 py-2">Settings</th>
-              <th class="px-4 py-2"></th>
+              <th>Store</th>
+              <th class="text-right">Entries</th>
+              <th class="text-right">Memory</th>
+              <th class="text-right">Evictions</th>
+              <th class="text-right">Hits</th>
+              <th class="text-right">Misses</th>
+              <th>Settings</th>
+              <th></th>
             </tr>
           </thead>
-          <tbody class="divide-y divide-gray-200 dark:divide-gray-700">
+          <tbody>
             <tr
               :for={store <- @stores}
               id={"pipelines-store-row-#{dom_key(store.name)}"}
@@ -242,7 +242,7 @@
                 @selected == store.name && "bg-gray-50 dark:bg-gray-700/40"
               ]}
             >
-              <td class="px-4 py-2 font-mono">
+              <td class="font-mono">
                 {store.name}
                 <span
                   :if={store.config && store.config.secret}
@@ -258,19 +258,19 @@
                   {store.config.description}
                 </div>
               </td>
-              <td class="px-4 py-2 text-right" data-col="entries">
+              <td class="text-right" data-col="entries">
                 {format_integer(store.stats.entries)}
               </td>
-              <td class="px-4 py-2 text-right" data-col="bytes">
+              <td class="text-right" data-col="bytes">
                 {bytes(store.stats.bytes)}
               </td>
-              <td class="px-4 py-2 text-right">{format_integer(store.stats.evictions)}</td>
-              <td class="px-4 py-2 text-right">{format_integer(store.stats.hits)}</td>
-              <td class="px-4 py-2 text-right">{format_integer(store.stats.misses)}</td>
-              <td class="px-4 py-2 text-xs text-gray-600 dark:text-gray-300">
+              <td class="text-right">{format_integer(store.stats.evictions)}</td>
+              <td class="text-right">{format_integer(store.stats.hits)}</td>
+              <td class="text-right">{format_integer(store.stats.misses)}</td>
+              <td class="text-xs text-gray-600 dark:text-gray-300">
                 {settings_summary(store.config)}
               </td>
-              <td class="px-4 py-2 text-right whitespace-nowrap">
+              <td class="text-right whitespace-nowrap">
                 <button
                   type="button"
                   id={"pipelines-store-open-#{dom_key(store.name)}"}
@@ -403,8 +403,8 @@
             </p>
           <% else %>
             <div class="overflow-x-auto">
-              <table id="pipelines-store-keys" class="min-w-full text-sm">
-                <thead class="text-left text-xs text-gray-500 dark:text-gray-300">
+              <table id="pipelines-store-keys" class="rp-table">
+                <thead>
                   <tr>
                     <th class="px-2 py-1">Key</th>
                     <th class="px-2 py-1">Kind</th>
@@ -414,7 +414,7 @@
                     <th class="px-2 py-1"></th>
                   </tr>
                 </thead>
-                <tbody class="divide-y divide-gray-200 dark:divide-gray-700">
+                <tbody>
                   <tr
                     :for={{entry, i} <- Enum.with_index(@keys)}
                     id={"pipelines-store-key-#{i}"}
@@ -605,27 +605,27 @@
       </p>
     <% else %>
       <div class="overflow-x-auto">
-        <table id="pipelines-stores-private-table" class="min-w-full text-xs">
-          <thead class="text-left text-gray-500 dark:text-gray-300">
+        <table id="pipelines-stores-private-table" class="rp-table text-xs">
+          <thead>
             <tr>
-              <th class="px-4 py-2">Pipeline</th>
-              <th class="px-4 py-2">Container</th>
-              <th class="px-4 py-2 text-right">Entries</th>
-              <th class="px-4 py-2 text-right">Memory</th>
-              <th class="px-4 py-2 text-right">On disk</th>
-              <th class="px-4 py-2 text-right">Hits</th>
-              <th class="px-4 py-2 text-right">Misses</th>
-              <th class="px-4 py-2 text-right">Bypasses</th>
-              <th class="px-4 py-2 text-right">Evictions</th>
+              <th>Pipeline</th>
+              <th>Container</th>
+              <th class="text-right">Entries</th>
+              <th class="text-right">Memory</th>
+              <th class="text-right">On disk</th>
+              <th class="text-right">Hits</th>
+              <th class="text-right">Misses</th>
+              <th class="text-right">Bypasses</th>
+              <th class="text-right">Evictions</th>
             </tr>
           </thead>
-          <tbody class="divide-y divide-gray-200 dark:divide-gray-700">
+          <tbody>
             <tr
               :for={store <- @private_stores}
               id={"pipelines-stores-private-row-#{store.pipeline_id}-#{store.container_id}"}
               class="text-gray-900 dark:text-gray-100"
             >
-              <td data-col="pipeline" class="px-4 py-2" title={store.pipeline_id}>
+              <td data-col="pipeline" title={store.pipeline_id}>
                 <%= case store.pipeline_name do %>
                   <% {:live, name} -> %>
                     <.link
@@ -646,14 +646,14 @@
                 <% end %>
                 <span class="font-mono text-gray-500 dark:text-gray-400">{store.version}</span>
               </td>
-              <td class="px-4 py-2 font-mono">{store.container_id}</td>
-              <td class="px-4 py-2 text-right">{format_integer(store.stats.entries)}</td>
-              <td class="px-4 py-2 text-right">{bytes(store.stats.bytes)}</td>
-              <td class="px-4 py-2 text-right">{bytes(store.stats.disk_bytes)}</td>
-              <td class="px-4 py-2 text-right">{format_integer(store.stats.hits)}</td>
-              <td class="px-4 py-2 text-right">{format_integer(store.stats.misses)}</td>
-              <td class="px-4 py-2 text-right">{format_integer(store.stats.bypasses)}</td>
-              <td class="px-4 py-2 text-right">{format_integer(store.stats.evictions)}</td>
+              <td class="font-mono">{store.container_id}</td>
+              <td class="text-right">{format_integer(store.stats.entries)}</td>
+              <td class="text-right">{bytes(store.stats.bytes)}</td>
+              <td class="text-right">{bytes(store.stats.disk_bytes)}</td>
+              <td class="text-right">{format_integer(store.stats.hits)}</td>
+              <td class="text-right">{format_integer(store.stats.misses)}</td>
+              <td class="text-right">{format_integer(store.stats.bypasses)}</td>
+              <td class="text-right">{format_integer(store.stats.evictions)}</td>
             </tr>
           </tbody>
         </table>

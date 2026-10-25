@@ -81,21 +81,21 @@ defmodule ReactiveProxyWeb.ObservatoryLive.DownloadComponents do
   def download_failure_table(assigns) do
     ~H"""
     <div id={@id} class="overflow-x-auto">
-      <table class="min-w-full text-sm">
-        <thead class="bg-gray-50 dark:bg-gray-900/40">
+      <table class="rp-table">
+        <thead>
           <tr>
-            <th class="px-4 py-2 text-left font-medium text-gray-500">Artifact</th>
-            <th class="px-4 py-2 text-left font-medium text-gray-500 w-36">Reason</th>
-            <th class="px-4 py-2 text-left font-medium text-gray-500 w-96">Hashes</th>
+            <th>Artifact</th>
+            <th class="w-36">Reason</th>
+            <th class="w-96">Hashes</th>
           </tr>
         </thead>
-        <tbody class="divide-y divide-gray-200 dark:divide-gray-700">
+        <tbody>
           <tr :for={result <- @results}>
-            <td class="px-4 py-2 font-mono text-xs break-all">{result.test_file}</td>
-            <td class="px-4 py-2">
+            <td class="font-mono text-xs break-all">{result.test_file}</td>
+            <td>
               <.reason_badge reason={result.test_name} />
             </td>
-            <td class="px-4 py-2 font-mono text-xs break-all text-gray-500 dark:text-gray-300">
+            <td class="font-mono text-xs break-all text-gray-500 dark:text-gray-300">
               {result.error_message}
             </td>
           </tr>

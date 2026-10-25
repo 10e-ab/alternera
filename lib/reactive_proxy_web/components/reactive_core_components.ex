@@ -922,38 +922,181 @@ defmodule ReactiveProxyWeb.ReactiveCoreComponents do
   end
 
   @doc """
-  Renders a detail list (key-value pairs) commonly used in detail views and expanded rows.
+  Renders a detail list (key-value pairs) commonly used in detail views and
+  expanded rows. The label and value colours come from the `rp-detail-label`
+  and `rp-detail-value` classes; a colour utility on one item's `class` (the
+  value) or `label_class` (the label) wins over them.
 
-  ## Examples
+  ## Layouts
+
+  `layout="grid"` (the default) puts the label above the value, in `cols`
+  columns from the `sm` breakpoint up (1, 2, 3 or 4):
 
       <.reactive_detail_list>
         <:item label="Request ID">{@exchange.id}</:item>
         <:item label="Method" class="font-mono">{@exchange.method}</:item>
         <:item label="URL" class="break-all">{@exchange.url}</:item>
       </.reactive_detail_list>
-  """
-  attr :class, :string, default: nil, doc: "additional CSS classes for the container"
 
-  slot :item, required: true do
+      <.reactive_detail_list cols={3} size="xs" class="p-4 rounded-md">
+        <:item label="Files" class="text-2xl font-semibold">{@count}</:item>
+      </.reactive_detail_list>
+
+  At `size="xs"` the grid label is `text-xs` and the value takes its size
+  from the list (`text-xs`) unless the item's `class` sets one.
+
+  `layout="rows"` puts the label left and the value right, one row per item;
+  `row_class` and `title` go on the row:
+
+      <.reactive_detail_list layout="rows">
+        <:item label="Test Name" class="font-medium">{@test.name}</:item>
+        <:item :if={@delay} label="Delay" class="text-amber-600" title="Added by a rule">
+          {@delay} ms
+        </:item>
+      </.reactive_detail_list>
+
+  Rows built by a helper component go in the inner block as `<.detail_row>`s;
+  they render after the `<:item>`s:
+
+      <.reactive_detail_list layout="rows" size="xs">
+        <.my_stat label="P95" value={@p95} />
+        <.detail_row label="Total" class="font-mono">{@total}</.detail_row>
+      </.reactive_detail_list>
+
+  `layout="inline"` puts a fixed-width label (`label_width`) before the
+  value; a `stacked` item puts its label above the value under a rule, for a
+  block such as headers or a body preview:
+
+      <.reactive_detail_list layout="inline" label_width="w-24">
+        <:item label="Status" class="font-mono">{@status}</:item>
+        <:item label="Headers" stacked>
+          <pre>{@headers}</pre>
+        </:item>
+      </.reactive_detail_list>
+  """
+  attr :layout, :string, default: "grid", values: ["grid", "rows", "inline"]
+  attr :size, :string, default: "sm", values: ["sm", "xs"]
+  attr :cols, :integer, default: 2, values: [1, 2, 3, 4], doc: "grid columns from `sm` up"
+  attr :label_width, :string, default: "w-20", doc: "label width in the inline layout"
+
+  attr :class, :string,
+    default: nil,
+    doc: "layout utilities for the list (margins, padding, background)"
+
+  slot :item do
     attr :label, :string, required: true
-    attr :class, :string
+    attr :class, :string, doc: "classes for the value"
+    attr :label_class, :string, doc: "classes for the label"
+    attr :row_class, :string, doc: "classes for the row (rows layout)"
+    attr :title, :string, doc: "title on the row (rows layout)"
+    attr :stacked, :boolean, doc: "label above the value under a rule (inline layout)"
   end
 
-  def reactive_detail_list(assigns) do
+  slot :inner_block, doc: "extra rows after the items, such as `<.detail_row>`s"
+
+  def reactive_detail_list(%{layout: "grid"} = assigns) do
     ~H"""
-    <dl class={["grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-3", @class]}>
+    <dl class={[
+      "grid grid-cols-1 gap-x-4 gap-y-3",
+      detail_list_cols(@cols),
+      detail_list_size(@size),
+      @class
+    ]}>
       <div :for={item <- @item} class="sm:col-span-1">
-        <dt class="text-sm font-medium text-gray-500 dark:text-gray-300">
+        <dt class={["rp-detail-label font-medium", detail_list_size(@size), item[:label_class]]}>
           {item.label}
         </dt>
-        <dd class={[
-          "mt-1 text-sm text-gray-900 dark:text-gray-100",
-          item[:class]
-        ]}>
+        <dd class={["mt-1 rp-detail-value", @size == "sm" && "text-sm", item[:class]]}>
           {render_slot(item)}
         </dd>
       </div>
+      {render_slot(@inner_block)}
     </dl>
+    """
+  end
+
+  def reactive_detail_list(%{layout: "rows"} = assigns) do
+    ~H"""
+    <dl class={[
+      if(@size == "xs", do: "space-y-1", else: "space-y-2"),
+      detail_list_size(@size),
+      @class
+    ]}>
+      <.detail_row
+        :for={item <- @item}
+        label={item.label}
+        class={item[:class]}
+        label_class={item[:label_class]}
+        row_class={item[:row_class]}
+        title={item[:title]}
+      >
+        {render_slot(item)}
+      </.detail_row>
+      {render_slot(@inner_block)}
+    </dl>
+    """
+  end
+
+  def reactive_detail_list(%{layout: "inline"} = assigns) do
+    ~H"""
+    <dl class={["space-y-2", detail_list_size(@size), @class]}>
+      <%= for item <- @item do %>
+        <div :if={item[:stacked]} class="pt-2 border-t border-gray-200 dark:border-gray-600">
+          <dt class={["rp-detail-label mb-2", item[:label_class]]}>{item.label}</dt>
+          <dd class={["rp-detail-value", item[:class]]}>{render_slot(item)}</dd>
+        </div>
+        <div :if={!item[:stacked]} class="flex gap-4">
+          <dt class={["rp-detail-label shrink-0", @label_width, item[:label_class]]}>
+            {item.label}
+          </dt>
+          <dd class={["rp-detail-value", item[:class]]}>{render_slot(item)}</dd>
+        </div>
+      <% end %>
+      {render_slot(@inner_block)}
+    </dl>
+    """
+  end
+
+  defp detail_list_cols(1), do: nil
+  defp detail_list_cols(2), do: "sm:grid-cols-2"
+  defp detail_list_cols(3), do: "sm:grid-cols-3"
+  defp detail_list_cols(4), do: "grid-cols-2 sm:grid-cols-4"
+
+  defp detail_list_size("sm"), do: "text-sm"
+  defp detail_list_size("xs"), do: "text-xs"
+
+  @doc """
+  Renders one label-left, value-right row of a `<.reactive_detail_list
+  layout="rows">`. The list renders its `<:item>`s through this; a caller
+  puts it in the list's inner block directly when a helper component builds
+  the rows.
+
+  ## Examples
+
+      <.reactive_detail_list layout="rows" size="xs">
+        <.detail_row label="Avg" class="font-mono">{@avg} ms</.detail_row>
+        <.detail_row
+          label="Overhead"
+          label_class="text-blue-600 dark:text-blue-400"
+          row_class="pt-1 border-t border-gray-200 dark:border-gray-700"
+        >
+          {@overhead} ms
+        </.detail_row>
+      </.reactive_detail_list>
+  """
+  attr :label, :string, required: true
+  attr :class, :any, default: nil, doc: "classes for the value"
+  attr :label_class, :any, default: nil, doc: "classes for the label"
+  attr :row_class, :any, default: nil, doc: "classes for the row"
+  attr :title, :string, default: nil
+  slot :inner_block, required: true
+
+  def detail_row(assigns) do
+    ~H"""
+    <div class={["flex justify-between gap-4", @row_class]} title={@title}>
+      <dt class={["rp-detail-label", @label_class]}>{@label}</dt>
+      <dd class={["rp-detail-value", @class]}>{render_slot(@inner_block)}</dd>
+    </div>
     """
   end
 

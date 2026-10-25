@@ -286,88 +286,76 @@
             </.reactive_inline_form>
           <% else %>
             <%= if @advanced_retention do %>
-              <dl class="grid grid-cols-1 gap-4 sm:grid-cols-2 p-4 bg-gray-50 dark:bg-gray-700 border border-gray-200 dark:border-gray-700 rounded-md">
-                <div>
-                  <dt class="text-xs font-medium text-gray-500 dark:text-gray-300">
-                    Cleanup Interval
-                  </dt>
-                  <dd class="text-sm text-gray-900 dark:text-white">
-                    <%= if @tenant.cleanup_interval_hours do %>
-                      Every {@tenant.cleanup_interval_hours} hour(s)
-                    <% else %>
-                      Every hour (default)
-                    <% end %>
-                  </dd>
-                </div>
-                <div>
-                  <dt class="text-xs font-medium text-gray-500 dark:text-gray-300">
-                    Partition Interval
-                  </dt>
-                  <dd class="text-sm text-gray-900 dark:text-white">
-                    <span class={[
-                      "inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium",
-                      (effective_interval(@tenant) == :day &&
-                         "rp-pill-blue") ||
-                        (effective_interval(@tenant) == :month &&
-                           "rp-pill-purple") ||
-                        "rp-pill-gray"
-                    ]}>
-                      {format_partition_interval(effective_interval(@tenant))}
-                    </span>
-                    <span class="ml-1 text-xs text-gray-600 dark:text-gray-300">
-                      (affects new partitions only)
-                    </span>
-                  </dd>
-                </div>
-                <% unit = retention_unit(effective_interval(@tenant)) %>
-                <%= for {key, label} <- retention_table_configs() do %>
-                  <div>
-                    <dt class="text-xs font-medium text-gray-500 dark:text-gray-300">
-                      {label}
-                    </dt>
-                    <dd class="text-sm text-gray-900 dark:text-white">
-                      <% value = Map.get(@tenant, :"#{key}_retention") %>
-                      <%= if value do %>
-                        {value} {unit}
-                      <% else %>
-                        <span class="text-gray-400">Not set</span>
-                      <% end %>
-                    </dd>
-                  </div>
-                <% end %>
-              </dl>
+              <.reactive_detail_list
+                cols={2}
+                size="xs"
+                class="p-4 bg-gray-50 dark:bg-gray-700 border border-gray-200 dark:border-gray-700 rounded-md"
+              >
+                <:item label="Cleanup Interval" class="text-sm">
+                  <%= if @tenant.cleanup_interval_hours do %>
+                    Every {@tenant.cleanup_interval_hours} hour(s)
+                  <% else %>
+                    Every hour (default)
+                  <% end %>
+                </:item>
+                <:item label="Partition Interval" class="text-sm">
+                  <span class={[
+                    "inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium",
+                    (effective_interval(@tenant) == :day &&
+                       "rp-pill-blue") ||
+                      (effective_interval(@tenant) == :month &&
+                         "rp-pill-purple") ||
+                      "rp-pill-gray"
+                  ]}>
+                    {format_partition_interval(effective_interval(@tenant))}
+                  </span>
+                  <span class="ml-1 text-xs text-gray-600 dark:text-gray-300">
+                    (affects new partitions only)
+                  </span>
+                </:item>
+                <:item
+                  :for={{key, label} <- retention_table_configs()}
+                  label={label}
+                  class="text-sm"
+                >
+                  <%= if Map.get(@tenant, :"#{key}_retention") do %>
+                    {Map.get(@tenant, :"#{key}_retention")}
+                    {retention_unit(effective_interval(@tenant))}
+                  <% else %>
+                    <span class="text-gray-400">Not set</span>
+                  <% end %>
+                </:item>
+              </.reactive_detail_list>
             <% else %>
-              <dl class="grid grid-cols-1 gap-4 p-4 bg-gray-50 dark:bg-gray-700 border border-gray-200 dark:border-gray-700 rounded-md">
-                <div>
-                  <dt class="text-xs font-medium text-gray-500 dark:text-gray-300">
-                    Retention
-                  </dt>
-                  <dd class="text-sm text-gray-900 dark:text-white">
-                    <%= if @tenant.http_exchanges_retention in [0, nil] do %>
-                      Keep forever
-                    <% else %>
-                      {@tenant.http_exchanges_retention} week(s), applied to all data
-                    <% end %>
-                  </dd>
-                </div>
-              </dl>
+              <.reactive_detail_list
+                cols={1}
+                size="xs"
+                class="p-4 bg-gray-50 dark:bg-gray-700 border border-gray-200 dark:border-gray-700 rounded-md"
+              >
+                <:item label="Retention" class="text-sm">
+                  <%= if @tenant.http_exchanges_retention in [0, nil] do %>
+                    Keep forever
+                  <% else %>
+                    {@tenant.http_exchanges_retention} week(s), applied to all data
+                  <% end %>
+                </:item>
+              </.reactive_detail_list>
             <% end %>
 
             <%!-- Not gated by :advanced_retention — a storage cap, like the body limits. --%>
-            <dl class="mt-4 grid grid-cols-1 gap-4 p-4 bg-gray-50 dark:bg-gray-700 border border-gray-200 dark:border-gray-700 rounded-md">
-              <div>
-                <dt class="text-xs font-medium text-gray-500 dark:text-gray-300">
-                  Compiled Versions to Keep
-                </dt>
-                <dd class="text-sm text-gray-900 dark:text-white">
-                  <%= if @tenant.compiled_versions_to_keep == 0 do %>
-                    Keep every version
-                  <% else %>
-                    Newest {@tenant.compiled_versions_to_keep} per kind (pipelines, mocks, spies)
-                  <% end %>
-                </dd>
-              </div>
-            </dl>
+            <.reactive_detail_list
+              cols={1}
+              size="xs"
+              class="mt-4 p-4 bg-gray-50 dark:bg-gray-700 border border-gray-200 dark:border-gray-700 rounded-md"
+            >
+              <:item label="Compiled Versions to Keep" class="text-sm">
+                <%= if @tenant.compiled_versions_to_keep == 0 do %>
+                  Keep every version
+                <% else %>
+                  Newest {@tenant.compiled_versions_to_keep} per kind (pipelines, mocks, spies)
+                <% end %>
+              </:item>
+            </.reactive_detail_list>
           <% end %>
         </div>
       </div>
@@ -385,32 +373,21 @@
           <h3 class="text-sm font-medium text-gray-700 dark:text-gray-300 mb-3">
             Storage Usage
           </h3>
-          <dl class="grid grid-cols-1 gap-4 sm:grid-cols-3 p-4 bg-gray-50 dark:bg-gray-700 border border-gray-200 dark:border-gray-700 rounded-md">
-            <div>
-              <dt class="text-xs font-medium text-gray-500 dark:text-gray-300">
-                Total Files
-              </dt>
-              <dd class="text-2xl font-semibold text-gray-900 dark:text-white">
-                {Map.get(@storage_stats, :file_count, 0)}
-              </dd>
-            </div>
-            <div>
-              <dt class="text-xs font-medium text-gray-500 dark:text-gray-300">
-                Storage Used
-              </dt>
-              <dd class="text-2xl font-semibold text-gray-900 dark:text-white">
-                {Map.get(@storage_stats, :total_size_mb, 0)} MB
-              </dd>
-            </div>
-            <div>
-              <dt class="text-xs font-medium text-gray-500 dark:text-gray-300">
-                Total Bytes
-              </dt>
-              <dd class="text-2xl font-semibold text-gray-900 dark:text-white">
-                {format_number(Map.get(@storage_stats, :total_size_bytes, 0))}
-              </dd>
-            </div>
-          </dl>
+          <.reactive_detail_list
+            cols={3}
+            size="xs"
+            class="p-4 bg-gray-50 dark:bg-gray-700 border border-gray-200 dark:border-gray-700 rounded-md"
+          >
+            <:item label="Total Files" class="text-2xl font-semibold">
+              {Map.get(@storage_stats, :file_count, 0)}
+            </:item>
+            <:item label="Storage Used" class="text-2xl font-semibold">
+              {Map.get(@storage_stats, :total_size_mb, 0)} MB
+            </:item>
+            <:item label="Total Bytes" class="text-2xl font-semibold">
+              {format_number(Map.get(@storage_stats, :total_size_bytes, 0))}
+            </:item>
+          </.reactive_detail_list>
         </div>
 
         <%= if @can_manage_tenant_data do %>
@@ -489,30 +466,21 @@
               acc + (Map.get(stats, :total_bytes, 0) || 0)
             end) %>
 
-          <dl class="grid grid-cols-1 gap-4 sm:grid-cols-3 p-4 bg-gray-50 dark:bg-gray-700 border border-gray-200 dark:border-gray-700 rounded-md mb-4">
-            <div>
-              <dt class="text-xs font-medium text-gray-500 dark:text-gray-300">
-                Total Rows (est.)
-              </dt>
-              <dd class="text-2xl font-semibold text-gray-900 dark:text-white">
-                ~{format_number(db_total_rows)}
-              </dd>
-            </div>
-            <div>
-              <dt class="text-xs font-medium text-gray-500 dark:text-gray-300">Database Size</dt>
-              <dd class="text-2xl font-semibold text-gray-900 dark:text-white">
-                {FormatHelpers.format_bytes(db_total_bytes, "—")}
-              </dd>
-            </div>
-            <div>
-              <dt class="text-xs font-medium text-gray-500 dark:text-gray-300">
-                Tables with Data
-              </dt>
-              <dd class="text-2xl font-semibold text-gray-900 dark:text-white">
-                {Enum.count(@data_stats, fn {_key, stats} -> Map.get(stats, :total, 0) > 0 end)}
-              </dd>
-            </div>
-          </dl>
+          <.reactive_detail_list
+            cols={3}
+            size="xs"
+            class="p-4 bg-gray-50 dark:bg-gray-700 border border-gray-200 dark:border-gray-700 rounded-md mb-4"
+          >
+            <:item label="Total Rows (est.)" class="text-2xl font-semibold">
+              ~{format_number(db_total_rows)}
+            </:item>
+            <:item label="Database Size" class="text-2xl font-semibold">
+              {FormatHelpers.format_bytes(db_total_bytes, "—")}
+            </:item>
+            <:item label="Tables with Data" class="text-2xl font-semibold">
+              {Enum.count(@data_stats, fn {_key, stats} -> Map.get(stats, :total, 0) > 0 end)}
+            </:item>
+          </.reactive_detail_list>
 
           <% table_config = [
             {:http_exchanges, "HTTP Exchanges"},

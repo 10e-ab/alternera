@@ -175,27 +175,27 @@ defmodule ReactiveProxyWeb.ObservatoryLive.ConformanceComponents do
       aria-label="Conformance cases"
       class="border border-gray-200 dark:border-gray-700 rounded-lg overflow-x-auto"
     >
-      <table class="min-w-full divide-y divide-gray-200 dark:divide-gray-700 text-sm">
-        <thead class="bg-gray-50 dark:bg-gray-900">
+      <table class="rp-table rp-table-compact">
+        <thead>
           <tr>
-            <th class="px-3 py-1.5 text-left text-xs font-medium text-gray-500 dark:text-gray-300 uppercase">
+            <th>
               Case
             </th>
-            <th class="px-3 py-1.5 text-left text-xs font-medium text-gray-500 dark:text-gray-300 uppercase">
+            <th>
               Title
             </th>
-            <th class="px-3 py-1.5 text-left text-xs font-medium text-gray-500 dark:text-gray-300 uppercase">
+            <th>
               Status
             </th>
-            <th class="px-3 py-1.5 text-left text-xs font-medium text-gray-500 dark:text-gray-300 uppercase">
+            <th>
               Detail
             </th>
           </tr>
         </thead>
-        <tbody class="divide-y divide-gray-200 dark:divide-gray-700">
+        <tbody>
           <%= for {section, summary} <- @sections do %>
             <tr class="bg-gray-100 dark:bg-gray-800/60" data-conformance-section={section}>
-              <td colspan="4" class="px-3 py-1 text-xs">
+              <td colspan="4" class="py-1 text-xs">
                 <span class="font-mono font-medium text-gray-700 dark:text-gray-200">
                   {section}
                 </span>
@@ -205,16 +205,16 @@ defmodule ReactiveProxyWeb.ObservatoryLive.ConformanceComponents do
               </td>
             </tr>
             <tr :for={result <- summary.cases}>
-              <td class="px-3 py-1.5 font-mono text-xs whitespace-nowrap text-gray-900 dark:text-gray-100">
+              <td class="font-mono text-xs whitespace-nowrap text-gray-900 dark:text-gray-100">
                 {result.test_file}
               </td>
-              <td class="px-3 py-1.5 text-xs text-gray-700 dark:text-gray-300">
+              <td class="text-xs text-gray-700 dark:text-gray-300">
                 {result.test_name}
               </td>
-              <td class="px-3 py-1.5">
+              <td>
                 <.case_status_badge status={result.status} />
               </td>
-              <td class="px-3 py-1.5 text-xs font-mono text-gray-600 dark:text-gray-300 whitespace-pre-wrap">
+              <td class="text-xs font-mono text-gray-600 dark:text-gray-300 whitespace-pre-wrap">
                 {result.error_message}
               </td>
             </tr>

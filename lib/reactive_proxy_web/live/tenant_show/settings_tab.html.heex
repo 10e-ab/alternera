@@ -1942,28 +1942,23 @@
           </div>
         </.reactive_inline_form>
       <% else %>
-        <dl>
-          <div>
-            <dt class="text-sm font-medium text-gray-500 dark:text-gray-300">
-              File Storage Domains
-            </dt>
-            <dd class="mt-1 text-sm">
-              <%= if @tenant.save_large_payload_to_file_domains && @tenant.save_large_payload_to_file_domains != [] do %>
-                <div class="space-y-1">
-                  <%= for domain <- @tenant.save_large_payload_to_file_domains do %>
-                    <div class="font-mono text-xs bg-gray-100 dark:bg-gray-700 px-2 py-1 rounded inline-block mr-2">
-                      {domain}
-                    </div>
-                  <% end %>
-                </div>
-              <% else %>
-                <span class="text-gray-600 dark:text-gray-300 italic">
-                  None configured
-                </span>
-              <% end %>
-            </dd>
-          </div>
-        </dl>
+        <.reactive_detail_list cols={1}>
+          <:item label="File Storage Domains">
+            <%= if @tenant.save_large_payload_to_file_domains && @tenant.save_large_payload_to_file_domains != [] do %>
+              <div class="space-y-1">
+                <%= for domain <- @tenant.save_large_payload_to_file_domains do %>
+                  <div class="font-mono text-xs bg-gray-100 dark:bg-gray-700 px-2 py-1 rounded inline-block mr-2">
+                    {domain}
+                  </div>
+                <% end %>
+              </div>
+            <% else %>
+              <span class="text-gray-600 dark:text-gray-300 italic">
+                None configured
+              </span>
+            <% end %>
+          </:item>
+        </.reactive_detail_list>
       <% end %>
     </div>
   </div>
