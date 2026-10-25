@@ -59,7 +59,7 @@
 
     <%!-- Manual Cleanup Trigger (super admin, or tenant admin of this tenant) --%>
     <%= if @can_manage_tenant_data do %>
-      <div class="bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-700 shadow rounded-lg">
+      <div class="rp-card">
         <div class="px-4 py-5 sm:p-6">
           <h2 class="text-lg font-medium text-gray-900 dark:text-white mb-4">
             Manual Cleanup
@@ -95,7 +95,7 @@
 
     <%!-- Retention Policies Section (super admin, or tenant admin of this tenant) --%>
     <%= if @can_manage_tenant_data do %>
-      <div class="bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-700 shadow rounded-lg">
+      <div class="rp-card">
         <div class="px-4 py-5 sm:p-6">
           <div class="flex items-center justify-between mb-4">
             <h2 class="text-lg font-medium text-gray-900 dark:text-white flex items-center gap-2">
@@ -374,7 +374,7 @@
     <% end %>
 
     <%!-- Storage Section --%>
-    <div class="bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-700 shadow rounded-lg">
+    <div class="rp-card">
       <div class="px-4 py-5 sm:p-6">
         <h2 class="text-lg font-medium text-gray-900 dark:text-white mb-4 flex items-center gap-2">
           Stored Body Files <.help_link topic={:storage} />
@@ -454,7 +454,7 @@
     <%= if @data_stats && @data_stats != %{} do %>
       <div
         data-palette-section="Database Storage"
-        class="bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-700 shadow rounded-lg"
+        class="rp-card"
       >
         <div class="px-4 py-5 sm:p-6">
           <div class="flex items-center justify-between mb-4">

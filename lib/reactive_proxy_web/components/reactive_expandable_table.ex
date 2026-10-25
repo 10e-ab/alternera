@@ -194,7 +194,7 @@ defmodule ReactiveProxyWeb.Components.ReactiveExpandableTable do
         data-widths-event={@resizable && @widths_event}
         data-palette-table
         class={[
-          "bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-700 shadow-sm rounded-lg overflow-hidden",
+          "rp-card overflow-hidden",
           @widths_event && "rp-layout-table"
         ]}
       >

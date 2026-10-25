@@ -185,11 +185,7 @@ defmodule ReactiveProxyWeb.Components.ReactiveExpandableTree do
       :key={entry.path}
       class={
         entry.kind == :group &&
-          [
-            "rounded-lg",
-            @depth == 0 &&
-              "bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-700 shadow-sm"
-          ]
+          if(@depth == 0, do: "rp-card", else: "rounded-lg")
       }
     >
       <%= if entry.kind == :group do %>

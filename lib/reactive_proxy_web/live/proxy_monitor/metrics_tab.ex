@@ -2129,11 +2129,10 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
   the same class of lie as showing them unlabelled.
   """
   def live_section_class(true),
-    do:
-      "bg-white dark:bg-gray-800 border border-dashed border-amber-300 dark:border-amber-700 rounded-lg"
+    do: "rp-card border-dashed border-amber-300 dark:border-amber-700"
 
   def live_section_class(_),
-    do: "bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-700 shadow rounded-lg"
+    do: "rp-card"
 
   attr :state, :atom, required: true, values: [:data, :zero, :no_data]
 

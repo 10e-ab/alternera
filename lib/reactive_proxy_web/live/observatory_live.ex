@@ -2673,7 +2673,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
           <% else %>
             <%!-- System Test Chart --%>
             <%= if @active_tab == "system" do %>
-              <div class="bg-white dark:bg-gray-800 rounded-lg shadow-sm border border-gray-200 dark:border-gray-700 p-6">
+              <div class="rp-card p-6">
                 <h2 class="text-lg font-medium mb-4">System Test Pass Rate</h2>
                 <%= if @system_trend_empty? do %>
                   <div
@@ -2696,7 +2696,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
 
             <%!-- Conformance Chart --%>
             <%= if @active_tab == "conformance" do %>
-              <div class="bg-white dark:bg-gray-800 rounded-lg shadow-sm border border-gray-200 dark:border-gray-700 p-6">
+              <div class="rp-card p-6">
                 <h2 class="text-lg font-medium mb-4">Conformance Cases</h2>
                 <%= if @conformance_trend_empty? do %>
                   <div
@@ -2844,7 +2844,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
                 </div>
               </div>
               <%= if @load_trend_empty? do %>
-                <div class="bg-white dark:bg-gray-800 rounded-lg shadow-sm border border-gray-200 dark:border-gray-700 p-6">
+                <div class="rp-card p-6">
                   <div
                     class="flex items-center justify-center text-gray-400 text-sm"
                     style="min-height: 250px;"
@@ -2855,7 +2855,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
               <% else %>
                 <div class="space-y-4">
                   <%!-- Proxy Overhead Chart --%>
-                  <div class="bg-white dark:bg-gray-800 rounded-lg shadow-sm border border-gray-200 dark:border-gray-700 p-6">
+                  <div class="rp-card p-6">
                     <h2 class="text-lg font-medium mb-1">Proxy Overhead</h2>
                     <p class="text-sm text-gray-500 dark:text-gray-300 mb-4">
                       Additional response time added by the proxy (avg - direct avg)
@@ -2870,7 +2870,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
                   </div>
 
                   <%!-- Server-Side Protocol Overhead Chart --%>
-                  <div class="bg-white dark:bg-gray-800 rounded-lg shadow-sm border border-gray-200 dark:border-gray-700 p-6">
+                  <div class="rp-card p-6">
                     <h2 class="text-lg font-medium mb-1">Server-Side Protocol Overhead</h2>
                     <p class="text-sm text-gray-500 dark:text-gray-300 mb-4">
                       Server-measured overhead per protocol (total request − outbound)
@@ -2885,7 +2885,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
                   </div>
 
                   <%!-- CPU per Request Chart --%>
-                  <div class="bg-white dark:bg-gray-800 rounded-lg shadow-sm border border-gray-200 dark:border-gray-700 p-6">
+                  <div class="rp-card p-6">
                     <h2 class="text-lg font-medium mb-1">CPU per Request</h2>
                     <%!-- The two views have different legends, so each gets a text
                          that names only what is on screen. --%>
@@ -2920,7 +2920,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
                   </div>
 
                   <%!-- Reductions per Request Chart --%>
-                  <div class="bg-white dark:bg-gray-800 rounded-lg shadow-sm border border-gray-200 dark:border-gray-700 p-6">
+                  <div class="rp-card p-6">
                     <h2 class="text-lg font-medium mb-1">Reductions per Request</h2>
                     <p
                       :if={@load_trend_multi?}
@@ -2957,7 +2957,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
                   </div>
 
                   <%!-- Proxy Memory Chart --%>
-                  <div class="bg-white dark:bg-gray-800 rounded-lg shadow-sm border border-gray-200 dark:border-gray-700 p-6">
+                  <div class="rp-card p-6">
                     <h2 class="text-lg font-medium mb-1">Proxy Memory</h2>
                     <p
                       :if={@load_trend_multi?}
@@ -2988,7 +2988,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
                   </div>
 
                   <%!-- Response Time Chart --%>
-                  <div class="bg-white dark:bg-gray-800 rounded-lg shadow-sm border border-gray-200 dark:border-gray-700 p-6">
+                  <div class="rp-card p-6">
                     <h2 class="text-lg font-medium mb-4">Response Time</h2>
                     <div
                       id="response-time-chart"
@@ -3000,7 +3000,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
                   </div>
 
                   <%!-- Throughput Chart --%>
-                  <div class="bg-white dark:bg-gray-800 rounded-lg shadow-sm border border-gray-200 dark:border-gray-700 p-6">
+                  <div class="rp-card p-6">
                     <h2 class="text-lg font-medium mb-4">Throughput (Proxy vs Direct)</h2>
                     <div
                       id="throughput-chart"
@@ -3012,7 +3012,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
                   </div>
 
                   <%!-- Data Throughput Chart --%>
-                  <div class="bg-white dark:bg-gray-800 rounded-lg shadow-sm border border-gray-200 dark:border-gray-700 p-6">
+                  <div class="rp-card p-6">
                     <h2 class="text-lg font-medium mb-4">Data Throughput (MB/s)</h2>
                     <div
                       id="data-throughput-chart"
@@ -3024,7 +3024,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
                   </div>
 
                   <%!-- Error Rate Chart --%>
-                  <div class="bg-white dark:bg-gray-800 rounded-lg shadow-sm border border-gray-200 dark:border-gray-700 p-6">
+                  <div class="rp-card p-6">
                     <h2 class="text-lg font-medium mb-4">Error Rate (Proxy vs Direct)</h2>
                     <div
                       id="error-chart"
@@ -5160,7 +5160,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
     ~H"""
     <div
       id="runner-status-card"
-      class="bg-white dark:bg-gray-800 rounded-lg shadow-sm border border-gray-200 dark:border-gray-700 p-4"
+      class="rp-card p-4"
     >
       <h2 class="text-sm font-semibold text-gray-900 dark:text-white mb-2">Test Runner</h2>
       <%= if @runner_available? do %>
@@ -5224,7 +5224,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
     ~H"""
     <div
       id="observatory-targets"
-      class="bg-white dark:bg-gray-800 rounded-lg shadow-sm border border-gray-200 dark:border-gray-700 overflow-hidden"
+      class="rp-card overflow-hidden"
     >
       <div class="px-4 py-3 border-b border-gray-200 dark:border-gray-700 flex items-center justify-between">
         <h2 class="font-medium text-gray-900 dark:text-white">Targets</h2>
@@ -5375,7 +5375,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
     ~H"""
     <div
       id="observatory-schedules"
-      class="bg-white dark:bg-gray-800 rounded-lg shadow-sm border border-gray-200 dark:border-gray-700 overflow-hidden"
+      class="rp-card overflow-hidden"
     >
       <div class="px-4 py-3 border-b border-gray-200 dark:border-gray-700 flex items-center justify-between">
         <h2 class="font-medium text-gray-900 dark:text-white">Schedules</h2>

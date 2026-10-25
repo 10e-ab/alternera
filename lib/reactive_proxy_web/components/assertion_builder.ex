@@ -60,7 +60,7 @@ defmodule ReactiveProxyWeb.Components.AssertionBuilder do
       |> assign_new(:exchange_data, fn -> %{} end)
 
     ~H"""
-    <div class="assertion-builder bg-white dark:bg-gray-800 rounded-lg shadow-sm p-4">
+    <div class="rp-card assertion-builder p-4">
       <.assertion_group
         assertions={@assertions}
         target={@target}

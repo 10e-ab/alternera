@@ -24,7 +24,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive.DownloadComponents do
     ~H"""
     <div
       id={@id}
-      class="bg-white dark:bg-gray-800 rounded-lg p-6 shadow-sm border border-gray-200 dark:border-gray-700 mb-6"
+      class="rp-card p-6 mb-6"
     >
       <div class="grid grid-cols-2 md:grid-cols-4 gap-4 text-sm">
         <div>

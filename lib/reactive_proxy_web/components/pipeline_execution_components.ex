@@ -78,7 +78,7 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
     <div class="space-y-6">
       <%!-- Filter Panel --%>
       <div class={[
-        "bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg transition-all",
+        "rp-card transition-all",
         if(@filters_collapsed, do: "px-3 py-1.5", else: "p-4")
       ]}>
         <div class={[
