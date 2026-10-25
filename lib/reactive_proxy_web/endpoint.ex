@@ -10,11 +10,11 @@ defmodule ReactiveProxyWeb.Endpoint do
   #
   # Cookies are scoped by host, not port, so two dev instances on localhost
   # share one cookie and each overwrites the other's session (a sign-in
-  # then fails its CSRF check). A second instance sets SESSION_COOKIE_KEY
-  # at compile time to get a cookie of its own (`config/dev.exs`).
+  # then fails its CSRF check). The cookie's name is therefore read at
+  # runtime (`session_options/0`), and in dev an instance on a port other
+  # than 4000 gets one of its own (`config/dev.exs`).
   @session_options [
     store: :cookie,
-    key: Application.compile_env(:reactive_proxy, :session_cookie_key, "_reactive_proxy_key"),
     signing_salt: "nKUlLxDe",
     encryption_salt: "q7Rk2vNc",
     same_site: "Lax",
@@ -26,7 +26,9 @@ defmodule ReactiveProxyWeb.Endpoint do
   # app.js): a client that cannot open a websocket gets no LiveView
   # connection rather than silently degrading to long polling.
   socket "/live", Phoenix.LiveView.Socket,
-    websocket: [connect_info: [:peer_data, :x_headers, session: @session_options]],
+    websocket: [
+      connect_info: [:peer_data, :x_headers, session: {__MODULE__, :session_options, []}]
+    ],
     # Reduce the socket drainer shutdown timeout from the 30s default.
     # The drainer waits for connected LiveView clients to finish before
     # letting the Endpoint terminate. 5s is enough for graceful
@@ -90,6 +92,22 @@ defmodule ReactiveProxyWeb.Endpoint do
 
   plug Plug.MethodOverride
   plug Plug.Head
-  plug Plug.Session, @session_options
+  plug :session
   plug ReactiveProxyWeb.Router
+
+  @doc """
+  The session cookie's options, with its name (`:session_cookie_key`,
+  default `_reactive_proxy_key`) read at runtime, so each instance can have
+  its own without a rebuild. The LiveView socket reads the same.
+  """
+  @spec session_options() :: keyword()
+  def session_options do
+    Keyword.put(
+      @session_options,
+      :key,
+      Application.get_env(:reactive_proxy, :session_cookie_key, "_reactive_proxy_key")
+    )
+  end
+
+  defp session(conn, _opts), do: Plug.Session.call(conn, Plug.Session.init(session_options()))
 end
