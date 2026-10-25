@@ -37,6 +37,7 @@ defmodule ReactiveProxy.CompiledVersionPruner do
 
   alias ReactiveProxy.Accounts.ProxyUser
   alias ReactiveProxy.Accounts.Tenant
+  alias ReactiveProxy.Pipelines.CompilationStatus
   alias ReactiveProxy.Pipelines.CompiledModule
   alias ReactiveProxy.Pipelines.Storage, as: PipelinesStorage
   alias ReactiveProxy.Settings.Defaults
@@ -300,7 +301,7 @@ defmodule ReactiveProxy.CompiledVersionPruner do
     versions = with_active(survivors, active_pipeline_versions(status), tenant_id, "pipelines")
 
     if Enum.sort(status.available_versions || []) != Enum.sort(versions) do
-      case ReactiveProxy.Pipelines.update_compilation_status(
+      case CompilationStatus.update_compilation_status(
              status,
              %{available_versions: versions},
              actor: ReactiveProxy.SystemActor.new(),

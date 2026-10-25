@@ -62,7 +62,7 @@ defmodule ReactiveProxy.Pipelines.Storage do
       metadata: metadata
     }
 
-    case ReactiveProxy.Pipelines.create_compiled_module(attrs,
+    case CompiledModule.create_compiled_module(attrs,
            actor: ReactiveProxy.SystemActor.new(),
            tenant: tenant_id
          ) do
@@ -108,7 +108,7 @@ defmodule ReactiveProxy.Pipelines.Storage do
   """
   @spec get_bytecode(binary(), integer()) :: {:ok, binary()} | {:error, term()}
   def get_bytecode(tenant_id, version) do
-    case ReactiveProxy.Pipelines.get_module_by_version(tenant_id, version,
+    case CompiledModule.get_module_by_version(tenant_id, version,
            actor: ReactiveProxy.SystemActor.new(),
            tenant: tenant_id
          ) do
@@ -137,7 +137,7 @@ defmodule ReactiveProxy.Pipelines.Storage do
   """
   @spec get_module(binary(), integer()) :: {:ok, CompiledModule.t()} | {:error, term()}
   def get_module(tenant_id, version) do
-    case ReactiveProxy.Pipelines.get_module_by_version(tenant_id, version,
+    case CompiledModule.get_module_by_version(tenant_id, version,
            actor: ReactiveProxy.SystemActor.new(),
            tenant: tenant_id
          ) do
@@ -267,7 +267,7 @@ defmodule ReactiveProxy.Pipelines.Storage do
   """
   @spec get_latest_version(binary()) :: {:ok, integer() | nil} | {:error, term()}
   def get_latest_version(tenant_id) do
-    case ReactiveProxy.Pipelines.get_latest_module(tenant_id,
+    case CompiledModule.get_latest_module(tenant_id,
            actor: ReactiveProxy.SystemActor.new(),
            tenant: tenant_id
          ) do
@@ -292,12 +292,12 @@ defmodule ReactiveProxy.Pipelines.Storage do
   """
   @spec delete_version(binary(), integer()) :: :ok | {:error, term()}
   def delete_version(tenant_id, version) do
-    case ReactiveProxy.Pipelines.get_module_by_version(tenant_id, version,
+    case CompiledModule.get_module_by_version(tenant_id, version,
            actor: ReactiveProxy.SystemActor.new(),
            tenant: tenant_id
          ) do
       {:ok, [module]} ->
-        case ReactiveProxy.Pipelines.delete_compiled_module(module,
+        case CompiledModule.delete_compiled_module(module,
                actor: ReactiveProxy.SystemActor.new(),
                tenant: tenant_id
              ) do
@@ -329,7 +329,7 @@ defmodule ReactiveProxy.Pipelines.Storage do
   end
 
   defp update_available_versions_after_delete(tenant_id, deleted_version) do
-    case ReactiveProxy.Pipelines.get_compilation_status_by_tenant(tenant_id,
+    case CompilationStatus.get_compilation_status_by_tenant(tenant_id,
            actor: ReactiveProxy.SystemActor.new(),
            tenant: tenant_id
          ) do
@@ -337,7 +337,7 @@ defmodule ReactiveProxy.Pipelines.Storage do
         # Remove the deleted version from available_versions
         updated_versions = Enum.reject(status.available_versions || [], &(&1 == deleted_version))
 
-        case ReactiveProxy.Pipelines.update_compilation_status(
+        case CompilationStatus.update_compilation_status(
                status,
                %{available_versions: updated_versions},
                actor: ReactiveProxy.SystemActor.new(),
@@ -366,7 +366,7 @@ defmodule ReactiveProxy.Pipelines.Storage do
   """
   @spec get_compilation_status(binary()) :: {:ok, CompilationStatus.t()} | {:error, term()}
   def get_compilation_status(tenant_id) do
-    case ReactiveProxy.Pipelines.get_compilation_status_by_tenant(tenant_id,
+    case CompilationStatus.get_compilation_status_by_tenant(tenant_id,
            actor: ReactiveProxy.SystemActor.new(),
            tenant: tenant_id
          ) do
@@ -402,7 +402,7 @@ defmodule ReactiveProxy.Pipelines.Storage do
     result =
       case get_compilation_status(tenant_id) do
         {:ok, status} ->
-          case ReactiveProxy.Pipelines.update_compilation_status(status, attrs,
+          case CompilationStatus.update_compilation_status(status, attrs,
                  actor: ReactiveProxy.SystemActor.new(),
                  tenant: tenant_id
                ) do
@@ -421,7 +421,7 @@ defmodule ReactiveProxy.Pipelines.Storage do
           # Create new status record
           create_attrs = Map.put(attrs, :tenant_id, tenant_id)
 
-          case ReactiveProxy.Pipelines.create_compilation_status(create_attrs,
+          case CompilationStatus.create_compilation_status(create_attrs,
                  actor: ReactiveProxy.SystemActor.new(),
                  tenant: tenant_id
                ) do

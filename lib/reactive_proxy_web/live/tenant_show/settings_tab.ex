@@ -25,8 +25,8 @@ defmodule ReactiveProxyWeb.TenantShow.SettingsTab do
   alias Ash.Resource.Info, as: ResourceInfo
   alias ReactiveProxy.Accounts.EffectiveRole
   alias ReactiveProxy.Accounts.Tenant
-  alias ReactiveProxy.Pipelines
   alias ReactiveProxy.Pipelines.BodySteps
+  alias ReactiveProxy.Pipelines.Pipeline
   alias ReactiveProxy.Proxy.PoolManager
   alias ReactiveProxy.Proxy.Streaming.{H1ConnectionPool, H2ConnectionHolder}
   alias ReactiveProxy.Search.MaskedSearch
@@ -458,7 +458,7 @@ defmodule ReactiveProxyWeb.TenantShow.SettingsTab do
   # body step that holds a body; saves at once when none has. A failed read
   # still asks, saying the pipelines could not be listed.
   defp confirm_body_transformations_off(socket, tenant, current_user, section, form_params) do
-    case Pipelines.list_enabled_pipelines_by_tenant(tenant.id,
+    case Pipeline.list_enabled_pipelines_by_tenant(tenant.id,
            actor: current_user,
            tenant: tenant.id
          ) do

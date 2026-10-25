@@ -39,6 +39,15 @@ defmodule ReactiveProxy.Pipelines.CompilationStatus do
     end
   end
 
+  # On the resource rather than the domain: the domain lists its resources
+  # at compile time, so a call to the domain from code those resources reach
+  # put `ReactiveProxy.Pipelines` in a compile-time dependency cycle.
+  code_interface do
+    define :get_compilation_status_by_tenant, action: :by_tenant, args: [:tenant_id]
+    define :create_compilation_status, action: :create
+    define :update_compilation_status, action: :update
+  end
+
   actions do
     defaults []
 

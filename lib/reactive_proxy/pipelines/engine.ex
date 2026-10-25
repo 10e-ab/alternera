@@ -10,7 +10,9 @@ defmodule ReactiveProxy.Pipelines.Engine do
 
   alias Ecto.Adapters.SQL.Sandbox
   alias ReactiveProxy.Pipelines
+  alias ReactiveProxy.Pipelines.Cache
   alias ReactiveProxy.Pipelines.Flow
+  alias ReactiveProxy.Pipelines.Pipeline
   alias ReactiveProxy.Pipelines.Runner
   alias ReactiveProxy.Pipelines.Runner.Error
   alias ReactiveProxy.Pipelines.StepOutcomes
@@ -577,7 +579,7 @@ defmodule ReactiveProxy.Pipelines.Engine do
 
   # `{:ok, pipelines}` or `:error` (logged).
   defp fetch_pipelines_inline(tenant_id) do
-    case Pipelines.list_enabled_pipelines_by_tenant(tenant_id,
+    case Pipeline.list_enabled_pipelines_by_tenant(tenant_id,
            actor: ReactiveProxy.SystemActor.new(),
            tenant: tenant_id
          ) do
@@ -659,7 +661,7 @@ defmodule ReactiveProxy.Pipelines.Engine do
 
   @impl true
   def handle_cast({:clear_cache, tenant_id}, state) do
-    Pipelines.clear_cache(tenant_id)
+    Cache.clear(tenant_id)
     {:noreply, state}
   end
 

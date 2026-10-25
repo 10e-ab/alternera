@@ -44,6 +44,16 @@ defmodule ReactiveProxy.Pipelines.CompiledModule do
     end
   end
 
+  # On the resource rather than the domain: the domain lists its resources
+  # at compile time, so a call to the domain from code those resources reach
+  # put `ReactiveProxy.Pipelines` in a compile-time dependency cycle.
+  code_interface do
+    define :create_compiled_module, action: :create
+    define :get_module_by_version, action: :by_tenant_and_version, args: [:tenant_id, :version]
+    define :get_latest_module, action: :latest_by_tenant, args: [:tenant_id]
+    define :delete_compiled_module, action: :destroy
+  end
+
   actions do
     defaults []
 

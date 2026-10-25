@@ -47,6 +47,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
   alias ReactiveProxy.Pipelines
   alias ReactiveProxy.Pipelines.BodySteps
   alias ReactiveProxy.Pipelines.Calculations.NeedsRecompile
+  alias ReactiveProxy.Pipelines.CompilationStatus
   alias ReactiveProxy.Pipelines.{CompilationSupervisor, Pipeline, Runtime, Storage}
   alias ReactiveProxy.Pipelines.Flow
   alias ReactiveProxy.Pipelines.PipelineFromExchange
@@ -588,7 +589,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
   end
 
   defp apply_action(socket, :edit, %{"id" => id} = params) do
-    pipeline = Pipelines.get_pipeline!(id, actor: socket.assigns.current_user)
+    pipeline = Pipeline.get_pipeline!(id, actor: socket.assigns.current_user)
 
     socket
     |> assign(:editor_preview, editor_preview_param(params))
@@ -767,7 +768,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
 
   @impl true
   def handle_event("test_pipeline", %{"id" => id}, socket) do
-    pipeline = Pipelines.get_pipeline!(id, actor: socket.assigns.current_user)
+    pipeline = Pipeline.get_pipeline!(id, actor: socket.assigns.current_user)
 
     socket =
       socket
@@ -1394,10 +1395,10 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
 
     try do
       # Get the pipeline - this will raise if not found
-      pipeline = Pipelines.get_pipeline!(id, actor: actor)
+      pipeline = Pipeline.get_pipeline!(id, actor: actor)
 
       # Delete the pipeline
-      case Pipelines.delete_pipeline(pipeline, actor: actor, context: change_origin()) do
+      case Pipeline.delete_pipeline(pipeline, actor: actor, context: change_origin()) do
         :ok ->
           # Clear the cache for this tenant
           Pipelines.clear_cache(socket.assigns.tenant_id)
@@ -1433,7 +1434,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
     # Direct database update using Ash API
     try do
       # Get a fresh copy from the database - don't use cached state
-      fresh_pipeline = Pipelines.get_pipeline!(id, actor: actor)
+      fresh_pipeline = Pipeline.get_pipeline!(id, actor: actor)
 
       # Toggle based on the fresh database state
       new_enabled = !fresh_pipeline.enabled
@@ -1499,7 +1500,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
 
     Task.async(fn ->
       Enum.with_index(reordered, fn pipeline, index ->
-        Pipelines.update_pipeline(pipeline, %{priority: (index + 1) * 10},
+        Pipeline.update_pipeline(pipeline, %{priority: (index + 1) * 10},
           actor: actor,
           context: origin
         )
@@ -1525,7 +1526,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
 
     # CompilationStatus uses attribute-strategy multitenancy: without tenant:
     # the read raises and the version is silently never activated.
-    case Pipelines.get_compilation_status_by_tenant(tenant_id,
+    case CompilationStatus.get_compilation_status_by_tenant(tenant_id,
            actor: current_user,
            tenant: tenant_id
          ) do
@@ -1545,7 +1546,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
   defp update_active_version(socket, tenant_id, status, active_version, current_user) do
     require Logger
 
-    case Pipelines.update_compilation_status(status, %{active_version: active_version},
+    case CompilationStatus.update_compilation_status(status, %{active_version: active_version},
            actor: current_user
          ) do
       {:ok, updated_status} ->
@@ -3892,7 +3893,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
 
     # CompilationStatus uses attribute-strategy multitenancy: without tenant:
     # the read raises and every compiled version disappears from the UI.
-    case Pipelines.get_compilation_status_by_tenant(tenant_id,
+    case CompilationStatus.get_compilation_status_by_tenant(tenant_id,
            actor: current_user,
            tenant: tenant_id
          ) do

@@ -362,7 +362,9 @@ policy of `Accounts.ProxyIpAddress` admits the licensed super admin
 (`Policies.SuperAdminCheck`) and the system actor; a tenant's
 `tenant_admin` and `test_admin` members are admitted only where
 `Policies.SingleTenantInstallation` holds, which is the `:multi_tenant`
-feature being off and at most one tenant row existing. Both halves are
+feature being off and at most one tenant row existing (a count of the
+`tenants` table, not a read through `Tenant`, which reaches back to
+`ProxyIpAddress`). Both halves are
 needed: the feature alone would admit a lapsed licence that left several
 tenants behind, the count alone a licensed installation that has created
 only its first tenant. Reading, updating and destroying a row stay with

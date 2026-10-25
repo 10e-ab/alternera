@@ -12,6 +12,7 @@ defmodule ReactiveProxyWeb.TenantShow.ProxyUsersTab do
 
   alias ReactiveProxy.Accounts.{ProxyIpAddress, ProxyUser, TenantRole}
   alias ReactiveProxy.Partition.UUIDv7
+  alias ReactiveProxy.Pipelines.CompilationStatus
   alias ReactiveProxy.Pipelines.Runtime, as: PipelinesRuntime
   alias ReactiveProxy.Policies.SuperAdminCheck
   alias ReactiveProxy.Proxy.Authenticator
@@ -1011,7 +1012,7 @@ defmodule ReactiveProxyWeb.TenantShow.ProxyUsersTab do
       end
 
     {pipeline_available_versions, pipeline_active_version} =
-      case ReactiveProxy.Pipelines.get_compilation_status_by_tenant(tenant_id,
+      case CompilationStatus.get_compilation_status_by_tenant(tenant_id,
              actor: ReactiveProxy.SystemActor.new(),
              tenant: tenant_id
            ) do

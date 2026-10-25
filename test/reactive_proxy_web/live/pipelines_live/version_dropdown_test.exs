@@ -12,6 +12,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.VersionDropdownTest do
   import ReactiveProxy.TestHelpers
 
   alias ReactiveProxy.Pipelines
+  alias ReactiveProxy.Pipelines.CompilationStatus
   alias ReactiveProxy.Pipelines.Storage
 
   setup %{conn: conn} do
@@ -243,7 +244,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.VersionDropdownTest do
 
       # The domain code interface (primary :update) — what the LiveView uses
       {:ok, _} =
-        ReactiveProxy.Pipelines.update_compilation_status(
+        CompilationStatus.update_compilation_status(
           status,
           %{active_version: 1},
           actor: ReactiveProxy.SystemActor.new(),
@@ -259,7 +260,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.VersionDropdownTest do
 
       # A status outside the allowed set is rejected
       assert {:error, _} =
-               ReactiveProxy.Pipelines.update_compilation_status(
+               CompilationStatus.update_compilation_status(
                  status,
                  %{status: "bogus", active_version: 1},
                  actor: ReactiveProxy.SystemActor.new(),

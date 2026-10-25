@@ -14,6 +14,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
   alias Phoenix.LiveView.JS
   alias ReactiveProxy.DataMasker
   alias ReactiveProxy.Pipelines.DeletedNames
+  alias ReactiveProxy.Pipelines.Pipeline
   alias ReactiveProxy.Proxy.ExchangeMetadata
   alias ReactiveProxy.Proxy.Streaming.Termination
   alias ReactiveProxy.Proxy.TraceContext
@@ -2706,7 +2707,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
         pipeline_info
 
       :miss ->
-        case ReactiveProxy.Pipelines.get_pipeline(pipeline_id,
+        case Pipeline.get_pipeline(pipeline_id,
                actor: ReactiveProxy.SystemActor.new(),
                tenant: tenant_id
              ) do

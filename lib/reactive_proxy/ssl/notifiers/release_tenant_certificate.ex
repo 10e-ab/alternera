@@ -56,14 +56,17 @@ defmodule ReactiveProxy.SSL.Notifiers.ReleaseTenantCertificate do
   `[:atomic]` strategy the bulk update runs under produces no per-record
   notification — so it is pinned by a test against `notify/1` directly rather
   than through an activation.
+
+  The calls go through `ReactiveProxy.SSL.Notifiers.Effects`, so
+  `TenantCertificate`, which names this notifier, does not depend on
+  `CertificateManager` at compile time.
   """
 
   use Ash.Notifier
 
   require Logger
 
-  alias ReactiveProxy.SSL.CaNotifications
-  alias ReactiveProxy.SSL.CertificateManager
+  alias ReactiveProxy.SSL.Notifiers.Effects
 
   @impl true
   def notify(%Ash.Notifier.Notification{action: %{name: name}} = notification)
@@ -89,7 +92,7 @@ defmodule ReactiveProxy.SSL.Notifiers.ReleaseTenantCertificate do
 
   defp release(:deactivate, tenant_id, _certificate_id) do
     best_effort("deactivation cleanup for tenant #{tenant_id}", fn ->
-      CertificateManager.deactivate_tenant_certificate(tenant_id)
+      Effects.deactivate_tenant_certificate(tenant_id)
     end)
 
     reconcile(tenant_id)
@@ -106,7 +109,7 @@ defmodule ReactiveProxy.SSL.Notifiers.ReleaseTenantCertificate do
 
   defp release(:destroy, tenant_id, certificate_id) do
     best_effort("deletion cleanup for tenant #{tenant_id} cert #{certificate_id}", fn ->
-      CertificateManager.delete_tenant_certificate(tenant_id, certificate_id)
+      Effects.delete_tenant_certificate(tenant_id, certificate_id)
     end)
 
     reconcile(tenant_id)
@@ -114,7 +117,7 @@ defmodule ReactiveProxy.SSL.Notifiers.ReleaseTenantCertificate do
 
   defp reconcile(tenant_id) do
     best_effort("CaNotifications.reconcile for tenant #{tenant_id}", fn ->
-      CaNotifications.reconcile(tenant_id)
+      Effects.reconcile_ca_notifications(tenant_id)
     end)
   end
 

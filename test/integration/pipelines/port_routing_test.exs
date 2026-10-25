@@ -5,6 +5,7 @@ defmodule ReactiveProxy.Integration.Pipelines.PortRoutingTest do
 
   alias ReactiveProxy.Partition.{Manager, Naming}
   alias ReactiveProxy.Pipelines
+  alias ReactiveProxy.Pipelines.Pipeline
   alias ReactiveProxy.Pipelines.PipelineExecution
 
   describe "port routing transformation" do
@@ -142,7 +143,7 @@ defmodule ReactiveProxy.Integration.Pipelines.PortRoutingTest do
 
     test "respects enabled flag", %{tenant_id: tenant_id, pipeline: pipeline} do
       # Disable the pipeline
-      {:ok, _} = Pipelines.update_pipeline(pipeline, %{enabled: false}, actor: %{system: true})
+      {:ok, _} = Pipeline.update_pipeline(pipeline, %{enabled: false}, actor: %{system: true})
 
       request = %{
         method: "GET",

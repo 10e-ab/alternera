@@ -342,7 +342,7 @@ defmodule ReactiveProxy.SSL.ProxyClientCertStore do
     ProxyClientCertificate
     |> Ash.Query.filter(tenant.disabled == false)
     |> Ash.Query.load(:proxy_user)
-    |> Ash.read(domain: ReactiveProxy.SSL, authorize?: false)
+    |> Ash.read(authorize?: false)
     |> case do
       {:ok, certs} -> {:ok, Enum.map(certs, &to_row/1)}
       {:error, reason} -> {:error, reason}
