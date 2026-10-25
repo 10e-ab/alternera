@@ -298,6 +298,23 @@ defmodule ReactiveProxy.Editing.SessionTest do
     assert DateTime.compare(draft.base_updated_at, stored.updated_at) == :eq
   end
 
+  # The editor shows them: `ValidateDeclarations` puts a save's warnings
+  # on the record's metadata, which the session hands back.
+  test "a save returns its warnings", ctx do
+    {:ok, client, _} = Session.join(ctx.session, ctx.admin)
+
+    Session.apply(ctx.session, client, %{
+      "type" => "set_parameters",
+      "parameters" => [%{"name" => "region", "type" => "text", "required" => false}]
+    })
+
+    assert {:ok, %{warnings: warnings}} = Session.commit(ctx.session, client)
+    assert "parameter region is declared and no step reads it" in warnings
+
+    Session.apply(ctx.session, client, %{"type" => "set_parameters", "parameters" => []})
+    assert {:ok, %{warnings: []}} = Session.commit(ctx.session, client)
+  end
+
   # Spec 061: the list page under the editor skips its own save's mark.
   test "a save carries the saving client's process as the change origin", ctx do
     Phoenix.PubSub.subscribe(ReactiveProxy.PubSub, "pipelines:#{ctx.tenant.id}")

@@ -4715,7 +4715,14 @@ duplicate name, a condition without a type, a step its plugin refuses, a
 choice without a branch, a call to a pipeline that does not exist — and
 shows the problem without saving: a node's problem under that node (a
 branch's or a catch's under its container), anything else above the
-form. A successful save clears the tenant's pipeline cache. The MCP
+form. A save can also go through with **warnings**: something that is
+allowed but likely a mistake, such as a parameter no step reads, a Call
+that omits a required parameter, or an endpoint that does not fill a
+required inner parameter of a wrapper around it. **Save** then lists
+them in a "Saved with … warnings" box above the Save buttons, until the
+next save; **Save and close** shows them in a notice on the page it
+returns to. The MCP tools return them with the saved pipeline. A
+successful save clears the tenant's pipeline cache. The MCP
 tool `validate_pipeline` and the API route `POST
 /tenants/:tenant_id/pipelines/validate` run the same checks without
 saving.

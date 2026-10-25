@@ -154,6 +154,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
       |> assign(:editor_dirty, false)
       |> assign(:editor_close_warning, false)
       |> assign(:editor_watching, false)
+      |> assign(:editor_save_warnings, nil)
       |> assign(:editor_preview, nil)
       |> assign(:editor_opened_exchange, nil)
       |> assign(:editor_reveal_step, nil)
@@ -1678,23 +1679,27 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
   @impl true
   # A save that keeps the editor open (feature 055, D1): the page holds the
   # stored pipeline the editor now holds, so the editor keeps its state.
-  def handle_info({:pipeline_saved, {:kept_open, pipeline}}, socket) do
+  # The save's warnings show above the Save bar until the next save.
+  def handle_info({:pipeline_saved, {:kept_open, pipeline}, warnings}, socket) do
     {:noreply,
      socket
      |> notify_success("Pipeline updated successfully")
      |> assign(:selected_pipeline, pipeline)
+     |> assign_save_warnings(pipeline, warnings)
      |> maybe_load_view()
      |> mark_pipelines_changed()}
   end
 
   # A new pipeline saved without closing: the editor opens again on the
-  # stored pipeline, at its edit route, with the same way back.
-  def handle_info({:pipeline_saved, {:created_open, pipeline}}, socket) do
+  # stored pipeline, at its edit route, with the same way back. The page
+  # holds the save's warnings, so the editor that opens there shows them.
+  def handle_info({:pipeline_saved, {:created_open, pipeline}, warnings}, socket) do
     query = if return_to = socket.assigns[:return_to], do: %{return_to: return_to}, else: %{}
 
     {:noreply,
      socket
      |> notify_success("Pipeline created successfully")
+     |> assign_save_warnings(pipeline, warnings)
      |> assign(:editor_dirty, false)
      |> assign(:editor_close_warning, false)
      |> maybe_load_view()
@@ -1734,7 +1739,9 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
     {:noreply, socket}
   end
 
-  def handle_info({:pipeline_saved, action}, socket) do
+  # Saved and closed: the save's warnings, if any, go in one warning
+  # notification beside the success one, the editor being gone.
+  def handle_info({:pipeline_saved, action, warnings}, socket) do
     message =
       case action do
         :created -> "Pipeline created successfully"
@@ -1747,6 +1754,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
     socket =
       socket
       |> notify_success(message)
+      |> notify_save_warnings(warnings)
+      |> assign(:editor_save_warnings, nil)
       |> assign(:show_editor, false)
       |> assign(:editor_new_draft, nil)
       |> assign(:editor_dirty, false)
@@ -1759,6 +1768,11 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
     {:noreply, socket}
   end
 
+  # The editor's last save no longer stands for what it holds (a failed
+  # save, a discarded draft, *Take theirs*): its warnings go.
+  def handle_info(:pipeline_editor_save_warnings_cleared, socket),
+    do: {:noreply, assign(socket, :editor_save_warnings, nil)}
+
   # The open editor discarded its draft and closes: a new pipeline's
   # (its session is gone), or any, from the close warning's Discard and
   # close.
@@ -1766,6 +1780,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
     {:noreply,
      socket
      |> notify_success(message)
+     |> assign(:editor_save_warnings, nil)
      |> assign(:show_editor, false)
      |> assign(:editor_new_draft, nil)
      |> assign(:editor_dirty, false)
@@ -3996,6 +4011,31 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
     PipelineWriteAccess.granted?(PipelineWriteAccess.check(user, tenant_id))
   end
 
+  # The warnings of the save the open editor last made, shown above its
+  # Save bar until the next save (`editor_save_warnings/1` in the
+  # template). Tagged with the pipeline they are about: the page shows them
+  # only while the editor is open on that pipeline. A save without
+  # warnings removes them.
+  defp assign_save_warnings(socket, _pipeline, []),
+    do: assign(socket, :editor_save_warnings, nil)
+
+  defp assign_save_warnings(socket, pipeline, warnings),
+    do: assign(socket, :editor_save_warnings, %{pipeline_id: pipeline.id, warnings: warnings})
+
+  defp notify_save_warnings(socket, []), do: socket
+
+  defp notify_save_warnings(socket, warnings),
+    do: notify_warning(socket, "#{save_warnings_title(warnings)}: #{Enum.join(warnings, "; ")}")
+
+  # "Saved with 1 warning", "Saved with 3 warnings".
+  defp save_warnings_title([_one]), do: "Saved with 1 warning"
+  defp save_warnings_title(warnings), do: "Saved with #{length(warnings)} warnings"
+
+  # The open editor's save warnings, or nil: only the ones about the
+  # pipeline it is open on.
+  defp editor_save_warnings(%{pipeline_id: id, warnings: warnings}, %{id: id}), do: warnings
+  defp editor_save_warnings(_warnings, _pipeline), do: nil
+
   # The draft badge's title: who left the unsaved changes, and who is in
   # the editor now.
   defp draft_title(draft) do
@@ -4011,6 +4051,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
   # over.
   defp close_editor(socket) do
     socket
+    |> assign(:editor_save_warnings, nil)
     |> assign(:show_editor, false)
     |> assign(:editor_new_draft, nil)
     |> assign(:editor_dirty, false)
