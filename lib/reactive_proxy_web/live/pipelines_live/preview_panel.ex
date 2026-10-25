@@ -401,6 +401,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
         }
         inputs={@inputs}
         target={@target}
+        exchange_id={@viewer.exchange_id}
       />
 
       <div class={[@updating && "opacity-60 transition-opacity"]}>
@@ -452,6 +453,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
       "`%{rows, ran?, parameters, context}`; `parameters` nil or `%{as_call?, rows}`, `context` nil or `%{rows, edited?}`"
 
   attr :target, :any, required: true
+  attr :exchange_id, :string, default: nil, doc: "the previewed exchange, for the wrappers' Edit"
 
   def inputs(assigns) do
     parameters = Map.get(assigns.inputs, :parameters)
@@ -626,6 +628,22 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
               class="rounded border border-gray-200 dark:border-gray-700 px-2 py-1"
             >
               <summary class="cursor-pointer select-none text-xs text-gray-700 dark:text-gray-300">
+                <%!-- The modal stack: Close of the editor this opens comes
+                     back here (data-return-to-current, assets/js/hooks/
+                     live_link_urls.js). A patch: the page stays mounted. Floated
+                     first so the summary keeps its disclosure marker and the row
+                     wraps under it on a narrow pane; a link in a summary does not
+                     toggle the fold. --%>
+                <.link
+                  patch={wrapper_edit_path(pipeline.id, @exchange_id)}
+                  id={"pipeline-preview-way-in-#{pipeline.id}-open"}
+                  data-return-to-current
+                  title="Edit pipeline"
+                  aria-label={"Edit #{pipeline.name || pipeline.id}"}
+                  class="float-right ml-2 inline-flex items-center gap-1 text-xs font-medium text-blue-600 hover:text-blue-700 dark:text-blue-400 dark:hover:text-blue-300"
+                >
+                  <.icon name="hero-pencil" class="h-3.5 w-3.5" /> Edit
+                </.link>
                 <span class="font-semibold">{pipeline.name || pipeline.id}</span>
                 <PipelineExecutionComponents.outcome_counts
                   id={"pipeline-preview-way-in-#{pipeline.id}-counts"}
@@ -636,14 +654,6 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
                 </span>
               </summary>
               <div class="mt-2 space-y-1">
-                <.link
-                  patch={"/pipelines/#{pipeline.id}/edit"}
-                  id={"pipeline-preview-way-in-#{pipeline.id}-open"}
-                  data-return-to-current
-                  class="text-xs text-blue-600 hover:underline dark:text-blue-400"
-                >
-                  Open its editor
-                </.link>
                 <p :if={pipeline.steps == []} class="text-xs text-gray-500 dark:text-gray-400">
                   No request step ran.
                 </p>
@@ -1112,6 +1122,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
         way_out={Map.get(@result, :way_out)}
         proxy_user_names={@proxy_user_names}
         tenant_id={@result.tenant_id}
+        exchange_id={@viewer.exchange_id}
       />
     </div>
     """
@@ -1132,6 +1143,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
   attr :way_out, :map, default: nil
   attr :proxy_user_names, :map, default: %{}
   attr :tenant_id, :string, default: nil
+  attr :exchange_id, :string, default: nil, doc: "the previewed exchange, for the wrappers' Edit"
 
   defp to_others(assigns) do
     variables = assigns.variables || %{vars: %{}, outer: %{}}
@@ -1205,6 +1217,22 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
                 class="rounded border border-gray-200 dark:border-gray-700 px-2 py-1"
               >
                 <summary class="cursor-pointer select-none text-xs text-gray-700 dark:text-gray-300">
+                  <%!-- The modal stack: Close of the editor this opens comes
+                       back here (data-return-to-current, assets/js/hooks/
+                       live_link_urls.js). A patch: the page stays mounted. Floated
+                       first so the summary keeps its disclosure marker and the row
+                       wraps under it on a narrow pane; a link in a summary does not
+                       toggle the fold. --%>
+                  <.link
+                    patch={wrapper_edit_path(pipeline.id, @exchange_id)}
+                    id={"pipeline-preview-way-out-#{pipeline.id}-open"}
+                    data-return-to-current
+                    title="Edit pipeline"
+                    aria-label={"Edit #{pipeline.name || pipeline.id}"}
+                    class="float-right ml-2 inline-flex items-center gap-1 text-xs font-medium text-blue-600 hover:text-blue-700 dark:text-blue-400 dark:hover:text-blue-300"
+                  >
+                    <.icon name="hero-pencil" class="h-3.5 w-3.5" /> Edit
+                  </.link>
                   <span class="font-semibold">{pipeline.name || pipeline.id}</span>
                   <PipelineExecutionComponents.outcome_counts
                     id={"pipeline-preview-way-out-#{pipeline.id}-counts"}
@@ -1215,14 +1243,6 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
                   </span>
                 </summary>
                 <div class="mt-2 space-y-1">
-                  <.link
-                    patch={"/pipelines/#{pipeline.id}/edit"}
-                    id={"pipeline-preview-way-out-#{pipeline.id}-open"}
-                    data-return-to-current
-                    class="text-xs text-blue-600 hover:underline dark:text-blue-400"
-                  >
-                    Open its editor
-                  </.link>
                   <p
                     :if={pipeline.outcomes == [] and pipeline.body_outcomes == []}
                     class="text-xs text-gray-500 dark:text-gray-400"
@@ -1275,6 +1295,13 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
 
   # A folded row's step names, in the order they ran: a live outcome (atom
   # keys) or a recorded entry (string keys).
+  # A wrapper's editor, previewing the exchange this one previews: the
+  # wrapper ran on it too. None on the copy of a deleted exchange.
+  defp wrapper_edit_path(pipeline_id, nil), do: "/pipelines/#{pipeline_id}/edit"
+
+  defp wrapper_edit_path(pipeline_id, exchange_id),
+    do: "/pipelines/#{pipeline_id}/edit?" <> URI.encode_query(%{"exchange" => exchange_id})
+
   defp way_out_step_names(pipeline), do: step_names(pipeline.outcomes ++ pipeline.body_outcomes)
 
   defp step_names(steps) do
