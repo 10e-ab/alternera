@@ -21,7 +21,6 @@ import "phoenix_html";
 import { Socket } from "phoenix";
 import { LiveSocket } from "phoenix_live_view";
 import { hooks as colocatedHooks } from "phoenix-colocated/reactive_proxy";
-import Sortable from "sortablejs";
 import TimelineChart from "./hooks/timeline_chart";
 import FitPeriodLabel from "./hooks/fit_period_label";
 import SuggestInput from "./hooks/suggest_input";
@@ -45,6 +44,8 @@ import DocsHash from "./hooks/docs_hash";
 import AssistantTranscript from "./hooks/assistant_transcript";
 import AssistantInput from "./hooks/assistant_input";
 import StepsScrollAnchor from "./hooks/steps_scroll_anchor";
+import { SortableSteps, SortableGroupBy, SortableColumns, SortableConditions, SortableNodes } from "./hooks/sortable";
+import { ConnectionTimer, PendingTimer } from "./hooks/elapsed_timer";
 import { initKeyboardShortcuts, addTabShortcutHints } from "./hooks/keyboard_shortcuts";
 import { initLiveLinkUrls } from "./hooks/live_link_urls";
 import { reindentJson } from "./json_reindent";
@@ -1466,36 +1467,6 @@ const CopyContent = {
 // Unified CopyContent hook is used for all copy functionality
 // Old ClipboardHook and CopyBodyContentHook have been removed
 
-// Sortable Hook for drag and drop reordering of scenario steps
-const SortableSteps = {
-  mounted() {
-    const hook = this;
-
-    new Sortable(this.el, {
-      animation: 150,
-      delay: 100,
-      handle: '.step-drag-handle',
-      draggable: '.step-row',
-      ghostClass: 'opacity-50',
-      dragClass: 'opacity-75',
-      forceFallback: true,
-
-      onEnd: function(evt) {
-        const oldIndex = evt.oldIndex;
-        const newIndex = evt.newIndex;
-
-        if (oldIndex !== newIndex) {
-          hook.pushEvent("reorder_step", {
-            from_index: oldIndex,
-            to_index: newIndex
-          });
-        }
-      }
-    });
-  }
-};
-
-// Sortable Hook for drag and drop reordering of group-by keys
 const AddLabel = {
   mounted() {
     const keyInput = this.el.querySelector('[data-role="key"]');
@@ -1517,225 +1488,6 @@ const AddLabel = {
     addBtn.addEventListener("click", submit);
     keyInput.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); submit(); } });
     valueInput.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); submit(); } });
-  }
-};
-
-const SortableGroupBy = {
-  mounted() { this._init(); },
-  updated() { this._init(); },
-  destroyed() { if (this._sortable) this._sortable.destroy(); },
-  _init() {
-    if (this._sortable) this._sortable.destroy();
-    const hook = this;
-    this._sortable = new Sortable(this.el, {
-      animation: 150,
-      handle: '.drag-handle',
-      draggable: '.group-key-pill',
-      ghostClass: 'opacity-50',
-      onEnd(evt) {
-        if (evt.oldIndex !== evt.newIndex) {
-          hook.pushEvent("reorder_group_keys", {
-            from: evt.oldIndex,
-            to: evt.newIndex
-          });
-        }
-      }
-    });
-  }
-};
-
-// The Search page's Columns dialog: drag the shown columns into order, and
-// slide a row to its new place when it moves (a column just added flashes).
-// The pushed list is the shown keys in their new DOM order. The dragged row
-// is moved back before the push, so the DOM stays LiveView's: the server's
-// re-render puts it where it was dropped.
-const SortableColumns = {
-  mounted() { this._init(); },
-  // A shown row that changes place slides there (FLIP): its position before
-  // the patch is taken here, and updated() starts it from there. A row just
-  // added is scrolled into view and highlighted instead.
-  beforeUpdate() {
-    this._before = new Map();
-    this.el.querySelectorAll('.table-layout-column').forEach(row => {
-      this._before.set(row.id, row.getBoundingClientRect().top);
-    });
-  },
-  updated() {
-    this._init();
-    const before = this._before || new Map();
-    const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    // A column just added: brought into view at once, then a short
-    // highlight, so nothing else moves while the eye finds it.
-    const added = [...this.el.querySelectorAll('.table-layout-column')].find(row => !before.has(row.id));
-    if (added) {
-      added.scrollIntoView({ block: 'nearest' });
-      if (!reduce) {
-        added.animate([{ backgroundColor: 'rgba(59, 130, 246, 0.18)' }, { backgroundColor: 'transparent' }],
-          { duration: 900, easing: 'ease-out' });
-      }
-      return;
-    }
-    // Rows that moved (reordered, or closing the gap of one removed) slide
-    // from where they were.
-    if (reduce) return;
-    this.el.querySelectorAll('.table-layout-column').forEach(row => {
-      const dy = before.get(row.id) - row.getBoundingClientRect().top;
-      if (Math.abs(dy) < 1) return;
-      row.animate([{ transform: `translateY(${dy}px)` }, { transform: 'none' }],
-        { duration: 200, easing: 'ease' });
-    });
-  },
-  destroyed() { if (this._sortable) this._sortable.destroy(); },
-  _init() {
-    if (this._sortable) this._sortable.destroy();
-    const hook = this;
-    this._sortable = new Sortable(this.el, {
-      animation: 150,
-      handle: '.drag-handle',
-      draggable: '.table-layout-column',
-      ghostClass: 'opacity-50',
-      onStart(evt) {
-        hook._nextSibling = evt.item.nextSibling;
-      },
-      onEnd(evt) {
-        if (evt.oldIndex === evt.newIndex) return;
-        const keys = Array.from(hook.el.querySelectorAll('.table-layout-column'))
-          .filter(el => el.dataset.shown === 'true')
-          .map(el => el.dataset.key);
-        // Put the row back where LiveView rendered it: the list stays
-        // LiveView's to patch, and the server re-renders it in the new order.
-        hook.el.insertBefore(evt.item, hook._nextSibling);
-        hook.pushEvent("reorder_table_columns", { keys: keys });
-      }
-    });
-  }
-};
-
-// Sortable Hook for drag and drop reordering of conditions in advanced search
-const SortableConditions = {
-  _initSortable() {
-    // Destroy previous instance if it exists
-    if (this._sortable) {
-      this._sortable.destroy();
-    }
-
-    const hook = this;
-
-    this._sortable = new Sortable(this.el, {
-      group: 'conditions',  // Enable cross-group dragging
-      animation: 150,
-      delay: 0,
-      delayOnTouchOnly: true,
-      draggable: '.condition-row',  // Only these elements are draggable
-      filter: 'input, select, button, label, .no-drag',  // Don't start drag from interactive elements
-      preventOnFilter: false,  // Allow native events (click, input) on filtered elements
-      ghostClass: 'opacity-50',  // Class for the drop placeholder
-      dragClass: 'opacity-75',  // Class for the item being dragged
-      forceFallback: true,
-
-      onEnd: function(evt) {
-        const oldIndex = evt.oldIndex;
-        const newIndex = evt.newIndex;
-        const fromContainer = evt.from;
-        const toContainer = evt.to;
-
-        // Get paths from the containers
-        const fromPath = fromContainer.dataset.groupPath;
-        const toPath = toContainer.dataset.groupPath;
-
-        // Check if moved between groups or within same group
-        if (fromPath !== toPath) {
-          // Cross-group move
-          hook.pushEvent("move_condition", {
-            from_path: fromPath,
-            to_path: toPath,
-            from_index: oldIndex,
-            to_index: newIndex
-          });
-        } else if (oldIndex !== newIndex) {
-          // Same group reorder
-          hook.pushEvent("reorder_condition", {
-            path: fromPath,
-            from_index: oldIndex,
-            to_index: newIndex
-          });
-        }
-      }
-    });
-  },
-  mounted() {
-    this._initSortable();
-  },
-  updated() {
-    this._initSortable();
-  },
-  destroyed() {
-    if (this._sortable) {
-      this._sortable.destroy();
-    }
-  }
-};
-
-// Pipeline editor node lists (PipelinesLive.Editor): every list of a
-// section, a choice's branches and otherwise, a try and its catches is one
-// Sortable in a shared group, so a node drags by its handle to any place of
-// any list. The drop is the server's: the hook puts the DOM back where it
-// was and pushes `drop_node` (the node's key, the target list's key, the
-// index there) to the editor component that rendered the list, which moves
-// the node in its tree and re-renders. Off when the editor is read only.
-const SortableNodes = {
-  _initSortable() {
-    if (this._sortable) {
-      this._sortable.destroy();
-    }
-
-    const hook = this;
-
-    this._sortable = new Sortable(this.el, {
-      group: 'pipeline-nodes',
-      animation: 150,
-      draggable: '[data-node-item]',
-      handle: '.node-drag-handle',
-      fallbackOnBody: true,
-      swapThreshold: 0.65,
-      ghostClass: 'opacity-50',
-      dragClass: 'opacity-75',
-      forceFallback: true,
-      disabled: this.el.dataset.readOnly === 'true',
-
-      onEnd: function(evt) {
-        const item = evt.item;
-        const from = evt.from;
-        const to = evt.to;
-        const key = item.dataset.nodeKey;
-        const list = to.dataset.nodeList;
-        const index = evt.newIndex;
-
-        if (from === to && evt.oldIndex === evt.newIndex) {
-          return;
-        }
-
-        // Undo Sortable's move: LiveView patches the lists from the tree.
-        // Taken out first, so the old index counts the list without it.
-        item.remove();
-        from.insertBefore(item, from.children[evt.oldIndex] || null);
-
-        if (key && list) {
-          hook.pushEventTo(hook.el, 'drop_node', {key: key, list: list, index: index});
-        }
-      }
-    });
-  },
-  mounted() {
-    this._initSortable();
-  },
-  updated() {
-    this._initSortable();
-  },
-  destroyed() {
-    if (this._sortable) {
-      this._sortable.destroy();
-    }
   }
 };
 
@@ -2298,85 +2050,6 @@ const TogglePasswordVisibility = {
       }
     });
   }
-};
-
-// Client-side timer for active connections - counts up from connected_at
-const ConnectionTimer = {
-  mounted() {
-    this.startTimer();
-  },
-  destroyed() {
-    this.stopTimer();
-  },
-  startTimer() {
-    this.stopTimer();
-    const connectedAt = new Date(this.el.dataset.connectedAt).getTime();
-    const tick = () => {
-      const elapsed = Math.floor((Date.now() - connectedAt) / 1000);
-      this.el.textContent = this.formatDuration(elapsed);
-    };
-    tick();
-    this.timer = setInterval(tick, 1000);
-  },
-  stopTimer() {
-    if (this.timer) {
-      clearInterval(this.timer);
-      this.timer = null;
-    }
-  },
-  formatDuration(seconds) {
-    if (seconds < 60) return `~${seconds}s`;
-    if (seconds < 3600) {
-      const m = Math.floor(seconds / 60);
-      const s = seconds % 60;
-      return `~${m}m ${s}s`;
-    }
-    const h = Math.floor(seconds / 3600);
-    const m = Math.floor((seconds % 3600) / 60);
-    return `~${h}h ${m}m`;
-  }
-};
-
-// Client-side timer for pending HTTP exchanges - counts up from requested_at
-const PendingTimer = {
-  mounted() {
-    this.startTimer();
-  },
-  updated() {
-    // If the element is still in DOM but response arrived, hook will be destroyed by LiveView
-    this.startTimer();
-  },
-  destroyed() {
-    this.stopTimer();
-  },
-  startTimer() {
-    this.stopTimer();
-    const requestedAt = new Date(this.el.dataset.requestedAt).getTime();
-    if (isNaN(requestedAt)) return;
-    const tick = () => {
-      const elapsed = Math.floor((Date.now() - requestedAt) / 1000);
-      this.el.textContent = this.formatDuration(elapsed);
-    };
-    tick();
-    this.timer = setInterval(tick, 1000);
-  },
-  stopTimer() {
-    if (this.timer) {
-      clearInterval(this.timer);
-      this.timer = null;
-    }
-  },
-  formatDuration(seconds) {
-    if (seconds < 60) return `~${seconds}s`;
-    if (seconds < 3600) {
-      const m = Math.floor(seconds / 60);
-      const s = seconds % 60;
-      return `~${m}m ${s}s`;
-    }
-    const h = Math.floor(seconds / 3600);
-    const m = Math.floor((seconds % 3600) / 60);
-    return `~${h}h ${m}m`;
-  },
 };
 
 // One id per browser tab, so the Search page can keep its results across a
