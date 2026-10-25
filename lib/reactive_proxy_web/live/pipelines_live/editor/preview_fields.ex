@@ -13,8 +13,14 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.PreviewFields do
       (`call_preview_pipeline/1`), the variables the steps read
       (`var_refs/1`) and the step descriptions (`preview_descriptions/1`).
 
-  Pure: the editor reads the exchange and the executions, keeps what the
-  user types, and passes its assigns in.
+  No socket: the editor reads the exchange and the executions, keeps what
+  the user types, and passes its assigns in. What these functions read
+  themselves is what the rows may show: the viewer's masking access
+  (`MaskingAccess.scope/2`, which reads the viewer's membership) and the
+  tenant's redaction settings (`DataRedactor`). They still call a few of
+  the editor's helpers (`Editor.stored_sections/1`,
+  `Editor.stored_parameters/1`, `Editor.context_names/1`,
+  `Editor.node_info/2`, `Editor.nesting_subject/3`), a runtime cycle only.
   """
 
   alias ReactiveProxy.MaskingAccess
