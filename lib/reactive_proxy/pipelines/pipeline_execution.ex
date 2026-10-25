@@ -31,6 +31,13 @@ defmodule ReactiveProxy.Pipelines.PipelineExecution do
     end
   end
 
+  # On the resource rather than the domain: the domain lists its resources
+  # at compile time, so a call to the domain from code those resources reach
+  # put `ReactiveProxy.Pipelines` in a compile-time dependency cycle.
+  code_interface do
+    define :get_execution, action: :read, get_by: [:id]
+  end
+
   actions do
     defaults [:read, :destroy]
 

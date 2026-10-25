@@ -21,7 +21,7 @@ defmodule ReactiveProxy.Policies.SingleTenantInstallation do
 
   require Logger
 
-  alias ReactiveProxy.Accounts.Tenant
+  alias ReactiveProxy.Repo
 
   @impl Ash.Policy.Check
   def describe(_opts) do
@@ -34,14 +34,16 @@ defmodule ReactiveProxy.Policies.SingleTenantInstallation do
     not ReactiveProxy.Licensing.feature_enabled?(:multi_tenant) and at_most_one_tenant?()
   end
 
+  # Counts the `tenants` table rather than going through the `Tenant`
+  # resource: a check named in a resource's `policies` is a compile-time
+  # dependency of that resource, and `Tenant` reaches back to
+  # `ProxyIpAddress`, which names this check. Every row counts (the resource
+  # has no base filter), so the count is the one `Ash.count(Tenant)` made.
   defp at_most_one_tenant? do
-    case Ash.count(Tenant, authorize?: false) do
-      {:ok, count} ->
-        count <= 1
-
-      {:error, error} ->
-        Logger.error("[SingleTenantInstallation] could not count tenants: #{inspect(error)}")
-        false
-    end
+    Repo.aggregate("tenants", :count) <= 1
+  rescue
+    error in [DBConnection.ConnectionError, Postgrex.Error] ->
+      Logger.error("[SingleTenantInstallation] could not count tenants: #{inspect(error)}")
+      false
   end
 end

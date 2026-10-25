@@ -147,7 +147,10 @@ what they asked for.
 
 Deactivation and deletion are one path too, but hung off a notifier rather
 than a change: `Notifiers.ReleaseTenantCertificate` reacts to `:deactivate`
-and `:destroy`, reloading the settings cache, dropping the tenant's cached
+and `:destroy` (calling `CertificateManager` and `CaNotifications` through
+`SSL.Notifiers.Effects`, which `:ssl_notifier_effects` points at
+`SSL.NotifierEffects`, so the resource does not depend on them at compile
+time), reloading the settings cache, dropping the tenant's cached
 leaves and — on a delete — removing the CA directory from disk, then
 reconciling the warning. Both actions `require_atomic?`, and the
 activation's sibling deactivation runs through `Ash.bulk_update/4` with the
@@ -414,7 +417,7 @@ and the periodic reload on the others, so each node retires its own pools
 when it learns of the change. A deleted `UpstreamCaCertificate` reaches
 the other nodes no other way, so its notifier
 (`SSL.Notifiers.RetireUpstreamPools`, on `:destroy`) calls
-`PoolManager.retire_pools_everywhere/2`, which also announces the
+`PoolManager.retire_pools_everywhere/2` (through `SSL.Notifiers.Effects`), which also announces the
 retirement on the `pool_manager:retire` PubSub topic for every other
 node's manager to act on. Adding a CA retires nothing. Requests in flight
 finish on the connection they have, up to the drain timeout.

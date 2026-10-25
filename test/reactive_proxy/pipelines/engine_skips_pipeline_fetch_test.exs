@@ -15,6 +15,7 @@ defmodule ReactiveProxy.Pipelines.EngineSkipsPipelineFetchTest do
   import ReactiveProxy.PipelineFactory
 
   alias ReactiveProxy.Pipelines
+  alias ReactiveProxy.Pipelines.CompilationStatus
   alias ReactiveProxy.Pipelines.Storage
 
   setup do
@@ -80,7 +81,7 @@ defmodule ReactiveProxy.Pipelines.EngineSkipsPipelineFetchTest do
     {:ok, status} = Storage.record_successful_compilation(tenant_id, 1, 1_000)
 
     {:ok, _} =
-      ReactiveProxy.Pipelines.update_compilation_status(
+      CompilationStatus.update_compilation_status(
         status,
         %{active_version: 1},
         actor: ReactiveProxy.SystemActor.new(),

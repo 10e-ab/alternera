@@ -24,6 +24,18 @@ defmodule ReactiveProxyWeb do
 
   def static_paths, do: ~w(assets fonts images favicon.ico robots.txt)
 
+  @doc """
+  Expands the aliases in `ast` as a function body would, so a module named
+  only to be called at runtime is a runtime dependency of the caller rather
+  than a compile-time one, which is what Phoenix's own `live_session` does
+  with its `on_mount`. For router macros that evaluate their options in the
+  module body: AshAuthentication's `sign_in_route` builds its `on_mount`
+  list there, and naming `LiveUserAuth` in it made the router depend on it
+  at compile time, closing a cycle through every page's verified routes.
+  """
+  defmacro runtime_aliases(ast),
+    do: Macro.expand_literals(ast, %{__CALLER__ | function: {:runtime_aliases, 1}})
+
   def router do
     quote do
       use Phoenix.Router, helpers: false

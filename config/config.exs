@@ -725,6 +725,10 @@ config :reactive_proxy, :user_guide, ReactiveProxyWeb.UserDocs
 # named here so the checks do not depend on the Accounts resources at compile time.
 config :reactive_proxy, :actor_roles, ReactiveProxy.Accounts.EffectiveRole
 
+# What the SSL notifiers do after their action commits (`ReactiveProxy.SSL.Notifiers.Effects`),
+# named here so the SSL resources do not depend on the proxy at compile time.
+config :reactive_proxy, :ssl_notifier_effects, ReactiveProxy.SSL.NotifierEffects
+
 # Configures the endpoint
 config :reactive_proxy, ReactiveProxyWeb.Endpoint,
   url: [host: "localhost"],

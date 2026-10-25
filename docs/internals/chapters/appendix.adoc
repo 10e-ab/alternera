@@ -154,7 +154,14 @@ behaviour `ReactiveProxyWeb.UserDocs` implements for the user-guide MCP
 tools). The policy checks under `checks/` use the same device inside the
 core: they ask `Checks.ActorRoles`, which `:actor_roles` points at
 `Accounts.EffectiveRole`, so the resources and MCP tools that name a
-check depend at compile time on nothing beyond it.
+check depend at compile time on nothing beyond it. The SSL notifiers do
+the same through `SSL.Notifiers.Effects` (`:ssl_notifier_effects`), and the
+router names `LiveUserAuth` in `sign_in_route`'s `on_mount` through
+`ReactiveProxyWeb.runtime_aliases/1`, so it is a runtime dependency there
+as it is in Phoenix's own `live_session`. The Pipelines domain's code
+interfaces are on its resources, since code the resources reach calls
+them. No dependency cycle has a compile-time edge in it; CI and
+`mix precommit` refuse one (`docs/COMPILE_DECOUPLING_INVENTORY.md`).
 
 The `boundary` library's compiler (first in `mix.exs`'s `:compilers`)
 holds the rule: `ReactiveProxy` (`lib/reactive_proxy.ex`) is a boundary

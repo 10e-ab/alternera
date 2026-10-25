@@ -354,7 +354,7 @@ defmodule ReactiveProxy.SSL.CertificateVerifier do
 
   # Load custom CA certificates from database
   defp load_custom_ca_certs(tenant_id) do
-    # Load CA certificates using Ash query with proper domain
+    # Load CA certificates using Ash query (the resource names its domain)
     Logger.debug("Querying CA certificates for tenant_id: #{tenant_id}")
 
     query =
@@ -365,7 +365,6 @@ defmodule ReactiveProxy.SSL.CertificateVerifier do
 
     result =
       Ash.read(query,
-        domain: ReactiveProxy.SSL,
         tenant: tenant_id,
         actor: ReactiveProxy.SystemActor.new()
       )

@@ -267,7 +267,6 @@ defmodule ReactiveProxy.SSL.ClientIdentityStore do
     UpstreamClientCertificate
     |> Ash.Query.filter(active == true)
     |> Ash.read(
-      domain: ReactiveProxy.SSL,
       tenant: tenant_id,
       actor: ReactiveProxy.SystemActor.new()
     )

@@ -9,6 +9,7 @@ defmodule ReactiveProxy.Pipelines.Evaluator do
   alias ReactiveProxy.HostPattern
   alias ReactiveProxy.Matching
   alias ReactiveProxy.Pipelines
+  alias ReactiveProxy.Pipelines.CompilationStatus
   alias ReactiveProxy.Pipelines.Runner
   alias ReactiveProxy.Pipelines.Runtime
   # Evaluation-mode cache timings.
@@ -402,7 +403,7 @@ defmodule ReactiveProxy.Pipelines.Evaluator do
   # dropping a tenant off its compiled pipelines for the whole TTL.
   defp fetch_evaluation_mode(tenant_id) do
     # Check compilation status for this tenant
-    case Pipelines.get_compilation_status_by_tenant(tenant_id,
+    case CompilationStatus.get_compilation_status_by_tenant(tenant_id,
            actor: ReactiveProxy.SystemActor.new(),
            tenant: tenant_id
          ) do

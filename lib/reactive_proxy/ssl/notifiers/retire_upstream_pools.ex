@@ -23,13 +23,17 @@ defmodule ReactiveProxy.SSL.Notifiers.RetireUpstreamPools do
   from the pool manager (it is down) is logged as a warning, and a
   notification with no tenant id is logged as an error and skipped. Neither
   surfaces as a failure of the action.
+
+  The call goes through `ReactiveProxy.SSL.Notifiers.Effects`, so
+  `UpstreamCaCertificate`, which names this notifier, does not depend on
+  `PoolManager` at compile time.
   """
 
   use Ash.Notifier
 
   require Logger
 
-  alias ReactiveProxy.Proxy.PoolManager
+  alias ReactiveProxy.SSL.Notifiers.Effects
 
   @impl true
   def notify(%Ash.Notifier.Notification{action: %{name: :destroy}} = notification) do
@@ -50,7 +54,7 @@ defmodule ReactiveProxy.SSL.Notifiers.RetireUpstreamPools do
   def notify(_notification), do: :ok
 
   defp retire(tenant_id) do
-    PoolManager.retire_pools_everywhere(tenant_id, :upstream_ca_removed)
+    Effects.retire_pools_everywhere(tenant_id, :upstream_ca_removed)
   rescue
     e ->
       Logger.error("[pool] retiring pools for tenant #{tenant_id} raised: #{inspect(e)}")

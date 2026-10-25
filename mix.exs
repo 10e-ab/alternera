@@ -222,6 +222,9 @@ defmodule ReactiveProxy.MixProject do
       # reference the uncommitted changes; CI runs the whole suite.
       precommit: [
         "compile --warnings-as-errors",
+        # No file may sit in a dependency cycle with a compile-time edge in
+        # it (CI runs the same check); 0.7 s.
+        "xref graph --format cycles --label compile-connected --fail-above 0",
         "deps.unlock --unused",
         "format",
         "credo --strict",

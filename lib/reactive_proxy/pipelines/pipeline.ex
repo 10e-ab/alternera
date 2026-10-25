@@ -111,6 +111,16 @@ defmodule ReactiveProxy.Pipelines.Pipeline do
     ignore_actions([:save_step_output, :drop_step_output])
   end
 
+  # On the resource rather than the domain: the domain lists its resources
+  # at compile time, so a call to the domain from code those resources reach
+  # put `ReactiveProxy.Pipelines` in a compile-time dependency cycle.
+  code_interface do
+    define :update_pipeline, action: :update
+    define :delete_pipeline, action: :destroy
+    define :get_pipeline, action: :read, get_by: [:id]
+    define :list_enabled_pipelines_by_tenant, action: :enabled_by_tenant, args: [:tenant_id]
+  end
+
   actions do
     defaults []
 

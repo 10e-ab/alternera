@@ -150,8 +150,11 @@ timeline task mid-query, and in an async test every task shares the
 test's one sandbox connection, which the kill breaks.
 
 `mix precommit` is the gate before a commit: compile with warnings as
-errors, unlock unused dependencies, format, `credo --strict`, then
-`mix test.changed` for the uncommitted changes. CI runs the whole suite
+errors, refuse a dependency cycle with a compile-time edge in it
+(`mix xref graph --format cycles --label compile-connected --fail-above 0`),
+unlock unused dependencies, format, `credo --strict`, then
+`mix test.changed` for the uncommitted changes. CI runs the same cycle
+check after setting up the database, then the whole suite
 with `--warnings-as-errors`, then the `:integration` files as a separate
 step, then Credo and Sobelow. The alias runs under the test environment, which is why the
 formatter's dependencies must be present there too.

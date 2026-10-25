@@ -34,6 +34,7 @@ defmodule ReactiveProxy.Pipelines.CompilationSupervisor do
 
   alias PubSub
   alias ReactiveProxy.Pipelines
+  alias ReactiveProxy.Pipelines.Pipeline
   alias ReactiveProxy.Pipelines.Runtime
   alias ReactiveProxy.Pipelines.Storage
   @compilation_timeout 60_000
@@ -327,7 +328,7 @@ defmodule ReactiveProxy.Pipelines.CompilationSupervisor do
   end
 
   defp fetch_tenant_pipelines(tenant_id) do
-    case Pipelines.list_enabled_pipelines_by_tenant(tenant_id,
+    case Pipeline.list_enabled_pipelines_by_tenant(tenant_id,
            actor: ReactiveProxy.SystemActor.new(),
            tenant: tenant_id
          ) do
