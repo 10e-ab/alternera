@@ -2292,6 +2292,9 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
   defp metadata_auth_renewal_line(:failed),
     do: "Auth token: rejected with a 401 and not renewed"
 
+  defp metadata_auth_renewal_line(:unrenewable),
+    do: "Auth token: rejected with a 401; the request could not be sent again, so not renewed"
+
   defp metadata_auth_renewal_line(_none), do: nil
 
   defp metadata_secrets_line([]), do: nil

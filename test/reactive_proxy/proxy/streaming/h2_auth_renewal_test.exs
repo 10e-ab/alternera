@@ -5,7 +5,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H2AuthRenewalTest do
   path) and through the bridge to an HTTP/1.1 one (`H2ToH1Translator`):
   the 401 is held, the token renewed, and the request sent once more. A
   renewal that fails passes the upstream's 401 on. Through the bridge only
-  a request without a body is sent again.
+  a request without a body is sent again; a 401 to a request that cannot
+  go again is passed on and recorded as `unrenewable`.
 
   Harness: `H2TestClient` against a port-0 Bandit upstream that answers
   401 to every token but the ones it accepts, and a stubbed token endpoint
@@ -81,7 +82,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2AuthRenewalTest do
     end)
   end
 
-  defp setup_tenant(port, attrs) do
+  defp setup_tenant(port, attrs, conditions \\ []) do
     tenant = ReactiveProxy.TestHelpers.create_tenant(attrs)
 
     profile =
@@ -108,6 +109,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2AuthRenewalTest do
       name: "backend · auth",
       host_pattern: "127.0.0.1",
       enabled: true,
+      conditions: conditions,
       before: [%{"id" => "auth", "plugin" => "authorize", "settings" => %{}}],
       implementation: [%{"id" => "upstream", "plugin" => "upstream"}]
     })
@@ -122,6 +124,29 @@ defmodule ReactiveProxy.Proxy.Streaming.H2AuthRenewalTest do
     end)
 
     tenant
+  end
+
+  # The recorded exchange's `auth_renewal` fact (`ExchangeMetadata`), as
+  # the recorder wrote it; nil when it has none.
+  defp await_renewal_fact(tenant_id, attempts \\ 150) do
+    result =
+      ReactiveProxy.TrafficRepo.query(
+        "SELECT metadata->>'auth_renewal' FROM http_exchanges WHERE tenant_id = $1 " <>
+          "ORDER BY requested_at DESC LIMIT 1",
+        [Ecto.UUID.dump!(tenant_id)]
+      )
+
+    case result do
+      {:ok, %{rows: [[fact]]}} ->
+        fact
+
+      _ when attempts > 0 ->
+        Process.sleep(20)
+        await_renewal_fact(tenant_id, attempts - 1)
+
+      other ->
+        flunk("no recorded exchange: #{inspect(other)}")
+    end
   end
 
   # The response on `sid`: `{status, body}`.
@@ -213,6 +238,40 @@ defmodule ReactiveProxy.Proxy.Streaming.H2AuthRenewalTest do
     end
   end
 
+  describe "a request the door cannot send again" do
+    # A body condition makes the door hold the body for the steps; the
+    # stream opened from that hold does not keep it for a renewal.
+    test "its 401 is passed on and recorded as unrenewable", %{tokens: tokens} do
+      token_endpoint(tokens)
+      port = upstream(["Bearer tok-2"])
+
+      tenant =
+        setup_tenant(
+          port,
+          %{body_matching_enabled: true, body_match_max_bytes: 1_024},
+          [%{"type" => "request_body", "operator" => "contains", "value" => "P1"}]
+        )
+
+      ReactiveProxy.SettingsCache.update_tenant_settings_sync(tenant.id, tenant)
+      ref = TelemetryHelpers.attach(@renewal)
+      body = ~s({"part":"P1"})
+
+      conn = connect(tenant.id, auth_info: %{})
+      conn = send_request(conn, 1, post_headers("127.0.0.1:#{port}", "/parts"), body)
+
+      {response, _log} = ExUnit.CaptureLog.with_log(fn -> await_response(conn, 1) end)
+      assert response == {"401", "expired"}
+      assert_received {:upstream_got, "Bearer tok-1", ^body}
+      refute_received {:upstream_got, _, _}
+
+      TelemetryHelpers.assert_event(ref, @renewal,
+        metadata: %{tenant_id: tenant.id, outcome: :unrenewable}
+      )
+
+      assert await_renewal_fact(tenant.id) == "unrenewable"
+    end
+  end
+
   describe "a 401 too large to hold" do
     test "to an HTTP/2 upstream goes to the client as it came", %{tokens: tokens} do
       token_endpoint(tokens)
@@ -270,12 +329,21 @@ defmodule ReactiveProxy.Proxy.Streaming.H2AuthRenewalTest do
       tenant = bridged_tenant(port)
       body = ~s({"part":"P1"})
 
+      ref = TelemetryHelpers.attach(@renewal)
+
       conn = connect(tenant.id, auth_info: %{})
       conn = send_request(conn, 1, post_headers("127.0.0.1:#{port}", "/parts"), body)
 
-      assert await_response(conn, 1) == {"401", "expired"}
+      {response, _log} = ExUnit.CaptureLog.with_log(fn -> await_response(conn, 1) end)
+      assert response == {"401", "expired"}
       assert_received {:upstream_got, "Bearer tok-1", ^body}
       refute_received {:upstream_got, _, _}
+
+      TelemetryHelpers.assert_event(ref, @renewal,
+        metadata: %{tenant_id: tenant.id, outcome: :unrenewable}
+      )
+
+      assert await_renewal_fact(tenant.id) == "unrenewable"
     end
   end
 end

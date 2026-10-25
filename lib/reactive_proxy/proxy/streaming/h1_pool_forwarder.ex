@@ -6880,7 +6880,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
         parsed
 
       outcome ->
-        report_auth_renewal(state, outcome)
+        # An unrenewable call is the Request step's to renew.
+        if outcome != :unrenewable, do: report_auth_renewal(state, outcome)
         update_meta(parsed, &ExchangeMetadata.put(&1, :auth_renewal, outcome))
     end
   end
@@ -8304,8 +8305,11 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
         # A 401 to an Authorize step's token is held, before a step or the
         # client sees it, so the token can be renewed (`hold_for_renewal/7`).
         case hold_for_renewal(state, conn, parsed, acc, status, resp_headers, raw_resp_head) do
-          :pass -> on_response_head(state, conn, parsed, acc, status, resp_headers, raw_resp_head)
-          held -> held
+          {:pass, parsed} ->
+            on_response_head(state, conn, parsed, acc, status, resp_headers, raw_resp_head)
+
+          held ->
+            held
         end
 
       {:error, :timeout, conn} ->
@@ -8376,23 +8380,41 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   # request goes out again. When the renewal fails the client gets this
   # 401, read from memory through the same response path
   # (`answer_held_response/3`). Once per exchange, and only for a request
-  # that can go out again unchanged: no body, or its body held whole.
+  # that can go out again unchanged: no body, or its body held whole. A 401
+  # to any other request is passed on unrenewed and recorded as
+  # `:unrenewable` (`AuthRenewal.unrenewable/3`), so the exchange says why.
   defp hold_for_renewal(state, conn, parsed, acc, 401 = status, resp_headers, raw_resp_head) do
-    with true <- renewal_replayable?(parsed),
+    with nil <- Map.get(parsed, :auth_renewal),
          {:ok, entry, _rejected} <-
            AuthRenewal.renewable(meta_of(parsed).directives, parsed.headers, status) do
-      hold_rejected(state, conn, parsed, acc, entry, {status, resp_headers, raw_resp_head})
+      if renewal_replayable?(parsed),
+        do: hold_rejected(state, conn, parsed, acc, entry, {status, resp_headers, raw_resp_head}),
+        else: {:pass, unrenewable(state, parsed, entry)}
     else
-      _ -> :pass
+      _ -> {:pass, parsed}
     end
   end
 
-  defp hold_for_renewal(_state, _conn, _parsed, _acc, _status, _headers, _raw), do: :pass
+  defp hold_for_renewal(_state, _conn, parsed, _acc, _status, _headers, _raw),
+    do: {:pass, parsed}
 
   defp renewal_replayable?(parsed) do
-    is_nil(Map.get(parsed, :auth_renewal)) and
-      (Map.has_key?(parsed, :prebuffered_body) or
-         (parsed.body_mode == :none and not Map.has_key?(parsed, :streamed_request)))
+    Map.has_key?(parsed, :prebuffered_body) or
+      (parsed.body_mode == :none and not Map.has_key?(parsed, :streamed_request))
+  end
+
+  # Not reported to a Request step's call (`report_auth_renewal/2`): the
+  # step still has its call whole and renews it itself.
+  defp unrenewable(state, parsed, entry) do
+    AuthRenewal.unrenewable(
+      state.tenant_id,
+      entry,
+      "its body went on to the upstream as it arrived"
+    )
+
+    parsed
+    |> Map.put(:auth_renewal, :unrenewable)
+    |> update_meta(&ExchangeMetadata.put(&1, :auth_renewal, :unrenewable))
   end
 
   defp hold_rejected(state, conn, parsed, acc, entry, {status, resp_headers, raw_head} = head) do

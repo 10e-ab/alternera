@@ -48,7 +48,7 @@ defmodule ReactiveProxy.Proxy.AuthRenewalTest do
     end
   end
 
-  describe "resent/2 and not_resent/3" do
+  describe "resent/2, not_resent/3 and unrenewable/3" do
     test "report the outcome once, as telemetry" do
       ref = ReactiveProxy.TelemetryHelpers.attach([:reactive_proxy, :auth, :renewal])
       entry = %{url: @url, value_hash: <<>>}
@@ -56,6 +56,7 @@ defmodule ReactiveProxy.Proxy.AuthRenewalTest do
       ExUnit.CaptureLog.capture_log(fn ->
         AuthRenewal.resent("t-1", entry)
         AuthRenewal.not_resent("t-1", entry, "it could not go; the client gets the 401")
+        AuthRenewal.unrenewable("t-1", entry, "its body went on as it arrived")
       end)
 
       ReactiveProxy.TelemetryHelpers.assert_event(ref, [:reactive_proxy, :auth, :renewal],
@@ -64,6 +65,10 @@ defmodule ReactiveProxy.Proxy.AuthRenewalTest do
 
       ReactiveProxy.TelemetryHelpers.assert_event(ref, [:reactive_proxy, :auth, :renewal],
         metadata: %{tenant_id: "t-1", outcome: :failed}
+      )
+
+      ReactiveProxy.TelemetryHelpers.assert_event(ref, [:reactive_proxy, :auth, :renewal],
+        metadata: %{tenant_id: "t-1", outcome: :unrenewable}
       )
     end
   end
