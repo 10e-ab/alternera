@@ -171,7 +171,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
       <div
         role="group"
         aria-label="Preview against"
-        class="inline-flex rounded-md border border-gray-300 dark:border-gray-600 overflow-hidden"
+        class="rp-segmented"
       >
         <button
           :for={option <- @options}
@@ -184,19 +184,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
           aria-pressed={to_string(option.kind == @selected and not disabled?(option))}
           data-exchange-id={option.exchange_id}
           title={option_title(option, @current_user)}
-          class={[
-            "px-2 py-1 font-medium transition-colors border-gray-300 dark:border-gray-600 [&:not(:first-child)]:border-l",
-            cond do
-              disabled?(option) ->
-                "bg-gray-50 text-gray-400 cursor-not-allowed dark:bg-gray-800/60 dark:text-gray-500"
-
-              option.kind == @selected ->
-                "bg-blue-600 text-white"
-
-              true ->
-                "bg-white text-gray-700 hover:bg-gray-100 dark:bg-gray-800 dark:text-gray-200 dark:hover:bg-gray-700"
-            end
-          ]}
+          class="rp-segment"
         >
           {option_label(option, @copy_at, @current_user)}
         </button>

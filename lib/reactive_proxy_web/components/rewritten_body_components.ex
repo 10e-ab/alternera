@@ -192,14 +192,14 @@ defmodule ReactiveProxyWeb.Components.RewrittenBodyComponents do
           <div
             role="group"
             aria-label="Body version"
-            class="inline-flex rounded border border-gray-300 dark:border-gray-600 overflow-hidden text-xs"
+            class="rp-segmented"
           >
             <button
               type="button"
               id={"#{@id}-show-after-pipelines"}
               aria-pressed="true"
               phx-click={show_version(@id, "after-pipelines", "before-pipelines")}
-              class={version_button_class()}
+              class="rp-segment py-0.5"
             >
               After pipelines
             </button>
@@ -208,7 +208,7 @@ defmodule ReactiveProxyWeb.Components.RewrittenBodyComponents do
               id={"#{@id}-show-before-pipelines"}
               aria-pressed="false"
               phx-click={show_version(@id, "before-pipelines", "after-pipelines")}
-              class={[version_button_class(), "border-l border-gray-300 dark:border-gray-600"]}
+              class="rp-segment py-0.5"
             >
               Before pipelines
             </button>
@@ -264,12 +264,6 @@ defmodule ReactiveProxyWeb.Components.RewrittenBodyComponents do
     |> JS.add_class("hidden", to: "##{id}-#{hide}")
     |> JS.set_attribute({"aria-pressed", "true"}, to: "##{id}-show-#{show}")
     |> JS.set_attribute({"aria-pressed", "false"}, to: "##{id}-show-#{hide}")
-  end
-
-  defp version_button_class do
-    "px-2 py-0.5 text-gray-700 dark:text-gray-300 bg-white dark:bg-gray-800 " <>
-      "hover:bg-gray-50 dark:hover:bg-gray-700 " <>
-      "aria-pressed:bg-blue-600 aria-pressed:text-white dark:aria-pressed:bg-blue-500"
   end
 
   @doc """
