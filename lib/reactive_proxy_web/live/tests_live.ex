@@ -3309,7 +3309,7 @@ defmodule ReactiveProxyWeb.TestsLive do
             phx-value-version={@selected_version}
             phx-value-type={@type_str}
             data-confirm={"Are you sure you want to delete #{@type_str} Version #{@selected_version}? This cannot be undone."}
-            class="inline-flex items-center p-2 border border-red-300 dark:border-red-600 text-sm leading-4 font-medium rounded-md text-red-700 dark:text-red-300 bg-white dark:bg-gray-700 hover:bg-red-50 dark:hover:bg-red-900/20 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-red-500"
+            class="rp-btn rp-btn-danger-outline px-2"
             title={"Delete #{@type_str} Version #{@selected_version}"}
           >
             <.icon name="hero-trash" class="h-4 w-4" />

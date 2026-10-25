@@ -94,7 +94,7 @@ defmodule ReactiveProxyWeb.Components.HostPatternField do
         <div
           role="radiogroup"
           aria-label={@group_label}
-          class="inline-flex rounded-md border border-gray-300 dark:border-gray-600 overflow-hidden text-xs"
+          class="rp-segmented"
         >
           <button
             type="button"
@@ -104,13 +104,7 @@ defmodule ReactiveProxyWeb.Components.HostPatternField do
             phx-click="set_host_mode"
             phx-value-mode="any"
             phx-target={@target}
-            class={[
-              "px-2 py-1",
-              if(@any_host,
-                do: "bg-blue-600 text-white",
-                else: "bg-white text-gray-700 dark:bg-gray-700 dark:text-gray-200"
-              )
-            ]}
+            class="rp-segment"
           >
             Any host
           </button>
@@ -122,13 +116,7 @@ defmodule ReactiveProxyWeb.Components.HostPatternField do
             phx-click="set_host_mode"
             phx-value-mode="pattern"
             phx-target={@target}
-            class={[
-              "px-2 py-1 border-l border-gray-300 dark:border-gray-600",
-              if(@any_host,
-                do: "bg-white text-gray-700 dark:bg-gray-700 dark:text-gray-200",
-                else: "bg-blue-600 text-white"
-              )
-            ]}
+            class="rp-segment"
           >
             Specific hosts
           </button>

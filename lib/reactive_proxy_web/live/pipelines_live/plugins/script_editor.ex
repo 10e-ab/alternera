@@ -597,7 +597,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.ScriptEditor do
         </StepFields.section_toggle>
         <div id={"#{@prefix}-code-content"} class="mt-2 space-y-4 group-data-[collapsed]/code:hidden">
           <div id={"#{@prefix}-mode"} role="radiogroup" aria-label="Mode" class="space-y-1">
-            <div class="inline-flex rounded-md border border-gray-300 dark:border-gray-600 overflow-hidden text-xs">
+            <div class="rp-segmented">
               <button
                 :for={{mode, label} <- [{"full_body", "Full body"}, {"stream", "Stream"}]}
                 type="button"
@@ -608,14 +608,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.ScriptEditor do
                 phx-value-mode={mode}
                 phx-target={@myself}
                 data-confirm={@mode != mode && mode_confirm(@source, @starter, mode)}
-                class={[
-                  "px-3 py-1 font-medium",
-                  if(@mode == mode,
-                    do: "bg-blue-600 text-white",
-                    else:
-                      "bg-white text-gray-700 hover:bg-gray-100 dark:bg-gray-800 dark:text-gray-200 dark:hover:bg-gray-700"
-                  )
-                ]}
+                class="rp-segment px-3"
               >
                 {label}
               </button>

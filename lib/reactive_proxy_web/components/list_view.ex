@@ -30,17 +30,15 @@ defmodule ReactiveProxyWeb.Components.ListView do
   def view_toggle(assigns) do
     ~H"""
     <span class="text-xs text-gray-600 dark:text-gray-300">View:</span>
-    <div class="inline-flex rounded-md shadow-sm">
+    <div role="group" aria-label="View" class="rp-segmented">
       <button
         type="button"
         id={@id_prefix && "#{@id_prefix}-tree"}
         phx-click={@event}
         phx-target={@target}
         phx-value-mode={@tree_mode}
-        class={[
-          "px-3 py-1.5 text-xs font-medium rounded-l-md border",
-          toggle_class(@mode == @tree_mode)
-        ]}
+        aria-pressed={to_string(@mode == @tree_mode)}
+        class="rp-segment px-3 py-1.5"
       >
         <.icon name="hero-bars-3-bottom-left" class="w-3.5 h-3.5 mr-1 inline" /> Tree
       </button>
@@ -50,22 +48,14 @@ defmodule ReactiveProxyWeb.Components.ListView do
         phx-click={@event}
         phx-target={@target}
         phx-value-mode="table"
-        class={[
-          "px-3 py-1.5 text-xs font-medium rounded-r-md border-t border-b border-r",
-          toggle_class(@mode == :table)
-        ]}
+        aria-pressed={to_string(@mode == :table)}
+        class="rp-segment px-3 py-1.5"
       >
         <.icon name="hero-table-cells" class="w-3.5 h-3.5 mr-1 inline" /> Table
       </button>
     </div>
     """
   end
-
-  defp toggle_class(true), do: "bg-blue-600 text-white border-blue-600"
-
-  defp toggle_class(false),
-    do:
-      "bg-white dark:bg-gray-700 text-gray-700 dark:text-gray-200 border-gray-300 dark:border-gray-600 hover:bg-gray-50 dark:hover:bg-gray-600"
 
   @doc """
   A record's labels, each a button that narrows the list to records
