@@ -2,8 +2,9 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.AuthorizeEditor do
   @moduledoc """
   Editor for an Authorize step (`ReactiveProxy.Plugins.Authorize`). The
   step has no settings: the editor says what it does, links to the
-  tenant's Authorization tab where the profiles are kept, and says that a
-  Request step's own Authorize is the one that renews a token on a 401.
+  tenant's Authorization tab where the profiles are kept, and says that the
+  proxy renews the token once when the upstream answers 401
+  (`ReactiveProxy.Proxy.AuthRenewal`).
 
   Assigns from the pipeline editor: `id`, `prefix` and `tenant_id` (the
   link is plain text without one); it ignores the others.
@@ -34,12 +35,10 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.AuthorizeEditor do
           id={"#{@prefix}-authorize-profiles"}
           navigate={~p"/tenants/#{@tenant_id}?tenants_tab=authorization"}
           class="text-blue-600 hover:underline dark:text-blue-400"
-        >
-          the tenant's Authorization tab
-        </.link><span :if={!@tenant_id}>the tenant's Authorization tab</span>. No profile for the host, or no token, fails the step with auth_failed; the request is not sent. The recording keeps the header redacted.
+        >the tenant's Authorization tab</.link><span :if={!@tenant_id}>the tenant's Authorization tab</span>. No profile for the host, or no token, fails the step with auth_failed; the request is not sent. The recording keeps the header redacted.
       </p>
       <p class="text-xs text-gray-500 dark:text-gray-400">
-        The token cannot be renewed on a 401: the step runs before the upstream answers. A Request step's own Authorize makes one more call with a new token.
+        When the upstream answers 401, the proxy fetches a new token and sends the request once more, if it still has all of it: no body, or a body it held. A 401 to the new token goes to the client.
       </p>
     </div>
     """
