@@ -1,7 +1,7 @@
 <div id="authorization-tab">
   <.reactive_section
     title="Authorization Profiles"
-    description="Bind a hostname pattern to OAuth2 or static-token credentials so replay requests to that host are automatically authorized."
+    description="Bind a hostname pattern to OAuth2 or static-token credentials: replays, probes and pipeline steps that authorize send that host its token."
   >
     <:action>
       <.help_link topic={:auth_profiles} />
@@ -176,7 +176,7 @@
           placeholder="443"
           min="1"
           max="65535"
-          help="Optional. The profile applies to this port only; empty means 443."
+          help="Optional. The profile applies to this port only; empty means the scheme's default, 443 (80 for plain http)."
         />
 
         <.reactive_checkbox
