@@ -208,7 +208,7 @@ defmodule ReactiveProxyWeb.Features.MonitorPassthroughTest do
       session = conn |> visit(@page) |> within(@form, &fill_in(&1, "Host", with: "orders"))
       assert rows(session) == page_one
 
-      session = click_page(session, 2)
+      session = click_pager(session, "Next")
       assert rows(session) == page_two
 
       filtered = Map.put(@base_params, "pt_host", "orders")
@@ -220,7 +220,7 @@ defmodule ReactiveProxyWeb.Features.MonitorPassthroughTest do
       assert rows(reloaded) == page_two
 
       # Back to page 1 drops the param.
-      back = click_page(reloaded, 1)
+      back = click_pager(reloaded, "Previous")
       assert rows(back) == page_one
       assert_url(back, "/monitor", query_params: filtered)
 
@@ -380,12 +380,8 @@ defmodule ReactiveProxyWeb.Features.MonitorPassthroughTest do
 
   defp ids(hosts, keys), do: Enum.map(keys, &Map.fetch!(hosts, &1))
 
-  defp click_page(session, page) do
-    click_button(
-      session,
-      ~s(nav[aria-label="Pagination"] button[phx-value-page="#{page}"]),
-      to_string(page)
-    )
+  defp click_pager(session, label) do
+    click_button(session, "#passthrough-hosts-pagination button", label)
   end
 
   # Twenty-two `orders-NN` hosts with NN connections each, and a billing host

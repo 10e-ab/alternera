@@ -9,8 +9,6 @@ defmodule ReactiveProxyWeb.Components.PassthroughHostsTable do
   import ReactiveProxyWeb.ProxyMonitor.Shared.FormatHelpers,
     only: [format_bytes: 1, format_number: 1]
 
-  alias Phoenix.LiveView.JS
-
   attr :host, :string, required: true
   attr :recording_mode, :atom, default: :record_all
   attr :id_prefix, :string, default: "passthrough"
@@ -18,78 +16,55 @@ defmodule ReactiveProxyWeb.Components.PassthroughHostsTable do
 
   defp passthrough_actions_dropdown(assigns) do
     ~H"""
-    <div
-      class="relative actions-dropdown"
-      data-palette-section="Actions"
-      data-palette-scope={@host}
-      phx-click-away={JS.add_class("hidden", to: {:inner, "[data-actions-menu]"})}
-      data-no-expand="true"
+    <.actions_menu
       id={"passthrough_actions_dropdown_#{@id_prefix}"}
-      phx-hook="ActionsDropdown"
-      data-actions-fixed
+      palette_scope={@host}
+      fixed
     >
-      <button
-        type="button"
-        data-actions-trigger
-        aria-haspopup="true"
-        aria-expanded="false"
-        class="rp-btn rp-btn-secondary rp-btn-sm"
-        data-no-expand="true"
-      >
-        <.icon name="hero-ellipsis-vertical" class="w-4 h-4" />
-        <span class="ml-1">Actions</span>
-      </button>
+      <%!-- Actions for record_selected mode: add to recorded_hosts --%>
+      <:group :if={@recording_mode == :record_selected}>
+        <button
+          type="button"
+          phx-click="record_passthrough_host"
+          phx-value-host={@host}
+          phx-target={@target}
+          class="rp-menu-item"
+          title="Add exact host to recorded list"
+        >
+          <.icon name="hero-check-circle" class="w-4 h-4 mr-2 text-green-600 dark:text-green-400" />
+          <span>Record Host</span>
+        </button>
 
-      <div
-        data-actions-menu
-        class="hidden fixed w-56 rounded-md shadow-lg bg-white dark:bg-gray-800 ring-1 ring-black ring-opacity-5 divide-y divide-gray-100 dark:divide-gray-700"
-        style="z-index: 9999;"
-      >
-        <%!-- Actions for record_selected mode: add to recorded_hosts --%>
-        <div :if={@recording_mode == :record_selected} class="py-1">
-          <button
-            type="button"
-            phx-click="record_passthrough_host"
-            phx-value-host={@host}
-            phx-target={@target}
-            class="rp-menu-item"
-            title="Add exact host to recorded list"
-          >
-            <.icon name="hero-check-circle" class="w-4 h-4 mr-2 text-green-600 dark:text-green-400" />
-            <span>Record Host</span>
-          </button>
-
-          <button
-            type="button"
-            phx-click="record_passthrough_domain"
-            phx-value-host={@host}
-            phx-target={@target}
-            class="rp-menu-item"
-            title="Add the domain and every host below it to recorded list (domain and *.domain)"
-          >
-            <.icon name="hero-globe-alt" class="w-4 h-4 mr-2 text-indigo-600 dark:text-indigo-400" />
-            <span>Record Domain</span>
-          </button>
-        </div>
-        <%!-- Actions for record_all mode: remove from ignored_hosts (the
+        <button
+          type="button"
+          phx-click="record_passthrough_domain"
+          phx-value-host={@host}
+          phx-target={@target}
+          class="rp-menu-item"
+          title="Add the domain and every host below it to recorded list (domain and *.domain)"
+        >
+          <.icon name="hero-globe-alt" class="w-4 h-4 mr-2 text-indigo-600 dark:text-indigo-400" />
+          <span>Record Domain</span>
+        </button>
+      </:group>
+      <%!-- Actions for record_all mode: remove from ignored_hosts (the
               Passthrough Hosts setting). One item: it removes every entry
               the host falls under (the exact host, a *.domain above it),
               which is all it takes to record this row's host. --%>
-        <div :if={@recording_mode == :record_all} class="py-1">
-          <button
-            type="button"
-            phx-click="stop_ignoring_host"
-            phx-value-host={@host}
-            phx-target={@target}
-            class="rp-menu-item"
-            title="Remove the Passthrough Hosts entries matching this host to start recording it"
-          >
-            <.icon name="hero-eye" class="w-4 h-4 mr-2 text-green-600 dark:text-green-400" />
-            <span>Record Host</span>
-          </button>
-        </div>
-      </div>
-    </div>
+      <:group :if={@recording_mode == :record_all}>
+        <button
+          type="button"
+          phx-click="stop_ignoring_host"
+          phx-value-host={@host}
+          phx-target={@target}
+          class="rp-menu-item"
+          title="Remove the Passthrough Hosts entries matching this host to start recording it"
+        >
+          <.icon name="hero-eye" class="w-4 h-4 mr-2 text-green-600 dark:text-green-400" />
+          <span>Record Host</span>
+        </button>
+      </:group>
+    </.actions_menu>
     """
   end
 
@@ -474,169 +449,39 @@ defmodule ReactiveProxyWeb.Components.PassthroughHostsTable do
         </:col>
       </.reactive_simple_table>
 
-      <%!-- Pagination Controls --%>
-      <div
-        :if={@hosts_data && @hosts_data.total_count > 0}
-        class="px-6 py-4 border-t border-gray-200 dark:border-gray-700 flex items-center justify-between relative z-10"
+      <%!-- New hosts arrive at the top of page 1 only. --%>
+      <.callout
+        :if={@hosts_data && @hosts_data.page != 1 && @new_hosts_count > 0}
+        kind={:info}
+        class="mx-4 mt-4"
       >
-        <div class="hidden sm:flex sm:flex-1 sm:items-center sm:justify-between">
-          <div>
-            <p class="text-sm text-gray-700 dark:text-gray-300">
-              Showing
-              <span class="font-medium">{(@hosts_data.page - 1) * @hosts_data.per_page + 1}</span>
-              to
-              <span class="font-medium">
-                {min(
-                  @hosts_data.page * @hosts_data.per_page,
-                  @hosts_data.total_count
-                )}
-              </span>
-              of <span class="font-medium">{@hosts_data.total_count}</span>
-              hosts
-            </p>
-          </div>
-
-          <%!-- New Hosts Notification --%>
-          <div
-            :if={@hosts_data.page != 1 && Map.get(assigns, :new_hosts_count, 0) > 0}
-            class="col-span-2 bg-white dark:bg-gray-900/60 border border-gray-200 dark:border-gray-700 border-l-4 border-l-blue-500 rounded-lg p-4 mb-4 flex items-center justify-between"
-          >
-            <div class="flex items-center gap-3">
-              <.icon name="hero-information-circle" class="w-5 h-5 text-blue-700 dark:text-blue-400" />
-              <div>
-                <p class="text-sm font-semibold text-blue-700 dark:text-blue-400">
-                  {Map.get(assigns, :new_hosts_count, 0)} new {if Map.get(
-                                                                    assigns,
-                                                                    :new_hosts_count,
-                                                                    0
-                                                                  ) == 1,
-                                                                  do: "host",
-                                                                  else: "hosts"}
-                </p>
-                <p class="text-xs text-gray-700 dark:text-gray-300">
-                  New hosts are only shown on page 1
-                </p>
-              </div>
-            </div>
-            <.reactive_button
-              variant="outline"
-              size="sm"
-              phx-click="change_hosts_page"
-              phx-target={@target}
-              phx-value-page="1"
-            >
-              Go to Page 1
-            </.reactive_button>
-          </div>
-
-          <div>
-            <nav
-              class="relative z-0 inline-flex rounded-md shadow-sm -space-x-px"
-              aria-label="Pagination"
-            >
-              <button
-                phx-click="change_hosts_page"
-                phx-target={@target}
-                phx-value-page={@hosts_data.page - 1}
-                disabled={@hosts_data.page <= 1}
-                class={[
-                  "relative inline-flex items-center px-2 py-2 rounded-l-md text-sm font-medium",
-                  if @hosts_data.page <= 1 do
-                    "bg-gray-200 text-gray-400 cursor-not-allowed dark:bg-gray-700 dark:text-gray-500"
-                  else
-                    "bg-white text-gray-500 hover:bg-gray-50 border border-gray-300 dark:bg-gray-800 dark:text-gray-300 dark:border-gray-600 dark:hover:bg-gray-700"
-                  end
-                ]}
-              >
-                <span class="sr-only">Previous</span>
-                <svg class="h-5 w-5" fill="currentColor" viewBox="0 0 20 20">
-                  <path
-                    fill-rule="evenodd"
-                    d="M12.707 5.293a1 1 0 010 1.414L9.414 10l3.293 3.293a1 1 0 01-1.414 1.414l-4-4a1 1 0 010-1.414l4-4a1 1 0 011.414 0z"
-                    clip-rule="evenodd"
-                  />
-                </svg>
-              </button>
-              <%!-- Page numbers --%>
-              <%= for page_num <- pagination_range(@hosts_data.page, @hosts_data.total_pages) do %>
-                <button
-                  phx-click="change_hosts_page"
-                  phx-target={@target}
-                  phx-value-page={page_num}
-                  class={[
-                    "relative inline-flex items-center px-4 py-2 text-sm font-medium",
-                    if page_num == @hosts_data.page do
-                      "z-10 bg-blue-600 text-white border-blue-600"
-                    else
-                      "bg-white text-gray-700 hover:bg-gray-50 border border-gray-300 dark:bg-gray-800 dark:text-gray-300 dark:border-gray-600 dark:hover:bg-gray-700"
-                    end
-                  ]}
-                >
-                  {page_num}
-                </button>
-              <% end %>
-
-              <button
-                phx-click="change_hosts_page"
-                phx-target={@target}
-                phx-value-page={@hosts_data.page + 1}
-                disabled={@hosts_data.page * @hosts_data.per_page >= @hosts_data.total_count}
-                class={[
-                  "relative inline-flex items-center px-2 py-2 rounded-r-md text-sm font-medium",
-                  if @hosts_data.page * @hosts_data.per_page >= @hosts_data.total_count do
-                    "bg-gray-200 text-gray-400 cursor-not-allowed dark:bg-gray-700 dark:text-gray-500"
-                  else
-                    "bg-white text-gray-500 hover:bg-gray-50 border border-gray-300 dark:bg-gray-800 dark:text-gray-300 dark:border-gray-600 dark:hover:bg-gray-700"
-                  end
-                ]}
-              >
-                <span class="sr-only">Next</span>
-                <svg class="h-5 w-5" fill="currentColor" viewBox="0 0 20 20">
-                  <path
-                    fill-rule="evenodd"
-                    d="M7.293 14.707a1 1 0 010-1.414L10.586 10 7.293 6.707a1 1 0 011.414-1.414l4 4a1 1 0 010 1.414l-4 4a1 1 0 01-1.414 0z"
-                    clip-rule="evenodd"
-                  />
-                </svg>
-              </button>
-            </nav>
-          </div>
-        </div>
-        <div class="flex flex-1 justify-between sm:hidden">
-          <button
+        <:title>
+          {@new_hosts_count} new {if @new_hosts_count == 1, do: "host", else: "hosts"}
+        </:title>
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <span>New hosts are only shown on page 1</span>
+          <.reactive_button
+            variant="outline"
+            size="sm"
             phx-click="change_hosts_page"
             phx-target={@target}
-            phx-value-page={@hosts_data.page - 1}
-            disabled={@hosts_data.page <= 1}
-            class={[
-              "relative inline-flex items-center px-4 py-2 text-sm font-medium rounded-md",
-              if @hosts_data.page <= 1 do
-                "bg-gray-200 text-gray-400 cursor-not-allowed dark:bg-gray-700 dark:text-gray-500"
-              else
-                "bg-white text-gray-700 hover:bg-gray-50 border border-gray-300 dark:bg-gray-800 dark:text-gray-300 dark:border-gray-600 dark:hover:bg-gray-700"
-              end
-            ]}
+            phx-value-page="1"
           >
-            Previous
-          </button>
-          <button
-            phx-click="change_hosts_page"
-            phx-target={@target}
-            phx-value-page={@hosts_data.page + 1}
-            disabled={@hosts_data.page * @hosts_data.per_page >= @hosts_data.total_count}
-            class={[
-              "ml-3 relative inline-flex items-center px-4 py-2 text-sm font-medium rounded-md",
-              if @hosts_data.page * @hosts_data.per_page >= @hosts_data.total_count do
-                "bg-gray-200 text-gray-400 cursor-not-allowed dark:bg-gray-700 dark:text-gray-500"
-              else
-                "bg-white text-gray-700 hover:bg-gray-50 border border-gray-300 dark:bg-gray-800 dark:text-gray-300 dark:border-gray-600 dark:hover:bg-gray-700"
-              end
-            ]}
-          >
-            Next
-          </button>
+            Go to Page 1
+          </.reactive_button>
         </div>
-      </div>
+      </.callout>
+
+      <.reactive_pagination
+        :if={@hosts_data}
+        id="passthrough-hosts-pagination"
+        current_page={@hosts_data.page}
+        total_pages={@hosts_data.total_pages}
+        total_count={@hosts_data.total_count}
+        per_page={@hosts_data.per_page}
+        page_event="change_hosts_page"
+        target={@target}
+      />
     </div>
     """
   end
@@ -699,24 +544,4 @@ defmodule ReactiveProxyWeb.Components.PassthroughHostsTable do
     do: "text-sm font-medium text-amber-600 dark:text-amber-400"
 
   defp fallback_rate_class(_), do: "text-sm font-medium text-yellow-600 dark:text-yellow-400"
-
-  defp pagination_range(current_page, total_pages) do
-    # Show up to 7 page buttons
-    max_buttons = 7
-    half = div(max_buttons, 2)
-
-    cond do
-      total_pages <= max_buttons ->
-        1..total_pages |> Enum.to_list()
-
-      current_page <= half ->
-        1..min(max_buttons, total_pages) |> Enum.to_list()
-
-      current_page >= total_pages - half ->
-        max(1, total_pages - max_buttons + 1)..total_pages |> Enum.to_list()
-
-      true ->
-        (current_page - half)..(current_page + half) |> Enum.to_list()
-    end
-  end
 end

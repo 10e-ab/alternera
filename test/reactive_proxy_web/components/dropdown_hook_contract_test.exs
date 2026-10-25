@@ -203,8 +203,8 @@ defmodule ReactiveProxyWeb.Components.DropdownHookContractTest do
     end
   end
 
-  # The four actions menus are spread across components and templates, and the
-  # expensive pattern is easy to reintroduce by copying a neighbouring dropdown.
+  # The actions menus share one shell (`<.actions_menu>`), but a hand-written
+  # copy is easy to reintroduce by copying a neighbouring dropdown.
   # These read the sources because the invariant is cross-file: a component test
   # can only see the one component it renders.
   describe "every actions menu across the codebase" do
