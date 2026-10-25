@@ -2804,6 +2804,13 @@ The token is fetched once and reused until it is about to expire, and a
 profile's `{{VARS}}` resolve from global variables. An `Authorization`
 header the client sent keeps its case and only its value is replaced.
 
+A request to the profile's own **Token URL** (the same scheme, host,
+port and path; the query aside) goes on as it came, with no token added
+and none fetched: it is a token request, most often the proxy's own
+fetch, which goes out through the proxy and so meets the pipeline when
+the token endpoint is on the service's host. Its execution says
+`token_request: true`.
+
 When no enabled profile applies to the request, or its token cannot be
 fetched, the step fails with `auth_failed`, naming the profile or the
 URL, never the credentials, and the request is not sent without its

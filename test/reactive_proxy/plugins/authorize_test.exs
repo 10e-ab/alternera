@@ -144,6 +144,71 @@ defmodule ReactiveProxy.Plugins.AuthorizeTest do
     refute Map.has_key?(extras.directives, :authorization_renewal)
   end
 
+  describe "a request to the profile's token URL" do
+    # The proxy fetches the token through itself, so with the token endpoint
+    # on the API's host the fetch meets this step: it waited for itself.
+    defp token_request(host, path, headers) do
+      %{request(host, headers) | method: "POST", path: path, url: "https://#{host}#{path}"}
+    end
+
+    test "goes on as it came and fetches no token", %{tenant_id: tenant_id} do
+      Stub.stub(fn _req -> flunk("the token request fetched a token") end)
+      basic = %{"authorization" => "Basic ZGVtbzpzM2NyZXQ="}
+      request = token_request("erp.example.test", "/token", basic)
+
+      assert {:cont, ^request, extras} = Authorize.request(request, %{}, context(tenant_id))
+      assert extras == %{summary: %{auth_profile: "ERP", token_request: true}}
+    end
+
+    test "is told by scheme, host, port and path, case aside", %{tenant_id: tenant_id} do
+      Stub.stub(fn _req -> flunk("the token request fetched a token") end)
+
+      request =
+        "ERP.example.test"
+        |> token_request("/token", %{})
+        |> Map.put(:scheme, "HTTPS")
+
+      assert {:cont, ^request, _extras} = Authorize.request(request, %{}, context(tenant_id))
+    end
+
+    test "another path on the host gets the token", %{tenant_id: tenant_id} do
+      Stub.stub(fn _req -> Stub.json(%{"access_token" => "tok-p", "expires_in" => 3600}) end)
+
+      assert {:cont, request, _extras} =
+               Authorize.request(
+                 token_request("erp.example.test", "/token/other", %{}),
+                 %{},
+                 context(tenant_id)
+               )
+
+      assert request.headers["Authorization"] == "Bearer tok-p"
+    end
+
+    test "a token URL with a variable resolves it from global variables", %{
+      tenant_id: tenant_id,
+      profile: profile
+    } do
+      Stub.stub(fn _req -> flunk("the token request fetched a token") end)
+
+      ReactiveProxy.Testing.Variable
+      |> Ash.Changeset.for_create(
+        :create,
+        %{key: "IDP_HOST", value: "erp.example.test", is_global: true},
+        tenant: tenant_id
+      )
+      |> Ash.create!(tenant: tenant_id, authorize?: false)
+
+      profile
+      |> Ash.Changeset.for_update(:update, %{token_url: "https://{{IDP_HOST}}/realm/token"})
+      |> Ash.update!(tenant: tenant_id, authorize?: false)
+
+      AuthHostMatcher.invalidate(tenant_id)
+      request = token_request("erp.example.test", "/realm/token", %{})
+
+      assert {:cont, ^request, _extras} = Authorize.request(request, %{}, context(tenant_id))
+    end
+  end
+
   test "on a reverse site it uses the site's upstream, not the public host", %{
     tenant_id: tenant_id
   } do
