@@ -13,7 +13,7 @@ assertions. The proxy keeps two kinds, both on the
 | Type      | What it does                                                                 | Runs when                                   |
 |-----------|------------------------------------------------------------------------------|---------------------------------------------|
 | **Mock**  | Answers a matching request from the stored response, without an upstream    | Live traffic matches its conditions         |
-| **Spy**   | Forwards a matching request unchanged and checks assertions on the exchange | Live traffic matches its conditions         |
+| **Spy**   | Watches a matching request: checks assertions on the answer the client gets, whoever gave it | Live traffic matches its conditions         |
 
 Mocks and spies are covered in detail on
 [Mocks and spies](mocks.md#mock-responses). This page is about the
@@ -221,9 +221,15 @@ list behaves the same way.
 
 ### Which test wins
 
-Priority decides which test wins when several match: lower numbers
-are checked first, equal priorities in creation order, and only
-enabled mocks and spies take part. Two tests with the same **Host**
+A mock and a spy never compete for a request. A mock answers it whenever
+one matches; a spy watches the answer, whoever gave it: the upstream, a
+mock, or a [pipeline](pipelines.md) that answered the request itself. A
+request therefore runs at most one mock and one spy.
+
+Priority decides which mock answers when several match, and which spy
+watches when several match: lower numbers are checked first, equal
+priorities in creation order, and only enabled tests take part. A spy's
+priority is never weighed against a mock's. Two tests with the same **Host**
 and identical conditions can never both match — the compile dialog lists such
 groups, and a compile that includes them reports how many tests are
 unreachable.
@@ -468,7 +474,9 @@ A mock adds `Reactive-Proxy-Test-Executed`, `-Id`, `-Type`, `-Name`,
 a delay is configured and, when its request assertions ran,
 `-Result`. A mock's request assertions never withhold the response: it
 is served whether they pass or fail, and the outcome is on the execution
-and in `-Result`.
+and in `-Result`. When a spy watches a mock's answer, both sets are on
+the response, the mock's first: `-Id` and `-Type` then appear twice, once
+for each test.
 
 When the upstream is itself instrumented and answers with a
 `Reactive-Proxy-Test-Report` header summarising its own outbound calls,
@@ -806,7 +814,9 @@ and a masked value is only written when that person replaces it.
 ## Executions
 
 Every run of a test is recorded as an execution: a mock answering, or a
-spy evaluating its assertions after the upstream replied. The [**Executions**](app:/tests?tests_tab=executions) tab
+spy evaluating its assertions on the answer the client got. A request a
+mock answered and a spy watched leaves one of each, both linked to the
+exchange, which is marked failed when either failed. The [**Executions**](app:/tests?tests_tab=executions) tab
 lists them, fifty per page, with filters **Test Name** (any part of the
 name, ignoring case), **Result** (All
 Results, Success, Failure, Error,

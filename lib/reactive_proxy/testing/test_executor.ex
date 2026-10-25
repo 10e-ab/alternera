@@ -201,6 +201,47 @@ defmodule ReactiveProxy.Testing.TestExecutor do
     result
   end
 
+  @doc """
+  The spy that watches an answer the proxy gave itself — a mock's, or a
+  pipeline's (a Respond step, an On error, a failure closed) — for a codec
+  to score on that answer: `{:spy_and_continue, info}` as `execute_spy/3`
+  returns it, with the match context, or nil when no spy matches.
+
+  Spies are matched among themselves (`TestMatcher.find_matching_spy/3`):
+  the lookup that picked the mock, or never ran because a pipeline
+  answered, chooses a spy only for a request no mock answers. Emits no
+  matching telemetry; the request's own lookup already did.
+  """
+  @spec watching_spy(map(), binary() | nil) :: {:spy_and_continue, map()} | nil
+  def watching_spy(_request, nil), do: nil
+
+  def watching_spy(request, tenant_id) do
+    started = System.monotonic_time(:microsecond)
+
+    result =
+      TestMatcher.find_matching_spy(request, tenant_id, prepare: &WireSecrets.unstamp_request/1)
+
+    lookup_us = System.monotonic_time(:microsecond) - started
+
+    case result do
+      {:ok, %{type: type} = test, match_info} when type in [:spy, "spy"] ->
+        test
+        |> execute_spy(WireSecrets.unstamp_request(request), tenant_id)
+        |> annotate_match_context(match_context(match_info, lookup_us, test))
+
+      _miss ->
+        nil
+    end
+  rescue
+    e ->
+      Logger.error(
+        "[TestExecutor] Spy lookup for an answered request failed: " <>
+          Exception.format(:error, e, __STACKTRACE__)
+      )
+
+      nil
+  end
+
   defp emit_matching_telemetry(result, timing_details, tenant_id, telemetry_start, extra \\ %{}) do
     duration = System.monotonic_time(:microsecond) - telemetry_start
 

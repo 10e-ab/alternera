@@ -136,7 +136,8 @@ flowchart TD
     BUF --> OUTC
     UHM --> OUTC
     OUTC -->|"mock matched"| MRT["response phase (pipelines)<br/>on the mock's answer"]
-    MRT --> SERVE2["serve mock, record execution"]
+    MRT --> WS["TestExecutor.watching_spy:<br/>a matching spy scores the answer"]
+    WS --> SERVE2["serve mock, record executions"]
     OUTC -->|"spy matched"| SPY["forward with spy_info"]
     OUTC -->|none| FWD["forward normally"]
     SPY --> RT1["request body phase (pipelines)"]
@@ -166,7 +167,10 @@ evaluates the assertions on the response after the pipelines' response
 steps, so a spy sees what the client receives. A mock answers in the
 upstream's place and its answer goes through the same response steps
 (<<mock-response-steps>>): request steps, matching, the upstream or the
-mock, the response steps, the spy if one matched, the client.
+mock, the response steps, the spy if one matched, the client. A mock and
+a spy never compete: the match answers a mock whenever one matches, and a
+spy only for a request no mock answers; the spy that watches a mock's
+answer, or a pipeline's, is looked up on its own (<<spies-on-local-answers>>).
 
 [[one-condition-evaluator]]
 === One condition evaluator
@@ -3621,7 +3625,8 @@ recorded the same way, by the same code, and a synthesized failure row
 * *Request phase.* The cascade's stop rides on the request as
   `:pipeline_result` and in the codec's meta as `result`
   (`LocalAnswer.request_stop/1`). The H1 forwarder checks it before any
-  mock lookup or dial (`serve_pipeline_answer/4`): the request body still
+  mock lookup or dial (`serve_pipeline_answer/4`), and looks up the spy
+  that watches the answer (<<spies-on-local-answers>>): the request body still
   on the socket is drained as for a mock (refused framing is a 400), or
   taken as read when matching read it. An answer goes through the
   response sides of the applied pipelines outside the one that answered
@@ -5725,9 +5730,9 @@ time and a toggle costs a recompile. That holds for the default
 enabled tests are baked in, no check is emitted, and `TestsRuntime`
 deliberately does not apply the overlay on top, so a later toggle needs a
 recompile there too. And because the two types are
-separate modules, `execute_match/3` consults mocks first and lets a
-matching spy win only when its rank beats the mock's, which is what one
-interpreted priority scan over both would have returned.
+separate modules, `execute_match/3` consults mocks first and returns a
+spy only when no mock matches, which is what the interpreted scan does
+too: it tries the mocks in priority order, then the spies.
 
 A generated test module is named per tenant, type and version:
 `ReactiveProxy.CompiledMocks.Tenant<id>_v<n>`, the tenant id with its
@@ -5751,18 +5756,20 @@ means that side has tests for the host, so it outranks the other side's
 mock `:no_match` would cache a host whose mocks only missed this one
 request, and they would stop matching until a test write invalidated the
 tenant. A side that falls back, or has no active module, makes the fold
-fall back to the interpreted scan, which evaluates mocks and spies
-together and makes its own caching decision, unless the other side
+fall back to the interpreted scan, which evaluates mocks, then spies,
+and makes its own caching decision, unless the other side
 matched outright. A matching mock module is served as described above. A
-matching spy module, with the mock side falling back, is ranked against
-the interpreted scan over the enabled mocks alone,
-`TestMatcher.find_first_interpreted_mock/2`: the first mock it matches is
-served when its `TestsCompiler.sort_key/1` is not after the spy's
-`:sort_key`, so a tie or a spy module without sort keys serves the mock,
-and otherwise the spy is; serving the spy outright would skip an enabled
-mock that the single interpreted scan reaches first. That mock lookup
+matching spy module, with the mock side falling back, waits on the
+interpreted scan over the enabled mocks alone,
+`TestMatcher.find_first_interpreted_mock/2`: a mock it matches is served
+instead of the spy, whatever their priorities; serving the spy outright
+would skip an enabled mock that answers the request. That mock lookup
 writes nothing to `:test_no_match_cache`, and a failed one is logged and
-serves the spy. The entry point computes the request's normalised URL
+serves the spy. `TestMatcher.find_matching_spy/3`, the lookup for a spy
+that watches an answer (<<spies-on-local-answers>>), asks the spy module
+alone, or the interpreted scan over the spies alone; it reads
+`:test_no_match_cache`, whose entries mean no test of either type, and
+never writes it, since a host without spies may still have mocks. The entry point computes the request's normalised URL
 once, and only when some clause matches on it, then calls the private
 `do_match/8`, whose clauses follow the interpreted order: priority
 ascending, then `inserted_at` ascending. Each clause carries its test's
@@ -6084,6 +6091,62 @@ uses (<<streaming-path>>), and a body that cannot be decoded (unknown
 coding, corrupt stream, over cap) evaluates against an empty body rather
 than against compressed bytes. A crashed evaluation reports `failure`
 with the crash reason, never a false `success`.
+
+[[spies-on-local-answers]]
+==== Spies on the proxy's own answers
+
+A spy watches whatever answers the request it matches: the upstream, a
+mock, or a pipeline (a request step's Respond, Fail answer or failure
+closed, an On error's answer, a response step that replaces the
+upstream's response). The match that picks the answering test never
+returns a spy for a request a mock matches, and a request pipeline's
+answer ends the request before that match runs, so for those answers the
+codec asks `TestExecutor.watching_spy/2`, which matches the enabled spies
+alone (`TestMatcher.find_matching_spy/3`), returns `execute_spy/3`'s
+`{:spy_and_continue, info}` with the match context, and emits no
+matching telemetry, the request's own lookup having done so.
+
+The spy is looked up on the request the tests see (the original identity,
+`with_original_identity/2`). For a mock, on the request the mock matched
+on, before the request body is captured, so a spy that asserts on the
+request body has it read with the mock's (the larger of the two caps,
+`body_capture_cap/3`); the holder codec looks it up on the head in
+`dispatch_match/5`, before it decides to hold the stream
+(`watch_mock_answer/5`), and again on the request the mock matched with
+its body when no head lookup found one (`watch_answer/4`). For a pipeline's
+answer on the request, the forwarder looks it up in
+`watch_pipeline_answer/3`: with the decoded body when the pipelines read
+it, with body conditions failing when the body is still on the socket, and
+a spy that asserts on the request body has that body read instead of
+drained (`capture_request_body_after_match/4`). The holder codec's
+`watch_pipeline_answer/5` uses the body a held stream read; a stream
+answered before its body arrived is matched with body conditions failing
+and its request-body assertions read an empty body. An answer given after
+the tests were matched (a request body step's, an On error's, a response
+step's) keeps the spy the request already carries.
+
+The spy is scored on the answer as the client gets it: after the
+response steps (`MockResponseSteps`), with no body for a `HEAD`, 1xx,
+204 or 304, and the body read only for a spy that asserts on it, up to
+`SpyInjection.body_cap/1` (a larger one is scored as empty and reported
+through the `:body_truncated` event). The H1 forwarder's
+`spy_on_answer/6` serves the mock, request-answer, response-answer and On
+error paths; the holder codec's `score_answer_spy/5` in
+`serve_mock_stream/7`, which serves mocks and pipeline answers, and
+`maybe_apply_spy_headers/4` in `answer_response_stream/5`; the bridge's
+`answer_in_place/4` goes through its `evaluate_buffered_spy/4`. The
+`reactive-proxy-test-*` lines go on the wire head only; the recording
+keeps the answer's own headers, as it keeps the upstream's. On a mock's
+answer both the mock's `Reactive-Proxy-Test-*` headers and the spy's
+lines are sent, the mock's first.
+
+The result travels to the recording as the forwarded path's does
+(`spy_test_info`), from `emit_mock_recording/3` and
+`emit_answer_recording/5` on H1 and the stream entry's `spy_result` on
+H2, and `HttpExchangeRecorder` writes the spy's `test_executions` row
+linked to the exchange. A mock-served exchange keeps the mock as its
+`executed_test_id` and `test_kind`; its `test_assertion_failed` is set when
+the mock's request assertions or the spy failed.
 
 [[mock-response-steps]]
 ==== Response steps on a mock's answer

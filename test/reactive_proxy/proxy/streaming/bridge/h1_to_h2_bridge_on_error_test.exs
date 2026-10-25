@@ -16,6 +16,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2BridgeOnErrorTest do
   alias ReactiveProxy.Pipelines.Pipeline
   alias ReactiveProxy.Proxy.Streaming.H1PoolForwarder
   alias ReactiveProxy.Proxy.Streaming.H2HolderRegistry
+  alias ReactiveProxy.Testing.{Test, TestMatcher}
   alias ReactiveProxy.TrafficRepo
 
   @gate :h1_to_h2_bridge_on_error_gate
@@ -277,6 +278,62 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2BridgeOnErrorTest do
     assert response =~ "HTTP/1.1 200"
     assert response =~ ~r/x-seen: 1/i
     assert %{status: 200, upstream: "called"} = fetch_row(tenant.id)
+  end
+
+  test "a response step's answer on a bridged exchange is what its spy is scored on" do
+    tenant = tenant()
+
+    Pipeline
+    |> Ash.Changeset.for_create(:create, %{
+      tenant_id: tenant.id,
+      name: "answers after the upstream",
+      host_pattern: "127.0.0.1",
+      enabled: true,
+      implementation: [%{"id" => "upstream", "plugin" => "upstream"}],
+      after: [%{"plugin" => "respond", "settings" => %{"status" => 202, "body" => "replaced"}}]
+    })
+    |> Ash.create!(authorize?: false, tenant: tenant.id)
+
+    Test
+    |> Ash.Changeset.for_create(:create, %{
+      tenant_id: tenant.id,
+      name: "spy /held",
+      type: :spy,
+      enabled: true,
+      priority: 100,
+      status_code: 200,
+      conditions: %{
+        "1" => %{
+          "type" => "path",
+          "pattern" => "/held",
+          "operator" => "equals",
+          "enabled" => true
+        }
+      },
+      assertions: %{
+        "combinator" => "and",
+        "groups" => [],
+        "assertions" => [
+          %{"id" => "s", "type" => "status_code", "operator" => "equals", "value" => "202"}
+        ]
+      }
+    })
+    |> Ash.create!(authorize?: false, tenant: tenant.id)
+
+    :ok = TestMatcher.invalidate_test_list_cache(tenant.id)
+
+    {_sup, port} = start_bandit(HeldPlug)
+    {client, task} = start_forwarder(tenant_id: tenant.id, upstream_scheme: :http)
+    :ok = :gen_tcp.send(client, get_request(port, "/held"))
+
+    assert_receive {:upstream_has_request, plug}, 5_000
+    send(plug, :respond)
+
+    response = drain(client)
+    Task.shutdown(task, :brutal_kill)
+
+    assert response =~ "HTTP/1.1 202"
+    assert response =~ ~r/reactive-proxy-test-result: success\r\n/i
   end
 
   test "with no On error the client gets the translator's 502" do

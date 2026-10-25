@@ -1679,8 +1679,24 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
       |> Enum.map(fn {k, v} -> {String.downcase(to_string(k)), to_string(v)} end)
       |> Enum.reject(fn {k, _v} -> k in ["content-length", "transfer-encoding", "connection"] end)
 
+    # The spy the request carries is scored on the answer, not on the
+    # upstream's response it replaces; the recording keeps the answer's head.
+    spy_body =
+      if SpyInjection.assertions_touch_body?(state.spy_info) and
+           byte_size(body) <= SpyInjection.body_cap(state.tenant_id),
+         do: body,
+         else: <<>>
+
+    {wire_headers, state} =
+      evaluate_buffered_spy(
+        state,
+        %{status: answer.status, h1_headers: headers},
+        headers,
+        spy_body
+      )
+
     sent_headers =
-      headers ++
+      wire_headers ++
         [{"content-length", Integer.to_string(byte_size(body))}, {"connection", "close"}]
 
     if state.stream_handle, do: H2ConnectionHolder.reset_stream(state.stream_handle, @h2_cancel)

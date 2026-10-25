@@ -22,7 +22,14 @@ defmodule ReactiveProxy.Testing.CompiledMockSpyCombinationTest do
 
   import ReactiveProxy.TestHelpers
 
-  alias ReactiveProxy.Testing.{Test, TestMatcher, TestsCompiler, TestsRuntime, TestsStorage}
+  alias ReactiveProxy.Testing.{
+    Test,
+    TestExecutor,
+    TestMatcher,
+    TestsCompiler,
+    TestsRuntime,
+    TestsStorage
+  }
 
   @host "api.example.com"
 
@@ -138,8 +145,8 @@ defmodule ReactiveProxy.Testing.CompiledMockSpyCombinationTest do
   # mock outcome, spy outcome, expected combined answer. Mirrors the table in
   # `TestsRuntime.execute_match/3`'s doc. These fixtures store no interpreted
   # test rows, so a mock-side fallback with a matching spy finds no
-  # interpreted mock to rank against the spy and serves it; the
-  # "mock-side fallback" describe below covers the ranking.
+  # interpreted mock to serve instead of the spy and serves it; the
+  # "mock-side fallback" describe below covers that lookup.
   @rows [
     {:ok, :ok, :mock},
     {:ok, :no_match, :mock},
@@ -266,7 +273,7 @@ defmodule ReactiveProxy.Testing.CompiledMockSpyCombinationTest do
     for how <- [:no_module, :pinned_to_zero] do
       @how how
 
-      test "#{how}: an interpreted mock that outranks the spy is served", %{tenant: tenant} do
+      test "#{how}: an interpreted mock is served instead of the spy", %{tenant: tenant} do
         {tenant_id, overrides} = mock_side_fallback(tenant.id, @how)
         _spy_id = compiled_spy!(tenant_id, 100)
         mock = create_interpreted_mock!(tenant_id, "https://#{@host}/a", 10)
@@ -276,12 +283,14 @@ defmodule ReactiveProxy.Testing.CompiledMockSpyCombinationTest do
                  TestsRuntime.execute_match(tenant_id, request("/a"), overrides)
       end
 
-      test "#{how}: a spy that outranks the interpreted mock is served", %{tenant: tenant} do
+      test "#{how}: the interpreted mock is served over a spy of higher priority",
+           %{tenant: tenant} do
         {tenant_id, overrides} = mock_side_fallback(tenant.id, @how)
-        spy_id = compiled_spy!(tenant_id, 10)
-        _mock = create_interpreted_mock!(tenant_id, "https://#{@host}/a", 100)
+        _spy_id = compiled_spy!(tenant_id, 10)
+        mock = create_interpreted_mock!(tenant_id, "https://#{@host}/a", 100)
+        mock_id = mock.id
 
-        assert {:ok, %{id: ^spy_id}, %{test_type: :spy}} =
+        assert {:ok, %{id: ^mock_id}, %{test_type: :mock}} =
                  TestsRuntime.execute_match(tenant_id, request("/a"), overrides)
       end
 
@@ -295,7 +304,7 @@ defmodule ReactiveProxy.Testing.CompiledMockSpyCombinationTest do
       end
     end
 
-    test "through TestMatcher the outranking mock is served and nothing is cached",
+    test "through TestMatcher the mock is served and nothing is cached",
          %{tenant: tenant} do
       _spy_id = compiled_spy!(tenant.id, 100)
       mock = create_interpreted_mock!(tenant.id, "https://#{@host}/a", 10)
@@ -355,6 +364,82 @@ defmodule ReactiveProxy.Testing.CompiledMockSpyCombinationTest do
       # Cached only when the tenant's enabled tests' host index has
       # pattern-tier or any-host entries; this tenant's has none.
       assert cached_hosts(tenant.id) == []
+    end
+  end
+
+  # A mock answers whenever one matches; the spy that watches its answer is
+  # looked up on its own, among the spies alone.
+  describe "the spy watching a mock's answer" do
+    test "compiled: a spy of higher priority than the mock watches, the mock answers",
+         %{tenant: tenant} do
+      mock = test_for(:mock, "https://#{@host}/a")
+      spy = Map.put(test_for(:spy, "https://#{@host}/a"), "priority", 10)
+      compile_and_activate!(tenant.id, :mock, [mock], @mock_version)
+      compile_and_activate!(tenant.id, :spy, [spy], @spy_version)
+      mock_id = mock["id"]
+      spy_id = spy["id"]
+
+      assert {:ok, %{id: ^mock_id}, %{test_type: :mock}} =
+               TestMatcher.find_matching_test(request("/a"), tenant.id)
+
+      assert {:ok, %{id: ^spy_id}, %{test_type: :spy}} =
+               TestMatcher.find_matching_spy(request("/a"), tenant.id)
+    end
+
+    test "interpreted: a spy of higher priority than the mock watches, the mock answers",
+         %{tenant: tenant} do
+      mock = create_interpreted_mock!(tenant.id, "https://#{@host}/a", 100)
+      spy = create_interpreted_spy!(tenant.id, "https://#{@host}/a", 10)
+      {mock_id, spy_id} = {mock.id, spy.id}
+
+      assert {:ok, %{id: ^mock_id}, _} = TestMatcher.find_matching_test(request("/a"), tenant.id)
+      assert {:ok, %{id: ^spy_id}, _} = TestMatcher.find_matching_spy(request("/a"), tenant.id)
+
+      assert {:spy_and_continue, %{test_id: ^spy_id, evaluation_mode: _}} =
+               TestExecutor.watching_spy(request("/a"), tenant.id)
+    end
+
+    test "a host with mocks and no spies is a miss, and is not cached as empty",
+         %{tenant: tenant} do
+      compile_and_activate!(
+        tenant.id,
+        :mock,
+        [test_for(:mock, "https://#{@host}/a")],
+        @mock_version
+      )
+
+      compile_and_activate!(
+        tenant.id,
+        :spy,
+        [test_for(:spy, "https://other.example.com/")],
+        @spy_version
+      )
+
+      assert {:error, :no_match} = TestMatcher.find_matching_spy(request("/a"), tenant.id)
+      assert TestExecutor.watching_spy(request("/a"), tenant.id) == nil
+      assert cached_hosts(tenant.id) == []
+      assert {:ok, _mock, _} = TestMatcher.find_matching_test(request("/a"), tenant.id)
+    end
+
+    defp create_interpreted_spy!(tenant_id, url_prefix, priority) do
+      Test
+      |> Ash.Changeset.for_create(
+        :create,
+        %{
+          tenant_id: tenant_id,
+          name: "interpreted spy #{System.unique_integer([:positive])}",
+          type: :spy,
+          enabled: true,
+          priority: priority,
+          status_code: 200,
+          assertions: %{},
+          conditions: %{
+            "0" => %{"type" => "url", "operator" => "starts_with", "pattern" => url_prefix}
+          }
+        },
+        authorize?: false
+      )
+      |> Ash.create!(authorize?: false, tenant: tenant_id)
     end
   end
 end
