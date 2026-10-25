@@ -17,6 +17,14 @@ defmodule ReactiveProxy.Plugins.Authorize do
   without its token: the step's error policy, a try or On error decides
   what the client gets.
 
+  A request to the profile's own token URL (scheme, host, port and path)
+  goes on as it came, with no token fetched: it is the token request
+  itself, most often the proxy's own fetch, which `Testing.AuthTokenFetcher`
+  sends through the proxy. With the token endpoint on the API's host, as
+  Keycloak's is, the fetch would otherwise meet this step and wait for
+  itself, and a Bearer token would replace the Basic credentials a profile
+  may send there. Its summary says `token_request: true`.
+
   When the upstream answers the request with a `401`, the door renews the
   token and sends the request once more (`Proxy.AuthRenewal`, by the
   `authorization_renewal` directive this step leaves): once, and only a
@@ -43,6 +51,7 @@ defmodule ReactiveProxy.Plugins.Authorize do
   alias ReactiveProxy.Testing.AuthHeaderWriter
   alias ReactiveProxy.Testing.AuthHostMatcher
   alias ReactiveProxy.Testing.AuthTokenCache
+  alias ReactiveProxy.Testing.VariableSubstitutor
 
   @header "Authorization"
 
@@ -76,29 +85,88 @@ defmodule ReactiveProxy.Plugins.Authorize do
 
     case AuthHostMatcher.match_url(tenant_id, url) do
       {:ok, profile} ->
-        headers = Map.get(request, :headers) || %{}
-
-        case token_headers(headers, tenant_id, profile, request, context) do
-          {:ok, headers} ->
-            {:cont, Map.put(request, :headers, headers),
-             %{
-               directives:
-                 Map.merge(
-                   %{redact_headers: [authorization_key(headers)]},
-                   renewal(url, headers, context)
-                 ),
-               summary: %{auth_profile: profile.name}
-             }}
-
-          {:error, detail} ->
-            {:error, "auth_failed",
-             "no token from auth profile #{inspect(profile.name)}: #{detail}"}
+        if token_request?(request, tenant_id, profile) do
+          {:cont, request, %{summary: %{auth_profile: profile.name, token_request: true}}}
+        else
+          put_token(request, tenant_id, profile, url, context)
         end
 
       :nomatch ->
         {:error, "auth_failed", "no enabled auth profile applies to #{safe_url(url)}"}
     end
   end
+
+  defp put_token(request, tenant_id, profile, url, context) do
+    headers = Map.get(request, :headers) || %{}
+
+    case token_headers(headers, tenant_id, profile, request, context) do
+      {:ok, headers} ->
+        {:cont, Map.put(request, :headers, headers),
+         %{
+           directives:
+             Map.merge(
+               %{redact_headers: [authorization_key(headers)]},
+               renewal(url, headers, context)
+             ),
+           summary: %{auth_profile: profile.name}
+         }}
+
+      {:error, detail} ->
+        {:error, "auth_failed", "no token from auth profile #{inspect(profile.name)}: #{detail}"}
+    end
+  end
+
+  # A request to the profile's own token URL is the token request itself,
+  # most often the proxy's fetch (`Testing.AuthTokenFetcher` sends it
+  # through the proxy, so it meets this pipeline when the token endpoint is
+  # on the API's host, as Keycloak's is). It goes on as it came: the fetch
+  # would otherwise wait for itself until it timed out, and a Bearer token
+  # would replace the Basic credentials a profile may send there.
+  # Scheme, host, port and path are compared; the query is not.
+  defp token_request?(request, tenant_id, profile) do
+    case {endpoint(request_url(request)), endpoint(token_url(tenant_id, profile))} do
+      {nil, _token} -> false
+      {endpoint, endpoint} -> true
+      _other -> false
+    end
+  end
+
+  # The request's own URL as it stands at the step: the token request goes
+  # out through the forward door, where the request map carries it.
+  defp request_url(%{scheme: scheme, host: host, port: port} = request)
+       when is_binary(scheme) and is_binary(host) and is_integer(port),
+       do: "#{scheme}://#{host}:#{port}#{Map.get(request, :path) || "/"}"
+
+  defp request_url(%{url: url}) when is_binary(url), do: url
+  defp request_url(_request), do: nil
+
+  # The token URL as `Testing.AuthTokenFetcher` resolves it for this step
+  # (environment `nil`: global variables only).
+  defp token_url(_tenant_id, %{token_url: url}) when url in [nil, ""], do: nil
+
+  defp token_url(tenant_id, %{token_url: url}) do
+    if String.contains?(url, "{{") do
+      VariableSubstitutor.substitute(url, VariableSubstitutor.load_variables(tenant_id, nil))
+    else
+      url
+    end
+  end
+
+  defp endpoint(nil), do: nil
+
+  defp endpoint(url) do
+    case URI.parse(url) do
+      %URI{scheme: scheme, host: host, port: port, path: path}
+      when is_binary(scheme) and is_binary(host) and host != "" ->
+        {String.downcase(scheme), String.downcase(host), port, path_or_root(path)}
+
+      _other ->
+        nil
+    end
+  end
+
+  defp path_or_root(path) when path in [nil, ""], do: "/"
+  defp path_or_root(path), do: path
 
   # A preview (`dry_run?`) describes the header instead of fetching a token:
   # it names the profile, so the editor shows which one applies and never

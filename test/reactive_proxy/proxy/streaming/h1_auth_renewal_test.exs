@@ -52,7 +52,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1AuthRenewalTest do
     end)
   end
 
-  defp profile!(tenant, port) do
+  defp profile!(tenant, port, token_url \\ "https://idp.example.test/token") do
     profile =
       AuthProfile
       |> Ash.Changeset.for_create(
@@ -63,7 +63,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1AuthRenewalTest do
           port: port,
           allow_http: true,
           grant_type: :oauth2_client_credentials,
-          token_url: "https://idp.example.test/token",
+          token_url: token_url,
           client_id: "demo",
           client_secret: "s3cret"
         },
@@ -308,6 +308,34 @@ defmodule ReactiveProxy.Proxy.Streaming.H1AuthRenewalTest do
     assert_received {:upstream_got, "Bearer tok-1", ~s({"part":"P1"})}
     refute_received {:upstream_got, _, _}
     TelemetryHelpers.refute_event(ref, @renewal)
+  end
+
+  # The proxy's own token fetch goes out through the forward door, so a
+  # token endpoint on the API's host meets the Authorize pipeline: it must
+  # pass as it came, Basic credentials included, and fetch nothing.
+  test "a request to the profile's token URL goes on untouched", %{tenant: tenant} do
+    test = self()
+
+    Stub.stub(fn _req ->
+      send(test, :token_fetched)
+      Stub.json(%{"access_token" => "tok-x", "expires_in" => 3600})
+    end)
+
+    basic = "Basic " <> Base.encode64("demo:s3cret")
+    port = start_upstream([basic])
+    profile!(tenant, port, "http://127.0.0.1:#{port}/token")
+    authorize_pipeline!(tenant)
+
+    form = "grant_type=client_credentials"
+
+    request =
+      "POST /token HTTP/1.1\r\nHost: 127.0.0.1:#{port}\r\nAuthorization: #{basic}\r\n" <>
+        "Content-Length: #{byte_size(form)}\r\nConnection: close\r\n\r\n" <> form
+
+    assert exchange(tenant, request) == {200, "ok" <> form}
+
+    assert_received {:upstream_got, ^basic, ^form}
+    refute_received :token_fetched
   end
 
   describe "through the bridge to an HTTP/2 upstream" do
