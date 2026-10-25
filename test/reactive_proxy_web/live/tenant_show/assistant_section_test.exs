@@ -118,6 +118,38 @@ defmodule ReactiveProxyWeb.TenantShow.AssistantSectionTest do
     refute TenantConfig.get(tenant.id).anthropic_api_key_set?
   end
 
+  test "moving a stored key to another address asks for the key again", %{
+    conn: conn,
+    owner: owner,
+    tenant: tenant
+  } do
+    {:ok, _} =
+      TenantConfig.put(
+        tenant.id,
+        %{
+          backends: %{
+            "openai_api" => %{
+              "enabled" => true,
+              "model" => "m",
+              "base_url" => "https://8.8.8.8/v1"
+            }
+          },
+          openai_api_key: "sk-old"
+        },
+        owner
+      )
+
+    view = open(conn, owner, tenant) |> edit()
+
+    view
+    |> form(@form, %{"tenant_assistant" => %{"openai_api_base_url" => "https://8.8.4.4/v1"}})
+    |> render_submit()
+
+    assert has_element?(view, @form)
+    assert has_element?(view, "#tenant-assistant-openai_api-key-error", "enter the key again")
+    assert TenantConfig.get(tenant.id).backends["openai_api"]["base_url"] == "https://8.8.8.8/v1"
+  end
+
   test "a member who is not a tenant admin may not change the settings", %{tenant: tenant} do
     viewer = create_user(%{})
     create_membership(viewer, tenant, "log_viewer")

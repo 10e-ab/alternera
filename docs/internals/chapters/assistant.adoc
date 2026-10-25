@@ -346,6 +346,15 @@ every field to a conversation key: the agent may not choose who uses it,
 whose keys it spends or where its requests go. The same validation guards
 `assistant_allowed` on the membership's `update`.
 
+`TenantConfig.put/3` fills the fields a caller leaves out from the stored
+row, read afresh, never from the cache, so a save on one node cannot write
+back another node's older value; and it refuses a save that moves the
+OpenAI-compatible base URL to another scheme, host or port while a key is
+stored, unless the save types a new key or removes it
+(`{:error, {:openai_api_key, :reenter}}`): the keys are write-only, and a
+moved address would otherwise carry the stored key to whatever server it
+names.
+
 `TenantConfig.get/1` serves the settings from a `RecordCache` entry of 30
 seconds (the layout asks on every render), dropped on this node by a save;
 a read error answers the defaults with the tenant switched off and is not

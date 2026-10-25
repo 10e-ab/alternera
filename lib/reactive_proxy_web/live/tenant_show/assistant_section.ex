@@ -218,6 +218,20 @@ defmodule ReactiveProxyWeb.TenantShow.AssistantSection do
              |> update(:form_version, &(&1 + 1))
              |> load()}
 
+          {:error, {:openai_api_key, :reenter}} ->
+            # `TenantConfig.put/3` logged it.
+            Logger.warning(
+              "[TenantShow.AssistantSection] OpenAI-compatible key of tenant #{tenant_id} not moved to a new address for #{user.id}"
+            )
+
+            notify_parent({:error, "Assistant settings were not saved — check the marked fields"})
+
+            {:noreply,
+             assign_form(socket, params, %{
+               openai_api_key:
+                 "enter the key again, or remove it: a stored key is not sent to a new address"
+             })}
+
           {:error, {:base_url, reason}} ->
             # `TenantConfig.put/3` logged it.
             Logger.warning(

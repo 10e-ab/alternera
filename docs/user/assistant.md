@@ -124,7 +124,10 @@ The OpenAI-compatible **Base URL** is an address the proxy connects to,
 so it is checked like a reverse site's upstream: a loopback or private
 address (a model server on the proxy's own machine or network) is allowed
 only once a super admin lists it under **Allowed upstream addresses** on
-the System tab, and a link-local or cloud metadata address never is. The
+the System tab, and a link-local or cloud metadata address never is. A
+stored key is sent only to the address it was entered for: moving the base
+URL to another host asks for the key again, or for **Remove the stored
+key**. The
 proxy reaches the server over IPv4, so use a name or an IPv4 address: an
 IPv6 address is refused. A server at an allowed address may take no key.
 
@@ -227,7 +230,8 @@ installation with a single user, the same card on the tenant's
 Configuration tab). They are the installation's, not a user's, and are
 used in super admins' conversations only: anyone else's agent has the
 proxy's tools alone. The folder must exist and be readable by the proxy's
-operating-system user. The folder's own project
+operating-system user. (They used to be each super admin's own setting;
+the upgrade keeps the folders of the oldest super admin who had set any.) The folder's own project
 files, such as its agent instructions, apply as when you run the agent
 there yourself.
 

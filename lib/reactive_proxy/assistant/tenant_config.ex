@@ -30,6 +30,7 @@ defmodule ReactiveProxy.Assistant.TenantConfig do
 
   require Logger
 
+  alias ReactiveProxy.Assistant.Agent.OpenaiApi
   alias ReactiveProxy.Assistant.TenantSettings
   alias ReactiveProxy.Proxy.SsrfProtection
   alias ReactiveProxy.RecordCache
@@ -142,14 +143,30 @@ defmodule ReactiveProxy.Assistant.TenantConfig do
   stored value. The resource's policies decide whether `actor` may (a
   tenant admin of the tenant, or a super admin).
 
+  A field left out is filled from the stored row, read afresh rather than
+  from the cache, so a save on one node never writes back another node's
+  older value.
+
+  A stored OpenAI-compatible key is sent only to the address it was entered
+  for: a save that moves the base URL to another host (scheme, host or
+  port) must type the key again or remove it, or it is refused with
+  `{:error, {:openai_api_key, :reenter}}`. The keys are write-only, and
+  without this a changed address would hand the stored key to whatever
+  server it names.
+
   Returns `{:ok, t()}`, `{:error, {:base_url, reason}}` for an
   OpenAI-compatible address that is refused, or `{:error, term()}`; every
   error is logged.
   """
   @spec put(String.t(), map(), term()) :: {:ok, t()} | {:error, term()}
   def put(tenant_id, params, actor) when is_binary(tenant_id) and is_map(params) do
-    current = get(tenant_id)
+    case fetch_settings(tenant_id) do
+      {:ok, current} -> do_put(tenant_id, params, actor, current)
+      :error -> {:error, :not_read}
+    end
+  end
 
+  defp do_put(tenant_id, params, actor, current) do
     backends = clean_backends(fetch(params, :backends, current.backends))
 
     action_params =
@@ -164,6 +181,7 @@ defmodule ReactiveProxy.Assistant.TenantConfig do
     upsert_fields = [:enabled, :users, :backends, :default_backend] ++ key_columns(action_params)
 
     with :ok <- check_base_url(get_in(backends, ["openai_api", "base_url"])),
+         :ok <- check_key_follows(current, backends, action_params),
          {:ok, row} <-
            TenantSettings.put(action_params,
              actor: actor,
@@ -213,6 +231,26 @@ defmodule ReactiveProxy.Assistant.TenantConfig do
           {:ok, _ipv6} -> {:error, {:base_url, :ipv6}}
           _ -> {:error, {:base_url, :invalid}}
         end
+    end
+  end
+
+  # A stored OpenAI-compatible key may not follow its base URL to another
+  # host unless the save types a new key or removes it; see `put/3`.
+  defp check_key_follows(current, backends, action_params) do
+    moved? =
+      endpoint(get_in(current.backends, ["openai_api", "base_url"])) !=
+        endpoint(get_in(backends, ["openai_api", "base_url"]))
+
+    if moved? and current.openai_api_key_set? and not present?(action_params.openai_api_key) and
+         not action_params.clear_openai_api_key,
+       do: {:error, {:openai_api_key, :reenter}},
+       else: :ok
+  end
+
+  defp endpoint(url) do
+    case URI.new(blank_to_nil(url) || OpenaiApi.default_base_url()) do
+      {:ok, %URI{scheme: scheme, host: host, port: port}} -> {scheme, host, port}
+      {:error, _part} -> url
     end
   end
 

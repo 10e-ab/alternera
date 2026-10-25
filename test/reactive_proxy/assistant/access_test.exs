@@ -209,6 +209,56 @@ defmodule ReactiveProxy.Assistant.AccessTest do
     end
   end
 
+  describe "saving" do
+    test "a field left out is filled from the stored row, not a stale cache", %{
+      tenant: tenant,
+      owner: owner
+    } do
+      put!(
+        tenant,
+        %{backends: %{"anthropic_api" => %{"enabled" => true, "model" => "new"}}},
+        owner
+      )
+
+      # Another node's cached copy, older than the row.
+      ReactiveProxy.RecordCache.put(
+        {:assistant_tenant_config, tenant.id},
+        TenantConfig.defaults(),
+        30_000
+      )
+
+      settings = put!(tenant, %{enabled: false}, owner)
+      assert settings.backends["anthropic_api"]["model"] == "new"
+    end
+
+    test "a stored OpenAI-compatible key does not follow its address to another host", %{
+      tenant: tenant,
+      owner: owner
+    } do
+      backend = fn url ->
+        %{backends: %{"openai_api" => %{"enabled" => true, "model" => "m", "base_url" => url}}}
+      end
+
+      put!(tenant, Map.put(backend.("https://8.8.8.8/v1"), :openai_api_key, "sk-old"), owner)
+
+      # The same host keeps it.
+      put!(tenant, backend.("https://8.8.8.8/v2"), owner)
+      assert TenantConfig.api_key(tenant.id, "openai_api") == "sk-old"
+
+      # Another host needs the key again, or its removal.
+      assert {:error, {:openai_api_key, :reenter}} =
+               TenantConfig.put(tenant.id, backend.("https://8.8.4.4/v1"), owner)
+
+      assert TenantConfig.api_key(tenant.id, "openai_api") == "sk-old"
+
+      put!(tenant, Map.put(backend.("https://8.8.4.4/v1"), :openai_api_key, "sk-new"), owner)
+      assert TenantConfig.api_key(tenant.id, "openai_api") == "sk-new"
+
+      put!(tenant, Map.put(backend.("https://1.1.1.1/v1"), :clear_openai_api_key, true), owner)
+      assert TenantConfig.api_key(tenant.id, "openai_api") == nil
+    end
+  end
+
   describe "an OpenAI-compatible address" do
     # The test configuration allowlists localhost and 127.0.0.1, as an
     # operator does to reach a model server on the proxy's machine.

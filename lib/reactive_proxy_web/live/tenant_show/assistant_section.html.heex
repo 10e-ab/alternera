@@ -206,6 +206,10 @@
                     autocomplete="new-password"
                   />
                 </div>
+                <%!-- Outside the ignored wrapper, so it can change. --%>
+                <div :if={@errors[:"#{id}_key"]} id={"tenant-assistant-#{id}-key-error"}>
+                  <.error>API key {@errors[:"#{id}_key"]}</.error>
+                </div>
                 <p
                   :if={id == "openai_api" and not key_set?(@config, id)}
                   class="mt-1 text-xs text-gray-500 dark:text-gray-300"
