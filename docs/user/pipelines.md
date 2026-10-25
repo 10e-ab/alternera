@@ -3116,8 +3116,9 @@ parameters](#path-templates): a called pipeline reads none of its
 caller's, so the caller passes one on as an input (`"value":
 "${path.id}"`).
 
-In the editor, once a pipeline is chosen, the Call step lists the inputs
-that pipeline reads, one field each, for a template; for a pipeline that
+In the editor, once a pipeline is chosen, **Edit** beside it opens that
+pipeline's editor (unsaved changes here wait in the draft), and the Call
+step lists the inputs that pipeline reads, one field each, for a template; for a pipeline that
 [declares its parameters](#declared-parameters), the parameters it
 declares, the required ones first.
 

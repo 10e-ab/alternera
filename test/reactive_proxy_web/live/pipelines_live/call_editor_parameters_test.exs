@@ -142,6 +142,24 @@ defmodule ReactiveProxyWeb.PipelinesLive.CallEditorParametersTest do
     refute has_element?(view, "##{@card}-input-lang-unread")
   end
 
+  test "a chosen pipeline has an Edit link to its editor; none before one is chosen",
+       %{conn: conn, tenant: tenant} do
+    callee = greeting(tenant)
+    main = create_pipeline(tenant, "Main", %{})
+
+    {:ok, view, _html} = live(conn, "/pipelines/#{main.id}/edit")
+
+    view
+    |> element("#pipeline-add-step-before")
+    |> render_change(%{"_target" => ["add_step", "before"], "add_step" => %{"before" => "call"}})
+
+    refute has_element?(view, "##{@card}-pipeline-edit")
+
+    view |> element("##{@card}-pipeline") |> render_change(%{"#{@card}-pipeline" => callee.id})
+
+    assert has_element?(view, "##{@card}-pipeline-edit[href='/pipelines/#{callee.id}/edit']")
+  end
+
   test "a callee's inner parameters are no fields: the pipelines inside it fill them",
        %{conn: conn, tenant: tenant} do
     callee =

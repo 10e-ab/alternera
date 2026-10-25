@@ -437,12 +437,24 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.CallEditor do
           Runs the chosen pipeline's steps on this exchange, on the side this step stands on. A called pipeline may hold a Continue or Upstream step; the call skips it. Its host pattern, conditions and priority do not apply to the call; its failures are this step's.
         </p>
         <div>
-          <label
-            for={"#{@prefix}-pipeline"}
-            class="block text-xs font-medium text-gray-700 dark:text-gray-300"
-          >
-            Pipeline
-          </label>
+          <div class="flex items-center justify-between gap-2">
+            <label
+              for={"#{@prefix}-pipeline"}
+              class="block text-xs font-medium text-gray-700 dark:text-gray-300"
+            >
+              Pipeline
+            </label>
+            <%!-- The called pipeline's editor; this one's unsaved changes
+                 wait in its draft. --%>
+            <.link
+              :if={@selected && @known?}
+              id={"#{@prefix}-pipeline-edit"}
+              navigate={~p"/pipelines/#{@selected}/edit"}
+              class="inline-flex items-center gap-1 text-xs font-medium text-blue-600 hover:text-blue-700 dark:text-blue-400 dark:hover:text-blue-300"
+            >
+              <.icon name="hero-pencil" class="h-3.5 w-3.5" /> Edit
+            </.link>
+          </div>
           <select
             id={"#{@prefix}-pipeline"}
             name={"#{@prefix}-pipeline"}
