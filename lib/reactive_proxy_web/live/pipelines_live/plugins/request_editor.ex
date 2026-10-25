@@ -39,7 +39,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.RequestEditor do
       default, stored as the key's absence), always or never. While it may
       be sent and a header row names `traceparent` or `tracestate`, a note
       says the proxy replaces them (`<prefix>-trace-context-header-note`).
-    * **Retry**, behind its own toggle (`Editor.disclosure/1`): max
+    * **Retry**, behind its own toggle (`Editor.StepFields.disclosure/1`): max
       attempts, delay, backoff and the outcomes retried.
 
   The step's Timeout (ms) is the pipeline editor's, under Advanced: Request
@@ -60,6 +60,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.RequestEditor do
 
   alias ReactiveProxy.Plugins.Request
   alias ReactiveProxyWeb.PipelinesLive.Editor
+  alias ReactiveProxyWeb.PipelinesLive.Editor.StepFields
   alias ReactiveProxyWeb.PipelinesLive.Plugins.LocationPicker
   alias ReactiveProxyWeb.PipelinesLive.Plugins.TargetList
 
@@ -485,7 +486,9 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.RequestEditor do
 
     ~H"""
     <div id={@id} data-step-editor="request" data-side={@side} class="group/code">
-      <Editor.section_toggle id={@id} editing={@editing_in}>Configuration</Editor.section_toggle>
+      <StepFields.section_toggle id={@id} editing={@editing_in}>
+        Configuration
+      </StepFields.section_toggle>
       <div id={"#{@id}-content"} class="mt-2 space-y-3 group-data-[collapsed]/code:hidden">
         <p class="text-xs text-gray-500 dark:text-gray-300">
           Calls an HTTP or HTTPS service as a proxy user, through the forward side (its pipelines add the service's credentials), and writes its response body, status or headers where the To rows say. The path, query and header values are templates: <code class="font-mono">{template_example()}</code>. The preview sends nothing until you run the step: Run, on this card, sends the call once and keeps its output for later previews.
@@ -717,7 +720,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.RequestEditor do
           </p>
         </div>
 
-        <Editor.disclosure id={"#{@prefix}-retry"} label="Retry">
+        <StepFields.disclosure id={"#{@prefix}-retry"} label="Retry">
           <div class="grid grid-cols-1 sm:grid-cols-3 gap-x-3 gap-y-2">
             <div>
               <label for={"#{@prefix}-retry-max"} class={label_class()}>Max attempts</label>
@@ -777,7 +780,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.RequestEditor do
           <p class="mt-2 text-xs text-gray-500 dark:text-gray-300">
             Every attempt and delay counts against the step's timeout (Advanced).
           </p>
-        </Editor.disclosure>
+        </StepFields.disclosure>
       </div>
     </div>
     """

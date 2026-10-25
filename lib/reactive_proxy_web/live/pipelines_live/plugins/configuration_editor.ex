@@ -33,6 +33,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.ConfigurationEditor do
 
   alias ReactiveProxy.Plugins.Configuration.Overrides
   alias ReactiveProxyWeb.PipelinesLive.Editor
+  alias ReactiveProxyWeb.PipelinesLive.Editor.StepFields
 
   @fields [
     {"retry_policy", "retry-policy"},
@@ -145,9 +146,9 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.ConfigurationEditor do
     ~H"""
     <div id={@id} data-step-editor="configuration" class="space-y-4">
       <div id={"#{@prefix}-settings"} class="group/code">
-        <Editor.section_toggle id={"#{@prefix}-settings"} editing={@editing_in}>
+        <StepFields.section_toggle id={"#{@prefix}-settings"} editing={@editing_in}>
           Configuration
-        </Editor.section_toggle>
+        </StepFields.section_toggle>
         <div
           id={"#{@prefix}-settings-content"}
           class="mt-2 space-y-3 group-data-[collapsed]/code:hidden"

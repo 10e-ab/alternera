@@ -1248,6 +1248,10 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorTree do
     end
   end
 
+  @doc "Whether an editor node is enabled: a node without the key is."
+  @spec enabled?(node_map()) :: boolean()
+  def enabled?(node), do: Map.get(node, :enabled, true) != false
+
   @doc "Whether an editor node is an enabled pivot step."
   @spec pivot?(node_map()) :: boolean()
   def pivot?(%{kind: :step, plugin: plugin} = node) when plugin in @pivot_plugins,

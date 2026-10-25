@@ -30,6 +30,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.RespondEditor do
   require Logger
 
   alias ReactiveProxyWeb.PipelinesLive.Editor
+  alias ReactiveProxyWeb.PipelinesLive.Editor.StepFields
 
   # The places a body can be read from, as `{kind, label}`; "" is the Body
   # text.
@@ -244,7 +245,9 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.RespondEditor do
 
     ~H"""
     <div id={@id} data-step-editor="respond" class="group/code">
-      <Editor.section_toggle id={@id} editing={@editing_in}>Configuration</Editor.section_toggle>
+      <StepFields.section_toggle id={@id} editing={@editing_in}>
+        Configuration
+      </StepFields.section_toggle>
       <div id={"#{@id}-content"} class="mt-2 space-y-3 group-data-[collapsed]/code:hidden">
         <p class="text-xs text-gray-500 dark:text-gray-300">
           Answers the exchange. In Before it answers early and the upstream is not contacted; in Implementation it is the response the pipeline makes; in After it replaces the response that came back; in a catch or On error it answers the error. Values are templates: <code class="font-mono">{template_example(:var)}</code>, <code class="font-mono">{template_example(:error)}</code>.

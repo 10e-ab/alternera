@@ -50,6 +50,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.StoreEditor do
   alias ReactiveProxy.Pipelines.StoreConfig
   alias ReactiveProxy.Plugins.Store, as: StorePlugin
   alias ReactiveProxyWeb.PipelinesLive.Editor
+  alias ReactiveProxyWeb.PipelinesLive.Editor.StepFields
   alias ReactiveProxyWeb.PipelinesLive.Plugins.LocationPicker
   alias ReactiveProxyWeb.PipelinesLive.Plugins.TargetList
 
@@ -618,7 +619,9 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.StoreEditor do
 
     ~H"""
     <div id={@id} data-step-editor="store" class="group/code">
-      <Editor.section_toggle id={@id} editing={@editing_in}>Configuration</Editor.section_toggle>
+      <StepFields.section_toggle id={@id} editing={@editing_in}>
+        Configuration
+      </StepFields.section_toggle>
       <div id={"#{@id}-content"} class="mt-2 space-y-3 group-data-[collapsed]/code:hidden">
         <p class="text-xs text-gray-500 dark:text-gray-300">
           Reads or writes one key of a tenant store. Stores are kept in memory on each proxy instance, shared by the tenant's pipelines and scripts, and empty after a restart.

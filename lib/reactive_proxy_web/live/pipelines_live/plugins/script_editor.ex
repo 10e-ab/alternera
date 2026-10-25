@@ -25,10 +25,10 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.ScriptEditor do
   the button until the source changes.
 
   The help above the controls (collapsed under a **Help** toggle,
-  `Editor.disclosure/1`, its state remembered per browser) names what the
-  script reads (`req`, `res`, `vars`), what it must return for its target
-  (and the second value that sets the content type), and the JSON and XML
-  helpers.
+  `Editor.StepFields.disclosure/1`, its state remembered per browser)
+  names what the script reads (`req`, `res`, `vars`), what it must return
+  for its target (and the second value that sets the content type), and
+  the JSON and XML helpers.
 
   **To** (`TargetList`, reported through `targets`, `add_target` and
   `remove_target`) lists where the script's outputs
@@ -91,6 +91,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.ScriptEditor do
   alias ReactiveProxy.Plugins.Script.Reads
   alias ReactiveProxy.Plugins.Script.Starter
   alias ReactiveProxyWeb.PipelinesLive.Editor
+  alias ReactiveProxyWeb.PipelinesLive.Editor.StepFields
   alias ReactiveProxyWeb.PipelinesLive.Plugins.LocationPicker
   alias ReactiveProxyWeb.PipelinesLive.Plugins.TargetList
 
@@ -548,7 +549,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.ScriptEditor do
 
     ~H"""
     <div id={@id} data-step-editor="script" class="space-y-2">
-      <Editor.disclosure
+      <StepFields.disclosure
         id={"#{@prefix}-help-section"}
         label="Help"
         remember="pipelineEditor.help.script"
@@ -588,12 +589,12 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.ScriptEditor do
             (for JSON) work on it.
           </p>
         </div>
-      </Editor.disclosure>
+      </StepFields.disclosure>
 
       <div id={"#{@prefix}-code"} class="group/code">
-        <Editor.section_toggle id={"#{@prefix}-code"} editing={@editing_in}>
+        <StepFields.section_toggle id={"#{@prefix}-code"} editing={@editing_in}>
           Configuration
-        </Editor.section_toggle>
+        </StepFields.section_toggle>
         <div id={"#{@prefix}-code-content"} class="mt-2 space-y-4 group-data-[collapsed]/code:hidden">
           <div id={"#{@prefix}-mode"} role="radiogroup" aria-label="Mode" class="space-y-1">
             <div class="inline-flex rounded-md border border-gray-300 dark:border-gray-600 overflow-hidden text-xs">

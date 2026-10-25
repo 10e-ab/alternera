@@ -69,6 +69,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.TransformEditor do
 
   alias ReactiveProxy.Plugins.Rewrite
   alias ReactiveProxyWeb.PipelinesLive.Editor
+  alias ReactiveProxyWeb.PipelinesLive.Editor.StepFields
   alias ReactiveProxyWeb.PipelinesLive.Plugins.LocationPicker
 
   # The body actions in the order the action select offers them, with the
@@ -666,9 +667,9 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.TransformEditor do
       </p>
 
       <div id={"#{@prefix}-list"} class="group/code">
-        <Editor.section_toggle id={"#{@prefix}-list"} editing={@editing_in}>
+        <StepFields.section_toggle id={"#{@prefix}-list"} editing={@editing_in}>
           Configuration
-        </Editor.section_toggle>
+        </StepFields.section_toggle>
         <div id={"#{@prefix}-list-content"} class="mt-2 group-data-[collapsed]/code:hidden">
           <div class="flex items-center justify-end mb-2">
             <select
