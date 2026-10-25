@@ -3256,106 +3256,104 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
                 {if @system_running?, do: "System Running...", else: "Run System"}
                 <.icon name="hero-chevron-down" class="w-3 h-3 ml-1" />
               </button>
-              <%= if @show_system_selector do %>
-                <div
-                  class="absolute right-0 top-full mt-1 z-50 bg-white dark:bg-[#18181B] border border-gray-200 dark:border-gray-700 rounded-lg shadow-lg"
-                  phx-click-away="close_system_selector"
-                >
-                  <div class="min-w-[260px] p-3">
-                    <.runner_unavailable_banner :if={not @runner_available?} />
-                    <.target_picker
-                      :if={@admin?}
-                      id="system-target-picker"
-                      label="System test target"
-                      event="select_system_target"
-                      active_targets={@active_targets}
-                      selected_id={@selected_system_target_id}
-                    />
-                    <div class="flex items-center gap-1 mb-2">
-                      <button
-                        :for={
-                          {mode, label} <- [
-                            {"all", "All"},
-                            {"failed", "Failed"},
-                            {"pick", "Pick"}
-                          ]
-                        }
-                        type="button"
-                        phx-click="select_system_test_mode"
-                        phx-value-mode={mode}
-                        class={[
-                          "px-3 py-1 text-xs rounded-full font-medium",
-                          if(@selected_system_test_mode == mode,
-                            do: "bg-blue-600 text-white",
-                            else:
-                              "bg-gray-100 dark:bg-gray-700 text-gray-700 dark:text-gray-300 hover:bg-gray-200 dark:hover:bg-gray-600"
-                          )
-                        ]}
-                      >
-                        {label}
-                      </button>
-                    </div>
-                    <%= if @selected_system_test_mode == "failed" do %>
-                      <%= if @last_failed_files == [] do %>
-                        <p class="text-xs text-gray-500 dark:text-gray-300 px-2 py-2">
-                          No failed files in the last run
-                        </p>
-                      <% else %>
-                        <div class="space-y-1 max-h-[240px] overflow-y-auto">
-                          <div
-                            :for={file <- @last_failed_files}
-                            class="flex items-center gap-2 px-2 py-1 text-sm"
-                          >
-                            <.icon
-                              name="hero-x-circle"
-                              class="w-4 h-4 text-red-500 dark:text-red-400 shrink-0"
-                            />
-                            <span class="text-gray-800 dark:text-gray-200">
-                              {file |> Path.basename() |> String.replace_suffix("_test.exs", "")}
-                            </span>
-                          </div>
-                        </div>
-                      <% end %>
-                    <% end %>
-                    <%= if @selected_system_test_mode == "pick" do %>
+              <.popover_panel
+                :if={@show_system_selector}
+                on_close="close_system_selector"
+              >
+                <div class="min-w-[260px] p-3">
+                  <.runner_unavailable_banner :if={not @runner_available?} />
+                  <.target_picker
+                    :if={@admin?}
+                    id="system-target-picker"
+                    label="System test target"
+                    event="select_system_target"
+                    active_targets={@active_targets}
+                    selected_id={@selected_system_target_id}
+                  />
+                  <div class="flex items-center gap-1 mb-2">
+                    <button
+                      :for={
+                        {mode, label} <- [
+                          {"all", "All"},
+                          {"failed", "Failed"},
+                          {"pick", "Pick"}
+                        ]
+                      }
+                      type="button"
+                      phx-click="select_system_test_mode"
+                      phx-value-mode={mode}
+                      class={[
+                        "px-3 py-1 text-xs rounded-full font-medium",
+                        if(@selected_system_test_mode == mode,
+                          do: "bg-blue-600 text-white",
+                          else:
+                            "bg-gray-100 dark:bg-gray-700 text-gray-700 dark:text-gray-300 hover:bg-gray-200 dark:hover:bg-gray-600"
+                        )
+                      ]}
+                    >
+                      {label}
+                    </button>
+                  </div>
+                  <%= if @selected_system_test_mode == "failed" do %>
+                    <%= if @last_failed_files == [] do %>
+                      <p class="text-xs text-gray-500 dark:text-gray-300 px-2 py-2">
+                        No failed files in the last run
+                      </p>
+                    <% else %>
                       <div class="space-y-1 max-h-[240px] overflow-y-auto">
-                        <label
-                          :for={file <- @system_test_files}
-                          class="flex items-center gap-2 px-2 py-1 rounded hover:bg-gray-100 dark:hover:bg-gray-700 cursor-pointer text-sm"
+                        <div
+                          :for={file <- @last_failed_files}
+                          class="flex items-center gap-2 px-2 py-1 text-sm"
                         >
-                          <input
-                            type="checkbox"
-                            checked={MapSet.member?(@selected_system_test_files, file)}
-                            phx-click="toggle_system_test_file"
-                            phx-value-file={file}
-                            class="rounded border-gray-300 dark:border-gray-600"
+                          <.icon
+                            name="hero-x-circle"
+                            class="w-4 h-4 text-red-500 dark:text-red-400 shrink-0"
                           />
                           <span class="text-gray-800 dark:text-gray-200">
                             {file |> Path.basename() |> String.replace_suffix("_test.exs", "")}
                           </span>
-                        </label>
+                        </div>
                       </div>
                     <% end %>
-                    <div class="mt-3 pt-2 border-t border-gray-200 dark:border-gray-700">
-                      <button
-                        type="button"
-                        phx-click="trigger_system"
-                        disabled={not @runner_available?}
-                        class={[
-                          "w-full h-[32px] px-3 text-sm rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 flex items-center justify-center",
-                          if(@runner_available?,
-                            do: "bg-blue-600 text-white hover:bg-blue-700",
-                            else:
-                              "bg-gray-300 dark:bg-gray-700 text-gray-500 dark:text-gray-300 cursor-not-allowed"
-                          )
-                        ]}
+                  <% end %>
+                  <%= if @selected_system_test_mode == "pick" do %>
+                    <div class="space-y-1 max-h-[240px] overflow-y-auto">
+                      <label
+                        :for={file <- @system_test_files}
+                        class="flex items-center gap-2 px-2 py-1 rounded hover:bg-gray-100 dark:hover:bg-gray-700 cursor-pointer text-sm"
                       >
-                        <.icon name="hero-play" class="w-4 h-4 mr-1" /> Run
-                      </button>
+                        <input
+                          type="checkbox"
+                          checked={MapSet.member?(@selected_system_test_files, file)}
+                          phx-click="toggle_system_test_file"
+                          phx-value-file={file}
+                          class="rounded border-gray-300 dark:border-gray-600"
+                        />
+                        <span class="text-gray-800 dark:text-gray-200">
+                          {file |> Path.basename() |> String.replace_suffix("_test.exs", "")}
+                        </span>
+                      </label>
                     </div>
+                  <% end %>
+                  <div class="mt-3 pt-2 border-t border-gray-200 dark:border-gray-700">
+                    <button
+                      type="button"
+                      phx-click="trigger_system"
+                      disabled={not @runner_available?}
+                      class={[
+                        "w-full h-[32px] px-3 text-sm rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 flex items-center justify-center",
+                        if(@runner_available?,
+                          do: "bg-blue-600 text-white hover:bg-blue-700",
+                          else:
+                            "bg-gray-300 dark:bg-gray-700 text-gray-500 dark:text-gray-300 cursor-not-allowed"
+                        )
+                      ]}
+                    >
+                      <.icon name="hero-play" class="w-4 h-4 mr-1" /> Run
+                    </button>
                   </div>
                 </div>
-              <% end %>
+              </.popover_panel>
             </div>
             <div
               :if={@active_tab == "conformance"}
@@ -3380,129 +3378,127 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
                 {if @conformance_running?, do: "Conformance Running...", else: "Run Conformance"}
                 <.icon name="hero-chevron-down" class="w-3 h-3 ml-1" />
               </button>
-              <%= if @show_conformance_selector do %>
-                <div
-                  id="conformance-selector"
-                  class="absolute right-0 top-full mt-1 z-50 bg-white dark:bg-[#18181B] border border-gray-200 dark:border-gray-700 rounded-lg shadow-lg"
-                  phx-click-away="close_conformance_selector"
-                >
-                  <div class="min-w-[260px] p-3">
-                    <.runner_unavailable_banner :if={not @runner_available?} />
-                    <.callout
-                      :if={@runner_available? and not @conformance_runner_available?}
-                      kind={:warning}
-                      size={:sm}
-                      class="mb-2"
+              <.popover_panel
+                :if={@show_conformance_selector}
+                id="conformance-selector"
+                on_close="close_conformance_selector"
+              >
+                <div class="min-w-[260px] p-3">
+                  <.runner_unavailable_banner :if={not @runner_available?} />
+                  <.callout
+                    :if={@runner_available? and not @conformance_runner_available?}
+                    kind={:warning}
+                    size={:sm}
+                    class="mb-2"
+                  >
+                    The conformance runner is not bundled with this deployment.
+                  </.callout>
+                  <div class="mb-2">
+                    <span class="font-medium text-xs text-gray-700 dark:text-gray-300">
+                      Target
+                    </span>
+                    <div
+                      id="conformance-target"
+                      class="mt-1 px-2 py-1 text-sm rounded flex items-center justify-between gap-2 bg-blue-50 dark:bg-blue-900/30 text-blue-700 dark:text-blue-300"
+                      title="Conformance suites dial back to this instance's own listeners"
                     >
-                      The conformance runner is not bundled with this deployment.
-                    </.callout>
-                    <div class="mb-2">
-                      <span class="font-medium text-xs text-gray-700 dark:text-gray-300">
-                        Target
-                      </span>
-                      <div
-                        id="conformance-target"
-                        class="mt-1 px-2 py-1 text-sm rounded flex items-center justify-between gap-2 bg-blue-50 dark:bg-blue-900/30 text-blue-700 dark:text-blue-300"
-                        title="Conformance suites dial back to this instance's own listeners"
+                      <span class="truncate">local</span>
+                      <.icon name="hero-check" class="w-4 h-4 shrink-0" />
+                    </div>
+                  </div>
+                  <div class="flex items-center justify-between mb-2 text-xs">
+                    <span class="font-medium text-gray-700 dark:text-gray-300">Suites</span>
+                    <div class="flex gap-2">
+                      <button
+                        type="button"
+                        phx-click="select_all_conformance_suites"
+                        class="text-blue-600 dark:text-blue-400 hover:underline"
                       >
-                        <span class="truncate">local</span>
-                        <.icon name="hero-check" class="w-4 h-4 shrink-0" />
-                      </div>
-                    </div>
-                    <div class="flex items-center justify-between mb-2 text-xs">
-                      <span class="font-medium text-gray-700 dark:text-gray-300">Suites</span>
-                      <div class="flex gap-2">
-                        <button
-                          type="button"
-                          phx-click="select_all_conformance_suites"
-                          class="text-blue-600 dark:text-blue-400 hover:underline"
-                        >
-                          All
-                        </button>
-                        <button
-                          type="button"
-                          phx-click="deselect_all_conformance_suites"
-                          class="text-blue-600 dark:text-blue-400 hover:underline"
-                        >
-                          None
-                        </button>
-                      </div>
-                    </div>
-                    <div class="space-y-1 max-h-[280px] overflow-y-auto">
-                      <label
-                        :for={suite <- @conformance_suites}
-                        id={"conformance-suite-#{suite.id}"}
-                        title={
-                          if(suite.available?,
-                            do: suite.description,
-                            else: suite.unavailable_reason
-                          )
-                        }
-                        class={[
-                          "flex items-start gap-2 px-2 py-1 rounded text-sm",
-                          if(suite.available?,
-                            do: "hover:bg-gray-100 dark:hover:bg-gray-700 cursor-pointer",
-                            else: "cursor-not-allowed"
-                          )
-                        ]}
+                        All
+                      </button>
+                      <button
+                        type="button"
+                        phx-click="deselect_all_conformance_suites"
+                        class="text-blue-600 dark:text-blue-400 hover:underline"
                       >
-                        <input
-                          type="checkbox"
-                          checked={MapSet.member?(@selected_conformance_suites, suite.id)}
-                          disabled={not suite.available?}
-                          phx-click="toggle_conformance_suite"
-                          phx-value-suite={suite.id}
-                          class="mt-0.5 rounded border-gray-300 dark:border-gray-600"
-                        />
-                        <span class="min-w-0">
-                          <span class={[
-                            "block",
-                            if(suite.available?,
-                              do: "text-gray-800 dark:text-gray-200",
-                              else: "text-gray-600 dark:text-gray-300"
-                            )
-                          ]}>
-                            {suite.name}
-                          </span>
-                          <span class="block text-xs text-gray-500 dark:text-gray-300">
-                            {suite.target}
-                          </span>
-                          <span
-                            :if={not suite.available?}
-                            class="block text-xs text-amber-600 dark:text-amber-400"
-                          >
-                            {suite.unavailable_reason}
-                          </span>
-                        </span>
-                      </label>
+                        None
+                      </button>
                     </div>
-                    <button
-                      type="button"
-                      id="trigger-conformance-button"
-                      phx-click="trigger_conformance"
-                      disabled={
-                        not @runner_available? or not @conformance_runner_available? or
-                          @conformance_running? or
-                          MapSet.size(@selected_conformance_suites) == 0
+                  </div>
+                  <div class="space-y-1 max-h-[280px] overflow-y-auto">
+                    <label
+                      :for={suite <- @conformance_suites}
+                      id={"conformance-suite-#{suite.id}"}
+                      title={
+                        if(suite.available?,
+                          do: suite.description,
+                          else: suite.unavailable_reason
+                        )
                       }
                       class={[
-                        "mt-2 w-full h-[32px] text-sm rounded-md focus:outline-none focus:ring-2 focus:ring-purple-500 flex items-center justify-center",
-                        if(
-                          not @runner_available? or not @conformance_runner_available? or
-                            @conformance_running? or
-                            MapSet.size(@selected_conformance_suites) == 0,
-                          do:
-                            "bg-gray-300 dark:bg-gray-700 text-gray-500 dark:text-gray-300 cursor-not-allowed",
-                          else: "bg-purple-600 text-white hover:bg-purple-700"
+                        "flex items-start gap-2 px-2 py-1 rounded text-sm",
+                        if(suite.available?,
+                          do: "hover:bg-gray-100 dark:hover:bg-gray-700 cursor-pointer",
+                          else: "cursor-not-allowed"
                         )
                       ]}
                     >
-                      <.icon name="hero-play" class="w-4 h-4 mr-1" />
-                      {run_conformance_label(MapSet.size(@selected_conformance_suites))}
-                    </button>
+                      <input
+                        type="checkbox"
+                        checked={MapSet.member?(@selected_conformance_suites, suite.id)}
+                        disabled={not suite.available?}
+                        phx-click="toggle_conformance_suite"
+                        phx-value-suite={suite.id}
+                        class="mt-0.5 rounded border-gray-300 dark:border-gray-600"
+                      />
+                      <span class="min-w-0">
+                        <span class={[
+                          "block",
+                          if(suite.available?,
+                            do: "text-gray-800 dark:text-gray-200",
+                            else: "text-gray-600 dark:text-gray-300"
+                          )
+                        ]}>
+                          {suite.name}
+                        </span>
+                        <span class="block text-xs text-gray-500 dark:text-gray-300">
+                          {suite.target}
+                        </span>
+                        <span
+                          :if={not suite.available?}
+                          class="block text-xs text-amber-600 dark:text-amber-400"
+                        >
+                          {suite.unavailable_reason}
+                        </span>
+                      </span>
+                    </label>
                   </div>
+                  <button
+                    type="button"
+                    id="trigger-conformance-button"
+                    phx-click="trigger_conformance"
+                    disabled={
+                      not @runner_available? or not @conformance_runner_available? or
+                        @conformance_running? or
+                        MapSet.size(@selected_conformance_suites) == 0
+                    }
+                    class={[
+                      "mt-2 w-full h-[32px] text-sm rounded-md focus:outline-none focus:ring-2 focus:ring-purple-500 flex items-center justify-center",
+                      if(
+                        not @runner_available? or not @conformance_runner_available? or
+                          @conformance_running? or
+                          MapSet.size(@selected_conformance_suites) == 0,
+                        do:
+                          "bg-gray-300 dark:bg-gray-700 text-gray-500 dark:text-gray-300 cursor-not-allowed",
+                        else: "bg-purple-600 text-white hover:bg-purple-700"
+                      )
+                    ]}
+                  >
+                    <.icon name="hero-play" class="w-4 h-4 mr-1" />
+                    {run_conformance_label(MapSet.size(@selected_conformance_suites))}
+                  </button>
                 </div>
-              <% end %>
+              </.popover_panel>
             </div>
             <div :if={@active_tab == "download"} class="relative" data-palette-section="Actions">
               <button
@@ -3523,78 +3519,76 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
                 {if @download_running?, do: "Download Running...", else: "Run Download"}
                 <.icon name="hero-chevron-down" class="w-3 h-3 ml-1" />
               </button>
-              <%= if @show_download_selector do %>
-                <div
-                  id="download-selector"
-                  class="absolute right-0 top-full mt-1 z-50 bg-white dark:bg-[#18181B] border border-gray-200 dark:border-gray-700 rounded-lg shadow-lg"
-                  phx-click-away="close_download_selector"
-                >
-                  <div class="min-w-[300px] p-3">
-                    <.runner_unavailable_banner :if={not @runner_available?} />
-                    <.callout
-                      :if={@runner_available? and not @download_runner_available?}
-                      kind={:warning}
-                      size={:sm}
-                      class="mb-2"
-                    >
-                      The download suite is not bundled with this deployment.
-                    </.callout>
-                    <p class="mb-2 text-xs text-gray-500 dark:text-gray-300">
-                      Resolves a large Maven dependency tree twice — direct and through the
-                      proxy — and SHA-256 compares every artifact. Maven runs in a docker
-                      sidecar; traffic is attributed to the Load Test tenant.
-                    </p>
-                    <div class="mb-2">
-                      <span class="font-medium text-xs text-gray-700 dark:text-gray-300">
-                        Protocol
-                      </span>
-                      <div class="mt-1 flex gap-2">
-                        <.loading_pill
-                          :for={
-                            {value, label} <- [
-                              {"http1", "HTTP/1.1 (TLS)"},
-                              {"http2", "HTTP/2"},
-                              {"both", "Both"}
-                            ]
-                          }
-                          click="select_download_protocol"
-                          param="protocol"
-                          value={value}
-                          label={label}
-                          selected={@selected_download_protocol == value}
-                        />
-                      </div>
+              <.popover_panel
+                :if={@show_download_selector}
+                id="download-selector"
+                on_close="close_download_selector"
+              >
+                <div class="min-w-[300px] p-3">
+                  <.runner_unavailable_banner :if={not @runner_available?} />
+                  <.callout
+                    :if={@runner_available? and not @download_runner_available?}
+                    kind={:warning}
+                    size={:sm}
+                    class="mb-2"
+                  >
+                    The download suite is not bundled with this deployment.
+                  </.callout>
+                  <p class="mb-2 text-xs text-gray-500 dark:text-gray-300">
+                    Resolves a large Maven dependency tree twice — direct and through the
+                    proxy — and SHA-256 compares every artifact. Maven runs in a docker
+                    sidecar; traffic is attributed to the Load Test tenant.
+                  </p>
+                  <div class="mb-2">
+                    <span class="font-medium text-xs text-gray-700 dark:text-gray-300">
+                      Protocol
+                    </span>
+                    <div class="mt-1 flex gap-2">
+                      <.loading_pill
+                        :for={
+                          {value, label} <- [
+                            {"http1", "HTTP/1.1 (TLS)"},
+                            {"http2", "HTTP/2"},
+                            {"both", "Both"}
+                          ]
+                        }
+                        click="select_download_protocol"
+                        param="protocol"
+                        value={value}
+                        label={label}
+                        selected={@selected_download_protocol == value}
+                      />
                     </div>
-                    <p
-                      :if={@selected_download_protocol == "both"}
-                      class="mb-2 text-xs text-gray-500 dark:text-gray-300"
-                    >
-                      Both protocols run as two runs, one after the other.
-                    </p>
-                    <button
-                      type="button"
-                      id="trigger-download-button"
-                      phx-click="trigger_download"
-                      disabled={
-                        not @runner_available? or not @download_runner_available? or
-                          @download_running?
-                      }
-                      class={[
-                        "mt-2 w-full h-[32px] text-sm rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 flex items-center justify-center",
-                        if(
-                          not @runner_available? or not @download_runner_available? or
-                            @download_running?,
-                          do:
-                            "bg-gray-300 dark:bg-gray-700 text-gray-500 dark:text-gray-300 cursor-not-allowed",
-                          else: "bg-blue-600 text-white hover:bg-blue-700"
-                        )
-                      ]}
-                    >
-                      <.icon name="hero-play" class="w-4 h-4 mr-1" /> Run download verification
-                    </button>
                   </div>
+                  <p
+                    :if={@selected_download_protocol == "both"}
+                    class="mb-2 text-xs text-gray-500 dark:text-gray-300"
+                  >
+                    Both protocols run as two runs, one after the other.
+                  </p>
+                  <button
+                    type="button"
+                    id="trigger-download-button"
+                    phx-click="trigger_download"
+                    disabled={
+                      not @runner_available? or not @download_runner_available? or
+                        @download_running?
+                    }
+                    class={[
+                      "mt-2 w-full h-[32px] text-sm rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 flex items-center justify-center",
+                      if(
+                        not @runner_available? or not @download_runner_available? or
+                          @download_running?,
+                        do:
+                          "bg-gray-300 dark:bg-gray-700 text-gray-500 dark:text-gray-300 cursor-not-allowed",
+                        else: "bg-blue-600 text-white hover:bg-blue-700"
+                      )
+                    ]}
+                  >
+                    <.icon name="hero-play" class="w-4 h-4 mr-1" /> Run download verification
+                  </button>
                 </div>
-              <% end %>
+              </.popover_panel>
             </div>
             <div :if={@active_tab == "load"} class="relative" data-palette-section="Actions">
               <button
@@ -3614,251 +3608,250 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
                 {if @load_running?, do: "Load Running...", else: "Run Load"}
                 <.icon name="hero-chevron-down" class="w-3 h-3 ml-1" />
               </button>
-              <%= if @show_load_selector do %>
-                <div
-                  id="load-selector-panel"
-                  class="absolute right-0 top-full mt-1 z-50 w-[calc(100vw-2rem)] max-w-[44rem] max-h-[calc(100vh-10rem)] overflow-y-auto bg-white dark:bg-[#18181B] border border-gray-200 dark:border-gray-700 rounded-lg shadow-lg"
-                  phx-click-away="close_load_selector"
-                >
-                  <div class="p-3">
-                    <.runner_unavailable_banner :if={not @runner_available?} />
-                    <div class="grid grid-cols-1 md:grid-cols-2 gap-x-4">
-                      <%!-- Left: what to run against and which protocols. --%>
-                      <div id="load-selector-left" class="min-w-0">
-                        <.target_picker
-                          :if={@admin?}
-                          id="load-target-picker"
-                          label="Load test target"
-                          event="select_load_target"
-                          active_targets={@active_targets}
-                          selected_id={@selected_load_target_id}
-                        />
-                        <.load_preset_picker
-                          presets={@load_presets}
-                          selected={@selected_load_preset}
-                        />
-                        <div class="flex items-center justify-between mb-2 text-xs">
-                          <span class="font-medium text-gray-700 dark:text-gray-300">
-                            Protocols
-                            <span
-                              :if={@selected_load_preset}
-                              class="font-normal text-gray-500 dark:text-gray-400"
-                            >
-                              (optional)
-                            </span>
+              <.popover_panel
+                :if={@show_load_selector}
+                id="load-selector-panel"
+                on_close="close_load_selector"
+                class="w-[calc(100vw-2rem)] max-w-[44rem] max-h-[calc(100vh-10rem)] overflow-y-auto"
+              >
+                <div class="p-3">
+                  <.runner_unavailable_banner :if={not @runner_available?} />
+                  <div class="grid grid-cols-1 md:grid-cols-2 gap-x-4">
+                    <%!-- Left: what to run against and which protocols. --%>
+                    <div id="load-selector-left" class="min-w-0">
+                      <.target_picker
+                        :if={@admin?}
+                        id="load-target-picker"
+                        label="Load test target"
+                        event="select_load_target"
+                        active_targets={@active_targets}
+                        selected_id={@selected_load_target_id}
+                      />
+                      <.load_preset_picker
+                        presets={@load_presets}
+                        selected={@selected_load_preset}
+                      />
+                      <div class="flex items-center justify-between mb-2 text-xs">
+                        <span class="font-medium text-gray-700 dark:text-gray-300">
+                          Protocols
+                          <span
+                            :if={@selected_load_preset}
+                            class="font-normal text-gray-500 dark:text-gray-400"
+                          >
+                            (optional)
                           </span>
-                          <div class="flex gap-2">
-                            <button
-                              type="button"
-                              phx-click="select_all_load_protocols"
-                              class="text-blue-600 dark:text-blue-400 hover:underline"
+                        </span>
+                        <div class="flex gap-2">
+                          <button
+                            type="button"
+                            phx-click="select_all_load_protocols"
+                            class="text-blue-600 dark:text-blue-400 hover:underline"
+                          >
+                            All
+                          </button>
+                          <button
+                            type="button"
+                            phx-click="deselect_all_load_protocols"
+                            class="text-blue-600 dark:text-blue-400 hover:underline"
+                          >
+                            None
+                          </button>
+                        </div>
+                      </div>
+                      <div class="space-y-1 max-h-[160px] overflow-y-auto">
+                        <label
+                          :for={protocol <- @load_test_protocols}
+                          class="flex items-center gap-2 px-2 py-1 rounded hover:bg-gray-100 dark:hover:bg-gray-700 cursor-pointer text-sm"
+                        >
+                          <input
+                            type="checkbox"
+                            checked={MapSet.member?(@selected_load_protocols, protocol)}
+                            phx-click="toggle_load_protocol"
+                            phx-value-protocol={protocol}
+                            class="rounded border-gray-300 dark:border-gray-600"
+                          />
+                          <span class="text-gray-800 dark:text-gray-200">{protocol}</span>
+                        </label>
+                      </div>
+                    </div>
+                    <%!-- Right: pipeline axes and the load knobs. The first
+                           visible section drops its top rule. --%>
+                    <div
+                      id="load-selector-right"
+                      class="min-w-0 mt-2 pt-2 border-t border-gray-200 dark:border-gray-700 md:mt-0 md:pt-0 md:border-t-0 md:pl-4 md:border-l [&>*:first-child]:mt-0 [&>*:first-child]:pt-0 [&>*:first-child]:border-t-0"
+                    >
+                      <div
+                        :if={is_nil(@selected_load_preset)}
+                        id="load-pipeline-axes"
+                        class="mt-2 pt-2 border-t border-gray-200 dark:border-gray-700"
+                      >
+                        <span class="font-medium text-xs text-gray-700 dark:text-gray-300">
+                          Pipeline
+                          <span class="font-normal text-gray-500 dark:text-gray-400">(optional)</span>
+                        </span>
+                        <p class="text-xs text-gray-500 dark:text-gray-400 mt-0.5">
+                          Tick a profile to run the load through pipelines. Unticked doors
+                          default to forward, unticked modes to interpreted.
+                        </p>
+                        <div
+                          :for={
+                            {axis, prefix, label, values, selected} <- [
+                              {"doors", "door", "Door", @pipeline_doors, @selected_load_doors},
+                              {"pipeline_profiles", "profile", "Pipeline profile", @pipeline_profiles,
+                               @selected_load_profiles},
+                              {"modes", "mode", "Mode", @pipeline_modes, @selected_load_modes}
+                            ]
+                          }
+                          id={"load-pipeline-#{axis}"}
+                          class="mt-1.5"
+                        >
+                          <span class="block text-xs text-gray-600 dark:text-gray-400">{label}</span>
+                          <div class="flex flex-wrap gap-x-3 gap-y-1 mt-0.5">
+                            <label
+                              :for={value <- values}
+                              class="flex items-center gap-1.5 cursor-pointer text-sm"
                             >
-                              All
-                            </button>
-                            <button
-                              type="button"
-                              phx-click="deselect_all_load_protocols"
-                              class="text-blue-600 dark:text-blue-400 hover:underline"
-                            >
-                              None
-                            </button>
+                              <input
+                                type="checkbox"
+                                id={"load-#{prefix}-#{String.replace(value, ":", "-")}"}
+                                checked={MapSet.member?(selected, value)}
+                                phx-click="toggle_load_axis"
+                                phx-value-axis={axis}
+                                phx-value-option={value}
+                                class="rounded border-gray-300 dark:border-gray-600"
+                              />
+                              <span class="text-gray-800 dark:text-gray-200">{value}</span>
+                            </label>
                           </div>
                         </div>
-                        <div class="space-y-1 max-h-[160px] overflow-y-auto">
+                      </div>
+                      <div class="mt-2 pt-2 border-t border-gray-200 dark:border-gray-700">
+                        <span class="font-medium text-xs text-gray-700 dark:text-gray-300">
+                          Payload Size
+                        </span>
+                        <div class="flex gap-2 mt-1">
                           <label
-                            :for={protocol <- @load_test_protocols}
-                            class="flex items-center gap-2 px-2 py-1 rounded hover:bg-gray-100 dark:hover:bg-gray-700 cursor-pointer text-sm"
+                            :for={payload <- @valid_payloads}
+                            class="flex items-center gap-1.5 cursor-pointer text-sm"
                           >
                             <input
                               type="checkbox"
-                              checked={MapSet.member?(@selected_load_protocols, protocol)}
-                              phx-click="toggle_load_protocol"
-                              phx-value-protocol={protocol}
+                              checked={MapSet.member?(@selected_payloads, payload)}
+                              phx-click="toggle_load_payload"
+                              phx-value-payload={payload}
                               class="rounded border-gray-300 dark:border-gray-600"
                             />
-                            <span class="text-gray-800 dark:text-gray-200">{protocol}</span>
+                            <span class="text-gray-800 dark:text-gray-200">
+                              {String.capitalize(payload)}
+                            </span>
                           </label>
                         </div>
                       </div>
-                      <%!-- Right: pipeline axes and the load knobs. The first
-                           visible section drops its top rule. --%>
-                      <div
-                        id="load-selector-right"
-                        class="min-w-0 mt-2 pt-2 border-t border-gray-200 dark:border-gray-700 md:mt-0 md:pt-0 md:border-t-0 md:pl-4 md:border-l [&>*:first-child]:mt-0 [&>*:first-child]:pt-0 [&>*:first-child]:border-t-0"
-                      >
-                        <div
-                          :if={is_nil(@selected_load_preset)}
-                          id="load-pipeline-axes"
-                          class="mt-2 pt-2 border-t border-gray-200 dark:border-gray-700"
-                        >
-                          <span class="font-medium text-xs text-gray-700 dark:text-gray-300">
-                            Pipeline
-                            <span class="font-normal text-gray-500 dark:text-gray-400">(optional)</span>
-                          </span>
-                          <p class="text-xs text-gray-500 dark:text-gray-400 mt-0.5">
-                            Tick a profile to run the load through pipelines. Unticked doors
-                            default to forward, unticked modes to interpreted.
-                          </p>
-                          <div
-                            :for={
-                              {axis, prefix, label, values, selected} <- [
-                                {"doors", "door", "Door", @pipeline_doors, @selected_load_doors},
-                                {"pipeline_profiles", "profile", "Pipeline profile",
-                                 @pipeline_profiles, @selected_load_profiles},
-                                {"modes", "mode", "Mode", @pipeline_modes, @selected_load_modes}
-                              ]
-                            }
-                            id={"load-pipeline-#{axis}"}
-                            class="mt-1.5"
+                      <div class="mt-2 pt-2 border-t border-gray-200 dark:border-gray-700">
+                        <span class="font-medium text-xs text-gray-700 dark:text-gray-300">
+                          HTTP Methods
+                        </span>
+                        <div class="flex flex-wrap gap-x-2 gap-y-1 mt-1">
+                          <label
+                            :for={method <- @valid_methods}
+                            class="flex items-center gap-1.5 cursor-pointer text-sm"
                           >
-                            <span class="block text-xs text-gray-600 dark:text-gray-400">{label}</span>
-                            <div class="flex flex-wrap gap-x-3 gap-y-1 mt-0.5">
-                              <label
-                                :for={value <- values}
-                                class="flex items-center gap-1.5 cursor-pointer text-sm"
-                              >
-                                <input
-                                  type="checkbox"
-                                  id={"load-#{prefix}-#{String.replace(value, ":", "-")}"}
-                                  checked={MapSet.member?(selected, value)}
-                                  phx-click="toggle_load_axis"
-                                  phx-value-axis={axis}
-                                  phx-value-option={value}
-                                  class="rounded border-gray-300 dark:border-gray-600"
-                                />
-                                <span class="text-gray-800 dark:text-gray-200">{value}</span>
-                              </label>
-                            </div>
-                          </div>
-                        </div>
-                        <div class="mt-2 pt-2 border-t border-gray-200 dark:border-gray-700">
-                          <span class="font-medium text-xs text-gray-700 dark:text-gray-300">
-                            Payload Size
-                          </span>
-                          <div class="flex gap-2 mt-1">
-                            <label
-                              :for={payload <- @valid_payloads}
-                              class="flex items-center gap-1.5 cursor-pointer text-sm"
-                            >
-                              <input
-                                type="checkbox"
-                                checked={MapSet.member?(@selected_payloads, payload)}
-                                phx-click="toggle_load_payload"
-                                phx-value-payload={payload}
-                                class="rounded border-gray-300 dark:border-gray-600"
-                              />
-                              <span class="text-gray-800 dark:text-gray-200">
-                                {String.capitalize(payload)}
-                              </span>
-                            </label>
-                          </div>
-                        </div>
-                        <div class="mt-2 pt-2 border-t border-gray-200 dark:border-gray-700">
-                          <span class="font-medium text-xs text-gray-700 dark:text-gray-300">
-                            HTTP Methods
-                          </span>
-                          <div class="flex flex-wrap gap-x-2 gap-y-1 mt-1">
-                            <label
-                              :for={method <- @valid_methods}
-                              class="flex items-center gap-1.5 cursor-pointer text-sm"
-                            >
-                              <input
-                                type="checkbox"
-                                checked={MapSet.member?(@selected_methods, method)}
-                                phx-click="toggle_load_method"
-                                phx-value-method={method}
-                                class="rounded border-gray-300 dark:border-gray-600"
-                              />
-                              <span class="text-gray-800 dark:text-gray-200">
-                                {String.upcase(method)}
-                              </span>
-                            </label>
-                          </div>
-                        </div>
-                        <div class="mt-2 pt-2 border-t border-gray-200 dark:border-gray-700">
-                          <div class="flex items-center justify-between">
-                            <span class="font-medium text-xs text-gray-700 dark:text-gray-300">
-                              Warmup Rounds
-                            </span>
-                            <select
-                              phx-change="change_load_warmup"
-                              name="warmup"
-                              aria-label="Warmup rounds"
-                              class="rp-input-sm"
-                            >
-                              <option
-                                :for={w <- @warmup_options}
-                                value={w}
-                                selected={w == @selected_warmup}
-                              >
-                                {w}
-                              </option>
-                            </select>
-                          </div>
-                        </div>
-                        <div class="mt-2 pt-2 border-t border-gray-200 dark:border-gray-700">
-                          <div class="flex items-center justify-between">
-                            <span class="font-medium text-xs text-gray-700 dark:text-gray-300">
-                              Multiplier
-                            </span>
                             <input
-                              type="number"
-                              name="multiplier"
-                              value={@selected_multiplier}
-                              min="1"
-                              max="100"
-                              phx-change="change_load_multiplier"
-                              class="rp-input-sm w-16 text-right"
+                              type="checkbox"
+                              checked={MapSet.member?(@selected_methods, method)}
+                              phx-click="toggle_load_method"
+                              phx-value-method={method}
+                              class="rounded border-gray-300 dark:border-gray-600"
                             />
-                          </div>
+                            <span class="text-gray-800 dark:text-gray-200">
+                              {String.upcase(method)}
+                            </span>
+                          </label>
+                        </div>
+                      </div>
+                      <div class="mt-2 pt-2 border-t border-gray-200 dark:border-gray-700">
+                        <div class="flex items-center justify-between">
+                          <span class="font-medium text-xs text-gray-700 dark:text-gray-300">
+                            Warmup Rounds
+                          </span>
+                          <select
+                            phx-change="change_load_warmup"
+                            name="warmup"
+                            aria-label="Warmup rounds"
+                            class="rp-input-sm"
+                          >
+                            <option
+                              :for={w <- @warmup_options}
+                              value={w}
+                              selected={w == @selected_warmup}
+                            >
+                              {w}
+                            </option>
+                          </select>
+                        </div>
+                      </div>
+                      <div class="mt-2 pt-2 border-t border-gray-200 dark:border-gray-700">
+                        <div class="flex items-center justify-between">
+                          <span class="font-medium text-xs text-gray-700 dark:text-gray-300">
+                            Multiplier
+                          </span>
+                          <input
+                            type="number"
+                            name="multiplier"
+                            value={@selected_multiplier}
+                            min="1"
+                            max="100"
+                            phx-change="change_load_multiplier"
+                            class="rp-input-sm w-16 text-right"
+                          />
                         </div>
                       </div>
                     </div>
-                    <button
-                      type="button"
-                      id="trigger-load-button"
-                      phx-click="trigger_load"
-                      disabled={
+                  </div>
+                  <button
+                    type="button"
+                    id="trigger-load-button"
+                    phx-click="trigger_load"
+                    disabled={
+                      not @runner_available? or @load_running? or
+                        (MapSet.size(@selected_load_protocols) == 0 and
+                           is_nil(@selected_load_preset)) or
+                        MapSet.size(@selected_payloads) == 0 or
+                        MapSet.size(@selected_methods) == 0
+                    }
+                    class={[
+                      "mt-3 w-full h-[32px] text-sm rounded-md flex items-center justify-center",
+                      if(
                         not @runner_available? or @load_running? or
                           (MapSet.size(@selected_load_protocols) == 0 and
                              is_nil(@selected_load_preset)) or
                           MapSet.size(@selected_payloads) == 0 or
-                          MapSet.size(@selected_methods) == 0
-                      }
-                      class={[
-                        "mt-3 w-full h-[32px] text-sm rounded-md flex items-center justify-center",
-                        if(
-                          not @runner_available? or @load_running? or
-                            (MapSet.size(@selected_load_protocols) == 0 and
-                               is_nil(@selected_load_preset)) or
-                            MapSet.size(@selected_payloads) == 0 or
-                            MapSet.size(@selected_methods) == 0,
-                          do:
-                            "bg-gray-300 dark:bg-gray-700 text-gray-500 dark:text-gray-300 cursor-not-allowed",
-                          else: "bg-green-700 text-white hover:bg-green-800"
-                        )
-                      ]}
-                    >
-                      <.icon name="hero-play" class="w-4 h-4 mr-1" />
-                      <%= if @selected_load_preset do %>
-                        Run Preset
-                      <% else %>
-                        {run_tests_label(
-                          load_run_count(
-                            @selected_load_protocols,
-                            @selected_payloads,
-                            load_axes_params(
-                              @selected_load_doors,
-                              @selected_load_profiles,
-                              @selected_load_modes
-                            )
+                          MapSet.size(@selected_methods) == 0,
+                        do:
+                          "bg-gray-300 dark:bg-gray-700 text-gray-500 dark:text-gray-300 cursor-not-allowed",
+                        else: "bg-green-700 text-white hover:bg-green-800"
+                      )
+                    ]}
+                  >
+                    <.icon name="hero-play" class="w-4 h-4 mr-1" />
+                    <%= if @selected_load_preset do %>
+                      Run Preset
+                    <% else %>
+                      {run_tests_label(
+                        load_run_count(
+                          @selected_load_protocols,
+                          @selected_payloads,
+                          load_axes_params(
+                            @selected_load_doors,
+                            @selected_load_profiles,
+                            @selected_load_modes
                           )
-                        )}
-                      <% end %>
-                    </button>
-                  </div>
+                        )
+                      )}
+                    <% end %>
+                  </button>
                 </div>
-              <% end %>
+              </.popover_panel>
             </div>
           </:action>
         </.reactive_filter_panel>

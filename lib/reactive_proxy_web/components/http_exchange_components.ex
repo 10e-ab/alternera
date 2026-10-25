@@ -40,6 +40,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
   import ReactiveProxyWeb.Components.Disclosure, only: [disclosure_chevron: 1]
   import ReactiveProxyWeb.Components.Badge, only: [badge: 1]
   import ReactiveProxyWeb.Components.CopyButton, only: [copy_button: 1]
+  import ReactiveProxyWeb.Components.ActionsMenu, only: [actions_menu: 1]
   # Import details view components
   import ReactiveProxyWeb.Components.ReactiveDetailsView
   # Import expandable table component
@@ -127,252 +128,225 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
       |> assign(:passthrough_domain, domain)
 
     ~H"""
-    <div
+    <.actions_menu
       id={"actions_dropdown_#{@id_prefix}_#{@exchange.id}"}
-      phx-hook="ActionsDropdown"
-      phx-click-away={JS.add_class("hidden", to: {:inner, "[data-actions-menu]"})}
-      class="relative actions-dropdown"
-      data-palette-section="Actions"
-      data-palette-scope={display_url(@exchange.url)}
-      data-no-expand="true"
+      palette_scope={display_url(@exchange.url)}
+      width="w-80"
     >
-      <button
-        type="button"
-        data-actions-trigger
-        aria-haspopup="true"
-        aria-expanded="false"
-        class="rp-btn rp-btn-secondary rp-btn-sm"
-        data-no-expand="true"
-      >
-        <.icon name="hero-ellipsis-vertical" class="w-4 h-4" />
-        <span class="ml-1">Actions</span>
-      </button>
-
-      <div
-        data-actions-menu
-        class="hidden absolute right-0 mt-2 w-80 rounded-md shadow-lg bg-white dark:bg-gray-800 ring-1 ring-black ring-opacity-5 divide-y divide-gray-100 dark:divide-gray-700 z-50"
-      >
-        <%!-- The create items carry no id of their own: this renders inside
+      <%!-- The create items carry no id of their own: this renders inside
               stream rows, where every dynamic is sent again per row. They are
               addressed through the dropdown's id and their phx-click. --%>
-        <div class="py-1">
-          <button
-            :if={@show_replay && @can_create_test && replayable_exchange?(@exchange)}
-            type="button"
-            phx-click="replay_exchange"
-            phx-value-request_id={@exchange.id}
-            phx-target={@target}
-            class="rp-menu-item"
-          >
-            <.icon
-              name="hero-arrow-path-rounded-square"
-              class="w-4 h-4 mr-2 text-blue-600 dark:text-blue-400"
-            />
-            <span>Replay</span>
-          </button>
+      <:group>
+        <button
+          :if={@show_replay && @can_create_test && replayable_exchange?(@exchange)}
+          type="button"
+          phx-click="replay_exchange"
+          phx-value-request_id={@exchange.id}
+          phx-target={@target}
+          class="rp-menu-item"
+        >
+          <.icon
+            name="hero-arrow-path-rounded-square"
+            class="w-4 h-4 mr-2 text-blue-600 dark:text-blue-400"
+          />
+          <span>Replay</span>
+        </button>
 
-          <%!-- A 1xx (a WebSocket handshake's 101) is no answer a mock can
+        <%!-- A 1xx (a WebSocket handshake's 101) is no answer a mock can
                 serve (`TestFromExchange.mockable_status?/1`). --%>
-          <button
-            :if={@can_create_test && TestFromExchange.mockable_status?(@exchange)}
-            type="button"
-            phx-click="create_mock"
-            phx-value-request_id={@exchange.id}
-            phx-target={@target}
-            class="rp-menu-item"
-          >
-            <.icon name="hero-beaker" class="w-4 h-4 mr-2 text-green-600 dark:text-green-400" />
-            <span>Create Mock</span>
-          </button>
+        <button
+          :if={@can_create_test && TestFromExchange.mockable_status?(@exchange)}
+          type="button"
+          phx-click="create_mock"
+          phx-value-request_id={@exchange.id}
+          phx-target={@target}
+          class="rp-menu-item"
+        >
+          <.icon name="hero-beaker" class="w-4 h-4 mr-2 text-green-600 dark:text-green-400" />
+          <span>Create Mock</span>
+        </button>
 
-          <button
-            :if={@can_create_test && Map.get(@exchange, :status_code)}
-            type="button"
-            phx-click="create_assertion"
-            phx-value-request_id={@exchange.id}
-            phx-target={@target}
-            class="rp-menu-item"
-          >
-            <.icon
-              name="hero-clipboard-document-check"
-              class="w-4 h-4 mr-2 text-blue-600 dark:text-blue-400"
-            />
-            <span>Create Spy</span>
-          </button>
+        <button
+          :if={@can_create_test && Map.get(@exchange, :status_code)}
+          type="button"
+          phx-click="create_assertion"
+          phx-value-request_id={@exchange.id}
+          phx-target={@target}
+          class="rp-menu-item"
+        >
+          <.icon
+            name="hero-clipboard-document-check"
+            class="w-4 h-4 mr-2 text-blue-600 dark:text-blue-400"
+          />
+          <span>Create Spy</span>
+        </button>
 
-          <button
-            :if={@can_create_test && @probes_enabled && Map.get(@exchange, :status_code)}
-            type="button"
-            phx-click="create_probe"
-            phx-value-request_id={@exchange.id}
-            phx-target={@target}
-            class="rp-menu-item"
-          >
-            <.icon name="hero-play" class="w-4 h-4 mr-2 text-orange-600 dark:text-orange-400" />
-            <span>Create Probe</span>
-          </button>
+        <button
+          :if={@can_create_test && @probes_enabled && Map.get(@exchange, :status_code)}
+          type="button"
+          phx-click="create_probe"
+          phx-value-request_id={@exchange.id}
+          phx-target={@target}
+          class="rp-menu-item"
+        >
+          <.icon name="hero-play" class="w-4 h-4 mr-2 text-orange-600 dark:text-orange-400" />
+          <span>Create Probe</span>
+        </button>
 
-          <%!-- A pipeline acts on the request, so an exchange without a
+        <%!-- A pipeline acts on the request, so an exchange without a
                 response is as good a source as a completed one. --%>
-          <button
-            :if={@can_create_pipeline && Map.get(@exchange, :url)}
-            type="button"
-            phx-click="create_pipeline"
-            phx-value-request_id={@exchange.id}
-            phx-target={@target}
-            class="rp-menu-item"
-          >
-            <.icon name="hero-share" class="w-4 h-4 mr-2 text-purple-600 dark:text-purple-400" />
-            <span>Create Pipeline</span>
-          </button>
-        </div>
+        <button
+          :if={@can_create_pipeline && Map.get(@exchange, :url)}
+          type="button"
+          phx-click="create_pipeline"
+          phx-value-request_id={@exchange.id}
+          phx-target={@target}
+          class="rp-menu-item"
+        >
+          <.icon name="hero-share" class="w-4 h-4 mr-2 text-purple-600 dark:text-purple-400" />
+          <span>Create Pipeline</span>
+        </button>
+      </:group>
 
-        <%!-- Both modes name the item after what it does to the host,
+      <%!-- Both modes name the item after what it does to the host,
               passthrough, and show the entry it acts on: "host" and
               "domain" alone left the operator guessing which was which. --%>
-        <div
-          :if={@show_ignore_buttons && @recording_mode == :record_all && @passthrough_host}
-          class="py-1"
+      <:group :if={@show_ignore_buttons && @recording_mode == :record_all && @passthrough_host}>
+        <button
+          type="button"
+          phx-click="add_host_to_ignore"
+          phx-value-url={display_url(@exchange.url)}
+          phx-target={@target}
+          class="rp-menu-item"
+          data-confirm={"Pass #{@passthrough_host} through? Its requests will be tunnelled without interception or recording. Other hosts of the same domain are not affected. The entry goes to Passthrough Hosts in the tenant settings."}
         >
-          <button
-            type="button"
-            phx-click="add_host_to_ignore"
-            phx-value-url={display_url(@exchange.url)}
-            phx-target={@target}
-            class="rp-menu-item"
-            data-confirm={"Pass #{@passthrough_host} through? Its requests will be tunnelled without interception or recording. Other hosts of the same domain are not affected. The entry goes to Passthrough Hosts in the tenant settings."}
-          >
-            <.icon
-              name="hero-eye-slash"
-              class="w-4 h-4 mr-2 shrink-0 text-indigo-600 dark:text-indigo-400"
-            />
-            <span class="min-w-0 break-all">
-              Passthrough <span class="font-mono text-xs">{@passthrough_host}</span>
-            </span>
-          </button>
+          <.icon
+            name="hero-eye-slash"
+            class="w-4 h-4 mr-2 shrink-0 text-indigo-600 dark:text-indigo-400"
+          />
+          <span class="min-w-0 break-all">
+            Passthrough <span class="font-mono text-xs">{@passthrough_host}</span>
+          </span>
+        </button>
 
-          <button
-            :if={@passthrough_domain}
-            type="button"
-            phx-click="ignore_domain"
-            phx-value-url={display_url(@exchange.url)}
-            phx-target={@target}
-            class="rp-menu-item"
-            data-confirm={"Pass #{@passthrough_domain} and every host below it through? Their requests will be tunnelled without interception or recording. Passthrough Hosts in the tenant settings gains #{@passthrough_domain} and *.#{@passthrough_domain}."}
-          >
-            <.icon
-              name="hero-globe-alt"
-              class="w-4 h-4 mr-2 shrink-0 text-purple-600 dark:text-purple-400"
-            />
-            <span class="min-w-0 break-all">
-              Passthrough <span class="font-mono text-xs">*.{@passthrough_domain}</span>
-              <span class="block text-xs text-gray-500 dark:text-gray-400">
-                and {@passthrough_domain} itself
-              </span>
-            </span>
-          </button>
-        </div>
-
-        <div
-          :if={@show_ignore_buttons && @recording_mode == :record_selected && @passthrough_host}
-          class="py-1"
+        <button
+          :if={@passthrough_domain}
+          type="button"
+          phx-click="ignore_domain"
+          phx-value-url={display_url(@exchange.url)}
+          phx-target={@target}
+          class="rp-menu-item"
+          data-confirm={"Pass #{@passthrough_domain} and every host below it through? Their requests will be tunnelled without interception or recording. Passthrough Hosts in the tenant settings gains #{@passthrough_domain} and *.#{@passthrough_domain}."}
         >
-          <button
-            type="button"
-            phx-click="stop_recording_host"
-            phx-value-url={display_url(@exchange.url)}
-            phx-target={@target}
-            class="rp-menu-item"
-            data-confirm={"Pass #{@passthrough_host} through? Every Recorded Hosts entry that matches it is removed, a *.domain entry above it included, so its requests will be tunnelled without recording."}
-          >
-            <.icon name="hero-stop" class="w-4 h-4 mr-2 shrink-0 text-red-600 dark:text-red-400" />
-            <span class="min-w-0 break-all">
-              Passthrough <span class="font-mono text-xs">{@passthrough_host}</span>
+          <.icon
+            name="hero-globe-alt"
+            class="w-4 h-4 mr-2 shrink-0 text-purple-600 dark:text-purple-400"
+          />
+          <span class="min-w-0 break-all">
+            Passthrough <span class="font-mono text-xs">*.{@passthrough_domain}</span>
+            <span class="block text-xs text-gray-500 dark:text-gray-400">
+              and {@passthrough_domain} itself
             </span>
-          </button>
+          </span>
+        </button>
+      </:group>
 
-          <button
-            :if={@passthrough_domain}
-            type="button"
-            phx-click="stop_recording_domain"
-            phx-value-url={display_url(@exchange.url)}
-            phx-target={@target}
-            class="rp-menu-item"
-            data-confirm={"Pass #{@passthrough_domain} and every host below it through? Its Recorded Hosts entries are removed (#{@passthrough_domain}, *.#{@passthrough_domain} and hosts below it), so their requests will be tunnelled without recording."}
-          >
-            <.icon
-              name="hero-stop-circle"
-              class="w-4 h-4 mr-2 shrink-0 text-red-600 dark:text-red-400"
-            />
-            <span class="min-w-0 break-all">
-              Passthrough <span class="font-mono text-xs">*.{@passthrough_domain}</span>
-              <span class="block text-xs text-gray-500 dark:text-gray-400">
-                and {@passthrough_domain} itself
-              </span>
+      <:group :if={@show_ignore_buttons && @recording_mode == :record_selected && @passthrough_host}>
+        <button
+          type="button"
+          phx-click="stop_recording_host"
+          phx-value-url={display_url(@exchange.url)}
+          phx-target={@target}
+          class="rp-menu-item"
+          data-confirm={"Pass #{@passthrough_host} through? Every Recorded Hosts entry that matches it is removed, a *.domain entry above it included, so its requests will be tunnelled without recording."}
+        >
+          <.icon name="hero-stop" class="w-4 h-4 mr-2 shrink-0 text-red-600 dark:text-red-400" />
+          <span class="min-w-0 break-all">
+            Passthrough <span class="font-mono text-xs">{@passthrough_host}</span>
+          </span>
+        </button>
+
+        <button
+          :if={@passthrough_domain}
+          type="button"
+          phx-click="stop_recording_domain"
+          phx-value-url={display_url(@exchange.url)}
+          phx-target={@target}
+          class="rp-menu-item"
+          data-confirm={"Pass #{@passthrough_domain} and every host below it through? Its Recorded Hosts entries are removed (#{@passthrough_domain}, *.#{@passthrough_domain} and hosts below it), so their requests will be tunnelled without recording."}
+        >
+          <.icon
+            name="hero-stop-circle"
+            class="w-4 h-4 mr-2 shrink-0 text-red-600 dark:text-red-400"
+          />
+          <span class="min-w-0 break-all">
+            Passthrough <span class="font-mono text-xs">*.{@passthrough_domain}</span>
+            <span class="block text-xs text-gray-500 dark:text-gray-400">
+              and {@passthrough_domain} itself
             </span>
-          </button>
-        </div>
+          </span>
+        </button>
+      </:group>
 
-        <%!-- Named after the entries they write, as the passthrough items
+      <%!-- Named after the entries they write, as the passthrough items
               are: "(Host)" and "(Domain)" did not say which host. --%>
-        <div :if={@show_file_storage_buttons && @passthrough_host} class="py-1">
-          <button
-            type="button"
-            phx-click="add_host_to_file_storage"
-            phx-value-url={display_url(@exchange.url)}
-            phx-target={@target}
-            class="rp-menu-item"
-            data-confirm={"Store large payloads from #{@passthrough_host} in files? Bodies over the size limit from this host only will be saved to files instead of being truncated."}
-          >
-            <.icon
-              name="hero-document-arrow-down"
-              class="w-4 h-4 mr-2 shrink-0 text-teal-600 dark:text-teal-400"
-            />
-            <span class="min-w-0 break-all">
-              Store large payloads <span class="font-mono text-xs">{@passthrough_host}</span>
-            </span>
-          </button>
+      <:group :if={@show_file_storage_buttons && @passthrough_host}>
+        <button
+          type="button"
+          phx-click="add_host_to_file_storage"
+          phx-value-url={display_url(@exchange.url)}
+          phx-target={@target}
+          class="rp-menu-item"
+          data-confirm={"Store large payloads from #{@passthrough_host} in files? Bodies over the size limit from this host only will be saved to files instead of being truncated."}
+        >
+          <.icon
+            name="hero-document-arrow-down"
+            class="w-4 h-4 mr-2 shrink-0 text-teal-600 dark:text-teal-400"
+          />
+          <span class="min-w-0 break-all">
+            Store large payloads <span class="font-mono text-xs">{@passthrough_host}</span>
+          </span>
+        </button>
 
-          <button
-            :if={@passthrough_domain}
-            type="button"
-            phx-click="add_domain_to_file_storage"
-            phx-value-url={display_url(@exchange.url)}
-            phx-target={@target}
-            class="rp-menu-item"
-            data-confirm={"Store large payloads from #{@passthrough_domain} and every host below it in files? Bodies over the size limit will be saved to files instead of being truncated. The file-storage domains gain #{@passthrough_domain} and *.#{@passthrough_domain}."}
-          >
-            <.icon
-              name="hero-document-arrow-down"
-              class="w-4 h-4 mr-2 shrink-0 text-cyan-600 dark:text-cyan-400"
-            />
-            <span class="min-w-0 break-all">
-              Store large payloads <span class="font-mono text-xs">*.{@passthrough_domain}</span>
-              <span class="block text-xs text-gray-500 dark:text-gray-400">
-                and {@passthrough_domain} itself
-              </span>
+        <button
+          :if={@passthrough_domain}
+          type="button"
+          phx-click="add_domain_to_file_storage"
+          phx-value-url={display_url(@exchange.url)}
+          phx-target={@target}
+          class="rp-menu-item"
+          data-confirm={"Store large payloads from #{@passthrough_domain} and every host below it in files? Bodies over the size limit will be saved to files instead of being truncated. The file-storage domains gain #{@passthrough_domain} and *.#{@passthrough_domain}."}
+        >
+          <.icon
+            name="hero-document-arrow-down"
+            class="w-4 h-4 mr-2 shrink-0 text-cyan-600 dark:text-cyan-400"
+          />
+          <span class="min-w-0 break-all">
+            Store large payloads <span class="font-mono text-xs">*.{@passthrough_domain}</span>
+            <span class="block text-xs text-gray-500 dark:text-gray-400">
+              and {@passthrough_domain} itself
             </span>
-          </button>
-        </div>
+          </span>
+        </button>
+      </:group>
 
-        <%!-- This group once also offered "Skip SSL for Host"/"Skip SSL for Domain".
+      <%!-- This group once also offered "Skip SSL for Host"/"Skip SSL for Domain".
         They are gone: skipping TLS verification from an exchange that *succeeded*
         has nothing to remediate, and the SSL errors tab already offers per-host
         skip where a verification actually failed. --%>
-        <div :if={@show_extract_cert_button} class="py-1">
-          <button
-            type="button"
-            phx-click="extract_cert_from_exchange"
-            phx-value-exchange_id={@exchange.id}
-            phx-target={@target}
-            class="rp-menu-item"
-          >
-            <.icon name="hero-shield-check" class="w-4 h-4 mr-2 text-green-600 dark:text-green-400" />
-            <span>Extract cert from host</span>
-          </button>
-        </div>
-      </div>
-    </div>
+      <:group :if={@show_extract_cert_button}>
+        <button
+          type="button"
+          phx-click="extract_cert_from_exchange"
+          phx-value-exchange_id={@exchange.id}
+          phx-target={@target}
+          class="rp-menu-item"
+        >
+          <.icon name="hero-shield-check" class="w-4 h-4 mr-2 text-green-600 dark:text-green-400" />
+          <span>Extract cert from host</span>
+        </button>
+      </:group>
+    </.actions_menu>
     """
   end
 

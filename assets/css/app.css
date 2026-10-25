@@ -154,6 +154,29 @@
     @apply w-full text-left px-4 py-2 text-sm text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 flex items-center;
   }
 
+  /* A destructive item (Delete): red text on the same row. After .rp-menu-item
+   * so its colour wins, both being in this layer. */
+  .rp-menu-item-danger {
+    @apply text-red-600 dark:text-red-400;
+  }
+
+  /* The panel <.actions_menu> opens (components/actions_menu.ex). A class
+   * rather than a utility string because the menu renders in the monitor's
+   * stream rows, where every static is re-sent per row. Positioned under the
+   * trigger's right edge; with data-actions-fixed the `fixed` utility beside
+   * it wins and the hook sets top/left. The copies this replaced also said
+   * `ring-opacity-5`, which Tailwind 4 no longer has; it did nothing there,
+   * so the ring was always solid black and still is. */
+  .rp-menu-panel {
+    @apply absolute right-0 mt-2 z-50 rounded-md shadow-lg bg-white dark:bg-gray-800 ring-1 ring-black divide-y divide-gray-100 dark:divide-gray-700;
+  }
+
+  /* The panel a server-toggled popover opens under its button
+   * (<.popover_panel>, the Observatory's Run selectors). */
+  .rp-popover {
+    @apply absolute right-0 top-full mt-1 z-50 bg-white dark:bg-[#18181B] border border-gray-200 dark:border-gray-700 rounded-lg shadow-lg;
+  }
+
   /* Text inputs, selects and textareas: one look, light and dark, with a
    * blue focus ring. About 350 controls used to write out their own copy of
    * this, in six variants and two focus colours. In the components layer, so
