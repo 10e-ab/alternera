@@ -81,13 +81,9 @@
           phx-target={@myself}
           phx-value-subtab="inbound"
           class={[
-            "px-4 font-medium text-sm transition-colors border-b-2 -mb-px flex items-center gap-1.5",
+            "rp-tab px-4 -mb-px flex items-center gap-1.5",
             if(@filters_collapsed, do: "py-1", else: "py-3"),
-            if(@subtab == "inbound",
-              do: "border-blue-500 text-blue-600 dark:text-blue-400",
-              else:
-                "border-transparent text-gray-600 dark:text-gray-300 hover:text-gray-900 dark:hover:text-gray-300 hover:border-gray-300 dark:hover:border-gray-600"
-            )
+            @subtab == "inbound" && "rp-tab-active"
           ]}
         >
           <%!-- Icon cross-fades into a spinner while the subtab switch is in
@@ -108,13 +104,9 @@
           phx-target={@myself}
           phx-value-subtab="outbound"
           class={[
-            "px-4 font-medium text-sm transition-colors border-b-2 -mb-px flex items-center gap-1.5",
+            "rp-tab px-4 -mb-px flex items-center gap-1.5",
             if(@filters_collapsed, do: "py-1", else: "py-3"),
-            if(@subtab == "outbound",
-              do: "border-blue-500 text-blue-600 dark:text-blue-400",
-              else:
-                "border-transparent text-gray-600 dark:text-gray-300 hover:text-gray-900 dark:hover:text-gray-300 hover:border-gray-300 dark:hover:border-gray-600"
-            )
+            @subtab == "outbound" && "rp-tab-active"
           ]}
         >
           <span class="relative inline-flex w-4 h-4 shrink-0">

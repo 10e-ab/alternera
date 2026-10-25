@@ -373,6 +373,12 @@ defmodule ReactiveProxyWeb.ReactiveCoreComponents do
   attr :on_change, :string, required: true, doc: "phx-click event name for tab changes"
   attr :class, :string, default: nil, doc: "additional CSS classes for the container"
   attr :id, :string, default: "tabs", doc: "unique id for the tabs container"
+  attr :target, :any, default: nil, doc: "phx-target for `on_change`, in a LiveComponent"
+
+  attr :size, :string,
+    default: "md",
+    values: ~w(md sm),
+    doc: "`sm` is a compact sub-tab bar inside a panel: small text, tight tabs, no bottom margin"
 
   attr :nav_label, :string,
     default: "Tabs",
@@ -390,22 +396,30 @@ defmodule ReactiveProxyWeb.ReactiveCoreComponents do
     # with the overflow menu. Plain maps, not the slot entries: see
     # `reactive_simple_table/1`.
     assigns =
-      assign(
-        assigns,
+      assigns
+      |> assign(
         :tab_states,
         Enum.map(assigns.tab, &%{id: &1.id, label: &1.label, active?: &1.id == assigns.active})
       )
+      |> assign(:tab_class, if(assigns.size == "sm", do: "rp-tab-sm px-3", else: "px-1"))
 
     ~H"""
     <div
       id={@id}
       phx-hook="OverflowTabs"
-      class={["relative border-b border-gray-200 dark:border-gray-700 mb-6", @class]}
+      class={[
+        "relative border-b border-gray-200 dark:border-gray-700",
+        @size == "md" && "mb-6",
+        @class
+      ]}
     >
       <nav
         data-tabs-nav
         aria-label={@nav_label}
-        class="-mb-px flex items-center gap-x-3 sm:gap-x-6"
+        class={[
+          "-mb-px flex items-center",
+          if(@size == "sm", do: "gap-x-0.5", else: "gap-x-3 sm:gap-x-6")
+        ]}
       >
         <%!-- All tabs (JS will hide overflow ones) --%>
         <%!-- While the switch round-trip is in flight (>200ms), a spinner
@@ -416,11 +430,11 @@ defmodule ReactiveProxyWeb.ReactiveCoreComponents do
           data-tab-item
           phx-click={@on_change}
           phx-value-tab={tab.id}
+          phx-target={@target}
           class={[
-            "whitespace-nowrap py-2 px-1 border-b-2 font-medium text-sm relative phx-click-loading:cursor-wait",
-            tab.active? && "border-blue-500 text-blue-600 dark:text-blue-400",
-            !tab.active? &&
-              "border-transparent text-gray-500 hover:text-gray-700 hover:border-gray-300 dark:text-gray-300 dark:hover:text-gray-300"
+            "rp-tab relative py-2 phx-click-loading:cursor-wait",
+            @tab_class,
+            tab.active? && "rp-tab-active"
           ]}
         >
           <.icon name="hero-arrow-path" class="delayed-spinner-inline animate-spin" />
@@ -432,7 +446,7 @@ defmodule ReactiveProxyWeb.ReactiveCoreComponents do
           <button
             type="button"
             phx-click={JS.toggle_class("hidden", to: "##{@id}-dropdown")}
-            class="whitespace-nowrap py-2 px-1 border-b-2 font-medium text-sm inline-flex items-center gap-1 border-transparent text-gray-500 hover:text-gray-700 hover:border-gray-300 dark:text-gray-300 dark:hover:text-gray-300"
+            class={["rp-tab py-2 inline-flex items-center gap-1", @tab_class]}
           >
             <span data-more-label class="hidden sm:inline">More</span>
             <.icon name="hero-chevron-down" class="w-4 h-4" />
@@ -448,7 +462,7 @@ defmodule ReactiveProxyWeb.ReactiveCoreComponents do
               data-menu-tab-item
               phx-click={
                 JS.add_class("hidden", to: "##{@id}-dropdown")
-                |> JS.push(@on_change, value: %{tab: tab.id})
+                |> JS.push(@on_change, tab_push_opts(tab.id, @target))
               }
               class={[
                 "hidden w-full text-left px-4 py-2 text-sm hover:bg-gray-100 dark:hover:bg-gray-700 phx-click-loading:cursor-wait",
@@ -467,6 +481,9 @@ defmodule ReactiveProxyWeb.ReactiveCoreComponents do
     </div>
     """
   end
+
+  defp tab_push_opts(tab_id, nil), do: [value: %{tab: tab_id}]
+  defp tab_push_opts(tab_id, target), do: [value: %{tab: tab_id}, target: target]
 
   @doc """
   Renders a simple data table with consistent styling and optional empty state.

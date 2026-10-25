@@ -44,7 +44,7 @@ defmodule ReactiveProxyWeb.Settings.CertificatesTab do
   end
 
   @impl true
-  def handle_event("select_proxy_tool", %{"tool" => tool}, socket) do
+  def handle_event("select_proxy_tool", %{"tab" => tool}, socket) do
     {:noreply, assign(socket, :proxy_tool, tool)}
   end
 

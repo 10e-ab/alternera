@@ -27,7 +27,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsSubtabsCollapsedTest do
 
     view |> element("button[phx-value-subtab='outbound']") |> render_click()
     assert_patch(view)
-    assert has_element?(view, "button[phx-value-subtab='outbound'].border-blue-500")
+    assert has_element?(view, "button[phx-value-subtab='outbound'].rp-tab-active")
   end
 
   test "sub-tab buttons render with the filter panel expanded too", %{conn: conn} do
