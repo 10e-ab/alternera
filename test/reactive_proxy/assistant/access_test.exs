@@ -85,6 +85,7 @@ defmodule ReactiveProxy.Assistant.AccessTest do
     } do
       assert Access.offered?(viewer, tenant.id)
       refute Access.offered?(create_user(%{}), tenant.id)
+      assert Access.member_backends(tenant.id) == ["claude_code"]
     end
 
     test "tenant admins only", %{tenant: tenant, admin: admin, owner: owner, viewer: viewer} do
@@ -226,6 +227,11 @@ defmodule ReactiveProxy.Assistant.AccessTest do
       end
 
       assert :ok = TenantConfig.check_base_url("http://127.0.0.1:11434/v1")
+      # Only IPv4 is dialed, so an IPv6 address is refused up front.
+      assert {:error, {:base_url, :ipv6}} =
+               TenantConfig.check_base_url("http://[fd00::5]:11434/v1")
+
+      assert {:error, {:base_url, :ipv6}} = TenantConfig.check_base_url("http://[::1]/v1")
       assert {:error, {:base_url, :invalid}} = TenantConfig.check_base_url("not a url")
       assert :ok = TenantConfig.check_base_url("")
     end

@@ -304,18 +304,37 @@ defmodule ReactiveProxyWeb.Components.AssistantSidebar do
       case reason do
         :not_available -> "The assistant is not available right now."
         :not_allowed -> "This tenant does not let you use the assistant."
+        {:switch_tenant, reason} -> switch_refused_text(reason)
         _ -> "The message could not be sent. See the server log for details."
       end
 
     assign(socket, :notice, {:error, text})
   end
 
-  defp ensure_conversation(%{assigns: %{conversation: nil}} = socket, page_context) do
+  # The conversation could not follow the page into its tenant.
+  defp switch_refused_text(:not_allowed),
+    do:
+      "The tenant this page is about does not let you use the assistant. " <>
+        "Go back to a tenant that does, or ask its tenant admin."
+
+  defp switch_refused_text({:backend_unusable, backend, _problem}),
+    do:
+      "This conversation runs on #{Backends.label(backend)}, which the tenant this page is " <>
+        "about does not offer you. Start a new conversation here, or go back to its tenant."
+
+  defp switch_refused_text(_reason),
+    do: "The conversation could not move to this page's tenant. See the server log for details."
+
+  # A new conversation starts in the tab's tenant: the one the sidebar was
+  # offered in and whose backend and models the heading shows
+  # (`assign_backend/1`). A page about another tenant (the tenant page names
+  # the one it administers) then moves it there through `ensure_tenant/2`,
+  # which the server refuses when that tenant does not let the user in.
+  defp ensure_conversation(%{assigns: %{conversation: nil}} = socket, _page_context) do
     user = socket.assigns.current_user
-    tenant_id = page_context.tenant_id || user.current_tenant_id
     %{next_model: next_model, next_effort: next_effort} = socket.assigns
 
-    case Conversations.start(user, tenant_id) do
+    case Conversations.start(user, user.current_tenant_id) do
       {:ok, conversation} ->
         socket =
           socket

@@ -310,17 +310,16 @@ defmodule ReactiveProxy.Assistant.Backends do
 
   # The URL with its host replaced by the address the check passed, and the
   # name kept for Mint's `:hostname`. An address in the URL is checked as
-  # it stands.
+  # it stands. The check answers IPv4 addresses only, so a name with none
+  # is `:no_address` (`TenantConfig.check_base_url/1` refuses an IPv6
+  # address when it is saved).
   defp pin(url) do
-    with {:ok, %URI{host: host} = uri} when is_binary(host) and host != "" <- URI.new(url),
-         name = String.trim_leading(String.trim_trailing(host, "]"), "["),
+    with {:ok, %URI{host: name} = uri} when is_binary(name) and name != "" <- URI.new(url),
          {:ok, [address | _]} <-
            SsrfProtection.resolve_reverse_upstream(name, uri.port,
              allowlist: SsrfProtection.allowlist()
            ) do
       ip = address |> :inet.ntoa() |> to_string()
-      ip = if String.contains?(ip, ":"), do: "[#{ip}]", else: ip
-
       {:ok, URI.to_string(%{uri | host: ip}), [connect_options: [hostname: name]]}
     else
       {:ok, []} -> {:error, :no_address}

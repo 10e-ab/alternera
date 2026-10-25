@@ -361,8 +361,11 @@ the proxy connects to, so it gets a reverse site's upstream check
 (`SsrfProtection.resolve_reverse_upstream/3`, <<reverse-ingress>>): the
 installation's SSRF allowlist admits loopback and private hosts, a
 link-local or metadata address never. `TenantConfig.put/3` refuses an
-address that fails as written (`check_reverse_upstream_literal/2`); a name
-is looked up when it is called. `Backends.api_config/2` then dials the
+address that fails as written (`check_reverse_upstream_literal/2`), and the
+tenant's card shows the same check as the field is typed; a name is looked
+up when it is called. Only IPv4 addresses are dialed, as for a reverse
+site, so an IPv6 address is refused when saved and a name with no IPv4
+address when called. `Backends.api_config/2` then dials the
 address it checked: the URL's host is replaced by that address and the
 name goes to Mint as `connect_options: [hostname: name]` (the `Host`
 header, SNI and certificate verification), carried to `Req` through the
@@ -675,7 +678,13 @@ LiveView does both:
   back whenever the box is not focused. The `AssistantInput` hook owns the
   value, keeps it in `sessionStorage` so the next page's box starts with
   it, and clears both on `"assistant:sent"`. When the page's tenant is not the
-  conversation's, the sidebar switches the conversation before sending.
+  conversation's, the sidebar switches the conversation before sending. A
+  new conversation starts in the tab's tenant (`@current_user.current_tenant_id`,
+  which `LiveUserAuth` sets per tab), the one the sidebar was offered in and
+  whose backend the heading names; the tenant page names the tenant it
+  administers, so there the switch follows, and a refusal (that tenant does
+  not let the user in, or does not offer the conversation's backend) is
+  worded in the sidebar rather than logged only.
   The toggle event persists `assistant_sidebar_open` and replaces
   `@current_user`, so the layout re-renders open or closed.
 

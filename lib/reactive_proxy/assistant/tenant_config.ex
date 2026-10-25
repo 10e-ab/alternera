@@ -23,7 +23,9 @@ defmodule ReactiveProxy.Assistant.TenantConfig do
   link-local or metadata address is refused whatever the list says.
   `put/3` refuses an address that is refused as written; a name is looked up
   when it is called (`Assistant.Backends.api_config/2`), which dials the
-  address it checked.
+  address it checked. Only IPv4 addresses are dialed, as for a reverse
+  site's upstream, so an IPv6 address is refused when saved (`:ipv6`) and a
+  name with no IPv4 address when called (`:no_address`).
   """
 
   require Logger
@@ -182,10 +184,12 @@ defmodule ReactiveProxy.Assistant.TenantConfig do
   end
 
   @doc """
-  The check a tenant's OpenAI-compatible address gets when it is saved: `:ok`
-  for none or one the reverse-upstream rules admit as written,
-  `{:error, {:base_url, reason}}` otherwise. A name passes and is checked
-  when it is called.
+  The check a tenant's OpenAI-compatible address gets when it is saved, and
+  the tenant's Assistant card as it is typed: `:ok` for none or one the
+  reverse-upstream rules admit as written, `{:error, {:base_url, reason}}`
+  otherwise (`:invalid` for anything but an http(s) URL with a host,
+  `:ipv6` for an IPv6 address). A name passes and is checked when it is
+  called.
   """
   @spec check_base_url(String.t() | nil) :: :ok | {:error, {:base_url, term()}}
   def check_base_url(url) do
@@ -194,16 +198,19 @@ defmodule ReactiveProxy.Assistant.TenantConfig do
         :ok
 
       url ->
+        # URI drops the brackets of an IPv6 host.
         with {:ok, %URI{scheme: scheme, host: host}} when scheme in ["http", "https"] <-
                URI.new(url),
-             true <- is_binary(host) and host != "" do
-          case SsrfProtection.check_reverse_upstream_literal(unbracket(host),
+             true <- is_binary(host) and host != "",
+             {:error, _not_ipv6} <- :inet.parse_ipv6strict_address(String.to_charlist(host)) do
+          case SsrfProtection.check_reverse_upstream_literal(host,
                  allowlist: SsrfProtection.allowlist()
                ) do
             :ok -> :ok
             {:error, reason} -> {:error, {:base_url, reason}}
           end
         else
+          {:ok, _ipv6} -> {:error, {:base_url, :ipv6}}
           _ -> {:error, {:base_url, :invalid}}
         end
     end
@@ -299,7 +306,4 @@ defmodule ReactiveProxy.Assistant.TenantConfig do
   end
 
   defp blank_to_nil(_value), do: nil
-
-  defp unbracket("[" <> rest), do: String.trim_trailing(rest, "]")
-  defp unbracket(host), do: host
 end

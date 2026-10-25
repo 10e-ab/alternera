@@ -117,8 +117,9 @@ The OpenAI-compatible **Base URL** is an address the proxy connects to,
 so it is checked like a reverse site's upstream: a loopback or private
 address (a model server on the proxy's own machine or network) is allowed
 only once a super admin lists it under **Allowed upstream addresses** on
-the System tab, and a link-local or cloud metadata address never is. A
-server at an allowed address may take no key.
+the System tab, and a link-local or cloud metadata address never is. The
+proxy reaches the server over IPv4, so use a name or an IPv4 address: an
+IPv6 address is refused. A server at an allowed address may take no key.
 
 The agent always acts with your own role in the tenant: a log viewer's
 agent can only read what a log viewer can. What it may read of recorded

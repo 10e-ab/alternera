@@ -262,7 +262,7 @@ defmodule ReactiveProxyWeb.TenantShow.AssistantSection do
       :problems,
       Map.new(TenantConfig.api_backends(), &{&1, Access.tenant_problem(tenant_id, &1)})
     )
-    |> assign(:default_options, default_options(tenant_id, multi_user?))
+    |> assign(:default_options, default_options(tenant_id, user, multi_user?))
     |> assign_form(form_params(config), %{})
   end
 
@@ -300,16 +300,15 @@ defmodule ReactiveProxyWeb.TenantShow.AssistantSection do
     }
   end
 
-  # The backends a new conversation in this tenant may default to: the
-  # tenant's own ready ones, and the installation's usable ones it shares
-  # (every usable one without `:multi_user`, whose one user is the super
-  # admin). The saved default stays listed while it is not among them.
-  defp default_options(tenant_id, multi_user?) do
+  # The backends a new conversation in this tenant may default to: those
+  # `Access` offers a member who is not a super admin, or, without
+  # `:multi_user`, those it offers the one user, the super admin. The saved
+  # default stays listed while it is not among them.
+  defp default_options(tenant_id, user, multi_user?) do
     offered =
-      Enum.filter(Backends.ids(), fn id ->
-        (Backends.kind(id) == :api and Access.tenant_problem(tenant_id, id) == nil) or
-          (Backends.usable?(id) and (Backends.shared?(id) or not multi_user?))
-      end)
+      if multi_user?,
+        do: Access.member_backends(tenant_id),
+        else: Access.usable(user, tenant_id)
 
     saved = TenantConfig.get(tenant_id).default_backend
 
@@ -338,11 +337,7 @@ defmodule ReactiveProxyWeb.TenantShow.AssistantSection do
     default_values = Enum.map(socket.assigns.default_options, &elem(&1, 1))
 
     %{}
-    |> put_error_if(
-      not valid_base_url?(params["openai_api_base_url"]),
-      :openai_api_base_url,
-      "must be an http:// or https:// address"
-    )
+    |> put_base_url_error(params["openai_api_base_url"])
     |> put_error_if(
       Map.has_key?(params, "users") and not Map.has_key?(@users_values, params["users"]),
       :users,
@@ -365,6 +360,17 @@ defmodule ReactiveProxyWeb.TenantShow.AssistantSection do
       :openai_api_effort,
       "is not a known reasoning setting"
     )
+  end
+
+  # The rule `TenantConfig.put/3` applies on save, shown while typing.
+  defp put_base_url_error(errors, url) do
+    case TenantConfig.check_base_url(url) do
+      :ok ->
+        errors
+
+      {:error, {:base_url, reason}} ->
+        Map.put(errors, :openai_api_base_url, base_url_error(reason))
+    end
   end
 
   defp put_error_if(errors, true, field, message), do: Map.put(errors, field, message)
@@ -412,23 +418,6 @@ defmodule ReactiveProxyWeb.TenantShow.AssistantSection do
     Map.put(backends, id, Map.merge(Map.get(backends, id) || %{}, fields))
   end
 
-  defp valid_base_url?(value) do
-    case trimmed(value) do
-      "" ->
-        true
-
-      url ->
-        case URI.parse(url) do
-          %URI{scheme: scheme, host: host}
-          when scheme in ["http", "https"] and host not in [nil, ""] ->
-            true
-
-          _ ->
-            false
-        end
-    end
-  end
-
   defp base_url_error(reason) when reason in [:loopback_address, :private_ip] do
     "is refused: a loopback or private address must first be allowed in the " <>
       "installation's allowed upstream addresses (#{SsrfAllowlist.where_to_allow()})"
@@ -439,6 +428,12 @@ defmodule ReactiveProxyWeb.TenantShow.AssistantSection do
   end
 
   defp base_url_error(:invalid), do: "must be an http:// or https:// address"
+
+  defp base_url_error(:ipv6),
+    do:
+      "is refused: the proxy reaches a model server over IPv4 only; use a name or an IPv4 address"
+
+  defp base_url_error(:no_address), do: "is refused: the name has no IPv4 address"
 
   defp base_url_error(reason) do
     "is refused (#{reason |> inspect() |> String.trim_leading(":") |> String.replace("_", " ")})"

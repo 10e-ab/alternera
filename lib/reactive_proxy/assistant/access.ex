@@ -61,44 +61,40 @@ defmodule ReactiveProxy.Assistant.Access do
   """
   @spec offered?(map() | nil, String.t() | nil) :: boolean()
   def offered?(%{id: _} = user, tenant_id) when is_binary(tenant_id) do
+    config = TenantConfig.get(tenant_id)
+
     # The membership read goes last: most users of an installation that
     # shares nothing have no backend to be offered.
-    installation_on?() and usable(user, tenant_id) != [] and may_use?(user, tenant_id)
+    installation_on?() and usable_in(user, config) != [] and
+      may_use_in(user, tenant_id, config)
   end
 
   def offered?(_user, _tenant_id), do: false
 
   @doc "The tenant's switch and its `users` rule, for `user`; see the moduledoc."
   @spec may_use?(map(), String.t() | nil) :: boolean()
-  def may_use?(%{id: user_id} = user, tenant_id) when is_binary(tenant_id) do
-    config = TenantConfig.get(tenant_id)
-
-    cond do
-      not config.enabled -> false
-      super_admin?(user) -> true
-      true -> rule_allows?(config.users, standing(user_id, tenant_id))
-    end
-  end
+  def may_use?(%{id: _} = user, tenant_id) when is_binary(tenant_id),
+    do: may_use_in(user, tenant_id, TenantConfig.get(tenant_id))
 
   def may_use?(_user, _tenant_id), do: false
 
   @doc "The backends `user` may run a conversation on in `tenant_id`, in the UI's order."
   @spec usable(map(), String.t() | nil) :: [String.t()]
-  def usable(user, tenant_id),
-    do: Enum.filter(Backends.ids(), &(source(user, tenant_id, &1) != nil))
+  def usable(user, tenant_id), do: usable_in(user, TenantConfig.get(tenant_id))
+
+  @doc """
+  The backends a member of `tenant_id` who is not a super admin may run on:
+  the tenant's own, and the installation's it shares.
+  """
+  @spec member_backends(String.t() | nil) :: [String.t()]
+  def member_backends(tenant_id), do: usable(%{is_super_admin: false}, tenant_id)
 
   @doc """
   Where `id` runs from for `user` in `tenant_id`: `:tenant` (the tenant's own
   key and settings), `:installation`, or nil when it is not offered to them.
   """
   @spec source(map(), String.t() | nil, String.t()) :: source() | nil
-  def source(user, tenant_id, id) do
-    cond do
-      Backends.kind(id) == :api and tenant_ready?(tenant_id, id) -> :tenant
-      Backends.usable?(id) and (super_admin?(user) or Backends.shared?(id)) -> :installation
-      true -> nil
-    end
-  end
+  def source(user, tenant_id, id), do: source_in(user, TenantConfig.get(tenant_id), id)
 
   @doc """
   The `t:ReactiveProxy.Assistant.Backends.source/0` whose settings `id`
@@ -120,18 +116,14 @@ defmodule ReactiveProxy.Assistant.Access do
   """
   @spec problem(map(), String.t() | nil, String.t()) :: problem() | nil
   def problem(user, tenant_id, id) do
+    config = TenantConfig.get(tenant_id)
+    tenant_problem = Backends.kind(id) == :api && tenant_problem_in(config, id)
+
     cond do
-      source(user, tenant_id, id) != nil ->
-        nil
-
-      Backends.kind(id) == :api and tenant_enabled?(tenant_id, id) ->
-        tenant_problem(tenant_id, id)
-
-      (problem = Backends.problem(id)) != nil ->
-        problem
-
-      true ->
-        :not_shared
+      source_in(user, config, id) != nil -> nil
+      tenant_problem not in [false, :disabled] -> tenant_problem
+      (problem = Backends.problem(id)) != nil -> problem
+      true -> :not_shared
     end
   end
 
@@ -140,8 +132,50 @@ defmodule ReactiveProxy.Assistant.Access do
   `:disabled`, `:no_key`, `:no_model`.
   """
   @spec tenant_problem(String.t() | nil, String.t()) :: :disabled | :no_key | :no_model | nil
-  def tenant_problem(tenant_id, id) do
+  def tenant_problem(tenant_id, id), do: tenant_problem_in(TenantConfig.get(tenant_id), id)
+
+  @doc """
+  The backend a new conversation of `user` in `tenant_id` runs on: their
+  choice (`assistant_backend`) when offered, else the tenant's default, else
+  the installation's, else the first offered; nil when none is.
+  """
+  @spec for_user(map(), String.t() | nil) :: String.t() | nil
+  def for_user(user, tenant_id) do
     config = TenantConfig.get(tenant_id)
+    usable = usable_in(user, config)
+
+    Enum.find(
+      [
+        Map.get(user, :assistant_backend),
+        config.default_backend,
+        SystemSettings.assistant().default_backend
+      ],
+      &(&1 in usable)
+    ) || List.first(usable)
+  end
+
+  # The functions above read the tenant's settings once and ask these.
+
+  defp may_use_in(%{id: user_id} = user, tenant_id, config) do
+    cond do
+      not config.enabled -> false
+      super_admin?(user) -> true
+      true -> rule_allows?(config.users, standing(user_id, tenant_id))
+    end
+  end
+
+  defp usable_in(user, config),
+    do: Enum.filter(Backends.ids(), &(source_in(user, config, &1) != nil))
+
+  defp source_in(user, config, id) do
+    cond do
+      Backends.kind(id) == :api and tenant_problem_in(config, id) == nil -> :tenant
+      Backends.usable?(id) and (super_admin?(user) or Backends.shared?(id)) -> :installation
+      true -> nil
+    end
+  end
+
+  defp tenant_problem_in(config, id) do
     backend = Map.get(config.backends, id) || %{}
 
     if backend["enabled"] == true, do: missing(id, config, backend), else: :disabled
@@ -158,25 +192,6 @@ defmodule ReactiveProxy.Assistant.Access do
       not config.openai_api_key_set? and blank?(backend["base_url"]) -> :no_key
       true -> nil
     end
-  end
-
-  @doc """
-  The backend a new conversation of `user` in `tenant_id` runs on: their
-  choice (`assistant_backend`) when offered, else the tenant's default, else
-  the installation's, else the first offered; nil when none is.
-  """
-  @spec for_user(map(), String.t() | nil) :: String.t() | nil
-  def for_user(user, tenant_id) do
-    usable = usable(user, tenant_id)
-
-    Enum.find(
-      [
-        Map.get(user, :assistant_backend),
-        TenantConfig.get(tenant_id).default_backend,
-        SystemSettings.assistant().default_backend
-      ],
-      &(&1 in usable)
-    ) || List.first(usable)
   end
 
   @doc "Drops every cached membership standing on this node."
@@ -213,11 +228,6 @@ defmodule ReactiveProxy.Assistant.Access do
   defp rule_allows?(:everyone, _standing), do: true
   defp rule_allows?(:chosen, %{assistant_allowed: allowed?}), do: allowed? == true
   defp rule_allows?(_users, _standing), do: false
-
-  defp tenant_enabled?(tenant_id, id), do: TenantConfig.backend(tenant_id, id)["enabled"] == true
-
-  defp tenant_ready?(nil, _id), do: false
-  defp tenant_ready?(tenant_id, id), do: tenant_problem(tenant_id, id) == nil
 
   defp super_admin?(user), do: Map.get(user, :is_super_admin) == true
 
