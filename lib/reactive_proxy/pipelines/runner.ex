@@ -1628,6 +1628,24 @@ defmodule ReactiveProxy.Pipelines.Runner do
     end
   end
 
+  # In a preview, a step that reaches outside and has no saved output
+  # takes the output of the call it made on the recorded exchange, when the
+  # preview found one (`Pipelines.ApiActions.recorded_outputs/4`): read from
+  # the recording, nothing is sent. A called pipeline's steps find theirs
+  # under its own id.
+  defp with_recorded_output(%{side_effect?: true} = step, context, frame)
+       when not is_map_key(step, :saved) do
+    with %{} = outputs <- Map.get(frame.ex, :recorded_outputs),
+         %{} = by_step <- Map.get(outputs, Map.get(context, :pipeline_id)),
+         %{} = entry <- Map.get(by_step, step.id) do
+      Map.put(step, :saved, entry)
+    else
+      _none -> step
+    end
+  end
+
+  defp with_recorded_output(step, _context, _frame), do: step
+
   defp played_step?(identity, step_id),
     do: is_binary(step_id) and Map.get(identity, :run_step_id) == step_id
 
@@ -1895,11 +1913,22 @@ defmodule ReactiveProxy.Pipelines.Runner do
     %{
       vars: Map.get(request, :pipeline_vars) || %{},
       request:
-        Map.drop(request, [:pipeline_vars, :pipeline_state, :pipeline_result, :pipeline_dry_run]),
+        Map.drop(request, [
+          :pipeline_vars,
+          :pipeline_state,
+          :pipeline_result,
+          :pipeline_dry_run,
+          :pipeline_recorded_outputs
+        ]),
       # A dry run (the match tester's request): every step that reaches
       # outside says what it would do instead (`run_step_within/5`), in the
       # pipelines it calls too.
       dry_run?: Map.get(request, :pipeline_dry_run) == true,
+      # A preview's outputs read off the recorded exchange, pipeline id =>
+      # step id => entry (`Pipelines.Preview`): a dry-run step with no saved
+      # output takes its own, in the pipelines it calls too
+      # (`with_recorded_output/3`).
+      recorded_outputs: Map.get(request, :pipeline_recorded_outputs) || %{},
       request_body: nil,
       response: nil,
       decisions: Map.get(state, :decisions, %{}),
@@ -5176,6 +5205,7 @@ defmodule ReactiveProxy.Pipelines.Runner do
         (Map.get(context, :dry_run?) == true or Map.get(frame.ex, :dry_run?) == true)
 
     frame = if dry_run?, do: %{frame | ex: Map.put(frame.ex, :dry_run?, true)}, else: frame
+    step = if dry_run?, do: with_recorded_output(step, context, frame), else: step
 
     context =
       context

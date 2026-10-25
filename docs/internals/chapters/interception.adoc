@@ -2053,7 +2053,16 @@ true` and no `dry_run?`, and `run_step/3` computes the step's dry run as
 not turned dry by the steps before it, and a Call step's callee stays
 dry. `step_outputs` holds the pipeline's saved entries;
 `prepare_loaded/6` marks a side-effect step `side_effect?: true` and
-attaches its entry as `saved` unless it is the played step.
+attaches its entry as `saved` unless it is the played step. A dry-run
+step with no `saved` takes, in `run_step_within/5`
+(`with_recorded_output/3`), the entry the exchange carries for it under
+`recorded_outputs` (pipeline id, then step id): `Preview.run/3`'s
+`:recorded_outputs`, which `ApiActions.recorded_outputs/4` builds from
+the previewed pipeline's execution for the exchange, each step's last
+recorded call made into an entry by the plugin's `replay_recorded/2`
+(nothing is sent), and for a Call step from the callee outcomes its
+entry lists under `calls`, keyed by the called pipeline's id, so a
+callee prepared from `CallTargets` without outputs finds its own.
 
 `outside/3` wraps the plugin's result in `call_head/3` and
 `call_held_body/3`. For the played step it pops `record` from the extras

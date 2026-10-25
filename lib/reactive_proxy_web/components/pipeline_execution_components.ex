@@ -23,13 +23,16 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
   alias Phoenix.LiveView.JS
   alias ReactiveProxy.DataMasker
   alias ReactiveProxy.DataRedactor
+  alias ReactiveProxy.Pipelines.CalledPipelines
   alias ReactiveProxy.Pipelines.Catalogue
   alias ReactiveProxy.Pipelines.DeletedNames
   alias ReactiveProxy.Pipelines.Flow
   alias ReactiveProxy.Pipelines.StepVars
   alias ReactiveProxy.Plugins.Location
   alias ReactiveProxy.Proxy.Streaming.BodyRewrite.Unheld
+  alias ReactiveProxyWeb.Components.BeforeAfterComponents
   alias ReactiveProxyWeb.Components.ExchangeChanges
+  alias ReactiveProxyWeb.Components.HttpExchangeComponents
   alias ReactiveProxyWeb.ProxyMonitor.Shared.FormatHelpers
   alias ReactiveProxyWeb.XmlFormatter
 
@@ -571,7 +574,11 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
       <.details_grid cols={if @stacked, do: 1, else: 2}>
         <%!-- The steps, when the caller does not draw them elsewhere
               (`steps_section/1`) --%>
-        <.steps_section :if={not @url_transformation and @show_steps} execution={@execution} />
+        <.steps_section
+          :if={not @url_transformation and @show_steps}
+          execution={@execution}
+          return_to={@return_to}
+        />
 
         <%!-- Left Column: URL Transformation --%>
         <.details_section :if={@url_transformation} title="URL Transformation">
@@ -616,6 +623,7 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
                 steps={@steps}
                 vars_scope={Map.get(@execution, :tenant_id)}
                 settings_tenant_id={Map.get(@execution, :tenant_id)}
+                call_links={call_links(@execution, @return_to)}
               />
               <div :if={execution_body(@execution)} class="pt-2">
                 <.body_transformation
@@ -799,6 +807,7 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
   draw it in their right column, above what changed.
   """
   attr :execution, :map, required: true
+  attr :return_to, :string, default: nil
 
   def steps_section(assigns) do
     assigns = assign(assigns, :steps, steps_with_body_outcomes(assigns.execution))
@@ -818,6 +827,7 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
           steps={@steps}
           vars_scope={Map.get(@execution, :tenant_id)}
           settings_tenant_id={Map.get(@execution, :tenant_id)}
+          call_links={call_links(@execution, @return_to)}
         />
         <div :if={execution_body(@execution)} class="pt-2">
           <.body_transformation
@@ -977,7 +987,7 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
           />
         </div>
         <div class="min-w-0 space-y-6">
-          <.steps_section execution={@execution} />
+          <.steps_section execution={@execution} return_to={@return_to} />
           <ExchangeChanges.changes
             :if={@changes}
             id={"pipeline-changes-#{@execution.id}"}
@@ -1313,6 +1323,7 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
         <.card_step_group
           :for={group <- @outer_groups}
           execution={@execution}
+          return_to={@return_to}
           group={group}
           open={@unfold? or group_failed?(group)}
         />
@@ -1330,6 +1341,7 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
         <.card_step_group
           :for={group <- @back_groups}
           execution={@execution}
+          return_to={@return_to}
           group={group}
           open={@unfold? or group_failed?(group) or group.key == "on_error"}
         />
@@ -1376,6 +1388,7 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
 
   # One section of a card's steps, folded under its name and step ids.
   attr :execution, :map, required: true
+  attr :return_to, :string, default: nil
   attr :group, :map, required: true
   attr :open, :boolean, default: false
 
@@ -1407,6 +1420,7 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
           steps={@group.steps}
           vars_scope={Map.get(@execution, :tenant_id)}
           settings_tenant_id={Map.get(@execution, :tenant_id)}
+          call_links={call_links(@execution, @return_to)}
         />
       </div>
     </details>
@@ -1832,6 +1846,11 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
     doc:
       "the tenant whose Proxy Settings a step that failed with body transformations off links to; no link without one"
 
+  attr :call_links, :map,
+    default: nil,
+    doc:
+      "`call_links/2` of the execution the steps belong to: a Call step's row links to the editor of the pipeline it called while that still exists; no links without it (the editor's preview)"
+
   attr :controls_for, :any,
     default: nil,
     doc:
@@ -1845,6 +1864,11 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
   attr :streams_title, :string,
     default: nil,
     doc: "the title of a streaming step's cue, when it should say more than the default"
+
+  attr :called_states, :boolean,
+    default: false,
+    doc:
+      "a called pipeline's steps in the editor's preview: a step that reaches outside shows what its dry run used (`output_state_badge/1`), read-only, as the slot `step_state` shows it for the previewed pipeline's own"
 
   slot :step_state,
     doc:
@@ -1870,7 +1894,7 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
       )
 
     ~H"""
-    <div id={@id} class="space-y-2">
+    <div id={@id} class="space-y-2 min-w-0 wrap-anywhere">
       <div
         :for={row <- @rows}
         id={"#{@id}-#{row.position}"}
@@ -1882,8 +1906,8 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
           "py-2 first:pt-0",
           depth_class(row.depth),
           row.outcome == "disabled" && "opacity-60",
-          @step_state != [] and stated?(row, @controls_for) and
-            saved_edge(row.saved_output)
+          ((@step_state != [] and stated?(row, @controls_for)) or
+             (@called_states and row.outside?)) and saved_edge(row.saved_output)
         ]}
       >
         <div class="flex flex-wrap items-center gap-2 text-sm">
@@ -1907,6 +1931,36 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
               title={@streams_title}
             />
           </span>
+          <%!-- The pipeline a Call step called, and its editor while it
+               exists. A literal span rather than <.icon>: this renders
+               inside stream rows (CLAUDE.md's stream carve-out). --%>
+          <span
+            :if={row.called}
+            id={"#{@id}-#{row.position}-called"}
+            data-called-pipeline={row.called.id}
+            class="text-xs text-gray-600 dark:text-gray-300 break-words"
+          >
+            → {called_name(row.called, @call_links)}
+          </span>
+          <.link
+            :if={row.called && called_exists?(row.called, @call_links)}
+            id={"#{@id}-#{row.position}-called-edit"}
+            navigate={
+              pipeline_edit_path(
+                row.called.id,
+                @call_links.tenant_id,
+                @call_links.return_to,
+                @call_links.exchange_id
+              )
+            }
+            data-return-to-current
+            data-no-expand
+            title="Edit the called pipeline"
+            aria-label={"Edit #{called_name(row.called, @call_links)}"}
+            class="inline-flex items-center gap-1 px-2 py-1 text-xs font-medium text-blue-600 hover:text-blue-800 dark:text-blue-400 dark:hover:text-blue-300 rounded hover:bg-gray-100 dark:hover:bg-gray-800"
+          >
+            <span class="hero-pencil w-3.5 h-3.5" /> Edit
+          </.link>
           <span class={[
             "px-1.5 py-0.5 rounded text-xs font-medium",
             outcome_class(row.outcome)
@@ -1964,6 +2018,16 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
           >
             {render_slot(@step_state, %{step_id: row.step_id, saved_output: row.saved_output})}
           </span>
+          <span
+            :if={@called_states and row.outside?}
+            id={"#{@id}-#{row.position}-state"}
+            class="ml-auto"
+          >
+            <.output_state_badge
+              id={"#{@id}-#{row.position}-state-badge"}
+              saved={row.saved_output}
+            />
+          </span>
         </div>
         <p
           :if={row.description}
@@ -1995,6 +2059,8 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
             vars_scope={@vars_scope}
             proxy_user_names={@proxy_user_names}
             settings_tenant_id={@settings_tenant_id}
+            call_links={@call_links}
+            called_states={@called_states or @step_state != []}
           />
         </div>
         <div
@@ -2019,118 +2085,49 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
         >
           {row.would_call}
         </p>
-        <div :if={is_map(row.summary) and map_size(row.summary) > 0} class="mt-1 ml-4 space-y-1">
-          <div :for={{key, value} <- Enum.sort_by(row.summary, &to_string(elem(&1, 0)))}>
-            {render_step_summary(to_string(key), value)}
+        <div
+          :if={is_map(row.summary) and map_size(row.summary) > 0}
+          id={"#{@id}-#{row.position}-summary"}
+          class="mt-1 ml-4 space-y-1"
+        >
+          <div
+            :for={
+              {{key, value}, index} <-
+                row.summary |> Enum.sort_by(&to_string(elem(&1, 0))) |> Enum.with_index()
+            }
+            data-summary={key}
+          >
+            {render_step_summary(
+              "#{@id}-#{row.position}-summary-#{index}",
+              to_string(key),
+              value
+            )}
           </div>
         </div>
-        <div
+        <%!-- The variables, the context the step wrote (spec 063, each as
+             `context.<name>`) and the values it left for the later steps
+             of its pipeline (`Pipelines.StepOutputs`): `step_values/1`. --%>
+        <.step_values
           :if={row.vars != []}
           id={"#{@id}-#{row.position}-vars"}
-          class="mt-1 ml-4 text-xs"
-        >
-          <span class="text-gray-600 dark:text-gray-300">Variables</span>
-          <span
-            :for={var <- row.vars}
-            :if={var.fold == nil}
-            data-var={var.name}
-            class="ml-1 font-mono text-gray-600 dark:text-gray-300 break-all"
-          >
-            {var.name} = {var.text}
-          </span>
-          <%!-- A JSON object or array, or XML, folded under its name, kind
-               and size (`folded_var/1`): a decoded body would otherwise be
-               one unreadable line. No icon (the native marker), so nothing
-               here trips the stream carve-out; `open` is the browser's, so
-               a re-render does not fold it again. --%>
-          <details
-            :for={var <- row.vars}
-            :if={var.fold}
-            data-var={var.name}
-            data-var-kind={var.fold.kind}
-            phx-mounted={JS.ignore_attributes(["open"])}
-            class="mt-1"
-          >
-            <summary class="cursor-pointer select-none font-mono text-gray-600 hover:text-gray-900 dark:text-gray-300 dark:hover:text-white">
-              {var.name}
-              <span class="ml-1 px-1 py-0.5 rounded font-sans font-medium bg-gray-100 text-gray-700 dark:bg-gray-800 dark:text-gray-300">
-                {var.fold.kind}
-              </span>
-              <span class="ml-1 font-sans text-gray-500 dark:text-gray-400">{var.fold.size}</span>
-            </summary>
-            <pre class="mt-1 font-mono text-xs text-gray-600 dark:text-gray-300 bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded p-2 max-h-96 overflow-auto whitespace-pre-wrap break-all">{var.fold.pretty}</pre>
-          </details>
-        </div>
-        <%!-- The context the step wrote (spec 063), each as
-             `context.<name>`, shown and folded as the variables are: no
-             icon, so nothing here trips the stream carve-out. --%>
-        <div
+          label="Variables"
+          data="data-var"
+          values={row.vars}
+        />
+        <.step_values
           :if={row.context != []}
           id={"#{@id}-#{row.position}-context"}
-          class="mt-1 ml-4 text-xs"
-        >
-          <span class="text-gray-600 dark:text-gray-300">Context</span>
-          <span
-            :for={entry <- row.context}
-            :if={entry.fold == nil}
-            data-context={entry.name}
-            class="ml-1 font-mono text-gray-600 dark:text-gray-300 break-all"
-          >
-            {entry.name} = {entry.text}
-          </span>
-          <details
-            :for={entry <- row.context}
-            :if={entry.fold}
-            data-context={entry.name}
-            data-context-kind={entry.fold.kind}
-            phx-mounted={JS.ignore_attributes(["open"])}
-            class="mt-1"
-          >
-            <summary class="cursor-pointer select-none font-mono text-gray-600 hover:text-gray-900 dark:text-gray-300 dark:hover:text-white">
-              {entry.name}
-              <span class="ml-1 px-1 py-0.5 rounded font-sans font-medium bg-gray-100 text-gray-700 dark:bg-gray-800 dark:text-gray-300">
-                {entry.fold.kind}
-              </span>
-              <span class="ml-1 font-sans text-gray-500 dark:text-gray-400">{entry.fold.size}</span>
-            </summary>
-            <pre class="mt-1 font-mono text-xs text-gray-600 dark:text-gray-300 bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded p-2 max-h-96 overflow-auto whitespace-pre-wrap break-all">{entry.fold.pretty}</pre>
-          </details>
-        </div>
-        <%!-- The values the step left for the later steps of its pipeline
-             (`Pipelines.StepOutputs`), shown and folded as the variables
-             are: no icon, so nothing here trips the stream carve-out. --%>
-        <div
+          label="Context"
+          data="data-context"
+          values={row.context}
+        />
+        <.step_values
           :if={row.outputs != []}
           id={"#{@id}-#{row.position}-outputs"}
-          class="mt-1 ml-4 text-xs"
-        >
-          <span class="text-gray-600 dark:text-gray-300">Outputs</span>
-          <span
-            :for={output <- row.outputs}
-            :if={output.fold == nil}
-            data-output={output.name}
-            class="ml-1 font-mono text-gray-600 dark:text-gray-300 break-all"
-          >
-            {output.name} = {output.text}
-          </span>
-          <details
-            :for={output <- row.outputs}
-            :if={output.fold}
-            data-output={output.name}
-            data-output-kind={output.fold.kind}
-            phx-mounted={JS.ignore_attributes(["open"])}
-            class="mt-1"
-          >
-            <summary class="cursor-pointer select-none font-mono text-gray-600 hover:text-gray-900 dark:text-gray-300 dark:hover:text-white">
-              {output.name}
-              <span class="ml-1 px-1 py-0.5 rounded font-sans font-medium bg-gray-100 text-gray-700 dark:bg-gray-800 dark:text-gray-300">
-                {output.fold.kind}
-              </span>
-              <span class="ml-1 font-sans text-gray-500 dark:text-gray-400">{output.fold.size}</span>
-            </summary>
-            <pre class="mt-1 font-mono text-xs text-gray-600 dark:text-gray-300 bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded p-2 max-h-96 overflow-auto whitespace-pre-wrap break-all">{output.fold.pretty}</pre>
-          </details>
-        </div>
+          label="Outputs"
+          data="data-output"
+          values={row.outputs}
+        />
         <div
           :if={row.response}
           id={"#{@id}-#{row.position}-response"}
@@ -2190,13 +2187,14 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
           <span :if={body.reason} class="ml-1 text-gray-500 dark:text-gray-300">
             ({body.reason})
           </span>
-          <span
-            :for={{key, value} <- body.entries}
-            data-body-summary={key}
-            class="ml-1 font-mono text-gray-600 dark:text-gray-300"
-          >
-            {key}: {value}
-          </span>
+          <.capped_value
+            :for={{{key, value}, index} <- Enum.with_index(body.entries)}
+            id={"#{@id}-#{row.position}-#{body.side}-body-summary-#{index}"}
+            label={"#{key}: "}
+            text={value}
+            attrs={%{"data-body-summary" => key}}
+            class="ml-1 text-gray-600 dark:text-gray-300"
+          />
           <p
             :if={body.would_call}
             id={"#{@id}-#{row.position}-#{body.side}-body-would-call"}
@@ -2224,6 +2222,49 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
     """
   end
 
+  @doc """
+  What a Call step's row needs to link to the pipeline it called
+  (`step_outcomes/1`'s `call_links`): the tenant, where the editor returns
+  to, the exchange, and the called pipelines that still exist
+  (`CalledPipelines.put_on_executions/2`, put on the execution where it
+  was read).
+  """
+  def call_links(execution, return_to) do
+    %{
+      tenant_id: Map.get(execution, :tenant_id),
+      return_to: return_to,
+      exchange_id: Map.get(execution, :exchange_id),
+      called: CalledPipelines.called(execution)
+    }
+  end
+
+  # The pipeline a Call step called, as its summary records it.
+  defp called_pipeline(plugin, %{} = summary) when plugin in [:call, "call"] do
+    case detail(summary, :pipeline_id) do
+      id when is_binary(id) -> %{id: id, name: detail(summary, :pipeline_name)}
+      _no_pipeline -> nil
+    end
+  end
+
+  defp called_pipeline(_plugin, _summary), do: nil
+
+  # The row names the called pipeline in its header, so the summary does not.
+  defp without_called(summary, nil), do: summary
+
+  defp without_called(%{} = summary, _called),
+    do: Map.drop(summary, [:pipeline_id, :pipeline_name, "pipeline_id", "pipeline_name"])
+
+  defp without_called(summary, _called), do: summary
+
+  defp called_exists?(called, %{called: %{} = existing}), do: Map.has_key?(existing, called.id)
+  defp called_exists?(_called, _links), do: false
+
+  # Its name now while it exists, else the one the step recorded.
+  defp called_name(called, links) do
+    existing = (links && links.called) || %{}
+    Map.get(existing, called.id) || called.name || called.id
+  end
+
   # One step of `step_outcomes/1`: what its row shows.
   # The step failed because the tenant has body transformations off
   # (`BodyRewrite.Unheld.transformations_off/0`).
@@ -2231,6 +2272,10 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
     do:
       to_string(type) == "body_unavailable" and is_binary(error) and
         String.contains?(error, Unheld.transformations_off().reason)
+
+  # The `headers` output is a header map: each entry masked as the header
+  # it is, and shown as headers.
+  @output_marks %{"headers" => "*"}
 
   defp step_outcome_row(step, position, assigns, marks) do
     plugin = detail(step, :plugin)
@@ -2250,8 +2295,11 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
           is_map(recorded),
           do: detail(recorded, :summary)
 
+    called = called_pipeline(plugin, summary)
+
     %{
       position: position,
+      called: called,
       name: step_row_name(type, plugin),
       depth: depth(detail(step, :path)),
       section: to_string(detail(step, :section) || section_of(detail(step, :path)) || ""),
@@ -2271,6 +2319,7 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
         |> without_would_call()
         |> without_internal()
         |> shown_summary()
+        |> without_called(called)
         |> shown_urls(assigns.vars_scope),
       outside?: is_nil(type) and outside_plugin?(plugin),
       saved_output: saved_output([summary | body_summaries]),
@@ -2279,9 +2328,22 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
       skipped: List.wrap(detail(step, :skipped_entries)),
       response: response,
       bodies: bodies,
-      vars: step |> shown_vars(assigns.vars_scope, marks) |> Enum.map(&folded_var/1),
-      context: step |> shown_context(assigns.vars_scope, marks) |> Enum.map(&folded_var/1),
-      outputs: step |> shown_outputs(assigns.vars_scope) |> Enum.map(&folded_var/1)
+      vars:
+        step
+        |> shown_vars(assigns.vars_scope, marks)
+        |> Enum.map(fn {name, _text} = var -> folded_var(var, Map.get(marks, name)) end),
+      context:
+        step
+        |> shown_context(assigns.vars_scope, marks)
+        |> Enum.map(fn {name, _text} = entry ->
+          folded_var(entry, Map.get(marks, String.replace_prefix(name, "context.", "")))
+        end),
+      outputs:
+        step
+        |> shown_outputs(assigns.vars_scope)
+        |> Enum.map(fn {name, _text} = output ->
+          folded_var(output, Map.get(@output_marks, name))
+        end)
     }
   end
 
@@ -2601,7 +2663,7 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
       |> Enum.filter(&(is_map(&1) and map_size(&1) > 0))
       |> List.last()
 
-    marks = %{"headers" => "*"}
+    marks = @output_marks
 
     case outputs do
       nil ->
@@ -2617,16 +2679,75 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
   end
 
   # A shown variable, folded when its text is a JSON object or array (a
-  # decoded body: pretty-printed in its own key order) or XML that
-  # `XmlFormatter` pretty-prints; `fold: nil` otherwise, shown inline as
-  # `name = text`. The text is already masked and cut (`StepVars.shown/4`):
-  # a mask marker or a cut value's `head… (cut, N bytes)` does not parse, so
-  # it stays inline as it is.
-  defp folded_var({name, text}) do
-    %{name: name, text: text, fold: fold(text)}
+  # decoded body) or XML that `XmlFormatter` pretty-prints, and shown through
+  # the monitor's body viewer (`step_value/1`); `fold: nil` otherwise, shown
+  # inline as `name = text`, its start only when it is long
+  # (`capped_value/1`). The text is already masked and cut
+  # (`StepVars.shown/4`): a mask marker does not parse, so it stays inline;
+  # a cut value's `head… (cut, N bytes)` folds when its head starts as JSON
+  # or XML does, its head in the viewer with a note on what was recorded.
+  #
+  # A header map (`mark` "*": the `headers` output, a variable written from
+  # a response's headers, `StepVars.header_marks/1`) is shown instead as
+  # the monitor shows an exchange's headers (`details_kv_list/1`), folded
+  # under its name and count. Its entries come masked each as the header
+  # it is (`StepVars.shown/4` with the mark), as the monitor masks them.
+  defp folded_var({name, text}, mark) do
+    case mark == "*" && header_map(text) do
+      %{} = headers -> %{name: name, text: text, fold: nil, headers: headers}
+      _not_headers -> %{name: name, text: text, fold: fold(text), headers: nil}
+    end
   end
 
+  # A JSON object of header names to values (text, or a list of texts for a
+  # repeated header); nil for anything else, and for no headers.
+  defp header_map(text) when is_binary(text) do
+    case Jason.decode(text) do
+      {:ok, %{} = headers} when map_size(headers) > 0 ->
+        if Enum.all?(headers, fn {_name, value} -> header_value?(value) end),
+          do: Map.new(headers, fn {name, value} -> {name, header_values(value)} end)
+
+      _not_headers ->
+        nil
+    end
+  end
+
+  defp header_map(_text), do: nil
+
+  defp header_value?(value) when is_binary(value), do: true
+  defp header_value?(values) when is_list(values), do: Enum.all?(values, &is_binary/1)
+  defp header_value?(_value), do: false
+
+  # A repeated header: `StepVars.shown/4` writes each header's value as
+  # text, so its values arrive as a JSON array; one row each, as the
+  # monitor lists them.
+  defp header_values("[" <> _rest = value) do
+    case Jason.decode(value) do
+      {:ok, [_ | _] = values} -> if Enum.all?(values, &is_binary/1), do: values, else: value
+      _not_values -> value
+    end
+  end
+
+  defp header_values(value), do: value
+
+  # `StepVars`'s words for a value its record cut short.
+  @cut_suffix ~r/… \(cut, (\d+) bytes\)\z/u
+
   defp fold(text) when is_binary(text) do
+    case Regex.run(@cut_suffix, text, return: :index) do
+      [{at, _length}, {bytes_at, bytes_length}] ->
+        head = binary_part(text, 0, at)
+        bytes = text |> binary_part(bytes_at, bytes_length) |> String.to_integer()
+        cut_fold(head, bytes)
+
+      nil ->
+        whole_fold(text)
+    end
+  end
+
+  defp fold(_text), do: nil
+
+  defp whole_fold(text) do
     trimmed = String.trim_leading(text)
 
     cond do
@@ -2636,26 +2757,251 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
     end
   end
 
-  defp fold(_text), do: nil
+  # A cut value's head no longer parses; it is shown as far as it goes when
+  # it starts as a JSON object or array or as XML.
+  defp cut_fold(head, bytes) do
+    trimmed = String.trim_leading(head)
+
+    kind =
+      cond do
+        String.starts_with?(trimmed, ["{", "["]) -> "JSON"
+        String.starts_with?(trimmed, "<") -> "XML"
+        true -> nil
+      end
+
+    if kind do
+      %{
+        kind: kind,
+        size: "#{FormatHelpers.format_bytes(bytes)}, cut",
+        body: head,
+        content_type: fold_content_type(kind),
+        note:
+          "The record kept the first #{FormatHelpers.format_bytes(byte_size(head))} " <>
+            "of #{FormatHelpers.format_bytes(bytes)}."
+      }
+    end
+  end
 
   defp json_fold(text) do
-    case Jason.decode(text, objects: :ordered_objects) do
-      {:ok, value} when is_list(value) or is_struct(value, Jason.OrderedObject) ->
-        %{kind: "JSON", size: var_size(text), pretty: Jason.encode!(value, pretty: true)}
-
-      _not_a_container ->
-        nil
+    case Jason.decode(text) do
+      {:ok, value} when is_list(value) or is_map(value) -> whole(text, "JSON")
+      _not_a_container -> nil
     end
   end
 
   defp xml_fold(text) do
     case XmlFormatter.prettify_xml(text) do
-      {:ok, pretty} ->
-        %{kind: "XML", size: var_size(text), pretty: String.trim_trailing(pretty)}
-
-      :error ->
-        nil
+      {:ok, _pretty} -> whole(text, "XML")
+      :error -> nil
     end
+  end
+
+  defp whole(text, kind),
+    do: %{
+      kind: kind,
+      size: var_size(text),
+      body: text,
+      content_type: fold_content_type(kind),
+      note: nil
+    }
+
+  defp fold_content_type("JSON"), do: "application/json"
+  defp fold_content_type("XML"), do: "application/xml"
+
+  # How much of a long inline value is shown before "Show more".
+  @inline_cap 300
+
+  # One step's variables, context or outputs (`folded_var/1` entries) under
+  # its label: a short value inline as `name = text`, a long one by its
+  # start (`capped_value/1`), a JSON or XML one folded under its name, kind
+  # and size into the monitor's body viewer (`step_value/1`). `data` names
+  # each value's data attribute (`data-var`, with `data-var-kind` on a
+  # folded one).
+  attr :id, :string, required: true
+  attr :label, :string, required: true
+  attr :data, :string, required: true
+  attr :values, :list, required: true
+
+  defp step_values(assigns) do
+    assigns =
+      assign(assigns, :indexed, Enum.with_index(assigns.values))
+
+    ~H"""
+    <div id={@id} class="mt-1 ml-4 text-xs min-w-0">
+      <span class="text-gray-600 dark:text-gray-300">{@label}</span>
+      <.capped_value
+        :for={{value, index} <- @indexed}
+        :if={value.fold == nil and value.headers == nil}
+        id={"#{@id}-#{index}"}
+        label={"#{value.name} = "}
+        text={to_string(value.text)}
+        attrs={%{@data => value.name}}
+        class="ml-1 text-gray-600 dark:text-gray-300"
+      />
+      <.step_value
+        :for={{value, index} <- @indexed}
+        :if={value.fold}
+        id={"#{@id}-#{index}"}
+        name={value.name}
+        fold={value.fold}
+        attrs={%{@data => value.name, "#{@data}-kind" => value.fold.kind}}
+      />
+      <.step_headers
+        :for={{value, index} <- @indexed}
+        :if={value.headers}
+        id={"#{@id}-#{index}"}
+        name={value.name}
+        headers={value.headers}
+        attrs={%{@data => value.name, "#{@data}-kind" => "headers"}}
+      />
+    </div>
+    """
+  end
+
+  # A header map folded under its name and count, unfolding into the
+  # monitor's header list (`details_kv_list/1`): a masked value in the
+  # monitor's red (`HttpExchangeComponents.masked_value_class/1`), and its
+  # copy button. The values come masked (`folded_var/2`). Its one `<.icon>`
+  # is the list's copy button, as in the exchange changes beside it.
+  attr :id, :string, required: true
+  attr :name, :string, required: true
+  attr :headers, :map, required: true
+  attr :attrs, :map, default: %{}
+
+  defp step_headers(assigns) do
+    ~H"""
+    <details
+      id={@id}
+      phx-mounted={JS.ignore_attributes(["open"])}
+      class="mt-1 min-w-0"
+      {@attrs}
+    >
+      <summary class="cursor-pointer select-none font-mono break-all text-gray-600 hover:text-gray-900 dark:text-gray-300 dark:hover:text-white">
+        {@name}
+        <span class="ml-1 px-1 py-0.5 rounded font-sans font-medium bg-gray-100 text-gray-700 dark:bg-gray-800 dark:text-gray-300">
+          Headers
+        </span>
+        <span class="ml-1 font-sans text-gray-500 dark:text-gray-400">
+          {map_size(@headers)} {if map_size(@headers) == 1, do: "header", else: "headers"}
+        </span>
+      </summary>
+      <div class="mt-1 min-w-0">
+        <.details_kv_list
+          items={@headers}
+          id={"#{@id}-headers"}
+          label={@name}
+          region_label={"#{@name} headers"}
+          show_filter_buttons={false}
+          value_class_fn={&HttpExchangeComponents.masked_value_class/1}
+        />
+      </div>
+    </details>
+    """
+  end
+
+  # A text shown inline after its label, wrapping anywhere. A long one
+  # shows its first `@inline_cap` characters with "Show more"; the whole
+  # text unfolds under it, with "Show less". A native `<details>`, so no
+  # server round trip and no icon (nothing here trips the stream
+  # carve-out); `open` is the browser's, so a re-render does not fold it
+  # again.
+  attr :id, :string, required: true
+  attr :label, :string, default: ""
+  attr :text, :string, required: true
+  attr :attrs, :map, default: %{}
+  attr :class, :any, default: nil
+
+  defp capped_value(assigns) do
+    long? = String.length(assigns.text) > @inline_cap
+
+    assigns =
+      assign(assigns,
+        long?: long?,
+        head: if(long?, do: String.slice(assigns.text, 0, @inline_cap))
+      )
+
+    ~H"""
+    <span
+      :if={not @long?}
+      id={@id}
+      class={["font-mono break-all", @class]}
+      {@attrs}
+    >{@label}{@text}</span>
+    <details
+      :if={@long?}
+      id={@id}
+      data-capped
+      phx-mounted={JS.ignore_attributes(["open"])}
+      class="group mt-1 min-w-0"
+      {@attrs}
+    >
+      <summary class={["cursor-pointer list-none font-mono break-all", @class]}>
+        {@label}<span class="group-open:hidden">{@head}…</span>
+        <span
+          id={"#{@id}-more"}
+          data-show-more
+          class="ml-1 font-sans font-medium text-blue-600 hover:underline dark:text-blue-400 group-open:hidden"
+        >
+          Show more
+        </span>
+        <span
+          id={"#{@id}-less"}
+          data-show-less
+          class="hidden font-sans font-medium text-blue-600 hover:underline dark:text-blue-400 group-open:inline"
+        >
+          Show less
+        </span>
+      </summary>
+      <%!-- whitespace-pre-wrap shows any whitespace around the value, so the
+           formatter must not move it onto a line of its own. --%>
+      <div
+        id={"#{@id}-full"}
+        class="mt-1 font-mono text-xs text-gray-600 dark:text-gray-300 bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded p-2 max-h-96 overflow-auto whitespace-pre-wrap break-all"
+        phx-no-format
+      >{@text}</div>
+    </details>
+    """
+  end
+
+  # A JSON or XML value folded under its name, kind and size, unfolding into
+  # the monitor's body viewer (`BeforeAfterComponents.body_pane/1`):
+  # formatted and coloured, cut at the viewer's display cap with a note. No
+  # icon of its own (the native marker); the viewer's copy button is the one
+  # `<.icon>` it brings, as it does in the exchange changes beside it.
+  attr :id, :string, required: true
+  attr :name, :string, required: true
+  attr :fold, :map, required: true
+  attr :attrs, :map, default: %{}
+
+  defp step_value(assigns) do
+    ~H"""
+    <details
+      id={@id}
+      phx-mounted={JS.ignore_attributes(["open"])}
+      class="mt-1 min-w-0"
+      {@attrs}
+    >
+      <summary class="cursor-pointer select-none font-mono break-all text-gray-600 hover:text-gray-900 dark:text-gray-300 dark:hover:text-white">
+        {@name}
+        <span class="ml-1 px-1 py-0.5 rounded font-sans font-medium bg-gray-100 text-gray-700 dark:bg-gray-800 dark:text-gray-300">
+          {@fold.kind}
+        </span>
+        <span class="ml-1 font-sans text-gray-500 dark:text-gray-400">{@fold.size}</span>
+      </summary>
+      <div class="mt-1 min-w-0">
+        <BeforeAfterComponents.body_pane
+          id={"#{@id}-body"}
+          side={:response}
+          caption={@name}
+          body={@fold.body}
+          content_type={@fold.content_type}
+        />
+        <p :if={@fold.note} data-cut-note class="mt-1 text-gray-500 dark:text-gray-300">
+          {@fold.note}
+        </p>
+      </div>
+    </details>
+    """
   end
 
   defp var_size(text), do: FormatHelpers.format_bytes(byte_size(text))
@@ -3002,7 +3348,7 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
   # What one step's plugin recorded. A Rewrite step records its rewrites
   # (`transformations` on executions recorded before the Rewrite plugin), a
   # Configuration step its overrides.
-  defp render_step_summary(key, details)
+  defp render_step_summary(_id, key, details)
        when key in ["rewrites", "transformations"] and is_list(details) do
     assigns = %{details: details, key: key}
 
@@ -3011,31 +3357,126 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
       {@key}
     </span>
     <p :if={@details == []} class="text-xs text-gray-500 dark:text-gray-300">none</p>
-    {render_transformation_list(@details)}
+    <div class="break-all">{render_transformation_list(@details)}</div>
     """
   end
 
-  defp render_step_summary("overrides", details) when is_map(details) do
+  defp render_step_summary(_id, "overrides", details) when is_map(details) do
     assigns = %{details: Enum.sort_by(details, fn {key, _value} -> to_string(key) end)}
 
     ~H"""
     <span class="text-xs font-semibold text-gray-600 dark:text-gray-300 uppercase">overrides</span>
-    <div :for={{key, value} <- @details} class="ml-4 font-mono text-xs">
+    <div :for={{key, value} <- @details} class="ml-4 font-mono text-xs break-all">
       {key}: {override_text(value)}
     </div>
     """
   end
 
   # A Transform step's skipped body actions, as its body phase words them.
-  defp render_step_summary("skipped", skipped) when is_list(skipped),
-    do: render_step_summary("skipped", body_summary_value("skipped", skipped))
+  defp render_step_summary(id, "skipped", skipped) when is_list(skipped),
+    do: render_step_summary(id, "skipped", body_summary_value("skipped", skipped))
 
-  defp render_step_summary(key, value) do
-    assigns = %{key: key, value: if(is_binary(value), do: value, else: inspect(value))}
+  # A Request step's calls (`Plugins.Request`): one line each, its attempt,
+  # method, URL, status and time, and the exchange it recorded.
+  defp render_step_summary(id, "calls", calls) when is_list(calls) and calls != [] do
+    if Enum.all?(calls, &is_map/1),
+      do: render_calls(id, calls),
+      else: render_summary_value(id, "calls", calls)
+  end
+
+  defp render_step_summary(id, key, value), do: render_summary_value(id, key, value)
+
+  # Any other summary value: text as it is, a map or list as compact JSON,
+  # inline when short; a long one folded into the body viewer when it is
+  # JSON or XML (`step_value/1`), shown by its start otherwise
+  # (`capped_value/1`).
+  defp render_summary_value(id, key, value) do
+    text = summary_text(value)
+    fold = if String.length(text) > @inline_cap, do: fold(text)
+    assigns = %{id: id, key: key, text: text, fold: fold}
 
     ~H"""
-    <div class="font-mono text-xs text-gray-700 dark:text-gray-300">{@key}: {@value}</div>
+    <div class="text-xs text-gray-700 dark:text-gray-300 min-w-0">
+      <.step_value :if={@fold} id={@id} name={@key} fold={@fold} />
+      <.capped_value :if={!@fold} id={@id} label={"#{@key}: "} text={@text} />
+    </div>
     """
+  end
+
+  defp summary_text(value) when is_binary(value), do: value
+
+  defp summary_text(value) when is_map(value) or is_list(value) do
+    case Jason.encode(value) do
+      {:ok, json} -> json
+      {:error, _reason} -> inspect(value)
+    end
+  end
+
+  defp summary_text(value), do: to_string_or_inspect(value)
+
+  defp render_calls(id, calls) do
+    assigns = %{
+      id: id,
+      calls:
+        calls
+        |> Enum.with_index()
+        |> Enum.map(fn {call, index} -> {call_line(call), index} end)
+    }
+
+    ~H"""
+    <div id={@id} data-calls class="text-xs text-gray-700 dark:text-gray-300 min-w-0">
+      <span class="font-mono">calls:</span>
+      <ol class="ml-4 mt-0.5 space-y-0.5">
+        <li
+          :for={{call, index} <- @calls}
+          id={"#{@id}-#{index}"}
+          data-call={call.attempt}
+          class="font-mono break-all"
+        >
+          <span
+            :if={call.attempt}
+            title={"Attempt #{call.attempt}"}
+            class="text-gray-500 dark:text-gray-400"
+          >
+            #{call.attempt}
+          </span>
+          <span class="font-semibold">{call.method}</span>
+          <span>{call.url}</span>
+          <span class="text-gray-500 dark:text-gray-400">→</span>
+          <span data-call-status>{call.status}</span>
+          <span :if={call.time} class="text-gray-500 dark:text-gray-400">{call.time}</span>
+          <.link
+            :if={call.exchange_id}
+            id={"#{@id}-#{index}-exchange"}
+            navigate={"/search?exchange_id=#{call.exchange_id}"}
+            data-no-expand
+            title={"Exchange #{call.exchange_id}"}
+            class="font-sans font-medium text-blue-600 hover:underline dark:text-blue-400"
+          >
+            exchange
+          </.link>
+        </li>
+      </ol>
+    </div>
+    """
+  end
+
+  defp call_line(call) do
+    time =
+      case {detail(call, :time_us), detail(call, :time_ms)} do
+        {us, _ms} when is_integer(us) -> format_time_us(us)
+        {_us, ms} when is_integer(ms) -> "#{ms} ms"
+        _no_time -> nil
+      end
+
+    %{
+      attempt: detail(call, :attempt),
+      method: to_string(detail(call, :method) || "?"),
+      url: to_string(detail(call, :url) || ""),
+      status: if(status = detail(call, :status), do: to_string(status), else: "no response"),
+      time: time,
+      exchange_id: detail(call, :exchange_id)
+    }
   end
 
   # A Configuration step's redaction lists are lists of names or patterns.

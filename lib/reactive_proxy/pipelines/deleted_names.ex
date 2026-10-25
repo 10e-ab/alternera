@@ -14,6 +14,7 @@ defmodule ReactiveProxy.Pipelines.DeletedNames do
   require Ash.Query
   require Logger
 
+  alias ReactiveProxy.Pipelines.CalledPipelines
   alias ReactiveProxy.Pipelines.Pipeline
 
   @doc """
@@ -85,6 +86,11 @@ defmodule ReactiveProxy.Pipelines.DeletedNames do
   `:deleted_pipeline_name` metadata (`Ash.Resource.put_metadata/3`), the
   plain map a live broadcast carries as a `:deleted_pipeline_name` key;
   `deleted_name/1` reads either. One read for all of them.
+
+  The pipelines the executions' Call steps called that still exist go on
+  them too (`CalledPipelines.put_on_executions/2`), so every view that
+  names its executions' pipelines can link a Call step to the one it
+  called.
   """
   @spec put_on_executions([struct()], String.t() | nil) :: [struct()]
   def put_on_executions(executions, tenant_id) when is_list(executions) do
@@ -93,13 +99,15 @@ defmodule ReactiveProxy.Pipelines.DeletedNames do
 
     names = last_names(missing, tenant_id)
 
-    Enum.map(executions, fn
+    executions
+    |> Enum.map(fn
       %{pipeline: nil, pipeline_id: id} = execution when is_map_key(names, id) ->
         put_deleted_name(execution, Map.fetch!(names, id))
 
       execution ->
         execution
     end)
+    |> CalledPipelines.put_on_executions(tenant_id)
   end
 
   @doc "The name `put_on_executions/2` put on an execution, or nil."

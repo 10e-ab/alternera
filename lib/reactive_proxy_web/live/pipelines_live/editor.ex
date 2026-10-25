@@ -3860,6 +3860,10 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
               |> assign(:preview_exchange, exchange)
               |> assign(:preview_copy_at, copy_at)
               |> assign(:preview_inputs, load_preview_inputs(socket, exchange_id, copy_at))
+              |> assign(
+                :preview_recorded_outputs,
+                load_recorded_outputs(socket, exchange_id, copy_at)
+              )
               |> assign_json_paths()
               |> assign(:name_hints, NameHints.of_exchange(exchange, user, tenant_id))
 
@@ -3899,6 +3903,18 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
     %{pipeline: pipeline, form: form, current_user: user, tenant_id: tenant_id} = socket.assigns
     priority = Ecto.Changeset.get_field(form.source, :priority)
     PreviewInputs.load(exchange_id, pipeline.id, priority, user, tenant_id)
+  end
+
+  # The calls the steps that reach outside made on the exchange, theirs and
+  # those of the pipelines they call (`ApiActions.recorded_outputs/4`): read
+  # once with the exchange, they stand in for the steps with no saved
+  # output. None for the copy of a deleted exchange: its executions went
+  # with it.
+  defp load_recorded_outputs(_socket, _exchange_id, %DateTime{}), do: %{}
+
+  defp load_recorded_outputs(socket, exchange_id, _copy_at) do
+    %{current_user: user, tenant_id: tenant_id} = socket.assigns
+    ApiActions.recorded_outputs(preview_pipeline(socket), exchange_id, user, tenant_id)
   end
 
   # The Parameters group's fields (`PreviewPanel.inputs/1`): a value kept
@@ -3970,7 +3986,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
       inputs: preview_input_values(socket),
       outer: Map.get(socket.assigns.preview_inputs, :outer, []),
       outer_vars: Map.get(socket.assigns.preview_inputs, :outer_vars, %{}),
-      marks: Map.get(socket.assigns.preview_inputs, :marks, %{})
+      marks: Map.get(socket.assigns.preview_inputs, :marks, %{}),
+      recorded_outputs: Map.get(socket.assigns, :preview_recorded_outputs, %{})
     ]
   end
 

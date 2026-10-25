@@ -3116,8 +3116,9 @@ parameters](#path-templates): a called pipeline reads none of its
 caller's, so the caller passes one on as an input (`"value":
 "${path.id}"`).
 
-In the editor, once a pipeline is chosen, the Call step lists the inputs
-that pipeline reads, one field each, for a template; for a pipeline that
+In the editor, once a pipeline is chosen, **Edit** beside it opens that
+pipeline's editor (unsaved changes here wait in the draft), and the Call
+step lists the inputs that pipeline reads, one field each, for a template; for a pipeline that
 [declares its parameters](#declared-parameters), the parameters it
 declares, the required ones first.
 
@@ -4248,8 +4249,14 @@ A step whose plugin reaches outside the proxy, a
 [Request](#the-request-plugin) step today, is marked with a small globe
 beside its plugin's name on its card and in the preview, and with ↗ in
 the list you add steps from. The preview never runs such a step on its
-own, so a step after it that reads what it wrote (`${var.response}`, a
-Transform, a Validate, a Respond) sees nothing.
+own. When the exchange you preview against went through the pipeline on
+live traffic and the step made its call then, the preview uses the
+response that call got, read from the recording: nothing is sent and
+nothing is kept. The same holds for the steps of a pipeline a
+[Call](#the-call-pipeline-plugin) step runs, so a called pipeline answers
+in the preview as it did on that exchange. Otherwise a step after it
+that reads what it wrote (`${var.response}`, a Transform, a Validate, a
+Respond) sees nothing.
 
 Such a step's card has a strip under its header, shown while the card
 is folded too. **Run** there runs that one step for real, with the
@@ -4278,7 +4285,8 @@ preview says what the preview uses for the step:
   what it would call.
 - **Using output of a run**: the output of the last **Run**.
 - **Using recorded call**: the output of the call the step made on live
-  traffic (**Use the recorded call**, below).
+  traffic (**Use the recorded call**, below), or, with nothing kept, of
+  the call it made on the exchange you preview against.
 - **… · stale**, in amber: the output was made by another call than the
   step makes now (below). It is still used.
 - **Output too large to keep**: the step wrote a value over 64 KB, which
@@ -4840,6 +4848,16 @@ as failed with its error, unless the request already did. A step that
 wrote [variables](#sources-targets-and-variables) lists them on a
 **Variables** line, as they stood after its last phase, masked as headers
 of those names are; one the tenant redacts was recorded redacted.
+
+A long value shows its first 300 characters and **Show more**. A JSON or
+XML value, also one the record cut, folds under its name, kind and size
+and opens in the body viewer the monitor uses, formatted and coloured; a
+cut one says how much the record kept. A set of headers (a Request
+step's `headers` output, a variable written from response headers)
+opens as a header list, masked as the tenant masks headers. A Request
+step lists each call it made on a line of its own: method, URL, status,
+time and a link to the call's exchange. A Call pipeline step names the
+pipeline it called, with **Edit** to open it while it still exists.
 
 For a pipeline with body transformations, the list also says per side
 whether they were **applied**, **streamed**, left the body **unchanged**
