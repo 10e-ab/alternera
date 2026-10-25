@@ -256,39 +256,12 @@
       </div>
 
       <div class="flex items-center gap-2">
-        <span class="text-xs text-gray-600 dark:text-gray-300">View:</span>
-        <div class="inline-flex rounded-md shadow-sm">
-          <button
-            type="button"
-            id="search-view-toggle-tree"
-            phx-click="set_view_mode"
-            phx-value-mode="tree"
-            class={[
-              "px-3 py-1.5 text-xs font-medium rounded-l-md border",
-              @view_mode == :tree &&
-                "bg-blue-600 text-white border-blue-600",
-              @view_mode != :tree &&
-                "bg-white dark:bg-gray-700 text-gray-700 dark:text-gray-200 border-gray-300 dark:border-gray-600 hover:bg-gray-50 dark:hover:bg-gray-600"
-            ]}
-          >
-            <.icon name="hero-bars-3-bottom-left" class="w-3.5 h-3.5 mr-1 inline" /> Tree
-          </button>
-          <button
-            type="button"
-            id="search-view-toggle-table"
-            phx-click="set_view_mode"
-            phx-value-mode="table"
-            class={[
-              "px-3 py-1.5 text-xs font-medium rounded-r-md border-t border-b border-r",
-              @view_mode == :table &&
-                "bg-blue-600 text-white border-blue-600",
-              @view_mode != :table &&
-                "bg-white dark:bg-gray-700 text-gray-700 dark:text-gray-200 border-gray-300 dark:border-gray-600 hover:bg-gray-50 dark:hover:bg-gray-600"
-            ]}
-          >
-            <.icon name="hero-table-cells" class="w-3.5 h-3.5 mr-1 inline" /> Table
-          </button>
-        </div>
+        <.view_toggle
+          mode={@view_mode}
+          tree_mode={:tree}
+          event="set_view_mode"
+          id_prefix="search-view-toggle"
+        />
       </div>
     </div>
 
@@ -304,15 +277,12 @@
     >
       <div id="search-tree" phx-hook="TreeRecursiveToggle" class="space-y-1">
         <%= if @tree_nodes == [] do %>
-          <div class="bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-700 shadow-sm rounded-lg text-center py-12 px-4">
-            <.icon name="hero-magnifying-glass" class="mx-auto h-12 w-12 text-gray-400" />
-            <h3 class="mt-2 text-sm font-semibold text-gray-900 dark:text-white">
-              {@error_message || @target.empty_message()}
-            </h3>
-            <p class="mt-1 text-sm text-gray-500 dark:text-gray-300">
-              Run a search to populate the tree view.
-            </p>
-          </div>
+          <.reactive_empty_state
+            variant="card"
+            icon="hero-magnifying-glass"
+            message={@error_message || @target.empty_message()}
+            description="Run a search to populate the tree view."
+          />
         <% else %>
           <.search_tree_nodes
             target={@target}

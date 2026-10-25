@@ -56,6 +56,8 @@ defmodule ReactiveProxyWeb.SearchLive do
     only: [pipeline_executions_modal_body: 1]
 
   import ReactiveProxyWeb.Components.TimelineChart
+  import ReactiveProxyWeb.Components.ListView, only: [view_toggle: 1]
+  import ReactiveProxyWeb.ReactiveEmptyState, only: [reactive_empty_state: 1]
 
   on_mount {ReactiveProxyWeb.LiveUserAuth, :live_user_required}
   on_mount {ReactiveProxyWeb.Search.ResultCache, :drop_replaced_tab}
