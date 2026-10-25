@@ -37,6 +37,29 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.StepFields do
   @doc "The fields of the Id & description subsection (`step_meta/1`)."
   def meta_fields, do: @meta_fields
 
+  # A save error about a node's id ("id …", `Pipelines.FlowCheck`)
+  # shows under its Id field, one about its description ("description …")
+  # under that field; the others under its settings.
+  @own_field_prefixes ["id ", "description "]
+
+  @doc """
+  The error of one of a node's own fields (`:id`, `:description`,
+  `:timeout_ms`) in the editor's `field_errors` (`key => %{field =>
+  message}`), nil for none.
+  """
+  def field_error(field_errors, key, field),
+    do: field_errors |> Map.get(key, %{}) |> Map.get(field)
+
+  @doc """
+  A node's save errors (`step_errors`, `key => [message]`) less the ones
+  its Id and Description fields show: what goes under its settings.
+  """
+  def settings_errors(step_errors, key) do
+    step_errors
+    |> Map.get(key, [])
+    |> Enum.reject(&String.starts_with?(&1, @own_field_prefixes))
+  end
+
   @doc """
   On a folded header (a section's, a container card's, a branch's or a
   catch's), the note of what another client just did inside `region`
@@ -639,6 +662,25 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.StepFields do
         The step's other entries apply. Fix or remove the entry to save a change to this step.
       </p>
     </div>
+    """
+  end
+
+  @doc """
+  Who else is in a condition row, and who is typing in it: a row is one
+  field, `condition` (`Editing.Fields`), drawn left of its remove button.
+  """
+  attr :collab, :map, default: nil
+  attr :condition, :map, required: true
+
+  def condition_presence(assigns) do
+    ~H"""
+    <EditingPresence.in_field
+      collab={@collab}
+      node={@condition["_eid"]}
+      field="condition"
+      class="right-7 top-1.5"
+      overlay
+    />
     """
   end
 end

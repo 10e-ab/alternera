@@ -197,7 +197,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   its plugin's `stoppable?/1` says a timeout interrupts it (Script, Call),
   **Timeout (ms)** (`set_step_timeout`); the card's header badge says
   "Goes on after a failure" whatever the toggle shows. Its plugin's editor (`plugin.editor/0`
-  names it, `step_editor/1` maps the name to the module) is a
+  names it, `StepBodies` maps the name to the module) is a
   LiveComponent given `id`, `prefix`, `node_key`, `plugin`, `section`,
   `settings`, `errors`, `tenant_id`, `read_only`, `json_paths`,
   `name_hints`, `step_input?`, `starter`, `pipelines`,
@@ -432,7 +432,6 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   alias ReactiveProxy.Pipelines.SavedStepOutputs
   alias ReactiveProxy.Pipelines.SiteUpstream
   alias ReactiveProxy.Pipelines.StepVars
-  alias ReactiveProxy.Pipelines.Store.CacheKey
   alias ReactiveProxy.Pipelines.TenantVars
   alias ReactiveProxy.Pipelines.VarRefs
   alias ReactiveProxy.Plugins
@@ -453,25 +452,14 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   alias ReactiveProxyWeb.PipelinesLive.EditingInside
   alias ReactiveProxyWeb.PipelinesLive.EditingPanels
   alias ReactiveProxyWeb.PipelinesLive.EditingPresence
+  alias ReactiveProxyWeb.PipelinesLive.Editor.StepBodies
   alias ReactiveProxyWeb.PipelinesLive.Editor.StepFields
   alias ReactiveProxyWeb.PipelinesLive.EditorSync
   alias ReactiveProxyWeb.PipelinesLive.EditorTree
   alias ReactiveProxyWeb.PipelinesLive.LastMatch
   alias ReactiveProxyWeb.PipelinesLive.NameHints
-  alias ReactiveProxyWeb.PipelinesLive.Plugins.AuthorizeEditor
-  alias ReactiveProxyWeb.PipelinesLive.Plugins.CallEditor
-  alias ReactiveProxyWeb.PipelinesLive.Plugins.ConfigurationEditor
-  alias ReactiveProxyWeb.PipelinesLive.Plugins.FailEditor
   alias ReactiveProxyWeb.PipelinesLive.Plugins.LocationPicker
-  alias ReactiveProxyWeb.PipelinesLive.Plugins.MapEditor
-  alias ReactiveProxyWeb.PipelinesLive.Plugins.PivotEditor
   alias ReactiveProxyWeb.PipelinesLive.Plugins.RequestEditor
-  alias ReactiveProxyWeb.PipelinesLive.Plugins.RespondEditor
-  alias ReactiveProxyWeb.PipelinesLive.Plugins.ReturnEditor
-  alias ReactiveProxyWeb.PipelinesLive.Plugins.ScriptEditor
-  alias ReactiveProxyWeb.PipelinesLive.Plugins.StoreEditor
-  alias ReactiveProxyWeb.PipelinesLive.Plugins.TransformEditor
-  alias ReactiveProxyWeb.PipelinesLive.Plugins.ValidateEditor
   alias ReactiveProxyWeb.PipelinesLive.PreviewPanel
   alias ReactiveProxyWeb.PipelineWriteAccess
 
@@ -2377,9 +2365,11 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
     end
   end
 
-  # The settings a step editor gets: a directional plugin's with its
-  # section's side in `direction`.
-  defp editor_settings(plugin_id, settings, section) do
+  @doc """
+  The settings a step editor gets: a directional plugin's with its
+  section's side in `direction`.
+  """
+  def editor_settings(plugin_id, settings, section) do
     settings = settings || %{}
 
     if directional?(plugin_id),
@@ -2414,11 +2404,6 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
       []
   end
 
-  defp step_skipped(%{stored: %{settings: settings, skipped: skipped}, settings: settings}),
-    do: skipped
-
-  defp step_skipped(_step), do: []
-
   # The settings a step added from a picker starts with. A Script starts
   # with a script that returns its side's body as it is; the starter of its
   # input replaces it when there is one.
@@ -2449,31 +2434,6 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
     do: %{"operation" => "get", "store" => "default", "key" => "${path}", "default" => ""}
 
   defp initial_settings(_id, _section), do: %{}
-
-  # Whether a timeout interrupts a step of this plugin (`stoppable?/1`):
-  # only then does the step show its Timeout field.
-  defp stoppable?(plugin_id, settings, section) do
-    with {:ok, plugin} <- Plugins.fetch(plugin_id),
-         true <- Code.ensure_loaded?(plugin),
-         true <- function_exported?(plugin, :stoppable?, 1) do
-      opts =
-        case plugin.init(editor_settings(plugin_id, settings, section)) do
-          {:ok, opts} -> opts
-          {:error, _messages} -> %{}
-        end
-
-      plugin.stoppable?(opts) == true
-    else
-      _ -> false
-    end
-  rescue
-    error ->
-      Logger.warning(
-        "PipelinesLive.Editor: #{plugin_id}'s stoppable?/1 raised: #{Exception.message(error)}"
-      )
-
-      false
-  end
 
   # A new pipeline's sections follow its host pattern while they are still
   # the default for the host before (`Flow.default_sections/1`):
@@ -6842,7 +6802,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   end
 
   # A step's `streams?/1` answer for its settings as they stand, prepared
-  # as `stoppable?/3` prepares them.
+  # as `StepBodies`' `stoppable?/3` prepares them.
   defp step_streams(plugin_id, settings, section) do
     case Plugins.fetch(plugin_id) do
       {:ok, plugin} ->
@@ -7256,8 +7216,10 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   defp section_note(name), do: Map.fetch!(@section_notes, name)
   defp section_style(name, part), do: @section_styles |> Map.fetch!(name) |> Map.fetch!(part)
 
-  # A list of nodes (a section, a branch, an otherwise, a try's body, a
-  # catch), a drop target of the `SortableNodes` hook, and its pickers.
+  @doc """
+  A list of nodes (a section, a branch, an otherwise, a try's body, a
+  catch), a drop target of the `SortableNodes` hook, and its pickers.
+  """
   attr :nodes, :list, required: true
   attr :list_key, :string, required: true
   attr :list_path, :string, required: true
@@ -7267,7 +7229,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   # the caller (a section renders them in its sticky header).
   attr :pickers, :atom, default: :foot
 
-  defp node_list(assigns) do
+  def node_list(assigns) do
     assigns =
       assigns
       |> assign(:dom, EditorTree.dom(assigns.list_path))
@@ -7435,12 +7397,6 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
         ctx.available,
         &(not pivot_plugin?(&1) and Plugins.allowed_in?(&1, plugin_side(side)))
       )
-
-  # The small outlined buttons of a container (Add branch, Add otherwise,
-  # Add catch).
-  defp add_button_class,
-    do:
-      "inline-flex items-center gap-1 px-2 py-1 text-xs font-medium rounded border border-gray-300 text-gray-700 hover:bg-gray-100 dark:border-gray-600 dark:text-gray-200 dark:hover:bg-gray-700"
 
   # Whether a node is the pivot or the Try or cache around it.
   defp pinned?(node, ctx) do
@@ -7658,7 +7614,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
         errors={
           @ctx.step_errors
           |> node_errors(@ctx.live_errors)
-          |> settings_errors(@node.key)
+          |> StepFields.settings_errors(@node.key)
           |> Enum.reject(&LocationPicker.role_of_error/1)
         }
       />
@@ -7699,14 +7655,14 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
             dom={@dom}
             node={@node}
             placeholder={@effective_id}
-            error={field_error(@ctx.field_errors, @node.key, :id)}
+            error={StepFields.field_error(@ctx.field_errors, @node.key, :id)}
             collab={@ctx.collab}
             myself={@ctx.myself}
           />
           <StepFields.step_description_field
             dom={@dom}
             node={@node}
-            error={field_error(@ctx.field_errors, @node.key, :description)}
+            error={StepFields.field_error(@ctx.field_errors, @node.key, :description)}
             collab={@ctx.collab}
             myself={@ctx.myself}
           />
@@ -7714,7 +7670,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
 
         <%= case @node.kind do %>
           <% :step -> %>
-            <.step_body
+            <StepBodies.step_body
               node={@node}
               dom={@dom}
               section={@section}
@@ -7722,31 +7678,39 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
               effective_id={@effective_id}
             />
           <% :choice -> %>
-            <.choice_body node={@node} dom={@dom} path={@path} section={@section} ctx={@ctx} />
+            <StepBodies.choice_body
+              node={@node}
+              dom={@dom}
+              path={@path}
+              section={@section}
+              ctx={@ctx}
+            />
           <% :try -> %>
-            <.try_body node={@node} dom={@dom} path={@path} section={@section} ctx={@ctx} />
+            <StepBodies.try_body node={@node} dom={@dom} path={@path} section={@section} ctx={@ctx} />
           <% :cache -> %>
-            <.cache_body node={@node} dom={@dom} path={@path} section={@section} ctx={@ctx} />
+            <StepBodies.cache_body node={@node} dom={@dom} path={@path} section={@section} ctx={@ctx} />
         <% end %>
       </div>
     </div>
     """
   end
 
-  # The upstream call in the pivot's card, drawn by
-  # `PreviewPanel.upstream_node/1` as in the preview (`title` nil on an
-  # Upstream card, whose title says it). On a Continue card (`kind`
-  # `:continue`) it is "Inner pipelines, then the upstream", the response
-  # After runs on, with no call of its own. For an Upstream, Call upstream now
-  # (Call again once called; not when a step answers locally; confirmed
-  # for a method that is not safe) and, once called, Use the recording
-  # again (Forget).
+  @doc """
+  The upstream call in the pivot's card, drawn by
+  `PreviewPanel.upstream_node/1` as in the preview (`title` nil on an
+  Upstream card, whose title says it). On a Continue card (`kind`
+  `:continue`) it is "Inner pipelines, then the upstream", the response
+  After runs on, with no call of its own. For an Upstream, Call upstream now
+  (Call again once called; not when a step answers locally; confirmed
+  for a method that is not safe) and, once called, Use the recording
+  again (Forget).
+  """
   attr :run, :map, required: true
   attr :myself, :any, required: true
   attr :title, :string, default: "Upstream"
   attr :kind, :atom, default: :upstream
 
-  defp upstream_node(assigns) do
+  def upstream_node(assigns) do
     %{run: run} = assigns
     key = PreviewUpstream.key()
     upstream = run.upstream
@@ -8034,18 +7998,6 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
     """
   end
 
-  # The response header names of a step's played call or saved output
-  # (its record, `SavedStepOutputs.shown/2`), for a To row's key suggestions;
-  # [] when it has none. Names only, never values.
-  defp played_header_names(%{outputs: %{} = outputs}, step_id) when is_binary(step_id) do
-    case get_in(outputs, [step_id, :record, "response", "headers"]) do
-      headers when is_list(headers) -> for [name, _value] <- headers, is_binary(name), do: name
-      _none -> []
-    end
-  end
-
-  defp played_header_names(_run, _step_id), do: []
-
   # Each run step's saved output for its card, `step id => shown output`
   # (`SavedStepOutputs.shown/2`): as the last preview run judged it (stale or
   # not), across the request, response and body steps; a stored entry the
@@ -8152,835 +8104,6 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   defp node_name(%{kind: :cache}), do: "Cache"
   defp node_name(%{plugin: plugin}), do: plugin_name(plugin)
 
-  # The fields each subsection of a card holds, as `data-editing-field`
-  # marks them inside it: who is in one of them shows on the subsection's
-  # heading line (`StepFields.disclosure/1`,
-  # `StepFields.section_toggle/1`). A plugin's Configuration holds its
-  # settings, one field; its Help holds none.
-  @advanced_fields ["on_error", "timeout_ms"]
-  @settings_fields ["settings"]
-
-  # A plugin step's body: its error policy and timeout, then its plugin's
-  # editor, or why it has none.
-  attr :node, :map, required: true
-  attr :dom, :string, required: true
-  attr :section, :string, required: true
-  attr :ctx, :map, required: true
-  attr :effective_id, :string, default: nil
-
-  defp step_body(assigns) do
-    %{node: node, section: section} = assigns
-
-    assigns =
-      assigns
-      |> assign(:settings, editor_settings(node.plugin, node.settings, section))
-      |> assign(:stoppable?, stoppable?(node.plugin, node.settings, section))
-      |> assign(:played_header_names, played_header_names(assigns.ctx.run, assigns.effective_id))
-      |> assign(:node_id, Map.get(node, :doc_id))
-
-    # Who is in the step's settings, for its editor's Configuration line
-    # (`StepFields.section_toggle/1`); the Advanced line's fields are the
-    # card's own.
-    assigns =
-      assigns
-      |> assign(:editing_in, %{
-        node: assigns.node_id,
-        clients: EditingPresence.in_fields(assigns.ctx.collab, assigns.node_id, @settings_fields)
-      })
-      |> assign(:advanced_fields, @advanced_fields)
-
-    ~H"""
-    <%= case step_state(@node.plugin) do %>
-      <% {:ok, plugin} when plugin in [Plugins.Continue, Plugins.Upstream] -> %>
-        <%!-- A pivot has no settings: its card shows the call, not the
-             plugin's description, which the title already names. --%>
-        <.upstream_node
-          :if={@node.key == @ctx.pivot_key}
-          run={@ctx.run}
-          myself={@ctx.myself}
-          title={if @node.plugin == "upstream", do: nil, else: "Inner pipelines, then the upstream"}
-          kind={if @node.plugin == "upstream", do: :upstream, else: :continue}
-        />
-        <%!-- The bare pivot Upstream (in Implementation or its Try) can
-             take a response cache around it in one click; Continue
-             cannot be cached. --%>
-        <div
-          :if={
-            @node.key == @ctx.pivot_key and @node.plugin == "upstream" and
-              is_nil(@ctx.pivot_cache) and not @ctx.read_only
-          }
-          class="mt-2 flex items-center gap-2"
-        >
-          <button
-            type="button"
-            id="pipeline-upstream-add-cache"
-            phx-click="cache_upstream"
-            phx-target={@ctx.myself}
-            title="Wrap this Upstream in a cache container: a response cache, which replays the upstream's response on a hit"
-            class="inline-flex items-center gap-1 px-2 py-1 text-xs font-medium text-indigo-700 dark:text-indigo-300 border border-indigo-300 dark:border-indigo-700 rounded hover:bg-indigo-50 dark:hover:bg-gray-700"
-          >
-            <.icon name="hero-circle-stack" class="w-3.5 h-3.5" /> Cache its response
-          </button>
-        </div>
-      <% {:ok, plugin} -> %>
-        <%!-- A step's settings are one field (they travel as one
-             `set_settings`): the fieldset marks the plugin's whole editor
-             as that field, and the others in it show on its Configuration
-             line (`editing_in`, `StepFields.section_toggle/1`), or above
-             it for an editor without one (`data-settings-heading` hides
-             these). --%>
-        <fieldset
-          id={"#{@dom}-step-settings"}
-          data-editing-node={Map.get(@node, :doc_id)}
-          data-editing-field="settings"
-          class="group/settings relative min-w-0 border-0 p-0 m-0"
-        >
-          <EditingPresence.in_field
-            collab={@ctx.collab}
-            node={Map.get(@node, :doc_id)}
-            field="settings"
-            class="right-0 top-0 group-has-[[data-settings-heading]]/settings:hidden"
-            overlay
-          />
-          <.live_component
-            module={step_editor(plugin)}
-            id={"pipeline-step-editor-#{@node.key}"}
-            prefix={@dom}
-            node_key={@node.key}
-            plugin={@node.plugin}
-            section={@section}
-            settings={@settings}
-            errors={settings_errors(@ctx.step_errors, @node.key)}
-            tenant_id={@ctx.tenant_id}
-            read_only={@ctx.read_only}
-            json_paths={@ctx.json_paths}
-            name_hints={@ctx.name_hints}
-            played_header_names={@played_header_names}
-            step_input?={@ctx.step_input?}
-            input_as_recorded?={MapSet.member?(@ctx.as_recorded, @node.key)}
-            starter={Map.get(@node, :generated)}
-            pipelines={@ctx.call_targets}
-            pipeline_id={@ctx.pipeline_id}
-            calls_back={@ctx.calls_back}
-            granted_proxy_users={@ctx.granted_proxy_users}
-            editing_in={@editing_in}
-            steps_before={Map.get(@ctx.steps_before, @node.key, [])}
-            cache_ids={@ctx.cache_ids}
-            notify={@ctx.myself}
-          />
-        </fieldset>
-        <StepFields.body_transformations_off_note
-          :if={@node.key == @ctx.body_note_key and not @ctx.body_transformations?}
-          dom={@dom}
-          tenant_id={@ctx.tenant_id}
-          over_limit={@ctx.over_limit}
-        />
-        <StepFields.skipped_entries dom={@dom} skipped={step_skipped(@node)} />
-      <% {:unlicensed, plugin} -> %>
-        <div id={"#{@dom}-unlicensed"} class="text-sm space-y-1">
-          <p class="text-gray-700 dark:text-gray-300">{plugin.describe(@node.settings)}</p>
-          <p class="text-xs text-gray-500 dark:text-gray-300">
-            This installation's licence does not include {plugin.__plugin__().name}, so this step is not applied. It is kept as it is when the pipeline is saved; remove it to drop it.
-          </p>
-        </div>
-      <% :unavailable -> %>
-        <p id={"#{@dom}-unavailable"} class="text-xs text-gray-500 dark:text-gray-300">
-          The plugin "{@node.plugin}" is not installed, so this step is not applied. Remove it to save the pipeline.
-        </p>
-    <% end %>
-
-    <%!-- The error policy and the timeout, behind an "Advanced" toggle
-         like Id & description, under the plugin's own form: the card
-         header's badge still says when a step continues on failure, so
-         the policy stays in view folded. --%>
-    <StepFields.disclosure
-      id={"#{@dom}-advanced"}
-      label="Advanced"
-      error?={not is_nil(field_error(@ctx.field_errors, @node.key, :timeout_ms))}
-      class="mt-2"
-      node={@node_id}
-      fields={@advanced_fields}
-      clients={EditingPresence.in_fields(@ctx.collab, @node_id, @advanced_fields)}
-    >
-      <div class="flex flex-wrap items-end gap-3">
-        <div>
-          <label
-            for={"#{@dom}-on-error"}
-            class="block text-xs font-medium text-gray-600 dark:text-gray-300"
-          >
-            On failure
-          </label>
-          <select
-            id={"#{@dom}-on-error"}
-            name={"step_on_error[#{@node.key}]"}
-            data-editing-node={@node_id}
-            data-editing-field="on_error"
-            phx-change="set_step_on_error"
-            phx-target={@ctx.myself}
-            title="Fail: the error goes to the nearest try, else On error, else the exchange fails. Go on: the failure is recorded and the exchange goes on."
-            class="rp-input-xs mt-1"
-          >
-            <%!-- Worded apart from the Continue step, which hands the
-                 exchange to the next pipeline. --%>
-            <option value="fail" selected={Map.get(@node, :on_error) != "continue"}>
-              on failure: fail
-            </option>
-            <option value="continue" selected={Map.get(@node, :on_error) == "continue"}>
-              on failure: go on
-            </option>
-          </select>
-        </div>
-        <div :if={@stoppable?} class="relative">
-          <label
-            for={"#{@dom}-timeout"}
-            class="block text-xs font-medium text-gray-600 dark:text-gray-300"
-          >
-            Timeout (ms)
-          </label>
-          <input
-            type="number"
-            id={"#{@dom}-timeout"}
-            name={"step_timeout[#{@node.key}]"}
-            value={Map.get(@node, :timeout_ms)}
-            data-editing-node={Map.get(@node, :doc_id)}
-            data-editing-field="timeout_ms"
-            min="1"
-            max="600000"
-            placeholder="10000"
-            phx-change="set_step_timeout"
-            phx-target={@ctx.myself}
-            phx-debounce="300"
-            class="rp-input-xs mt-1 w-28"
-          />
-          <EditingPresence.in_field
-            collab={@ctx.collab}
-            node={Map.get(@node, :doc_id)}
-            field="timeout_ms"
-          />
-        </div>
-      </div>
-    </StepFields.disclosure>
-    """
-  end
-
-  # A choice: its branches, each with its When conditions and steps, then
-  # Add branch and the Otherwise list.
-  attr :node, :map, required: true
-  attr :dom, :string, required: true
-  attr :path, :string, required: true
-  attr :section, :string, required: true
-  attr :ctx, :map, required: true
-
-  defp choice_body(assigns) do
-    assigns =
-      assigns
-      |> assign(:types, ConditionEditor.node_types(assigns.section))
-      |> assign(:last_branch, length(assigns.node.branches) - 1)
-      |> assign(:meta_fields, StepFields.meta_fields())
-
-    ~H"""
-    <div class="space-y-3">
-      <p class="text-xs text-gray-500 dark:text-gray-300">
-        Runs the first branch whose conditions all hold, else Otherwise.
-      </p>
-      <div
-        :for={{branch, i} <- Enum.with_index(@node.branches)}
-        id={"#{@dom}-branch-#{i}"}
-        data-branch={branch.key}
-        data-collapsed={Map.get(branch, :collapsed, false) && "true"}
-        class="pl-3 border-l-2 border-indigo-300 dark:border-indigo-700 space-y-2"
-      >
-        <div class="flex items-center justify-between gap-2">
-          <StepFields.part_header
-            dom={"#{@dom}-branch-#{i}"}
-            part={branch}
-            label={"Branch #{i + 1}"}
-            id_text={branch_id(branch)}
-            summary={part_summary(branch)}
-            ctx={@ctx}
-          />
-          <button
-            type="button"
-            id={"#{@dom}-branch-#{i}-remove"}
-            phx-click="remove_branch"
-            phx-value-key={@node.key}
-            phx-value-branch={branch.key}
-            phx-target={@ctx.myself}
-            disabled={@last_branch == 0}
-            title={if @last_branch == 0, do: "A choice needs a branch", else: "Remove this branch"}
-            aria-label={"Remove branch #{i + 1}"}
-            class="p-1 text-red-600 hover:text-red-700 disabled:opacity-30 dark:text-red-400 dark:hover:text-red-300"
-          >
-            <.icon name="hero-trash" class="h-3 w-3" />
-          </button>
-        </div>
-        <div
-          id={"#{@dom}-branch-#{i}-body"}
-          class={["space-y-2", Map.get(branch, :collapsed, false) && "hidden"]}
-        >
-          <StepFields.disclosure
-            id={"#{@dom}-branch-#{i}-meta"}
-            label="Id & description"
-            class="mb-1"
-            node={Map.get(branch, :eid)}
-            fields={@meta_fields}
-            clients={EditingPresence.in_fields(@ctx.collab, Map.get(branch, :eid), @meta_fields)}
-          >
-            <StepFields.branch_id_field
-              dom={"#{@dom}-branch-#{i}"}
-              branch={branch}
-              collab={@ctx.collab}
-              myself={@ctx.myself}
-            />
-            <StepFields.branch_description_field
-              dom={"#{@dom}-branch-#{i}"}
-              branch={branch}
-              collab={@ctx.collab}
-              myself={@ctx.myself}
-            />
-          </StepFields.disclosure>
-          <.when_conditions
-            dom={"#{@dom}-branch-#{i}"}
-            owner={branch.key}
-            conditions={branch.conditions}
-            types={@types}
-            steps_before={Map.get(@ctx.steps_before, @node.key, [])}
-            ctx={@ctx}
-          />
-          <.node_list
-            nodes={branch.steps}
-            list_key={branch.key}
-            list_path={"#{@path}/branch:#{i}"}
-            section={@section}
-            ctx={@ctx}
-          />
-        </div>
-      </div>
-
-      <div class="flex flex-wrap gap-2">
-        <button
-          type="button"
-          id={"#{@dom}-add-branch"}
-          phx-click="add_branch"
-          phx-value-key={@node.key}
-          phx-target={@ctx.myself}
-          class={add_button_class()}
-        >
-          <.icon name="hero-plus" class="w-3 h-3" /> Add branch
-        </button>
-        <button
-          :if={is_nil(@node.otherwise)}
-          type="button"
-          id={"#{@dom}-add-otherwise"}
-          phx-click="add_otherwise"
-          phx-value-key={@node.key}
-          phx-target={@ctx.myself}
-          class={add_button_class()}
-        >
-          <.icon name="hero-plus" class="w-3 h-3" /> Add otherwise
-        </button>
-      </div>
-
-      <div
-        :if={@node.otherwise}
-        id={"#{@dom}-otherwise"}
-        class="pl-3 border-l-2 border-gray-300 dark:border-gray-600 space-y-2"
-      >
-        <div class="flex items-center justify-between gap-2">
-          <span class="text-xs font-semibold text-gray-700 dark:text-gray-200">Otherwise</span>
-          <button
-            type="button"
-            id={"#{@dom}-remove-otherwise"}
-            phx-click="remove_otherwise"
-            phx-value-key={@node.key}
-            phx-target={@ctx.myself}
-            data-confirm={@node.otherwise != [] && "Remove Otherwise and its steps?"}
-            aria-label="Remove otherwise"
-            class="p-1 text-red-600 hover:text-red-700 dark:text-red-400 dark:hover:text-red-300"
-          >
-            <.icon name="hero-trash" class="h-3 w-3" />
-          </button>
-        </div>
-        <.node_list
-          nodes={@node.otherwise}
-          list_key={@node.key <> "/otherwise"}
-          list_path={"#{@path}/otherwise"}
-          section={@section}
-          ctx={@ctx}
-        />
-      </div>
-    </div>
-    """
-  end
-
-  # A try: its Try list, then its catches, each with its Errors, When
-  # conditions, steps and Then, and Add catch.
-  attr :node, :map, required: true
-  attr :dom, :string, required: true
-  attr :path, :string, required: true
-  attr :section, :string, required: true
-  attr :ctx, :map, required: true
-
-  defp try_body(assigns) do
-    assigns =
-      assigns
-      |> assign(:types, ConditionEditor.node_types(assigns.section))
-      |> assign(:last_catch, length(assigns.node.catches) - 1)
-
-    ~H"""
-    <div class="space-y-3">
-      <div
-        id={"#{@dom}-try"}
-        class="pl-3 border-l-2 border-indigo-300 dark:border-indigo-700 space-y-2"
-      >
-        <span class="text-xs font-semibold text-gray-700 dark:text-gray-200">Try</span>
-        <.node_list
-          nodes={@node.steps}
-          list_key={@node.key <> "/try"}
-          list_path={"#{@path}/try"}
-          section={@section}
-          ctx={@ctx}
-        />
-      </div>
-
-      <div
-        :for={{handler, i} <- Enum.with_index(@node.catches)}
-        id={"#{@dom}-catch-#{i}"}
-        data-catch={handler.key}
-        data-collapsed={Map.get(handler, :collapsed, false) && "true"}
-        class="pl-3 border-l-2 border-amber-300 dark:border-amber-700 space-y-2"
-      >
-        <div class="flex items-center justify-between gap-2">
-          <StepFields.part_header
-            dom={"#{@dom}-catch-#{i}"}
-            part={handler}
-            label={"Catch #{i + 1}"}
-            summary={part_summary(handler)}
-            ctx={@ctx}
-          />
-          <button
-            type="button"
-            id={"#{@dom}-catch-#{i}-remove"}
-            phx-click="remove_catch"
-            phx-value-key={@node.key}
-            phx-value-catch={handler.key}
-            phx-target={@ctx.myself}
-            disabled={@last_catch == 0}
-            title={if @last_catch == 0, do: "A try needs a catch", else: "Remove this catch"}
-            aria-label={"Remove catch #{i + 1}"}
-            class="p-1 text-red-600 hover:text-red-700 disabled:opacity-30 dark:text-red-400 dark:hover:text-red-300"
-          >
-            <.icon name="hero-trash" class="h-3 w-3" />
-          </button>
-        </div>
-        <div
-          id={"#{@dom}-catch-#{i}-body"}
-          class={["space-y-2", Map.get(handler, :collapsed, false) && "hidden"]}
-        >
-          <div class="relative">
-            <label
-              for={"#{@dom}-catch-#{i}-errors"}
-              class="block text-xs font-medium text-gray-600 dark:text-gray-300"
-            >
-              Errors
-            </label>
-            <input
-              type="text"
-              id={"#{@dom}-catch-#{i}-errors"}
-              name={"catch_errors[#{handler.key}]"}
-              value={handler.errors}
-              data-editing-node={Map.get(handler, :eid)}
-              data-editing-field="errors"
-              placeholder="Any error (or e.g. timeout, not_found)"
-              autocomplete="off"
-              spellcheck="false"
-              phx-change="set_catch_errors"
-              phx-target={@ctx.myself}
-              phx-debounce="300"
-              class="rp-input-sm mt-1 w-full font-mono"
-            />
-            <EditingPresence.in_field
-              collab={@ctx.collab}
-              node={Map.get(handler, :eid)}
-              field="errors"
-            />
-          </div>
-          <.when_conditions
-            dom={"#{@dom}-catch-#{i}"}
-            owner={handler.key}
-            conditions={handler.conditions}
-            types={@types}
-            steps_before={Map.get(@ctx.steps_before, @node.key, [])}
-            ctx={@ctx}
-          />
-          <.node_list
-            nodes={handler.steps}
-            list_key={handler.key}
-            list_path={"#{@path}/catch:#{i}"}
-            section={@section}
-            ctx={@ctx}
-          />
-          <div class="flex flex-wrap items-center gap-2">
-            <label
-              for={"#{@dom}-catch-#{i}-then"}
-              class="text-xs font-medium text-gray-600 dark:text-gray-300"
-            >
-              Then
-            </label>
-            <select
-              id={"#{@dom}-catch-#{i}-then"}
-              name={"catch_then[#{handler.key}]"}
-              data-editing-node={Map.get(handler, :eid)}
-              data-editing-field="then"
-              phx-change="set_catch_then"
-              phx-target={@ctx.myself}
-              class="rp-input-xs"
-            >
-              <%!-- Worded apart from the Continue step. --%>
-              <option value="continue" selected={handler.then == "continue"}>Go on</option>
-              <option value="propagate" selected={handler.then == "propagate"}>Propagate</option>
-            </select>
-            <span class="text-xs text-gray-500 dark:text-gray-300">
-              {if handler.then == "propagate",
-                do: "the error goes on to the enclosing try, else On error",
-                else: "the steps after the try run"}
-            </span>
-          </div>
-        </div>
-      </div>
-
-      <button
-        type="button"
-        id={"#{@dom}-add-catch"}
-        phx-click="add_catch"
-        phx-value-key={@node.key}
-        phx-target={@ctx.myself}
-        class={add_button_class()}
-      >
-        <.icon name="hero-plus" class="w-3 h-3" /> Add catch
-      </button>
-    </div>
-    """
-  end
-
-  # A cache: what it does, its settings (one input per `set_cache` field,
-  # each blank at its default), its two condition lists edited like a
-  # branch's When, then its steps.
-  attr :node, :map, required: true
-  attr :dom, :string, required: true
-  attr :path, :string, required: true
-  attr :section, :string, required: true
-  attr :ctx, :map, required: true
-
-  defp cache_body(assigns) do
-    assigns =
-      assigns
-      |> assign(:types, ConditionEditor.node_types(assigns.section))
-      |> assign(:steps_before, Map.get(assigns.ctx.steps_before, assigns.node.key, []))
-      |> assign(:id, Map.get(assigns.ctx.info, assigns.node.key, %{id: nil}).id || "<id>")
-
-    ~H"""
-    <div class="space-y-3">
-      <p id={"#{@dom}-cache-help"} class="text-xs text-gray-500 dark:text-gray-300">
-        On a miss its steps run and what they did is kept; on a hit it is replayed without running them. Read
-        <code class="font-mono">{"${steps.#{@id}.status}"}</code>
-        (hit, miss or bypass), <code class="font-mono">.key</code>,
-        <code class="font-mono">.age</code>
-        and <code class="font-mono">.reason</code>. A cache cannot hold Continue; alone around the Upstream step in Implementation (or in a Try there) it is a response cache.
-      </p>
-      <div id={"#{@dom}-cache-settings"} class="grid grid-cols-1 md:grid-cols-4 gap-3">
-        <.cache_field
-          node={@node}
-          dom={@dom}
-          field="key"
-          label="Key"
-          value={@node.cache_key}
-          placeholder={CacheKey.default()}
-          wide
-          mono
-          ctx={@ctx}
-        />
-        <.cache_field
-          node={@node}
-          dom={@dom}
-          field="store"
-          label="Store"
-          value={@node.store}
-          placeholder="its own entries"
-          mono
-          ctx={@ctx}
-        />
-        <.cache_field
-          node={@node}
-          dom={@dom}
-          field="ttl"
-          label="TTL (seconds)"
-          type="number"
-          min="0"
-          value={@node.ttl}
-          placeholder="store default"
-          ctx={@ctx}
-        />
-        <.cache_field
-          node={@node}
-          dom={@dom}
-          field="wait_ms"
-          label="Wait (ms)"
-          type="number"
-          min="0"
-          max="60000"
-          value={@node.wait_ms}
-          placeholder="default"
-          ctx={@ctx}
-        />
-        <.cache_field
-          :for={
-            {field, label} <- [
-              {"max_entries", "Max entries"},
-              {"max_value_bytes", "Max value (bytes)"},
-              {"max_bytes", "Max total (bytes)"}
-            ]
-          }
-          node={@node}
-          dom={@dom}
-          field={field}
-          label={label}
-          type="number"
-          min="1"
-          value={Map.get(@node.limits, field, "")}
-          placeholder="store default"
-          ctx={@ctx}
-        />
-      </div>
-      <p class="text-xs text-gray-500 dark:text-gray-300">
-        Key is a template; blank, the request's method, path and query. A TTL of 0 never expires. Store names a tenant store to share entries in; blank, the cache keeps entries of its own. Wait is how long a request waits for the same key's run already under way (up to 60000).
-      </p>
-      <.when_conditions
-        dom={"#{@dom}-skip-lookup"}
-        owner={EditorTree.cache_condition_owner(@node, :skip_lookup_when)}
-        conditions={@node.skip_lookup_when}
-        types={@types}
-        steps_before={@steps_before}
-        ctx={@ctx}
-        label="Skip the lookup when"
-        note="When these all hold, the steps run without a lookup (bypass)."
-      />
-      <.when_conditions
-        dom={"#{@dom}-store-when"}
-        owner={EditorTree.cache_condition_owner(@node, :store_when)}
-        conditions={@node.store_when}
-        types={@types}
-        steps_before={@steps_before}
-        ctx={@ctx}
-        label="Keep only when"
-        note="After a miss, what the steps did is kept only when these all hold; none, it is always kept."
-      />
-      <.cache_response_rules
-        :if={EditorTree.pivot_cache?(@node)}
-        node={@node}
-        dom={@dom}
-        path={@path}
-        unwrap?={match?(%{key: key} when key == @node.key, @ctx.pivot_cache)}
-        ctx={@ctx}
-      />
-      <div
-        id={"#{@dom}-cache"}
-        class="pl-3 border-l-2 border-indigo-300 dark:border-indigo-700 space-y-2"
-      >
-        <span class="text-xs font-semibold text-gray-700 dark:text-gray-200">Steps</span>
-        <.node_list
-          nodes={@node.steps}
-          list_key={@node.key <> "/cache"}
-          list_path={"#{@path}/cache"}
-          section={@section}
-          ctx={@ctx}
-        />
-      </div>
-    </div>
-    """
-  end
-
-  # A response cache's rules (`"response"`): the statuses it keeps, as
-  # text (`set_cache_field`), and its three yes/no rules
-  # (`set_cache_rule`). Shown only on a cache around the Upstream step;
-  # on the one around the pivot (`unwrap?`), with "Remove the cache".
-  attr :node, :map, required: true
-  attr :dom, :string, required: true
-  attr :path, :string, required: true
-  attr :unwrap?, :boolean, default: false
-  attr :ctx, :map, required: true
-
-  defp cache_response_rules(assigns) do
-    assigns =
-      assign(assigns, :rules, [
-        {"cache_authorized", "Cache authorized requests"},
-        {"allow_set_cookie", "Allow Set-Cookie"},
-        {"status_header", "Add X-Cache-Status"}
-      ])
-
-    ~H"""
-    <div id={"#{@dom}-cache-response"} class="space-y-2">
-      <div class="flex items-center justify-between gap-2">
-        <span class="text-xs font-semibold text-gray-700 dark:text-gray-200">Response rules</span>
-        <%!-- Undoes the Upstream card's "Cache its response": the cache
-             goes, its Upstream stays where it stood. --%>
-        <button
-          :if={@unwrap? and not @ctx.read_only}
-          type="button"
-          id={"pipeline-cache-unwrap-#{EditorTree.dom(@path)}"}
-          phx-click="uncache_upstream"
-          phx-value-key={@node.key}
-          phx-target={@ctx.myself}
-          title="Remove this cache and keep its Upstream step, uncached"
-          class="rp-btn rp-btn-secondary rp-btn-xs gap-1"
-        >
-          <.icon name="hero-x-mark" class="w-3.5 h-3.5" /> Remove the cache
-        </button>
-      </div>
-      <div class="grid grid-cols-1 md:grid-cols-4 gap-3">
-        <.cache_field
-          node={@node}
-          dom={@dom}
-          field="statuses"
-          label="Statuses"
-          value={@node.response["statuses"]}
-          placeholder="200, 203, 204, 301, 404, 410"
-          wide
-          mono
-          ctx={@ctx}
-        />
-      </div>
-      <div class="flex flex-wrap items-center gap-4">
-        <label
-          :for={{rule, label} <- @rules}
-          class="inline-flex items-center gap-1 text-xs text-gray-700 dark:text-gray-300"
-        >
-          <input type="hidden" name={"cache_rule[#{@node.key}][#{rule}]"} value="false" />
-          <input
-            type="checkbox"
-            id={"#{@dom}-cache-#{rule}"}
-            name={"cache_rule[#{@node.key}][#{rule}]"}
-            value="true"
-            checked={@node.response[rule] == true}
-            data-editing-node={Map.get(@node, :doc_id)}
-            data-editing-field="response"
-            phx-change="set_cache_rule"
-            phx-target={@ctx.myself}
-            class="rounded border-gray-300 text-blue-600 focus:ring-blue-500 dark:border-gray-600 dark:bg-gray-700"
-          /> {label}
-        </label>
-      </div>
-      <p id={"#{@dom}-cache-response-help"} class="text-xs text-gray-500 dark:text-gray-300">
-        A response cache stores the upstream's response as it came; Before and After run on every request, a hit carries <code class="font-mono">Age</code>. Statuses are the ones kept (blank, the default); a body over the cache's value limit is not kept, nor yet a streamed one.
-      </p>
-    </div>
-    """
-  end
-
-  # One cache setting: a plain input under its label (`cache_field[<cache
-  # key>][<field>]`), sent on its own as `set_cache_field`.
-  attr :node, :map, required: true
-  attr :dom, :string, required: true
-  attr :field, :string, required: true
-  attr :label, :string, required: true
-  attr :value, :string, default: ""
-  attr :type, :string, default: "text"
-  attr :wide, :boolean, default: false
-  attr :mono, :boolean, default: false
-  attr :ctx, :map, required: true
-  attr :rest, :global, include: ~w(placeholder min max)
-
-  defp cache_field(assigns) do
-    ~H"""
-    <div class={["relative", @wide && "md:col-span-2"]}>
-      <label
-        for={"#{@dom}-cache-#{@field}"}
-        class="block text-xs font-medium text-gray-600 dark:text-gray-300"
-      >
-        {@label}
-      </label>
-      <input
-        type={@type}
-        id={"#{@dom}-cache-#{@field}"}
-        name={"cache_field[#{@node.key}][#{@field}]"}
-        value={@value}
-        data-editing-node={Map.get(@node, :doc_id)}
-        data-editing-field={@field}
-        autocomplete="off"
-        spellcheck="false"
-        phx-change="set_cache_field"
-        phx-target={@ctx.myself}
-        phx-debounce="300"
-        class={[
-          "rp-input-sm mt-1 w-full",
-          @mono && "font-mono"
-        ]}
-        {@rest}
-      />
-      <EditingPresence.in_field collab={@ctx.collab} node={Map.get(@node, :doc_id)} field={@field} />
-    </div>
-    """
-  end
-
-  # A branch's or catch's When: the condition editor with its picker.
-  attr :dom, :string, required: true
-  attr :owner, :string, required: true
-  attr :conditions, :map, required: true
-  attr :types, :list, required: true
-  attr :steps_before, :list, default: []
-  attr :ctx, :map, required: true
-  attr :label, :string, default: "When"
-  attr :note, :string, default: nil
-
-  defp when_conditions(assigns) do
-    ~H"""
-    <div id={"#{@dom}-when"} class="space-y-1">
-      <div class="flex items-center gap-2">
-        <span class="text-xs font-medium text-gray-600 dark:text-gray-300">{@label}</span>
-        <ConditionEditor.picker
-          id={"#{@dom}-add-condition"}
-          owner={@owner}
-          types={@types}
-          target={@ctx.myself}
-          aria_label={"Add a #{@label} condition"}
-        />
-      </div>
-      <p :if={@note} class="text-xs text-gray-500 dark:text-gray-300">{@note}</p>
-      <p :if={@conditions == %{}} class="text-xs text-gray-500 dark:text-gray-300">
-        No conditions.
-      </p>
-      <ConditionEditor.rows
-        conditions={@conditions}
-        target={@ctx.myself}
-        proxy_user_options={@ctx.proxy_user_options}
-        editing_field="condition"
-        steps_before={@steps_before}
-      >
-        <:presence :let={{_key, condition}}>
-          <.condition_presence collab={@ctx.collab} condition={condition} />
-        </:presence>
-      </ConditionEditor.rows>
-    </div>
-    """
-  end
-
-  # Who else is in a condition row, and who is typing in it: a row is one
-  # field, `condition` (`Editing.Fields`), drawn left of its remove button.
-  attr :collab, :map, default: nil
-  attr :condition, :map, required: true
-
-  defp condition_presence(assigns) do
-    ~H"""
-    <EditingPresence.in_field
-      collab={@collab}
-      node={@condition["_eid"]}
-      field="condition"
-      class="right-7 top-1.5"
-      overlay
-    />
-    """
-  end
-
   # The description a collapsed node shows under its header, nil for none.
   defp node_description(node) do
     case node |> Map.get(:description) |> to_string() |> String.trim() do
@@ -9008,14 +8131,6 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
         do: {node.key, errors}
   end
 
-  defp field_error(field_errors, key, field),
-    do: field_errors |> Map.get(key, %{}) |> Map.get(field)
-
-  # A save error about a node's id ("id …", `Pipelines.FlowCheck`)
-  # shows under its Id field, one about its description ("description …")
-  # under that field; the others under its settings.
-  @own_field_prefixes ["id ", "description "]
-
   defp saved_error(step_errors, key, prefix) do
     step_errors
     |> Map.get(key, [])
@@ -9029,61 +8144,6 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   # "id …" as a sentence: only the first letter changes.
   defp sentence(<<first::utf8, rest::binary>>), do: String.upcase(<<first::utf8>>) <> rest
   defp sentence(""), do: ""
-
-  # A plugin names its step editor (`editor/0`); the LiveComponent for each
-  # name lives here, on the web side. Clauses rather than a module
-  # attribute, so the editors are runtime references, not compile-time ones.
-  defp step_editor(plugin), do: editor_module(plugin.editor())
-
-  defp editor_module(:authorize), do: AuthorizeEditor
-  defp editor_module(:call), do: CallEditor
-  defp editor_module(:configuration), do: ConfigurationEditor
-  defp editor_module(:fail), do: FailEditor
-  defp editor_module(:map), do: MapEditor
-  defp editor_module(:pivot), do: PivotEditor
-  defp editor_module(:request), do: RequestEditor
-  defp editor_module(:respond), do: RespondEditor
-  defp editor_module(:return), do: ReturnEditor
-  defp editor_module(:script), do: ScriptEditor
-  defp editor_module(:store), do: StoreEditor
-  defp editor_module(:transform), do: TransformEditor
-  defp editor_module(:validate), do: ValidateEditor
-
-  defp settings_errors(step_errors, key) do
-    step_errors
-    |> Map.get(key, [])
-    |> Enum.reject(&String.starts_with?(&1, @own_field_prefixes))
-  end
-
-  # What a folded branch or catch holds.
-  defp part_summary(part) do
-    conditions = map_size(Map.get(part, :conditions) || %{})
-    steps = length(Map.get(part, :steps) || [])
-    "#{count(conditions, "condition")} · #{count(steps, "step")}"
-  end
-
-  defp count(0, noun), do: "no #{noun}s"
-  defp count(1, noun), do: "1 #{noun}"
-  defp count(n, noun), do: "#{n} #{noun}s"
-
-  # A branch's own id, a slug like a node's, to tell the branches of a
-  # choice apart in the editor; nil when blank.
-  defp branch_id(branch) do
-    case String.trim(Map.get(branch, :step_id) || "") do
-      "" -> nil
-      id -> id
-    end
-  end
-
-  defp step_state(id) do
-    case Plugins.fetch(id) do
-      {:ok, plugin} ->
-        if Plugins.licensed?(plugin), do: {:ok, plugin}, else: {:unlicensed, plugin}
-
-      :error ->
-        :unavailable
-    end
-  end
 
   defp plugin_name(id) do
     case Plugins.fetch(id) do
@@ -10207,7 +9267,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
                       editing_field="condition"
                     >
                       <:presence :let={{_key, condition}}>
-                        <.condition_presence collab={@collab} condition={condition} />
+                        <StepFields.condition_presence collab={@collab} condition={condition} />
                       </:presence>
                     </ConditionEditor.rows>
                     <.pipeline_body_matching_note
