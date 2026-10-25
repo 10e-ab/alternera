@@ -359,7 +359,8 @@ defmodule ReactiveProxy.Pipelines.CompilationSupervisor do
       "context" => pipeline.context || [],
       "deadline_ms" => pipeline.deadline_ms,
       "body_max_bytes" => pipeline.body_max_bytes,
-      "over_limit" => pipeline.over_limit
+      "over_limit" => pipeline.over_limit,
+      "failure_log_level" => pipeline.failure_log_level
     }
   end
 

@@ -1207,8 +1207,12 @@ every kind. A plugin's `{:error, type, message}` (or `{…, status}`) is a
 failure of that type; a raise, a throw or an exit is `crashed`; a result
 outside the contract (the reserved `{:halt, …}` included) is
 `invalid_result`; a write the phase may not make is `write_refused`. Each
-failure is logged at error with the pipeline, the step, the phase and the
-exchange and emitted as the telemetry event `[:reactive_proxy,
+failure is logged with the pipeline, the step, the phase and the
+exchange, at the level the pipeline's `failure_log_level` names
+(`failure_level/2`: `debug` by default, nothing for `off`; `crashed`
+always at `error`, a fault of the proxy rather than the pipeline's
+outcome; an On error that fails or does not answer at its pipeline's
+level too), and emitted as the telemetry event `[:reactive_proxy,
 :pipelines, :step, :error]` (no handler in the application attaches to
 it). What follows is the step's policy (<<pipeline-errors>>): under
 `continue` it is recorded as `:failed` and the message goes on as it was
@@ -4455,7 +4459,7 @@ raised, `script_error`; its time, `timeout`). `Runner.stream_start/1`,
 `stream_chunk/2` and `stream_finish/1` then fail the step: they build its
 `Runner.Error` from the step and pipeline the filter was planned for
 (`plan_filter/5` keeps them on the filter as `step`), log it with
-`Logger.error` and the `[:reactive_proxy, :pipelines, :step, :error]`
+the pipeline's failure level and the `[:reactive_proxy, :pipelines, :step, :error]`
 event exactly as a held step's failure is logged (`log_failure/2`), and
 return `{:error, %{key: key, error: error}}`. Neither On error nor the
 step's `continue` policy runs: what went out cannot be taken back.

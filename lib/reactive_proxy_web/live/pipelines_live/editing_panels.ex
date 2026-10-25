@@ -52,6 +52,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditingPanels do
     "deadline_ms" => "Deadline (ms)",
     "body_max_bytes" => "Body limit (bytes)",
     "over_limit" => "Over the limit",
+    "failure_log_level" => "Log failures",
     "source_exchange_id" => "Linked exchange",
     # A test's (`Editing.TestDocument`).
     "type" => "Type",

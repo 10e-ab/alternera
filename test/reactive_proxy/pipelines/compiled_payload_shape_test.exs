@@ -24,6 +24,7 @@ defmodule ReactiveProxy.Pipelines.CompiledPayloadShapeTest do
     :context,
     :deadline_ms,
     :directives,
+    :failure_log_level,
     :flow,
     :id,
     :inner_parameters,

@@ -59,7 +59,13 @@ defmodule ReactiveProxy.Plugins.ScriptLoggingTest do
 
     pipeline =
       Map.merge(
-        %{id: identity.pipeline_id, name: "logging", tenant_id: identity.tenant_id},
+        # Its failures logged as errors (the default is debug).
+        %{
+          id: identity.pipeline_id,
+          name: "logging",
+          tenant_id: identity.tenant_id,
+          failure_log_level: "error"
+        },
         Runner.prepare(
           %{
             on_receive: [

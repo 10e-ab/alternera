@@ -282,6 +282,8 @@ defmodule ReactiveProxy.Pipelines.Compiler do
       # (`BodyRewrite.hold_cap/3`); nil keeps the tenant's cap.
       body_max_bytes: pipeline["body_max_bytes"],
       over_limit: pipeline["over_limit"] || "refuse",
+      # The level its failures are logged at (`Runner`'s `failure_level/2`).
+      failure_log_level: pipeline["failure_log_level"] || "debug",
       # Its inner parameters, which the pipelines inside it fill and it
       # reads as `input` after its Continue, and the inner parameters
       # this one fills (`Runner`'s check, spec 059 FR-025, Q10).
@@ -395,7 +397,8 @@ defmodule ReactiveProxy.Pipelines.Compiler do
         "on_error" => pipeline["on_error"] || [],
         "deadline_ms" => pipeline["deadline_ms"],
         "body_max_bytes" => pipeline["body_max_bytes"],
-        "over_limit" => pipeline["over_limit"] || "refuse"
+        "over_limit" => pipeline["over_limit"] || "refuse",
+        "failure_log_level" => pipeline["failure_log_level"] || "debug"
       }
     end)
   end

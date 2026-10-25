@@ -228,11 +228,13 @@ defmodule ReactiveProxy.Pipelines.OnErrorTest do
         Logger.put_module_level(Runner, :error)
         on_exit(fn -> Logger.delete_module_level(Runner) end)
 
+        # The line goes at the pipeline's level (default debug).
         p =
-          pipeline("route", %{
-            on_receive: [fail("original")],
-            on_error: [fail("again"), respond(200)]
-          })
+          pipeline(
+            "route",
+            %{on_receive: [fail("original")], on_error: [fail("again"), respond(200)]},
+            %{failure_log_level: "error"}
+          )
 
         {request, _applied} = cascade([p])
 

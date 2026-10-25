@@ -273,6 +273,31 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorCollabTest do
     refute has_element?(a, "#editing-in-meta-over_limit")
   end
 
+  test "Log failures is a field of its own, and a change to it reaches the other", ctx do
+    a = open(ctx.ada, ctx)
+    b = open(ctx.bob, ctx)
+
+    assert has_element?(
+             a,
+             "#pipeline_failure_log_level[data-editing-node='meta'][data-editing-field='failure_log_level']"
+           )
+
+    focus(a, "meta", "failure_log_level")
+    settle(ctx)
+
+    assert has_element?(b, "#editing-in-meta-failure_log_level [data-editing-client]", "Ada")
+    refute has_element?(a, "#editing-in-meta-failure_log_level")
+
+    a
+    |> form("#pipeline-editor-form", %{"pipeline" => %{"failure_log_level" => "warning"}})
+    |> render_change(%{"_target" => ["pipeline", "failure_log_level"]})
+
+    settle(ctx)
+
+    assert draft(ctx).document["failure_log_level"] == "warning"
+    assert has_element?(b, "#pipeline_failure_log_level option[value='warning'][selected]")
+  end
+
   test "typing: a change shows the other as typing in that field until typing_ms passes", ctx do
     # The session waits for the first editor however long its page takes
     # to mount (the test config's idle_ms is 100 ms): else the editor

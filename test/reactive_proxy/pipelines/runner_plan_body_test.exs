@@ -283,7 +283,13 @@ defmodule ReactiveProxy.Pipelines.RunnerPlanBodyTest do
     end
 
     test "a filter that cannot go on fails its step, logged as a held step's failure" do
-      pipelines = [pipeline(1, %{on_receive: [step(Filter, "a", %{}), step(Filter, "b", %{})]})]
+      # A pipeline that logs its failures as errors (the default is debug).
+      pipelines = [
+        pipeline(1, %{
+          on_receive: [step(Filter, "a", %{}), step(Filter, "b", %{})],
+          failure_log_level: "error"
+        })
+      ]
 
       {:stream, %{filters: [first_filter | _] = filters}} =
         Runner.plan_body(pipelines, :request_body, Runner.exchange(nil))

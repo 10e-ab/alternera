@@ -19,6 +19,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorSectionsTest do
   import ExUnit.CaptureLog
   import ReactiveProxy.LogLevelHelpers, only: [raise_module_level: 2]
 
+  require Ash.Query
+
   alias ReactiveProxy.Pipelines.Flow
   alias ReactiveProxy.Pipelines.Pipeline
   alias ReactiveProxy.Settings.Defaults
@@ -589,6 +591,100 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorSectionsTest do
 
       save(view, pipeline, %{"enabled" => "true"})
       assert stored(pipeline, tenant).enabled
+    end
+  end
+
+  describe "log failures" do
+    test "the select shows the stored level", %{conn: conn, tenant: tenant} do
+      pipeline = create_pipeline(tenant, %{failure_log_level: "warning"})
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+
+      assert has_element?(view, "label[for='pipeline_failure_log_level']", "Log failures")
+
+      assert has_element?(
+               view,
+               "#pipeline_failure_log_level[aria-describedby='pipeline_failure_log_level-hint']"
+             )
+
+      assert has_element?(view, "#pipeline_failure_log_level-hint", "step failures")
+
+      for {value, label} <- [
+            {"off", "Off"},
+            {"debug", "Debug (default)"},
+            {"info", "Info"},
+            {"warning", "Warning"},
+            {"error", "Error"}
+          ] do
+        assert has_element?(view, "#pipeline_failure_log_level option[value='#{value}']", label)
+      end
+
+      assert has_element?(view, "#pipeline_failure_log_level option[value='warning'][selected]")
+    end
+
+    test "a changed level is saved", %{conn: conn, tenant: tenant} do
+      pipeline = create_pipeline(tenant)
+      assert pipeline.failure_log_level == "debug"
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+
+      assert has_element?(view, "#pipeline_failure_log_level option[value='debug'][selected]")
+
+      view
+      |> form("#pipeline-editor-form", %{"pipeline" => %{"failure_log_level" => "error"}})
+      |> render_change()
+
+      save(view, pipeline, %{"failure_log_level" => "error"})
+
+      assert stored(pipeline, tenant).failure_log_level == "error"
+
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      assert has_element?(view, "#pipeline_failure_log_level option[value='error'][selected]")
+    end
+
+    test "a level outside the list is shown as an error and not saved", %{
+      conn: conn,
+      tenant: tenant
+    } do
+      pipeline = create_pipeline(tenant, %{failure_log_level: "info"})
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+
+      view
+      |> element("#pipeline-editor-form")
+      |> render_change(%{
+        "pipeline" => %{
+          "name" => pipeline.name,
+          "host_pattern" => pipeline.host_pattern,
+          "priority" => "50",
+          "failure_log_level" => "loud"
+        }
+      })
+
+      assert has_element?(view, "#pipeline_failure_log_level-error", "Log failures")
+      assert stored(pipeline, tenant).failure_log_level == "info"
+    end
+
+    test "a new pipeline logs failures at debug", %{conn: conn, tenant: tenant} do
+      {:ok, view, _html} = live(conn, "/pipelines/new")
+
+      assert has_element?(view, "#pipeline_failure_log_level option[value='debug'][selected]")
+
+      name = "Log failures #{System.unique_integer([:positive])}"
+
+      view
+      |> form("#pipeline-editor-form", %{
+        "pipeline" => %{
+          "name" => name,
+          "host_pattern" => "log-failures.example.com",
+          "priority" => "50"
+        }
+      })
+      |> render_submit()
+
+      [created] =
+        Pipeline
+        |> Ash.Query.filter(name == ^name)
+        |> Ash.read!(authorize?: false, tenant: tenant.id)
+
+      assert created.failure_log_level == "debug"
     end
   end
 

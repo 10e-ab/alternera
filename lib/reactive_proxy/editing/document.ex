@@ -7,7 +7,7 @@ defmodule ReactiveProxy.Editing.Document do
   A document is the pipeline in its stored shape, string keys, the fields
   the `:update` action accepts: `"name"`, `"description"`,
   `"host_pattern"`, `"priority"`, `"enabled"`, `"deadline_ms"`,
-  `"body_max_bytes"`, `"over_limit"`, `"conditions"`, `"labels"`,
+  `"body_max_bytes"`, `"over_limit"`, `"failure_log_level"`, `"conditions"`, `"labels"`,
   `"parameters"` (the declared parameters, call and wrapper ones,
   `Pipelines.Declarations`, set as a whole with `set_parameters`),
   `"context"` (the context it owns, `Pipelines.ContextDeclarations`, set
@@ -62,7 +62,7 @@ defmodule ReactiveProxy.Editing.Document do
   @type op :: %{String.t() => term()}
   @type reason :: :gone | {:invalid, String.t()}
 
-  @meta_fields ~w(name description host_pattern priority enabled deadline_ms body_max_bytes over_limit)
+  @meta_fields ~w(name description host_pattern priority enabled deadline_ms body_max_bytes over_limit failure_log_level)
   @node_fields ~w(step_id description enabled on_error timeout_ms)
   @branch_fields ~w(step_id description)
   @catch_fields ~w(errors then)
@@ -145,6 +145,7 @@ defmodule ReactiveProxy.Editing.Document do
           "deadline_ms" => 10_000,
           "body_max_bytes" => nil,
           "over_limit" => "refuse",
+          "failure_log_level" => "debug",
           "conditions" => [],
           "labels" => %{},
           "parameters" => [],

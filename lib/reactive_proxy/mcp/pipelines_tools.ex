@@ -217,6 +217,10 @@ defmodule ReactiveProxy.Mcp.PipelinesTools do
         description "What the body steps do with a body the proxy cannot hold (over body_max_bytes or the tenant's cap, body transformations off, an undecodable coding, an event stream, a 206). refuse (default): the first body step fails, body_too_large for a size (413 request, 502 response), body_unavailable otherwise (502); a catch or On error can answer. bypass: the body steps are skipped and the body goes on untouched; only for a body_max_bytes of at most 16777216 (16 MiB)"
       end
 
+      argument :failure_log_level, :string do
+        description "The level the proxy's log records a failure of this pipeline's steps at: off, debug (default), info, warning or error. Every failure is in the pipeline's execution either way; a step that crashed is logged as an error whatever this says"
+      end
+
       argument :labels, :map do
         description ~s(Key-value labels for organizing and filtering pipelines, e.g. {"team": "payments"})
         default %{}
@@ -252,6 +256,7 @@ defmodule ReactiveProxy.Mcp.PipelinesTools do
             deadline_ms: input.arguments[:deadline_ms],
             body_max_bytes: input.arguments[:body_max_bytes],
             over_limit: input.arguments[:over_limit],
+            failure_log_level: input.arguments[:failure_log_level],
             labels: input.arguments[:labels] || %{}
           }
 
@@ -407,6 +412,10 @@ defmodule ReactiveProxy.Mcp.PipelinesTools do
 
       argument :over_limit, :string do
         description "Replacement policy for a body the proxy cannot hold (over a limit, body transformations off, …), refuse or bypass; omit to keep it"
+      end
+
+      argument :failure_log_level, :string do
+        description "Replacement level for logging this pipeline's step failures: off, debug, info, warning or error; omit to keep it"
       end
 
       argument :labels, :map do
@@ -1364,6 +1373,7 @@ defmodule ReactiveProxy.Mcp.PipelinesTools do
       deadline_ms: rule.deadline_ms,
       body_max_bytes: rule.body_max_bytes,
       over_limit: rule.over_limit,
+      failure_log_level: rule.failure_log_level,
       inserted_at: rule.inserted_at,
       updated_at: rule.updated_at
     }
@@ -1437,6 +1447,7 @@ defmodule ReactiveProxy.Mcp.PipelinesTools do
       deadline_ms: rule.deadline_ms,
       body_max_bytes: rule.body_max_bytes,
       over_limit: rule.over_limit,
+      failure_log_level: rule.failure_log_level,
       labels: rule.labels,
       source_exchange_id: rule.source_exchange_id,
       inserted_at: rule.inserted_at,

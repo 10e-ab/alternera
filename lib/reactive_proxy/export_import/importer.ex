@@ -862,6 +862,7 @@ defmodule ReactiveProxy.ExportImport.Importer do
     deadline_ms: 10_000,
     body_max_bytes: nil,
     over_limit: "refuse",
+    failure_log_level: "debug",
     labels: %{}
   }
 
@@ -1034,6 +1035,7 @@ defmodule ReactiveProxy.ExportImport.Importer do
       {"deadline_ms", :deadline_ms},
       {"body_max_bytes", :body_max_bytes},
       {"over_limit", :over_limit},
+      {"failure_log_level", :failure_log_level},
       {"labels", :labels}
     ]
 
@@ -1888,6 +1890,7 @@ defmodule ReactiveProxy.ExportImport.Importer do
       deadline_ms: data["deadline_ms"],
       body_max_bytes: data["body_max_bytes"],
       over_limit: data["over_limit"],
+      failure_log_level: data["failure_log_level"],
       labels: data["labels"]
     }
   end

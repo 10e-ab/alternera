@@ -34,6 +34,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
     :deadline_ms,
     :body_max_bytes,
     :over_limit,
+    :failure_log_level,
     :source_exchange_id,
     :linked_exchange_snapshot_at,
     :inserted_at,
@@ -740,7 +741,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
       on_error: [],
       deadline_ms: 10_000,
       body_max_bytes: nil,
-      over_limit: "refuse"
+      over_limit: "refuse",
+      failure_log_level: "debug"
     }
   end
 
