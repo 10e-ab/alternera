@@ -154,14 +154,16 @@ defmodule ReactiveProxyWeb.TestsLive.EditorCollabTest do
 
   defp row(ctx, id), do: Enum.find(draft(ctx).document["response_headers"], &(&1["id"] == id))
 
-  test "both are in each header; a name change reaches the other", ctx do
+  test "each is in the other's header; a name change reaches the other", ctx do
     a = open(ctx.ada, ctx)
     b = open(ctx.bob, ctx)
     settle(ctx)
 
-    for view <- [a, b], name <- ["Ada", "Bob"] do
-      assert has_element?(view, "#editing-presence [data-editing-client]", name)
-    end
+    # Each header shows the others, never the viewer's own chip.
+    assert has_element?(a, "#editing-presence [data-editing-client]", "Bob")
+    refute has_element?(a, "#editing-presence [data-editing-client]", "Ada")
+    assert has_element?(b, "#editing-presence [data-editing-client]", "Ada")
+    refute has_element?(b, "#editing-presence [data-editing-client]", "Bob")
 
     assert has_element?(a, "#editing-presence[aria-label='In this test now']")
 
@@ -368,7 +370,9 @@ defmodule ReactiveProxyWeb.TestsLive.EditorCollabTest do
     refute has_element?(v, "#test-editor-save")
     refute has_element?(v, "#editing-watching")
     assert has_element?(a, "#test-editor-save")
-    assert has_element?(v, "#editing-presence [data-editing-mode='watch']", "Vic")
+    # Vic watches: the others see it on his chip; his own header leaves him out.
+    assert has_element?(a, "#editing-presence [data-editing-mode='watch']", "Vic")
+    refute has_element?(v, "#editing-presence [data-editing-client]", "Vic")
 
     type_name(a, "Watched")
     settle(ctx)

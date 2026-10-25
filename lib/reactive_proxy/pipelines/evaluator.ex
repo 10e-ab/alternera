@@ -759,6 +759,7 @@ defmodule ReactiveProxy.Pipelines.Evaluator do
       deadline_ms: get_pipeline_field(pipeline_map, :deadline_ms),
       body_max_bytes: get_pipeline_field(pipeline_map, :body_max_bytes),
       over_limit: get_pipeline_field(pipeline_map, :over_limit, "refuse"),
+      failure_log_level: get_pipeline_field(pipeline_map, :failure_log_level, "debug"),
       directives: get_pipeline_field(pipeline_map, :directives, %{}),
       step_outcomes: get_pipeline_field(pipeline_map, :step_outcomes, []),
       result: get_pipeline_field(pipeline_map, :result),

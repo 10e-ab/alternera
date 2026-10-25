@@ -145,8 +145,15 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorTree do
   defp collect_keys(node, acc) do
     acc =
       case Map.get(node, :doc_id) do
-        nil -> acc
-        id -> Map.put(acc, {:node, id}, Map.take(node, [:key, :collapsed, :generated]))
+        nil ->
+          acc
+
+        id ->
+          Map.put(
+            acc,
+            {:node, id},
+            Map.take(node, [:key, :collapsed, :otherwise_collapsed, :generated])
+          )
       end
 
     acc = collect_cache_condition_keys(node, acc)

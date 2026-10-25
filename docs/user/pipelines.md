@@ -244,8 +244,9 @@ shows in everyone's editor as it is made, without a reload.
   what the place was and is now, and **Seen** to put the chip back to
   normal (your browser remembers it). A newer change by the assistant to
   the same place marks it again, and saving the draft clears every mark.
-- **Where people are, at a glance.** Everyone in the draft is listed in
-  the editor's heading, which stays in view while you scroll. A chip
+- **Where people are, at a glance.** Everyone else in the draft, people
+  and assistants, is listed in the editor's heading, which stays in view
+  while you scroll; you are not, so an empty heading means you are alone. A chip
   pulses briefly when its person or assistant joins, and a chip's dot
   pings while they are active (moving the pointer, typing, changing
   something) and goes still a few seconds after. A step's
@@ -468,7 +469,10 @@ an optional id (a [slug](#step-ids) no other branch of the choice has,
 shown after "Branch N") and description; the first branch whose
 conditions all hold runs, or else the **Otherwise** steps, when there
 are any, or else nothing. A new branch starts with no condition: pick
-one from **Add condition...**.
+one from **Add condition...**. In the editor the branches and
+**Otherwise** sit under the choice's **Configuration** toggle, and each
+branch and **Otherwise** folds on its own chevron to a line that counts
+what it holds.
 The steps after the choice run either way. Branch conditions are the
 pipeline's [conditions](#conditions) without the body ones (read a body
 value into a variable with a body step and branch on the variable),
@@ -596,8 +600,19 @@ What follows is the step's **On failure** (`on_error` in the stored step):
 When the response head has already gone to the client (a long response
 streamed without a body step), there is nothing to answer with: the
 connection is closed (HTTP/1.1) or the stream reset (HTTP/2), and the
-error is recorded the same way. A failed step is logged with the tenant,
-the pipeline, the step and the type, never a body.
+error is recorded the same way.
+
+A failure is the pipeline's outcome, not a fault of the proxy: every one
+is in the pipeline's [execution](#executions) whatever the log says. The
+proxy's log records it at the pipeline's **Log failures** level
+(`failure_log_level`): **Debug** by default, so it reaches only the
+debug log, or **Off**, **Info**, **Warning** or **Error**, set beside
+**Over the limit** in the editor. The line names the tenant, the
+pipeline, the step and the type, never a body. An On error that fails,
+or does not answer, is logged at its own pipeline's level the same way.
+A step that crashed (its plugin raised or exited) points at a fault of
+the proxy and is logged as an error whatever the level says. A preview
+logs its failures at Debug.
 
 ### The error answer
 

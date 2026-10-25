@@ -389,6 +389,8 @@ defmodule ReactiveProxy.Pipelines.Catalogue do
         default: nil
       },
       over_limit: %{values: ["refuse", "bypass"], default: "refuse"},
+      # The level a step failure goes to the log at (`Runner`'s `failure_level/2`).
+      failure_log_level: %{values: ["off", "debug", "info", "warning", "error"], default: "debug"},
       max_call_depth: Runner.max_call_depth(),
       max_id_length: Step.max_id_length(),
       max_description_length: Step.max_description_length()

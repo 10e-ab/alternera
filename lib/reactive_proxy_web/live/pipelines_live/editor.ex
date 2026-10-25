@@ -479,7 +479,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   # the session's own buttons, which talk to the session themselves.
   @unsynced_events @read_only_events ++
                      ~w(save toggle_section_collapsed toggle_step_collapsed
-                        toggle_part_collapsed update_new_label set_exchange_id_input
+                        toggle_part_collapsed toggle_otherwise_collapsed
+                        update_new_label set_exchange_id_input
                         run_step forget_step_output use_recorded_call
                         editing_confirm_resolve editing_take_theirs editing_overwrite
                         editing_discard_ask editing_discard_cancel editing_discard
@@ -504,6 +505,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
 
   @default_deadline_ms 10_000
   @over_limit_values ["refuse", "bypass"]
+  @failure_log_level_values ["off", "debug", "info", "warning", "error"]
   # The containers an Add step... picker adds (`container:<type>`).
   @container_types ["choice", "try", "cache"]
   # A cache's settings its panel edits, as `set_cache_field` names them.
@@ -3246,6 +3248,31 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   defp editor_event("set_branch_description", params, socket),
     do: ignore_part(socket, "set_branch_description", params)
 
+  # A choice's Otherwise folds to its header row (editor state on the
+  # choice, `:otherwise_collapsed`, never saved).
+  defp editor_event("toggle_otherwise_collapsed", %{"key" => key}, socket) do
+    case EditorTree.find(socket.assigns.sections, key) do
+      {:ok, %{kind: :choice}, _list, _index} ->
+        sections =
+          EditorTree.update_node(socket.assigns.sections, key, fn choice ->
+            Map.put(
+              choice,
+              :otherwise_collapsed,
+              not Map.get(choice, :otherwise_collapsed, false)
+            )
+          end)
+
+        {:noreply, assign(socket, :sections, sections)}
+
+      _other ->
+        Logger.warning(
+          "PipelinesLive.Editor ignored toggle_otherwise_collapsed for #{inspect(key)}: no such choice"
+        )
+
+        {:noreply, socket}
+    end
+  end
+
   # A branch or catch folds to its header row (editor state on the part,
   # `:collapsed`, never saved).
   defp editor_event("toggle_part_collapsed", %{"key" => key}, socket) do
@@ -4562,6 +4589,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
           deadline_ms: params["deadline_ms"],
           body_max_bytes: params["body_max_bytes"],
           over_limit: params["over_limit"] || "refuse",
+          failure_log_level: params["failure_log_level"] || "debug",
           conditions: params["conditions"] || [],
           before: Map.get(sections, "before", []),
           implementation: Map.get(sections, "implementation", []),
@@ -4605,9 +4633,9 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
       deadline_ms: params["deadline_ms"],
       # Always present: nil (the field cleared) unsets the limit.
       body_max_bytes: params["body_max_bytes"],
-      # The select is always posted; a submit without it (an API-shaped
-      # params map) keeps the stored policy.
-      over_limit: params["over_limit"] || socket.assigns.given_pipeline.over_limit || "refuse",
+      over_limit: posted_or_stored(params, socket.assigns.given_pipeline, :over_limit, "refuse"),
+      failure_log_level:
+        posted_or_stored(params, socket.assigns.given_pipeline, :failure_log_level, "debug"),
       conditions: params["conditions"] || [],
       before: Map.get(sections, "before", []),
       implementation: Map.get(sections, "implementation", []),
@@ -4641,6 +4669,11 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
         {:noreply, assign_save_error(socket, error)}
     end
   end
+
+  # A select the form always posts; a submit without it (an API-shaped
+  # params map) keeps the stored value, else the default.
+  defp posted_or_stored(params, stored, field, default),
+    do: params[Atom.to_string(field)] || Map.get(stored, field) || default
 
   # An upstream call made before the pipeline existed goes onto it now. A
   # failure is logged and does not undo the create: the call can be made
@@ -5401,6 +5434,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
       deadline_ms: :integer,
       body_max_bytes: :integer,
       over_limit: :string,
+      failure_log_level: :string,
       enabled: :boolean,
       conditions: :map
     }
@@ -5410,6 +5444,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
       |> Map.put(:deadline_ms, Map.get(pipeline, :deadline_ms) || @default_deadline_ms)
       |> Map.put(:body_max_bytes, Map.get(pipeline, :body_max_bytes))
       |> Map.put(:over_limit, Map.get(pipeline, :over_limit) || "refuse")
+      |> Map.put(:failure_log_level, Map.get(pipeline, :failure_log_level) || "debug")
 
     {pipeline, types}
     |> Ecto.Changeset.cast(params, Map.keys(types))
@@ -5427,6 +5462,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
     )
     |> Ecto.Changeset.validate_number(:body_max_bytes, greater_than_or_equal_to: 0)
     |> Ecto.Changeset.validate_inclusion(:over_limit, @over_limit_values)
+    |> Ecto.Changeset.validate_inclusion(:failure_log_level, @failure_log_level_values)
     |> validate_bypass_limit()
   end
 
@@ -5848,7 +5884,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
           id="editing-presence-row"
           class="flex h-6 min-w-0 flex-1 items-center gap-2 overflow-hidden pr-10"
         >
-          <EditingPresence.header clients={@editing_clients} me={@editing.client_id} />
+          <EditingPresence.header clients={@editing_clients} me={@editing.client_id} hide_me />
         </div>
       </div>
 
@@ -6329,6 +6365,51 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
                       class="mt-1 text-xs text-red-600 dark:text-red-400"
                     >
                       Over the limit {message}
+                    </p>
+                  </div>
+
+                  <div class="relative">
+                    <div class="flex items-center gap-1 mb-1">
+                      <label
+                        for="pipeline_failure_log_level"
+                        class="text-sm font-medium text-gray-700 dark:text-gray-300"
+                      >
+                        Log failures
+                      </label>
+                      <Panels.field_hint id="pipeline_failure_log_level-hint" align="right">
+                        The level the proxy's log records this pipeline's step failures at. Each failure is in the pipeline's execution either way; a step that crashed is always logged as an error.
+                      </Panels.field_hint>
+                    </div>
+                    <select
+                      id="pipeline_failure_log_level"
+                      name="pipeline[failure_log_level]"
+                      data-editing-node="meta"
+                      data-editing-field="failure_log_level"
+                      aria-describedby="pipeline_failure_log_level-hint"
+                      class="rp-input w-full"
+                    >
+                      {Phoenix.HTML.Form.options_for_select(
+                        [
+                          {"Off", "off"},
+                          {"Debug (default)", "debug"},
+                          {"Info", "info"},
+                          {"Warning", "warning"},
+                          {"Error", "error"}
+                        ],
+                        @form[:failure_log_level].value || "debug"
+                      )}
+                    </select>
+                    <EditingPresence.in_field
+                      collab={@collab}
+                      node="meta"
+                      field="failure_log_level"
+                    />
+                    <p
+                      :for={{message, _opts} <- Keyword.get_values(@form.errors, :failure_log_level)}
+                      id="pipeline_failure_log_level-error"
+                      class="mt-1 text-xs text-red-600 dark:text-red-400"
+                    >
+                      Log failures {message}
                     </p>
                   </div>
 

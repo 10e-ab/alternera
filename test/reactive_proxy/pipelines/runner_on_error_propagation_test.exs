@@ -205,7 +205,11 @@ defmodule ReactiveProxy.Pipelines.RunnerOnErrorPropagationTest do
 
     test "each handler that did not answer is logged" do
       a = pipeline("A", 10, %{flow: [continue()], on_error: [respond("a", 503, "A")]})
-      c = pipeline("C", 100, %{flow: [fail("bad", "teapot")], on_error: [set_header("c")]})
+      # The line goes at the handling pipeline's level (default debug).
+      c =
+        "C"
+        |> pipeline(100, %{flow: [fail("bad", "teapot")], on_error: [set_header("c")]})
+        |> Map.put(:failure_log_level, "warning")
 
       Logger.put_module_level(Runner, :warning)
       on_exit(fn -> Logger.delete_module_level(Runner) end)

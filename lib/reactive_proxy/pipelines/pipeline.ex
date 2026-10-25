@@ -144,6 +144,7 @@ defmodule ReactiveProxy.Pipelines.Pipeline do
         :deadline_ms,
         :body_max_bytes,
         :over_limit,
+        :failure_log_level,
         :labels,
         :source_exchange_id
       ]
@@ -281,6 +282,7 @@ defmodule ReactiveProxy.Pipelines.Pipeline do
         :deadline_ms,
         :body_max_bytes,
         :over_limit,
+        :failure_log_level,
         :labels,
         :source_exchange_id
       ]
@@ -638,6 +640,7 @@ defmodule ReactiveProxy.Pipelines.Pipeline do
     validate ReactiveProxy.Matching.Validations.NoHostConditions
     validate numericality(:priority, greater_than: 0, less_than_or_equal_to: 1000)
     validate one_of(:over_limit, ["refuse", "bypass"])
+    validate one_of(:failure_log_level, ["off", "debug", "info", "warning", "error"])
     validate ReactiveProxy.Pipelines.Validations.BypassBodyLimit
   end
 
@@ -761,6 +764,14 @@ defmodule ReactiveProxy.Pipelines.Pipeline do
       public? true
 
       description "What this pipeline's body steps do with a body the proxy cannot hold: one over body_max_bytes or the tenant's body inspection cap, or one it cannot hold for another reason (body transformations off for the tenant, a coding it cannot decode, an event stream, a 206, the held-bytes budget, a failed spool). refuse (default) fails the first body step the walk reaches, with body_too_large for a size (413 for a request body, 502 for a response body) and body_unavailable otherwise (502), which a catch or On error can answer; bypass skips the body steps and sends the body on untouched. A message without a body (a request without one, a HEAD, 204 or 304 response) is never refused. bypass is only allowed with a body_max_bytes of at most 16777216 bytes (16 MiB): bypassing sends on what was read of the body from memory."
+    end
+
+    attribute :failure_log_level, :string do
+      allow_nil? false
+      default "debug"
+      public? true
+
+      description "The level at which the proxy's log records a failure of one of this pipeline's steps: off, debug (default), info, warning or error. A failure is the pipeline's outcome, recorded in its execution either way: a Fail step, a status outside a Request step's success statuses, an input that does not convert, a script error, a deadline. A step that crashed is a fault of the proxy and is logged as an error whatever this says."
     end
 
     # Key-value labels for organizing and filtering pipelines

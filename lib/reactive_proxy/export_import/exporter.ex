@@ -118,6 +118,7 @@ defmodule ReactiveProxy.ExportImport.Exporter do
       "deadline_ms" => Map.get(rule, :deadline_ms) || Pipelines.Runner.default_timeout_ms(),
       "body_max_bytes" => Map.get(rule, :body_max_bytes),
       "over_limit" => Map.get(rule, :over_limit) || "refuse",
+      "failure_log_level" => Map.get(rule, :failure_log_level) || "debug",
       "labels" => export_map(rule.labels)
     }
     |> Map.merge(declarations(rule))

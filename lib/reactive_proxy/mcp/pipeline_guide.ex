@@ -606,6 +606,11 @@ defmodule ReactiveProxy.Mcp.PipelineGuide do
     runs such a step of the called pipeline in the first phase the Call
     runs in.
 
+    A failure is the pipeline's outcome, in its execution either way; the
+    proxy's log records it at the pipeline's "failure_log_level": "off",
+    "debug" (default), "info", "warning" or "error". A step that crashed
+    is logged as an error whatever it says.
+
     #### Tenant variables
     A template may name the tenant's variables: {{NAME}} a plain one,
     {{secret.NAME}} a secret one (each checked against the variable's

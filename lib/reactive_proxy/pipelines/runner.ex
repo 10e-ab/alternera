@@ -3896,20 +3896,24 @@ defmodule ReactiveProxy.Pipelines.Runner do
          }, outcomes, left_vars(frame)}
 
       :error ->
-        Logger.error(
+        handler
+        |> failure_level(value.type)
+        |> log_at(fn ->
           "Pipeline #{inspect(Map.get(handler, :name))} (#{handler_id}) On error failed " <>
             "while handling #{error.type} from step #{inspect(error.step_id)}: " <>
             "#{value.type}: #{value.message}; the error goes on outward"
-        )
+        end)
 
         {:error, with_cause(value, error), outcomes, left_vars(frame)}
 
       :cont ->
-        Logger.warning(
+        handler
+        |> failure_level(error.type)
+        |> log_at(fn ->
           "Pipeline #{inspect(Map.get(handler, :name))} (#{handler_id}): On error of " <>
             "#{inspect(Map.get(handler, :name))} did not answer #{error.type} from step " <>
             "#{inspect(error.step_id)}; the error goes on outward"
-        )
+        end)
 
         {:error, error, outcomes, left_vars(frame)}
     end
@@ -7428,6 +7432,7 @@ defmodule ReactiveProxy.Pipelines.Runner do
       pipeline_id: pipeline_id(frame.pipeline),
       pipeline_name: Map.get(frame.pipeline, :name) || Map.get(frame.pipeline, :pipeline_name),
       tenant_id: Map.get(frame.pipeline, :tenant_id),
+      failure_log_level: Map.get(frame.pipeline, :failure_log_level),
       phase: frame.phase,
       exchange_id: exchange_id(frame),
       trace_id: trace_hex(frame)
@@ -7462,10 +7467,14 @@ defmodule ReactiveProxy.Pipelines.Runner do
   end
 
   defp log_failure(step, %Error{} = error) do
-    Logger.error(
-      "Pipeline #{inspect(step.pipeline_name)} (#{step.pipeline_id}) " <>
-        "step #{label(step.path, step.step_id, step.plugin)} failed in #{step.phase} " <>
-        "for exchange #{step.exchange_id || "unknown"}: #{error.type}: #{error.message}",
+    step
+    |> failure_level(error.type)
+    |> log_at(
+      fn ->
+        "Pipeline #{inspect(step.pipeline_name)} (#{step.pipeline_id}) " <>
+          "step #{label(step.path, step.step_id, step.plugin)} failed in #{step.phase} " <>
+          "for exchange #{step.exchange_id || "unknown"}: #{error.type}: #{error.message}"
+      end,
       exch_id: step.exchange_id,
       trace_id: Map.get(step, :trace_id)
     )
@@ -7485,6 +7494,26 @@ defmodule ReactiveProxy.Pipelines.Runner do
       }
     )
   end
+
+  # The level a pipeline's failures go to the log at (its
+  # `failure_log_level`, default debug; nil for off): a failure is the
+  # pipeline's outcome, recorded in its execution either way. A step that
+  # crashed is a fault of the proxy, an error whatever the pipeline says.
+  defp failure_level(_pipeline, "crashed"), do: :error
+
+  defp failure_level(pipeline, _type) do
+    case Map.get(pipeline, :failure_log_level) || Map.get(pipeline, "failure_log_level") do
+      "off" -> nil
+      "info" -> :info
+      "warning" -> :warning
+      "error" -> :error
+      _debug -> :debug
+    end
+  end
+
+  defp log_at(level, message, metadata \\ [])
+  defp log_at(nil, _message, _metadata), do: :ok
+  defp log_at(level, message, metadata), do: Logger.log(level, message, metadata)
 
   defp record(frame, outcome), do: %{frame | outcomes: [outcome | frame.outcomes]}
 

@@ -3,7 +3,7 @@ defmodule ReactiveProxy.Pipelines.RunnerFailureTest do
   A step that fails in any way — a raise, a throw, an exit, an invalid
   result, a deliberate `{:error, …}`, or an `init/1` that raises when the
   steps are prepared — is logged with its pipeline, its step and the
-  exchange, emitted as `[:reactive_proxy, :pipelines, :step, :error]` and
+  exchange, at the pipeline's `failure_log_level` (a crash as an error), emitted as `[:reactive_proxy, :pipelines, :step, :error]` and
   recorded as failed or unavailable. Under the `fail` policy (the default)
   it ends the walk with a `Runner.Error`; under `continue` the pipeline's
   other steps still run. A step may answer the exchange with
@@ -202,6 +202,10 @@ defmodule ReactiveProxy.Pipelines.RunnerFailureTest do
     |> Map.merge(extra)
   end
 
+  # A pipeline that logs its failures as errors, for the tests that read
+  # the failure line (the default is debug).
+  defp logged(sections), do: pipeline(sections, %{failure_log_level: "error"})
+
   defp raw(module, extra \\ %{}) do
     Map.merge(
       %{
@@ -338,13 +342,47 @@ defmodule ReactiveProxy.Pipelines.RunnerFailureTest do
     end
   end
 
+  # A failure is the pipeline's outcome: its `failure_log_level` says how
+  # loud the log is about it (default debug, off for none). A crash is the
+  # proxy's fault and an error whatever the pipeline says.
+  describe "the level a failure is logged at" do
+    defp failure_log(level, steps, module_level) do
+      Logger.put_module_level(Runner, module_level)
+
+      capture_log([level: :debug], fn ->
+        extra = if level, do: %{failure_log_level: level}, else: %{}
+        Runner.run_request(pipeline(%{on_receive: steps}, extra), @request)
+      end)
+    end
+
+    test "debug by default: out of a log at warning, in one at debug" do
+      refute failure_log(nil, [raw(Failer)], :warning) =~ "failed in request"
+      assert failure_log(nil, [raw(Failer)], :debug) =~ "[debug] Pipeline"
+    end
+
+    test "the pipeline's level" do
+      for level <- ~w(info warning error) do
+        assert failure_log(level, [raw(Failer)], :debug) =~ "[#{level}] Pipeline"
+      end
+    end
+
+    test "off logs nothing, but the failure is still emitted" do
+      refute failure_log("off", [raw(Failer)], :debug) =~ "failed in request"
+      assert_received {:step_error, %{error_type: "quota"}}
+    end
+
+    test "a crash is an error whatever the pipeline says" do
+      assert failure_log("off", [raw(Thrower)], :debug) =~ "[error] Pipeline"
+    end
+  end
+
   # Spec 054 FR-017: the failure line carries the exchange and its trace as
   # Logger metadata, so it can be matched to a trace (`Proxy.TraceContext`).
   describe "the failure line's metadata" do
     test "in the request phase: the exchange, and its own id as the trace" do
       log =
         capture_log([metadata: [:exch_id, :trace_id]], fn ->
-          Runner.run_request(pipeline(%{on_receive: [raw(Failer)]}), @request)
+          Runner.run_request(logged(%{on_receive: [raw(Failer)]}), @request)
         end)
 
       assert log =~ "exch_id=#{@request.id}"
@@ -356,7 +394,7 @@ defmodule ReactiveProxy.Pipelines.RunnerFailureTest do
 
       log =
         capture_log([metadata: [:trace_id]], fn ->
-          Runner.run_request(pipeline(%{on_receive: [raw(Failer)]}), request)
+          Runner.run_request(logged(%{on_receive: [raw(Failer)]}), request)
         end)
 
       assert log =~ "trace_id=4bf92f3577b34da6a3ce929d0e0e4736"

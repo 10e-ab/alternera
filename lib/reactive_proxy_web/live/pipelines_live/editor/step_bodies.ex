@@ -26,6 +26,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.StepBodies do
 
   import ReactiveProxyWeb.Components.Icon, only: [icon: 1]
 
+  import ReactiveProxyWeb.Components.Disclosure, only: [disclosure_chevron: 1]
+
   alias ReactiveProxy.Pipelines.Store.CacheKey
   alias ReactiveProxy.Plugins
   alias ReactiveProxyWeb.Components.ConditionEditor
@@ -263,8 +265,9 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.StepBodies do
   end
 
   @doc """
-  A choice: its branches, each with its When conditions and steps, then
-  Add branch and the Otherwise list.
+  A choice: under a Configuration toggle, its branches, each with its When
+  conditions and steps, then Add branch and the Otherwise list; each
+  branch and Otherwise fold on their own.
   """
   attr :node, :map, required: true
   attr :dom, :string, required: true
@@ -277,138 +280,182 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.StepBodies do
       assigns
       |> assign(:types, ConditionEditor.node_types(assigns.section))
       |> assign(:last_branch, length(assigns.node.branches) - 1)
+      |> assign(:otherwise_collapsed?, Map.get(assigns.node, :otherwise_collapsed, false))
       |> assign(:meta_fields, StepFields.meta_fields())
 
     ~H"""
-    <div class="space-y-3">
-      <p class="text-xs text-gray-500 dark:text-gray-300">
-        Runs the first branch whose conditions all hold, else Otherwise.
-      </p>
+    <%!-- Configuration folds the branches and Otherwise as other steps fold
+         their settings (`StepFields.section_toggle/1`, on the client). --%>
+    <div id={"#{@dom}-configuration"} class="group/code">
+      <StepFields.section_toggle id={"#{@dom}-configuration"}>
+        Configuration
+      </StepFields.section_toggle>
       <div
-        :for={{branch, i} <- Enum.with_index(@node.branches)}
-        id={"#{@dom}-branch-#{i}"}
-        data-branch={branch.key}
-        data-collapsed={Map.get(branch, :collapsed, false) && "true"}
-        class="pl-3 border-l-2 border-indigo-300 dark:border-indigo-700 space-y-2"
+        id={"#{@dom}-configuration-content"}
+        class="mt-2 space-y-3 group-data-[collapsed]/code:hidden"
       >
-        <div class="flex items-center justify-between gap-2">
-          <StepFields.part_header
-            dom={"#{@dom}-branch-#{i}"}
-            part={branch}
-            label={"Branch #{i + 1}"}
-            id_text={branch_id(branch)}
-            summary={part_summary(branch)}
-            ctx={@ctx}
-          />
-          <button
-            type="button"
-            id={"#{@dom}-branch-#{i}-remove"}
-            phx-click="remove_branch"
-            phx-value-key={@node.key}
-            phx-value-branch={branch.key}
-            phx-target={@ctx.myself}
-            disabled={@last_branch == 0}
-            title={if @last_branch == 0, do: "A choice needs a branch", else: "Remove this branch"}
-            aria-label={"Remove branch #{i + 1}"}
-            class="p-1 text-red-600 hover:text-red-700 disabled:opacity-30 dark:text-red-400 dark:hover:text-red-300"
-          >
-            <.icon name="hero-trash" class="h-3 w-3" />
-          </button>
-        </div>
+        <p class="text-xs text-gray-500 dark:text-gray-300">
+          Runs the first branch whose conditions all hold, else Otherwise.
+        </p>
         <div
-          id={"#{@dom}-branch-#{i}-body"}
-          class={["space-y-2", Map.get(branch, :collapsed, false) && "hidden"]}
+          :for={{branch, i} <- Enum.with_index(@node.branches)}
+          id={"#{@dom}-branch-#{i}"}
+          data-branch={branch.key}
+          data-collapsed={Map.get(branch, :collapsed, false) && "true"}
+          class="pl-3 border-l-2 border-indigo-300 dark:border-indigo-700 space-y-2"
         >
-          <StepFields.disclosure
-            id={"#{@dom}-branch-#{i}-meta"}
-            label="Id & description"
-            class="mb-1"
-            node={Map.get(branch, :eid)}
-            fields={@meta_fields}
-            clients={EditingPresence.in_fields(@ctx.collab, Map.get(branch, :eid), @meta_fields)}
+          <div class="flex items-center justify-between gap-2">
+            <StepFields.part_header
+              dom={"#{@dom}-branch-#{i}"}
+              part={branch}
+              label={"Branch #{i + 1}"}
+              id_text={branch_id(branch)}
+              summary={part_summary(branch)}
+              ctx={@ctx}
+            />
+            <button
+              type="button"
+              id={"#{@dom}-branch-#{i}-remove"}
+              phx-click="remove_branch"
+              phx-value-key={@node.key}
+              phx-value-branch={branch.key}
+              phx-target={@ctx.myself}
+              disabled={@last_branch == 0}
+              title={if @last_branch == 0, do: "A choice needs a branch", else: "Remove this branch"}
+              aria-label={"Remove branch #{i + 1}"}
+              class="p-1 text-red-600 hover:text-red-700 disabled:opacity-30 dark:text-red-400 dark:hover:text-red-300"
+            >
+              <.icon name="hero-trash" class="h-3 w-3" />
+            </button>
+          </div>
+          <div
+            id={"#{@dom}-branch-#{i}-body"}
+            class={["space-y-2", Map.get(branch, :collapsed, false) && "hidden"]}
           >
-            <StepFields.branch_id_field
+            <StepFields.disclosure
+              id={"#{@dom}-branch-#{i}-meta"}
+              label="Id & description"
+              class="mb-1"
+              node={Map.get(branch, :eid)}
+              fields={@meta_fields}
+              clients={EditingPresence.in_fields(@ctx.collab, Map.get(branch, :eid), @meta_fields)}
+            >
+              <StepFields.branch_id_field
+                dom={"#{@dom}-branch-#{i}"}
+                branch={branch}
+                collab={@ctx.collab}
+                myself={@ctx.myself}
+              />
+              <StepFields.branch_description_field
+                dom={"#{@dom}-branch-#{i}"}
+                branch={branch}
+                collab={@ctx.collab}
+                myself={@ctx.myself}
+              />
+            </StepFields.disclosure>
+            <.when_conditions
               dom={"#{@dom}-branch-#{i}"}
-              branch={branch}
-              collab={@ctx.collab}
-              myself={@ctx.myself}
+              owner={branch.key}
+              conditions={branch.conditions}
+              types={@types}
+              steps_before={Map.get(@ctx.steps_before, @node.key, [])}
+              ctx={@ctx}
             />
-            <StepFields.branch_description_field
-              dom={"#{@dom}-branch-#{i}"}
-              branch={branch}
-              collab={@ctx.collab}
-              myself={@ctx.myself}
+            <Sections.node_list
+              nodes={branch.steps}
+              list_key={branch.key}
+              list_path={"#{@path}/branch:#{i}"}
+              section={@section}
+              ctx={@ctx}
             />
-          </StepFields.disclosure>
-          <.when_conditions
-            dom={"#{@dom}-branch-#{i}"}
-            owner={branch.key}
-            conditions={branch.conditions}
-            types={@types}
-            steps_before={Map.get(@ctx.steps_before, @node.key, [])}
-            ctx={@ctx}
-          />
-          <Sections.node_list
-            nodes={branch.steps}
-            list_key={branch.key}
-            list_path={"#{@path}/branch:#{i}"}
-            section={@section}
-            ctx={@ctx}
-          />
+          </div>
         </div>
-      </div>
 
-      <div class="flex flex-wrap gap-2">
-        <button
-          type="button"
-          id={"#{@dom}-add-branch"}
-          phx-click="add_branch"
-          phx-value-key={@node.key}
-          phx-target={@ctx.myself}
-          class={add_button_class()}
-        >
-          <.icon name="hero-plus" class="w-3 h-3" /> Add branch
-        </button>
-        <button
-          :if={is_nil(@node.otherwise)}
-          type="button"
-          id={"#{@dom}-add-otherwise"}
-          phx-click="add_otherwise"
-          phx-value-key={@node.key}
-          phx-target={@ctx.myself}
-          class={add_button_class()}
-        >
-          <.icon name="hero-plus" class="w-3 h-3" /> Add otherwise
-        </button>
-      </div>
-
-      <div
-        :if={@node.otherwise}
-        id={"#{@dom}-otherwise"}
-        class="pl-3 border-l-2 border-gray-300 dark:border-gray-600 space-y-2"
-      >
-        <div class="flex items-center justify-between gap-2">
-          <span class="text-xs font-semibold text-gray-700 dark:text-gray-200">Otherwise</span>
+        <div class="flex flex-wrap gap-2">
           <button
             type="button"
-            id={"#{@dom}-remove-otherwise"}
-            phx-click="remove_otherwise"
+            id={"#{@dom}-add-branch"}
+            phx-click="add_branch"
             phx-value-key={@node.key}
             phx-target={@ctx.myself}
-            data-confirm={@node.otherwise != [] && "Remove Otherwise and its steps?"}
-            aria-label="Remove otherwise"
-            class="p-1 text-red-600 hover:text-red-700 dark:text-red-400 dark:hover:text-red-300"
+            class={add_button_class()}
           >
-            <.icon name="hero-trash" class="h-3 w-3" />
+            <.icon name="hero-plus" class="w-3 h-3" /> Add branch
+          </button>
+          <button
+            :if={is_nil(@node.otherwise)}
+            type="button"
+            id={"#{@dom}-add-otherwise"}
+            phx-click="add_otherwise"
+            phx-value-key={@node.key}
+            phx-target={@ctx.myself}
+            class={add_button_class()}
+          >
+            <.icon name="hero-plus" class="w-3 h-3" /> Add otherwise
           </button>
         </div>
-        <Sections.node_list
-          nodes={@node.otherwise}
-          list_key={@node.key <> "/otherwise"}
-          list_path={"#{@path}/otherwise"}
-          section={@section}
-          ctx={@ctx}
-        />
+
+        <div
+          :if={@node.otherwise}
+          id={"#{@dom}-otherwise"}
+          class="pl-3 border-l-2 border-gray-300 dark:border-gray-600 space-y-2"
+        >
+          <div class="flex items-center justify-between gap-2">
+            <span class="flex min-w-0 flex-1 items-center gap-1">
+              <button
+                type="button"
+                id={"#{@dom}-otherwise-collapse"}
+                phx-click="toggle_otherwise_collapsed"
+                phx-value-key={@node.key}
+                phx-target={@ctx.myself}
+                aria-controls={"#{@dom}-otherwise-body"}
+                aria-expanded={to_string(not @otherwise_collapsed?)}
+                aria-label="Otherwise details"
+                title={if @otherwise_collapsed?, do: "Expand", else: "Collapse"}
+                class="p-0.5 -ml-0.5 text-gray-500 hover:text-gray-800 dark:text-gray-300 dark:hover:text-white"
+              >
+                <.disclosure_chevron open={not @otherwise_collapsed?} size={:sm} />
+              </button>
+              <span
+                id={"#{@dom}-otherwise-title"}
+                phx-click="toggle_otherwise_collapsed"
+                phx-value-key={@node.key}
+                phx-target={@ctx.myself}
+                class="min-w-0 truncate rounded px-1 -mx-1 py-0.5 cursor-pointer select-none text-xs font-semibold text-gray-700 hover:bg-gray-100 dark:text-gray-200 dark:hover:bg-gray-700"
+              >
+                Otherwise
+                <span
+                  :if={@otherwise_collapsed?}
+                  id={"#{@dom}-otherwise-summary"}
+                  class="ml-1 font-normal text-gray-500 dark:text-gray-400"
+                >
+                  {count(length(@node.otherwise), "step")}
+                </span>
+              </span>
+            </span>
+            <button
+              type="button"
+              id={"#{@dom}-remove-otherwise"}
+              phx-click="remove_otherwise"
+              phx-value-key={@node.key}
+              phx-target={@ctx.myself}
+              data-confirm={@node.otherwise != [] && "Remove Otherwise and its steps?"}
+              aria-label="Remove otherwise"
+              class="p-1 text-red-600 hover:text-red-700 dark:text-red-400 dark:hover:text-red-300"
+            >
+              <.icon name="hero-trash" class="h-3 w-3" />
+            </button>
+          </div>
+          <div id={"#{@dom}-otherwise-body"} class={[@otherwise_collapsed? && "hidden"]}>
+            <Sections.node_list
+              nodes={@node.otherwise}
+              list_key={@node.key <> "/otherwise"}
+              list_path={"#{@path}/otherwise"}
+              section={@section}
+              ctx={@ctx}
+            />
+          </div>
+        </div>
       </div>
     </div>
     """
