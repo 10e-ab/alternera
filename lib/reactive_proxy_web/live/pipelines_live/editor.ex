@@ -1453,7 +1453,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
          %{assigns: %{editing: %{key: {_tenant_id, :pipeline, "new:" <> _}}}} = socket,
          {:committed, %{created: true, pipeline_id: id}}
        ) do
-    created(socket, id, false)
+    # Someone else's save: its warnings were theirs to see.
+    created(socket, id, false, [])
 
     socket
     |> put_dirty(false)
@@ -1683,12 +1684,12 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
     editing = socket.assigns.editing
 
     case Session.commit(editing.pid, editing.client_id, close: close?) do
-      {:ok, %{created: true, pipeline_id: id}} ->
-        created(socket, id, close?)
+      {:ok, %{created: true, pipeline_id: id} = info} ->
+        created(socket, id, close?, save_warnings(info))
         {:noreply, assign(socket, :editing, nil)}
 
-      {:ok, %{pipeline_id: id}} ->
-        saved(socket, id, close?)
+      {:ok, %{pipeline_id: id} = info} ->
+        saved(socket, id, close?, save_warnings(info))
 
       {:error, {:base_moved, info}} ->
         {:noreply,
@@ -1716,17 +1717,23 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
       {:noreply, assign(socket, :form_error, "The pipeline was not saved: try again.")}
   end
 
+  # The warnings a save returned (`Session.commit/3`: the record's
+  # `ValidateDeclarations` warnings), for the page to show.
+  defp save_warnings(info), do: Map.get(info, :warnings, [])
+
   # Created: a new pipeline's session ends with its create. Kept open, the
   # page opens the editor again on the stored pipeline (its own session);
-  # unread back, it closes as on Save and close.
-  defp created(socket, id, close?) do
+  # unread back, it closes as on Save and close. Either way the page shows
+  # the save's `warnings` (`{:pipeline_saved, action, warnings}`): the
+  # editor component that holds them now is replaced by the edit route's.
+  defp created(socket, id, close?, warnings) do
     case Ash.get(ReactiveProxy.Pipelines.Pipeline, id, actor: socket.assigns.current_user) do
       {:ok, pipeline} ->
         keep_unsaved_outputs(socket, pipeline)
 
         send(
           self(),
-          {:pipeline_saved, if(close?, do: :created, else: {:created_open, pipeline})}
+          {:pipeline_saved, if(close?, do: :created, else: {:created_open, pipeline}), warnings}
         )
 
       {:error, error} ->
@@ -1734,16 +1741,21 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
           "PipelinesLive.Editor: created pipeline #{id} could not be read back: #{inspect(error)}"
         )
 
-        send(self(), {:pipeline_saved, :created})
+        send(self(), {:pipeline_saved, :created, warnings})
     end
   end
 
   # Saved and staying open (D1): the page shows the stored pipeline as the
-  # one the editor opened on, so a re-render keeps the editor as it is.
-  defp saved(socket, id, close?) do
+  # one the editor opened on, so a re-render keeps the editor as it is. The
+  # page shows the save's `warnings` above the Save bar (kept open) or as a
+  # notification (closed).
+  defp saved(socket, id, close?, warnings) do
     case Ash.get(ReactiveProxy.Pipelines.Pipeline, id, actor: socket.assigns.current_user) do
       {:ok, pipeline} ->
-        send(self(), {:pipeline_saved, if(close?, do: :updated, else: {:kept_open, pipeline})})
+        send(
+          self(),
+          {:pipeline_saved, if(close?, do: :updated, else: {:kept_open, pipeline}), warnings}
+        )
 
         {:noreply,
          socket
@@ -1759,9 +1771,17 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
           "PipelinesLive.Editor: saved pipeline #{id} could not be read back: #{inspect(error)}"
         )
 
-        send(self(), {:pipeline_saved, :updated})
+        send(self(), {:pipeline_saved, :updated, warnings})
         {:noreply, socket}
     end
+  end
+
+  # The last save's warnings, shown by the page above the Save bar, go
+  # with a failed save, a discarded draft and *Take theirs*: what they
+  # warned about is no longer what the editor holds.
+  defp clear_save_warnings(socket) do
+    send(self(), :pipeline_editor_save_warnings_cleared)
+    socket
   end
 
   # The tenant variables the sections and the match conditions reference
@@ -2624,6 +2644,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
          socket
          |> assign(:step_errors, %{})
          |> assign(:form_error, nil)
+         |> clear_save_warnings()
          |> NotificationHelpers.notify_info("Unsaved changes discarded")}
 
       {:error, access} when access in [:denied, :unknown] ->
@@ -2660,6 +2681,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
          |> assign_snapshot_state(snapshot)
          |> show_document(snapshot.document)
          |> assign(:step_errors, %{})
+         |> clear_save_warnings()
          |> refresh_preview()}
 
       {:error, reason} ->
@@ -2674,8 +2696,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
     socket = sync_session(socket)
 
     case Session.resolve_divergence(editing.pid, editing.client_id, :overwrite) do
-      {:ok, %{pipeline_id: id}} ->
-        saved(socket, id, false)
+      {:ok, %{pipeline_id: id} = info} ->
+        saved(socket, id, false, save_warnings(info))
 
       {:error, %Ash.Error.Invalid{} = error} ->
         Logger.error("Failed to save pipeline over the stored one: #{inspect(error)}")
@@ -4823,7 +4845,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
         keep_unsaved_outputs(socket, pipeline)
         # Clear the pipelines cache for this tenant so changes are reflected immediately
         Pipelines.clear_cache(params["tenant_id"])
-        send(self(), {:pipeline_saved, :created})
+        send(self(), {:pipeline_saved, :created, record_warnings(pipeline)})
         {:noreply, socket}
 
       {:error, error} ->
@@ -4870,10 +4892,10 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
       |> Ash.update()
 
     case result do
-      {:ok, _updated_pipeline} ->
+      {:ok, updated_pipeline} ->
         # Clear the pipelines cache for this tenant so changes are reflected immediately
         Pipelines.clear_cache(params["tenant_id"])
-        send(self(), {:pipeline_saved, :updated})
+        send(self(), {:pipeline_saved, :updated, record_warnings(updated_pipeline)})
         {:noreply, socket}
 
       {:error, error} ->
@@ -5586,6 +5608,10 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   defp nesting_class(:matches), do: "matches"
   defp nesting_class(:may_match), do: "may match"
 
+  # A save without an editing session (`save_pipeline/3`): the warnings
+  # `Pipelines.Changes.ValidateDeclarations` put on the stored record.
+  defp record_warnings(record), do: Map.get(record.__metadata__ || %{}, :warnings, [])
+
   defp assign_save_error(socket, %Ash.Error.Invalid{errors: errors}) do
     info = node_info(socket.assigns.sections, previous_sections(socket.assigns))
 
@@ -5617,10 +5643,12 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
     |> assign(:form_error, form_error)
     |> assign(:parameter_errors, parameter_errors)
     |> assign(:context_errors, context_errors)
+    |> clear_save_warnings()
   end
 
   defp assign_save_error(socket, error) do
     socket
+    |> clear_save_warnings()
     |> assign(:step_errors, %{})
     |> assign(:parameter_errors, [])
     |> assign(:context_errors, [])

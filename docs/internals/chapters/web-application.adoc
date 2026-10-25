@@ -207,6 +207,7 @@ re-rendered. Marks expire after five minutes: the page prunes them once
 a minute while any exist, and the hook drops expired dots from rows the
 server does not re-render.
 
+[[web-editing-sessions]]
 === Editing sessions
 
 While the pipeline editor or the tests editor is open, the document's
@@ -304,7 +305,11 @@ save runs as before (validation, `ClearCacheAfterChange`, the paper
 trail) and a write that slipped in between the check and the update is
 refused the same way (`Pipelines.Errors.StalePipeline`). The save's
 changeset context carries the saving client's pid as `:change_origin`
-(<<live-lists>>). The session also subscribes to
+(<<live-lists>>). Its reply carries the save's warnings (`warnings`, from
+the record's metadata, `Pipelines.Changes.ValidateDeclarations`): the
+editor lists them in a warning callout above its Save buttons until the
+next save, and after Save and close the list page shows them in one
+warning notice. The session also subscribes to
 `"pipelines:<tenant_id>"`, which carries every pipeline write in the
 tenant; `Editing.Kind.outside/3` compares the event's id with the
 session's own record, so only `{:pipeline_changed, _, id, _}` for its

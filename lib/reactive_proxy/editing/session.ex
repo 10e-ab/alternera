@@ -241,7 +241,8 @@ defmodule ReactiveProxy.Editing.Session do
 
   @doc """
   Saves the working copy. `close: true` also leaves. Returns
-  `{:ok, %{version_id, pipeline_id, created}}`, or
+  `{:ok, %{version_id, pipeline_id, created, warnings}}` (`warnings`: the
+  save's own, a list of strings), or
   `{:error, {:base_moved, info}}`, or the action's error.
   """
   @spec commit(pid(), String.t(), keyword()) :: {:ok, map()} | {:error, term()}
@@ -983,7 +984,7 @@ defmodule ReactiveProxy.Editing.Session do
       {:ok, created} ->
         destroy_draft(state)
 
-        info = saved_info(state, created.id, nil, true, client)
+        info = saved_info(state, created, nil, true, client)
 
         broadcast(state, {:committed, info})
         {:ok, info, state}
@@ -1015,7 +1016,7 @@ defmodule ReactiveProxy.Editing.Session do
 
           case rebase(state, updated, version_id, client.name, "save") do
             {:ok, state} ->
-              info = saved_info(state, updated.id, version_id, false, client)
+              info = saved_info(state, updated, version_id, false, client)
 
               broadcast(state, {:committed, info})
               broadcast(state, {:resync, snapshot_of(state)})
@@ -1752,16 +1753,20 @@ defmodule ReactiveProxy.Editing.Session do
   defp document_of(state), do: kind_of(state).document()
 
   # What a save returns and broadcasts. `pipeline_id` / `test_id` name the
-  # saved document for the clients that read it by its kind's name.
-  defp saved_info(state, id, version_id, created?, client) do
+  # saved document for the clients that read it by its kind's name;
+  # `warnings` are the save's own (a pipeline's validations put them on the
+  # record's metadata, `Pipelines.Changes.ValidateDeclarations`), for the
+  # editor to show.
+  defp saved_info(state, record, version_id, created?, client) do
     %{
-      document_id: id,
+      document_id: record.id,
       version_id: version_id,
       created: created?,
+      warnings: Map.get(record.__metadata__ || %{}, :warnings, []),
       by: client.name,
       at: now_iso()
     }
-    |> Map.put(String.to_existing_atom("#{kind_of(state).noun()}_id"), id)
+    |> Map.put(String.to_existing_atom("#{kind_of(state).noun()}_id"), record.id)
   end
 
   defp new_document?(%{document_id: "new:" <> _}), do: true

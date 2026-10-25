@@ -1740,7 +1740,8 @@ step reads and, per calling step (`Callers.call_sites/1`), about one
 that omits a required parameter or passes an undeclared name. It runs
 on a write that changes the parameters or a section, and puts the
 save's warnings on the record's metadata (`:warnings`), which
-`create_pipeline` and `update_pipeline` return. For inner parameters
+`create_pipeline` and `update_pipeline` return and `Editing.Session.commit/3`
+hands to the editor (<<web-editing-sessions>>). For inner parameters
 it also refuses them on a pipeline whose pivot is not a Continue, a read
 of one before the Continue (`CallInputs.node_refs_at/2`: a node outside
 After and On error and not under a `catch:` of the Implementation), an

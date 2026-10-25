@@ -637,6 +637,30 @@
                page, and Save and close lives on there. The actions row is
                flex-row-reverse: Save sits rightmost. --%>
           <:actions :if={@show_editor and not @editor_close_warning}>
+            <%!-- The last save's warnings, just above the Save bar, until the
+                 next save. First in the source and full-width, so the
+                 flex-row-reverse row puts it on a line of its own above the
+                 buttons; capped and scrolling so a long list never covers the
+                 editor. --%>
+            <%= if save_warnings = editor_save_warnings(@editor_save_warnings, @selected_pipeline) do %>
+              <.callout
+                id="pipeline-save-warnings"
+                kind={:warning}
+                size={:sm}
+                class="basis-full max-h-40 overflow-y-auto"
+              >
+                <:title>{save_warnings_title(save_warnings)}</:title>
+                <ul class="mt-1 list-disc space-y-0.5 pl-4">
+                  <li
+                    :for={{warning, index} <- Enum.with_index(save_warnings)}
+                    id={"pipeline-save-warning-#{index}"}
+                    data-save-warning
+                  >
+                    {warning}
+                  </li>
+                </ul>
+              </.callout>
+            <% end %>
             <button
               :if={@can_write_pipelines and not @editor_watching}
               id="pipeline-editor-save"
