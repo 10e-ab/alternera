@@ -6349,7 +6349,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
               ]}
             >
               <%!-- Left Column: Basic Fields + Conditions. Each column opens
-                    with a header row of one height (`column_header_class/0`):
+                    with a header row of one height
+                    (`Layout.column_header_class/0`):
                     the source exchange and last match here, Steps beside
                     it, the preview selector in the third, so the boxes
                     under them start level. --%>
