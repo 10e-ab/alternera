@@ -35,16 +35,19 @@ defmodule ReactiveProxy.Pipelines.PathLabel do
   """
   @spec suggest(term(), map() | nil) :: String.t() | nil
   def suggest(conditions, labels) do
-    if Map.has_key?(labels || %{}, @key), do: nil, else: suggest(conditions)
+    if Map.has_key?(labels || %{}, @key), do: nil, else: condition_path(conditions)
   end
 
-  @doc "The path of the first qualifying path condition in `conditions`, or nil."
-  @spec suggest(term()) :: String.t() | nil
-  def suggest(conditions) when is_list(conditions) do
+  @doc """
+  The path of the first qualifying path condition in `conditions`, or nil,
+  whatever the labels hold (`suggest/2` also checks them).
+  """
+  @spec condition_path(term()) :: String.t() | nil
+  def condition_path(conditions) when is_list(conditions) do
     first_pattern(conditions, @exact) || first_pattern(conditions, @prefix)
   end
 
-  def suggest(_conditions), do: nil
+  def condition_path(_conditions), do: nil
 
   defp first_pattern(conditions, operators) do
     Enum.find_value(conditions, fn
