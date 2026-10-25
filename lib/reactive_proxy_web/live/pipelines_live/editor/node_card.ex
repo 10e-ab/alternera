@@ -23,7 +23,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.NodeCard do
   alias ReactiveProxy.Settings.Defaults
   alias ReactiveProxyWeb.Components.PipelineExecutionComponents
   alias ReactiveProxyWeb.PipelinesLive.EditingPresence
-  alias ReactiveProxyWeb.PipelinesLive.Editor
+  alias ReactiveProxyWeb.PipelinesLive.Editor.Sections
   alias ReactiveProxyWeb.PipelinesLive.Editor.StepBodies
   alias ReactiveProxyWeb.PipelinesLive.Editor.StepFields
   alias ReactiveProxyWeb.PipelinesLive.EditorTree
@@ -158,7 +158,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.NodeCard do
             node={Map.get(@node, :doc_id)}
             collab={@ctx.collab}
           />
-          <Editor.folded_signals
+          <Sections.folded_signals
             :if={@collapsed? and @node.kind != :step}
             dom={@dom}
             region={{:card, @node.key}}

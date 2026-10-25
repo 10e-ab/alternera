@@ -1330,7 +1330,58 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorTree do
     end
   end
 
-  defp pivot_list?(sections, list_key), do: list_key in pivot_lists(sections)
+  @doc """
+  The lists that hold the pivot alone, where no picker adds: an
+  Implementation with a pivot and the body of the Try or cache around it.
+  """
+  @spec pivot_list?(sections(), String.t()) :: boolean()
+  def pivot_list?(sections, list_key), do: list_key in pivot_lists(sections)
+
+  @doc """
+  Whether a plugin (module) is a pivot, Continue or Upstream.
+  """
+  @spec pivot_plugin?(module()) :: boolean()
+  def pivot_plugin?(plugin), do: :pivot in plugin.sides()
+
+  @doc """
+  Whether a pivot plugin (by id) may stand at a pivot place: Upstream
+  not on an answer-only site, Continue not in a cache.
+  """
+  @spec pivot_fits?(String.t(), atom(), String.t() | nil) :: boolean()
+  def pivot_fits?("upstream", site, _list_key), do: site != :answer_only
+  def pivot_fits?(_continue, _site, list_key), do: not cache_place?(list_key)
+
+  @doc """
+  The lists where a pivot may be added: an empty Implementation, and the
+  empty steps of a Try that is Implementation's only node. A pivot
+  cannot stand beside other nodes (`Pipelines.FlowCheck`).
+  """
+  @spec pivot_place?(sections(), String.t() | nil) :: boolean()
+  def pivot_place?(sections, list_key), do: pivot_place(sections) == list_key
+
+  @doc """
+  The list whose picker offers Continue and Upstream (`pivot_place?/2`),
+  or nil: an empty Implementation, the empty steps of a Try that is its
+  only node, and the empty steps of a cache that is its only node or
+  that Try's only step (there Upstream only: `cache_place?/1`).
+  """
+  @spec pivot_place(sections()) :: String.t() | nil
+  def pivot_place(sections) do
+    case Map.get(sections, "implementation", []) do
+      [] -> "implementation"
+      [%{kind: :try, steps: [], key: key}] -> key <> "/try"
+      [%{kind: :cache, steps: [], key: key}] -> key <> "/cache"
+      [%{kind: :try, steps: [%{kind: :cache, steps: [], key: key}]}] -> key <> "/cache"
+      _other -> nil
+    end
+  end
+
+  @doc """
+  Whether a pivot place is a cache's steps, where Continue is not
+  offered: a cache wraps an Upstream, never a Continue (`FlowCheck`).
+  """
+  @spec cache_place?(String.t() | nil) :: boolean()
+  def cache_place?(list_key), do: is_binary(list_key) and String.ends_with?(list_key, "/cache")
 
   @doc """
   The side of a top-level list (see "Sides"): Before `"request"`,
