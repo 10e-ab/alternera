@@ -31,6 +31,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.Sections do
   alias ReactiveProxyWeb.PipelinesLive.EditingInside
   alias ReactiveProxyWeb.PipelinesLive.EditingPresence
   alias ReactiveProxyWeb.PipelinesLive.Editor
+  alias ReactiveProxyWeb.PipelinesLive.Editor.Layout
   alias ReactiveProxyWeb.PipelinesLive.Editor.NodeCard
   alias ReactiveProxyWeb.PipelinesLive.Editor.StepFields
   alias ReactiveProxyWeb.PipelinesLive.EditorTree
@@ -179,9 +180,9 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.Sections do
 
     ~H"""
     <div id="pipeline-steps">
-      <div class={[Editor.column_header_class(), "mb-4"]} data-editor-header>
+      <div class={[Layout.column_header_class(), "mb-4"]} data-editor-header>
         <h4 class="text-sm font-medium text-gray-700 dark:text-gray-300">Steps</h4>
-        <Editor.column_collapse
+        <Layout.column_collapse
           column="pipeline"
           class="ml-auto"
           label="Pipeline"
