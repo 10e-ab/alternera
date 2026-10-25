@@ -3215,8 +3215,12 @@ When a pipeline declares its parameters:
   about one that omits a required parameter. Neither save waits on the other: a pipeline can make a
   parameter required before its callers pass it, and the warnings say
   which calls still fail. A script's `pipeline.call` table is checked
-  only when it runs. An import is not checked against callers, which land
-  after it.
+  only when it runs. An import is checked neither way: not against the
+  pipeline's callers, nor its own Call steps against the pipelines they
+  call, since either may land later in the same import. An imported Call
+  that passes a name the pipeline does not declare is kept, and fails
+  with `input_error` when it runs; the editor marks the input until it
+  is cleared.
 
 In the editor, the **Parameters** panel, below Labels, holds the
 declaration, one row per parameter with its **Kind** (the default is
