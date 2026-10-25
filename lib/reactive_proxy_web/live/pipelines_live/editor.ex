@@ -6511,9 +6511,13 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
                         </div>
 
                         <%!-- A new pipeline without a path label is offered its path
-                        condition's pattern (`PathLabel`); nothing is added unasked. --%>
+                        condition's pattern (`PathLabel`); nothing is added unasked. The `:for`
+                        binds the suggestion once (none or one). --%>
                         <div
-                          :if={!@read_only && suggested_path_label(@pipeline)}
+                          :for={
+                            path <-
+                              if(@read_only, do: [], else: List.wrap(suggested_path_label(@pipeline)))
+                          }
                           id="pipeline-path-label-suggestion"
                           class="flex items-center gap-2 text-xs text-gray-500 dark:text-gray-300"
                         >
@@ -6521,14 +6525,14 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
                           <button
                             type="button"
                             phx-click="add_path_label"
-                            phx-value-path={suggested_path_label(@pipeline)}
+                            phx-value-path={path}
                             phx-target={@myself}
                             class="rp-btn rp-btn-outline rp-btn-xs min-w-0"
-                            title={"Add the label #{PathLabel.key()}: #{suggested_path_label(@pipeline)}"}
+                            title={"Add the label #{PathLabel.key()}: #{path}"}
                           >
                             <.icon name="hero-plus" class="w-3 h-3 mr-1 flex-shrink-0" />
                             <span class="truncate font-mono">
-                              {PathLabel.key()}: {suggested_path_label(@pipeline)}
+                              {PathLabel.key()}: {path}
                             </span>
                           </button>
                         </div>
