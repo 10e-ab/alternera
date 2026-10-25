@@ -17,8 +17,15 @@ defmodule ReactiveProxy.Testing.TestMatcher do
   user pinned to version 0 or to a version that no longer exists — or when the
   compiled module raised, exited or threw. When only the mock side lacks a
   module and the compiled spy matches, `execute_match/3` asks
-  `find_first_interpreted_mock/2` and serves whichever of the two the
-  interpreted scan would have reached first.
+  `find_first_interpreted_mock/2`, and a mock it finds is served instead.
+
+  ## Mocks and spies
+
+  A mock answers a request whenever one matches, whatever the priorities;
+  a spy is the match only for a request no mock answers. Priority orders
+  the mocks among themselves and the spies among themselves. A spy that
+  watches an answer a mock or a pipeline gave is looked up on its own
+  (`find_matching_spy/3`).
 
   ## Hosts
 
@@ -750,6 +757,51 @@ defmodule ReactiveProxy.Testing.TestMatcher do
     end
   end
 
+  @doc """
+  The spy that watches a request a mock or a pipeline answered: the first
+  enabled spy, in priority order, whose conditions match, with mocks left
+  out. `find_matching_test_with_mode/3` never returns a spy for a request a
+  mock matches, and a pipeline's answer ends the request before that lookup,
+  so the codecs ask this for those answers instead.
+
+  Asks the compiled spy module when there is one (with the proxy user's spy
+  version), the interpreted scan over the spies otherwise. Reads the host
+  no-match cache, whose entries mean no test of either type, but never
+  writes it: a host with no spies may still have mocks. `prepare:` works as
+  in `find_matching_test_with_mode/3`.
+  """
+  @spec find_matching_spy(map(), term(), keyword()) ::
+          {:ok, map(), map()} | {:error, term()}
+  def find_matching_spy(request, tenant_id, opts \\ []) do
+    host = request[:host] || ""
+    auth_info = request[:auth_info] || %{}
+    mock_version = Map.get(auth_info, :mock_version)
+    spy_version = Map.get(auth_info, :spy_version)
+
+    effective_mock_version =
+      if is_nil(mock_version) and is_nil(spy_version), do: :default, else: mock_version
+
+    case check_host_no_match_cache(tenant_id, host, effective_mock_version) do
+      :no_match ->
+        {:error, :no_match}
+
+      :not_cached ->
+        request = prepared(request, tenant_id, Keyword.get(opts, :prepare))
+
+        case TestsRuntime.execute_spy_match(tenant_id, request, spy_version) do
+          {:ok, test_data, match_info} ->
+            compiled_match(test_data, tenant_id, Map.put(match_info, :test_type, :spy))
+
+          {:error, _miss} ->
+            {:error, :no_match}
+
+          {:fallback, :interpreted} ->
+            {result, _cacheable?} = find_test_by_conditions(request, tenant_id, :spy)
+            result
+        end
+    end
+  end
+
   # The request `prepare` makes, when a test of the tenant could match its
   # host; as it came otherwise. An index that cannot be read prepares it.
   defp prepared(request, _tenant_id, nil), do: request
@@ -780,7 +832,7 @@ defmodule ReactiveProxy.Testing.TestMatcher do
     # Try compiled tests first if enabled
     case TestsRuntime.execute_match(tenant_id, request, version_overrides) do
       {:ok, test, %{match_type: :conditions} = match_info} ->
-        # An interpreted mock that outranked the compiled spy: already the
+        # An interpreted mock served instead of the compiled spy: already the
         # full record, exactly what the interpreted scan returns, and found by
         # that scan, so the recorded mode is :interpreted.
         {{:ok, test, match_info}, :interpreted}
@@ -1214,7 +1266,7 @@ defmodule ReactiveProxy.Testing.TestMatcher do
   # order (priority asc, inserted_at asc), with the scan's list cache, host
   # pre-check and variable handling. `TestsRuntime.execute_match/3` asks
   # this when the mock side has no compiled module to ask but the compiled
-  # spy matched, so it can rank the two the way the interpreted scan would.
+  # spy matched: a mock that matches answers instead of the spy.
   #
   # Writes nothing to the host no-match cache: the answer covers mocks only,
   # and only `do_find_matching_test/5` may turn a verdict into a cache entry.
@@ -1251,7 +1303,7 @@ defmodule ReactiveProxy.Testing.TestMatcher do
       true ->
         {tests, _index} = load_test_list(tenant_id)
 
-        case tests |> only_type(only_type) |> find_first_match(request) do
+        case first_match(tests, only_type, request) do
           {:ok, test, matched_conditions} ->
             {{:ok, test, %{match_type: :conditions, matched_conditions: matched_conditions}},
              false}
@@ -1266,8 +1318,18 @@ defmodule ReactiveProxy.Testing.TestMatcher do
       {{:error, :list_failed}, false}
   end
 
-  defp only_type(tests, nil), do: tests
-  defp only_type(tests, type), do: Enum.filter(tests, &(&1.type == type))
+  # A mock answers whenever one matches, so the whole scan tries the mocks
+  # before the spies, each in priority order; a spy is chosen only for a
+  # request no mock answers.
+  defp first_match(tests, nil, request) do
+    case first_match(tests, :mock, request) do
+      :no_match -> first_match(tests, :spy, request)
+      hit -> hit
+    end
+  end
+
+  defp first_match(tests, type, request),
+    do: tests |> Enum.filter(&(&1.type == type)) |> find_first_match(request)
 
   defp find_first_match([], _request), do: :no_match
 

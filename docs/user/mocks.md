@@ -254,6 +254,11 @@ sleeps no delay, records nothing and skips `store` writes.
 
 ### Pipelines and a mock's answer
 
+A pipeline that answers a request itself (a Respond step, an On error's
+answer, a failure it ends the request with) answers before any mock is
+matched, and no mock answers that request. A [spy](#spies) that matches
+it still checks the pipeline's answer.
+
 A mock answers in the upstream's place, and its answer goes through the
 [pipelines'](pipelines.md) response steps as the upstream's would: the
 pipelines that matched the request rewrite, add or remove its response
@@ -357,10 +362,14 @@ An uploaded file wins over both the stored file and text typed under
 
 ## Spies
 
-A spy never answers. When a request matches a spy's conditions it is
-forwarded unchanged, and once the response has arrived an execution is
-written with the request the client sent, the response the upstream
-returned and the result of the spy's **Request Assertions** — method,
+A spy never answers, and never changes what happens to the request it
+matches. Whatever answers that request is what the spy checks: the
+upstream's response, a [mock's](#mock-responses) answer, or a
+[pipeline's](pipelines.md) own (a Respond step, an On error's answer, a
+response step that replaces the upstream's response). Once the answer
+is known an execution is
+written with the request the client sent, the answer the client got and
+the result of the spy's **Request Assertions** — method,
 headers, query and body checks with AND/OR groups, edited in their own
 panel. Assertion values may use `{{NAME}}` variables, which are substituted
 from the test's environment. Creating and editing variables is gated by
@@ -372,6 +381,17 @@ from its exchange — the **Response Body** value the editor fills in, or
 the body assertion of a spy created with `REACTIVE-PROXY-TEST-CREATE` —
 starts from the body the client got, the rewritten one when a pipeline
 rewrote it.
+
+A spy does not compete with a mock: a request that matches both is
+answered by the mock and checked by the spy, whatever their priorities
+([Which test wins](tests.md#which-test-wins)). A request a pipeline
+answers on its own reaches no mock, but the spy that matches it still
+checks the pipeline's answer. A spy's **Request Body** conditions match
+such a request only when its body was read for the pipelines or for the
+mock; otherwise they do not match, as when the body is over the
+**Body matching cap**. Its request-body assertions read the body up to the
+**Body inspection cap**; on HTTP/2, a request a pipeline answered before
+its body arrived is checked against an empty body.
 
 Use a spy when you want to verify what a client sends to a real upstream
 — that a header is present, that a JSON field has the expected value —

@@ -1429,7 +1429,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   defp dispatch_match(state, sid, decoded, end_stream?, match) do
     case match do
       {:matched, test, matched} ->
-        cap = body_capture_cap(state, test)
+        state = watch_mock_answer(state, sid, decoded, test, matched)
+        cap = body_capture_cap(state, test, pending_meta_for(state, sid).spy_info)
 
         if cap != nil and body_deferrable?(decoded, end_stream?, cap) do
           # This test reads a body that hasn't arrived; the deferred path
@@ -2453,6 +2454,143 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
     %{state | pending_meta: Map.put(state.pending_meta, sid, new_entry)}
   end
 
+  ## ── spies on the proxy's own answers ──────────────────────────────────
+  #
+  # A mock or a pipeline that answers ends the stream before any upstream,
+  # and the spy that matches the request watches that answer as it would an
+  # upstream's (`TestExecutor.watching_spy/2`). Mirrors the H1 door's
+  # `H1PoolForwarder.spy_on_answer/6`.
+
+  # A mock matched on the head: the spy watching its answer, known before the
+  # stream is held for a body either of them asserts on.
+  defp watch_mock_answer(state, sid, decoded, %{type: type}, {_t, _mi, request, _rid, _lus})
+       when type in [:mock, "mock"],
+       do: put_watching_spy(state, sid, request, decoded)
+
+  defp watch_mock_answer(state, _sid, _decoded, _test, _matched), do: state
+
+  # A mock about to answer: the spy watching it reads the request the mock
+  # matched on, with the body when one was read. One found on the head
+  # (`watch_mock_answer/5`) is kept; otherwise the spies are looked up now.
+  defp watch_answer(state, sid, decoded, %{watch_request: %{} = request}) do
+    case pending_meta_for(state, sid).spy_info do
+      %{} = spy_info when map_size(spy_info) > 0 ->
+        put_spy_info(state, sid, Map.put(spy_info, :pipeline_request, request))
+
+      _none ->
+        put_watching_spy(state, sid, request, decoded)
+    end
+  end
+
+  defp watch_answer(state, _sid, _decoded, _mock_test_meta), do: state
+
+  # A pipeline's answer: the spy the stream already carries, when the tests
+  # were matched before a later step answered; otherwise the spies are
+  # looked up on the request as the tests see it, with the body a held
+  # stream read and body conditions failing for one still on the wire.
+  defp watch_pipeline_answer(%{tenant_id: nil} = state, _sid, _decoded, _end_stream?, _held),
+    do: state
+
+  defp watch_pipeline_answer(state, sid, decoded, end_stream?, held) do
+    pending = pending_meta_for(state, sid)
+
+    case pending.spy_info do
+      %{} = spy_info when map_size(spy_info) > 0 ->
+        state
+
+      _none ->
+        {body, end_stream?, body_match} =
+          case held do
+            {body, body_match} -> {body, false, body_match}
+            nil -> {<<>>, end_stream?, :unavailable}
+          end
+
+        request =
+          state
+          |> build_test_request(decoded, body, pending.original_decoded, pending.record_id)
+          |> put_has_body(decoded, end_stream?)
+
+        request =
+          if body_match == :unavailable and request.has_body,
+            do: BodyMatch.unavailable(request),
+            else: request
+
+        put_watching_spy(state, sid, request, decoded)
+    end
+  end
+
+  defp put_watching_spy(state, sid, request, decoded) do
+    case TestExecutor.watching_spy(request, state.tenant_id) do
+      {:spy_and_continue, spy_info} ->
+        spy_info =
+          spy_info
+          |> Map.put(:pipeline_request, request)
+          |> Map.put(:request_seq, h2_header_value(decoded, "reactive-proxy-test-seq"))
+
+        put_spy_info(state, sid, spy_info)
+
+      nil ->
+        state
+    end
+  end
+
+  # Scores the stream's spy on an answer the proxy gives itself:
+  # `{spy_result | nil, headers to send}`, the spy's
+  # `reactive-proxy-test-*` lines added to the head; the recording keeps the
+  # answer's own head.
+  defp score_answer_spy(state, %{} = spy_info, headers, body, arrived_mono)
+       when map_size(spy_info) > 0 do
+    response_time_us =
+      if is_integer(arrived_mono), do: System.monotonic_time(:microsecond) - arrived_mono, else: 0
+
+    {status, results} =
+      SpyInjection.evaluate(
+        spy_info,
+        headers,
+        response_time_us,
+        spy_answer_body(spy_info, body, state)
+      )
+
+    spy_result = %{
+      status: status,
+      assertion_results: results,
+      response_time_us: response_time_us,
+      evaluation_duration_us: Map.get(results, :evaluation_duration_us, 0)
+    }
+
+    {spy_result,
+     SpyInjection.finalize_response_headers(
+       headers,
+       spy_info,
+       status,
+       results,
+       Map.get(spy_info, :request_seq)
+     )}
+  end
+
+  defp score_answer_spy(_state, _spy_info, headers, _body, _arrived_mono), do: {nil, headers}
+
+  # The body a spy is scored on: read only for a spy that asserts on it, up
+  # to the spy cap (`SpyInjection.body_cap/1`); a larger body is scored as
+  # empty and the skip reported, as for an upstream's.
+  defp spy_answer_body(spy_info, body, state \\ nil) do
+    if SpyInjection.assertions_touch_body?(spy_info) do
+      handle = Body.wrap(body)
+      size = Body.size(handle)
+      tenant_id = state && state.tenant_id
+      cap = SpyInjection.body_cap(tenant_id)
+
+      if size <= cap do
+        Body.read(handle)
+      else
+        SpyInjection.emit_body_truncated(tenant_id, nil, size, cap)
+        <<>>
+      end
+    else
+      <<>>
+    end
+  end
+
   # A mock that answered the stream or a spy selected for it, when it names
   # a test: the monitor's badge says which without loading the test.
   defp put_test_kind(metadata, _kind, nil), do: metadata
@@ -2551,7 +2689,19 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   # reads the body: `body_inspect_max_bytes` for assertions on it, and
   # `body_match_max_bytes` for a mock whose response script reads `req.body`
   # (`MockScript.reads_request_body?/1`). Mirrors
-  # `H1PoolForwarder.body_capture_cap/2`.
+  # `H1PoolForwarder.body_capture_cap/2`. A spy watching a mock's answer
+  # (`watch_mock_answer/5`) reads it for its assertions too: the larger cap
+  # of the two.
+  defp body_capture_cap(state, test, nil), do: body_capture_cap(state, test)
+
+  defp body_capture_cap(state, test, spy_info) do
+    case {body_capture_cap(state, test), body_capture_cap(state, spy_info)} do
+      {nil, cap} -> cap
+      {cap, nil} -> cap
+      {a, b} -> max(a, b)
+    end
+  end
+
   defp body_capture_cap(state, test) do
     cond do
       SpyInjection.assertions_touch_request_body?(Map.get(test, :assertions)) ->
@@ -2737,7 +2887,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
             )
 
           stop ->
-            serve_held_answer(state, sid, entry.deferred_headers, stop)
+            serve_held_answer(state, sid, entry.deferred_headers, stop, {body, body_match})
         end
 
       _ ->
@@ -2747,13 +2897,13 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
 
   # A held stream whose request steps answered or failed: the held entry
   # (and its budget slot) gives way to the answer, as for a mock.
-  defp serve_held_answer(state, sid, headers, stop) do
+  defp serve_held_answer(state, sid, headers, stop, held \\ nil) do
     release_held_claims(Map.get(state.streams, sid))
     release_held_bodies(Map.get(state.streams, sid))
     :ok = StreamBudget.release_stream(state.tenant_id)
     state = %{state | streams: Map.delete(state.streams, sid)}
     state = %{state | streams_total: state.streams_total - 1}
-    serve_pipeline_answer(state, sid, headers, true, stop)
+    serve_pipeline_answer(state, sid, headers, true, stop, held)
   end
 
   defp dispatch_held_stream(state, sid, entry, body, body_match, trailers, body_received_mono) do
@@ -3507,7 +3657,12 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
     state =
       if upstream_open?, do: abort_upstream_side(state, sid, @h2_cancel), else: state
 
-    case H2HpackCodecPair.encode(state.hpack, headers) do
+    # The spy the stream carries is scored on the answer, not the upstream's
+    # response it replaces.
+    {state, wire_headers} =
+      maybe_apply_spy_headers(state, sid, headers, spy_answer_body(entry.spy_info, body))
+
+    case H2HpackCodecPair.encode(state.hpack, wire_headers) do
       {:ok, header_block, hpack} ->
         state = %{state | hpack: hpack}
         state = send_inbound(state, headers_frames(state, sid, header_block, body == <<>>))
@@ -5118,7 +5273,10 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   defp run_executor(_state, pipeline_request, exchange_record_id, execute) do
     case execute.() do
       {:ok, mock_response} ->
-        {:mock, Map.put(mock_response, :exchange_record_id, exchange_record_id)}
+        {:mock,
+         mock_response
+         |> Map.put(:exchange_record_id, exchange_record_id)
+         |> Map.put(:watch_request, pipeline_request)}
 
       {:spy_and_continue, spy_info} ->
         {:spy, Map.put(spy_info, :pipeline_request, pipeline_request)}
@@ -5283,6 +5441,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
       Map.merge(%{headers: %{}, body: <<>>}, mock_payload)
 
     body_bin = mock_body_binary(body)
+    state = watch_answer(state, sid, request_headers, mock_test_meta)
 
     %{
       metadata: metadata,
@@ -5312,7 +5471,10 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
       [{":status", Integer.to_string(status)} | regular_headers] ++
         answer_length(with_body?, served_body)
 
-    case H2HpackCodecPair.encode(state.hpack, h2_response_headers) do
+    {spy_result, wire_headers} =
+      score_answer_spy(state, spy_info, h2_response_headers, plan.body, arrived_mono)
+
+    case H2HpackCodecPair.encode(state.hpack, wire_headers) do
       {:ok, header_block, hpack} ->
         state = send_answer_head(%{state | hpack: hpack}, sid, header_block, plan)
 
@@ -5378,6 +5540,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
             }
             |> then(fn entry ->
               if stop, do: Map.put(entry, :pipeline_stop, stop), else: entry
+            end)
+            |> then(fn entry ->
+              if spy_result, do: Map.put(entry, :spy_result, spy_result), else: entry
             end),
             inbound_end_stream?
           )
@@ -5563,8 +5728,14 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   # (`Streaming.LocalAnswer`): served on the inbound stream as a mock is,
   # with no upstream contact, recorded with `answered_by: "pipeline"` for
   # an answer.
-  defp serve_pipeline_answer(state, sid, decoded, end_stream?, stop) do
+  #
+  # A spy that matches the request watches the answer: the request has met no
+  # test yet when a request pipeline answers, so the spies are looked up here
+  # (`watch_pipeline_answer/5`). `held` is the body a held stream read,
+  # `{body, body_match}`, or nil.
+  defp serve_pipeline_answer(state, sid, decoded, end_stream?, stop, held \\ nil) do
     {_kind, answer} = LocalAnswer.for_stop(stop)
+    state = watch_pipeline_answer(state, sid, decoded, end_stream?, held)
 
     :telemetry.execute(
       [:reactive_proxy, :streaming, :h2_holder_codec, :pipeline_answer, :served],
@@ -11590,7 +11761,10 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
       # a fresh one from `run_test_executor/4` — must become the recording
       # record_id so the execution row's `http_exchange_id` points at a real
       # exchange.
-      exchange_record_id: Map.get(mock_response, :exchange_record_id)
+      exchange_record_id: Map.get(mock_response, :exchange_record_id),
+      # The request the mock matched on, with its body when one was read:
+      # the spy watching the mock's answer reads it (`watch_answer/4`).
+      watch_request: Map.get(mock_response, :watch_request)
     }
   end
 

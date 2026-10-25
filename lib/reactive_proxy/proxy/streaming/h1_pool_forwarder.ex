@@ -644,7 +644,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
       {_rule_outcome, parsed} ->
         # A pipeline that answered the request (a Respond step, On error),
         # or failed it with nothing to answer, ends it here: no mock is
-        # consulted and no upstream is dialled (`Streaming.LocalAnswer`).
+        # consulted and no upstream is dialled (`Streaming.LocalAnswer`);
+        # a spy that matches the request watches the answer.
         case LocalAnswer.request_stop(meta_of(parsed)) do
           nil -> dispatch_after_pipelines(apply_request_overrides(state, parsed), parsed)
           stop -> serve_pipeline_answer(state, parsed, stop, :drain)
@@ -977,7 +978,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
 
           case LocalAnswer.request_stop(meta_of(parsed)) do
             nil -> after_pipelines_with_body(state, parsed, raw_body, match_body)
-            stop -> serve_pipeline_answer(state, parsed, stop, {:read, raw_body})
+            stop -> serve_pipeline_answer(state, parsed, stop, {:read, raw_body, match_body})
           end
 
         {:over_cap, state} ->
@@ -1041,7 +1042,66 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   # the others by the exchange's `answered_at`); a failure closed is 502 and
   # goes through none.
   # Recorded with no upstream and `answered_by: "pipeline"` for an answer.
+  # A spy that matches the request watches the answer
+  # (`watch_pipeline_answer/3`).
   defp serve_pipeline_answer(state, parsed, stop, body) do
+    case watch_pipeline_answer(state, parsed, body) do
+      {:refused, state} ->
+        LocalAnswer.release(stop)
+        incr_counter(state, @ctr_requests, 1)
+        :ok
+
+      {state, parsed, body} ->
+        serve_watched_pipeline_answer(state, parsed, stop, body)
+    end
+  end
+
+  # The spy that watches a pipeline's answer (`TestExecutor.watching_spy/2`).
+  # A request pipeline answers before any test is matched, so the spies are
+  # looked up here, on the request as the tests see it: with the body when
+  # the pipelines read it (`{:read, raw, match_body}`), with body conditions
+  # failing when the body is still on the socket (`:drain`). A spy that
+  # asserts on the request body has that body read here rather than drained,
+  # as a matched test's is (`capture_request_body_after_match/4`).
+  # `{:read, raw}` is a request body step's answer, after the tests were
+  # matched: the spy the request carries, if any, is the one.
+  defp watch_pipeline_answer(state, parsed, {:read, _raw} = body), do: {state, parsed, body}
+
+  defp watch_pipeline_answer(%{tenant_id: nil} = state, parsed, {:read, raw, _match_body}),
+    do: {state, parsed, {:read, raw}}
+
+  defp watch_pipeline_answer(%{tenant_id: nil} = state, parsed, :drain),
+    do: {state, parsed, :drain}
+
+  defp watch_pipeline_answer(state, parsed, {:read, raw, match_body}) do
+    request = request_with_match_body(state, parsed, match_body)
+    {state, put_watching_spy(state, parsed, request), {:read, raw}}
+  end
+
+  defp watch_pipeline_answer(state, parsed, :drain) do
+    request = head_pipeline_request(state, parsed)
+    request = if parsed.body_mode == :none, do: request, else: BodyMatch.unavailable(request)
+    parsed = put_watching_spy(state, parsed, request)
+
+    case Map.get(parsed, :spy_info) do
+      %{} = spy_info when map_size(spy_info) > 0 ->
+        case capture_request_body_after_match(state, parsed, request, spy_info) do
+          {:refused, state} ->
+            {:refused, state}
+
+          {state, parsed, request, {:captured, raw_body}} ->
+            {state, put_spy_request(parsed, request), {:read, raw_body}}
+
+          {state, parsed, _request, :none} ->
+            {state, parsed, :drain}
+        end
+
+      _none ->
+        {state, parsed, :drain}
+    end
+  end
+
+  defp serve_watched_pipeline_answer(state, parsed, stop, body) do
     {acc0, state, drain_outcome} =
       case body do
         :drain ->
@@ -1075,9 +1135,10 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     keep_alive? = parsed.keep_alive? and drained?
     wire_body = if answer_has_body?(parsed.method, status), do: served_body, else: <<>>
     trailers = if wire_body == <<>>, do: [], else: answer_trailers(stop)
+    {wire_headers, acc0} = spy_on_answer(state, parsed, acc0, status, headers, wire_body)
 
     {payload, sent_headers} =
-      answer_bytes(parsed, status, headers, served_body, wire_body, keep_alive?, trailers)
+      answer_bytes(parsed, status, wire_headers, served_body, wire_body, keep_alive?, trailers)
 
     acc =
       acc0
@@ -1149,9 +1210,10 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
       end)
 
     body = if answer_has_body?(parsed.method, answer.status), do: answer.body, else: <<>>
+    {wire_headers, acc} = spy_on_answer(state, parsed, acc, answer.status, answer.headers, body)
 
     bytes =
-      build_mock_response_bytes(parsed, answer.status, answer.headers, body, parsed.keep_alive?)
+      build_mock_response_bytes(parsed, answer.status, wire_headers, body, parsed.keep_alive?)
 
     case send_inbound(state, bytes) do
       :ok ->
@@ -1228,10 +1290,11 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   defp answer_upstream_failure(parsed, state, acc, answer, termination) do
     answer = LocalAnswer.with_content_type(answer)
     body = if answer_has_body?(parsed.method, answer.status), do: answer.body, else: <<>>
+    {wire_headers, acc} = spy_on_answer(state, parsed, acc, answer.status, answer.headers, body)
 
     case send_inbound(
            state,
-           build_mock_response_bytes(parsed, answer.status, answer.headers, body, false)
+           build_mock_response_bytes(parsed, answer.status, wire_headers, body, false)
          ) do
       :ok ->
         :ok
@@ -1357,7 +1420,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
 
     ctx = put_reverse_recording_ctx(ctx, state, parsed)
 
-    ctx = Map.put(ctx, :metadata, recording_meta(parsed))
+    ctx = ctx |> Map.put(:metadata, recording_meta(parsed)) |> put_spy_test_info(acc)
 
     ctx =
       if termination,
@@ -2212,9 +2275,6 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
 
     keep_alive? = parsed.keep_alive?
 
-    response_bytes =
-      build_mock_response_bytes(parsed, status_int, resp_headers, served_body, keep_alive?)
-
     acc =
       state
       |> start_mock_recording(parsed)
@@ -2224,6 +2284,11 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
         # prebuffer actually finished or the upload time inflates by it.
         Map.get(parsed, :body_received_mono)
       )
+
+    {wire_headers, acc} = spy_on_answer(state, parsed, acc, status_int, resp_headers, served_body)
+
+    response_bytes =
+      build_mock_response_bytes(parsed, status_int, wire_headers, served_body, keep_alive?)
 
     case send_inbound(state, response_bytes) do
       :ok ->
@@ -2318,6 +2383,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
 
       case match_result do
         {:ok, test, match_info} ->
+          parsed = watch_mock_answer(state, parsed, pipeline_request, test)
+
           case capture_request_body_after_match(state, parsed, pipeline_request, test) do
             {:refused, state} ->
               # The body read failed and a 400/413 was already sent — the
@@ -2388,7 +2455,10 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
            lookup_us
          ) do
       {:ok, mock_response} ->
-        parsed = Map.put(parsed, :mock_exchange_record_id, exchange_record_id)
+        parsed =
+          parsed
+          |> Map.put(:mock_exchange_record_id, exchange_record_id)
+          |> put_spy_request(pipeline_request)
 
         case captured_body do
           # The body is already consumed, so serve through the path that
@@ -2432,7 +2502,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   # leaves the request's empty placeholder, which a script reads as nil.
   defp capture_request_body_after_match(state, parsed, pipeline_request, test) do
     no_capture = {state, parsed, pipeline_request, :none}
-    cap = body_capture_cap(state, test)
+    cap = body_capture_cap(state, test, Map.get(parsed, :spy_info))
 
     cond do
       cap == nil ->
@@ -2460,7 +2530,19 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   # The cap a matched test's body is read up to, or nil when nothing it does
   # reads the body: `body_inspect_max_bytes` for assertions, as before, and
   # `body_match_max_bytes` for a response script, the cap of every body read
-  # to answer a mock. Mirrors `H2HolderCodec.body_capture_cap/2`.
+  # to answer a mock. Mirrors `H2HolderCodec.body_capture_cap/2`. A spy
+  # watching a mock's answer (`watch_mock_answer/4`) reads it for its
+  # assertions too: the larger cap of the two.
+  defp body_capture_cap(state, test, nil), do: body_capture_cap(state, test)
+
+  defp body_capture_cap(state, test, spy_info) do
+    case {body_capture_cap(state, test), body_capture_cap(state, spy_info)} do
+      {nil, cap} -> cap
+      {cap, nil} -> cap
+      {a, b} -> max(a, b)
+    end
+  end
+
   defp body_capture_cap(state, test) do
     cond do
       SpyInjection.assertions_touch_request_body?(Map.get(test, :assertions)) ->
@@ -2721,6 +2803,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
       {parsed, status_int, resp_headers, served_body, body_bin} =
         mock_response_after_steps(state, parsed, TestExecutor.create_response(mock_response))
 
+      {wire_headers, acc0} =
+        spy_on_answer(state, parsed, acc0, status_int, resp_headers, served_body)
+
       # Build the start-line + headers block. `Connection: close` semantics
       # follow the inbound request — H2HolderCodec's mock path leaves the
       # H2 stream open for keep-alive; here we honor `parsed.keep_alive?`
@@ -2729,7 +2814,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
         build_mock_response_bytes(
           parsed,
           status_int,
-          resp_headers,
+          wire_headers,
           served_body,
           parsed.keep_alive?
         )
@@ -2978,8 +3063,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
 
     # Parity with do_emit_recording: thread the metadata so a mock fired BY a
     # pipeline records `pipelines_applied: true` (+ applied_pipeline_ids)
-    # instead of falsely reporting no rules ran.
-    ctx = Map.put(ctx, :metadata, recording_meta(parsed))
+    # instead of falsely reporting no rules ran. A spy that watched the
+    # mock's answer leaves its result.
+    ctx = ctx |> Map.put(:metadata, recording_meta(parsed)) |> put_spy_test_info(acc)
 
     result = Recording.emit(acc, ctx)
     dispatch_auto_mock(result, state, parsed)
@@ -8265,8 +8351,10 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
       case result do
         {:ok, mock_response} ->
           # Body-matcher mock fired. Stash on parsed for
-          # `serve_or_forward_read_body/3` to serve pre-upstream.
-          parsed
+          # `serve_or_forward_read_body/3` to serve pre-upstream, with the
+          # spy that watches its answer.
+          state
+          |> put_watching_spy(parsed, pipeline_request)
           |> Map.put(:body_mock, mock_response)
           |> Map.put(:mock_exchange_record_id, exchange_record_id)
 
@@ -9765,6 +9853,100 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
 
   defp spied?(parsed), do: match?(%{} = info when map_size(info) > 0, Map.get(parsed, :spy_info))
 
+  ## ── spies on the proxy's own answers ──────────────────────────────────
+  #
+  # A mock or a pipeline that answers ends the request before any upstream,
+  # and the spy that matches the request watches that answer as it would an
+  # upstream's (`TestExecutor.watching_spy/2`).
+
+  # A mock matched: the spy watching its answer, looked up among the spies
+  # alone, since the lookup that found the mock never returns a spy for a
+  # request a mock answers.
+  defp watch_mock_answer(state, parsed, request, %{type: type}) when type in [:mock, "mock"],
+    do: put_watching_spy(state, parsed, request)
+
+  defp watch_mock_answer(_state, parsed, _request, _test), do: parsed
+
+  defp put_watching_spy(state, parsed, request) do
+    case TestExecutor.watching_spy(request, state.tenant_id) do
+      {:spy_and_continue, spy_info} ->
+        parsed
+        |> Map.put(:spy_info, Map.put(spy_info, :pipeline_request, request))
+        |> put_test_kind(:spy, spy_test_id(spy_info))
+
+      nil ->
+        parsed
+    end
+  end
+
+  # The request a spy's request assertions read, once its body was read.
+  defp put_spy_request(parsed, request) do
+    if spied?(parsed),
+      do: Map.update!(parsed, :spy_info, &Map.put(&1, :pipeline_request, request)),
+      else: parsed
+  end
+
+  defp request_with_match_body(state, parsed, {:ok, decoded}),
+    do: state |> head_pipeline_request(parsed) |> Map.put(:body, decoded)
+
+  defp request_with_match_body(state, parsed, :unavailable),
+    do: state |> head_pipeline_request(parsed) |> BodyMatch.unavailable()
+
+  # Scores the spy watching an answer the proxy gave itself on that answer
+  # as the client gets it: the headers to send, with the spy's
+  # `reactive-proxy-test-*` lines, and the acc carrying the result for the
+  # recording, which keeps the answer's own headers. Without a spy, both
+  # come back as they were.
+  defp spy_on_answer(state, parsed, acc, status, headers, body) do
+    if spied?(parsed) do
+      {headers, acc, true} =
+        evaluate_buffered_spy(
+          parsed,
+          acc,
+          mock_resp_headers_list(headers),
+          status,
+          spy_answer_body(state, parsed, status, body)
+        )
+
+      _ = emit_spy_eval_telemetry(state, parsed)
+      {headers, acc}
+    else
+      {headers, acc}
+    end
+  end
+
+  # The body a spy is scored on: none for a HEAD, 1xx, 204 or 304, and read
+  # only for a spy that asserts on it, up to the spy cap
+  # (`SpyInjection.body_cap/1`); a larger body is scored as empty and the
+  # skip reported, as for an upstream's.
+  defp spy_answer_body(state, parsed, status, body) do
+    cond do
+      not answer_has_body?(parsed.method, status) ->
+        <<>>
+
+      not SpyInjection.assertions_touch_body?(parsed.spy_info) ->
+        <<>>
+
+      true ->
+        handle = Body.wrap(body)
+        size = Body.size(handle)
+
+        if size <= SpyInjection.body_cap(state.tenant_id) do
+          Body.read(handle)
+        else
+          emit_spy_body_truncated(state, parsed, size)
+          <<>>
+        end
+    end
+  end
+
+  defp put_spy_test_info(ctx, acc) do
+    case build_spy_test_info(acc) do
+      nil -> ctx
+      info -> Map.put(ctx, :spy_test_info, info)
+    end
+  end
+
   # Evaluate the matched spy, if any, against a buffered response body:
   # returns the head's headers (with the spy lines when one ran), the
   # recording acc, and whether a spy ran.
@@ -10628,11 +10810,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     # writes a `test_executions` row (T098). Mirrors the H2 holder emit.
     ctx = Map.put(ctx, :metadata, recording_meta(parsed))
 
-    ctx =
-      case build_spy_test_info(acc) do
-        nil -> ctx
-        info -> Map.put(ctx, :spy_test_info, info)
-      end
+    ctx = put_spy_test_info(ctx, acc)
 
     result = Recording.emit(acc, ctx)
     dispatch_auto_mock(result, state, parsed)

@@ -1972,20 +1972,12 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
     end
   end
 
+  # A mock's request assertions arrive as a flag the mock-serve path threads
+  # directly; a spy's result in `spy_test_info`. A spy watching a mock's
+  # answer brings both, and either failing marks the exchange.
   defp get_test_assertion_failed(prepared_request) do
-    case Map.get(prepared_request, :spy_test_info) do
-      %{assertion_status: :failure} ->
-        true
-
-      %{assertion_status: _} ->
-        false
-
-      _ ->
-        # Mocks carry no `spy_test_info`: the mock-serve path threads the flag
-        # directly, so a mock that answered with failing request assertions is
-        # still recorded as such.
-        Map.get(prepared_request, :test_assertion_failed, false) == true
-    end
+    spy_failed? = match?(%{assertion_status: :failure}, Map.get(prepared_request, :spy_test_info))
+    spy_failed? or Map.get(prepared_request, :test_assertion_failed, false) == true
   end
 
   # Create test execution for spy tests after exchange is created
