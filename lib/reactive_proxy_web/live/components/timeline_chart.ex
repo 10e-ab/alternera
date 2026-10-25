@@ -136,22 +136,25 @@ defmodule ReactiveProxyWeb.Components.TimelineChart do
           class="m-0 px-1 py-0.5"
         >
           <:leading>
-            <%= if @loading do %>
-              <button
-                type="button"
-                phx-click="cancel_search"
-                phx-target={@target}
-                class="inline-flex items-center gap-1 px-1.5 py-0.5 text-xs font-medium text-blue-700 dark:text-blue-300 bg-blue-50 dark:bg-blue-900/30 hover:bg-blue-100 dark:hover:bg-blue-900/50 rounded-full transition-colors"
-                title="Cancel loading"
-              >
-                <.icon name="hero-arrow-path" class="w-4 h-4 animate-spin" />
-                <.icon name="hero-x-mark" class="w-4 h-4" />
-              </button>
-            <% else %>
-              <.icon name="hero-chart-bar" class="w-5 h-5 text-gray-500 dark:text-gray-300" />
-            <% end %>
+            <.icon name="hero-chart-bar" class="w-5 h-5 text-gray-500 dark:text-gray-300" />
           </:leading>
         </.collapse_toggle>
+
+        <%!-- Cancel while the timeline loads: a sibling of the toggle, since a
+             button cannot hold another one (the parser closed the toggle at
+             this button, leaving the title outside it). --%>
+        <button
+          :if={@loading}
+          type="button"
+          phx-click="cancel_search"
+          phx-target={@target}
+          class="inline-flex items-center gap-1 px-1.5 py-0.5 text-xs font-medium text-blue-700 dark:text-blue-300 bg-blue-50 dark:bg-blue-900/30 hover:bg-blue-100 dark:hover:bg-blue-900/50 rounded-full transition-colors"
+          title="Cancel loading"
+          aria-label="Cancel loading"
+        >
+          <.icon name="hero-arrow-path" class="w-4 h-4 animate-spin" />
+          <.icon name="hero-x-mark" class="w-4 h-4" />
+        </button>
 
         <%!-- Graph Type Tabs (only when expanded). Each button carries its own
              `active?` and is keyed by series id, so a switch re-sends only the
