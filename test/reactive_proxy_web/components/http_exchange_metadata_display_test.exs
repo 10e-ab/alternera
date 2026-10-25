@@ -6,8 +6,8 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeMetadataDisplayTest do
   spy) from the row's metadata without loading the test.
 
   And where the pipelines' time went (`pipeline_time`): the table badge
-  shows the sum of matching, request and response and its tooltip names
-  each; the expanded row's Applied Pipelines line lists them. A row
+  shows the sum of matching, request and response less outbound and its
+  tooltip names each; the expanded row's Applied Pipelines line lists them. A row
   recorded without it keeps the request-head time.
   """
   use ReactiveProxy.DataCase, async: true
@@ -205,7 +205,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeMetadataDisplayTest do
                  "Pipelines 2.9ms: match 5µs, execution 2.89ms (request 3µs, response 2.89ms)"
     end
 
-    test "names the outbound part in the tooltip" do
+    test "leaves outbound out of the total and names it in the tooltip" do
       badge =
         pipelines_badge(
           exchange(%{
@@ -221,8 +221,11 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeMetadataDisplayTest do
           })
         )
 
-      assert title(badge) =~
-               "(request 3.1ms, response 2.89ms), of which outbound 2.5ms"
+      assert badge |> LazyHTML.text() |> String.trim() == "3.49ms"
+
+      assert title(badge) ==
+               "Mode: Compiled · Version: v4 · Pipelines 3.49ms (5.99ms less 2.5ms " <>
+                 "outbound): match 5µs, execution 5.99ms (request 3.1ms, response 2.89ms)"
     end
 
     test "without the pieces shows the request-head time, explained" do

@@ -2356,10 +2356,27 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
   defp pipeline_time_split(%{match: match, request: request, response: response}),
     do: %{match: match, execution: request + response}
 
-  # The badge's one number (`HttpExchange`'s `pipeline_time_us`, which the
-  # header sorts by).
-  defp pipeline_time_total(%{match: match, request: request, response: response}),
+  @doc """
+  The badge's one number from `pipeline_time_pieces/1`: the pipelines' own
+  time, without the part the steps spent waiting on calls outside the
+  proxy, which is the called services'. `HttpExchange`'s `pipeline_time_us`,
+  which the header sorts by, is the same rule in SQL; a live row never
+  passes through it, so both exist and a test holds them equal.
+  """
+  @spec pipeline_time_total(map()) :: non_neg_integer()
+  def pipeline_time_total(pieces),
+    do: max(pipeline_time_sum(pieces) - outbound_us(pieces), 0)
+
+  defp pipeline_time_sum(%{match: match, request: request, response: response}),
     do: match + request + response
+
+  # `outbound`, 0 when absent (a row recorded before it) or not positive.
+  defp outbound_us(pieces) do
+    case Map.get(pieces, :outbound) do
+      us when is_integer(us) and us > 0 -> us
+      _none -> 0
+    end
+  end
 
   # `matching 5µs<sep>request 3µs<sep>response 2.89ms`, then
   # `<sep>of which outbound 2.5ms` when the steps waited on calls outside the
@@ -2384,6 +2401,20 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
     do: "#{separator}of which outbound #{format_evaluation_time(us)}"
 
   defp outbound_text(_us, _separator), do: ""
+
+  # The tooltip's account of the badge's number when it leaves outbound
+  # out: ` (38.38ms less 36.96ms outbound)`, so the match and execution
+  # after it add up to the first number. Nothing when there was none.
+  defp less_outbound_text(pieces) do
+    case outbound_us(pieces) do
+      0 ->
+        ""
+
+      us ->
+        " (#{format_evaluation_time(pipeline_time_sum(pieces))} less " <>
+          "#{format_evaluation_time(us)} outbound)"
+    end
+  end
 
   defp metadata_test_kind_line(nil), do: nil
   defp metadata_test_kind_line(kind), do: "Test: #{kind}"
@@ -2811,8 +2842,8 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
   attr :pipeline_time_pieces, :map,
     default: nil,
     doc:
-      "`pipeline_time_pieces/1`: when set, the badge shows their sum and the title names " <>
-        "match and execution"
+      "`pipeline_time_pieces/1`: when set, the badge shows their sum less outbound and the " <>
+        "title names match and execution"
 
   attr :compiled_pipelines_version, :integer, default: nil
   attr :exchange_id, :string, default: nil
@@ -2874,9 +2905,11 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
   defp pipeline_time_explanation, do: @pipeline_time_explanation
 
   # Tooltip for the table badge. With the row's `pipeline_time` pieces the
-  # badge shows their sum, and the tooltip names match and execution and the
-  # execution's phases: `Pipelines 2.9ms: match 5µs, execution 2.89ms
-  # (request 3µs, response 2.89ms)`. Without them (a row
+  # badge shows their sum less outbound, and the tooltip names match and
+  # execution and the execution's phases: `Pipelines 2.9ms: match 5µs,
+  # execution 2.89ms (request 3µs, response 2.89ms)`, or with outbound
+  # `Pipelines 400µs (2.9ms less 2.5ms outbound): match 5µs, execution
+  # 2.89ms (…)`. Without them (a row
   # recorded before the metadata) the badge shows
   # `pipeline_evaluation_time_us`, the request-head pass only — host check,
   # pipeline-list lookup (interpreted only), mode resolution, matching and
@@ -2903,12 +2936,13 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
       if pieces do
         split = pipeline_time_split(pieces)
 
-        "Pipelines #{format_evaluation_time(pipeline_time_total(pieces))}: " <>
+        "Pipelines #{format_evaluation_time(pipeline_time_total(pieces))}" <>
+          less_outbound_text(pieces) <>
+          ": " <>
           "match #{format_evaluation_time(split.match)}, execution " <>
           "#{format_evaluation_time(split.execution)} (request " <>
           "#{format_evaluation_time(pieces.request)}, response " <>
-          "#{format_evaluation_time(pieces.response)})" <>
-          outbound_text(Map.get(pieces, :outbound), ", ")
+          "#{format_evaluation_time(pieces.response)})"
       else
         @pipeline_head_time_explanation
       end

@@ -1317,18 +1317,23 @@ defmodule ReactiveProxy.Proxy.HttpExchange do
       description "User-Agent request header value (derived from request_headers)"
     end
 
-    # The whole of it, what the table's Pipelines badge shows and its header
-    # sorts by: match, request and response. A row recorded with pipelines
-    # before `pipeline_time` existed has the engine's window, the time its
+    # What the table's Pipelines badge shows and its header sorts by: match,
+    # request and response (`s`), less the part of them the steps spent
+    # waiting on calls outside the proxy (`o`, `outbound`; absent on rows
+    # recorded before it, and taken as 0 then or when not positive), capped
+    # at the sum. `HttpExchangeComponents.pipeline_time_total/1` is the same
+    # rule in Elixir, for live rows that never pass through this; the two
+    # are pinned together by `query_builder_pipeline_time_test.exs`. `LEAST`
+    # rather than `GREATEST(s - o, 0)`: both skip NULL arguments, but `s - …`
+    # stays NULL on a row recorded with pipelines before `pipeline_time`,
+    # so the `COALESCE` falls back to the engine's window, the time its
     # badge shows; 0 when no pipeline applied.
     calculate :pipeline_time_us,
               :integer,
               expr(
                 fragment(
-                  "CASE WHEN cardinality(?) > 0 THEN COALESCE((?->'pipeline_time'->>'match')::bigint + (?->'pipeline_time'->>'request')::bigint + (?->'pipeline_time'->>'response')::bigint, ?) ELSE 0 END",
+                  "CASE WHEN cardinality(?) > 0 THEN COALESCE((SELECT t.s - LEAST(GREATEST(COALESCE(t.o, 0), 0), t.s) FROM (SELECT (p.pt->>'match')::bigint + (p.pt->>'request')::bigint + (p.pt->>'response')::bigint AS s, (p.pt->>'outbound')::bigint AS o FROM (SELECT ?->'pipeline_time' AS pt) AS p) AS t), ?) ELSE 0 END",
                   applied_pipeline_ids,
-                  metadata,
-                  metadata,
                   metadata,
                   pipeline_evaluation_time_us
                 )
@@ -1336,7 +1341,8 @@ defmodule ReactiveProxy.Proxy.HttpExchange do
       public? true
 
       description "Microseconds the pipelines took on the exchange: matching and the request " <>
-                    "and response phases; 0 when no pipeline applied."
+                    "and response phases, without the time their steps waited on calls " <>
+                    "outside the proxy; 0 when no pipeline applied."
     end
 
     # The engine's window less its steps. A row without `pipeline_time`

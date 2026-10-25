@@ -598,9 +598,11 @@ and neither is the execution's record, which is built and written off the
 request path. A request phase that `Pipelines.BodyMatch` ran
 provisionally and then ran again on the body counts once, the second
 run's. `Proxy.HttpExchange` reads the fact back as seven calculations in
-SQL: `pipeline_time_us`, the whole (the table badge's number, or
-`pipeline_evaluation_time_us` on a row with pipelines recorded before the
-fact), `pipeline_match_us` (`match`, or `pipeline_evaluation_time_us` on a
+SQL: `pipeline_time_us`, the table badge's number (`match`, `request`
+and `response` less `outbound`, so a slow called service does not count
+as pipeline time; `outbound` is capped at the sum and counts as 0 when
+absent; `pipeline_evaluation_time_us` on a row with pipelines recorded
+before the fact), `pipeline_match_us` (`match`, or `pipeline_evaluation_time_us` on a
 row without the fact), `pipeline_execution_us` (`request` plus
 `response`, 0 when no pipeline applied, nil on a row with pipelines
 recorded before the fact), its two phases on their own,
