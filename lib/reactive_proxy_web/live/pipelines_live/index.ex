@@ -71,7 +71,18 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
   alias ReactiveProxyWeb.ProxyMonitor.Shared.DatetimeHelpers
 
   import ReactiveProxyWeb.Components.ReactiveExpandableTree
-  import ReactiveProxyWeb.Components.ListChangeChip, only: [list_change_chip: 1, change_dot: 1]
+  import ReactiveProxyWeb.Components.ListChangeChip, only: [list_change_chip: 1]
+
+  import ReactiveProxyWeb.Components.ListView,
+    only: [
+      view_toggle: 1,
+      label_filter_chips: 1,
+      active_label_filters: 1,
+      tree_leaf_row: 1,
+      group_action_button: 1
+    ]
+
+  import ReactiveProxyWeb.ReactiveEmptyState, only: [reactive_empty_state: 1]
 
   @doc """
   What the assistant sidebar is told is selected here (spec 057, FR-014):
@@ -2561,69 +2572,51 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
   @doc false
   def tree_node_actions(assigns) do
     ~H"""
-    <button
+    <.group_action_button
       :if={@ctx.can_write?}
-      type="button"
-      phx-click="node_enable_pipelines"
-      phx-value-path={@node.group.path}
+      event="node_enable_pipelines"
+      path={@node.group.path}
+      icon="hero-play-circle"
+      running={"enable" in @node.running}
       disabled={@node.busy? or all_enabled?(@node)}
-      aria-label={"Enable all pipelines in group #{@node.group.key}: #{@node.group.value}"}
+      dimmed={@node.busy? or all_enabled?(@node)}
+      aria_label={"Enable all pipelines in group #{@node.group.key}: #{@node.group.value}"}
       title={
         if all_enabled?(@node),
           do: "All pipelines already enabled",
           else: "Enable all pipelines in this group"
       }
-      class={[
-        "inline-flex items-center text-green-600 hover:text-green-800 dark:text-green-400 dark:hover:text-green-300",
-        (@node.busy? or all_enabled?(@node)) && "cursor-default opacity-60"
-      ]}
-    >
-      <.icon
-        name={if "enable" in @node.running, do: "hero-arrow-path", else: "hero-play-circle"}
-        class={["h-4 w-4", "enable" in @node.running && "animate-spin"]}
-      />
-    </button>
-    <button
+      class="text-green-600 hover:text-green-800 dark:text-green-400 dark:hover:text-green-300"
+    />
+    <.group_action_button
       :if={@ctx.can_write?}
-      type="button"
-      phx-click="node_disable_pipelines"
-      phx-value-path={@node.group.path}
+      event="node_disable_pipelines"
+      path={@node.group.path}
+      icon="hero-pause-circle"
+      running={"disable" in @node.running}
       disabled={@node.busy? or @node.enabled_count == 0}
-      aria-label={"Disable all pipelines in group #{@node.group.key}: #{@node.group.value}"}
+      dimmed={@node.busy? or @node.enabled_count == 0}
+      aria_label={"Disable all pipelines in group #{@node.group.key}: #{@node.group.value}"}
       title={
         if @node.enabled_count == 0,
           do: "All pipelines already disabled",
           else: "Disable all pipelines in this group"
       }
-      class={[
-        "inline-flex items-center text-yellow-600 hover:text-yellow-800 dark:text-yellow-400 dark:hover:text-yellow-300",
-        (@node.busy? or @node.enabled_count == 0) && "cursor-default opacity-60"
-      ]}
-    >
-      <.icon
-        name={if "disable" in @node.running, do: "hero-arrow-path", else: "hero-pause-circle"}
-        class={["h-4 w-4", "disable" in @node.running && "animate-spin"]}
-      />
-    </button>
-    <button
+      class="text-yellow-600 hover:text-yellow-800 dark:text-yellow-400 dark:hover:text-yellow-300"
+    />
+    <.group_action_button
       :if={@ctx.can_write?}
-      type="button"
-      phx-click="node_delete_pipelines"
-      phx-value-path={@node.group.path}
+      event="node_delete_pipelines"
+      path={@node.group.path}
+      icon="hero-trash"
+      running={"delete" in @node.running}
       disabled={@node.busy?}
+      dimmed={@node.busy?}
       data-confirm={"Delete all #{@node.group.count} pipelines under #{@node.group.key}: #{@node.group.value}? This cannot be undone."}
-      aria-label={"Delete all pipelines in group #{@node.group.key}: #{@node.group.value}"}
+      aria_label={"Delete all pipelines in group #{@node.group.key}: #{@node.group.value}"}
       title="Delete all pipelines in this group"
-      class={[
-        "inline-flex items-center text-red-600 hover:text-red-900 dark:text-red-400 dark:hover:text-red-300",
-        @node.busy? && "cursor-default opacity-60"
-      ]}
-    >
-      <.icon
-        name={if "delete" in @node.running, do: "hero-arrow-path", else: "hero-trash"}
-        class={["h-4 w-4", "delete" in @node.running && "animate-spin"]}
-      />
-    </button>
+      class="text-red-600 hover:text-red-900 dark:text-red-400 dark:hover:text-red-300"
+    />
     """
   end
 
@@ -2633,128 +2626,104 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
   @doc false
   def tree_leaf(assigns) do
     ~H"""
-    <%!-- `main-row-content` with `data-row-id`, `data-expanded` and
-             `data-expand-label` is what the command palette reads to offer
-             the row as "Expand: <name>", the name the table view gives it. --%>
-    <div
-      class="main-row-content flex flex-wrap sm:flex-nowrap items-center justify-between gap-y-1 px-3 py-2 hover:bg-gray-50 dark:hover:bg-gray-700/50 rounded transition-colors cursor-pointer"
-      style={"padding-left: #{@depth * 20 + 12}px"}
-      phx-click="toggle_tree_expand"
-      phx-value-path={@path}
-      data-tree-node="leaf"
-      data-change-row={@item.id}
-      data-row-id={@path}
-      data-expanded={@expanded? && "true"}
-      data-expand-label={@item.name}
-      aria-label={"Expand pipeline: #{@item.name}"}
+    <.tree_leaf_row
+      path={@path}
+      depth={@depth}
+      expanded={@expanded?}
+      item_id={@item.id}
+      name={@item.name}
+      expand_label={@item.name}
+      aria_label={"Expand pipeline: #{@item.name}"}
+      enabled={@item.enabled}
+      description={@item.description}
+      change_mark={@state[:change_mark]}
     >
-      <div class="flex items-center gap-2 min-w-0 grow shrink basis-full sm:basis-0">
-        <.disclosure_chevron open={@expanded?} size={:sm} class="text-gray-400" />
-        <span class={[
-          "w-2 h-2 rounded-full flex-shrink-0",
-          @item.enabled && "bg-green-500",
-          !@item.enabled && "bg-gray-300 dark:bg-gray-600"
-        ]} />
-        <div class="min-w-0 flex-1">
-          <div class="flex items-center gap-2">
-            <span class="flex-shrink-0 inline-flex items-center px-1.5 py-0.5 text-[10px] font-semibold rounded bg-gray-100 text-gray-700 dark:bg-gray-700 dark:text-gray-300">
-              P{@item.priority}
-            </span>
-            <span class="text-sm text-gray-900 dark:text-white truncate">
-              {@item.name}
-            </span>
-            <.change_dot id={to_string(@item.id)} mark={@state[:change_mark]} />
-            <span
-              :if={draft = @ctx[:drafts][to_string(@item.id)]}
-              id={"pipeline-tree-draft-#{@item.id}"}
-              title={draft_title(draft)}
-              class="flex-shrink-0 inline-flex items-center px-1.5 py-0.5 text-[10px] font-medium rounded bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-200"
-            >
-              Draft
-            </span>
-            <span
-              :if={effect = @ctx[:body_steps][to_string(@item.id)]}
-              id={"pipeline-tree-body-steps-#{@item.id}"}
-              data-body-steps={effect}
-              title={body_steps_title(effect)}
-              class={[
-                "flex-shrink-0 inline-flex items-center px-1.5 py-0.5 text-[10px] font-medium rounded",
-                body_steps_class(effect)
-              ]}
-            >
-              {body_steps_label(effect)}
-            </span>
-            <%!-- Asks in place, client-side (not data-confirm, which a
-                 browser that suppresses dialogs cancels at once). --%>
-            <button
-              :if={@ctx.can_write? and @ctx[:drafts][to_string(@item.id)]}
-              type="button"
-              id={"pipeline-tree-discard-draft-#{@item.id}"}
-              phx-click={
-                JS.hide()
-                |> JS.show(
-                  to: "#pipeline-tree-discard-draft-#{@item.id}-ask",
-                  display: "inline-flex"
-                )
-              }
-              class="flex-shrink-0 text-[10px] text-gray-500 hover:text-red-600 dark:text-gray-400 dark:hover:text-red-400 underline"
-            >
-              Discard
-            </button>
-            <span
-              :if={@ctx.can_write? and @ctx[:drafts][to_string(@item.id)]}
-              id={"pipeline-tree-discard-draft-#{@item.id}-ask"}
-              class="hidden flex-shrink-0 items-center gap-1 text-[10px] text-gray-700 dark:text-gray-300"
-            >
-              Discard?
-              <button
-                type="button"
-                id={"pipeline-tree-discard-draft-#{@item.id}-confirm"}
-                phx-click="discard_draft"
-                phx-value-id={@item.id}
-                class="font-medium text-red-600 hover:text-red-700 dark:text-red-400 dark:hover:text-red-300 underline"
-              >
-                Yes
-              </button>
-              ·
-              <button
-                type="button"
-                id={"pipeline-tree-discard-draft-#{@item.id}-cancel"}
-                phx-click={
-                  JS.hide(to: "#pipeline-tree-discard-draft-#{@item.id}-ask")
-                  |> JS.show(to: "#pipeline-tree-discard-draft-#{@item.id}", display: "inline")
-                }
-                class="text-gray-500 hover:text-gray-800 dark:text-gray-400 dark:hover:text-gray-100 underline"
-              >
-                No
-              </button>
-            </span>
-            <code
-              :if={@item.host_pattern}
-              class="hidden sm:inline text-xs bg-gray-100 dark:bg-gray-700 px-1.5 py-0.5 rounded truncate"
-            >
-              {@item.host_pattern}
-            </code>
-            <span
-              :if={Flow.pivot_kind(Map.get(@item, :implementation)) == :continue}
-              class="flex-shrink-0 inline-flex items-center px-1.5 py-0.5 text-[10px] font-medium rounded bg-blue-100 text-blue-800 dark:bg-blue-900 dark:text-blue-200"
-              title="Its Implementation continues to the next pipeline"
-            >
-              <.icon name="hero-arrow-right" class="w-2.5 h-2.5 mr-0.5" />Continue
-            </span>
-          </div>
-          <div
-            :if={@item.description && @item.description != ""}
-            class="text-xs text-gray-500 dark:text-gray-300 truncate"
+      <:tag>
+        <span class="flex-shrink-0 inline-flex items-center px-1.5 py-0.5 text-[10px] font-semibold rounded bg-gray-100 text-gray-700 dark:bg-gray-700 dark:text-gray-300">
+          P{@item.priority}
+        </span>
+      </:tag>
+      <:badges>
+        <span
+          :if={draft = @ctx[:drafts][to_string(@item.id)]}
+          id={"pipeline-tree-draft-#{@item.id}"}
+          title={draft_title(draft)}
+          class="flex-shrink-0 inline-flex items-center px-1.5 py-0.5 text-[10px] font-medium rounded bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-200"
+        >
+          Draft
+        </span>
+        <span
+          :if={effect = @ctx[:body_steps][to_string(@item.id)]}
+          id={"pipeline-tree-body-steps-#{@item.id}"}
+          data-body-steps={effect}
+          title={body_steps_title(effect)}
+          class={[
+            "flex-shrink-0 inline-flex items-center px-1.5 py-0.5 text-[10px] font-medium rounded",
+            body_steps_class(effect)
+          ]}
+        >
+          {body_steps_label(effect)}
+        </span>
+        <%!-- Asks in place, client-side (not data-confirm, which a
+             browser that suppresses dialogs cancels at once). --%>
+        <button
+          :if={@ctx.can_write? and @ctx[:drafts][to_string(@item.id)]}
+          type="button"
+          id={"pipeline-tree-discard-draft-#{@item.id}"}
+          phx-click={
+            JS.hide()
+            |> JS.show(
+              to: "#pipeline-tree-discard-draft-#{@item.id}-ask",
+              display: "inline-flex"
+            )
+          }
+          class="flex-shrink-0 text-[10px] text-gray-500 hover:text-red-600 dark:text-gray-400 dark:hover:text-red-400 underline"
+        >
+          Discard
+        </button>
+        <span
+          :if={@ctx.can_write? and @ctx[:drafts][to_string(@item.id)]}
+          id={"pipeline-tree-discard-draft-#{@item.id}-ask"}
+          class="hidden flex-shrink-0 items-center gap-1 text-[10px] text-gray-700 dark:text-gray-300"
+        >
+          Discard?
+          <button
+            type="button"
+            id={"pipeline-tree-discard-draft-#{@item.id}-confirm"}
+            phx-click="discard_draft"
+            phx-value-id={@item.id}
+            class="font-medium text-red-600 hover:text-red-700 dark:text-red-400 dark:hover:text-red-300 underline"
           >
-            {@item.description}
-          </div>
-        </div>
-      </div>
-      <div
-        class="flex items-center gap-3 sm:gap-2 basis-full justify-end sm:basis-auto sm:justify-start"
-        phx-click="noop"
-      >
+            Yes
+          </button>
+          ·
+          <button
+            type="button"
+            id={"pipeline-tree-discard-draft-#{@item.id}-cancel"}
+            phx-click={
+              JS.hide(to: "#pipeline-tree-discard-draft-#{@item.id}-ask")
+              |> JS.show(to: "#pipeline-tree-discard-draft-#{@item.id}", display: "inline")
+            }
+            class="text-gray-500 hover:text-gray-800 dark:text-gray-400 dark:hover:text-gray-100 underline"
+          >
+            No
+          </button>
+        </span>
+        <code
+          :if={@item.host_pattern}
+          class="hidden sm:inline text-xs bg-gray-100 dark:bg-gray-700 px-1.5 py-0.5 rounded truncate"
+        >
+          {@item.host_pattern}
+        </code>
+        <span
+          :if={Flow.pivot_kind(Map.get(@item, :implementation)) == :continue}
+          class="flex-shrink-0 inline-flex items-center px-1.5 py-0.5 text-[10px] font-medium rounded bg-blue-100 text-blue-800 dark:bg-blue-900 dark:text-blue-200"
+          title="Its Implementation continues to the next pipeline"
+        >
+          <.icon name="hero-arrow-right" class="w-2.5 h-2.5 mr-0.5" />Continue
+        </span>
+      </:badges>
+      <:actions>
         <button
           :if={@ctx.can_write?}
           id={"pipeline-tree-toggle-#{@item.id}"}
@@ -2825,20 +2794,13 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
         >
           <.icon name="hero-trash" class="h-4 w-4" />
         </button>
-      </div>
-    </div>
-    <%!-- Expanded details --%>
-    <div
-      :if={@expanded?}
-      class="px-4 py-3 bg-gray-50 dark:bg-gray-800/50 rounded-b-lg mb-1 border-l-2 border-blue-400"
-      style={"margin-left: #{@depth * 20 + 12}px"}
-    >
+      </:actions>
       <.pipeline_details
         pipeline={@item}
         tenant_id={@ctx.tenant_id}
         current_user={@ctx.current_user}
       />
-    </div>
+    </.tree_leaf_row>
     """
   end
 
@@ -2909,34 +2871,6 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
         Created {format_pipeline_datetime(@pipeline.inserted_at)} · Updated {format_pipeline_datetime(
           @pipeline.updated_at
         )}
-      </div>
-    </div>
-    """
-  end
-
-  attr :labels, :map, default: nil
-
-  # A pipeline's labels, each a button that narrows the list to pipelines carrying
-  # that label. The active label filters show above the list, where each can
-  # be removed again. `data-no-expand` keeps a click in an expanded table row
-  # from also collapsing the row.
-  defp label_filter_chips(assigns) do
-    ~H"""
-    <div :if={is_map(@labels) && map_size(@labels) > 0}>
-      <span class="text-sm font-medium text-gray-700 dark:text-gray-300">Labels:</span>
-      <div class="flex flex-wrap gap-1 mt-1">
-        <button
-          :for={{key, value} <- Enum.sort(@labels)}
-          type="button"
-          data-no-expand="true"
-          phx-click="filter_by_label"
-          phx-value-key={key}
-          phx-value-label={value}
-          class="inline-flex items-center px-1.5 py-0.5 text-xs rounded bg-indigo-100 text-indigo-700 dark:bg-indigo-900 dark:text-indigo-300 hover:bg-indigo-200 dark:hover:bg-indigo-800 cursor-pointer"
-          title={"Filter by #{key}: #{value}"}
-        >
-          {key}: {value}
-        </button>
       </div>
     </div>
     """
