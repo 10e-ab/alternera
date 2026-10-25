@@ -100,35 +100,33 @@
       <%= if @show_install_guide do %>
         <div class="border-t border-gray-200 dark:border-gray-700">
           <%!-- Tab bar --%>
-          <div class="flex overflow-x-auto bg-white dark:bg-gray-800 px-4 gap-0.5 pt-2 border-b border-gray-200 dark:border-gray-700">
-            <%= for {tab_id, label} <- [
-              {"macos", "macOS"},
-              {"ubuntu", "Ubuntu/Debian"},
-              {"rhel", "RHEL/Fedora"},
-              {"windows", "Windows"},
-              {"java", "Java"},
-              {"chrome", "Chrome (Linux)"},
-              {"firefox", "Firefox"},
-              {"android", "Android"},
-              {"ios", "iOS"}
-            ] do %>
-              <button
-                phx-click="select_install_tab"
-                phx-value-tab={tab_id}
-                phx-target={@myself}
-                class={[
-                  "px-3 py-2 text-xs font-medium whitespace-nowrap border-b-2 -mb-px transition-colors focus:outline-none",
-                  if(@install_tab == tab_id,
-                    do: "border-blue-500 text-blue-600 dark:text-blue-400",
-                    else:
-                      "border-transparent text-gray-500 dark:text-gray-300 hover:text-gray-700 dark:hover:text-gray-300 hover:border-gray-300 dark:hover:border-gray-600"
-                  )
-                ]}
-              >
-                {label}
-              </button>
-            <% end %>
-          </div>
+          <.reactive_tabs
+            id="cert-install-tabs"
+            size="sm"
+            active={@install_tab}
+            on_change="select_install_tab"
+            target={@myself}
+            nav_label="Install guide"
+            class="bg-white dark:bg-gray-800 px-4 pt-2"
+          >
+            <:tab
+              :for={
+                {id, label} <- [
+                  {"macos", "macOS"},
+                  {"ubuntu", "Ubuntu/Debian"},
+                  {"rhel", "RHEL/Fedora"},
+                  {"windows", "Windows"},
+                  {"java", "Java"},
+                  {"chrome", "Chrome (Linux)"},
+                  {"firefox", "Firefox"},
+                  {"android", "Android"},
+                  {"ios", "iOS"}
+                ]
+              }
+              id={id}
+              label={label}
+            />
+          </.reactive_tabs>
           <%!-- Tab content --%>
           <div class="p-5 bg-gray-50 dark:bg-gray-800/50 space-y-3">
             <p class="text-xs text-gray-500 dark:text-gray-300">
@@ -434,39 +432,37 @@ sudo update-ca-trust</.code_block>
       <%= if @show_proxy_guide do %>
         <div class="border-t border-gray-200 dark:border-gray-700">
           <%!-- Tool tab bar --%>
-          <div class="flex overflow-x-auto bg-white dark:bg-gray-800 px-4 gap-0.5 pt-2 border-b border-gray-200 dark:border-gray-700">
-            <%= for {tool_id, label} <- [
-              {"postman", "Postman"},
-              {"readyapi", "ReadyAPI"},
-              {"soapui", "SoapUI"},
-              {"insomnia", "Insomnia"},
-              {"curl", "curl"},
-              {"terminal", "Terminal"},
-              {"java", "Java"},
-              {"nodejs", "Node.js"},
-              {"npm", "npm"},
-              {"maven", "Maven"},
-              {"gradle", "Gradle"},
-              {"intellij", "IntelliJ"},
-              {"chrome", "Chrome"}
-            ] do %>
-              <button
-                phx-click="select_proxy_tool"
-                phx-value-tool={tool_id}
-                phx-target={@myself}
-                class={[
-                  "px-3 py-2 text-xs font-medium whitespace-nowrap border-b-2 -mb-px transition-colors focus:outline-none",
-                  if(@proxy_tool == tool_id,
-                    do: "border-blue-500 text-blue-600 dark:text-blue-400",
-                    else:
-                      "border-transparent text-gray-500 dark:text-gray-300 hover:text-gray-700 dark:hover:text-gray-300 hover:border-gray-300 dark:hover:border-gray-600"
-                  )
-                ]}
-              >
-                {label}
-              </button>
-            <% end %>
-          </div>
+          <.reactive_tabs
+            id="cert-proxy-tool-tabs"
+            size="sm"
+            active={@proxy_tool}
+            on_change="select_proxy_tool"
+            target={@myself}
+            nav_label="Proxy tool guide"
+            class="bg-white dark:bg-gray-800 px-4 pt-2"
+          >
+            <:tab
+              :for={
+                {id, label} <- [
+                  {"postman", "Postman"},
+                  {"readyapi", "ReadyAPI"},
+                  {"soapui", "SoapUI"},
+                  {"insomnia", "Insomnia"},
+                  {"curl", "curl"},
+                  {"terminal", "Terminal"},
+                  {"java", "Java"},
+                  {"nodejs", "Node.js"},
+                  {"npm", "npm"},
+                  {"maven", "Maven"},
+                  {"gradle", "Gradle"},
+                  {"intellij", "IntelliJ"},
+                  {"chrome", "Chrome"}
+                ]
+              }
+              id={id}
+              label={label}
+            />
+          </.reactive_tabs>
           <%!-- Tool tab content --%>
           <div class="p-5 bg-gray-50 dark:bg-gray-800/50 space-y-3">
             <div class="flex items-center gap-3 text-xs text-gray-500 dark:text-gray-300">

@@ -147,16 +147,15 @@
           phx-click="toggle_search_mode"
           phx-target={@myself}
           aria-label="Search: Simple"
-          class="px-4 py-3 font-medium text-sm transition-colors border-b-2 -mb-px border-transparent text-gray-600 dark:text-gray-300 hover:text-gray-900 dark:hover:text-gray-300 hover:border-gray-300 dark:hover:border-gray-600"
+          class="rp-tab px-4 py-3 -mb-px"
         >
           Search
         </button>
         <button
           type="button"
-          phx-click="toggle_search_mode"
-          phx-target={@myself}
           aria-label="Search: Advanced"
-          class="px-4 py-3 font-medium text-sm transition-colors border-b-2 -mb-px border-blue-500 text-blue-600 dark:text-blue-400"
+          aria-current="true"
+          class="rp-tab rp-tab-active px-4 py-3 -mb-px cursor-default"
         >
           Advanced Search
         </button>

@@ -22,6 +22,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.StepFields do
 
   import ReactiveProxyWeb.Components.Callout, only: [callout: 1]
   import ReactiveProxyWeb.Components.Disclosure, only: [disclosure_chevron: 1]
+  import ReactiveProxyWeb.Components.EnabledSwitch, only: [switch_button: 1]
 
   alias Phoenix.LiveView.JS
   alias ReactiveProxy.Pipelines
@@ -91,10 +92,10 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.StepFields do
   end
 
   @doc """
-  A node's Enabled switch: a button with the switch role (not a checkbox:
-  the cards sit inside the pipeline form, whose change event a checkbox
-  would also fire). Its accessible name says which node it switches, and
-  its tooltip what a click does.
+  A node's Enabled switch: `switch_button/1`, a button with the switch
+  role (not a checkbox: the cards sit inside the pipeline form, whose
+  change event a checkbox would also fire). Its accessible name says which
+  node it switches, and its tooltip what a click does.
   """
   attr :dom, :string, required: true
   attr :label, :string, required: true
@@ -105,11 +106,9 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.StepFields do
     assigns = assign(assigns, :enabled?, EditorTree.enabled?(assigns.node))
 
     ~H"""
-    <button
-      type="button"
-      role="switch"
+    <.switch_button
       id={"#{@dom}-enabled"}
-      aria-checked={to_string(@enabled?)}
+      checked={@enabled?}
       aria-label={"#{@label} enabled"}
       title={
         if @enabled?,
@@ -119,18 +118,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.StepFields do
       phx-click="toggle_step_enabled"
       phx-value-key={@node.key}
       phx-target={@myself}
-      class="inline-flex items-center"
-    >
-      <span class={[
-        "relative inline-flex h-4 w-7 shrink-0 rounded-full transition-colors",
-        if(@enabled?, do: "bg-blue-600", else: "bg-gray-300 dark:bg-gray-600")
-      ]}>
-        <span class={[
-          "absolute top-0.5 h-3 w-3 rounded-full bg-white shadow transition-transform",
-          if(@enabled?, do: "translate-x-3.5", else: "translate-x-0.5")
-        ]} />
-      </span>
-    </button>
+    />
     """
   end
 

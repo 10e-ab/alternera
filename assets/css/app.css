@@ -269,6 +269,54 @@
     @apply rotate-90;
   }
 
+  /* Underline tabs: `rp-tab` is the look of a tab (a bottom border that
+   * turns blue on the active one), `rp-tab-active` the active one,
+   * `rp-tab-sm` the compact text of a sub-tab bar inside a panel. Padding is
+   * the bar's layout and stays beside them. `<.reactive_tabs>` renders them;
+   * a tab bar that sits in a row with other controls (the monitor's
+   * Inbound/Outbound, Search's Simple/Advanced) uses them by hand. The
+   * active rule repeats under :hover, which would otherwise win over it. */
+  .rp-tab {
+    @apply whitespace-nowrap border-b-2 border-transparent text-sm font-medium text-gray-500 transition-colors hover:border-gray-300 hover:text-gray-700 dark:text-gray-300 dark:hover:border-gray-600 dark:hover:text-gray-300;
+  }
+
+  .rp-tab-sm {
+    @apply text-xs;
+  }
+
+  .rp-tab-active,
+  .rp-tab-active:hover {
+    @apply border-blue-500 text-blue-600 dark:border-blue-500 dark:text-blue-400;
+  }
+
+  /* An on/off switch: `rp-switch` is the track, `rp-switch-knob` the knob,
+   * its sibling, laid over the track's left end by a `relative` parent. On
+   * is a checked checkbox before them (`<.enabled_switch>`, a form field)
+   * or a parent with aria-checked="true" (`<.switch_button>`, an immediate
+   * action). */
+  .rp-switch {
+    @apply inline-flex h-4 w-7 shrink-0 rounded-full bg-gray-300 transition-colors dark:bg-gray-600;
+  }
+
+  .rp-switch-knob {
+    @apply pointer-events-none absolute left-0.5 top-1/2 h-3 w-3 -translate-y-1/2 rounded-full bg-white shadow transition-transform;
+  }
+
+  :checked ~ .rp-switch,
+  [aria-checked="true"] > .rp-switch {
+    @apply bg-blue-600 dark:bg-blue-600;
+  }
+
+  :checked ~ .rp-switch-knob,
+  [aria-checked="true"] > .rp-switch-knob {
+    @apply translate-x-3;
+  }
+
+  :focus-visible ~ .rp-switch,
+  [role="switch"]:focus-visible > .rp-switch {
+    @apply ring-2 ring-blue-500 ring-offset-1;
+  }
+
   .rp-collapse-toggle {
     @apply -m-1 flex items-center gap-1.5 rounded p-1 text-left transition-colors hover:bg-gray-50 dark:hover:bg-gray-700;
   }
