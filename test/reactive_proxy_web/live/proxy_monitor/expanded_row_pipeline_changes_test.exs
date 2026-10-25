@@ -589,6 +589,10 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ExpandedRowPipelineChangesTest do
 
       assert has_element?(view, "#pipeline-executions-modal-content")
 
+      # Its Edit link sends the editor's Close back to this modal, as on the
+      # monitor.
+      assert has_element?(view, "#search-pipeline-executions-modal-edit[data-return-to-current]")
+
       view
       |> element("#search-pipeline-executions-modal")
       |> render_keydown(%{"key" => "Escape"})
