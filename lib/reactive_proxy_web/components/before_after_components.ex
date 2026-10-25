@@ -29,6 +29,7 @@ defmodule ReactiveProxyWeb.Components.BeforeAfterComponents do
 
   alias Phoenix.LiveView.JS
   alias ReactiveProxy.Testing.ResponseDiffer
+  alias ReactiveProxyWeb.Components.CopyButton
   alias ReactiveProxyWeb.Components.DiffComponents
   alias ReactiveProxyWeb.Components.HttpExchangeComponents
   alias ReactiveProxyWeb.Components.ReactiveDetailsView
@@ -139,7 +140,7 @@ defmodule ReactiveProxyWeb.Components.BeforeAfterComponents do
     <div id={@id} class="text-xs" data-kv-list data-copy-pair-sep=": " data-copy-line-sep="&#10;">
       <div class="flex items-center justify-between">
         <span class="text-sm font-medium text-gray-700 dark:text-gray-300">{@label}:</span>
-        <ReactiveDetailsView.copy_button
+        <CopyButton.copy_button
           :if={Enum.any?(@shown, &(&1.new_lines != []))}
           id={"copy-all-#{@id}"}
           copy_kv={true}

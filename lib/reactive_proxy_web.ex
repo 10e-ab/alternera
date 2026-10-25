@@ -115,6 +115,7 @@ defmodule ReactiveProxyWeb do
       import ReactiveProxyWeb.Components.Icon, only: [icon: 1]
       import ReactiveProxyWeb.Components.InputField, only: [input: 1, error: 1]
       import ReactiveProxyWeb.Components.Callout, only: [callout: 1]
+      import ReactiveProxyWeb.Components.CopyButton, only: [copy_button: 1, code_block: 1]
 
       import ReactiveProxyWeb.Components.Disclosure,
         only: [disclosure_chevron: 1, collapse_toggle: 1]
