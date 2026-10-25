@@ -234,6 +234,12 @@ from another dialog, starts a new one. The pipeline and test editors,
 pipeline executions, a trace, a test execution and the certificate
 dialogs stack this way.
 
+A pipeline's executions opened on [**HTTP**](app:/monitor?monitor_tab=http)
+or on Search move to the [**Pipelines**](app:/pipelines) page when you
+open an editor from them, so the executions, the editor and the
+pipelines it calls switch without leaving that page. Closing the
+executions there takes you back to the page you started from.
+
 ### Keyboard shortcuts
 
 Press **G**, then within one second a second key:

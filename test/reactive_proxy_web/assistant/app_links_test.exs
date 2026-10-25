@@ -65,6 +65,9 @@ defmodule ReactiveProxyWeb.Assistant.AppLinksTest do
       assert {:ok, "/search?search_type=http&pipeline_executions=#{@id}"} ==
                link("app:/search?search_type=http&pipeline_executions=#{@id}")
 
+      assert {:ok, "/pipelines?pipeline_executions=#{@id}"} ==
+               link("app:/pipelines?pipeline_executions=#{@id}")
+
       assert {:ok, "/tests?execution_id=#{@id}"} == link("app:/tests?execution_id=#{@id}")
 
       expected = "/tenants/#{@tenant}?tenants_tab=certificates&certificate=#{@id}"

@@ -84,6 +84,13 @@ defmodule ReactiveProxyWeb.ReactiveCoreComponents do
     default: nil,
     doc: "the query parameter that opens this modal, left out of the default `stack_base`"
 
+  attr :stack_home, :string,
+    default: nil,
+    doc:
+      "the URL this modal's entry moves to when a link inside it opens another " <>
+        "modal (the link's `return_to` is rewritten to it by the `ModalStack` hook), " <>
+        "so the modal reopens there, beside the one it opened"
+
   attr :stack_patch, :list,
     default: [],
     doc:
@@ -177,6 +184,7 @@ defmodule ReactiveProxyWeb.ReactiveCoreComponents do
                 data-stack-title={@stack_title || @stack_key}
                 data-stack-base={@stack_base}
                 data-stack-param={@stack_param}
+                data-stack-home={@stack_home}
                 data-stack-modal={@id}
                 data-stack-size={@size}
                 data-stack-cancel={@on_cancel}

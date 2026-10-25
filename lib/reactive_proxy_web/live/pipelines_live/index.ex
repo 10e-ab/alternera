@@ -67,6 +67,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
   alias ReactiveProxyWeb.Live.Shared.FrozenWindow
   alias ReactiveProxyWeb.Live.Shared.ModalEditorNav
   alias ReactiveProxyWeb.Live.Shared.TreePaths
+  alias ReactiveProxyWeb.Live.Shared.ViewerModalParam
   alias ReactiveProxyWeb.Periods
   alias ReactiveProxyWeb.PipelinesLive.ExecutionsTab
   alias ReactiveProxyWeb.PipelineWriteAccess
@@ -172,6 +173,9 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
       |> assign(:editor_preview, nil)
       |> assign(:editor_opened_exchange, nil)
       |> assign(:editor_reveal_step, nil)
+      # The Pipeline Executions modal's URL parameter (spec 066), handed to
+      # `PipelineExecutionsModal` as it is; only an :index URL carries it.
+      |> assign(:pipeline_executions_param, nil)
       |> assign(:show_test, false)
       |> assign(:compilation_status, nil)
       |> assign(:available_versions, [])
@@ -271,6 +275,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
     socket =
       socket
       |> assign(:current_uri, current_uri)
+      |> assign(:pipeline_executions_param, params["pipeline_executions"])
       |> assign(:sort_field, sort_field)
       |> assign(:sort_direction, sort_direction)
       |> assign(:filters_collapsed, filters_collapsed)
@@ -2059,6 +2064,24 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
       end
 
     {:noreply, notify_error(socket, message)}
+  end
+
+  # The Pipeline Executions modal's URL parameter (spec 066,
+  # `ViewerModalParam`): the modal opens here from the URL only (a reload,
+  # the modal stack, the editor's Close coming back to it), so a refused
+  # value or a close takes the parameter out, replacing the entry, and every
+  # other parameter stays. The patch changes nothing the list is read from,
+  # so that pass does not read it again.
+  def handle_info({:viewer_modal, "pipeline_executions" = param, outcome}, socket) do
+    params = ViewerModalParam.next_params(current_query_params(socket), param, outcome)
+
+    {:noreply,
+     socket
+     |> assign(:skip_list_reload, true)
+     |> push_patch(
+       to: pipelines_path_with_params(params),
+       replace: ViewerModalParam.replace?(outcome)
+     )}
   end
 
   # Catch-all for unexpected messages - helps diagnose wake-up issues
@@ -4924,10 +4947,23 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
   # back to defaults when they are missing, so a bare `/pipelines/:id/edit`
   # resets all of them behind the modal — and rebuilds `current_uri` (the target
   # `close_editor` returns to) as an unfiltered, default-view list.
+  # `pipeline_executions` stays behind: the Executions modal and the editor
+  # are never open together.
   defp editor_path(current_uri, path) do
     case String.split(to_string(current_uri), "?", parts: 2) do
-      [_path, query] when query != "" -> path <> "?" <> query
+      [_path, query] when query != "" -> path <> query_without_executions(query)
       _ -> path
+    end
+  end
+
+  defp query_without_executions(query) do
+    if String.contains?(query, "pipeline_executions=") do
+      case query |> URI.decode_query() |> Map.delete("pipeline_executions") do
+        params when map_size(params) == 0 -> ""
+        params -> "?" <> URI.encode_query(params)
+      end
+    else
+      "?" <> query
     end
   end
 

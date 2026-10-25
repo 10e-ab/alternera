@@ -74,6 +74,88 @@ test("closing the last modal ends the stack", () => {
   assert.deepEqual(stack, S.emptyStack());
 });
 
+test("closing the last modal on the base's page stays there", () => {
+  let s = S.start("/monitor?time_range=60", C);
+  s = S.markPop(s, C.key, 10);
+  s = S.destroyed(s, C.key, 20);
+  const { stack, navigate } = S.settledWithoutModal(s, 30, "/monitor?time_range=60&x=1");
+  assert.equal(navigate, null);
+  assert.deepEqual(stack, S.emptyStack());
+});
+
+test("a modal that moved to another page goes back to the base when closed last", () => {
+  const home = "/pipelines?pipeline_executions=x";
+  let s = S.start("/monitor?time_range=60", C);
+  // Edit inside Executions: the entry moves to the Pipelines page.
+  s = S.relocate(S.markPush(s, C.key, 10), C.key, home);
+  s = S.push(s, A);
+  assert.equal(s.entries[0].url, home);
+
+  // The editor's Close patches to Executions there...
+  s = S.mounted(S.destroyed(S.markPop(s, A.key, 20), A.key, 21), { ...C, url: home }, "/x", 21);
+  assert.deepEqual(keys(s), [C.key]);
+
+  // ...whose Close leaves the Pipelines page without a modal.
+  s = S.destroyed(S.markPop(s, C.key, 30), C.key, 31);
+  const { stack, navigate } = S.settledWithoutModal(s, 40, "/pipelines");
+  assert.equal(navigate, "/monitor?time_range=60");
+  assert.deepEqual(stack, S.emptyStack());
+});
+
+test("a Close that returns to a modal dropped with × goes past it", () => {
+  // Executions (C) beneath the editor (A); × drops C; A's Close returns to C.
+  let s = S.push(S.start("/monitor", C), A);
+  s = { ...S.remove(s, C.key, 5), popTarget: null };
+  s = S.markPop(s, A.key, 10);
+  assert.equal(S.droppedReturn(s, C, 20), "/monitor");
+
+  // With a modal left beneath, it goes there.
+  let t = S.push(S.push(S.start("/p", B), C), A);
+  t = S.markPop({ ...S.remove(t, C.key, 5), popTarget: null }, A.key, 10);
+  assert.equal(S.droppedReturn(t, C, 20), B.url);
+  assert.deepEqual(keys(S.forgetPop(t, 20)), [B.key]);
+
+  // A modal still in the stack, or no pop, is welcome.
+  const u = S.markPop(S.push(S.start("/p", C), A), A.key, 10);
+  assert.equal(S.droppedReturn(u, C, 20), null);
+  assert.equal(S.droppedReturn(S.push(S.start("/p", B), A), C, 20), null);
+});
+
+test("closing down to one modal keeps the stack's frame and strip", () => {
+  const small = { ...A, size: "md" };
+  const big = { ...C, size: "4xl" };
+  let s = S.start("/p", small);
+  assert.equal(S.frameSize(s), null);
+  assert.equal(S.stacked(s), false);
+
+  s = S.push(s, big);
+  assert.equal(S.frameSize(s), "4xl");
+
+  // The big one closes: the small one stays in the big frame, with its strip.
+  s = S.remove(s, big.key, 10);
+  assert.deepEqual(keys(s), [small.key]);
+  assert.equal(S.frameSize(s), "4xl");
+  assert.equal(S.stacked(s), true);
+
+  // A new stack starts unframed.
+  assert.equal(S.frameSize(S.start("/p", small)), null);
+  assert.equal(S.normalize(JSON.parse(JSON.stringify(s))).frame, "4xl");
+});
+
+test("an entry recorded with a stale size grows the frame when its modal is on screen", () => {
+  let s = S.push(S.start("/p", { ...C, size: "4xl" }), { ...A, size: "4xl" });
+  assert.equal(S.frameSize(s), "4xl");
+  s = S.settledWithModal(s, { ...A, size: "full" });
+  assert.equal(S.frameSize(s), "full");
+  assert.equal(S.bigger("4xl", "full"), "full");
+  assert.equal(S.bigger("full", "md"), "full");
+});
+
+test("relocate moves only the entry named", () => {
+  const s = S.relocate(S.push(S.start("/p", A), C), C.key, "/elsewhere");
+  assert.deepEqual(s.entries.map((e) => e.url), [A.url, "/elsewhere"]);
+});
+
 test("leaving the modals for a plain page ends the stack", () => {
   const s = S.push(S.start("/p", A), B);
   const { stack, navigate } = S.settledWithoutModal(S.destroyed(s, B.key, 5), 10);

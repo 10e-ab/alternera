@@ -14,7 +14,10 @@
 //   * a link followed from inside the modal (capture phase, before
 //     LiveView's own click handler navigates): "push", the modal it opens
 //     goes on top. Links to another modal carry `return_to` = this modal's
-//     URL, so that one's Close lands back here.
+//     URL, so that one's Close lands back here. A modal with a home of its
+//     own (`data-stack-home`: Executions, whose home is the Pipelines page)
+//     sends those links' `return_to` there instead and moves its entry
+//     there, so the next modal and this one switch on one page.
 //   * the modal's own close (the element whose `phx-click` is the modal's
 //     `on_cancel`: ×, the backdrop, a Close button; anything marked
 //     `data-modal-stack-close`; Escape): "pop", this modal leaves the stack
@@ -99,7 +102,39 @@ function quiet() {
   }
 }
 
+// The modal arriving in a move: shown at once. Its `phx-mounted` show
+// transition starts it at `opacity-0` and goes to `opacity-100` a frame
+// later; with the transitions off that is still one painted frame with no
+// backdrop and no panel, the page behind undimmed, which reads as a reload.
+// An inline opacity wins over those classes; `unquiet` lifts it.
+function holdShown(modal) {
+  if (!document.documentElement.classList.contains(QUIET_CLASS) || !modal) return;
+  ["backdrop", "panel"].forEach((part) => {
+    const el = document.getElementById(`${modal.id}-${part}`);
+    if (el) {
+      el.style.opacity = "1";
+      el.style.transform = "none";
+      // Tailwind writes `scale-95` and `translate-y-4` as `scale` and
+      // `translate`, which `transform` does not cover.
+      el.style.scale = "1";
+      el.style.translate = "none";
+      el.dataset.stackHeld = "true";
+    }
+  });
+}
+
+function releaseShown() {
+  document.querySelectorAll("[data-stack-held]").forEach((el) => {
+    el.style.removeProperty("opacity");
+    el.style.removeProperty("transform");
+    el.style.removeProperty("scale");
+    el.style.removeProperty("translate");
+    delete el.dataset.stackHeld;
+  });
+}
+
 function unquiet() {
+  releaseShown();
   document.documentElement.classList.remove(QUIET_CLASS);
   try {
     window.sessionStorage.removeItem(QUIET_KEY);
@@ -114,7 +149,33 @@ const moreThanOne = () => load().entries.length > 1;
 
 // The hooks mounted now, so a change made by one redraws all (normally one).
 const live = new Set();
-const renderAll = () => live.forEach((hook) => hook.render());
+const renderAll = () => {
+  applyFrame(load());
+  live.forEach((hook) => hook.render());
+};
+
+// In a stack that has held two or more every modal takes the biggest one's
+// frame: its width and the full height, so the strip and the frame stay put
+// when the user switches, and when they close all but one; never smaller
+// than a modal of the stack on screen is on its own. Worked out once for the
+// page, from the modals that are in the stack: a page can keep a modal it is
+// not showing (the Pipelines page keeps its editor, keyed `pipeline:new`),
+// and that one must not clear the frame of the one on screen.
+function applyFrame(stack) {
+  const owners = Array.from(live).filter(
+    (hook) => hook.el.isConnected && Stack.has(stack, hook.key),
+  );
+  // None on the page: between two modals of a move, or the stack is over
+  // (`settle` then drops the frame). Either way, nothing to change now.
+  if (owners.length === 0) return;
+
+  const frame = Stack.frameSize(stack);
+  const size =
+    frame && owners.reduce((biggest, hook) => Stack.bigger(biggest, hook.el.dataset.stackSize || "md"), frame);
+
+  if (size) document.documentElement.dataset[FRAME_ATTR] = size;
+  else delete document.documentElement.dataset[FRAME_ATTR];
+}
 
 // Goes to `url`: a live patch when the LiveView the modal is on serves it
 // (its routes are the strip's `data-stack-patch`; two pipeline editors are
@@ -133,10 +194,22 @@ function navigate(hook, url) {
   }
 }
 
+// The hooks of the modals on the page that may take its URL as theirs. A
+// patch from one modal to another on the same LiveView (Executions to an
+// editor on the Pipelines page) leaves the old modal in the DOM for its
+// leave transition, still connected: only the stack's current modal, the
+// one that just mounted, owns the URL then.
+function onScreen() {
+  const connected = Array.from(live).filter((hook) => hook.el.isConnected);
+  const current = load().current;
+  const owner = connected.filter((hook) => hook.key === current);
+  return owner.length > 0 ? owner : connected;
+}
+
 // Called after LiveView finishes a page load or patch that started at
 // `loadStartedAt`.
 function settle(loadStartedAt) {
-  const modals = Array.from(live).filter((hook) => hook.el.isConnected);
+  const modals = onScreen();
 
   if (modals.length > 0) {
     modals.forEach((hook) =>
@@ -145,8 +218,9 @@ function settle(loadStartedAt) {
     return;
   }
 
-  const { stack, navigate: url } = Stack.settledWithoutModal(load());
+  const { stack, navigate: url } = Stack.settledWithoutModal(load(), Date.now(), currentUrl());
   save(stack);
+  if (stack.entries.length === 0) delete document.documentElement.dataset[FRAME_ATTR];
 
   // Landed on a page with no modal to go on to: nothing to swap, so the
   // transitions come back at once.
@@ -155,12 +229,27 @@ function settle(loadStartedAt) {
   if (url && url !== currentUrl()) {
     quiet();
     try {
-      window.liveSocket.js().navigate(url);
+      // On to a modal this page's LiveView serves (closing the first tab of
+      // Executions on the Pipelines page leaves an editor to show): a live
+      // patch, as everywhere in the stack; a navigation would mount the
+      // page again.
+      if (
+        Stack.servedBy(pageRoutes, currentUrl(), window.location.origin) &&
+        Stack.servedBy(pageRoutes, url, window.location.origin)
+      ) {
+        window.liveSocket.js().patch(url);
+      } else {
+        window.liveSocket.js().navigate(url);
+      }
     } catch (_e) {
       window.location.assign(url);
     }
   }
 }
+
+// The routes of the LiveView on the page, as the last stacked modal to show
+// declared them (`data-stack-patch`): `settle` runs when that modal has gone.
+let pageRoutes = "";
 
 let settleTimer = null;
 let loadStartedAt = Date.now();
@@ -179,12 +268,23 @@ window.addEventListener("phx:page-loading-stop", () => {
 // new key read the old URL. Once the URL is written, the entries on screen
 // get theirs.
 window.addEventListener("phx:navigate", () => {
-  live.forEach((hook) => {
-    if (hook.el.isConnected && Stack.has(load(), hook.key)) {
+  onScreen().forEach((hook) => {
+    if (Stack.has(load(), hook.key)) {
       update((s) => Stack.settledWithModal(s, hook.entry()));
     }
   });
 });
+
+// Points `link`'s `return_to` at `url`.
+function relinkReturnTo(link, url) {
+  try {
+    const href = new URL(link.getAttribute("href"), window.location.origin);
+    href.searchParams.set("return_to", url);
+    link.setAttribute("href", href.pathname + href.search);
+  } catch (_e) {
+    // A malformed href goes where the server sent it.
+  }
+}
 
 // A link the browser follows itself (new tab, download, another site) or one
 // that does not leave the page is not a push.
@@ -213,8 +313,11 @@ const ModalStack = {
 
     this.base =
       this.el.dataset.stackBase || withoutParam(this.el.dataset.stackParam);
+    pageRoutes = this.el.dataset.stackPatch || "";
+    holdShown(this.modal);
 
     live.add(this);
+    if (this.goPastDropped()) return;
     update((s) => Stack.mounted(s, this.entry(), this.base));
 
     // On screen now, after its (instant) enter transition: transitions back on.
@@ -224,6 +327,11 @@ const ModalStack = {
     this.onClick = (event) => this.handleClick(event);
     this.onKeydown = (event) => {
       if (event.key === "Escape" && this.isTop()) {
+        if (this.popOnPage()) {
+          event.preventDefault();
+          event.stopPropagation();
+          return;
+        }
         if (moreThanOne()) quiet();
         update((s) => Stack.markPop(s, this.key));
       }
@@ -243,6 +351,7 @@ const ModalStack = {
     if (key && key !== this.key) {
       const previous = this.key;
       this.key = key;
+      if (this.goPastDropped()) return;
       update((s) =>
         Stack.mounted(Stack.destroyed(s, previous), this.entry(), this.base),
       );
@@ -251,7 +360,10 @@ const ModalStack = {
       return;
     }
 
-    // The title can change (a pipeline renamed); the URL is read afresh.
+    // The title can change (a pipeline renamed); the URL is read afresh,
+    // unless another modal is the one on screen (this one is leaving).
+    const current = load().current;
+    if (current && current !== this.key) return;
     update((s) => Stack.settledWithModal(s, this.entry()));
   },
 
@@ -260,8 +372,32 @@ const ModalStack = {
     this.modal.removeEventListener("click", this.onClick, true);
     window.removeEventListener("keydown", this.onKeydown, true);
     live.delete(this);
-    if (live.size === 0) delete document.documentElement.dataset[FRAME_ATTR];
+    // The frame stays: a move to another modal of the stack on this page
+    // takes this one away before the next one mounts (an editor mounts when
+    // its content arrives), and the frame dropping in between would shrink
+    // the modal still fading out. `settle` drops it once the stack is over.
     update((s) => Stack.destroyed(s, this.key));
+
+    // A viewer modal the server closes with a patch of its own (its URL
+    // parameter taken out) starts no page load, so nothing else would
+    // settle the page: a pop onto a page with no modal would stay there.
+    // A page load that does follow clears this and settles itself.
+    clearTimeout(settleTimer);
+    const startedAt = loadStartedAt;
+    settleTimer = setTimeout(() => settle(startedAt), SETTLE_DELAY_MS);
+  },
+
+  // A Close returned here, to a modal the user dropped from the stack with
+  // × while another was on top: go on past it instead of showing it again.
+  goPastDropped() {
+    const url = Stack.droppedReturn(load(), this.entry());
+    if (!url) return false;
+
+    save(Stack.forgetPop(load()));
+    renderAll();
+    quiet();
+    navigate(this, url);
+    return true;
   },
 
   entry() {
@@ -290,6 +426,11 @@ const ModalStack = {
       target.closest("[data-modal-stack-close]") ||
       (cancel && clicked && this.modal.contains(clicked) && clicked.getAttribute("phx-click") === cancel)
     ) {
+      if (this.popOnPage()) {
+        event.preventDefault();
+        event.stopPropagation();
+        return;
+      }
       if (moreThanOne()) quiet();
       update((s) => Stack.markPop(s, this.key));
       return;
@@ -298,13 +439,63 @@ const ModalStack = {
     const link = target.closest("a[href]");
     if (link && followedLink(event, link)) {
       quiet();
-      update((s) => Stack.markPush(s, this.key));
+      const home = this.el.dataset.stackHome;
+      // `live_link_urls.js` set `return_to` to this page a moment ago (its
+      // listener is on the document, so it runs first).
+      if (home && link.hasAttribute("data-return-to-current")) {
+        relinkReturnTo(link, home);
+        update((s) => Stack.relocate(Stack.markPush(s, this.key), this.key, home));
+      } else {
+        update((s) => Stack.markPush(s, this.key));
+      }
+
+      // A `navigate` link mounts a new LiveView even for a page the one on
+      // screen serves: the whole page goes and comes back, the modal with
+      // it, which reads as a reload. To a page this LiveView serves (the
+      // strip's `data-stack-patch`, as Executions to an editor on the
+      // Pipelines page) the link goes as a live patch instead, as the strip
+      // does: the old modal leaves and the next one arrives in one render.
+      const href = link.getAttribute("href");
+      if (
+        link.dataset.phxLink === "redirect" &&
+        Stack.servedBy(this.el.dataset.stackPatch, href, window.location.origin)
+      ) {
+        event.preventDefault();
+        event.stopPropagation();
+        this.js().patch(href);
+      }
     }
+  },
+
+  // Closing a viewer modal (Executions: it has nothing to ask first) with a
+  // modal beneath that this page's LiveView serves: straight to that one in
+  // one live patch. Its own close would take it away in place first and the
+  // stack would move on only once the page settled, with the page behind
+  // showing in between.
+  popOnPage() {
+    if (!this.el.dataset.stackParam) return false;
+
+    const stack = load();
+    const index = Stack.indexOf(stack, this.key);
+    const left = stack.entries.filter((e) => e.key !== this.key);
+    if (index === -1 || left.length === 0) return false;
+
+    const target = left[Math.max(0, index - 1)];
+    if (!Stack.servedBy(this.el.dataset.stackPatch, target.url, window.location.origin)) {
+      return false;
+    }
+
+    quiet();
+    update((s) => Stack.markSwitch({ ...Stack.remove(s, this.key), popTarget: null }, target.key));
+    navigate(this, target.url);
+    return true;
   },
 
   // × on an entry. On the modal on screen it is that modal's own Close (its
   // dirty check and all); without one, the stack moves on by itself.
   closeEntry(key) {
+    if (key === this.key && this.popOnPage()) return;
+
     if (key === this.key) {
       const closeButton = document.getElementById(`${this.modal.id}-close-x`);
       if (closeButton) {
@@ -335,23 +526,13 @@ const ModalStack = {
     navigate(this, entry.url);
   },
 
-  // In a stack of two or more every modal takes the biggest one's frame:
-  // its width and the full height, so the strip and the frame stay put
-  // when the user switches. A modal on its own keeps its own size.
-  applyFrame(stack) {
-    const size = Stack.has(stack, this.key) ? Stack.frameSize(stack) : null;
-    if (size) document.documentElement.dataset[FRAME_ATTR] = size;
-    else delete document.documentElement.dataset[FRAME_ATTR];
-  },
-
   render() {
     const stack = load();
     const entries = stack.entries;
 
-    this.applyFrame(stack);
     this.el.replaceChildren();
 
-    if (entries.length < 2 || !Stack.has(stack, this.key)) {
+    if (!Stack.stacked(stack) || !Stack.has(stack, this.key)) {
       this.el.classList.add("hidden");
       return;
     }

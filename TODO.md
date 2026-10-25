@@ -20,6 +20,17 @@ repositories"). Do them right after the visibility flip.
   ```
 
 ## Web UI
+- [ ] Give tests and traces the multi-tab modal stack Pipeline Executions
+  has. Executions has a home on the Pipelines page, so it, the pipeline
+  editors and the pipelines they call switch as live patches of one
+  LiveView (`data-stack-home`, `PipelinesLive.Index` hosting
+  `PipelineExecutionsModal`). Tests and traces still cross pages: a test
+  execution or a failure review opens the tests editor, a trace's members
+  open exchange details and pipeline editors, and every such move between
+  two LiveViews is a full navigation that rebuilds the page. Find each
+  one's home (the Tests page for test executions and the tests editor; the
+  monitor for a trace and what it opens) and mount the modals there, so
+  the links inside them stay patches.
 - [ ] Build one shared autocomplete component and move every suggestion field onto it.
   Today there are three kinds, each with its own gaps:
   - The `SuggestInput` hook (`assets/js/hooks/suggest_input.js`): the pipeline
@@ -84,6 +95,18 @@ repositories"). Do them right after the visibility flip.
 ### Features
 - [ ] Time matching even for exchanges that do not match anything
 - [ ] External notification delivery (email/webhook/Slack alerts on cert expiry, rate-limit trips, cleanup failures) + user-configurable notification preferences/thresholds. Gate via Licensing (new licensed feature flag).
+- [ ] Let mocks beat a pipeline's answer where the author wants it. Since
+  #460 spies watch every answer, but a mock still never answers a request a
+  pipeline answers itself (a Respond step, an On error answer, a failure):
+  the request-side pipelines run first and their answer ends the request
+  before any mock is matched, so `/erp-sapi/...` cannot be stubbed while the
+  erp-sapi pipeline answers it. Give each pipeline a position for tests
+  (tests answer before / after this pipeline, default after, which is
+  today's behaviour), built on the cascade's `answered_at` model, so a mock
+  ends the cascade where it sits and the outer pipelines' response sides
+  still run on its answer. A Fail step or a failure closed (a gate) keeps
+  refusing. Open question: whether tests should match the request as the
+  pipelines rewrote it; today they match the original host and path.
 
 ## Live shared editing (spec 055, phase 5 not started)
 - [ ] Phase 5 (optional): broadcast draft changes on `"editing:changes"`
