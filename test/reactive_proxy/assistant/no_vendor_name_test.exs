@@ -44,8 +44,7 @@ defmodule ReactiveProxy.Assistant.NoVendorNameTest do
     descriptions =
       [
         {ReactiveProxy.Accounts.Tenant, :assistant_data_access},
-        {ReactiveProxy.Accounts.User, :assistant_working_dir},
-        {ReactiveProxy.Accounts.User, :assistant_extra_dirs},
+        {ReactiveProxy.Accounts.InstallationSettings, :assistant_backends},
         {ReactiveProxy.Accounts.InstallationSettings, :assistant_enabled},
         {ReactiveProxy.Accounts.InstallationSettings, :assistant_retention_days}
       ]

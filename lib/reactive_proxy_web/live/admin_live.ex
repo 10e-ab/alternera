@@ -26,11 +26,17 @@ defmodule ReactiveProxyWeb.AdminLive do
   an installation with the `:super_admin_bypass` feature gets past it, with
   one exception (C6): a super admin without that feature is admitted to
   `?admin_tab=system` alone while the assistant's System tab is offered
-  (`assistant_tab?/0`). That page is `@system_only?`: no other tab is shown,
-  every navigation lands on System, and the licence-card and palette events
-  are refused. The top bar's Admin link does not lead there (it goes to the
-  tenant page without the bypass), so the tenant page's "System settings"
-  button is the way in, shown by `system_only_offered?/1`.
+  (`assistant_tab?/0`) on an installation with `:multi_user`. That page is
+  `@system_only?`: no other tab is shown, every navigation lands on System,
+  and the licence-card and palette events are refused. The top bar's Admin
+  link does not lead there (it goes to the tenant page without the bypass),
+  so the tenant page's "System settings" button is the way in, shown by
+  `system_only_offered?/1`.
+
+  Without `:multi_user` (the Free edition: one user, the super admin) the
+  assistant's card is the only thing the System tab would hold for them, so
+  they are not sent here at all: the tenant page's Assistant section renders
+  the same card (`ReactiveProxyWeb.Admin.AssistantCard`) instead.
   """
 
   use ReactiveProxyWeb, :live_view
@@ -54,13 +60,15 @@ defmodule ReactiveProxyWeb.AdminLive do
 
   @doc """
   Whether `user` is admitted to `?admin_tab=system` alone (C6): a super admin
-  on an installation without `:super_admin_bypass`, while the assistant's
-  System tab is offered. The tenant page shows its "System settings" link on
-  the same rule.
+  on an installation with `:multi_user` but without `:super_admin_bypass`,
+  while the assistant's System tab is offered. The tenant page shows its
+  "System settings" link on the same rule. Without `:multi_user` the tenant
+  page carries the assistant's card itself (see the moduledoc).
   """
   @spec system_only_offered?(map()) :: boolean()
   def system_only_offered?(user) do
     user.is_super_admin == true and
+      ReactiveProxy.Licensing.feature_enabled?(:multi_user) and
       not ReactiveProxy.Licensing.feature_enabled?(:super_admin_bypass) and
       assistant_tab?()
   end

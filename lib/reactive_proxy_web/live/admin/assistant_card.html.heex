@@ -1,0 +1,399 @@
+<div
+  id="system-assistant-card"
+  data-palette-section="Assistant"
+  class="rp-card overflow-hidden"
+>
+  <div class="px-6 py-4 border-b border-gray-200 dark:border-gray-700">
+    <div class="flex items-center justify-between gap-4">
+      <h2 class="text-lg font-semibold text-gray-900 dark:text-white flex items-center gap-2">
+        Assistant <.help_link topic={:admin_system_assistant} />
+      </h2>
+      <div class="flex items-center gap-4">
+        <.reactive_badge
+          id="system-assistant-state"
+          variant="pill"
+          color={
+            if @assistant_saved.enabled and @usable_backends != [], do: "green", else: "gray"
+          }
+          data-state={
+            if @assistant_saved.enabled and @usable_backends != [],
+              do: "enabled",
+              else: "disabled"
+          }
+        >
+          {if @assistant_saved.enabled and @usable_backends != [], do: "Offered", else: "Off"}
+        </.reactive_badge>
+        <.reactive_action_link
+          :if={@collapsible? and not @editing?}
+          id="system-assistant-edit"
+          variant="edit"
+          phx-click="edit_assistant"
+          phx-target={@myself}
+          class="text-sm"
+          aria-label="Edit Assistant"
+        >
+          Edit
+        </.reactive_action_link>
+      </div>
+    </div>
+  </div>
+
+  <div class="px-6 py-4 text-sm text-gray-700 dark:text-gray-300 space-y-4">
+    <%!-- The tenant page's read view: the saved settings, Edit opens the form. --%>
+    <div :if={not @editing?} id="system-assistant-summary" class="space-y-4">
+      <.reactive_detail_list>
+        <:item label="Turn on the assistant">
+          <span id="system-assistant-enabled-value">
+            {if @assistant_saved.enabled, do: "Yes", else: "No"}
+          </span>
+        </:item>
+        <:item label="Keep conversations for">
+          <span id="system-assistant-retention-days-value">
+            {@assistant_saved.retention_days} days
+          </span>
+        </:item>
+        <:item :if={@tenant} label="What it may read of recorded traffic">
+          <span id="system-assistant-data-access-value">
+            {DataAccess.label(@tenant.assistant_data_access)}
+          </span>
+        </:item>
+        <:item label="Default backend">
+          <span id="system-assistant-default-backend-value">
+            {Backends.label(@assistant_saved.default_backend)}
+          </span>
+        </:item>
+      </.reactive_detail_list>
+      <ul id="system-assistant-backends-summary" class="space-y-1">
+        <li
+          :for={id <- @backend_ids}
+          id={"system-assistant-backend-#{id}-summary"}
+          class="flex items-center gap-2"
+        >
+          <span class="text-gray-900 dark:text-gray-100">{Backends.label(id)}</span>
+          <.reactive_badge variant="pill" color={backend_status_color(@backend_problems[id])}>
+            {backend_status_text(@backend_problems[id])}
+          </.reactive_badge>
+        </li>
+      </ul>
+    </div>
+
+    <.form
+      :if={@editing?}
+      for={@assistant_form}
+      id="system-assistant-form"
+      phx-change="validate_assistant"
+      phx-submit="save_assistant"
+      phx-target={@myself}
+      class="space-y-4"
+    >
+      <%!-- The fields keep a readable width; the buttons below span the card. --%>
+      <div class="space-y-4 max-w-2xl">
+        <div>
+          <%!-- The hidden field sends "false" when the box is unticked: a
+             missing value would keep the stored switch. --%>
+          <input type="hidden" name={@assistant_form[:enabled].name} value="false" />
+          <.reactive_checkbox
+            id="system-assistant-enabled"
+            name={@assistant_form[:enabled].name}
+            label={
+              if @multi_user?,
+                do: "Allow the assistant on this installation",
+                else: "Turn on the assistant"
+            }
+            checked={@assistant_form[:enabled].value == "true"}
+          />
+          <p
+            :if={@usable_backends == []}
+            id="system-assistant-enabled-note"
+            class="text-xs text-gray-500 dark:text-gray-300 mt-1"
+          >
+            The assistant has nothing to run on yet, so it stays hidden. Under Backends, switch
+            one on and fill in what it asks for: an API key, or the address of a model server.
+          </p>
+          <p
+            :if={@multi_user?}
+            id="system-assistant-tenants-note"
+            class="text-xs text-gray-500 dark:text-gray-300 mt-1"
+          >
+            This switch allows the assistant on the installation. Each tenant switches it on,
+            chooses who may use it and can add API keys of its own, on its Configuration tab.
+          </p>
+        </div>
+
+        <div id="system-assistant-retention-days-wrap" class="max-w-xs">
+          <%!-- type="text", not "number": a number input swallows phx-change --%>
+          <.reactive_input
+            id="system-assistant-retention-days"
+            name={@assistant_form[:retention_days].name}
+            label="Keep conversations for"
+            type="text"
+            inputmode="numeric"
+            value={@assistant_form[:retention_days].value}
+            error={@assistant_errors[:retention_days]}
+            help="Days. Conversations unused for this long are removed with their messages."
+            autocomplete="off"
+          />
+        </div>
+
+        <%!-- The Free edition's one Assistant card holds the tenant's data
+           access too (ReactiveProxyWeb.Assistant.DataAccess). --%>
+        <div :if={@tenant} class="max-w-sm">
+          <.assistant_select_field
+            id="system-assistant-data-access"
+            field={@assistant_form[:assistant_data_access]}
+            label="What it may read of recorded traffic"
+            options={Enum.map(DataAccess.options(), fn {label, value} -> {value, label} end)}
+            error={@assistant_errors[:assistant_data_access]}
+            help="Configuration only: pipelines, tests and settings, no traffic. Traffic, masked: traffic with masked values kept masked. Traffic, unmasked: traffic as you may see it. Whatever it reads goes to the model provider of the conversation's backend."
+          />
+        </div>
+
+        <div id="system-assistant-backends" class="space-y-3">
+          <h3 class="text-sm font-semibold text-gray-900 dark:text-white">Backends</h3>
+
+          <div
+            :for={id <- @backend_ids}
+            id={"system-assistant-backend-#{id}"}
+            class="border border-gray-200 dark:border-gray-700 rounded-md p-4 space-y-3"
+          >
+            <div class="flex items-center justify-between gap-4">
+              <.reactive_checkbox
+                id={"system-assistant-backend-#{id}-enabled"}
+                name={@assistant_form[:"#{id}_enabled"].name}
+                label={Backends.label(id)}
+                checked={@assistant_form[:"#{id}_enabled"].value == "true"}
+              />
+              <.reactive_badge
+                id={"system-assistant-backend-#{id}-status"}
+                variant="pill"
+                color={if @backend_problems[id] == nil, do: "green", else: "gray"}
+                data-problem={@backend_problems[id] || "none"}
+              >
+                {backend_status_text(@backend_problems[id])}
+              </.reactive_badge>
+            </div>
+
+            <div :if={@multi_user?} id={"system-assistant-backend-#{id}-shared-wrap"}>
+              <%!-- The hidden "false" makes the field arrive whenever the box is
+                 on the page; without the box a save keeps the stored value. --%>
+              <input type="hidden" name={@assistant_form[:"#{id}_shared"].name} value="false" />
+              <.reactive_checkbox
+                id={"system-assistant-backend-#{id}-shared"}
+                name={@assistant_form[:"#{id}_shared"].name}
+                label="Share with every tenant"
+                checked={@assistant_form[:"#{id}_shared"].value == "true"}
+              />
+              <p
+                id={"system-assistant-backend-#{id}-shared-help"}
+                class="text-xs text-gray-500 dark:text-gray-300 mt-1"
+              >
+                <%= if id == "claude_code" do %>
+                  Super admins may always use the installation's backends, other users only a
+                  shared one. Shared, the coding agent runs on this machine for every tenant's
+                  members, signed in as whoever signed it in here.
+                <% else %>
+                  Super admins may always use the installation's backends, other users only a
+                  shared one. Shared, every tenant's conversations on it use this installation's
+                  key.
+                <% end %>
+              </p>
+            </div>
+
+            <%= case id do %>
+              <% "claude_code" -> %>
+                <p id="system-assistant-detection">
+                  <%= if @agent_found? do %>
+                    <.icon
+                      name="hero-check-circle"
+                      class="w-4 h-4 text-green-600 dark:text-green-400"
+                    /> Found: <code class="font-mono">{@agent_executable}</code>
+                    <span :if={@agent_version}>(version {@agent_version})</span>
+                  <% else %>
+                    <.icon
+                      name="hero-exclamation-triangle"
+                      class="w-4 h-4 text-amber-600 dark:text-amber-400"
+                    /> No coding agent found on this machine: {agent_reason_text(@agent_reason)}.
+                    Install it and sign in, then detect it again, or give its path below.
+                  <% end %>
+                </p>
+                <p
+                  :if={@in_container? and not @agent_found?}
+                  id="system-assistant-container-note"
+                  class="text-sm text-gray-600 dark:text-gray-300"
+                >
+                  The proxy runs in a container, so this backend would start the coding agent
+                  inside the container, not on the computer that hosts it: the agent installed
+                  there, its login and its files are out of reach. It is off by default here.
+                  Use an API backend instead; a model server on the host, such as Ollama, is
+                  reached at <code class="font-mono">http://host.docker.internal:11434/v1</code>.
+                  To use the coding agent, install it in the container image and give it a login
+                  through the container's environment.
+                </p>
+                <div class="flex items-end gap-3">
+                  <div class="flex-1">
+                    <.assistant_text_field
+                      id="system-assistant-claude-executable"
+                      field={@assistant_form[:claude_code_executable]}
+                      label="Program path"
+                      placeholder="Search the proxy's PATH"
+                      disabled={@agent_configured_path != nil}
+                      error={@assistant_errors[:claude_code_executable]}
+                      help={
+                        if @agent_configured_path,
+                          do:
+                            "Set by the configuration (assistant_executable): #{@agent_configured_path}.",
+                          else:
+                            "Leave empty to search the PATH. A path is checked by running it with --version before it is saved."
+                      }
+                    />
+                  </div>
+                  <.reactive_button
+                    type="button"
+                    id="system-assistant-redetect"
+                    variant="secondary"
+                    size="sm"
+                    phx-click="redetect_agent"
+                    phx-target={@myself}
+                  >
+                    Detect again
+                  </.reactive_button>
+                </div>
+                <%!-- The folders give the agent file and command tools on this
+                   machine (Assistant.Folders): super admins' conversations only. --%>
+                <.assistant_text_field
+                  id="system-assistant-claude-working-dir"
+                  field={@assistant_form[:claude_code_working_dir]}
+                  label="Works in"
+                  placeholder="/home/me/projects/api"
+                  error={@assistant_errors[:claude_code_working_dir]}
+                  help="A folder on this machine where the coding agent may read files without asking; every write and command waits for an answer in the sidebar. Used in super admins' conversations only. Empty: the proxy's own tools only."
+                />
+                <div id="system-assistant-claude-extra-dirs-wrap">
+                  <.reactive_input
+                    id="system-assistant-claude-extra-dirs"
+                    name={@assistant_form[:claude_code_extra_dirs].name}
+                    label="Extra folders"
+                    type="textarea"
+                    rows={3}
+                    value={@assistant_form[:claude_code_extra_dirs].value}
+                    error={@assistant_errors[:claude_code_extra_dirs]}
+                    help="One absolute path per line, added to the folder above."
+                    class="font-mono text-sm"
+                  />
+                </div>
+              <% "anthropic_api" -> %>
+                <.assistant_text_field
+                  id="system-assistant-anthropic-model"
+                  field={@assistant_form[:anthropic_api_model]}
+                  label="Model"
+                  placeholder={@anthropic_default_model}
+                  help="Leave empty for the default."
+                />
+                <.assistant_select_field
+                  id="system-assistant-anthropic-effort"
+                  field={@assistant_form[:anthropic_api_effort]}
+                  label="Effort"
+                  options={@effort_options}
+                  error={@assistant_errors[:anthropic_api_effort]}
+                />
+                <.assistant_key_field
+                  backend="anthropic_api"
+                  id_prefix="system-assistant-anthropic"
+                  form={@assistant_form}
+                  version={@assistant_form_version}
+                  stored?={@assistant_saved.anthropic_api_key_set?}
+                  from_env?={@api_key_env["anthropic_api"]}
+                />
+              <% "openai_api" -> %>
+                <.assistant_text_field
+                  id="system-assistant-openai-base-url"
+                  field={@assistant_form[:openai_api_base_url]}
+                  label="Base URL"
+                  placeholder="https://api.openai.com/v1"
+                  help="Leave empty for OpenAI. A server on this machine, such as Ollama at http://127.0.0.1:11434/v1, needs no key."
+                  error={@assistant_errors[:openai_api_base_url]}
+                />
+                <.assistant_text_field
+                  id="system-assistant-openai-model"
+                  field={@assistant_form[:openai_api_model]}
+                  label="Model"
+                  help="Required: the model name the API expects."
+                />
+                <.assistant_select_field
+                  id="system-assistant-openai-effort"
+                  field={@assistant_form[:openai_api_effort]}
+                  label="Reasoning"
+                  options={@reasoning_options}
+                  error={@assistant_errors[:openai_api_effort]}
+                  help="Sent as reasoning_effort when set. Off turns a thinking model's thinking off; leave it at the default for a service that does not take the field."
+                />
+                <.assistant_key_field
+                  backend="openai_api"
+                  id_prefix="system-assistant-openai"
+                  form={@assistant_form}
+                  version={@assistant_form_version}
+                  stored?={@assistant_saved.openai_api_key_set?}
+                  from_env?={@api_key_env["openai_api"]}
+                />
+            <% end %>
+            <div class="flex items-end gap-3">
+              <div class="flex-1">
+                <.assistant_text_field
+                  id={"system-assistant-#{id}-models"}
+                  field={@assistant_form[:"#{id}_models"]}
+                  label="Models users may pick"
+                  placeholder={models_placeholder(id)}
+                  help="Comma-separated. Each conversation can switch between these and the default in the sidebar; leave empty for no choice."
+                />
+              </div>
+              <.reactive_button
+                type="button"
+                id={"system-assistant-#{id}-fetch-models"}
+                variant="secondary"
+                size="sm"
+                phx-click="fetch_models"
+                phx-value-backend={id}
+                phx-target={@myself}
+                title="Fill the list from the provider, with the saved settings"
+              >
+                Fetch models
+              </.reactive_button>
+            </div>
+          </div>
+        </div>
+
+        <div class="max-w-xs">
+          <.assistant_select_field
+            id="system-assistant-default-backend"
+            field={@assistant_form[:default_backend]}
+            label="Default backend"
+            options={@backend_options}
+            error={@assistant_errors[:default_backend]}
+          />
+          <p class="mt-1 text-xs text-gray-500 dark:text-gray-300">
+            What a new conversation runs on unless the user picks another. When it is not
+            ready, the first ready backend is used.
+          </p>
+        </div>
+      </div>
+
+      <%!-- Where the other settings forms put them: bottom right, Cancel
+           first (reactive_inline_form's actions). --%>
+      <div class="flex justify-end space-x-3" data-palette-section="Actions">
+        <.reactive_button
+          :if={@collapsible?}
+          type="button"
+          id="system-assistant-cancel"
+          variant="secondary"
+          phx-click="cancel_assistant"
+          phx-target={@myself}
+        >
+          Cancel
+        </.reactive_button>
+        <.reactive_button type="submit" id="system-assistant-save">
+          Save
+        </.reactive_button>
+      </div>
+    </.form>
+  </div>
+</div>

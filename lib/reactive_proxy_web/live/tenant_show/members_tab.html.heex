@@ -110,6 +110,40 @@
         />
       <% end %>
     </:col>
+    <:col :let={membership} :if={@assistant_chosen?} label="Assistant" class="w-24">
+      <%= cond do %>
+        <% membership.role == :tenant_admin or membership.user.is_super_admin -> %>
+          <input
+            type="checkbox"
+            id={"member-assistant-allowed-#{membership.id}"}
+            checked
+            disabled
+            aria-label="May use the assistant"
+            title={
+              if membership.role == :tenant_admin,
+                do: "Tenant admins may always use the assistant",
+                else: "Super admins may always use the assistant"
+            }
+            class="rounded border-gray-300 text-blue-600 dark:bg-gray-700 dark:border-gray-600 opacity-60"
+          />
+        <% true -> %>
+          <input
+            type="checkbox"
+            id={"member-assistant-allowed-#{membership.id}"}
+            checked={membership.assistant_allowed == true}
+            phx-click="toggle_assistant_allowed"
+            phx-value-member-id={membership.id}
+            phx-target={@myself}
+            aria-label="May use the assistant"
+            title={
+              if membership.assistant_allowed == true,
+                do: "May use the assistant. Untick to stop.",
+                else: "May not use the assistant. Tick to allow."
+            }
+            class="rounded border-gray-300 text-blue-600 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600"
+          />
+      <% end %>
+    </:col>
     <:col label="Joined" class="w-44 hidden md:block" type="datetime" field={:joined_at}></:col>
     <:col :let={membership} label="Actions" class="w-30">
       <%= if membership.user_id != @current_user.id do %>

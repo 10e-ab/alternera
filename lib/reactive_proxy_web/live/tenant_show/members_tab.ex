@@ -26,6 +26,17 @@ defmodule ReactiveProxyWeb.TenantShow.MembersTab do
   The forms send what was submitted and nothing else decides: the
   membership's own validation refuses a grant, and the refusal is shown on
   the checkbox with the form left open.
+
+  ## Chosen assistant users
+
+  While the `:assistant` licensing gate is on and the tenant offers the
+  assistant to chosen members only (`ReactiveProxy.Assistant.TenantConfig`
+  `users: :chosen`; `@assistant_chosen?`, read when the tab updates), each
+  row carries an **Assistant** checkbox over the membership's
+  `assistant_allowed`, saved at once through its `:update` action as the
+  current user. A tenant admin, and a super admin, always may use it
+  (`ReactiveProxy.Assistant.Access`), so their box is ticked and disabled,
+  with a title that says why.
   """
 
   use ReactiveProxyWeb, :live_component
@@ -37,6 +48,8 @@ defmodule ReactiveProxyWeb.TenantShow.MembersTab do
   require Ash.Query
 
   alias ReactiveProxy.Accounts.{User, UserTenantMembership}
+  alias ReactiveProxy.Assistant.Availability
+  alias ReactiveProxy.Assistant.TenantConfig
   alias ReactiveProxy.ErrorMessage
   alias ReactiveProxyWeb.Components.UnmaskedAccess
   alias ReactiveProxyWeb.Live.Shared.Pagination
@@ -75,6 +88,7 @@ defmodule ReactiveProxyWeb.TenantShow.MembersTab do
       |> assign(:current_user, current_user)
       |> assign(:timezone, assigns[:timezone] || "UTC")
       |> assign(:masking_access, UnmaskedAccess.gate_on?())
+      |> assign(:assistant_chosen?, assistant_chosen?(tenant.id))
 
     # Load members if not already loaded or if tenant changed
     socket =
@@ -328,7 +342,79 @@ defmodule ReactiveProxyWeb.TenantShow.MembersTab do
     end
   end
 
+  def handle_event("toggle_assistant_allowed", %{"member-id" => member_id}, socket) do
+    current_user = socket.assigns.current_user
+    tenant_id = socket.assigns.tenant.id
+
+    if assistant_chosen?(tenant_id) do
+      toggle_assistant_allowed(socket, member_id)
+    else
+      Logger.warning(
+        "Assistant access of member #{member_id} not changed by #{current_user.id}: " <>
+          "tenant #{tenant_id} does not offer the assistant to chosen members"
+      )
+
+      notify_parent({:error, "This tenant does not offer the assistant to chosen members"})
+      {:noreply, assign(socket, :assistant_chosen?, false)}
+    end
+  end
+
+  defp toggle_assistant_allowed(socket, member_id) do
+    current_user = socket.assigns.current_user
+    tenant_id = socket.assigns.tenant.id
+
+    case get_membership(member_id, current_user) do
+      {:ok, %{tenant_id: ^tenant_id} = membership} ->
+        allowed? = membership.assistant_allowed != true
+
+        case UserTenantMembership.update(membership, %{assistant_allowed: allowed?},
+               actor: current_user
+             ) do
+          {:ok, _updated} ->
+            Logger.info(
+              "Assistant access of member #{member_id} in tenant #{tenant_id} set to " <>
+                "#{allowed?} by #{current_user.id}"
+            )
+
+            notify_parent(
+              {:success,
+               if(allowed?,
+                 do: "The member may now use the assistant",
+                 else: "The member may no longer use the assistant"
+               )}
+            )
+
+            {:noreply, load_members(socket)}
+
+          {:error, error} ->
+            Logger.error(
+              "Failed to update assistant access of member #{member_id}: #{inspect(error)}"
+            )
+
+            notify_parent(
+              {:error, "Failed to update assistant access: #{ErrorMessage.human(error)}"}
+            )
+
+            {:noreply, load_members(socket)}
+        end
+
+      other ->
+        Logger.warning(
+          "Assistant access of member #{member_id} not changed by #{current_user.id}: " <>
+            "#{inspect(other)}"
+        )
+
+        notify_parent({:error, "Member not found"})
+        {:noreply, socket}
+    end
+  end
+
   # Private helpers
+
+  defp assistant_chosen?(tenant_id) do
+    Availability.licensed?() and
+      TenantConfig.get(tenant_id).users == :chosen
+  end
 
   defp close_member_editor(socket) do
     socket
@@ -428,7 +514,15 @@ defmodule ReactiveProxyWeb.TenantShow.MembersTab do
       UserTenantMembership
       |> Ash.Query.filter(tenant_id == ^tenant.id)
       |> Ash.Query.sort(joined_at: :asc)
-      |> Ash.Query.select([:id, :user_id, :role, :joined_at, :disabled, :view_unmasked])
+      |> Ash.Query.select([
+        :id,
+        :user_id,
+        :role,
+        :joined_at,
+        :disabled,
+        :view_unmasked,
+        :assistant_allowed
+      ])
       |> Ash.Query.load(
         user: Ash.Query.select(User, [:id, :email, :is_super_admin, :confirmed_at])
       )

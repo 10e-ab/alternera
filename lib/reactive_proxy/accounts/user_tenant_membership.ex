@@ -51,7 +51,7 @@ defmodule ReactiveProxy.Accounts.UserTenantMembership do
 
     create :create do
       primary? true
-      accept [:user_id, :tenant_id, :role, :view_unmasked]
+      accept [:user_id, :tenant_id, :role, :view_unmasked, :assistant_allowed]
 
       validate fn changeset, context ->
         validate_view_unmasked(changeset, context.actor)
@@ -61,11 +61,14 @@ defmodule ReactiveProxy.Accounts.UserTenantMembership do
     update :update do
       primary? true
       require_atomic? false
-      accept [:role, :disabled, :view_unmasked]
+      accept [:role, :disabled, :view_unmasked, :assistant_allowed]
 
       validate fn changeset, context ->
         validate_view_unmasked(changeset, context.actor)
       end
+
+      # The assistant may not choose who uses it.
+      validate {ReactiveProxy.Assistant.Validations.NotByAssistant, fields: [:assistant_allowed]}
 
       validate fn changeset, context ->
         validate_not_self_demotion(changeset, context.actor)
@@ -206,6 +209,9 @@ defmodule ReactiveProxy.Accounts.UserTenantMembership do
   changes do
     change {ReactiveProxy.Accounts.Changes.BroadcastAccessChanged, subject: :membership},
       on: [:update, :destroy]
+
+    change ReactiveProxy.Accounts.Changes.DropAssistantStanding,
+      on: [:create, :update, :destroy]
   end
 
   attributes do
@@ -234,6 +240,18 @@ defmodule ReactiveProxy.Accounts.UserTenantMembership do
       Whether this membership may see the tenant's recorded data unmasked \
       even below the tenant_admin role, when the masking_access feature is \
       licensed (ReactiveProxy.MaskingAccess).
+      """
+    end
+
+    attribute :assistant_allowed, :boolean do
+      allow_nil? false
+      default false
+      public? true
+
+      description """
+      Whether this member may use the assistant when the tenant offers it to \
+      chosen members only (ReactiveProxy.Assistant.TenantSettings users: \
+      :chosen). Unused under the other choices.
       """
     end
 

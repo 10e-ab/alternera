@@ -6,9 +6,9 @@ summary: Chat with an AI agent that works through the proxy's tools, from a side
 verified: "0.1.0"
 ---
 
-The assistant is a sidebar on every page where a super admin chats with
-an AI agent. The agent works through the proxy's tools, the same ones an
-API key reaches over MCP: it can list and explain pipelines, tests and
+The assistant is a sidebar on every page where you chat with an AI agent.
+The agent works through the proxy's tools, the same ones an API key
+reaches over MCP, with your role in the tenant: it can list and explain pipelines, tests and
 settings, change a pipeline in its shared draft, and, when the tenant
 allows it, read the recorded traffic. Its answer shows as it arrives,
 formatted as it goes, and it asks you before it changes anything that
@@ -24,11 +24,11 @@ The agent runs on one of three backends:
 | **Anthropic API** | the proxy calls the Anthropic API itself; `claude-opus-5-5` unless another model is set | an Anthropic API key |
 | **OpenAI-compatible API** | the proxy calls a Chat Completions API: OpenAI, Azure OpenAI, a company gateway, or a local server such as Ollama (`http://127.0.0.1:11434/v1`) | the service's key; a server on the proxy's own machine needs none, nor does one on the host of a proxy in a container (`http://host.docker.internal:11434/v1`) |
 
-A super admin switches backends on and configures them in the
+The installation's backends are set up by a super admin in the
 **Assistant** card of the [**System**](app:/admin?admin_tab=system) tab
-(on an installation where the top bar's **Admin** opens the tenant's
-page, its **System settings** button leads there):
-the model, the default reasoning level (**Effort** for Anthropic,
+(on an installation with a single user, that card is on the tenant's
+[**Configuration**](app:/tenants/{tenant}?tenants_tab=settings) tab
+instead): the model, the default reasoning level (**Effort** for Anthropic,
 **Reasoning** for OpenAI-compatible), the address (OpenAI-compatible), the
 API key, and which backend is the default. A key is stored encrypted and
 never shown again; the card only says that one is stored. To keep keys
@@ -36,9 +36,17 @@ out of the database, set `ASSISTANT_ANTHROPIC_API_KEY` or
 `ASSISTANT_OPENAI_API_KEY` in the proxy's environment instead: a key from
 the environment replaces the stored one, and the card says so.
 
+A super admin may always use the installation's backends. Anyone else may
+use one only when the super admin ticks its **Share with every tenant**:
+the coding agent then runs on the proxy's machine, signed in as whoever
+signed it in there, and an API backend spends the installation's key. A
+tenant can also bring API backends of its own, with its own keys; see
+[Tenant settings](#tenant-settings).
+
 Each user picks a backend in their own
-[**Settings**](app:/settings?settings_tab=user), among those switched on
-and ready; with none picked, the installation's default is used. A
+[**Settings**](app:/settings?settings_tab=user), among those offered to
+them in their current tenant; with none picked, the tenant's default is
+used, else the installation's. A
 conversation stays on the backend it started on, so a change applies to
 your next new conversation; the sidebar names the backend of the one you
 are in. Beside it, **Context** shows how full the model's memory of the
@@ -62,27 +70,77 @@ joins afresh rather than beside a leftover copy of itself.
 
 ## Who sees it
 
-The sidebar is shown to super admins only, and only when both of these
-hold:
+You see the sidebar in a tenant when all of these hold:
 
-- the switch on the [**System**](app:/admin?admin_tab=system) tab of the
-  Admin Panel is on;
-- at least one backend is switched on and ready: for the coding agent, the
-  program was found on the machine (on the proxy's `PATH`, or at the path
-  set on the System tab) and is signed in as the operating-system user the
-  proxy runs as; for an API backend, its key is set (and, for the
-  OpenAI-compatible one, a model).
+- the assistant is on for the installation (the switch on the
+  [**System**](app:/admin?admin_tab=system) tab of the Admin Panel);
+- the tenant offers it, and to you: see
+  [Tenant settings](#tenant-settings);
+- at least one backend is offered to you there: one of the tenant's own,
+  or one of the installation's that it shares with tenants. For a super
+  admin, every backend that is switched on and ready counts. For the
+  coding agent, ready means the program was found on the machine (on the
+  proxy's `PATH`, or at the path set on the System tab) and is signed in as
+  the operating-system user the proxy runs as; for an API backend, its key
+  is set (and, for the OpenAI-compatible one, a model).
 
 The System tab's **Assistant** card says, per backend, whether it is ready
 and what it lacks. A newly installed coding agent is found with **Detect
-again** there, or at the next start of the proxy. Other users of a team installation do not see the
-sidebar.
+again** there, or at the next start of the proxy.
+
+## Tenant settings
+
+A tenant administrator sets up the assistant for the tenant on the
+**Assistant** card of the tenant's
+[**Configuration**](app:/tenants/{tenant}?tenants_tab=settings) tab:
+
+- **Offer the assistant in this tenant** turns it on or off for everyone
+  in the tenant, super admins included. It is on by default.
+- **Who may use it** (on an installation with more than one user): **Every
+  member** (the default), **Tenant admins only**, or **Tenant admins and
+  chosen members**, who are ticked in the **Assistant** column of the
+  [**Members**](app:/tenants/{tenant}?tenants_tab=members) tab. A super
+  admin may always use it.
+- **Shared by the installation** lists the installation's backends every
+  member who may use the assistant can run on.
+- The tenant's own **Anthropic API** and **OpenAI-compatible API**, each
+  with its own switch, API key, model, the models users may pick, and
+  default reasoning level, as on the System tab. A tenant's own backend is
+  used instead of the installation's of the same kind, and its usage is
+  billed to the tenant's key. A key is stored encrypted and never shown
+  again; **Remove the stored key** removes it. **Fetch models** reads the
+  provider's list with the saved key, so save a new key first.
+- **Default backend** is what a new conversation in this tenant runs on
+  for a user who has not picked one.
+
+On an installation with a single user there is one **Assistant** card
+on the Configuration tab: the installation's, with its switch, the
+backends and, beside the retention, what the assistant may read. The
+tenant has no switch, backends or default of its own there.
+- **What it may read of recorded traffic**: see
+  [What the agent may read](#what-the-agent-may-read).
+
+The OpenAI-compatible **Base URL** is an address the proxy connects to,
+so it is checked like a reverse site's upstream: a loopback or private
+address (a model server on the proxy's own machine or network) is allowed
+only once a super admin lists it under **Allowed upstream addresses** on
+the System tab, and a link-local or cloud metadata address never is. A
+stored key is sent only to the address it was entered for: moving the base
+URL to another host asks for the key again, or for **Remove the stored
+key**. The
+proxy reaches the server over IPv4, so use a name or an IPv4 address: an
+IPv6 address is refused. A server at an allowed address may take no key.
+
+The agent always acts with your own role in the tenant: a log viewer's
+agent can only read what a log viewer can.
 
 The switch is on by default and the coding agent backend is on unless
 switched off, so an installation whose machine has the coding agent
 installed offers the sidebar to its super admins as soon as the proxy
-starts, including after an upgrade from a version that did not. Turn the
-switch off on the System tab to keep the assistant away; the agent runs
+starts, including after an upgrade from a version that did not. Other
+users get it only once a backend is shared with them or their tenant adds
+its own. Turn the switch off on the System tab to keep the assistant away
+everywhere; the agent runs
 on the proxy's machine, as the operating-system user the proxy runs as.
 
 When the proxy runs in a container (Docker or Podman), the coding agent
@@ -133,9 +191,10 @@ and says so.
 The agent acts at your role in the tenant, through a key of its own that
 exists only for the conversation and is never listed among your API keys.
 What it may read of the tenant's recorded traffic is the tenant's choice,
-set by a tenant administrator in the **Assistant data access** setting of
-the [**Data Masking Settings**](app:/tenants/{tenant}?tenants_tab=settings)
-card:
+set by a tenant administrator in **What it may read of recorded traffic**
+on the tenant's [**Assistant**](app:/tenants/{tenant}?tenants_tab=settings)
+card (on an installation with a single user, the one Assistant card
+there):
 
 | Setting               | What the agent reads                                                      |
 |-----------------------|---------------------------------------------------------------------------|
@@ -163,11 +222,16 @@ backend a user picks.
 Only the coding agent has file or command tools; on an API backend the agent
 has the proxy's tools alone, and the working folder plays no part.
 
-By default the agent has no file or command tools, only the proxy's. To
-let it work on a project on the machine, set **Assistant works in** on the
-[**User**](app:/settings?settings_tab=user) tab of your settings to that
-folder, and optionally extra folders. The folder must exist and be
-readable by the proxy's operating-system user. The folder's own project
+By default the agent has no file or command tools, only the proxy's. A
+super admin can let it work on a project on the machine with **Works in**
+and **Extra folders** under the coding agent on the
+[**System**](app:/admin?admin_tab=system) tab's **Assistant** card (on an
+installation with a single user, the same card on the tenant's
+Configuration tab). They are the installation's, not a user's, and are
+used in super admins' conversations only: anyone else's agent has the
+proxy's tools alone. The folder must exist and be readable by the proxy's
+operating-system user. (They used to be each super admin's own setting;
+the upgrade keeps the folders of the oldest super admin who had set any.) The folder's own project
 files, such as its agent instructions, apply as when you run the agent
 there yourself.
 

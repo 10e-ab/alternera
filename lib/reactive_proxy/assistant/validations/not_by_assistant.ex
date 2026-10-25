@@ -8,7 +8,7 @@ defmodule ReactiveProxy.Assistant.Validations.NotByAssistant do
   JSON:API and an import alike.
 
   A validation, not a policy: the tenant's policies begin with a
-  super-admin bypass, and the assistant's users are super admins.
+  super-admin bypass, and a super admin's assistant would pass it.
   `ReactiveProxy.Assistant.ToolScope` also keeps the settings tool from
   the key; this is the layer behind it.
   """

@@ -23,6 +23,7 @@ defmodule ReactiveProxy.Assistant.ApiBackendTest do
   alias ReactiveProxy.Assistant.PageContext
   alias ReactiveProxy.Assistant.Paths
   alias ReactiveProxy.Assistant.Permissions
+  alias ReactiveProxy.Assistant.TenantConfig
   alias ReactiveProxy.Assistant.Turn.Api
   alias ReactiveProxy.Editing.Session
   alias ReactiveProxy.Editing.Sessions
@@ -413,6 +414,51 @@ defmodule ReactiveProxy.Assistant.ApiBackendTest do
 
     assert result["role"] == "tool"
     assert result["tool_call_id"] == call["id"]
+  end
+
+  test "a member runs on the tenant's own OpenAI-compatible server and model", ctx do
+    fake = FakeModelApi.start([{:text, "Hello from the tenant's model."}])
+    member = create_user(%{name: "Mia"})
+    create_membership(member, ctx.tenant, "test_admin")
+
+    # The installation's backends are not shared, so only the tenant's own
+    # runs for a member; 127.0.0.1 is on the test configuration's allowlist.
+    {:ok, _} =
+      TenantConfig.put(
+        ctx.tenant.id,
+        %{
+          backends: %{
+            "openai_api" => %{
+              "enabled" => true,
+              "base_url" => fake.url,
+              "model" => "tenant-model"
+            }
+          },
+          openai_api_key: "tenant-key"
+        },
+        ctx.admin
+      )
+
+    {:ok, conversation} = Conversations.start(member, ctx.tenant.id)
+    assert conversation.backend == "openai_api"
+
+    Phoenix.PubSub.subscribe(ReactiveProxy.PubSub, ConversationServer.topic(conversation.id))
+    {:ok, server} = Conversations.open(conversation.id, turn_opts: [batch_ms: 20])
+
+    on_exit(fn ->
+      if Process.alive?(server),
+        do:
+          DynamicSupervisor.terminate_child(
+            ReactiveProxy.Assistant.ConversationSupervisor,
+            server
+          )
+    end)
+
+    :ok = ConversationServer.send_message(server, "hi", member)
+    assert %{outcome: :success} = await_turn()
+
+    assert [request] = FakeModelApi.requests(fake)
+    assert request["model"] == "tenant-model"
   end
 
   test "deleting the conversation removes its history files", ctx do

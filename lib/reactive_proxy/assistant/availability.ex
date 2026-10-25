@@ -30,8 +30,10 @@ defmodule ReactiveProxy.Assistant.Availability do
     * `enabled?/0` — all of: licensed, the installation switch on
       (`ReactiveProxy.SystemSettings.assistant_enabled?/0`), and at least one
       backend usable (`Assistant.Backends.usable/0`: the CLI found, or an API
-      backend switched on with its key). This is what the sidebar,
-      `Assistant.Conversation.start` and the conversation key ask.
+      backend switched on with its key): the installation's own answer, as
+      the System tab shows it. The sidebar, `Assistant.Conversation.start`
+      and each turn ask `Assistant.Access` instead, which adds the tenant's
+      rule and the tenant's own backends.
 
   Like `ReactiveProxy.InstanceIdentity`, a missing term is computed on first
   use, so tests need no boot step.
@@ -209,8 +211,9 @@ defmodule ReactiveProxy.Assistant.Availability do
   def licensed?, do: Licensing.feature_enabled?(:assistant)
 
   @doc """
-  Whether the assistant may be offered now: licensed, the installation
-  switch on, and a backend usable.
+  Whether the installation can run the assistant at all: licensed, the
+  installation switch on, and a backend usable on the installation. Whether
+  it is offered to a user in a tenant is `Assistant.Access.offered?/2`.
   """
   @spec enabled?() :: boolean()
   def enabled? do

@@ -5,12 +5,13 @@ defmodule ReactiveProxy.Assistant.Conversation do
   tenant, which changes when the user switches tenant (`:switch_tenant`; the
   conversation's server re-mints the conversation key around it).
 
-  Conversations are personal. Only a super admin can start one, and only
-  while the assistant is available (`Assistant.Availability.enabled?/0`,
-  which includes the `:assistant` feature gate); there is deliberately no
-  `SuperAdminCheck` bypass, so even a licensed super admin cannot read
-  another's. The system actor, used by the conversation's server and the
-  retention sweep, bypasses the policies.
+  Conversations are personal. A user may start one in a tenant whose rule
+  lets them use the assistant (`Assistant.Checks.MayUse`), on a backend
+  offered to them there (`Validations.Available`, which also checks the
+  installation's switch and the `:assistant` feature gate); there is
+  deliberately no `SuperAdminCheck` bypass, so even a licensed super admin
+  cannot read another's. The system actor, used by the conversation's
+  server and the retention sweep, bypasses the policies.
 
   `model` is the model the conversation's agent uses (nil: the backend's
   default); `:set_model` changes it between turns and does not validate the
@@ -61,7 +62,7 @@ defmodule ReactiveProxy.Assistant.Conversation do
     defaults [:read]
 
     create :start do
-      description "Start a conversation working in a tenant, for the acting super admin."
+      description "Start a conversation working in a tenant, for the acting user."
       primary? true
       accept [:tenant_id, :backend]
 
@@ -133,10 +134,11 @@ defmodule ReactiveProxy.Assistant.Conversation do
       authorize_if always()
     end
 
-    # Super admins only (D4). Checked as the flag itself, not through
-    # `SuperAdminCheck`: that is licensed, and this gate is `:assistant`.
+    # The tenant's rule of who may use the assistant (a super admin always
+    # may). Not through `SuperAdminCheck`: that is licensed, and this gate
+    # is `:assistant`.
     policy action_type(:create) do
-      authorize_if actor_attribute_equals(:is_super_admin, true)
+      authorize_if ReactiveProxy.Assistant.Checks.MayUse
     end
 
     policy action_type([:read, :update, :destroy]) do

@@ -1,27 +1,41 @@
 defmodule ReactiveProxy.Assistant.Validations.Available do
   @moduledoc """
-  Refuses an action while `ReactiveProxy.Assistant.Availability.enabled?/0`
-  is false: the installation is not licensed for the assistant, no coding
-  agent was found, or the installation switch is off. The sidebar never
-  offers the button then; this keeps a stale browser tab honest.
+  Refuses to start a conversation the assistant cannot run: the
+  installation's switch or its licensing gate is off
+  (`ReactiveProxy.Assistant.Access.installation_on?/0`), or the backend the
+  conversation would run on is not offered to the acting user in its
+  tenant (`Access.usable/2`). The sidebar never offers the button then;
+  this keeps a stale browser tab honest.
   """
   use Ash.Resource.Validation
 
   require Logger
 
+  alias ReactiveProxy.Assistant.Access
   alias ReactiveProxy.Assistant.Availability
 
   @impl true
-  def validate(_changeset, _opts, _context) do
-    if Availability.enabled?() do
-      :ok
-    else
-      Logger.warning(
-        "[Assistant] refused: licensed=#{Availability.licensed?()} found=#{Availability.found?()} " <>
-          "reason=#{inspect(Availability.reason())}"
-      )
+  def validate(changeset, _opts, context) do
+    tenant_id = Ash.Changeset.get_attribute(changeset, :tenant_id)
+    backend = Ash.Changeset.get_attribute(changeset, :backend)
 
-      {:error, message: "the assistant is not available on this installation"}
+    cond do
+      not Access.installation_on?() ->
+        Logger.warning(
+          "[Assistant] refused: licensed=#{Availability.licensed?()} switched off on the installation"
+        )
+
+        {:error, message: "the assistant is not available on this installation"}
+
+      backend not in Access.usable(context.actor || %{}, tenant_id) ->
+        Logger.warning(
+          "[Assistant] refused: backend #{inspect(backend)} is not offered in tenant #{inspect(tenant_id)}"
+        )
+
+        {:error, message: "the assistant is not available in this tenant"}
+
+      true ->
+        :ok
     end
   end
 end

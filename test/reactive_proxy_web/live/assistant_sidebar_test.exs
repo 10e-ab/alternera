@@ -24,6 +24,7 @@ defmodule ReactiveProxyWeb.AssistantSidebarTest do
   alias ReactiveProxy.Assistant.Conversations
   alias ReactiveProxy.Assistant.ConversationServer
   alias ReactiveProxy.Assistant.Permissions
+  alias ReactiveProxy.Assistant.TenantConfig
   alias ReactiveProxy.FakeAgent
   alias ReactiveProxy.SystemSettings
 
@@ -166,6 +167,17 @@ defmodule ReactiveProxyWeb.AssistantSidebarTest do
       render_async(view, 5_000)
       refute has_element?(view, @toggle)
       refute has_element?(view, @sidebar)
+    end
+
+    test "a member does once the installation shares a backend", %{conn: conn, tenant: tenant} do
+      SystemSettings.put_test_override(:assistant, %{
+        backends: %{"claude_code" => %{"shared" => true}}
+      })
+
+      member = create_user(%{current_tenant_id: tenant.id})
+      {:ok, view, _html} = live(log_in_user(conn, member), ~p"/search")
+      render_async(view, 5_000)
+      assert has_element?(view, @toggle)
     end
 
     test "nobody does while the assistant is switched off", %{conn: conn} do
@@ -503,6 +515,24 @@ defmodule ReactiveProxyWeb.AssistantSidebarTest do
       on_exit(fn -> stop_servers() end)
       eventually(view, "#assistant-conversation-heading", "hi")
       assert [%{title: "hi"}] = Conversations.list_mine(ctx.admin)
+    end
+
+    test "on the page of a tenant that does not offer it, the message says so", ctx do
+      other = create_tenant()
+
+      {:ok, _} =
+        TenantConfig.put(other.id, %{enabled: false}, ctx.admin)
+
+      {:ok, view, _html} = live(ctx.conn, ~p"/tenants/#{other.id}")
+      render_async(view, 5_000)
+      send_message(view, "hi")
+      on_exit(fn -> stop_servers() end)
+
+      # It starts in the tab's tenant, which the heading named, and stays
+      # there: the page's tenant refuses it.
+      eventually(view, "#assistant-error-notice", "does not let you use the assistant")
+      assert [%{tenant_id: tenant_id}] = Conversations.list_mine(ctx.admin)
+      assert tenant_id == ctx.tenant.id
     end
 
     test "a model picked before the first message is the new conversation's", ctx do

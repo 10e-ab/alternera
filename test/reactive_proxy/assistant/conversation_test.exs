@@ -1,8 +1,9 @@
 defmodule ReactiveProxy.Assistant.ConversationTest do
   @moduledoc """
   `Assistant.Conversation` and `Assistant.Message` (spec 057): who may start
-  a conversation (a super admin, while the assistant is licensed, found and
-  switched on), that conversations are personal, that rows get consecutive
+  a conversation (a user the tenant lets use the assistant, on a backend
+  offered to them, while the assistant is licensed and switched on), that
+  conversations are personal, that rows get consecutive
   `seq` numbers, and that destroying a conversation takes its messages along.
   """
   use ReactiveProxy.DataCase, async: true
@@ -48,12 +49,28 @@ defmodule ReactiveProxy.Assistant.ConversationTest do
                Conversation.start(%{tenant_id: tenant.id, user_id: other.id}, actor: admin)
     end
 
-    test "a plain member is refused, even on a fully licensed installation", %{tenant: tenant} do
+    test "a member may start one once the installation shares a backend", %{tenant: tenant} do
       member = create_user(%{})
       create_membership(member, tenant, "tenant_admin")
       assert Licensing.feature_enabled?(:multi_user)
 
-      assert {:error, %Ash.Error.Forbidden{}} = start(member, tenant)
+      assert {:error, %Ash.Error.Invalid{} = error} = start(member, tenant)
+      assert Exception.message(error) =~ "not available in this tenant"
+
+      SystemSettings.put_test_override(:assistant, %{
+        backends: %{"claude_code" => %{"shared" => true}}
+      })
+
+      assert {:ok, conversation} = start(member, tenant)
+      assert conversation.user_id == member.id
+    end
+
+    test "someone the tenant does not let use it is forbidden", %{tenant: tenant} do
+      SystemSettings.put_test_override(:assistant, %{
+        backends: %{"claude_code" => %{"shared" => true}}
+      })
+
+      assert {:error, %Ash.Error.Forbidden{}} = start(create_user(%{}), tenant)
     end
 
     test "a super admin may start one without the multi-user licence", %{

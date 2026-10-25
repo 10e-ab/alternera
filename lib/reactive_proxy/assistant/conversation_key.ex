@@ -7,9 +7,9 @@ defmodule ReactiveProxy.Assistant.ConversationKey do
     * **Pinned** to the conversation's tenant, so `switch_tenant` is refused
       for it; a tenant switch re-mints instead (`mint/2` first revokes the
       conversation's current key).
-    * **Role**: the user's role in that tenant from their enabled membership,
-      `:tenant_admin` when they have none — a super admin works in a tenant
-      they are not a member of.
+    * **Role**: the user's role in that tenant from their enabled membership.
+      A super admin without one gets `:tenant_admin`, as they work in
+      tenants they are not a member of; anyone else without one gets no key.
     * **`view_unmasked` false**; what the agent may see beyond that is decided
       per request by `MaskingAccess` and the tenant's `assistant_data_access`.
     * **Expires** a day after minting; the server `renew/1`s it while the
@@ -27,7 +27,7 @@ defmodule ReactiveProxy.Assistant.ConversationKey do
   require Logger
 
   alias ReactiveProxy.Accounts.{ApiKey, User, UserTenantMembership}
-  alias ReactiveProxy.Assistant.{Availability, Conversation}
+  alias ReactiveProxy.Assistant.{Access, Availability, Conversation}
 
   @lifetime_seconds 24 * 60 * 60
 
@@ -40,8 +40,10 @@ defmodule ReactiveProxy.Assistant.ConversationKey do
   conversation already has is revoked first, so it never has two. Returns
   `{:ok, key, plaintext}`; the plaintext exists only in this result.
 
-  Refuses with `{:error, :not_licensed}` while the `:assistant` feature is off and
-  `{:error, :not_owner}` when `user` is not the conversation's user.
+  Refuses with `{:error, :not_licensed}` while the `:assistant` feature is off,
+  `{:error, :not_owner}` when `user` is not the conversation's user, and
+  `{:error, :not_allowed}` when the tenant does not let them use the
+  assistant (`Assistant.Access.may_use?/2`).
   """
   @spec mint(Conversation.t(), User.t()) ::
           {:ok, ApiKey.t(), String.t()} | {:error, term()}
@@ -62,6 +64,14 @@ defmodule ReactiveProxy.Assistant.ConversationKey do
         )
 
         {:error, :not_owner}
+
+      not Access.may_use?(user, conversation.tenant_id) ->
+        Logger.warning(
+          "[Assistant] refused to mint a key for conversation #{conversation.id}: " <>
+            "user #{user.id} may not use the assistant in tenant #{conversation.tenant_id}"
+        )
+
+        {:error, :not_allowed}
 
       true ->
         do_mint(conversation, user)
@@ -143,7 +153,8 @@ defmodule ReactiveProxy.Assistant.ConversationKey do
 
     case Ash.read(query, authorize?: false) do
       {:ok, [%{role: role} | _]} -> {:ok, role}
-      {:ok, []} -> {:ok, :tenant_admin}
+      {:ok, []} when user.is_super_admin == true -> {:ok, :tenant_admin}
+      {:ok, []} -> {:error, :not_member}
       {:error, _error} = result -> result
     end
   end

@@ -1,13 +1,15 @@
 defmodule ReactiveProxy.Assistant do
   @moduledoc """
-  The assistant sidebar (feature 057): a super admin chats with the coding
-  agent installed on the proxy's machine, which works through the proxy's own
-  MCP tools.
+  The assistant sidebar (feature 057): a user chats with a model — the coding
+  agent installed on the proxy's machine, or a model API — which works
+  through the proxy's own MCP tools with the user's role in the tenant.
 
   This domain holds what is persisted: `Assistant.Conversation` (one per chat,
-  personal to its user) and `Assistant.Message` (one row per transcript
-  event). Detection of the agent and the licensing gate are
-  `Assistant.Availability`; the conversation's API key is
+  personal to its user), `Assistant.Message` (one row per transcript event)
+  and `Assistant.TenantSettings` (a tenant's switch, who may use it, and its
+  own API backends). Detection of the agent and the licensing gate are
+  `Assistant.Availability`; who may use it where, on which backend, is
+  `Assistant.Access`; the conversation's API key is
   `Assistant.ConversationKey`.
   """
 
@@ -17,5 +19,6 @@ defmodule ReactiveProxy.Assistant do
   resources do
     resource ReactiveProxy.Assistant.Conversation
     resource ReactiveProxy.Assistant.Message
+    resource ReactiveProxy.Assistant.TenantSettings
   end
 end

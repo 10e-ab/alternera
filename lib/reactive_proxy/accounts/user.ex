@@ -960,24 +960,18 @@ defmodule ReactiveProxy.Accounts.User do
       require_atomic? false
     end
 
-    # The assistant's working folders and sidebar flag (spec 057, D3). Only
-    # the user's own form and the sidebar toggle write these; the folders are
-    # checked against the proxy machine's file system on every save.
+    # The user's own assistant choices (spec 057): the sidebar's state and
+    # the backend new conversations start on. Only the user's own form and
+    # the sidebar write these. The coding agent's folders are the
+    # installation's (`Assistant.Folders`), not a user's.
     update :update_assistant_preferences do
       accept [
-        :assistant_working_dir,
-        :assistant_extra_dirs,
         :assistant_sidebar_open,
         :assistant_show_tools,
         :assistant_backend
       ]
 
       require_atomic? false
-
-      change ReactiveProxy.Assistant.Changes.NormalizeFolders
-
-      validate {ReactiveProxy.Assistant.Validations.Folder,
-                fields: [:assistant_working_dir, :assistant_extra_dirs]}
 
       validate one_of(:assistant_backend, ["claude_code", "anthropic_api", "openai_api"]) do
         where present(:assistant_backend)
@@ -1496,19 +1490,6 @@ defmodule ReactiveProxy.Accounts.User do
     attribute :pause_on_focus_lost, :boolean do
       description "Pause live updates when browser window loses focus (may not work reliably on multi-monitor setups)"
       default true
-      public? true
-    end
-
-    attribute :assistant_working_dir, :string do
-      description "Folder on the proxy's machine the assistant works in; empty means the assistant has no file tools."
-      allow_nil? true
-      public? true
-    end
-
-    attribute :assistant_extra_dirs, {:array, :string} do
-      description "Extra folders the assistant may read and, with your approval, edit."
-      default []
-      allow_nil? false
       public? true
     end
 
