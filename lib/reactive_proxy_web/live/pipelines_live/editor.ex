@@ -5867,7 +5867,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
           id="editing-presence-row"
           class="flex h-6 min-w-0 flex-1 items-center gap-2 overflow-hidden pr-10"
         >
-          <EditingPresence.header clients={@editing_clients} me={@editing.client_id} />
+          <EditingPresence.header clients={@editing_clients} me={@editing.client_id} hide_me />
         </div>
       </div>
 

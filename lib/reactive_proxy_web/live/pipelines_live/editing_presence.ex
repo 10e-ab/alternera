@@ -113,7 +113,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditingPresence do
   end
 
   @doc """
-  Everyone in the session, one chip each. One row that never wraps: a
+  Everyone in the session, one chip each (the others only, with `hide_me`:
+  the editors leave out the viewer's own). One row that never wraps: a
   join or a leave must not push the editor under it down. `noun` names
   the document (the tests editor's is `"test"`).
 
@@ -129,8 +130,17 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditingPresence do
   attr :jump, :string, default: nil
   attr :jump_target, :any, default: nil
 
+  attr :hide_me, :boolean,
+    default: false,
+    doc: "leave out this client's own chip (`me`): an editor shows only the others in it"
+
   def header(assigns) do
-    assigns = assign(assigns, :chip_class, @chip)
+    assigns =
+      assigns
+      |> assign(:chip_class, @chip)
+      |> update(:clients, fn clients ->
+        if assigns.hide_me, do: Enum.reject(clients, &(&1.id == assigns.me)), else: clients
+      end)
 
     ~H"""
     <div

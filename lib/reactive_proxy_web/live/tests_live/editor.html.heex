@@ -6,7 +6,12 @@
     id="editing-presence-row"
     class="mb-3 flex h-6 min-w-0 items-center gap-2 overflow-hidden"
   >
-    <EditingPresence.header clients={@editing_clients} me={@editing.client_id} noun="test" />
+    <EditingPresence.header
+      clients={@editing_clients}
+      me={@editing.client_id}
+      noun="test"
+      hide_me
+    />
   </div>
 
   <.callout

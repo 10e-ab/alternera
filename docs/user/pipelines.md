@@ -244,8 +244,9 @@ shows in everyone's editor as it is made, without a reload.
   what the place was and is now, and **Seen** to put the chip back to
   normal (your browser remembers it). A newer change by the assistant to
   the same place marks it again, and saving the draft clears every mark.
-- **Where people are, at a glance.** Everyone in the draft is listed in
-  the editor's heading, which stays in view while you scroll. A chip
+- **Where people are, at a glance.** Everyone else in the draft, people
+  and assistants, is listed in the editor's heading, which stays in view
+  while you scroll; you are not, so an empty heading means you are alone. A chip
   pulses briefly when its person or assistant joins, and a chip's dot
   pings while they are active (moving the pointer, typing, changing
   something) and goes still a few seconds after. A step's

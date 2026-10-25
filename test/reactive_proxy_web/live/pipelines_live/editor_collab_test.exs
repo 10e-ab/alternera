@@ -177,14 +177,16 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorCollabTest do
     |> render_change(%{"_target" => ["pipeline", "host_pattern"]})
   end
 
-  test "scenario 1: both are in each header; a rename and a label reach the other", ctx do
+  test "scenario 1: each is in the other's header; a rename and a label reach the other", ctx do
     a = open(ctx.ada, ctx)
     b = open(ctx.bob, ctx)
     settle(ctx)
 
-    for view <- [a, b], name <- ["Ada", "Bob"] do
-      assert has_element?(view, "#editing-presence [data-editing-client]", name)
-    end
+    # Each header shows the others, never the viewer's own chip.
+    assert has_element?(a, "#editing-presence [data-editing-client]", "Bob")
+    refute has_element?(a, "#editing-presence [data-editing-client]", "Ada")
+    assert has_element?(b, "#editing-presence [data-editing-client]", "Ada")
+    refute has_element?(b, "#editing-presence [data-editing-client]", "Bob")
 
     key = node_key(a, @tag_card)
 

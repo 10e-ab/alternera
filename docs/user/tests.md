@@ -103,8 +103,9 @@ alike. Each person keeps their own queue, built from their page or group
 as before; what is shared is who is in the review and on which item,
 and what each of them decides.
 
-- The modal's heading names everyone in the review, beside its title as
-  the pipeline and test editors do, by colour, with you marked **(you)**.
+- The modal's heading names everyone in the review, beside its title, by
+  colour, with you marked **(you)** (the pipeline and test editors list
+  only the others).
   Each name says where that person is: **Ben · 4** when Ben is on item 4
   of your queue (click the name to open it), **Ben · here** when he is on
   the item you are looking at, **Ben · elsewhere** when his item is not in
