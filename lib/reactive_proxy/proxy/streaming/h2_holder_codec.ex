@@ -2573,11 +2573,11 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   # The body a spy is scored on: read only for a spy that asserts on it, up
   # to the spy cap (`SpyInjection.body_cap/1`); a larger body is scored as
   # empty and the skip reported, as for an upstream's.
-  defp spy_answer_body(spy_info, body, state \\ nil) do
+  defp spy_answer_body(spy_info, body, state) do
     if SpyInjection.assertions_touch_body?(spy_info) do
       handle = Body.wrap(body)
       size = Body.size(handle)
-      tenant_id = state && state.tenant_id
+      tenant_id = state.tenant_id
       cap = SpyInjection.body_cap(tenant_id)
 
       if size <= cap do
@@ -3660,7 +3660,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
     # The spy the stream carries is scored on the answer, not the upstream's
     # response it replaces.
     {state, wire_headers} =
-      maybe_apply_spy_headers(state, sid, headers, spy_answer_body(entry.spy_info, body))
+      maybe_apply_spy_headers(state, sid, headers, spy_answer_body(entry.spy_info, body, state))
 
     case H2HpackCodecPair.encode(state.hpack, wire_headers) do
       {:ok, header_block, hpack} ->
