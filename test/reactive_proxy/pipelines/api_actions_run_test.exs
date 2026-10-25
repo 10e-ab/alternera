@@ -374,6 +374,18 @@ defmodule ReactiveProxy.Pipelines.ApiActionsRunTest do
     end
   end
 
+  # A pipeline whose one step, `call-1`, is a Request step.
+  defp recorded_callee(tenant, proxy_user, name) do
+    Pipeline
+    |> Ash.Changeset.for_create(:create, %{
+      tenant_id: tenant.id,
+      name: "#{name} #{System.unique_integer([:positive])}",
+      host_pattern: "callee.example.test",
+      implementation: [request_step(proxy_user)]
+    })
+    |> Ash.create!(authorize?: false, tenant: tenant.id)
+  end
+
   describe "preview/2 against an exchange whose calls were recorded" do
     test "a step with no saved output takes the call it made there, sending and saving nothing",
          %{pipeline: pipeline, tenant: tenant, exchange: exchange, context: context} do
@@ -465,6 +477,43 @@ defmodule ReactiveProxy.Pipelines.ApiActionsRunTest do
       assert {:ok, result} = ApiActions.preview(%{pipeline_id: caller.id}, context)
       refute_received {:called, _}
       assert Jason.decode!(result.variables.vars["got"]) == %{"ok" => "inside"}
+    end
+
+    test "a Call step pointed elsewhere since keeps its calls under the pipeline it called",
+         %{tenant: tenant, proxy_user: proxy_user, exchange: exchange, context: context} do
+      call = exchange(tenant, @url, ~s({"ok":"then"}), %{response_storage_type: :inline_text})
+      called = recorded_callee(tenant, proxy_user, "called then")
+      now = recorded_callee(tenant, proxy_user, "called now")
+
+      # The step calls `now` today; the exchange went through `called`.
+      caller = %{
+        id: Ecto.UUID.generate(),
+        before: [%{"id" => "get", "plugin" => "call", "settings" => %{"pipeline_id" => now.id}}],
+        implementation: [@upstream]
+      }
+
+      PipelineFactory.insert_pipeline_execution(%{
+        tenant_id: tenant.id,
+        pipeline_id: caller.id,
+        exchange_id: exchange.id,
+        summary: %{
+          steps: [
+            %{
+              id: "get",
+              plugin: "call",
+              summary: %{pipeline_id: called.id},
+              calls: [
+                %{id: "call-1", plugin: "request", summary: %{calls: [%{exchange_id: call.id}]}}
+              ]
+            }
+          ]
+        }
+      })
+
+      outputs = ApiActions.recorded_outputs(caller, exchange.id, context.actor, tenant.id)
+
+      assert %{"call-1" => %{"source" => "recorded"}} = outputs[called.id]
+      refute Map.has_key?(outputs, now.id)
     end
   end
 

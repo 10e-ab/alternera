@@ -1630,7 +1630,7 @@ defmodule ReactiveProxy.Pipelines.Runner do
 
   # In a preview, a step that reaches outside and has no saved output
   # takes the output of the call it made on the recorded exchange, when the
-  # preview found one (`Pipelines.Preview.recorded_outputs/4`): read from
+  # preview found one (`Pipelines.ApiActions.recorded_outputs/4`): read from
   # the recording, nothing is sent. A called pipeline's steps find theirs
   # under its own id.
   defp with_recorded_output(%{side_effect?: true} = step, context, frame)

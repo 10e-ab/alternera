@@ -130,6 +130,14 @@ defmodule ReactiveProxy.Pipelines.ApiActions do
     end
   end
 
+  # The outputs of the calls the steps made on the previewed exchange
+  # (`recorded_outputs/4`). None for the copy of a deleted exchange: its
+  # executions went with it.
+  defp recorded_step_outputs(_pipeline, %{copy_at: _}, _actor, _tenant_id), do: %{}
+
+  defp recorded_step_outputs(pipeline, %{id: exchange_id}, actor, tenant_id),
+    do: recorded_outputs(pipeline, exchange_id, actor, tenant_id)
+
   # What the pipelines around the stored one did on the previewed exchange
   # (`PreviewInputs`), as the editor reads it: the variables and context
   # they wrote, which the preview starts from; the pipelines placed before
@@ -139,14 +147,6 @@ defmodule ReactiveProxy.Pipelines.ApiActions do
   # draft's priority places it, as the editor's form does. None for an
   # unsaved pipeline (no execution names it) or the copy of a deleted
   # exchange (its executions went with it).
-  # The outputs of the calls the steps made on the previewed exchange
-  # (`recorded_outputs/4`). None for the copy of a deleted exchange: its
-  # executions went with it.
-  defp recorded_step_outputs(_pipeline, %{copy_at: _}, _actor, _tenant_id), do: %{}
-
-  defp recorded_step_outputs(pipeline, %{id: exchange_id}, actor, tenant_id),
-    do: recorded_outputs(pipeline, exchange_id, actor, tenant_id)
-
   defp recorded_inputs(nil, _draft, _source, _actor, _tenant_id), do: PreviewInputs.none()
 
   defp recorded_inputs(_stored, _draft, %{copy_at: _}, _actor, _tenant_id),
@@ -588,14 +588,15 @@ defmodule ReactiveProxy.Pipelines.ApiActions do
   defp saved_output?(pipeline, step_id),
     do: is_map_key(Map.get(pipeline, :step_outputs) || %{}, step_id)
 
+  # The pipeline the Call step called is the one its entry recorded
+  # (`summary.pipeline_id`): the step may have been pointed elsewhere since,
+  # or have taken its target from a variable. An entry recorded without it
+  # falls back to the step's settings.
   defp recorded_in_callee(entry, pipeline, acc, {_exchange_id, actor, tenant_id} = read, depth) do
     callee_id =
-      case find_step(pipeline, detail(entry, :id)) do
-        %{} = node ->
-          get_in(node, ["settings", "pipeline_id"]) || get_in(node, [:settings, :pipeline_id])
-
-        nil ->
-          nil
+      case entry |> detail(:summary) |> detail(:pipeline_id) do
+        id when is_binary(id) -> id
+        _not_recorded -> configured_callee(pipeline, detail(entry, :id))
       end
 
     with id when is_binary(id) <- callee_id,
@@ -614,6 +615,16 @@ defmodule ReactiveProxy.Pipelines.ApiActions do
         )
 
         acc
+    end
+  end
+
+  defp configured_callee(pipeline, step_id) do
+    case find_step(pipeline, step_id) do
+      %{} = node ->
+        get_in(node, ["settings", "pipeline_id"]) || get_in(node, [:settings, :pipeline_id])
+
+      nil ->
+        nil
     end
   end
 
