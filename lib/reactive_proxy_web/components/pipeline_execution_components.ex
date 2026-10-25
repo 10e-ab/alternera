@@ -9,6 +9,10 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
   import ReactiveProxyWeb.Components.Icon, only: [icon: 1]
   import ReactiveProxyWeb.Components.Disclosure, only: [collapse_toggle: 1, disclosure_chevron: 1]
   import ReactiveProxyWeb.Components.Callout, only: [callout: 1]
+
+  import ReactiveProxyWeb.Components.FilterActions,
+    only: [clear_filters_button: 1, pause_button: 1, refresh_button: 1]
+
   import ReactiveProxyWeb.ReactiveCoreComponents, only: [reactive_pagination: 1]
   import ReactiveProxyWeb.ReactiveButton
   import ReactiveProxyWeb.Components.ExecutionModeBadge
@@ -104,58 +108,28 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
               <% end %>
             </span>
           </.collapse_toggle>
-          <button
+          <.clear_filters_button
             :if={@filters_collapsed}
-            type="button"
+            disabled={@pipelines_active_filter_count == 0}
+            compact
             phx-click="clear_executions_filters"
             phx-target={@target}
-            disabled={@pipelines_active_filter_count == 0}
-            class={[
-              "p-1.5 rounded transition-colors",
-              if(@pipelines_active_filter_count > 0,
-                do:
-                  "text-gray-500 hover:text-gray-700 dark:text-gray-300 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700",
-                else: "text-gray-300 dark:text-gray-600 cursor-not-allowed"
-              )
-            ]}
-            title="Clear all filters"
-          >
-            <.icon name="hero-x-mark" class="w-4 h-4" />
-          </button>
-          <button
+          />
+          <.pause_button
             :if={@filters_collapsed}
-            type="button"
+            paused={@paused}
+            compact
             phx-click="toggle_pause"
             phx-target={@target}
-            class={"p-1.5 rounded transition-colors " <> if(@paused, do: "text-amber-600 hover:text-amber-700 dark:text-amber-400 dark:hover:text-amber-300 hover:bg-amber-100 dark:hover:bg-amber-900/30", else: "text-gray-500 hover:text-gray-700 dark:text-gray-300 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700")}
-            title={if @paused, do: "Resume", else: "Pause"}
-          >
-            <%= if @paused do %>
-              <.icon name="hero-play" class="w-4 h-4" />
-            <% else %>
-              <.icon name="hero-pause" class="w-4 h-4" />
-            <% end %>
-          </button>
-          <button
+          />
+          <.refresh_button
             :if={@filters_collapsed}
-            type="button"
+            disabled={map_size(@filter_errors) > 0}
+            loading={@loading}
+            compact
             phx-click="refresh"
             phx-target={@target}
-            disabled={map_size(@filter_errors) > 0}
-            title={
-              if(map_size(@filter_errors) > 0, do: "Fix validation errors first", else: "Refresh")
-            }
-            class={[
-              "p-1.5 rounded transition-colors",
-              if(map_size(@filter_errors) > 0,
-                do: "text-gray-300 dark:text-gray-600 cursor-not-allowed",
-                else:
-                  "text-blue-600 hover:text-blue-700 dark:text-blue-400 dark:hover:text-blue-300 hover:bg-blue-100 dark:hover:bg-blue-900/30"
-              )
-            ]}
-          >
-            <.icon name="hero-arrow-path" class={["w-4 h-4", @loading && "animate-spin"]} />
-          </button>
+          />
         </div>
 
         <%!-- A plain <form>, not <.form>: without an action `form/1` renders only
@@ -298,78 +272,29 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
                                                                                  do: "filter",
                                                                                  else: "filters"}
               </span>
-              <button
-                type="button"
+              <.clear_filters_button
+                disabled={Map.get(assigns, :pipelines_active_filter_count, 0) == 0}
                 phx-click="clear_executions_filters"
                 phx-target={@target}
-                disabled={Map.get(assigns, :pipelines_active_filter_count, 0) == 0}
-                aria-label="Clear Filters"
-                class={[
-                  "inline-flex items-center justify-center min-w-[90px] px-3 py-2 text-sm rounded-md focus:outline-none focus:ring-2 focus:ring-gray-500 whitespace-nowrap",
-                  if(Map.get(assigns, :pipelines_active_filter_count, 0) > 0,
-                    do: "bg-gray-600 text-white hover:bg-gray-700",
-                    else:
-                      "bg-gray-300 dark:bg-gray-700 text-gray-500 dark:text-gray-300 cursor-not-allowed"
-                  )
-                ]}
-              >
-                <.icon name="hero-x-mark" class="w-4 h-4 sm:mr-1" />
-                <span class="hidden sm:inline">
-                  Clear
-                </span>
-              </button>
+              />
               <span
                 :if={Map.get(assigns, :paused, false) && Map.get(assigns, :pending_updates, 0) > 0}
                 class="px-2 py-1 text-xs bg-amber-700 text-white rounded-full animate-pulse whitespace-nowrap"
               >
                 {Map.get(assigns, :pending_updates, 0)} pending
               </span>
-              <button
-                type="button"
+              <.pause_button
+                paused={Map.get(assigns, :paused, false)}
                 phx-click="toggle_pause"
                 phx-target={@target}
-                phx-disable-with="Processing..."
-                class={"inline-flex items-center justify-center min-w-[90px] px-3 py-2 text-sm text-white rounded-md whitespace-nowrap focus:outline-none focus:ring-2 " <> if(Map.get(assigns, :paused, false), do: "bg-amber-700 hover:bg-amber-800 focus:ring-amber-500", else: "bg-gray-600 hover:bg-gray-700 focus:ring-gray-500")}
-              >
-                <%= if Map.get(assigns, :paused, false) do %>
-                  <.icon name="hero-play" class="w-4 h-4 sm:mr-1" />
-                  <span class="hidden sm:inline">
-                    Resume
-                  </span>
-                <% else %>
-                  <.icon name="hero-pause" class="w-4 h-4 sm:mr-1" />
-                  <span class="hidden sm:inline">
-                    Pause
-                  </span>
-                <% end %>
-              </button>
-              <button
-                type="button"
+              />
+              <.refresh_button
                 id="pipeline-executions-refresh"
+                disabled={map_size(@filter_errors) > 0}
+                loading={@loading}
                 phx-click="refresh"
                 phx-target={@target}
-                disabled={map_size(@filter_errors) > 0}
-                title={
-                  if(map_size(@filter_errors) > 0,
-                    do: "Fix validation errors first",
-                    else: "Refresh"
-                  )
-                }
-                class={[
-                  "inline-flex items-center justify-center min-w-[90px] px-3 py-2 text-sm rounded-md focus:outline-none focus:ring-2 whitespace-nowrap phx-click-loading:opacity-75",
-                  if(map_size(@filter_errors) > 0,
-                    do:
-                      "bg-gray-300 dark:bg-gray-700 text-gray-500 dark:text-gray-300 cursor-not-allowed",
-                    else: "bg-blue-600 text-white hover:bg-blue-700 focus:ring-blue-500"
-                  )
-                ]}
-              >
-                <.icon
-                  name="hero-arrow-path"
-                  class={["w-4 h-4 sm:mr-1", @loading && "animate-spin"]}
-                />
-                <span class="hidden sm:inline">Refresh</span>
-              </button>
+              />
             </div>
           </div>
         </form>

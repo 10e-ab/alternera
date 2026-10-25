@@ -89,9 +89,9 @@ defmodule ReactiveProxyWeb.ProxyMonitorCollapsedValidationTest do
           "/monitor?monitor_tab=http&time_range=custom&date_to=2026-01-01T18%3A00&monitor_filters_collapsed=true"
         )
 
-      html = render_async(view, 5_000)
+      render_async(view, 5_000)
 
-      assert html =~ "cursor-not-allowed"
+      assert has_element?(view, ~s(button[aria-label="Refresh"][disabled]))
     end
 
     test "custom dates shown in collapsed bar from URL", %{conn: conn, user: user} do
@@ -217,9 +217,27 @@ defmodule ReactiveProxyWeb.ProxyMonitorCollapsedValidationTest do
           "/monitor?monitor_tab=ssl_errors&time_range=custom&date_to=2026-01-01T18%3A00&monitor_filters_collapsed=true"
         )
 
-      html = render_async(view, 5_000)
+      render_async(view, 5_000)
 
-      assert html =~ "cursor-not-allowed"
+      assert has_element?(view, ~s(button[aria-label="Refresh"][disabled]))
+    end
+
+    test "pause button in collapsed bar pauses and resumes", %{conn: conn, user: user} do
+      conn = log_in_user(conn, user)
+
+      {:ok, view, _html} =
+        live(
+          conn,
+          "/monitor?monitor_tab=ssl_errors&time_range=60&monitor_filters_collapsed=true"
+        )
+
+      render_async(view, 5_000)
+
+      view |> element(~s(#ssl-errors-tab button[aria-label="Pause"])) |> render_click()
+      assert has_element?(view, ~s(#ssl-errors-tab button[aria-label="Resume"]))
+
+      view |> element(~s(#ssl-errors-tab button[aria-label="Resume"])) |> render_click()
+      assert has_element?(view, ~s(#ssl-errors-tab button[aria-label="Pause"]))
     end
   end
 
@@ -282,9 +300,9 @@ defmodule ReactiveProxyWeb.ProxyMonitorCollapsedValidationTest do
           "/monitor?monitor_tab=websocket&time_range=custom&date_to=2026-01-01T18%3A00&monitor_filters_collapsed=true"
         )
 
-      html = render_async(view, 5_000)
+      render_async(view, 5_000)
 
-      assert html =~ "cursor-not-allowed"
+      assert has_element?(view, ~s(button[aria-label="Refresh"][disabled]))
     end
   end
 
@@ -350,8 +368,8 @@ defmodule ReactiveProxyWeb.ProxyMonitorCollapsedValidationTest do
       })
       |> render_change()
 
-      html = render(view)
-      assert html =~ "cursor-not-allowed"
+      render(view)
+      assert has_element?(view, ~s(button[aria-label="Refresh"][disabled]))
     end
   end
 

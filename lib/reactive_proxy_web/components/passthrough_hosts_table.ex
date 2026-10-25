@@ -150,53 +150,28 @@ defmodule ReactiveProxyWeb.Components.PassthroughHostsTable do
           </span>
         </div>
         <%!-- Clear button --%>
-        <button
+        <.clear_filters_button
           :if={@filters_collapsed}
-          type="button"
+          disabled={active_filter_count == 0}
+          compact
           phx-click="clear_passthrough_filters"
           phx-target={@target}
-          disabled={active_filter_count == 0}
-          class={[
-            "p-1.5 rounded transition-colors",
-            if(active_filter_count > 0,
-              do:
-                "text-gray-500 hover:text-gray-700 dark:text-gray-300 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700",
-              else: "text-gray-300 dark:text-gray-600 cursor-not-allowed"
-            )
-          ]}
-          title="Clear all filters"
-          aria-label="Clear Filters"
-        >
-          <.icon name="hero-x-mark" class="w-4 h-4" />
-        </button>
+        />
         <%!-- Pause button --%>
-        <button
+        <.pause_button
           :if={@filters_collapsed}
-          type="button"
+          paused={@paused}
+          compact
           phx-click="toggle_pause"
           phx-target={@target}
-          class={"p-1.5 rounded transition-colors " <> if(@paused, do: "text-amber-600 hover:text-amber-700 dark:text-amber-400 dark:hover:text-amber-300 hover:bg-amber-100 dark:hover:bg-amber-900/30", else: "text-gray-500 hover:text-gray-700 dark:text-gray-300 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700")}
-          title={if @paused, do: "Resume", else: "Pause"}
-          aria-label={if @paused, do: "Resume", else: "Pause"}
-        >
-          <%= if @paused do %>
-            <.icon name="hero-play" class="w-4 h-4" />
-          <% else %>
-            <.icon name="hero-pause" class="w-4 h-4" />
-          <% end %>
-        </button>
+        />
         <%!-- Refresh button --%>
-        <button
+        <.refresh_button
           :if={@filters_collapsed}
-          type="button"
+          compact
           phx-click="refresh"
           phx-target={@target}
-          class="rp-icon-btn p-1.5 text-blue-600 hover:text-blue-700 dark:text-blue-400 dark:hover:text-blue-300 hover:bg-blue-100 dark:hover:bg-blue-900/30"
-          title="Refresh"
-          aria-label="Refresh"
-        >
-          <.icon name="hero-arrow-path" class="w-4 h-4" />
-        </button>
+        />
       </div>
 
       <form
@@ -295,70 +270,21 @@ defmodule ReactiveProxyWeb.Components.PassthroughHostsTable do
               Map.get(@hosts_data || %{}, :host_filter, "") != "" ||
                 Map.get(@hosts_data || %{}, :protocol_filter, "") != "" ||
                 Map.get(@hosts_data || %{}, :reason_filter, "") != "" %>
-            <button
-              type="button"
+            <.clear_filters_button
+              disabled={!has_filters}
               phx-click="clear_passthrough_filters"
               phx-target={@target}
-              disabled={!has_filters}
-              aria-label="Clear Filters"
-              class={[
-                "px-3 py-2 rounded-md focus:outline-none focus:ring-2 focus:ring-gray-500 flex items-center",
-                if(has_filters,
-                  do: "bg-gray-600 text-white hover:bg-gray-700",
-                  else:
-                    "bg-gray-300 dark:bg-gray-700 text-gray-500 dark:text-gray-300 cursor-not-allowed"
-                )
-              ]}
-            >
-              <.icon name="hero-x-mark" class="w-4 h-4" />
-              <span class="hidden sm:inline ml-1">
-                Clear
-              </span>
-            </button>
+            />
           </:action>
           <:action>
-            <button
-              type="button"
-              phx-click="toggle_pause"
-              phx-target={@target}
-              phx-disable-with="Processing..."
-              class={"px-3 py-2 text-white rounded-md whitespace-nowrap focus:outline-none focus:ring-2 flex items-center " <> if(@paused, do: "bg-amber-700 hover:bg-amber-800 focus:ring-amber-500", else: "bg-gray-600 hover:bg-gray-700 focus:ring-gray-500")}
-            >
-              <%= if @paused do %>
-                <.icon name="hero-play" class="w-4 h-4" />
-                <span class="hidden sm:inline ml-1">
-                  Resume
-                </span>
-              <% else %>
-                <.icon name="hero-pause" class="w-4 h-4" />
-                <span class="hidden sm:inline ml-1">
-                  Pause
-                </span>
-              <% end %>
-            </button>
+            <.pause_button paused={@paused} phx-click="toggle_pause" phx-target={@target} />
           </:action>
           <:action>
-            <button
-              type="button"
+            <.refresh_button
+              disabled={map_size(@filter_errors) > 0}
               phx-click="refresh"
               phx-target={@target}
-              disabled={map_size(@filter_errors) > 0}
-              class={[
-                "px-3 py-2 text-white rounded-md focus:outline-none focus:ring-2 whitespace-nowrap flex items-center phx-click-loading:opacity-75",
-                if(map_size(@filter_errors) > 0,
-                  do: "bg-gray-400 dark:bg-gray-600 cursor-not-allowed",
-                  else: "bg-blue-600 hover:bg-blue-700 focus:ring-blue-500"
-                )
-              ]}
-              title={
-                if map_size(@filter_errors) > 0,
-                  do: "Fix validation errors first",
-                  else: "Refresh"
-              }
-            >
-              <.icon name="hero-arrow-path" class="w-4 h-4 phx-click-loading:animate-spin" />
-              <span class="hidden sm:inline ml-1">Refresh</span>
-            </button>
+            />
           </:action>
         </.reactive_filter_action_bar>
       </form>

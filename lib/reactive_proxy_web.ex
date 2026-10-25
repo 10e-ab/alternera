@@ -116,6 +116,10 @@ defmodule ReactiveProxyWeb do
       import ReactiveProxyWeb.Components.InputField, only: [input: 1, error: 1]
       import ReactiveProxyWeb.Components.Callout, only: [callout: 1]
       import ReactiveProxyWeb.Components.CopyButton, only: [copy_button: 1, code_block: 1]
+
+      import ReactiveProxyWeb.Components.FilterActions,
+        only: [pause_button: 1, refresh_button: 1, clear_filters_button: 1]
+
       import ReactiveProxyWeb.Components.ActionsMenu, only: [actions_menu: 1, popover_panel: 1]
 
       import ReactiveProxyWeb.Components.Disclosure,
