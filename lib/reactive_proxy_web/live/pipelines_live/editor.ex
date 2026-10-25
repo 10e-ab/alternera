@@ -479,7 +479,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   # the session's own buttons, which talk to the session themselves.
   @unsynced_events @read_only_events ++
                      ~w(save toggle_section_collapsed toggle_step_collapsed
-                        toggle_part_collapsed update_new_label set_exchange_id_input
+                        toggle_part_collapsed toggle_otherwise_collapsed
+                        update_new_label set_exchange_id_input
                         run_step forget_step_output use_recorded_call
                         editing_confirm_resolve editing_take_theirs editing_overwrite
                         editing_discard_ask editing_discard_cancel editing_discard
@@ -3246,6 +3247,31 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
 
   defp editor_event("set_branch_description", params, socket),
     do: ignore_part(socket, "set_branch_description", params)
+
+  # A choice's Otherwise folds to its header row (editor state on the
+  # choice, `:otherwise_collapsed`, never saved).
+  defp editor_event("toggle_otherwise_collapsed", %{"key" => key}, socket) do
+    case EditorTree.find(socket.assigns.sections, key) do
+      {:ok, %{kind: :choice}, _list, _index} ->
+        sections =
+          EditorTree.update_node(socket.assigns.sections, key, fn choice ->
+            Map.put(
+              choice,
+              :otherwise_collapsed,
+              not Map.get(choice, :otherwise_collapsed, false)
+            )
+          end)
+
+        {:noreply, assign(socket, :sections, sections)}
+
+      _other ->
+        Logger.warning(
+          "PipelinesLive.Editor ignored toggle_otherwise_collapsed for #{inspect(key)}: no such choice"
+        )
+
+        {:noreply, socket}
+    end
+  end
 
   # A branch or catch folds to its header row (editor state on the part,
   # `:collapsed`, never saved).

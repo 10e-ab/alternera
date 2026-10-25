@@ -406,6 +406,38 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorContainersTest do
       refute has_element?(view, "##{@choice}-branch-0-summary")
     end
 
+    test "Otherwise folds to its header on the chevron or the title, with its step count", %{
+      conn: conn,
+      pipeline: pipeline
+    } do
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      add_container(view, :request, "choice")
+      click(view, "#{@choice}-add-otherwise")
+
+      refute has_element?(view, "##{@choice}-otherwise-body.hidden")
+      view |> element("##{@choice}-otherwise-collapse") |> render_click()
+      assert has_element?(view, "##{@choice}-otherwise-body.hidden")
+      assert has_element?(view, "##{@choice}-otherwise-collapse[aria-expanded='false']")
+      assert has_element?(view, "##{@choice}-otherwise-summary", "no steps")
+
+      view |> element("##{@choice}-otherwise-title") |> render_click()
+      refute has_element?(view, "##{@choice}-otherwise-body.hidden")
+      refute has_element?(view, "##{@choice}-otherwise-summary")
+    end
+
+    test "the branches and Otherwise sit under a Configuration toggle", %{
+      conn: conn,
+      pipeline: pipeline
+    } do
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      add_container(view, :request, "choice")
+      click(view, "#{@choice}-add-otherwise")
+
+      assert has_element?(view, "##{@choice}-configuration-toggle", "Configuration")
+      assert has_element?(view, "##{@choice}-configuration-content ##{@choice}-branch-0")
+      assert has_element?(view, "##{@choice}-configuration-content ##{@choice}-otherwise")
+    end
+
     test "Otherwise can be removed again", %{conn: conn, tenant: tenant, pipeline: pipeline} do
       {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
       add_container(view, :request, "choice")
