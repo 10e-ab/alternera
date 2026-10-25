@@ -4256,7 +4256,6 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
       <.collapse_toggle
         collapsed={@collapsed}
         title={@title}
-        heading="h2"
         always_title
         phx-click={@toggle_event}
         data-palette-section="Actions"

@@ -129,7 +129,6 @@ defmodule ReactiveProxyWeb.Components.TimelineChart do
           collapsed={@collapsed}
           title="Timeline"
           label="timeline"
-          heading="h2"
           always_title
           phx-click="toggle_timeline"
           phx-target={@target}

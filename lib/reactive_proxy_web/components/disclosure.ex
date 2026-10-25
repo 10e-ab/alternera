@@ -66,6 +66,11 @@ defmodule ReactiveProxyWeb.Components.Disclosure do
   chevron and the title (an icon), the inner block after the title and count
   (a status note).
 
+  Everything inside is a `span`: a button holds phrasing content only, and
+  its children are presentational to a screen reader, which reads the
+  button's `aria-label` instead. As flex items the spans lay out like the
+  blocks they replace.
+
   ## Examples
 
       <.collapse_toggle
@@ -83,7 +88,6 @@ defmodule ReactiveProxyWeb.Components.Disclosure do
   attr :label, :string, default: nil
   attr :subtitle, :string, default: nil
   attr :count, :integer, default: nil
-  attr :heading, :string, values: ~w(h2 h3), default: "h3"
   attr :always_title, :boolean, default: false
   attr :rail, :boolean, default: false
   attr :class, :any, default: nil
@@ -102,20 +106,19 @@ defmodule ReactiveProxyWeb.Components.Disclosure do
       class={["rp-collapse-toggle", @rail && !@collapsed && "rp-collapse-toggle-rail", @class]}
       {@rest}
     >
-      <div class="flex-shrink-0 p-0.5 text-gray-500 dark:text-gray-300">
+      <span class="flex-shrink-0 p-0.5 text-gray-500 dark:text-gray-300">
         <.disclosure_chevron open={!@collapsed} />
-      </div>
+      </span>
       {render_slot(@leading)}
-      <.dynamic_tag
+      <span
         :if={@collapsed || @always_title}
-        tag_name={@heading}
         class={[
           "text-sm font-semibold text-gray-900 dark:text-white",
           @count && "whitespace-nowrap"
         ]}
       >
         {@title}
-      </.dynamic_tag>
+      </span>
       <span
         :if={@collapsed && @count && @count > 0}
         class="px-2 py-0.5 text-xs bg-blue-600 text-white rounded-full"
@@ -123,9 +126,12 @@ defmodule ReactiveProxyWeb.Components.Disclosure do
         {@count}
       </span>
       {render_slot(@inner_block)}
-      <p :if={!@collapsed && @subtitle} class="flex-1 text-sm text-gray-600 dark:text-gray-300">
+      <span
+        :if={!@collapsed && @subtitle}
+        class="flex-1 text-sm text-gray-600 dark:text-gray-300"
+      >
         {@subtitle}
-      </p>
+      </span>
     </button>
     """
   end
