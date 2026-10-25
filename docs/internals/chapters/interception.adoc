@@ -5197,7 +5197,7 @@ Script's time is moving the data into Lua and back, which is why Map
 exists as a separate, code-free plugin.
 
 The editor prefills a new Transform or Respond step's `content_type` from
-the same place (`PipelinesLive.Editor`'s `with_starter/3`,
+the same place (`PipelinesLive.Editor.Events`' `with_starter/3`,
 `Preview.step_content_type/4`): the side's head after the head phase, or
 the content type the last enabled body step before it set, run on the
 preview exchange like the starter; a Transform's is its side's, a

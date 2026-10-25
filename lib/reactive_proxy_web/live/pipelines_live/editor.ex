@@ -79,8 +79,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   make the response (`answer` direction: response targets offered), and
   the picker then offers the other plugins only. A pivot (a Continue or
   Upstream step, or a Try whose only step is one) stands alone: the
-  section has no picker then (`add_container/3` refuses a container
-  there too). Inside a Try that is Implementation's only node, the Try's
+  section has no picker then (`Events`' `add_container/3` refuses a
+  container there too). Inside a Try that is Implementation's only node, the Try's
   picker offers Continue and Upstream while its steps are empty.
 
   The response cache (a cache whose only step is the Upstream, alone in
@@ -112,7 +112,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   requests come in: the page gives `[Upstream]` (no host yet: the forward
   proxy's) or the exchange's door's, and while its sections are a
   default left as it was (`Flow.default?/1`) it follows the host pattern
-  typed (`follow_host_default/3`).
+  typed (`Events`' `follow_host_default/3`).
 
   ## The tree
 
@@ -440,7 +440,6 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   alias ReactiveProxy.Testing.ExchangeSnapshot
   alias ReactiveProxyWeb.Components.ConditionEditor
   alias ReactiveProxyWeb.Components.EnabledSwitch
-  alias ReactiveProxyWeb.Components.HostPatternField
   alias ReactiveProxyWeb.Components.ProxyUserCondition
   alias ReactiveProxyWeb.Components.ReactiveDetailsView
   alias ReactiveProxyWeb.EditingFeedback
@@ -449,6 +448,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   alias ReactiveProxyWeb.PipelinesLive.EditingInside
   alias ReactiveProxyWeb.PipelinesLive.EditingPanels
   alias ReactiveProxyWeb.PipelinesLive.EditingPresence
+  alias ReactiveProxyWeb.PipelinesLive.Editor.Events
   alias ReactiveProxyWeb.PipelinesLive.Editor.Layout
   alias ReactiveProxyWeb.PipelinesLive.Editor.Panels
   alias ReactiveProxyWeb.PipelinesLive.Editor.PreviewFields
@@ -458,7 +458,6 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   alias ReactiveProxyWeb.PipelinesLive.EditorTree
   alias ReactiveProxyWeb.PipelinesLive.LastMatch
   alias ReactiveProxyWeb.PipelinesLive.NameHints
-  alias ReactiveProxyWeb.PipelinesLive.Plugins.RequestEditor
   alias ReactiveProxyWeb.PipelinesLive.PreviewPanel
   alias ReactiveProxyWeb.PipelineWriteAccess
 
@@ -492,6 +491,17 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   # No value typed over a recorded input (`Pipelines.PreviewInputs`).
   @no_input_edits %{start: %{}, inner: %{}}
 
+  @doc "No value typed over a recorded input: the preview's input edits at rest."
+  def no_input_edits, do: @no_input_edits
+
+  @doc """
+  Logs `message` at `level` from this module (`Logger.log/2`). The
+  editor's events (`Editor.Events`) log through here, so a level set for
+  the editor, as its tests set one, covers them as it did when they were
+  the editor's own clauses.
+  """
+  def log(level, message), do: Logger.log(level, message)
+
   # The Activity panel keeps as many entries as the session's snapshot
   # carries.
   @activity_kept 50
@@ -507,12 +517,6 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   @default_deadline_ms 10_000
   @over_limit_values ["refuse", "bypass"]
   @failure_log_level_values ["off", "debug", "info", "warning", "error"]
-  # The containers an Add step... picker adds (`container:<type>`).
-  @container_types ["choice", "try", "cache"]
-  # A cache's settings its panel edits, as `set_cache_field` names them.
-  # (`EditorTree.cache_limits/0` names the three limits.)
-  # `statuses` is a response cache's rule, its text kept in `response`.
-  @cache_fields ~w(key ttl store wait_ms max_entries max_value_bytes max_bytes statuses)
 
   @doc """
   Called by a step editor (a plugin's LiveComponent) with the step's new
@@ -539,17 +543,19 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
     :ok
   end
 
-  # Convert list to map for UI editing
-  defp list_to_map_for_ui(nil), do: %{}
-  defp list_to_map_for_ui([]), do: %{}
+  @doc """
+  Convert list to map for UI editing
+  """
+  def list_to_map_for_ui(nil), do: %{}
+  def list_to_map_for_ui([]), do: %{}
 
-  defp list_to_map_for_ui(list) when is_list(list) do
+  def list_to_map_for_ui(list) when is_list(list) do
     list
     |> Enum.with_index()
     |> Enum.into(%{}, fn {item, idx} -> {"item_#{idx}", item} end)
   end
 
-  defp list_to_map_for_ui(map) when is_map(map), do: map
+  def list_to_map_for_ui(map) when is_map(map), do: map
 
   # The parameters of the pipeline's path template, for the From pickers'
   # `path` kind (`LocationPicker.hints/2`), in the form `NameHints` gives
@@ -865,8 +871,10 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
     end
   end
 
-  # A change to the tree: the save's errors were about the tree as it was.
-  defp put_sections(socket, sections) do
+  @doc """
+  A change to the tree: the save's errors were about the tree as it was.
+  """
+  def put_sections(socket, sections) do
     socket
     |> assign(:sections, sections)
     |> assign(:step_errors, %{})
@@ -956,11 +964,13 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
     end
   end
 
-  # The editor is read-only for a member who may not write pipelines (the
-  # page's `read_only`, kept as `read_only_access`) and while it watches
-  # someone else edit. The page, whose Update buttons sit outside the
-  # component, hears when watching starts or ends.
-  defp put_read_only(socket) do
+  @doc """
+  The editor is read-only for a member who may not write pipelines (the
+  page's `read_only`, kept as `read_only_access`) and while it watches
+  someone else edit. The page, whose Update buttons sit outside the
+  component, hears when watching starts or ends.
+  """
+  def put_read_only(socket) do
     watching? = not is_nil(socket.assigns[:editing_watching])
 
     if socket.assigns[:editing_watching_told] != watching?,
@@ -980,15 +990,17 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
 
   defp tell_new_draft(socket, _key), do: socket
 
-  # The session this editor is in, for the page: a live component has no
-  # unmount, so the page leaves it once it shows another editor or none
-  # (`Live.Shared.ModalEditorNav.release_session/2`).
-  defp tell_session(%{assigns: %{editing: %{pid: pid, client_id: client_id}}} = socket) do
+  @doc """
+  The session this editor is in, for the page: a live component has no
+  unmount, so the page leaves it once it shows another editor or none
+  (`Live.Shared.ModalEditorNav.release_session/2`).
+  """
+  def tell_session(%{assigns: %{editing: %{pid: pid, client_id: client_id}}} = socket) do
     send(self(), {:pipeline_editor_session, socket.assigns.id, pid, client_id})
     socket
   end
 
-  defp tell_session(socket), do: socket
+  def tell_session(socket), do: socket
 
   # Whether the draft has unsaved changes. The page, whose Close sits
   # outside the component and asks first while it has, hears when it
@@ -1015,7 +1027,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
 
   defp seed(_given), do: %{}
 
-  defp assign_snapshot_state(socket, snapshot) do
+  @doc "An editing session's snapshot on the socket: whether the draft diverged, whether it is dirty, its clients and activity, any open confirmation cleared."
+  def assign_snapshot_state(socket, snapshot) do
     socket
     |> assign(:editing_diverged, snapshot.diverged)
     |> assign(:editing_confirm, nil)
@@ -1041,10 +1054,12 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
     assign(socket, :editing_can_start, can?)
   end
 
-  # The editor's state from the session's document: the tree (keeping the
-  # keys and folding of what it already showed), the match conditions,
-  # labels, form fields and linked exchange.
-  defp show_document(socket, doc) do
+  @doc """
+  The editor's state from the session's document: the tree (keeping the
+  keys and folding of what it already showed), the match conditions,
+  labels, form fields and linked exchange.
+  """
+  def show_document(socket, doc) do
     current = socket.assigns.pipeline
 
     meta =
@@ -1108,8 +1123,10 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
     if Map.has_key?(shown, key), do: EditorTree.new_key("cond_"), else: key
   end
 
-  # Sends the editor's changes to the session.
-  defp sync_session(%{assigns: %{editing: %{} = editing, read_only: false}} = socket) do
+  @doc """
+  Sends the editor's changes to the session.
+  """
+  def sync_session(%{assigns: %{editing: %{} = editing, read_only: false}} = socket) do
     {sections, conditions} =
       EditorSync.assign_ids(
         socket.assigns.sections,
@@ -1171,7 +1188,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
     end
   end
 
-  defp sync_session(socket), do: socket
+  def sync_session(socket), do: socket
 
   # Sends the operations in order. A refusal of one operation (a node
   # already gone) does not stop the others; any other refusal does, and
@@ -1265,12 +1282,14 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
 
   defp follow_rename(socket, _renames), do: socket
 
-  # A change the session would refuse (a taken or malformed step id, a
-  # plugin moved where it may not run) stays on the page, with the reason
-  # on its node, until it is put right.
-  defp show_refusals(socket, []), do: socket
+  @doc """
+  A change the session would refuse (a taken or malformed step id, a
+  plugin moved where it may not run) stays on the page, with the reason
+  on its node, until it is put right.
+  """
+  def show_refusals(socket, []), do: socket
 
-  defp show_refusals(socket, refused) do
+  def show_refusals(socket, refused) do
     keys =
       socket.assigns.sections
       |> EditorTree.walk()
@@ -1583,16 +1602,18 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   defp node_parts(%{kind: :try, catches: catches}), do: catches
   defp node_parts(_step), do: []
 
-  # ── where this client is ────────────────────────────────────────────────
-  #
-  # The `EditingFocus` hook reports the node this client is in, and the
-  # field in it (or none); the session shows it to the others. Nothing is
-  # held: the others' fields stay enabled and the last change wins.
+  @doc """
+  ── where this client is ────────────────────────────────────────────────
 
-  defp move_focus(%{assigns: %{editing: nil}} = socket, _node, _field),
+  The `EditingFocus` hook reports the node this client is in, and the
+  field in it (or none); the session shows it to the others. Nothing is
+  held: the others' fields stay enabled and the last change wins.
+  """
+
+  def move_focus(%{assigns: %{editing: nil}} = socket, _node, _field),
     do: assign(socket, :editing_focus, nil)
 
-  defp move_focus(socket, node, field) do
+  def move_focus(socket, node, field) do
     %{editing: editing, editing_focus: old} = socket.assigns
     new = if node, do: {node, field}
 
@@ -1604,144 +1625,14 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
     end
   end
 
-  defp session_call(fun) do
-    fun.()
-  catch
-    :exit, reason ->
-      Logger.error("PipelinesLive.Editor: the editing session did not answer: #{inspect(reason)}")
-      {:error, {:session_down, reason}}
-  end
-
-  defp field_param(field) when is_binary(field) and field != "", do: field
-  defp field_param(_field), do: nil
-
-  # An `editing_cursor` event's kind and position, with only the keys the
-  # session protocol names: a pointer's `rx`/`ry` clamped to 0..1, a
-  # caret's `offset` (and `input`, the text input's index in its field) a
-  # non-negative integer. nil is no pointer or caret.
-  @cursor_name_max 200
-
-  defp cursor_params(%{"kind" => kind} = params) when kind in ["pointer", "caret"] do
-    kind = String.to_existing_atom(kind)
-
-    case cursor_position(kind, Map.get(params, "position")) do
-      {:ok, position} -> {:ok, kind, position}
-      :error -> {:error, "bad #{kind} position"}
-    end
-  end
-
-  defp cursor_params(_params), do: {:error, "bad kind"}
-
-  defp cursor_position(_kind, nil), do: {:ok, nil}
-
-  defp cursor_position(:pointer, %{"node" => node, "rx" => rx, "ry" => ry} = position)
-       when is_number(rx) and is_number(ry) do
-    with {:ok, node, field} <- cursor_place(node, Map.get(position, "field")) do
-      {:ok, %{"node" => node, "field" => field, "rx" => unit(rx), "ry" => unit(ry)}}
-    end
-  end
-
-  defp cursor_position(:caret, %{"node" => node, "offset" => offset} = position)
-       when is_integer(offset) and offset >= 0 do
-    input = Map.get(position, "input", 0)
-
-    with true <- is_integer(input) and input >= 0,
-         {:ok, node, field} <- cursor_place(node, Map.get(position, "field")) do
-      {:ok, %{"node" => node, "field" => field, "offset" => offset, "input" => input}}
-    else
-      _bad -> :error
-    end
-  end
-
-  defp cursor_position(_kind, _position), do: :error
-
-  defp cursor_place(node, field)
-       when is_binary(node) and node != "" and byte_size(node) <= @cursor_name_max and
-              (is_nil(field) or (is_binary(field) and byte_size(field) <= @cursor_name_max)),
-       do: {:ok, node, field_param(field)}
-
-  defp cursor_place(_node, _field), do: :error
-
-  defp unit(value), do: value |> max(0) |> min(1) |> Kernel.*(1.0)
-
-  # Save, through the session: the editor's last changes first (a field
-  # typed just before Save), then the session stores the working copy.
-  defp session_save(socket, close?) do
-    socket = sync_session(socket)
-
-    if socket.assigns.editing_refused == [] do
-      commit(socket, close?)
-    else
-      # A change the session refused (a malformed or taken step id) is
-      # still on the page: saving now would store something else than
-      # what the page shows.
-      Logger.warning(
-        "PipelinesLive.Editor: save refused, the editor holds changes the session refused: " <>
-          inspect(socket.assigns.editing_refused)
-      )
-
-      {:noreply,
-       socket
-       |> assign(:step_errors, refusal_errors(socket))
-       |> assign(:form_error, "The pipeline was not saved: a step needs attention.")}
-    end
-  end
-
-  defp refusal_errors(socket) do
-    socket
-    |> assign(:step_errors, %{})
-    |> show_refusals(socket.assigns.editing_refused)
-    |> Map.get(:assigns)
-    |> Map.fetch!(:step_errors)
-  end
-
-  defp commit(socket, close?) do
-    editing = socket.assigns.editing
-
-    case Session.commit(editing.pid, editing.client_id, close: close?) do
-      {:ok, %{created: true, pipeline_id: id} = info} ->
-        created(socket, id, close?, save_warnings(info))
-        {:noreply, assign(socket, :editing, nil)}
-
-      {:ok, %{pipeline_id: id} = info} ->
-        saved(socket, id, close?, save_warnings(info))
-
-      {:error, {:base_moved, info}} ->
-        {:noreply,
-         socket
-         |> assign(:editing_diverged, info)
-         |> assign(:editing_confirm, nil)
-         |> assign(:form_error, nil)}
-
-      {:error, access} when access in [:denied, :unknown] ->
-        {:noreply, refuse_write(socket, "save", access)}
-
-      {:error, error} ->
-        if editing.key |> elem(2) |> String.starts_with?("new:"),
-          do: Logger.error("Failed to create pipeline: #{inspect(error)}"),
-          else: Logger.error("Failed to update pipeline: #{inspect(error)}")
-
-        {:noreply, assign_save_error(socket, error)}
-    end
-  catch
-    :exit, reason ->
-      Logger.error(
-        "PipelinesLive.Editor: the editing session did not answer Save: #{inspect(reason)}"
-      )
-
-      {:noreply, assign(socket, :form_error, "The pipeline was not saved: try again.")}
-  end
-
-  # The warnings a save returned (`Session.commit/3`: the record's
-  # `ValidateDeclarations` warnings), for the page to show.
-  defp save_warnings(info), do: Map.get(info, :warnings, [])
-
-  # Created: a new pipeline's session ends with its create. Kept open, the
-  # page opens the editor again on the stored pipeline (its own session);
-  # unread back, it closes as on Save and close. Either way the page shows
-  # the save's `warnings` (`{:pipeline_saved, action, warnings}`): the
-  # editor component that holds them now is replaced by the edit route's.
-  defp created(socket, id, close?, warnings) do
+  @doc """
+  Created: a new pipeline's session ends with its create. Kept open, the
+  page opens the editor again on the stored pipeline (its own session);
+  unread back, it closes as on Save and close. Either way the page shows
+  the save's `warnings` (`{:pipeline_saved, action, warnings}`): the
+  editor component that holds them now is replaced by the edit route's.
+  """
+  def created(socket, id, close?, warnings) do
     case Ash.get(ReactiveProxy.Pipelines.Pipeline, id, actor: socket.assigns.current_user) do
       {:ok, pipeline} ->
         keep_unsaved_outputs(socket, pipeline)
@@ -1760,50 +1651,23 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
     end
   end
 
-  # Saved and staying open (D1): the page shows the stored pipeline as the
-  # one the editor opened on, so a re-render keeps the editor as it is. The
-  # page shows the save's `warnings` above the Save bar (kept open) or as a
-  # notification (closed).
-  defp saved(socket, id, close?, warnings) do
-    case Ash.get(ReactiveProxy.Pipelines.Pipeline, id, actor: socket.assigns.current_user) do
-      {:ok, pipeline} ->
-        send(
-          self(),
-          {:pipeline_saved, if(close?, do: :updated, else: {:kept_open, pipeline}), warnings}
-        )
-
-        {:noreply,
-         socket
-         |> assign(:given_pipeline, pipeline)
-         |> assign(:step_outputs, read_step_outputs(pipeline, socket.assigns, socket))
-         |> assign(:step_errors, %{})
-         |> assign(:form_error, nil)
-         |> assign(:editing_diverged, nil)
-         |> assign(:editing_confirm, nil)}
-
-      {:error, error} ->
-        Logger.error(
-          "PipelinesLive.Editor: saved pipeline #{id} could not be read back: #{inspect(error)}"
-        )
-
-        send(self(), {:pipeline_saved, :updated, warnings})
-        {:noreply, socket}
-    end
-  end
-
-  # The last save's warnings, shown by the page above the Save bar, go
-  # with a failed save, a discarded draft and *Take theirs*: what they
-  # warned about is no longer what the editor holds.
-  defp clear_save_warnings(socket) do
+  @doc """
+  The last save's warnings, shown by the page above the Save bar, go
+  with a failed save, a discarded draft and *Take theirs*: what they
+  warned about is no longer what the editor holds.
+  """
+  def clear_save_warnings(socket) do
     send(self(), :pipeline_editor_save_warnings_cleared)
     socket
   end
 
-  # The tenant variables the sections and the match conditions reference
-  # that the tenant does not define (`TenantVars.warnings/3`). Recomputed
-  # only where the sections or the match conditions change; a save does
-  # not refuse them, so they are a note, not an error.
-  defp assign_variable_warnings(socket) do
+  @doc """
+  The tenant variables the sections and the match conditions reference
+  that the tenant does not define (`TenantVars.warnings/3`). Recomputed
+  only where the sections or the match conditions change; a save does
+  not refuse them, so they are a note, not an error.
+  """
+  def assign_variable_warnings(socket) do
     %{sections: sections, pipeline: pipeline} = socket.assigns
 
     warnings =
@@ -1816,9 +1680,11 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
     assign(socket, :variable_warnings, warnings)
   end
 
-  # The pipeline's stored sections and On error, for the step ids save gives
-  # and the exemptions of stored steps.
-  defp previous_sections(socket_or_assigns) do
+  @doc """
+  The pipeline's stored sections and On error, for the step ids save gives
+  and the exemptions of stored steps.
+  """
+  def previous_sections(socket_or_assigns) do
     pipeline = Map.get(socket_or_assigns, :given_pipeline) || %{}
     Map.new(Flow.keys(), &{Atom.to_string(&1), Flow.get(pipeline, &1)})
   end
@@ -1932,7 +1798,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
     end
   end
 
-  defp fetch_last_match(socket) do
+  @doc "The pipeline's last match (`LastMatch.fetch/3`), read for the viewer."
+  def fetch_last_match(socket) do
     %{pipeline: pipeline, current_user: user, tenant_id: tenant_id} = socket.assigns
     LastMatch.fetch(pipeline.id, user, tenant_id)
   end
@@ -1985,8 +1852,9 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
     end
   end
 
-  defp opened_exchange_id(%{opened_exchange: {:ok, id}}), do: id
-  defp opened_exchange_id(_assigns), do: nil
+  @doc "The exchange the editor was opened from, once it was checked readable; nil otherwise."
+  def opened_exchange_id(%{opened_exchange: {:ok, id}}), do: id
+  def opened_exchange_id(_assigns), do: nil
 
   # What the preview selector offers, in order: the exchange the editor was
   # opened from (unless it is the linked one), the linked exchange, then
@@ -2051,11 +1919,13 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
     Enum.find(offered, &(&1.kind == kind)) || List.first(offered)
   end
 
-  # Settles which exchange the preview runs against. The exchange is read
-  # once per editor session (`:preview_exchange`, nil until the first run
-  # reads it) and kept; it is read again only for another exchange or on
-  # Refresh.
-  defp assign_preview_target(socket) do
+  @doc """
+  Settles which exchange the preview runs against. The exchange is read
+  once per editor session (`:preview_exchange`, nil until the first run
+  reads it) and kept; it is read again only for another exchange or on
+  Refresh.
+  """
+  def assign_preview_target(socket) do
     options = preview_options(socket.assigns)
     chosen = chosen_option(options, socket.assigns.preview_choice)
     exchange_id = chosen && chosen.exchange_id
@@ -2102,15 +1972,17 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
 
   defp json_paths(_state), do: @no_json_paths
 
-  # The step editors' JSON paths: the preview exchange's, the response's
-  # taken from a call from the preview when the pipeline keeps one, since
-  # the response side runs on that body (a recording cut short has none).
-  # While sampling, the response's paths come from the sample, as the
-  # steps see it in the preview.
-  # The response's paths are kept with the key they were computed under
-  # (`response_paths_key/1`): reading a kept body's file and decoding a
-  # large body twice is work worth doing once per call, not per change.
-  defp assign_json_paths(socket) do
+  @doc """
+  The step editors' JSON paths: the preview exchange's, the response's
+  taken from a call from the preview when the pipeline keeps one, since
+  the response side runs on that body (a recording cut short has none).
+  While sampling, the response's paths come from the sample, as the
+  steps see it in the preview.
+  The response's paths are kept with the key they were computed under
+  (`response_paths_key/1`): reading a kept body's file and decoding a
+  large body twice is work worth doing once per call, not per change.
+  """
+  def assign_json_paths(socket) do
     exchange_state = Map.get(socket.assigns, :preview_exchange)
     key = response_paths_key(socket)
 
@@ -2202,14 +2074,16 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
     end
   end
 
-  # The Script starter for the step `key`: the shape of its side's body as
-  # the enabled steps the walk visits before it leave it, run on the
-  # preview exchange with the preview's own body phase
-  # (`Pipelines.Preview.step_input/4`), or `return req.body` / `return
-  # res.body` when that body is not JSON. Key names only, never values: the
-  # body itself goes nowhere else. `{:ok, %{source, mode}}`
-  # (`Starter.starter/2`) or `{:none, why}`.
-  defp step_input_starter(socket, sections, key, mode \\ :full_body) do
+  @doc """
+  The Script starter for the step `key`: the shape of its side's body as
+  the enabled steps the walk visits before it leave it, run on the
+  preview exchange with the preview's own body phase
+  (`Pipelines.Preview.step_input/4`), or `return req.body` / `return
+  res.body` when that body is not JSON. Key names only, never values: the
+  body itself goes nowhere else. `{:ok, %{source, mode}}`
+  (`Starter.starter/2`) or `{:none, why}`.
+  """
+  def step_input_starter(socket, sections, key, mode \\ :full_body) do
     side = side_atom(EditorTree.side_of(sections, key))
 
     case step_input_pipeline(socket, sections, key) do
@@ -2228,25 +2102,12 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
     end
   end
 
-  # The content type a new step's field starts with: the one the step
-  # would see at its place on `side` of the preview exchange, as the
-  # enabled steps before it leave it (`Pipelines.Preview.step_content_type/4`).
-  # nil without an exchange or a content type.
-  defp step_content_type(socket, sections, key, side) do
-    case step_input_pipeline(socket, sections, key) do
-      {:ok, pipeline, exchange} ->
-        Pipelines.Preview.step_content_type(pipeline, exchange, side)
-
-      {:none, why} ->
-        Logger.info("PipelinesLive.Editor: no content type for step #{key}: #{why}")
-        nil
-    end
-  end
-
-  # The pipeline a step's input is run on: the editor's, cut to the
-  # enabled steps the walk visits before the step `key`, with the preview
-  # exchange. `{:none, why}` without an exchange.
-  defp step_input_pipeline(socket, sections, key) do
+  @doc """
+  The pipeline a step's input is run on: the editor's, cut to the
+  enabled steps the walk visits before the step `key`, with the preview
+  exchange. `{:none, why}` without an exchange.
+  """
+  def step_input_pipeline(socket, sections, key) do
     case socket.assigns.preview_exchange do
       {:ok, exchange} ->
         section = EditorTree.section_of(sections, key)
@@ -2301,10 +2162,12 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   defp side("answer"), do: Runner.side_direction(:request, true)
   defp side(_request_or_on_error), do: Runner.side_direction(:request, false)
 
-  # The message a step on `side` works on: an `answer` step runs on the
-  # request (the Implementation makes the response before any upstream).
-  defp side_atom("response"), do: :response
-  defp side_atom(_request_answer_or_on_error), do: :request
+  @doc """
+  The message a step on `side` works on: an `answer` step runs on the
+  request (the Implementation makes the response before any upstream).
+  """
+  def side_atom("response"), do: :response
+  def side_atom(_request_answer_or_on_error), do: :request
 
   @doc """
   The side `Plugins.allowed_in?/2` takes for a step on `side`.
@@ -2358,71 +2221,6 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
       )
 
       []
-  end
-
-  # The settings a step added from a picker starts with. A Script starts
-  # with a script that returns its side's body as it is; the starter of its
-  # input replaces it when there is one.
-  defp initial_settings("request", _section, granted),
-    do: RequestEditor.initial_settings(granted)
-
-  defp initial_settings(id, section, _granted), do: initial_settings(id, section)
-
-  defp initial_settings("rewrite", _section), do: %{"rewrites" => []}
-  defp initial_settings("transform", _section), do: %{"actions" => []}
-  defp initial_settings("map", _section), do: %{"fields" => []}
-
-  defp initial_settings("script", section) do
-    %{
-      "language" => "lua",
-      "mode" => "full_body",
-      "source" => Starter.default_source(side_atom(section))
-    }
-  end
-
-  defp initial_settings("respond", _section), do: %{"status" => 200}
-  defp initial_settings("return", _section), do: %{"value" => ""}
-  defp initial_settings("validate", _section), do: %{"schema" => %{"type" => "object"}}
-
-  # A Store step starts as a get that works as it stands: a missing key
-  # gives the empty default instead of failing the request.
-  defp initial_settings("store", _section),
-    do: %{"operation" => "get", "store" => "default", "key" => "${path}", "default" => ""}
-
-  defp initial_settings(_id, _section), do: %{}
-
-  # A new pipeline's sections follow its host pattern while they are still
-  # the default for the host before (`Flow.default_sections/1`):
-  # `[Upstream]` on the forward proxy, `[Continue]` on a reverse site with
-  # an upstream, an empty Implementation on an answer-only one
-  # (`SiteUpstream.site/3`). Sections the user edited, or a saved
-  # pipeline's, stay as they are. A pivot the user chose counts as edited
-  # even though it is another host's default: a Continue put in place of the
-  # forward proxy's Upstream is kept when the host is typed after it, not
-  # swapped back. The site is kept either way, for the mode control's
-  # Upstream.
-  defp follow_host_default(socket, previous, changeset) do
-    host = Ecto.Changeset.get_field(changeset, :host_pattern)
-
-    if host == Ecto.Changeset.get_field(previous, :host_pattern) do
-      socket
-    else
-      previous_site = socket.assigns.site
-      site = SiteUpstream.site(socket.assigns.tenant_id, host)
-      socket = assign(socket, :site, site)
-      stored = stored_sections(socket.assigns.sections)
-
-      if is_nil(socket.assigns.pipeline.id) and Flow.default?(stored) and
-           stored == Flow.default_sections(previous_site) do
-        defaults = Flow.default_sections(site)
-
-        if defaults == stored,
-          do: socket,
-          else: put_sections(socket, EditorTree.from_pipeline(defaults))
-      else
-        socket
-      end
-    end
   end
 
   # Where the pipeline's requests come in, for the mode control
@@ -2490,1374 +2288,11 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
     end
   end
 
-  # Where this client is: the field (or node) with the focus.
-  # The page's user has seen what an agent changed there
-  # (`EditingFeedback.collab/6`): the mark goes until a newer change. The
-  # keys come joined by "|" from the mark's Seen, as a list from the
-  # EditingFocus hook (the ones this browser saw on an earlier visit).
-  defp editor_event("editing_mark_seen", %{"keys" => keys}, socket) when is_binary(keys),
-    do: {:noreply, EditingFeedback.seen(socket, String.split(keys, "|", trim: true))}
-
-  defp editor_event("editing_mark_seen", %{"keys" => keys}, socket) when is_list(keys),
-    do: {:noreply, EditingFeedback.seen(socket, keys)}
-
-  defp editor_event("editing_mark_seen", params, socket) do
-    Logger.warning("Editor ignored a malformed editing_mark_seen: #{inspect(params)}")
-    {:noreply, socket}
-  end
-
-  # A mark's before and after, open or closed (one at a time).
-  defp editor_event("editing_mark_open", %{"key" => key}, socket) when is_binary(key) do
-    open = if socket.assigns[:editing_mark_open] == key, do: nil, else: key
-    {:noreply, assign(socket, :editing_mark_open, open)}
-  end
-
-  defp editor_event("editing_focus", %{"node" => node} = params, socket) when is_binary(node),
-    do: {:noreply, move_focus(socket, node, field_param(params["field"]))}
-
-  defp editor_event("editing_focus", params, socket) do
-    Logger.warning("PipelinesLive.Editor ignored editing_focus: #{inspect(params)}")
-    {:noreply, socket}
-  end
-
-  defp editor_event("editing_blur", _params, socket), do: {:noreply, move_focus(socket, nil, nil)}
-
-  # This client's mouse pointer or text caret, for the others to see.
-  defp editor_event("editing_cursor", params, socket) do
-    with %{editing: %{pid: pid, client_id: client_id}} <- socket.assigns,
-         {:ok, kind, position} <- cursor_params(params) do
-      Session.cursor(pid, client_id, kind, position)
-    else
-      {:error, reason} ->
-        Logger.warning(
-          "PipelinesLive.Editor ignored editing_cursor (#{reason}): #{inspect(params, limit: 20)}"
-        )
-
-      # Not in a session (it could not be joined): nobody to tell.
-      _no_session ->
-        :ok
-    end
-
-    {:noreply, socket}
-  end
-
-  # *Start editing*, once nobody else edits: the watcher joins as an
-  # editor, then leaves as a watcher.
-  defp editor_event(
-         "editing_start_editing",
-         _params,
-         %{assigns: %{editing: %{} = editing, editing_watching: [_ | _], read_only_access: false}} =
-           socket
-       ) do
-    user = socket.assigns.current_user
-
-    case session_call(fn -> Session.join(editing.pid, user, mode: :edit) end) do
-      {:ok, client_id, snapshot} ->
-        session_call(fn -> Session.leave(editing.pid, editing.client_id) end)
-
-        {:noreply,
-         socket
-         |> assign(:editing, %{
-           editing
-           | client_id: client_id,
-             doc: snapshot.document,
-             rev: snapshot.rev
-         })
-         |> assign(:editing_watching, nil)
-         |> assign(:editing_focus, nil)
-         |> put_read_only()
-         |> assign_snapshot_state(snapshot)
-         |> show_document(snapshot.document)
-         |> tell_session()}
-
-      {:error, {:editor_cap, names}} ->
-        Logger.warning(
-          "PipelinesLive.Editor: start editing refused, #{Enum.join(names, ", ")} edits"
-        )
-
-        {:noreply,
-         socket
-         |> assign(:editing_watching, names)
-         |> assign(:editing_can_start, false)}
-
-      {:error, reason} ->
-        Logger.warning("PipelinesLive.Editor: start editing refused: #{inspect(reason)}")
-        {:noreply, socket}
-    end
-  end
-
-  defp editor_event("editing_start_editing", _params, socket) do
-    Logger.warning("PipelinesLive.Editor ignored editing_start_editing: not watching")
-    {:noreply, socket}
-  end
-
-  # The first click on *Take theirs* or *Overwrite* only asks: the
-  # callout's button row turns into a sentence and a Yes/Cancel pair. An
-  # in-page question, not `data-confirm`: a browser that suppresses
-  # dialogs answers `window.confirm` with false at once, and every click
-  # would be cancelled.
-  defp editor_event("editing_confirm_resolve", %{"choice" => choice}, socket)
-       when choice in ["take_theirs", "overwrite"] do
-    {:noreply, assign(socket, :editing_confirm, String.to_existing_atom(choice))}
-  end
-
-  defp editor_event("editing_confirm_resolve", %{"choice" => "cancel"}, socket),
-    do: {:noreply, assign(socket, :editing_confirm, nil)}
-
-  defp editor_event("editing_confirm_resolve", params, socket) do
-    Logger.warning("PipelinesLive.Editor ignored editing_confirm_resolve: #{inspect(params)}")
-    {:noreply, socket}
-  end
-
-  # *Discard draft*: the first click asks on the draft note's own line,
-  # in the page (not `data-confirm`, which a browser that suppresses
-  # dialogs cancels at once).
-  defp editor_event("editing_discard_ask", _params, socket),
-    do: {:noreply, assign(socket, :editing_discard_confirm, true)}
-
-  defp editor_event("editing_discard_cancel", _params, socket),
-    do: {:noreply, assign(socket, :editing_discard_confirm, false)}
-
-  # A saved pipeline's draft goes back to the stored pipeline: every client
-  # gets `{:resync, snapshot}`, this one too. A new pipeline's draft is
-  # deleted and its session stops: the editor closes. *Discard and close*,
-  # in the page's close warning (which is its confirmation), discards the
-  # same way and closes either way.
-  defp editor_event(event, _params, %{assigns: %{editing: %{} = editing}} = socket)
-       when event in ["editing_discard", "editing_discard_close"] do
-    new? = editing.key |> elem(2) |> String.starts_with?("new:")
-    close? = event == "editing_discard_close"
-    socket = assign(socket, :editing_discard_confirm, false)
-
-    case session_call(fn -> Session.discard(editing.pid, editing.client_id) end) do
-      :ok when close? ->
-        send(self(), {:pipeline_draft_discarded, "Unsaved changes discarded"})
-        {:noreply, assign(socket, :editing, nil)}
-
-      :ok when new? ->
-        send(self(), {:pipeline_draft_discarded, "Draft discarded"})
-        {:noreply, assign(socket, :editing, nil)}
-
-      :ok ->
-        {:noreply,
-         socket
-         |> assign(:step_errors, %{})
-         |> assign(:form_error, nil)
-         |> clear_save_warnings()
-         |> NotificationHelpers.notify_info("Unsaved changes discarded")}
-
-      {:error, access} when access in [:denied, :unknown] ->
-        {:noreply, refuse_write(socket, event, access)}
-
-      {:error, reason} ->
-        Logger.error("PipelinesLive.Editor: discarding the draft failed: #{inspect(reason)}")
-
-        {:noreply,
-         socket
-         |> assign(:form_error, "The draft was not discarded: try again.")
-         |> NotificationHelpers.notify_error("The draft was not discarded")}
-    end
-  end
-
-  defp editor_event(event, _params, socket)
-       when event in ["editing_discard", "editing_discard_close"] do
-    Logger.warning("PipelinesLive.Editor ignored #{event}: not in an editing session")
-    {:noreply, socket}
-  end
-
-  # The stored pipeline changed outside the session: *Take theirs* drops
-  # the unsaved edits for it, *Overwrite* saves them over it.
-  defp editor_event(
-         "editing_take_theirs",
-         _params,
-         %{assigns: %{editing: %{} = editing}} = socket
-       ) do
-    case Session.resolve_divergence(editing.pid, editing.client_id, :take_theirs) do
-      {:ok, snapshot} ->
-        {:noreply,
-         socket
-         |> assign(:editing, %{editing | doc: snapshot.document, rev: snapshot.rev})
-         |> assign_snapshot_state(snapshot)
-         |> show_document(snapshot.document)
-         |> assign(:step_errors, %{})
-         |> clear_save_warnings()
-         |> refresh_preview()}
-
-      {:error, reason} ->
-        Logger.error("PipelinesLive.Editor: take theirs failed: #{inspect(reason)}")
-
-        {:noreply,
-         assign(socket, :form_error, "The stored pipeline could not be loaded: try again.")}
-    end
-  end
-
-  defp editor_event("editing_overwrite", _params, %{assigns: %{editing: %{} = editing}} = socket) do
-    socket = sync_session(socket)
-
-    case Session.resolve_divergence(editing.pid, editing.client_id, :overwrite) do
-      {:ok, %{pipeline_id: id} = info} ->
-        saved(socket, id, false, save_warnings(info))
-
-      {:error, %Ash.Error.Invalid{} = error} ->
-        Logger.error("Failed to save pipeline over the stored one: #{inspect(error)}")
-        {:noreply, assign_save_error(socket, error)}
-
-      {:error, reason} ->
-        Logger.error("PipelinesLive.Editor: overwrite failed: #{inspect(reason)}")
-        {:noreply, assign(socket, :form_error, "The pipeline was not saved: #{inspect(reason)}")}
-    end
-  end
-
-  defp editor_event("update_new_label", %{"field" => "key", "value" => value}, socket) do
-    {:noreply, assign(socket, :new_label_key, value)}
-  end
-
-  defp editor_event("update_new_label", %{"field" => "value", "value" => value}, socket) do
-    {:noreply, assign(socket, :new_label_value, value)}
-  end
-
-  defp editor_event("add_label", params, socket) do
-    # Accept both the phx-click path (values tracked in assigns via
-    # update_new_label) and a legacy form-submit payload, if any.
-    key = params["key"] || socket.assigns.new_label_key || ""
-    value = params["value"] || socket.assigns.new_label_value || ""
-    trimmed_key = String.trim(key)
-
-    if trimmed_key == "" do
-      {:noreply, socket}
-    else
-      pipeline = socket.assigns.pipeline
-      updated_labels = Map.put(pipeline.labels || %{}, trimmed_key, value)
-      updated_pipeline = Map.put(pipeline, :labels, updated_labels)
-
-      {:noreply,
-       socket
-       |> assign(:pipeline, updated_pipeline)
-       |> assign(:new_label_key, "")
-       |> assign(:new_label_value, "")}
-    end
-  end
-
-  defp editor_event("remove_label", %{"key" => key}, socket) do
-    pipeline = socket.assigns.pipeline
-    updated_labels = Map.delete(pipeline.labels || %{}, key)
-    updated_pipeline = Map.put(pipeline, :labels, updated_labels)
-
-    {:noreply, assign(socket, :pipeline, updated_pipeline)}
-  end
-
-  # The suggested path label's chip. Not `update_label_value`: a clicked
-  # button sends its own (empty) `value`, which would replace a
-  # `phx-value-value`.
-  defp editor_event("add_path_label", %{"path" => path}, socket) do
-    editor_event("update_label_value", %{"key" => PathLabel.key(), "value" => path}, socket)
-  end
-
-  defp editor_event("update_label_value", %{"key" => key, "value" => value}, socket) do
-    pipeline = socket.assigns.pipeline
-    updated_labels = Map.put(pipeline.labels || %{}, key, value)
-    updated_pipeline = Map.put(pipeline, :labels, updated_labels)
-    {:noreply, assign(socket, :pipeline, updated_pipeline)}
-  end
-
-  # ── declared parameters (spec 059 FR-008) ──────────────────────────────
-
-  defp editor_event("add_parameter", _params, socket) do
-    rows = Map.get(socket.assigns.pipeline, :parameters) || []
-
-    if length(rows) >= Declarations.max() do
-      Logger.warning(
-        "PipelinesLive.Editor ignored add_parameter: #{Declarations.max()} declared already"
-      )
-
-      {:noreply, socket}
-    else
-      {:noreply, put_parameters(socket, rows ++ [new_parameter("")])}
-    end
-  end
-
-  defp editor_event("remove_parameter", %{"index" => index}, socket) do
-    rows = Map.get(socket.assigns.pipeline, :parameters) || []
-
-    case parameter_index(index, rows) do
-      {:ok, at} ->
-        {:noreply, put_parameters(socket, List.delete_at(rows, at))}
-
-      :error ->
-        Logger.warning("PipelinesLive.Editor ignored remove_parameter #{inspect(index)}")
-        {:noreply, socket}
-    end
-  end
-
-  # "Declare from the steps": every input the steps read and the
-  # declaration lacks, as an optional text parameter, to be completed.
-  defp editor_event("declare_parameters", _params, socket) do
-    sections = socket.assigns.sections
-    rows = Map.get(socket.assigns.pipeline, :parameters) || []
-
-    # On a wrapper, a name read only once the pipelines inside have
-    # answered is one they fill: an inner parameter.
-    wrapper =
-      if continue?(sections),
-        do: sections |> stored_sections() |> CallInputs.read_after_continue_only(),
-        else: []
-
-    added =
-      for name <- undeclared_reads(sections, rows) do
-        if name in wrapper,
-          do: Map.put(new_parameter(name), "kind", "inner"),
-          else: new_parameter(name)
-      end
-
-    rows = Enum.take(rows ++ added, Declarations.max())
-    {:noreply, put_parameters(socket, rows)}
-  end
-
-  defp editor_event("parameter_change", %{"parameters" => submitted}, socket)
-       when is_map(submitted) do
-    pipeline = socket.assigns.pipeline
-    {:noreply, put_parameters(socket, put_submitted_parameters(pipeline, submitted).parameters)}
-  end
-
-  defp editor_event("parameter_change", params, socket) do
-    Logger.warning(
-      "PipelinesLive.Editor ignored a parameter change: #{inspect(Map.keys(params))}"
-    )
-
-    {:noreply, socket}
-  end
-
-  # ── declared context (spec 063 FR-020) ─────────────────────────────────
-
-  defp editor_event("add_context", _params, socket) do
-    rows = Map.get(socket.assigns.pipeline, :context) || []
-
-    if length(rows) >= ContextDeclarations.max() do
-      Logger.warning(
-        "PipelinesLive.Editor ignored add_context: #{ContextDeclarations.max()} declared already"
-      )
-
-      {:noreply, socket}
-    else
-      {:noreply, put_context(socket, rows ++ [new_context("")])}
-    end
-  end
-
-  defp editor_event("remove_context", %{"index" => index}, socket) do
-    rows = Map.get(socket.assigns.pipeline, :context) || []
-
-    case parameter_index(index, rows) do
-      {:ok, at} ->
-        {:noreply, put_context(socket, List.delete_at(rows, at))}
-
-      :error ->
-        Logger.warning("PipelinesLive.Editor ignored remove_context #{inspect(index)}")
-        {:noreply, socket}
-    end
-  end
-
-  defp editor_event("context_change", %{"context" => submitted}, socket)
-       when is_map(submitted) do
-    pipeline = socket.assigns.pipeline
-    {:noreply, put_context(socket, put_submitted_context(pipeline, submitted).context)}
-  end
-
-  defp editor_event("context_change", params, socket) do
-    Logger.warning("PipelinesLive.Editor ignored a context change: #{inspect(Map.keys(params))}")
-    {:noreply, socket}
-  end
-
-  defp editor_event("validate", %{"pipeline" => pipeline_params} = params, socket) do
-    # Merge the current conditions with params
-    pipeline = socket.assigns.pipeline
-
-    # Only the field the user changed, on top of the ones typed before: the
-    # form posts every field, and one another client changed while it had
-    # the focus here still holds the old text (`EditingPostedFields`).
-    typed =
-      socket.assigns.form_params
-      |> Map.merge(EditingPostedFields.take(pipeline_params, :change, target: params["_target"]))
-      |> Map.delete("conditions")
-
-    updated_params = Map.put(typed, "conditions", pipeline.conditions)
-
-    changeset =
-      pipeline
-      |> build_changeset(updated_params)
-      |> Map.put(:action, :validate)
-
-    # DON'T update the pipeline in the socket - this causes Ash to not see changes
-    # Only update the form to show validation errors. The typed params are
-    # kept so a condition or label edit rebuilds the form with them
-    # (`rebuild_form/2`) instead of the values the editor opened with.
-    #
-    # Of this form, the preview's result depends on the host pattern and the
-    # deadline (`preview_form_fields/1`; the name it also takes only labels
-    # the step contexts), so only a change to one of those re-runs it: a
-    # keystroke in Name, Description or Priority ran the whole pipeline
-    # against the exchange for a result that could not differ.
-    previous = socket.assigns.form.source
-
-    socket =
-      socket
-      |> assign(:form, to_form(changeset))
-      |> assign(:form_params, typed)
-      |> follow_host_default(previous, changeset)
-
-    socket =
-      if preview_form_fields(changeset) == preview_form_fields(previous),
-        do: socket,
-        else: refresh_preview(socket)
-
-    {:noreply, socket}
-  end
-
-  # Fallback for validate events that don't have pipeline params
-  # (e.g., when a condition dropdown changes)
-  defp editor_event("validate", _params, socket) do
-    {:noreply, socket}
-  end
-
-  # The host field's two choices. "Any host" stores `*`, which
-  # `HostPattern` reads as any host, and keeps what was typed so
-  # "Specific hosts" can put it back; the field never shows the `*`.
-  defp editor_event("set_host_mode", %{"mode" => mode}, socket) when mode in ["any", "pattern"] do
-    current = Ecto.Changeset.get_field(socket.assigns.form.source, :host_pattern)
-
-    {host_pattern, socket} =
-      case mode do
-        "any" ->
-          draft = if any_host_pattern?(current), do: nil, else: current
-          {"*", assign(socket, :host_pattern_draft, draft)}
-
-        "pattern" ->
-          draft =
-            if any_host_pattern?(current), do: socket.assigns[:host_pattern_draft], else: current
-
-          {draft || "", socket}
-      end
-
-    form_params = Map.put(socket.assigns.form_params, "host_pattern", host_pattern)
-    previous = socket.assigns.form.source
-
-    changeset =
-      socket.assigns.pipeline
-      |> build_changeset(form_params)
-      |> Map.put(:action, :validate)
-
-    {:noreply,
-     socket
-     |> assign(form: to_form(changeset), form_params: form_params)
-     |> follow_host_default(previous, changeset)
-     |> refresh_preview()}
-  end
-
-  defp editor_event("save", %{"pipeline" => pipeline_params} = params, socket) do
-    # The role is read again: the editor can have been open since before the
-    # user's role changed.
-    case PipelineWriteAccess.check(socket.assigns.current_user, socket.assigns.tenant_id) do
-      :granted ->
-        # A parameter typed just before Save may not have arrived as its
-        # own change yet; the submitted form carries it.
-        pipeline =
-          socket.assigns.pipeline
-          |> put_submitted_parameters(Map.get(params, "parameters"))
-          |> put_submitted_context(Map.get(params, "context"))
-
-        socket = assign(socket, :pipeline, pipeline)
-
-        # A step id, description or timeout typed just before Save may not
-        # have arrived as its own change yet; the submitted form carries it.
-        sections =
-          socket.assigns.sections
-          |> with_typed(:step_id, submitted(params, "step_id"))
-          |> with_typed(:description, submitted(params, "step_description"))
-          |> with_typed(:timeout_ms, submitted(params, "step_timeout"))
-          |> with_typed_parts(:errors, submitted(params, "catch_errors"))
-          |> with_typed_cache(submitted(params, "cache_field"))
-
-        stored =
-          sections
-          |> stored_sections()
-          |> EditorTree.with_ids(previous_sections(socket.assigns))
-
-        complete_params =
-          pipeline_params
-          |> Map.put("conditions", pipeline.conditions)
-          |> Map.put("sections", stored)
-          |> Map.put("labels", pipeline.labels || %{})
-          |> Map.put("parameters", stored_parameters(Map.get(pipeline, :parameters)))
-          |> Map.put("context", Map.get(pipeline, :context) || [])
-
-        socket = assign(socket, :sections, sections)
-
-        if socket.assigns.editing do
-          # The submitted form is the last word on its fields: one typed
-          # without a change event of its own is in it. Not on a field
-          # another client set after this page last changed it, unless it
-          # has the focus here (`EditingPostedFields`).
-          posted =
-            pipeline_params
-            |> Map.delete("conditions")
-            |> EditingPostedFields.take(:save,
-              stale: socket.assigns[:editing_stale],
-              focus: socket.assigns[:editing_focus]
-            )
-
-          form_params =
-            socket.assigns.form_params
-            |> Map.merge(posted)
-            |> Map.update("enabled", nil, &checkbox/1)
-            |> Map.update("continue", nil, &checkbox/1)
-            |> Map.reject(fn {_key, value} -> is_nil(value) end)
-
-          socket
-          |> assign(:form, to_form(build_changeset(pipeline, form_params)))
-          |> assign(:form_params, form_params)
-          |> session_save(Map.get(params, "close") == "true")
-        else
-          save_pipeline(socket, pipeline.id, complete_params)
-        end
-
-      access ->
-        {:noreply, refuse_write(socket, "save", access)}
-    end
-  end
-
-  # An "Add step..." picker, named after its list (`add_step[<list key>]`):
-  # a change event carries only the input's name and value. Only an
-  # installed plugin this installation may use is added: the picker offers
-  # no other, so anything else came from outside the page. Its last two
-  # entries, `container:choice`, `container:try` and `container:cache`,
-  # add a container.
-  defp editor_event(
-         "add_step",
-         %{"_target" => ["add_step", list_key], "add_step" => picked},
-         socket
-       )
-       when is_map(picked) do
-    case Map.get(picked, list_key) do
-      "container:" <> type when type in @container_types -> add_container(socket, list_key, type)
-      id when is_binary(id) and id != "" -> add_step(socket, list_key, id)
-      _none -> {:noreply, socket}
-    end
-  end
-
-  defp editor_event("add_step", params, socket) do
-    Logger.warning("PipelinesLive.Editor ignored add_step: #{inspect(params)}")
-    {:noreply, socket}
-  end
-
-  # A container at the end of the list `list`; the picker's container
-  # entries arrive as `add_step` above, this event stays for a caller that
-  # names the type outright.
-  defp editor_event("add_container", %{"type" => type, "list" => list_key}, socket)
-       when type in @container_types,
-       do: add_container(socket, list_key, type)
-
-  defp editor_event("add_container", params, socket) do
-    Logger.warning("PipelinesLive.Editor ignored add_container: #{inspect(params)}")
-    {:noreply, socket}
-  end
-
-  # A section folds to its header (its count in place of its list); adding
-  # a node to a folded section unfolds it, so the node is seen.
-  # The Changes panel's *Show diff* of one item.
-  defp editor_event("toggle_change_diff", %{"key" => key}, socket) when is_binary(key) do
-    open = socket.assigns.editing_change_open
-
-    open =
-      if MapSet.member?(open, key), do: MapSet.delete(open, key), else: MapSet.put(open, key)
-
-    {:noreply, assign(socket, :editing_change_open, open)}
-  end
-
-  defp editor_event("toggle_change_diff", params, socket) do
-    Logger.warning("PipelinesLive.Editor ignored toggle_change_diff: #{inspect(params)}")
-    {:noreply, socket}
-  end
-
-  # The Activity panel's *Show all* / *Show fewer*.
-  defp editor_event("toggle_activity_all", _params, socket),
-    do: {:noreply, update(socket, :editing_activity_all, &(not &1))}
-
-  defp editor_event("toggle_section_collapsed", %{"name" => name}, socket)
-       when name in ["before", "implementation", "after", "on_error"] do
-    collapsed = socket.assigns.collapsed_sections
-
-    collapsed =
-      if MapSet.member?(collapsed, name),
-        do: MapSet.delete(collapsed, name),
-        else: MapSet.put(collapsed, name)
-
-    {:noreply, assign(socket, :collapsed_sections, collapsed)}
-  end
-
-  defp editor_event("toggle_section_collapsed", params, socket) do
-    Logger.warning("PipelinesLive.Editor ignored toggle_section_collapsed: #{inspect(params)}")
-    {:noreply, socket}
-  end
-
-  # A node's Id, Description, On failure or Timeout field: the form's
-  # change, `_target` naming the field (`step_id[<key>]`, …). Kept as
-  # typed; save trims the id and description.
-  defp editor_event("set_step_id", params, socket),
-    do: set_node_field(socket, params, "step_id", :step_id)
-
-  defp editor_event("set_step_description", params, socket),
-    do: set_node_field(socket, params, "step_description", :description)
-
-  defp editor_event("set_step_timeout", params, socket),
-    do: set_node_field(socket, params, "step_timeout", :timeout_ms)
-
-  defp editor_event("set_step_on_error", %{"_target" => ["step_on_error", key]} = params, socket) do
-    case get_in(params, ["step_on_error", key]) do
-      policy when policy in ["fail", "continue"] ->
-        change_node(socket, key, "set_step_on_error", &Map.put(&1, :on_error, policy))
-
-      other ->
-        Logger.warning("PipelinesLive.Editor ignored an On failure of #{inspect(other)}")
-        {:noreply, socket}
-    end
-  end
-
-  defp editor_event("set_step_on_error", params, socket) do
-    Logger.warning("PipelinesLive.Editor ignored set_step_on_error: #{inspect(params)}")
-    {:noreply, socket}
-  end
-
-  # A node's Enabled switch, by the node's key (it stays with the node when
-  # it moves).
-  defp editor_event("toggle_step_enabled", %{"key" => key}, socket) do
-    change_node(socket, key, "toggle_step_enabled", fn node ->
-      Map.put(node, :enabled, Map.get(node, :enabled, true) == false)
-    end)
-  end
-
-  # Collapsing is the editor's own state, on the node (`:collapsed`), so it
-  # moves with the node; save never stores it.
-  defp editor_event("toggle_step_collapsed", %{"key" => key}, socket) do
-    case EditorTree.find(socket.assigns.sections, key) do
-      {:ok, _node, _list, _index} ->
-        sections =
-          EditorTree.update_node(socket.assigns.sections, key, fn node ->
-            Map.put(node, :collapsed, not Map.get(node, :collapsed, false))
-          end)
-
-        {:noreply, assign(socket, :sections, sections)}
-
-      :error ->
-        Logger.warning("PipelinesLive.Editor ignored toggle_step_collapsed #{inspect(key)}")
-        {:noreply, socket}
-    end
-  end
-
-  # Move up / move down, within the node's list.
-  defp editor_event("move_node", %{"key" => key, "direction" => direction}, socket) do
-    case EditorTree.shift(socket.assigns.sections, key, direction) do
-      {:ok, sections} ->
-        {:noreply, socket |> put_sections(sections) |> refresh_preview()}
-
-      :error ->
-        Logger.warning("PipelinesLive.Editor ignored move_node #{inspect(key)} #{direction}")
-        {:noreply, socket}
-    end
-  end
-
-  # A drop from the `SortableNodes` hook: the node `key` to `index` of the
-  # list `list`, which may be another list, at any depth.
-  defp editor_event("drop_node", %{"key" => key, "list" => list_key, "index" => index}, socket) do
-    with {at, ""} <- Integer.parse(to_string(index)),
-         {:ok, sections} <- EditorTree.move(socket.assigns.sections, key, list_key, at) do
-      {:noreply, socket |> put_sections(sections) |> refresh_preview()}
-    else
-      {:error, reason} ->
-        Logger.warning("PipelinesLive.Editor ignored drop_node #{inspect(key)}: #{reason}")
-        {:noreply, socket}
-
-      _not_a_number ->
-        Logger.warning("PipelinesLive.Editor ignored drop_node at #{inspect(index)}")
-        {:noreply, socket}
-    end
-  end
-
-  defp editor_event("remove_node", %{"key" => key}, socket) do
-    case EditorTree.find(socket.assigns.sections, key) do
-      {:ok, _node, _list, _index} ->
-        sections = EditorTree.remove(socket.assigns.sections, key)
-        {:noreply, socket |> put_sections(sections) |> refresh_preview()}
-
-      :error ->
-        Logger.warning("PipelinesLive.Editor ignored remove_node #{inspect(key)}")
-        {:noreply, socket}
-    end
-  end
-
-  # The Upstream card's "Cache its response": the pivot Upstream wrapped
-  # in a new cache, the response cache, where it stands (Implementation or
-  # the Try around it). The generic picker still refuses a container next
-  # to the pivot (`add_container/3`).
-  defp editor_event("cache_upstream", _params, socket) do
-    case EditorTree.cache_pivot_upstream(socket.assigns.sections) do
-      {:ok, sections, cache} ->
-        {:noreply,
-         socket
-         |> put_sections(sections)
-         |> unfold_section("implementation")
-         |> scroll_to_node(cache)
-         |> refresh_preview()}
-
-      :error ->
-        Logger.warning(
-          "PipelinesLive.Editor ignored cache_upstream: the pivot is not a bare Upstream step"
-        )
-
-        {:noreply, socket}
-    end
-  end
-
-  # The response cache's "Remove the cache": the bare Upstream again.
-  defp editor_event("uncache_upstream", %{"key" => key}, socket) do
-    case EditorTree.uncache_pivot_upstream(socket.assigns.sections, key) do
-      {:ok, sections, upstream} ->
-        {:noreply,
-         socket
-         |> put_sections(sections)
-         |> scroll_to_node(upstream)
-         |> refresh_preview()}
-
-      :error ->
-        Logger.warning(
-          "PipelinesLive.Editor ignored uncache_upstream #{inspect(key)}: not the response cache"
-        )
-
-        {:noreply, socket}
-    end
-  end
-
-  # A choice's branches and otherwise.
-  defp editor_event("add_branch", %{"key" => key}, socket) do
-    change_container(socket, key, :choice, "add_branch", fn choice ->
-      %{choice | branches: choice.branches ++ [EditorTree.new_branch(nil)]}
-    end)
-  end
-
-  # A branch's Id and Description fields (`branch_id[<branch key>]`,
-  # `branch_description[<branch key>]`), kept as typed; save trims them.
-  defp editor_event("set_branch_id", %{"_target" => ["branch_id", key]} = params, socket) do
-    set_branch_field(socket, key, get_in(params, ["branch_id", key]), :step_id, "set_branch_id")
-  end
-
-  defp editor_event(
-         "set_branch_description",
-         %{"_target" => ["branch_description", key]} = params,
-         socket
-       ) do
-    set_branch_field(
-      socket,
-      key,
-      get_in(params, ["branch_description", key]),
-      :description,
-      "set_branch_description"
-    )
-  end
-
-  defp editor_event("set_branch_id", params, socket),
-    do: ignore_part(socket, "set_branch_id", params)
-
-  defp editor_event("set_branch_description", params, socket),
-    do: ignore_part(socket, "set_branch_description", params)
-
-  # A choice's Otherwise folds to its header row (editor state on the
-  # choice, `:otherwise_collapsed`, never saved).
-  defp editor_event("toggle_otherwise_collapsed", %{"key" => key}, socket) do
-    case EditorTree.find(socket.assigns.sections, key) do
-      {:ok, %{kind: :choice}, _list, _index} ->
-        sections =
-          EditorTree.update_node(socket.assigns.sections, key, fn choice ->
-            Map.put(
-              choice,
-              :otherwise_collapsed,
-              not Map.get(choice, :otherwise_collapsed, false)
-            )
-          end)
-
-        {:noreply, assign(socket, :sections, sections)}
-
-      _other ->
-        Logger.warning(
-          "PipelinesLive.Editor ignored toggle_otherwise_collapsed for #{inspect(key)}: no such choice"
-        )
-
-        {:noreply, socket}
-    end
-  end
-
-  # A branch or catch folds to its header row (editor state on the part,
-  # `:collapsed`, never saved).
-  defp editor_event("toggle_part_collapsed", %{"key" => key}, socket) do
-    change_part(socket, key, "toggle_part_collapsed", fn part ->
-      Map.put(part, :collapsed, not Map.get(part, :collapsed, false))
-    end)
-  end
-
-  defp editor_event("remove_branch", %{"key" => key, "branch" => branch_key}, socket) do
-    change_container(socket, key, :choice, "remove_branch", fn choice ->
-      %{choice | branches: Enum.reject(choice.branches, &(&1.key == branch_key))}
-    end)
-  end
-
-  defp editor_event("add_otherwise", %{"key" => key}, socket) do
-    change_container(socket, key, :choice, "add_otherwise", fn choice ->
-      %{choice | otherwise: choice.otherwise || []}
-    end)
-  end
-
-  defp editor_event("remove_otherwise", %{"key" => key}, socket) do
-    change_container(socket, key, :choice, "remove_otherwise", &%{&1 | otherwise: nil})
-  end
-
-  # A try's catches.
-  defp editor_event("add_catch", %{"key" => key}, socket) do
-    change_container(socket, key, :try, "add_catch", fn node ->
-      %{node | catches: node.catches ++ [EditorTree.new_catch()]}
-    end)
-  end
-
-  defp editor_event("remove_catch", %{"key" => key, "catch" => catch_key}, socket) do
-    change_container(socket, key, :try, "remove_catch", fn node ->
-      %{node | catches: Enum.reject(node.catches, &(&1.key == catch_key))}
-    end)
-  end
-
-  # A catch's Errors (`catch_errors[<catch key>]`, as typed) and Then
-  # (`catch_then[<catch key>]`).
-  defp editor_event("set_catch_errors", %{"_target" => ["catch_errors", key]} = params, socket) do
-    case get_in(params, ["catch_errors", key]) do
-      text when is_binary(text) ->
-        change_part(socket, key, "set_catch_errors", &%{&1 | errors: text})
-
-      _ ->
-        ignore_part(socket, "set_catch_errors", params)
-    end
-  end
-
-  defp editor_event("set_catch_then", %{"_target" => ["catch_then", key]} = params, socket) do
-    case get_in(params, ["catch_then", key]) do
-      then when then in ["continue", "propagate"] ->
-        change_part(socket, key, "set_catch_then", &%{&1 | then: then})
-
-      _ ->
-        ignore_part(socket, "set_catch_then", params)
-    end
-  end
-
-  defp editor_event(event, params, socket) when event in ["set_catch_errors", "set_catch_then"],
-    do: ignore_part(socket, event, params)
-
-  # A cache's settings (`cache_field[<cache key>][<field>]`), kept as
-  # typed; `EditorTree` stores them as `set_cache` keeps them.
-  defp editor_event(
-         "set_cache_field",
-         %{"_target" => ["cache_field", key, field]} = params,
-         socket
-       )
-       when field in @cache_fields do
-    case get_in(params, ["cache_field", key, field]) do
-      text when is_binary(text) ->
-        change_container(
-          socket,
-          key,
-          :cache,
-          "set_cache_field",
-          &put_cache_field(&1, field, text)
-        )
-
-      _ ->
-        ignore_part(socket, "set_cache_field", params)
-    end
-  end
-
-  defp editor_event("set_cache_field", params, socket),
-    do: ignore_part(socket, "set_cache_field", params)
-
-  # A response cache's yes/no rule (`cache_rule[<cache key>][<rule>]`,
-  # a hidden "false" before the checkbox's "true").
-  defp editor_event("set_cache_rule", %{"_target" => ["cache_rule", key, rule]} = params, socket) do
-    case get_in(params, ["cache_rule", key, rule]) do
-      value when value in ["true", "false"] ->
-        if rule in EditorTree.cache_rules(),
-          do:
-            change_container(
-              socket,
-              key,
-              :cache,
-              "set_cache_rule",
-              &%{&1 | response: Map.put(&1.response, rule, value == "true")}
-            ),
-          else: ignore_part(socket, "set_cache_rule", params)
-
-      _ ->
-        ignore_part(socket, "set_cache_rule", params)
-    end
-  end
-
-  defp editor_event("set_cache_rule", params, socket),
-    do: ignore_part(socket, "set_cache_rule", params)
-
-  # The match's condition picker.
-  defp editor_event("add_condition", %{"condition_type" => condition_type}, socket)
-       when condition_type != "" do
-    pipeline = socket.assigns.pipeline
-    conditions = list_to_map_for_ui(Map.get(pipeline, :conditions))
-    new_key = EditorTree.new_key("cond_")
-
-    new_conditions =
-      Map.put(conditions, new_key, ConditionEditor.default_condition(condition_type))
-
-    {:noreply, put_match_conditions(socket, new_conditions)}
-  end
-
-  defp editor_event("add_condition", _params, socket) do
-    # Ignore when no selection
-    {:noreply, socket}
-  end
-
-  # A branch's or catch's condition picker (`node_condition_type[<owner>]`).
-  defp editor_event(
-         "add_node_condition",
-         %{"_target" => ["node_condition_type", owner], "node_condition_type" => picked},
-         socket
-       )
-       when is_map(picked) do
-    sections = socket.assigns.sections
-    type = Map.get(picked, owner)
-    allowed = ConditionEditor.node_types(side_of_part(sections, owner))
-
-    cond do
-      type in [nil, ""] ->
-        {:noreply, socket}
-
-      not Enum.any?(allowed, &(elem(&1, 1) == type)) ->
-        Logger.warning("PipelinesLive.Editor refused a #{inspect(type)} condition here")
-        {:noreply, socket}
-
-      true ->
-        condition = ConditionEditor.default_condition(type)
-
-        change_part(socket, owner, "add_node_condition", fn part ->
-          %{part | conditions: Map.put(part.conditions, EditorTree.new_key("cond_"), condition)}
-        end)
-    end
-  end
-
-  defp editor_event("add_node_condition", params, socket) do
-    Logger.warning("PipelinesLive.Editor ignored add_node_condition: #{inspect(params)}")
-    {:noreply, socket}
-  end
-
-  defp editor_event("remove_condition", %{"key" => key}, socket) do
-    {:noreply, change_condition(socket, key, :remove)}
-  end
-
-  # The proxy user select names itself after its condition: a change event
-  # carries the input's own name and value, not its phx-value-* attributes.
-  defp editor_event("update_condition", %{"proxy_user_condition" => _} = params, socket) do
-    {key, value} = ProxyUserCondition.changed(params)
-    {:noreply, change_condition(socket, key, &Map.put(&1, "value", value))}
-  end
-
-  defp editor_event(
-         "update_condition",
-         %{"key" => key, "field" => field, "value" => value},
-         socket
-       ) do
-    {:noreply, change_condition(socket, key, &Map.put(&1, field, value))}
-  end
-
-  defp editor_event("update_condition", params, socket) do
-    Logger.debug("Ignoring update_condition event: #{inspect(params)}")
-    {:noreply, socket}
-  end
-
-  defp editor_event("update_condition_operator", params, socket) do
-    case extract_operator_key_value(params) do
-      {key, value} when is_binary(key) and is_binary(value) ->
-        {:noreply, change_condition(socket, key, &Map.put(&1, "operator", value))}
-
-      _ ->
-        {:noreply, socket}
-    end
-  end
-
-  # A field of a variable, response status, response header or error condition
-  # (`condition[<key>][<field>]`).
-  defp editor_event(
-         "update_condition_field",
-         %{"_target" => ["condition", key, field]} = params,
-         socket
-       )
-       when field in ["name", "path", "operator", "value", "key", "id", "output"] do
-    case get_in(params, ["condition", key, field]) do
-      # A `step` condition's step picked anew: its output and key were the
-      # old step's, so they are picked again; a new output drops the key.
-      value when is_binary(value) and field in ["id", "output"] ->
-        {:noreply,
-         change_condition(socket, key, fn condition ->
-           cond do
-             Map.get(condition, field) == value ->
-               condition
-
-             field == "id" ->
-               condition |> Map.merge(%{"id" => value, "output" => ""}) |> Map.delete("key")
-
-             true ->
-               condition |> Map.put("output", value) |> Map.delete("key")
-           end
-         end)}
-
-      value when is_binary(value) ->
-        {:noreply, change_condition(socket, key, &Map.put(&1, field, value))}
-
-      _ ->
-        Logger.warning("PipelinesLive.Editor ignored update_condition_field: #{inspect(params)}")
-        {:noreply, socket}
-    end
-  end
-
-  defp editor_event("update_condition_field", params, socket) do
-    Logger.warning("PipelinesLive.Editor ignored update_condition_field: #{inspect(params)}")
-    {:noreply, socket}
-  end
-
-  # Run: sends the step's call for real and keeps its output on the saved
-  # pipeline (`ApiActions.run_step/2`, which refuses a user who may not
-  # edit the pipeline before anything is sent). The call can take up to
-  # the step's timeout, so it runs in a task; the button shows it running.
-  defp editor_event("run_step", %{"step-id" => step_id}, socket) when is_binary(step_id) do
-    cond do
-      socket.assigns.running ->
-        Logger.info(
-          "PipelinesLive.Editor ignored run_step #{step_id}: step " <>
-            "#{socket.assigns.running} of #{pipeline_label(socket)} is running"
-        )
-
-        {:noreply, socket}
-
-      unsaved_call?(socket.assigns, step_id) ->
-        %{current_user: user, tenant_id: tenant_id} = socket.assigns
-
-        arguments = %{
-          exchange_id: socket.assigns.preview_exchange_id,
-          pipeline: preview_pipeline(socket)
-        }
-
-        {:noreply,
-         socket
-         |> assign(:running, step_id)
-         |> assign(:run_error, nil)
-         |> start_async(:call_upstream, fn ->
-           ApiActions.call_upstream(arguments, %{actor: user, tenant: tenant_id})
-         end)}
-
-      not can_run?(socket.assigns) ->
-        Logger.warning(
-          "PipelinesLive.Editor refused run_step #{step_id} of #{pipeline_label(socket)}: " <>
-            "the pipeline is not saved or has no exchange to preview against"
-        )
-
-        {:noreply, assign(socket, :run_error, %{step_id: step_id, message: run_needs()})}
-
-      true ->
-        %{current_user: user, tenant_id: tenant_id} = socket.assigns
-        arguments = run_arguments(socket, step_id)
-
-        {:noreply,
-         socket
-         |> assign(:running, step_id)
-         |> assign(:run_error, nil)
-         |> start_async(:run_step, fn ->
-           ApiActions.run_step(arguments, %{actor: user, tenant: tenant_id})
-         end)}
-    end
-  end
-
-  # An unsaved pipeline's call is only held here: forgetting drops it.
-  defp editor_event("forget_step_output", %{"step-id" => step_id}, socket)
-       when is_binary(step_id) and is_nil(socket.assigns.pipeline.id) do
-    {:noreply,
-     socket
-     |> assign(:run_error, nil)
-     |> assign(:unsaved_outputs, Map.delete(socket.assigns.unsaved_outputs, step_id))
-     |> reload_step_outputs()}
-  end
-
-  defp editor_event("forget_step_output", %{"step-id" => step_id}, socket)
-       when is_binary(step_id) do
-    %{current_user: user, tenant_id: tenant_id, pipeline: pipeline} = socket.assigns
-
-    case ApiActions.forget_step_output(
-           %{pipeline_id: pipeline.id, step_id: step_id},
-           %{actor: user, tenant: tenant_id}
-         ) do
-      {:ok, _forgotten} ->
-        {:noreply, socket |> assign(:run_error, nil) |> reload_step_outputs()}
-
-      {:error, error} ->
-        {:noreply, run_step_failed(socket, step_id, "forget the output of", error)}
-    end
-  end
-
-  defp editor_event("use_recorded_call", %{"step-id" => step_id}, socket)
-       when is_binary(step_id) do
-    %{current_user: user, tenant_id: tenant_id} = socket.assigns
-
-    case ApiActions.use_recorded_call(run_arguments(socket, step_id), %{
-           actor: user,
-           tenant: tenant_id
-         }) do
-      {:ok, _shown} ->
-        {:noreply, socket |> assign(:run_error, nil) |> reload_step_outputs()}
-
-      {:error, error} ->
-        {:noreply, run_step_failed(socket, step_id, "use the recorded call of", error)}
-    end
-  end
-
-  defp editor_event(event, params, socket)
-       when event in ["run_step", "forget_step_output", "use_recorded_call"] do
-    Logger.warning("PipelinesLive.Editor ignored #{event}: #{inspect(params)}")
-    {:noreply, socket}
-  end
-
-  defp editor_event("toggle_history", _params, socket) do
-    {:noreply, assign(socket, :show_history, !socket.assigns.show_history)}
-  end
-
-  # Refresh: reads the exchange again (it may have been deleted since the
-  # editor opened) and re-runs the preview. With "Last match" selected it
-  # first looks for the last match again, so the preview moves to a newer
-  # one.
-  # The preview's sampling controls (`PreviewPanel.sampling_controls/1`):
-  # this editor session's, read-only editors included, since nothing is
-  # written.
-  defp editor_event("preview_sampling", %{"sampling" => params}, socket) when is_map(params) do
-    sampling = put_sampling(socket.assigns.preview_sampling, params)
-
-    {:noreply,
-     socket
-     |> assign(:preview_sampling, sampling)
-     |> assign_json_paths()
-     |> refresh_preview()}
-  end
-
-  # One run on the whole response body; the next change samples again.
-  defp editor_event("preview_full_body", _params, socket) do
-    {:noreply, refresh_preview(socket, true)}
-  end
-
-  # A value typed over a recorded input (`PreviewPanel.inputs/1`): kept
-  # when it differs from the recorded text, and the preview runs again.
-  defp editor_event("preview_inputs_change", %{"inputs" => params}, socket) do
-    inputs = socket.assigns.preview_inputs
-
-    edits =
-      Map.new([:start, :inner], fn group ->
-        recorded = Map.new(Map.fetch!(inputs, group), &{&1.name, PreviewInputs.text(&1.value)})
-        typed = Map.get(params, Atom.to_string(group), %{})
-
-        kept =
-          for {name, text} <- typed,
-              Map.has_key?(recorded, name),
-              text != Map.fetch!(recorded, name),
-              into: %{},
-              do: {name, text}
-
-        {group, kept}
-      end)
-
-    {:noreply,
-     socket
-     |> assign(:preview_input_edits, edits)
-     |> put_parameter_edits(params)
-     |> put_preview_context(params)
-     |> refresh_preview()}
-  end
-
-  defp editor_event("preview_inputs_change", _params, socket), do: {:noreply, socket}
-
-  defp editor_event("preview_inputs_reset", _params, socket) do
-    {:noreply,
-     socket
-     |> assign(:preview_input_edits, @no_input_edits)
-     |> assign(:preview_parameter_edits, %{})
-     |> assign(:preview_context, nil)
-     |> refresh_preview()}
-  end
-
-  # The preview's Context group (spec 063): a row more, or one less.
-  defp editor_event("preview_context_add", _params, socket) do
-    rows = PreviewFields.preview_context_rows(socket.assigns) ++ [%{"name" => "", "value" => ""}]
-    {:noreply, socket |> assign(:preview_context, rows) |> refresh_preview()}
-  end
-
-  defp editor_event("preview_context_remove", %{"index" => index}, socket) do
-    rows = PreviewFields.preview_context_rows(socket.assigns)
-
-    case parameter_index(index, rows) do
-      {:ok, at} ->
-        {:noreply,
-         socket |> assign(:preview_context, List.delete_at(rows, at)) |> refresh_preview()}
-
-      :error ->
-        Logger.warning("PipelinesLive.Editor ignored preview_context_remove #{inspect(index)}")
-        {:noreply, socket}
-    end
-  end
-
-  defp editor_event("run_preview", _params, socket) do
-    case socket.assigns.preview_kind do
-      nil ->
-        Logger.warning("PipelinesLive.Editor ignored run_preview: no exchange to preview against")
-        {:noreply, socket}
-
-      kind ->
-        socket =
-          if kind == :last,
-            do: assign(socket, :last_match, fetch_last_match(socket)),
-            else: socket
-
-        {:noreply,
-         socket
-         |> assign_preview_target()
-         |> assign(:preview_exchange, nil)
-         |> refresh_preview()}
-    end
-  end
-
-  # The preview selector. The choice goes into the URL through the page,
-  # which hands it back as `preview_choice`.
-  defp editor_event("set_preview_source", %{"source" => choice}, socket)
-       when choice in ["opened", "source", "last"] do
-    send(self(), {:pipeline_editor_preview, choice})
-    {:noreply, socket}
-  end
-
-  defp editor_event("set_preview_source", params, socket) do
-    Logger.warning("PipelinesLive.Editor ignored a preview choice: #{inspect(params)}")
-    {:noreply, socket}
-  end
-
-  # The Linked Exchange box, as the Mock/Spy editor's: the pasted id, then
-  # Update links it once it names an exchange the user can read in the
-  # tenant; Clear removes the link. Both change the editor's state; Save
-  # writes it.
-  defp editor_event("set_exchange_id_input", %{"exchange_id" => exchange_id}, socket) do
-    {:noreply, assign(socket, :exchange_id_input, exchange_id)}
-  end
-
-  # Update, or Enter in the box (its own form's submit, which carries the
-  # input's value).
-  defp editor_event("update_exchange_link", params, socket) do
-    typed = Map.get(params, "exchange_id", socket.assigns.exchange_id_input)
-
-    case String.trim(typed || "") do
-      "" -> {:noreply, socket}
-      exchange_id -> {:noreply, link_exchange(socket, exchange_id)}
-    end
-  end
-
-  # The refresh button after "Last matched …" in the header: reads the last
-  # match again. The header, the selector's Last match and Link to last
-  # match follow; a preview on the last match runs again against it (as
-  # Refresh does), any other preview stays where it is.
-  defp editor_event("refresh_last_match", _params, %{assigns: %{pipeline: %{id: nil}}} = socket) do
-    Logger.warning("PipelinesLive.Editor ignored refresh_last_match: the pipeline is not saved")
-    {:noreply, socket}
-  end
-
-  defp editor_event("refresh_last_match", _params, socket) do
-    before = last_match_exchange_id(socket.assigns.last_match)
-    last_match = fetch_last_match(socket)
-
-    Logger.info(
-      "PipelinesLive.Editor refreshed the last match of #{pipeline_label(socket)}: " <>
-        "exchange #{inspect(before)} -> #{inspect(last_match_exchange_id(last_match))}"
-    )
-
-    socket =
-      socket
-      |> assign(:last_match, last_match)
-      |> assign_preview_target()
-
-    socket =
-      if socket.assigns.preview_kind == :last,
-        do: socket |> assign(:preview_exchange, nil) |> refresh_preview(),
-        else: socket
-
-    {:noreply, socket}
-  end
-
-  defp editor_event("link_last_match", _params, socket) do
-    case socket.assigns.last_match do
-      {:ok, %{exchange_id: exchange_id}} when is_binary(exchange_id) ->
-        {:noreply, link_exchange(socket, exchange_id)}
-
-      other ->
-        Logger.warning(
-          "PipelinesLive.Editor ignored link_last_match: no last match (#{inspect(other)})"
-        )
-
-        {:noreply, socket}
-    end
-  end
-
-  # "Link it" under the Linked Exchange box: links the exchange the editor
-  # was opened from, as Update links a pasted id.
-  defp editor_event("link_opened_exchange", _params, socket) do
-    case opened_exchange_id(socket.assigns) do
-      nil ->
-        Logger.warning(
-          "PipelinesLive.Editor ignored link_opened_exchange: no opened exchange " <>
-            "(#{inspect(socket.assigns.opened_exchange)})"
-        )
-
-        {:noreply, socket}
-
-      exchange_id ->
-        {:noreply, link_exchange(socket, exchange_id)}
-    end
-  end
-
-  defp editor_event("clear_exchange_link", _params, socket) do
-    Logger.info("PipelinesLive.Editor cleared the linked exchange of #{pipeline_label(socket)}")
-
-    {:noreply,
-     socket
-     |> assign(:linked_exchange_id, nil)
-     |> assign_preview_target()
-     |> refresh_preview()}
-  end
-
-  defp link_exchange(socket, exchange_id) do
-    %{current_user: user, tenant_id: tenant_id} = socket.assigns
-
-    with {:ok, uuid} <- cast_exchange_id(exchange_id),
-         {:ok, _exchange} <- readable_exchange(uuid, user, tenant_id) do
-      Logger.info("PipelinesLive.Editor linked #{pipeline_label(socket)} to exchange #{uuid}")
-
-      socket
-      |> assign(:linked_exchange_id, uuid)
-      |> assign(:exchange_id_input, "")
-      |> assign_preview_target()
-      |> refresh_preview()
-    else
-      {:error, message} ->
-        push_event(socket, "notification", %{type: "error", message: message})
-    end
-  end
-
-  defp cast_exchange_id(exchange_id) do
+  # Every other event, by its family (`Editor.Events`).
+  defp editor_event(event, params, socket), do: Events.handle(event, params, socket)
+
+  @doc "A typed exchange id as a UUID (`{:ok, uuid}`), else `{:error, message}`, logged."
+  def cast_exchange_id(exchange_id) do
     case Ecto.UUID.cast(exchange_id) do
       {:ok, uuid} ->
         {:ok, uuid}
@@ -3868,7 +2303,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
     end
   end
 
-  defp readable_exchange(uuid, user, tenant_id) do
+  @doc "The exchange `uuid` when `user` may read it in `tenant_id`, else `{:error, message}`, logged."
+  def readable_exchange(uuid, user, tenant_id) do
     case Ash.get(HttpExchange, uuid, actor: user, tenant: tenant_id) do
       {:ok, exchange} ->
         {:ok, exchange}
@@ -3883,14 +2319,17 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
     end
   end
 
-  defp pipeline_label(socket), do: "pipeline #{socket.assigns.pipeline.id || "(new)"}"
+  @doc "The pipeline as a log line names it: its id, or \"(new)\"."
+  def pipeline_label(socket), do: "pipeline #{socket.assigns.pipeline.id || "(new)"}"
 
-  # Re-runs the preview against the editor's current state, saved or not:
-  # on open and after every change to the fields, the conditions or the
-  # steps. The exchange is read on the first run only (`:preview_exchange`)
-  # and kept until another is chosen or Refresh; the result is masked on
-  # every run. Without an exchange to run against there is no preview.
-  defp refresh_preview(socket, full? \\ false) do
+  @doc """
+  Re-runs the preview against the editor's current state, saved or not:
+  on open and after every change to the fields, the conditions or the
+  steps. The exchange is read on the first run only (`:preview_exchange`)
+  and kept until another is chosen or Refresh; the result is masked on
+  every run. Without an exchange to run against there is no preview.
+  """
+  def refresh_preview(socket, full? \\ false) do
     case socket.assigns.preview_exchange_id do
       nil ->
         socket
@@ -3964,36 +2403,6 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
     ApiActions.recorded_outputs(preview_pipeline(socket), exchange_id, user, tenant_id)
   end
 
-  # The Parameters group's fields (`PreviewPanel.inputs/1`): a value kept
-  # when it differs from the one the field started from, and "Run as a
-  # call" as switched.
-  defp put_parameter_edits(socket, params) do
-    socket =
-      case Map.get(params, "call") do
-        %{} = typed ->
-          started =
-            Map.new(socket.assigns.preview_parameters, &{&1.name, PreviewFields.field_text(&1)})
-
-          edits =
-            for {name, text} <- typed,
-                is_binary(text),
-                Map.has_key?(started, name),
-                text != Map.fetch!(started, name),
-                into: %{},
-                do: {name, text}
-
-          assign(socket, :preview_parameter_edits, edits)
-
-        _none ->
-          socket
-      end
-
-    case Map.get(params, "as_call") do
-      nil -> socket
-      value -> assign(socket, :preview_as_call, value == "true")
-    end
-  end
-
   # The fields of the preview of a pipeline another calls (spec 059
   # FR-009), read again when what they come from changed: the declaration
   # as the editor holds it, or, for a pipeline declaring nothing, the
@@ -4056,41 +2465,6 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
     end
   end
 
-  # The Context group's rows as posted (`inputs[context][<index>][name |
-  # value]`), in their order; the group's fields are all in the form, so
-  # a change event carries every row.
-  defp put_preview_context(socket, %{"context" => %{} = submitted}) do
-    rows =
-      submitted
-      |> Enum.flat_map(fn {index, fields} ->
-        case {Integer.parse(to_string(index)), fields} do
-          {{at, ""}, %{} = fields} ->
-            row = %{
-              "name" => posted_text(fields["name"]),
-              "value" => posted_text(fields["value"])
-            }
-
-            [{at, row}]
-
-          _other ->
-            Logger.warning(
-              "PipelinesLive.Editor ignored preview context fields #{inspect(index)}"
-            )
-
-            []
-        end
-      end)
-      |> Enum.sort_by(&elem(&1, 0))
-      |> Enum.map(&elem(&1, 1))
-
-    assign(socket, :preview_context, rows)
-  end
-
-  defp put_preview_context(socket, _params), do: socket
-
-  defp posted_text(value) when is_binary(value), do: value
-  defp posted_text(_value), do: ""
-
   defp recorded_input_values(socket) do
     %{preview_inputs: inputs, preview_input_edits: edits} = socket.assigns
 
@@ -4128,17 +2502,6 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
       max_kb: div(BodySample.default_max_bytes(), 1024)
     }
 
-  # The sampling control as typed: a count or a size that is not a whole
-  # one in range keeps the value before it. The size goes up to the
-  # 16 MiB a call from the preview keeps.
-  defp put_sampling(sampling, params) do
-    %{
-      enabled: Map.get(params, "enabled") == "true",
-      max_items: whole(params["max_items"], 1, 10_000, sampling.max_items),
-      max_kb: whole(params["max_kb"], 1, 16_384, sampling.max_kb)
-    }
-  end
-
   # Whether the response the preview runs on is over the sampling size
   # (`BodySample.threshold_bytes/0`). The sampling control is shown only then.
   defp large_response?(socket),
@@ -4174,15 +2537,6 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
       "size"
     ])
   end
-
-  defp whole(value, min, max, fallback) when is_binary(value) do
-    case Integer.parse(String.trim(value)) do
-      {n, ""} when n >= min and n <= max -> n
-      _other -> fallback
-    end
-  end
-
-  defp whole(_value, _min, _max, fallback), do: fallback
 
   # A preview against a body over `@background_preview_bytes` (the
   # exchange's request or response, or a call kept from the preview) runs
@@ -4342,37 +2696,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
      |> assign(:run_error, %{step_id: step_id, message: "Running the step failed."})}
   end
 
-  # What the three run-step events hand `ApiActions`: the pipeline as
-  # the editor holds it, so the step runs as it stands, saved or not, and
-  # the preview's exchange. Against the copy of a linked exchange no longer
-  # stored, no exchange id: `ApiActions` then takes the pipeline's linked
-  # exchange, and its copy.
-  defp run_arguments(socket, step_id) do
-    %{
-      pipeline_id: socket.assigns.pipeline.id,
-      step_id: step_id,
-      exchange_id:
-        if(socket.assigns.preview_copy_at, do: nil, else: socket.assigns.preview_exchange_id),
-      pipeline: preview_pipeline(socket)
-    }
-  end
-
-  defp can_run?(assigns),
-    do: is_binary(assigns.pipeline.id) and is_binary(assigns.preview_exchange_id)
-
-  # The upstream of a pipeline not stored yet: called and held in the
-  # editor until Create saves it. Other steps still need a saved pipeline.
-  defp unsaved_call?(assigns, step_id),
-    do:
-      step_id == PreviewUpstream.key() and is_nil(assigns.pipeline.id) and
-        is_binary(assigns.preview_exchange_id)
-
-  defp run_needs,
-    do:
-      "Save the pipeline first: a step's run output is kept on the saved pipeline, " <>
-        "and it needs an exchange to preview against."
-
-  defp run_step_failed(socket, step_id, what, error) do
+  @doc "A step's Run, Forget or Use the recorded call that failed: logged, and its message (`run_error`) on the step's card."
+  def run_step_failed(socket, step_id, what, error) do
     Logger.error(
       "PipelinesLive.Editor: failed to #{what} step #{step_id} of #{pipeline_label(socket)}: " <>
         inspect(error)
@@ -4386,17 +2711,20 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
 
   defp run_error_message(error), do: format_error(error)
 
-  defp reload_step_outputs(socket) do
+  @doc "The steps' saved outputs read again, with the JSON paths and the preview that follow from them."
+  def reload_step_outputs(socket) do
     socket
     |> assign(:step_outputs, read_step_outputs(socket.assigns.pipeline, %{}, socket))
     |> assign_json_paths()
     |> refresh_preview()
   end
 
-  # The outputs the pipeline saved of its steps' runs
-  # (`Pipelines.SavedStepOutputs`), a private attribute the page's read does not
-  # select. A new pipeline has none.
-  defp read_step_outputs(%{id: id}, assigns, socket) when is_binary(id) do
+  @doc """
+  The outputs the pipeline saved of its steps' runs
+  (`Pipelines.SavedStepOutputs`), a private attribute the page's read does not
+  select. A new pipeline has none.
+  """
+  def read_step_outputs(%{id: id}, assigns, socket) when is_binary(id) do
     user = Map.get(assigns, :current_user) || socket.assigns[:current_user]
     tenant_id = Map.get(assigns, :tenant_id) || socket.assigns[:tenant_id]
 
@@ -4422,7 +2750,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   end
 
   # A new pipeline has only what the editor holds of an upstream call.
-  defp read_step_outputs(_pipeline, _assigns, socket),
+  def read_step_outputs(_pipeline, _assigns, socket),
     do: Map.get(socket.assigns, :unsaved_outputs) || %{}
 
   # The calls the pipeline's steps made when the preview's exchange went
@@ -4486,22 +2814,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
     end
   end
 
-  # The pipeline `Preview.run/3` takes, from the editor's current state:
-  # the host pattern and name as the form holds them (the last change
-  # event), the conditions converted to the stored list as save converts
-  # them, the sections in their stored form (`sections`, the editor's by
-  # default) and the deadline. A timeout that is not a whole number yet is
-  # left out (save refuses it by name).
-  # The form fields the preview's result depends on; `validate` re-runs the
-  # preview only when one of them changed.
-  defp preview_form_fields(%Ecto.Changeset{} = changeset) do
-    {Ecto.Changeset.get_field(changeset, :host_pattern),
-     Ecto.Changeset.get_field(changeset, :deadline_ms),
-     Ecto.Changeset.get_field(changeset, :body_max_bytes),
-     Ecto.Changeset.get_field(changeset, :over_limit)}
-  end
-
-  defp preview_pipeline(socket, sections \\ nil) do
+  @doc "The pipeline as the preview runs it: the form's fields and the conditions, with the sections (the editor's, or `sections`) as stored and with the ids save gives."
+  def preview_pipeline(socket, sections \\ nil) do
     %{pipeline: pipeline, form: form, tenant_id: tenant_id} = socket.assigns
     params = prepare_params(%{"conditions" => pipeline.conditions}, tenant_id)
 
@@ -4562,9 +2876,11 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
     end
   end
 
-  # Logs the refusal and hands the message to the page, which owns the
-  # notification.
-  defp refuse_write(socket, event, access) do
+  @doc """
+  Logs the refusal and hands the message to the page, which owns the
+  notification.
+  """
+  def refuse_write(socket, event, access) do
     %{current_user: user, tenant_id: tenant_id} = socket.assigns
     PipelineWriteAccess.log_refusal("PipelinesLive.Editor #{event}", user, tenant_id, access)
     message = PipelineWriteAccess.refusal_message(access, "change pipelines")
@@ -4572,26 +2888,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
     assign(socket, :form_error, message)
   end
 
-  # The change event carries every `operator_<key>` select of the form (path
-  # and body conditions both have one), so `_target` names the one that
-  # changed; the first `operator_` key is the fallback when it is absent.
-  defp extract_operator_key_value(%{"_target" => ["operator_" <> _ = field_name]} = params)
-       when is_map_key(params, field_name) do
-    {String.replace_prefix(field_name, "operator_", ""), Map.fetch!(params, field_name)}
-  end
-
-  defp extract_operator_key_value(params) do
-    case Enum.find(params, fn {k, _v} -> String.starts_with?(k, "operator_") end) do
-      {field_name, val} ->
-        key = String.replace_prefix(field_name, "operator_", "")
-        {key, val}
-
-      nil ->
-        {nil, nil}
-    end
-  end
-
-  defp save_pipeline(socket, nil, pipeline_params) do
+  @doc "Save outside an editing session: creates the pipeline (`nil`) or updates the given one from the form's params."
+  def save_pipeline(socket, nil, pipeline_params) do
     params = prepare_params(pipeline_params, socket.assigns.tenant_id)
     sections = params["sections"] || %{}
 
@@ -4640,7 +2938,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
     end
   end
 
-  defp save_pipeline(socket, _id, pipeline_params) do
+  def save_pipeline(socket, _id, pipeline_params) do
     params = prepare_params(pipeline_params, socket.assigns.tenant_id)
     sections = params["sections"] || %{}
 
@@ -4721,40 +3019,6 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
     end
   end
 
-  # A container from a picker, at the end of its list. Implementation
-  # takes none while it holds the pivot.
-  defp add_container(socket, list_key, type) do
-    sections = socket.assigns.sections
-
-    cond do
-      list_key not in EditorTree.list_keys(sections) ->
-        Logger.warning("PipelinesLive.Editor ignored add_container: no list #{inspect(list_key)}")
-        {:noreply, socket}
-
-      EditorTree.pivot_list?(sections, list_key) ->
-        Logger.warning(
-          "PipelinesLive.Editor ignored add_container to #{list_key}: it holds the Continue or Upstream step"
-        )
-
-        {:noreply, socket}
-
-      true ->
-        kind = String.to_existing_atom(type)
-        index = length(EditorTree.list_nodes(sections, list_key))
-        section = EditorTree.section_of_list(sections, list_key)
-        # A new choice's branch starts with no condition: the user picks one.
-        node = EditorTree.new_container(kind, "", nil)
-        sections = EditorTree.insert(sections, list_key, index, node)
-
-        {:noreply,
-         socket
-         |> put_sections(sections)
-         |> unfold_section(section)
-         |> scroll_to_node(node)
-         |> refresh_preview()}
-    end
-  end
-
   # The sections that open folded: those with no steps, so an empty
   # On error does not take room from the ones that do something.
   # Implementation never folds by default: it says where the response
@@ -4762,12 +3026,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   defp empty_section_names(sections),
     do: MapSet.new(for {name, []} <- sections, name != "implementation", do: name)
 
-  # The browser brings the new node's card into view once it is drawn
-  # (`phx:pipeline_scroll_to_node` in app.js, by the card's data-node-key).
-  defp scroll_to_node(socket, node),
-    do: push_event(socket, "pipeline_scroll_to_node", %{key: node.key})
-
-  defp unfold_section(socket, section),
+  @doc "`section` unfolded (taken out of `collapsed_sections`), as adding a node to it does."
+  def unfold_section(socket, section),
     do:
       assign(
         socket,
@@ -4775,329 +3035,14 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
         MapSet.delete(socket.assigns.collapsed_sections, section)
       )
 
-  # A pivot's default id: the plugin's own (`continue`, `upstream`), or
-  # the next free one when another node has it.
-  defp pivot_id(plugin, taken),
-    do: if(plugin in taken, do: Pipelines.Step.default_id(plugin, taken), else: plugin)
-
-  # A step from a picker, at the end of its list: a plugin allowed on the
-  # list's side, never into a list that holds the pivot; a pivot only
-  # where a picker offers one (`EditorTree.pivot_place?/2`).
-  defp add_step(socket, list_key, id) do
-    sections = socket.assigns.sections
-    known? = list_key in EditorTree.list_keys(sections)
-
-    with {:list, true} <- {:list, known?},
-         {:plugin, {:ok, plugin}} <- {:plugin, Plugins.fetch(id)},
-         {:licensed, true} <- {:licensed, Plugins.licensed?(plugin)},
-         place_list = list_key,
-         index = length(EditorTree.list_nodes(sections, list_key)),
-         side = EditorTree.side_of_list(sections, list_key),
-         {:section, true} <-
-           {:section, step_allowed?(socket, sections, list_key, plugin, side)} do
-      section = EditorTree.section_of_list(sections, place_list)
-
-      taken =
-        sections
-        |> node_info(previous_sections(socket.assigns))
-        |> Map.values()
-        |> Enum.map(& &1.id)
-        |> Enum.reject(&is_nil/1)
-
-      step =
-        if EditorTree.pivot_plugin?(plugin),
-          do: EditorTree.new_step(id, %{}, pivot_id(id, taken)),
-          else:
-            EditorTree.new_step(
-              id,
-              initial_settings(id, side, socket.assigns.granted_proxy_users),
-              Pipelines.Step.default_id(id, taken)
-            )
-
-      sections = EditorTree.insert(sections, place_list, index, step)
-      sections = with_starter(socket, sections, step)
-
-      {:noreply,
-       socket
-       |> put_sections(sections)
-       |> unfold_section(section)
-       |> scroll_to_node(step)
-       |> refresh_preview()}
-    else
-      {:list, false} ->
-        Logger.warning("PipelinesLive.Editor refused to add a step: no list #{inspect(list_key)}")
-        {:noreply, socket}
-
-      {:plugin, :error} ->
-        Logger.warning("PipelinesLive.Editor refused to add a step: no plugin #{inspect(id)}")
-        {:noreply, socket}
-
-      {:licensed, false} ->
-        Logger.warning("PipelinesLive.Editor refused to add a #{id} step: not licensed")
-        {:noreply, socket}
-
-      {:section, false} ->
-        Logger.warning(
-          "PipelinesLive.Editor refused to add a #{id} step to #{list_key}: not allowed on that side, " <>
-            "a pivot where none may stand, or a list that holds the pivot"
-        )
-
-        {:noreply, socket}
-    end
-  end
-
-  # Whether a picker on `list_key` may add `plugin`: a pivot only where
-  # one may stand alone (Upstream not on an answer-only site), any other
-  # plugin of the list's side unless the list holds the pivot.
-  defp step_allowed?(socket, sections, list_key, plugin, side) do
-    if EditorTree.pivot_plugin?(plugin),
-      do: pivot_offered?(plugin, socket.assigns.site, sections, list_key),
-      else:
-        not EditorTree.pivot_list?(sections, list_key) and
-          Plugins.allowed_in?(plugin, plugin_side(side))
-  end
-
-  defp pivot_offered?(plugin, site, sections, list_key),
-    do:
-      EditorTree.pivot_place?(sections, list_key) and
-        EditorTree.pivot_fits?(plugin.__plugin__().id, site, list_key)
-
-  # A Script step just added gets the Full body starter of its input in
-  # its source when there is one (Stream is the user's switch); the
-  # default script stays otherwise.
-  defp with_starter(socket, sections, %{plugin: "script", key: key} = step) do
-    case step_input_starter(socket, sections, key) do
-      {:ok, starter} ->
-        EditorTree.update_node(sections, key, fn node ->
-          node
-          |> Map.put(:settings, with_starter_settings(step.settings, starter))
-          |> Map.put(:generated, starter.source)
-        end)
-
-      {:none, why} ->
-        Logger.info("PipelinesLive.Editor: no Script starter for step #{key}: #{why}")
-        sections
-    end
-  end
-
-  # A Transform or Respond step just added starts with the content type
-  # its place on the exchange carries, when there is one: a Transform's
-  # its side's, a Respond's the response's, which its answer replaces.
-  defp with_starter(socket, sections, %{plugin: plugin, key: key} = step)
-       when plugin in ["transform", "respond"] do
-    side =
-      if plugin == "respond" or EditorTree.side_of(sections, key) == "response",
-        do: :response,
-        else: :request
-
-    case step_content_type(socket, sections, key, side) do
-      type when is_binary(type) ->
-        EditorTree.update_node(sections, key, fn node ->
-          Map.put(node, :settings, Map.put(step.settings, "content_type", type))
-        end)
-
-      nil ->
-        sections
-    end
-  end
-
-  defp with_starter(_socket, sections, _step), do: sections
-
-  # A Script starter goes into the step with the mode it is written for
-  # (a Stream starter names its array in its own `stream` line).
-  defp with_starter_settings(settings, starter) do
+  @doc """
+  A Script starter goes into the step with the mode it is written for
+  (a Stream starter names its array in its own `stream` line).
+  """
+  def with_starter_settings(settings, starter) do
     settings
     |> Map.put("source", starter.source)
     |> Map.put("mode", Atom.to_string(starter.mode))
-  end
-
-  # The side a branch or catch lies on (`EditorTree.side_of/2` of its
-  # container).
-  defp side_of_part(sections, part_key) do
-    case Enum.find(EditorTree.walk(sections), fn {node, _list, _index} ->
-           Enum.any?(EditorTree.condition_parts(node), &(&1.key == part_key))
-         end) do
-      {node, _list, _index} -> EditorTree.side_of(sections, node.key)
-      nil -> nil
-    end
-  end
-
-  defp change_node(socket, key, event, fun) do
-    case EditorTree.find(socket.assigns.sections, key) do
-      {:ok, _node, _list, _index} ->
-        sections = EditorTree.update_node(socket.assigns.sections, key, fun)
-        {:noreply, socket |> put_sections(sections) |> refresh_preview()}
-
-      :error ->
-        Logger.warning("PipelinesLive.Editor ignored #{event} for #{inspect(key)}: no such node")
-        {:noreply, socket}
-    end
-  end
-
-  defp change_container(socket, key, kind, event, fun) do
-    case EditorTree.find(socket.assigns.sections, key) do
-      {:ok, %{kind: ^kind}, _list, _index} -> change_node(socket, key, event, fun)
-      _other -> change_node(socket, nil, event, fun)
-    end
-  end
-
-  defp set_branch_field(socket, key, value, field, event) when is_binary(value),
-    do: change_part(socket, key, event, &Map.put(&1, field, value))
-
-  defp set_branch_field(socket, _key, value, _field, event),
-    do: ignore_part(socket, event, %{"value" => value})
-
-  defp change_part(socket, key, event, fun) do
-    if EditorTree.part?(socket.assigns.sections, key) do
-      sections = EditorTree.update_part(socket.assigns.sections, key, fun)
-      {:noreply, socket |> put_sections(sections) |> refresh_preview()}
-    else
-      Logger.warning("PipelinesLive.Editor ignored #{event} for #{inspect(key)}: no such part")
-      {:noreply, socket}
-    end
-  end
-
-  defp ignore_part(socket, event, params) do
-    Logger.warning("PipelinesLive.Editor ignored #{event}: #{inspect(params)}")
-    {:noreply, socket}
-  end
-
-  # The match conditions changed: the form is rebuilt with the typed
-  # params, and the preview runs again.
-  defp put_match_conditions(socket, conditions) do
-    pipeline = Map.put(socket.assigns.pipeline, :conditions, conditions)
-    changeset = build_changeset(pipeline, socket.assigns.form_params)
-
-    socket
-    |> assign(form: to_form(changeset), pipeline: pipeline)
-    |> assign_variable_warnings()
-    |> refresh_preview()
-  end
-
-  # A condition by its key, wherever it sits: the match's, or a branch's
-  # or catch's. `change` is a function of the condition, or `:remove`.
-  defp change_condition(socket, key, change) do
-    match_conditions = list_to_map_for_ui(Map.get(socket.assigns.pipeline, :conditions))
-
-    if Map.has_key?(match_conditions, key) do
-      put_match_conditions(socket, apply_condition_change(match_conditions, key, change))
-    else
-      owner = condition_owner(socket.assigns.sections, key)
-
-      if owner do
-        sections =
-          EditorTree.update_part(socket.assigns.sections, owner, fn part ->
-            %{part | conditions: apply_condition_change(part.conditions, key, change)}
-          end)
-
-        socket |> put_sections(sections) |> refresh_preview()
-      else
-        Logger.warning("PipelinesLive.Editor ignored a change to condition #{inspect(key)}")
-        socket
-      end
-    end
-  end
-
-  defp apply_condition_change(conditions, key, :remove), do: Map.delete(conditions, key)
-
-  defp apply_condition_change(conditions, key, fun),
-    do: Map.put(conditions, key, fun.(Map.get(conditions, key, %{})))
-
-  defp condition_owner(sections, key) do
-    sections
-    |> EditorTree.walk()
-    |> Enum.flat_map(fn {node, _list, _index} -> EditorTree.condition_parts(node) end)
-    |> Enum.find_value(fn part -> if Map.has_key?(part.conditions, key), do: part.key end)
-  end
-
-  defp set_node_field(socket, %{"_target" => [param, key]} = params, param, field) do
-    value = get_in(params, [param, key])
-
-    if is_binary(value) and match?({:ok, _, _, _}, EditorTree.find(socket.assigns.sections, key)) do
-      sections = with_typed(socket.assigns.sections, field, %{key => value})
-      {:noreply, socket |> put_sections(sections) |> refresh_preview()}
-    else
-      Logger.warning("PipelinesLive.Editor ignored a #{param} change for #{inspect(key)}")
-      {:noreply, socket}
-    end
-  end
-
-  defp set_node_field(socket, params, param, _field) do
-    Logger.warning(
-      "PipelinesLive.Editor ignored a #{param} change: #{inspect(params["_target"])}"
-    )
-
-    {:noreply, socket}
-  end
-
-  # The nodes with `field` set to the values typed into their fields, by
-  # node key.
-  defp with_typed(sections, _field, values) when map_size(values) == 0, do: sections
-
-  defp with_typed(sections, field, values) do
-    EditorTree.map_lists(sections, fn _list, nodes ->
-      Enum.map(nodes, fn node ->
-        case Map.fetch(values, node.key) do
-          {:ok, value} when is_binary(value) -> Map.put(node, field, value)
-          _not_typed -> node
-        end
-      end)
-    end)
-  end
-
-  # The catches with `field` set to the values typed into their fields, by
-  # catch key.
-  defp with_typed_parts(sections, field, values) do
-    Enum.reduce(values, sections, fn
-      {key, value}, acc when is_binary(value) ->
-        if EditorTree.part?(acc, key),
-          do: EditorTree.update_part(acc, key, &Map.put(&1, field, value)),
-          else: acc
-
-      _other, acc ->
-        acc
-    end)
-  end
-
-  # The caches with the settings typed into their fields, by cache key.
-  defp with_typed_cache(sections, values) do
-    Enum.reduce(values, sections, fn
-      {key, %{} = fields}, acc ->
-        EditorTree.update_node(acc, key, fn
-          %{kind: :cache} = node -> Enum.reduce(fields, node, &put_typed_cache_field/2)
-          node -> node
-        end)
-
-      _other, acc ->
-        acc
-    end)
-  end
-
-  defp put_typed_cache_field({field, text}, node)
-       when field in @cache_fields and is_binary(text),
-       do: put_cache_field(node, field, text)
-
-  defp put_typed_cache_field(_field, node), do: node
-
-  # One cache setting, as typed: a limit into `limits`, the key into
-  # `cache_key` (the node's `key` is the editor's own).
-  defp put_cache_field(node, "key", text), do: %{node | cache_key: text}
-
-  defp put_cache_field(node, "statuses", text),
-    do: %{node | response: Map.put(node.response, "statuses", text)}
-
-  defp put_cache_field(node, field, text) when field in ["ttl", "store", "wait_ms"],
-    do: Map.put(node, String.to_existing_atom(field), text)
-
-  defp put_cache_field(node, limit, text),
-    do: %{node | limits: Map.put(node.limits, limit, text)}
-
-  # The fields `param` of a submitted form (`<param>[<node key>]`).
-  defp submitted(params, param) do
-    case Map.get(params, param) do
-      %{} = values -> values
-      _none -> %{}
-    end
   end
 
   # A refused save: a message that names a node ("<section> step <id or
@@ -5125,15 +3070,6 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
 
   defp parameter_rows(_parameters), do: []
 
-  defp new_parameter(name),
-    do: %{
-      "name" => name,
-      "required" => false,
-      "type" => "text",
-      "kind" => "input",
-      "description" => ""
-    }
-
   @doc """
   The rows as they are saved: a required parameter has no default.
   """
@@ -5145,47 +3081,6 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   end
 
   def stored_parameters(_rows), do: []
-
-  defp put_parameters(socket, rows) do
-    socket
-    |> assign(:pipeline, Map.put(socket.assigns.pipeline, :parameters, rows))
-    |> assign(:parameter_errors, [])
-    # The preview binds a call by the declaration (and lists its fields).
-    |> refresh_preview()
-  end
-
-  defp parameter_index(index, rows) do
-    case Integer.parse(to_string(index)) do
-      {at, ""} when at >= 0 and at < length(rows) -> {:ok, at}
-      _other -> :error
-    end
-  end
-
-  # The fields the panel posts (`parameters[<index>][<field>]`), on top of
-  # the rows: a change event carries one field, the submitted form all.
-  defp put_submitted_parameters(pipeline, submitted) when is_map(submitted) do
-    rows = Map.get(pipeline, :parameters) || []
-
-    rows =
-      Enum.reduce(submitted, rows, fn {index, fields}, rows ->
-        case {parameter_index(index, rows), fields} do
-          {{:ok, at}, %{} = fields} ->
-            List.update_at(rows, at, &put_parameter_fields(&1, fields))
-
-          _other ->
-            Logger.warning(
-              "PipelinesLive.Editor ignored parameter fields #{inspect(index)}: " <>
-                "#{length(rows)} parameter(s) declared"
-            )
-
-            rows
-        end
-      end)
-
-    Map.put(pipeline, :parameters, rows)
-  end
-
-  defp put_submitted_parameters(pipeline, _submitted), do: pipeline
 
   # The declared context as the panel edits it: the stored form
   # (`ContextDeclarations`), string keys, `type` and `description` set.
@@ -5202,69 +3097,6 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   end
 
   defp context_rows(_context), do: []
-
-  defp new_context(name), do: %{"name" => name, "type" => "text", "description" => ""}
-
-  defp put_context(socket, rows) do
-    socket
-    |> assign(:pipeline, Map.put(socket.assigns.pipeline, :context, rows))
-    |> assign(:context_errors, [])
-    # The preview's steps write by the declaration.
-    |> refresh_preview()
-  end
-
-  # The fields the panel posts (`context[<index>][<field>]`), on top of the
-  # rows: a change event carries one field, the submitted form all.
-  defp put_submitted_context(pipeline, submitted) when is_map(submitted) do
-    rows = Map.get(pipeline, :context) || []
-
-    rows =
-      Enum.reduce(submitted, rows, fn {index, fields}, rows ->
-        case {parameter_index(index, rows), fields} do
-          {{:ok, at}, %{} = fields} ->
-            List.update_at(rows, at, &put_context_fields(&1, fields))
-
-          _other ->
-            Logger.warning(
-              "PipelinesLive.Editor ignored context fields #{inspect(index)}: " <>
-                "#{length(rows)} context name(s) declared"
-            )
-
-            rows
-        end
-      end)
-
-    Map.put(pipeline, :context, rows)
-  end
-
-  defp put_submitted_context(pipeline, _submitted), do: pipeline
-
-  defp put_context_fields(row, fields) do
-    ~w(name type description)
-    |> Enum.filter(&Map.has_key?(fields, &1))
-    |> Enum.reduce(row, fn field, row -> put_context_field(row, field, fields[field]) end)
-  end
-
-  defp put_context_field(row, "type", value) when is_binary(value) do
-    if value in Declarations.types() do
-      Map.put(row, "type", value)
-    else
-      Logger.warning("PipelinesLive.Editor ignored context type #{inspect(value)}")
-      row
-    end
-  end
-
-  defp put_context_field(row, field, value)
-       when field in ["name", "description"] and is_binary(value),
-       do: Map.put(row, field, value)
-
-  defp put_context_field(row, field, value) do
-    Logger.warning(
-      "PipelinesLive.Editor ignored context field #{field} = #{inspect(value, limit: 5)}"
-    )
-
-    row
-  end
 
   # The context names the steps write (`ContextRefs.write_sites/1`) the
   # rows do not declare, once each, in the steps' order.
@@ -5289,69 +3121,20 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
     |> Enum.uniq()
   end
 
-  # `required` before `default`: a required row takes no new default.
-  defp put_parameter_fields(row, fields) do
-    ~w(name kind type required default description)
-    |> Enum.filter(&Map.has_key?(fields, &1))
-    |> Enum.reduce(row, fn field, row -> put_parameter_field(row, field, fields[field]) end)
-  end
-
-  defp put_parameter_field(row, "name", value) when is_binary(value),
-    do: Map.put(row, "name", value)
-
-  defp put_parameter_field(row, "type", value) when is_binary(value) do
-    if value in Declarations.types() do
-      Map.put(row, "type", value)
-    else
-      Logger.warning("PipelinesLive.Editor ignored parameter type #{inspect(value)}")
-      row
-    end
-  end
-
-  defp put_parameter_field(row, "kind", value) when is_binary(value) do
-    if value in Declarations.kinds() do
-      Map.put(row, "kind", value)
-    else
-      Logger.warning("PipelinesLive.Editor ignored parameter kind #{inspect(value)}")
-      row
-    end
-  end
-
-  # A required row keeps the default it had, hidden, so unticking
-  # Required gives it back; it is left out when saved
-  # (`stored_parameters/1`).
-  defp put_parameter_field(row, "required", value),
-    do: Map.put(row, "required", checkbox(value) == "true")
-
-  defp put_parameter_field(%{"required" => true} = row, "default", _value), do: row
-
-  defp put_parameter_field(row, "default", value) when is_binary(value) do
-    if String.trim(value) == "",
-      do: Map.delete(row, "default"),
-      else: Map.put(row, "default", value)
-  end
-
-  defp put_parameter_field(row, "description", value) when is_binary(value),
-    do: Map.put(row, "description", value)
-
-  defp put_parameter_field(row, field, value) do
-    Logger.warning(
-      "PipelinesLive.Editor ignored parameter field #{field} = #{inspect(value, limit: 5)}"
-    )
-
-    row
-  end
-
-  # The inputs the steps read (`CallInputs.refs/1`) the declaration does
-  # not name, in the steps' order.
-  defp undeclared_reads(sections, rows) do
+  @doc """
+  The inputs the steps read (`CallInputs.refs/1`) the declaration does
+  not name, in the steps' order.
+  """
+  def undeclared_reads(sections, rows) do
     declared = rows |> Declarations.names() |> Enum.reject(&(&1 in [nil, ""]))
     sections |> stored_sections() |> CallInputs.refs() |> Enum.reject(&(&1 in declared))
   end
 
-  # Whether the Implementation, as edited, is a Continue: only then does
-  # the pipeline wrap the ones after it.
-  defp continue?(sections), do: Flow.pivot_kind(stored_sections(sections)) == :continue
+  @doc """
+  Whether the Implementation, as edited, is a Continue: only then does
+  the pipeline wrap the ones after it.
+  """
+  def continue?(sections), do: Flow.pivot_kind(stored_sections(sections)) == :continue
 
   @doc """
   The pipeline as edited, as `Pipelines.Nesting` reads it: the form's
@@ -5377,7 +3160,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   # `Pipelines.Changes.ValidateDeclarations` put on the stored record.
   defp record_warnings(record), do: Map.get(record.__metadata__ || %{}, :warnings, [])
 
-  defp assign_save_error(socket, %Ash.Error.Invalid{errors: errors}) do
+  @doc "A refused or failed save on the socket: each refusal under the node or panel it names (`step_errors`, `parameter_errors`, `context_errors`), the rest as the form's error, the save's warnings cleared."
+  def assign_save_error(socket, %Ash.Error.Invalid{errors: errors}) do
     info = node_info(socket.assigns.sections, previous_sections(socket.assigns))
 
     {step_errors, other} =
@@ -5411,7 +3195,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
     |> clear_save_warnings()
   end
 
-  defp assign_save_error(socket, error) do
+  def assign_save_error(socket, error) do
     socket
     |> clear_save_warnings()
     |> assign(:step_errors, %{})
@@ -5436,15 +3220,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
 
   defp node_error(_error, _info), do: nil
 
-  defp any_host_pattern?(value), do: HostPatternField.any_host_pattern?(value)
-
-  # A checkbox as the form changeset casts it ("on" is what a browser
-  # sends for a checked box without a value).
-  defp checkbox(value) when value in ["on", "true", true], do: "true"
-  defp checkbox(nil), do: nil
-  defp checkbox(_value), do: "false"
-
-  defp build_changeset(pipeline, params \\ %{}) do
+  @doc "The schemaless changeset the editor's form is built from: the pipeline's match fields, cast and validated as Save validates them."
+  def build_changeset(pipeline, params \\ %{}) do
     # Simple changeset for form validation
     types = %{
       name: :string,
@@ -5842,8 +3619,9 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
       do: Map.get(given, :linked_exchange_snapshot_at)
   end
 
-  defp last_match_exchange_id({:ok, %{exchange_id: id}}) when is_binary(id), do: id
-  defp last_match_exchange_id(_last_match), do: nil
+  @doc "The exchange a last match ran on (`fetch_last_match/1`), nil without one."
+  def last_match_exchange_id({:ok, %{exchange_id: id}}) when is_binary(id), do: id
+  def last_match_exchange_id(_last_match), do: nil
 
   # The editor heading: stays at the top of the modal body while it scrolls.
   # The body has 1.5rem of top padding (`reactive_modal/1`) and a sticky
