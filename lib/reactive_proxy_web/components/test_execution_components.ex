@@ -21,6 +21,8 @@ defmodule ReactiveProxyWeb.Components.TestExecutionComponents do
 
   use Phoenix.Component
 
+  import ReactiveProxyWeb.ReactiveCoreComponents, only: [reactive_detail_list: 1]
+
   alias ReactiveProxyWeb.ProxyMonitor.Shared.FormatHelpers
 
   @doc """
@@ -134,38 +136,27 @@ defmodule ReactiveProxyWeb.Components.TestExecutionComponents do
       |> assign(:total_us, total_duration_us(assigns.execution))
 
     ~H"""
-    <dl class={["space-y-2 text-sm", @class]}>
-      <div class="flex justify-between">
-        <dt class="text-gray-500 dark:text-gray-300">Matching:</dt>
-        <dd class="text-gray-900 dark:text-gray-100">
-          {FormatHelpers.format_duration_us(@matching_us)}
-        </dd>
-      </div>
-      <div class="flex justify-between">
-        <dt class="text-gray-500 dark:text-gray-300">Execution:</dt>
-        <dd class="text-gray-900 dark:text-gray-100">
-          {FormatHelpers.format_duration_us(@execution_us)}
-        </dd>
-      </div>
-      <div :if={@total_us} class="flex justify-between">
-        <dt class="text-gray-500 dark:text-gray-300">Total:</dt>
-        <dd class="font-medium text-gray-900 dark:text-gray-100">
-          {FormatHelpers.format_duration_us(@total_us)}
-        </dd>
-      </div>
+    <.reactive_detail_list layout="rows" class={@class}>
+      <:item label="Matching:">
+        {FormatHelpers.format_duration_us(@matching_us)}
+      </:item>
+      <:item label="Execution:">
+        {FormatHelpers.format_duration_us(@execution_us)}
+      </:item>
+      <:item :if={@total_us} label="Total:" class="font-medium">
+        {FormatHelpers.format_duration_us(@total_us)}
+      </:item>
       <%!-- After the total, not between the parts and their sum: the delay is
             not one of the addends, and sitting mid-list it read like one. --%>
-      <div
+      <:item
         :if={@delay_us}
-        class="flex justify-between"
+        label="Response Delay:"
+        class="text-amber-600 dark:text-amber-400"
         title="Deliberate mock response delay — excluded from Execution and Total"
       >
-        <dt class="text-gray-500 dark:text-gray-300">Response Delay:</dt>
-        <dd class="text-amber-600 dark:text-amber-400">
-          {FormatHelpers.format_duration_us(@delay_us)}
-        </dd>
-      </div>
-    </dl>
+        {FormatHelpers.format_duration_us(@delay_us)}
+      </:item>
+    </.reactive_detail_list>
     """
   end
 

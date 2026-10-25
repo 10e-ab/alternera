@@ -409,38 +409,38 @@ defmodule ReactiveProxyWeb.ObservatoryLive.Compare do
       <div class="px-4 py-3 border-b border-gray-200 dark:border-gray-700">
         <h2 class="font-medium">Test File Changes</h2>
       </div>
-      <table class="min-w-full divide-y divide-gray-200 dark:divide-gray-700">
-        <thead class="bg-gray-50 dark:bg-gray-900">
+      <table class="rp-table">
+        <thead>
           <tr>
-            <th class="px-4 py-2 text-left text-xs font-medium text-gray-500 dark:text-gray-300 uppercase">
+            <th>
               File
             </th>
-            <th class="px-4 py-2 text-center text-xs font-medium text-gray-500 dark:text-gray-300 uppercase">
+            <th class="text-center">
               Run A
             </th>
-            <th class="px-4 py-2 text-center text-xs font-medium text-gray-500 dark:text-gray-300 uppercase">
+            <th class="text-center">
               <span class="sr-only">versus</span>
             </th>
-            <th class="px-4 py-2 text-center text-xs font-medium text-gray-500 dark:text-gray-300 uppercase">
+            <th class="text-center">
               Run B
             </th>
-            <th class="px-4 py-2 text-left text-xs font-medium text-gray-500 dark:text-gray-300 uppercase">
+            <th>
               Change
             </th>
           </tr>
         </thead>
-        <tbody class="divide-y divide-gray-200 dark:divide-gray-700">
+        <tbody>
           <%= for c <- @changes do %>
             <tr class={change_row_class(c.change)}>
-              <td class="px-4 py-2 text-sm font-mono">{c.file}</td>
-              <td class="px-4 py-2 text-center">
+              <td class="font-mono">{c.file}</td>
+              <td class="text-center">
                 <.status_pill status={c.old_status} />
               </td>
-              <td class="px-4 py-2 text-center text-gray-400">&rarr;</td>
-              <td class="px-4 py-2 text-center">
+              <td class="text-center text-gray-400">&rarr;</td>
+              <td class="text-center">
                 <.status_pill status={c.new_status} />
               </td>
-              <td class="px-4 py-2">
+              <td>
                 <.change_badge change={c.change} />
               </td>
             </tr>
@@ -484,46 +484,46 @@ defmodule ReactiveProxyWeb.ObservatoryLive.Compare do
           aria-label="Changed conformance cases"
           class="overflow-x-auto"
         >
-          <table class="min-w-full divide-y divide-gray-200 dark:divide-gray-700">
-            <thead class="bg-gray-50 dark:bg-gray-900">
+          <table class="rp-table">
+            <thead>
               <tr>
-                <th class="px-4 py-2 text-left text-xs font-medium text-gray-500 dark:text-gray-300 uppercase">
+                <th>
                   Case
                 </th>
-                <th class="px-4 py-2 text-left text-xs font-medium text-gray-500 dark:text-gray-300 uppercase">
+                <th>
                   Title
                 </th>
-                <th class="px-4 py-2 text-center text-xs font-medium text-gray-500 dark:text-gray-300 uppercase">
+                <th class="text-center">
                   Run A
                 </th>
-                <th class="px-4 py-2 text-center text-xs font-medium text-gray-500 dark:text-gray-300 uppercase">
+                <th class="text-center">
                   <span class="sr-only">versus</span>
                 </th>
-                <th class="px-4 py-2 text-center text-xs font-medium text-gray-500 dark:text-gray-300 uppercase">
+                <th class="text-center">
                   Run B
                 </th>
-                <th class="px-4 py-2 text-left text-xs font-medium text-gray-500 dark:text-gray-300 uppercase">
+                <th>
                   Change
                 </th>
               </tr>
             </thead>
-            <tbody class="divide-y divide-gray-200 dark:divide-gray-700">
+            <tbody>
               <tr
                 :for={c <- @comparison.changes}
                 data-conformance-case={c.file}
                 data-change={c.change}
                 class={change_row_class(c.change)}
               >
-                <td class="px-4 py-2 text-sm font-mono whitespace-nowrap">{c.file}</td>
-                <td class="px-4 py-2 text-xs text-gray-700 dark:text-gray-300 min-w-64">{c.title}</td>
-                <td class="px-4 py-2 text-center">
+                <td class="font-mono whitespace-nowrap">{c.file}</td>
+                <td class="text-xs text-gray-700 dark:text-gray-300 min-w-64">{c.title}</td>
+                <td class="text-center">
                   <.status_pill status={c.old_status} label={case_label(c.old_status)} />
                 </td>
-                <td class="px-4 py-2 text-center text-gray-400">&rarr;</td>
-                <td class="px-4 py-2 text-center">
+                <td class="text-center text-gray-400">&rarr;</td>
+                <td class="text-center">
                   <.status_pill status={c.new_status} label={case_label(c.new_status)} />
                 </td>
-                <td class="px-4 py-2">
+                <td>
                   <.change_badge change={c.change} />
                 </td>
               </tr>
@@ -549,39 +549,39 @@ defmodule ReactiveProxyWeb.ObservatoryLive.Compare do
           <div class="px-4 py-3 border-b border-gray-200 dark:border-gray-700">
             <h2 class="font-medium">{scenario_label(scenario_num)}</h2>
           </div>
-          <table class="min-w-full divide-y divide-gray-200 dark:divide-gray-700">
-            <thead class="bg-gray-50 dark:bg-gray-900">
+          <table class="rp-table">
+            <thead>
               <tr>
-                <th class="px-4 py-2 text-left text-xs font-medium text-gray-500 dark:text-gray-300 uppercase">
+                <th>
                   Metric
                 </th>
-                <th class="px-4 py-2 text-right text-xs font-medium text-gray-500 dark:text-gray-300 uppercase">
+                <th class="text-right">
                   Run A
                 </th>
-                <th class="px-4 py-2 text-right text-xs font-medium text-gray-500 dark:text-gray-300 uppercase">
+                <th class="text-right">
                   Run B
                 </th>
-                <th class="px-4 py-2 text-right text-xs font-medium text-gray-500 dark:text-gray-300 uppercase">
+                <th class="text-right">
                   Delta
                 </th>
-                <th class="px-4 py-2 text-right text-xs font-medium text-gray-500 dark:text-gray-300 uppercase">
+                <th class="text-right">
                   Change
                 </th>
               </tr>
             </thead>
-            <tbody class="divide-y divide-gray-200 dark:divide-gray-700">
+            <tbody>
               <%= for d <- deltas do %>
                 <tr
                   id={"metric-delta-#{d.scenario_number}-#{d.metric_name}"}
                   data-direction={d.direction}
                 >
-                  <td class="px-4 py-2 text-sm" title={d.metric_name}>
+                  <td title={d.metric_name}>
                     {MetricLabels.format_metric_label(d.metric_name)}
                   </td>
-                  <td class="px-4 py-2 text-sm text-right font-mono">
+                  <td class="text-right font-mono">
                     {format_value(d.old_value, d.unit)}
                   </td>
-                  <td class="px-4 py-2 text-sm text-right font-mono">
+                  <td class="text-right font-mono">
                     {format_value(d.new_value, d.unit)}
                   </td>
                   <td class={[

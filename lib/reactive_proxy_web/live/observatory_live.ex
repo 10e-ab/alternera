@@ -4306,24 +4306,24 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
             Test Results ({length(@data.test_results)} results)
           </h3>
           <div class="border border-gray-200 dark:border-gray-700 rounded-lg overflow-hidden">
-            <table class="min-w-full divide-y divide-gray-200 dark:divide-gray-700 text-sm">
-              <thead class="bg-gray-50 dark:bg-gray-900">
+            <table class="rp-table rp-table-compact">
+              <thead>
                 <tr>
-                  <th class="px-3 py-1.5 text-left text-xs font-medium text-gray-500 dark:text-gray-300 uppercase">
+                  <th>
                     Test
                   </th>
-                  <th class="px-3 py-1.5 text-left text-xs font-medium text-gray-500 dark:text-gray-300 uppercase">
+                  <th>
                     Status
                   </th>
-                  <th class="px-3 py-1.5 text-right text-xs font-medium text-gray-500 dark:text-gray-300 uppercase">
+                  <th class="text-right">
                     Duration
                   </th>
                 </tr>
               </thead>
-              <tbody class="divide-y divide-gray-200 dark:divide-gray-700">
+              <tbody>
                 <%= for result <- @data.test_results do %>
                   <tr>
-                    <td class="px-3 py-1.5">
+                    <td>
                       <%= if result.test_name do %>
                         <div class="text-xs font-medium text-gray-900 dark:text-gray-100">
                           {result.test_name}
@@ -4335,10 +4335,10 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
                         <div class="font-mono text-xs">{result.test_file}</div>
                       <% end %>
                     </td>
-                    <td class="px-3 py-1.5">
+                    <td>
                       <.obs_status_badge status={result.status} />
                     </td>
-                    <td class="px-3 py-1.5 text-right text-gray-500 dark:text-gray-300">
+                    <td class="text-right text-gray-500 dark:text-gray-300">
                       <%= if result.duration_us do %>
                         {FormatHelpers.format_duration_us(result.duration_us)}
                       <% end %>
@@ -4346,7 +4346,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
                   </tr>
                   <%= if result.error_message do %>
                     <tr>
-                      <td colspan="3" class="px-3 py-2 bg-red-50 dark:bg-red-900/10">
+                      <td colspan="3" class="py-2 bg-red-50 dark:bg-red-900/10">
                         <details>
                           <summary class="text-xs font-medium text-red-600 dark:text-red-400 cursor-pointer">
                             Error details
@@ -4632,28 +4632,28 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
                 </span>
               </:subtitle>
               <div class="overflow-x-auto">
-                <table class="w-full text-sm">
+                <table class="rp-table rp-table-plain text-sm">
                   <thead>
-                    <tr class="border-b border-gray-200 dark:border-gray-700">
-                      <th class="text-left py-1 pr-4 text-xs font-medium text-gray-500 dark:text-gray-300 uppercase tracking-wider">
+                    <tr>
+                      <th class="pr-4 uppercase tracking-wider">
                         Metric
                       </th>
-                      <th class="text-right py-1 px-4 text-xs font-medium text-gray-500 dark:text-gray-300 uppercase tracking-wider">
+                      <th class="text-right px-4 uppercase tracking-wider">
                         Direct
                       </th>
-                      <th class="text-right py-1 px-4 text-xs font-medium text-gray-500 dark:text-gray-300 uppercase tracking-wider">
+                      <th class="text-right px-4 uppercase tracking-wider">
                         Proxy
                       </th>
-                      <th class="text-right py-1 pl-4 text-xs font-medium text-gray-500 dark:text-gray-300 uppercase tracking-wider">
+                      <th class="text-right pl-4 uppercase tracking-wider">
                         Overhead
                       </th>
                     </tr>
                   </thead>
-                  <tbody class="divide-y divide-gray-100 dark:divide-gray-800">
+                  <tbody>
                     <%= for {label, proxy_val, direct_val, unit} <- table.rows do %>
                       <tr>
-                        <td class="py-1 pr-4 text-gray-500 dark:text-gray-300">{label}</td>
-                        <td class="py-1 px-4 text-right font-mono">
+                        <td class="pr-4 text-gray-500 dark:text-gray-300">{label}</td>
+                        <td class="px-4 text-right font-mono">
                           <%= if direct_val do %>
                             {format_metric_value(direct_val, unit)}
                             <span class="text-gray-500 dark:text-gray-300 text-xs">{unit}</span>
@@ -4661,7 +4661,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
                             <span class="text-gray-500 dark:text-gray-300">—</span>
                           <% end %>
                         </td>
-                        <td class="py-1 px-4 text-right font-mono">
+                        <td class="px-4 text-right font-mono">
                           <%= if proxy_val do %>
                             {format_metric_value(proxy_val, unit)}
                             <span class="text-gray-500 dark:text-gray-300 text-xs">{unit}</span>
@@ -4669,7 +4669,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
                             <span class="text-gray-500 dark:text-gray-300">—</span>
                           <% end %>
                         </td>
-                        <td class="py-1 pl-4 text-right font-mono text-xs">
+                        <td class="pl-4 text-right font-mono text-xs">
                           <.overhead_cell proxy={proxy_val} direct={direct_val} unit={unit} />
                         </td>
                       </tr>
@@ -4770,7 +4770,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
           <h3 class="text-xs font-semibold text-gray-500 dark:text-gray-300 uppercase mb-2">
             Pool Lifecycle
           </h3>
-          <dl class="text-xs space-y-1">
+          <.reactive_detail_list layout="rows" size="xs">
             <.telemetry_stat label="Connections created" value={@pool["http2_connections_created"]} />
             <.telemetry_stat
               label="Connections exhausted"
@@ -4781,14 +4781,14 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
             <.telemetry_stat label="GoAway received" value={@pool["http2_goaway_count"]} />
             <.telemetry_stat label="Idle timeouts" value={@pool["idle_timeout_count"]} />
             <.telemetry_stat label="Connections closed" value={@pool["connection_closed_count"]} />
-          </dl>
+          </.reactive_detail_list>
         </div>
 
         <div class="bg-gray-50 dark:bg-gray-900/50 rounded-lg p-3 border border-gray-200 dark:border-gray-700">
           <h3 class="text-xs font-semibold text-gray-500 dark:text-gray-300 uppercase mb-2">
             HTTP/2 Flow Control
           </h3>
-          <dl class="text-xs space-y-1">
+          <.reactive_detail_list layout="rows" size="xs">
             <.telemetry_stat
               label="Fallback found"
               value={@pool["http2_pool_fallback_found"]}
@@ -4817,15 +4817,15 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
               label="Immediate retry success"
               value={@pool["http2_immediate_retry_success"]}
             />
-          </dl>
+          </.reactive_detail_list>
           <%= if @pool["http2_fallback_reasons"] && @pool["http2_fallback_reasons"] != %{} do %>
             <div class="mt-2 pt-2 border-t border-gray-200 dark:border-gray-700">
               <span class="text-xs text-gray-500 dark:text-gray-300">Fallback reasons:</span>
-              <dl class="text-xs space-y-0.5 mt-1">
+              <.reactive_detail_list layout="rows" size="xs" class="mt-1">
                 <%= for {reason, count} <- @pool["http2_fallback_reasons"] do %>
                   <.telemetry_stat label={reason} value={count} />
                 <% end %>
-              </dl>
+              </.reactive_detail_list>
             </div>
           <% end %>
         </div>
@@ -4843,35 +4843,32 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
               HTTP/1.1 Overhead
             </h3>
             <%= if h1_timing do %>
-              <dl class="text-xs space-y-1">
+              <.reactive_detail_list layout="rows" size="xs">
                 <.telemetry_stat label="Requests" value={h1_timing["count"]} />
-                <div class="flex justify-between">
-                  <dt class="text-gray-500 dark:text-gray-300">Total Avg</dt>
-                  <dd class="font-mono text-gray-700 dark:text-gray-300">
-                    {format_us_value(h1_timing["avg"])}
-                  </dd>
-                </div>
-                <div class="flex justify-between">
-                  <dt class="text-gray-500 dark:text-gray-300">Total P95</dt>
-                  <dd class="font-mono text-gray-700 dark:text-gray-300">
-                    {format_us_value(h1_timing["p95"])}
-                  </dd>
-                </div>
+                <.detail_row label="Total Avg" class="font-mono text-gray-700 dark:text-gray-300">
+                  {format_us_value(h1_timing["avg"])}
+                </.detail_row>
+                <.detail_row label="Total P95" class="font-mono text-gray-700 dark:text-gray-300">
+                  {format_us_value(h1_timing["p95"])}
+                </.detail_row>
                 <%= if h1_outbound do %>
-                  <div class="flex justify-between pt-1 border-t border-blue-200 dark:border-blue-700">
-                    <dt class="text-blue-600 dark:text-blue-400 font-medium">Overhead Avg</dt>
-                    <dd class="font-mono font-semibold text-blue-800 dark:text-blue-200">
-                      {format_us_value(safe_subtract(h1_timing["avg"], h1_outbound["avg"]))}
-                    </dd>
-                  </div>
-                  <div class="flex justify-between">
-                    <dt class="text-blue-600 dark:text-blue-400 font-medium">Overhead P95</dt>
-                    <dd class="font-mono font-semibold text-blue-800 dark:text-blue-200">
-                      {format_us_value(safe_subtract(h1_timing["p95"], h1_outbound["p95"]))}
-                    </dd>
-                  </div>
+                  <.detail_row
+                    label="Overhead Avg"
+                    row_class="pt-1 border-t border-blue-200 dark:border-blue-700"
+                    label_class="text-blue-600 dark:text-blue-400 font-medium"
+                    class="font-mono font-semibold text-blue-800 dark:text-blue-200"
+                  >
+                    {format_us_value(safe_subtract(h1_timing["avg"], h1_outbound["avg"]))}
+                  </.detail_row>
+                  <.detail_row
+                    label="Overhead P95"
+                    label_class="text-blue-600 dark:text-blue-400 font-medium"
+                    class="font-mono font-semibold text-blue-800 dark:text-blue-200"
+                  >
+                    {format_us_value(safe_subtract(h1_timing["p95"], h1_outbound["p95"]))}
+                  </.detail_row>
                 <% end %>
-              </dl>
+              </.reactive_detail_list>
             <% else %>
               <p class="text-xs text-gray-500 dark:text-gray-300">No HTTP/1.1 data</p>
             <% end %>
@@ -4882,35 +4879,32 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
               HTTP/2 Overhead
             </h3>
             <%= if h2_timing do %>
-              <dl class="text-xs space-y-1">
+              <.reactive_detail_list layout="rows" size="xs">
                 <.telemetry_stat label="Requests" value={h2_timing["count"]} />
-                <div class="flex justify-between">
-                  <dt class="text-gray-500 dark:text-gray-300">Total Avg</dt>
-                  <dd class="font-mono text-gray-700 dark:text-gray-300">
-                    {format_us_value(h2_timing["avg"])}
-                  </dd>
-                </div>
-                <div class="flex justify-between">
-                  <dt class="text-gray-500 dark:text-gray-300">Total P95</dt>
-                  <dd class="font-mono text-gray-700 dark:text-gray-300">
-                    {format_us_value(h2_timing["p95"])}
-                  </dd>
-                </div>
+                <.detail_row label="Total Avg" class="font-mono text-gray-700 dark:text-gray-300">
+                  {format_us_value(h2_timing["avg"])}
+                </.detail_row>
+                <.detail_row label="Total P95" class="font-mono text-gray-700 dark:text-gray-300">
+                  {format_us_value(h2_timing["p95"])}
+                </.detail_row>
                 <%= if h2_outbound do %>
-                  <div class="flex justify-between pt-1 border-t border-green-200 dark:border-green-700">
-                    <dt class="text-green-600 dark:text-green-400 font-medium">Overhead Avg</dt>
-                    <dd class="font-mono font-semibold text-green-800 dark:text-green-200">
-                      {format_us_value(safe_subtract(h2_timing["avg"], h2_outbound["avg"]))}
-                    </dd>
-                  </div>
-                  <div class="flex justify-between">
-                    <dt class="text-green-600 dark:text-green-400 font-medium">Overhead P95</dt>
-                    <dd class="font-mono font-semibold text-green-800 dark:text-green-200">
-                      {format_us_value(safe_subtract(h2_timing["p95"], h2_outbound["p95"]))}
-                    </dd>
-                  </div>
+                  <.detail_row
+                    label="Overhead Avg"
+                    row_class="pt-1 border-t border-green-200 dark:border-green-700"
+                    label_class="text-green-600 dark:text-green-400 font-medium"
+                    class="font-mono font-semibold text-green-800 dark:text-green-200"
+                  >
+                    {format_us_value(safe_subtract(h2_timing["avg"], h2_outbound["avg"]))}
+                  </.detail_row>
+                  <.detail_row
+                    label="Overhead P95"
+                    label_class="text-green-600 dark:text-green-400 font-medium"
+                    class="font-mono font-semibold text-green-800 dark:text-green-200"
+                  >
+                    {format_us_value(safe_subtract(h2_timing["p95"], h2_outbound["p95"]))}
+                  </.detail_row>
                 <% end %>
-              </dl>
+              </.reactive_detail_list>
             <% else %>
               <p class="text-xs text-gray-500 dark:text-gray-300">No HTTP/2 data</p>
             <% end %>
@@ -4926,50 +4920,50 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
             Server-Side Timing
           </h3>
           <div class="overflow-x-auto">
-            <table class="w-full text-xs">
+            <table class="rp-table rp-table-plain text-xs">
               <thead>
-                <tr class="border-b border-gray-200 dark:border-gray-700">
-                  <th class="text-left py-1 pr-3 text-xs font-medium text-gray-500 dark:text-gray-300 uppercase">
+                <tr>
+                  <th class="pr-3 uppercase">
                     Metric
                   </th>
-                  <th class="text-right py-1 px-2 text-xs font-medium text-gray-500 dark:text-gray-300">
+                  <th class="text-right">
                     Count
                   </th>
-                  <th class="text-right py-1 px-2 text-xs font-medium text-gray-500 dark:text-gray-300">
+                  <th class="text-right">
                     Avg
                   </th>
-                  <th class="text-right py-1 px-2 text-xs font-medium text-gray-500 dark:text-gray-300">
+                  <th class="text-right">
                     P50
                   </th>
-                  <th class="text-right py-1 px-2 text-xs font-medium text-gray-500 dark:text-gray-300">
+                  <th class="text-right">
                     P95
                   </th>
-                  <th class="text-right py-1 px-2 text-xs font-medium text-gray-500 dark:text-gray-300">
+                  <th class="text-right">
                     P99
                   </th>
-                  <th class="text-right py-1 pl-2 text-xs font-medium text-gray-500 dark:text-gray-300">
+                  <th class="text-right pl-2">
                     Max
                   </th>
                 </tr>
               </thead>
-              <tbody class="divide-y divide-gray-100 dark:divide-gray-800">
+              <tbody>
                 <%= for {label, stats} <- timing_rows do %>
                   <tr>
-                    <td class="py-1 pr-3 text-gray-500 dark:text-gray-300">{label}</td>
-                    <td class="py-1 px-2 text-right font-mono">{stats["count"]}</td>
-                    <td class="py-1 px-2 text-right font-mono">
+                    <td class="pr-3 text-gray-500 dark:text-gray-300">{label}</td>
+                    <td class="text-right font-mono">{stats["count"]}</td>
+                    <td class="text-right font-mono">
                       {format_us_value(stats["avg"])}
                     </td>
-                    <td class="py-1 px-2 text-right font-mono">
+                    <td class="text-right font-mono">
                       {format_us_value(stats["p50"])}
                     </td>
-                    <td class="py-1 px-2 text-right font-mono">
+                    <td class="text-right font-mono">
                       {format_us_value(stats["p95"])}
                     </td>
-                    <td class="py-1 px-2 text-right font-mono">
+                    <td class="text-right font-mono">
                       {format_us_value(stats["p99"])}
                     </td>
-                    <td class="py-1 pl-2 text-right font-mono">
+                    <td class="pl-2 text-right font-mono">
                       {format_us_value(stats["max"])}
                     </td>
                   </tr>
@@ -4990,38 +4984,38 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
             Database
           </h3>
           <div class={["overflow-x-auto", db_rows == [] && "hidden"]}>
-            <table class="w-full text-xs">
+            <table class="rp-table rp-table-plain text-xs">
               <thead>
-                <tr class="border-b border-gray-200 dark:border-gray-700">
-                  <th class="text-left py-1 pr-3 text-xs font-medium text-gray-500 dark:text-gray-300 uppercase">
+                <tr>
+                  <th class="pr-3 uppercase">
                     Metric
                   </th>
-                  <th class="text-right py-1 px-2 text-xs font-medium text-gray-500 dark:text-gray-300">
+                  <th class="text-right">
                     Count
                   </th>
-                  <th class="text-right py-1 px-2 text-xs font-medium text-gray-500 dark:text-gray-300">
+                  <th class="text-right">
                     Avg
                   </th>
-                  <th class="text-right py-1 px-2 text-xs font-medium text-gray-500 dark:text-gray-300">
+                  <th class="text-right">
                     P95
                   </th>
-                  <th class="text-right py-1 pl-2 text-xs font-medium text-gray-500 dark:text-gray-300">
+                  <th class="text-right pl-2">
                     Max
                   </th>
                 </tr>
               </thead>
-              <tbody class="divide-y divide-gray-100 dark:divide-gray-800">
+              <tbody>
                 <%= for {label, stats} <- db_rows do %>
                   <tr>
-                    <td class="py-1 pr-3 text-gray-500 dark:text-gray-300">{label}</td>
-                    <td class="py-1 px-2 text-right font-mono">{stats["count"]}</td>
-                    <td class="py-1 px-2 text-right font-mono">
+                    <td class="pr-3 text-gray-500 dark:text-gray-300">{label}</td>
+                    <td class="text-right font-mono">{stats["count"]}</td>
+                    <td class="text-right font-mono">
                       {format_us_value(stats["avg"])}
                     </td>
-                    <td class="py-1 px-2 text-right font-mono">
+                    <td class="text-right font-mono">
                       {format_us_value(stats["p95"])}
                     </td>
-                    <td class="py-1 pl-2 text-right font-mono">
+                    <td class="pl-2 text-right font-mono">
                       {format_us_value(stats["max"])}
                     </td>
                   </tr>
@@ -5029,17 +5023,18 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
               </tbody>
             </table>
           </div>
-          <dl class="text-xs space-y-1 mt-2">
+          <.reactive_detail_list layout="rows" size="xs" class="mt-2">
             <%= for {label, value} <- db_counters do %>
               <.telemetry_stat label={label} value={value} warn_above={0} />
             <% end %>
-            <%= if pool_queue do %>
-              <div class="flex justify-between">
-                <dt class="text-gray-500 dark:text-gray-300">Traffic pool queue (min/avg/max)</dt>
-                <dd class="font-mono text-gray-700 dark:text-gray-300">{pool_queue}</dd>
-              </div>
-            <% end %>
-          </dl>
+            <.detail_row
+              :if={pool_queue}
+              label="Traffic pool queue (min/avg/max)"
+              class="font-mono text-gray-700 dark:text-gray-300"
+            >
+              {pool_queue}
+            </.detail_row>
+          </.reactive_detail_list>
         </div>
       <% end %>
     </div>
@@ -5050,18 +5045,18 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
     assigns = assign_new(assigns, :warn_above, fn -> nil end)
 
     ~H"""
-    <div class="flex justify-between">
-      <dt class="text-gray-500 dark:text-gray-300">{@label}</dt>
-      <dd class={[
+    <.detail_row
+      label={@label}
+      class={[
         "font-mono",
         if(@warn_above && is_number(@value) && @value > @warn_above,
           do: "text-amber-600 dark:text-amber-400 font-semibold",
           else: "text-gray-700 dark:text-gray-300"
         )
-      ]}>
-        {format_counter(@value)}
-      </dd>
-    </div>
+      ]}
+    >
+      {format_counter(@value)}
+    </.detail_row>
     """
   end
 
@@ -5169,30 +5164,20 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
           <span class="text-gray-700 dark:text-gray-300">Runner available</span>
         </div>
         <%= if @runner_manifest do %>
-          <dl class="mt-3 grid grid-cols-2 sm:grid-cols-4 gap-3 text-sm">
-            <div>
-              <dt class="text-xs text-gray-500 dark:text-gray-300">Git SHA</dt>
-              <dd class="font-mono text-gray-700 dark:text-gray-300">
-                {String.slice(@runner_manifest["git_sha"] || "—", 0, 7)}
-              </dd>
-            </div>
-            <div>
-              <dt class="text-xs text-gray-500 dark:text-gray-300">Branch</dt>
-              <dd class="text-gray-700 dark:text-gray-300">
-                {@runner_manifest["git_branch"] || "—"}
-              </dd>
-            </div>
-            <div>
-              <dt class="text-xs text-gray-500 dark:text-gray-300">Built At</dt>
-              <dd class="text-gray-700 dark:text-gray-300">{@runner_manifest["built_at"] || "—"}</dd>
-            </div>
-            <div>
-              <dt class="text-xs text-gray-500 dark:text-gray-300">Mix Env</dt>
-              <dd class="font-mono text-gray-700 dark:text-gray-300">
-                {@runner_manifest["mix_env"] || "—"}
-              </dd>
-            </div>
-          </dl>
+          <.reactive_detail_list layout="grid" cols={4} size="xs" class="mt-3">
+            <:item label="Git SHA" class="text-sm font-mono text-gray-700 dark:text-gray-300">
+              {String.slice(@runner_manifest["git_sha"] || "—", 0, 7)}
+            </:item>
+            <:item label="Branch" class="text-sm text-gray-700 dark:text-gray-300">
+              {@runner_manifest["git_branch"] || "—"}
+            </:item>
+            <:item label="Built At" class="text-sm text-gray-700 dark:text-gray-300">
+              {@runner_manifest["built_at"] || "—"}
+            </:item>
+            <:item label="Mix Env" class="text-sm font-mono text-gray-700 dark:text-gray-300">
+              {@runner_manifest["mix_env"] || "—"}
+            </:item>
+          </.reactive_detail_list>
         <% else %>
           <p class="mt-1 text-xs text-gray-500 dark:text-gray-300">
             Dev checkout — running tests from the source tree (no bundled runner manifest).
@@ -5240,36 +5225,36 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
       <%= if @targets == [] do %>
         <p class="px-4 py-6 text-sm text-gray-500 dark:text-gray-300">No targets configured.</p>
       <% else %>
-        <table id="targets-table" class="min-w-full divide-y divide-gray-200 dark:divide-gray-700">
-          <thead class="bg-gray-50 dark:bg-gray-900">
+        <table id="targets-table" class="rp-table">
+          <thead>
             <tr>
-              <th class="px-4 py-2 text-left text-xs font-medium text-gray-500 dark:text-gray-300 uppercase">
+              <th>
                 Name
               </th>
-              <th class="px-4 py-2 text-left text-xs font-medium text-gray-500 dark:text-gray-300 uppercase">
+              <th>
                 Proxy
               </th>
-              <th class="px-4 py-2 text-left text-xs font-medium text-gray-500 dark:text-gray-300 uppercase">
+              <th>
                 Phoenix
               </th>
-              <th class="px-4 py-2 text-left text-xs font-medium text-gray-500 dark:text-gray-300 uppercase">
+              <th>
                 Keys
               </th>
-              <th class="px-4 py-2 text-left text-xs font-medium text-gray-500 dark:text-gray-300 uppercase">
+              <th>
                 Telemetry Node
               </th>
-              <th class="px-4 py-2 text-right text-xs font-medium text-gray-500 dark:text-gray-300 uppercase">
+              <th class="text-right">
                 <span class="sr-only">Actions</span>
               </th>
             </tr>
           </thead>
-          <tbody class="divide-y divide-gray-200 dark:divide-gray-700">
+          <tbody>
             <tr
               :for={target <- @targets}
               id={"target-row-#{target.id}"}
               class={[not target.enabled && "opacity-50"]}
             >
-              <td class="px-4 py-2 text-sm">
+              <td>
                 <div class="flex items-center gap-2">
                   <span class="font-medium text-gray-900 dark:text-gray-100">{target.name}</span>
                   <span
@@ -5286,13 +5271,13 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
                   </span>
                 </div>
               </td>
-              <td class="px-4 py-2 text-sm font-mono text-gray-600 dark:text-gray-300">
+              <td class="font-mono text-gray-600 dark:text-gray-300">
                 {target.proxy_host}:{target.proxy_port}
               </td>
-              <td class="px-4 py-2 text-sm font-mono text-gray-600 dark:text-gray-300">
+              <td class="font-mono text-gray-600 dark:text-gray-300">
                 {target.phoenix_scheme}://{target.phoenix_host}:{target.phoenix_port}
               </td>
-              <td class="px-4 py-2 text-sm">
+              <td>
                 <div class="flex items-center gap-1">
                   <.key_indicator label="sys" set?={is_binary(target.encrypted_system_api_key)} />
                   <.key_indicator
@@ -5302,10 +5287,10 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
                   <.key_indicator label="load" set?={is_binary(target.encrypted_load_api_key)} />
                 </div>
               </td>
-              <td class="px-4 py-2 text-sm font-mono text-gray-600 dark:text-gray-300">
+              <td class="font-mono text-gray-600 dark:text-gray-300">
                 {target.telemetry_node || "—"}
               </td>
-              <td class="px-4 py-2 text-right">
+              <td class="text-right">
                 <div class="flex items-center justify-end gap-2">
                   <button
                     type="button"
@@ -5393,47 +5378,47 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
           No schedules configured. Schedules run system or load tests on a cron cadence.
         </p>
       <% else %>
-        <table id="schedules-table" class="min-w-full divide-y divide-gray-200 dark:divide-gray-700">
-          <thead class="bg-gray-50 dark:bg-gray-900">
+        <table id="schedules-table" class="rp-table">
+          <thead>
             <tr>
-              <th class="px-4 py-2 text-left text-xs font-medium text-gray-500 dark:text-gray-300 uppercase">
+              <th>
                 Name
               </th>
-              <th class="px-4 py-2 text-left text-xs font-medium text-gray-500 dark:text-gray-300 uppercase">
+              <th>
                 Cron
               </th>
-              <th class="px-4 py-2 text-left text-xs font-medium text-gray-500 dark:text-gray-300 uppercase">
+              <th>
                 Type
               </th>
-              <th class="px-4 py-2 text-left text-xs font-medium text-gray-500 dark:text-gray-300 uppercase">
+              <th>
                 Target
               </th>
-              <th class="px-4 py-2 text-left text-xs font-medium text-gray-500 dark:text-gray-300 uppercase">
+              <th>
                 Enabled
               </th>
-              <th class="px-4 py-2 text-left text-xs font-medium text-gray-500 dark:text-gray-300 uppercase">
+              <th>
                 Last Run
               </th>
-              <th class="px-4 py-2 text-right text-xs font-medium text-gray-500 dark:text-gray-300 uppercase">
+              <th class="text-right">
                 <span class="sr-only">Actions</span>
               </th>
             </tr>
           </thead>
-          <tbody class="divide-y divide-gray-200 dark:divide-gray-700">
+          <tbody>
             <tr
               :for={schedule <- @schedules}
               id={"schedule-row-#{schedule.id}"}
               class={[not schedule.enabled && "opacity-50"]}
             >
-              <td class="px-4 py-2 text-sm font-medium text-gray-900 dark:text-gray-100">
+              <td class="font-medium text-gray-900 dark:text-gray-100">
                 {schedule.name}
               </td>
-              <td class="px-4 py-2 text-sm">
+              <td>
                 <code class="rp-pill rp-pill-gray font-mono">
                   {schedule.cron_schedule}
                 </code>
               </td>
-              <td class="px-4 py-2 text-sm">
+              <td>
                 <.schedule_type_badge type={schedule.test_type} />
                 <div
                   :if={schedule_options_summary(schedule)}
@@ -5443,10 +5428,10 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
                   {schedule_options_summary(schedule)}
                 </div>
               </td>
-              <td class="px-4 py-2 text-sm text-gray-600 dark:text-gray-300">
+              <td class="text-gray-600 dark:text-gray-300">
                 {schedule_target_name(schedule)}
               </td>
-              <td class="px-4 py-2">
+              <td>
                 <button
                   type="button"
                   id={"toggle-schedule-#{schedule.id}"}
@@ -5464,7 +5449,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
                   ]} />
                 </button>
               </td>
-              <td class="px-4 py-2 text-sm text-gray-500">
+              <td class="text-gray-500">
                 <span title={schedule.last_run_at && DateTime.to_iso8601(schedule.last_run_at)}>
                   {format_relative_time(schedule.last_run_at)}
                 </span>
@@ -5476,7 +5461,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
                   view
                 </.link>
               </td>
-              <td class="px-4 py-2 text-right">
+              <td class="text-right">
                 <div class="flex items-center justify-end gap-2">
                   <button
                     type="button"

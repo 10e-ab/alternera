@@ -285,81 +285,55 @@
               <h3 class="text-sm font-semibold text-gray-700 dark:text-gray-300 mb-3">
                 Test Information
               </h3>
-              <dl class="space-y-2 text-sm">
-                <div class="flex justify-between">
-                  <dt class="text-gray-500 dark:text-gray-300">Test Name:</dt>
-                  <dd class="text-gray-900 dark:text-gray-100 font-medium">
-                    {execution_test_name(execution)}
-                  </dd>
-                </div>
-                <div class="flex justify-between">
-                  <dt class="text-gray-500 dark:text-gray-300">Match Type:</dt>
-                  <dd class="text-gray-900 dark:text-gray-100">
-                    {execution.match_type || "-"}
-                  </dd>
-                </div>
-                <%= if execution.triggered_by do %>
-                  <div class="flex justify-between">
-                    <dt class="text-gray-500 dark:text-gray-300">Triggered By:</dt>
-                    <dd class="text-gray-900 dark:text-gray-100">
-                      {execution.triggered_by}
-                    </dd>
-                  </div>
-                <% end %>
-              </dl>
+              <.reactive_detail_list layout="rows">
+                <:item label="Test Name:" class="font-medium">
+                  {execution_test_name(execution)}
+                </:item>
+                <:item label="Match Type:">
+                  {execution.match_type || "-"}
+                </:item>
+                <:item :if={execution.triggered_by} label="Triggered By:">
+                  {execution.triggered_by}
+                </:item>
+              </.reactive_detail_list>
             </div>
 
             <div class="bg-gray-50 dark:bg-gray-700/50 rounded-lg p-4">
               <h3 class="text-sm font-semibold text-gray-700 dark:text-gray-300 mb-3">Timing</h3>
-              <dl class="space-y-2 text-sm">
-                <div class="flex justify-between">
-                  <dt class="text-gray-500 dark:text-gray-300">Executed At:</dt>
-                  <dd class="text-gray-900 dark:text-gray-100">
-                    {format_timestamp(execution.inserted_at, @timezone)}
-                  </dd>
-                </div>
-                <div class="flex justify-between">
-                  <dt class="text-gray-500 dark:text-gray-300">Matching:</dt>
-                  <dd class="text-gray-900 dark:text-gray-100">
-                    {format_duration(execution.matching_duration_us)}
-                  </dd>
-                </div>
-                <div class="flex justify-between">
-                  <dt class="text-gray-500 dark:text-gray-300">Execution:</dt>
-                  <dd class="text-gray-900 dark:text-gray-100">
-                    {format_duration(execution.execution_duration_us)}
-                  </dd>
-                </div>
+              <.reactive_detail_list layout="rows">
+                <:item label="Executed At:">
+                  {format_timestamp(execution.inserted_at, @timezone)}
+                </:item>
+                <:item label="Matching:">
+                  {format_duration(execution.matching_duration_us)}
+                </:item>
+                <:item label="Execution:">
+                  {format_duration(execution.execution_duration_us)}
+                </:item>
                 <%!-- The figure the Duration column shows, so the two views
                       can be reconciled without adding them up by hand. --%>
-                <div :if={execution_total_duration_us(execution)} class="flex justify-between">
-                  <dt class="text-gray-500 dark:text-gray-300">Total:</dt>
-                  <dd class="font-medium text-gray-900 dark:text-gray-100">
-                    {format_duration(execution_total_duration_us(execution))}
-                  </dd>
-                </div>
+                <:item
+                  :if={execution_total_duration_us(execution)}
+                  label="Total:"
+                  class="font-medium"
+                >
+                  {format_duration(execution_total_duration_us(execution))}
+                </:item>
                 <%!-- After the total, not between the parts and their sum: the
                       delay is not one of the addends, and sitting mid-list it
                       read like one. --%>
-                <div
+                <:item
                   :if={execution_response_delay_us(execution)}
-                  class="flex justify-between"
+                  label="Response Delay:"
+                  class="text-amber-600 dark:text-amber-400"
                   title="Deliberate mock response delay — excluded from Execution and Total"
                 >
-                  <dt class="text-gray-500 dark:text-gray-300">Response Delay:</dt>
-                  <dd class="text-amber-600 dark:text-amber-400">
-                    {format_duration(execution_response_delay_us(execution))}
-                  </dd>
-                </div>
-                <%= if execution.response_time_us do %>
-                  <div class="flex justify-between">
-                    <dt class="text-gray-500 dark:text-gray-300">Response Time:</dt>
-                    <dd class="text-gray-900 dark:text-gray-100">
-                      {format_duration(execution.response_time_us)}
-                    </dd>
-                  </div>
-                <% end %>
-              </dl>
+                  {format_duration(execution_response_delay_us(execution))}
+                </:item>
+                <:item :if={execution.response_time_us} label="Response Time:">
+                  {format_duration(execution.response_time_us)}
+                </:item>
+              </.reactive_detail_list>
             </div>
           </div>
 
@@ -382,57 +356,44 @@
           <%= if map_size(req) > 0 do %>
             <div class="bg-gray-50 dark:bg-gray-700/50 rounded-lg p-4">
               <h3 class="text-sm font-semibold text-gray-700 dark:text-gray-300 mb-3">Request</h3>
-              <dl class="space-y-2 text-sm">
-                <%= if req["method"] || req[:method] do %>
-                  <div class="flex gap-4">
-                    <dt class="text-gray-500 dark:text-gray-300 w-20">Method:</dt>
-                    <dd class="text-gray-900 dark:text-gray-100 font-mono">
-                      {req["method"] || req[:method]}
-                    </dd>
-                  </div>
-                <% end %>
-                <%= if req["host"] || req[:host] do %>
-                  <div class="flex gap-4">
-                    <dt class="text-gray-500 dark:text-gray-300 w-20">Host:</dt>
-                    <dd class="text-gray-900 dark:text-gray-100 font-mono">
-                      {req["host"] || req[:host]}
-                    </dd>
-                  </div>
-                <% end %>
-                <%= if req["path"] || req[:path] do %>
-                  <div class="flex gap-4">
-                    <dt class="text-gray-500 dark:text-gray-300 w-20">Path:</dt>
-                    <dd class="text-gray-900 dark:text-gray-100 font-mono break-all">
-                      {req["path"] || req[:path]}
-                    </dd>
-                  </div>
-                <% end %>
-                <% headers = req["headers"] || req[:headers] %>
-                <%= if headers && map_size(headers) > 0 do %>
-                  <div class="pt-2 border-t border-gray-200 dark:border-gray-600">
-                    <dt class="text-gray-500 dark:text-gray-300 mb-2">Headers:</dt>
-                    <dd class="space-y-1">
-                      <%= for {key, value} <- headers do %>
-                        <div class="flex gap-2 text-xs">
-                          <span class="text-gray-600 dark:text-gray-300 font-medium">{key}:</span>
-                          <span class="text-gray-900 dark:text-gray-100 font-mono break-all">
-                            {value}
-                          </span>
-                        </div>
-                      <% end %>
-                    </dd>
-                  </div>
-                <% end %>
-                <% body = req["body_preview"] || req[:body_preview] %>
-                <%= if body && body != "" do %>
-                  <div class="pt-2 border-t border-gray-200 dark:border-gray-600">
-                    <dt class="text-gray-500 dark:text-gray-300 mb-2">Body Preview:</dt>
-                    <dd class="bg-gray-100 dark:bg-gray-800 rounded p-2 text-xs font-mono text-gray-900 dark:text-gray-100 overflow-x-auto max-h-32 whitespace-pre-wrap break-all">
-                      {body}
-                    </dd>
-                  </div>
-                <% end %>
-              </dl>
+              <.reactive_detail_list layout="inline" label_width="w-20">
+                <:item :if={req["method"] || req[:method]} label="Method:" class="font-mono">
+                  {req["method"] || req[:method]}
+                </:item>
+                <:item :if={req["host"] || req[:host]} label="Host:" class="font-mono">
+                  {req["host"] || req[:host]}
+                </:item>
+                <:item :if={req["path"] || req[:path]} label="Path:" class="font-mono break-all">
+                  {req["path"] || req[:path]}
+                </:item>
+                <:item
+                  :if={map_size(req["headers"] || req[:headers] || %{}) > 0}
+                  label="Headers:"
+                  class="space-y-1"
+                  stacked
+                >
+                  <%= for {key, value} <- req["headers"] || req[:headers] do %>
+                    <div class="flex gap-2 text-xs">
+                      <span class="text-gray-600 dark:text-gray-300 font-medium">{key}:</span>
+                      <span class="text-gray-900 dark:text-gray-100 font-mono break-all">
+                        {value}
+                      </span>
+                    </div>
+                  <% end %>
+                </:item>
+                <:item
+                  :if={(req["body_preview"] || req[:body_preview]) not in [nil, false, ""]}
+                  label="Body Preview:"
+                  stacked
+                >
+                  <%!-- On one line under phx-no-format: pre-wrap shows the
+                       template's own newline and indentation otherwise. --%>
+                  <div
+                    class="bg-gray-100 dark:bg-gray-800 rounded p-2 text-xs font-mono overflow-x-auto max-h-32 whitespace-pre-wrap break-all"
+                    phx-no-format
+                  >{req["body_preview"] || req[:body_preview]}</div>
+                </:item>
+              </.reactive_detail_list>
             </div>
           <% end %>
 
@@ -444,42 +405,48 @@
               <h3 class="text-sm font-semibold text-gray-700 dark:text-gray-300 mb-3">
                 Response
               </h3>
-              <dl class="space-y-2 text-sm">
-                <%= if resp["status_code"] || resp[:status_code] do %>
-                  <div class="flex gap-4">
-                    <dt class="text-gray-500 dark:text-gray-300 w-24">Status Code:</dt>
-                    <dd class="text-gray-900 dark:text-gray-100 font-mono">
-                      {resp["status_code"] || resp[:status_code]}
-                    </dd>
-                  </div>
-                <% end %>
-                <% resp_headers = resp["headers"] || resp[:headers] %>
-                <%= if resp_headers && map_size(resp_headers) > 0 do %>
-                  <div class="pt-2 border-t border-gray-200 dark:border-gray-600">
-                    <dt class="text-gray-500 dark:text-gray-300 mb-2">Headers:</dt>
-                    <dd class="space-y-1">
-                      <%= for {key, value} <- resp_headers do %>
-                        <div class="flex gap-2 text-xs">
-                          <span class="text-gray-600 dark:text-gray-300 font-medium">{key}:</span>
-                          <span class="text-gray-900 dark:text-gray-100 font-mono break-all">
-                            {value}
-                          </span>
-                        </div>
-                      <% end %>
-                    </dd>
-                  </div>
-                <% end %>
-                <% resp_body =
-                  resp["body_preview"] || resp[:body_preview] || resp["body"] || resp[:body] %>
-                <%= if resp_body && resp_body != "" do %>
-                  <div class="pt-2 border-t border-gray-200 dark:border-gray-600">
-                    <dt class="text-gray-500 dark:text-gray-300 mb-2">Body Preview:</dt>
-                    <dd class="bg-gray-100 dark:bg-gray-800 rounded p-2 text-xs font-mono text-gray-900 dark:text-gray-100 overflow-x-auto max-h-32 whitespace-pre-wrap break-all">
-                      {resp_body}
-                    </dd>
-                  </div>
-                <% end %>
-              </dl>
+              <.reactive_detail_list layout="inline" label_width="w-24">
+                <:item
+                  :if={resp["status_code"] || resp[:status_code]}
+                  label="Status Code:"
+                  class="font-mono"
+                >
+                  {resp["status_code"] || resp[:status_code]}
+                </:item>
+                <:item
+                  :if={map_size(resp["headers"] || resp[:headers] || %{}) > 0}
+                  label="Headers:"
+                  class="space-y-1"
+                  stacked
+                >
+                  <%= for {key, value} <- resp["headers"] || resp[:headers] do %>
+                    <div class="flex gap-2 text-xs">
+                      <span class="text-gray-600 dark:text-gray-300 font-medium">{key}:</span>
+                      <span class="text-gray-900 dark:text-gray-100 font-mono break-all">
+                        {value}
+                      </span>
+                    </div>
+                  <% end %>
+                </:item>
+                <:item
+                  :if={
+                    (resp["body_preview"] || resp[:body_preview] || resp["body"] || resp[:body]) not in [
+                      nil,
+                      false,
+                      ""
+                    ]
+                  }
+                  label="Body Preview:"
+                  stacked
+                >
+                  <%!-- On one line under phx-no-format: pre-wrap shows the
+                       template's own newline and indentation otherwise. --%>
+                  <div
+                    class="bg-gray-100 dark:bg-gray-800 rounded p-2 text-xs font-mono overflow-x-auto max-h-32 whitespace-pre-wrap break-all"
+                    phx-no-format
+                  >{resp["body_preview"] || resp[:body_preview] || resp["body"] || resp[:body]}</div>
+                </:item>
+              </.reactive_detail_list>
             </div>
           <% end %>
 

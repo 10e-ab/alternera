@@ -269,26 +269,26 @@ defmodule ReactiveProxyWeb.ObservatoryLive.Show do
                 <span class="text-gray-500 dark:text-gray-300 font-normal">({length(@test_results)} files)</span>
               </h2>
             </div>
-            <table class="min-w-full divide-y divide-gray-200 dark:divide-gray-700">
-              <thead class="bg-gray-50 dark:bg-gray-900">
+            <table class="rp-table">
+              <thead>
                 <tr>
-                  <th class="px-4 py-2 text-left text-xs font-medium text-gray-500 dark:text-gray-300 uppercase">
+                  <th>
                     File
                   </th>
-                  <th class="px-4 py-2 text-left text-xs font-medium text-gray-500 dark:text-gray-300 uppercase">
+                  <th>
                     Status
                   </th>
-                  <th class="px-4 py-2 text-left text-xs font-medium text-gray-500 dark:text-gray-300 uppercase">
+                  <th>
                     Duration
                   </th>
                 </tr>
               </thead>
-              <tbody class="divide-y divide-gray-200 dark:divide-gray-700">
+              <tbody>
                 <%= for result <- @test_results do %>
                   <tr>
-                    <td class="px-4 py-2 text-sm font-mono">{result.test_file}</td>
-                    <td class="px-4 py-2"><.run_status_badge status={result.status} /></td>
-                    <td class="px-4 py-2 text-sm text-gray-500 dark:text-gray-300">
+                    <td class="font-mono">{result.test_file}</td>
+                    <td><.run_status_badge status={result.status} /></td>
+                    <td class="text-gray-500 dark:text-gray-300">
                       <%= if result.duration_us do %>
                         {FormatHelpers.format_duration_us(result.duration_us)}
                       <% end %>
@@ -296,7 +296,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive.Show do
                   </tr>
                   <%= if result.error_message do %>
                     <tr>
-                      <td colspan="3" class="px-4 py-2 bg-red-50 dark:bg-red-900/10">
+                      <td colspan="3" class="bg-red-50 dark:bg-red-900/10">
                         <details>
                           <summary class="text-sm text-red-600 cursor-pointer">Error details</summary>
                           <pre
@@ -409,64 +409,64 @@ defmodule ReactiveProxyWeb.ObservatoryLive.Show do
                 </div>
                 <%= if direct_metrics != [] do %>
                   <%!-- Side-by-side Proxy vs Direct layout --%>
-                  <table class="min-w-full divide-y divide-gray-200 dark:divide-gray-700">
-                    <thead class="bg-gray-50 dark:bg-gray-900">
+                  <table class="rp-table">
+                    <thead>
                       <tr>
-                        <th class="px-4 py-2 text-left text-xs font-medium text-gray-500 dark:text-gray-300 uppercase">
+                        <th>
                           Metric
                         </th>
-                        <th class="px-4 py-2 text-right text-xs font-medium text-gray-500 dark:text-gray-300 uppercase">
+                        <th class="text-right">
                           Proxy
                         </th>
-                        <th class="px-4 py-2 text-right text-xs font-medium text-gray-500 dark:text-gray-300 uppercase">
+                        <th class="text-right">
                           Direct
                         </th>
-                        <th class="px-4 py-2 text-left text-xs font-medium text-gray-500 dark:text-gray-300 uppercase">
+                        <th>
                           Unit
                         </th>
                       </tr>
                     </thead>
-                    <tbody class="divide-y divide-gray-200 dark:divide-gray-700">
+                    <tbody>
                       <%= for {label, proxy_m, direct_m, unit} <- pair_metrics(proxy_metrics, direct_metrics) do %>
                         <tr>
-                          <td class="px-4 py-2 text-sm">{label}</td>
-                          <td class="px-4 py-2 text-sm text-right font-mono">
+                          <td>{label}</td>
+                          <td class="text-right font-mono">
                             {if proxy_m, do: format_metric_value(proxy_m.value, unit), else: "—"}
                           </td>
-                          <td class="px-4 py-2 text-sm text-right font-mono">
+                          <td class="text-right font-mono">
                             {if direct_m, do: format_metric_value(direct_m.value, unit), else: "—"}
                           </td>
-                          <td class="px-4 py-2 text-sm text-gray-500 dark:text-gray-300">{unit}</td>
+                          <td class="text-gray-500 dark:text-gray-300">{unit}</td>
                         </tr>
                       <% end %>
                     </tbody>
                   </table>
                 <% else %>
                   <%!-- Proxy-only layout --%>
-                  <table class="min-w-full divide-y divide-gray-200 dark:divide-gray-700">
-                    <thead class="bg-gray-50 dark:bg-gray-900">
+                  <table class="rp-table">
+                    <thead>
                       <tr>
-                        <th class="px-4 py-2 text-left text-xs font-medium text-gray-500 dark:text-gray-300 uppercase">
+                        <th>
                           Metric
                         </th>
-                        <th class="px-4 py-2 text-right text-xs font-medium text-gray-500 dark:text-gray-300 uppercase">
+                        <th class="text-right">
                           Value
                         </th>
-                        <th class="px-4 py-2 text-left text-xs font-medium text-gray-500 dark:text-gray-300 uppercase">
+                        <th>
                           Unit
                         </th>
                       </tr>
                     </thead>
-                    <tbody class="divide-y divide-gray-200 dark:divide-gray-700">
+                    <tbody>
                       <%= for metric <- proxy_metrics do %>
                         <tr>
-                          <td class="px-4 py-2 text-sm">
+                          <td>
                             {format_metric_label(metric.metric_name)}
                           </td>
-                          <td class="px-4 py-2 text-sm text-right font-mono">
+                          <td class="text-right font-mono">
                             {format_metric_value(metric.value, metric.unit)}
                           </td>
-                          <td class="px-4 py-2 text-sm text-gray-500 dark:text-gray-300">
+                          <td class="text-gray-500 dark:text-gray-300">
                             {metric.unit}
                           </td>
                         </tr>
@@ -483,8 +483,8 @@ defmodule ReactiveProxyWeb.ObservatoryLive.Show do
                     <h3 class="px-4 py-2 text-sm font-medium bg-gray-50 dark:bg-gray-900">
                       Proxy node
                     </h3>
-                    <table class="min-w-full divide-y divide-gray-200 dark:divide-gray-700">
-                      <tbody class="divide-y divide-gray-200 dark:divide-gray-700">
+                    <table class="rp-table">
+                      <tbody>
                         <%= for {heading, grouped} <- MetricLabels.group_node_metrics(node_metrics) do %>
                           <tr>
                             <th
@@ -497,13 +497,13 @@ defmodule ReactiveProxyWeb.ObservatoryLive.Show do
                           </tr>
                           <%= for metric <- grouped do %>
                             <tr>
-                              <td class="px-4 py-2 text-sm">
+                              <td>
                                 {format_metric_label(metric.metric_name)}
                               </td>
-                              <td class="px-4 py-2 text-sm text-right font-mono">
+                              <td class="text-right font-mono">
                                 {node_metric_value(metric.value, metric.unit)}
                               </td>
-                              <td class="px-4 py-2 text-sm text-gray-500 dark:text-gray-300">
+                              <td class="text-gray-500 dark:text-gray-300">
                                 {node_metric_unit(metric.unit)}
                               </td>
                             </tr>
