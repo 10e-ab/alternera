@@ -1,6 +1,7 @@
 defmodule ReactiveProxyWeb.ViewerModalsTest do
   use ExUnit.Case, async: true
 
+  alias ReactiveProxyWeb.PipelinesLive
   alias ReactiveProxyWeb.ProxyMonitorLive
   alias ReactiveProxyWeb.SearchLive
   alias ReactiveProxyWeb.TenantShowLive
@@ -17,6 +18,11 @@ defmodule ReactiveProxyWeb.ViewerModalsTest do
              ]
 
       assert ViewerModals.params_for_route(SearchLive, :index) == ["pipeline_executions"]
+
+      assert ViewerModals.params_for_route(PipelinesLive.Index, :index) == [
+               "pipeline_executions"
+             ]
+
       assert ViewerModals.params_for_route(TestsLive, :index) == ["execution_id"]
 
       assert ViewerModals.params_for_route(TenantShowLive, :show) == [
@@ -28,6 +34,8 @@ defmodule ReactiveProxyWeb.ViewerModalsTest do
     test "a route of its own has no query parameter, and other actions none" do
       assert ViewerModals.params_for_route(TestsLive, :history) == []
       assert ViewerModals.params_for_route(TestsLive, :edit) == []
+      # The pipeline editor shares the Executions modal's LiveView, not its URL.
+      assert ViewerModals.params_for_route(PipelinesLive.Index, :edit) == []
     end
   end
 
@@ -38,6 +46,10 @@ defmodule ReactiveProxyWeb.ViewerModalsTest do
 
       assert ViewerModals.from_params(SearchLive, :index, %{"pipeline_executions" => @uuid}) ==
                {:pipeline_executions, @uuid}
+
+      assert ViewerModals.from_params(PipelinesLive.Index, :index, %{
+               "pipeline_executions" => @uuid
+             }) == {:pipeline_executions, @uuid}
 
       assert ViewerModals.from_params(TestsLive, :index, %{"execution_id" => @uuid}) ==
                {:test_execution, @uuid}

@@ -445,11 +445,14 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.CallEditor do
               Pipeline
             </label>
             <%!-- The called pipeline's editor; this one's unsaved changes
-                 wait in its draft. --%>
+                 wait in its draft. A patch: both editors are
+                 PipelinesLive.Index's, so the page stays mounted and only
+                 the modal's editor changes. --%>
             <.link
               :if={@selected && @known?}
               id={"#{@prefix}-pipeline-edit"}
-              navigate={~p"/pipelines/#{@selected}/edit"}
+              patch={~p"/pipelines/#{@selected}/edit"}
+              data-return-to-current
               class="inline-flex items-center gap-1 text-xs font-medium text-blue-600 hover:text-blue-700 dark:text-blue-400 dark:hover:text-blue-300"
             >
               <.icon name="hero-pencil" class="h-3.5 w-3.5" /> Edit

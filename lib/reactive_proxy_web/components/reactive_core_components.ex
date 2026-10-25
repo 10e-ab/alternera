@@ -62,6 +62,43 @@ defmodule ReactiveProxyWeb.ReactiveCoreComponents do
     default: nil,
     doc: "accessible name for modals that render no visible title of their own"
 
+  attr :stack_key, :string,
+    default: nil,
+    doc:
+      "joins the browser tab's modal stack under this key, one per thing shown " <>
+        "(`pipeline:<id>`, `executions:<exchange id>`): a strip of the open " <>
+        "modals' titles above the title, shown once a link inside a stacked modal " <>
+        "opened another (the `ModalStack` hook, assets/js/hooks/modal_stack.js)"
+
+  attr :stack_title, :string,
+    default: nil,
+    doc: "the modal's short name in the stack's strip; the key when nil"
+
+  attr :stack_base, :string,
+    default: nil,
+    doc:
+      "where \"Close all\" goes when this modal starts the stack: the page it " <>
+        "opened over. When nil, the current URL without `stack_param`"
+
+  attr :stack_param, :string,
+    default: nil,
+    doc: "the query parameter that opens this modal, left out of the default `stack_base`"
+
+  attr :stack_home, :string,
+    default: nil,
+    doc:
+      "the URL this modal's entry moves to when a link inside it opens another " <>
+        "modal (the link's `return_to` is rewritten to it by the `ModalStack` hook), " <>
+        "so the modal reopens there, beside the one it opened"
+
+  attr :stack_patch, :list,
+    default: [],
+    doc:
+      "the route patterns (\"/pipelines/:id/edit\") served by the LiveView this " <>
+        "modal is on (`Live.Shared.ModalEditorNav.live_paths/1`): the strip " <>
+        "patches to a stacked modal whose URL matches one instead of navigating, " <>
+        "so the page stays mounted"
+
   slot :title_extra,
     doc:
       "content beside the title, such as who else is in the document: one row, " <>
@@ -129,11 +166,31 @@ defmodule ReactiveProxyWeb.ReactiveCoreComponents do
           <.focus_wrap id={"#{@id}-focus"} class="contents">
             <div
               id={"#{@id}-panel"}
+              data-stack-panel={@stack_key && "true"}
               class={[
                 "relative flex max-h-[calc(100dvh-2rem)] transform flex-col overflow-hidden rounded border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 text-left shadow-sm transition-all w-full sm:my-8 sm:max-h-[calc(100dvh-4rem)]",
                 @size_class
               ]}
             >
+              <%!-- The modal stack's strip. The hook owns its content and
+                   shows it only when more than this modal is on the stack. --%>
+              <div
+                :if={@stack_key}
+                id={"#{@id}-stack"}
+                phx-hook="ModalStack"
+                phx-update="ignore"
+                class="hidden shrink-0 border-b border-gray-200 bg-gray-50 px-4 py-2 dark:border-gray-700 dark:bg-gray-900/40 sm:px-6"
+                data-stack-key={@stack_key}
+                data-stack-title={@stack_title || @stack_key}
+                data-stack-base={@stack_base}
+                data-stack-param={@stack_param}
+                data-stack-home={@stack_home}
+                data-stack-modal={@id}
+                data-stack-size={@size}
+                data-stack-cancel={@on_cancel}
+                data-stack-patch={@stack_patch != [] && Enum.join(@stack_patch, " ")}
+              >
+              </div>
               <div
                 :if={@has_title or @on_cancel}
                 class={[

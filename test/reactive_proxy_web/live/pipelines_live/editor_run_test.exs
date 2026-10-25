@@ -369,7 +369,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorRunTest do
     refute has_element?(view, "#pipeline-step-output-forget-lookup")
     refute has_element?(view, "#pipeline-step-run-use-recorded-lookup")
 
-    editor = with_target(view, "#pipeline-editor")
+    editor = with_target(view, "[id^='pipeline-editor-component-']")
 
     # The test env runs at `level: :none`; the refusal's module is let through.
     Logger.put_module_level(ReactiveProxyWeb.PipelineWriteAccess, :warning)

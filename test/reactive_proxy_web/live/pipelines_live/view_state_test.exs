@@ -105,7 +105,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.ViewStateTest do
     assert edit_path =~ "pipelines_group_by=name"
 
     render_click(view, "close_editor", %{})
-    {back, _flash} = assert_redirect(view)
+    back = assert_patch(view)
     assert back =~ "pipelines_group_by=name"
   end
 

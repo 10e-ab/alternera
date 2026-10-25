@@ -10,8 +10,8 @@ defmodule ReactiveProxy.Pipelines.DeletedNamesTest do
   import ReactiveProxy.PipelineFactory, only: [insert_pipeline: 1, insert_pipeline_execution: 1]
 
   alias ReactiveProxy.Pipelines.DeletedNames
+  alias ReactiveProxy.Pipelines.ExchangeExecutions
   alias ReactiveProxy.Pipelines.PipelineExecution
-  alias ReactiveProxyWeb.Components.ExchangeChanges
   alias ReactiveProxyWeb.Components.PipelineExecutionComponents
 
   setup do
@@ -118,7 +118,7 @@ defmodule ReactiveProxy.Pipelines.DeletedNamesTest do
       second = %{id: "b", summary: %{"pipeline_order" => 1}}
       first = %{id: "a", summary: %{"pipeline_order" => 0}}
 
-      assert ExchangeChanges.in_chain_order([second, first]) == [first, second]
+      assert ExchangeExecutions.in_chain_order([second, first]) == [first, second]
     end
   end
 end

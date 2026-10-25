@@ -96,9 +96,19 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorSaveWarningsTest do
     declare_region(view)
     save(view, %{"close" => "true"})
 
-    {_path, flash} = assert_redirect(view)
-    assert flash["warning"] == "Saved with 1 warning: " <> @warning
-    assert flash["info"] == "Pipeline updated successfully"
+    # Closing patches back to the list (the modal stack keeps the page), so
+    # the notifications reach this page as its toasts.
+    assert_patch(view, "/pipelines")
+
+    assert_push_event(view, "notification", %{
+      type: "warning",
+      message: "Saved with 1 warning: " <> @warning
+    })
+
+    assert_push_event(view, "notification", %{
+      type: "success",
+      message: "Pipeline updated successfully"
+    })
   end
 
   test "a new pipeline saved and kept open shows its warnings in the editor it reopens in",

@@ -128,6 +128,19 @@ defmodule ReactiveProxyWeb.PipelinesLive.CallEditorInputsTest do
 
     assert has_element?(view, "label[for='#{@card}-input-item_number']", "item_number")
 
+    # Edit stacks the callee's editor over this one; its Close comes back.
+    assert has_element?(
+             view,
+             "##{@card}-pipeline-edit[href='/pipelines/#{part.id}/edit'][data-return-to-current]"
+           )
+
+    # The editor is on the modal stack under its pipeline.
+    assert has_element?(
+             view,
+             "#pipeline-editor-modal-stack[data-stack-key='pipeline:#{main.id}']" <>
+               "[data-stack-title$='#{main.name}']"
+           )
+
     assert has_element?(
              view,
              "label[for='#{@card}-input-skip_package_parts']",

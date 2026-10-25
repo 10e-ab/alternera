@@ -612,6 +612,10 @@
           }
           on_cancel="close_editor"
           size="full"
+          stack_key={editor_stack_key(@selected_pipeline)}
+          stack_title={editor_stack_title(@selected_pipeline, @can_write_pipelines)}
+          stack_base={@return_to || @current_uri}
+          stack_patch={ModalEditorNav.live_paths(ReactiveProxyWeb.PipelinesLive.Index)}
         >
           <:body>
             <%= if @show_editor do %>
@@ -706,8 +710,9 @@
                 <button
                   type="button"
                   id="pipeline-editor-close-discard"
+                  data-modal-stack-close
                   phx-click="editing_discard_close"
-                  phx-target="#pipeline-editor"
+                  phx-target={"#pipeline-editor-component-#{@selected_pipeline.id || :new}"}
                   class="rp-btn rp-btn-danger-outline shrink-0"
                 >
                   Discard and close
@@ -716,6 +721,7 @@
                   :if={not is_nil(@selected_pipeline.id)}
                   type="button"
                   id="pipeline-editor-close-keep"
+                  data-modal-stack-close
                   phx-click="close_editor_keep"
                   class="shrink-0 px-4 py-2 text-sm font-medium text-blue-700 bg-blue-50 hover:bg-blue-100 rounded-md dark:bg-gray-800 dark:text-blue-300 dark:hover:bg-gray-700"
                 >
@@ -723,6 +729,7 @@
                 </button>
                 <button
                   id="pipeline-editor-close-save"
+                  data-modal-stack-close
                   type="submit"
                   form="pipeline-editor-form"
                   name="close"
@@ -808,6 +815,21 @@
         write_access={@pipeline_write_access}
       />
     </div>
+
+    <%!-- Pipeline executions modal: it keeps what it shows and follows
+          `pipeline_executions` in the URL (spec 066). This page is its home:
+          its Edit opens the editor above as a patch, and the editor's Close
+          patches back to it. --%>
+    <.live_component
+      module={ReactiveProxyWeb.Components.PipelineExecutionsModal}
+      id="pipelines-pipeline-executions-modal"
+      param={@pipeline_executions_param}
+      current_user={@current_user}
+      tenant_id={@tenant_id}
+      timezone={@timezone}
+      return_to={@current_uri}
+      stack_patch={ModalEditorNav.live_paths(ReactiveProxyWeb.PipelinesLive.Index)}
+    />
 
     <.compile_options_modal
       show_compile_modal={@show_compile_modal}

@@ -786,52 +786,18 @@
     />
   </div>
 
-  <%!-- Pipeline executions modal --%>
-  <.reactive_modal
-    :if={@pipeline_executions_modal}
+  <%!-- Pipeline executions modal: it keeps what it shows and follows
+        `pipeline_executions` in the URL (spec 066). --%>
+  <.live_component
+    module={PipelineExecutionsModal}
     id="http-pipeline-executions-modal"
-    title="Pipeline Executions"
-    size="4xl"
-    on_cancel="close_pipeline_executions_modal"
-    on_cancel_target={@myself}
-  >
-    <:body>
-      <.pipeline_executions_modal_body
-        executions={@pipeline_executions_modal.executions}
-        changes={@pipeline_executions_modal[:changes]}
-        timezone={@timezone}
-        return_to={@return_to}
-      />
-    </:body>
-    <:actions>
-      <% edit_pipeline_execution =
-        ReactiveProxyWeb.Components.PipelineExecutionComponents.edit_target_execution(
-          @pipeline_executions_modal.executions
-        ) %>
-      <.link
-        :if={edit_pipeline_execution}
-        navigate={
-          ReactiveProxyWeb.Components.PipelineExecutionComponents.pipeline_edit_path(
-            edit_pipeline_execution.pipeline.id,
-            edit_pipeline_execution.pipeline.tenant_id,
-            @return_to,
-            Map.get(edit_pipeline_execution, :exchange_id)
-          )
-        }
-        class="rp-btn rp-btn-primary w-full sm:w-auto"
-      >
-        <.icon name="hero-pencil" class="w-4 h-4 mr-1.5" /> Edit Pipeline
-      </.link>
-      <button
-        type="button"
-        phx-click="close_pipeline_executions_modal"
-        phx-target={@myself}
-        class="rp-btn rp-btn-secondary w-full sm:w-auto"
-      >
-        Close
-      </button>
-    </:actions>
-  </.reactive_modal>
+    param={@viewer_params["pipeline_executions"]}
+    current_user={@current_user}
+    tenant_id={@tenant_id}
+    timezone={@timezone}
+    return_to={@return_to}
+    relocate
+  />
 
   <%!-- Trace modal (feature 054): opened from an expanded exchange's trace
         panel, over the table, which it leaves as it was. Outside the
@@ -843,6 +809,9 @@
     size="full"
     on_cancel="close_trace_modal"
     on_cancel_target={@myself}
+    stack_key={"trace:#{@trace_modal.opened_from}"}
+    stack_title={"Trace · " <> String.slice(@trace_modal.trace_hex, 0, 8) <> "…"}
+    stack_param="trace"
   >
     <:body>
       <%!-- A member's details open in the modal as the table's do, masked

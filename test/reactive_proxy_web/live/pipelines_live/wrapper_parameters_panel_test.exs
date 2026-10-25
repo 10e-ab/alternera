@@ -289,10 +289,19 @@ defmodule ReactiveProxyWeb.PipelinesLive.WrapperParametersPanelTest do
 
       assert has_element?(view, "#pipeline-nesting-inner")
 
+      assert has_element?(view, "#pipeline-nesting-inner-#{filler.id}-name", "filler")
+
+      # Its Edit opens that pipeline's editor.
       assert has_element?(
                view,
-               "#pipeline-nesting-inner-#{filler.id} a[href='/pipelines/#{filler.id}/edit']",
-               "filler"
+               "#pipeline-nesting-inner-#{filler.id}-open[href='/pipelines/#{filler.id}/edit']",
+               "Edit"
+             )
+
+      # The editor it opens goes on the modal stack, its Close back here.
+      assert has_element?(
+               view,
+               "#pipeline-nesting-inner-#{filler.id}-open[data-return-to-current]"
              )
 
       assert has_element?(view, "#pipeline-nesting-inner-#{filler.id}-class", "matches")
@@ -324,6 +333,13 @@ defmodule ReactiveProxyWeb.PipelinesLive.WrapperParametersPanelTest do
 
       assert has_element?(view, "#pipeline-nesting-wrappers")
       assert has_element?(view, "#pipeline-nesting-wrapper-#{wrapper.id}-class", "matches")
+
+      assert has_element?(
+               view,
+               "#pipeline-nesting-wrapper-#{wrapper.id}-open[href='/pipelines/#{wrapper.id}/edit']" <>
+                 "[data-return-to-current]",
+               "Edit"
+             )
 
       assert has_element?(
                view,

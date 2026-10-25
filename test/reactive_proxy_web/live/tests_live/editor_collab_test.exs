@@ -381,7 +381,7 @@ defmodule ReactiveProxyWeb.TestsLive.EditorCollabTest do
 
     # An event pushed by hand changes nothing.
     v
-    |> with_target("#test-editor")
+    |> with_target("[id^='test-editor-component-']")
     |> render_click("add_response_header", %{})
 
     assert has_element?(v, "#test-editor-form-error", "permission")
@@ -389,7 +389,7 @@ defmodule ReactiveProxyWeb.TestsLive.EditorCollabTest do
 
     # Close closes at once: nothing of the watcher's is in the draft.
     v |> element("#test-editor-cancel") |> render_click()
-    assert_redirect(v)
+    assert_patch(v)
   end
 
   test "without the gate a second editor watches until the first leaves", ctx do
@@ -410,15 +410,15 @@ defmodule ReactiveProxyWeb.TestsLive.EditorCollabTest do
     log =
       capture_log(fn ->
         b
-        |> with_target("#test-editor")
+        |> with_target("[id^='test-editor-component-']")
         |> render_click("add_response_header", %{})
       end)
 
     assert log =~ "refused add_response_header: watching"
 
-    ref = Process.monitor(a.pid)
+    # Back on the list (a patch), Ada's page has left the session.
     render_click(a, "close_editor")
-    assert_receive {:DOWN, ^ref, :process, _pid, _reason}, 2_000
+    assert_patch(a, "/tests")
     settle(ctx)
     # The first editor's leaving reaches the watcher's view after the call
     # that caused it returns.

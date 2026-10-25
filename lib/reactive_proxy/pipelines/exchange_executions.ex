@@ -1,0 +1,154 @@
+defmodule ReactiveProxy.Pipelines.ExchangeExecutions do
+  @moduledoc """
+  Everything the Pipeline Executions modal reads for one recorded exchange:
+  the exchange itself and every pipeline execution recorded for it, as the
+  viewer may read them.
+
+  The executions come in the order their pipelines ran (`in_chain_order/1`),
+  each with its pipeline loaded; a pipeline deleted since keeps the name its
+  versions last recorded, and a Call step's called pipeline is named as it
+  is now (`DeletedNames.put_on_executions/2`).
+
+  The exchange is read apart from its executions because the two are kept
+  for different times (`http_exchanges_retention`,
+  `pipeline_executions_retention`): an exchange no longer stored still has
+  executions to list, and the modal then says its changes are gone.
+
+  What the pipelines changed on the exchange is built from this answer by
+  the web layer (`ReactiveProxyWeb.Components.ExchangeChanges.from_read/4`).
+  """
+
+  require Ash.Query
+  require Logger
+
+  alias ReactiveProxy.Pipelines.DeletedNames
+  alias ReactiveProxy.Pipelines.PipelineExecution
+  alias ReactiveProxy.Proxy.HttpExchange
+  alias ReactiveProxy.Proxy.TrafficQuery
+
+  @typedoc """
+  The exchange as read: the record, `:gone` when it is not stored (or not
+  one the viewer may read in the tenant), `:error` when the read failed.
+  """
+  @type exchange_read :: struct() | :gone | :error
+
+  @type t :: %{
+          exchange_id: String.t(),
+          exchange: exchange_read(),
+          executions: [struct()]
+        }
+
+  @doc """
+  The exchange `exchange_id` and its executions, read as `actor` in
+  `tenant_id`. `{:error, error}` when the executions cannot be read; a
+  failed read of the exchange alone is logged and answered as `:error`.
+  """
+  @spec load(String.t(), term(), String.t()) :: {:ok, t()} | {:error, term()}
+  def load(exchange_id, actor, tenant_id) do
+    with {:ok, executions} <- list(exchange_id, actor, tenant_id) do
+      {:ok,
+       %{
+         exchange_id: exchange_id,
+         exchange: read_exchange(exchange_id, actor, tenant_id),
+         executions: executions
+       }}
+    end
+  end
+
+  @doc """
+  `load/3` for a value from a URL, which must name a stored exchange the
+  viewer may read with at least one execution. Anything else is refused,
+  with the reason for the log only: what the viewer sees does not say
+  whether an exchange of another tenant exists.
+  """
+  @spec load_from_param(term(), term(), String.t()) :: {:ok, t()} | {:refused, String.t()}
+  def load_from_param(value, actor, tenant_id) do
+    with {:ok, id} <- cast_id(value),
+         {:ok, %{exchange: %HttpExchange{}, executions: [_ | _]} = read} <-
+           load(id, actor, tenant_id) do
+      {:ok, read}
+    else
+      {:refused, _reason} = refused -> refused
+      {:ok, %{exchange: :gone}} -> {:refused, "not readable in tenant #{tenant_id}"}
+      {:ok, %{exchange: :error}} -> {:refused, "the exchange could not be read"}
+      {:ok, %{executions: []}} -> {:refused, "no pipeline ran on the exchange"}
+      {:error, error} -> {:refused, "executions not readable (#{inspect(error)})"}
+    end
+  end
+
+  @doc """
+  An exchange's executions in the order their pipelines ran (the
+  summary's `pipeline_order`). The rows of one exchange are often written
+  in the same instant, so their timestamps do not order them.
+  """
+  @spec in_chain_order([map()]) :: [map()]
+  def in_chain_order(executions), do: Enum.sort_by(executions, &pipeline_order/1)
+
+  defp list(exchange_id, actor, tenant_id) do
+    # `pipeline_executions` is partitioned: `exchange_id` alone cannot prune and is
+    # refused by `RequireTimeRange`. An execution is written at or after its
+    # exchange, so the exchange's own id is the floor.
+    query =
+      PipelineExecution
+      |> Ash.Query.filter(id >= ^TrafficQuery.id_floor_for(exchange_id))
+      |> Ash.Query.filter(exchange_id == ^exchange_id)
+      |> Ash.Query.load(:pipeline)
+      |> Ash.Query.sort(inserted_at: :asc)
+
+    case Ash.read(query, actor: actor, tenant: tenant_id) do
+      {:ok, executions} ->
+        {:ok, executions |> in_chain_order() |> DeletedNames.put_on_executions(tenant_id)}
+
+      {:error, error} ->
+        Logger.error(
+          "Pipeline executions: failed to read the executions of exchange #{exchange_id}: " <>
+            inspect(error)
+        )
+
+        {:error, error}
+    end
+  end
+
+  defp read_exchange(exchange_id, actor, tenant_id) do
+    case Ash.get(HttpExchange, exchange_id, actor: actor, tenant: tenant_id) do
+      {:ok, exchange} ->
+        exchange
+
+      {:error, error} ->
+        if not_found?(error) do
+          Logger.info("Pipeline executions: exchange #{exchange_id} is no longer stored")
+          :gone
+        else
+          Logger.error(
+            "Pipeline executions: failed to read exchange #{exchange_id}: #{inspect(error)}"
+          )
+
+          :error
+        end
+    end
+  end
+
+  defp cast_id(value) do
+    case Ecto.UUID.cast(value) do
+      {:ok, id} -> {:ok, id}
+      :error -> {:refused, "not an exchange id"}
+    end
+  end
+
+  defp not_found?(%Ash.Error.Query.NotFound{}), do: true
+  defp not_found?(%{errors: errors}) when is_list(errors), do: Enum.any?(errors, &not_found?/1)
+  defp not_found?(_error), do: false
+
+  defp pipeline_order(execution) do
+    case Map.get(execution, :summary) do
+      %{} = summary ->
+        case Map.get(summary, :pipeline_order) || Map.get(summary, "pipeline_order") do
+          order when is_integer(order) -> order
+          _ -> 0
+        end
+
+      _ ->
+        0
+    end
+  end
+end

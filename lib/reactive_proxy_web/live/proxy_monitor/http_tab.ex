@@ -18,13 +18,11 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
   alias ReactiveProxy.Accounts.ProxyUser
   alias ReactiveProxy.DataMasker
   alias ReactiveProxy.Partition.UUIDv7
-  alias ReactiveProxy.Pipelines.DeletedNames
   alias ReactiveProxy.Proxy.ExchangeCalls
   alias ReactiveProxy.Proxy.ExchangeTrace
   alias ReactiveProxy.Proxy.HttpExchange
   alias ReactiveProxy.Proxy.Streaming.Termination
   alias ReactiveProxy.Proxy.TraceContext
-  alias ReactiveProxy.Proxy.TrafficQuery
   alias ReactiveProxy.Proxy.WebSocketMessage
   alias ReactiveProxy.RecordCache
   alias ReactiveProxy.ReverseProxy.SiteCache
@@ -35,7 +33,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
   alias ReactiveProxy.Settings.Defaults
   alias ReactiveProxy.SettingsCache
   alias ReactiveProxyWeb.Components.BlockedAddressNote
-  alias ReactiveProxyWeb.Components.ExchangeChanges
+  alias ReactiveProxyWeb.Components.PipelineExecutionsModal
   alias ReactiveProxyWeb.JsonFormatter
   alias ReactiveProxyWeb.Live.Shared.BodyDownload
   alias ReactiveProxyWeb.Live.Shared.ExchangePipelineChanges
@@ -64,9 +62,6 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
 
   import ReactiveProxyWeb.Components.HttpExchangeComponents,
     only: [http_exchange_table: 1, trace_modal_body: 1]
-
-  import ReactiveProxyWeb.Components.PipelineExecutionComponents,
-    only: [pipeline_executions_modal_body: 1]
 
   import ReactiveProxyWeb.NotificationHelpers
 
@@ -200,14 +195,16 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
      |> assign(:held_live_count, 0)
      |> assign(:held_overflow, false)
      |> assign(:error_message, nil)
-     |> assign(:pipeline_executions_modal, nil)
+     # The pipeline-executions modal's URL value, as the page passes it down
+     # in `viewer_params`; the modal itself (`PipelineExecutionsModal`) keeps
+     # what it shows.
+     |> assign(:viewer_params, %{})
      # The trace modal (feature 054): nil when closed, else what
      # `open_trace_modal` read. It opens over the table and changes nothing
      # under it.
      |> assign(:trace_modal, nil)
-     # The trace and pipeline-executions modals' URL parameters (spec 066),
-     # `trace` and `pipeline_executions`, which the page passes down as
-     # `viewer_params` (`ViewerModalParam`).
+     # The trace modal's URL parameter (spec 066), `trace`, which the page
+     # passes down in `viewer_params` (`ViewerModalParam`).
      |> ViewerModalParam.init()
      |> stream_configure(:http_exchanges,
        dom_id: &"http_exchanges-#{&1.id}"
@@ -925,40 +922,19 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
     {:noreply, socket}
   end
 
+  # The modal reads the executions and puts the exchange in the URL
+  # (`PipelineExecutionsModal`).
   def handle_event("show_pipeline_executions", %{"exchange-id" => exchange_id}, socket) do
-    current_user = socket.assigns[:current_user]
-    tenant_id = socket.assigns[:tenant_id]
+    if socket.assigns[:current_user] && socket.assigns[:tenant_id] do
+      send_update(PipelineExecutionsModal,
+        id: "http-pipeline-executions-modal",
+        open: exchange_id
+      )
 
-    if current_user && tenant_id do
-      case load_pipeline_executions_for_exchange(exchange_id, tenant_id, current_user) do
-        {:ok, executions} ->
-          # The page puts the exchange in the URL as `pipeline_executions`
-          # (spec 066), adding a history entry.
-          {:noreply,
-           socket
-           |> assign(
-             :pipeline_executions_modal,
-             pipeline_executions_modal(exchange_id, executions, socket)
-           )
-           |> ViewerModalParam.opened("pipeline_executions", exchange_id)}
-
-        {:error, error} ->
-          Logger.error(
-            "Failed to load pipeline executions for exchange #{exchange_id}: #{inspect(error)}"
-          )
-
-          {:noreply, notify_error(socket, "Failed to load pipeline executions")}
-      end
+      {:noreply, socket}
     else
       {:noreply, notify_error(socket, "No tenant assigned")}
     end
-  end
-
-  def handle_event("close_pipeline_executions_modal", _params, socket) do
-    {:noreply,
-     socket
-     |> assign(:pipeline_executions_modal, nil)
-     |> ViewerModalParam.closed("pipeline_executions")}
   end
 
   # HTTP exchange table events - forward to parent for now since they involve
@@ -3261,16 +3237,13 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
 
   # The viewer modals' URL parameters (spec 066), as the page passes them
   # down: `trace`, the exchange whose trace the modal shows, and
-  # `pipeline_executions`, the exchange whose pipeline executions it lists.
+  # `pipeline_executions`, the exchange whose pipeline executions it lists,
+  # which goes on to `PipelineExecutionsModal` from the template.
   # `ViewerModalParam.sync/4` acts only on a change.
   defp sync_viewer_params(socket, %{viewer_params: params}) do
     socket
+    |> assign(:viewer_params, params)
     |> ViewerModalParam.sync("trace", params["trace"], &apply_trace_param/2)
-    |> ViewerModalParam.sync(
-      "pipeline_executions",
-      params["pipeline_executions"],
-      &apply_pipeline_executions_param/2
-    )
   end
 
   defp sync_viewer_params(socket, _assigns), do: socket
@@ -3316,60 +3289,12 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
   defp dismiss_trace_modal(%{assigns: %{trace_modal: nil}} = socket), do: socket
   defp dismiss_trace_modal(socket), do: ViewerModalParam.dismissed(socket, "trace")
 
-  defp apply_pipeline_executions_param(socket, nil),
-    do: assign(socket, :pipeline_executions_modal, nil)
-
-  defp apply_pipeline_executions_param(socket, id) do
-    case socket.assigns.pipeline_executions_modal do
-      %{exchange_id: ^id} -> socket
-      _other -> open_pipeline_executions_from_param(socket, id)
-    end
-  end
-
-  # The pipeline-executions modal from the URL. The exchange is read first,
-  # as the user, as for the trace modal; an exchange no pipeline ran on has
-  # nothing to list and opens nothing either.
-  defp open_pipeline_executions_from_param(socket, value) do
-    %{tenant_id: tenant_id, current_user: user} = socket.assigns
-
-    with {:ok, id} <- Ecto.UUID.cast(value),
-         {:ok, _exchange} <- Ash.get(HttpExchange, id, actor: user, tenant: tenant_id),
-         {:ok, [_ | _] = executions} <-
-           load_pipeline_executions_for_exchange(id, tenant_id, user) do
-      assign(
-        socket,
-        :pipeline_executions_modal,
-        pipeline_executions_modal(id, executions, socket)
-      )
-    else
-      reason ->
-        socket
-        |> assign(:pipeline_executions_modal, nil)
-        |> ViewerModalParam.refused("pipeline_executions", value, refusal(reason, tenant_id))
-    end
-  end
-
-  defp pipeline_executions_modal(exchange_id, executions, socket) do
-    %{
-      exchange_id: exchange_id,
-      executions: executions,
-      changes:
-        ExchangeChanges.load(
-          exchange_id,
-          executions,
-          socket.assigns.current_user,
-          socket.assigns.tenant_id
-        )
-    }
-  end
-
   defp refusal(:error, _tenant_id), do: "not an exchange id"
 
   defp refusal({:error, error}, tenant_id),
     do: "not readable in tenant #{tenant_id} (#{inspect(error)})"
 
   defp refusal(count, _tenant_id) when is_integer(count), do: "the exchange is alone in its trace"
-  defp refusal({:ok, []}, _tenant_id), do: "no pipeline ran on the exchange"
 
   defp forget_trace_member_peeks(socket, ids) do
     ids
@@ -4156,27 +4081,4 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
 
   defp get_proxy_user_name(%{proxy_user: %{name: name}}) when not is_nil(name), do: name
   defp get_proxy_user_name(_), do: nil
-
-  # Loads all pipeline executions recorded for a given HTTP exchange (typically 1-3),
-  # with the pipeline loaded for display in the pipeline-executions modal.
-  defp load_pipeline_executions_for_exchange(exchange_id, tenant_id, current_user) do
-    # `pipeline_executions` is partitioned: `exchange_id` alone cannot prune and is
-    # refused by `RequireTimeRange`. An execution is written at or after its
-    # exchange, so the exchange's own id is the floor.
-    query =
-      ReactiveProxy.Pipelines.PipelineExecution
-      |> Ash.Query.filter(id >= ^TrafficQuery.id_floor_for(exchange_id))
-      |> Ash.Query.filter(exchange_id == ^exchange_id)
-      |> Ash.Query.load(:pipeline)
-      |> Ash.Query.sort(inserted_at: :asc)
-
-    # Listed in the order the pipelines ran; a pipeline deleted since keeps
-    # the name its versions last recorded.
-    with {:ok, executions} <- Ash.read(query, actor: current_user, tenant: tenant_id) do
-      {:ok,
-       executions
-       |> ExchangeChanges.in_chain_order()
-       |> DeletedNames.put_on_executions(tenant_id)}
-    end
-  end
 end

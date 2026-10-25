@@ -1046,7 +1046,7 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
   monitor and the Search page).
 
   The executions are the pipelines of one cascade in chain order
-  (`ExchangeChanges.in_chain_order/1`), and each one after the first ran
+  (`ReactiveProxy.Pipelines.ExchangeExecutions.in_chain_order/1`), and each one after the first ran
   inside the one before it, through its Continue. So they nest: a card per
   pipeline holds its Before and Implementation steps, then the next
   pipeline's card, then its After steps, which ran on the response on its
@@ -1058,7 +1058,7 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
   them under it.
   """
   attr :executions, :list, required: true
-  attr :changes, :map, default: nil, doc: "`ExchangeChanges.load/4`'s answer"
+  attr :changes, :map, default: nil, doc: "`ExchangeChanges.from_read/4`'s answer"
   attr :timezone, :string, default: "UTC"
   attr :return_to, :string, default: nil
 

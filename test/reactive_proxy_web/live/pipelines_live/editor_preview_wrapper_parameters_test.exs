@@ -83,7 +83,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorPreviewWrapperParametersTest do
     ])
 
     conn = log_in_user(conn, MaskingFixtures.member(tenant, :tenant_admin))
-    {:ok, conn: conn, wrapper: wrapper, endpoint: endpoint}
+    {:ok, conn: conn, wrapper: wrapper, endpoint: endpoint, exchange: exchange}
   end
 
   defp script(id, source, extra),
@@ -242,6 +242,25 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorPreviewWrapperParametersTest do
 
     assert has_element?(view, "#{row}:not([open]) summary", "health-header")
     assert has_element?(view, "#{row} #pipeline-preview-way-out-#{ctx.wrapper.id}-steps")
+
+    # The summary row's Edit stacks that editor over this one, without
+    # unfolding the row.
+    assert has_element?(
+             view,
+             "#{row} > summary > a#pipeline-preview-way-out-#{ctx.wrapper.id}-open[data-return-to-current]",
+             "Edit"
+           )
+
+    # It previews the wrapper against the exchange previewed here.
+    assert has_element?(
+             view,
+             "#pipeline-preview-way-out-#{ctx.wrapper.id}-open[href*='exchange=#{ctx.exchange.id}']"
+           )
+
+    assert has_element?(
+             view,
+             "#pipeline-preview-way-out-#{ctx.wrapper.id}-open[aria-label='Edit #{ctx.wrapper.name}']"
+           )
   end
 
   test "Inputs hold Values and, for the pipelines outside, On the way in", ctx do
@@ -254,6 +273,15 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorPreviewWrapperParametersTest do
              "details#pipeline-preview-way-in-#{ctx.wrapper.id} summary",
              ctx.wrapper.name
            )
+
+    # The summary row's Edit stacks that editor over this one.
+    assert has_element?(
+             view,
+             "details#pipeline-preview-way-in-#{ctx.wrapper.id} > summary > a#pipeline-preview-way-in-#{ctx.wrapper.id}-open[data-return-to-current][href*='exchange=#{ctx.exchange.id}']",
+             "Edit"
+           )
+
+    refute has_element?(view, "#pipeline-preview-inputs a", "Open its editor")
 
     # The wrapper's own editor has nothing outside it.
     refute has_element?(open(ctx), "#pipeline-preview-way-in-section-toggle")

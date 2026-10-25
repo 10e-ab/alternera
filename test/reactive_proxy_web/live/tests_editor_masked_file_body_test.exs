@@ -70,7 +70,7 @@ defmodule ReactiveProxyWeb.TestsEditorMaskedFileBodyTest do
 
     html =
       view
-      |> with_target("#test-editor")
+      |> with_target("[id^='test-editor-component-']")
       |> render_click("reveal_masked_value", %{"row" => "body:response_body_file"})
 
     refute html =~ @card

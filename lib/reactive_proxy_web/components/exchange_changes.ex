@@ -71,7 +71,7 @@ defmodule ReactiveProxyWeb.Components.ExchangeChanges do
 
   alias ReactiveProxy.DataMasker
   alias ReactiveProxy.Pipelines.DeletedNames
-  alias ReactiveProxy.Proxy.HttpExchange
+  alias ReactiveProxy.Pipelines.ExchangeExecutions
   alias ReactiveProxy.Proxy.OriginalRequest
   alias ReactiveProxy.Proxy.OriginalResponse
   alias ReactiveProxy.Proxy.OutboundConnection
@@ -107,31 +107,17 @@ defmodule ReactiveProxyWeb.Components.ExchangeChanges do
         }
 
   @doc """
-  Reads exchange `exchange_id` as `user` in `tenant_id` and answers its
-  changes (`build/3`), masked by the tenant's lists, or `%{state: :gone}` / `%{state: :error}` when it is
-  no longer stored or cannot be read.
+  The changes for the Pipeline Executions modal from what
+  `ReactiveProxy.Pipelines.ExchangeExecutions.load/3` read: `build/4` on the
+  exchange, masked by the tenant's lists, or `%{state: :gone}` /
+  `%{state: :error}` when it is no longer stored or could not be read.
   """
-  @spec load(String.t() | nil, [map()], term(), String.t()) :: t()
-  def load(nil, executions, _user, _tenant_id), do: unread(:gone, executions)
+  @spec from_read(ExchangeExecutions.exchange_read(), [map()], term(), String.t()) :: t()
+  def from_read(exchange, executions, _user, _tenant_id) when exchange in [:gone, :error],
+    do: unread(exchange, executions)
 
-  def load(exchange_id, executions, user, tenant_id) do
-    case Ash.get(HttpExchange, exchange_id, actor: user, tenant: tenant_id) do
-      {:ok, exchange} ->
-        build(exchange, executions, tenant_id, actor: user)
-
-      {:error, error} ->
-        if not_found?(error) do
-          Logger.info("Pipeline changes: exchange #{exchange_id} is no longer stored")
-          unread(:gone, executions)
-        else
-          Logger.error(
-            "Pipeline changes: failed to read exchange #{exchange_id}: #{inspect(error)}"
-          )
-
-          unread(:error, executions)
-        end
-    end
-  end
+  def from_read(exchange, executions, user, tenant_id),
+    do: build(exchange, executions, tenant_id, actor: user)
 
   defp unread(state, executions) do
     %{
@@ -155,10 +141,6 @@ defmodule ReactiveProxyWeb.Components.ExchangeChanges do
     |> Enum.sum()
   end
 
-  defp not_found?(%Ash.Error.Query.NotFound{}), do: true
-  defp not_found?(%{errors: errors}) when is_list(errors), do: Enum.any?(errors, &not_found?/1)
-  defp not_found?(_error), do: false
-
   @doc """
   The changes on `exchange` from its pipeline `executions`, masked under
   `scope` (a `t:ReactiveProxy.DataMasker.scope/0`). The monitor, the search
@@ -181,7 +163,7 @@ defmodule ReactiveProxyWeb.Components.ExchangeChanges do
   """
   @spec build(map(), [map()], :unmasked | String.t() | nil, keyword()) :: t()
   def build(exchange, executions, scope, opts \\ []) do
-    executions = in_chain_order(executions)
+    executions = ExchangeExecutions.in_chain_order(executions)
 
     # The tenant whose redaction applies, and the masking scope.
     shown = %{
@@ -876,20 +858,6 @@ defmodule ReactiveProxyWeb.Components.ExchangeChanges do
   end
 
   # -- execution data -------------------------------------------------------------
-
-  @doc """
-  An exchange's executions in the order their pipelines ran (the
-  summary's `pipeline_order`). The rows of one exchange are often written
-  in the same instant, so their timestamps do not order them.
-  """
-  def in_chain_order(executions), do: Enum.sort_by(executions, &pipeline_order/1)
-
-  defp pipeline_order(execution) do
-    case summary_value(execution, :pipeline_order) do
-      order when is_integer(order) -> order
-      _ -> 0
-    end
-  end
 
   defp steps(execution) do
     case summary_value(execution, :steps) do

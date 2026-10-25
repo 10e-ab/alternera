@@ -145,7 +145,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorCollabTest do
     key = node_key(view, card)
 
     view
-    |> with_target("#pipeline-editor")
+    |> with_target("[id^='pipeline-editor-component-']")
     |> render_change("set_step_description", %{
       "_target" => ["step_description", key],
       "step_description" => %{key => value}
@@ -599,7 +599,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorCollabTest do
     assert has_element?(b, "#editing-watching")
 
     b |> element("#pipeline-editor-cancel") |> render_click()
-    assert_redirect(b)
+    assert_patch(b)
 
     a |> element("#pipeline-editor-cancel") |> render_click()
     assert has_element?(a, "#pipeline-editor-close-warning")
@@ -615,7 +615,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorCollabTest do
 
     a |> element("#pipeline-editor-cancel") |> render_click()
     a |> element("#pipeline-editor-close-discard") |> render_click()
-    assert_redirect(a)
+    assert_patch(a)
     settle(ctx)
 
     refute draft(ctx).dirty
@@ -633,7 +633,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorCollabTest do
     assert has_element?(a, "#editing-discard")
     refute has_element?(v, "#editing-discard")
 
-    v |> with_target("#pipeline-editor") |> render_click("editing_discard", %{})
+    v |> with_target("[id^='pipeline-editor-component-']") |> render_click("editing_discard", %{})
     settle(ctx)
     assert draft(ctx).dirty
   end
@@ -682,9 +682,9 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorCollabTest do
     assert log =~ "refused set_step_description: watching"
     assert step(ctx, "tag")["description"] in [nil, ""]
 
-    ref = Process.monitor(a.pid)
+    # Back on the list (a patch), Ada's page has left the session.
     render_click(a, "close_editor")
-    assert_receive {:DOWN, ^ref, :process, _pid, _reason}, 2_000
+    assert_patch(a, "/pipelines")
     settle(ctx)
 
     # The session tells Bob's page, and the page its editor (a

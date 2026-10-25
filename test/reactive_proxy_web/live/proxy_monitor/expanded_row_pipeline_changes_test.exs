@@ -567,6 +567,17 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ExpandedRowPipelineChangesTest do
 
       assert has_element?(view, "#pipeline-executions-modal-content")
 
+      # It joins the modal stack, and its Edit link sends the editor's Close
+      # back to this modal (the URL at click time, with the parameter).
+      assert has_element?(
+               view,
+               "#http-pipeline-executions-modal-stack[data-stack-key='executions:#{ex.id}']" <>
+                 "[data-stack-param='pipeline_executions']"
+             )
+
+      assert has_element?(view, "#http-pipeline-executions-modal-edit[data-return-to-current]")
+      assert_moves_home(view, "http-pipeline-executions-modal", ex.id)
+
       render_patch(view, "/monitor?monitor_tab=http&time_range=60")
       refute has_element?(view, "#pipeline-executions-modal-content")
     end
@@ -578,6 +589,11 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ExpandedRowPipelineChangesTest do
         live(ctx.conn, "/search?search_type=http&pipeline_executions=#{ex.id}")
 
       assert has_element?(view, "#pipeline-executions-modal-content")
+
+      # Its Edit link sends the editor's Close back to this modal, as on the
+      # monitor.
+      assert has_element?(view, "#search-pipeline-executions-modal-edit[data-return-to-current]")
+      assert_moves_home(view, "search-pipeline-executions-modal", ex.id)
 
       view
       |> element("#search-pipeline-executions-modal")
@@ -609,6 +625,27 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ExpandedRowPipelineChangesTest do
         assert log =~ reason, "#{path} #{value}: #{log}"
       end
     end
+  end
+
+  # Away from the Pipelines page the modal's stack entry moves home there
+  # when Edit opens the editor, and Edit's `return_to` is that home, so the
+  # editor's Close patches back to this modal on the editor's own LiveView.
+  defp assert_moves_home(view, modal_id, exchange_id) do
+    home = "/pipelines?pipeline_executions=#{exchange_id}"
+
+    assert has_element?(view, "##{modal_id}-stack[data-stack-home='#{home}']")
+
+    href =
+      view
+      |> element("##{modal_id}-edit")
+      |> render()
+      |> LazyHTML.from_fragment()
+      |> LazyHTML.attribute("href")
+      |> List.first()
+
+    assert %URI{path: path, query: query} = URI.parse(href)
+    assert path =~ ~r{\A/pipelines/[^/]+/edit\z}
+    assert URI.decode_query(query)["return_to"] == home
   end
 
   defp assert_row_rendered(view, id, tries \\ 200) do

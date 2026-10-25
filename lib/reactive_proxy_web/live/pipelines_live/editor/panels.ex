@@ -523,12 +523,12 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.Panels do
             id={"pipeline-nesting-inner-#{entry.pipeline.id}"}
             class="flex flex-wrap items-center gap-2 text-xs"
           >
-            <.link
-              navigate={~p"/pipelines/#{entry.pipeline.id}/edit"}
-              class="font-medium text-blue-600 hover:text-blue-700 dark:text-blue-400 dark:hover:text-blue-300"
+            <span
+              id={"pipeline-nesting-inner-#{entry.pipeline.id}-name"}
+              class="font-medium text-gray-800 dark:text-gray-200"
             >
               {entry.pipeline.name}
-            </.link>
+            </span>
             <.nesting_class_badge
               id={"pipeline-nesting-inner-#{entry.pipeline.id}-class"}
               class={entry.class}
@@ -553,6 +553,20 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.Panels do
                 context.{name}
               </span>
             </span>
+            <%!-- The modal stack: the editor this opens goes on as a new
+                 tab, and its Close comes back here (data-return-to-current,
+                 assets/js/hooks/live_link_urls.js). A patch: the page stays
+                 mounted. --%>
+            <.link
+              id={"pipeline-nesting-inner-#{entry.pipeline.id}-open"}
+              patch={~p"/pipelines/#{entry.pipeline.id}/edit"}
+              data-return-to-current
+              title="Edit pipeline"
+              aria-label={"Edit #{entry.pipeline.name}"}
+              class="ml-auto inline-flex items-center gap-1 text-xs font-medium text-blue-600 hover:text-blue-700 dark:text-blue-400 dark:hover:text-blue-300"
+            >
+              <.icon name="hero-pencil" class="h-3.5 w-3.5" /> Edit
+            </.link>
           </li>
         </ul>
       </div>
@@ -566,12 +580,12 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.Panels do
             id={"pipeline-nesting-wrapper-#{entry.pipeline.id}"}
             class="flex flex-wrap items-center gap-2 text-xs"
           >
-            <.link
-              navigate={~p"/pipelines/#{entry.pipeline.id}/edit"}
-              class="font-medium text-blue-600 hover:text-blue-700 dark:text-blue-400 dark:hover:text-blue-300"
+            <span
+              id={"pipeline-nesting-wrapper-#{entry.pipeline.id}-name"}
+              class="font-medium text-gray-800 dark:text-gray-200"
             >
               {entry.pipeline.name}
-            </.link>
+            </span>
             <.nesting_class_badge
               id={"pipeline-nesting-wrapper-#{entry.pipeline.id}-class"}
               class={entry.class}
@@ -618,6 +632,20 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.Panels do
                 {name}
               </span>
             </span>
+            <%!-- The modal stack: the editor this opens goes on as a new
+                 tab, and its Close comes back here (data-return-to-current,
+                 assets/js/hooks/live_link_urls.js). A patch: the page stays
+                 mounted. --%>
+            <.link
+              id={"pipeline-nesting-wrapper-#{entry.pipeline.id}-open"}
+              patch={~p"/pipelines/#{entry.pipeline.id}/edit"}
+              data-return-to-current
+              title="Edit pipeline"
+              aria-label={"Edit #{entry.pipeline.name}"}
+              class="ml-auto inline-flex items-center gap-1 text-xs font-medium text-blue-600 hover:text-blue-700 dark:text-blue-400 dark:hover:text-blue-300"
+            >
+              <.icon name="hero-pencil" class="h-3.5 w-3.5" /> Edit
+            </.link>
           </li>
         </ul>
       </div>

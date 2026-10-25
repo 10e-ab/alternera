@@ -844,6 +844,13 @@ live action:
 |`pipeline_executions`
 |the pipeline-executions modal
 
+|`PipelinesLive.Index`
+|`pipeline_executions`
+|the pipeline-executions modal at its home: opened on the monitor or on
+Search, it moves here when a link inside it opens an editor
+(`data-stack-home`, the `ModalStack` hook), so Executions, the editor
+and the pipelines it calls are live patches of one page
+
 |`TestsLive`
 |`execution_id`
 |the tests list's execution details

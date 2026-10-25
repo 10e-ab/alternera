@@ -32,6 +32,7 @@ defmodule ReactiveProxyWeb.ViewerModals do
   so no rendered content can ride along.
   """
 
+  alias ReactiveProxyWeb.PipelinesLive
   alias ReactiveProxyWeb.ProxyMonitorLive
   alias ReactiveProxyWeb.SearchLive
   alias ReactiveProxyWeb.TenantShowLive
@@ -61,6 +62,15 @@ defmodule ReactiveProxyWeb.ViewerModals do
     },
     %{
       view: SearchLive,
+      action: :index,
+      param: "pipeline_executions",
+      name: :pipeline_executions,
+      subject: :exchange
+    },
+    # The modal's home: there it and the pipeline editor are one LiveView
+    # (`PipelineExecutionsModal`).
+    %{
+      view: PipelinesLive.Index,
       action: :index,
       param: "pipeline_executions",
       name: :pipeline_executions,
