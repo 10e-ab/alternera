@@ -195,15 +195,19 @@ config :reactive_proxy, ReactiveProxyWeb.Endpoint,
 # config/runtime.exs alongside secret_key_base, for the same reason.
 config :reactive_proxy, dev_routes: true
 
-# Cookies are scoped by host, not port: a second dev instance on localhost
-# needs a session cookie name of its own, or the two sign each other out.
-# Compile-time (the endpoint's session options), and Mix does not notice an
-# env var change: set it before the checkout's first build, or boot refuses
-# with a compile_env mismatch until `mix compile --force`.
-case System.get_env("SESSION_COOKIE_KEY", "") do
-  "" -> :ok
-  session_cookie_key -> config :reactive_proxy, :session_cookie_key, session_cookie_key
-end
+# Cookies are scoped by host, not port: two dev instances on localhost
+# sharing one session cookie sign each other out. An instance on a port
+# other than 4000 (a worktree's server, a preview) therefore names its
+# cookie after its port; SESSION_COOKIE_KEY names it outright. Read at
+# runtime (`ReactiveProxyWeb.Endpoint.session_options/0`), so no rebuild.
+session_cookie_key =
+  case {System.get_env("SESSION_COOKIE_KEY", ""), System.get_env("PORT", "4000")} do
+    {"", "4000"} -> "_reactive_proxy_key"
+    {"", port} -> "_reactive_proxy_key_#{port}"
+    {key, _port} -> key
+  end
+
+config :reactive_proxy, :session_cookie_key, session_cookie_key
 
 # Configure logger
 # File handlers with rotation are configured in application.ex using Erlang's :logger_std_h

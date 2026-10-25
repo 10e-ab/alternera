@@ -35,6 +35,11 @@ defmodule ReactiveProxyWeb.SessionCookieTest do
     assert cookie.max_age == 14 * 24 * 60 * 60
   end
 
+  test "the cookie's name is read at runtime, so each dev instance can have its own" do
+    # Unset outside dev; config/dev.exs names it after a PORT other than 4000.
+    assert ReactiveProxyWeb.Endpoint.session_options()[:key] == "_reactive_proxy_key"
+  end
+
   defp elem_or_empty({:ok, bin}), do: bin
   defp elem_or_empty(:error), do: ""
 end
