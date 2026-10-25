@@ -4841,6 +4841,16 @@ wrote [variables](#sources-targets-and-variables) lists them on a
 **Variables** line, as they stood after its last phase, masked as headers
 of those names are; one the tenant redacts was recorded redacted.
 
+A long value shows its first 300 characters and **Show more**. A JSON or
+XML value, also one the record cut, folds under its name, kind and size
+and opens in the body viewer the monitor uses, formatted and coloured; a
+cut one says how much the record kept. A set of headers (a Request
+step's `headers` output, a variable written from response headers)
+opens as a header list, masked as the tenant masks headers. A Request
+step lists each call it made on a line of its own: method, URL, status,
+time and a link to the call's exchange. A Call pipeline step names the
+pipeline it called, with **Edit** to open it while it still exists.
+
 For a pipeline with body transformations, the list also says per side
 whether they were **applied**, **streamed**, left the body **unchanged**
 or were **skipped** (with the reason), and names any action that was

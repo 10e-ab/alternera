@@ -18,7 +18,9 @@ defmodule ReactiveProxyWeb.Components.PipelineStepOutputsDisplayTest do
   setup do
     tenant =
       create_tenant()
-      |> Ash.Changeset.for_update(:update, %{mask_headers: ["token"]}, authorize?: false)
+      |> Ash.Changeset.for_update(:update, %{mask_headers: ["token", "authorization"]},
+        authorize?: false
+      )
       |> Ash.update!(authorize?: false)
 
     SettingsCache.update_tenant_settings_sync(tenant.id, tenant)
@@ -57,6 +59,57 @@ defmodule ReactiveProxyWeb.Components.PipelineStepOutputsDisplayTest do
     headers = text(doc, "#s-1-outputs [data-output='headers']")
     assert headers =~ "v1"
     refute headers =~ "t-1"
+  end
+
+  test "a header map shows in the monitor's header list, masked as the monitor masks", ctx do
+    steps = [
+      %{
+        "id" => "call",
+        "plugin" => "request",
+        "outcome" => "applied",
+        # A variable the step wrote from the response's headers.
+        "header_vars" => %{"resp_headers" => "*"},
+        "vars" => %{"resp_headers" => %{"Authorization" => "Bearer s3cret", "etag" => "v2"}},
+        "outputs" => %{
+          "headers" => %{"authorization" => "Bearer s3cret", "etag" => "v1", "via" => ["a", "b"]}
+        }
+      }
+    ]
+
+    doc = render_steps(steps, ctx.tenant.id)
+
+    folded = LazyHTML.query(doc, "#s-1-outputs details[data-output='headers']")
+    assert LazyHTML.attribute(folded, "data-output-kind") == ["headers"]
+    assert text(doc, "#s-1-outputs [data-output='headers'] summary") =~ "3 headers"
+
+    # `details_kv_list/1`'s rows: the masked value is the mask token, in
+    # the monitor's red; the others as they are, a repeated one per value.
+    rows = LazyHTML.query(doc, "#s-1-outputs [data-output='headers'] [data-kv-list]")
+    assert Enum.count(rows) == 1
+    shown = text(doc, "#s-1-outputs [data-output='headers'] dl")
+    refute shown =~ "s3cret"
+    assert shown =~ ReactiveProxy.DataMasker.mask_value()
+    assert shown =~ "v1"
+
+    masked =
+      doc
+      |> LazyHTML.query("#s-1-outputs [data-output='headers'] dd[data-kv-value]")
+      |> Enum.filter(&(LazyHTML.text(&1) == ReactiveProxy.DataMasker.mask_value()))
+
+    assert [cell] = masked
+    assert LazyHTML.attribute(cell, "class") |> hd() =~ "text-red-600"
+
+    assert doc
+           |> LazyHTML.query("#s-1-outputs [data-output='headers'] dd[data-kv-value]")
+           |> Enum.map(&LazyHTML.text/1)
+           |> Enum.filter(&(&1 in ["a", "b"])) == ["a", "b"]
+
+    # The variable holding the response's headers: the same list, masked
+    # by name whatever its case.
+    var = LazyHTML.query(doc, "#s-1-vars details[data-var='resp_headers']")
+    assert LazyHTML.attribute(var, "data-var-kind") == ["headers"]
+    refute text(doc, "#s-1-vars [data-var='resp_headers']") =~ "s3cret"
+    assert text(doc, "#s-1-vars [data-var='resp_headers'] dl") =~ "v2"
   end
 
   test "no outputs, no line; unmasked as they come without a scope" do

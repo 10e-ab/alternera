@@ -597,20 +597,28 @@ defmodule ReactiveProxyWeb.Components.PipelineStepOutcomesTest do
       assert LazyHTML.attribute(folded, "data-var-kind") == ["XML"]
       assert text(doc, "#steps-1-vars [data-var='soap'] summary") =~ "XML"
 
-      assert text(doc, "#steps-1-vars [data-var='soap'] pre") ==
+      assert String.trim_trailing(text(doc, "#steps-1-vars [data-var='soap'] pre")) ==
                "<root>\n  <item>value</item>\n</root>"
     end
 
-    test "plain text, a JSON scalar, invalid JSON, non-XML and a cut value stay inline" do
-      cut = %{"$cut" => true, "bytes" => 70_000, "head" => ~s({"items":[1,)}
+    test "a folded value unfolds into the monitor's body viewer" do
+      doc = render_vars(%{"user" => ~s({"name":"ann"})})
 
+      # `body_pane/1`: the viewer's container and its BodyDisplay pre,
+      # with ids of this row.
+      assert doc |> LazyHTML.query("#steps-1-vars-0-body-container") |> Enum.count() == 1
+      pre = LazyHTML.query(doc, "#steps-1-vars-0-body")
+      assert LazyHTML.attribute(pre, "phx-hook") == ["BodyDisplay"]
+      assert LazyHTML.attribute(pre, "data-is-json") == ["true"]
+    end
+
+    test "plain text, a JSON scalar, invalid JSON and non-XML stay inline" do
       doc =
         render_vars(%{
           "plain" => "hello world",
           "quoted" => ~s("just a string"),
           "broken" => ~s({"a":),
-          "angle" => "<not xml",
-          "big" => cut
+          "angle" => "<not xml"
         })
 
       assert doc |> LazyHTML.query("#steps-1-vars details") |> Enum.count() == 0
@@ -619,11 +627,127 @@ defmodule ReactiveProxyWeb.Components.PipelineStepOutcomesTest do
             {"plain", "plain = hello world"},
             {"quoted", ~s(quoted = "just a string")},
             {"broken", ~s(broken = {"a":)},
-            {"angle", "angle = <not xml"},
-            {"big", "big = {\"items\":[1,… (cut, 70000 bytes)"}
+            {"angle", "angle = <not xml"}
           ] do
-        assert text(doc, "#steps-1-vars span[data-var='#{name}']") =~ shown
+        assert text(doc, "#steps-1-vars span[data-var='#{name}']") == shown
       end
+
+      # Short, so no Show more.
+      assert doc |> LazyHTML.query("#steps-1-vars [data-show-more]") |> Enum.count() == 0
+    end
+
+    test "a cut value that starts as JSON or XML folds into the viewer, with what was kept" do
+      json = %{"$cut" => true, "bytes" => 284_421, "head" => ~s({"items":[1,2,{"a":"b)}
+      xml = %{"$cut" => true, "bytes" => 90_000, "head" => "<root><item>v</item><it"}
+      text = %{"$cut" => true, "bytes" => 90_000, "head" => String.duplicate("x", 400)}
+
+      doc = render_vars(%{"body" => json, "soap" => xml, "plain" => text})
+
+      folded = LazyHTML.query(doc, "#steps-1-vars details[data-var='body']")
+      assert LazyHTML.attribute(folded, "data-var-kind") == ["JSON"]
+      assert text(doc, "#steps-1-vars [data-var='body'] summary") =~ "cut"
+      assert text(doc, "#steps-1-vars [data-var='body'] pre") =~ ~s("items")
+      refute text(doc, "#steps-1-vars [data-var='body'] pre") =~ "(cut,"
+      assert text(doc, "#steps-1-vars [data-var='body'] [data-cut-note]") =~ "kept the first"
+
+      soap = LazyHTML.query(doc, "#steps-1-vars details[data-var='soap']")
+      assert LazyHTML.attribute(soap, "data-var-kind") == ["XML"]
+
+      # Cut text that is neither stays inline, by its start.
+      plain = LazyHTML.query(doc, "#steps-1-vars details[data-var='plain'][data-capped]")
+      assert Enum.count(plain) == 1
+    end
+
+    test "a long inline value shows its start, with Show more and the whole text under it" do
+      long = String.duplicate("abcdefghij", 60)
+      doc = render_vars(%{"token" => long, "n" => 3})
+
+      capped = LazyHTML.query(doc, "#steps-1-vars details[data-var='token'][data-capped]")
+      assert Enum.count(capped) == 1
+
+      summary = text(doc, "#steps-1-vars [data-var='token'] summary")
+      assert summary =~ "token = " <> String.slice(long, 0, 300) <> "…"
+      refute summary =~ String.slice(long, 0, 301)
+      assert summary =~ "Show more"
+      assert summary =~ "Show less"
+      assert text(doc, "#steps-1-vars [data-var='token'] [id$='-full']") == long
+
+      # The short one beside it is as it was.
+      assert text(doc, "#steps-1-vars span[data-var='n']") == "n = 3"
+    end
+  end
+
+  describe "summary values" do
+    test "a Request step's calls read as one line each, not Elixir terms" do
+      url =
+        "https://erp.example.test/main/erpapplications/projection/v1/" <>
+          String.duplicate("PartHandling.svc/", 20)
+
+      doc =
+        render_steps([
+          %{
+            "plugin" => "request",
+            "outcome" => "applied",
+            "summary" => %{
+              "calls" => [
+                %{
+                  "attempt" => 1,
+                  "exchange_id" => "01a1-ex",
+                  "method" => "GET",
+                  "status" => 200,
+                  "time_ms" => 338,
+                  "time_us" => 338_197,
+                  "url" => url
+                },
+                %{"attempt" => 2, "method" => "GET", "status" => nil, "url" => url}
+              ],
+              "attempts" => 2
+            }
+          }
+        ])
+
+      summary = text(doc, "#steps-1-summary")
+      refute summary =~ "%{"
+      refute summary =~ "=>"
+
+      first = text(doc, "#steps-1-summary [data-call='1']")
+      assert first =~ "GET"
+      assert first =~ url
+      assert first =~ "200"
+      assert first =~ "338.2 ms"
+
+      link = LazyHTML.query(doc, "#steps-1-summary [data-call='1'] a")
+      assert LazyHTML.attribute(link, "href") == ["/search?exchange_id=01a1-ex"]
+
+      assert text(doc, "#steps-1-summary [data-call='2']") =~ "no response"
+      assert doc |> LazyHTML.query("#steps-1-summary [data-call='2'] a") |> Enum.count() == 0
+
+      # A scalar beside it is unchanged.
+      assert text(doc, "#steps-1-summary [data-summary='attempts']") =~ "attempts: 2"
+    end
+
+    test "a map summary value is JSON, a long one folded into the viewer" do
+      doc =
+        render_steps([
+          %{
+            plugin: "script",
+            outcome: :applied,
+            summary: %{
+              small: %{"a" => 1},
+              big: %{"items" => Enum.to_list(1..200)}
+            }
+          }
+        ])
+
+      small = text(doc, "#steps-1-summary [data-summary='small']")
+      assert small =~ ~s(small: {"a":1})
+      refute small =~ "%{"
+
+      assert doc
+             |> LazyHTML.query(
+               "#steps-1-summary [data-summary='big'] details pre[phx-hook='BodyDisplay']"
+             )
+             |> Enum.count() == 1
     end
   end
 

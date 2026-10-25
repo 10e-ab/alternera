@@ -1023,6 +1023,16 @@ const BodyDisplay = {
           this.prettifiedContent = colorized;
         }
       }
+    } else if (this.isJSON || this.isXML || this.isHTML) {
+      // Content the server could not prettify (a cut JSON document, say) is
+      // still coloured on mount; a re-render of the template around it
+      // patches the plain text back in, so colour it again here.
+      const hasColorSpans = this.el.querySelector('span[class^="json-"], span[class^="xml-"], span[class^="html-"]') !== null;
+      if (!hasColorSpans) {
+        const colorized = this.colorizeFor(this.el.textContent);
+        if (colorized !== null) this.el.innerHTML = colorized;
+        this.originalTextContent = this.el.textContent;
+      }
     }
   }
 };
