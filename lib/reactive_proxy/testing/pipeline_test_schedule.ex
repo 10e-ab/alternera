@@ -52,6 +52,7 @@ defmodule ReactiveProxy.Testing.PipelineTestSchedule do
       primary? true
       accept [:pipeline_id, :labels, :cron_schedule, :enabled]
       validate {ReactiveProxy.Testing.Validations.CronSchedule, []}
+      validate {ReactiveProxy.Testing.Validations.PipelineInTenant, []}, before_action?: true
     end
 
     update :update do

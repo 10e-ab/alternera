@@ -5,7 +5,7 @@ defmodule ReactiveProxy.Workers.PipelineTestScheduler do
 
   A tick reads every tenant's enabled `Testing.PipelineTestSchedule`s and
   enqueues an `execute` job for each one whose cron matches the minute
-  (unique per schedule for 60 s). The job runs the schedule's scope with
+  (unique per schedule for 50 s). The job runs the schedule's scope with
   `PipelineTests.run_scope/3` and `trigger: :schedule`, stores the run, and
   marks the schedule's `last_run_at`.
 
@@ -84,7 +84,9 @@ defmodule ReactiveProxy.Workers.PipelineTestScheduler do
       "tenant_id" => schedule.tenant_id
     }
 
-    case Oban.insert(new(args, unique: [period: 60, keys: [:schedule_id]])) do
+    # Under the minute between ticks, so a `* * * * *` schedule whose tick
+    # comes a little early is not taken for the last one's duplicate.
+    case Oban.insert(new(args, unique: [period: 50, keys: [:schedule_id]])) do
       {:ok, _job} ->
         :ok
 

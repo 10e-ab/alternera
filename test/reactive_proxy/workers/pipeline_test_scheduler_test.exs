@@ -133,6 +133,19 @@ defmodule ReactiveProxy.Workers.PipelineTestSchedulerTest do
     assert {:error, _} = schedule(%{cron_schedule: "* * * * *"}, ctx)
   end
 
+  test "a schedule takes no other tenant's pipeline", ctx do
+    other = TestHelpers.create_tenant()
+    TestHelpers.create_membership(ctx.admin, other, "tenant_admin")
+
+    assert {:error, error} =
+             schedule(%{pipeline_id: ctx.pipeline.id, cron_schedule: "* * * * *"}, %{
+               ctx
+               | tenant: other
+             })
+
+    assert Exception.message(error) =~ "is not a pipeline of this tenant"
+  end
+
   test "a pipeline's schedule goes with it", ctx do
     {:ok, _} = schedule(%{pipeline_id: ctx.pipeline.id, cron_schedule: "* * * * *"}, ctx)
     Ash.destroy!(ctx.pipeline, authorize?: false, tenant: ctx.tenant.id)
