@@ -55,6 +55,9 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.Heading do
   attr :myself, :any, required: true
   attr :dom_prefix, :string, default: "", doc: "put before every DOM id here"
 
+  slot :tools,
+    doc: "drawn after the draft's note, before who else is here (the Tests toggle, spec 067)"
+
   def heading(assigns) do
     ~H"""
     <div id={@dom_prefix <> "pipeline-editor-heading"} class={heading_row_class()}>
@@ -173,6 +176,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.Heading do
           &nbsp;
         </p>
       </div>
+      {render_slot(@tools)}
       <%!-- Who else is here, in the sticky heading so it stays in view
          while the editor scrolls: one row of a fixed height, cut off
          rather than wrapped, so a join or a leave never moves anything.

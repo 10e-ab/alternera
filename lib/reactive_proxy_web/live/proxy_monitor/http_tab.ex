@@ -33,6 +33,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
   alias ReactiveProxy.SettingsCache
   alias ReactiveProxyWeb.Components.BlockedAddressNote
   alias ReactiveProxyWeb.Components.PipelineExecutionsModal
+  alias ReactiveProxyWeb.Components.SavePipelineTest
   alias ReactiveProxyWeb.JsonFormatter
   alias ReactiveProxyWeb.Live.Shared.BodyDownload
   alias ReactiveProxyWeb.Live.Shared.ExchangeDetail
@@ -207,6 +208,9 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
      # `open_trace_modal` read. It opens over the table and changes nothing
      # under it.
      |> assign(:trace_modal, nil)
+     # Save as pipeline test's owner dialog (`SavePipelineTest`): nil, or
+     # the pipelines an exchange executed to choose from.
+     |> assign(:pipeline_test_owner_choice, nil)
      # The trace modal's URL parameter (spec 066), `trace`, which the page
      # passes down in `viewer_params` (`ViewerModalParam`).
      |> ViewerModalParam.init()
@@ -1269,6 +1273,24 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
   def handle_event("create_pipeline", %{"request_id" => request_id}, socket) do
     {:noreply, open_pipeline_editor(socket, request_id)}
   end
+
+  # Save as pipeline test (spec 067): saved at once when one pipeline ran
+  # on the exchange, else the owner dialog opens. The trace modal's menu
+  # targets this component too.
+  def handle_event("create_pipeline_test", %{"request_id" => request_id}, socket) do
+    %{current_user: user, tenant_id: tenant_id} = socket.assigns
+
+    {:noreply,
+     SavePipelineTest.start(socket, request_id, user, tenant_id, "ProxyMonitor.HttpTab")}
+  end
+
+  def handle_event("save_pipeline_test_owner", params, socket) do
+    %{current_user: user, tenant_id: tenant_id} = socket.assigns
+    {:noreply, SavePipelineTest.choose(socket, params, user, tenant_id, "ProxyMonitor.HttpTab")}
+  end
+
+  def handle_event("cancel_pipeline_test_owner", _params, socket),
+    do: {:noreply, SavePipelineTest.cancel(socket)}
 
   # "Called by" in an expanded call: the exchange whose pipeline made it, as
   # the only row of the table (the ID filter), opened. The rest of the filters

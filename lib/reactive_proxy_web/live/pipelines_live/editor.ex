@@ -493,14 +493,19 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   alias ReactiveProxyWeb.PipelinesLive.NameHints
   alias ReactiveProxyWeb.PipelinesLive.PreviewPanel
   alias ReactiveProxyWeb.PipelinesLive.PreviewSetup
+  alias ReactiveProxyWeb.PipelinesLive.TestsPanel
   alias ReactiveProxyWeb.PipelineWriteAccess
 
   # What a read-only editor still answers: the history panel and the
   # preview are reads (the preview sends and writes nothing), and so are
   # where this client is in the editing session, and *Start editing*
   # (which checks for itself that it may). A watcher points and has a
-  # caret too, and gets back the folds its browser remembers.
+  # caret too, and gets back the folds its browser remembers. The Tests
+  # panel's events (`TestsPanel.events/0`) run the draft without storing
+  # anything, or write tests, which takes the test role and not the
+  # pipeline one: they check it themselves.
   @read_only_events ~w(toggle_history run_preview set_preview_source refresh_last_match
+    toggle_tests tests_run_all tests_run tests_accept tests_delete save_pipeline_test
     preview_sampling
     preview_full_body preview_inputs_change preview_inputs_reset preview_context_add
     preview_context_remove editing_focus editing_blur
@@ -749,6 +754,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
         ProxyUser.granted_proxy_users(socket_tenant_id)
       end)
       |> assign_new(:show_history, fn -> false end)
+      |> TestsPanel.init()
       |> assign_new(:collapsed_sections, fn assigns ->
         Draft.empty_section_names(assigns.sections)
       end)
@@ -2628,6 +2634,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
     end
   end
 
+  def handle_async(:tests, result, socket), do: TestsPanel.handle_async(:tests, result, socket)
+
   def handle_async(:preview, {:exit, reason}, socket) do
     Logger.error(
       "PipelinesLive.Editor: the background preview of #{pipeline_label(socket)} exited: " <>
@@ -3459,7 +3467,11 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
           editing_discard_confirm={@editing_discard_confirm}
           myself={@myself}
           dom_prefix={@dom_prefix}
-        />
+        >
+          <:tools>
+            <TestsPanel.toggle :if={@pipeline.id} open={@show_tests} target={@myself} />
+          </:tools>
+        </Heading.heading>
 
         <Heading.notices
           read_only={@read_only}
@@ -3659,6 +3671,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
             current_user={@current_user}
             myself={@myself}
             dom_prefix={@dom_prefix}
+            can_save_test={@can_create_test && @pipeline.id != nil && is_nil(@preview_copy_at)}
           />
         </div>
 
@@ -3677,6 +3690,15 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
           activity={@editing_activity}
           clients={@editing_clients}
           all?={@editing_activity_all}
+          target={@myself}
+        />
+
+        <TestsPanel.panel
+          :if={@show_tests && @pipeline.id}
+          tests={@tests_list}
+          results={@tests_results}
+          running={@tests_running}
+          can_write={@can_create_test}
           target={@myself}
         />
 

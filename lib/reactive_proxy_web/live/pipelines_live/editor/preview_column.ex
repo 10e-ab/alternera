@@ -64,6 +64,10 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.PreviewColumn do
   attr :myself, :any, required: true
   attr :dom_prefix, :string, default: "", doc: "put before every DOM id here"
 
+  attr :can_save_test, :boolean,
+    default: false,
+    doc: "offer Save as pipeline test on the exchange (`PreviewPanel.panel/1`'s)"
+
   def preview_column(assigns) do
     ~H"""
     <aside
@@ -140,6 +144,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.PreviewColumn do
           called_drafts={@called_drafts}
           wrapper_drafts={@wrapper_drafts}
           dom_prefix={@dom_prefix}
+          can_save_test={@can_save_test}
         />
       </div>
     </aside>

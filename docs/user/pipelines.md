@@ -4981,6 +4981,80 @@ editor, the flow follows your draft as you work: a step you add, remove
 or change there shows at once, on the page and in a Workbench flow tab
 while it is shown (a tab shown again reads everything afresh).
 
+## Pipeline tests
+
+A **pipeline test** keeps one recorded request with everything the
+pipelines needed to answer it: the request as the client sent it, the
+upstream's answer as the upstream sent it, and the answer of every call a
+Request step made. It also keeps what the pipelines did with them: what
+went upstream, what the client got, which pipeline answered or forwarded,
+and the store writes. Those are its expectations. Running the test replays
+the request through the pipelines in the proxy itself, with the recorded
+answers standing in for the upstream and the calls, and compares what
+happens with the expectations. Nothing is sent and nothing is recorded,
+and the tenant's stores are left as they were.
+
+### Saving a test
+
+Open an exchange a pipeline ran on, on the monitor's
+[**HTTP**](app:/monitor?monitor_tab=http) tab or on
+[**Search**](app:/search?search_type=http), and pick **Save as pipeline
+test** in its **Actions** menu. The item is offered to tenant admins and
+test admins, and only on an exchange at least one pipeline applied to.
+The test belongs to a pipeline. When one pipeline ran on the exchange it
+is saved at once; when several did (a wrapper and the endpoint inside it,
+say), a dialog lists them and the innermost, the one that made the
+response, is preselected. A notice names the pipeline and links to its
+editor.
+
+The editor's preview offers the same button in its header, beside
+**View Exchange**: the test then belongs to the pipeline being edited.
+
+Saving runs the test once, on the saved pipelines, and takes that run as
+the expectations rather than the live recording. Saving is refused, with
+the reason, for an exchange that did not complete, one without a final
+status, one whose upstream or call body was cut short, or one the saved
+pipelines no longer apply to.
+
+A header the recording stored as `[REDACTED]` stays that way in the
+test. When a step reads it (a condition, a Script, any step whose outcome
+changes with its value), the test shows a warning naming the header: the
+test runs on the placeholder, not on the value the client sent.
+
+### Running tests in the editor
+
+The **Tests** button in the editor's heading, beside **History**, opens
+the **Tests** panel under the editor. It lists the pipeline's tests by
+name, with the method and path of the request. **Run all** runs every
+enabled test, and a test's **Run** runs that one. Both test the pipeline
+as it stands in the editor, saved or not, among the tenant's other
+pipelines as saved; a run of the draft is not stored.
+
+Each test shows its outcome in words:
+
+- **Passed**: every expectation held.
+- **Failed**: at least one did not. A table lists each one that failed,
+  with what the test expected, what the run produced and why they differ.
+- **Stopped matching**: the request no longer matches the pipeline, so it
+  never ran. The panel names the condition that does not hold, or the
+  host pattern.
+- **Answered by another pipeline**: a pipeline earlier in the cascade
+  answered before this one ran. The panel names it and the step.
+- **Pipeline disabled**: the test did not run. This counts as neither a
+  pass nor a failure.
+- **Error**: the run could not complete, for instance because a step
+  made a call the test has no recorded answer for.
+
+A pass is blue and a failure orange, and each pill also says its outcome.
+
+### Accept new result
+
+When a test fails because the pipeline was changed on purpose, **Accept
+new result** makes the run's result the test's expectations, and the
+test runs again. Tenant admins and test admins can accept a result and
+delete a test (the trash button); every member who can open the editor
+can run them.
+
 ## Executions
 
 The [**Executions**](app:/pipelines?pipelines_tab=executions) tab lists

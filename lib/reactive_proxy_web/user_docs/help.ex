@@ -35,6 +35,7 @@ defmodule ReactiveProxyWeb.UserDocs.Help do
     pipeline_flow_step: {"pipelines", "configuration-and-preview"},
     pipeline_variables: {"pipelines", "tenant-variables-and-secrets"},
     pipeline_context: {"pipelines", "context"},
+    pipeline_tests: {"pipelines", "pipeline-tests"},
     stores: {"caching-and-store", "the-stores-tab"},
     import_export: {"import-export", nil},
     tests: {"tests", nil},

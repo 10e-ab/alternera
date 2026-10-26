@@ -610,6 +610,14 @@ defmodule ReactiveProxyWeb.UserDocs.Coverage do
       "/tenants/:id?tenants_tab=settings (Assistant card, Assistant.TenantSettings)",
       :settings_assistant,
       "tenant_show/assistant_section.html.heex"
+    ),
+
+    # ── editor panels ───────────────────────────────────────────────────
+    section.(
+      :section_pipeline_tests,
+      "/pipelines/:id/edit (Tests panel, spec 067)",
+      :pipeline_tests,
+      "pipelines_live/tests_panel.ex"
     )
   ]
 

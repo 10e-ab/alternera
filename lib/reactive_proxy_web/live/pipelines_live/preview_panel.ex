@@ -300,6 +300,11 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
 
   attr :dom_prefix, :string, default: "", doc: "put before every DOM id here"
 
+  attr :can_save_test, :boolean,
+    default: false,
+    doc:
+      "offer Save as pipeline test on the exchange (spec 067): a saved pipeline, a stored exchange and a viewer who may create tests"
+
   def panel(assigns) do
     assigns =
       assign(assigns, :viewer, %{
@@ -354,6 +359,18 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
           >
             <.icon name="hero-arrow-top-right-on-square" class="w-3.5 h-3.5 mr-1" /> View Exchange
           </.link>
+          <%!-- The test belongs to the pipeline being edited (FR-013). --%>
+          <button
+            :if={@can_save_test}
+            type="button"
+            id={@dom_prefix <> "pipeline-preview-save-test"}
+            phx-click="save_pipeline_test"
+            phx-target={@target}
+            title="Save this exchange as a test of this pipeline"
+            class="rp-btn rp-btn-outline rp-btn-xs"
+          >
+            <.icon name="hero-check-badge" class="w-3.5 h-3.5 mr-1" /> Save as pipeline test
+          </button>
           <button
             type="button"
             id={@dom_prefix <> "pipeline-preview-run"}

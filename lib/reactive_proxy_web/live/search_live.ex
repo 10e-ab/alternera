@@ -29,6 +29,7 @@ defmodule ReactiveProxyWeb.SearchLive do
   alias ReactiveProxyWeb.Components.BlockedAddressNote
   alias ReactiveProxyWeb.Components.MaskedValue
   alias ReactiveProxyWeb.Components.PipelineExecutionsModal
+  alias ReactiveProxyWeb.Components.SavePipelineTest
   alias ReactiveProxyWeb.HtmlFormatter
   alias ReactiveProxyWeb.JsonFormatter
   alias ReactiveProxyWeb.Live.Hooks.VisibilityHook
@@ -326,6 +327,7 @@ defmodule ReactiveProxyWeb.SearchLive do
       |> assign(:recording_mode, recording_mode)
       |> assign(:probes_enabled, ReactiveProxy.Features.probes_enabled?())
       |> assign_write_access(current_user, tenant_id, memberships)
+      |> assign(:pipeline_test_owner_choice, nil)
       # A refused address's note shows the allowlist to the operator only.
       |> assign(:operator, BlockedAddressNote.operator?(current_user))
       |> assign(:query_structure, query_structure)
@@ -1383,6 +1385,21 @@ defmodule ReactiveProxyWeb.SearchLive do
   def handle_event("create_pipeline", %{"request_id" => request_id}, socket) do
     {:noreply, open_pipeline_editor(socket, request_id)}
   end
+
+  # Save as pipeline test (spec 067): saved at once when one pipeline ran
+  # on the exchange, else the owner dialog opens.
+  def handle_event("create_pipeline_test", %{"request_id" => request_id}, socket) do
+    %{current_user: user, current_tenant_id: tenant_id} = socket.assigns
+    {:noreply, SavePipelineTest.start(socket, request_id, user, tenant_id, "SearchLive")}
+  end
+
+  def handle_event("save_pipeline_test_owner", params, socket) do
+    %{current_user: user, current_tenant_id: tenant_id} = socket.assigns
+    {:noreply, SavePipelineTest.choose(socket, params, user, tenant_id, "SearchLive")}
+  end
+
+  def handle_event("cancel_pipeline_test_owner", _params, socket),
+    do: {:noreply, SavePipelineTest.cancel(socket)}
 
   # A file-stored body, masked unless the viewer may see the recorded
   # values (BodyDownload). The permission decides, not the reveal toggle.
