@@ -3699,6 +3699,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
           results={@tests_results}
           running={@tests_running}
           can_write={@can_create_test}
+          masked={@tests_values_masked}
           target={@myself}
         />
 

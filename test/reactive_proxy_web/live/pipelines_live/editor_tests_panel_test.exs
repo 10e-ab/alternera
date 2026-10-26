@@ -233,4 +233,25 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorTestsPanelTest do
     assert outcome(view, test) == "passed"
     refute has_element?(view, "#pipeline-test-#{test.id}-accept")
   end
+
+  test "a viewer who sees recorded values masked sees a failure's values masked",
+       %{conn: conn, tenant: tenant, admin: admin} do
+    pipeline = add_pipeline(tenant, %{after: [set_header("tag", "X-Part", "1")]})
+    ex = exchange(tenant, pipeline)
+    {:ok, test} = PipelineTests.save_from_exchange(ex.id, pipeline.id, admin, tenant.id)
+
+    pipeline
+    |> Ash.Changeset.for_update(:update, %{after: [set_header("tag", "X-Part", "secret-2")]})
+    |> Ash.update!(authorize?: false, tenant: tenant.id)
+
+    viewer = MaskingFixtures.member(tenant, "log_viewer")
+    assert ReactiveProxy.MaskingAccess.scope(viewer, tenant.id) != :unmasked
+
+    view = open_tests(log_in_user(conn, viewer), pipeline)
+    view |> element("#pipeline-tests-run-all") |> render_click()
+
+    assert outcome(view, test) == "failed"
+    assert has_element?(view, "#pipeline-test-#{test.id}-failures", "**********")
+    refute has_element?(view, "#pipeline-test-#{test.id}-failures", "secret-2")
+  end
 end

@@ -43,6 +43,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.TestsPanel do
   import ReactiveProxyWeb.Components.HelpLink, only: [help_link: 1]
   import ReactiveProxyWeb.Components.Icon, only: [icon: 1]
 
+  alias ReactiveProxy.DataMasker
+  alias ReactiveProxy.MaskingAccess
   alias ReactiveProxy.Testing.PipelineTest
   alias ReactiveProxy.Testing.PipelineTests
   alias ReactiveProxyWeb.Components.SavePipelineTest
@@ -66,6 +68,12 @@ defmodule ReactiveProxyWeb.PipelinesLive.TestsPanel do
     |> assign_new(:tests_generation, fn -> 0 end)
     |> assign_new(:can_create_test, fn %{current_user: user, tenant_id: tenant_id} ->
       TestWriteAccess.granted?(TestWriteAccess.check(user, tenant_id))
+    end)
+    # A failing expectation's values are recorded traffic: a viewer who sees
+    # recorded values masked (`MaskingAccess`) sees which expectation failed,
+    # not the values.
+    |> assign_new(:tests_values_masked, fn %{current_user: user, tenant_id: tenant_id} ->
+      MaskingAccess.scope(user, tenant_id) != :unmasked
     end)
   end
 
@@ -338,6 +346,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.TestsPanel do
   attr :results, :map, required: true
   attr :running, :any, default: nil
   attr :can_write, :boolean, default: false
+  attr :masked, :boolean, default: true
   attr :target, :any, required: true
 
   def panel(assigns) do
@@ -393,6 +402,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.TestsPanel do
           running={@running in [:all, test.id]}
           busy={@running != nil}
           can_write={@can_write}
+          masked={@masked}
           target={@target}
         />
       </ul>
@@ -405,6 +415,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.TestsPanel do
   attr :running, :boolean, required: true
   attr :busy, :boolean, required: true
   attr :can_write, :boolean, required: true
+  attr :masked, :boolean, default: true
   attr :target, :any, required: true
 
   defp test_row(assigns) do
@@ -484,13 +495,14 @@ defmodule ReactiveProxyWeb.PipelinesLive.TestsPanel do
         </p>
       </.callout>
 
-      <.result_detail :if={@result} dom_id={@dom_id} result={@result} />
+      <.result_detail :if={@result} dom_id={@dom_id} result={@result} masked={@masked} />
     </li>
     """
   end
 
   attr :dom_id, :string, required: true
   attr :result, :map, required: true
+  attr :masked, :boolean, default: true
 
   defp result_detail(%{result: %{outcome: :failed}} = assigns) do
     ~H"""
@@ -506,9 +518,17 @@ defmodule ReactiveProxyWeb.PipelinesLive.TestsPanel do
       <tbody>
         <tr :for={failure <- List.wrap(@result.detail[:failed])}>
           <td>{humanize(failure[:type])}</td>
-          <td class="font-mono break-all">{shown(failure[:expected])}</td>
-          <td class="font-mono break-all">{shown(failure[:actual])}</td>
-          <td>{failure[:reason] && to_string(failure[:reason])}</td>
+          <td class="font-mono break-all">
+            {if @masked, do: DataMasker.mask_value(), else: shown(failure[:expected])}
+          </td>
+          <td class="font-mono break-all">
+            {if @masked, do: DataMasker.mask_value(), else: shown(failure[:actual])}
+          </td>
+          <td>
+            {if @masked,
+              do: "The values are recorded traffic, masked for you.",
+              else: failure[:reason] && to_string(failure[:reason])}
+          </td>
         </tr>
       </tbody>
     </table>
