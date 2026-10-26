@@ -52,6 +52,28 @@ defmodule ReactiveProxy.Testing.AuthTokenFetcherTest do
              AuthTokenFetcher.fetch(profile, tenant_id, nil, trace_id: trace_id)
   end
 
+  test "the token request names the fetch it is", %{tenant_id: tenant_id} do
+    test_pid = self()
+
+    Stub.stub(fn req ->
+      send(test_pid, {:token_fetch, req.opts[:token_fetch]})
+      Stub.json(%{"access_token" => "tok", "expires_in" => 60})
+    end)
+
+    profile =
+      create_profile(tenant_id, %{
+        grant_type: :oauth2_client_credentials,
+        token_url: "http://idp.example.com/token",
+        client_id: "demo",
+        client_secret: "s3cret"
+      })
+
+    assert {:ok, %{token: "tok"}} = AuthTokenFetcher.fetch(profile, tenant_id, nil)
+
+    profile_id = profile.id
+    assert_received {:token_fetch, %{profile_id: ^profile_id, environment_id: nil}}
+  end
+
   describe "oauth2_client_credentials" do
     test "sends client credentials in the body (:body) and returns the token", %{
       tenant_id: tenant_id

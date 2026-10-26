@@ -620,6 +620,20 @@ defmodule ReactiveProxy.Proxy.AuthenticatorTest do
       assert {:ok, nil, %{trace_id: nil}} = Authenticator.authenticate(headers, "127.0.0.1")
     end
 
+    test "carries the token fetch a token request is into auth_info" do
+      fetch = %{profile_id: "profile-1", environment_id: nil}
+      token = InternalAuth.issue("tenant-from-token", token_fetch: fetch)
+      headers = %{"proxy-authorization" => "Internal " <> token}
+
+      assert {:ok, nil, %{token_fetch: ^fetch}} =
+               Authenticator.authenticate(headers, "127.0.0.1")
+
+      token = InternalAuth.issue("tenant-from-token")
+      headers = %{"proxy-authorization" => "Internal " <> token}
+
+      assert {:ok, nil, %{token_fetch: nil}} = Authenticator.authenticate(headers, "127.0.0.1")
+    end
+
     test "the token wins over loopback IP attribution", %{tenant: tenant} do
       # Map 127.0.0.1 to a real tenant via IP auth; the token must still take
       # precedence and name its own tenant, not the IP-mapped one.

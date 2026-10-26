@@ -1869,7 +1869,17 @@ stays the one `call_details/1`, the fingerprint and the `record` read, so
 the token is in no summary, saved output or error. No profile or no token
 is `auth_failed` with the built request's details, and nothing is sent;
 so is an installation without the `auth_profiles` licence feature, with
-a message that says so rather than naming a missing profile.
+a message that says so rather than naming a missing profile. So is a
+call made on the proxy's own token fetch for the same profile:
+`AuthTokenFetcher` puts `token_fetch` (`%{profile_id, environment_id}`)
+on its internal token, `Authenticator` copies it into `auth_info`, and
+`resolve_call/3` takes it from the exchange's request onto the call
+(`token_fetch/1`). `not_own_fetch/2` refuses a call whose profile is that
+one with environment `nil`, the cache key the step would ask for: that
+fetch is in flight in `AuthTokenCache`, so the call would park on it
+while the fetch waited for this pipeline, until the step's timeout ended
+both. A token fetch for another environment is another key and goes
+ahead.
 `renewed/6` takes a first result that is `http_status` 401 from a call
 that carried a token and makes the call again with `with_token/3`
 renewing the token: `AuthTokenCache.authorize/5` with `renew:` the

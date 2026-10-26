@@ -3405,6 +3405,17 @@ no enabled profile applies to the URL, or its token cannot be fetched,
 nothing is sent and the step fails with `auth_failed`, naming the
 profile or the URL, never the credentials.
 
+The proxy fetches a profile's token through itself, so with the token
+endpoint on the service's host its token request meets that host's
+pipelines. A call with **Authorize** made on that token request, for the
+same profile, would need the very token being fetched: the step fails
+at once with `auth_failed`, saying the exchange is the profile's own
+token request, rather than wait until its timeout. The step's **On
+failure** decides what the token request gets; by default it fails, and
+so does the request that needed the token. Give such a pipeline a
+condition that leaves the **Token URL** out, or run the call without
+**Authorize**.
+
 Only the call that goes out holds the token. The call's own exchange is
 recorded with its credentials redacted, whatever the tenant's redaction
 says: the `Authorization` and `Proxy-Authorization` headers read

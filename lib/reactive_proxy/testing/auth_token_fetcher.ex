@@ -16,6 +16,14 @@ defmodule ReactiveProxy.Testing.AuthTokenFetcher do
   token (`Proxy-Authorization: Internal <token>`), exactly like probe
   execution. They are therefore recorded like any other proxied traffic.
 
+  A token request meets the pipelines of its host like any other request,
+  and with the token endpoint on the API's host it meets the ones that need
+  the token it is fetching. It names the fetch it is (`token_fetch`, the
+  profile and environment, on the exchange's `auth_info`), so a pipeline
+  call that would wait for that same token fails at once instead
+  (`Plugins.Request`); the Authorize step passes a request to its profile's
+  token URL through (`Plugins.Authorize`).
+
   ## Errors
 
   All failures normalize to `{:error, %{type: :auth_token_fetch_failed,
@@ -106,7 +114,11 @@ defmodule ReactiveProxy.Testing.AuthTokenFetcher do
          {:ok, scope} <- resolve_optional(profile.scope, variables, "scope"),
          {:ok, username} <- resolve_optional(profile.username, variables, "username"),
          {:ok, {body_params, extra_headers}} <- build_request(profile, client_id, scope, username),
-         {:ok, response} <- post(token_url, body_params, extra_headers, tenant_id, trace_id),
+         {:ok, response} <-
+           post(token_url, body_params, extra_headers, tenant_id, trace_id, %{
+             profile_id: profile.id,
+             environment_id: environment_id
+           }),
          {:ok, parsed} <- parse_response(response, profile, tenant_id) do
       {:ok, parsed}
     else
@@ -203,7 +215,7 @@ defmodule ReactiveProxy.Testing.AuthTokenFetcher do
   # `Req`'s `form:` option did two things this has to do by hand: percent-encode
   # the params AND set the content type. Omitting either makes the token
   # endpoint see a bodyless or unparseable POST.
-  defp post(token_url, body_params, extra_headers, tenant_id, trace_id) do
+  defp post(token_url, body_params, extra_headers, tenant_id, trace_id, token_fetch) do
     headers = [{"content-type", "application/x-www-form-urlencoded"} | extra_headers]
     body = URI.encode_query(body_params)
 
@@ -213,7 +225,10 @@ defmodule ReactiveProxy.Testing.AuthTokenFetcher do
            trace_id: trace_id,
            # The body carries the client secret, password or refresh token,
            # the header a Basic client credential and the response the tokens.
-           redact_credentials: true
+           redact_credentials: true,
+           # The fetch this request is: a pipeline it meets must not wait for
+           # the token it is fetching (`Plugins.Request`).
+           token_fetch: token_fetch
          ) do
       {:ok, response} ->
         {:ok, response}

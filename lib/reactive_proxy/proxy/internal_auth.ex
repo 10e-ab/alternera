@@ -42,7 +42,8 @@ defmodule ReactiveProxy.Proxy.InternalAuth do
           required(:tenant_id) => String.t(),
           required(:record_exchange) => boolean(),
           required(:redact_credentials) => boolean(),
-          optional(:trace_id) => String.t()
+          optional(:trace_id) => String.t(),
+          optional(:token_fetch) => %{profile_id: String.t(), environment_id: String.t() | nil}
         }
 
   ## ── public API ─────────────────────────────────────────────────────────
@@ -62,6 +63,11 @@ defmodule ReactiveProxy.Proxy.InternalAuth do
     * `:trace_id` — the trace the request is recorded in
       (`Proxy.TraceContext`): a replay or probe and the token fetch it
       needed share one. Left out when nil.
+    * `:token_fetch` — the request is an auth profile's token fetch
+      (`Testing.AuthTokenFetcher`): `%{profile_id: _, environment_id: _}`,
+      the token it fetches. A pipeline call on that exchange that needs the
+      same token fails instead of waiting for it (`Plugins.Request`). Left
+      out when nil.
     * `:ttl_ms` — token lifetime (default #{@default_ttl_ms}ms).
 
   Returns the opaque token string to place after `Internal ` in the
@@ -113,6 +119,7 @@ defmodule ReactiveProxy.Proxy.InternalAuth do
         redact_credentials: Keyword.get(opts, :redact_credentials, false) == true
       }
       |> put_trace(Keyword.get(opts, :trace_id))
+      |> put_token_fetch(Keyword.get(opts, :token_fetch))
 
     :ets.insert(@table, {token, payload, expires_at})
     {:reply, token, state}
@@ -164,6 +171,11 @@ defmodule ReactiveProxy.Proxy.InternalAuth do
     do: Map.put(payload, :trace_id, trace_id)
 
   defp put_trace(payload, _trace_id), do: payload
+
+  defp put_token_fetch(payload, %{profile_id: profile_id} = fetch) when is_binary(profile_id),
+    do: Map.put(payload, :token_fetch, Map.take(fetch, [:profile_id, :environment_id]))
+
+  defp put_token_fetch(payload, _token_fetch), do: payload
 
   defp schedule_sweep do
     Process.send_after(self(), :sweep, @sweep_interval_ms)

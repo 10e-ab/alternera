@@ -67,6 +67,9 @@ defmodule ReactiveProxy.Proxy.InternalHttpClient do
       `ReactiveProxy.Proxy.CredentialRedaction`.
     * `:trace_id` - the trace the recorded exchange joins
       (`ReactiveProxy.Proxy.TraceContext`); nil leaves it its own.
+    * `:token_fetch` - the request is an auth profile's token fetch,
+      `%{profile_id: _, environment_id: _}`; it rides the exchange's
+      `auth_info` (see `ReactiveProxy.Proxy.InternalAuth`).
     * `:timeout` - total deadline in ms for connect + response (default
       #{@default_timeout}).
     * `:max_body_bytes` - the response body is read up to this size; a longer
@@ -159,7 +162,8 @@ defmodule ReactiveProxy.Proxy.InternalHttpClient do
           InternalAuth.issue(tenant_id,
             record_exchange: Keyword.get(opts, :record_exchange, true),
             redact_credentials: Keyword.get(opts, :redact_credentials, false),
-            trace_id: Keyword.get(opts, :trace_id)
+            trace_id: Keyword.get(opts, :trace_id),
+            token_fetch: Keyword.get(opts, :token_fetch)
           )
 
         {:ok, [{"proxy-authorization", "Internal " <> token}]}
