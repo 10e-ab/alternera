@@ -954,6 +954,10 @@ defmodule ReactiveProxy.Plugins.Request do
          # token; the call's exchange resolves them with it (`ForwardCall`),
          # and starts out knowing which of its parts hold them.
          secret_token: secret_token(view),
+         # The exchange is an auth profile's token fetch
+         # (`Testing.AuthTokenFetcher`): `with_token/3` will not wait for the
+         # token it is fetching.
+         token_fetch: token_fetch(view),
          secrets:
            SecretParts.of_call(
              opts.origin <> opts.path,
@@ -1038,7 +1042,8 @@ defmodule ReactiveProxy.Plugins.Request do
   # value a first call was answered 401 with, renews the token.
   defp with_token(request, %{authorize: true}, rejected) do
     with :ok <- licensed(request),
-         {:ok, profile} <- profile_for(request) do
+         {:ok, profile} <- profile_for(request),
+         :ok <- not_own_fetch(request, profile) do
       case AuthTokenCache.authorize(request.headers, request.tenant_id, profile, nil,
              renew: rejected,
              trace_id: Map.get(request, :trace_id)
@@ -1054,6 +1059,22 @@ defmodule ReactiveProxy.Plugins.Request do
   end
 
   defp with_token(request, _opts, _rejected), do: {:ok, request, nil}
+
+  # On the proxy's own token request for the profile (`token_fetch`, its
+  # token endpoint on a host whose pipeline makes this call) the token is
+  # the one that request is fetching: the cache would park this call on
+  # that very fetch, which waits for this pipeline, until the step's
+  # timeout ended both. The call fails at once instead.
+  defp not_own_fetch(
+         %{token_fetch: %{profile_id: id, environment_id: nil}} = request,
+         %{id: id} = profile
+       ),
+       do:
+         {:error, "auth_failed",
+          "the exchange is auth profile #{inspect(profile.name)}'s own token request, " <>
+            "so a call cannot wait for that token", request}
+
+  defp not_own_fetch(_request, _profile), do: :ok
 
   # Auth profiles are a licensed feature: without it no profile applies
   # (`AuthHostMatcher`), and the step says why rather than naming a profile
@@ -1238,6 +1259,15 @@ defmodule ReactiveProxy.Plugins.Request do
     case Map.get(view, :request) do
       %{trace_id: trace_id} when is_binary(trace_id) -> trace_id
       _ -> exchange_id(view)
+    end
+  end
+
+  # The token an exchange that is an auth profile's token fetch is fetching
+  # (`auth_info.token_fetch`, `Proxy.InternalAuth`), or nil.
+  defp token_fetch(view) do
+    case request_field(view, :auth_info) do
+      %{token_fetch: %{profile_id: _} = fetch} -> fetch
+      _ -> nil
     end
   end
 
@@ -1767,7 +1797,7 @@ defmodule ReactiveProxy.Plugins.Request do
         required: false,
         values: ["true", "false"],
         description:
-          "Whether the call carries the token of the tenant's auth profile for its URL, the profile a replay to that URL would use, in its Authorization header. A 401 gets one more call with a token fetched then. No profile for the URL, or no token, fails the step with auth_failed and sends nothing. The call is recorded with its credentials redacted. Off by default."
+          "Whether the call carries the token of the tenant's auth profile for its URL, the profile a replay to that URL would use, in its Authorization header. A 401 gets one more call with a token fetched then. No profile for the URL, or no token, fails the step with auth_failed and sends nothing, as does a call made on the proxy's own token request for that profile, which cannot wait for the token it is fetching. The call is recorded with its credentials redacted. Off by default."
       },
       %{
         key: "retry",

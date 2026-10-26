@@ -240,6 +240,62 @@ defmodule ReactiveProxy.Plugins.RequestAuthorizeTest do
              applied.step_outcomes
   end
 
+  describe "on the proxy's own token request" do
+    # The exchange is the token fetch for `profile` (`auth_info.token_fetch`,
+    # `Proxy.InternalAuth`): the fetch is in flight, so a call that needs its
+    # token would wait for it while it waited for this pipeline.
+    defp token_fetch_request(tenant_id, fetch),
+      do: Map.put(request(tenant_id), :auth_info, %{method: "internal", token_fetch: fetch})
+
+    test "a call that needs the profile being fetched fails at once and fetches nothing", %{
+      tenant_id: tenant_id,
+      profile: profile
+    } do
+      answers([200])
+      Stub.stub(fn _req -> flunk("no token is fetched") end)
+      p = pipeline(tenant_id, "https://erp.example.test/PartCatalogSet")
+      fetch = %{profile_id: profile.id, environment_id: nil}
+
+      {_request, applied, _continue?} =
+        with_log(fn -> Runner.cascade_step(p, token_fetch_request(tenant_id, fetch)) end)
+        |> elem(0)
+
+      refute_received {:called, _}
+
+      assert [%{id: "item", outcome: :failed, error_type: "auth_failed", error: error} | _] =
+               applied.step_outcomes
+
+      assert error =~ ~s(the exchange is auth profile "ERP"'s own token request)
+    end
+
+    test "the fetch of another environment's token is not this call's, which goes ahead", %{
+      tenant_id: tenant_id,
+      profile: profile
+    } do
+      answers([200])
+      p = pipeline(tenant_id, "https://erp.example.test/PartCatalogSet")
+      fetch = %{profile_id: profile.id, environment_id: Uniq.UUID.uuid7()}
+
+      {_request, _applied, true} =
+        Runner.cascade_step(p, token_fetch_request(tenant_id, fetch))
+
+      assert_received {:called, call}
+      assert authorization(call) == "Bearer tok-1"
+    end
+
+    test "another profile's fetch is not this call's either", %{tenant_id: tenant_id} do
+      answers([200])
+      p = pipeline(tenant_id, "https://erp.example.test/PartCatalogSet")
+      fetch = %{profile_id: Uniq.UUID.uuid7(), environment_id: nil}
+
+      {_request, _applied, true} =
+        Runner.cascade_step(p, token_fetch_request(tenant_id, fetch))
+
+      assert_received {:called, call}
+      assert authorization(call) == "Bearer tok-1"
+    end
+  end
+
   test "without authorize no token is added", %{tenant_id: tenant_id} do
     answers([200])
     p = pipeline(tenant_id, "https://erp.example.test/PartCatalogSet", %{"authorize" => false})

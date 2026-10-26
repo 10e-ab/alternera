@@ -1786,7 +1786,10 @@ defmodule ReactiveProxy.Proxy.Connect do
                 :redact_credentials,
                 # The trace an internal sender records the request in
                 # (`Proxy.TraceContext`).
-                :trace_id
+                :trace_id,
+                # The token an auth-profile token fetch is fetching: a
+                # pipeline call must not wait for it (`Plugins.Request`).
+                :token_fetch
               ])
 
             ctx = %{

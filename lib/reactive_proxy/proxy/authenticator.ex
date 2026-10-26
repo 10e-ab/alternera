@@ -468,6 +468,10 @@ defmodule ReactiveProxy.Proxy.Authenticator do
          # The trace the sender records the request in (`Proxy.TraceContext`):
          # the door takes it ahead of the request's own `traceparent`.
          trace_id: Map.get(payload, :trace_id),
+         # An auth-profile token fetch names the token it fetches: a
+         # pipeline call that needs that token fails rather than wait for
+         # this request (`Plugins.Request`).
+         token_fetch: Map.get(payload, :token_fetch),
          mock_version: nil,
          spy_version: nil,
          compiled_pipelines_version: nil

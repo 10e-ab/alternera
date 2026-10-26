@@ -33,6 +33,15 @@ defmodule ReactiveProxy.Proxy.InternalAuthTest do
       refute Map.has_key?(payload, :trace_id)
     end
 
+    test "a token fetch is carried through; without one the payload has none" do
+      fetch = %{profile_id: "profile-1", environment_id: nil}
+      token = InternalAuth.issue("tenant-abc", token_fetch: fetch)
+      assert {:ok, %{token_fetch: ^fetch}} = InternalAuth.consume(token)
+
+      {:ok, payload} = "tenant-abc" |> InternalAuth.issue() |> InternalAuth.consume()
+      refute Map.has_key?(payload, :token_fetch)
+    end
+
     test "an unknown token fails" do
       assert :error = InternalAuth.consume("never-issued")
     end
