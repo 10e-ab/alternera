@@ -290,6 +290,9 @@ feature_overrides =
     ),
     if(env = System.get_env("SCENARIOS_ENABLED"),
       do: {:scenarios_enabled, env == "true"}
+    ),
+    if(env = System.get_env("WORKBENCH_ENABLED"),
+      do: {:workbench_enabled, env == "true"}
     )
   ]
   |> Enum.reject(&is_nil/1)

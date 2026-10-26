@@ -1,0 +1,256 @@
+# Workbench
+
+Status (2026-10-26): steps 1 to 4 are built behind `WORKBENCH_ENABLED`
+(off by default): the trace, the test execution, Pipeline Executions, the
+test editor and the pipeline editor open as Workbench tabs. `ModalStack`
+still serves every page with the flag off (step 5).
+
+## Why
+
+Today every dialog belongs to the page it lives on:
+
+| Dialog | Owner | URL |
+|---|---|---|
+| Trace | `ProxyMonitorLive` (HTTP tab) | `/monitor?trace=<exchange>` |
+| Test execution | `TestsLive` | `/tests?execution_id=<id>` |
+| Test editor | `TestsLive` | `/tests/:id/edit` |
+| Pipeline editor | `PipelinesLive.Index` | `/pipelines/:id/edit` |
+| Pipeline Executions | the monitor, Search, `PipelinesLive.Index` | `?pipeline_executions=<exchange>` |
+
+A link from one dialog to a dialog on another page is a live navigation. It
+tears the page down, mounts the next one and builds that dialog again, and
+the user sees this as a flash. PR #465 stacks dialogs (a strip of titles,
+kept in sessionStorage by the `ModalStack` hook) and turns moves *within* one
+LiveView into patches. That cannot help a trace on `/monitor` that wants to
+show a test and a pipeline, which live on two other pages.
+
+The stack order is also where the bugs come from. Close goes to the dialog
+*beneath*, which needs `return_to`, a base and a pop target, and these must
+agree across page loads. One example: a test execution opened from an
+exchange closed onto the tests list instead of back to the exchange.
+
+## The model
+
+The **Workbench** is one place, above whatever page is showing, where the
+user keeps the things they are working on: a trace, the test it hit, the
+pipeline that answered, that pipeline's executions. It is a set of
+**tabs**:
+
+| | Today (stack) | Workbench (tabs) |
+|---|---|---|
+| Close / Escape | goes to the one beneath | Close selects a neighbouring tab, as a browser does; Escape does the same |
+| Opening something already open | moves it to the top | selects it where it is |
+| Opening something new | goes on top | opens after the current tab |
+| Close all | goes back to the page the first dialog opened from | closes the Workbench; the page behind stays |
+| Live | only the top one | only the selected tab; the others are restored from their state or drafts when picked |
+| The page behind | changes as you move between pages' dialogs | never changes while the Workbench is open |
+
+The Workbench can be **minimised** to a small bar showing how many tabs are
+open, so the user can look at or filter the page behind, then restored with
+every tab as it was. Docking (side or bottom, resizable) comes later. The
+spike keeps today's overlay look plus minimise.
+
+**Lifetime: the browser tab.** The Workbench process holds the tabs while
+the user moves between pages. A reload ends the process, so a hook mirrors
+the tab list (keys only, no content) to sessionStorage and hands it to the
+next process on mount. Sign-out clears it.
+
+## Mechanism
+
+### A sticky LiveView
+
+`ReactiveProxyWeb.WorkbenchLive` is rendered with
+`live_render(..., sticky: true)`. A sticky LiveView is kept across live
+navigation between LiveViews of the same `live_session`, and every page that
+opens a dialog today is in `:authenticated_routes`. It is its own process,
+so:
+
+- the page behind is never remounted for it;
+- an editor's previews and editing session would no longer share a mailbox
+  with the monitor's stream (later steps);
+- its state (the tabs) is plain server state, not a replayed sessionStorage
+  log.
+
+Where to render it, to be settled by the spike:
+
+- In `root.html.heex` with `@conn`, outside the main LiveView's container,
+  rendered only for a signed-in user. Navigation replaces the main container
+  and leaves the root layout alone; `sticky: true` keeps the client from
+  dropping the view along with the main one.
+- Or in `Layouts.app`, nested in each page. That needs the page's socket,
+  which a function component does not have unless every page passes it.
+
+The root layout is the likelier fit. Its mount does not run the
+`live_session`'s `on_mount`, so the module declares the user check itself.
+
+### Opening an item
+
+Two ways in, both ending in one function on the Workbench, `open/2`:
+
+- **From a link** (most cases, stream rows included): a link marked
+  `data-workbench-open="trace:<exchange_id>"` is caught by a document
+  listener (capture phase, before LiveView's own click handling). The
+  listener hands it to the Workbench's hook, which does `pushEvent("open",
+  …)`. No page needs server wiring, and a stream row frozen at insert time
+  still works. Without JS the link's `href` (today's URL) still goes
+  somewhere sensible.
+- **From the server** (a page that decides to open something after an
+  event): every LiveView on a page shares one websocket. The Workbench
+  registers itself in a `Registry` under its `transport_pid(socket)`, and a
+  page calls `Workbench.open(socket, {:trace, id})`, which looks the
+  Workbench up by the page's own `transport_pid` and sends to it.
+
+### Items
+
+An item type is a module implementing a small behaviour:
+
+```elixir
+@callback key(params) :: String.t()            # "trace:<exchange_id>"
+@callback title(state) :: String.t()            # the tab's label
+@callback load(params, ctx) :: {:ok, state} | {:error, term}
+# ctx: current_user, tenant_id, masking assigns
+```
+
+The item renders as a LiveComponent inside `WorkbenchLive`. Only the
+selected tab's component is rendered, and a tab that comes back is loaded
+again from its key. The trace is the first type. Its body,
+`trace_modal_body/1` in `http_exchange_components.ex`, is already a function
+component. What the HTTP tab does for it moves into the item: the members
+read (`read_trace_modal`), opening a member (`toggle_trace_member`,
+`load_exchange_detail`), and peeking (`MaskingReveal`, kept per item).
+
+### Tenant
+
+The tenant is per browser tab and lives in the URL (`?tenant_id=`), which a
+sticky LiveView never sees. Each item carries the tenant it was opened in,
+and its read runs as the user in that tenant, as today. The Workbench hook
+sends the page's URL after each navigation (`phx:page-loading-stop`), so the
+Workbench knows when the page switched tenant. Agreed behaviour: a tenant
+switch clears the Workbench.
+
+### URL, Back and Forward
+
+A sticky LiveView has no `handle_params` and cannot patch the URL. Pages
+also rebuild their own query strings (the monitor's tabs share one), so a
+Workbench parameter in the page URL would be dropped on the next filter
+change unless every page learned to carry it.
+
+Proposal: **the Workbench is not in the URL and not in history**. Back and
+Forward move the page behind; the Workbench stays as it is. Reload restores
+it from sessionStorage. The existing deep links (`/monitor?trace=…`,
+`/tests?execution_id=…`, and later `/tests/:id/edit` and
+`/pipelines/:id/edit`) keep working: the page opens the item in the
+Workbench instead of in its own dialog. This is a behaviour change from
+today, where Back closes a viewer dialog (spec 066).
+
+### Coexisting with `ModalStack`
+
+During the migration both run. An item moved into the Workbench stops being
+a `reactive_modal` with a `stack_key`; links to items that have not moved
+yet keep navigating as today. A Workbench item's link to a dialog that is
+still page-owned (in the spike, the trace's links to a pipeline or test
+editor) navigates the page behind and leaves the Workbench open.
+
+## Migration order
+
+1. **Spike** (built): the Workbench with the trace as its only item type.
+2. **The read-only viewers** (built): test execution
+   (`test-execution:<id>`, `Workbench.TestExecutionItem`) and Pipeline
+   Executions (`pipeline-executions:<exchange id>`,
+   `Workbench.PipelineExecutionsItem`). They open from every place that
+   opened their dialogs: an exchange's details (monitor, Search, inside a
+   trace), the Tests page's list and Executions tab, and the
+   `?execution_id=` / `?pipeline_executions=` deep links, which drop their
+   parameter once the tab is open. The failure review stays the Tests
+   page's own dialog.
+3. **The test editor** (built): `test:<id>`, and `test:new?<seed>` for a new
+   test, which loads as `test:new:<uuid>` (the uuid names its draft
+   session) and becomes `test:<id>` in place when saved and kept open
+   (`Workbench.TestEditorItem`). Both hosts, `TestsLive` with the flag off
+   and the item, share `Live.Shared.TestEditorHost`. Messages the editor
+   sends to its LiveView reach `WorkbenchLive`, which offers each unknown
+   message to the selected tab and then the others (`Item.handle_info/3`).
+   The tab drawn joins the editing session; switching, closing or
+   minimising leaves it (`Item.deactivate/1`) and keeps the draft.
+4. **The pipeline editor** (built): `pipeline:<id>` (a request may add
+   `?exchange=…&preview=…&step=…`; the tab key stays `pipeline:<id>`), and
+   `pipeline:new?<seed>` loading as `pipeline:new:<uuid>`
+   (`Workbench.PipelineEditorItem`, sharing `Live.Shared.PipelineEditorHost`
+   with `PipelinesLive.Index`). A reload reopens a tab with its preview
+   exchange (`Item.storage_key/1`).
+5. Retire `ModalStack` and `ModalEditorNav.push_return` once nothing uses
+   them.
+
+## The spike must show
+
+- `/monitor` → `/tests` → `/pipelines` with a trace tab open: the Workbench
+  is not remounted (its process pid is unchanged, a marker in its DOM
+  survives) and nothing flashes;
+- two trace tabs: switching, closing selects the neighbour, Close all;
+- minimise and restore;
+- a reload restores the tabs;
+- Back and Forward behave as agreed;
+- a tenant switch and sign-out clear it;
+- masking, peek and permissions apply inside the trace as they do today.
+
+## Decided (2026-10-26)
+
+- **Escape** closes the selected tab and selects its neighbour; closing the
+  last one closes the Workbench (as today's dialogs close).
+- **Minimised**, the Workbench is a pill in the bottom-right corner
+  (an icon, "Workbench" and the tab count); a click restores it.
+- **Where the frame sits:** with one tab it is centred, as any dialog. The
+  second tab pins it at the top-left corner the lone tab had (`Tabs`'s
+  `pinned?`, the `Workbench` hook keeps the top on `<html>` and in
+  sessionStorage); a taller tab grows down from there, capped at the
+  window. Switching, closing down to one tab, minimising and a reload keep
+  that corner; an empty Workbench releases it. Today's stack does the
+  same from its second modal (`top` in the `ModalStack` state). From `sm`
+  up; a phone keeps its bottom sheet.
+- **History:** the Workbench is not in the URL or in history. Back and
+  Forward move the page behind; reload restores the Workbench from
+  sessionStorage; deep links open their item in it.
+- **A link to a page-owned dialog** (during the migration) navigates the
+  page behind and minimises the Workbench, so the dialog shows.
+
+- **Every test execution opens as a tab**, the Tests page's own included
+  (a row of the Executions tab opens a tab instead of expanding inline).
+- **A trace member offers Pipeline Executions Show** in the Workbench; it
+  opens a tab after the trace.
+
+- **Unsaved changes ask, as today:** Close, ×, Escape and the backdrop on a
+  dirty editor show its warning row (Keep editing, Discard and close,
+  Close and keep the draft, Save and close). Close all closes the clean
+  tabs before the first dirty one, selects it and asks; switching tabs
+  never asks.
+- **Every test-editor opener opens a tab**: the Tests page's Edit and New,
+  the `/tests/:id/edit` and `/tests/new` routes (the page patches back to
+  its list), Edit Test in an execution tab, an exchange's Edit and Create
+  test. Version History stays the Tests page's own dialog.
+
+- **The pipeline editor follows the test editor's rules** (unsaved changes
+  ask, Close all stops at the first dirty tab, every opener opens a tab).
+- **A Call step's Edit** (and a nesting's inner or wrapper Edit, and the
+  preview's way-in and way-out Edit) opens the other pipeline as a tab
+  right after the caller, or selects it.
+- **One tab per pipeline:** opening an open pipeline from another exchange
+  selects its tab and switches its preview to that exchange
+  (`Item.reopen/2`); the draft is untouched.
+
+## Known gaps
+
+- The assistant sidebar reads the page's assigns, so it does not know which
+  editor is open in a Workbench tab.
+- A link carries no tenant into the Workbench: a pipeline of another tenant
+  opened from a link fails to load (logged). Server-side opens pass the
+  tab's tenant.
+- Peeked values in a trace are forgotten when its tab is switched away.
+- The editors' Close-warning buttons now use `rp-btn` classes, on the
+  pages too (a small visual change with the flag off).
+
+## Open questions
+
+1. Where the tab bar sits and how it looks (the spike starts from today's
+   strip: titles with ×, Close all, plus a minimise button).
+2. Root layout or `Layouts.app` for the mount (decided by the spike).
+3. How many tabs at most, and what happens to the oldest?

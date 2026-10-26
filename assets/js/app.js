@@ -49,6 +49,7 @@ import { ConnectionTimer, PendingTimer } from "./hooks/elapsed_timer";
 import { initKeyboardShortcuts, addTabShortcutHints } from "./hooks/keyboard_shortcuts";
 import { initLiveLinkUrls } from "./hooks/live_link_urls";
 import ModalStack, { QUIET_CLASS, QUIET_KEY, QUIET_MS } from "./hooks/modal_stack";
+import Workbench from "./hooks/workbench";
 import { reindentJson } from "./json_reindent";
 
 // A move within the modal stack that loaded a whole page (another live
@@ -2157,6 +2158,7 @@ const liveSocket = new LiveSocket("/live", Socket, {
     CopyContent: CopyContent,
     ModalFocus: ModalFocus,
     ModalStack: ModalStack,
+    Workbench: Workbench,
     ResetSelect: ResetSelect,
     SortableConditions: SortableConditions,
     SortableNodes: SortableNodes,

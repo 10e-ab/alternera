@@ -50,6 +50,17 @@ defmodule ReactiveProxy.Features do
   end
 
   @doc """
+  Returns true if the Workbench is enabled: the sticky panel of tabs above
+  every signed-in page (`ReactiveProxyWeb.WorkbenchLive`), which the trace
+  opens in instead of its own modal. A spike, off by default; turned on
+  with `WORKBENCH_ENABLED=true`. Off, every page behaves as before it.
+  """
+  @spec workbench_enabled?() :: boolean()
+  def workbench_enabled? do
+    get_feature(:workbench_enabled, false)
+  end
+
+  @doc """
   Returns all feature flags as a map.
   """
   @spec all() :: map()

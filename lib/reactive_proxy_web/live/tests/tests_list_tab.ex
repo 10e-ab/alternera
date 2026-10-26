@@ -12,15 +12,11 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
   require Ash.Query
   import ReactiveProxyWeb.NotificationHelpers
   alias ReactiveProxy.Accounts.Tenant
-  alias ReactiveProxy.Accounts.TenantRole
   alias ReactiveProxy.Editing.Sessions
-  alias ReactiveProxy.Policies.SuperAdminCheck
   alias ReactiveProxy.Proxy.TrafficQuery
   alias ReactiveProxy.Review.Session, as: ReviewSession
   alias ReactiveProxy.Review.Sessions, as: ReviewSessions
   alias ReactiveProxy.Testing.AssertionHelpers
-  alias ReactiveProxy.Testing.Assertions.Evaluator
-  alias ReactiveProxy.Testing.Assertions.IgnoreFields
   alias ReactiveProxy.Testing.ProbeExecutor
   alias ReactiveProxy.Testing.Review
   alias ReactiveProxy.Testing.Review.Assertions, as: ReviewAssertions
@@ -33,15 +29,17 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
   alias ReactiveProxy.Testing.TestsStorage
   alias ReactiveProxy.Workers.TestStalenessChecker
   alias ReactiveProxyWeb.Components.ReactiveExpandableTree
-  alias ReactiveProxyWeb.Components.TestExecutionComponents
+  alias ReactiveProxyWeb.Components.TestExecutionDetails
   alias ReactiveProxyWeb.{JsonFormatter, XmlFormatter}
   alias ReactiveProxyWeb.ListChanges
   alias ReactiveProxyWeb.Live.Shared.ExpansionIds
+  alias ReactiveProxyWeb.Live.Shared.TestExecutionView
   alias ReactiveProxyWeb.Live.Shared.TreePaths
   alias ReactiveProxyWeb.Live.Shared.ViewerModalParam
   alias ReactiveProxyWeb.PipelinesLive.EditingPresence
   alias ReactiveProxyWeb.Tests.BodyPathSuggestions
   alias ReactiveProxyWeb.TestWriteAccess
+  alias ReactiveProxyWeb.Workbench
 
   import ReactiveProxyWeb.Components.ReactiveExpandableTree
   import ReactiveProxyWeb.Components.ListChangeChip, only: [list_change_chip: 1]
@@ -417,23 +415,33 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
        when id == execution_id,
        do: socket
 
+  # With the Workbench on, the execution opens there instead (a tab, not in
+  # the URL; the Workbench reads it as the user in the page's tenant and
+  # logs one that does not open), and `execution_id` leaves the URL as the
+  # modal's own close would take it.
+  defp apply_execution_param(socket, execution_id, params) do
+    if Workbench.enabled?() do
+      socket
+      |> assign(:selected_execution, nil)
+      |> assign(:execution_return_to, nil)
+      |> Workbench.open_or_queue("test-execution:" <> execution_id)
+      |> ViewerModalParam.dismissed("execution_id")
+    else
+      apply_execution_param_to_modal(socket, execution_id, params)
+    end
+  end
+
   # Read as the user in the tenant: an execution of another tenant, or one
   # they may not read, opens nothing and says nothing about it.
-  defp apply_execution_param(socket, execution_id, params) do
+  defp apply_execution_param_to_modal(socket, execution_id, params) do
     tenant_id = socket.assigns.tenant_id
     current_user = socket.assigns.current_user
 
     return_to = params["return_to"]
     return_to = if return_to && return_to != "", do: return_to, else: nil
 
-    case Ash.get(ReactiveProxy.Testing.TestExecution, execution_id,
-           load: [:test_name, :test_type, :test],
-           actor: current_user,
-           tenant: tenant_id
-         ) do
+    case TestExecutionView.load(execution_id, current_user, tenant_id) do
       {:ok, execution} ->
-        execution = enrich_assertion_results(execution)
-
         socket
         |> assign(:selected_execution, execution)
         |> assign(:resolved_assertions, MapSet.new())
@@ -1621,15 +1629,7 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
          |> Ash.Query.load([:test_name, :test_type, :test])
          |> Ash.read_one(actor: current_user, tenant: tenant_id) do
       {:ok, execution} when not is_nil(execution) ->
-        execution = enrich_assertion_results(execution)
-
-        {:noreply,
-         socket
-         |> assign(:selected_execution, execution)
-         |> assign(:resolved_assertions, MapSet.new())
-         |> put_assertion_states()
-         |> assign(:execution_from_exchange, false)
-         |> ViewerModalParam.opened("execution_id", execution.id)}
+        {:noreply, show_execution(socket, AssertionHelpers.enrich_assertion_results(execution))}
 
       {:ok, nil} ->
         send(self(), {:tests_list_tab_notify, :error, "No executions found"})
@@ -1645,29 +1645,25 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
     end
   end
 
+  # With the Workbench on, the execution opens there (the Workbench reads it
+  # and logs one that does not open).
   defp do_handle_event("show_execution_details", %{"execution-id" => execution_id}, socket) do
-    tenant_id = socket.assigns.tenant_id
-    current_user = socket.assigns.current_user
+    if Workbench.enabled?() do
+      {:noreply, Workbench.open_or_queue(socket, "test-execution:" <> execution_id)}
+    else
+      %{tenant_id: tenant_id, current_user: current_user} = socket.assigns
 
-    case Ash.get(ReactiveProxy.Testing.TestExecution, execution_id,
-           load: [:test_name, :test_type, :test],
-           actor: current_user,
-           tenant: tenant_id
-         ) do
-      {:ok, execution} ->
-        execution = enrich_assertion_results(execution)
+      case TestExecutionView.load(execution_id, current_user, tenant_id) do
+        {:ok, execution} ->
+          {:noreply, show_execution(socket, execution)}
 
-        {:noreply,
-         socket
-         |> assign(:selected_execution, execution)
-         |> assign(:resolved_assertions, MapSet.new())
-         |> put_assertion_states()
-         |> assign(:execution_from_exchange, false)
-         |> ViewerModalParam.opened("execution_id", execution.id)}
+        {:error, error} ->
+          Logger.error(
+            "[TestsListTab] Failed to load execution #{execution_id}: #{inspect(error)}"
+          )
 
-      {:error, error} ->
-        Logger.error("[TestsListTab] Failed to load execution #{execution_id}: #{inspect(error)}")
-        {:noreply, socket}
+          {:noreply, socket}
+      end
     end
   end
 
@@ -1676,86 +1672,20 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
   # these clauses the buttons raise: the component always targets its caller.
   # The content is the execution's stored response snapshot, already in
   # assigns, so nothing is reloaded.
-  defp do_handle_event("prettify_body", params, socket) do
-    payload =
-      case execution_response_body(socket) do
-        nil ->
-          %{"body_id" => body_id_param(params), "is_prettified" => true}
+  defp do_handle_event(event, params, socket)
+       when event in [
+              "prettify_body",
+              "show_raw_body",
+              "expand_nested_json",
+              "collapse_nested_json"
+            ] do
+    %{selected_execution: execution, tenant_id: tenant_id} = socket.assigns
 
-        body ->
-          %{
-            "body_id" => body_id_param(params),
-            "is_prettified" => true,
-            "has_nested" => json_has_nested?(body)
-          }
-      end
-
-    {:noreply, push_event(socket, "update_body_display", payload)}
-  end
-
-  # Fetches the raw body instead of the modal carrying a second copy of it
-  # (see the same handler in HttpTab for the measurements).
-  defp do_handle_event("show_raw_body", params, socket) do
-    body_id = body_id_param(params)
-
-    payload =
-      case execution_response_body(socket) do
-        body when is_binary(body) ->
-          %{"body_id" => body_id, "is_prettified" => false, "content" => body}
-
-        _ ->
-          %{"body_id" => body_id, "is_prettified" => false}
-      end
-
-    {:noreply, push_event(socket, "update_body_display", payload)}
-  end
-
-  defp do_handle_event("expand_nested_json", params, socket) do
-    socket =
-      with body when is_binary(body) <- execution_response_body(socket),
-           {:ok, expanded} <- JsonFormatter.prettify_json_with_nested(body, true) do
-        push_event(socket, "update_body_display", %{
-          "body_id" => body_id_param(params),
-          "content" => expanded,
-          "is_expanded" => true,
-          "is_prettified" => true
-        })
-      else
-        nil ->
-          # Nothing recorded to expand: the button is only rendered for a body
-          # that exists, so reaching here means the execution changed underneath
-          # the open modal.
-          Logger.warning(
-            "[TestsListTab] Expand nested JSON with no recorded body for execution " <>
-              "#{inspect(socket.assigns[:selected_execution] && socket.assigns.selected_execution.id)}"
-          )
-
-          socket
-
-        other ->
-          # A malformed or truncated recorded body. Say so rather than letting
-          # the click do nothing with no trace for support to search for.
-          Logger.warning(
-            "[TestsListTab] Failed to expand nested JSON for execution " <>
-              "#{inspect(socket.assigns[:selected_execution] && socket.assigns.selected_execution.id)}: " <>
-              inspect(other)
-          )
-
-          notify_error(
-            socket,
-            "Could not expand nested JSON — the recorded body is not valid JSON"
-          )
-      end
-
-    {:noreply, socket}
-  end
-
-  defp do_handle_event("collapse_nested_json", params, socket) do
-    {:noreply,
-     push_event(socket, "update_body_display", %{
-       "body_id" => body_id_param(params),
-       "is_collapsed" => true
-     })}
+    case TestExecutionView.body_event(event, params, execution, tenant_id, "TestsListTab") do
+      {:ok, payload} -> {:noreply, push_event(socket, "update_body_display", payload)}
+      :none -> {:noreply, socket}
+      {:error, message} -> {:noreply, notify_error(socket, message)}
+    end
   end
 
   defp do_handle_event("close_execution_details", _params, socket) do
@@ -1795,53 +1725,18 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
     end
   end
 
+  # "Update assertion to match actual" (`TestExecutionView.accept_value/5`).
+  # The modal carries the SAVED test forward: a second accept built from the
+  # stale struct would write the old assertions back and silently undo the
+  # first one.
   defp do_handle_event(
          "update_assertion",
          %{"assertion-id" => assertion_id, "actual" => actual},
          socket
        ) do
-    execution = socket.assigns.selected_execution
-    test = execution.test
-
-    if is_nil(test) do
-      Logger.error("[TestsListTab] Cannot update assertion: test not loaded")
-      send(self(), {:tests_list_tab_notify, :error, "Could not load test"})
-      {:noreply, socket}
-    else
-      # The observed value is read from the execution, not from the page:
-      # the page is sent it masked, and what is accepted is what was seen.
-      parsed_actual =
-        execution
-        |> TestDisplayMasking.observed_actual(assertion_id, actual)
-        |> AssertionHelpers.accepted_assertion_value()
-
-      # The edit is built from the test as it is NOW (`Review.edit_assertions/3`
-      # re-reads it), not from the copy the modal opened with: another reviewer
-      # may have accepted a different assertion since.
-      case Review.edit_assertions(
-             test.id,
-             &update_assertion_value(&1, assertion_id, parsed_actual),
-             review_opts(socket)
-           ) do
-        {:ok, updated_test} ->
-          send(
-            self(),
-            {:tests_list_tab_notify, :success, "Assertion updated to match actual value"}
-          )
-
-          # The modal has to carry the SAVED test forward: a second accept
-          # built from the stale struct would write the old assertions back
-          # and silently undo the first one.
-          {:noreply,
-           socket
-           |> put_modal_test(updated_test)
-           |> mark_assertions_resolved([assertion_id])
-           |> maybe_complete_failure_review()}
-
-        {:error, error} ->
-          {:noreply, assertion_edit_failed(socket, error, "Failed to update assertion")}
-      end
-    end
+    socket.assigns.selected_execution
+    |> TestExecutionView.accept_value(assertion_id, actual, review_opts(socket), "TestsListTab")
+    |> assertion_accepted(socket, assertion_id)
   end
 
   defp do_handle_event("accept_all_assertions", _params, socket) do
@@ -1856,119 +1751,93 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
          %{"assertion-id" => assertion_id, "operator" => operator},
          socket
        ) do
-    execution = socket.assigns.selected_execution
-    test = execution && execution.test
-
-    if is_nil(test) do
-      Logger.error("[TestsListTab] Cannot update assertion operator: test not loaded")
-      send(self(), {:tests_list_tab_notify, :error, "Could not load test"})
-      {:noreply, socket}
-    else
-      case Review.edit_assertions(
-             test.id,
-             &update_assertion_operator(&1, assertion_id, operator),
-             review_opts(socket)
-           ) do
-        {:ok, updated_test} ->
-          send(self(), {:tests_list_tab_notify, :success, "Assertion updated to #{operator}"})
-
-          {:noreply,
-           socket
-           |> put_modal_test(updated_test)
-           |> mark_assertions_resolved([assertion_id])
-           |> maybe_complete_failure_review()}
-
-        {:error, error} ->
-          {:noreply, assertion_edit_failed(socket, error, "Failed to update assertion")}
-      end
-    end
+    socket.assigns.selected_execution
+    |> TestExecutionView.accept_operator(
+      assertion_id,
+      operator,
+      review_opts(socket),
+      "TestsListTab"
+    )
+    |> assertion_accepted(socket, assertion_id)
   end
 
   defp do_handle_event("enable_normalize_json", %{"assertion-id" => assertion_id}, socket) do
-    execution = socket.assigns.selected_execution
-    test = execution.test
-
-    if is_nil(test) do
-      Logger.error("[TestsListTab] Cannot enable normalize_json: test not loaded")
-      send(self(), {:tests_list_tab_notify, :error, "Could not load test"})
-      {:noreply, socket}
-    else
-      case Review.edit_assertions(
-             test.id,
-             &enable_normalize_json_on_assertion(&1, assertion_id),
-             review_opts(socket)
-           ) do
-        {:ok, updated_test} ->
-          send(
-            self(),
-            {:tests_list_tab_notify, :success, "JSON normalization enabled on assertion"}
-          )
-
-          {:noreply,
-           socket
-           |> put_modal_test(updated_test)
-           |> mark_assertions_resolved([assertion_id])
-           |> maybe_complete_failure_review()}
-
-        {:error, error} ->
-          {:noreply, assertion_edit_failed(socket, error, "Failed to update assertion")}
-      end
-    end
+    socket.assigns.selected_execution
+    |> TestExecutionView.enable_normalize_json(assertion_id, review_opts(socket), "TestsListTab")
+    |> assertion_accepted(socket, assertion_id)
   end
 
-  # Stop comparing one or more JSON paths on a failing body assertion. The
-  # paths arrive comma-separated so a single chip and "Ignore all" share this
-  # handler; they are appended to whatever the assertion already ignores.
+  # Stop comparing one or more JSON paths on a failing body assertion
+  # (`TestExecutionView.ignore_fields/5`).
+  #
+  # Deliberately does NOT mark the assertion resolved the way accepting a value
+  # does. Ignoring one path out of several changes what gets compared without
+  # necessarily settling anything, and `resolved_assertions` suppresses the
+  # "still fails" badge — so marking it here would leave a live failure looking
+  # handled. `put_modal_test/2` re-runs the new config against the value that
+  # was actually observed instead, and the badge reports that verdict:
+  # "passes now" when the ignore genuinely fixed it, "still fails" when a real
+  # difference is left.
   defp do_handle_event(
          "ignore_assertion_field",
          %{"assertion-id" => assertion_id, "path" => path},
          socket
        ) do
-    execution = socket.assigns.selected_execution
-    test = execution.test
-    paths = IgnoreFields.parse(path)
+    case TestExecutionView.ignore_fields(
+           socket.assigns.selected_execution,
+           assertion_id,
+           path,
+           review_opts(socket),
+           "TestsListTab"
+         ) do
+      {:ok, updated_test, message} ->
+        send(self(), {:tests_list_tab_notify, :success, message})
 
-    cond do
-      is_nil(test) ->
-        Logger.error("[TestsListTab] Cannot ignore assertion field: test not loaded")
-        send(self(), {:tests_list_tab_notify, :error, "Could not load test"})
+        {:noreply,
+         socket
+         |> put_modal_test(updated_test)
+         |> assign(:failure_review_changed?, true)
+         |> maybe_complete_failure_review()}
+
+      {:error, message} ->
+        send(self(), {:tests_list_tab_notify, :error, message})
         {:noreply, socket}
-
-      paths == [] ->
-        Logger.error("[TestsListTab] ignore_assertion_field got no usable path: #{inspect(path)}")
-        send(self(), {:tests_list_tab_notify, :error, "No field to ignore"})
-        {:noreply, socket}
-
-      true ->
-        apply_ignore_fields(socket, test, assertion_id, paths)
     end
   end
 
-  # The tenant-wide twin of "ignore_assertion_field": the same paths, written to
-  # the tenant so every test stops comparing them, rather than to this one
-  # assertion.
-  #
-  # The button is hidden from non-admins, but that is only a hint — the real
-  # gate is Tenant's `action_type(:update)` policy, which requires tenant_admin
-  # membership and runs because the write passes `actor: current_user`.
-  defp do_handle_event(
-         "globally_ignore_assertion_field",
-         %{"path" => path},
+  # The tenant-wide twin of "ignore_assertion_field"
+  # (`TestExecutionView.ignore_globally/5`): the same paths, written to the
+  # tenant so every test stops comparing them, rather than to this one
+  # assertion. The button is hidden from non-admins, but that is only a
+  # hint — the real gate is Tenant's `action_type(:update)` policy. A
+  # tenant-level rule changes what the assertion compares without touching
+  # the test, so the re-check runs against the test PLUS the new globals.
+  defp do_handle_event("globally_ignore_assertion_field", %{"path" => path}, socket) do
+    %{current_user: current_user, tenant_id: tenant_id, selected_execution: execution} =
+      socket.assigns
+
+    case TestExecutionView.ignore_globally(
+           execution,
+           path,
+           current_user,
+           tenant_id,
+           "TestsListTab"
+         ) do
+      {:ok, %{globals: globals, test: test, message: message}} ->
+        send(self(), {:tests_list_tab_notify, :success, message})
+
+        socket = if test, do: put_modal_test(socket, test), else: socket
+
+        {:noreply,
          socket
-       ) do
-    current_user = socket.assigns.current_user
-    tenant_id = socket.assigns.tenant_id
-    paths = IgnoreFields.parse(path)
+         |> assign(:assertion_ignore_globals, globals)
+         |> assign(:failure_review_changed?, true)
+         |> put_assertion_states()
+         |> maybe_complete_failure_review()}
 
-    if paths == [] do
-      Logger.error(
-        "[TestsListTab] globally_ignore_assertion_field got no usable path: #{inspect(path)}"
-      )
-
-      send(self(), {:tests_list_tab_notify, :error, "No field to ignore"})
-      {:noreply, socket}
-    else
-      apply_global_ignore_fields(socket, paths, current_user, tenant_id)
+      {:error, message} ->
+        send(self(), {:tests_list_tab_notify, :error, message})
+        {:noreply, socket}
     end
   end
 
@@ -6656,15 +6525,50 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
     end
   end
 
+  # Re-checks the failed assertions against the test as it is now
+  # (`TestExecutionView.assertion_states/2`).
   defp put_assertion_states(socket) do
     assign(
       socket,
       :assertion_states,
-      reevaluate_failed_assertions(
+      TestExecutionView.assertion_states(
         socket.assigns.selected_execution,
         socket.assigns[:assertion_ignore_globals] || []
       )
     )
+  end
+
+  # A click on an execution, or on a test's latest one: the modal, or with
+  # the Workbench on, a tab of its own.
+  defp show_execution(socket, execution) do
+    if Workbench.enabled?() do
+      Workbench.open_or_queue(socket, "test-execution:" <> execution.id)
+    else
+      socket
+      |> assign(:selected_execution, execution)
+      |> assign(:resolved_assertions, MapSet.new())
+      |> put_assertion_states()
+      |> assign(:execution_from_exchange, false)
+      |> ViewerModalParam.opened("execution_id", execution.id)
+    end
+  end
+
+  # An accepted value, operator or normalization: the modal follows the
+  # saved test, the assertion counts as settled, and a failure review moves
+  # on.
+  defp assertion_accepted({:ok, updated_test, message}, socket, assertion_id) do
+    send(self(), {:tests_list_tab_notify, :success, message})
+
+    {:noreply,
+     socket
+     |> put_modal_test(updated_test)
+     |> mark_assertions_resolved([assertion_id])
+     |> maybe_complete_failure_review()}
+  end
+
+  defp assertion_accepted({:error, message}, socket, _assertion_id) do
+    send(self(), {:tests_list_tab_notify, :error, message})
+    {:noreply, socket}
   end
 
   defp mark_assertions_resolved(socket, assertion_ids) do
@@ -6690,108 +6594,6 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
           :failure_resolved_by_test,
           Map.put(socket.assigns.failure_resolved_by_test, test_id, resolved)
         )
-    end
-  end
-
-  @doc false
-  # Re-runs each failed assertion's CURRENT config against the value that was
-  # actually observed, so the modal can say whether the condition passes now —
-  # the failure-side equivalent of re-deriving the diff sections against the
-  # current test. Types whose observed value cannot be reconstructed from the
-  # execution record stay `:unknown` and fall back to the accepted marker.
-  #
-  # `globals` are the tenant-wide ignore paths. They change what an assertion
-  # compares without touching the test, so the re-check has to see them or a
-  # "globally ignore" click would leave the row saying "still fails" against a
-  # rule that is no longer in force.
-  def reevaluate_failed_assertions(execution, globals \\ [])
-
-  def reevaluate_failed_assertions(nil, _globals), do: %{}
-
-  def reevaluate_failed_assertions(execution, globals) do
-    case execution_test(execution) do
-      nil ->
-        %{}
-
-      test ->
-        execution
-        |> assertion_result_list()
-        |> Enum.reject(&(&1["passed"] == true or &1[:passed] == true))
-        |> Enum.reduce(%{}, fn item, acc ->
-          id = item["assertion_id"] || item[:assertion_id]
-          actual = item["actual"] || item[:actual]
-
-          if id do
-            Map.put(acc, id, assertion_state(test.assertions, id, actual, globals))
-          else
-            acc
-          end
-        end)
-    end
-  end
-
-  defp assertion_state(assertions, id, actual, globals) do
-    with config when is_map(config) <- find_assertion_config(assertions, id),
-         config = IgnoreFields.apply_global(config, globals),
-         {:ok, request, response} <- synthetic_exchange(config, actual) do
-      case Evaluator.evaluate_single_assertion(config, request, response) do
-        {:ok, _details} -> :passing
-        {:error, _details} -> :failing
-      end
-    else
-      _ -> :unknown
-    end
-  end
-
-  defp find_assertion_config(assertions, id),
-    do: AssertionHelpers.find_assertion_by_id(assertions, id)
-
-  # Only the observed value is available, so the request/response pair handed
-  # to the evaluator is the smallest one that assertion type reads. Request
-  # assertions read the REQUEST — handing them an empty one would fail every
-  # body check regardless of what was seen.
-  # A request that carried no body is a real, re-checkable state (`is_empty`
-  # passes) — but a value `body_string/1` cannot render is NOT: reporting it
-  # as an empty body would answer "passes now" for something never evaluated.
-  defp synthetic_exchange(%{"type" => "request_body"}, nil), do: {:ok, %{body: nil}, %{}}
-
-  defp synthetic_exchange(%{"type" => "request_body"}, actual) do
-    case body_string(actual) do
-      nil -> :unsupported
-      body -> {:ok, %{body: body}, %{}}
-    end
-  end
-
-  defp synthetic_exchange(%{"type" => "response_body"}, actual) when not is_nil(actual) do
-    case body_string(actual) do
-      nil -> :unsupported
-      body -> {:ok, %{}, %{response_text_body: body}}
-    end
-  end
-
-  defp synthetic_exchange(%{"type" => "status_code"}, actual) when is_integer(actual),
-    do: {:ok, %{}, %{status: actual}}
-
-  defp synthetic_exchange(%{"type" => "status_code"}, actual) when is_binary(actual) do
-    case Integer.parse(actual) do
-      {status, ""} -> {:ok, %{}, %{status: status}}
-      _ -> :unsupported
-    end
-  end
-
-  defp synthetic_exchange(%{"type" => "response_header", "header_name" => name}, actual)
-       when is_binary(name) and is_binary(actual),
-       do: {:ok, %{}, %{headers: %{name => actual}}}
-
-  defp synthetic_exchange(_config, _actual), do: :unsupported
-
-  defp body_string(nil), do: nil
-  defp body_string(actual) when is_binary(actual), do: actual
-
-  defp body_string(actual) do
-    case Jason.encode(actual) do
-      {:ok, encoded} -> encoded
-      {:error, _} -> nil
     end
   end
 
@@ -6827,8 +6629,7 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
   @doc false
   # The test behind an execution, when it is loaded and still exists — the
   # failure header shows its labels the same way the update header does.
-  def execution_test(%{test: %Test{} = test}), do: test
-  def execution_test(_execution), do: nil
+  defdelegate execution_test(execution), to: TestExecutionView
 
   @doc false
   def failure_position(%{failure_queue: queue, failure_index: index}) when length(queue) > 1 do
@@ -7700,193 +7501,17 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
   def step_type_badge_class(_),
     do: "rp-pill-gray"
 
-  # The body_display buttons send the id hyphenated or underscored depending
-  # on whether the markup or the JS hook rewrote them.
-  defp body_id_param(params), do: params["body_id"] || params["body-id"]
+  # The licensed super admin, or a tenant admin (`TestExecutionView.tenant_admin?/2`).
+  defp tenant_admin?(user, tenant_id), do: TestExecutionView.tenant_admin?(user, tenant_id)
 
-  # The modal shows exactly one body: the selected execution's response.
-  defp execution_response_body(socket) do
-    case socket.assigns[:selected_execution] do
-      nil ->
-        nil
-
-      execution ->
-        # Masked as `body_display` shows it: the modal's Raw, Prettify and
-        # nested-JSON controls send this text to the page.
-        case TestExecutionComponents.response_body_record(execution) do
-          %{response_text_body: body} -> TestDisplayMasking.body(body, socket.assigns.tenant_id)
-          _ -> nil
-        end
-    end
-  end
-
-  defp json_has_nested?(text) do
-    case Jason.decode(text) do
-      {:ok, json} -> JsonFormatter.has_nested_json?(json)
-      _ -> false
-    end
-  end
-
-  # The licensed super admin, or a tenant admin: without the
-  # super_admin_bypass gate the flag alone grants nothing
-  # (Policies.SuperAdminCheck).
-  defp tenant_admin?(user, tenant_id) do
-    SuperAdminCheck.match?(user, %{}, []) or
-      TenantRole.tenant_admin?(user, tenant_id)
-  end
-
-  defp update_assertion_operator(assertions, assertion_id, operator),
-    do: AssertionHelpers.update_assertion_operator(assertions, assertion_id, operator)
-
-  defp update_assertion_value(assertions, assertion_id, new_value),
-    do: AssertionHelpers.update_assertion_value(assertions, assertion_id, new_value)
-
-  # The tenant's assertion-wide ignore paths, for the failure modal. Read from
-  # the record rather than the settings ETS cache: the cache is refreshed
-  # asynchronously, and this has to reflect a "globally ignore" click
-  # immediately.
+  # The tenant's assertion-wide ignore paths, for the failure modal
+  # (`TestExecutionView.ignore_globals/2`).
   defp load_assertion_ignore_globals(socket) do
     assign(
       socket,
       :assertion_ignore_globals,
-      case load_diff_tenant(socket.assigns.tenant_id) do
-        nil -> []
-        tenant -> IgnoreFields.paths(tenant.assertion_ignored_field_patterns || [])
-      end
+      TestExecutionView.ignore_globals(socket.assigns.tenant_id, "TestsListTab")
     )
-  end
-
-  # Adds paths to the TENANT's assertion ignore list, so every test stops
-  # comparing them. The per-assertion twin is `apply_ignore_fields/4`; this one
-  # writes nothing to the test itself.
-  defp apply_global_ignore_fields(socket, paths, current_user, tenant_id) do
-    case load_diff_tenant(tenant_id) do
-      nil ->
-        Logger.error("[TestsListTab] Cannot globally ignore: tenant #{tenant_id} not loaded")
-        send(self(), {:tests_list_tab_notify, :error, "Could not load tenant"})
-        {:noreply, socket}
-
-      tenant ->
-        existing = IgnoreFields.paths(tenant.assertion_ignored_field_patterns || [])
-
-        merged =
-          (existing ++ paths)
-          |> Enum.uniq()
-          |> Enum.map(fn path -> %{"path" => path, "reason" => "Ignored from failure review"} end)
-
-        write_global_ignore_fields(socket, tenant, merged, paths, current_user, tenant_id)
-    end
-  end
-
-  defp write_global_ignore_fields(socket, tenant, merged, paths, current_user, tenant_id) do
-    result =
-      tenant
-      |> Ash.Changeset.for_update(:update_testing, %{assertion_ignored_field_patterns: merged},
-        actor: current_user
-      )
-      |> Ash.update(actor: current_user)
-
-    case result do
-      {:ok, _updated} ->
-        send(
-          self(),
-          {:tests_list_tab_notify, :success,
-           "Now ignoring #{Enum.join(paths, ", ")} in every test in this tenant"}
-        )
-
-        # The settings ETS cache feeds the serving path and refreshes on its own
-        # schedule; the modal re-reads the record so the panel is correct now.
-        {:noreply,
-         socket
-         |> touch_reviewed_test(current_user, tenant_id)
-         |> load_assertion_ignore_globals()
-         |> refresh_selected_execution_states(tenant_id)}
-
-      {:error, error} ->
-        Logger.error("[TestsListTab] Failed to write tenant ignore fields: #{inspect(error)}")
-        send(self(), {:tests_list_tab_notify, :error, "Failed to update tenant ignore rules"})
-        {:noreply, socket}
-    end
-  end
-
-  # `failing?/1` reads `last_execution_result`, which only counts executions
-  # NEWER than the test's own `updated_at` — so saving a test is what clears its
-  # failing state. The per-assertion ignore gets that for free because it writes
-  # to the test; a tenant-level rule writes to the TENANT, so without this the
-  # settled assertion kept coming back in the failure queue forever.
-  #
-  # Only the test under review is touched. The tenant rule applies to every
-  # test, but the others have not been reviewed and may be failing for entirely
-  # different reasons — they clear on their next run, when the new rule is
-  # actually applied to them.
-  defp touch_reviewed_test(socket, current_user, tenant_id) do
-    case socket.assigns.selected_execution do
-      %{test: %Test{} = test} ->
-        result =
-          test
-          |> Ash.Changeset.for_update(:update, %{}, actor: current_user, tenant: tenant_id)
-          |> Ash.Changeset.force_change_attribute(:updated_at, DateTime.utc_now())
-          |> Ash.update(actor: current_user, tenant: tenant_id)
-
-        case result do
-          {:ok, updated} ->
-            put_modal_test(socket, updated)
-
-          {:error, error} ->
-            Logger.error(
-              "[TestsListTab] Tenant ignore rule saved, but clearing the failing state " <>
-                "of test #{test.id} failed: #{inspect(error)}"
-            )
-
-            socket
-        end
-
-      _ ->
-        socket
-    end
-  end
-
-  # A tenant-level pipeline changes what the assertion compares without touching the
-  # test, so the re-check has to run against the test PLUS the new globals.
-  defp refresh_selected_execution_states(socket, _tenant_id) do
-    socket
-    |> assign(:failure_review_changed?, true)
-    |> put_assertion_states()
-    |> maybe_complete_failure_review()
-  end
-
-  # Writes the merged ignore_fields back onto the test.
-  #
-  # Deliberately does NOT mark the assertion resolved the way accepting a value
-  # does. Ignoring one path out of several changes what gets compared without
-  # necessarily settling anything, and `resolved_assertions` suppresses the
-  # "still fails" badge — so marking it here would leave a live failure looking
-  # handled. `put_modal_test/2` re-runs the new config against the value that
-  # was actually observed instead, and the badge reports that verdict:
-  # "passes now" when the ignore genuinely fixed it, "still fails" when a real
-  # difference is left.
-  defp apply_ignore_fields(socket, test, assertion_id, paths) do
-    case Review.edit_assertions(
-           test.id,
-           &AssertionHelpers.add_ignore_fields_to_assertion(&1, assertion_id, paths),
-           Keyword.put(review_opts(socket), :verdict, :ignore_rule)
-         ) do
-      {:ok, updated_test} ->
-        send(
-          self(),
-          {:tests_list_tab_notify, :success,
-           "Now ignoring #{Enum.join(paths, ", ")} on this assertion"}
-        )
-
-        {:noreply,
-         socket
-         |> put_modal_test(updated_test)
-         |> assign(:failure_review_changed?, true)
-         |> maybe_complete_failure_review()}
-
-      {:error, error} ->
-        {:noreply, assertion_edit_failed(socket, error, "Failed to update assertion")}
-    end
   end
 
   # The failure review's writes go through `Review.edit_assertions/3`, which
@@ -7913,9 +7538,6 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
 
   defp enrich_assertion_results(execution),
     do: AssertionHelpers.enrich_assertion_results(execution)
-
-  defp enable_normalize_json_on_assertion(assertions, assertion_id),
-    do: AssertionHelpers.enable_normalize_json_on_assertion(assertions, assertion_id)
 
   # The key `IgnoreRuleMatcher.remove_ignore_rule/3` takes for a body rule,
   # the same prefixes `remove_body_ignore_path` builds from the chip's kind.

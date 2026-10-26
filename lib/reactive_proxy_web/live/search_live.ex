@@ -47,6 +47,9 @@ defmodule ReactiveProxyWeb.SearchLive do
   alias ReactiveProxyWeb.Search.Targets
   alias ReactiveProxyWeb.Search.TimeRangeFilters
   alias ReactiveProxyWeb.TestWriteAccess
+  alias ReactiveProxyWeb.Workbench
+  alias ReactiveProxyWeb.Workbench.PipelineEditorItem
+  alias ReactiveProxyWeb.Workbench.TestEditorItem
   alias ReactiveProxyWeb.XmlFormatter
   import ReactiveProxyWeb.NotificationHelpers
 
@@ -3560,11 +3563,16 @@ defmodule ReactiveProxyWeb.SearchLive do
 
     case TestWriteAccess.check(user, tenant_id) do
       :granted ->
-        return_to = socket.assigns[:current_uri] || ~p"/search"
+        if Workbench.enabled?() do
+          open_test_in_workbench(socket, test_type, request_id)
+        else
+          return_to = socket.assigns[:current_uri] || ~p"/search"
 
-        push_navigate(socket,
-          to: ~p"/tests/new?type=#{test_type}&from_exchange=#{request_id}&return_to=#{return_to}"
-        )
+          push_navigate(socket,
+            to:
+              ~p"/tests/new?type=#{test_type}&from_exchange=#{request_id}&return_to=#{return_to}"
+          )
+        end
 
       access ->
         TestWriteAccess.log_refusal("SearchLive #{event}", user, tenant_id, access)
@@ -3575,21 +3583,42 @@ defmodule ReactiveProxyWeb.SearchLive do
     end
   end
 
+  # With the Workbench on, the editor opens there as a tab, on a test seeded
+  # from the exchange (`Workbench.TestEditorItem`), and the page stays.
+  defp open_test_in_workbench(socket, test_type, request_id) do
+    case TestEditorItem.new_key(%{"type" => to_string(test_type), "from_exchange" => request_id}) do
+      {:ok, key} ->
+        Workbench.open_or_queue(socket, key)
+
+      {:error, message} ->
+        Logger.warning("[SearchLive] Refused a new test from exchange #{request_id}: #{message}")
+        notify_error(socket, message)
+    end
+  end
+
   # The row menu opens the pipeline editor on a pipeline seeded from this
   # exchange, and creates nothing — the same route the monitor's HTTP tab
   # takes. Writing a pipeline needs the tenant admin role, read again here:
   # the menu leaves the item out for everyone else, and that stops nobody
-  # from pushing the event.
+  # from pushing the event. With the Workbench on, the editor opens there as
+  # a tab (`Workbench.PipelineEditorItem`), and the page stays.
   defp open_pipeline_editor(socket, request_id) do
     %{current_user: user, current_tenant_id: tenant_id} = socket.assigns
 
     case PipelineWriteAccess.check(user, tenant_id) do
       :granted ->
-        return_to = socket.assigns[:current_uri] || ~p"/search"
+        if Workbench.enabled?() do
+          Workbench.open_or_queue(
+            socket,
+            PipelineEditorItem.new_key(%{"from_exchange" => request_id})
+          )
+        else
+          return_to = socket.assigns[:current_uri] || ~p"/search"
 
-        push_navigate(socket,
-          to: ~p"/pipelines/new?from_exchange=#{request_id}&return_to=#{return_to}"
-        )
+          push_navigate(socket,
+            to: ~p"/pipelines/new?from_exchange=#{request_id}&return_to=#{return_to}"
+          )
+        end
 
       access ->
         PipelineWriteAccess.log_refusal("SearchLive create_pipeline", user, tenant_id, access)

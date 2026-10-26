@@ -90,4 +90,78 @@ defmodule ReactiveProxyWeb.Components.ReactiveModalStackTest do
     assert attribute(doc, "#m-stack", "data-stack-title") == "trace:abc"
     assert attribute(doc, "#m-stack", "data-stack-base") == nil
   end
+
+  # The panel's row: every modal is centred on its own (a phone: at the
+  # bottom), a stacked one too; anchor "top" puts it at the top. Pinning a
+  # stack or the Workbench (`pin`) is app.css's, from what the hooks put on
+  # <html>: the row and the panel carry the attributes it matches.
+  defp row(doc), do: LazyHTML.query(doc, "#m-row")
+
+  defp row_class(doc) do
+    doc |> row() |> LazyHTML.attribute("class") |> List.first() |> String.split()
+  end
+
+  test "a modal is centred on its own, stacked or not; anchor top sits at the top" do
+    assigns = %{}
+
+    render = fn modal -> modal |> rendered_to_string() |> LazyHTML.from_fragment() end
+
+    stacked =
+      render.(~H"""
+      <.reactive_modal id="m" title="Stacked" stack_key="pipeline:1">
+        <:body>
+          <p>Body</p>
+        </:body>
+      </.reactive_modal>
+      """)
+
+    plain =
+      render.(~H"""
+      <.reactive_modal id="m" title="Plain">
+        <:body>
+          <p>Body</p>
+        </:body>
+      </.reactive_modal>
+      """)
+
+    anchored =
+      render.(~H"""
+      <.reactive_modal id="m" title="Top" anchor="top">
+        <:body>
+          <p>Body</p>
+        </:body>
+      </.reactive_modal>
+      """)
+
+    for doc <- [stacked, plain] do
+      assert "sm:items-center" in row_class(doc)
+      refute "items-start" in row_class(doc)
+      assert present?(doc, "#m-panel[data-modal-panel]")
+      refute present?(doc, "#m-row[data-modal-pinned]")
+    end
+
+    assert present?(stacked, "#m-row[data-stack-row='true']")
+    refute present?(plain, "#m-row[data-stack-row]")
+    assert "items-start" in row_class(anchored)
+  end
+
+  test "pin marks the row for the pinned corner, and stays centred until it is set" do
+    assigns = %{}
+
+    doc =
+      ~H"""
+      <.reactive_modal id="m" title="Workbench" pin>
+        <:body>
+          <p>Body</p>
+        </:body>
+      </.reactive_modal>
+      """
+      |> rendered_to_string()
+      |> LazyHTML.from_fragment()
+
+    assert present?(doc, "#m-row[data-modal-pinned='true']")
+    # Centred by its classes: app.css pins it only once <html> carries the
+    # top (`data-modal-pin-top`).
+    assert "sm:items-center" in row_class(doc)
+  end
 end

@@ -146,11 +146,14 @@
             <%!-- A plain <a> with the attributes `.link patch` renders: its
                  `{@rest}` spread cannot be diffed apart from the href, which
                  follows the current URL, so the class was re-sent on every
-                 tree toggle and filter change. --%>
+                 tree toggle and filter change. `data-workbench-open`: with the
+                 Workbench on, the editor opens there as a tab instead
+                 (`ReactiveProxyWeb.Workbench`). --%>
             <a
               :if={@can_write_pipelines}
               id="new-pipeline-link"
               href={editor_path(@current_uri, ~p"/pipelines/new")}
+              data-workbench-open="pipeline:new"
               data-phx-link="patch"
               data-phx-link-state="push"
               class="rp-btn rp-btn-primary min-w-[90px] whitespace-nowrap"
@@ -546,9 +549,12 @@
                         />
                         <span>Match tester</span>
                       </button>
+                      <%!-- `data-workbench-open`: with the Workbench on, the
+                           editor opens there as a tab instead. --%>
                       <.link
                         id={"pipeline-menu-edit-#{pipeline.id}"}
                         patch={editor_path(@current_uri, ~p"/pipelines/#{pipeline}/edit")}
+                        data-workbench-open={"pipeline:#{pipeline.id}"}
                         data-no-expand
                         class="rp-menu-item"
                       >
@@ -613,7 +619,7 @@
           on_cancel="close_editor"
           size="full"
           stack_key={editor_stack_key(@selected_pipeline)}
-          stack_title={editor_stack_title(@selected_pipeline, @can_write_pipelines)}
+          stack_title={PipelineEditorHost.title(@selected_pipeline, @can_write_pipelines)}
           stack_base={@return_to || @current_uri}
           stack_patch={ModalEditorNav.live_paths(ReactiveProxyWeb.PipelinesLive.Index)}
         >
@@ -640,106 +646,19 @@
                has unsaved changes: the row turns into the question, in the
                page, and Save and close lives on there. The actions row is
                flex-row-reverse: Save sits rightmost. --%>
-          <:actions :if={@show_editor and not @editor_close_warning}>
-            <%!-- The last save's warnings, just above the Save bar, until the
-                 next save. First in the source and full-width, so the
-                 flex-row-reverse row puts it on a line of its own above the
-                 buttons; capped and scrolling so a long list never covers the
-                 editor. --%>
-            <%= if save_warnings = editor_save_warnings(@editor_save_warnings, @selected_pipeline) do %>
-              <.callout
-                id="pipeline-save-warnings"
-                kind={:warning}
-                size={:sm}
-                class="basis-full max-h-40 overflow-y-auto"
-              >
-                <:title>{save_warnings_title(save_warnings)}</:title>
-                <ul class="mt-1 list-disc space-y-0.5 pl-4">
-                  <li
-                    :for={{warning, index} <- Enum.with_index(save_warnings)}
-                    id={"pipeline-save-warning-#{index}"}
-                    data-save-warning
-                  >
-                    {warning}
-                  </li>
-                </ul>
-              </.callout>
-            <% end %>
-            <button
-              :if={@can_write_pipelines and not @editor_watching}
-              id="pipeline-editor-save"
-              type="submit"
-              form="pipeline-editor-form"
-              class="rp-btn rp-btn-primary flex gap-2"
-            >
-              Save
-            </button>
-            <button
-              type="button"
-              id="pipeline-editor-cancel"
-              phx-click="close_editor"
-              class="inline-flex items-center px-4 py-2 text-sm font-medium text-gray-700 bg-gray-200 hover:bg-gray-300 rounded-md dark:bg-gray-700 dark:text-gray-300 dark:hover:bg-gray-600"
-            >
-              Close
-            </button>
+          <:actions :if={@show_editor and not @editor_host.close_warning}>
+            <PipelineEditorHost.save_bar
+              warnings={PipelineEditorHost.save_warnings(@editor_host, @selected_pipeline)}
+              can_save={@can_write_pipelines and not @editor_host.watching}
+              close_event="close_editor"
+            />
           </:actions>
-          <:actions :if={@show_editor and @editor_close_warning}>
-            <%!-- The warning is the confirmation: Discard and close asks
-                 nothing more. It goes to the editor component, which holds
-                 the session. --%>
-            <div id="pipeline-editor-close-warning" class="flex min-w-0 max-w-full flex-col gap-2">
-              <p class="flex items-start gap-2 text-sm text-gray-800 dark:text-gray-200">
-                <.icon name="hero-exclamation-triangle" class="size-5 shrink-0 text-amber-500" />
-                <%!-- A pipeline never saved: nothing to keep a draft of. --%>
-                <span :if={is_nil(@selected_pipeline.id)}>
-                  This pipeline is not saved yet. Save it, or discard it.
-                </span>
-                <span :if={not is_nil(@selected_pipeline.id)}>
-                  This draft has unsaved changes. Close and keep the draft to come back to them, or discard them for everyone in this draft.
-                </span>
-              </p>
-              <div class="flex flex-wrap items-center justify-end gap-2">
-                <button
-                  type="button"
-                  id="pipeline-editor-close-stay"
-                  phx-click="close_editor_stay"
-                  class="shrink-0 inline-flex items-center px-4 py-2 text-sm font-medium text-gray-700 bg-gray-200 hover:bg-gray-300 rounded-md dark:bg-gray-700 dark:text-gray-300 dark:hover:bg-gray-600"
-                >
-                  Keep editing
-                </button>
-                <button
-                  type="button"
-                  id="pipeline-editor-close-discard"
-                  data-modal-stack-close
-                  phx-click="editing_discard_close"
-                  phx-target={"#pipeline-editor-component-#{@selected_pipeline.id || :new}"}
-                  class="rp-btn rp-btn-danger-outline shrink-0"
-                >
-                  Discard and close
-                </button>
-                <button
-                  :if={not is_nil(@selected_pipeline.id)}
-                  type="button"
-                  id="pipeline-editor-close-keep"
-                  data-modal-stack-close
-                  phx-click="close_editor_keep"
-                  class="shrink-0 px-4 py-2 text-sm font-medium text-blue-700 bg-blue-50 hover:bg-blue-100 rounded-md dark:bg-gray-800 dark:text-blue-300 dark:hover:bg-gray-700"
-                >
-                  Close and keep the draft
-                </button>
-                <button
-                  id="pipeline-editor-close-save"
-                  data-modal-stack-close
-                  type="submit"
-                  form="pipeline-editor-form"
-                  name="close"
-                  value="true"
-                  class="rp-btn rp-btn-primary shrink-0"
-                >
-                  Save and close
-                </button>
-              </div>
-            </div>
+          <:actions :if={@show_editor and @editor_host.close_warning}>
+            <PipelineEditorHost.close_warning
+              saved={not is_nil(@selected_pipeline.id)}
+              discard_target={"#pipeline-editor-component-#{@selected_pipeline.id || :new}"}
+              modal_stack
+            />
           </:actions>
         </.reactive_modal>
 

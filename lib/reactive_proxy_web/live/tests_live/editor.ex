@@ -1,7 +1,10 @@
 defmodule ReactiveProxyWeb.TestsLive.Editor do
   @moduledoc """
   The test editor: a mock's, spy's or probe's fields, conditions,
-  response and assertions, in the page's modal (`TestsLive`).
+  response and assertions, in the Tests page's modal (`TestsLive`) or, with
+  the Workbench on, a Workbench tab (`ReactiveProxyWeb.Workbench.TestEditorItem`).
+  Its messages to its LiveView process are the host's to handle; both hosts
+  hand them to `ReactiveProxyWeb.Live.Shared.TestEditorHost`.
 
   ## Editing together
 
@@ -1198,6 +1201,9 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
     Logger.debug("[TestEditor.update] ===== UPDATE CALLED =====")
     log_incoming_test(test)
 
+    # The draft session of a new test, when the host keeps it ("new:<uuid>").
+    socket = assign(socket, :new_document_id, assigns[:new_document_id])
+
     local_test = socket.assigns[:local_test]
     log_local_test(local_test)
 
@@ -1776,10 +1782,15 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
     %{tenant_id: tenant_id, current_user: user} = socket.assigns
     id = Map.get(given, :id)
 
+    # A new test's draft is a session of its own under a random id; a host
+    # that shows the editor again later (the Workbench's tab, after a
+    # switch) names the one it started with (`new_document_id`).
     key =
-      if id,
-        do: Sessions.key(tenant_id, :test, id),
-        else: Sessions.new_key(tenant_id, :test)
+      cond do
+        id -> Sessions.key(tenant_id, :test, id)
+        doc_id = socket.assigns[:new_document_id] -> Sessions.key(tenant_id, :test, doc_id)
+        true -> Sessions.new_key(tenant_id, :test)
+      end
 
     mode = if socket.assigns.read_only_access, do: :watch, else: :edit
 

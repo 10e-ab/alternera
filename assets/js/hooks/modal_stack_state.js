@@ -17,6 +17,10 @@
 //     frame:   the size its modals share once it has held two or more
 //              (`frameSize`), kept until the stack ends, so closing down
 //              to one modal leaves that one where it was | null,
+//     top:     where its modals' top edge is pinned once it has held two
+//              or more, in CSS pixels: the top the first one had, centred,
+//              when the second joined (`markPush` carries it), kept until
+//              the stack ends like the frame | null,
 //     popTarget: {url, at, base?} | null, where to go when a pop lands on a
 //              page that shows no stacked modal (a viewer modal closes in
 //              place): the modal beneath, or, once the last one is gone,
@@ -26,6 +30,8 @@
 // A modal joins with its key (one per thing shown: "pipeline:<id>"), a short
 // title and its own URL. Only the modal on top is live; the others are their
 // URLs, opened again when the user picks them.
+
+import { normalizeTop } from "./modal_pin_state.js";
 
 // How long a pending marker stays good. Long enough for a dirty editor's
 // "close?" question to be answered, short enough that a marker left behind
@@ -42,6 +48,7 @@ export const emptyStack = () => ({
   pending: null,
   popTarget: null,
   frame: null,
+  top: null,
 });
 
 // Whatever came out of storage, made into a stack: anything malformed is an
@@ -68,6 +75,7 @@ export function normalize(raw) {
     popTarget:
       raw.popTarget && typeof raw.popTarget === "object" ? raw.popTarget : null,
     frame: SIZES.includes(raw.frame) ? raw.frame : null,
+    top: normalizeTop(raw.top),
   };
 }
 
@@ -128,13 +136,17 @@ export function start(base, entry) {
 
 // `entry` goes on top: appended, or moved to the top if it is already in the
 // stack (a link back to a modal beneath), never twice.
+// The second modal pins the stack at the top the modal it was opened from
+// had (`markPush`'s), unless the stack is pinned already.
 export function push(stack, entry) {
   const others = stack.entries.filter((e) => e.key !== entry.key);
   const entries = [...others, entry];
   const grown = { ...stack, entries };
+  const pendingTop = stack.pending ? normalizeTop(stack.pending.top) : null;
   return {
     ...stack,
     frame: entries.length > 1 ? frameSize(grown) : stack.frame,
+    top: stack.top ?? (entries.length > 1 ? pendingTop : null),
     entries,
     current: entry.key,
     pending: null,
@@ -194,11 +206,21 @@ export const markPop = (stack, key, now = Date.now()) => ({
   pending: { kind: "pop", key, at: now },
 });
 
-// The user followed a link out of the modal `key`.
-export const markPush = (stack, key, now = Date.now()) => ({
+// The user followed a link out of the modal `key`, whose panel's top is
+// `top` (null when not measured, a phone): where the stack pins if the
+// modal that opens makes it two.
+export const markPush = (stack, key, now = Date.now(), top = null) => ({
   ...stack,
-  pending: { kind: "push", key, at: now },
+  pending: { kind: "push", key, at: now, top: normalizeTop(top) },
 });
+
+// A stack of two or more that has no top yet (a reload of an older copy, a
+// second modal that came by something other than a link) pins at `top`, the
+// top its modal on screen has, centred, on its first render.
+export function pinAt(stack, top) {
+  if (!stacked(stack) || stack.top !== null) return stack;
+  return { ...stack, top: normalizeTop(top) };
+}
 
 // The user picked `key` in the strip.
 export const markSwitch = (stack, key, now = Date.now()) => ({

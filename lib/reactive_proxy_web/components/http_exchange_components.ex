@@ -752,6 +752,14 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
     Off where the details are themselves shown in a modal.
     """
 
+  attr :pipeline_executions_show, :boolean,
+    default: false,
+    doc: """
+    Render the Pipelines group's Show even with `page_actions` off: in the
+    Workbench's trace (`ReactiveProxyWeb.Workbench.TraceItem`) it opens the
+    executions as a tab of their own rather than a modal of the page's.
+    """
+
   def http_exchange_details(assigns) do
     # Normalize the exchange data structure
     # It can come in two formats:
@@ -1343,6 +1351,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
               target={@target}
               dom_id_prefix={@dom_id_prefix}
               page_actions={@page_actions}
+              pipeline_executions_show={@pipeline_executions_show}
               toggle_event={@group_toggle_event}
               toggle_target={@group_toggle_target}
               collapsed={"pipelines" in @collapsed_groups}
@@ -1453,6 +1462,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
             target={@target}
             dom_id_prefix={@dom_id_prefix}
             page_actions={@page_actions}
+            pipeline_executions_show={@pipeline_executions_show}
             toggle_event={@group_toggle_event}
             toggle_target={@group_toggle_target}
             collapsed={"pipelines" in @collapsed_groups}
@@ -1480,6 +1490,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
   attr :target, :any, default: nil
   attr :dom_id_prefix, :string, default: ""
   attr :page_actions, :boolean, default: true
+  attr :pipeline_executions_show, :boolean, default: false
   attr :toggle_event, :string, default: nil
   attr :toggle_target, :any, default: nil
   attr :collapsed, :boolean, default: false
@@ -1578,10 +1589,13 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
               v{@version}
             </span>
           </div>
+          <%!-- `data-workbench-open`: with the Workbench on, the executions
+                open there as a tab instead (`ReactiveProxyWeb.Workbench`). --%>
           <button
-            :if={@page_actions}
+            :if={@page_actions or @pipeline_executions_show}
             type="button"
             id={"#{@dom_id_prefix}show-pipeline-executions-#{@exchange.id}"}
+            data-workbench-open={"pipeline-executions:#{@exchange.id}"}
             phx-click="show_pipeline_executions"
             phx-value-exchange-id={@exchange.id}
             phx-target={@target}
@@ -1683,10 +1697,18 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
                 </.link>
                 <%!-- Rendered inside a stream row, whose markup is
                       frozen at insert time: data-return-to-current
-                      refreshes return_to at click time. --%>
+                      refreshes return_to at click time.
+                      `data-workbench-open`: with the Workbench on, the
+                      editor opens there as a tab, previewing this exchange. --%>
                 <.link
                   :if={pipeline_info.id}
                   id={"#{@dom_id_prefix}edit-pipeline-#{pipeline_info.id}-#{@exchange.id}"}
+                  data-workbench-open={
+                    PipelineExecutionComponents.pipeline_workbench_key(
+                      pipeline_info.id,
+                      @exchange.id
+                    )
+                  }
                   navigate={
                     PipelineExecutionComponents.pipeline_edit_path(
                       pipeline_info.id,
@@ -2845,6 +2867,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
         <button
           type="button"
           id={"pipelines-badge-#{@exchange_id}"}
+          data-workbench-open={@exchange_id && "pipeline-executions:#{@exchange_id}"}
           phx-click="show_pipeline_executions"
           phx-value-exchange-id={@exchange_id}
           phx-target={@target}
@@ -3384,12 +3407,21 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
               "/tests?execution_id=#{@test_execution.id}" <>
                 if(@return_to, do: "&return_to=#{URI.encode_www_form(@return_to)}", else: ""),
             else: build_edit_link("/tests/#{@test_id}/edit", @return_to) %>
+        <%!-- What the badge opens in the Workbench, when it is on: the
+             execution, else the test's editor (`ReactiveProxyWeb.Workbench`). --%>
+        <% workbench_item =
+          if @test_execution,
+            do: "test-execution:#{@test_execution.id}",
+            else: "test:#{@test_id}" %>
         <%= if @test_execution && @test_execution.execution_result do %>
           <%!-- Test with execution result --%>
           <div class="flex flex-col gap-0.5 text-xs">
+            <%!-- `data-workbench-open`: with the Workbench on, the execution
+                  opens there as a tab instead (`ReactiveProxyWeb.Workbench`). --%>
             <.link
               navigate={execution_link}
               data-no-expand="true"
+              data-workbench-open={"test-execution:#{@test_execution.id}"}
               phx-click={%JS{}}
               class={[
                 "inline-flex items-center px-2 py-0.5 rounded-full font-medium transition-colors",
@@ -3411,6 +3443,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
               <.link
                 navigate={execution_link}
                 data-no-expand="true"
+                data-workbench-open={workbench_item}
                 phx-click={%JS{}}
                 class={[
                   "inline-flex items-center px-2 py-0.5 rounded-full font-medium transition-colors",
@@ -3431,6 +3464,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
               <.link
                 navigate={execution_link}
                 data-no-expand="true"
+                data-workbench-open={workbench_item}
                 phx-click={%JS{}}
                 class={[
                   "inline-flex items-center px-2 py-0.5 rounded-full font-medium transition-colors",
@@ -3732,9 +3766,13 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
             title="Copy test ID to clipboard"
             size={:sm}
           />
+          <%!-- `data-workbench-open`: with the Workbench on, the editor
+                opens there as a tab instead (`ReactiveProxyWeb.Workbench`). --%>
           <.link
+            id={"#{@dom_id_prefix}edit-test-#{@test.id}"}
             navigate={build_edit_link("/tests/#{@test.id}/edit", @return_to)}
             data-return-to-current
+            data-workbench-open={"test:#{@test.id}"}
             class="inline-flex items-center text-xs text-purple-600 hover:text-purple-800 dark:text-purple-400 dark:hover:text-purple-300"
           >
             <.icon name="hero-pencil" class="w-3 h-3 mr-0.5" /> Edit
@@ -3755,8 +3793,10 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
               size={:sm}
             />
             <.link
+              id={"#{@dom_id_prefix}show-test-execution-#{@test_execution.id}"}
               navigate={"/tests?execution_id=#{@test_execution.id}" <> if(@return_to, do: "&return_to=#{URI.encode_www_form(@return_to)}", else: "")}
               data-return-to-current
+              data-workbench-open={"test-execution:#{@test_execution.id}"}
               class="inline-flex items-center text-xs text-purple-600 hover:text-purple-800 dark:text-purple-400 dark:hover:text-purple-300"
             >
               <.icon name="hero-eye" class="w-3 h-3 mr-0.5" /> Show
@@ -3978,6 +4018,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
           id={"exchange-trace-show-#{@exchange_id}"}
           data-no-expand
           title="Show this trace's exchanges"
+          data-workbench-open={"trace:#{@exchange_id}"}
           phx-click="open_trace_modal"
           phx-value-id={@exchange_id}
           phx-target={@target}
@@ -4017,7 +4058,9 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
   table's masking, peek, tenant and permission attrs), and without what
   acts on the table or opens a modal over this one: no filter buttons, no
   call links or trace panel, no Replay, no Pipeline Executions Show, no
-  connection Show (`page_actions`). Their DOM ids carry the
+  connection Show (`page_actions`); the Workbench's trace puts the
+  Pipeline Executions Show back (`pipeline_executions_show` in
+  `detail_attrs`), where it opens a tab. Their DOM ids carry the
   `trace-modal-` prefix, so a member also expanded in the table behind the
   modal does not repeat the table's ids. Their groups collapse on the
   client: the server mode keeps the collapsed groups in the URL, which

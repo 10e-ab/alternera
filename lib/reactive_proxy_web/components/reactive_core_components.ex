@@ -62,6 +62,24 @@ defmodule ReactiveProxyWeb.ReactiveCoreComponents do
     default: nil,
     doc: "accessible name for modals that render no visible title of their own"
 
+  attr :anchor, :string,
+    default: nil,
+    values: [nil, "center", "top"],
+    doc:
+      "where the panel sits: \"center\" (nil) in the viewport (a phone: at the " <>
+        "bottom), or \"top\", a fixed distance from the top. A stacked modal " <>
+        "and the Workbench are centred while alone and pinned once a second " <>
+        "one joins (`pin`, and the `ModalStack` hook for a `stack_key`)"
+
+  attr :pin, :boolean,
+    default: false,
+    doc:
+      "pins the panel's top-left corner, from `sm` up, where `<html>`'s " <>
+        "`--rp-modal-pin-top` puts it (`data-modal-pin-top`, set by the hook " <>
+        "that owns the modal: `Workbench` for the Workbench, which measures " <>
+        "where the panel was centred before it was pinned): the panel grows " <>
+        "down from there, capped at the viewport. Centred until that is set"
+
   attr :stack_key, :string,
     default: nil,
     doc:
@@ -99,6 +117,11 @@ defmodule ReactiveProxyWeb.ReactiveCoreComponents do
         "patches to a stacked modal whose URL matches one instead of navigating, " <>
         "so the page stays mounted"
 
+  slot :tab_bar,
+    doc:
+      "a row above the title in the stack strip's look, for a panel that holds " <>
+        "tabs of its own (the Workbench, `ReactiveProxyWeb.WorkbenchLive`)"
+
   slot :title_extra,
     doc:
       "content beside the title, such as who else is in the document: one row, " <>
@@ -119,6 +142,7 @@ defmodule ReactiveProxyWeb.ReactiveCoreComponents do
     assigns =
       assigns
       |> assign(:size_class, size_class(assigns.size))
+      |> assign(:top?, assigns.anchor == "top")
       |> assign(:has_title, has_title?)
       |> assign(:labelledby, has_title? && "#{assigns.id}-title")
       |> assign(:label, not has_title? && accessible_name(assigns.id, assigns.aria_label))
@@ -157,7 +181,21 @@ defmodule ReactiveProxyWeb.ReactiveCoreComponents do
            sm:my-8 (4rem) above it. dvh, so a phone's collapsing address
            bar cannot push the buttons under the browser chrome. --%>
       <div class="fixed inset-0 z-10 overflow-y-auto">
-        <div class="flex min-h-full items-end justify-center p-4 text-center sm:items-center sm:p-0">
+        <%!-- Centred (a phone: at the bottom), or at the top with anchor
+             "top". A pinned modal (`pin`, or a stack that has held two:
+             `data-stack-row`) keeps, from `sm` up, the top-left corner it
+             had when it was pinned, so a bigger modal shown in its place
+             grows down from there instead of moving: app.css, from what
+             its hook puts on <html>. --%>
+        <div
+          id={"#{@id}-row"}
+          data-modal-pinned={@pin && "true"}
+          data-stack-row={@stack_key && "true"}
+          class={[
+            "flex min-h-full justify-center p-4 text-center sm:p-0",
+            if(@top?, do: "items-start", else: "items-end sm:items-center")
+          ]}
+        >
           <%!-- Modal panel. focus_wrap keeps Tab inside the dialog, which is what
                makes aria-modal="true" true; the ModalFocus hook above moves
                focus in on open and puts it back on close. `contents` so the
@@ -166,6 +204,7 @@ defmodule ReactiveProxyWeb.ReactiveCoreComponents do
           <.focus_wrap id={"#{@id}-focus"} class="contents">
             <div
               id={"#{@id}-panel"}
+              data-modal-panel
               data-stack-panel={@stack_key && "true"}
               class={[
                 "relative flex max-h-[calc(100dvh-2rem)] transform flex-col overflow-hidden rounded border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 text-left shadow-sm transition-all w-full sm:my-8 sm:max-h-[calc(100dvh-4rem)]",
@@ -190,6 +229,13 @@ defmodule ReactiveProxyWeb.ReactiveCoreComponents do
                 data-stack-cancel={@on_cancel}
                 data-stack-patch={@stack_patch != [] && Enum.join(@stack_patch, " ")}
               >
+              </div>
+              <div
+                :if={@tab_bar != []}
+                id={"#{@id}-tab-bar"}
+                class="shrink-0 border-b border-gray-200 bg-gray-50 px-4 py-2 dark:border-gray-700 dark:bg-gray-900/40 sm:px-6"
+              >
+                {render_slot(@tab_bar)}
               </div>
               <div
                 :if={@has_title or @on_cancel}

@@ -224,9 +224,14 @@ calls, stacks the new one on the first. A strip of titles above the
 dialog then lists the stack, the open one highlighted: click a title to
 switch to that dialog, × on a title to drop it, **Close all** to go back
 to the page you started from. **Close** and **Escape** close the top
-dialog and show the one beneath it. While two or more are stacked, each
-takes the size of the biggest, so the strip and the frame stay where
-they are as you switch. Only the open dialog is live:
+dialog and show the one beneath it. A dialog on its own sits in the
+middle of the page; when a second one stacks on it, the frame keeps the
+top-left corner the first one had, and a taller dialog grows down from
+there to the bottom of the window instead of moving up. While two or
+more are stacked each takes the size of the biggest, so the strip and the
+frame's corner stay where they are as you switch and as you close down to
+one, until the stack ends. On a phone a dialog stays at the bottom of the
+screen. Only the open dialog is live:
 switching opens the other one again, so an editor comes back with its
 unsaved changes from its draft and its preview runs again. The stack
 belongs to the browser tab; opening a dialog from a page, rather than

@@ -35,6 +35,7 @@
 // for the life of the page only, and everything still works within it.
 
 import * as Stack from "./modal_stack_state";
+import { PIN_MEDIA, htmlPin, normalizeTop } from "./modal_pin_state";
 
 const STORAGE_KEY = "rp-modal-stack";
 // Wait after a page settles before deciding it shows no stacked modal: a
@@ -90,6 +91,10 @@ export const QUIET_CLASS = "rp-modal-stack-quiet";
 // <html> because LiveView never patches it: app.css sizes the panel
 // (`[data-stack-panel]`) from it.
 const FRAME_ATTR = "modalStackFrame";
+// Where a stack of two or more pins its modals' top edge (`applyTop`), on
+// <html> for the same reason: app.css moves the panel there from `sm` up.
+const TOP_ATTR = "modalStackTop";
+const TOP_PROPERTY = "--rp-modal-stack-top";
 export const QUIET_KEY = "rp-modal-stack-quiet";
 export const QUIET_MS = 4000;
 
@@ -169,12 +174,49 @@ function applyFrame(stack) {
   // (`settle` then drops the frame). Either way, nothing to change now.
   if (owners.length === 0) return;
 
+  applyTop(stack, owners[0]);
+
   const frame = Stack.frameSize(stack);
   const size =
     frame && owners.reduce((biggest, hook) => Stack.bigger(biggest, hook.el.dataset.stackSize || "md"), frame);
 
   if (size) document.documentElement.dataset[FRAME_ATTR] = size;
   else delete document.documentElement.dataset[FRAME_ATTR];
+}
+
+// The top of the panel of the modal `modal` (its root), where a lone modal
+// sits centred; null below `sm`, where it is a bottom sheet.
+function panelTop(modal) {
+  if (!modal || !window.matchMedia(PIN_MEDIA).matches) return null;
+  const panel = document.getElementById(`${modal.id}-panel`);
+  return panel ? normalizeTop(panel.offsetTop) : null;
+}
+
+// A modal on its own is centred; a stack of two or more pins its modals'
+// top edge where the first one's was when the second joined (`Stack.push`),
+// so a bigger modal grows down from there. Measured before the frame
+// changes the panel's height: a stack with no top yet (`Stack.pinAt`) pins
+// where `owner`'s modal is centred now.
+function applyTop(stack, owner) {
+  let pinned = stack;
+  if (Stack.stacked(stack) && stack.top === null) {
+    pinned = Stack.pinAt(stack, panelTop(owner.modal));
+    if (pinned.top !== null) save(pinned);
+  }
+
+  setTop(Stack.stacked(pinned) ? pinned.top : null);
+}
+
+function setTop(top) {
+  const html = document.documentElement;
+  const pin = htmlPin(top);
+  if (pin) {
+    html.style.setProperty(TOP_PROPERTY, pin.property);
+    html.dataset[TOP_ATTR] = pin.attr;
+  } else {
+    html.style.removeProperty(TOP_PROPERTY);
+    delete html.dataset[TOP_ATTR];
+  }
 }
 
 // Goes to `url`: a live patch when the LiveView the modal is on serves it
@@ -223,7 +265,10 @@ function settle(loadStartedAt) {
   const stack = settled.stack;
   const url = settled.navigate && Stack.sameOriginPath(settled.navigate, window.location.origin);
   save(stack);
-  if (stack.entries.length === 0) delete document.documentElement.dataset[FRAME_ATTR];
+  if (stack.entries.length === 0) {
+    delete document.documentElement.dataset[FRAME_ATTR];
+    setTop(null);
+  }
 
   // Landed on a page with no modal to go on to: nothing to swap, so the
   // transitions come back at once.
@@ -442,14 +487,19 @@ const ModalStack = {
     const link = target.closest("a[href]");
     if (link && followedLink(event, link)) {
       quiet();
+      // Where this modal is now: the stack pins there if the next one makes
+      // it two.
+      const top = panelTop(this.modal);
       const home = this.el.dataset.stackHome;
       // `live_link_urls.js` set `return_to` to this page a moment ago (its
       // listener is on the document, so it runs first).
       if (home && link.hasAttribute("data-return-to-current")) {
         relinkReturnTo(link, home);
-        update((s) => Stack.relocate(Stack.markPush(s, this.key), this.key, home));
+        update((s) =>
+          Stack.relocate(Stack.markPush(s, this.key, Date.now(), top), this.key, home),
+        );
       } else {
-        update((s) => Stack.markPush(s, this.key));
+        update((s) => Stack.markPush(s, this.key, Date.now(), top));
       }
 
       // A `navigate` link mounts a new LiveView even for a page the one on

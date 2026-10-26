@@ -628,7 +628,11 @@
               <td data-col="pipeline" title={store.pipeline_id}>
                 <%= case store.pipeline_name do %>
                   <% {:live, name} -> %>
+                    <%!-- `data-workbench-open`: with the Workbench on, the
+                         editor opens there as a tab instead. --%>
                     <.link
+                      id={"pipelines-stores-private-row-#{store.pipeline_id}-#{store.container_id}-edit"}
+                      data-workbench-open={"pipeline:#{store.pipeline_id}"}
                       navigate={
                         ReactiveProxyWeb.Components.PipelineExecutionComponents.pipeline_edit_path(
                           store.pipeline_id,

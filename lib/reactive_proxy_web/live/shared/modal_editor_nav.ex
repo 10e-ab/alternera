@@ -145,9 +145,14 @@ defmodule ReactiveProxyWeb.Live.Shared.ModalEditorNav do
     end
   end
 
-  # A session that is gone (it stopped, or the call timed out) has nothing
-  # to leave; the page goes on.
-  defp leave(%{pid: pid, client_id: client_id, editor_id: editor_id}) do
+  @doc """
+  Leaves a session kept as `track_session/5` keeps it (`%{editor_id, pid,
+  client_id}`): for a host that tracks its editors' sessions itself (the
+  Workbench's test tab). A session that is gone (it stopped, or the call
+  timed out) has nothing to leave; that is logged and the host goes on.
+  """
+  @spec leave(%{editor_id: term(), pid: pid(), client_id: String.t()}) :: :ok
+  def leave(%{pid: pid, client_id: client_id, editor_id: editor_id}) do
     Session.leave(pid, client_id)
   catch
     :exit, reason ->

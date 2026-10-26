@@ -240,83 +240,14 @@
          stays open. While the draft has unsaved changes Close asks first:
          the row turns into the question, in the page. --%>
     <:actions :if={@show_editor and not @editor_close_warning}>
-      <button
-        :if={not @editor_watching}
-        type="submit"
-        id="test-editor-save"
-        form="test-editor-form"
-        class="rp-btn rp-btn-primary"
-      >
-        <.icon name="hero-check" class="w-4 h-4 sm:mr-1" />
-        <span class="hidden sm:inline">
-          Save
-        </span>
-      </button>
-      <button
-        type="button"
-        id="test-editor-cancel"
-        phx-click="close_editor"
-        class="rp-btn rp-btn-secondary"
-      >
-        Close
-      </button>
+      <TestEditorHost.save_buttons watching={@editor_watching} close_event="close_editor" />
     </:actions>
     <:actions :if={@show_editor and @editor_close_warning}>
-      <%!-- The warning is the confirmation: Discard and close asks nothing
-           more. It goes to the editor component, which holds the session. --%>
-      <div id="test-editor-close-warning" class="flex min-w-0 max-w-full flex-col gap-2">
-        <p class="flex items-start gap-2 text-sm text-gray-800 dark:text-gray-200">
-          <.icon name="hero-exclamation-triangle" class="size-5 shrink-0 text-amber-500" />
-          <%!-- A test never saved: nothing to keep a draft of. --%>
-          <span :if={is_nil(Map.get(@selected_test, :id))}>
-            This test is not saved yet. Save it, or discard it.
-          </span>
-          <span :if={not is_nil(Map.get(@selected_test, :id))}>
-            This draft has unsaved changes. Close and keep the draft to come back to them, or discard them for everyone in this draft.
-          </span>
-        </p>
-        <div class="flex flex-wrap items-center justify-end gap-2">
-          <button
-            type="button"
-            id="test-editor-close-stay"
-            phx-click="close_editor_stay"
-            class="shrink-0 inline-flex items-center px-4 py-2 text-sm font-medium text-gray-700 bg-gray-200 hover:bg-gray-300 rounded-md dark:bg-gray-700 dark:text-gray-300 dark:hover:bg-gray-600"
-          >
-            Keep editing
-          </button>
-          <button
-            type="button"
-            id="test-editor-close-discard"
-            data-modal-stack-close
-            phx-click="editing_discard_close"
-            phx-target={"#test-editor-component-#{Map.get(@selected_test, :id) || :new}"}
-            class="rp-btn rp-btn-danger-outline shrink-0"
-          >
-            Discard and close
-          </button>
-          <button
-            :if={not is_nil(Map.get(@selected_test, :id))}
-            type="button"
-            id="test-editor-close-keep"
-            data-modal-stack-close
-            phx-click="close_editor_keep"
-            class="shrink-0 px-4 py-2 text-sm font-medium text-blue-700 bg-blue-50 hover:bg-blue-100 rounded-md dark:bg-gray-800 dark:text-blue-300 dark:hover:bg-gray-700"
-          >
-            Close and keep the draft
-          </button>
-          <button
-            id="test-editor-close-save"
-            data-modal-stack-close
-            type="submit"
-            form="test-editor-form"
-            name="close"
-            value="true"
-            class="rp-btn rp-btn-primary shrink-0"
-          >
-            Save and close
-          </button>
-        </div>
-      </div>
+      <TestEditorHost.close_warning
+        saved={not is_nil(Map.get(@selected_test, :id))}
+        discard_target={"#test-editor-component-#{Map.get(@selected_test, :id) || :new}"}
+        modal_stack
+      />
     </:actions>
   </.reactive_modal>
 

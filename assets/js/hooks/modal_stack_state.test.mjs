@@ -267,3 +267,55 @@ test("sameOriginPath keeps this origin's paths and refuses anything else", () =>
   assert.equal(S.sameOriginPath("javascript:alert(1)", o), null);
   assert.equal(S.sameOriginPath(null, o), null);
 });
+
+test("a lone modal is not pinned; the second pins at the first one's top", () => {
+  let s = S.mounted(S.emptyStack(), A, "/pipelines", 0);
+  assert.equal(s.top, null);
+
+  // A link out of the lone modal, centred at 312.4px: the next one pins there.
+  s = S.markPush(s, A.key, 10, 312.4);
+  s = S.destroyed(s, A.key, 20);
+  s = S.mounted(s, B, "/ignored", 30);
+  assert.equal(s.top, 312);
+  assert.equal(S.stacked(s), true);
+
+  // A third modal, switches and closes down to one keep that corner.
+  s = S.mounted(S.markPush(s, B.key, 40, 32), C, "/ignored", 50);
+  assert.equal(s.top, 312);
+  s = S.switchTo(s, A);
+  s = S.remove(S.remove(s, C.key, 60), B.key, 70);
+  assert.deepEqual(keys(s), [A.key]);
+  assert.equal(s.top, 312);
+
+  // It survives a page navigation's round trip through storage.
+  assert.equal(S.normalize(JSON.parse(JSON.stringify(s))).top, 312);
+});
+
+test("the pin is released when the stack ends", () => {
+  let s = S.push(S.markPush(S.start("/p", A), A.key, 0, 200), B);
+  assert.equal(s.top, 200);
+
+  assert.equal(S.closeAll(s).stack.top, null);
+  assert.equal(S.settledWithoutModal(S.remove(S.remove(s, B.key, 0), A.key, 0), 10_000).stack.top, null);
+  assert.equal(S.start("/p", A).top, null);
+});
+
+test("a stack of two with no top pins where its modal is now, once", () => {
+  // A push with no measured top (a phone, or a modal not reached by a link).
+  let s = S.push(S.markPush(S.start("/p", A), A.key, 0), B);
+  assert.equal(s.top, null);
+
+  s = S.pinAt(s, 140.6);
+  assert.equal(s.top, 141);
+  assert.equal(S.pinAt(s, 32).top, 141);
+
+  // A lone modal is never pinned, and junk pins nothing.
+  assert.equal(S.pinAt(S.start("/p", A), 140).top, null);
+  assert.equal(S.pinAt(S.push(S.start("/p", A), B), Number.NaN).top, null);
+});
+
+test("a stored top that is not one reads as none", () => {
+  const raw = { ...S.push(S.start("/p", A), B), top: "300px" };
+  assert.equal(S.normalize(raw).top, null);
+  assert.equal(S.normalize({ ...raw, top: -4 }).top, null);
+});

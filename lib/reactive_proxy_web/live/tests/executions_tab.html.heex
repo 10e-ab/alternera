@@ -630,10 +630,14 @@
                 <.icon name="hero-arrow-top-right-on-square" class="w-4 h-4 mr-2" /> View Exchange
               </.link>
             <% end %>
+            <%!-- `data-workbench-open`: with the Workbench on, the editor
+                  opens there as a tab instead (`ReactiveProxyWeb.Workbench`). --%>
             <%= if execution.test_id do %>
               <.link
+                id={"execution-edit-test-#{execution.id}"}
                 navigate={"/tests/#{execution.test_id}/edit"}
                 data-no-expand
+                data-workbench-open={"test:#{execution.test_id}"}
                 class="rp-btn rp-btn-outline"
               >
                 <.icon name="hero-pencil" class="w-4 h-4 mr-2" /> Edit Test

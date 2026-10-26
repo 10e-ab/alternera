@@ -343,6 +343,10 @@ container stood before the container is removed. The editor joins on its
 connected render, from the session's snapshot, so a draft reopens as it
 was left; the session's messages reach the page's process and
 `PipelinesLive.Index` forwards them to the component with `send_update`.
+The page reads every message the editor sends it (dirty, watching, the
+session joined, saved, discarded, the preview's choice) through
+`Live.Shared.PipelineEditorHost.message/2`, which the Workbench's pipeline
+tab (`Workbench.PipelineEditorItem`, behind `WORKBENCH_ENABLED`) shares.
 *Save* keeps the editor open. On a `new:` key the create ends the session, so the editor tells the page `{:pipeline_saved, {:created_open, pipeline}}` and the page patches to the pipeline's edit route, where a new editor joins the pipeline's own session. *Close* asks first while the draft is dirty (the editor tells the page `{:pipeline_editor_dirty, _}`); the warning's *Save and close* commits with `close: true`, and *Close and keep the draft* leaves the draft for the list's badge. *Discard draft* (on the draft note) and *Take theirs* / *Overwrite* confirm in the page, never with `data-confirm`, which some embedded browsers answer with an immediate cancel.
 A page that could not reach a session edits without one and saves through
 the action directly, as before.

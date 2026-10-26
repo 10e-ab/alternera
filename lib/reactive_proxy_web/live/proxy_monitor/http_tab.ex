@@ -26,7 +26,6 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
   alias ReactiveProxy.Proxy.WebSocketMessage
   alias ReactiveProxy.RecordCache
   alias ReactiveProxy.ReverseProxy.SiteCache
-  alias ReactiveProxy.ScopedEnv
   alias ReactiveProxy.Search.MaskedSearch
   alias ReactiveProxy.Search.QueryBuilder
   alias ReactiveProxy.Settings
@@ -36,9 +35,11 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
   alias ReactiveProxyWeb.Components.PipelineExecutionsModal
   alias ReactiveProxyWeb.JsonFormatter
   alias ReactiveProxyWeb.Live.Shared.BodyDownload
+  alias ReactiveProxyWeb.Live.Shared.ExchangeDetail
   alias ReactiveProxyWeb.Live.Shared.ExchangePipelineChanges
   alias ReactiveProxyWeb.Live.Shared.FrozenWindow
   alias ReactiveProxyWeb.Live.Shared.MaskingReveal
+  alias ReactiveProxyWeb.Live.Shared.TraceMembers
   alias ReactiveProxyWeb.Live.Shared.ViewerModalParam
   alias ReactiveProxyWeb.PipelineWriteAccess
   alias ReactiveProxyWeb.ProxyMonitor.HttpTabStatistics
@@ -49,6 +50,9 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
   alias ReactiveProxyWeb.ProxyMonitor.Shared.StatsRefresh
   alias ReactiveProxyWeb.ProxyMonitor.Shared.TabVisit
   alias ReactiveProxyWeb.TestWriteAccess
+  alias ReactiveProxyWeb.Workbench
+  alias ReactiveProxyWeb.Workbench.PipelineEditorItem
+  alias ReactiveProxyWeb.Workbench.TestEditorItem
 
   # URL param carrying this tab's expanded rows (see RowExpansion).
   @expanded_param "http_expanded"
@@ -3013,42 +3017,11 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
     end
   end
 
-  # An exchange as its details show it: bodies, headers and the calculations
-  # the details read, under the viewer (`actor`) and the tenant, with the
-  # proxy user's name and what the pipelines changed
-  # (`ExchangePipelineChanges.put/3`). Masking is the components' at render.
-  # The table's expand adds the call count and the trace on top; the trace
-  # modal's members are shown without either.
-  defp load_exchange_detail(exchange_id, current_user, tenant_id) do
-    with {:ok, db_exchange} <-
-           Ash.get(HttpExchange, exchange_id, actor: current_user, tenant: tenant_id),
-         {:ok, loaded_exchange} <-
-           Ash.load(
-             db_exchange,
-             [
-               :proxy_user,
-               :request_text_body,
-               :request_binary_body,
-               :response_text_body,
-               :response_binary_body,
-               :request_headers,
-               :response_headers,
-               :query_params,
-               # Calculations the detail reads (derived from stored columns)
-               :user_agent,
-               :pipelines_applied,
-               :test_executed
-             ],
-             actor: current_user,
-             tenant: tenant_id
-           ) do
-      {:ok,
-       loaded_exchange
-       |> Map.put(:proxy_user_name, get_proxy_user_name(loaded_exchange))
-       |> ExchangePipelineChanges.put(current_user, tenant_id)
-       |> BlockedAddressNote.put_reverse_site_upstream(current_user, tenant_id)}
-    end
-  end
+  # An exchange as its details show it (`ExchangeDetail.load/3`). The table's
+  # expand adds the call count and the trace on top; the trace modal's
+  # members are shown without either.
+  defp load_exchange_detail(exchange_id, current_user, tenant_id),
+    do: ExchangeDetail.load(exchange_id, current_user, tenant_id)
 
   # How many calls the exchange's pipeline made, for the "N calls" link of the
   # expanded row. Read here, when a row is expanded, and so once per expanded
@@ -3084,18 +3057,6 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
     end
   end
 
-  # The columns the trace modal shows.
-  @trace_member_columns [
-    :id,
-    :parent_exchange_id,
-    :trace_id,
-    :method,
-    :url,
-    :status_code,
-    :response_time_us,
-    :requested_at
-  ]
-
   # The trace panel of the expanded row (feature 054): `:trace_count`. Read
   # here, when a row is expanded, like the call count, never per table row,
   # and as little as the answer needs:
@@ -3122,102 +3083,17 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
   defp put_trace(exchange, _tenant_id), do: exchange
 
   # The trace modal of an expanded row (`HttpExchangeComponents.trace_modal_body/1`):
-  # one members read within 60 minutes of the exchange. `:monitor_trace_limit`
-  # exists for tests; production uses `ExchangeTrace.limit/0`. The count is
-  # the rows read when they are all of it, else the expand's count (at least
-  # one more than shown). A failed read (`ExchangeTrace.members/3` has logged
-  # it) is the `:error` state.
-  defp read_trace_modal(exchange, tenant_id) do
-    limit = ScopedEnv.get(:monitor_trace_limit, ExchangeTrace.limit())
-    trace_id = TraceContext.effective(exchange)
-
-    modal = %{
-      trace_hex: TraceContext.to_hex(trace_id),
-      opened_from: exchange.id,
-      count: exchange.trace_count
-    }
-
-    case ExchangeTrace.members(tenant_id, trace_id,
-           limit: limit,
-           select: @trace_member_columns,
-           around: exchange.id
-         ) do
-      {:ok, %{rows: rows, more?: more?}} ->
-        shown = length(rows)
-
-        Map.merge(modal, %{
-          status: :ok,
-          nodes: ExchangeTrace.tree(rows),
-          shown: shown,
-          more?: more?,
-          count: if(more?, do: max(exchange.trace_count, shown + 1), else: shown),
-          # The members whose details the modal may open, the open ones, and
-          # each one read so far: its exchange, or `:error` while the read
-          # that failed is shown (`toggle_trace_member`).
-          member_ids: MapSet.new(rows, &to_string(&1.id)),
-          expanded: MapSet.new(),
-          details: %{}
-        })
-
-      {:error, _error} ->
-        Map.put(modal, :status, :error)
-    end
-  end
+  # one members read within 60 minutes of the exchange (`TraceMembers.read/2`).
+  defp read_trace_modal(exchange, tenant_id), do: TraceMembers.read(exchange, tenant_id)
 
   defp toggle_trace_member(socket, modal, id) do
-    if MapSet.member?(modal.expanded, id) do
+    if TraceMembers.expanded?(modal, id) do
       socket
       |> forget_trace_member_peeks([id])
-      |> assign(:trace_modal, collapse_trace_member(modal, id))
+      |> assign(:trace_modal, TraceMembers.collapse(modal, id))
     else
-      assign(socket, :trace_modal, expand_trace_member(socket, modal, id))
-    end
-  end
-
-  defp expand_trace_member(socket, modal, id) do
-    details =
-      if Map.has_key?(modal.details, id),
-        do: modal.details,
-        else: Map.put(modal.details, id, load_trace_member(socket, id))
-
-    %{modal | expanded: MapSet.put(modal.expanded, id), details: details}
-  end
-
-  # A failed read is not kept, so the next opening reads again; nor is an
-  # exchange whose Changes panel was built before its pipeline executions
-  # were written (`ExchangePipelineChanges.provisional?/1`), as with the
-  # table's cache (`cache_expanded/3`).
-  defp collapse_trace_member(modal, id) do
-    details =
-      case Map.fetch(modal.details, id) do
-        {:ok, :error} ->
-          Map.delete(modal.details, id)
-
-        {:ok, exchange} ->
-          if ExchangePipelineChanges.provisional?(exchange),
-            do: Map.delete(modal.details, id),
-            else: modal.details
-
-        :error ->
-          modal.details
-      end
-
-    %{modal | expanded: MapSet.delete(modal.expanded, id), details: details}
-  end
-
-  defp load_trace_member(socket, id) do
-    current_user = socket.assigns[:current_user]
-
-    case load_exchange_detail(id, current_user, socket.assigns[:tenant_id]) do
-      {:ok, exchange} ->
-        exchange
-
-      {:error, error} ->
-        Logger.error(
-          "[HTTP Tab] Failed to load trace member #{id} for the trace modal: #{inspect(error)}"
-        )
-
-        :error
+      reader = {socket.assigns[:current_user], socket.assigns[:tenant_id]}
+      assign(socket, :trace_modal, TraceMembers.expand(modal, id, reader, "HTTP Tab"))
     end
   end
 
@@ -3250,7 +3126,20 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
 
   defp apply_trace_param(socket, nil), do: close_trace_modal(socket)
 
+  # With the Workbench on, the trace opens there instead (a tab, not in the
+  # URL), and `trace` leaves the URL as the page's own modal would on close.
   defp apply_trace_param(socket, id) do
+    if Workbench.enabled?() do
+      socket
+      |> close_trace_modal()
+      |> Workbench.open_or_queue("trace:" <> id)
+      |> ViewerModalParam.dismissed("trace")
+    else
+      apply_trace_param_to_modal(socket, id)
+    end
+  end
+
+  defp apply_trace_param_to_modal(socket, id) do
     case socket.assigns.trace_modal do
       %{opened_from: ^id} -> socket
       _other -> open_trace_from_param(socket, id)
@@ -3266,17 +3155,13 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
   defp open_trace_from_param(socket, value) do
     %{tenant_id: tenant_id, current_user: user} = socket.assigns
 
-    with {:ok, id} <- Ecto.UUID.cast(value),
-         {:ok, exchange} <- Ash.get(HttpExchange, id, actor: user, tenant: tenant_id),
-         count when count > 1 <-
-           ExchangeTrace.count(tenant_id, TraceContext.effective(exchange), around: id) do
-      exchange = Map.put(exchange, :trace_count, count)
+    case TraceMembers.open(user, tenant_id, value) do
+      {:ok, modal} ->
+        socket
+        |> close_trace_modal()
+        |> assign(:trace_modal, modal)
 
-      socket
-      |> close_trace_modal()
-      |> assign(:trace_modal, read_trace_modal(exchange, tenant_id))
-    else
-      reason ->
+      {:refused, reason} ->
         socket
         |> close_trace_modal()
         |> ViewerModalParam.refused("trace", value, refusal(reason, tenant_id))
@@ -3821,11 +3706,16 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
 
     case TestWriteAccess.check(user, tenant_id) do
       :granted ->
-        return_to = socket.assigns[:return_to] || ~p"/monitor"
+        if Workbench.enabled?() do
+          open_test_in_workbench(socket, test_type, request_id)
+        else
+          return_to = socket.assigns[:return_to] || ~p"/monitor"
 
-        push_navigate(socket,
-          to: ~p"/tests/new?type=#{test_type}&from_exchange=#{request_id}&return_to=#{return_to}"
-        )
+          push_navigate(socket,
+            to:
+              ~p"/tests/new?type=#{test_type}&from_exchange=#{request_id}&return_to=#{return_to}"
+          )
+        end
 
       access ->
         TestWriteAccess.log_refusal("ProxyMonitor.HttpTab #{event}", user, tenant_id, access)
@@ -3833,20 +3723,45 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
     end
   end
 
+  # With the Workbench on, the editor opens there as a tab, on a test seeded
+  # from the exchange (`Workbench.TestEditorItem`), and the page stays.
+  defp open_test_in_workbench(socket, test_type, request_id) do
+    case TestEditorItem.new_key(%{"type" => to_string(test_type), "from_exchange" => request_id}) do
+      {:ok, key} ->
+        Workbench.open_or_queue(socket, key)
+
+      {:error, message} ->
+        Logger.warning(
+          "[ProxyMonitor.HttpTab] Refused a new test from exchange #{request_id}: #{message}"
+        )
+
+        notify_error(socket, message)
+    end
+  end
+
   # The row menu opens the pipeline editor on a pipeline seeded from this
   # exchange (`PipelineFromExchange.seed/2`), and creates nothing. Writing a
   # pipeline needs the tenant admin role, read again here: the menu leaves the
   # item out for everyone else, and that stops nobody from pushing the event.
+  # With the Workbench on, the editor opens there as a tab
+  # (`Workbench.PipelineEditorItem`), and the page stays.
   defp open_pipeline_editor(socket, request_id) do
     %{current_user: user, tenant_id: tenant_id} = socket.assigns
 
     case PipelineWriteAccess.check(user, tenant_id) do
       :granted ->
-        return_to = socket.assigns[:return_to] || ~p"/monitor"
+        if Workbench.enabled?() do
+          Workbench.open_or_queue(
+            socket,
+            PipelineEditorItem.new_key(%{"from_exchange" => request_id})
+          )
+        else
+          return_to = socket.assigns[:return_to] || ~p"/monitor"
 
-        push_navigate(socket,
-          to: ~p"/pipelines/new?from_exchange=#{request_id}&return_to=#{return_to}"
-        )
+          push_navigate(socket,
+            to: ~p"/pipelines/new?from_exchange=#{request_id}&return_to=#{return_to}"
+          )
+        end
 
       access ->
         PipelineWriteAccess.log_refusal(

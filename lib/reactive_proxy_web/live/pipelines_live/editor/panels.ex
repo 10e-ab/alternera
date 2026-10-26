@@ -556,10 +556,12 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.Panels do
             <%!-- The modal stack: the editor this opens goes on as a new
                  tab, and its Close comes back here (data-return-to-current,
                  assets/js/hooks/live_link_urls.js). A patch: the page stays
-                 mounted. --%>
+                 mounted. With the Workbench on, `data-workbench-open` opens
+                 it as a Workbench tab after this one instead. --%>
             <.link
               id={"pipeline-nesting-inner-#{entry.pipeline.id}-open"}
               patch={~p"/pipelines/#{entry.pipeline.id}/edit"}
+              data-workbench-open={"pipeline:#{entry.pipeline.id}"}
               data-return-to-current
               title="Edit pipeline"
               aria-label={"Edit #{entry.pipeline.name}"}
@@ -635,10 +637,12 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.Panels do
             <%!-- The modal stack: the editor this opens goes on as a new
                  tab, and its Close comes back here (data-return-to-current,
                  assets/js/hooks/live_link_urls.js). A patch: the page stays
-                 mounted. --%>
+                 mounted. With the Workbench on, `data-workbench-open` opens
+                 it as a Workbench tab after this one instead. --%>
             <.link
               id={"pipeline-nesting-wrapper-#{entry.pipeline.id}-open"}
               patch={~p"/pipelines/#{entry.pipeline.id}/edit"}
+              data-workbench-open={"pipeline:#{entry.pipeline.id}"}
               data-return-to-current
               title="Edit pipeline"
               aria-label={"Edit #{entry.pipeline.name}"}
