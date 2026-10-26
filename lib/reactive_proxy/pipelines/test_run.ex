@@ -668,7 +668,7 @@ defmodule ReactiveProxy.Pipelines.TestRun do
           host: URI.parse(test.input.url || "").host || "",
           url: test.input.url,
           path: URI.parse(test.input.url || "").path || "/",
-          method: test.input.method,
+          method: test.input.method |> to_string() |> String.upcase(),
           headers: Map.new(test.input.headers || %{})
         }
 
