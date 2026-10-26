@@ -195,9 +195,33 @@ defmodule ReactiveProxy.Pipelines.TestRun do
   # Each call stub as the output its step takes for that call (`ApiActions.
   # output_from_call/5`), in the shape the runner reads a test run's:
   # pipeline id => step id => outputs in call order.
+  # A step's stubs are served by position, so their ordinals must be 0, 1,
+  # 2, …: a gap or a duplicate is the first call left without its own stub.
   defp call_outputs(calls, pipelines, tenant_id) do
-    calls
-    |> Enum.sort_by(&{&1.pipeline_id, &1.step_id, &1.ordinal})
+    sorted = Enum.sort_by(calls, &{&1.pipeline_id, &1.step_id, &1.ordinal})
+
+    case ordinal_gap(sorted) do
+      nil -> outputs_of(sorted, pipelines, tenant_id)
+      gap -> {:error, Map.put(gap, :reason, :no_stub_for_call)}
+    end
+  end
+
+  defp ordinal_gap(sorted) do
+    sorted
+    |> Enum.group_by(&{&1.pipeline_id, &1.step_id})
+    |> Enum.find_value(fn {{pipeline_id, step_id}, stubs} ->
+      stubs
+      |> Enum.map(& &1.ordinal)
+      |> Enum.with_index()
+      |> Enum.find_value(fn {ordinal, expected} ->
+        if ordinal != expected,
+          do: %{pipeline_id: pipeline_id, step_id: step_id, ordinal: expected}
+      end)
+    end)
+  end
+
+  defp outputs_of(sorted, pipelines, tenant_id) do
+    sorted
     |> Enum.reduce_while({:ok, %{}}, fn call, {:ok, acc} ->
       meta = %{tenant_id: tenant_id, source: "pipeline_test"}
 
@@ -487,8 +511,9 @@ defmodule ReactiveProxy.Pipelines.TestRun do
 
     listed =
       for %{ref: {:named, store}} <- Store.list_stores(scoped),
-          {:ok, entries, meta} <- [Store.entries(scoped, {:named, store}, limit: 1000)],
-          do: {store, entries, meta.truncated}
+          listing = list_store(scoped, store),
+          listing != nil,
+          do: listing
 
     final =
       for {store, entries, _truncated} <- listed,
@@ -517,14 +542,31 @@ defmodule ReactiveProxy.Pipelines.TestRun do
         }
       end
 
+    # A seeded entry beyond a cut store's first 1000 is not known gone.
     deleted =
-      for {{store, key} = id, _value} <- seeded, not Map.has_key?(final, id) do
+      for {{store, key} = id, _value} <- seeded,
+          store not in cut,
+          not Map.has_key?(final, id) do
         %{op: :delete, store: store, key: key, value: nil, ttl_ms: nil, deleted: true}
       end
 
     run
     |> Map.put(:store_writes, Enum.sort_by(written ++ deleted, &{&1.store, &1.key}))
     |> Map.put(:store_writes_cut, cut)
+  end
+
+  defp list_store(scoped, store) do
+    case Store.entries(scoped, {:named, store}, limit: 1000) do
+      {:ok, entries, meta} ->
+        {store, entries, meta.truncated}
+
+      {:error, reason} ->
+        Logger.error(
+          "Pipeline test run: could not list store #{store} of #{scoped}: #{inspect(reason)}"
+        )
+
+        nil
+    end
   end
 
   defp lifetime(scoped, store, key) do

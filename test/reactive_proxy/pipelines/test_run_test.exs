@@ -270,6 +270,19 @@ defmodule ReactiveProxy.Pipelines.TestRunTest do
       refute_received {:called, _}
     end
 
+    test "stubs with a gap in their ordinals are refused, naming the missing call",
+         %{tenant: t, proxy_user: user} do
+      endpoint = pipeline("endpoint", %{before: [token_step(user)]})
+
+      test =
+        test_case(%{
+          calls: [call_stub("token", 0, ~s({"a":1})), call_stub("token", 2, ~s({"a":3}))]
+        })
+
+      assert %{outcome: :error, detail: %{reason: :no_stub_for_call, ordinal: 1}} =
+               run(test, [endpoint], t)
+    end
+
     test "a call with no stub left fails no_stub, naming the step",
          %{tenant: t, proxy_user: user} do
       endpoint = pipeline("endpoint", %{before: [token_step(user)]})
