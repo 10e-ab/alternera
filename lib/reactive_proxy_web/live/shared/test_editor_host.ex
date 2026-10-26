@@ -197,7 +197,8 @@ defmodule ReactiveProxyWeb.Live.Shared.TestEditorHost do
       response_headers: %{},
       response_text_body: "",
       status_code: 200,
-      response_delay_ms: 0
+      response_delay_ms: 0,
+      answer_over_pipeline: false
     }
 
     if test_type == :probe do

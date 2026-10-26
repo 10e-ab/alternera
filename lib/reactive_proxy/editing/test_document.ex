@@ -58,7 +58,7 @@ defmodule ReactiveProxy.Editing.TestDocument do
   @max_op_bytes 4 * 1024 * 1024
 
   @fields ~w(name description type enabled use_host_auth priority host_pattern
-             response_delay_ms status_code response_content_type
+             response_delay_ms answer_over_pipeline status_code response_content_type
              response_content_encoding response_script target_url target_method timeout_ms
              cron_schedule schedule_enabled environment_id
              request_text_body request_binary_body request_body_file_path
@@ -119,12 +119,22 @@ defmodule ReactiveProxy.Editing.TestDocument do
   def to_stored(doc) do
     @fields
     |> Map.new(fn field -> {String.to_existing_atom(field), stored_value(field, doc[field])} end)
+    |> only_mock_answers_over_pipeline()
     |> Map.put(:conditions, stored_conditions(doc["conditions"] || []))
     |> Map.put(:response_headers, flat_headers(doc["response_headers"] || []))
     |> Map.put(:request_headers, doc["request_headers"] || %{})
     |> Map.put(:query_params, doc["query_params"] || %{})
     |> Map.put(:labels, doc["labels"] || %{})
   end
+
+  # Only a mock may answer over a pipeline (the resource refuses true on any
+  # other type), so a mock turned into a spy or probe stores the switch off
+  # rather than a stale true the save would then refuse.
+  defp only_mock_answers_over_pipeline(%{answer_over_pipeline: true, type: type} = stored)
+       when type not in ["mock", :mock],
+       do: Map.put(stored, :answer_over_pipeline, false)
+
+  defp only_mock_answers_over_pipeline(stored), do: stored
 
   @doc """
   The stored fields `doc` changes against `base`, as `to_stored/1` gives

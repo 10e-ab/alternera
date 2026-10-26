@@ -47,6 +47,7 @@ defmodule ReactiveProxy.Testing.Test do
     :conditions,
     :assertions,
     :response_delay_ms,
+    :answer_over_pipeline,
     :request_headers,
     :query_params,
     :request_text_body,
@@ -781,6 +782,22 @@ defmodule ReactiveProxy.Testing.Test do
       end
     end
 
+    # Only a mock answers, so only a mock can answer over a pipeline. Checked
+    # on every write, so turning a mock into a spy or probe that still carries
+    # the flag is refused too.
+    validate fn changeset, _context ->
+      type = Ash.Changeset.get_attribute(changeset, :type)
+
+      if Ash.Changeset.get_attribute(changeset, :answer_over_pipeline) == true and
+           type != :mock do
+        {:error,
+         field: :answer_over_pipeline,
+         message: "only a mock can answer requests a pipeline answers itself"}
+      else
+        :ok
+      end
+    end
+
     # Both body-file columns are in `accept` (AutoMockCreator copies them off an
     # exchange), which makes them settable over JSON:API, MCP and the editor
     # form. The readers hand the path straight to File.read / stream it back as
@@ -1005,6 +1022,19 @@ defmodule ReactiveProxy.Testing.Test do
       public? true
       default 0
       description "Configurable delay in milliseconds before returning response"
+    end
+
+    attribute :answer_over_pipeline, :boolean do
+      allow_nil? false
+      default false
+      public? true
+
+      description "Mocks only. When true, the mock also answers a request a pipeline " <>
+                    "answers itself (a Respond step, an Implementation of its own, an On " <>
+                    "error answer on the request): the pipelines' request sides still run, " <>
+                    "the mock's answer replaces the pipeline's, and the response sides of " <>
+                    "the pipelines outside the answering one run on it. A failure (a Fail " <>
+                    "step, a failure closed, auth_failed) is never replaced."
     end
 
     # Request fields (inherited from Mock)

@@ -2623,6 +2623,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
       |> maybe_update_int_field(:priority, test_params["priority"])
       |> maybe_update_field(:host_pattern, test_params["host_pattern"])
       |> maybe_update_bool_field(:enabled, test_params["enabled"])
+      |> maybe_update_bool_field(:answer_over_pipeline, test_params["answer_over_pipeline"])
 
     socket = assign(socket, :test, updated_test)
 
@@ -5184,6 +5185,8 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
       "conditions",
       "assertions",
       "response_delay_ms",
+      # Mocks only; `prepare_test_params/1` sends false for any other type.
+      "answer_over_pipeline",
       "response_content_encoding",
       # A mock's Lua, run on every serve (`Testing.MockScript`); nil serves
       # the stored response.
@@ -5993,10 +5996,23 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
     # key is left missing and defaulted only for a brand-new test.
     |> update_present("status_code", &to_integer(&1, 200))
     |> update_present("response_delay_ms", &to_integer(&1, 0))
+    |> update_present("answer_over_pipeline", &(&1 in ["true", true]))
+    |> only_mock_answers_over_pipeline()
     |> update_present("host_pattern", &blank_to_nil/1)
     |> normalize_content_encoding()
     |> decode_json_fields()
   end
+
+  # Only a mock may answer over a pipeline: the resource refuses true on any
+  # other type, so a stale true is sent as false rather than refused.
+  defp only_mock_answers_over_pipeline(%{"type" => type} = params)
+       when type not in ["mock", :mock] do
+    if Map.get(params, "answer_over_pipeline") == true,
+      do: Map.put(params, "answer_over_pipeline", false),
+      else: params
+  end
+
+  defp only_mock_answers_over_pipeline(params), do: params
 
   defp blank_to_nil(value) when is_binary(value),
     do: if(String.trim(value) == "", do: nil, else: String.trim(value))
@@ -6307,6 +6323,25 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
             the origin used.
           </p>
         </div>
+      </div>
+
+      <div
+        class="relative"
+        data-editing-node="meta"
+        data-editing-field="answer_over_pipeline"
+      >
+        <EditingPresence.in_field collab={@collab} node="meta" field="answer_over_pipeline" />
+        <EnabledSwitch.enabled_switch
+          id="test_answer_over_pipeline"
+          name="test[answer_over_pipeline]"
+          checked={Map.get(@test, :answer_over_pipeline) == true}
+          read_only={@read_only}
+        >
+          Also answer requests a pipeline answers itself
+        </EnabledSwitch.enabled_switch>
+        <p id="test_answer_over_pipeline-help" class="mt-1 text-xs text-gray-500 dark:text-gray-300">
+          A Respond or other answer of a pipeline is replaced by this mock's; a failure never is.
+        </p>
       </div>
 
       <.response_headers_section
