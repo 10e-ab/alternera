@@ -13,6 +13,7 @@ defmodule ReactiveProxy.Pipelines.TestRunTest do
   import ReactiveProxy.TenantVarFixtures
 
   alias ReactiveProxy.Pipelines.Store
+  alias ReactiveProxy.Pipelines.Store.Table
   alias ReactiveProxy.Pipelines.TestRun
   alias ReactiveProxy.Pipelines.TestRun.Compare
   alias ReactiveProxy.TestHelpers
@@ -454,7 +455,7 @@ defmodule ReactiveProxy.Pipelines.TestRunTest do
 
     scopes =
       for {{tenant, _ref}, _, _, _, _, _, _, _} <-
-            :ets.tab2list(ReactiveProxy.Pipelines.Store.Table.stats()),
+            :ets.tab2list(Table.stats()),
           is_binary(tenant) and String.starts_with?(tenant, t <> "#run-"),
           do: tenant
 
