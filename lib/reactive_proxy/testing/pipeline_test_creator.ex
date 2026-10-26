@@ -88,6 +88,9 @@ defmodule ReactiveProxy.Testing.PipelineTestCreator do
         PipelineTests.refresh(test, params, SystemActor.new(), tenant_id)
       end
     else
+      {:skipped, reason} ->
+        Logger.info("[PipelineTestCreator] Not updating from #{view_url(view)}: #{reason}")
+
       other ->
         Logger.warning(
           "[PipelineTestCreator] Not updating from #{view_url(view)}: #{inspect(other)}"
@@ -122,11 +125,24 @@ defmodule ReactiveProxy.Testing.PipelineTestCreator do
 
     retrying(fn ->
       case Ash.get(HttpExchange, id, actor: SystemActor.new(), tenant: tenant_id) do
-        {:ok, exchange} -> {:ok, exchange}
-        {:error, _not_yet} -> :retry
+        {:ok, exchange} ->
+          {:ok, exchange}
+
+        {:error, error} ->
+          if not_found?(error) do
+            :retry
+          else
+            Logger.error("[PipelineTestCreator] Could not read exchange #{id}: #{inspect(error)}")
+            {:error, error}
+          end
       end
     end)
   end
+
+  # Not written yet: the recording is batched.
+  defp not_found?(%Ash.Error.Invalid{errors: errors}), do: Enum.any?(errors, &not_found?/1)
+  defp not_found?(%Ash.Error.Query.NotFound{}), do: true
+  defp not_found?(_error), do: false
 
   defp owner(exchange) do
     case PipelineTestFromExchange.owner_choices(exchange) do
