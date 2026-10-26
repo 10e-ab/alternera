@@ -367,10 +367,12 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
 
   defp passthrough_targets(_assigns), do: {nil, nil}
 
-  # Replay is offered only for HTTP-family exchanges (HTTP/1.x and HTTP/2,
-  # over http or https). WebSocket upgrades (status 101) and CONNECT tunnels
-  # carry no replayable request/response shape, so they're excluded.
-  defp replayable_exchange?(exchange) do
+  @doc """
+  Whether Replay is offered for `exchange`: only for HTTP-family exchanges
+  (HTTP/1.x and HTTP/2, over http or https). WebSocket upgrades (status
+  101) and CONNECT tunnels carry no replayable request/response shape.
+  """
+  def replayable_exchange?(exchange) do
     method = exchange |> Map.get(:method) |> to_string() |> String.upcase()
     status = Map.get(exchange, :status_code)
 

@@ -1048,6 +1048,16 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
     """
   end
 
+  # Search on the execution's exchange, in the execution's tenant.
+  defp exchange_search_href(execution) do
+    query =
+      %{"exchange_id" => execution.exchange_id, "tenant_id" => Map.get(execution, :tenant_id)}
+      |> Enum.reject(fn {_key, value} -> value in [nil, ""] end)
+      |> URI.encode_query()
+
+    "/search?" <> query
+  end
+
   @doc """
   The execution whose pipeline the modal's Edit Pipeline opens: the
   innermost pipeline of the cascade that still exists, the one that most
@@ -1112,6 +1122,8 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
         />
       </div>
       <div class="grid grid-cols-1 md:grid-cols-2 gap-x-6">
+        <%!-- Show: with the Workbench on, the exchange opens as a tab
+             (`data-workbench-open`); without it, Search on the exchange. --%>
         <.details_field
           :if={@execution.exchange_id}
           label="Exchange ID"
@@ -1119,7 +1131,18 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
           id={"#{@id_prefix}pipeline-executions-exchange-id"}
           monospace
           copy
-        />
+        >
+          <p class="text-sm text-gray-600 dark:text-gray-300 font-mono">{@execution.exchange_id}</p>
+          <.link
+            id={"#{@id_prefix}pipeline-executions-exchange-show"}
+            navigate={exchange_search_href(@execution)}
+            data-workbench-open={"exchange:#{@execution.exchange_id}"}
+            title="Show this exchange"
+            class="rp-btn rp-btn-outline rp-btn-xs shrink-0"
+          >
+            Show
+          </.link>
+        </.details_field>
         <.details_field
           :if={@execution.request_id}
           label="Request ID"

@@ -621,10 +621,14 @@
             :if={execution.http_exchange_id || execution.test_id}
             class="pt-4 border-t border-gray-200 dark:border-gray-700 flex items-center gap-3"
           >
+            <%!-- `data-workbench-open`: with the Workbench on, the exchange
+                  opens there as a tab and this page stays. --%>
             <%= if execution.http_exchange_id do %>
               <.link
+                id={"execution-view-exchange-#{execution.id}"}
                 navigate={"/search?exchange_id=#{execution.http_exchange_id}"}
                 data-no-expand
+                data-workbench-open={"exchange:#{execution.http_exchange_id}"}
                 class="rp-btn rp-btn-outline"
               >
                 <.icon name="hero-arrow-top-right-on-square" class="w-4 h-4 mr-2" /> View Exchange

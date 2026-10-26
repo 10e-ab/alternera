@@ -3985,8 +3985,10 @@ it](#the-copy-of-the-linked-exchange) for that case.
 ### Linking an exchange
 
 The **Linked Exchange** box at the top of the editor's left column shows
-the exchange the pipeline is linked to, with a button that copies its id,
-or **No exchange linked**. It works as the box in the
+the exchange the pipeline is linked to, with a button that copies its id
+and **Show**, which opens the exchange as a
+[Workbench](getting-started.md#the-workbench) tab, or **No exchange
+linked**. It works as the box in the
 [test editor](tests.md#the-test-editor) does:
 
 - Paste an exchange id into **Paste Exchange ID** and press **Update**, or
@@ -4062,7 +4064,8 @@ such button.
 
 A pipeline with a linked exchange or a match in the last hour shows
 **Preview against the recorded exchange** in the editor's **Preview**
-column, beside the form (below it on a narrow screen), with **View Exchange** and **Refresh**.
+column, beside the form (below it on a narrow screen), with **View Exchange** (the exchange as a
+[Workbench](getting-started.md#the-workbench) tab) and **Refresh**.
 The MCP tool `preview_pipeline` and the API route `POST
 /tenants/:tenant_id/pipelines/preview` run the same preview against any
 exchange you name, or the linked one (its copy once it is gone); they

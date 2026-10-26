@@ -13,7 +13,8 @@ defmodule ReactiveProxyWeb.Workbench do
   An item is named by its key, `"<type>:<id>"` (`ReactiveProxyWeb.Workbench.Item`):
   `"trace:<exchange id>"` (`Workbench.TraceItem`),
   `"test-execution:<execution id>"` (`Workbench.TestExecutionItem`),
-  `"pipeline-executions:<exchange id>"` (`Workbench.PipelineExecutionsItem`)
+  `"pipeline-executions:<exchange id>"` (`Workbench.PipelineExecutionsItem`),
+  `"exchange:<exchange id>"` (`Workbench.ExchangeItem`)
   and the test editor, `"test:<test id>"` or, for a test not saved yet,
   `"test:new"` with the seed as a query (`"test:new?type=spy&from_exchange=<id>"`,
   `Workbench.TestEditorItem.new_key/1`), which opens as `"test:new:<uuid>"`,
@@ -41,6 +42,7 @@ defmodule ReactiveProxyWeb.Workbench do
 
   require Logger
 
+  alias ReactiveProxyWeb.Workbench.ExchangeItem
   alias ReactiveProxyWeb.Workbench.PipelineEditorItem
   alias ReactiveProxyWeb.Workbench.PipelineExecutionsItem
   alias ReactiveProxyWeb.Workbench.TestEditorItem
@@ -163,6 +165,7 @@ defmodule ReactiveProxyWeb.Workbench do
           TraceItem,
           TestExecutionItem,
           PipelineExecutionsItem,
+          ExchangeItem,
           TestEditorItem,
           PipelineEditorItem
         ],

@@ -244,9 +244,12 @@ defmodule ReactiveProxyWeb.ReactiveCoreComponents do
                   if(@has_title, do: "justify-between", else: "justify-end")
                 ]}
               >
+                <%!-- A title of one long word (a URL, the Workbench's exchange
+                     heading) wraps anywhere rather than push the close
+                     button out of the panel. --%>
                 <h2
                   :if={@has_title}
-                  class="text-base md:text-lg font-semibold leading-6 text-gray-900 dark:text-gray-100"
+                  class="min-w-0 [overflow-wrap:anywhere] text-base md:text-lg font-semibold leading-6 text-gray-900 dark:text-gray-100"
                   id={"#{@id}-title"}
                 >
                   {@title}

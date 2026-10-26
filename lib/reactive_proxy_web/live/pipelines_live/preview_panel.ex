@@ -42,8 +42,9 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
   column shows the same block with its buttons. A step that shows in more than one list (a head list and a
   body list) shows it in the first one only.
 
-  `panel/1` renders the header (exchange, View Exchange link, Refresh
-  button, which reads the exchange again) and, once run, the result: the match with each condition, the
+  `panel/1` renders the header (exchange, View Exchange link, which opens
+  the exchange as a Workbench tab when there is one, Refresh button, which
+  reads the exchange again) and, once run, the result: the match with each condition, the
   request and response before and after with a per-header diff, the
   directives Configuration steps would set, how a phase's steps ended when
   they did not go on (a Respond step's answer, an error no try caught),
@@ -325,6 +326,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
             :if={is_nil(@copy_at)}
             id="pipeline-preview-view-exchange"
             navigate={"/search?exchange_id=#{@exchange_id}"}
+            data-workbench-open={"exchange:#{@exchange_id}"}
             class="rp-btn rp-btn-outline rp-btn-xs"
           >
             <.icon name="hero-arrow-top-right-on-square" class="w-3.5 h-3.5 mr-1" /> View Exchange

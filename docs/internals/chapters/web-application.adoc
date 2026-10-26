@@ -948,10 +948,17 @@ live_session hooks on its connected mount.
 The tabs are plain data (`Workbench.Tabs`): opening a key that is open
 selects it, a new one goes in after the selected tab, closing selects a
 neighbour. An item type implements `Workbench.Item`: the trace
-(`TraceItem`), the test execution (`TestExecutionItem`), Pipeline
-Executions (`PipelineExecutionsItem`), the test editor (`TestEditorItem`)
-and the pipeline editor (`PipelineEditorItem`), named by keys
-`"<type>:<id>"` (`Workbench.parse_key/1`). Only the selected tab renders
+(`TraceItem`), the exchange viewer (`ExchangeItem`), the test execution
+(`TestExecutionItem`), Pipeline Executions (`PipelineExecutionsItem`), the
+test editor (`TestEditorItem`) and the pipeline editor
+(`PipelineEditorItem`), named by keys `"<type>:<id>"`
+(`Workbench.parse_key/1`). The trace's open members and the exchange
+viewer draw `http_exchange_details/1` with the same context and event
+handling (`Workbench.ExchangeDetails`: masking lists, peek through
+`MaskingReveal`, the write roles, a body's controls, the create items).
+An item may name a heading longer than its tab label (`Item.heading/1`,
+the exchange's method and URL), which the frame shows as its title and
+the tab as its tooltip. Only the selected tab renders
 its LiveComponent, under `Workbench.item_dom_id/1`: two tabs' components
 under one DOM id are taken for one element by the client, which then keeps
 the first tab's body. The editors share their hosting with their pages
@@ -961,6 +968,11 @@ offers each unknown message to the selected tab and then the others
 (`Item.handle_info/3`). The tab drawn joins its editing session; switching,
 closing or minimising leaves it (`Item.deactivate/1`) and keeps the draft.
 Closing an editor with unsaved changes asks first (`Item.request_close/1`).
+The exchange viewer's Replay opens `Components.ReplayModal`, which
+`WorkbenchLive` renders after its frame while `@replay` holds the tab's
+tenant and masking, and opens with `send_update/3` as the monitor's HTTP
+tab does; the frame drops its Escape and backdrop until the dialog
+reports its close (`notify_close`).
 
 A page opens an item two ways. A link or button marked
 `data-workbench-open="<key>"` is caught by the hook's capture-phase

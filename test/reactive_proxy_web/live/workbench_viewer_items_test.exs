@@ -245,7 +245,7 @@ defmodule ReactiveProxyWeb.WorkbenchViewerItemsTest do
         do: DynamicSupervisor.terminate_child(ReactiveProxy.Editing.SessionSupervisor, pid)
     end
 
-    test "View Exchange moves the page behind to Search and minimises", %{conn: conn} = ctx do
+    test "View Exchange opens the exchange as a tab after it", %{conn: conn} = ctx do
       exchange = create_http_exchange(ctx.tenant, %{url: "https://wbte.example.test/x"})
       spy = create_spy(ctx.tenant, "Exchange Spy", "old-value")
 
@@ -258,10 +258,8 @@ defmodule ReactiveProxyWeb.WorkbenchViewerItemsTest do
       open(view, "test-execution:#{execution.id}")
       view |> element("#workbench-test-execution-view-exchange") |> render_click()
 
-      assert_push_event(view, "workbench:navigate", %{href: href})
-      assert URI.parse(href).path == "/search"
-      assert query(href)["exchange_id"] == exchange.id
-      assert has_element?(view, "#workbench-pill")
+      assert tab_keys(view) == ["test-execution:#{execution.id}", "exchange:#{exchange.id}"]
+      refute has_element?(view, "#workbench-pill")
     end
 
     test "a reload restores it", %{conn: conn} = ctx do

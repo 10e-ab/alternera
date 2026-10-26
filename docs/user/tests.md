@@ -243,8 +243,8 @@ execution opens as an **Execution · <test>** tab in the
 [monitor](app:/monitor?monitor_tab=http) or in [Search](app:/search),
 or the link `/tests?execution_id=<id>` (**Timing**, **Failure Reason**,
 **Assertion Results** with a diff, **Request**, **Response**, and
-**Close** / **View Exchange** / **Edit Test**, which opens the test's
-editor as a tab beside it). The failure review steps through failures in
+**Close** / **View Exchange** / **Edit Test**, which open the exchange
+and the test's editor as tabs beside it). The failure review steps through failures in
 the page's own dialog.
 
 ### Compiled matching [pro]
@@ -547,7 +547,7 @@ The left column holds the identity and matching fields:
 | Field                  | Notes                                                                                   |
 |------------------------|-----------------------------------------------------------------------------------------|
 | **Test ID**            | The saved test's own id, read-only with a copy button. The value clients send in `REACTIVE-PROXY-TEST-ID` is a header condition, not this field |
-| **Linked Exchange**    | Paste an exchange id and **Update** to relink; **Clear** (with a confirmation) detaches. An id that is not an exchange id, or not recorded for the tenant, is refused with a message |
+| **Linked Exchange**    | Paste an exchange id and **Update** to relink; **Clear** (with a confirmation) detaches. An id that is not an exchange id, or not recorded for the tenant, is refused with a message. **Show** opens the linked exchange as a [Workbench](getting-started.md#the-workbench) tab |
 | **Environment**        | Which environment's variables substitute `{{NAME}}` placeholders; **(Global variables only)** uses none. An environment variable wins over a global one of the same key. Gated by `variables` |
 | **Name**, **Description** | Free text; the name is what executions and exports show                              |
 | **Priority**           | 1 to 1000 in the form, default 100; lower wins                                          |
@@ -854,7 +854,9 @@ with expected and actual values and a diff. A failure whose two sides
 are identical apart from whitespace says so and offers **Enable JSON
 normalization**; a real difference offers **Update assertion to match
 actual**. **View Exchange** opens the exchange in [Search](app:/search)
-and **Edit Test** opens the editor; closing it comes back to this tab
+(in the [Workbench](getting-started.md#the-workbench) a row opens as an
+execution tab instead, whose **View Exchange** opens the exchange as a
+tab) and **Edit Test** opens the editor; closing it comes back to this tab
 with its filters and expanded rows.
 
 Executions are kept for the tenant's `test_executions_retention`

@@ -1,9 +1,9 @@
 # Workbench
 
-Status (2026-10-26): steps 1 to 4 are built behind `WORKBENCH_ENABLED`
-(off by default): the trace, the test execution, Pipeline Executions, the
-test editor and the pipeline editor open as Workbench tabs. `ModalStack`
-still serves every page with the flag off (step 5).
+Status (2026-10-26): steps 1 to 5 are built behind `WORKBENCH_ENABLED`:
+the trace, the test execution, Pipeline Executions, the test editor, the
+pipeline editor and the exchange viewer open as Workbench tabs.
+`ModalStack` still serves every page with the flag off (step 6).
 
 ## Why
 
@@ -178,7 +178,17 @@ editor) navigates the page behind and leaves the Workbench open.
    (`Workbench.PipelineEditorItem`, sharing `Live.Shared.PipelineEditorHost`
    with `PipelinesLive.Index`). A reload reopens a tab with its preview
    exchange (`Item.storage_key/1`).
-5. Retire `ModalStack` and `ModalEditorNav.push_return` once nothing uses
+5. **The exchange viewer** (built): `exchange:<exchange id>`
+   (`Workbench.ExchangeItem`), one exchange's details as an expanded row
+   draws them, with masking and peek, and without what acts on a table.
+   The details' event handling and context are shared with the trace's
+   open members (`Workbench.ExchangeDetails`). It opens from a test
+   execution tab's View Exchange, a trace member's Open, the Show beside
+   the editors' Linked Exchange and Pipeline Executions' Exchange ID, the
+   pipeline preview's View Exchange and the Executions tab row's View
+   Exchange (`data-workbench-open`). The Replay dialog
+   (`Components.ReplayModal`) is hosted by `WorkbenchLive` for it.
+6. Retire `ModalStack` and `ModalEditorNav.push_return` once nothing uses
    them.
 
 ## The spike must show
@@ -237,6 +247,22 @@ editor) navigates the page behind and leaves the Workbench open.
   selects its tab and switches its preview to that exchange
   (`Item.reopen/2`); the draft is untouched.
 
+- **The exchange viewer** (step 5): its tab is titled with the method
+  and path (`GET /erp-sapi/v1/items/100000001`); the frame's
+  heading and the tab's tooltip are the method and the whole URL without
+  its query (`Item.heading/1`), which masking could hide. It is a viewer:
+  a lone exchange tab is centred. Its groups all start open and collapse
+  on the client.
+- **A trace member's Open** in the Workbench opens the member as an
+  exchange tab after the trace; the page behind stays (the monitor's own
+  trace modal, with the flag off, still filters its table to it).
+- **The exchange's footer:** Show trace (only for a trace of two or
+  more) opens the trace as a tab after it; Show in Search moves the page
+  behind to `/search?exchange_id=…&tenant_id=…` and minimises; Replay
+  opens the Replay dialog over the Workbench. While the dialog is open
+  the frame drops its Escape and backdrop, so Escape closes the dialog
+  only (`ReplayModal`'s `notify_close`).
+
 ## Known gaps
 
 - The assistant sidebar reads the page's assigns, so it does not know which
@@ -244,7 +270,10 @@ editor) navigates the page behind and leaves the Workbench open.
 - A link carries no tenant into the Workbench: a pipeline of another tenant
   opened from a link fails to load (logged). Server-side opens pass the
   tab's tenant.
-- Peeked values in a trace are forgotten when its tab is switched away.
+- Peeked values in a trace or an exchange tab are forgotten when its tab
+  is switched away.
+- The editors' Linked Exchange Show exists only with the Workbench on;
+  the Tests page's failure-review View Exchange still goes to Search.
 - The editors' Close-warning buttons now use `rp-btn` classes, on the
   pages too (a small visual change with the flag off).
 

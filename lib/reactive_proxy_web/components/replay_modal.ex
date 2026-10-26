@@ -42,6 +42,12 @@ defmodule ReactiveProxyWeb.Components.ReplayModal do
   can be re-authorized: a token is fetched with the profile's stored
   credentials and replaces the request's `Authorization`.
 
+  A host that needs to know when the dialog closes (the Workbench, which
+  hosts it over its own frame and holds back its Escape meanwhile) passes
+  `notify_close: true`; Close, Escape and the backdrop then also send
+  `{ReactiveProxyWeb.Components.ReplayModal, :closed, id}` to the
+  LiveView's process.
+
   Only HTTP exchanges are replayable (HTTP/1.x and HTTP/2, over http or
   https) — WebSocket upgrades and CONNECT tunnels are excluded at the
   actions-dropdown level.
@@ -589,6 +595,8 @@ defmodule ReactiveProxyWeb.Components.ReplayModal do
 
   @impl true
   def handle_event("close_replay", _params, socket) do
+    if socket.assigns[:notify_close], do: send(self(), {__MODULE__, :closed, socket.assigns.id})
+
     {:noreply,
      assign(socket,
        open: false,

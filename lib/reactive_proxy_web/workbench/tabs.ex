@@ -19,7 +19,8 @@ defmodule ReactiveProxyWeb.Workbench.Tabs do
       frame (`pinned?`): from then until the Workbench is empty again its
       top-left corner stays where the frame was when that tab opened
       (`reactive_modal`'s `pin`), through switches, closes down to one
-      tab, minimising and a reload. A lone viewer's frame is centred, as
+      tab, minimising and a reload; with an editor's tab open it is the
+      top of the window (`at_top?/1`). A lone viewer's frame is centred, as
       any dialog.
   """
 
@@ -83,6 +84,14 @@ defmodule ReactiveProxyWeb.Workbench.Tabs do
 
   defp pinned?(state, tabs),
     do: Map.get(state, :pinned?, false) or length(tabs) > 1 or Enum.any?(tabs, &pins_frame?/1)
+
+  @doc """
+  Whether an editor's tab is open (`Item.pins_frame?/0`): the frame then
+  sits at the top of the window rather than at a viewer's corner, so the
+  editor gets the height.
+  """
+  @spec at_top?(t()) :: boolean()
+  def at_top?(%{tabs: tabs}), do: Enum.any?(tabs, &pins_frame?/1)
 
   defp pins_frame?(%{type: type}) when is_atom(type) do
     Code.ensure_loaded?(type) and function_exported?(type, :pins_frame?, 0) and

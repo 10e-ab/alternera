@@ -68,7 +68,8 @@ defmodule ReactiveProxyWeb.Workbench.Item do
                       request_close: 1,
                       closing?: 1,
                       deactivate: 1,
-                      pins_frame?: 0
+                      pins_frame?: 0,
+                      heading: 1
 
   @typedoc "What the item reads under: the signed-in user and the tab's tenant."
   @type ctx :: %{current_user: term(), tenant_id: String.t() | nil}
@@ -84,6 +85,13 @@ defmodule ReactiveProxyWeb.Workbench.Item do
 
   @doc "The tab's label."
   @callback title(state :: term()) :: String.t()
+
+  @doc """
+  The frame's heading and the tab's tooltip, when the label is a shortened
+  form of it (an exchange's method and path, `"GET /v1/parts/1"`, for
+  its method and URL). Without it both are `title/1`.
+  """
+  @callback heading(state :: term()) :: String.t()
 
   @doc """
   The buttons for the selected tab in the corner of the Workbench's frame,

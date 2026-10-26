@@ -55,6 +55,18 @@ defmodule ReactiveProxyWeb.WorkbenchLive do
   (`Item.deactivate/1`), so an editor's editing session is left while its
   draft stays.
 
+  ## Replay
+
+  The exchange item's Replay (`Workbench.ExchangeItem`) opens
+  `Components.ReplayModal`, the monitor's Replay dialog, hosted here: the
+  item sends `{:workbench_replay, attrs}` (the exchange, its tab's tenant
+  and the masking that tab reads under), this view renders the component
+  after its frame, so the dialog's modal lies over it, and opens it with
+  `send_update/3` as the HTTP tab does. While it is open the frame has no
+  Escape or backdrop of its own (both would close the selected tab under
+  the dialog); the dialog says when it closes (`notify_close`) and the
+  component goes. A tenant switch or a cleared Workbench drops it too.
+
   ## Tenant
 
   The page's tenant is per browser tab and lives in the page's URL
@@ -69,6 +81,7 @@ defmodule ReactiveProxyWeb.WorkbenchLive do
 
   import ReactiveProxyWeb.NotificationHelpers
 
+  alias ReactiveProxyWeb.Components.ReplayModal
   alias ReactiveProxyWeb.LiveUserAuth
   alias ReactiveProxyWeb.Workbench
   alias ReactiveProxyWeb.Workbench.Tabs
@@ -99,6 +112,7 @@ defmodule ReactiveProxyWeb.WorkbenchLive do
       |> assign(:page_url, nil)
       |> assign(:page_tenant_param, nil)
       |> assign(:page_tenant_id, nil)
+      |> assign(:replay, nil)
       |> assign(:mounted_at, System.system_time(:millisecond))
 
     socket =
@@ -137,6 +151,7 @@ defmodule ReactiveProxyWeb.WorkbenchLive do
       data-user-id={@current_user.id}
       data-mounted-at={@mounted_at}
       data-pinned={to_string(@tabs.pinned?)}
+      data-pin-at-top={to_string(Tabs.at_top?(@tabs))}
     >
       <button
         :if={@selected && @tabs.minimised?}
@@ -152,10 +167,10 @@ defmodule ReactiveProxyWeb.WorkbenchLive do
       <.reactive_modal
         :if={@selected && !@tabs.minimised?}
         id="workbench-modal"
-        title={@selected.title}
+        title={heading(@selected)}
         size="full"
         pin={@tabs.pinned?}
-        on_cancel="close_selected"
+        on_cancel={if(@replay, do: nil, else: "close_selected")}
       >
         <:tab_bar>
           <nav aria-label="Workbench tabs" class="flex min-w-0 flex-wrap items-center gap-1">
@@ -181,7 +196,7 @@ defmodule ReactiveProxyWeb.WorkbenchLive do
                   phx-click="select"
                   phx-value-key={tab.key}
                   aria-current={if(tab.key == @tabs.selected, do: "page")}
-                  title={tab.title}
+                  title={heading(tab)}
                   class="min-w-0 truncate px-2 py-1 text-left font-medium"
                 >
                   {tab.title}
@@ -244,6 +259,21 @@ defmodule ReactiveProxyWeb.WorkbenchLive do
           </button>
         </:actions>
       </.reactive_modal>
+
+      <%!-- After the frame, so the dialog's modal lies over it. --%>
+      <.live_component
+        :if={@replay}
+        module={ReplayModal}
+        id="workbench-replay-modal"
+        current_user={@current_user}
+        tenant_admin={@replay.tenant_admin}
+        tenant_id={@replay.tenant_id}
+        masking_enabled={@replay.masking_enabled}
+        masking_permitted={@replay.masking_permitted}
+        mask_headers={@replay.mask_headers}
+        mask_query_params={@replay.mask_query_params}
+        notify_close={true}
+      />
     </div>
     """
   end
@@ -366,6 +396,27 @@ defmodule ReactiveProxyWeb.WorkbenchLive do
   def handle_info({:workbench_close, key}, socket),
     do: {:noreply, change(socket, &Tabs.close(&1, key))}
 
+  # The exchange item's Replay: the Replay dialog, hosted here, rendered
+  # with the tab's tenant and masking and then opened on the exchange (the
+  # update reaches the component after this render has mounted it).
+  def handle_info({:workbench_replay, %{exchange_id: exchange_id} = replay}, socket) do
+    send_update(ReplayModal,
+      id: "workbench-replay-modal",
+      open_exchange: exchange_id,
+      current_user: socket.assigns.current_user,
+      tenant_id: replay.tenant_id,
+      masking_enabled: replay.masking_enabled,
+      masking_permitted: replay.masking_permitted,
+      mask_headers: replay.mask_headers,
+      mask_query_params: replay.mask_query_params
+    )
+
+    {:noreply, assign(socket, :replay, replay)}
+  end
+
+  def handle_info({ReplayModal, :closed, _id}, socket),
+    do: {:noreply, assign(socket, :replay, nil)}
+
   # An item moved the page behind to one of its dialogs (`Workbench.navigate/3`).
   def handle_info(:workbench_minimise, socket),
     do: {:noreply, change(socket, &Tabs.minimise/1)}
@@ -377,6 +428,7 @@ defmodule ReactiveProxyWeb.WorkbenchLive do
 
     {:noreply,
      socket
+     |> assign(:replay, nil)
      |> change(&Tabs.close_all/1)
      |> push_event("workbench:clear", %{})}
   end
@@ -446,6 +498,10 @@ defmodule ReactiveProxyWeb.WorkbenchLive do
   defp ask_close(%{type: module} = tab) do
     if implements?(module, :request_close, 1), do: module.request_close(tab), else: :close
   end
+
+  # The frame's heading and the tab's tooltip (`Item.heading/1`, else the label).
+  defp heading(%{type: module, state: state, title: title}),
+    do: if(implements?(module, :heading, 1), do: module.heading(state), else: title)
 
   defp item_closing?(%{type: module, state: state}),
     do: implements?(module, :closing?, 1) and module.closing?(state)
@@ -648,7 +704,9 @@ defmodule ReactiveProxyWeb.WorkbenchLive do
           change(socket, &Tabs.close_all/1)
         end
 
-      assign(socket, :page_tenant_id, tenant_id)
+      socket
+      |> assign(:replay, nil)
+      |> assign(:page_tenant_id, tenant_id)
     end
   end
 

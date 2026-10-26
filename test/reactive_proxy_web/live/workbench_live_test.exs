@@ -305,6 +305,8 @@ defmodule ReactiveProxyWeb.WorkbenchLiveTest do
 
       assert pinned?(view)
       assert_push_event(view, "workbench:persist", %{pinned: true})
+      # Viewers only: the frame stays at the first one's corner.
+      assert has_element?(view, "#workbench[data-pin-at-top='false']")
     end
 
     test "switching, closing down to one and minimising keep it pinned", %{conn: conn} = ctx do
@@ -462,17 +464,15 @@ defmodule ReactiveProxyWeb.WorkbenchLiveTest do
       assert has_element?(view, "#trace-modal-detail-#{ctx.child.id}")
     end
 
-    test "a member's Open moves the page behind to the monitor", %{conn: conn} = ctx do
+    test "a member's Open opens the member as an exchange tab after the trace",
+         %{conn: conn} = ctx do
       view = mount_workbench(conn)
       open(view, ctx.root)
 
       view |> element("#trace-modal-open-#{ctx.child.id}") |> render_click()
 
-      assert_push_event(view, "workbench:navigate", %{href: href})
-      assert href =~ "/monitor?"
-      assert href =~ "id=#{ctx.child.id}"
-      assert href =~ "tenant_id=#{ctx.tenant.id}"
-      assert has_element?(view, "#workbench-modal")
+      assert tab_keys(view) == [key(ctx.root), "exchange:#{ctx.child.id}"]
+      refute_push_event(view, "workbench:navigate", %{})
     end
   end
 

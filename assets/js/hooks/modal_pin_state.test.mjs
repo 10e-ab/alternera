@@ -35,3 +35,9 @@ test("what goes on <html>", () => {
   assert.equal(P.htmlPin(null), null);
   assert.equal(P.htmlPin(Number.NaN), null);
 });
+
+test("an editor among the tabs puts the pinned frame at the top of the window", () => {
+  assert.equal(P.resolveTop(true, 300, 200, 100, true), P.TOP_GUTTER);
+  assert.equal(P.resolveTop(true, null, 297, null, true), 32);
+  assert.equal(P.resolveTop(false, 300, 200, 100, true), null);
+});

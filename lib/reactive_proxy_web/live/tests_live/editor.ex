@@ -7460,6 +7460,18 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
             text={Map.get(@test, :created_from_request_id)}
             title="Copy exchange ID"
           />
+          <%!-- With the Workbench on (the editor is one of its tabs), the
+               exchange opens as a tab beside it (`data-workbench-open`). --%>
+          <button
+            :if={ReactiveProxyWeb.Workbench.enabled?()}
+            type="button"
+            id="test-linked-exchange-show"
+            data-workbench-open={"exchange:#{Map.get(@test, :created_from_request_id)}"}
+            title="Show this exchange in a Workbench tab"
+            class="rp-btn rp-btn-outline rp-btn-xs shrink-0"
+          >
+            Show
+          </button>
         </div>
       <% else %>
         <p class="text-sm text-gray-500 dark:text-gray-300 mb-2">

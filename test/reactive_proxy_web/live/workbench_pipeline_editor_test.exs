@@ -177,6 +177,8 @@ defmodule ReactiveProxyWeb.WorkbenchPipelineEditorTest do
 
       assert has_element?(view, "#workbench[data-pinned='true']")
       assert has_element?(view, "#workbench-modal-row[data-modal-pinned]")
+      # At the top of the window, not at a viewer's corner.
+      assert has_element?(view, "#workbench[data-pin-at-top='true']")
     end
 
     test "a member who may not write pipelines gets it read-only", %{conn: conn} = ctx do

@@ -214,7 +214,8 @@ const Workbench = {
     // A reconnect renders the remounted, empty Workbench before `init`
     // brings its tabs back: that is no unpinning.
     if (!pinned && !this.ready) return;
-    const top = resolveTop(pinned, this.pinTop, before, pinned ? panelTop() : null);
+    const atTop = this.el.dataset.pinAtTop === "true";
+    const top = resolveTop(pinned, this.pinTop, before, pinned ? panelTop() : null, atTop);
     if (top !== this.pinTop) writePin(this.userId, top);
     this.pinTop = top;
     setHtmlPin(top);

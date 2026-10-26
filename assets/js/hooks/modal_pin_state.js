@@ -21,13 +21,19 @@ export function normalizeTop(value) {
   return Math.round(value);
 }
 
-// The top a pinned modal takes: none while it is not pinned; else the one it
-// has, else the one measured before the render that pinned it (where the
-// lone modal was centred), else the one measured now (a reload or a page
-// that comes up pinned already: its first render is centred and stays
-// there).
-export function resolveTop(pinned, current, before, now) {
+// The gutter above a frame pinned at the top of the window: app.css's
+// smallest pinned top (2rem).
+export const TOP_GUTTER = 32;
+
+// The top a pinned modal takes: none while it is not pinned; the top of the
+// window while an editor is among its tabs (`atTop`: an editor needs the
+// height, wherever a viewer before it sat); else the one it has, else the
+// one measured before the render that pinned it (where the lone modal was
+// centred), else the one measured now (a reload or a page that comes up
+// pinned already: its first render is centred and stays there).
+export function resolveTop(pinned, current, before, now, atTop = false) {
   if (!pinned) return null;
+  if (atTop) return TOP_GUTTER;
   return normalizeTop(current) ?? normalizeTop(before) ?? normalizeTop(now);
 }
 

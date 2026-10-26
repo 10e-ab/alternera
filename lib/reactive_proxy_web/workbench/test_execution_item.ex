@@ -16,9 +16,9 @@ defmodule ReactiveProxyWeb.Workbench.TestExecutionItem do
   the same `TestExecutionView` functions: Update assertion to match actual,
   the presence operator, Enable JSON normalization and the ignore fields
   (this test, or tenant-wide for an admin). Its footer's Edit Test opens the
-  test's editor as a tab after this one (`Workbench.TestEditorItem`); View
-  Exchange moves the page behind to Search and minimises the Workbench, so
-  the exchange shows.
+  test's editor as a tab after this one (`Workbench.TestEditorItem`), and
+  View Exchange the exchange (`Workbench.ExchangeItem`); the page behind
+  stays as it is.
   """
 
   use ReactiveProxyWeb, :live_component
@@ -254,7 +254,8 @@ defmodule ReactiveProxyWeb.Workbench.TestExecutionItem do
     end
   end
 
-  # View Exchange: the page behind becomes Search on the exchange.
+  # View Exchange: the exchange, as a tab of its own after this one, in
+  # this tab's tenant.
   def handle_event("view_exchange", _params, socket) do
     case socket.assigns.state.execution.http_exchange_id do
       nil ->
@@ -262,8 +263,8 @@ defmodule ReactiveProxyWeb.Workbench.TestExecutionItem do
         {:noreply, socket}
 
       exchange_id ->
-        query = page_query(socket, %{"exchange_id" => exchange_id})
-        {:noreply, Workbench.navigate(socket, "/search" <> query, true)}
+        send(self(), {:workbench_open, "exchange:" <> exchange_id, socket.assigns.tenant_id})
+        {:noreply, socket}
     end
   end
 
@@ -314,14 +315,4 @@ defmodule ReactiveProxyWeb.Workbench.TestExecutionItem do
       tenant: socket.assigns.tenant_id,
       context: %{change_origin: self()}
     ]
-
-  # `params` with the tab's tenant, as a query string; empty values left out.
-  defp page_query(socket, params) do
-    params =
-      params
-      |> Map.put("tenant_id", socket.assigns.tenant_id)
-      |> Enum.reject(fn {_key, value} -> value in [nil, ""] end)
-
-    if params == [], do: "", else: "?" <> URI.encode_query(params)
-  end
 end
