@@ -1658,6 +1658,8 @@ defmodule ReactiveProxy.Pipelines.Runner do
     end
   end
 
+  defp recorded_output(_step, _context, frame), do: {:none, frame}
+
   # A test run's next output for the step, and the frame counting it.
   defp next_output(entries, pipeline_id, step, frame) do
     key = "#{pipeline_id}/#{step.id}"
@@ -1670,8 +1672,6 @@ defmodule ReactiveProxy.Pipelines.Runner do
       nil -> {{:missing, ordinal}, frame}
     end
   end
-
-  defp recorded_output(_step, _context, frame), do: {:none, frame}
 
   defp with_recorded(step, {:entry, entry}), do: Map.put(step, :saved, entry)
   defp with_recorded(step, :none), do: step
