@@ -229,7 +229,9 @@ defmodule ReactiveProxy.Testing.PipelineTests do
   # A header stored as `[REDACTED]` is read by a step when another value in
   # its place changes what the run does (other than that header going
   # upstream as it came): those are flagged, for the author to replace with
-  # a test value or a `{{secret.NAME}}` reference (FR-015).
+  # a test value or a `{{secret.NAME}}` reference (FR-015). Headers only: a
+  # value redacted inside the URL's query or the body is not probed, as
+  # recordings redact credentials mostly in headers.
   defp redaction_flags(test, observed, pipelines, tenant_id) do
     for {name, @redacted} <- test.input.headers,
         probed = put_in(test, [:input, :headers, name], @probe),
@@ -489,8 +491,10 @@ defmodule ReactiveProxy.Testing.PipelineTests do
     end
   rescue
     error ->
+      name = if is_map(data), do: Map.get(data, "name")
+
       Logger.error(
-        "Import: test #{inspect(Map.get(data, "name"))} of pipeline #{pipeline.id} is malformed: " <>
+        "Import: test #{inspect(name)} of pipeline #{pipeline.id} is malformed: " <>
           Exception.message(error)
       )
 

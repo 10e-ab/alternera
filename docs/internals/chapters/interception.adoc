@@ -2410,7 +2410,8 @@ expectations; a run that does not pass refuses the save, saying why.
 Each request header recorded as `[REDACTED]` is run once more with
 another value in its place. When anything but that header itself
 changes, the header goes in `redaction_flags`, for the author to replace
-with a test value or a secret reference.
+with a test value or a secret reference. Only headers are probed: a value
+redacted in the URL's query or in the body is not flagged.
 
 An export (format 7) carries a pipeline's tests under `tests`, with a
 binary body as base64 and the owner's own call stubs pointed at
