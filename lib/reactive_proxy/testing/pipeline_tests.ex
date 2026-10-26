@@ -765,6 +765,13 @@ defmodule ReactiveProxy.Testing.PipelineTests do
   defp plain(nil), do: nil
   defp plain(term), do: term |> Jason.encode!() |> Jason.decode!()
 
+  # A stored outcome by its text: an unknown one reads as an error rather
+  # than becoming an atom.
+  @outcomes Map.new(
+              ~w(passed failed stopped_matching answered_by_another disabled error)a,
+              &{Atom.to_string(&1), &1}
+            )
+
   @doc """
   The latest stored result of each test of `pipeline_ids`, by test id:
   what a pipeline's badge shows (FR-040).
@@ -788,7 +795,7 @@ defmodule ReactiveProxy.Testing.PipelineTests do
         {Ecto.UUID.cast!(test_id),
          %{
            pipeline_id: Ecto.UUID.cast!(pipeline_id),
-           outcome: String.to_existing_atom(outcome),
+           outcome: Map.get(@outcomes, outcome, :error),
            id: Ecto.UUID.cast!(id),
            inserted_at: inserted_at,
            pipeline_version_id: version_id && Ecto.UUID.cast!(version_id)
