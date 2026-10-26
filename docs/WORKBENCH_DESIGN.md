@@ -263,6 +263,14 @@ editor) navigates the page behind and leaves the Workbench open.
   the frame drops its Escape and backdrop, so Escape closes the dialog
   only (`ReplayModal`'s `notify_close`).
 
+- **A tab opens where it was left:** switching back to a tab, or restoring
+  a minimised Workbench, scrolls its body and the areas inside it (an
+  editor's columns, a code editor) back to where they were.
+- **Editors start at the top line:** an editor's tab shows no frame title
+  (`Item.own_heading?/0`); the editor's own heading shares its line with
+  the floating Assistant and Close controls (`reactive_modal`'s
+  `float_header`), and the draft note sits in the heading.
+
 ## Known gaps
 
 - The assistant sidebar reads the page's assigns, so it does not know which

@@ -62,6 +62,13 @@ defmodule ReactiveProxyWeb.ReactiveCoreComponents do
     default: nil,
     doc: "accessible name for modals that render no visible title of their own"
 
+  attr :float_header, :boolean,
+    default: false,
+    doc:
+      "with no title, the assistant toggle and the close button float over the " <>
+        "body's top-right corner instead of taking a row of their own, so a body " <>
+        "with a heading of its own (the test and pipeline editors) starts at the top"
+
   attr :anchor, :string,
     default: nil,
     values: [nil, "center", "top"],
@@ -238,7 +245,7 @@ defmodule ReactiveProxyWeb.ReactiveCoreComponents do
                 {render_slot(@tab_bar)}
               </div>
               <div
-                :if={@has_title or @on_cancel}
+                :if={@has_title or (@on_cancel && !@float_header)}
                 class={[
                   "flex shrink-0 items-center gap-4 bg-white dark:bg-gray-800 px-4 pt-4 sm:px-6",
                   if(@has_title, do: "justify-between", else: "justify-end")
@@ -280,6 +287,26 @@ defmodule ReactiveProxyWeb.ReactiveCoreComponents do
                    in the panel's top-right corner. --%>
               <div :if={!(@has_title || @on_cancel)} class="absolute right-3 top-3 z-10">
                 <.modal_assistant_toggle id={@id} />
+              </div>
+              <%!-- `float_header`: the controls over the body's top-right
+                   corner, below a tab bar, above a sticky heading (z-20). --%>
+              <div
+                :if={@float_header && @on_cancel && !@has_title}
+                class="relative z-30 shrink-0"
+              >
+                <div class="absolute right-4 top-4 flex items-center gap-1 sm:right-6">
+                  <.modal_assistant_toggle id={@id} />
+                  <button
+                    id={"#{@id}-close-x"}
+                    type="button"
+                    phx-click={@on_cancel}
+                    phx-target={@on_cancel_target}
+                    class="-mr-2 shrink-0 rounded p-2 text-gray-500 hover:opacity-60 dark:text-gray-400"
+                    aria-label="Close"
+                  >
+                    <.icon name="hero-x-mark-solid" class="size-5" />
+                  </button>
+                </div>
               </div>
               <div
                 id={"#{@id}-body"}

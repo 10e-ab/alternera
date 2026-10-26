@@ -168,7 +168,9 @@ defmodule ReactiveProxyWeb.WorkbenchLive do
       <.reactive_modal
         :if={@selected && !@tabs.minimised?}
         id="workbench-modal"
-        title={heading(@selected)}
+        title={if(own_heading?(@selected), do: "", else: heading(@selected))}
+        aria_label={heading(@selected)}
+        float_header={own_heading?(@selected)}
         size="full"
         pin={@tabs.pinned?}
         on_cancel={if(@replay, do: nil, else: "close_selected")}
@@ -504,6 +506,10 @@ defmodule ReactiveProxyWeb.WorkbenchLive do
   # The frame's heading and the tab's tooltip (`Item.heading/1`, else the label).
   defp heading(%{type: module, state: state, title: title}),
     do: if(implements?(module, :heading, 1), do: module.heading(state), else: title)
+
+  # An item with a heading of its own (an editor): no frame title above it.
+  defp own_heading?(%{type: module}),
+    do: implements?(module, :own_heading?, 0) and module.own_heading?()
 
   defp item_closing?(%{type: module, state: state}),
     do: implements?(module, :closing?, 1) and module.closing?(state)

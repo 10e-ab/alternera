@@ -164,4 +164,35 @@ defmodule ReactiveProxyWeb.Components.ReactiveModalStackTest do
     # top (`data-modal-pin-top`).
     assert "sm:items-center" in row_class(doc)
   end
+
+  # `float_header`: a titleless modal's controls float over the body's
+  # corner instead of taking a heading row, so a body with its own heading
+  # (the test and pipeline editors) starts at the top.
+  test "float_header floats the close button instead of a heading row" do
+    assigns = %{}
+
+    render = fn modal -> modal |> rendered_to_string() |> LazyHTML.from_fragment() end
+
+    floating =
+      render.(~H"""
+      <.reactive_modal id="m" title="" aria_label="Editor" on_cancel="close" float_header>
+        <:body>
+          <p>Body</p>
+        </:body>
+      </.reactive_modal>
+      """)
+
+    row =
+      render.(~H"""
+      <.reactive_modal id="m" title="" aria_label="Editor" on_cancel="close">
+        <:body>
+          <p>Body</p>
+        </:body>
+      </.reactive_modal>
+      """)
+
+    assert present?(floating, "div.absolute #m-close-x")
+    refute present?(floating, "div.justify-end #m-close-x")
+    assert present?(row, "div.justify-end #m-close-x")
+  end
 end

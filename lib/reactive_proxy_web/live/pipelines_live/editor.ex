@@ -3638,15 +3638,17 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   def last_match_exchange_id(_last_match), do: nil
 
   # The editor heading: stays at the top of the modal body while it scrolls.
-  # The body has 1.5rem of top padding (`reactive_modal/1`) and a sticky
+  # The body has 1rem of top padding (`reactive_modal/1`) and a sticky
   # element stops below a scroll container's padding, so at `top-0` the
   # content scrolled past showed through that band above the heading. The
-  # heading therefore sticks 1.5rem higher (`-top-6`), starts there in the
-  # flow (`-mt-6`) and carries the padding itself (`pt-6`, h-12 of content).
-  # Its bottom edge turns amber while the Enabled switch is off.
+  # heading therefore sticks 1rem higher (`-top-4`), starts there in the
+  # flow (`-mt-4`) and carries the padding itself (`pt-4`, h-10 of content),
+  # on the line of the modal's controls, which float over its right end
+  # (`float_header`). Its bottom edge turns amber while the Enabled switch
+  # is off.
   defp heading_row_class,
     do:
-      "sticky -top-6 -mt-6 pt-6 h-[4.5rem] z-20 mb-2 flex items-center gap-3 bg-white dark:bg-gray-800 " <>
+      "sticky -top-4 -mt-4 pt-4 h-14 z-20 mb-2 pr-36 flex items-center gap-3 bg-white dark:bg-gray-800 " <>
         EnabledSwitch.heading_class()
 
   # What the editor shows of the editing session's other clients: built
@@ -3681,7 +3683,6 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
     <div id={"pipeline-editor-component-#{@id}"} class="contents">
       <div
         id="pipeline-editor"
-        class="mt-3"
         phx-hook="EditorColumns"
       >
         <Layout.editor_columns_style />
@@ -3714,14 +3715,85 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
               <.icon name="hero-clock" class="w-3.5 h-3.5 mr-1" /> History
             </button>
           <% end %>
+          <%!-- The draft's note, in the heading's line: empty (its
+             placeholder) until the draft has changes, so another client's
+             first change never moves anything; the discard question
+             replaces the note in place. The note and its placeholder sit in
+             one element: as two siblings of the columns, their swap (the
+             first change, a save) made morphdom move the columns, and a
+             moved element loses its scroll position. --%>
+          <div id="editing-draft-line" class="min-w-0 flex-1">
+            <p
+              :if={@editing_dirty and is_nil(@editing_diverged) and not @read_only}
+              id="editing-draft-note"
+              class="flex items-center gap-2 min-w-0 text-xs leading-4 text-gray-500 dark:text-gray-400"
+            >
+              <%= if @editing_discard_confirm do %>
+                <span
+                  id="editing-discard-question"
+                  class="min-w-0 truncate text-gray-800 dark:text-gray-200"
+                >
+                  Your unsaved changes will be lost for everyone in this draft.
+                </span>
+                <button
+                  type="button"
+                  id="editing-discard-confirm"
+                  phx-click="editing_discard"
+                  phx-target={@myself}
+                  class="shrink-0 leading-4 font-medium underline text-red-600 hover:text-red-700 dark:text-red-400 dark:hover:text-red-300"
+                >
+                  Yes, discard
+                </button>
+                <button
+                  type="button"
+                  id="editing-discard-cancel"
+                  phx-click="editing_discard_cancel"
+                  phx-target={@myself}
+                  class="shrink-0 leading-4 underline text-gray-600 hover:text-gray-800 dark:text-gray-300 dark:hover:text-gray-100"
+                >
+                  Cancel
+                </button>
+              <% else %>
+                <%!-- A pipeline never saved has no stored version to keep a
+                           draft against: Save creates it. --%>
+                <span :if={is_nil(@given_pipeline.id)} class="min-w-0 truncate">
+                  Not saved yet: Save creates the pipeline.
+                </span>
+                <span :if={not is_nil(@given_pipeline.id)} class="min-w-0 truncate">
+                  Unsaved changes are kept as a draft until you save or discard them.
+                </span>
+                <button
+                  type="button"
+                  id="editing-discard"
+                  phx-click="editing_discard_ask"
+                  phx-target={@myself}
+                  class="shrink-0 leading-4 underline text-gray-600 hover:text-red-600 dark:text-gray-300 dark:hover:text-red-400"
+                >
+                  Discard draft
+                </button>
+              <% end %>
+            </p>
+            <p
+              :if={
+                not is_nil(@editing) and not (@editing_dirty and is_nil(@editing_diverged)) and
+                  not @read_only
+              }
+              id="editing-draft-note-space"
+              aria-hidden="true"
+              class="invisible text-xs leading-4"
+            >
+              &nbsp;
+            </p>
+          </div>
           <%!-- Who else is here, in the sticky heading so it stays in view
              while the editor scrolls: one row of a fixed height, cut off
              rather than wrapped, so a join or a leave never moves anything.
-             Stops short of the modal's close button. --%>
+             The heading stops short of the modal's controls, which float
+             over its right end (`reactive_modal`'s `float_header`). --%>
           <div
             :if={@editing}
             id="editing-presence-row"
-            class="flex h-6 min-w-0 flex-1 items-center gap-2 overflow-hidden pr-10"
+            class="flex h-6 min-w-0 shrink items-center gap-2 overflow-hidden"
           >
             <EditingPresence.header clients={@editing_clients} me={@editing.client_id} hide_me />
           </div>
@@ -3855,73 +3927,6 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
             </button>
           </div>
         </.callout>
-
-        <%!-- The note's line is kept while the editor edits in a session,
-           empty until the draft has changes: another client's first
-           change must not push the editor down. --%>
-        <%!-- One 16px line in every state, the reserved space's height: the
-           discard question replaces the note in place. --%>
-        <p
-          :if={@editing_dirty and is_nil(@editing_diverged) and not @read_only}
-          id="editing-draft-note"
-          class="flex items-center gap-2 min-w-0 text-xs leading-4 mb-2 text-gray-500 dark:text-gray-400"
-        >
-          <%= if @editing_discard_confirm do %>
-            <span
-              id="editing-discard-question"
-              class="min-w-0 truncate text-gray-800 dark:text-gray-200"
-            >
-              Your unsaved changes will be lost for everyone in this draft.
-            </span>
-            <button
-              type="button"
-              id="editing-discard-confirm"
-              phx-click="editing_discard"
-              phx-target={@myself}
-              class="shrink-0 leading-4 font-medium underline text-red-600 hover:text-red-700 dark:text-red-400 dark:hover:text-red-300"
-            >
-              Yes, discard
-            </button>
-            <button
-              type="button"
-              id="editing-discard-cancel"
-              phx-click="editing_discard_cancel"
-              phx-target={@myself}
-              class="shrink-0 leading-4 underline text-gray-600 hover:text-gray-800 dark:text-gray-300 dark:hover:text-gray-100"
-            >
-              Cancel
-            </button>
-          <% else %>
-            <%!-- A pipeline never saved has no stored version to keep a
-               draft against: Save creates it. --%>
-            <span :if={is_nil(@given_pipeline.id)} class="min-w-0 truncate">
-              Not saved yet: Save creates the pipeline.
-            </span>
-            <span :if={not is_nil(@given_pipeline.id)} class="min-w-0 truncate">
-              Unsaved changes are kept as a draft until you save or discard them.
-            </span>
-            <button
-              type="button"
-              id="editing-discard"
-              phx-click="editing_discard_ask"
-              phx-target={@myself}
-              class="shrink-0 leading-4 underline text-gray-600 hover:text-red-600 dark:text-gray-300 dark:hover:text-red-400"
-            >
-              Discard draft
-            </button>
-          <% end %>
-        </p>
-        <p
-          :if={
-            not is_nil(@editing) and not (@editing_dirty and is_nil(@editing_diverged)) and
-              not @read_only
-          }
-          id="editing-draft-note-space"
-          aria-hidden="true"
-          class="invisible text-xs mb-2"
-        >
-          &nbsp;
-        </p>
 
         <StepFields.variable_warnings warnings={@variable_warnings} />
 

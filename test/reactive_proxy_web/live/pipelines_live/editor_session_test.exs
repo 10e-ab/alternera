@@ -127,7 +127,10 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorSessionTest do
 
     {:ok, again, _html} = live(conn, "/pipelines/#{ctx.pipeline.id}/edit")
     assert has_element?(again, "#pipeline-step-before-1-id")
-    assert has_element?(again, "#editing-draft-note")
+    # Inside one stable element with its placeholder: as siblings of the
+    # columns, their swap made morphdom move the columns, which lost their
+    # scroll position.
+    assert has_element?(again, "#editing-draft-line > #editing-draft-note")
     # Nothing was saved.
     assert length(stored(ctx.tenant, ctx.pipeline).before) == 1
   end
@@ -467,7 +470,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorSessionTest do
 
     refute draft(ctx.tenant, ctx.pipeline).dirty
     refute has_element?(view, "#editing-draft-note")
-    assert has_element?(view, "#editing-draft-note-space")
+    assert has_element?(view, "#editing-draft-line > #editing-draft-note-space")
     assert view |> element("#pipeline_name") |> render() =~ ctx.pipeline.name
     assert stored(ctx.tenant, ctx.pipeline).name == ctx.pipeline.name
   end
