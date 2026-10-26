@@ -67,7 +67,8 @@ defmodule ReactiveProxy.Pipelines.StepOutcomes do
   @doc """
   Records the stop a later phase left (`Pipelines.Runner.stop/1`): an
   answer as `answered_by` (a mock's that replaced a pipeline's as
-  `%{test_id}`, with the replaced answer as `replaced_answer_of`), an uncaught error as `error` (with its `cause`,
+  `%{test_id}`, with the replaced answer as `replaced_answer_of`), an
+  uncaught error as `error` (with its `cause`,
   `Runner.Error.summary/1`; and the execution unsuccessful), the pipeline
   whose On error answered as `handled_by` (nil when none did) and every
   pipeline whose On error ran as `handlers`, in order. A nil stop changes
