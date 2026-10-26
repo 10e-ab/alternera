@@ -506,7 +506,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   # pipeline one: they check it themselves.
   @read_only_events ~w(toggle_history run_preview set_preview_source refresh_last_match
     toggle_tests tests_run_all tests_run tests_accept tests_delete save_pipeline_test
-    tests_run_saved tests_toggle_history tests_show_version
+    tests_run_saved tests_toggle_history tests_show_version tests_toggle_auto
     preview_sampling
     preview_full_body preview_inputs_change preview_inputs_reset preview_context_add
     preview_context_remove editing_focus editing_blur
@@ -635,6 +635,10 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
     {:ok, assign(socket, :editing_notes, notes)}
   end
 
+  # Auto-test's debounced run (`TestsPanel.draft_changed/1`).
+  def update(%{tests_auto_due: token}, socket),
+    do: {:ok, TestsPanel.auto_due(socket, token)}
+
   # A step editor's change (`notify_step_settings_changed/2`). A key the
   # tree no longer has (the step was removed in between) changes nothing.
   def update(%{step_settings_changed: {key, settings}}, socket) do
@@ -651,7 +655,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
             Map.put(step, :settings, Draft.strip_direction(step.plugin, settings))
           end)
 
-        {:ok, socket |> put_sections(sections) |> sync_session() |> refresh_preview()}
+        {:ok, socket |> put_sections(sections) |> sync_session() |> draft_changed()}
 
       true ->
         Logger.warning("PipelinesLive.Editor ignored a change to step #{key}: no such step")
@@ -684,7 +688,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
                 |> Map.put(:generated, starter.source)
               end)
 
-            {:ok, socket |> put_sections(sections) |> sync_session() |> refresh_preview()}
+            {:ok, socket |> put_sections(sections) |> sync_session() |> draft_changed()}
 
           {:none, why} ->
             Logger.info("PipelinesLive.Editor: no Script starter for step #{key}: #{why}")
@@ -1541,10 +1545,10 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
         )
         |> EditingFeedback.after_ops(entries, doc, editing.doc)
         |> note_inside(entries, before)
-        |> refresh_preview()
+        |> draft_changed()
 
       true ->
-        socket |> resync() |> refresh_preview()
+        socket |> resync() |> draft_changed()
     end
   end
 
@@ -1563,7 +1567,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
       EditorSync.field_values(before, snapshot.document, changed) ++
         condition_values(socket, before, snapshot.document, changed)
     )
-    |> refresh_preview()
+    |> draft_changed()
   end
 
   defp on_session_message(socket, {:diverged, info}),
@@ -2292,12 +2296,17 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   # the way it always has, then the change goes to the editing session
   # (`sync_session/1`). Save syncs and commits itself.
   @impl true
+  # An event that may change the draft also tells auto-test
+  # (`TestsPanel.draft_changed/1`); a read-only editor's events change
+  # nothing.
   def handle_event(event, params, socket) do
     {:noreply, socket} = editor_event(event, params, socket)
 
-    if event in @unsynced_events,
-      do: {:noreply, socket},
-      else: {:noreply, sync_session(socket)}
+    cond do
+      event in @unsynced_events -> {:noreply, socket}
+      socket.assigns.read_only -> {:noreply, socket}
+      true -> {:noreply, socket |> sync_session() |> TestsPanel.draft_changed()}
+    end
   end
 
   # A read-only editor (the member may not write pipelines) renders its fields
@@ -2353,6 +2362,11 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
 
   @doc "The pipeline as a log line names it: its id, or \"(new)\"."
   def pipeline_label(socket), do: "pipeline #{socket.assigns.pipeline.id || "(new)"}"
+
+  # A change to the draft outside an event (`handle_event/3` tells
+  # auto-test itself): a step editor's change, another client's
+  # operations. The preview runs again, and auto-test is told.
+  defp draft_changed(socket), do: socket |> refresh_preview() |> TestsPanel.draft_changed()
 
   @doc """
   Re-runs the preview against the editor's current state, saved or not:
@@ -3477,6 +3491,15 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
               :if={@pipeline.id}
               dom_prefix={@dom_prefix}
               open={@show_tests}
+              status={
+                TestsPanel.auto_status(%{
+                  tests_auto: @tests_auto,
+                  tests_running: @tests_running,
+                  tests_auto_pending: @tests_auto_pending,
+                  tests_list: @tests_list,
+                  tests_results: @tests_results
+                })
+              }
               target={@myself}
             />
           </:tools>
@@ -3717,6 +3740,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
           timezone={(@current_user && @current_user.timezone) || "UTC"}
           can_write={@can_create_test}
           masked={@tests_values_masked}
+          auto={@tests_auto}
           target={@myself}
         />
 

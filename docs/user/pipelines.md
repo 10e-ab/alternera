@@ -5051,6 +5051,16 @@ Each test shows its outcome in words:
 
 A pass is blue and a failure orange, and each pill also says its outcome.
 
+### Auto-test
+
+The **Auto-test** switch in the panel's heading runs every enabled test
+on the draft again after each change, half a second after the last one,
+so a run waits while you type. Turning it on runs them at once. While it
+is on, the **Tests** button in the editor's heading carries a badge, even
+with the panel closed: the number of passing tests with a tick, the
+number failing, or **running…**. Like **Run all**, auto-test tests the
+draft and stores nothing. The switch is off whenever the editor opens.
+
 ### Accept new result
 
 When a test fails because the pipeline was changed on purpose, **Accept

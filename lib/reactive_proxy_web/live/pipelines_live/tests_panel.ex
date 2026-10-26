@@ -38,6 +38,18 @@ defmodule ReactiveProxyWeb.PipelinesLive.TestsPanel do
   (`tests_show_version`, which hands the version to
   `Components.VersionHistory` as `focus_version`).
 
+  **Auto-test** (FR-032), a switch in the panel's heading, per editor
+  session and off at first: while it is on, every change to the draft
+  (`draft_changed/1`, which the editor calls at its change points) runs
+  all the enabled tests against the draft
+  `:pipeline_autotest_debounce_ms` (500) after the last change, through
+  `send_update_after/3` and a token: a newer change supersedes a run
+  still waiting, and a run in flight is superseded by the generation
+  counter, never queued. Turning it on runs the tests at once. Its
+  results are draft results, never stored (FR-037). While it is on, the
+  Tests toggle in the editor's heading carries a badge: the passing count,
+  the failing count, or running.
+
   The editor delegates `events/0` here (`handle_event/3`) and the
   `:tests` async result (`handle_async/3`). The panel's events are let
   through in a read-only editor: running reads only, and saving, accepting
@@ -51,9 +63,10 @@ defmodule ReactiveProxyWeb.PipelinesLive.TestsPanel do
 
   require Logger
 
-  import Phoenix.LiveView, only: [start_async: 3]
+  import Phoenix.LiveView, only: [start_async: 3, send_update_after: 3]
   import ReactiveProxyWeb.Components.Callout, only: [callout: 1]
   import ReactiveProxyWeb.Components.Disclosure, only: [disclosure_chevron: 1]
+  import ReactiveProxyWeb.Components.EnabledSwitch, only: [switch_button: 1]
   import ReactiveProxyWeb.Components.HelpLink, only: [help_link: 1]
   import ReactiveProxyWeb.Components.Icon, only: [icon: 1]
 
@@ -73,7 +86,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.TestsPanel do
   alias ReactiveProxyWeb.TestWriteAccess
 
   @events ~w(toggle_tests tests_run_all tests_run tests_accept tests_delete save_pipeline_test
-    tests_run_saved tests_toggle_history tests_show_version)
+    tests_run_saved tests_toggle_history tests_show_version tests_toggle_auto)
 
   @doc "The editor events this panel handles."
   def events, do: @events
@@ -86,6 +99,9 @@ defmodule ReactiveProxyWeb.PipelinesLive.TestsPanel do
     |> assign_new(:tests_results, fn -> %{} end)
     |> assign_new(:tests_running, fn -> nil end)
     |> assign_new(:tests_generation, fn -> 0 end)
+    |> assign_new(:tests_auto, fn -> false end)
+    |> assign_new(:tests_auto_token, fn -> 0 end)
+    |> assign_new(:tests_auto_pending, fn -> false end)
     |> assign_new(:tests_saved, fn -> %{} end)
     |> assign_new(:tests_saving, fn -> false end)
     |> assign_new(:tests_history_open, fn -> MapSet.new() end)
@@ -111,10 +127,16 @@ defmodule ReactiveProxyWeb.PipelinesLive.TestsPanel do
     {:noreply, if(socket.assigns.show_tests, do: load(socket), else: socket)}
   end
 
-  def handle_event("tests_run_all", _params, socket) do
-    socket = load(socket)
-    tests = Enum.filter(socket.assigns.tests_list || [], &(&1.enabled != false))
-    {:noreply, run(socket, tests, :all)}
+  def handle_event("tests_run_all", _params, socket), do: {:noreply, run_all(socket, :manual)}
+
+  # Auto-test on runs the tests at once, so the badge never shows a
+  # result from before the switch; off drops a run still waiting.
+  def handle_event("tests_toggle_auto", _params, socket) do
+    if socket.assigns.tests_auto do
+      {:noreply, assign(socket, tests_auto: false, tests_auto_pending: false)}
+    else
+      {:noreply, socket |> assign(:tests_auto, true) |> run_all(:auto)}
+    end
   end
 
   def handle_event("tests_run", %{"id" => id}, socket) do
@@ -435,14 +457,57 @@ defmodule ReactiveProxyWeb.PipelinesLive.TestsPanel do
     |> Ash.read(authorize?: false)
   end
 
+  # ── auto-test ──────────────────────────────────────────────────────────
+
+  @doc """
+  A change to the draft, at one of the editor's change points: with
+  auto-test on, schedules a run of all the enabled tests after the
+  debounce (`:pipeline_autotest_debounce_ms`, 500 ms). A newer change
+  takes a new token, so the earlier scheduled run finds itself stale in
+  `auto_due/2` and does nothing.
+  """
+  def draft_changed(%{assigns: %{tests_auto: true}} = socket) do
+    token = socket.assigns.tests_auto_token + 1
+    send_update_after(socket.assigns.myself, %{tests_auto_due: token}, debounce_ms())
+    assign(socket, tests_auto_token: token, tests_auto_pending: true)
+  end
+
+  def draft_changed(socket), do: socket
+
+  @doc "The debounced run `draft_changed/1` scheduled, if no change came after it."
+  def auto_due(socket, token) do
+    if socket.assigns.tests_auto and token == socket.assigns.tests_auto_token do
+      socket |> assign(:tests_auto_pending, false) |> run_all(:auto)
+    else
+      socket
+    end
+  end
+
+  defp debounce_ms, do: Application.get_env(:reactive_proxy, :pipeline_autotest_debounce_ms, 500)
+
   # ── running ────────────────────────────────────────────────────────────
 
-  defp run(socket, [], _what), do: socket
+  defp run_all(socket, trigger) do
+    socket = load(socket)
+    tests = Enum.filter(socket.assigns.tests_list || [], &(&1.enabled != false))
+    run(socket, tests, :all, trigger)
+  end
 
-  defp run(socket, tests, what) do
+  defp run(socket, tests, what, trigger \\ :manual)
+
+  defp run(socket, [], _what, _trigger), do: socket
+
+  defp run(socket, tests, what, trigger) do
     tenant_id = socket.assigns.tenant_id
     draft = draft_pipeline(socket)
     generation = socket.assigns.tests_generation + 1
+
+    # A draft run starting: `trigger` is :auto for auto-test, else :manual.
+    :telemetry.execute(
+      [:reactive_proxy, :pipeline_tests, :draft_run],
+      %{tests: length(tests)},
+      %{pipeline_id: socket.assigns.pipeline.id, trigger: trigger}
+    )
 
     socket
     |> assign(tests_running: what, tests_generation: generation)
@@ -546,8 +611,13 @@ defmodule ReactiveProxyWeb.PipelinesLive.TestsPanel do
 
   # ── rendering ──────────────────────────────────────────────────────────
 
-  @doc "The Tests toggle in the editor's heading, beside History."
+  @doc """
+  The Tests toggle in the editor's heading, beside History. With
+  auto-test on it carries the badge `auto_status/1` describes, in words
+  (a passing count says "passing" to a screen reader).
+  """
   attr :open, :boolean, required: true
+  attr :status, :any, default: nil, doc: "`auto_status/1`, nil without a badge"
   attr :target, :any, required: true
   attr :dom_prefix, :string, default: "", doc: "put before every DOM id here"
 
@@ -567,8 +637,93 @@ defmodule ReactiveProxyWeb.PipelinesLive.TestsPanel do
       ]}
     >
       <.icon name="hero-check-badge" class="w-3.5 h-3.5 mr-1" /> Tests
+      <.auto_badge :if={@status} status={@status} />
     </button>
     """
+  end
+
+  attr :status, :any, required: true
+
+  defp auto_badge(%{status: :running} = assigns) do
+    ~H"""
+    <span
+      id={@dom_prefix <> "pipeline-tests-auto-badge"}
+      data-status="running"
+      class="rp-pill rp-pill-gray ml-1.5 inline-flex items-center"
+    >
+      <.icon name="hero-arrow-path" class="w-3 h-3 mr-0.5 animate-spin" /> running…
+    </span>
+    """
+  end
+
+  defp auto_badge(%{status: {:passing, count}} = assigns) do
+    assigns = assign(assigns, :count, count)
+
+    ~H"""
+    <span
+      id={@dom_prefix <> "pipeline-tests-auto-badge"}
+      data-status="passing"
+      class={["rp-pill ml-1.5", StatusColours.status_pill(:passed)]}
+    >
+      {@count} <span aria-hidden="true">✓</span><span class="sr-only">passing</span>
+    </span>
+    """
+  end
+
+  defp auto_badge(%{status: {:failing, count}} = assigns) do
+    assigns = assign(assigns, :count, count)
+
+    ~H"""
+    <span
+      id={@dom_prefix <> "pipeline-tests-auto-badge"}
+      data-status="failing"
+      class={["rp-pill ml-1.5", StatusColours.status_pill(:failed)]}
+    >
+      {@count} failing
+    </span>
+    """
+  end
+
+  defp auto_badge(%{status: :not_run} = assigns) do
+    ~H"""
+    <span
+      id={@dom_prefix <> "pipeline-tests-auto-badge"}
+      data-status="not_run"
+      class="rp-pill rp-pill-gray ml-1.5"
+    >
+      not run
+    </span>
+    """
+  end
+
+  @doc """
+  The Tests toggle's badge from the editor's assigns: nil with auto-test
+  off or no enabled tests, `:running` while a run waits or runs,
+  `{:failing, n}` when any enabled test's draft result is not a pass
+  (a disabled pipeline's aside), `{:passing, n}`, or `:not_run`.
+  """
+  def auto_status(%{tests_auto: false}), do: nil
+
+  def auto_status(%{tests_running: running, tests_auto_pending: pending})
+      when running != nil or pending,
+      do: :running
+
+  def auto_status(%{tests_list: tests, tests_results: results}) do
+    outcomes =
+      for test <- tests || [],
+          test.enabled != false,
+          result = results[test.id],
+          do: result.outcome
+
+    failing = Enum.count(outcomes, &(&1 not in [:passed, :disabled]))
+    passing = Enum.count(outcomes, &(&1 == :passed))
+
+    cond do
+      Enum.all?(tests || [], &(&1.enabled == false)) -> nil
+      failing > 0 -> {:failing, failing}
+      passing > 0 -> {:passing, passing}
+      true -> :not_run
+    end
   end
 
   @doc "The panel, under the editor's columns."
@@ -584,6 +739,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.TestsPanel do
   attr :timezone, :string, default: "UTC"
   attr :can_write, :boolean, default: false
   attr :masked, :boolean, default: true
+  attr :auto, :boolean, default: false, doc: "auto-test is on"
   attr :target, :any, required: true
   attr :dom_prefix, :string, default: "", doc: "put before every DOM id here"
 
@@ -601,6 +757,22 @@ defmodule ReactiveProxyWeb.PipelinesLive.TestsPanel do
           Tests <.help_link topic={:pipeline_tests} />
         </h4>
         <div class="flex items-center gap-2">
+          <div class="flex items-center gap-1.5 mr-1">
+            <.switch_button
+              id={@dom_prefix <> "pipeline-tests-auto"}
+              checked={@auto}
+              phx-click="tests_toggle_auto"
+              phx-target={@target}
+              aria-label="Auto-test"
+              title="Run the tests on every change to the draft"
+            />
+            <label
+              for="pipeline-tests-auto"
+              class="text-xs font-medium text-gray-700 dark:text-gray-200 cursor-pointer"
+            >
+              Auto-test
+            </label>
+          </div>
           <span
             :if={@running}
             id={@dom_prefix <> "pipeline-tests-running"}
@@ -641,6 +813,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.TestsPanel do
         test the pipeline as it stands in the editor, saved or not, on each test's recorded request and answers; the draft's results are not stored.
         <strong>Run and save</strong>
         tests the pipeline as saved and stores the results, as the Pipelines page does. Nothing is sent either way.
+        <strong>Auto-test</strong>
+        runs all the tests on the draft after every change, unstored.
       </p>
       <p
         :if={@summary}
