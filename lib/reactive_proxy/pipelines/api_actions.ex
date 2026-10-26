@@ -1028,7 +1028,10 @@ defmodule ReactiveProxy.Pipelines.ApiActions do
     end
   end
 
-  defp execution(pipeline_id, exchange_id, actor, tenant_id) do
+  @doc false
+  # The execution `pipeline_id` recorded for `exchange_id`: `{:ok, execution}`,
+  # `:none` or `:error` (logged). Also read by `Testing.PipelineTestFromExchange`.
+  def execution(pipeline_id, exchange_id, actor, tenant_id) do
     # `pipeline_executions` is partitioned: `RequireTimeRange` refuses a read
     # it cannot prune. An execution is written at or after its exchange, so
     # the exchange's own id is the floor.
@@ -1058,7 +1061,8 @@ defmodule ReactiveProxy.Pipelines.ApiActions do
   # The exchange id of the last call a recorded step entry made: its own
   # summary's, else a phase entry's (`response`, `request_body`,
   # `response_body`, `body.request`, `body.response`).
-  defp last_call_id(step) do
+  @doc false
+  def last_call_id(step) do
     [
       step,
       detail(step, :response),

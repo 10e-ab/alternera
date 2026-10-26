@@ -2370,6 +2370,54 @@ Everything the result holds is unstamped, so secrets stay references.
 pipeline's `failure_log_level`, and its step-error telemetry carries
 `test_run: true`.
 
+*The records.* A saved test is a `Testing.PipelineTest`:
+
+* name, labels, enabled;
+* the input, as `%{"method", "url", "headers", "body"}`;
+* the expectations, the ignore rules, the store seed and the redaction
+  flags.
+
+Its stubs are `Testing.PipelineTestStub` rows, one for the upstream
+(`kind: :upstream`) and one per call (`kind: :call`, with the pipeline,
+step and `ordinal`). They are kept out of `Testing.Test` on purpose:
+`TestMatcher` reads every Test type except probes into live matching,
+and no live read path touches the stubs' table. A stub keeps a recorded
+exchange's request and response column names, so
+`ApiActions.output_from_call/5` replays it, and the staleness code can
+diff it as it diffs a mock. Bodies are copied into the stub, never
+referenced, since an exchange's body file follows the exchange's
+retention. Foreign keys delete a pipeline's tests, and a test's stubs,
+with it. Writing one takes `tenant_admin` or `test_admin`, as for a mock.
+
+*Saving from an exchange.* `Testing.PipelineTestFromExchange.build/4`
+reads three things:
+
+* the input, from `OriginalRequest` or the recorded head, without the
+  headers that instruct the proxy to create a test;
+* the upstream stub, made only when the exchange reached the upstream.
+  It holds the request as sent (`forwarded_url`, `forwarded_host`) and
+  the answer before any response step (`OriginalResponse`, its `status`
+  included, and the response body columns);
+* the call stubs, from each applied pipeline's execution
+  (`summary.steps`, each run's last call, a Call step's callee under its
+  own id) and the child exchanges.
+
+It refuses an exchange that did not complete, a status that is not
+final, a body recorded only in part, and an owner that is not among
+`applied_pipeline_ids`. `Testing.PipelineTests.save/5` runs the test once
+on the saved pipelines and stores `Compare.snapshot/1` of that run as the
+expectations; a run that does not pass refuses the save, saying why.
+Each request header recorded as `[REDACTED]` is run once more with
+another value in its place. When anything but that header itself
+changes, the header goes in `redaction_flags`, for the author to replace
+with a test value or a secret reference.
+
+An export (format 7) carries a pipeline's tests under `tests`, with a
+binary body as base64 and the owner's own call stubs pointed at
+`"owner"`. An import replaces the written pipeline's tests with the
+document's, and a document without the key leaves them alone
+(`PipelineTests.export_tests/2`, `import_tests/4`).
+
 [[the-exchange]]
 ==== The exchange
 

@@ -13,6 +13,7 @@ defmodule ReactiveProxy.ExportImport.Exporter do
   alias ReactiveProxy.ExportImport.Format
   alias ReactiveProxy.ExportImport.OrderedMap
   alias ReactiveProxy.Pipelines
+  alias ReactiveProxy.Testing.PipelineTests
 
   @inline_threshold 64 * 1024
 
@@ -128,7 +129,19 @@ defmodule ReactiveProxy.ExportImport.Exporter do
       "labels" => export_map(rule.labels)
     }
     |> Map.merge(declarations(rule))
+    |> with_tests(rule)
   end
+
+  # The pipeline's tests (spec 067, format 7), only when it has any, so a
+  # pipeline without tests exports as before.
+  defp with_tests(exported, %{id: id, tenant_id: tenant_id}) when not is_nil(id) do
+    case PipelineTests.export_tests(id, tenant_id) do
+      [] -> exported
+      tests -> Map.put(exported, "tests", tests)
+    end
+  end
+
+  defp with_tests(exported, _rule), do: exported
 
   # What the pipeline declares (spec 059): its parameters, call and
   # wrapper ones, and the context it owns (spec 063).

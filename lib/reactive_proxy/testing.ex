@@ -21,5 +21,7 @@ defmodule ReactiveProxy.Testing do
     resource ReactiveProxy.Testing.AuthProfile
     resource ReactiveProxy.Testing.TestCompilationStatus
     resource ReactiveProxy.Testing.CompiledTestModule
+    resource ReactiveProxy.Testing.PipelineTest
+    resource ReactiveProxy.Testing.PipelineTestStub
   end
 end

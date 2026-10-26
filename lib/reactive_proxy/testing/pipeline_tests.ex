@@ -1,0 +1,426 @@
+defmodule ReactiveProxy.Testing.PipelineTests do
+  @moduledoc """
+  Saving and running pipeline tests (spec 067): the glue between the
+  records (`Testing.PipelineTest`, `PipelineTestStub`), what they are made
+  from (`Testing.PipelineTestFromExchange`) and the runner
+  (`Pipelines.TestRun`).
+
+    * `save_from_exchange/5` builds a test from a recorded exchange, runs
+      it once on the saved pipelines and keeps that run's result as the
+      expectations (FR-014): never the live recording's, so a value the
+      recording redacted cannot fail the test the moment it is saved.
+      An input value stored as `[REDACTED]` that changes what the run
+      does is flagged (`redaction_flags`, FR-015).
+    * `run/3` runs a stored test against the tenant's saved pipelines, or
+      against `:pipelines` given (the editor's, its draft in place).
+    * `accept_result/3` makes a run's result the test's expectations.
+  """
+
+  require Logger
+
+  alias ReactiveProxy.Pipelines.Pipeline
+  alias ReactiveProxy.Pipelines.Preview
+  alias ReactiveProxy.Pipelines.TestRun
+  alias ReactiveProxy.Pipelines.TestRun.Compare
+  alias ReactiveProxy.Testing.PipelineTest
+  alias ReactiveProxy.Testing.PipelineTestFromExchange
+  alias ReactiveProxy.Testing.TestExecutor
+
+  @redacted "[REDACTED]"
+  @probe "[REDACTED:probe]"
+
+  @doc """
+  Saves a test owned by `owner_id` from the exchange `exchange_id`:
+  `{:ok, test}` (stubs loaded) or `{:error, message}`. Refused, saying
+  why, when the exchange cannot make a test (`PipelineTestFromExchange`)
+  or its run on the saved pipelines does not complete with the owner
+  taking part.
+  """
+  @spec save_from_exchange(String.t(), String.t(), term(), String.t(), keyword()) ::
+          {:ok, PipelineTest.t()} | {:error, String.t()}
+  def save_from_exchange(exchange_id, owner_id, actor, tenant_id, opts \\ []) do
+    with {:ok, exchange} <- load_exchange(exchange_id, actor, tenant_id),
+         {:ok, params} <- PipelineTestFromExchange.build(exchange, owner_id, actor, tenant_id) do
+      save(params, owner_id, actor, tenant_id, opts)
+    end
+  end
+
+  @doc """
+  Saves a test from built `params` (`PipelineTestFromExchange.build/4`'s):
+  the snapshot run, the redaction flags, the record. Capture saves through
+  it too. Options: `:name`, `:labels`, `:capture_test_id`.
+  """
+  @spec save(map(), String.t(), term(), String.t(), keyword()) ::
+          {:ok, PipelineTest.t()} | {:error, String.t()}
+  def save(params, owner_id, actor, tenant_id, opts \\ []) do
+    pipelines = tenant_pipelines(tenant_id)
+    test = run_input(params, owner_id)
+
+    with {:ok, observed} <- snapshot_run(test, pipelines, tenant_id) do
+      attrs = %{
+        pipeline_id: owner_id,
+        name: Keyword.get(opts, :name) || params.name,
+        labels: Keyword.get(opts, :labels) || %{},
+        capture_test_id: Keyword.get(opts, :capture_test_id),
+        input: params.input,
+        input_digest: params.input_digest,
+        source_exchange_id: params.source_exchange_id,
+        expectations: Compare.snapshot(observed),
+        redaction_flags: redaction_flags(test, observed, pipelines, tenant_id),
+        stubs: Enum.map(params.stubs, &plain_stub/1)
+      }
+
+      case PipelineTest.create(attrs, actor: actor, tenant: tenant_id, load: [:stubs]) do
+        {:ok, created} ->
+          {:ok, created}
+
+        {:error, error} ->
+          Logger.error(
+            "Pipeline test: could not save a test of pipeline #{owner_id} in tenant " <>
+              "#{tenant_id}: #{inspect(error)}"
+          )
+
+          {:error,
+           "The test could not be saved: #{Exception.message(Ash.Error.to_error_class(error))}"}
+      end
+    end
+  end
+
+  @doc """
+  Runs a stored test (its stubs loaded). Options: `:pipelines` (stored
+  form; default the tenant's saved ones), and `TestRun.run/3`'s.
+  """
+  @spec run(PipelineTest.t(), String.t(), keyword()) :: TestRun.result()
+  def run(%PipelineTest{} = test, tenant_id, opts \\ []) do
+    {pipelines, opts} = Keyword.pop_lazy(opts, :pipelines, fn -> tenant_pipelines(tenant_id) end)
+
+    test
+    |> test_input(tenant_id)
+    |> TestRun.run(pipelines, Keyword.put(opts, :tenant_id, tenant_id))
+  end
+
+  @doc "Accept new result: `result`'s snapshot becomes `test`'s expectations."
+  @spec accept_result(PipelineTest.t(), TestRun.result(), keyword()) ::
+          {:ok, PipelineTest.t()} | {:error, term()}
+  def accept_result(%PipelineTest{} = test, %{observed: %{} = observed}, opts) do
+    case PipelineTest.accept_result(test, Compare.snapshot(observed), opts) do
+      {:ok, updated} ->
+        {:ok, updated}
+
+      {:error, error} ->
+        Logger.error(
+          "Pipeline test #{test.id}: could not accept the new result: #{inspect(error)}"
+        )
+
+        {:error, error}
+    end
+  end
+
+  def accept_result(%PipelineTest{id: id}, _result, _opts) do
+    Logger.warning("Pipeline test #{id}: a result with nothing observed cannot be accepted")
+    {:error, :nothing_observed}
+  end
+
+  @doc """
+  The tenant's pipelines in stored form, disabled ones included, as a
+  test run takes them.
+  """
+  @spec tenant_pipelines(String.t()) :: [map()]
+  def tenant_pipelines(tenant_id) do
+    case Ash.read(Pipeline, tenant: tenant_id, authorize?: false) do
+      {:ok, pipelines} ->
+        Enum.map(pipelines, &stored_form/1)
+
+      {:error, error} ->
+        Logger.error(
+          "Pipeline tests: could not read the pipelines of #{tenant_id}: #{inspect(error)}"
+        )
+
+        []
+    end
+  end
+
+  @doc "A pipeline record as a test run takes it."
+  @spec stored_form(Pipeline.t() | map()) :: map()
+  def stored_form(%Pipeline{} = pipeline),
+    do:
+      pipeline
+      |> Map.from_struct()
+      |> Map.drop([:__meta__, :__metadata__, :__lateral_join_source__])
+
+  def stored_form(%{} = pipeline), do: pipeline
+
+  @doc "A stored test as `TestRun.run/3` takes it."
+  @spec test_input(PipelineTest.t(), String.t()) :: map()
+  def test_input(%PipelineTest{} = test, tenant_id) do
+    stubs = List.wrap(test.stubs)
+
+    %{
+      owner_id: to_string(test.pipeline_id),
+      input: atom_input(test.input),
+      upstream: Enum.find(stubs, &(&1.kind == :upstream)),
+      calls:
+        stubs
+        |> Enum.filter(&(&1.kind == :call))
+        |> Enum.map(&Map.update!(Map.from_struct(&1), :pipeline_id, fn id -> to_string(id) end)),
+      seed: Enum.map(test.store_seed || [], &seed_entry/1),
+      expectations: test.expectations,
+      ignore_fields: ignore_fields(test, tenant_id)
+    }
+  end
+
+  # -- saving --------------------------------------------------------------
+
+  defp load_exchange(exchange_id, actor, tenant_id) do
+    case Preview.load_exchange(exchange_id, actor, tenant_id) do
+      {:ok, exchange} -> {:ok, exchange}
+      :gone -> {:error, "The exchange is no longer stored"}
+      :error -> {:error, "The exchange could not be read"}
+    end
+  end
+
+  defp run_input(params, owner_id) do
+    stubs = params.stubs
+
+    %{
+      owner_id: to_string(owner_id),
+      input: atom_input(params.input),
+      upstream: Enum.find(stubs, &(&1.kind == :upstream)),
+      calls: Enum.filter(stubs, &(&1.kind == :call)),
+      seed: []
+    }
+  end
+
+  # The run on the saved pipelines: its observations, or why it cannot be
+  # a snapshot.
+  defp snapshot_run(test, pipelines, tenant_id) do
+    result = TestRun.run(test, pipelines, tenant_id: tenant_id)
+
+    case result do
+      %{outcome: :passed, observed: %{} = observed} ->
+        {:ok, observed}
+
+      %{outcome: :stopped_matching} ->
+        {:error, "The pipeline no longer applies to this request, so there is nothing to test"}
+
+      %{outcome: :answered_by_another, detail: detail} ->
+        {:error,
+         "Pipeline #{detail.pipeline_name || detail.pipeline_id} now answers this request " <>
+           "before the test's pipeline"}
+
+      %{outcome: :disabled} ->
+        {:error, "The pipeline is disabled"}
+
+      %{outcome: :error, detail: detail} ->
+        {:error, "The test could not run on the saved pipelines: #{describe(detail)}"}
+    end
+  end
+
+  defp describe(%{reason: :no_stub_for_call, step_id: step}),
+    do: "step #{step} made a call the recording has no answer for"
+
+  defp describe(%{reason: :no_stub_for_upstream}),
+    do: "the request reaches the upstream, and the recording has no answer from it"
+
+  defp describe(%{message: message}), do: message
+  defp describe(detail), do: inspect(detail)
+
+  # A header stored as `[REDACTED]` is read by a step when another value in
+  # its place changes what the run does (other than that header going
+  # upstream as it came): those are flagged, for the author to replace with
+  # a test value or a `{{secret.NAME}}` reference (FR-015).
+  defp redaction_flags(test, observed, pipelines, tenant_id) do
+    for {name, @redacted} <- test.input.headers,
+        probed = put_in(test, [:input, :headers, name], @probe),
+        %{observed: %{} = other} <- [TestRun.run(probed, pipelines, tenant_id: tenant_id)],
+        comparable(other, name) != comparable(observed, name) do
+      %{"location" => "header", "name" => name, "resolved" => false}
+    end
+  end
+
+  defp comparable(observed, name) do
+    observed
+    |> Map.take([:upstream_request, :response, :answered_by, :store_writes])
+    |> update_in([Access.key(:upstream_request)], fn
+      %{headers: headers} = sent -> %{sent | headers: Map.delete(headers, name)}
+      none -> none
+    end)
+  end
+
+  defp plain_stub(stub), do: Map.new(stub, fn {key, value} -> {key, value} end)
+
+  # -- running ---------------------------------------------------------------
+
+  defp atom_input(input) do
+    %{
+      method: input["method"] || input[:method],
+      url: input["url"] || input[:url],
+      headers: input["headers"] || input[:headers] || %{},
+      body: input["body"] || input[:body]
+    }
+  end
+
+  defp seed_entry(entry) do
+    %{
+      store: entry["store"],
+      key: entry["key"],
+      value: entry["value"],
+      age_ms: entry["age_ms"] || 0,
+      ttl_ms: entry["ttl_ms"]
+    }
+  end
+
+  # The body paths the test's ignore rules and the tenant's leave out of
+  # every body comparison.
+  defp ignore_fields(test, tenant_id) do
+    own =
+      for %{"path" => path} <-
+            get_in(test.ignored_diff_patterns || %{}, ["body", "ignored_field_patterns"]) || [],
+          do: path
+
+    own ++ TestExecutor.tenant_assertion_ignore_patterns(tenant_id)
+  end
+
+  # -- export and import (format 7) ------------------------------------------
+
+  @exported_stub_fields ~w(kind pipeline_id step_id ordinal method url request_headers
+                           query_params request_text_body request_content_type
+                           request_body_size request_storage_type status_code
+                           response_headers response_text_body response_content_type
+                           response_content_encoding response_body_size
+                           response_storage_type response_time_us)a
+
+  @doc """
+  The tests of pipeline `pipeline_id` as an export document holds them:
+  input, stubs, expectations, ignore rules, seed. A binary body goes as
+  base64 (`*_binary_body_base64`). Stored results and the capture id are
+  not exported.
+  """
+  @spec export_tests(String.t(), String.t()) :: [map()]
+  def export_tests(pipeline_id, tenant_id) do
+    case PipelineTest.list_for_pipeline(pipeline_id, tenant: tenant_id, authorize?: false) do
+      {:ok, tests} ->
+        Enum.map(tests, &exported_test/1)
+
+      {:error, error} ->
+        Logger.error(
+          "Export: could not read the tests of pipeline #{pipeline_id}: #{inspect(error)}"
+        )
+
+        []
+    end
+  end
+
+  defp exported_test(test) do
+    %{
+      "name" => test.name,
+      "labels" => test.labels,
+      "enabled" => test.enabled,
+      "input" => test.input,
+      "expectations" => test.expectations,
+      "ignored_diff_patterns" => test.ignored_diff_patterns,
+      "store_seed" => test.store_seed,
+      "stubs" => Enum.map(test.stubs, &exported_stub(&1, test.pipeline_id))
+    }
+  end
+
+  defp exported_stub(stub, owner_id) do
+    stub
+    |> Map.take(@exported_stub_fields)
+    |> Map.new(fn
+      {:pipeline_id, id} when id == owner_id ->
+        {"pipeline_id", "owner"}
+
+      {key, value} when is_atom(value) and not is_nil(value) and not is_boolean(value) ->
+        {to_string(key), to_string(value)}
+
+      {key, value} ->
+        {to_string(key), value}
+    end)
+    |> put_base64("request_binary_body_base64", stub.request_binary_body)
+    |> put_base64("response_binary_body_base64", stub.response_binary_body)
+  end
+
+  defp put_base64(map, _key, nil), do: map
+  defp put_base64(map, key, body), do: Map.put(map, key, Base.encode64(body))
+
+  @doc """
+  Replaces `pipeline`'s tests with `tests` from an import document. A stub
+  of the owner's own calls is re-pointed at the imported pipeline; a
+  callee's keeps its id. Failures are logged and skipped, test by test.
+  """
+  @spec import_tests(map(), [map()], term(), String.t()) :: :ok
+  def import_tests(pipeline, tests, actor, tenant_id) do
+    opts = [actor: actor, tenant: tenant_id]
+
+    case PipelineTest.list_for_pipeline(pipeline.id, opts) do
+      {:ok, existing} ->
+        Enum.each(existing, &PipelineTest.destroy(&1, opts))
+
+      {:error, error} ->
+        Logger.error("Import: could not read the tests of #{pipeline.id}: #{inspect(error)}")
+    end
+
+    Enum.each(tests, &import_test(&1, pipeline, opts))
+  end
+
+  defp import_test(data, pipeline, opts) do
+    attrs = %{
+      pipeline_id: pipeline.id,
+      name: data["name"] || "Imported test",
+      labels: data["labels"] || %{},
+      enabled: data["enabled"] != false,
+      input: data["input"] || %{},
+      expectations: data["expectations"],
+      ignored_diff_patterns: data["ignored_diff_patterns"],
+      store_seed: data["store_seed"] || [],
+      input_digest: data["input"] && PipelineTestFromExchange.digest(data["input"]),
+      stubs: Enum.map(data["stubs"] || [], &imported_stub(&1, pipeline.id))
+    }
+
+    case PipelineTest.create(attrs, opts) do
+      {:ok, _test} ->
+        :ok
+
+      {:error, error} ->
+        Logger.error(
+          "Import: test #{inspect(data["name"])} of pipeline #{pipeline.id} was not imported: " <>
+            inspect(error)
+        )
+    end
+  end
+
+  defp imported_stub(data, owner_id) do
+    fields = Map.new(@exported_stub_fields, &{to_string(&1), &1})
+
+    data
+    |> Enum.flat_map(fn {key, value} ->
+      case Map.fetch(fields, key) do
+        {:ok, :pipeline_id} ->
+          [{:pipeline_id, if(value == "owner", do: owner_id, else: value)}]
+
+        {:ok, field}
+        when field in [:kind, :request_storage_type, :response_storage_type] and is_binary(value) ->
+          [{field, String.to_existing_atom(value)}]
+
+        {:ok, field} ->
+          [{field, value}]
+
+        :error ->
+          []
+      end
+    end)
+    |> Map.new()
+    |> put_decoded(:request_binary_body, data["request_binary_body_base64"])
+    |> put_decoded(:response_binary_body, data["response_binary_body_base64"])
+  end
+
+  defp put_decoded(map, _key, nil), do: map
+
+  defp put_decoded(map, key, encoded) do
+    case Base.decode64(encoded) do
+      {:ok, body} -> Map.put(map, key, body)
+      :error -> map
+    end
+  end
+end
