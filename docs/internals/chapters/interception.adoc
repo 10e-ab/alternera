@@ -6827,7 +6827,9 @@ leaves a `mock` or `spy` in the same header alone. On H1 that is
 on both the request-side and the response-side answer and at the bridge's
 emit site when the summary carries a `:pipeline_stop`; on H2 it is
 `H2HolderCodec.emit_recording`, for a stream stopped by a pipeline with
-status `:respond`. A Request step's calls carry no test header, so they
+status `:respond`. An On error answer to an upstream failure (a stop
+marked `upstream_failure`) is not captured at either door: a stub cannot
+hold the failure. A Request step's calls carry no test header, so they
 create nothing of their own: they become the test's stubs.
 
 `REACTIVE-PROXY-*` headers ride through to the upstream unchanged (the

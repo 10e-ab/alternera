@@ -11627,7 +11627,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
       # A pipeline's answer is not the upstream's: no mock or spy capture,
       # but a pipeline test may be captured from it (spec 067 FR-050).
       {:ok, view} = result when is_map_key(stream, :pipeline_stop) ->
-        if match?(%{status: :respond}, stream.pipeline_stop) do
+        # Not an On error answer to an upstream failure: a stub cannot hold it.
+        if match?(%{status: :respond}, stream.pipeline_stop) and
+             not match?(%{upstream_failure: true}, stream.pipeline_stop) do
           AutoMockDispatch.dispatch(
             view,
             rec.request_headers,

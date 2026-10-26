@@ -10994,6 +10994,10 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   # error that answered) is captured as a pipeline test when the request
   # asked for one, never as a mock or spy: `only: [:pipeline]` (spec 067
   # FR-050). A failure the proxy answered is no answer to test against.
+  # An On error answer to an upstream failure is not captured: a stub
+  # cannot hold the failure the test would replay.
+  defp capture_pipeline_answer(result, _state, _parsed, %{upstream_failure: true}), do: result
+
   defp capture_pipeline_answer({:ok, exchange_view} = result, state, parsed, %{status: :respond}) do
     request_data = with_original_identity(build_pipeline_request(state, parsed), parsed)
 
