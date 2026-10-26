@@ -5047,9 +5047,12 @@ When a pipeline answered the request itself, without the upstream, only
 the pipeline test is saved: a `mock` or `spy` in the same header is left
 alone, since no upstream answer was recorded to build one from.
 
-`REACTIVE-PROXY-TEST-UPDATE: pipeline` replaces a matching test's
-recorded answers with the new exchange's and takes the new outcome as its
-expectations, at once. `REACTIVE-PROXY-TEST-DELETE: pipeline` removes
+`REACTIVE-PROXY-TEST-UPDATE: pipeline` refreshes the tests saved with
+that test id for the same request (the same owner, and the same method,
+URL, headers and body): their recorded answers become the new
+exchange's, and the new outcome becomes their expectations, at once. A
+request that has changed matches none of them and updates nothing; send
+it with CREATE to save it as a new test. `REACTIVE-PROXY-TEST-DELETE: pipeline` removes
 every pipeline test saved with that test id.
 
 ### Running tests in the editor

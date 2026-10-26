@@ -82,10 +82,18 @@ defmodule ReactiveProxy.Testing.PipelineTestCreator do
     with {:ok, exchange} <- read_exchange(view, tenant_id),
          {:ok, owner} <- owner(exchange),
          {:ok, params} <- built(exchange, owner, tenant_id) do
-      for test <- captured(test_id, tenant_id),
-          to_string(test.pipeline_id) == owner,
-          test.input_digest == params.input_digest do
-        PipelineTests.refresh(test, params, SystemActor.new(), tenant_id)
+      captured(test_id, tenant_id)
+      |> Enum.filter(
+        &(to_string(&1.pipeline_id) == owner and &1.input_digest == params.input_digest)
+      )
+      |> case do
+        [] ->
+          Logger.info(
+            "[PipelineTestCreator] Not updating from #{view_url(view)}: no test #{test_id} of this request"
+          )
+
+        tests ->
+          Enum.each(tests, &PipelineTests.refresh(&1, params, SystemActor.new(), tenant_id))
       end
     else
       {:skipped, reason} ->
