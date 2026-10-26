@@ -172,8 +172,14 @@ defmodule ReactiveProxy.Pipelines.TestRun.Compare do
 
   defp body(_type, body, _content_type) when body in [nil, ""], do: []
 
+  # Compared as JSON (key order and spacing aside) only when the body is
+  # JSON: a type that says JSON over a body that is not would fail its own
+  # snapshot.
   defp body(type, body, content_type) do
-    json? = is_binary(content_type) and String.contains?(String.downcase(content_type), "json")
+    json? =
+      is_binary(content_type) and String.contains?(String.downcase(content_type), "json") and
+        match?({:ok, _}, Jason.decode(body))
+
     [assertion(type, "equals", %{"value" => body, "normalize_json" => json?})]
   end
 

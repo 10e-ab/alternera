@@ -25,6 +25,11 @@ defmodule ReactiveProxy.Pipelines.TestRun.CompareTest do
     assert {:passed, %{failed_count: 0}} = Compare.compare(Compare.snapshot(@observed), @observed)
   end
 
+  test "a body a JSON type labels but that is not JSON compares as text" do
+    odd = put_in(@observed, [:response, :body], "ok")
+    assert {:passed, _} = Compare.compare(Compare.snapshot(odd), odd)
+  end
+
   test "a snapshot of an answer has no upstream request in it" do
     answered = %{@observed | upstream_request: nil}
     snapshot = Compare.snapshot(answered)
