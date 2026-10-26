@@ -99,7 +99,7 @@ defmodule ReactiveProxy.Pipelines.TestRun do
           try do
             guarded(fn -> run_enabled(test, pipelines, scoped, opts) end, timeout_ms)
           after
-            Store.drop_tenant(scoped)
+            drop_scope(scoped)
           end
       end
 
@@ -108,6 +108,19 @@ defmodule ReactiveProxy.Pipelines.TestRun do
     |> Map.put(:duration_us, System.monotonic_time(:microsecond) - started)
     |> Map.put(:pipeline_version_id, Keyword.get(opts, :pipeline_version_id))
     |> WireSecrets.unstamp_term()
+  end
+
+  defp drop_scope(scoped) do
+    case Store.drop_tenant(scoped) do
+      :ok ->
+        :ok
+
+      {:error, reason} ->
+        Logger.error(
+          "Pipeline test run: could not drop its private store #{scoped} " <>
+            "(Store.Sweeper drops it within 10 minutes): #{inspect(reason)}"
+        )
+    end
   end
 
   # A run never outlives its cap, nor takes its caller down with it: it
