@@ -297,7 +297,8 @@ defmodule ReactiveProxy.Testing.PipelineTestsTest do
     pipeline = add_pipeline(tenant, %{})
     {:ok, kept} = save(exchange(tenant, pipeline), pipeline, admin, tenant)
 
-    bad = [%{"name" => "bad", "input" => %{}, "stubs" => [%{"kind" => "nonsense"}]}]
+    [good] = Exporter.export_pipeline(pipeline)["tests"]
+    bad = [good, %{"name" => "bad", "input" => %{}, "stubs" => [%{"kind" => "nonsense"}]}]
 
     ExUnit.CaptureLog.capture_log(fn ->
       assert :ok = PipelineTests.import_tests(pipeline, bad, admin, tenant.id)

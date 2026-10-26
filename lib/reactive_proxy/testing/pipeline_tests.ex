@@ -424,7 +424,8 @@ defmodule ReactiveProxy.Testing.PipelineTests do
   @doc """
   Replaces `pipeline`'s tests with `tests` from an import document. A stub
   of the owner's own calls is re-pointed at the imported pipeline; a
-  callee's keeps its id. Failures are logged and skipped, test by test.
+  callee's keeps its id. All or nothing: when a test cannot be imported
+  (logged), none are, and the pipeline keeps the tests it had.
   """
   @spec import_tests(map(), [map()], term(), String.t()) :: :ok
   def import_tests(pipeline, tests, actor, tenant_id) do
@@ -432,18 +433,26 @@ defmodule ReactiveProxy.Testing.PipelineTests do
 
     # The document's tests first: the ones the pipeline had are removed
     # only once all of those are in, so a document that cannot be read
-    # loses nothing.
+    # loses nothing and adds nothing.
     case PipelineTest.list_for_pipeline(pipeline.id, opts) do
       {:ok, existing} ->
-        imported = Enum.count(tests, &(import_test(&1, pipeline, opts) == :ok))
+        results = Enum.map(tests, &import_test(&1, pipeline, opts))
+        imported = for {:ok, test} <- results, do: test
 
-        if imported == length(tests),
-          do: Enum.each(existing, &destroy_test(&1, opts)),
-          else:
-            Logger.error(
-              "Import: #{length(tests) - imported} of #{length(tests)} tests of pipeline " <>
-                "#{pipeline.id} were not imported; its #{length(existing)} earlier tests are kept"
-            )
+        # All or nothing: with any test left out, the ones that went in are
+        # removed again and the pipeline keeps exactly what it had, so a
+        # re-import never piles up copies.
+        if length(imported) == length(tests) do
+          Enum.each(existing, &destroy_test(&1, opts))
+        else
+          Enum.each(imported, &destroy_test(&1, opts))
+
+          Logger.error(
+            "Import: #{length(tests) - length(imported)} of #{length(tests)} tests of pipeline " <>
+              "#{pipeline.id} could not be imported, so none were; its " <>
+              "#{length(existing)} earlier tests are kept"
+          )
+        end
 
       {:error, error} ->
         Logger.error("Import: could not read the tests of #{pipeline.id}: #{inspect(error)}")
@@ -467,8 +476,8 @@ defmodule ReactiveProxy.Testing.PipelineTests do
     |> import_attrs(pipeline)
     |> PipelineTest.create(opts)
     |> case do
-      {:ok, _test} ->
-        :ok
+      {:ok, test} ->
+        {:ok, test}
 
       {:error, error} ->
         Logger.error(
