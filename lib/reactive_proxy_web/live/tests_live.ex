@@ -14,13 +14,11 @@ defmodule ReactiveProxyWeb.TestsLive do
   alias ReactiveProxy.Matching
   alias ReactiveProxy.Pipelines.Calculations.NeedsRecompile
   alias ReactiveProxy.Policies.SuperAdminCheck
-  alias ReactiveProxy.Proxy.HttpExchange
   alias ReactiveProxy.Proxy.TrafficQuery
   alias ReactiveProxy.StreamTypes
   alias ReactiveProxy.Testing.ProbeExecutor
   alias ReactiveProxy.Testing.Test
   alias ReactiveProxy.Testing.TestExecution
-  alias ReactiveProxy.Testing.TestFromExchange
   alias ReactiveProxy.Testing.{TestsCompiler, TestsRuntime, TestsStorage}
   alias ReactiveProxyWeb.{JsonFormatter, XmlFormatter}
   alias ReactiveProxyWeb.Live.Hooks.VisibilityHook
@@ -28,12 +26,15 @@ defmodule ReactiveProxyWeb.TestsLive do
   alias ReactiveProxyWeb.Live.Shared.ExpansionIds
   alias ReactiveProxyWeb.Live.Shared.FrozenWindow
   alias ReactiveProxyWeb.Live.Shared.ModalEditorNav
+  alias ReactiveProxyWeb.Live.Shared.TestEditorHost
   alias ReactiveProxyWeb.Live.Shared.ViewerModalParam
   alias ReactiveProxyWeb.ProxyMonitor.Shared.DatetimeHelpers
   alias ReactiveProxyWeb.Tests.ExecutionsTab
   alias ReactiveProxyWeb.Tests.ScenariosTab
   alias ReactiveProxyWeb.Tests.TestsListTab
   alias ReactiveProxyWeb.TestWriteAccess
+  alias ReactiveProxyWeb.Workbench
+  alias ReactiveProxyWeb.Workbench.TestEditorItem
 
   # Note: @page_size removed - tests loading is handled by TestsListTab component
   # Base tabs - filtered at runtime based on feature flags
@@ -424,46 +425,14 @@ defmodule ReactiveProxyWeb.TestsLive do
     Map.put(params, key, to_string(value))
   end
 
+  # With the Workbench on, the editor is a Workbench tab (`test:<id>`) and
+  # the page shows its list. The static render only draws the list: the
+  # connected mount opens the tab and patches the URL.
   defp apply_action(socket, :edit, %{"id" => id} = params) do
-    # Load test with all necessary fields including query_params
-    query =
-      Test
-      |> Ash.Query.load([:match_count, :update_candidates, :last_execution_result])
-      |> Ash.Query.filter(id: id)
-
-    case Ash.read_one(query, actor: socket.assigns.current_user, tenant: socket.assigns.tenant_id) do
-      {:ok, test} ->
-        # Build return path from params (excluding "id")
-        # This preserves filter state when returning from edit
-        return_to =
-          case Map.get(params, "return_to") do
-            nil ->
-              # Build return path from current params
-              filter_params = Map.delete(params, "id")
-
-              if map_size(filter_params) > 0 do
-                "/tests?" <> SafeParams.encode_query(filter_params)
-              else
-                nil
-              end
-
-            path ->
-              path
-          end
-
-        socket
-        |> reset_editor_state(test)
-        |> assign(:page_title, "Edit Test")
-        |> assign(:selected_test, test)
-        |> assign(:show_editor, true)
-        |> assign(:return_to, return_to)
-
-      {:error, error} ->
-        Logger.warning("Test not found for edit #{id}: #{inspect(error)}")
-
-        socket
-        |> put_flash(:error, "Test not found")
-        |> push_navigate(to: ~p"/tests")
+    if Workbench.enabled?() do
+      open_in_workbench(socket, "test:" <> id)
+    else
+      edit_in_modal(socket, id, params)
     end
   end
 
@@ -511,7 +480,9 @@ defmodule ReactiveProxyWeb.TestsLive do
 
     case socket.assigns.test_write_access do
       :granted ->
-        open_new_test(socket, params)
+        if Workbench.enabled?(),
+          do: open_new_test_in_workbench(socket, params, :route),
+          else: open_new_test(socket, params)
 
       access ->
         %{current_user: user, tenant_id: tenant_id} = socket.assigns
@@ -531,8 +502,86 @@ defmodule ReactiveProxyWeb.TestsLive do
     |> assign(:return_to, nil)
   end
 
+  defp edit_in_modal(socket, id, params) do
+    case TestEditorHost.load_test(id, socket.assigns.current_user, socket.assigns.tenant_id) do
+      {:ok, test} ->
+        # Build return path from params (excluding "id")
+        # This preserves filter state when returning from edit
+        return_to =
+          case Map.get(params, "return_to") do
+            nil ->
+              # Build return path from current params
+              filter_params = Map.delete(params, "id")
+
+              if map_size(filter_params) > 0 do
+                "/tests?" <> SafeParams.encode_query(filter_params)
+              else
+                nil
+              end
+
+            path ->
+              path
+          end
+
+        socket
+        |> reset_editor_state(test)
+        |> assign(:page_title, "Edit Test")
+        |> assign(:selected_test, test)
+        |> assign(:show_editor, true)
+        |> assign(:return_to, return_to)
+
+      {:error, error} ->
+        Logger.warning("Test not found for edit #{id}: #{inspect(error)}")
+
+        socket
+        |> put_flash(:error, "Test not found")
+        |> push_navigate(to: ~p"/tests")
+    end
+  end
+
+  # `/tests/:id/edit` and `/tests/new` with the Workbench on: the editor
+  # opens as a tab there (`Workbench.TestEditorItem`, which reads the test
+  # and refuses what it may not open) and the page behind is its list. The
+  # URL goes to the list, with the list's own parameters, once this
+  # handle_params is done (`:workbench_show_list`); the patch replaces the
+  # editor's URL, so Back does not open the editor again. The static render
+  # only draws the list; the connected mount opens the tab.
+  defp open_in_workbench(socket, key) do
+    socket = apply_action(socket, :index, %{})
+
+    if connected?(socket) do
+      send(self(), :workbench_show_list)
+      Workbench.open_or_queue(socket, key)
+    else
+      socket
+    end
+  end
+
+  # A new test's tab, seeded as the route or the list's New says (`type`,
+  # `from_exchange`). The route moves the page to the list; the list stays.
+  defp open_new_test_in_workbench(socket, params, from) do
+    case TestEditorItem.new_key(params) do
+      {:ok, key} when from == :route ->
+        open_in_workbench(socket, key)
+
+      {:ok, key} ->
+        Workbench.open_or_queue(socket, key)
+
+      {:error, reason} ->
+        Logger.warning("[TestsLive] Refused new test editor: #{reason}")
+
+        if from == :route,
+          do: socket |> put_flash(:error, reason) |> push_navigate(to: ~p"/tests"),
+          else: notify_error(socket, reason)
+    end
+  end
+
+  # The list's parameters, without the editor routes' own.
+  defp list_params(url_params),
+    do: Map.drop(url_params || %{}, ["id", "type", "from_exchange", "return_to"])
+
   defp open_new_test(socket, params) do
-    case parse_test_type(params["type"]) do
+    case TestEditorHost.parse_test_type(params["type"]) do
       :probe ->
         if ReactiveProxy.Features.probes_enabled?() do
           open_new_test_editor(socket, params, :probe)
@@ -553,113 +602,16 @@ defmodule ReactiveProxyWeb.TestsLive do
 
   defp open_new_test_editor(socket, params, test_type) do
     return_to = build_return_path(params)
-    {socket, selected_test} = new_test_for(socket, params, test_type)
+    %{current_user: user, tenant_id: tenant_id} = socket.assigns
+    {selected_test, refusal} = TestEditorHost.new_test(params, user, tenant_id)
+    socket = if refusal, do: put_flash(socket, :error, refusal), else: socket
 
     socket
     |> reset_editor_state(selected_test)
-    |> assign(:page_title, "New #{type_label(test_type)}")
+    |> assign(:page_title, "New #{TestEditorHost.type_label(test_type)}")
     |> assign(:selected_test, selected_test)
     |> assign(:show_editor, true)
     |> assign(:return_to, return_to)
-  end
-
-  # A blank test, or one seeded from a recorded exchange when the monitor or
-  # Search sent the operator here through "Create Mock/Spy/Probe".
-  #
-  # Seeding uses the same `TestFromExchange.params/4` as the JSON:API action and
-  # the MCP tool, so the editor opens on exactly the test those two would have
-  # written — the operator just gets to see and change it first. Nothing is
-  # created until they save.
-  defp new_test_for(socket, %{"from_exchange" => exchange_id}, test_type)
-       when is_binary(exchange_id) and exchange_id != "" do
-    case Ash.get(HttpExchange, exchange_id,
-           actor: socket.assigns[:current_user],
-           tenant: socket.assigns[:tenant_id]
-         ) do
-      # Feature 038: an aborted exchange is not what the endpoint serves.
-      {:ok, %{termination: termination} = exchange} when not is_nil(termination) ->
-        {put_flash(
-           socket,
-           :error,
-           TestFromExchange.not_completed_message(exchange) <>
-             ", so there is nothing to build a test from."
-         ), build_new_test(test_type)}
-
-      {:ok, %{status_code: nil}} ->
-        {put_flash(
-           socket,
-           :error,
-           "That request has no recorded response, so there is nothing to build a test from."
-         ), build_new_test(test_type)}
-
-      {:ok, exchange} when test_type == :mock ->
-        if TestFromExchange.mockable_status?(exchange) do
-          {socket, TestFromExchange.params(exchange, test_type, socket.assigns[:tenant_id])}
-        else
-          Logger.warning(
-            "[TestsLive] Refused mock from exchange #{exchange_id}: " <>
-              TestFromExchange.not_mockable_status_message(exchange)
-          )
-
-          {put_flash(
-             socket,
-             :error,
-             TestFromExchange.not_mockable_status_message(exchange) <> "."
-           ), build_new_test(test_type)}
-        end
-
-      {:ok, exchange} ->
-        {socket, TestFromExchange.params(exchange, test_type, socket.assigns[:tenant_id])}
-
-      {:error, error} ->
-        Logger.error("[TestsLive] Failed to load exchange #{exchange_id}: #{inspect(error)}")
-        {put_flash(socket, :error, "Request not found."), build_new_test(test_type)}
-    end
-  end
-
-  defp new_test_for(socket, _params, test_type), do: {socket, build_new_test(test_type)}
-
-  # Helper functions for apply_action
-  defp parse_test_type("probe"), do: :probe
-  defp parse_test_type("spy"), do: :spy
-  defp parse_test_type(_), do: :mock
-
-  defp type_label(:probe), do: "Probe"
-  defp type_label(:spy), do: "Spy"
-  defp type_label(:mock), do: "Mock"
-
-  defp build_new_test(test_type) do
-    # `request_headers`, `query_params` and `labels` are load-bearing, not
-    # decoration: the editor's save handler reads all three straight off this
-    # map, and map dot access on a missing key raises — so leaving them out
-    # took the LiveView down on every save of a new test, before it ever
-    # reached the database.
-    base_test = %{
-      type: test_type,
-      enabled: true,
-      priority: 100,
-      conditions: %{},
-      assertions: %{},
-      request_headers: %{},
-      query_params: %{},
-      labels: %{},
-      response_headers: %{},
-      response_text_body: "",
-      status_code: 200,
-      response_delay_ms: 0
-    }
-
-    if test_type == :probe do
-      Map.merge(base_test, %{
-        target_url: "",
-        target_method: "GET",
-        timeout_ms: 30_000,
-        cron_schedule: nil,
-        schedule_enabled: false
-      })
-    else
-      base_test
-    end
   end
 
   # The editor's place in the browser tab's modal stack (`reactive_modal`
@@ -667,10 +619,10 @@ defmodule ReactiveProxyWeb.TestsLive do
   defp test_editor_stack_key(%{id: id}) when is_binary(id), do: "test:" <> id
   defp test_editor_stack_key(_new), do: "test:new"
 
-  defp test_editor_stack_title(%{id: id} = test) when is_binary(id),
-    do: "Edit · " <> (Map.get(test, :name) || "test")
+  defp test_editor_stack_title(test), do: TestEditorHost.title(test)
 
-  defp test_editor_stack_title(_new), do: "New test"
+  # The compiled versions' type: a spy, else a mock (a probe is never compiled).
+  defp parse_test_type(type), do: TestEditorHost.parse_test_type(type)
 
   defp build_return_path(%{"return_to" => return_to}) when is_binary(return_to), do: return_to
 
@@ -923,23 +875,19 @@ defmodule ReactiveProxyWeb.TestsLive do
     {:noreply, socket}
   end
 
-  # Close, the modal's ✕, Escape and the backdrop. A draft with unsaved
-  # changes is not closed at once: the action row says so in the page and
-  # offers Keep editing, Discard and close, Close and keep the draft (a
-  # saved test only) and Save and close (an in-page question: a browser
-  # that suppresses dialogs answers `window.confirm` with false at once).
-  # A member who only reads, or one who watches, has nothing of theirs to
-  # lose and closes at once.
+  # Close, the modal's ✕, Escape and the backdrop: a draft with unsaved
+  # changes asks first, in the action row (`TestEditorHost.request_close/1`).
   def handle_event("close_editor", _, socket) do
-    %{editor_dirty: dirty?, editor_watching: watching?} = socket.assigns
-
-    if dirty? and not watching?,
-      do: {:noreply, assign(socket, :editor_close_warning, true)},
-      else: {:noreply, close_editor(socket)}
+    case TestEditorHost.request_close(editor_host_state(socket.assigns)) do
+      {:ask, state} -> {:noreply, put_editor_host_state(socket, state)}
+      :close -> {:noreply, close_editor(socket)}
+    end
   end
 
   def handle_event("close_editor_stay", _params, socket),
-    do: {:noreply, assign(socket, :editor_close_warning, false)}
+    do:
+      {:noreply,
+       put_editor_host_state(socket, TestEditorHost.stay(editor_host_state(socket.assigns)))}
 
   # The draft stays in the session (and on the list's badge).
   def handle_event("close_editor_keep", _params, socket), do: {:noreply, close_editor(socket)}
@@ -1940,10 +1888,6 @@ defmodule ReactiveProxyWeb.TestsLive do
     end
   end
 
-  # Handle info callbacks from Editor LiveComponent
-  #
-  # A save that keeps the editor open (feature 055, G2): the page holds the
-  # stored test the editor now holds, so the editor keeps its state.
   @impl true
   # The tests list's execution modal (spec 066, `ViewerModalParam`):
   # `execution_id`. Opening adds a history entry; closing one the URL opened,
@@ -1964,122 +1908,11 @@ defmodule ReactiveProxyWeb.TestsLive do
     end
   end
 
-  def handle_info({:test_saved, {:kept_open, test}}, socket) do
-    {:noreply,
-     socket
-     |> notify_success("Test updated successfully")
-     |> assign(:selected_test, test)
-     |> load_tests()}
-  end
-
-  # A new test saved without closing: the editor opens again on the stored
-  # test, at its edit route, with the same way back, in the test's own
-  # editing session.
-  def handle_info({:test_saved, {:created_open, test}}, socket) do
-    query = if return_to = socket.assigns[:return_to], do: %{return_to: return_to}, else: %{}
-
-    {:noreply,
-     socket
-     |> notify_test_saved("Test created successfully", test, get_return_path(socket))
-     |> assign(:editor_dirty, false)
-     |> assign(:editor_close_warning, false)
-     |> load_tests()
-     |> push_patch(to: ~p"/tests/#{test.id}/edit?#{query}")}
-  end
-
-  # The editing session the shown editor joined, left when the page moves
-  # on to another editor or to the list (`ModalEditorNav`).
-  def handle_info({:test_editor_session, editor_id, pid, client_id}, socket) do
-    {:noreply,
-     ModalEditorNav.track_session(
-       socket,
-       editor_id,
-       pid,
-       client_id,
-       shown_editor_id(socket.assigns)
-     )}
-  end
-
-  # The open editor only reads or watches: no Save.
-  def handle_info({:test_editor_watching, watching?}, socket),
-    do: {:noreply, assign(socket, :editor_watching, watching?)}
-
-  # Whether the open editor's draft has unsaved changes, sent when it
-  # changes: Close asks first while it has.
-  def handle_info({:test_editor_dirty, dirty?}, socket) do
-    {:noreply,
-     socket
-     |> assign(:editor_dirty, dirty?)
-     |> assign(:editor_close_warning, dirty? and socket.assigns.editor_close_warning)}
-  end
-
-  # The editing session sends to this process; the open editor is the one
-  # it is about.
-  def handle_info({:editing, key, message}, socket) do
-    if socket.assigns.show_editor and socket.assigns.selected_test do
-      send_update(ReactiveProxyWeb.TestsLive.Editor,
-        id: editor_id(socket.assigns.selected_test),
-        editing_message: message,
-        editing_key: key
-      )
-    end
-
-    {:noreply, socket}
-  end
-
-  # The open editor discarded its draft and closes: a new test's (its
-  # session is gone), or any, from the close warning's Discard and close.
-  def handle_info({:test_draft_discarded, message}, socket) do
-    {:noreply, socket |> notify_success(message) |> close_editor()}
-  end
-
-  def handle_info({:test_saved, action, saved_test}, socket) do
-    message =
-      case action do
-        :created -> "Test created successfully"
-        :updated -> "Test updated successfully"
-        _ -> "Test saved successfully"
-      end
-
-    return_path = get_return_path(socket)
-
-    socket =
-      socket
-      |> notify_test_saved(message, saved_test, return_path)
-      |> assign(:show_editor, false)
-      |> assign(:editor_dirty, false)
-      |> assign(:editor_close_warning, false)
-      |> assign(:selected_test, nil)
-      |> load_tests()
-      |> ModalEditorNav.push_return(return_path)
-
-    {:noreply, socket}
-  end
-
-  @impl true
-  def handle_info({:update_editor_test, updated_test}, socket) do
-    Logger.debug("[TestsLive] ===== RECEIVED UPDATED TEST FROM EDITOR =====")
-
-    Logger.debug(
-      "[TestsLive] updated_test.assertions: #{inspect(Map.get(updated_test, :assertions), pretty: true)}"
-    )
-
-    Logger.debug("[TestsLive] Assigning to :selected_test")
-    {:noreply, assign(socket, :selected_test, updated_test)}
-  end
-
-  def handle_info({:test_canceled}, socket) do
-    socket =
-      socket
-      |> assign(:show_editor, false)
-      |> assign(:selected_test, nil)
-
-    {:noreply, socket}
-  end
-
-  def handle_info({:update_test_conditions, updated_test}, socket) do
-    # Update the selected_test with the new conditions from the editor
-    {:noreply, assign(socket, :selected_test, updated_test)}
+  # An editor route opened its tab in the Workbench (`open_in_workbench/2`):
+  # the URL becomes the list's.
+  def handle_info(:workbench_show_list, socket) do
+    path = build_current_uri(list_params(socket.assigns.url_params))
+    {:noreply, push_patch(socket, to: path, replace: true)}
   end
 
   def handle_info({:probe_complete, test_id, execution}, socket) do
@@ -2305,24 +2138,21 @@ defmodule ReactiveProxyWeb.TestsLive do
     {:noreply, socket}
   end
 
-  def handle_info({:version_restored, _resource_id}, socket) do
-    {:noreply, put_flash(socket, :info, "Version restored successfully")}
-  end
-
-  def handle_info({:version_restore_failed, _resource_id}, socket) do
-    {:noreply, notify_error(socket, "Failed to restore version")}
-  end
-
-  # Handle TestsListTab navigation
+  # Handle TestsListTab navigation. With the Workbench on, New and Edit open
+  # the editor as a tab there and the list stays as it is.
   def handle_info({:tests_list_tab_navigate, :new, test_type}, socket) do
     %{current_user: user, tenant_id: tenant_id} = socket.assigns
 
     case TestWriteAccess.check(user, tenant_id) do
       :granted ->
-        url_params = socket.assigns.url_params || %{}
-        # Include current params (tab, filters) so we can return to the same state
-        params = Map.put(url_params, "type", to_string(test_type))
-        {:noreply, push_navigate(socket, to: ~p"/tests/new?#{params}")}
+        if Workbench.enabled?() do
+          {:noreply, open_new_test_in_workbench(socket, %{"type" => to_string(test_type)}, :list)}
+        else
+          url_params = socket.assigns.url_params || %{}
+          # Include current params (tab, filters) so we can return to the same state
+          params = Map.put(url_params, "type", to_string(test_type))
+          {:noreply, push_navigate(socket, to: ~p"/tests/new?#{params}")}
+        end
 
       access ->
         {:noreply, refuse_test_create(socket, "new_test", access)}
@@ -2330,10 +2160,14 @@ defmodule ReactiveProxyWeb.TestsLive do
   end
 
   def handle_info({:tests_list_tab_navigate, {:edit, test_id}}, socket) do
-    url_params = socket.assigns.url_params || %{}
+    if Workbench.enabled?() do
+      {:noreply, Workbench.open_or_queue(socket, "test:" <> test_id)}
+    else
+      url_params = socket.assigns.url_params || %{}
 
-    {:noreply,
-     push_navigate(socket, to: ~p"/tests/#{test_id}/edit?#{Map.delete(url_params, "id")}")}
+      {:noreply,
+       push_navigate(socket, to: ~p"/tests/#{test_id}/edit?#{Map.delete(url_params, "id")}")}
+    end
   end
 
   def handle_info({:tests_list_tab_navigate, {:history, test_id}}, socket) do
@@ -2724,13 +2558,111 @@ defmodule ReactiveProxyWeb.TestsLive do
     {:noreply, socket}
   end
 
-  # Catch-all for unexpected messages - helps diagnose wake-up issues
-  def handle_info(unexpected_msg, socket) do
-    Logger.error(
-      "[TestsLive] Received unexpected message: #{inspect(unexpected_msg, limit: 200)}"
-    )
+  # The editor's messages (`TestEditorHost.message/2`), and a catch-all for
+  # unexpected ones, which helps diagnose wake-up issues.
+  def handle_info(message, socket) do
+    case TestEditorHost.message(message, editor_host_state(socket.assigns)) do
+      {effect, state} ->
+        {:noreply, socket |> put_editor_host_state(state) |> editor_effect(effect)}
 
-    {:noreply, socket}
+      :unhandled ->
+        Logger.error("[TestsLive] Received unexpected message: #{inspect(message, limit: 200)}")
+        {:noreply, socket}
+    end
+  end
+
+  # What the page does on one of the editor's messages (`TestEditorHost`).
+  defp editor_effect(socket, :none), do: socket
+
+  # The editing session the shown editor joined, left when the page moves
+  # on to another editor or to the list (`ModalEditorNav`).
+  defp editor_effect(socket, {:session, editor_id, pid, client_id}),
+    do:
+      ModalEditorNav.track_session(
+        socket,
+        editor_id,
+        pid,
+        client_id,
+        shown_editor_id(socket.assigns)
+      )
+
+  # The editing session sends to this process; the open editor is the one
+  # it is about.
+  defp editor_effect(socket, {:forward, key, message}) do
+    if socket.assigns.show_editor and socket.assigns.selected_test do
+      send_update(ReactiveProxyWeb.TestsLive.Editor,
+        id: editor_id(socket.assigns.selected_test),
+        editing_message: message,
+        editing_key: key
+      )
+    end
+
+    socket
+  end
+
+  defp editor_effect(socket, {:discarded, message}),
+    do: socket |> notify_success(message) |> close_editor()
+
+  # A save that keeps the editor open (feature 055, G2): the page holds the
+  # stored test the editor now holds, so the editor keeps its state.
+  defp editor_effect(socket, {:kept_open, test}) do
+    socket
+    |> notify_success(TestEditorHost.saved_message(:updated))
+    |> assign(:selected_test, test)
+    |> load_tests()
+  end
+
+  # A new test saved without closing: the editor opens again on the stored
+  # test, at its edit route, with the same way back, in the test's own
+  # editing session.
+  defp editor_effect(socket, {:created_open, test}) do
+    query = if return_to = socket.assigns[:return_to], do: %{return_to: return_to}, else: %{}
+
+    socket
+    |> notify_test_saved(TestEditorHost.saved_message(:created), test, get_return_path(socket))
+    |> load_tests()
+    |> push_patch(to: ~p"/tests/#{test.id}/edit?#{query}")
+  end
+
+  defp editor_effect(socket, {:saved, action, saved_test}) do
+    return_path = get_return_path(socket)
+
+    socket
+    |> notify_test_saved(TestEditorHost.saved_message(action), saved_test, return_path)
+    |> assign(:show_editor, false)
+    |> assign(:selected_test, nil)
+    |> load_tests()
+    |> ModalEditorNav.push_return(return_path)
+  end
+
+  defp editor_effect(socket, {:put_test, test}), do: assign(socket, :selected_test, test)
+
+  defp editor_effect(socket, :canceled) do
+    socket
+    |> assign(:show_editor, false)
+    |> assign(:selected_test, nil)
+  end
+
+  defp editor_effect(socket, {:version_restored, true}),
+    do: put_flash(socket, :info, "Version restored successfully")
+
+  defp editor_effect(socket, {:version_restored, false}),
+    do: notify_error(socket, "Failed to restore version")
+
+  # The page's assigns as `TestEditorHost`'s state, and back.
+  defp editor_host_state(assigns) do
+    %{
+      dirty: assigns.editor_dirty,
+      watching: assigns.editor_watching,
+      close_warning: assigns.editor_close_warning
+    }
+  end
+
+  defp put_editor_host_state(socket, state) do
+    socket
+    |> assign(:editor_dirty, state.dirty)
+    |> assign(:editor_watching, state.watching)
+    |> assign(:editor_close_warning, state.close_warning)
   end
 
   # The list tab on screen, if one is (the component's id names its tab).
@@ -3889,13 +3821,10 @@ defmodule ReactiveProxyWeb.TestsLive do
 
     socket
     |> put_flash(:info, message)
-    |> push_event("notification", %{
-      type: "success",
-      message: message,
-      link: edit_url,
-      link_text: "Edit #{String.downcase(type_label(saved_test.type))}",
-      duration: 10_000
-    })
+    |> push_event(
+      "notification",
+      TestEditorHost.saved_notification(message, saved_test, edit_url)
+    )
   end
 
   # Closing the editor, by any of its ways out: back to where it opened

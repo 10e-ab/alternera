@@ -447,11 +447,14 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.CallEditor do
             <%!-- The called pipeline's editor; this one's unsaved changes
                  wait in its draft. A patch: both editors are
                  PipelinesLive.Index's, so the page stays mounted and only
-                 the modal's editor changes. --%>
+                 the modal's editor changes. With the Workbench on,
+                 `data-workbench-open` opens it as a Workbench tab after
+                 this one instead, and this one stays open. --%>
             <.link
               :if={@selected && @known?}
               id={"#{@prefix}-pipeline-edit"}
               patch={~p"/pipelines/#{@selected}/edit"}
+              data-workbench-open={"pipeline:#{@selected}"}
               data-return-to-current
               class="inline-flex items-center gap-1 text-xs font-medium text-blue-600 hover:text-blue-700 dark:text-blue-400 dark:hover:text-blue-300"
             >

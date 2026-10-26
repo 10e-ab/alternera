@@ -245,6 +245,11 @@ defmodule ReactiveProxy.Application do
       # Uses :rest_for_one strategy internally to handle dependencies
       ReactiveProxy.Proxy.Supervisor,
 
+      # The Workbench of each browser tab, by its websocket's transport pid
+      # (`ReactiveProxyWeb.Workbench.open/3`). Before the Endpoint, whose
+      # sockets mount the Workbenches that register here.
+      {Registry, keys: :unique, name: ReactiveProxyWeb.WorkbenchRegistry},
+
       # Web UI (depends on core + proxy infrastructure)
       ReactiveProxyWeb.Endpoint,
       {AshAuthentication.Supervisor, [otp_app: :reactive_proxy]}

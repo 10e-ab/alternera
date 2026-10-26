@@ -50,6 +50,20 @@ defmodule ReactiveProxy.Features do
   end
 
   @doc """
+  Returns true if the Workbench is enabled: the sticky panel of tabs above
+  every signed-in page (`ReactiveProxyWeb.WorkbenchLive`), which traces,
+  viewers and editors open in instead of their pages' modals. On
+  by default through the config; `WORKBENCH_ENABLED=false` turns it off,
+  and every page then behaves as before it. The test config keeps it off,
+  so the pages' own modals stay covered; the Workbench's tests turn it on.
+  A features map without the key (a test that sets its own) is off.
+  """
+  @spec workbench_enabled?() :: boolean()
+  def workbench_enabled? do
+    get_feature(:workbench_enabled, false)
+  end
+
+  @doc """
   Returns all feature flags as a map.
   """
   @spec all() :: map()

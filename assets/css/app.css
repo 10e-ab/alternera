@@ -1231,3 +1231,35 @@ html[data-modal-stack-frame] { scrollbar-gutter: stable; }
   html[data-modal-stack-frame="4xl"] [data-stack-panel] { max-width: 92% !important; }
   html[data-modal-stack-frame="full"] [data-stack-panel] { max-width: 98% !important; }
 }
+
+/* A modal on its own is centred. Once a second one joins (a stack's second
+   modal, `ModalStack`; the Workbench's second tab, `Workbench` with
+   `reactive_modal`'s `pin`) the frame is pinned at the top-left corner the
+   first one had then, until the stack ends: the hook puts that top on
+   <html>, which LiveView never patches, so no render of the page can drop
+   it. The panel grows down from there and is capped at the viewport, its
+   body scrolling; the top is clamped so the panel keeps 20rem of height in
+   a short window. From `sm` up only: a phone keeps its bottom sheet. */
+@media (min-width: 640px) {
+  html[data-modal-stack-top] [data-stack-row],
+  html[data-modal-pin-top] [data-modal-pinned] {
+    align-items: flex-start;
+  }
+  html[data-modal-stack-top] [data-stack-row] [data-stack-panel] {
+    --rp-modal-top: clamp(2rem, var(--rp-modal-stack-top), calc(100dvh - 22rem));
+  }
+  html[data-modal-pin-top] [data-modal-pinned] [data-modal-panel] {
+    --rp-modal-top: clamp(2rem, var(--rp-modal-pin-top), calc(100dvh - 22rem));
+  }
+  html[data-modal-stack-top] [data-stack-row] [data-stack-panel],
+  html[data-modal-pin-top] [data-modal-pinned] [data-modal-panel] {
+    margin-top: var(--rp-modal-top);
+    max-height: calc(100dvh - var(--rp-modal-top) - 2rem);
+    /* The move from centred to pinned lands on the same top: it must not
+       be seen to slide there from `sm:my-8`'s. */
+    transition-property: opacity, transform;
+  }
+  html[data-modal-stack-frame][data-modal-stack-top] [data-stack-row] [data-stack-panel] {
+    height: calc(100dvh - var(--rp-modal-top) - 2rem);
+  }
+}

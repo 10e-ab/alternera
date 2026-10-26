@@ -19,6 +19,34 @@ defmodule ReactiveProxyWeb.Layouts do
   embed_templates "layouts/*"
 
   @doc """
+  The Workbench (`ReactiveProxyWeb.WorkbenchLive`), from the root layout:
+  rendered only when the feature is on, a user is signed in and the page is
+  a LiveView of the `:authenticated_routes` live_session, the pages it
+  outlives navigations between. Nothing otherwise, which is the page as it
+  was before the Workbench.
+
+  A root LiveView next to the page's, not nested in it: a live navigation
+  replaces only the page's LiveView, so this one is kept. `live_render/3`
+  with a conn ignores `:id` and `:sticky` (they are for a LiveView nested in
+  another), so neither is passed.
+  """
+  attr :conn, :any, default: nil
+
+  def workbench(assigns) do
+    ~H"""
+    {if workbench?(@conn), do: live_render(@conn, ReactiveProxyWeb.WorkbenchLive)}
+    """
+  end
+
+  defp workbench?(%Plug.Conn{assigns: %{current_user: user}, private: private})
+       when not is_nil(user) do
+    match?({_view, _opts, %{name: :authenticated_routes}}, private[:phoenix_live_view]) and
+      ReactiveProxy.Features.workbench_enabled?()
+  end
+
+  defp workbench?(_conn), do: false
+
+  @doc """
   Renders your app layout.
 
   This function is typically invoked from every template,

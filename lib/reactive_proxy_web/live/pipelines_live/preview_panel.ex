@@ -42,8 +42,9 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
   column shows the same block with its buttons. A step that shows in more than one list (a head list and a
   body list) shows it in the first one only.
 
-  `panel/1` renders the header (exchange, View Exchange link, Refresh
-  button, which reads the exchange again) and, once run, the result: the match with each condition, the
+  `panel/1` renders the header (exchange, View Exchange link, which opens
+  the exchange as a Workbench tab when there is one, Refresh button, which
+  reads the exchange again) and, once run, the result: the match with each condition, the
   request and response before and after with a per-header diff, the
   directives Configuration steps would set, how a phase's steps ended when
   they did not go on (a Respond step's answer, an error no try caught),
@@ -325,6 +326,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
             :if={is_nil(@copy_at)}
             id="pipeline-preview-view-exchange"
             navigate={"/search?exchange_id=#{@exchange_id}"}
+            data-workbench-open={"exchange:#{@exchange_id}"}
             class="rp-btn rp-btn-outline rp-btn-xs"
           >
             <.icon name="hero-arrow-top-right-on-square" class="w-3.5 h-3.5 mr-1" /> View Exchange
@@ -636,6 +638,9 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
                      toggle the fold. --%>
                 <.link
                   patch={wrapper_edit_path(pipeline.id, @exchange_id)}
+                  data-workbench-open={
+                    PipelineExecutionComponents.pipeline_workbench_key(pipeline.id, @exchange_id)
+                  }
                   id={"pipeline-preview-way-in-#{pipeline.id}-open"}
                   data-return-to-current
                   title="Edit pipeline"
@@ -1225,6 +1230,9 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
                        toggle the fold. --%>
                   <.link
                     patch={wrapper_edit_path(pipeline.id, @exchange_id)}
+                    data-workbench-open={
+                      PipelineExecutionComponents.pipeline_workbench_key(pipeline.id, @exchange_id)
+                    }
                     id={"pipeline-preview-way-out-#{pipeline.id}-open"}
                     data-return-to-current
                     title="Edit pipeline"
@@ -1296,7 +1304,9 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
   # A folded row's step names, in the order they ran: a live outcome (atom
   # keys) or a recorded entry (string keys).
   # A wrapper's editor, previewing the exchange this one previews: the
-  # wrapper ran on it too. None on the copy of a deleted exchange.
+  # wrapper ran on it too. None on the copy of a deleted exchange. With the
+  # Workbench on, the link's `data-workbench-open` opens the same as a
+  # Workbench tab after this one (`PipelineExecutionComponents.pipeline_workbench_key/2`).
   defp wrapper_edit_path(pipeline_id, nil), do: "/pipelines/#{pipeline_id}/edit"
 
   defp wrapper_edit_path(pipeline_id, exchange_id),

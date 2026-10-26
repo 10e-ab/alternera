@@ -35,7 +35,8 @@ config :reactive_proxy,
   features: %{
     probes_enabled: false,
     scenarios_enabled: false,
-    observatory_enabled: false
+    observatory_enabled: false,
+    workbench_enabled: true
   }
 
 # Do not print debug messages in production

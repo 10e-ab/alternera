@@ -246,6 +246,26 @@ defmodule ReactiveProxy.Editing.Sessions do
     end
   end
 
+  @doc """
+  The draft row of `key`, or nil when there is none (never started, or a
+  new document's draft gone with its session). Read as the system: the
+  caller decides who may see it. A failed read is logged.
+  """
+  @spec draft(key()) :: {:ok, struct() | nil} | {:error, term()}
+  def draft({tenant_id, kind, document_id} = key) do
+    ReactiveProxy.Editing.Draft
+    |> Ash.Query.for_read(:by_key, %{kind: kind, document_id: document_id})
+    |> Ash.read_one(actor: ReactiveProxy.SystemActor.new(), tenant: tenant_id)
+    |> case do
+      {:ok, draft} ->
+        {:ok, draft}
+
+      {:error, error} ->
+        Logger.error("Draft #{inspect(key)} not read: #{inspect(error)}")
+        {:error, error}
+    end
+  end
+
   @doc "The running session of `key`, or nil."
   @spec lookup(key()) :: pid() | nil
   def lookup(key) do

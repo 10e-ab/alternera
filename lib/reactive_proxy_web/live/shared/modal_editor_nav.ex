@@ -38,6 +38,7 @@ defmodule ReactiveProxyWeb.Live.Shared.ModalEditorNav do
   require Logger
 
   alias ReactiveProxy.Editing.Session
+  alias ReactiveProxyWeb.SafeParams
 
   @router ReactiveProxyWeb.Router
 
@@ -81,6 +82,39 @@ defmodule ReactiveProxyWeb.Live.Shared.ModalEditorNav do
   end
 
   def same_live_view?(_view, _to), do: false
+
+  @doc """
+  The URL of the editor at `editor_path` opened from the page at
+  `page_path` whose query is `page_params`, for a patch link on that page
+  (the test editor from the Tests page's execution modal or Executions
+  tab).
+
+  The page's params stay in the editor's URL, so the page behind the editor
+  keeps its tab, filters and pause; `modal_params` (the parameter of the
+  modal the link is in) and the modal's own `return_to` are left out, so
+  that modal closes while the editor is open. The editor's `return_to` is
+  the page as it is, those included, so Close comes back to it, the modal
+  open again on the `return_to` it had. A link marked
+  `data-return-to-current` gets the same `return_to` from the browser at
+  click time.
+  """
+  @spec editor_path(String.t(), String.t(), map(), [String.t()]) :: String.t()
+  def editor_path(editor_path, page_path, page_params, modal_params \\ []) do
+    page =
+      (page_params || %{})
+      |> Map.delete("id")
+      |> Map.reject(fn {_key, value} -> value in [nil, ""] end)
+
+    return_to =
+      if page == %{}, do: page_path, else: page_path <> "?" <> SafeParams.encode_query(page)
+
+    query =
+      page
+      |> Map.drop(["return_to" | modal_params])
+      |> Map.put("return_to", return_to)
+
+    editor_path <> "?" <> SafeParams.encode_query(query)
+  end
 
   @doc """
   Goes to `to`: a live patch when the socket's own LiveView serves it, a
@@ -145,9 +179,14 @@ defmodule ReactiveProxyWeb.Live.Shared.ModalEditorNav do
     end
   end
 
-  # A session that is gone (it stopped, or the call timed out) has nothing
-  # to leave; the page goes on.
-  defp leave(%{pid: pid, client_id: client_id, editor_id: editor_id}) do
+  @doc """
+  Leaves a session kept as `track_session/5` keeps it (`%{editor_id, pid,
+  client_id}`): for a host that tracks its editors' sessions itself (the
+  Workbench's test tab). A session that is gone (it stopped, or the call
+  timed out) has nothing to leave; that is logged and the host goes on.
+  """
+  @spec leave(%{editor_id: term(), pid: pid(), client_id: String.t()}) :: :ok
+  def leave(%{pid: pid, client_id: client_id, editor_id: editor_id}) do
     Session.leave(pid, client_id)
   catch
     :exit, reason ->

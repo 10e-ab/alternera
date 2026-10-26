@@ -88,5 +88,7 @@
   </head>
   <body class="min-h-screen bg-gray-100 dark:bg-gray-900">
     {@inner_content}
+    <%!-- After the page, so it is drawn over the page's own dialogs. --%>
+    <.workbench conn={assigns[:conn]} />
   </body>
 </html>

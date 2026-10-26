@@ -1,6 +1,14 @@
 defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   @moduledoc """
-  The pipeline editor: the match fields (name, description, host pattern,
+  The pipeline editor, in the Pipelines page's modal (`PipelinesLive.Index`)
+  or, with the Workbench on, a Workbench tab
+  (`ReactiveProxyWeb.Workbench.PipelineEditorItem`). Its messages to its
+  LiveView process are the host's to handle; both hosts hand them to
+  `ReactiveProxyWeb.Live.Shared.PipelineEditorHost`. A new pipeline's host
+  may name the draft session to join (`new_document_id`, `"new:<uuid>"`),
+  so the editor drawn again later finds its draft.
+
+  The match fields (name, description, host pattern,
   priority, enabled, deadline, labels, conditions) and the pipeline's
   steps (`Pipelines.Flow`): four sections, top to bottom, **Before**,
   **Implementation**, **After** and **On error**, each a tree of steps and
@@ -576,8 +584,9 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
     |> Map.put(:context, Enum.map(context, &{&1, nil}))
   end
 
-  # A message of the editing session, forwarded by the page
-  # (`PipelinesLive.Index`): the session sends to the page's process.
+  # A message of the editing session, forwarded by the host (the Pipelines
+  # page, or the Workbench's pipeline tab, `Live.Shared.PipelineEditorHost`):
+  # the session sends to the host's process.
   @impl true
   def update(%{editing_message: message}, socket),
     do: {:ok, on_session_message(socket, message)}
@@ -903,10 +912,15 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   defp do_join_session(socket) do
     %{tenant_id: tenant_id, current_user: user, given_pipeline: given} = socket.assigns
 
+    # A new pipeline's draft is a session of its own under a random id; a
+    # host that shows the editor again later (the Workbench's tab, after a
+    # switch) names the one it started with (`new_document_id`).
     key =
-      if given.id,
-        do: Sessions.key(tenant_id, :pipeline, given.id),
-        else: Sessions.new_key(tenant_id, :pipeline)
+      cond do
+        given.id -> Sessions.key(tenant_id, :pipeline, given.id)
+        doc_id = socket.assigns[:new_document_id] -> Sessions.key(tenant_id, :pipeline, doc_id)
+        true -> Sessions.new_key(tenant_id, :pipeline)
+      end
 
     mode = if socket.assigns.read_only_access, do: :watch, else: :edit
 

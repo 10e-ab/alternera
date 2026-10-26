@@ -51,12 +51,10 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
   alias ReactiveProxy.Pipelines.CompilationStatus
   alias ReactiveProxy.Pipelines.{CompilationSupervisor, Pipeline, Runtime, Storage}
   alias ReactiveProxy.Pipelines.Flow
-  alias ReactiveProxy.Pipelines.PipelineFromExchange
   alias ReactiveProxy.Pipelines.Step
   alias ReactiveProxy.Pipelines.Store.CacheKey
   alias ReactiveProxy.Plugins
   alias ReactiveProxy.Plugins.Configuration.Overrides
-  alias ReactiveProxy.Proxy.HttpExchange
   alias ReactiveProxy.Settings
   alias ReactiveProxy.StreamTypes
   alias ReactiveProxyWeb.Components.ReactiveExpandableTree
@@ -66,12 +64,15 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
   alias ReactiveProxyWeb.Live.Shared.ExpansionIds
   alias ReactiveProxyWeb.Live.Shared.FrozenWindow
   alias ReactiveProxyWeb.Live.Shared.ModalEditorNav
+  alias ReactiveProxyWeb.Live.Shared.PipelineEditorHost
   alias ReactiveProxyWeb.Live.Shared.TreePaths
   alias ReactiveProxyWeb.Live.Shared.ViewerModalParam
   alias ReactiveProxyWeb.Periods
   alias ReactiveProxyWeb.PipelinesLive.ExecutionsTab
   alias ReactiveProxyWeb.PipelineWriteAccess
   alias ReactiveProxyWeb.ProxyMonitor.Shared.DatetimeHelpers
+  alias ReactiveProxyWeb.Workbench
+  alias ReactiveProxyWeb.Workbench.PipelineEditorItem
 
   import ReactiveProxyWeb.Components.ReactiveExpandableTree
   import ReactiveProxyWeb.Components.ListChangeChip, only: [list_change_chip: 1]
@@ -165,11 +166,11 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
       |> assign(:selected_pipeline, nil)
       |> assign(:editor_session, nil)
       |> assign(:show_editor, false)
+      # What the page knows of the editor shown (`PipelineEditorHost.state/0`):
+      # unsaved changes, watching, the close question, the last save's warnings.
+      |> assign(:editor_host, PipelineEditorHost.new_state())
+      # The host's `new_draft`, for `assistant_page_context/1` (`put_editor_host/2`).
       |> assign(:editor_new_draft, nil)
-      |> assign(:editor_dirty, false)
-      |> assign(:editor_close_warning, false)
-      |> assign(:editor_watching, false)
-      |> assign(:editor_save_warnings, nil)
       |> assign(:editor_preview, nil)
       |> assign(:editor_opened_exchange, nil)
       |> assign(:editor_reveal_step, nil)
@@ -336,7 +337,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
 
     socket =
       socket
-      |> apply_action(socket.assigns.live_action, params)
+      |> apply_route(socket.assigns.live_action, params)
       |> reveal_step_param(params, url)
       |> then(&ModalEditorNav.release_session(&1, shown_editor_id(&1.assigns)))
 
@@ -595,6 +596,46 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
     end
   end
 
+  # With the Workbench on, the editor is a Workbench tab and the page shows
+  # its list: `/pipelines/:id/edit` opens `pipeline:<id>` (with the preview's
+  # exchange, choice and a step to bring into view, `PipelineEditorItem.edit_key/2`)
+  # and `/pipelines/new` a new pipeline's tab, seeded as the route says.
+  # Without the right to create, `/pipelines/new` is refused as before.
+  defp apply_route(socket, action, params) when action in [:edit, :new] do
+    cond do
+      not Workbench.enabled?() ->
+        apply_action(socket, action, params)
+
+      action == :edit ->
+        open_in_workbench(socket, PipelineEditorItem.edit_key(params["id"], params))
+
+      socket.assigns.pipeline_write_access == :granted ->
+        open_in_workbench(socket, PipelineEditorItem.new_key(params))
+
+      true ->
+        apply_action(socket, :new, params)
+    end
+  end
+
+  defp apply_route(socket, action, params), do: apply_action(socket, action, params)
+
+  # The tab opens in the Workbench (which reads the pipeline and refuses
+  # what it may not open) and the page behind is its list. The URL goes to
+  # the list, with the list's own parameters, once this handle_params is
+  # done (`:workbench_show_list`); the patch replaces the editor's URL, so
+  # Back does not open the editor again. The static render only draws the
+  # list; the connected mount opens the tab.
+  defp open_in_workbench(socket, key) do
+    socket = apply_action(socket, :index, %{})
+
+    if connected?(socket) do
+      send(self(), :workbench_show_list)
+      Workbench.open_or_queue(socket, key)
+    else
+      socket
+    end
+  end
+
   # A patch to the editor already open on this pipeline (the preview
   # selector writes `preview=`) keeps the pipeline it holds: reading it again
   # would hand the editor a new struct and reset its unsaved edits.
@@ -680,9 +721,12 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
     |> assign(:show_editor, false)
     |> assign(:editor_opened_exchange, nil)
     |> assign(:editor_reveal_step, nil)
-    |> assign(:editor_dirty, false)
-    |> assign(:editor_new_draft, nil)
-    |> assign(:editor_close_warning, false)
+    |> put_editor_host(%{
+      socket.assigns.editor_host
+      | dirty: false,
+        new_draft: nil,
+        close_warning: false
+    })
     |> assign(:return_to, nil)
     |> then(fn s ->
       # The Executions and Stores tabs own their own data - skip reloading the
@@ -706,63 +750,43 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
   end
 
   # A blank pipeline, or one seeded from a recorded exchange when the monitor
-  # or Search sent the operator here through "Create Pipeline". Nothing is
-  # created until the operator saves. A seed that cannot be built is said in
-  # a flash, and the form opens blank.
-  defp new_pipeline_for(socket, %{"from_exchange" => exchange_id})
-       when is_binary(exchange_id) and exchange_id != "" do
+  # or Search sent the operator here through "Create Pipeline"
+  # (`PipelineEditorHost.new_pipeline/3`). Nothing is created until the
+  # operator saves. A seed that cannot be built is said in a flash, and the
+  # form opens blank.
+  defp new_pipeline_for(socket, params) do
     %{current_user: user, tenant_id: tenant_id} = socket.assigns
 
-    case Ash.get(HttpExchange, exchange_id, actor: user, tenant: tenant_id) do
-      {:ok, exchange} ->
-        case PipelineFromExchange.seed(exchange, tenant_id) do
-          {:ok, pipeline} ->
-            {socket, pipeline}
-
-          {:error, message} ->
-            Logger.warning(
-              "[PipelinesLive] Cannot seed a pipeline from exchange #{exchange_id}: #{message}"
-            )
-
-            {put_flash(socket, :error, message), blank_pipeline(tenant_id)}
-        end
-
-      {:error, error} ->
-        Logger.error("[PipelinesLive] Failed to load exchange #{exchange_id}: #{inspect(error)}")
-        {put_flash(socket, :error, "Request not found."), blank_pipeline(tenant_id)}
+    case PipelineEditorHost.new_pipeline(params, user, tenant_id, &log_editor/2) do
+      {pipeline, nil} -> {socket, pipeline}
+      {pipeline, message} -> {put_flash(socket, :error, message), pipeline}
     end
   end
 
-  defp new_pipeline_for(socket, _params), do: {socket, blank_pipeline(socket.assigns.tenant_id)}
-
-  defp blank_pipeline(tenant_id) do
-    %Pipeline{
-      tenant_id: tenant_id,
-      priority: 100,
-      enabled: true,
-      conditions: %{},
-      # No host yet: the forward proxy's default. The editor follows the
-      # host pattern typed while the sections are untouched.
-      before: [],
-      implementation: Flow.default_implementation(:forward),
-      after: [],
-      on_error: [],
-      deadline_ms: 10_000,
-      body_max_bytes: nil,
-      over_limit: "refuse",
-      failure_log_level: "debug"
-    }
-  end
+  # What the host logs for this page, from this module (its log level).
+  defp log_editor(level, message), do: Logger.log(level, "[PipelinesLive] " <> message)
 
   # Another editor than the one shown (a patch from one pipeline's editor
   # to another's, or to a new one): what the page knew of the last one's
   # draft is not this one's. The editor sends its own state once it joins.
   defp reset_editor_state(socket) do
+    host = socket.assigns.editor_host
+
+    put_editor_host(socket, %{
+      host
+      | watching: false,
+        dirty: false,
+        close_warning: false,
+        new_draft: nil
+    })
+  end
+
+  # What the page knows of the editor shown, and the new pipeline's draft
+  # from it for the assistant's page context.
+  defp put_editor_host(socket, host) do
     socket
-    |> assign(:editor_watching, false)
-    |> assign(:editor_dirty, false)
-    |> assign(:editor_close_warning, false)
-    |> assign(:editor_new_draft, nil)
+    |> assign(:editor_host, host)
+    |> assign(:editor_new_draft, host.new_draft)
   end
 
   # The editor component shown now (its live component id), nil when none.
@@ -827,10 +851,15 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
   # The tree view's edit/view buttons. The patch keeps the list's query string
   # so the view state (grouping, filters, expansion) survives behind the modal
   # and is where `close_editor` returns to.
+  # With the Workbench on, the editor opens there as a tab and the list stays.
   @impl true
   def handle_event("open_editor", %{"id" => id}, socket) do
-    path = editor_path(socket.assigns.current_uri, ~p"/pipelines/#{id}/edit")
-    {:noreply, push_patch(socket, to: path)}
+    if Workbench.enabled?() do
+      {:noreply, Workbench.open_or_queue(socket, "pipeline:" <> id)}
+    else
+      path = editor_path(socket.assigns.current_uri, ~p"/pipelines/#{id}/edit")
+      {:noreply, push_patch(socket, to: path)}
+    end
   end
 
   # Drops a pipeline's unsaved edits (the list's draft badge).
@@ -859,16 +888,16 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
   # `window.confirm` with false at once). A member who may not write, or
   # one who watches, has nothing of theirs to lose and closes at once.
   def handle_event("close_editor", _params, socket) do
-    %{editor_dirty: dirty?, can_write_pipelines: can_write?, editor_watching: watching?} =
-      socket.assigns
+    %{editor_host: host, can_write_pipelines: can_write?} = socket.assigns
 
-    if dirty? and can_write? and not watching?,
-      do: {:noreply, assign(socket, :editor_close_warning, true)},
-      else: {:noreply, close_editor(socket)}
+    case PipelineEditorHost.request_close(host, can_write?) do
+      {:ask, host} -> {:noreply, put_editor_host(socket, host)}
+      :close -> {:noreply, close_editor(socket)}
+    end
   end
 
   def handle_event("close_editor_stay", _params, socket),
-    do: {:noreply, assign(socket, :editor_close_warning, false)}
+    do: {:noreply, put_editor_host(socket, PipelineEditorHost.stay(socket.assigns.editor_host))}
 
   # The draft stays in the session (and on the list's badge).
   def handle_event("close_editor_keep", _params, socket), do: {:noreply, close_editor(socket)}
@@ -1713,132 +1742,6 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
   end
 
   @impl true
-  # A save that keeps the editor open (feature 055, D1): the page holds the
-  # stored pipeline the editor now holds, so the editor keeps its state.
-  # The save's warnings show above the Save bar until the next save.
-  def handle_info({:pipeline_saved, {:kept_open, pipeline}, warnings}, socket) do
-    {:noreply,
-     socket
-     |> notify_success("Pipeline updated successfully")
-     |> assign(:selected_pipeline, pipeline)
-     |> assign_save_warnings(pipeline, warnings)
-     |> maybe_load_view()
-     |> mark_pipelines_changed()}
-  end
-
-  # A new pipeline saved without closing: the editor opens again on the
-  # stored pipeline, at its edit route, with the same way back. The page
-  # holds the save's warnings, so the editor that opens there shows them.
-  def handle_info({:pipeline_saved, {:created_open, pipeline}, warnings}, socket) do
-    query = if return_to = socket.assigns[:return_to], do: %{return_to: return_to}, else: %{}
-
-    {:noreply,
-     socket
-     |> notify_success("Pipeline created successfully")
-     |> assign_save_warnings(pipeline, warnings)
-     |> assign(:editor_dirty, false)
-     |> assign(:editor_close_warning, false)
-     |> maybe_load_view()
-     |> mark_pipelines_changed()
-     |> push_patch(to: ~p"/pipelines/#{pipeline.id}/edit?#{query}")}
-  end
-
-  # The editing session the shown editor joined, left when the page moves
-  # on to another editor or to the list (`ModalEditorNav`).
-  def handle_info({:pipeline_editor_session, editor_id, pid, client_id}, socket) do
-    {:noreply,
-     ModalEditorNav.track_session(
-       socket,
-       editor_id,
-       pid,
-       client_id,
-       shown_editor_id(socket.assigns)
-     )}
-  end
-
-  # The draft of the new pipeline open in the editor, for the assistant's
-  # page context.
-  def handle_info({:pipeline_editor_new_draft, document_id}, socket),
-    do: {:noreply, assign(socket, :editor_new_draft, document_id)}
-
-  # The open editor only watches someone else edit: no Update buttons.
-  def handle_info({:pipeline_editor_watching, watching?}, socket),
-    do: {:noreply, assign(socket, :editor_watching, watching?)}
-
-  # Whether the open editor's draft has unsaved changes, sent when it
-  # changes: Close asks first while it has. Once clean (saved or
-  # discarded, here or elsewhere) there is nothing left to ask about.
-  def handle_info({:pipeline_editor_dirty, dirty?}, socket) do
-    {:noreply,
-     socket
-     |> assign(:editor_dirty, dirty?)
-     |> assign(:editor_close_warning, dirty? and socket.assigns.editor_close_warning)}
-  end
-
-  # The editing session sends to this process; the open editor is the one
-  # it is about.
-  def handle_info({:editing, _key, message}, socket) do
-    if socket.assigns.show_editor and socket.assigns.selected_pipeline do
-      send_update(ReactiveProxyWeb.PipelinesLive.Editor,
-        id: socket.assigns.selected_pipeline.id || :new,
-        editing_message: message
-      )
-    end
-
-    {:noreply, socket}
-  end
-
-  # Saved and closed: the save's warnings, if any, go in one warning
-  # notification beside the success one, the editor being gone.
-  def handle_info({:pipeline_saved, action, warnings}, socket) do
-    message =
-      case action do
-        :created -> "Pipeline created successfully"
-        :updated -> "Pipeline updated successfully"
-        _ -> "Pipeline saved successfully"
-      end
-
-    return_path = get_return_path(socket)
-
-    socket =
-      socket
-      |> notify_success(message)
-      |> notify_save_warnings(warnings)
-      |> assign(:editor_save_warnings, nil)
-      |> assign(:show_editor, false)
-      |> assign(:editor_new_draft, nil)
-      |> assign(:editor_dirty, false)
-      |> assign(:editor_close_warning, false)
-      |> assign(:selected_pipeline, nil)
-      |> maybe_load_view()
-      |> mark_pipelines_changed()
-      |> ModalEditorNav.push_return(return_path)
-
-    {:noreply, socket}
-  end
-
-  # The editor's last save no longer stands for what it holds (a failed
-  # save, a discarded draft, *Take theirs*): its warnings go.
-  def handle_info(:pipeline_editor_save_warnings_cleared, socket),
-    do: {:noreply, assign(socket, :editor_save_warnings, nil)}
-
-  # The open editor discarded its draft and closes: a new pipeline's
-  # (its session is gone), or any, from the close warning's Discard and
-  # close.
-  def handle_info({:pipeline_draft_discarded, message}, socket) do
-    {:noreply,
-     socket
-     |> notify_success(message)
-     |> assign(:editor_save_warnings, nil)
-     |> assign(:show_editor, false)
-     |> assign(:editor_new_draft, nil)
-     |> assign(:editor_dirty, false)
-     |> assign(:editor_close_warning, false)
-     |> assign(:selected_pipeline, nil)
-     |> ModalEditorNav.push_return(get_return_path(socket))}
-  end
-
-  @impl true
   def handle_info({:compilation_completed, payload}, socket) do
     # Handle the compilation completed broadcast
     socket =
@@ -2019,53 +1922,6 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
   def handle_info(:prune_list_changes, socket),
     do: {:noreply, ListChanges.handle_prune(socket, DateTime.utc_now())}
 
-  def handle_info({:version_restored, _resource_id}, socket) do
-    {:noreply, put_flash(socket, :info, "Version restored successfully")}
-  end
-
-  def handle_info({:version_restore_failed, _resource_id}, socket) do
-    {:noreply, put_flash(socket, :error, "Failed to restore version")}
-  end
-
-  # The editor's preview selector: the choice goes into the URL, so a reload
-  # keeps it; `handle_params` hands it back to the editor. The exchange the
-  # editor was opened from (`exchange=`) is not in `current_uri` (it belongs
-  # to the open editor), so it is put back, or a reload would lose it.
-  def handle_info({:pipeline_editor_preview, choice}, socket)
-      when choice in ["opened", "source", "last"] do
-    case socket.assigns do
-      %{live_action: :edit, selected_pipeline: %{id: id}} when is_binary(id) ->
-        path =
-          socket.assigns.current_uri
-          |> editor_path("/pipelines/#{id}/edit")
-          |> maybe_put_query_param("exchange", socket.assigns.editor_opened_exchange)
-          |> put_query_param("preview", choice)
-
-        {:noreply, push_patch(socket, to: path, replace: true)}
-
-      _ ->
-        Logger.warning("PipelinesLive ignored a preview choice: no saved pipeline is open")
-        {:noreply, socket}
-    end
-  end
-
-  # The editor refused an event (logged there) and hands over the message.
-  def handle_info({:pipeline_write_refused, message}, socket) do
-    {:noreply, notify_error(socket, message)}
-  end
-
-  # The version history panel refused a restore (logged there): the editor
-  # was opened read-only. The message follows why it is read-only.
-  def handle_info({:version_restore_refused, _resource_id}, socket) do
-    message =
-      case socket.assigns.pipeline_write_access do
-        :unknown -> PipelineWriteAccess.refusal_message(:unknown, "restore pipeline versions")
-        _ -> PipelineWriteAccess.refusal_message(:denied, "restore pipeline versions")
-      end
-
-    {:noreply, notify_error(socket, message)}
-  end
-
   # The Pipeline Executions modal's URL parameter (spec 066,
   # `ViewerModalParam`): the modal opens here from the URL only (a reload,
   # the modal stack, the editor's Close coming back to it), so a refused
@@ -2084,13 +1940,154 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
      )}
   end
 
-  # Catch-all for unexpected messages - helps diagnose wake-up issues
-  def handle_info(unexpected_msg, socket) do
-    Logger.error(
-      "[PipelinesLive] Received unexpected message: #{inspect(unexpected_msg, limit: 200)}"
-    )
+  # An editor route opened its tab in the Workbench (`open_in_workbench/2`):
+  # the URL becomes the list's, with the list's own parameters.
+  def handle_info(:workbench_show_list, socket) do
+    params = Map.drop(current_query_params(socket), ["from_exchange", "return_to"])
 
-    {:noreply, socket}
+    {:noreply,
+     socket
+     |> assign(:skip_list_reload, true)
+     |> push_patch(to: pipelines_path_with_params(params), replace: true)}
+  end
+
+  # The editor's messages (and its editing session's, and its version
+  # history's): `PipelineEditorHost.message/2` says what each asks of the
+  # page. Anything else is unexpected, logged to help diagnose wake-up
+  # issues.
+  def handle_info(message, socket) do
+    case PipelineEditorHost.message(message, socket.assigns.editor_host) do
+      :unhandled ->
+        Logger.error(
+          "[PipelinesLive] Received unexpected message: #{inspect(message, limit: 200)}"
+        )
+
+        {:noreply, socket}
+
+      {effect, host} ->
+        {:noreply, socket |> put_editor_host(host) |> editor_effect(effect)}
+    end
+  end
+
+  # One of `PipelineEditorHost`'s effects, as the page does it.
+  defp editor_effect(socket, :none), do: socket
+
+  # The editing session the shown editor joined, left when the page moves
+  # on to another editor or to the list (`ModalEditorNav`).
+  defp editor_effect(socket, {:session, editor_id, pid, client_id}),
+    do:
+      ModalEditorNav.track_session(
+        socket,
+        editor_id,
+        pid,
+        client_id,
+        shown_editor_id(socket.assigns)
+      )
+
+  # The editing session sends to this process; the open editor is the one
+  # it is about.
+  defp editor_effect(socket, {:forward, _key, message}) do
+    if socket.assigns.show_editor and socket.assigns.selected_pipeline do
+      send_update(ReactiveProxyWeb.PipelinesLive.Editor,
+        id: socket.assigns.selected_pipeline.id || :new,
+        editing_message: message
+      )
+    end
+
+    socket
+  end
+
+  # A save that keeps the editor open: the page holds the stored pipeline
+  # the editor now holds, so the editor keeps its state.
+  defp editor_effect(socket, {:kept_open, pipeline}) do
+    socket
+    |> notify_success(PipelineEditorHost.saved_message(:updated))
+    |> assign(:selected_pipeline, pipeline)
+    |> maybe_load_view()
+    |> mark_pipelines_changed()
+  end
+
+  # A new pipeline saved without closing: the editor opens again on the
+  # stored pipeline, at its edit route, with the same way back. The page
+  # holds the save's warnings, so the editor that opens there shows them.
+  defp editor_effect(socket, {:created_open, pipeline}) do
+    query = if return_to = socket.assigns[:return_to], do: %{return_to: return_to}, else: %{}
+
+    socket
+    |> notify_success(PipelineEditorHost.saved_message(:created))
+    |> maybe_load_view()
+    |> mark_pipelines_changed()
+    |> push_patch(to: ~p"/pipelines/#{pipeline.id}/edit?#{query}")
+  end
+
+  # Saved and closed: the save's warnings, if any, go in one warning
+  # notification beside the success one, the editor being gone.
+  defp editor_effect(socket, {:saved, action, warnings}) do
+    return_path = get_return_path(socket)
+
+    socket =
+      socket
+      |> notify_success(PipelineEditorHost.saved_message(action))
+      |> then(fn socket ->
+        case PipelineEditorHost.save_warnings_notice(warnings) do
+          nil -> socket
+          notice -> notify_warning(socket, notice)
+        end
+      end)
+
+    socket
+    |> assign(:show_editor, false)
+    |> assign(:selected_pipeline, nil)
+    |> maybe_load_view()
+    |> mark_pipelines_changed()
+    |> ModalEditorNav.push_return(return_path)
+  end
+
+  # The open editor discarded its draft and closes.
+  defp editor_effect(socket, {:discarded, message}) do
+    socket
+    |> notify_success(message)
+    |> assign(:show_editor, false)
+    |> assign(:selected_pipeline, nil)
+    |> ModalEditorNav.push_return(get_return_path(socket))
+  end
+
+  defp editor_effect(socket, {:notify, :error, message}), do: notify_error(socket, message)
+
+  # The editor's preview selector: the choice goes into the URL, so a reload
+  # keeps it; `handle_params` hands it back to the editor. The exchange the
+  # editor was opened from (`exchange=`) is not in `current_uri` (it belongs
+  # to the open editor), so it is put back, or a reload would lose it.
+  defp editor_effect(socket, {:preview, choice}) do
+    case socket.assigns do
+      %{live_action: :edit, selected_pipeline: %{id: id}} when is_binary(id) ->
+        path =
+          socket.assigns.current_uri
+          |> editor_path("/pipelines/#{id}/edit")
+          |> maybe_put_query_param("exchange", socket.assigns.editor_opened_exchange)
+          |> put_query_param("preview", choice)
+
+        push_patch(socket, to: path, replace: true)
+
+      _ ->
+        Logger.warning("PipelinesLive ignored a preview choice: no saved pipeline is open")
+        socket
+    end
+  end
+
+  defp editor_effect(socket, {:version_restored, true}),
+    do: put_flash(socket, :info, "Version restored successfully")
+
+  defp editor_effect(socket, {:version_restored, false}),
+    do: put_flash(socket, :error, "Failed to restore version")
+
+  # The version history panel refused a restore (logged there): the editor
+  # was opened read-only. The message follows why it is read-only.
+  defp editor_effect(socket, :version_restore_refused) do
+    message =
+      PipelineEditorHost.version_restore_refused_message(socket.assigns.pipeline_write_access)
+
+    notify_error(socket, message)
   end
 
   defp maybe_load_view(socket) do
@@ -2830,11 +2827,14 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
         </button>
         <%!-- A button, not a `patch` link: the editor URL must carry the
              current query string (see `editor_path/2`), and `@ctx` stays
-             URL-free so the tree is not re-sent on every patch. --%>
+             URL-free so the tree is not re-sent on every patch. With the
+             Workbench on, `data-workbench-open` opens the editor there as a
+             tab instead (`open_editor` does the same without the hook). --%>
         <button
           :if={@ctx.can_write?}
           type="button"
           id={"pipeline-tree-edit-#{@item.id}"}
+          data-workbench-open={"pipeline:#{@item.id}"}
           phx-click="open_editor"
           phx-value-id={@item.id}
           class="text-indigo-600 hover:text-indigo-900 dark:text-indigo-400 dark:hover:text-indigo-300 cursor-pointer"
@@ -2847,6 +2847,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
           :if={not @ctx.can_write?}
           type="button"
           id={"pipeline-tree-view-#{@item.id}"}
+          data-workbench-open={"pipeline:#{@item.id}"}
           phx-click="open_editor"
           phx-value-id={@item.id}
           class="text-indigo-600 hover:text-indigo-900 dark:text-indigo-400 dark:hover:text-indigo-300 cursor-pointer"
@@ -4001,31 +4002,6 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
     PipelineWriteAccess.granted?(PipelineWriteAccess.check(user, tenant_id))
   end
 
-  # The warnings of the save the open editor last made, shown above its
-  # Save bar until the next save (`editor_save_warnings/1` in the
-  # template). Tagged with the pipeline they are about: the page shows them
-  # only while the editor is open on that pipeline. A save without
-  # warnings removes them.
-  defp assign_save_warnings(socket, _pipeline, []),
-    do: assign(socket, :editor_save_warnings, nil)
-
-  defp assign_save_warnings(socket, pipeline, warnings),
-    do: assign(socket, :editor_save_warnings, %{pipeline_id: pipeline.id, warnings: warnings})
-
-  defp notify_save_warnings(socket, []), do: socket
-
-  defp notify_save_warnings(socket, warnings),
-    do: notify_warning(socket, "#{save_warnings_title(warnings)}: #{Enum.join(warnings, "; ")}")
-
-  # "Saved with 1 warning", "Saved with 3 warnings".
-  defp save_warnings_title([_one]), do: "Saved with 1 warning"
-  defp save_warnings_title(warnings), do: "Saved with #{length(warnings)} warnings"
-
-  # The open editor's save warnings, or nil: only the ones about the
-  # pipeline it is open on.
-  defp editor_save_warnings(%{pipeline_id: id, warnings: warnings}, %{id: id}), do: warnings
-  defp editor_save_warnings(_warnings, _pipeline), do: nil
-
   # The draft badge's title: who left the unsaved changes, and who is in
   # the editor now.
   defp draft_title(draft) do
@@ -4041,11 +4017,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
   # over.
   defp close_editor(socket) do
     socket
-    |> assign(:editor_save_warnings, nil)
+    |> put_editor_host(PipelineEditorHost.new_state())
     |> assign(:show_editor, false)
-    |> assign(:editor_new_draft, nil)
-    |> assign(:editor_dirty, false)
-    |> assign(:editor_close_warning, false)
     |> assign(:selected_pipeline, nil)
     |> ModalEditorNav.push_return(get_return_path(socket))
   end
@@ -4985,13 +4958,6 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
   # one new pipeline of the tab.
   defp editor_stack_key(%{id: id}) when is_binary(id), do: "pipeline:" <> id
   defp editor_stack_key(_new), do: "pipeline:new"
-
-  defp editor_stack_title(%{id: id, name: name}, can_write?) when is_binary(id) do
-    verb = if can_write?, do: "Edit", else: "View"
-    verb <> " · " <> (name || "pipeline")
-  end
-
-  defp editor_stack_title(_new, _can_write?), do: "New pipeline"
 
   # Get the return path from socket assigns, defaulting to current_uri so
   # view-state query params (e.g. pipelines_group_by=) survive editor close.

@@ -259,6 +259,48 @@ test("a patched switch and a patched close keep the stack in order", () => {
   assert.equal(s.popTarget, null);
 });
 
+// The Tests page: Execution Details (a viewer modal) and the test editor are
+// two modals of one LiveView. Edit Test is a patch: the execution modal's
+// strip goes, the editor's mounts. The editor's Close patches back: the
+// editor's strip goes, the execution modal's mounts again, still in a
+// stack (strip shown) until that one closes too.
+test("a viewer modal, an editor patched over it, and the editor's Close back to it", () => {
+  const exec = { key: "test-execution:e1", title: "Execution · t", url: "/tests?execution_id=e1" };
+  const editor = {
+    key: "test:t1",
+    title: "Edit · t",
+    url: "/tests/t1/edit?return_to=%2Ftests%3Fexecution_id%3De1",
+  };
+
+  let s = S.mounted(S.emptyStack(), exec, "/tests", 0);
+  s = S.markPush(s, exec.key, 10);
+  s = S.destroyed(s, exec.key, 11);
+  s = S.mounted(s, editor, "/ignored", 11);
+  assert.deepEqual(keys(s), [exec.key, editor.key]);
+  assert.equal(s.current, editor.key);
+  assert.equal(s.base, "/tests");
+
+  s = S.markPop(s, editor.key, 20);
+  s = S.destroyed(s, editor.key, 21);
+  s = S.mounted(s, exec, "/tests", 21);
+  assert.deepEqual(keys(s), [exec.key]);
+  assert.equal(s.current, exec.key);
+  assert.equal(S.stacked(s), true);
+
+  // Mounted before the editor's strip is gone: the same stack.
+  let t = S.markPush(S.mounted(S.emptyStack(), exec, "/tests", 0), exec.key, 10);
+  t = S.mounted(S.destroyed(t, exec.key, 11), editor, "/ignored", 11);
+  t = S.markPop(t, editor.key, 20);
+  t = S.destroyed(S.mounted(t, exec, "/tests", 21), editor.key, 22);
+  assert.deepEqual(keys(t), [exec.key]);
+  assert.equal(t.current, exec.key);
+
+  // Its own Close ends the stack.
+  s = S.destroyed(S.markPop(s, exec.key, 30), exec.key, 31);
+  assert.deepEqual(keys(s), []);
+  assert.deepEqual(S.settledWithoutModal(s, 32, "/tests"), { stack: S.emptyStack(), navigate: null });
+});
+
 test("sameOriginPath keeps this origin's paths and refuses anything else", () => {
   const o = "http://localhost:4000";
   assert.equal(S.sameOriginPath("/pipelines?a=1#x", o), "/pipelines?a=1#x");
@@ -266,4 +308,66 @@ test("sameOriginPath keeps this origin's paths and refuses anything else", () =>
   assert.equal(S.sameOriginPath("//evil.example/x", o), null);
   assert.equal(S.sameOriginPath("javascript:alert(1)", o), null);
   assert.equal(S.sameOriginPath(null, o), null);
+});
+
+test("a lone modal is not pinned; the second pins at the first one's top", () => {
+  let s = S.mounted(S.emptyStack(), A, "/pipelines", 0);
+  assert.equal(s.top, null);
+
+  // A link out of the lone modal, centred at 312.4px: the next one pins there.
+  s = S.markPush(s, A.key, 10, 312.4);
+  s = S.destroyed(s, A.key, 20);
+  s = S.mounted(s, B, "/ignored", 30);
+  assert.equal(s.top, 312);
+  assert.equal(S.stacked(s), true);
+
+  // A third modal, switches and closes down to one keep that corner.
+  s = S.mounted(S.markPush(s, B.key, 40, 32), C, "/ignored", 50);
+  assert.equal(s.top, 312);
+  s = S.switchTo(s, A);
+  s = S.remove(S.remove(s, C.key, 60), B.key, 70);
+  assert.deepEqual(keys(s), [A.key]);
+  assert.equal(s.top, 312);
+
+  // It survives a page navigation's round trip through storage.
+  assert.equal(S.normalize(JSON.parse(JSON.stringify(s))).top, 312);
+});
+
+test("the pin is released when the stack ends", () => {
+  let s = S.push(S.markPush(S.start("/p", A), A.key, 0, 200), B);
+  assert.equal(s.top, 200);
+
+  assert.equal(S.closeAll(s).stack.top, null);
+  assert.equal(S.settledWithoutModal(S.remove(S.remove(s, B.key, 0), A.key, 0), 10_000).stack.top, null);
+  assert.equal(S.start("/p", A).top, null);
+});
+
+test("a stack of two with no top pins where its modal is now, once", () => {
+  // A push with no measured top (a phone, or a modal not reached by a link).
+  let s = S.push(S.markPush(S.start("/p", A), A.key, 0), B);
+  assert.equal(s.top, null);
+
+  s = S.pinAt(s, 140.6);
+  assert.equal(s.top, 141);
+  assert.equal(S.pinAt(s, 32).top, 141);
+
+  // A lone modal is never pinned, and junk pins nothing.
+  assert.equal(S.pinAt(S.start("/p", A), 140).top, null);
+  assert.equal(S.pinAt(S.push(S.start("/p", A), B), Number.NaN).top, null);
+});
+
+test("a stored top that is not one reads as none", () => {
+  const raw = { ...S.push(S.start("/p", A), B), top: "300px" };
+  assert.equal(S.normalize(raw).top, null);
+  assert.equal(S.normalize({ ...raw, top: -4 }).top, null);
+});
+
+test("an editor in the stack puts its modals at the top of the window", () => {
+  const exec = { key: "executions:e1", title: "Executions", url: "/monitor?pipeline_executions=e1" };
+  const editor = { key: "pipeline:p1", title: "Edit · p", url: "/pipelines/p1/edit" };
+  const run = { key: "test-execution:x1", title: "Execution", url: "/tests?execution_id=x1" };
+  assert.equal(S.hasEditor({ ...S.emptyStack(), entries: [exec] }), false);
+  assert.equal(S.hasEditor({ ...S.emptyStack(), entries: [exec, run] }), false);
+  assert.equal(S.hasEditor({ ...S.emptyStack(), entries: [exec, editor] }), true);
+  assert.equal(S.hasEditor({ ...S.emptyStack(), entries: [{ ...editor, key: "test:t1" }] }), true);
 });

@@ -42,6 +42,12 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionsModal do
       )
 
   The modal's Close button, Escape and the backdrop close it here.
+
+  With the Workbench on (`ReactiveProxyWeb.Workbench`), the modal does not
+  open: a click and a `pipeline_executions` in the URL open the exchange's
+  executions as a Workbench tab instead
+  (`ReactiveProxyWeb.Workbench.PipelineExecutionsItem`, which draws the same
+  body from `view/3`), and the parameter leaves the URL.
   """
 
   use ReactiveProxyWeb, :live_component
@@ -58,6 +64,7 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionsModal do
   alias ReactiveProxyWeb.Components.ExchangeChanges
   alias ReactiveProxyWeb.Components.PipelineExecutionComponents
   alias ReactiveProxyWeb.Live.Shared.ViewerModalParam
+  alias ReactiveProxyWeb.Workbench
 
   @param "pipeline_executions"
 
@@ -72,8 +79,34 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionsModal do
 
   @impl true
   # A click: the page puts the exchange in the URL as `pipeline_executions`,
-  # adding a history entry, so Back closes the modal.
+  # adding a history entry, so Back closes the modal. With the Workbench on,
+  # a Workbench tab instead (which reads the executions and logs what does
+  # not open); the button names its item for the Workbench, so this is the
+  # click it did not catch.
   def update(%{open: exchange_id}, socket) do
+    if Workbench.enabled?() do
+      {:ok, Workbench.open_or_queue(socket, workbench_key(exchange_id))}
+    else
+      open_on_click(socket, exchange_id)
+    end
+  end
+
+  def update(assigns, socket) do
+    {param, assigns} = Map.pop(assigns, :param)
+
+    {:ok,
+     socket
+     |> assign_new(:relocate, fn -> false end)
+     |> assign_new(:stack_patch, fn -> [] end)
+     |> assign(assigns)
+     |> ViewerModalParam.sync(@param, param, &apply_param/2)}
+  end
+
+  @doc "The Workbench item key of exchange `exchange_id`'s executions."
+  @spec workbench_key(String.t()) :: String.t()
+  def workbench_key(exchange_id), do: "pipeline-executions:" <> exchange_id
+
+  defp open_on_click(socket, exchange_id) do
     %{current_user: user, tenant_id: tenant_id} = socket.assigns
 
     case ExchangeExecutions.load(exchange_id, user, tenant_id) do
@@ -92,17 +125,6 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionsModal do
     end
   end
 
-  def update(assigns, socket) do
-    {param, assigns} = Map.pop(assigns, :param)
-
-    {:ok,
-     socket
-     |> assign_new(:relocate, fn -> false end)
-     |> assign_new(:stack_patch, fn -> [] end)
-     |> assign(assigns)
-     |> ViewerModalParam.sync(@param, param, &apply_param/2)}
-  end
-
   @impl true
   def handle_event("close", _params, socket) do
     {:noreply, socket |> assign(:modal, nil) |> ViewerModalParam.closed(@param)}
@@ -117,11 +139,25 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionsModal do
     end
   end
 
+  # With the Workbench on, the exchange's executions open there (a tab, not
+  # in the URL) and `pipeline_executions` leaves the URL, as the monitor's
+  # `trace` does.
+  defp open_from_param(socket, value) do
+    if Workbench.enabled?() do
+      socket
+      |> assign(:modal, nil)
+      |> Workbench.open_or_queue(workbench_key(value))
+      |> ViewerModalParam.dismissed(@param)
+    else
+      open_modal_from_param(socket, value)
+    end
+  end
+
   # The modal from the URL (a reload, a remount, Back or Forward, a link).
   # The exchange is read first, as the user, so one of another tenant or one
   # they may not read opens nothing and says nothing about it; an exchange
   # no pipeline ran on has nothing to list and opens nothing either.
-  defp open_from_param(socket, value) do
+  defp open_modal_from_param(socket, value) do
     %{current_user: user, tenant_id: tenant_id} = socket.assigns
 
     case ExchangeExecutions.load_from_param(value, user, tenant_id) do
@@ -135,17 +171,20 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionsModal do
     end
   end
 
-  defp modal(read, socket) do
+  defp modal(read, socket), do: view(read, socket.assigns.current_user, socket.assigns.tenant_id)
+
+  @doc """
+  What the modal shows of an `ExchangeExecutions` read, for `user` in
+  `tenant_id`: `%{exchange_id, executions, changes}`, the executions and
+  what the pipelines changed (`ExchangeChanges.from_read/4`). The Workbench's
+  Pipeline Executions tab keeps the same map.
+  """
+  @spec view(ExchangeExecutions.t(), term(), String.t() | nil) :: map()
+  def view(read, user, tenant_id) do
     %{
       exchange_id: read.exchange_id,
       executions: read.executions,
-      changes:
-        ExchangeChanges.from_read(
-          read.exchange,
-          read.executions,
-          socket.assigns.current_user,
-          socket.assigns.tenant_id
-        )
+      changes: ExchangeChanges.from_read(read.exchange, read.executions, user, tenant_id)
     }
   end
 
@@ -207,6 +246,12 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionsModal do
               )
             }
             id={"#{@id}-edit"}
+            data-workbench-open={
+              PipelineExecutionComponents.pipeline_workbench_key(
+                edit_pipeline_execution.pipeline.id,
+                Map.get(edit_pipeline_execution, :exchange_id)
+              )
+            }
             data-return-to-current
             class="rp-btn rp-btn-primary w-full sm:w-auto"
           >

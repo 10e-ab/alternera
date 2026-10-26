@@ -16,9 +16,11 @@ defmodule ReactiveProxyWeb.Tests.ExecutionsTab do
   alias ReactiveProxy.Testing.TestExecution
   alias ReactiveProxyWeb.Components.TestExecutionComponents
   alias ReactiveProxyWeb.Live.Shared.ExpansionIds
+  alias ReactiveProxyWeb.Live.Shared.ModalEditorNav
   alias ReactiveProxyWeb.Periods
   alias ReactiveProxyWeb.ProxyMonitor.FilterHelpers
   alias ReactiveProxyWeb.ProxyMonitor.Shared.{DatetimeHelpers, FormatHelpers}
+  alias ReactiveProxyWeb.Workbench
 
   @page_size 50
 
@@ -418,6 +420,41 @@ defmodule ReactiveProxyWeb.Tests.ExecutionsTab do
 
   # The row detail an expanded execution renders: the :test relationship plus
   # enriched assertion results (what the old details modal loaded on demand).
+  defp toggle_expand(socket, id) do
+    expanded_rows = socket.assigns.expanded_rows
+
+    expanded_rows =
+      if MapSet.member?(expanded_rows, id) do
+        MapSet.delete(expanded_rows, id)
+      else
+        MapSet.put(expanded_rows, id)
+      end
+
+    socket = assign(socket, :expanded_rows, expanded_rows)
+
+    # Mirror the expansion in the URL so it survives tab switches and reloads
+    notify_row_expansion(expanded_rows)
+
+    # Stream rows don't re-render when assigns change, so re-insert the row on
+    # BOTH expand and collapse - otherwise the expanded panel never shows/hides.
+    # The refetch also loads the :test relationship and enriches assertion
+    # results (the data the old details modal loaded on demand).
+    socket =
+      case load_execution_details(socket, id) do
+        {:ok, execution} ->
+          stream_insert(socket, :executions, execution)
+
+        {:error, error} ->
+          Logger.error(
+            "[ExecutionsTab] Failed to load execution #{id} for row expansion: #{inspect(error)}"
+          )
+
+          notify_error(socket, "Failed to load execution details")
+      end
+
+    {:noreply, socket}
+  end
+
   defp load_execution_details(socket, execution_id) do
     case Ash.get(TestExecution, execution_id,
            load: [:test_name, :test_type, :test],
@@ -613,40 +650,16 @@ defmodule ReactiveProxyWeb.Tests.ExecutionsTab do
     {:noreply, socket}
   end
 
-  # Server-side row expansion (reactive_expandable_table)
+  # Server-side row expansion (reactive_expandable_table). With the
+  # Workbench on, a click on a collapsed row opens the execution there as a
+  # tab instead of expanding it in place (the Workbench reads it and logs
+  # one that does not open); a row the URL expanded still collapses.
   def handle_event("toggle_expand", %{"id" => id}, socket) do
-    expanded_rows = socket.assigns.expanded_rows
-
-    expanded_rows =
-      if MapSet.member?(expanded_rows, id) do
-        MapSet.delete(expanded_rows, id)
-      else
-        MapSet.put(expanded_rows, id)
-      end
-
-    socket = assign(socket, :expanded_rows, expanded_rows)
-
-    # Mirror the expansion in the URL so it survives tab switches and reloads
-    notify_row_expansion(expanded_rows)
-
-    # Stream rows don't re-render when assigns change, so re-insert the row on
-    # BOTH expand and collapse - otherwise the expanded panel never shows/hides.
-    # The refetch also loads the :test relationship and enriches assertion
-    # results (the data the old details modal loaded on demand).
-    socket =
-      case load_execution_details(socket, id) do
-        {:ok, execution} ->
-          stream_insert(socket, :executions, execution)
-
-        {:error, error} ->
-          Logger.error(
-            "[ExecutionsTab] Failed to load execution #{id} for row expansion: #{inspect(error)}"
-          )
-
-          notify_error(socket, "Failed to load execution details")
-      end
-
-    {:noreply, socket}
+    if Workbench.enabled?() and not MapSet.member?(socket.assigns.expanded_rows, id) do
+      {:noreply, Workbench.open_or_queue(socket, "test-execution:" <> id)}
+    else
+      toggle_expand(socket, id)
+    end
   end
 
   def handle_event(

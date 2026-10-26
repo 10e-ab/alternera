@@ -669,7 +669,12 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
           />
 
           <.details_field :if={loaded?(@execution.pipeline)} label="Pipeline Name">
+            <%!-- `data-workbench-open`: with the Workbench on, the editor
+                  opens there as a tab instead (`ReactiveProxyWeb.Workbench`). --%>
             <.link
+              data-workbench-open={
+                pipeline_workbench_key(@execution.pipeline.id, @execution.exchange_id)
+              }
               navigate={
                 pipeline_edit_path(
                   @execution.pipeline.id,
@@ -956,6 +961,7 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
             @execution.exchange_id
           )
         }
+        data-workbench-open={pipeline_workbench_key(@execution.pipeline.id, @execution.exchange_id)}
         data-return-to-current
         data-no-expand
         class="rp-btn rp-btn-outline"
@@ -987,6 +993,14 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
   attr :timezone, :string, default: "UTC"
   attr :return_to, :string, default: nil
 
+  attr :id_prefix, :string,
+    default: "",
+    doc: """
+    Put before every DOM id, for a copy beside the page's own (the
+    Workbench's Pipeline Executions tab, `wb-`): duplicate ids break the
+    copy buttons and the `JS` toggles that address them.
+    """
+
   def pipeline_executions_modal_body(assigns) do
     first = List.first(assigns.executions)
 
@@ -1001,27 +1015,47 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
     <p :if={@executions == []} class="text-sm text-gray-500 dark:text-gray-300">
       No pipeline executions found for this exchange.
     </p>
-    <div :if={@executions != []} id="pipeline-executions-modal-content" class="space-y-4">
+    <div
+      :if={@executions != []}
+      id={"#{@id_prefix}pipeline-executions-modal-content"}
+      class="space-y-4"
+    >
       <.cascade_header
         execution={@first}
         names={@names}
         timezone={@timezone}
         reductions={@reductions}
+        id_prefix={@id_prefix}
       />
       <div class="grid grid-cols-1 xl:grid-cols-2 gap-6">
-        <div id="pipeline-executions-cascade" class="min-w-0">
+        <div id={"#{@id_prefix}pipeline-executions-cascade"} class="min-w-0">
           <.cascade_card
             executions={@executions}
             answered_id={@answered_id}
             return_to={@return_to}
+            id_prefix={@id_prefix}
           />
         </div>
         <div class="min-w-0">
-          <ExchangeChanges.changes :if={@changes} id="pipeline-changes" changes={@changes} />
+          <ExchangeChanges.changes
+            :if={@changes}
+            id={"#{@id_prefix}pipeline-changes"}
+            changes={@changes}
+          />
         </div>
       </div>
     </div>
     """
+  end
+
+  # Search on the execution's exchange, in the execution's tenant.
+  defp exchange_search_href(execution) do
+    query =
+      %{"exchange_id" => execution.exchange_id, "tenant_id" => Map.get(execution, :tenant_id)}
+      |> Enum.reject(fn {_key, value} -> value in [nil, ""] end)
+      |> URI.encode_query()
+
+    "/search?" <> query
   end
 
   @doc """
@@ -1044,10 +1078,12 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
     default: nil,
     doc: "every execution's steps' reductions (`cascade_reductions/1`)"
 
+  attr :id_prefix, :string, default: ""
+
   defp cascade_header(assigns) do
     ~H"""
     <div
-      id="pipeline-executions-header"
+      id={"#{@id_prefix}pipeline-executions-header"}
       class="pb-4 border-b border-gray-200 dark:border-gray-700 space-y-2"
     >
       <div class="flex flex-wrap items-center gap-x-6 gap-y-2 text-sm text-gray-700 dark:text-gray-300">
@@ -1072,7 +1108,7 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
         </span>
         <span
           :if={@reductions}
-          id="pipeline-executions-header-reductions"
+          id={"#{@id_prefix}pipeline-executions-header-reductions"}
           title="The reductions every pipeline's steps spent on this exchange, every phase's (the BEAM's work counter)"
         >
           <span class="text-gray-500 dark:text-gray-400">Reductions</span>
@@ -1086,25 +1122,38 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
         />
       </div>
       <div class="grid grid-cols-1 md:grid-cols-2 gap-x-6">
+        <%!-- Show: with the Workbench on, the exchange opens as a tab
+             (`data-workbench-open`); without it, Search on the exchange. --%>
         <.details_field
           :if={@execution.exchange_id}
           label="Exchange ID"
           value={@execution.exchange_id}
-          id="pipeline-executions-exchange-id"
+          id={"#{@id_prefix}pipeline-executions-exchange-id"}
           monospace
           copy
-        />
+        >
+          <p class="text-sm text-gray-600 dark:text-gray-300 font-mono">{@execution.exchange_id}</p>
+          <.link
+            id={"#{@id_prefix}pipeline-executions-exchange-show"}
+            navigate={exchange_search_href(@execution)}
+            data-workbench-open={"exchange:#{@execution.exchange_id}"}
+            title="Show this exchange"
+            class="rp-btn rp-btn-outline rp-btn-xs shrink-0"
+          >
+            Show
+          </.link>
+        </.details_field>
         <.details_field
           :if={@execution.request_id}
           label="Request ID"
           value={@execution.request_id}
-          id="pipeline-executions-request-id"
+          id={"#{@id_prefix}pipeline-executions-request-id"}
           monospace
           copy
         />
       </div>
       <.execution_stop
-        id="pipeline-executions-stop"
+        id={"#{@id_prefix}pipeline-executions-stop"}
         execution={@execution}
         names={@names}
         own={false}
@@ -1122,6 +1171,7 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
   attr :executions, :list, required: true, doc: "this pipeline's execution, then the inner ones"
   attr :answered_id, :string, default: nil
   attr :return_to, :string, default: nil
+  attr :id_prefix, :string, default: ""
 
   defp cascade_card(assigns) do
     [execution | inner] = assigns.executions
@@ -1140,7 +1190,7 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
         answered?: answered?,
         innermost?: innermost?,
         unfold?: innermost? or answered?,
-        dom: "pipeline-execution-card-#{execution.id}",
+        dom: "#{assigns.id_prefix}pipeline-execution-card-#{execution.id}",
         outer_groups: outer_groups,
         back_groups: back_groups,
         step_count: length(steps)
@@ -1148,7 +1198,7 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
 
     ~H"""
     <section
-      id={"pipeline-execution-card-#{@execution.id}"}
+      id={@dom}
       data-pipeline-card
       data-pipeline-id={@execution.pipeline_id}
       data-answered={to_string(@answered?)}
@@ -1217,7 +1267,8 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
         </span>
         <.link
           :if={loaded?(@execution.pipeline)}
-          id={"pipeline-execution-card-#{@execution.id}-edit"}
+          id={"#{@dom}-edit"}
+          data-workbench-open={pipeline_workbench_key(@execution.pipeline.id, @execution.exchange_id)}
           navigate={
             pipeline_edit_path(
               @execution.pipeline.id,
@@ -1249,6 +1300,7 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
           :for={group <- @outer_groups}
           execution={@execution}
           return_to={@return_to}
+          id_prefix={@id_prefix}
           group={group}
           open={@unfold? or group_failed?(group)}
         />
@@ -1259,7 +1311,12 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
         data-inner-pipelines
         class="pl-3 border-l-2 border-gray-200 dark:border-gray-700"
       >
-        <.cascade_card executions={@inner} answered_id={@answered_id} return_to={@return_to} />
+        <.cascade_card
+          executions={@inner}
+          answered_id={@answered_id}
+          return_to={@return_to}
+          id_prefix={@id_prefix}
+        />
       </div>
 
       <div id={"#{@dom}-response"} class="space-y-2">
@@ -1267,12 +1324,17 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
           :for={group <- @back_groups}
           execution={@execution}
           return_to={@return_to}
+          id_prefix={@id_prefix}
           group={group}
           open={@unfold? or group_failed?(group) or group.key == "on_error"}
         />
 
         <div :if={execution_body(@execution)} class="pt-1">
-          <.body_transformation execution={@execution} details={execution_body(@execution)} />
+          <.body_transformation
+            execution={@execution}
+            details={execution_body(@execution)}
+            id_prefix={@id_prefix}
+          />
         </div>
 
         <details
@@ -1292,7 +1354,7 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
             <.details_field
               label="Execution ID"
               value={@execution.id}
-              id={"copy-execution-id-#{@execution.id}"}
+              id={"#{@id_prefix}copy-execution-id-#{@execution.id}"}
               monospace
               copy
             />
@@ -1300,7 +1362,7 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
               :if={@execution.pipeline_id}
               label="Pipeline ID"
               value={to_string(@execution.pipeline_id)}
-              id={"copy-pipeline-id-#{@execution.id}"}
+              id={"#{@id_prefix}copy-pipeline-id-#{@execution.id}"}
               monospace
               copy
             />
@@ -1316,12 +1378,13 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
   attr :return_to, :string, default: nil
   attr :group, :map, required: true
   attr :open, :boolean, default: false
+  attr :id_prefix, :string, default: ""
 
   defp card_step_group(assigns) do
     dom =
       case assigns.group.key do
-        nil -> "steps-#{assigns.execution.id}"
-        key -> "steps-#{assigns.execution.id}-#{key}"
+        nil -> "#{assigns.id_prefix}steps-#{assigns.execution.id}"
+        key -> "#{assigns.id_prefix}steps-#{assigns.execution.id}-#{key}"
       end
 
     assigns = assign(assigns, :dom, dom)
@@ -1468,6 +1531,7 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
   # bodies themselves, before and after, are in the Changes view beside it.
   attr :execution, :map, required: true
   attr :details, :map, required: true
+  attr :id_prefix, :string, default: ""
 
   defp body_transformation(assigns) do
     sides =
@@ -1479,7 +1543,7 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
     assigns =
       assigns
       |> assign(:sides, sides)
-      |> assign(:dom_id, "body-transformation-#{assigns.execution.id}")
+      |> assign(:dom_id, "#{assigns.id_prefix}body-transformation-#{assigns.execution.id}")
 
     ~H"""
     <div id={@dom_id}>
@@ -1870,6 +1934,7 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
           <.link
             :if={row.called && called_exists?(row.called, @call_links)}
             id={"#{@id}-#{row.position}-called-edit"}
+            data-workbench-open={pipeline_workbench_key(row.called.id, @call_links.exchange_id)}
             navigate={
               pipeline_edit_path(
                 row.called.id,
@@ -3594,6 +3659,21 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
 
     "/pipelines?" <> URI.encode_query(query)
   end
+
+  @doc """
+  What an Edit Pipeline link opens in the Workbench (`data-workbench-open`,
+  `ReactiveProxyWeb.Workbench.PipelineEditorItem`): the pipeline's editor
+  tab, previewing `exchange_id` when one is given (`"pipeline:<id>"` or
+  `"pipeline:<id>?exchange=<exchange id>"`). With the Workbench off the
+  link follows its `navigate` (`pipeline_edit_path/4`) as before.
+  """
+  def pipeline_workbench_key(pipeline_id, exchange_id \\ nil)
+
+  def pipeline_workbench_key(pipeline_id, exchange_id)
+      when is_binary(exchange_id) and exchange_id != "",
+      do: "pipeline:#{pipeline_id}?" <> URI.encode_query(%{"exchange" => exchange_id})
+
+  def pipeline_workbench_key(pipeline_id, _exchange_id), do: "pipeline:#{pipeline_id}"
 
   @doc """
   The pipeline editor's path for a pipeline, with its tenant.

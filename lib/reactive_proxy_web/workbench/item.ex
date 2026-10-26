@@ -1,0 +1,141 @@
+defmodule ReactiveProxyWeb.Workbench.Item do
+  @moduledoc """
+  An item type of the Workbench (`ReactiveProxyWeb.WorkbenchLive`): what a
+  tab can show. The module is also the LiveComponent that draws the
+  selected tab, with the tab's `state` and the context it was opened in.
+
+  A key is `"<type>:<id>"` (`"trace:<exchange id>"`). `load/2` runs when a
+  tab opens and when a reload restores it, as the signed-in user in the
+  tab's tenant; whatever it returns is the tab's state until the tab
+  closes. Only the selected tab's component is rendered, so switching
+  draws a tab again from that state without reading it again.
+
+  The component keeps its tab's state current by sending
+  `{:workbench_item_state, key, state}` to its own process (the
+  Workbench's), moves the page behind with `ReactiveProxyWeb.Workbench.navigate/3`,
+  opens another tab with `{:workbench_open, key, tenant_id}` and closes its
+  own, without asking, with `{:workbench_close, key}`.
+
+  ## An item that hosts an editor
+
+  The optional callbacks are for an item whose component is a live
+  component that talks to its LiveView process (the test editor,
+  `Workbench.TestEditorItem`):
+
+    * `handle_info/3`: a message the Workbench does not know is offered to
+      the selected tab first, then to the others in their order; the first
+      that does not answer `:unhandled` takes it. It answers the tab's new
+      state and effects for the Workbench to apply (`t:effect/0`).
+    * `request_close/1`: Close, ×, Escape, the backdrop and Close all ask
+      first; `{:ask, state}` keeps the tab open, selected, showing the
+      question in `state`.
+    * `closing?/1`: the frame leaves out its own Close while the item asks.
+    * `deactivate/1`: the tab is no longer drawn (another tab was
+      selected, it closed, the Workbench minimised or cleared); the item
+      lets go of what its component held (an editing session).
+    * `key/1` and `open_key/2`: a tab whose key is known only once it has
+      loaded (a new test, `"test:new?type=mock"`, opens as
+      `"test:new:<uuid>"`), and which open tab already answers a request.
+    * `reopen/2`: a request that an open tab answers (`open_key/2`) may
+      carry more than the key (the pipeline editor's preview exchange,
+      `"pipeline:<id>?exchange=<id>"`); the tab's state follows it before
+      the tab is selected.
+    * `storage_key/1`: what a reload asks for again, when the tab's key
+      does not say all of it (the pipeline editor's preview exchange).
+  """
+
+  @typedoc """
+  What `handle_info/3` asks the Workbench to do with the tab: close it
+  (without asking), give it another key (in place, keeping its position and
+  selection), toast, push an event to the page, or keep what a reload
+  restores (`storage_key/1` changed).
+  """
+  @type effect ::
+          :close
+          | {:rekey, String.t()}
+          | {:notify, :success | :error | :info | :warning, String.t()}
+          | {:push_event, String.t(), map()}
+          | :persist
+
+  @typedoc "What `handle_info/3` is told beside the tab: the user, the tab's tenant, whether it is drawn."
+  @type info_ctx :: %{current_user: term(), tenant_id: String.t() | nil, shown?: boolean()}
+
+  @optional_callbacks key: 1,
+                      open_key: 2,
+                      reopen: 2,
+                      storage_key: 1,
+                      handle_info: 3,
+                      request_close: 1,
+                      closing?: 1,
+                      deactivate: 1,
+                      pins_frame?: 0,
+                      heading: 1
+
+  @typedoc "What the item reads under: the signed-in user and the tab's tenant."
+  @type ctx :: %{current_user: term(), tenant_id: String.t() | nil}
+
+  @doc "The type in the key, `\"trace\"`."
+  @callback type() :: String.t()
+
+  @doc "Whether `id` (the key after the type) names something of this type."
+  @callback valid_id?(id :: String.t()) :: boolean()
+
+  @doc "Reads what the tab shows; `{:error, reason}` opens nothing (the caller logs it)."
+  @callback load(id :: String.t(), ctx()) :: {:ok, state :: term()} | {:error, term()}
+
+  @doc "The tab's label."
+  @callback title(state :: term()) :: String.t()
+
+  @doc """
+  The frame's heading and the tab's tooltip, when the label is a shortened
+  form of it (an exchange's method and path, `"GET /v1/parts/1"`, for
+  its method and URL). Without it both are `title/1`.
+  """
+  @callback heading(state :: term()) :: String.t()
+
+  @doc """
+  The buttons for the selected tab in the corner of the Workbench's frame,
+  given `state` and `target` (a selector of the item component's element).
+  """
+  @callback actions(assigns :: map()) :: Phoenix.LiveView.Rendered.t()
+
+  @doc """
+  The tab's key for the `state` `load/2` read, when it is not the key the
+  tab was asked for.
+  """
+  @callback key(state :: term()) :: String.t()
+
+  @doc "The key of an open tab (`tabs`) that already shows what `id` asks for, or nil."
+  @callback open_key(id :: String.t(), tabs :: [map()]) :: String.t() | nil
+
+  @doc "The open tab `tab`'s state for a request `id` it answers (`open_key/2`)."
+  @callback reopen(id :: String.t(), tab :: map()) :: state :: term()
+
+  @doc "The key a reload opens the tab with, when not its own key."
+  @callback storage_key(state :: term()) :: String.t()
+
+  @doc """
+  Whether a tab of this type pins the Workbench's frame from its first
+  opening (an editor, which is where the work grows), rather than from the
+  second tab as a viewer does (`Tabs`).
+  """
+  @callback pins_frame?() :: boolean()
+
+  @doc "A message for the tab (`tab`), or `:unhandled`."
+  @callback handle_info(message :: term(), tab :: map(), info_ctx()) ::
+              {:ok, state :: term(), [effect()]} | :unhandled
+
+  @doc "Whether the tab may close now, or asks first (`{:ask, state}`)."
+  @callback request_close(tab :: map()) :: :close | {:ask, state :: term()}
+
+  @doc "Whether the item shows its own question in place of the frame's Close."
+  @callback closing?(state :: term()) :: boolean()
+
+  @doc "The tab's state once it is no longer drawn."
+  @callback deactivate(tab :: map()) :: state :: term()
+
+  @doc "Whether item type `module` implements the optional callback `function`/`arity`."
+  @spec implements?(module(), atom(), non_neg_integer()) :: boolean()
+  def implements?(module, function, arity),
+    do: Code.ensure_loaded?(module) and function_exported?(module, function, arity)
+end

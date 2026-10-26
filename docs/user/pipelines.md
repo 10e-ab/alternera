@@ -3774,7 +3774,8 @@ twenty more. Compiled versions are versioned separately — see
 
 The [**Pipelines**](app:/pipelines?pipelines_tab=pipelines) tab of the
 [Pipelines page](app:/pipelines) lists the tenant's pipelines.
-[**New Pipeline**](app:/pipelines/new) opens the editor, **Export**
+[**New Pipeline**](app:/pipelines/new) opens the editor as a
+[Workbench](getting-started.md#the-workbench) tab, **Export**
 downloads `pipelines-export.zip` with one YAML file per pipeline and
 **Import** leads to the [import page](import-export.md#importing). The
 filter panel, which collapses to a bar showing how many filters are
@@ -3984,8 +3985,10 @@ it](#the-copy-of-the-linked-exchange) for that case.
 ### Linking an exchange
 
 The **Linked Exchange** box at the top of the editor's left column shows
-the exchange the pipeline is linked to, with a button that copies its id,
-or **No exchange linked**. It works as the box in the
+the exchange the pipeline is linked to, with a button that copies its id
+and **Show**, which opens the exchange as a
+[Workbench](getting-started.md#the-workbench) tab, or **No exchange
+linked**. It works as the box in the
 [test editor](tests.md#the-test-editor) does:
 
 - Paste an exchange id into **Paste Exchange ID** and press **Update**, or
@@ -4061,7 +4064,8 @@ such button.
 
 A pipeline with a linked exchange or a match in the last hour shows
 **Preview against the recorded exchange** in the editor's **Preview**
-column, beside the form (below it on a narrow screen), with **View Exchange** and **Refresh**.
+column, beside the form (below it on a narrow screen), with **View Exchange** (the exchange as a
+[Workbench](getting-started.md#the-workbench) tab) and **Refresh**.
 The MCP tool `preview_pipeline` and the API route `POST
 /tenants/:tenant_id/pipelines/preview` run the same preview against any
 exchange you name, or the linked one (its copy once it is gone); they
@@ -4783,7 +4787,7 @@ them only when compiled with **Record pipeline executions**.
 Find the request on the monitor's
 [HTTP](app:/monitor?monitor_tab=http) tab: its badge in the
 **Pipelines** column says whether pipelines acted on it and opens its
-executions in a dialog, one per pipeline in the order they ran; here,
+executions in a [Workbench](getting-started.md#the-workbench) tab, one per pipeline in the order they ran; here,
 **Exchange ID** filters to the same rows.
 No row for a request you
 expected to match means the host pattern or a condition did not hold,
