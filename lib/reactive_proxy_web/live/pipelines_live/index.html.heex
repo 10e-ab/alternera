@@ -32,6 +32,32 @@
           </p>
         </div>
         <div class="flex items-center gap-2">
+          <%!-- Runs every saved pipeline's enabled tests and stores the run
+                (spec 067 FR-033); not gated on the write role, as opening
+                the editor is not. --%>
+          <button
+            type="button"
+            id="pipelines-run-all-tests"
+            phx-click="run_all_pipeline_tests"
+            disabled={MapSet.member?(@pipeline_tests_running, "all")}
+            title="Run the tests of every pipeline as saved, and store the results"
+            class="rp-btn rp-btn-secondary rp-btn-sm"
+          >
+            <.icon
+              name={
+                if MapSet.member?(@pipeline_tests_running, "all"),
+                  do: "hero-arrow-path",
+                  else: "hero-check-badge"
+              }
+              class={[
+                "w-3.5 h-3.5 mr-1",
+                MapSet.member?(@pipeline_tests_running, "all") && "animate-spin"
+              ]}
+            />
+            {if MapSet.member?(@pipeline_tests_running, "all"),
+              do: "Running tests…",
+              else: "Run all tests"}
+          </button>
           <%!-- The tenant is named explicitly: without it the controller falls
                 back to the user's stored default, so a tab switched to another
                 tenant would silently download the wrong tenant's pipelines. --%>
@@ -284,6 +310,8 @@
                   node_bulk_running={@node_bulk_running}
                   ctx={@pipelines_tree_ctx}
                   change_marks={@change_marks}
+                  test_status={@pipeline_test_status}
+                  tests_running={@pipeline_tests_running}
                 />
             <% end %>
           </div>
@@ -330,6 +358,12 @@
                     title={mark.text}
                     aria-label={mark.text}
                   ></span>
+                  <%!-- The latest stored run of its tests (spec 067). --%>
+                  <TestStatus.pipeline_status
+                    id={"pipeline-tests-#{pipeline.id}"}
+                    class="ml-2 align-middle"
+                    status={@pipeline_test_status[to_string(pipeline.id)]}
+                  />
                   <%!-- Unsaved edits (feature 055). A literal span: a stream row. --%>
                   <span
                     :if={draft = @pipeline_drafts[to_string(pipeline.id)]}

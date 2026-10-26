@@ -506,6 +506,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   # pipeline one: they check it themselves.
   @read_only_events ~w(toggle_history run_preview set_preview_source refresh_last_match
     toggle_tests tests_run_all tests_run tests_accept tests_delete save_pipeline_test
+    tests_run_saved tests_toggle_history tests_show_version
     preview_sampling
     preview_full_body preview_inputs_change preview_inputs_reset preview_context_add
     preview_context_remove editing_focus editing_blur
@@ -2636,6 +2637,9 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
 
   def handle_async(:tests, result, socket), do: TestsPanel.handle_async(:tests, result, socket)
 
+  def handle_async(:tests_saved_run, result, socket),
+    do: TestsPanel.handle_async(:tests_saved_run, result, socket)
+
   def handle_async(:preview, {:exit, reason}, socket) do
     Logger.error(
       "PipelinesLive.Editor: the background preview of #{pipeline_label(socket)} exited: " <>
@@ -3704,6 +3708,13 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
           tests={@tests_list}
           results={@tests_results}
           running={@tests_running}
+          saved={@tests_saved}
+          saving={@tests_saving}
+          history_open={@tests_history_open}
+          history={@tests_history}
+          versions={@tests_versions}
+          licensed={ReactiveProxy.Licensing.feature_enabled?(:version_history)}
+          timezone={(@current_user && @current_user.timezone) || "UTC"}
           can_write={@can_create_test}
           masked={@tests_values_masked}
           target={@myself}
@@ -3721,6 +3732,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
               resource_label="Pipeline"
               current_user={@current_user}
               can_restore={not @read_only}
+              focus_version={@history_focus_version}
             />
           </div>
         <% end %>

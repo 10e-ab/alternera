@@ -15,6 +15,10 @@ defmodule ReactiveProxyWeb.Components.VersionHistory do
         resource_label="Test"
       />
 
+  `focus_version` (a version id, optional) opens that version's changes,
+  once per id given: the pipeline editor's Tests panel links a test
+  history's version this way. Only a version on a loaded page opens.
+
   `can_restore` (default `true`) is whether the viewer may write the resource.
   With `false` the Restore button is not rendered and a `restore_version`
   event is refused: the parent gets `{:version_restore_refused, resource_id}`
@@ -42,7 +46,8 @@ defmodule ReactiveProxyWeb.Components.VersionHistory do
      |> assign(:selected_versions, MapSet.new())
      |> assign(:comparing, false)
      |> assign(:comparison_diff, nil)
-     |> assign(:expanded_version, nil)}
+     |> assign(:expanded_version, nil)
+     |> assign(:focused_version, nil)}
   end
 
   def update(assigns, socket) do
@@ -51,6 +56,7 @@ defmodule ReactiveProxyWeb.Components.VersionHistory do
       |> assign(assigns)
       |> assign_new(:can_restore, fn -> true end)
       |> assign_masking_scope()
+      |> focus_version(assigns[:focus_version])
 
     socket =
       if socket.assigns.loading do
@@ -61,6 +67,14 @@ defmodule ReactiveProxyWeb.Components.VersionHistory do
 
     {:ok, socket}
   end
+
+  # A focus given once opens its version; the user's own toggles stand
+  # until another version is given.
+  defp focus_version(socket, nil), do: socket
+  defp focus_version(%{assigns: %{focused_version: id}} = socket, id), do: socket
+
+  defp focus_version(socket, id),
+    do: assign(socket, expanded_version: id, focused_version: id)
 
   def render(assigns) do
     ~H"""

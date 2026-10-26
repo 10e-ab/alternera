@@ -17,14 +17,18 @@ defmodule ReactiveProxy.Testing.PipelineTests do
   """
 
   require Logger
+  require Ash.Query
 
   alias ReactiveProxy.DataMasker
   alias ReactiveProxy.Pipelines.Pipeline
   alias ReactiveProxy.Pipelines.Preview
   alias ReactiveProxy.Pipelines.TestRun
   alias ReactiveProxy.Pipelines.TestRun.Compare
+  alias ReactiveProxy.SystemActor
   alias ReactiveProxy.Testing.PipelineTest
   alias ReactiveProxy.Testing.PipelineTestFromExchange
+  alias ReactiveProxy.Testing.PipelineTestResult
+  alias ReactiveProxy.Testing.PipelineTestRun
   alias ReactiveProxy.Testing.TestExecutor
 
   @redacted "[REDACTED]"
@@ -568,6 +572,300 @@ defmodule ReactiveProxy.Testing.PipelineTests do
     case Base.decode64(encoded) do
       {:ok, body} -> Map.put(map, key, body)
       :error -> raise ArgumentError, "a stub's #{key} is not valid base64"
+    end
+  end
+
+  # -- stored runs (S4) -------------------------------------------------------
+
+  @doc """
+  Runs the saved pipelines' tests of `scope` and stores the run and each
+  result (FR-038): `{:pipeline, id}`, `{:labels, [{key, value}]}` (a node
+  of the Pipelines tree: every pipeline carrying all those labels, P6;
+  `{:label, key, value}` for one; `host` and `name` are the host pattern
+  and the name, as the tree groups by them, and a nil value is a group's
+  "(no key)") or `:all`. Disabled tests are left
+  out; a pipeline under several groups runs once. Options: `:trigger`
+  (`:manual`, `:schedule`, `:api`; default `:manual`), `:actor` (a user,
+  recorded as who started it), `:api_key_name`, `:schedule_id`.
+
+  When done it broadcasts `{:pipeline_test_run, run_id, counts}` on
+  `"pipeline_tests:<tenant_id>"`. Returns `{:ok, run, results}`.
+  """
+  @spec run_scope(term(), String.t(), keyword()) :: {:ok, map(), [map()]} | {:error, term()}
+  def run_scope(scope, tenant_id, opts \\ []) do
+    pipelines = tenant_pipelines(tenant_id)
+    owners = scope_pipeline_ids(scope, pipelines)
+    tests = Enum.filter(scope_tests(owners, tenant_id), & &1.enabled)
+    versions = Map.new(owners, &{&1, latest_version_id(&1, tenant_id)})
+    started_at = DateTime.utc_now()
+
+    results =
+      Enum.map(tests, fn test ->
+        result = run(test, tenant_id, pipelines: pipelines)
+        {test, result}
+      end)
+
+    counts =
+      Enum.frequencies_by(results, fn {_test, result} -> Atom.to_string(result.outcome) end)
+
+    with {:ok, run} <- create_run(scope, counts, started_at, tenant_id, opts),
+         {:ok, stored} <- store_results(run, results, versions, tenant_id) do
+      Phoenix.PubSub.broadcast(
+        ReactiveProxy.PubSub,
+        "pipeline_tests:#{tenant_id}",
+        {:pipeline_test_run, run.id, counts}
+      )
+
+      {:ok, run, stored}
+    end
+  end
+
+  defp scope_pipeline_ids({:pipeline, id}, _pipelines), do: [to_string(id)]
+
+  defp scope_pipeline_ids({:label, key, value}, pipelines),
+    do: scope_pipeline_ids({:labels, [{key, value}]}, pipelines)
+
+  defp scope_pipeline_ids({:labels, pairs}, pipelines) do
+    for pipeline <- pipelines,
+        Enum.all?(pairs, fn {key, value} -> group_value(pipeline, key) == value end),
+        do: to_string(pipeline.id)
+  end
+
+  defp scope_pipeline_ids(:all, pipelines), do: Enum.map(pipelines, &to_string(&1.id))
+
+  # A key's value as the Pipelines tree groups by it: `host` and `name` are
+  # the pipeline's host pattern and name, any other key a label. A pipeline
+  # without the key has nil, so `{key, nil}` is the tree's "(no key)" group.
+  defp group_value(pipeline, "host"), do: blank_nil(Map.get(pipeline, :host_pattern))
+  defp group_value(pipeline, "name"), do: blank_nil(Map.get(pipeline, :name))
+  defp group_value(pipeline, key), do: Map.get(Map.get(pipeline, :labels) || %{}, key)
+
+  defp blank_nil(""), do: nil
+  defp blank_nil(value), do: value
+
+  defp scope_tests([], _tenant_id), do: []
+
+  defp scope_tests(owner_ids, tenant_id) do
+    PipelineTest
+    |> Ash.Query.filter(pipeline_id in ^owner_ids)
+    |> Ash.Query.sort(inserted_at: :asc)
+    |> Ash.Query.load(:stubs)
+    |> Ash.read(tenant: tenant_id, authorize?: false)
+    |> case do
+      {:ok, tests} ->
+        tests
+
+      {:error, error} ->
+        Logger.error(
+          "Pipeline tests: could not read the tests of #{tenant_id}: #{inspect(error)}"
+        )
+
+        []
+    end
+  end
+
+  @doc "The id of `pipeline_id`'s latest saved version, nil when it has none."
+  @spec latest_version_id(String.t(), String.t()) :: String.t() | nil
+  def latest_version_id(pipeline_id, tenant_id) do
+    Pipeline.Version
+    |> Ash.Query.filter(version_source_id == ^pipeline_id)
+    |> Ash.Query.sort(version_inserted_at: :desc, id: :desc)
+    |> Ash.Query.select([:id])
+    |> Ash.Query.limit(1)
+    |> Ash.read_one(tenant: tenant_id, authorize?: false)
+    |> case do
+      {:ok, nil} ->
+        nil
+
+      {:ok, version} ->
+        version.id
+
+      {:error, error} ->
+        Logger.error(
+          "Pipeline tests: could not read the versions of #{pipeline_id}: #{inspect(error)}"
+        )
+
+        nil
+    end
+  end
+
+  defp create_run(scope, counts, started_at, tenant_id, opts) do
+    actor = Keyword.get(opts, :actor)
+
+    attrs = %{
+      trigger: Keyword.get(opts, :trigger, :manual),
+      actor_user_id: actor && Map.get(actor, :id),
+      api_key_name: Keyword.get(opts, :api_key_name),
+      schedule_id: Keyword.get(opts, :schedule_id),
+      scope: stored_scope(scope),
+      counts: counts,
+      started_at: started_at,
+      finished_at: DateTime.utc_now()
+    }
+
+    PipelineTestRun
+    |> Ash.Changeset.for_create(:create, attrs, tenant: tenant_id)
+    |> Ash.create(actor: SystemActor.new(), tenant: tenant_id)
+    |> case do
+      {:ok, run} ->
+        {:ok, run}
+
+      {:error, error} ->
+        Logger.error("Pipeline tests: could not store a run in #{tenant_id}: #{inspect(error)}")
+        {:error, error}
+    end
+  end
+
+  defp stored_scope({:pipeline, id}), do: %{"kind" => "pipeline", "pipeline_id" => to_string(id)}
+  defp stored_scope({:label, key, value}), do: stored_scope({:labels, [{key, value}]})
+
+  defp stored_scope({:labels, pairs}),
+    do: %{
+      "kind" => "label_group",
+      "labels" => Enum.map(pairs, fn {key, value} -> [key, value] end)
+    }
+
+  defp stored_scope(:all), do: %{"kind" => "all"}
+
+  defp store_results(run, results, versions, tenant_id) do
+    rows =
+      Enum.map(results, fn {test, result} ->
+        %{
+          run_id: run.id,
+          pipeline_test_id: test.id,
+          pipeline_id: test.pipeline_id,
+          pipeline_version_id: Map.get(versions, to_string(test.pipeline_id)),
+          outcome: result.outcome,
+          detail: plain(result.detail),
+          assertion_results: plain(result.assertion_results),
+          observed: plain(result.observed && Map.delete(result.observed, :steps)),
+          duration_us: result.duration_us
+        }
+      end)
+
+    case Ash.bulk_create(rows, PipelineTestResult, :create,
+           actor: SystemActor.new(),
+           tenant: tenant_id,
+           return_records?: true,
+           return_errors?: true
+         ) do
+      %Ash.BulkResult{status: :success, records: records} ->
+        {:ok, records || []}
+
+      %Ash.BulkResult{errors: errors} ->
+        Logger.error(
+          "Pipeline tests: could not store results of run #{run.id}: #{inspect(errors)}"
+        )
+
+        {:error, errors}
+    end
+  end
+
+  # What a result holds, as JSON stores it: atoms as text, tuples as lists.
+  defp plain(nil), do: nil
+  defp plain(term), do: term |> Jason.encode!() |> Jason.decode!()
+
+  @doc """
+  The latest stored result of each test of `pipeline_ids`, by test id:
+  what a pipeline's badge shows (FR-040).
+  """
+  @spec latest_results([String.t()], String.t()) :: %{String.t() => map()}
+  def latest_results([], _tenant_id), do: %{}
+
+  def latest_results(pipeline_ids, tenant_id) do
+    sql = """
+    SELECT DISTINCT ON (pipeline_test_id) pipeline_test_id, pipeline_id, outcome, id, inserted_at,
+           pipeline_version_id
+    FROM pipeline_test_results
+    WHERE tenant_id = $1 AND pipeline_id = ANY($2)
+    ORDER BY pipeline_test_id, id DESC
+    """
+
+    with {:ok, tenant} <- Ecto.UUID.dump(tenant_id),
+         {:ok, ids} <- dump_all(pipeline_ids),
+         {:ok, %{rows: rows}} <- ReactiveProxy.Repo.query(sql, [tenant, ids]) do
+      Map.new(rows, fn [test_id, pipeline_id, outcome, id, inserted_at, version_id] ->
+        {Ecto.UUID.cast!(test_id),
+         %{
+           pipeline_id: Ecto.UUID.cast!(pipeline_id),
+           outcome: String.to_existing_atom(outcome),
+           id: Ecto.UUID.cast!(id),
+           inserted_at: inserted_at,
+           pipeline_version_id: version_id && Ecto.UUID.cast!(version_id)
+         }}
+      end)
+    else
+      error ->
+        Logger.error("Pipeline tests: could not read the latest results: #{inspect(error)}")
+        %{}
+    end
+  end
+
+  defp dump_all(ids) do
+    Enum.reduce_while(ids, {:ok, []}, fn id, {:ok, acc} ->
+      case Ecto.UUID.dump(to_string(id)) do
+        {:ok, dumped} -> {:cont, {:ok, [dumped | acc]}}
+        :error -> {:halt, :error}
+      end
+    end)
+  end
+
+  @doc """
+  A test's stored results, newest first (at most `limit`), each with the
+  ordinal of the owner's version it ran against ("version 13", P8) and
+  when that version was saved: a test's history (FR-041).
+  """
+  @spec history(PipelineTest.t(), String.t(), pos_integer()) :: [map()]
+  def history(%PipelineTest{} = test, tenant_id, limit \\ 20) do
+    PipelineTestResult
+    |> Ash.Query.filter(pipeline_test_id == ^test.id)
+    |> Ash.Query.sort(id: :desc)
+    |> Ash.Query.limit(limit)
+    |> Ash.read(tenant: tenant_id, authorize?: false)
+    |> case do
+      {:ok, results} ->
+        versions = version_ordinals(test.pipeline_id, tenant_id)
+
+        Enum.map(results, fn result ->
+          {ordinal, saved_at} = Map.get(versions, result.pipeline_version_id, {nil, nil})
+
+          %{
+            id: result.id,
+            outcome: result.outcome,
+            run_at: result.inserted_at,
+            pipeline_version_id: result.pipeline_version_id,
+            version: ordinal,
+            version_saved_at: saved_at
+          }
+        end)
+
+      {:error, error} ->
+        Logger.error(
+          "Pipeline tests: could not read the history of #{test.id}: #{inspect(error)}"
+        )
+
+        []
+    end
+  end
+
+  defp version_ordinals(pipeline_id, tenant_id) do
+    Pipeline.Version
+    |> Ash.Query.filter(version_source_id == ^pipeline_id)
+    |> Ash.Query.sort(version_inserted_at: :asc, id: :asc)
+    |> Ash.Query.select([:id, :version_inserted_at])
+    |> Ash.read(tenant: tenant_id, authorize?: false)
+    |> case do
+      {:ok, versions} ->
+        versions
+        |> Enum.with_index(1)
+        |> Map.new(fn {version, n} -> {version.id, {n, version.version_inserted_at}} end)
+
+      {:error, error} ->
+        Logger.error(
+          "Pipeline tests: could not read the versions of #{pipeline_id}: #{inspect(error)}"
+        )
+
+        %{}
     end
   end
 end

@@ -3793,6 +3793,10 @@ active, narrows the list by **Name/Description** (a substring of either),
 **Continue**. **Clear** resets those four; label chips have their own
 **Clear all**.
 
+**Run all tests** runs every pipeline's tests and stores the run; each
+pipeline then shows how its tests fared. See
+[Stored runs](#stored-runs).
+
 ### Grouping and filtering the list
 
 **Tree** is the default view. It groups pipelines by a key you pick: the
@@ -5057,6 +5061,60 @@ test fails against the saved pipeline. A test the panel has not run yet
 has no result to accept. Tenant admins and test admins can accept a result and
 delete a test (the trash button); every member who can open the editor
 can run them.
+
+### Stored runs
+
+A run of the saved pipelines is stored: when it ran, who started it, what
+it covered, and per test the outcome and the version of the owning
+pipeline it ran against. Three buttons start one, and every member who
+can open the editor can press them, since a run changes nothing but its
+own record:
+
+- **Run all tests**, at the top of the [Pipelines page](app:/pipelines),
+  runs the enabled tests of every pipeline.
+- **Run tests**, the badge-shaped button among a group's buttons in the
+  list's [tree](#grouping-and-filtering-the-list), runs the tests of the
+  pipelines in that group: every pipeline carrying the group's key and
+  value, and those of the groups above it, and of the page's label chips.
+  A group gathered under **(no key)** stands for the pipelines without
+  that key. A pipeline under several groups runs once per run.
+- **Run and save**, in the editor's **Tests** panel, runs the tests of
+  the pipeline being edited.
+
+All three test the pipelines as saved, never the editor's draft. A toast
+reports the outcome when the run is done. Stored runs are removed after
+the tenant's retention for test executions.
+
+Each pipeline in the list, in the tree and the table, shows how its
+enabled tests fared in their latest stored run: **3 passed** in blue,
+**1 failed** in orange (a test that stopped matching or was answered by
+another pipeline counts as failed), **1 error**, and **2 not run** for
+tests no stored run has covered yet. A pipeline without enabled tests
+shows nothing. A disabled pipeline's tests show as **pipeline disabled**
+and count as neither a pass nor a failure. A tree group shows how many
+tests fail in the pipelines under it, as **2 failing**; errors count
+among them. The list follows every stored run as it finishes, wherever it
+was started.
+
+In the editor's **Tests** panel each test shows its latest stored result
+under **saved**, beside the draft's result under **draft**, and a line
+above the tests sums both up: **Saved: 3 passing · Draft: 1 failing**.
+
+### A test's history
+
+A test's **History** in the **Tests** panel lists its last 20 stored
+results, newest first: when the run happened, its outcome, and the
+version of the pipeline it ran against, as **version 13, saved** with
+the time that version was saved. Reading down the list shows where a test
+went from passing to failing, and with which saved change. A run of a
+pipeline that had no saved version yet reads **unsaved version**. Runs
+of the draft are not in the history.
+
+Where version history is licensed, a row also names who saved that
+version, and **Changes** opens it in the editor's **History** panel with
+its changes unfolded. Only a version among the panel's loaded pages
+unfolds; the panel shows the 20 latest, and **Load more...** reaches
+older ones.
 
 ## Executions
 

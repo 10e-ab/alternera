@@ -25,6 +25,19 @@ defmodule ReactiveProxyWeb.PipelinesLive.TestsPanel do
   A test whose input holds a `[REDACTED]` header a step reads carries a
   warning naming the headers (`redaction_flags`, FR-015).
 
+  Beside each draft result the panel shows the test's latest STORED
+  result (`PipelineTests.latest_results/2`, FR-040), and a summary line
+  ("Saved: 3 passing · Draft: 1 failing"). **Run and save** runs the
+  SAVED pipeline's tests (`PipelineTests.run_scope({:pipeline, id}, …)`)
+  off the LiveView process (`start_async(:tests_saved_run, …)`) and
+  stores the run (FR-038); the draft is left out of it. A test's
+  **History** lists its last stored results (`PipelineTests.history/3`,
+  FR-041): when, the outcome, and the version of the pipeline it ran
+  against. With `version_history` licensed a row also names who saved
+  that version and opens it in the editor's History panel
+  (`tests_show_version`, which hands the version to
+  `Components.VersionHistory` as `focus_version`).
+
   The editor delegates `events/0` here (`handle_event/3`) and the
   `:tests` async result (`handle_async/3`). The panel's events are let
   through in a read-only editor: running reads only, and saving, accepting
@@ -40,20 +53,27 @@ defmodule ReactiveProxyWeb.PipelinesLive.TestsPanel do
 
   import Phoenix.LiveView, only: [start_async: 3]
   import ReactiveProxyWeb.Components.Callout, only: [callout: 1]
+  import ReactiveProxyWeb.Components.Disclosure, only: [disclosure_chevron: 1]
   import ReactiveProxyWeb.Components.HelpLink, only: [help_link: 1]
   import ReactiveProxyWeb.Components.Icon, only: [icon: 1]
 
+  require Ash.Query
+
+  alias ReactiveProxy.Accounts.User
   alias ReactiveProxy.DataMasker
   alias ReactiveProxy.MaskingAccess
+  alias ReactiveProxy.Pipelines.Pipeline
   alias ReactiveProxy.Testing.PipelineTest
   alias ReactiveProxy.Testing.PipelineTests
   alias ReactiveProxyWeb.Components.SavePipelineTest
   alias ReactiveProxyWeb.NotificationHelpers
   alias ReactiveProxyWeb.ObservatoryLive.StatusColours
   alias ReactiveProxyWeb.PipelinesLive.Editor
+  alias ReactiveProxyWeb.PipelinesLive.TestStatus
   alias ReactiveProxyWeb.TestWriteAccess
 
-  @events ~w(toggle_tests tests_run_all tests_run tests_accept tests_delete save_pipeline_test)
+  @events ~w(toggle_tests tests_run_all tests_run tests_accept tests_delete save_pipeline_test
+    tests_run_saved tests_toggle_history tests_show_version)
 
   @doc "The editor events this panel handles."
   def events, do: @events
@@ -66,6 +86,12 @@ defmodule ReactiveProxyWeb.PipelinesLive.TestsPanel do
     |> assign_new(:tests_results, fn -> %{} end)
     |> assign_new(:tests_running, fn -> nil end)
     |> assign_new(:tests_generation, fn -> 0 end)
+    |> assign_new(:tests_saved, fn -> %{} end)
+    |> assign_new(:tests_saving, fn -> false end)
+    |> assign_new(:tests_history_open, fn -> MapSet.new() end)
+    |> assign_new(:tests_history, fn -> %{} end)
+    |> assign_new(:tests_versions, fn -> %{} end)
+    |> assign_new(:history_focus_version, fn -> nil end)
     |> assign_new(:can_create_test, fn %{current_user: user, tenant_id: tenant_id} ->
       TestWriteAccess.granted?(TestWriteAccess.check(user, tenant_id))
     end)
@@ -95,6 +121,63 @@ defmodule ReactiveProxyWeb.PipelinesLive.TestsPanel do
     case find(socket, id) do
       nil -> {:noreply, missing(socket, "tests_run", id)}
       test -> {:noreply, run(socket, [test], test.id)}
+    end
+  end
+
+  # The SAVED pipeline's tests, stored (FR-038): what the Pipelines page
+  # runs, for this pipeline. Reads only, as a draft run does, so a
+  # read-only editor offers it too.
+  def handle_event("tests_run_saved", _params, socket) do
+    %{current_user: user, tenant_id: tenant_id, pipeline: pipeline} = socket.assigns
+
+    cond do
+      socket.assigns.tests_saving ->
+        {:noreply, socket}
+
+      is_nil(pipeline.id) ->
+        Logger.warning("PipelinesLive.TestsPanel: tests_run_saved on an unsaved pipeline")
+        {:noreply, socket}
+
+      true ->
+        {:noreply,
+         socket
+         |> assign(:tests_saving, true)
+         |> start_async(:tests_saved_run, fn ->
+           PipelineTests.run_scope({:pipeline, pipeline.id}, tenant_id,
+             trigger: :manual,
+             actor: user
+           )
+         end)}
+    end
+  end
+
+  def handle_event("tests_toggle_history", %{"id" => id}, socket) do
+    case find(socket, id) do
+      nil ->
+        {:noreply, missing(socket, "tests_toggle_history", id)}
+
+      test ->
+        open = socket.assigns.tests_history_open
+
+        if MapSet.member?(open, test.id) do
+          {:noreply, assign(socket, :tests_history_open, MapSet.delete(open, test.id))}
+        else
+          {:noreply,
+           socket
+           |> assign(:tests_history_open, MapSet.put(open, test.id))
+           |> load_history(test)}
+        end
+    end
+  end
+
+  # A history row's version, opened in the editor's History panel
+  # (`version_history` only, as the panel is).
+  def handle_event("tests_show_version", %{"version" => version_id}, socket) do
+    if ReactiveProxy.Licensing.feature_enabled?(:version_history) do
+      {:noreply, assign(socket, show_history: true, history_focus_version: version_id)}
+    else
+      Logger.warning("PipelinesLive.TestsPanel: tests_show_version without version_history")
+      {:noreply, socket}
     end
   end
 
@@ -251,7 +334,9 @@ defmodule ReactiveProxyWeb.PipelinesLive.TestsPanel do
         assign(socket, :tests_list, [])
 
       {:ok, tests} ->
-        assign(socket, :tests_list, Enum.sort_by(tests, & &1.inserted_at, DateTime))
+        socket
+        |> assign(:tests_list, Enum.sort_by(tests, & &1.inserted_at, DateTime))
+        |> load_saved()
 
       {:error, error} ->
         Logger.error(
@@ -263,6 +348,91 @@ defmodule ReactiveProxyWeb.PipelinesLive.TestsPanel do
         |> assign(:tests_list, [])
         |> NotificationHelpers.notify_error("The pipeline's tests could not be read")
     end
+  end
+
+  # The latest stored result of each test (FR-040).
+  defp load_saved(socket) do
+    case socket.assigns.pipeline.id do
+      nil ->
+        assign(socket, :tests_saved, %{})
+
+      id ->
+        assign(
+          socket,
+          :tests_saved,
+          PipelineTests.latest_results([to_string(id)], socket.assigns.tenant_id)
+        )
+    end
+  end
+
+  # A test's stored results, newest first (FR-041), and, with
+  # `version_history`, who saved each version they ran against.
+  defp load_history(socket, test) do
+    %{tenant_id: tenant_id} = socket.assigns
+    rows = PipelineTests.history(test, tenant_id)
+
+    socket
+    |> update(:tests_history, &Map.put(&1, test.id, rows))
+    |> load_versions(rows)
+  end
+
+  defp reload_open_histories(socket) do
+    Enum.reduce(socket.assigns.tests_history_open, socket, fn id, acc ->
+      case find(acc, to_string(id)) do
+        nil -> acc
+        test -> load_history(acc, test)
+      end
+    end)
+  end
+
+  defp load_versions(socket, rows) do
+    known = socket.assigns.tests_versions
+
+    ids =
+      for %{pipeline_version_id: id} <- rows,
+          id != nil,
+          not Map.has_key?(known, id),
+          uniq: true,
+          do: id
+
+    if ids == [] or not ReactiveProxy.Licensing.feature_enabled?(:version_history) do
+      socket
+    else
+      assign(socket, :tests_versions, Map.merge(known, version_authors(ids, socket)))
+    end
+  end
+
+  # Who saved each version: its paper-trail actor, by name or email.
+  defp version_authors(ids, socket) do
+    tenant_id = socket.assigns.tenant_id
+
+    with {:ok, versions} <-
+           Pipeline.Version
+           |> Ash.Query.filter(id in ^ids)
+           |> Ash.Query.select([:id, :user_id])
+           |> Ash.read(tenant: tenant_id, authorize?: false),
+         user_ids = versions |> Enum.map(& &1.user_id) |> Enum.reject(&is_nil/1),
+         {:ok, users} <- read_users(user_ids) do
+      names = Map.new(users, &{&1.id, &1.name || to_string(&1.email)})
+      Map.new(versions, &{&1.id, %{saved_by: names[&1.user_id]}})
+    else
+      {:error, error} ->
+        Logger.error(
+          "PipelinesLive.TestsPanel: could not read who saved versions #{inspect(ids)}: " <>
+            inspect(error)
+        )
+
+        %{}
+    end
+  end
+
+  defp read_users([]), do: {:ok, []}
+
+  defp read_users(ids) do
+    User
+    |> Ash.Query.filter(id in ^ids)
+    |> Ash.Query.select([:id, :name, :email])
+    |> Ash.read(authorize?: false)
   end
 
   # ── running ────────────────────────────────────────────────────────────
@@ -295,6 +465,47 @@ defmodule ReactiveProxyWeb.PipelinesLive.TestsPanel do
       Logger.info("PipelinesLive.TestsPanel dropped test results from an earlier run")
       {:noreply, socket}
     end
+  end
+
+  def handle_async(:tests_saved_run, {:ok, {:ok, _run, results}}, socket) do
+    socket =
+      socket
+      |> assign(:tests_saving, false)
+      |> load_saved()
+      |> reload_open_histories()
+
+    message =
+      case results do
+        [] -> "No enabled tests to run"
+        results -> "Ran and stored the saved pipeline's tests: #{TestStatus.summary(results)}"
+      end
+
+    {:noreply, NotificationHelpers.notify_success(socket, message)}
+  end
+
+  def handle_async(:tests_saved_run, {:ok, {:error, error}}, socket) do
+    # Logged by `run_scope/3` too, with the step that failed.
+    Logger.error(
+      "PipelinesLive.TestsPanel: the stored run of pipeline #{socket.assigns.pipeline.id} " <>
+        "failed: #{inspect(error)}"
+    )
+
+    {:noreply,
+     socket
+     |> assign(:tests_saving, false)
+     |> NotificationHelpers.notify_error("The tests could not be run or stored")}
+  end
+
+  def handle_async(:tests_saved_run, {:exit, reason}, socket) do
+    Logger.error(
+      "PipelinesLive.TestsPanel: the stored run of pipeline #{socket.assigns.pipeline.id} " <>
+        "exited: #{inspect(reason)}"
+    )
+
+    {:noreply,
+     socket
+     |> assign(:tests_saving, false)
+     |> NotificationHelpers.notify_error("The tests could not run")}
   end
 
   def handle_async(:tests, {:exit, reason}, socket) do
@@ -364,12 +575,22 @@ defmodule ReactiveProxyWeb.PipelinesLive.TestsPanel do
   attr :tests, :list, default: nil
   attr :results, :map, required: true
   attr :running, :any, default: nil
+  attr :saved, :map, default: %{}, doc: "the latest stored result per test id"
+  attr :saving, :boolean, default: false, doc: "a Run and save is running"
+  attr :history_open, :any, default: MapSet.new()
+  attr :history, :map, default: %{}
+  attr :versions, :map, default: %{}, doc: "who saved each version, by version id"
+  attr :licensed, :boolean, default: false, doc: "`version_history`: who saved, and the link"
+  attr :timezone, :string, default: "UTC"
   attr :can_write, :boolean, default: false
   attr :masked, :boolean, default: true
   attr :target, :any, required: true
   attr :dom_prefix, :string, default: "", doc: "put before every DOM id here"
 
   def panel(assigns) do
+    assigns =
+      assign(assigns, :summary, summary_line(assigns.tests, assigns.saved, assigns.results))
+
     ~H"""
     <section
       id={@dom_prefix <> "pipeline-tests"}
@@ -390,6 +611,20 @@ defmodule ReactiveProxyWeb.PipelinesLive.TestsPanel do
           </span>
           <button
             type="button"
+            id={@dom_prefix <> "pipeline-tests-run-saved"}
+            phx-click="tests_run_saved"
+            phx-target={@target}
+            disabled={@saving or @tests in [nil, []]}
+            title="Run the tests on the pipeline as saved, and store the results"
+            class="rp-btn rp-btn-outline rp-btn-xs"
+          >
+            <.icon
+              name={if @saving, do: "hero-arrow-path", else: "hero-archive-box-arrow-down"}
+              class={["w-3.5 h-3.5 mr-1", @saving && "animate-spin"]}
+            /> Run and save
+          </button>
+          <button
+            type="button"
             id={@dom_prefix <> "pipeline-tests-run-all"}
             phx-click="tests_run_all"
             phx-target={@target}
@@ -401,7 +636,18 @@ defmodule ReactiveProxyWeb.PipelinesLive.TestsPanel do
         </div>
       </div>
       <p class="mt-1 text-xs text-gray-500 dark:text-gray-300">
-        A run tests the pipeline as it stands in the editor, saved or not, on each test's recorded request and answers. Nothing is sent, and the draft's results are not stored.
+        <strong>Run all</strong>
+        and <strong>Run</strong>
+        test the pipeline as it stands in the editor, saved or not, on each test's recorded request and answers; the draft's results are not stored.
+        <strong>Run and save</strong>
+        tests the pipeline as saved and stores the results, as the Pipelines page does. Nothing is sent either way.
+      </p>
+      <p
+        :if={@summary}
+        id={@dom_prefix <> "pipeline-tests-summary"}
+        class="mt-2 text-xs font-medium text-gray-700 dark:text-gray-200"
+      >
+        {@summary}
       </p>
 
       <p
@@ -422,6 +668,12 @@ defmodule ReactiveProxyWeb.PipelinesLive.TestsPanel do
           :for={test <- @tests}
           test={test}
           result={Map.get(@results, test.id)}
+          saved={Map.get(@saved, to_string(test.id))}
+          history_open={MapSet.member?(@history_open, test.id)}
+          history={Map.get(@history, test.id)}
+          versions={@versions}
+          licensed={@licensed}
+          timezone={@timezone}
           running={@running in [:all, test.id]}
           busy={@running != nil}
           can_write={@can_write}
@@ -435,6 +687,12 @@ defmodule ReactiveProxyWeb.PipelinesLive.TestsPanel do
 
   attr :test, :map, required: true
   attr :result, :map, default: nil
+  attr :saved, :map, default: nil
+  attr :history_open, :boolean, default: false
+  attr :history, :list, default: nil
+  attr :versions, :map, default: %{}
+  attr :licensed, :boolean, default: false
+  attr :timezone, :string, default: "UTC"
   attr :running, :boolean, required: true
   attr :busy, :boolean, required: true
   attr :can_write, :boolean, required: true
@@ -446,6 +704,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.TestsPanel do
       assigns
       |> assign(:dom_id, "pipeline-test-#{assigns.test.id}")
       |> assign(:outcome, assigns.result && assigns.result.outcome)
+      |> assign(:saved_outcome, assigns.saved && assigns.saved.outcome)
 
     ~H"""
     <li id={@dom_id} class="py-3">
@@ -455,6 +714,16 @@ defmodule ReactiveProxyWeb.PipelinesLive.TestsPanel do
           {input_method(@test)} {input_path(@test)}
         </span>
         <span :if={@test.enabled == false} class="rp-pill rp-pill-gray">disabled</span>
+        <span class="text-xs text-gray-500 dark:text-gray-300">saved</span>
+        <span
+          id={"#{@dom_id}-saved"}
+          data-outcome={@saved_outcome || "not_run"}
+          title={@saved && "Latest stored run: #{format_time(@saved.inserted_at, @timezone)}"}
+          class={["rp-pill", outcome_pill(@saved_outcome)]}
+        >
+          {outcome_label(@saved_outcome)}
+        </span>
+        <span class="text-xs text-gray-500 dark:text-gray-300">draft</span>
         <span
           id={"#{@dom_id}-outcome"}
           data-outcome={@outcome || "not_run"}
@@ -464,6 +733,18 @@ defmodule ReactiveProxyWeb.PipelinesLive.TestsPanel do
         </span>
         <span :if={@running} class="text-xs text-gray-500 dark:text-gray-300">running…</span>
         <div class="ml-auto flex items-center gap-2">
+          <button
+            type="button"
+            id={"#{@dom_id}-history-toggle"}
+            phx-click="tests_toggle_history"
+            phx-value-id={@test.id}
+            phx-target={@target}
+            aria-expanded={to_string(@history_open)}
+            aria-controls={"#{@dom_id}-history"}
+            class="inline-flex items-center gap-1 text-xs text-gray-600 hover:text-gray-900 dark:text-gray-300 dark:hover:text-white"
+          >
+            <.disclosure_chevron open={@history_open} size={:sm} /> History
+          </button>
           <button
             type="button"
             id={"#{@dom_id}-run"}
@@ -519,8 +800,117 @@ defmodule ReactiveProxyWeb.PipelinesLive.TestsPanel do
       </.callout>
 
       <.result_detail :if={@result} dom_id={@dom_id} result={@result} masked={@masked} />
+
+      <.history
+        :if={@history_open}
+        dom_id={@dom_id}
+        rows={@history || []}
+        versions={@versions}
+        licensed={@licensed}
+        timezone={@timezone}
+        target={@target}
+      />
     </li>
     """
+  end
+
+  attr :dom_id, :string, required: true
+  attr :rows, :list, required: true
+  attr :versions, :map, required: true
+  attr :licensed, :boolean, required: true
+  attr :timezone, :string, required: true
+  attr :target, :any, required: true
+
+  # A test's stored results, newest first (FR-041).
+  defp history(assigns) do
+    ~H"""
+    <div id={"#{@dom_id}-history"} class="mt-2 pl-5">
+      <p :if={@rows == []} class="text-xs text-gray-500 dark:text-gray-300">
+        No stored runs yet. <strong>Run and save</strong>
+        here, or <strong>Run all tests</strong>
+        on the Pipelines page, stores one; a draft run is not stored.
+      </p>
+      <ol :if={@rows != []} class="space-y-1">
+        <li
+          :for={row <- @rows}
+          id={"#{@dom_id}-history-#{row.id}"}
+          class="flex flex-wrap items-center gap-2 text-xs text-gray-700 dark:text-gray-300"
+        >
+          <span class="tabular-nums">{format_time(row.run_at, @timezone)}</span>
+          <span data-outcome={row.outcome} class={["rp-pill", outcome_pill(row.outcome)]}>
+            {outcome_label(row.outcome)}
+          </span>
+          <span data-version={row.version}>
+            {version_text(row, @timezone)}
+          </span>
+          <span :if={by = @licensed && @versions[row.pipeline_version_id][:saved_by]}>
+            by {by}
+          </span>
+          <button
+            :if={@licensed && row.pipeline_version_id}
+            type="button"
+            id={"#{@dom_id}-history-#{row.id}-version"}
+            phx-click="tests_show_version"
+            phx-value-version={row.pipeline_version_id}
+            phx-target={@target}
+            class="text-indigo-600 hover:text-indigo-800 dark:text-indigo-400 dark:hover:text-indigo-300 underline"
+          >
+            Changes
+          </button>
+        </li>
+      </ol>
+    </div>
+    """
+  end
+
+  defp version_text(%{version: nil}, _timezone), do: "unsaved version"
+
+  defp version_text(%{version: n, version_saved_at: nil}, _timezone), do: "version #{n}"
+
+  defp version_text(%{version: n, version_saved_at: at}, timezone),
+    do: "version #{n}, saved #{format_time(at, timezone)}"
+
+  # "Saved: 3 passing · Draft: 1 failing" (FR-040), over the enabled
+  # tests; nil before the tests are read or when there are none.
+  defp summary_line(tests, saved, results) when is_list(tests) and tests != [] do
+    ids = for test <- tests, test.enabled != false, do: test.id
+
+    saved_outcomes =
+      for id <- ids, result = saved[to_string(id)], do: result.outcome
+
+    draft_outcomes = for id <- ids, result = results[id], do: result.outcome
+
+    "Saved: #{tally(saved_outcomes)} · Draft: #{tally(draft_outcomes)}"
+  end
+
+  defp summary_line(_tests, _saved, _results), do: nil
+
+  defp tally([]), do: "not run"
+
+  defp tally(outcomes) do
+    failing = Enum.count(outcomes, &(&1 not in [:passed, :disabled]))
+    passing = Enum.count(outcomes, &(&1 == :passed))
+
+    cond do
+      failing > 0 -> "#{failing} failing"
+      passing > 0 -> "#{passing} passing"
+      true -> "pipeline disabled"
+    end
+  end
+
+  defp format_time(nil, _timezone), do: ""
+
+  defp format_time(%NaiveDateTime{} = at, timezone),
+    do: format_time(DateTime.from_naive!(at, "Etc/UTC"), timezone)
+
+  defp format_time(%DateTime{} = at, timezone) do
+    local =
+      case DateTime.shift_zone(at, timezone) do
+        {:ok, local} -> local
+        {:error, _reason} -> at
+      end
+
+    Calendar.strftime(local, "%Y-%m-%d %H:%M:%S")
   end
 
   attr :dom_id, :string, required: true
@@ -579,13 +969,16 @@ defmodule ReactiveProxyWeb.PipelinesLive.TestsPanel do
   def outcome_label(:disabled), do: "Pipeline disabled"
   def outcome_label(:error), do: "Error"
 
-  # Stopped matching and answered by another are failures (spec scenarios
-  # 5 and 6); a disabled pipeline is neither (P5).
-  defp outcome_pill(outcome) when outcome in [:stopped_matching, :answered_by_another],
+  @doc """
+  The pill colour of an outcome, here and on the Pipelines page
+  (`TestStatus`). Stopped matching and answered by another are failures
+  (spec scenarios 5 and 6); a disabled pipeline is neither (P5).
+  """
+  def outcome_pill(outcome) when outcome in [:stopped_matching, :answered_by_another],
     do: StatusColours.status_pill(:failed)
 
-  defp outcome_pill(nil), do: "rp-pill-gray"
-  defp outcome_pill(outcome), do: StatusColours.status_pill(outcome)
+  def outcome_pill(nil), do: "rp-pill-gray"
+  def outcome_pill(outcome), do: StatusColours.status_pill(outcome)
 
   @doc "What a result that is neither a pass nor a list of failures says."
   def describe(%{outcome: :stopped_matching, detail: detail}) do

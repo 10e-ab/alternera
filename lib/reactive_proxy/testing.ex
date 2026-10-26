@@ -23,5 +23,7 @@ defmodule ReactiveProxy.Testing do
     resource ReactiveProxy.Testing.CompiledTestModule
     resource ReactiveProxy.Testing.PipelineTest
     resource ReactiveProxy.Testing.PipelineTestStub
+    resource ReactiveProxy.Testing.PipelineTestRun
+    resource ReactiveProxy.Testing.PipelineTestResult
   end
 end

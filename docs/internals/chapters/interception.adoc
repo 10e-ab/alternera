@@ -2413,6 +2413,41 @@ changes, the header goes in `redaction_flags`, for the author to replace
 with a test value or a secret reference. Only headers are probed: a value
 redacted in the URL's query or in the body is not flagged.
 
+*Stored runs.* A run of a draft (the editor's Run, Run all) is shown
+and dropped. `PipelineTests.run_scope/3` runs the saved pipelines' enabled
+tests of a scope and stores them. The scope is one pipeline, a node of the
+Pipelines tree (`{:labels, pairs}`: every pipeline carrying all of them,
+so a pipeline under two nodes runs once), or the tenant. A pair's key
+reads as the tree groups by it: `host` and `name` are the host pattern and
+the name, any other key a label, and a nil value is the tree's "(no key)"
+group, a pipeline without the key. `PipelinesLive.Index` runs a scope in
+`Task.Supervisor.async_nolink/2` under `ReactiveProxy.TaskSupervisor`, so
+neither a long run nor a crash reaches the page, and builds a node's pairs
+from the tree's root down to it, after the page's label filters
+(`PipelinesLive.TestStatus.node_pairs/2`).
+
+* A `Testing.PipelineTestRun` row keeps the trigger (`:manual`,
+  `:schedule`, `:api`), who or what started it, the scope and the counts
+  per outcome.
+* A `Testing.PipelineTestResult` row per test keeps the owner's latest
+  `Pipeline.Version` id at the start of the run, the outcome, the detail,
+  the assertion results and what was observed, without the per-step
+  outcomes.
+
+Both tables are partitioned like `test_executions`: by list on
+`tenant_id`, then by range on the UUIDv7 id. They are registered in
+`Partition.Naming` as `pt_runs` and `pt_results`, so
+`PartitionMaintenanceWorker` creates each tenant's partitions. They map to
+the `:test_executions` retention key in `PartitionCleanupWorker`, so
+`test_executions_retention` drops them. Rows are written as the system
+actor and read by the tenant's members. When a run finishes,
+`{:pipeline_test_run, run_id, counts}` goes out on
+`"pipeline_tests:<tenant_id>"`. `latest_results/2` reads the newest
+result per test (`DISTINCT ON`, through the `(tenant_id, pipeline_id, id
+DESC)` index) for the badges. `history/3` reads a test's results, each
+with the ordinal of its version among the owner's versions ("version 13")
+and when that version was saved.
+
 An export (format 7) carries a pipeline's tests under `tests`, with a
 binary body as base64 and the owner's own call stubs pointed at
 `"owner"`. Every recorded value in them (the input, the stubs, the values

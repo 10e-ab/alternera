@@ -57,6 +57,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
   alias ReactiveProxy.Plugins.Configuration.Overrides
   alias ReactiveProxy.Settings
   alias ReactiveProxy.StreamTypes
+  alias ReactiveProxy.Testing.PipelineTests
   alias ReactiveProxyWeb.Components.ReactiveExpandableTree
   alias ReactiveProxyWeb.ListChanges
   alias ReactiveProxyWeb.Live.Hooks.VisibilityHook
@@ -69,6 +70,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
   alias ReactiveProxyWeb.Live.Shared.ViewerModalParam
   alias ReactiveProxyWeb.Periods
   alias ReactiveProxyWeb.PipelinesLive.ExecutionsTab
+  alias ReactiveProxyWeb.PipelinesLive.TestStatus
   alias ReactiveProxyWeb.PipelineWriteAccess
   alias ReactiveProxyWeb.ProxyMonitor.Shared.DatetimeHelpers
   alias ReactiveProxyWeb.Workbench
@@ -118,6 +120,9 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
         # honest, see handle_info below. A tenant switch resubscribes.
         if tenant_id do
           Phoenix.PubSub.subscribe(ReactiveProxy.PubSub, "pipelines:#{tenant_id}")
+          # Stored pipeline test runs (spec 067 FR-033): the badges follow
+          # every run, from this page or any other.
+          Phoenix.PubSub.subscribe(ReactiveProxy.PubSub, "pipeline_tests:#{tenant_id}")
 
           # Live pipeline-execution updates for the Executions tab (batched via
           # StreamBuffer). handle_params activates/deactivates the stream
@@ -229,6 +234,11 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
       # Table row expansion + tree node bulk-action state
       |> assign(:expanded_ids, MapSet.new())
       |> assign(:node_bulk_running, MapSet.new())
+      # Stored pipeline test runs (spec 067 FR-033): each pipeline's status,
+      # the scopes running ("all" or a tree path) and their tasks by ref.
+      |> assign(:pipeline_test_status, %{})
+      |> assign(:pipeline_tests_running, MapSet.new())
+      |> assign(:pipeline_test_tasks, %{})
       # Other people's writes, live (spec 061, `ListChanges`)
       |> assign(:page_pipeline_ids, MapSet.new())
       |> ListChanges.init()
@@ -1198,6 +1208,25 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
     start_node_bulk_update(socket, path, :delete)
   end
 
+  # Stored pipeline test runs (spec 067 FR-033, FR-038). Anyone who may
+  # open the editor may run them: a run stores its results and changes
+  # nothing else.
+  def handle_event("run_all_pipeline_tests", _params, socket),
+    do: {:noreply, start_pipeline_tests(socket, "all", :all, "all pipelines")}
+
+  def handle_event("node_run_pipeline_tests", %{"path" => path}, socket) do
+    case TestStatus.node_pairs(socket.assigns.labels_tree, path) do
+      nil ->
+        Logger.warning("[PipelinesLive] node_run_pipeline_tests: no tree group at #{path}")
+        {:noreply, notify_error(socket, "That group is no longer in the tree")}
+
+      pairs ->
+        scope = {:labels, Enum.sort(socket.assigns.label_filters) ++ pairs}
+        what = Enum.map_join(pairs, " › ", fn {key, value} -> "#{key}: #{value || "none"}" end)
+        {:noreply, start_pipeline_tests(socket, path, scope, what)}
+    end
+  end
+
   # The value travels as `label`, not `value`: on a phx-click LiveView sends
   # the clicked button's own (empty) value under that key, which replaced the
   # label's value and filtered on "key=".
@@ -1685,6 +1714,12 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
   end
 
   @impl true
+  def handle_info({ref, result}, %{assigns: %{pipeline_test_tasks: tasks}} = socket)
+      when is_reference(ref) and is_map_key(tasks, ref) do
+    Process.demonitor(ref, [:flush])
+    {:noreply, finish_pipeline_tests(socket, ref, result)}
+  end
+
   def handle_info({ref, result}, socket) when is_reference(ref) do
     # Check if this is our compilation task
     if socket.assigns[:compilation_task] && socket.assigns.compilation_task.ref == ref do
@@ -1724,6 +1759,14 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
   end
 
   @impl true
+  def handle_info(
+        {:DOWN, ref, :process, _pid, reason},
+        %{assigns: %{pipeline_test_tasks: tasks}} = socket
+      )
+      when is_map_key(tasks, ref) do
+    {:noreply, finish_pipeline_tests(socket, ref, {:crashed, reason})}
+  end
+
   def handle_info({:DOWN, ref, :process, _pid, _reason}, socket) do
     # Handle task crash
     if socket.assigns[:compilation_task] && socket.assigns.compilation_task.ref == ref do
@@ -1832,6 +1875,11 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
 
     {:noreply, socket}
   end
+
+  # A stored pipeline test run finished, started here or anywhere else
+  # (`PipelineTests.run_scope/3`): the badges read the latest results again.
+  def handle_info({:pipeline_test_run, _run_id, _counts}, socket),
+    do: {:noreply, refresh_test_status(socket)}
 
   # Batched pipeline executions from StreamBuffer - forward to the Executions tab
   def handle_info({:stream_batch, stream_type, batch}, socket) do
@@ -2101,6 +2149,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
         |> maybe_set_default_group_keys()
         |> load_labels_view_pipelines()
         |> then(&load_body_steps(&1, &1.assigns.labels_view_pipelines))
+        |> then(&load_test_status(&1, &1.assigns.labels_view_pipelines))
         |> build_labels_tree()
 
       _ ->
@@ -2311,6 +2360,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
          %{
            key: key,
            value: "(no #{key})",
+           missing?: true,
            path: path_string,
            count: length(without_key),
            children: children
@@ -2613,6 +2663,14 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
     default: %{},
     doc: "the live list's marks (spec 061), handed to each leaf as its own state"
 
+  attr :test_status, :map,
+    default: %{},
+    doc: "each pipeline's stored test status (`TestStatus.load/3`), by id"
+
+  attr :tests_running, :any,
+    default: MapSet.new(),
+    doc: "the tree paths whose tests run now"
+
   # The marks go into each leaf's state, not into `ctx`: every renderer reads
   # the context, so a mark there would re-send the whole tree; a leaf's state
   # changes only for the leaf it marks.
@@ -2624,8 +2682,18 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
           @nodes,
           @expanded,
           @node_bulk_running,
-          fn _group -> %{} end,
-          fn item, _expanded? -> %{change_mark: @change_marks[to_string(item.id)]} end
+          fn group ->
+            %{
+              tests_failing: TestStatus.failing_under(group.children, @test_status),
+              tests_running?: MapSet.member?(@tests_running, group.path)
+            }
+          end,
+          fn item, _expanded? ->
+            %{
+              change_mark: @change_marks[to_string(item.id)],
+              tests: @test_status[to_string(item.id)]
+            }
+          end
         )
       }
       renderer={__MODULE__}
@@ -2685,11 +2753,33 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
       title="Delete all pipelines in this group"
       class="text-red-600 hover:text-red-900 dark:text-red-400 dark:hover:text-red-300"
     />
+    <%!-- Not gated on the write role: whoever may open the editor may run
+         the tests, which stores results and changes nothing else. --%>
+    <.group_action_button
+      event="node_run_pipeline_tests"
+      path={@node.group.path}
+      icon="hero-check-badge"
+      running={@node.tests_running?}
+      disabled={@node.tests_running?}
+      dimmed={@node.tests_running?}
+      id={"pipelines-tree-node-run-tests-#{@node.group.path}"}
+      aria_label={"Run the tests of the pipelines in group #{@node.group.key}: #{@node.group.value}"}
+      title="Run tests: the tests of the pipelines in this group, stored"
+      class="text-sky-600 hover:text-sky-800 dark:text-sky-400 dark:hover:text-sky-300"
+    />
     """
   end
 
   @doc false
-  def tree_node_badges(assigns), do: ~H""
+  def tree_node_badges(assigns) do
+    ~H"""
+    <TestStatus.node_badge
+      path={@node.group.path}
+      failing={@node.tests_failing}
+      running={@node.tests_running?}
+    />
+    """
+  end
 
   @doc false
   def tree_leaf(assigns) do
@@ -2712,6 +2802,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
         </span>
       </:tag>
       <:badges>
+        <TestStatus.pipeline_status id={"pipeline-tree-tests-#{@item.id}"} status={@state[:tests]} />
         <span
           :if={draft = @ctx[:drafts][to_string(@item.id)]}
           id={"pipeline-tree-draft-#{@item.id}"}
@@ -3507,6 +3598,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
     # Before the stream: its rows read the badges when they render.
     |> load_drafts()
     |> load_body_steps(paginated_pipelines)
+    |> load_test_status(paginated_pipelines)
     |> stream(:pipelines, expand_rows_for_stream(socket, paginated_pipelines), reset: true)
     |> assign(:page_pipeline_ids, MapSet.new(paginated_pipelines, &to_string(&1.id)))
     |> assign(:current_page, page)
@@ -3832,6 +3924,15 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
               end
 
               Phoenix.PubSub.subscribe(ReactiveProxy.PubSub, "pipelines:#{tenant.id}")
+
+              if current_tenant_id do
+                Phoenix.PubSub.unsubscribe(
+                  ReactiveProxy.PubSub,
+                  "pipeline_tests:#{current_tenant_id}"
+                )
+              end
+
+              Phoenix.PubSub.subscribe(ReactiveProxy.PubSub, "pipeline_tests:#{tenant.id}")
             end
 
             socket
@@ -4062,6 +4163,73 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
   # What a write from this page puts in its changeset context, so the page does
   # not mark its own change as someone else's (`Changes.Meta`).
   defp change_origin, do: %{change_origin: self()}
+
+  # Stored pipeline tests (spec 067 FR-033). The table's rows read
+  # `@pipeline_test_status`; the tree's leaves get their own entry as their
+  # state, and its nodes their failure count (`labels_tree_nodes/1`).
+  defp load_test_status(socket, pipelines) do
+    %{tenant_id: tenant_id, current_user: user} = socket.assigns
+    assign(socket, :pipeline_test_status, TestStatus.load(pipelines, tenant_id, user))
+  end
+
+  # A run finished: the tree's status is read again in place; the table's
+  # rows are a stream, so its page is read again.
+  defp refresh_test_status(%{assigns: %{view_mode: :labels}} = socket),
+    do: load_test_status(socket, socket.assigns.labels_view_pipelines)
+
+  defp refresh_test_status(socket), do: load_pipelines(socket)
+
+  # Runs off the LiveView process, under the task supervisor and unlinked,
+  # so neither a long run nor a crash reaches the page. `key` is what shows
+  # it running: "all", or the tree group's path.
+  defp start_pipeline_tests(socket, key, scope, what) do
+    %{tenant_id: tenant_id, current_user: user} = socket.assigns
+
+    cond do
+      is_nil(tenant_id) ->
+        Logger.warning("[PipelinesLive] Pipeline tests not run: no tenant")
+        notify_error(socket, "Select a tenant first")
+
+      MapSet.member?(socket.assigns.pipeline_tests_running, key) ->
+        notify_info(socket, "These tests are already running")
+
+      true ->
+        task =
+          Task.Supervisor.async_nolink(ReactiveProxy.TaskSupervisor, fn ->
+            PipelineTests.run_scope(scope, tenant_id, trigger: :manual, actor: user)
+          end)
+
+        socket
+        |> update(:pipeline_tests_running, &MapSet.put(&1, key))
+        |> update(:pipeline_test_tasks, &Map.put(&1, task.ref, {key, what}))
+    end
+  end
+
+  defp finish_pipeline_tests(socket, ref, result) do
+    {{key, what}, tasks} = Map.pop(socket.assigns.pipeline_test_tasks, ref)
+
+    socket =
+      socket
+      |> assign(:pipeline_test_tasks, tasks)
+      |> update(:pipeline_tests_running, &MapSet.delete(&1, key))
+
+    case result do
+      {:ok, _run, []} ->
+        notify_info(socket, "No enabled tests in #{what}")
+
+      {:ok, _run, results} ->
+        notify_success(socket, "Ran the tests of #{what}: #{TestStatus.summary(results)}")
+
+      {:error, error} ->
+        # Logged by `run_scope/3` too, with the step that failed.
+        Logger.error("[PipelinesLive] The tests of #{what} could not run: #{inspect(error)}")
+        notify_error(socket, "The tests of #{what} could not be run or stored")
+
+      {:crashed, reason} ->
+        Logger.error("[PipelinesLive] The test run of #{what} crashed: #{inspect(reason)}")
+        notify_error(socket, "The tests of #{what} could not run")
+    end
+  end
 
   # The pipelines with unsaved edits (feature 055): the table's rows read
   # `@pipeline_drafts`, the tree's leaves the same map in their context.

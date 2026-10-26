@@ -8,6 +8,7 @@ defmodule ReactiveProxy.Partition.Naming do
   - `:websocket_messages` - Individual WebSocket messages
   - `:pipeline_executions` - Pipeline execution logs
   - `:test_executions` - Test execution logs
+  - `:pipeline_test_runs`, `:pipeline_test_results` - Stored pipeline test runs (spec 067)
   - `:passthrough_stats` - Passthrough statistics
   - `:certificate_errors` - SSL certificate errors
   - `:performance_metrics` - Performance metric snapshots
@@ -35,6 +36,8 @@ defmodule ReactiveProxy.Partition.Naming do
           | :websocket_messages
           | :pipeline_executions
           | :test_executions
+          | :pipeline_test_runs
+          | :pipeline_test_results
           | :passthrough_stats
           | :certificate_errors
           | :performance_metrics
@@ -71,6 +74,17 @@ defmodule ReactiveProxy.Partition.Naming do
       prefix: "test_exec",
       storage_subdir: nil
     },
+    # Spec 067: stored runs of pipeline tests and their per-test results.
+    pipeline_test_runs: %{
+      parent_table: "pipeline_test_runs",
+      prefix: "pt_runs",
+      storage_subdir: nil
+    },
+    pipeline_test_results: %{
+      parent_table: "pipeline_test_results",
+      prefix: "pt_results",
+      storage_subdir: nil
+    },
     passthrough_stats: %{
       parent_table: "passthrough_stats",
       prefix: "pass_stats",
@@ -105,6 +119,8 @@ defmodule ReactiveProxy.Partition.Naming do
     "ws_messages" => :websocket_messages,
     "pipeline_exec" => :pipeline_executions,
     "test_exec" => :test_executions,
+    "pt_runs" => :pipeline_test_runs,
+    "pt_results" => :pipeline_test_results,
     "pass_stats" => :passthrough_stats,
     "cert_errors" => :certificate_errors,
     "perf_metrics" => :performance_metrics,
