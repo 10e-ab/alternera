@@ -29,6 +29,7 @@ defmodule ReactiveProxy.Testing.PipelineTests do
   alias ReactiveProxy.Testing.PipelineTestFromExchange
   alias ReactiveProxy.Testing.PipelineTestResult
   alias ReactiveProxy.Testing.PipelineTestRun
+  alias ReactiveProxy.Testing.PipelineTestStub
   alias ReactiveProxy.Testing.TestExecutor
 
   @redacted "[REDACTED]"
@@ -89,6 +90,55 @@ defmodule ReactiveProxy.Testing.PipelineTests do
            "The test could not be saved: #{Exception.message(Ash.Error.to_error_class(error))}"}
       end
     end
+  end
+
+  @doc """
+  Refreshes `test` from built `params` (capture's UPDATE, spec 067 FR-052):
+  its input and stubs become the params', and a snapshot run on the saved
+  pipelines becomes its expectations, at once, as UPDATE does for a mock.
+  """
+  @spec refresh(PipelineTest.t(), map(), term(), String.t()) ::
+          {:ok, PipelineTest.t()} | {:error, term()}
+  def refresh(%PipelineTest{} = test, params, actor, tenant_id) do
+    opts = [actor: actor, tenant: tenant_id]
+    pipelines = tenant_pipelines(tenant_id)
+
+    with {:ok, observed} <-
+           snapshot_run(run_input(params, test.pipeline_id), pipelines, tenant_id),
+         {:ok, updated} <- write_refresh(test, params, Compare.snapshot(observed), opts) do
+      {:ok, updated}
+    else
+      {:error, error} = failed ->
+        Logger.error("Pipeline test #{test.id}: could not be refreshed: #{inspect(error)}")
+        failed
+    end
+  end
+
+  # The stubs, the input and the expectations change together or not at all.
+  defp write_refresh(test, params, expectations, opts) do
+    ReactiveProxy.Repo.transaction(fn ->
+      with {:ok, test} <- Ash.load(test, :stubs, opts),
+           :ok <- replace_stubs(test, params.stubs, opts),
+           {:ok, updated} <- PipelineTest.update(test, %{input: params.input}, opts),
+           {:ok, updated} <- PipelineTest.accept_result(updated, expectations, opts) do
+        updated
+      else
+        {:error, error} -> ReactiveProxy.Repo.rollback(error)
+      end
+    end)
+  end
+
+  defp replace_stubs(test, stubs, opts) do
+    Enum.each(test.stubs, &Ash.destroy!(&1, opts))
+
+    Enum.reduce_while(stubs, :ok, fn stub, :ok ->
+      attrs = stub |> plain_stub() |> Map.put(:pipeline_test_id, test.id)
+
+      case Ash.create(PipelineTestStub, attrs, opts) do
+        {:ok, _stub} -> {:cont, :ok}
+        {:error, _} = error -> {:halt, error}
+      end
+    end)
   end
 
   @doc """

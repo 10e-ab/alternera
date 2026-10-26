@@ -380,7 +380,7 @@ default:
 
 | Header | Value | What happens |
 |---|---|---|
-| `REACTIVE-PROXY-TEST-CREATE` | `true`, `1`, `mock`, `spy` or `mock,spy` | Creates one test from the exchange (`true` means `mock`; with `mock,spy` the `-MOCK-URL`, `-SPY-URL` and `-SPY-SEQ` headers decide which, defaulting to a mock) |
+| `REACTIVE-PROXY-TEST-CREATE` | `true`, `1`, `mock`, `spy`, `pipeline`, or a comma list of the three | Creates one test from the exchange (`true` means `mock`; with `mock,spy` the `-MOCK-URL`, `-SPY-URL` and `-SPY-SEQ` headers decide which, defaulting to a mock). `pipeline` saves a [pipeline test](pipelines.md#from-live-traffic) as well |
 | `REACTIVE-PROXY-TEST-UPDATE` | same | Re-baselines the existing test from the exchange |
 | `REACTIVE-PROXY-TEST-DELETE` | same | Deletes every test bound to the id, of the named types — `true` deletes only mocks |
 

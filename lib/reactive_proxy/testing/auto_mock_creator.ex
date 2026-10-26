@@ -208,6 +208,26 @@ defmodule ReactiveProxy.Testing.AutoMockCreator do
     end
   end
 
+  @doc """
+  Why a CREATE should not capture `exchange` as a pipeline test (spec 067):
+  the same depth and URL filters a mock's capture obeys
+  (`REACTIVE-PROXY-TEST-CREATE-MAX-DEPTH`, `-INCLUDE-URL`, `-EXCLUDE-URL`).
+  `{:skipped, reason}`, or nil to capture. The already-saved check is the
+  pipeline test's own (`PipelineTestCreator`).
+  """
+  @spec capture_skip_reason(map(), String.t(), map()) :: {:skipped, atom()} | nil
+  def capture_skip_reason(exchange, tenant_id, opts) do
+    creation_skip_reason(exchange, %{
+      call_seq: get_header_case_insensitive(exchange.request_headers, "reactive-proxy-test-seq"),
+      create_max_depth: Map.get(opts, :create_max_depth),
+      exclude_url: Map.get(opts, :exclude_url),
+      include_url: Map.get(opts, :include_url),
+      request_data: nil,
+      tenant_id: tenant_id,
+      test_type: :pipeline
+    })
+  end
+
   # Every reason NOT to record this call, in the order the operator would expect
   # to be told about them: how deep they asked to go, then which URLs they asked
   # for, then whether the test is already there. Extracted from `do_create_test/6`

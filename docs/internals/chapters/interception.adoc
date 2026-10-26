@@ -6801,6 +6801,35 @@ it, and the codec threads the original request map along, since without
 it the idempotency check has nothing to match against and every CREATE
 inserts a new test.
 
+`pipeline` among the header's types (spec 067) is split off in
+`AutoMockDispatch.dispatch_mutation/5`: `mock` and `spy` go to
+`AutoMockCreator` as before, `pipeline` to `PipelineTestCreator` in a task
+of its own, after the same client and tenant gates. CREATE applies the
+mock's URL and depth filters (`AutoMockCreator.capture_skip_reason/3`),
+reads the exchange and builds the test with
+`PipelineTestFromExchange.build/4` for the innermost pipeline that
+applied (the head of `owner_choices/1`), and saves it with
+`PipelineTests.save/5`, carrying the test id as `capture_test_id`. The
+exchange and its pipeline executions are written asynchronously, so the
+read and the build retry, up to 10 times 500 ms: a build retries while a
+trial run on the saved pipelines still fails `no_stub_for_call` (an
+execution naming a call is not stored yet), and a refusal is final. A
+test with the same owner, `capture_test_id` and `input_digest` makes
+CREATE a skip. UPDATE refreshes the matching tests with
+`PipelineTests.refresh/4`: stubs, input and expectations in one
+transaction. DELETE destroys the tests with that `capture_test_id`.
+
+A pipeline's own answer (a Respond step) reached no
+upstream, so the doors do not run the mock dispatch for it; they call
+`AutoMockDispatch.dispatch/7` with `only: [:pipeline]` instead, which
+leaves a `mock` or `spy` in the same header alone. On H1 that is
+`H1PoolForwarder.capture_pipeline_answer/4`, after the answer's recording
+on both the request-side and the response-side answer and at the bridge's
+emit site when the summary carries a `:pipeline_stop`; on H2 it is
+`H2HolderCodec.emit_recording`, for a stream stopped by a pipeline with
+status `:respond`. A Request step's calls carry no test header, so they
+create nothing of their own: they become the test's stubs.
+
 `REACTIVE-PROXY-*` headers ride through to the upstream unchanged (the
 streaming path strips only `proxy-authorization`, `proxy-connection` and
 the hop-by-hop fields `Connection` names),
@@ -6845,8 +6874,10 @@ assertion is added to a spy.
   matching condition of the created test.
 
 | `REACTIVE-PROXY-TEST-CREATE`, `-UPDATE`, `-DELETE`
-| `true`, `mock`, `spy` or `mock,spy`. Forward normally and create or
-  update the test from the real response, or delete the test with that id.
+| `true`, `mock`, `spy`, `pipeline`, or a comma list of them. Forward
+  normally and create or update the test from the real response, or
+  delete the test with that id. `pipeline` acts on pipeline tests
+  (`PipelineTestCreator`).
 
 | `REACTIVE-PROXY-TEST-SEQ`
 | Step number for multi-call scenarios, added as a condition so one id can

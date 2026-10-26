@@ -5025,6 +5025,33 @@ test. When a step reads it (a condition, a Script, any step whose outcome
 changes with its value), the test shows a warning naming the header: the
 test runs on the placeholder, not on the value the client sent.
 
+### From live traffic
+
+A client can save pipeline tests as it runs, with the test control
+headers a mock is captured with ([Creating tests with
+headers](tests.md#creating-tests-with-headers)):
+`REACTIVE-PROXY-TEST-CREATE: pipeline` beside a `REACTIVE-PROXY-TEST-ID`,
+alone or in a list with `mock` and `spy`. The
+same proxy-user opt-in and tenant switches apply, and so do the
+`-INCLUDE-URL`, `-EXCLUDE-URL` and `-MAX-DEPTH` filters.
+
+The test is saved as **Save as pipeline test** saves one, with the
+innermost pipeline that applied as its owner, the test id as its capture
+id and any other `REACTIVE-PROXY-*` header as a label. Only the request
+that enters the pipelines needs the header: the calls its Request steps
+make become the test's stubs. A request no pipeline applied to saves
+nothing, and one that already has a test with the same owner, capture id
+and input is not saved twice, so a run can be repeated.
+
+When a pipeline answered the request itself, without the upstream, only
+the pipeline test is saved: a `mock` or `spy` in the same header is left
+alone, since no upstream answer was recorded to build one from.
+
+`REACTIVE-PROXY-TEST-UPDATE: pipeline` replaces a matching test's
+recorded answers with the new exchange's and takes the new outcome as its
+expectations, at once. `REACTIVE-PROXY-TEST-DELETE: pipeline` removes
+every pipeline test saved with that test id.
+
 ### Running tests in the editor
 
 The **Tests** button in the editor's heading, beside **History**, opens
