@@ -216,34 +216,54 @@ palette's footer lists them too:
 Every page of this guide is listed as **Docs: <title>**, so the palette
 is the quickest way into the documentation from anywhere.
 
+### The Workbench
+
+The things you work on across pages open in the **Workbench**, a set of
+tabs above whatever page you are on: a trace, a test execution, a
+pipeline's executions, the test editor and the pipeline editor. Opening
+one from the monitor, Search, the Tests or Pipelines page, or from
+another tab adds a tab after the one you are on (or selects it, when it
+is open already), and the page behind stays as it was, however many
+pages you visit while the tabs are open.
+
+- Click a tab's title to switch to it, × on a title to close it.
+  **Close** and **Escape** close the tab on screen and select the one next
+  to it; an editor with unsaved changes asks first (**Keep editing**,
+  **Discard and close**, **Close and keep the draft**, **Save and close**),
+  and switching to another tab never asks: the draft stays.
+- **Minimise** hides the Workbench behind a **Workbench · N** button in
+  the bottom-right corner, so you can use the page; the button brings it
+  back with every tab as it was. **Close all** closes the tabs, stopping
+  at the first editor with unsaved changes to ask.
+- A trace, an execution or a pipeline's executions on its own sits in the
+  middle of the page. An editor, and anything opened beside another tab,
+  keeps the top-left corner where the frame was, so switching between
+  tabs of different sizes never moves it; a tall tab grows down to the
+  bottom of the window.
+- Links inside a tab to another page (a pipeline's **Show**, **View
+  Exchange**) move the page behind and minimise the Workbench.
+- The tabs belong to the browser tab: a reload brings them back,
+  **Back** and **Forward** move the page behind, and switching tenant or
+  signing out closes them. A link such as `/monitor?trace=<id>` or
+  `/tests/<id>/edit` opens its tab and leaves the page at its list.
+
 ### Dialogs opened from dialogs
 
-A dialog that opens another, such as a pipeline's executions opening the
-pipeline's editor, or a Call step's **Edit** opening the pipeline it
-calls, stacks the new one on the first. A strip of titles above the
-dialog then lists the stack, the open one highlighted: click a title to
-switch to that dialog, × on a title to drop it, **Close all** to go back
-to the page you started from. **Close** and **Escape** close the top
-dialog and show the one beneath it. A dialog on its own sits in the
+A dialog that opens another outside the Workbench, such as the
+certificate dialogs, stacks the new one on the first. A strip of titles
+above the dialog then lists the stack, the open one highlighted: click a
+title to switch to that dialog, × on a title to drop it, **Close all** to
+go back to the page you started from. **Close** and **Escape** close the
+top dialog and show the one beneath it. A dialog on its own sits in the
 middle of the page; when a second one stacks on it, the frame keeps the
-top-left corner the first one had, and a taller dialog grows down from
-there to the bottom of the window instead of moving up. While two or
-more are stacked each takes the size of the biggest, so the strip and the
-frame's corner stay where they are as you switch and as you close down to
-one, until the stack ends. On a phone a dialog stays at the bottom of the
-screen. Only the open dialog is live:
-switching opens the other one again, so an editor comes back with its
-unsaved changes from its draft and its preview runs again. The stack
-belongs to the browser tab; opening a dialog from a page, rather than
-from another dialog, starts a new one. The pipeline and test editors,
-pipeline executions, a trace, a test execution and the certificate
-dialogs stack this way.
+top-left corner the first one had. On a phone a dialog stays at the
+bottom of the screen. Where an operator has switched the Workbench off
+(`WORKBENCH_ENABLED=false`), its traces, executions and editors stack
+this way too.
 
-A pipeline's executions opened on [**HTTP**](app:/monitor?monitor_tab=http)
-or on Search move to the [**Pipelines**](app:/pipelines) page when you
-open an editor from them, so the executions, the editor and the
-pipelines it calls switch without leaving that page. Closing the
-executions there takes you back to the page you started from.
+A test execution's **Edit Test** opens the test editor on the same
+[**Tests**](app:/tests) page, stacked on the execution: closing the
+editor shows the execution again, without leaving the page.
 
 ### Keyboard shortcuts
 

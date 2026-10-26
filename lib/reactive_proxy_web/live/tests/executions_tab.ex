@@ -16,6 +16,7 @@ defmodule ReactiveProxyWeb.Tests.ExecutionsTab do
   alias ReactiveProxy.Testing.TestExecution
   alias ReactiveProxyWeb.Components.TestExecutionComponents
   alias ReactiveProxyWeb.Live.Shared.ExpansionIds
+  alias ReactiveProxyWeb.Live.Shared.ModalEditorNav
   alias ReactiveProxyWeb.Periods
   alias ReactiveProxyWeb.ProxyMonitor.FilterHelpers
   alias ReactiveProxyWeb.ProxyMonitor.Shared.{DatetimeHelpers, FormatHelpers}

@@ -857,7 +857,10 @@ and the pipelines it calls are live patches of one page
 
 |`TestsLive`
 |`execution_id`
-|the tests list's execution details
+|the tests list's execution details, at their home with the test editor:
+Edit Test is a patch link to `/tests/:id/edit` whose `return_to` is the
+page with the execution (`ModalEditorNav.editor_path/4`), so the editor's
+Close patches back and the modal opens again on the same LiveView
 
 |`TenantShowLive`
 |`certificate`, `ca_certificate`
@@ -879,6 +882,11 @@ literal in the clause head, or `@viewer_params` in the guard) rather than
 reading them from `ViewerModals` at compile time: `ViewerModals` names
 the LiveViews, and through them the page would recompile on every edit to
 the proxy core. `ViewerModalsTest` pins each route's list.
+
+With the Workbench on, these parameters open their item as a Workbench tab
+instead of the page's modal and are dismissed from the URL; the table above
+is what they open with it off. The certificate parameters open the tenant
+page's own modals either way.
 
 `Live.Shared.ViewerModalParam` carries the rules for both sides. The side
 that shows the modal, a LiveComponent or the page itself, calls `sync/4`
@@ -920,6 +928,63 @@ dot-joined path arithmetic that the tests, pipelines and search trees share,
 so "collapse everything beneath this node" is a prefix operation
 over a set. Search's tree mode groups in memory over the current page of
 up to a thousand rows.
+
+=== The Workbench
+
+The Workbench (`ReactiveProxyWeb.WorkbenchLive`) is a LiveView of its own
+next to the page's, rendered from the root layout by `Layouts.workbench/1`
+for a signed-in user on a page of the `:authenticated_routes`
+live_session, while `ReactiveProxy.Features.workbench_enabled?/0` holds (on
+by default, `WORKBENCH_ENABLED=false` turns it off, the test config keeps
+it off). `live_render/3` with a conn ignores `:sticky`, and none is needed:
+a live navigation replaces only the page's LiveView, so the Workbench
+process and its DOM outlive every move between pages. It therefore never
+navigates or patches itself, which would end it; `Workbench.navigate/3`
+asks its hook (`assets/js/hooks/workbench.js`) to move the page behind.
+It mounts with `on_mount {LiveSessionAuth, :default}` and a user check of
+its own, since a LiveView rendered outside the router runs no
+live_session hooks on its connected mount.
+
+The tabs are plain data (`Workbench.Tabs`): opening a key that is open
+selects it, a new one goes in after the selected tab, closing selects a
+neighbour. An item type implements `Workbench.Item`: the trace
+(`TraceItem`), the test execution (`TestExecutionItem`), Pipeline
+Executions (`PipelineExecutionsItem`), the test editor (`TestEditorItem`)
+and the pipeline editor (`PipelineEditorItem`), named by keys
+`"<type>:<id>"` (`Workbench.parse_key/1`). Only the selected tab renders
+its LiveComponent, under `Workbench.item_dom_id/1`: two tabs' components
+under one DOM id are taken for one element by the client, which then keeps
+the first tab's body. The editors share their hosting with their pages
+(`Live.Shared.TestEditorHost`, `Live.Shared.PipelineEditorHost`): the
+messages an editor sends to its LiveView reach `WorkbenchLive`, which
+offers each unknown message to the selected tab and then the others
+(`Item.handle_info/3`). The tab drawn joins its editing session; switching,
+closing or minimising leaves it (`Item.deactivate/1`) and keeps the draft.
+Closing an editor with unsaved changes asks first (`Item.request_close/1`).
+
+A page opens an item two ways. A link or button marked
+`data-workbench-open="<key>"` is caught by the hook's capture-phase
+document listener before LiveView's own handling and pushed as `open`, so
+a stream row frozen at insert time works and no page needs server wiring;
+without the Workbench the element does what it did before. From the
+server, `Workbench.open/2` finds the Workbench of the same websocket in
+`ReactiveProxyWeb.WorkbenchRegistry` by `transport_pid/1`, and
+`open_or_queue/2` falls back to a pushed event the hook holds until the
+Workbench mounts. The viewer parameters (`trace`, `execution_id`,
+`pipeline_executions`) and the editor routes open their tab and leave the
+page at its list.
+
+The Workbench is in no URL and no history entry. The hook mirrors the tab
+keys to sessionStorage (`rp-workbench`, stamped with the user id) and
+hands them back on mount, so a reload restores the tabs; it also reports
+the page's URL after every navigation, which is how the Workbench learns
+the page's tenant (`?tenant_id=`) and clears itself on a change. The
+sign-in page drops the stored copy. A lone viewer's frame is centred; from
+the second tab, or an editor's first (`Item.pins_frame?/0`), the frame is
+pinned at the top it had then (`reactive_modal`'s `pin`): the hook writes
+that top to `--rp-modal-pin-top` on `<html>`, which no patch touches, and
+`app.css` moves the panel from it. The page-owned modal stack does the
+same with `--rp-modal-stack-top`.
 
 === The Search page's per-type cache
 

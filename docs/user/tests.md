@@ -237,14 +237,15 @@ unreachable.
 
 The view, grouping, expanded nodes, filters, label chips, table sort
 and page are kept in the URL. An
-execution can be deep-linked as `/tests?execution_id=<id>`, which the
-[monitor](app:/monitor?monitor_tab=http) and [Search](app:/search) use
-to open the **Execution Details** modal
-(**Timing**, **Failure Reason**, **Assertion Results** with a diff,
-**Request**, **Response**, and **Close** / **Edit Test** / **View
-Exchange**). Opening an execution from the list puts it in the address
-the same way, so reloading the page keeps the modal open and **Back**
-closes it; stepping through failures in the review is not kept there.
+execution opens as an **Execution · <test>** tab in the
+[Workbench](getting-started.md#the-workbench), from the list, the
+**Executions** tab, an exchange's details on the
+[monitor](app:/monitor?monitor_tab=http) or in [Search](app:/search),
+or the link `/tests?execution_id=<id>` (**Timing**, **Failure Reason**,
+**Assertion Results** with a diff, **Request**, **Response**, and
+**Close** / **View Exchange** / **Edit Test**, which opens the test's
+editor as a tab beside it). The failure review steps through failures in
+the page's own dialog.
 
 ### Compiled matching [pro]
 
@@ -525,12 +526,13 @@ whenever one exists.
 
 ## The test editor
 
-The [editor](app:/tests/new) opens as a full-screen modal headed
-**Create New Mock**, **Edit Spy**, and so on, with **Save** and
-**Close** at the bottom. **Save** keeps the editor open: a new test is
+The [editor](app:/tests/new) opens as a tab in the
+[Workbench](getting-started.md#the-workbench), headed **Create New
+Mock**, **Edit Spy**, and so on, with **Save** and **Close** at the
+bottom. **Save** keeps the editor open: a new test is
 created and the editor stays on it, with a toast whose **Edit mock** /
-**Edit spy** link lasts ten seconds; **Close** returns to the list you
-came from. A saved test shows a **History** button next to the heading
+**Edit spy** link lasts ten seconds; **Close** closes the tab.
+A saved test shows a **History** button next to the heading
 with the `version_history` gate. Unsaved changes are kept as a draft,
 and several people can edit one test at once
 ([Drafts and editing together](#drafts-and-editing-together)).
@@ -852,7 +854,8 @@ with expected and actual values and a diff. A failure whose two sides
 are identical apart from whitespace says so and offers **Enable JSON
 normalization**; a real difference offers **Update assertion to match
 actual**. **View Exchange** opens the exchange in [Search](app:/search)
-and **Edit Test** opens the editor.
+and **Edit Test** opens the editor; closing it comes back to this tab
+with its filters and expanded rows.
 
 Executions are kept for the tenant's `test_executions_retention`
 number of partition periods, 0 meaning forever

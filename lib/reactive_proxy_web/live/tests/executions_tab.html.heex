@@ -633,9 +633,21 @@
             <%!-- `data-workbench-open`: with the Workbench on, the editor
                   opens there as a tab instead (`ReactiveProxyWeb.Workbench`). --%>
             <%= if execution.test_id do %>
+              <%!-- The editor is this page's: a patch, with this tab's params
+                    kept behind it and Close coming back to the tab. A stream
+                    row is rendered when it is inserted, so
+                    `data-return-to-current` (live_link_urls.js) takes
+                    `return_to` from the URL at click time. --%>
               <.link
                 id={"execution-edit-test-#{execution.id}"}
-                navigate={"/tests/#{execution.test_id}/edit"}
+                patch={
+                  ModalEditorNav.editor_path(
+                    "/tests/#{execution.test_id}/edit",
+                    "/tests",
+                    @url_params
+                  )
+                }
+                data-return-to-current
                 data-no-expand
                 data-workbench-open={"test:#{execution.test_id}"}
                 class="rp-btn rp-btn-outline"

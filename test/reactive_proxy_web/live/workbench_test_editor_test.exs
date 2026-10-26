@@ -152,6 +152,16 @@ defmodule ReactiveProxyWeb.WorkbenchTestEditorTest do
       assert has_element?(view, "#workbench-close")
     end
 
+    # An editor starts where the work grows: its frame is pinned from the
+    # first tab, not centred as a lone viewer is.
+    test "an editor's tab pins the frame on its own", %{conn: conn} = ctx do
+      view = mount_workbench(conn)
+      open_test(view, ctx.one)
+
+      assert has_element?(view, "#workbench[data-pinned='true']")
+      assert has_element?(view, "#workbench-modal-row[data-modal-pinned]")
+    end
+
     test "a new test opens as test:new:<uuid>, titled New test", %{conn: conn} do
       view = mount_workbench(conn)
       open(view, "test:new?type=spy")

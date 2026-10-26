@@ -15,11 +15,12 @@ defmodule ReactiveProxyWeb.Workbench.Tabs do
       one to the left; closing the last empties the Workbench.
     * Close all empties it.
     * minimising hides it with every tab kept; restoring shows it again.
-    * a second tab pins the frame (`pinned?`): from then until the
-      Workbench is empty again its top-left corner stays where the frame
-      was when that tab opened (`reactive_modal`'s `pin`), through switches,
-      closes down to one tab, minimising and a reload. A lone tab's frame
-      is centred, as any dialog.
+    * a second tab, or an editor's tab (`Item.pins_frame?/0`), pins the
+      frame (`pinned?`): from then until the Workbench is empty again its
+      top-left corner stays where the frame was when that tab opened
+      (`reactive_modal`'s `pin`), through switches, closes down to one
+      tab, minimising and a reload. A lone viewer's frame is centred, as
+      any dialog.
   """
 
   @type tab :: %{
@@ -76,9 +77,19 @@ defmodule ReactiveProxyWeb.Workbench.Tabs do
     %{state | tabs: tabs, selected: key, minimised?: false, pinned?: pinned?(state, tabs)}
   end
 
-  # Pinned from the second tab on, until there are none.
+  # Pinned from the second tab on, or from an editor's first, until there
+  # are none.
   defp pinned?(_state, []), do: false
-  defp pinned?(state, tabs), do: Map.get(state, :pinned?, false) or length(tabs) > 1
+
+  defp pinned?(state, tabs),
+    do: Map.get(state, :pinned?, false) or length(tabs) > 1 or Enum.any?(tabs, &pins_frame?/1)
+
+  defp pins_frame?(%{type: type}) when is_atom(type) do
+    Code.ensure_loaded?(type) and function_exported?(type, :pins_frame?, 0) and
+      type.pins_frame?()
+  end
+
+  defp pins_frame?(_tab), do: false
 
   @doc "Selects `key`; a key that is not open changes nothing."
   @spec select(t(), String.t()) :: t()

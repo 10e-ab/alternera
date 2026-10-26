@@ -3774,7 +3774,8 @@ twenty more. Compiled versions are versioned separately — see
 
 The [**Pipelines**](app:/pipelines?pipelines_tab=pipelines) tab of the
 [Pipelines page](app:/pipelines) lists the tenant's pipelines.
-[**New Pipeline**](app:/pipelines/new) opens the editor, **Export**
+[**New Pipeline**](app:/pipelines/new) opens the editor as a
+[Workbench](getting-started.md#the-workbench) tab, **Export**
 downloads `pipelines-export.zip` with one YAML file per pipeline and
 **Import** leads to the [import page](import-export.md#importing). The
 filter panel, which collapses to a bar showing how many filters are
@@ -4783,7 +4784,7 @@ them only when compiled with **Record pipeline executions**.
 Find the request on the monitor's
 [HTTP](app:/monitor?monitor_tab=http) tab: its badge in the
 **Pipelines** column says whether pipelines acted on it and opens its
-executions in a dialog, one per pipeline in the order they ran; here,
+executions in a [Workbench](getting-started.md#the-workbench) tab, one per pipeline in the order they ran; here,
 **Exchange ID** filters to the same rows.
 No row for a request you
 expected to match means the host pattern or a condition did not hold,

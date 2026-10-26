@@ -67,7 +67,8 @@ defmodule ReactiveProxyWeb.Workbench.Item do
                       handle_info: 3,
                       request_close: 1,
                       closing?: 1,
-                      deactivate: 1
+                      deactivate: 1,
+                      pins_frame?: 0
 
   @typedoc "What the item reads under: the signed-in user and the tab's tenant."
   @type ctx :: %{current_user: term(), tenant_id: String.t() | nil}
@@ -104,6 +105,13 @@ defmodule ReactiveProxyWeb.Workbench.Item do
 
   @doc "The key a reload opens the tab with, when not its own key."
   @callback storage_key(state :: term()) :: String.t()
+
+  @doc """
+  Whether a tab of this type pins the Workbench's frame from its first
+  opening (an editor, which is where the work grows), rather than from the
+  second tab as a viewer does (`Tabs`).
+  """
+  @callback pins_frame?() :: boolean()
 
   @doc "A message for the tab (`tab`), or `:unhandled`."
   @callback handle_info(message :: term(), tab :: map(), info_ctx()) ::

@@ -97,6 +97,11 @@ defmodule ReactiveProxyWeb.Workbench.TestEditorItem do
   @impl ReactiveProxyWeb.Workbench.Item
   def type, do: "test"
 
+  # An editor opens where the work grows: its frame is pinned from the
+  # first tab (`Tabs`).
+  @impl ReactiveProxyWeb.Workbench.Item
+  def pins_frame?, do: true
+
   @impl ReactiveProxyWeb.Workbench.Item
   def valid_id?("new"), do: true
   def valid_id?("new?" <> _query), do: true

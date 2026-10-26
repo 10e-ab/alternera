@@ -123,6 +123,11 @@ defmodule ReactiveProxyWeb.Workbench.PipelineEditorItem do
   @impl Workbench.Item
   def type, do: "pipeline"
 
+  # An editor opens where the work grows: its frame is pinned from the
+  # first tab (`Tabs`).
+  @impl Workbench.Item
+  def pins_frame?, do: true
+
   @impl Workbench.Item
   def valid_id?("new"), do: true
   def valid_id?("new?" <> _query), do: true

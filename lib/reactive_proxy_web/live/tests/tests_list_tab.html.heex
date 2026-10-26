@@ -883,6 +883,8 @@
     }
     stack_title={@selected_execution && "Execution · #{@selected_execution.test_name}"}
     stack_param="execution_id"
+    stack_base={@execution_return_to}
+    stack_patch={ModalEditorNav.live_paths(ReactiveProxyWeb.TestsLive)}
   >
     <:title_extra>
       <.review_clients
@@ -1082,7 +1084,31 @@
         Close
       </button>
       <%= if @selected_execution do %>
+        <%!-- Execution Details (a stacked modal): the editor is this page's
+              too, so Edit is a patch that stacks it on top of this modal,
+              and its Close patches back to the execution
+              (`ModalEditorNav.editor_path/4`). `data-return-to-current`
+              (live_link_urls.js) takes `return_to` from the URL at click
+              time. The failure review steps through executions outside the
+              URL and keeps the plain button. --%>
+        <.link
+          :if={@failure_queue == [] and not @failure_review_complete}
+          id="test-execution-edit-test"
+          patch={
+            ModalEditorNav.editor_path(
+              "/tests/#{@selected_execution.test_id}/edit",
+              "/tests",
+              @url_params,
+              ["execution_id"]
+            )
+          }
+          data-return-to-current
+          class="rp-btn rp-btn-primary w-full sm:ml-3 sm:w-auto"
+        >
+          <.icon name="hero-pencil" class="w-4 h-4 mr-1.5" /> Edit Test
+        </.link>
         <button
+          :if={@failure_queue != [] or @failure_review_complete}
           type="button"
           phx-click="edit_test"
           phx-target={@myself}

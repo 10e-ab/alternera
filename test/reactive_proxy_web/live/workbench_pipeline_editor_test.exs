@@ -170,6 +170,15 @@ defmodule ReactiveProxyWeb.WorkbenchPipelineEditorTest do
       assert has_element?(view, "#workbench-close")
     end
 
+    # An editor's frame is pinned from its first tab (`Item.pins_frame?/0`).
+    test "an editor's tab pins the frame on its own", %{conn: conn} = ctx do
+      view = mount_workbench(conn)
+      open(view, key(ctx.one))
+
+      assert has_element?(view, "#workbench[data-pinned='true']")
+      assert has_element?(view, "#workbench-modal-row[data-modal-pinned]")
+    end
+
     test "a member who may not write pipelines gets it read-only", %{conn: conn} = ctx do
       viewer = MaskingFixtures.member(ctx.tenant, "log_viewer")
       view = mount_workbench(log_in_user(conn, viewer))

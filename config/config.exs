@@ -116,7 +116,7 @@ config :reactive_proxy,
     probes_enabled: false,
     scenarios_enabled: false,
     observatory_enabled: false,
-    workbench_enabled: false
+    workbench_enabled: true
   },
   ash_domains: [
     ReactiveProxy.Accounts,

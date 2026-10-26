@@ -259,6 +259,48 @@ test("a patched switch and a patched close keep the stack in order", () => {
   assert.equal(s.popTarget, null);
 });
 
+// The Tests page: Execution Details (a viewer modal) and the test editor are
+// two modals of one LiveView. Edit Test is a patch: the execution modal's
+// strip goes, the editor's mounts. The editor's Close patches back: the
+// editor's strip goes, the execution modal's mounts again, still in a
+// stack (strip shown) until that one closes too.
+test("a viewer modal, an editor patched over it, and the editor's Close back to it", () => {
+  const exec = { key: "test-execution:e1", title: "Execution · t", url: "/tests?execution_id=e1" };
+  const editor = {
+    key: "test:t1",
+    title: "Edit · t",
+    url: "/tests/t1/edit?return_to=%2Ftests%3Fexecution_id%3De1",
+  };
+
+  let s = S.mounted(S.emptyStack(), exec, "/tests", 0);
+  s = S.markPush(s, exec.key, 10);
+  s = S.destroyed(s, exec.key, 11);
+  s = S.mounted(s, editor, "/ignored", 11);
+  assert.deepEqual(keys(s), [exec.key, editor.key]);
+  assert.equal(s.current, editor.key);
+  assert.equal(s.base, "/tests");
+
+  s = S.markPop(s, editor.key, 20);
+  s = S.destroyed(s, editor.key, 21);
+  s = S.mounted(s, exec, "/tests", 21);
+  assert.deepEqual(keys(s), [exec.key]);
+  assert.equal(s.current, exec.key);
+  assert.equal(S.stacked(s), true);
+
+  // Mounted before the editor's strip is gone: the same stack.
+  let t = S.markPush(S.mounted(S.emptyStack(), exec, "/tests", 0), exec.key, 10);
+  t = S.mounted(S.destroyed(t, exec.key, 11), editor, "/ignored", 11);
+  t = S.markPop(t, editor.key, 20);
+  t = S.destroyed(S.mounted(t, exec, "/tests", 21), editor.key, 22);
+  assert.deepEqual(keys(t), [exec.key]);
+  assert.equal(t.current, exec.key);
+
+  // Its own Close ends the stack.
+  s = S.destroyed(S.markPop(s, exec.key, 30), exec.key, 31);
+  assert.deepEqual(keys(s), []);
+  assert.deepEqual(S.settledWithoutModal(s, 32, "/tests"), { stack: S.emptyStack(), navigate: null });
+});
+
 test("sameOriginPath keeps this origin's paths and refuses anything else", () => {
   const o = "http://localhost:4000";
   assert.equal(S.sameOriginPath("/pipelines?a=1#x", o), "/pipelines?a=1#x");
