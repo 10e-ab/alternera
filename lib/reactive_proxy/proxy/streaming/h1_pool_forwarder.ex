@@ -1529,7 +1529,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   defp fail_closed_message(_stop), do: "a forward-side pipeline failed"
 
   # The recording of an exchange a pipeline answered: without a test, and
-  # no auto-mock capture (the answer is not an upstream's). With no `conn`
+  # no mock or spy capture (the answer is not an upstream's); a pipeline
+  # test is captured by `capture_pipeline_answer/4` after it. With no `conn`
   # the request never went upstream (as a mock's); with one, a response
   # step replaced the upstream's response. With `termination` (an On error
   # answer to an upstream failure) the row also keeps the failure, and
