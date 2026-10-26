@@ -82,12 +82,14 @@ the proxy hold the request body in memory before the upstream sees the
 request: see [Body conditions](tests.md#body-conditions).
 
 Enabled tests are tried in **Priority** order (lowest number first,
-then creation order) and the first match wins. Matching runs after
-[pipelines](pipelines.md#how-pipelines-nest) but against the address the
-client asked for: a pipeline that rewrites the host, path, query or URL
-does not change what the mock sees, so a mock made from a recorded
-exchange still matches. Headers a pipeline adds or changes, other than
-`Host`, are seen. When the tenant has
+then creation order) and the first match wins. Matching runs after the
+request sides of the [pipelines](pipelines.md#how-pipelines-nest), on
+the request as they left it with the client's address put back: the
+scheme, host, port, path and query are the ones the client sent, so a
+pipeline that rewrites the host, path, query or URL does not change what
+the mock sees and a mock made from a recorded exchange still matches.
+Headers a pipeline adds or changes, other than `Host`, are kept, so a
+Header condition sees the pipeline's value. When the tenant has
 compiled tests active, the same conditions are matched by a generated
 module — see [Compiled mocks and spies](#compiled-mocks-and-spies).
 
@@ -256,8 +258,41 @@ sleeps no delay, records nothing and skips `store` writes.
 
 A pipeline that answers a request itself (a Respond step, an On error's
 answer, a failure it ends the request with) answers before any mock is
-matched, and no mock answers that request. A [spy](#spies) that matches
-it still checks the pipeline's answer.
+matched, and by default no mock answers that request. A [spy](#spies)
+that matches it still checks the pipeline's answer.
+
+To stub such a request anyway, for example an API a pipeline answers
+with a maintenance `503`, turn on **Also answer requests a pipeline
+answers itself** in the mock's editor. It is off for every mock until
+you turn it on. With it on:
+
+- the request sides of the matching pipelines still run (their rewrites,
+  context and Authorize steps);
+- where a pipeline would answer the request itself (a Respond step, an
+  Implementation of its own, an On error's answer), the mock is matched
+  as described in [How a request is matched](#how-a-request-is-matched),
+  and if it matches, its answer goes out instead;
+- the response sides of the pipelines outside the one that answered run
+  on the mock's answer, as they would have on that pipeline's; the
+  answering pipeline's own response side does not, as it would not on
+  its own answer.
+
+A failure is never replaced: a Fail step, a failure closed (the `502`
+error answer), an `auth_failed` and a response cache's hit keep their
+answer, and so does an answer a response step gives after the upstream
+answered. Only the mocks with the switch on are tried at that point, in
+**Priority** order; a mock without it never answers there, whatever its
+priority. They are matched as the tenant's enabled mocks, not through a
+[compiled version](#compiled-mocks-and-spies). On HTTP/2 a request body
+the pipelines did not hold is not read for the mock, so its Request Body
+conditions and assertions see no body; on HTTP/1.1 the body is read when
+the mock asserts on it, as for any mock.
+
+A [spy](#spies) that matches the request checks the mock's answer. The
+exchange in the [monitor](recording.md#the-http-tab) says the mock
+answered in place of the pipeline's step, names the mock as the executed
+test, and the pipeline execution keeps the step whose answer it
+replaced.
 
 A mock answers in the upstream's place, and its answer goes through the
 [pipelines'](pipelines.md) response steps as the upstream's would: the
