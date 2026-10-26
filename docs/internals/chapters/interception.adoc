@@ -4995,7 +4995,7 @@ fits the new mode and otherwise asks the pipeline editor for the starter
 of that mode (`request_step_input/2`, `Starter.starter/3`; without a
 step input, `Starter.template/2`), with `data-confirm` when the source
 is the user's own. A Full body script's `streams?/1` answer is `{:holds,
-"Full body mode: …"}`, and `streaming_cues/1` gives a Script step its
+"Full body mode: …"}`, and `Editor.Draft.streaming_cues/1` gives a Script step its
 cue whatever its section does.
 
 A Script step is `{"direction", "language": "lua", "source", "mode",

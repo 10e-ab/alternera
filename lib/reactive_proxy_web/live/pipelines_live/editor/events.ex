@@ -49,6 +49,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.Events do
   alias ReactiveProxyWeb.EditingPostedFields
   alias ReactiveProxyWeb.NotificationHelpers
   alias ReactiveProxyWeb.PipelinesLive.Editor
+  alias ReactiveProxyWeb.PipelinesLive.Editor.Draft
   alias ReactiveProxyWeb.PipelinesLive.Editor.Folds
   alias ReactiveProxyWeb.PipelinesLive.Editor.PreviewFields
   alias ReactiveProxyWeb.PipelinesLive.EditorTree
@@ -446,12 +447,12 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.Events do
     # On a wrapper, a name read only once the pipelines inside have
     # answered is one they fill: an inner parameter.
     wrapper =
-      if Editor.continue?(sections),
-        do: sections |> Editor.stored_sections() |> CallInputs.read_after_continue_only(),
+      if Draft.continue?(sections),
+        do: sections |> Draft.stored_sections() |> CallInputs.read_after_continue_only(),
         else: []
 
     added =
-      for name <- Editor.undeclared_reads(sections, rows) do
+      for name <- Draft.undeclared_reads(sections, rows) do
         if name in wrapper,
           do: Map.put(new_parameter(name), "kind", "inner"),
           else: new_parameter(name)
@@ -632,7 +633,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.Events do
 
         stored =
           sections
-          |> Editor.stored_sections()
+          |> Draft.stored_sections()
           |> EditorTree.with_ids(Editor.previous_sections(socket.assigns))
 
         complete_params =
@@ -640,7 +641,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.Events do
           |> Map.put("conditions", pipeline.conditions)
           |> Map.put("sections", stored)
           |> Map.put("labels", pipeline.labels || %{})
-          |> Map.put("parameters", Editor.stored_parameters(Map.get(pipeline, :parameters)))
+          |> Map.put("parameters", Draft.stored_parameters(Map.get(pipeline, :parameters)))
           |> Map.put("context", Map.get(pipeline, :context) || [])
 
         socket = assign(socket, :sections, sections)
@@ -789,7 +790,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.Events do
             Map.put(node, :collapsed, not Map.get(node, :collapsed, false))
           end)
 
-        info = Editor.node_info(sections, Editor.previous_sections(socket.assigns))
+        info = Draft.node_info(sections, Editor.previous_sections(socket.assigns))
 
         {:noreply,
          socket
@@ -814,7 +815,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.Events do
               what in ["steps", "parts"] and collapsed in ["true", "false"] do
     folded = Folds.fold_section(socket.assigns.sections, name, what, collapsed == "true")
     sections = Map.merge(socket.assigns.sections, folded)
-    info = Editor.node_info(sections, Editor.previous_sections(socket.assigns))
+    info = Draft.node_info(sections, Editor.previous_sections(socket.assigns))
 
     {cards, parts} =
       case what do
@@ -843,7 +844,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.Events do
        when is_list(cards) and is_list(parts) do
     if Enum.all?(cards ++ parts, &is_binary/1) do
       sections = socket.assigns.sections
-      info = Editor.node_info(sections, Editor.previous_sections(socket.assigns))
+      info = Draft.node_info(sections, Editor.previous_sections(socket.assigns))
       {sections, unknown} = Folds.restore(sections, info, cards, parts)
 
       if unknown != [] do
@@ -1005,7 +1006,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.Events do
             )
           end)
 
-        info = Editor.node_info(sections, Editor.previous_sections(socket.assigns))
+        info = Draft.node_info(sections, Editor.previous_sections(socket.assigns))
 
         {:noreply,
          socket
@@ -1031,7 +1032,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.Events do
       end)
 
     sections = socket.assigns.sections
-    info = Editor.node_info(sections, Editor.previous_sections(socket.assigns))
+    info = Draft.node_info(sections, Editor.previous_sections(socket.assigns))
     {:noreply, push_folds(socket, %{}, Folds.part_folds(sections, info, [key]))}
   end
 
@@ -1809,7 +1810,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.Events do
     %{
       "language" => "lua",
       "mode" => "full_body",
-      "source" => Starter.default_source(Editor.side_atom(section))
+      "source" => Starter.default_source(Draft.side_atom(section))
     }
   end
 
@@ -1843,7 +1844,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.Events do
       previous_site = socket.assigns.site
       site = SiteUpstream.site(socket.assigns.tenant_id, host)
       socket = assign(socket, :site, site)
-      stored = Editor.stored_sections(socket.assigns.sections)
+      stored = Draft.stored_sections(socket.assigns.sections)
 
       if is_nil(socket.assigns.pipeline.id) and Flow.default?(stored) and
            stored == Flow.default_sections(previous_site) do
@@ -2097,7 +2098,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.Events do
 
       taken =
         sections
-        |> Editor.node_info(Editor.previous_sections(socket.assigns))
+        |> Draft.node_info(Editor.previous_sections(socket.assigns))
         |> Map.values()
         |> Enum.map(& &1.id)
         |> Enum.reject(&is_nil/1)
@@ -2161,7 +2162,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.Events do
       do: pivot_offered?(plugin, socket.assigns.site, sections, list_key),
       else:
         not EditorTree.pivot_list?(sections, list_key) and
-          Plugins.allowed_in?(plugin, Editor.plugin_side(side))
+          Plugins.allowed_in?(plugin, Draft.plugin_side(side))
   end
 
   defp pivot_offered?(plugin, site, sections, list_key),
@@ -2566,7 +2567,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.Events do
 
   # A required row keeps the default it had, hidden, so unticking
   # Required gives it back; it is left out when saved
-  # (`stored_parameters/1`).
+  # (`Draft.stored_parameters/1`).
   defp put_parameter_field(row, "required", value),
     do: Map.put(row, "required", checkbox(value) == "true")
 

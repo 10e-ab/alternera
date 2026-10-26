@@ -32,7 +32,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.StepBodies do
   alias ReactiveProxy.Plugins
   alias ReactiveProxyWeb.Components.ConditionEditor
   alias ReactiveProxyWeb.PipelinesLive.EditingPresence
-  alias ReactiveProxyWeb.PipelinesLive.Editor
+  alias ReactiveProxyWeb.PipelinesLive.Editor.Draft
   alias ReactiveProxyWeb.PipelinesLive.Editor.NodeCard
   alias ReactiveProxyWeb.PipelinesLive.Editor.Sections
   alias ReactiveProxyWeb.PipelinesLive.Editor.StepFields
@@ -75,7 +75,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.StepBodies do
 
     assigns =
       assigns
-      |> assign(:settings, Editor.editor_settings(node.plugin, node.settings, section))
+      |> assign(:settings, Draft.editor_settings(node.plugin, node.settings, section))
       |> assign(:stoppable?, stoppable?(node.plugin, node.settings, section))
       |> assign(:played_header_names, played_header_names(assigns.ctx.run, assigns.effective_id))
       |> assign(:node_id, Map.get(node, :doc_id))
@@ -967,7 +967,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.StepBodies do
          true <- Code.ensure_loaded?(plugin),
          true <- function_exported?(plugin, :stoppable?, 1) do
       opts =
-        case plugin.init(Editor.editor_settings(plugin_id, settings, section)) do
+        case plugin.init(Draft.editor_settings(plugin_id, settings, section)) do
           {:ok, opts} -> opts
           {:error, _messages} -> %{}
         end

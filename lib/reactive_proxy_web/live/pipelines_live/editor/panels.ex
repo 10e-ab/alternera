@@ -34,7 +34,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.Panels do
   alias ReactiveProxyWeb.Components.HostPatternField
   alias ReactiveProxyWeb.Components.PipelineExecutionComponents
   alias ReactiveProxyWeb.PipelinesLive.EditingPresence
-  alias ReactiveProxyWeb.PipelinesLive.Editor
+  alias ReactiveProxyWeb.PipelinesLive.Editor.Draft
 
   @doc """
   The pipeline's Enabled field, in the sticky heading (`EnabledSwitch`).
@@ -478,8 +478,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.Panels do
   attr :dom_prefix, :string, default: "", doc: "put before every DOM id here"
 
   def nesting_section(assigns) do
-    stored = Editor.stored_sections(assigns.sections)
-    subject = Editor.nesting_subject(assigns.pipeline, stored, assigns.form)
+    stored = Draft.stored_sections(assigns.sections)
+    subject = Draft.nesting_subject(assigns.pipeline, stored, assigns.form)
     pipelines = assigns.nesting_pipelines
 
     inner =
