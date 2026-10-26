@@ -94,36 +94,19 @@
           />
         </div>
         <div data-palette-section="Actions" class="flex items-center gap-2">
-          <button
-            type="button"
+          <.clear_filters_button
+            disabled={@active_filter_count == 0}
+            compact
             phx-click="clear_filters"
             phx-target={@myself}
-            disabled={@active_filter_count == 0}
-            class={[
-              "p-1.5 rounded transition-colors",
-              if(@active_filter_count > 0,
-                do:
-                  "text-gray-500 hover:text-gray-700 dark:text-gray-300 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700",
-                else: "text-gray-300 dark:text-gray-600 cursor-not-allowed"
-              )
-            ]}
-            title="Clear all filters"
-            aria-label="Clear Filters"
-          >
-            <.icon name="hero-x-mark" class="w-4 h-4" />
-          </button>
+          />
           <button
             type="button"
             phx-click="search"
             phx-target={@myself}
             disabled={map_size(@filter_errors) > 0}
             class={[
-              "p-1.5 rounded transition-colors",
-              if(map_size(@filter_errors) > 0,
-                do: "text-gray-300 dark:text-gray-600 cursor-not-allowed",
-                else:
-                  "text-blue-600 hover:text-blue-700 dark:text-blue-400 dark:hover:text-blue-300 hover:bg-blue-100 dark:hover:bg-blue-900/30"
-              ),
+              "rp-icon-btn rp-filter-icon-btn rp-icon-btn-primary",
               @search_loading && "opacity-75"
             ]}
             title={
@@ -255,14 +238,7 @@
                   disabled={not (@timeline_loading or @search_loading)}
                   aria-label="Cancel Search"
                   title="Cancel Search"
-                  class={[
-                    "inline-flex items-center justify-center min-w-[90px] px-3 py-2 text-sm rounded-md whitespace-nowrap",
-                    if(@timeline_loading or @search_loading,
-                      do: "bg-gray-600 text-white hover:bg-gray-700",
-                      else:
-                        "bg-gray-300 dark:bg-gray-700 text-gray-500 dark:text-gray-300 cursor-not-allowed"
-                    )
-                  ]}
+                  class="rp-btn rp-filter-btn rp-btn-neutral"
                 >
                   <.icon name="hero-stop-circle" class="w-4 h-4 sm:mr-1" />
                   <span class="hidden sm:inline">Cancel</span>
@@ -275,12 +251,7 @@
                     if(map_size(@filter_errors) > 0, do: "Fix validation errors first", else: nil)
                   }
                   class={[
-                    "inline-flex items-center justify-center min-w-[90px] px-3 py-2 text-sm rounded-md whitespace-nowrap focus:outline-none focus:ring-2 focus:ring-blue-500",
-                    if(map_size(@filter_errors) > 0,
-                      do:
-                        "bg-gray-300 dark:bg-gray-700 text-gray-500 dark:text-gray-300 cursor-not-allowed",
-                      else: "bg-blue-600 text-white hover:bg-blue-700"
-                    ),
+                    "rp-btn rp-filter-btn rp-btn-primary",
                     @search_loading && "opacity-75"
                   ]}
                 >

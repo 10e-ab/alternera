@@ -27,43 +27,18 @@
       >
         {@pending_updates} pending
       </span>
-      <button
-        type="button"
+      <.pause_button
         id="test-executions-pause"
+        paused={@paused}
         phx-click="toggle_pause"
         phx-target={@myself}
-        phx-disable-with="Processing..."
-        class={"inline-flex items-center justify-center min-w-[90px] px-3 py-2 text-sm text-white rounded-md whitespace-nowrap focus:outline-none focus:ring-2 " <> if(@paused, do: "bg-amber-700 hover:bg-amber-800 focus:ring-amber-500", else: "bg-gray-600 hover:bg-gray-700 focus:ring-gray-500")}
-      >
-        <%= if @paused do %>
-          <.icon name="hero-play" class="w-4 h-4 sm:mr-1" />
-          <span class="hidden sm:inline">Resume</span>
-        <% else %>
-          <.icon name="hero-pause" class="w-4 h-4 sm:mr-1" />
-          <span class="hidden sm:inline">Pause</span>
-        <% end %>
-      </button>
-      <button
-        type="button"
+      />
+      <.refresh_button
         id="test-executions-refresh"
+        disabled={map_size(@filter_errors) > 0}
         phx-click="refresh"
         phx-target={@myself}
-        disabled={map_size(@filter_errors) > 0}
-        class={[
-          "inline-flex items-center justify-center min-w-[90px] px-3 py-2 text-sm rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 whitespace-nowrap phx-click-loading:opacity-75",
-          if(map_size(@filter_errors) > 0,
-            do:
-              "bg-gray-300 dark:bg-gray-700 text-gray-500 dark:text-gray-300 cursor-not-allowed",
-            else: "bg-blue-600 text-white hover:bg-blue-700"
-          )
-        ]}
-        title={
-          if(map_size(@filter_errors) > 0, do: "Fix validation errors first", else: "Refresh")
-        }
-      >
-        <.icon name="hero-arrow-path" class="h-4 w-4 sm:mr-1 phx-click-loading:animate-spin" />
-        <span class="hidden sm:inline">Refresh</span>
-      </button>
+      />
     </:action>
     <:collapsed_extra>
       <form id="executions-time-range-form" phx-change="change_time_range" phx-target={@myself}>

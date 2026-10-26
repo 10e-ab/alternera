@@ -59,7 +59,10 @@ defmodule ReactiveProxyWeb.Filters.ReactiveFilterPanel do
       </.reactive_filter_panel>
   """
   use Phoenix.Component
-  import ReactiveProxyWeb.CoreComponents, only: [icon: 1]
+
+  import ReactiveProxyWeb.Components.FilterActions,
+    only: [clear_filters_button: 1, pause_button: 1, refresh_button: 1]
+
   import ReactiveProxyWeb.Components.Disclosure, only: [collapse_toggle: 1]
 
   attr :id, :string, required: true, doc: "Unique ID for the filter form"
@@ -200,74 +203,38 @@ defmodule ReactiveProxyWeb.Filters.ReactiveFilterPanel do
           </span>
         </div>
         <%!-- Collapsed action buttons. Pages pass their full-size action
-             buttons (min-w-[90px], text hidden below `sm`); on a phone the
-             icon-only buttons drop that minimum so they fit beside the toggle. --%>
+             buttons (`rp-filter-btn`'s min-w-[90px], text hidden below `sm`);
+             on a phone the icon-only buttons drop that minimum so they fit
+             beside the toggle. --%>
         <div
           :if={@collapsed}
           data-palette-section="Actions"
           class="flex items-center gap-2 max-sm:[&_button]:min-w-0"
         >
           <%!-- Clear button --%>
-          <button
-            type="button"
+          <.clear_filters_button
+            disabled={@active_filter_count == 0}
+            compact
             phx-click={@clear_event}
             phx-target={@target}
-            disabled={@active_filter_count == 0}
-            class={[
-              "p-1.5 rounded transition-colors",
-              if(@active_filter_count > 0,
-                do:
-                  "text-gray-500 hover:text-gray-700 dark:text-gray-300 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700",
-                else: "text-gray-300 dark:text-gray-600 cursor-not-allowed"
-              )
-            ]}
-            title="Clear all filters"
-            aria-label="Clear Filters"
-          >
-            <.icon name="hero-x-mark" class="w-4 h-4" />
-          </button>
+          />
           <%!-- Pause button in collapsed view --%>
-          <button
+          <.pause_button
             :if={@pause_event}
-            type="button"
+            paused={@paused}
+            compact
             phx-click={@pause_event}
             phx-target={@target}
-            class={"p-1.5 rounded transition-colors " <> if(@paused, do: "text-amber-600 hover:text-amber-700 dark:text-amber-400 dark:hover:text-amber-300 hover:bg-amber-100 dark:hover:bg-amber-900/30", else: "text-gray-500 hover:text-gray-700 dark:text-gray-300 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700")}
-            title={if @paused, do: "Resume", else: "Pause"}
-            aria-label={if @paused, do: "Resume", else: "Pause"}
-          >
-            <%= if @paused do %>
-              <.icon name="hero-play" class="w-4 h-4" />
-            <% else %>
-              <.icon name="hero-pause" class="w-4 h-4" />
-            <% end %>
-          </button>
+          />
           <%!-- Refresh button in collapsed view --%>
-          <button
+          <.refresh_button
             :if={@refresh_event}
-            type="button"
-            phx-click={if(map_size(@filter_errors) == 0, do: @refresh_event)}
-            phx-target={@target}
             disabled={map_size(@filter_errors) > 0}
-            class={[
-              "p-1.5 rounded transition-colors",
-              if(map_size(@filter_errors) > 0,
-                do: "text-gray-300 dark:text-gray-600 cursor-not-allowed",
-                else:
-                  "text-blue-600 hover:text-blue-700 dark:text-blue-400 dark:hover:text-blue-300 hover:bg-blue-100 dark:hover:bg-blue-900/30"
-              ),
-              @loading && "opacity-75"
-            ]}
-            title={
-              if(map_size(@filter_errors) > 0, do: "Fix validation errors first", else: "Refresh")
-            }
-            aria-label="Refresh"
-          >
-            <.icon
-              name="hero-arrow-path"
-              class={"w-4 h-4" <> if(@loading, do: " animate-spin", else: "")}
-            />
-          </button>
+            loading={@loading}
+            compact
+            phx-click={@refresh_event}
+            phx-target={@target}
+          />
           <%!-- Action buttons in collapsed view (skip when pause/refresh attrs are used to avoid duplicates) --%>
           <%= if is_nil(@pause_event) and is_nil(@refresh_event) do %>
             {render_slot(@action)}
@@ -302,24 +269,11 @@ defmodule ReactiveProxyWeb.Filters.ReactiveFilterPanel do
             <% end %>
           </div>
           <div data-palette-section="Actions" class="flex items-center gap-2">
-            <button
-              type="button"
+            <.clear_filters_button
+              disabled={@active_filter_count == 0}
               phx-click={@clear_event}
               phx-target={@target}
-              disabled={@active_filter_count == 0}
-              aria-label="Clear Filters"
-              class={[
-                "inline-flex items-center justify-center min-w-[90px] px-3 py-2 text-sm rounded-md whitespace-nowrap focus:outline-none focus:ring-2 focus:ring-gray-500",
-                if(@active_filter_count > 0,
-                  do: "bg-gray-600 text-white hover:bg-gray-700",
-                  else:
-                    "bg-gray-300 dark:bg-gray-700 text-gray-500 dark:text-gray-300 cursor-not-allowed"
-                )
-              ]}
-            >
-              <.icon name="hero-x-mark" class="w-4 h-4 sm:mr-1" />
-              <span class="hidden sm:inline">Clear</span>
-            </button>
+            />
             {render_slot(@action)}
           </div>
         </div>

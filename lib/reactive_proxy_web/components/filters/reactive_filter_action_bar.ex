@@ -52,6 +52,7 @@ defmodule ReactiveProxyWeb.Filters.ReactiveFilterActionBar do
   """
   use Phoenix.Component
   import ReactiveProxyWeb.CoreComponents, only: [icon: 1]
+  import ReactiveProxyWeb.Components.FilterActions, only: [clear_filters_button: 1]
 
   attr :active_filter_count, :integer, default: 0, doc: "Number of active filters"
 
@@ -123,25 +124,12 @@ defmodule ReactiveProxyWeb.Filters.ReactiveFilterActionBar do
         <%!-- Default buttons --%>
         <%= if @show_default_buttons do %>
           <%= if @clear_event do %>
-            <button
-              type="button"
+            <.clear_filters_button
+              disabled={@active_filter_count == 0}
+              title={@clear_label}
               phx-click={@clear_event}
               phx-target={@target}
-              disabled={@active_filter_count == 0}
-              class={[
-                "inline-flex items-center justify-center min-w-[90px] px-3 py-2 text-sm rounded-md whitespace-nowrap focus:outline-none focus:ring-2 focus:ring-gray-500",
-                if(@active_filter_count > 0,
-                  do: "bg-gray-600 text-white hover:bg-gray-700",
-                  else:
-                    "bg-gray-300 dark:bg-gray-700 text-gray-500 dark:text-gray-300 cursor-not-allowed"
-                )
-              ]}
-              title={@clear_label}
-              aria-label="Clear Filters"
-            >
-              <.icon name="hero-x-mark" class="w-4 h-4 sm:mr-1" />
-              <span class="hidden sm:inline">Clear</span>
-            </button>
+            />
           <% end %>
           <%= if @submit_label do %>
             <button
