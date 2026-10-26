@@ -82,3 +82,22 @@ test("only a plain click is the Workbench's; a modified one is the browser's", (
   assert.equal(S.plainClick({ button: 1 }), false);
   assert.equal(S.plainClick(null), false);
 });
+
+test("scroll areas are kept per tab and found again by their path", () => {
+  const leaf = { children: [], parentElement: null };
+  const mid = { children: [{}, leaf], parentElement: null };
+  const root = { children: [mid], parentElement: null };
+  leaf.parentElement = mid;
+  mid.parentElement = root;
+  assert.equal(S.scrollPath(root, leaf), "0.1");
+  assert.equal(S.followPath(root, "0.1"), leaf);
+  assert.equal(S.followPath(root, "3"), null);
+  assert.equal(S.scrollPath(root, { parentElement: null }), null);
+
+  let m = S.rememberScroll({}, "pipeline:p1", "0.1", 1200, 0);
+  m = S.rememberScroll(m, "trace:t1", "0", 40, 0);
+  assert.deepEqual(m["pipeline:p1"], { "0.1": { top: 1200, left: 0 } });
+  m = S.rememberScroll(m, "pipeline:p1", "0.1", 0, 0);
+  assert.deepEqual(m["pipeline:p1"], {});
+  assert.deepEqual(Object.keys(S.forgetClosed(m, ["trace:t1"])), ["trace:t1"]);
+});

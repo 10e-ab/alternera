@@ -998,6 +998,15 @@ that top to `--rp-modal-pin-top` on `<html>`, which no patch touches, and
 `app.css` moves the panel from it. The page-owned modal stack does the
 same with `--rp-modal-stack-top`.
 
+Only the selected tab renders, so a tab drawn again is built anew and its
+scroll areas start at the top. The hook keeps each tab's areas instead: a
+capture-phase `scroll` listener on the Workbench records the scrolled
+element's position under the tab on screen, the element named by its path of
+child indexes from the panel (the same for the same tab drawn again, a code
+editor's own scroller included), and when another tab is drawn, or the panel
+comes back after a minimise, it scrolls that tab's areas back, once the
+patch has landed and again a moment later for content that grows after it.
+
 === The Search page's per-type cache
 
 A type switch on the Search page (`SearchLive.maybe_switch_target/2`)

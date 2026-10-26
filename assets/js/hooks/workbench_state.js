@@ -116,3 +116,50 @@ export function followsLiveLink(el) {
   const link = el.closest("a[data-phx-link]");
   return Boolean(link);
 }
+
+// Where each tab's scroll areas were, so a tab drawn again (switched back
+// to, or the Workbench restored) opens where it was left: the frame's body
+// and the areas inside it (an editor's columns, a code editor). An area is
+// named by its path of child indexes from the panel (`scrollPath`), which
+// is the same for the same tab drawn again; `memory` is
+// {tabKey: {path: {top, left}}}.
+
+// The child indexes from `root` down to `el`, as a string, or null when
+// `el` is not inside `root`.
+export function scrollPath(root, el) {
+  const path = [];
+  let node = el;
+  while (node && node !== root) {
+    const parent = node.parentElement;
+    if (!parent) return null;
+    path.unshift(Array.prototype.indexOf.call(parent.children, node));
+    node = parent;
+  }
+  return node === root ? path.join(".") : null;
+}
+
+// The element at `path` under `root`, or null when the tree differs.
+export function followPath(root, path) {
+  if (path === "") return root;
+  let node = root;
+  for (const index of path.split(".")) {
+    node = node && node.children[Number(index)];
+    if (!node) return null;
+  }
+  return node;
+}
+
+// `memory` with `key`'s area `path` at (`top`, `left`); an area back at
+// the top-left is forgotten.
+export function rememberScroll(memory, key, path, top, left) {
+  const areas = { ...(memory[key] || {}) };
+  if (top > 0 || left > 0) areas[path] = { top, left };
+  else delete areas[path];
+  return { ...memory, [key]: areas };
+}
+
+// `memory` without the tabs that are no longer open (`openKeys`).
+export function forgetClosed(memory, openKeys) {
+  const open = new Set(openKeys);
+  return Object.fromEntries(Object.entries(memory).filter(([key]) => open.has(key)));
+}
