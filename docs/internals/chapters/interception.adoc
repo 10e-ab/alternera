@@ -2285,6 +2285,86 @@ recorded whole, a Configuration step's `large_body_recording` where the
 `configuration_plugin` feature is enabled and the tenant's
 `save_large_payload_to_file_domains` in every case.
 
+[[pipeline-test-runs]]
+==== Pipeline test runs
+
+A pipeline test (spec 067) is a saved request with frozen stubs and
+expectations. `Pipelines.TestRun.run/3` takes:
+
+* the test: its input, the upstream's answer, the answers to the calls
+  its Request steps made, a store seed and its expectations;
+* the tenant's pipelines in stored form. The editor passes the owner's
+  draft in place of its saved version.
+
+The run is in-process, and the preview's single pipeline is not enough
+for it: it runs the cascade, as traffic does.
+
+*The request side* is `Evaluator.run_cascade/3`: the pipelines' priority
+order, `Pipelines.Matcher`, the continue rules and `Runner.finish_cascade/2`,
+with On error and the response cache's lookup. It has no evaluation
+mode, timing or telemetry. The request carries:
+
+* `:pipeline_dry_run`, so a step that reaches outside describes its
+  effect and Authorize fetches no token;
+* `:pipeline_store_scope`, the run's private store (<<pipeline-store>>);
+* `:pipeline_test_run`;
+* `:pipeline_recorded_outputs`, the call stubs;
+* `:pipeline_call_targets`, the given pipelines by id and by name. A
+  Call step runs those (`Runner`'s `callee/3`) before the engine's cache,
+  so a run never depends on what this instance has loaded, and a draft
+  is called too.
+
+*Call stubs.* Each stub is turned into the output its step takes, as
+"Use the recorded call" does (`ApiActions.output_from_call/5`,
+`replay_recorded/2`). A test run holds them as a list per step, one per
+call in order. Each run of the step takes the next (`call_ordinals`,
+which ride the runner's state across phases). A step with none left
+fails with the type `no_stub`, and the run reports it as an error rather
+than calling.
+
+*After the cascade*, the run goes as the codecs go:
+
+* a fail-closed stop is the answer as it stands;
+* a request-side answer runs the response side of the pipelines outside
+  the one that answered (`answered_at`);
+* otherwise the request body phase runs, then the upstream stub
+  answers, then `Runner.run_response/3` and the response body phase run
+  over the applied pipelines.
+
+The body phases are held, refused or left unheld as `BodyRewrite` decides
+(`hold_cap/3`, `unheld/5`, `refused/5`).
+
+*The result* (`contracts/run-result.md` in the spec) observes:
+
+* the request as sent upstream;
+* the client's answer;
+* the pipeline that answered or forwarded;
+* the store writes, the scope against the seed, each with its lifetime
+  as written (`Store.lifetime_ms/3`);
+* the calls the Request steps' dry runs describe.
+
+The outcome is one of these:
+
+* `:disabled` for a disabled owner, which does not run;
+* `:error` for a missing stub, a crash or a timeout (30 s by default, in
+  a task that is killed at the cap);
+* `:stopped_matching` when the owner is not among the applied pipelines,
+  naming the host pattern or the first condition that fails;
+* `:answered_by_another` when another pipeline's answer came before the
+  owner's;
+* otherwise `:passed` or `:failed` from `TestRun.Compare`.
+
+`TestRun.Compare` evaluates the expectations, an `Assertions.Evaluator`
+tree. The request sent upstream is the evaluator's `request`, so the
+`request_*` assertions check it, including the new `request_url`. The
+answer is the `response`. Two types read the run's own observations:
+`answered_by` and `store_writes`. `snapshot/1` builds the tree that holds
+exactly for a run. Ignored body paths go in as `global_ignore_fields`.
+Everything the result holds is unstamped, so secrets stay references.
+`Runner` logs a test run's step failures at debug, whatever the
+pipeline's `failure_log_level`, and its step-error telemetry carries
+`test_run: true`.
+
 [[the-exchange]]
 ==== The exchange
 

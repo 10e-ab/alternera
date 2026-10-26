@@ -619,24 +619,13 @@ defmodule ReactiveProxy.Pipelines.ApiActions do
   end
 
   defp put_recorded(acc, pipeline, step_id, call_id, entry, {exchange_id, actor, tenant_id}) do
-    with {:ok, module} <- outside_step(pipeline, step_id),
-         {:ok, call} <- read_call(call_id, actor, tenant_id),
-         {:ok, opts} <- step_opts(module, pipeline, step_id),
-         {:ok, writes, summary, record} <- replay(module, opts, call, step_id) do
-      output =
-        SavedStepOutputs.entry(
-          %{
-            plugin: module.__plugin__().id,
-            # The recorded call's own, so the preview reads it as current
-            # while the step resolves the same call.
-            fingerprint: entry |> detail(:summary) |> detail(:fingerprint),
-            writes: writes,
-            summary: summary,
-            record: record
-          },
-          %{tenant_id: tenant_id, source: "recorded", preview_exchange_id: exchange_id}
-        )
+    meta = %{tenant_id: tenant_id, source: "recorded", preview_exchange_id: exchange_id}
+    # The recorded call's own fingerprint, so the preview reads it as
+    # current while the step resolves the same call.
+    fingerprint = entry |> detail(:summary) |> detail(:fingerprint)
 
+    with {:ok, call} <- read_call(call_id, actor, tenant_id),
+         {:ok, output} <- output_from_call(pipeline, step_id, call, fingerprint, meta) do
       Map.update(acc, pipeline.id, %{step_id => output}, &Map.put(&1, step_id, output))
     else
       other ->
@@ -646,6 +635,35 @@ defmodule ReactiveProxy.Pipelines.ApiActions do
         )
 
         acc
+    end
+  end
+
+  @doc """
+  The output a step that reaches outside takes from one call it made, as
+  "Use the recorded call" builds it (`Pipelines.SavedStepOutputs.entry/2`):
+  the step's plugin replays `call` with the step's settings in `pipeline`
+  (stored form). `call` holds a recorded exchange's fields (`status_code`,
+  `response_headers`, the response body columns, `method`, `url`,
+  `request_headers`): a recorded exchange, or a pipeline test's call stub
+  (spec 067). `meta` is `SavedStepOutputs.entry/2`'s.
+  """
+  @spec output_from_call(map(), String.t(), map(), String.t() | nil, map()) ::
+          {:ok, map()} | {:error, term()}
+  def output_from_call(pipeline, step_id, call, fingerprint, meta) do
+    with {:ok, module} <- outside_step(pipeline, step_id),
+         {:ok, opts} <- step_opts(module, pipeline, step_id),
+         {:ok, writes, summary, record} <- replay(module, opts, call, step_id) do
+      {:ok,
+       SavedStepOutputs.entry(
+         %{
+           plugin: module.__plugin__().id,
+           fingerprint: fingerprint,
+           writes: writes,
+           summary: summary,
+           record: record
+         },
+         meta
+       )}
     end
   end
 

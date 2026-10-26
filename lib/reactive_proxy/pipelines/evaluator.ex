@@ -671,6 +671,21 @@ defmodule ReactiveProxy.Pipelines.Evaluator do
     {:ok, tracked_request, applied_pipelines}
   end
 
+  @doc """
+  The cascade alone over `pipelines` as given (stored form, or prepared
+  as the engine holds them), with no evaluation mode, timing, logging or
+  telemetry: a pipeline test run's request side (spec 067,
+  `Pipelines.TestRun`). `{request, applied}` as `Runner.finish_cascade/2`
+  leaves them.
+  """
+  @spec run_cascade(map(), String.t(), [map()]) :: {map(), [map()]}
+  def run_cascade(request, tenant_id, pipelines) do
+    {request, applied, _match_us, _transform_us} =
+      apply_pipelines_with_cascade_timed(request, prepare_pipelines(pipelines, tenant_id))
+
+    {request, applied}
+  end
+
   defp merged_directives(applied_pipelines),
     do: applied_pipelines |> Enum.map(&Map.get(&1, :directives, %{})) |> Runner.merge_directives()
 

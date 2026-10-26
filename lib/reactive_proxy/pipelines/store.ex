@@ -368,6 +368,28 @@ defmodule ReactiveProxy.Pipelines.Store do
     %{keys: keys, next: next}
   end
 
+  @doc """
+  The lifetime `key` was written with, in ms (nil: it never expires;
+  `:miss` when absent): what a pipeline test run records of a write, which
+  does not change while the entry ages (spec 067).
+  """
+  @spec lifetime_ms(tenant(), store_ref(), String.t()) ::
+          {:ok, non_neg_integer() | nil} | :miss | {:error, :store_invalid_value}
+  def lifetime_ms(tenant, store_ref, key) do
+    with {:ok, ets_key} <- ets_key(tenant, store_ref, key) do
+      case :ets.lookup(Table.entries(), ets_key) do
+        [{^ets_key, _entry, _read, _seq, :infinity, _indexed}] ->
+          {:ok, nil}
+
+        [{^ets_key, entry, _read, _seq, expires_at, _indexed}] ->
+          {:ok, expires_at - entry.written_at}
+
+        [] ->
+          :miss
+      end
+    end
+  end
+
   @max_entries_listed 1000
 
   @doc """

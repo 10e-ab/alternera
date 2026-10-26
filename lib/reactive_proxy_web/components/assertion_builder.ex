@@ -1081,6 +1081,12 @@ defmodule ReactiveProxyWeb.Components.AssertionBuilder do
   def get_operators_for_type("request_query"),
     do: ["exists", "not_exists", "equals", "contains"]
 
+  def get_operators_for_type("request_url"), do: ["equals", "contains", "matches_regex"]
+
+  # Pipeline test assertion types (spec 067)
+  def get_operators_for_type("answered_by"), do: ["equals"]
+  def get_operators_for_type("store_writes"), do: ["equals", "includes"]
+
   def get_operators_for_type(_), do: []
 
   defp format_operator_label("less_than"), do: "Less Than (<)"
@@ -1097,6 +1103,7 @@ defmodule ReactiveProxyWeb.Components.AssertionBuilder do
   defp format_operator_label("not_empty"), do: "Is Not Empty"
   defp format_operator_label("json_path_equals"), do: "JSONPath Equals"
   defp format_operator_label("json_schema"), do: "JSON Schema"
+  defp format_operator_label("includes"), do: "Includes"
   defp format_operator_label(op), do: op
 
   defp get_header_value_placeholder("equals"), do: "application/json"
