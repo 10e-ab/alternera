@@ -2294,11 +2294,10 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
 
   # Every event goes through here: the handler changes the editor's state
   # the way it always has, then the change goes to the editing session
-  # (`sync_session/1`). Save syncs and commits itself.
+  # (`sync_session/1`). Save syncs and commits itself. An event that may
+  # change the draft also tells auto-test (`TestsPanel.draft_changed/1`); a
+  # read-only editor's events change nothing.
   @impl true
-  # An event that may change the draft also tells auto-test
-  # (`TestsPanel.draft_changed/1`); a read-only editor's events change
-  # nothing.
   def handle_event(event, params, socket) do
     {:noreply, socket} = editor_event(event, params, socket)
 
