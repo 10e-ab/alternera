@@ -16,6 +16,9 @@ defmodule ReactiveProxy.Pipelines.Store.Sweeper do
       pass and #{2} seconds after a pipeline of the tenant changed
       (`"pipelines:changes"`); a tenant whose list is not loaded is left
       for a later pass. A pipeline that is gone takes its entries with it.
+    * It drops a pipeline test run's private store (`Store.Scope`) older
+      than #{10} minutes: a run drops its own when it ends, so one still
+      there is a crashed run's (spec 067).
   """
 
   use GenServer
@@ -25,11 +28,13 @@ defmodule ReactiveProxy.Pipelines.Store.Sweeper do
   alias ReactiveProxy.BodyStorage
   alias ReactiveProxy.Pipelines.Engine
   alias ReactiveProxy.Pipelines.Store
+  alias ReactiveProxy.Pipelines.Store.Scope
   alias ReactiveProxy.Pipelines.Store.Table
 
   @interval_ms 10_000
   @batch 1_000
   @after_change_ms 2_000
+  @stale_scope_ms 10 * 60_000
 
   def start_link(opts), do: GenServer.start_link(__MODULE__, opts, name: __MODULE__)
 
@@ -93,6 +98,7 @@ defmodule ReactiveProxy.Pipelines.Store.Sweeper do
   def handle_info(:sweep, state) do
     sweep()
     sweep_loaded_versions(:all)
+    drop_stale_scopes(System.system_time(:millisecond))
     schedule()
     {:noreply, state}
   end
@@ -137,6 +143,32 @@ defmodule ReactiveProxy.Pipelines.Store.Sweeper do
     end
 
     :ok
+  end
+
+  @doc """
+  Drops every pipeline test run's scope (`Store.Scope`) made more than
+  #{@stale_scope_ms} ms before `now_ms` (system time). Every scope that
+  holds an entry or a counter has a stats row, so the stats table lists
+  them all.
+  """
+  @spec drop_stale_scopes(integer()) :: :ok
+  def drop_stale_scopes(now_ms) do
+    Table.stats()
+    |> :ets.select([{{{:"$1", :_}, :_, :_, :_, :_, :_, :_, :_}, [], [:"$1"]}])
+    |> Enum.uniq()
+    |> Enum.filter(fn tenant ->
+      created = Scope.created_ms(tenant)
+      is_integer(created) and now_ms - created > @stale_scope_ms
+    end)
+    |> Enum.each(fn scoped ->
+      case Store.drop_tenant(scoped) do
+        :ok ->
+          Logger.warning("Pipeline store: dropped #{scoped}, left behind by a pipeline test run")
+
+        {:error, reason} ->
+          Logger.error("Pipeline store: could not drop #{scoped}: #{inspect(reason)}")
+      end
+    end)
   end
 
   defp schedule, do: Process.send_after(self(), :sweep, @interval_ms)

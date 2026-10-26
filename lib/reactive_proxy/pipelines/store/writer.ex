@@ -125,8 +125,11 @@ defmodule ReactiveProxy.Pipelines.Store.Writer do
         {:error, :store_key_exists}
 
       _absent_or_replaceable ->
-        expires_at = expires_at(opts.ttl_ms, limits, now_ms)
-        write(tenant, store_ref, key, %{entry | written_at: now_ms}, expires_at, limits)
+        # A seed's entry is written as `age_ms` old (spec 067): its age and
+        # its lifetime both count from then.
+        written_at = now_ms - Map.get(opts, :age_ms, 0)
+        expires_at = expires_at(opts.ttl_ms, limits, written_at)
+        write(tenant, store_ref, key, %{entry | written_at: written_at}, expires_at, limits)
     end
   end
 

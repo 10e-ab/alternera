@@ -1919,7 +1919,8 @@ defmodule ReactiveProxy.Pipelines.Runner do
           :pipeline_result,
           :pipeline_dry_run,
           :pipeline_recorded_outputs,
-          :pipeline_called_drafts
+          :pipeline_called_drafts,
+          :pipeline_store_scope
         ]),
       # A dry run (the match tester's request): every step that reaches
       # outside says what it would do instead (`run_step_within/5`), in the
@@ -1935,6 +1936,11 @@ defmodule ReactiveProxy.Pipelines.Runner do
       # `:called_drafts`): a call finds its callee among them first
       # (`callee/3`), in the pipelines it calls too.
       called_drafts: Map.get(request, :pipeline_called_drafts) || %{},
+      # A pipeline test run's private store (spec 067, `Store.Scope`): the
+      # scoped tenant every store read and write of the run goes to, in
+      # the pipelines it calls too. Under it a dry run writes, into the
+      # scope (`store_dry_run?/2`).
+      store_scope: Map.get(request, :pipeline_store_scope),
       request_body: nil,
       response: nil,
       decisions: Map.get(state, :decisions, %{}),
@@ -4288,6 +4294,7 @@ defmodule ReactiveProxy.Pipelines.Runner do
 
   defp decide_cache(node, frame) do
     tenant = tenant_of(frame)
+    store_tenant = store_tenant(frame.ex, tenant)
     ref = cache_ref(node, frame)
 
     if is_nil(tenant) or is_nil(ref) do
@@ -4295,7 +4302,7 @@ defmodule ReactiveProxy.Pipelines.Runner do
     else
       case CacheKey.resolve(node.key, key_data(node, frame, tenant)) do
         :unresolved ->
-          Store.count_bypass(tenant, ref)
+          Store.count_bypass(store_tenant, ref)
           cache_decided(node, frame, {:bypass, "key_unresolved"}, %{key: nil})
 
         {:ok, key} ->
@@ -4303,13 +4310,17 @@ defmodule ReactiveProxy.Pipelines.Runner do
           # an invalidate names; the path stands in only for one prepared
           # unsaved, which no invalidate can name.
           entry_key = CacheKey.entry_key(ref, node.id || node.path, key)
-          look_up(node, frame, %{tenant: tenant, ref: ref, key: key, entry_key: entry_key})
+          look_up(node, frame, %{tenant: store_tenant, ref: ref, key: key, entry_key: entry_key})
       end
     end
   end
 
   defp look_up(node, frame, target) do
-    dry_run? = Map.get(frame.ex, :dry_run?) == true or Map.get(node, :dry_run?) == true
+    dry_run? =
+      store_dry_run?(
+        frame.ex,
+        Map.get(frame.ex, :dry_run?) == true or Map.get(node, :dry_run?) == true
+      )
 
     if node.skip_lookup_when != [] and
          Matcher.node_matches?(node.skip_lookup_when, subject(frame)) do
@@ -4342,7 +4353,7 @@ defmodule ReactiveProxy.Pipelines.Runner do
   defp join_flight(node, frame, target) do
     flight_key = {target.tenant, target.ref, target.entry_key}
     leader = {self(), exchange_id(frame) || make_ref()}
-    wait_ms = node.wait_ms || Settings.store_settings(target.tenant).cache_wait_ms
+    wait_ms = node.wait_ms || Store.settings(target.tenant).cache_wait_ms
     wait_ms = Flight.wait_ms(wait_ms, div(max(budget_left(frame), 0), 1000))
 
     case Flight.join(flight_key, leader, wait_ms, lead_ms: max(wait_ms, frame.deadline_ms)) do
@@ -4669,12 +4680,12 @@ defmodule ReactiveProxy.Pipelines.Runner do
       true ->
         case response_key(cache, request, ex, last, tenant) do
           :unresolved ->
-            Store.count_bypass(tenant, ref)
+            Store.count_bypass(store_tenant(ex, tenant), ref)
             {{:bypass, "key_unresolved"}, %{}}
 
           {:ok, key} ->
             look_up_response_key(cache, request, ex, %{
-              tenant: tenant,
+              tenant: store_tenant(ex, tenant),
               ref: ref,
               key: key,
               entry_key: CacheKey.entry_key(ref, cache.id, key)
@@ -4732,7 +4743,7 @@ defmodule ReactiveProxy.Pipelines.Runner do
     # fills one (`:dry_run` and `:head` stand for what a miss may not do).
     limit =
       cond do
-        Map.get(ex, :dry_run?) == true or cache.dry_run? -> :dry_run
+        store_dry_run?(ex, Map.get(ex, :dry_run?) == true or cache.dry_run?) -> :dry_run
         request |> Map.get(:method, "GET") |> to_string() |> String.upcase() == "HEAD" -> :head
         true -> nil
       end
@@ -4789,7 +4800,7 @@ defmodule ReactiveProxy.Pipelines.Runner do
   defp join_response_flight(cache, request, target) do
     flight_key = {target.tenant, target.ref, target.entry_key}
     leader = {self(), Map.get(request, :id) || make_ref()}
-    wait_ms = cache.wait_ms || Settings.store_settings(target.tenant).cache_wait_ms
+    wait_ms = cache.wait_ms || Store.settings(target.tenant).cache_wait_ms
     wait_ms = Flight.wait_ms(wait_ms, nil)
 
     case Flight.join(flight_key, leader, wait_ms, lead_ms: max(wait_ms, @default_deadline_ms * 6)) do
@@ -5228,6 +5239,7 @@ defmodule ReactiveProxy.Pipelines.Runner do
         provisional?: provisional?(frame),
         dry_run?: dry_run?
       })
+      |> with_store_scope(frame.ex)
       |> with_tenant_vars(step, frame)
 
     # The step reads the parts as the exchange holds them before it runs: a
@@ -6702,6 +6714,23 @@ defmodule ReactiveProxy.Pipelines.Runner do
     case get_in(frame, [:ex, :request]) do
       %{} = request -> Map.get(request, :secret_token)
       _none -> nil
+    end
+  end
+
+  # The tenant whose store a read or write uses: a pipeline test run's
+  # scoped tenant (spec 067, `Store.Scope`), else the tenant's own.
+  defp store_tenant(ex, tenant), do: Map.get(ex, :store_scope) || tenant
+
+  # Whether a store write is skipped: a dry run's is, unless the run has a
+  # private store of its own to write to (a pipeline test run).
+  defp store_dry_run?(ex, dry_run?), do: dry_run? and is_nil(Map.get(ex, :store_scope))
+
+  # A step of a pipeline test run reads and writes the run's private store
+  # (`Plugins.Store`, Lua `store.*`).
+  defp with_store_scope(context, ex) do
+    case Map.get(ex, :store_scope) do
+      nil -> context
+      scoped -> Map.put(context, :store_tenant, scoped)
     end
   end
 

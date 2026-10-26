@@ -2914,9 +2914,42 @@ with the previous run. Tenant deletion runs `Store.drop_tenant/1`
 (`Accounts.TenantDeletion.invalidate_caches/2`), and the database
 cascade removes the tenant's StoreConfig rows.
 
+*A pipeline test run's private store (spec 067).* A test run must not
+depend on what this instance happens to hold, nor change it, so it uses
+the same store under a scoped tenant key, `"<tenant_id>#run-<created
+ms>-<n>"` (`Store.Scope.new/2`). Every table, counter, index, eviction
+and writer above keys on the tenant string, so the scope's rows are its
+own:
+
+* the tenant's rows are never read, counted or evicted by the run;
+* live traffic never evicts the run's rows;
+* `list_stores/1` and `tenant_stats/1` of the tenant never show the
+  scope.
+
+What a store may hold stays the tenant's. `Limits.resolve/3`,
+`Limits.secret?/2` and `Store.settings/1` read the tenant the scope was
+made for (`Scope.config_tenant/1`); tenant ids are UUIDs, so the `#run-`
+marker cannot occur in one. The run's request carries the scope as
+`:pipeline_store_scope`, and `Runner.exchange/1` keeps it as
+`store_scope`. A callee shares its caller's exchange, so it reaches every
+pipeline the run calls. Under a scope, a dry run writes into it instead of
+skipping its writes:
+
+* Store steps and Lua `store.*` get the scoped tenant as
+  `context.store_tenant`;
+* cache containers and the response cache use it as their target's
+  tenant, and fill on a miss.
+
+A seed is written with `put/5`'s `:age_ms`, which back-dates
+`written_at` and counts the lifetime from then. The run ends with
+`Store.drop_tenant/1` on its scope. The sweeper's pass also drops any
+scope made more than 10 minutes ago (`Sweeper.drop_stale_scopes/1`,
+logged as a warning): only a crashed run leaves one behind.
+
 *Store steps and Lua.* The Store step resolves its key and value as
-templates. In a dry run (`context.dry_run?`) it computes what a write
-would return without writing: `Store.preview_update/5` for an update. It
+templates. In a dry run (`context.dry_run?`) without a private store it
+computes what a write would return without writing:
+`Store.preview_update/5` for an update. It
 is not a `side_effect?` plugin, because a played saved output would
 replace a get's real read. Its errors are the store's types
 (`store_key_not_found`, `store_key_exists`, `store_value_too_large`,

@@ -30,6 +30,9 @@ defmodule ReactiveProxy.Pipelines.Store do
   atomic per key and keeps the limits (`Store.Limits`), evicting the
   entries read least recently first.
 
+  A pipeline test run passes a **scoped tenant** (`Store.Scope`): the same
+  store under a key of its own, with its tenant's limits (spec 067).
+
   Errors are atoms: `:store_key_not_found`, `:store_key_exists`,
   `:store_value_too_large`, `:store_invalid_value`,
   `:store_type_mismatch` and `:store_unavailable` (a writer that did not
@@ -41,8 +44,10 @@ defmodule ReactiveProxy.Pipelines.Store do
   alias ReactiveProxy.Pipelines.Store.Limits
   alias ReactiveProxy.Pipelines.Store.Ops
   alias ReactiveProxy.Pipelines.Store.ResponseFill
+  alias ReactiveProxy.Pipelines.Store.Scope
   alias ReactiveProxy.Pipelines.Store.Table
   alias ReactiveProxy.Pipelines.Store.Writer
+  alias ReactiveProxy.Settings
 
   @writers ReactiveProxy.Pipelines.Store.Writers
   @max_key_bytes 1024
@@ -154,7 +159,9 @@ defmodule ReactiveProxy.Pipelines.Store do
       store's default lifetime;
     * `:if_absent`: refuse a key that is there (`:store_key_exists`);
     * `:kind`: `:value` (default), `:cache` or `:response`;
-    * `:limits`: a `Store.Limits`; default `Limits.resolve/2`.
+    * `:limits`: a `Store.Limits`; default `Limits.resolve/2`;
+    * `:age_ms`: the entry is written as that old, its lifetime counted
+      from then (default 0): a pipeline test's seed (spec 067).
   """
   @spec put(tenant(), store_ref(), String.t(), term(), keyword()) :: :ok | {:error, error()}
   def put(tenant, store_ref, key, value, opts \\ []) do
@@ -164,9 +171,16 @@ defmodule ReactiveProxy.Pipelines.Store do
     # steps did (`Store.Delta`), not a value a step or script gave.
     with {:ok, ets_key, readable} <- key_parts(tenant, store_ref, key),
          :ok <- if(kind == :cache, do: :ok, else: plain(value)),
-         {:ok, ttl_ms} <- ttl_ms(opts) do
+         {:ok, ttl_ms} <- ttl_ms(opts),
+         {:ok, age_ms} <- age_ms(opts) do
       entry = entry(ets_key, readable, kind, value)
-      write_opts = %{if_absent: Keyword.get(opts, :if_absent, false), ttl_ms: ttl_ms}
+
+      write_opts = %{
+        if_absent: Keyword.get(opts, :if_absent, false),
+        ttl_ms: ttl_ms,
+        age_ms: age_ms
+      }
+
       call(tenant, {:put, ets_key, entry, write_opts, limits(tenant, store_ref, opts)})
     end
   end
@@ -254,7 +268,14 @@ defmodule ReactiveProxy.Pipelines.Store do
     with :ok <- valid_ref(store_ref), do: call(tenant, {:drop_store, tenant, store_ref})
   end
 
-  @doc "Removes every entry and counter of `tenant` (tenant deletion)."
+  @doc """
+  The store settings of `tenant` (`Settings.store_settings/1`); a pipeline
+  test run's scoped tenant reads its tenant's (`Store.Scope`).
+  """
+  @spec settings(tenant() | nil) :: map()
+  def settings(tenant), do: Settings.store_settings(Scope.config_tenant(tenant))
+
+  @doc "Removes every entry and counter of `tenant` (tenant deletion, a test run's scope)."
   @spec drop_tenant(tenant()) :: :ok | {:error, error()}
   def drop_tenant(tenant), do: call(tenant, {:drop_tenant, tenant})
 
@@ -488,6 +509,13 @@ defmodule ReactiveProxy.Pipelines.Store do
   defp valid_mode({:merge, %{} = map}) when not is_struct(map), do: plain(map)
   defp valid_mode({:merge, _other}), do: {:error, :store_type_mismatch}
   defp valid_mode(_mode), do: {:error, :store_invalid_value}
+
+  defp age_ms(opts) do
+    case Keyword.get(opts, :age_ms, 0) do
+      ms when is_integer(ms) and ms >= 0 -> {:ok, ms}
+      _other -> {:error, :store_invalid_value}
+    end
+  end
 
   defp ttl_ms(opts) do
     case {Keyword.get(opts, :ttl_ms), Keyword.get(opts, :ttl)} do
