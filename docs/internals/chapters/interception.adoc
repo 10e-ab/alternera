@@ -2414,7 +2414,13 @@ with a test value or a secret reference.
 
 An export (format 7) carries a pipeline's tests under `tests`, with a
 binary body as base64 and the owner's own call stubs pointed at
-`"owner"`. An import replaces the written pipeline's tests with the
+`"owner"`. Every recorded value in them (the input, the stubs, the values
+the expectations check, the seed's text values) is redacted and masked
+under the exporting viewer's scope (`MaskingAccess.scope/2`, from the
+controller, the archive and the MCP `export_pipeline` tool), and a masked
+test says `masked: true`. Imported, a masked test checks for the mask
+token where a value was masked, until its owner replaces those values or
+saves it again. An import replaces the written pipeline's tests with the
 document's, and a document without the key leaves them alone
 (`PipelineTests.export_tests/2`, `import_tests/4`).
 

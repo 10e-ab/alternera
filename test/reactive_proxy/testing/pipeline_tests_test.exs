@@ -280,6 +280,11 @@ defmodule ReactiveProxy.Testing.PipelineTestsTest do
     assert masked["input"]["headers"]["x-api-key"] == "**********"
     assert [%{"request_headers" => %{"x-api-key" => "**********"}}] = masked["stubs"]
 
+    sent =
+      Enum.find(masked["expectations"]["assertions"], &(&1["header_name"] == "x-api-key"))
+
+    assert sent["value"] == "**********"
+
     [plain] = Exporter.export_pipeline(pipeline)["tests"]
     refute Map.has_key?(plain, "masked")
     assert plain["input"]["headers"]["x-api-key"] == "k-123"

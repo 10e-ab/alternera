@@ -298,9 +298,12 @@ defmodule ReactiveProxy.Testing.PipelineTests do
   not exported.
 
   The recorded values (the input's URL, headers and body, each stub's
-  request and response) are redacted and masked under `scope` as the
-  viewer would see them (`DataMasker.shown_*`); a masked test says so
-  (`"masked" => true`).
+  request and response, the values the expectations check, the seed's
+  text values) are redacted and masked under `scope` as the viewer would
+  see them (`DataMasker.shown_*`); a masked test says so (`"masked" =>
+  true`). Importing a masked export brings the mask token in as the value:
+  such a test checks for `**********`, and its owner replaces those values
+  or re-saves it.
   """
   @spec export_tests(String.t(), String.t(), DataMasker.scope()) :: [map()]
   def export_tests(pipeline_id, tenant_id, scope \\ :unmasked) do
@@ -323,13 +326,65 @@ defmodule ReactiveProxy.Testing.PipelineTests do
       "labels" => test.labels,
       "enabled" => test.enabled,
       "input" => shown_input(test.input, tenant_id, scope),
-      "expectations" => test.expectations,
+      "expectations" => shown_expectations(test.expectations, tenant_id, scope),
       "ignored_diff_patterns" => test.ignored_diff_patterns,
-      "store_seed" => test.store_seed,
+      "store_seed" => Enum.map(test.store_seed || [], &shown_seed(&1, tenant_id, scope)),
       "stubs" => Enum.map(test.stubs, &exported_stub(&1, test.pipeline_id, tenant_id, scope))
     }
     |> then(&if(scope == :unmasked, do: &1, else: Map.put(&1, "masked", true)))
   end
+
+  # The expectations hold the recorded values a run saw (`Compare.snapshot/1`
+  # writes them as `equals` assertions): each is shown as the value it
+  # checks would be.
+  defp shown_expectations(%{} = group, tenant_id, scope) do
+    group
+    |> Map.update("assertions", [], fn assertions ->
+      Enum.map(assertions, &shown_assertion(&1, tenant_id, scope))
+    end)
+    |> Map.update("groups", [], fn groups ->
+      Enum.map(groups, &shown_expectations(&1, tenant_id, scope))
+    end)
+  end
+
+  defp shown_expectations(other, _tenant_id, _scope), do: other
+
+  defp shown_assertion(
+         %{"type" => type, "header_name" => name, "value" => value} = assertion,
+         tenant_id,
+         scope
+       )
+       when type in ["request_header", "response_header"] and is_binary(value) do
+    shown = DataMasker.shown_headers(%{name => value}, tenant_id, scope)
+    Map.put(assertion, "value", Map.get(shown, name, value))
+  end
+
+  defp shown_assertion(%{"type" => type, "value" => value} = assertion, tenant_id, scope)
+       when type in ["request_body", "response_body"] and is_binary(value),
+       do: Map.put(assertion, "value", DataMasker.shown_body(value, tenant_id, scope))
+
+  defp shown_assertion(
+         %{"type" => "request_url", "value" => value} = assertion,
+         tenant_id,
+         scope
+       ),
+       do: Map.put(assertion, "value", DataMasker.shown_url(value, tenant_id, scope))
+
+  defp shown_assertion(
+         %{"type" => "store_writes", "value" => writes} = assertion,
+         tenant_id,
+         scope
+       )
+       when is_list(writes),
+       do: Map.put(assertion, "value", Enum.map(writes, &shown_seed(&1, tenant_id, scope)))
+
+  defp shown_assertion(assertion, _tenant_id, _scope), do: assertion
+
+  # A store value written by text: shown as a body would be.
+  defp shown_seed(%{"value" => value} = entry, tenant_id, scope) when is_binary(value),
+    do: Map.put(entry, "value", DataMasker.shown_body(value, tenant_id, scope))
+
+  defp shown_seed(entry, _tenant_id, _scope), do: entry
 
   defp shown_input(input, tenant_id, scope) do
     input
