@@ -132,16 +132,23 @@ defmodule ReactiveProxy.Testing.PipelineTests do
   """
   @spec tenant_pipelines(String.t()) :: [map()]
   def tenant_pipelines(tenant_id) do
+    case read_pipelines(tenant_id) do
+      {:ok, pipelines} -> pipelines
+      {:error, _logged} -> []
+    end
+  end
+
+  defp read_pipelines(tenant_id) do
     case Ash.read(Pipeline, tenant: tenant_id, authorize?: false) do
       {:ok, pipelines} ->
-        Enum.map(pipelines, &stored_form/1)
+        {:ok, Enum.map(pipelines, &stored_form/1)}
 
-      {:error, error} ->
+      {:error, error} = failed ->
         Logger.error(
           "Pipeline tests: could not read the pipelines of #{tenant_id}: #{inspect(error)}"
         )
 
-        []
+        failed
     end
   end
 
@@ -593,7 +600,13 @@ defmodule ReactiveProxy.Testing.PipelineTests do
   """
   @spec run_scope(term(), String.t(), keyword()) :: {:ok, map(), [map()]} | {:error, term()}
   def run_scope(scope, tenant_id, opts \\ []) do
-    pipelines = tenant_pipelines(tenant_id)
+    # A failed read is no run: on no pipelines every test would be stored
+    # as a failure.
+    with {:ok, pipelines} <- read_pipelines(tenant_id),
+         do: run_scope(scope, pipelines, tenant_id, opts)
+  end
+
+  defp run_scope(scope, pipelines, tenant_id, opts) do
     owners = scope_pipeline_ids(scope, pipelines)
     tests = Enum.filter(scope_tests(owners, tenant_id), & &1.enabled)
     versions = Map.new(owners, &{&1, latest_version_id(&1, tenant_id)})
