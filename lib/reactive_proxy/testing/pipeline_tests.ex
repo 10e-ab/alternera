@@ -129,14 +129,20 @@ defmodule ReactiveProxy.Testing.PipelineTests do
   end
 
   defp replace_stubs(test, stubs, opts) do
-    Enum.each(test.stubs, &Ash.destroy!(&1, opts))
+    with :ok <- each_ok(test.stubs, &Ash.destroy(&1, opts)) do
+      each_ok(stubs, fn stub ->
+        attrs = stub |> plain_stub() |> Map.put(:pipeline_test_id, test.id)
+        Ash.create(PipelineTestStub, attrs, opts)
+      end)
+    end
+  end
 
-    Enum.reduce_while(stubs, :ok, fn stub, :ok ->
-      attrs = stub |> plain_stub() |> Map.put(:pipeline_test_id, test.id)
-
-      case Ash.create(PipelineTestStub, attrs, opts) do
-        {:ok, _stub} -> {:cont, :ok}
+  # `fun` over `items`, stopping at the first error.
+  defp each_ok(items, fun) do
+    Enum.reduce_while(items, :ok, fn item, :ok ->
+      case fun.(item) do
         {:error, _} = error -> {:halt, error}
+        _ok -> {:cont, :ok}
       end
     end)
   end
