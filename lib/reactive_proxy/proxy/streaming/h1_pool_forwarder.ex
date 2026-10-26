@@ -1128,6 +1128,10 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
         :ok
 
       {state, parsed, request, body} ->
+        # Back to the shapes `serve_watched_pipeline_answer/4` takes: a body
+        # read for the mock or the spy (`{:captured, raw}`) or by the
+        # pipelines is `{:read, raw}`; one still on the socket (`:none`) is
+        # `:drain`, drained before the answer.
         body =
           case body do
             {:captured, raw} -> {:read, raw}
