@@ -762,8 +762,32 @@ defmodule ReactiveProxy.Testing.PipelineTests do
   end
 
   # What a result holds, as JSON stores it: atoms as text, tuples as lists.
+  # A value JSON cannot hold is kept as its inspected text and logged, so
+  # one odd value never loses the whole run.
   defp plain(nil), do: nil
-  defp plain(term), do: term |> Jason.encode!() |> Jason.decode!()
+
+  defp plain(term) do
+    case term |> jsonable() |> Jason.encode() do
+      {:ok, json} ->
+        Jason.decode!(json)
+
+      {:error, error} ->
+        Logger.warning("Pipeline tests: a result could not be stored as JSON: #{inspect(error)}")
+        %{"unstorable" => inspect(term, limit: 50, printable_limit: 4096)}
+    end
+  end
+
+  defp jsonable(tuple) when is_tuple(tuple), do: tuple |> Tuple.to_list() |> jsonable()
+  defp jsonable(list) when is_list(list), do: Enum.map(list, &jsonable/1)
+  defp jsonable(%_{} = struct) when is_map_key(struct, :__struct__), do: struct
+
+  defp jsonable(%{} = map),
+    do: Map.new(map, fn {key, value} -> {jsonable_key(key), jsonable(value)} end)
+
+  defp jsonable(other), do: other
+
+  defp jsonable_key(key) when is_binary(key) or is_atom(key), do: key
+  defp jsonable_key(key), do: inspect(key)
 
   # A stored outcome by its text: an unknown one reads as an error rather
   # than becoming an atom.
