@@ -72,3 +72,13 @@ test("the pinned frame's top comes back for the same user only", () => {
   assert.equal(S.pinFromStored("{not json", "u1"), null);
   assert.equal(S.pinFromStored(JSON.stringify({ user: "u1", top: "x" }), "u1"), null);
 });
+
+test("only a plain click is the Workbench's; a modified one is the browser's", () => {
+  assert.equal(S.plainClick({ button: 0 }), true);
+  assert.equal(S.plainClick({ button: 0, metaKey: true }), false);
+  assert.equal(S.plainClick({ button: 0, ctrlKey: true }), false);
+  assert.equal(S.plainClick({ button: 0, shiftKey: true }), false);
+  assert.equal(S.plainClick({ button: 0, altKey: true }), false);
+  assert.equal(S.plainClick({ button: 1 }), false);
+  assert.equal(S.plainClick(null), false);
+});

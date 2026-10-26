@@ -92,6 +92,14 @@ function normalizeItems(items) {
 
 // The item a clicked element asks the Workbench to open: the value of the
 // nearest `data-workbench-open` on a link or a button, or null.
+// Whether a click is a plain one: the main button, no modifier. A
+// Cmd/Ctrl/Shift/Alt or other-button click on a link is the browser's (a
+// new tab or window), so the Workbench leaves it alone.
+export function plainClick(e) {
+  return Boolean(e) && (e.button === undefined || e.button === 0) &&
+    !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey;
+}
+
 export function itemToOpen(el) {
   if (!el || typeof el.closest !== "function") return null;
   const opener = el.closest("a[data-workbench-open], button[data-workbench-open]");

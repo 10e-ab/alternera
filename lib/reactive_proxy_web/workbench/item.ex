@@ -133,4 +133,9 @@ defmodule ReactiveProxyWeb.Workbench.Item do
 
   @doc "The tab's state once it is no longer drawn."
   @callback deactivate(tab :: map()) :: state :: term()
+
+  @doc "Whether item type `module` implements the optional callback `function`/`arity`."
+  @spec implements?(module(), atom(), non_neg_integer()) :: boolean()
+  def implements?(module, function, arity),
+    do: Code.ensure_loaded?(module) and function_exported?(module, function, arity)
 end

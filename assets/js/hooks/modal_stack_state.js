@@ -217,6 +217,12 @@ export const markPush = (stack, key, now = Date.now(), top = null) => ({
 // A stack of two or more that has no top yet (a reload of an older copy, a
 // second modal that came by something other than a link) pins at `top`, the
 // top its modal on screen has, centred, on its first render.
+// Whether an editor is in the stack (a `pipeline:` or `test:` key): its
+// modals then sit at the top of the window, as the Workbench's do, instead
+// of at a viewer's corner, so the editor gets the height.
+export const hasEditor = (stack) =>
+  stack.entries.some((e) => e.key.startsWith("pipeline:") || e.key.startsWith("test:"));
+
 export function pinAt(stack, top) {
   if (!stacked(stack) || stack.top !== null) return stack;
   return { ...stack, top: normalizeTop(top) };

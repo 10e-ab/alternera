@@ -24,6 +24,8 @@ defmodule ReactiveProxyWeb.Workbench.Tabs do
       any dialog.
   """
 
+  alias ReactiveProxyWeb.Workbench.Item
+
   @type tab :: %{
           key: String.t(),
           type: module(),
@@ -93,10 +95,8 @@ defmodule ReactiveProxyWeb.Workbench.Tabs do
   @spec at_top?(t()) :: boolean()
   def at_top?(%{tabs: tabs}), do: Enum.any?(tabs, &pins_frame?/1)
 
-  defp pins_frame?(%{type: type}) when is_atom(type) do
-    Code.ensure_loaded?(type) and function_exported?(type, :pins_frame?, 0) and
-      type.pins_frame?()
-  end
+  defp pins_frame?(%{type: type}) when is_atom(type),
+    do: Item.implements?(type, :pins_frame?, 0) and type.pins_frame?()
 
   defp pins_frame?(_tab), do: false
 
@@ -177,7 +177,7 @@ defmodule ReactiveProxyWeb.Workbench.Tabs do
   end
 
   defp storage_key(%{type: module, state: item_state, key: key}) do
-    if Code.ensure_loaded?(module) and function_exported?(module, :storage_key, 1),
+    if Item.implements?(module, :storage_key, 1),
       do: module.storage_key(item_state),
       else: key
   end

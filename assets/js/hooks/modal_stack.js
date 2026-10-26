@@ -35,7 +35,7 @@
 // for the life of the page only, and everything still works within it.
 
 import * as Stack from "./modal_stack_state";
-import { PIN_MEDIA, htmlPin, normalizeTop } from "./modal_pin_state";
+import { PIN_MEDIA, TOP_GUTTER, htmlPin, normalizeTop } from "./modal_pin_state";
 
 const STORAGE_KEY = "rp-modal-stack";
 // Wait after a page settles before deciding it shows no stacked modal: a
@@ -194,7 +194,8 @@ function panelTop(modal) {
 
 // A modal on its own is centred; a stack of two or more pins its modals'
 // top edge where the first one's was when the second joined (`Stack.push`),
-// so a bigger modal grows down from there. Measured before the frame
+// so a bigger modal grows down from there; with an editor in the stack, the
+// top of the window (`Stack.hasEditor`). Measured before the frame
 // changes the panel's height: a stack with no top yet (`Stack.pinAt`) pins
 // where `owner`'s modal is centred now.
 function applyTop(stack, owner) {
@@ -204,7 +205,8 @@ function applyTop(stack, owner) {
     if (pinned.top !== null) save(pinned);
   }
 
-  setTop(Stack.stacked(pinned) ? pinned.top : null);
+  if (!Stack.stacked(pinned)) setTop(null);
+  else setTop(Stack.hasEditor(pinned) ? TOP_GUTTER : pinned.top);
 }
 
 function setTop(top) {

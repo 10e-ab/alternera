@@ -57,7 +57,7 @@ function pushOpen(item) {
 document.addEventListener(
   "click",
   (e) => {
-    if (!active || !active.ready) return;
+    if (!active || !active.ready || !S.plainClick(e)) return;
     const item = S.itemToOpen(e.target);
     if (!item) return;
     e.preventDefault();
@@ -167,7 +167,7 @@ const Workbench = {
     // A live link inside the Workbench moves the page behind, where the
     // dialog it opens is drawn: minimise so that dialog shows.
     this.onLinkClick = (e) => {
-      if (S.followsLiveLink(e.target)) this.pushEvent("minimise", {});
+      if (S.plainClick(e) && S.followsLiveLink(e.target)) this.pushEvent("minimise", {});
     };
     this.el.addEventListener("click", this.onLinkClick);
 

@@ -84,6 +84,7 @@ defmodule ReactiveProxyWeb.WorkbenchLive do
   alias ReactiveProxyWeb.Components.ReplayModal
   alias ReactiveProxyWeb.LiveUserAuth
   alias ReactiveProxyWeb.Workbench
+  alias ReactiveProxyWeb.Workbench.Item
   alias ReactiveProxyWeb.Workbench.Tabs
 
   on_mount {ReactiveProxyWeb.LiveSessionAuth, :default}
@@ -284,17 +285,18 @@ defmodule ReactiveProxyWeb.WorkbenchLive do
   # browser tab kept of the tabs before a reload (nil when nothing). The
   # tabs of another tenant than the page's are dropped; the rest are read
   # again, and a tab that no longer opens is dropped with its reason logged.
+  # A tab opened before this word (a deep link the page sent through the
+  # registry) is kept after them and stays selected, rather than replacing
+  # what was stored.
   @impl true
   def handle_event("init", params, %{assigns: %{active?: true}} = socket) do
     socket = put_page(socket, params["url"])
     stored = params["stored"]
 
     socket =
-      if is_map(stored) and Tabs.empty?(socket.assigns.tabs) do
-        restore(socket, stored)
-      else
-        socket
-      end
+      if is_map(stored),
+        do: restore(socket, stored),
+        else: socket
 
     {:noreply, persist(socket)}
   end
@@ -554,8 +556,7 @@ defmodule ReactiveProxyWeb.WorkbenchLive do
   defp notify(socket, :warning, message), do: notify_warning(socket, message)
   defp notify(socket, _info, message), do: notify_info(socket, message)
 
-  defp implements?(module, function, arity),
-    do: Code.ensure_loaded?(module) and function_exported?(module, function, arity)
+  defp implements?(module, function, arity), do: Item.implements?(module, function, arity)
 
   defp persist(socket) do
     push_event(socket, "workbench:persist", Tabs.to_storage(socket.assigns.tabs))
@@ -661,6 +662,16 @@ defmodule ReactiveProxyWeb.WorkbenchLive do
         stored["pinned"] == true
       )
 
+    # The tabs opened before the restore, after the stored ones, the last
+    # of them selected (it is what the user just asked for).
+    current = socket.assigns.tabs
+
+    state =
+      current.tabs
+      |> Enum.reject(&Tabs.open?(state, &1.key))
+      |> Enum.reduce(state, &Tabs.open(&2, &1))
+      |> then(&if(current.selected, do: Tabs.select(&1, current.selected), else: &1))
+
     assign(socket, :tabs, state)
   end
 
@@ -670,7 +681,8 @@ defmodule ReactiveProxyWeb.WorkbenchLive do
   defp put_page(socket, url) when is_binary(url) do
     uri = URI.parse(url)
     param = uri.query |> Kernel.||("") |> URI.decode_query() |> Map.get("tenant_id")
-    socket = assign(socket, :page_url, uri.path <> if(uri.query, do: "?" <> uri.query, else: ""))
+    path = uri.path || "/"
+    socket = assign(socket, :page_url, path <> if(uri.query, do: "?" <> uri.query, else: ""))
 
     if param == socket.assigns.page_tenant_param do
       socket

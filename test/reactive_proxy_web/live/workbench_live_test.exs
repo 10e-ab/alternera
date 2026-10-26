@@ -447,6 +447,34 @@ defmodule ReactiveProxyWeb.WorkbenchLiveTest do
       assert tab_keys(view) == [key(ctx.root), key(ctx.grandchild)]
       assert selected_key(view) == key(ctx.grandchild)
     end
+
+    # A deep link the page sent through the registry can open a tab before
+    # the hook's `init`: the stored tabs come back beside it, it stays
+    # selected, and nothing stored is lost.
+    test "a tab opened before init is kept beside the stored ones", %{conn: conn} = ctx do
+      other_root = create_http_exchange(ctx.tenant, %{url: "https://wb.example.test/linked"})
+
+      linked =
+        create_http_exchange(ctx.tenant, %{
+          url: "https://wb.example.test/linked-child",
+          parent_exchange_id: other_root.id,
+          trace_id: other_root.id
+        })
+
+      view = mount_workbench(conn)
+      open(view, linked)
+
+      render_hook(view, "init", %{
+        "url" => "http://localhost/monitor",
+        "stored" => %{
+          "items" => [%{"key" => key(ctx.root), "tenant_id" => ctx.tenant.id}],
+          "selected" => key(ctx.root)
+        }
+      })
+
+      assert tab_keys(view) == [key(ctx.root), key(linked)]
+      assert selected_key(view) == key(linked)
+    end
   end
 
   describe "the trace item" do
