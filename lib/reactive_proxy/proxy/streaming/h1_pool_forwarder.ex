@@ -92,7 +92,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   alias ReactiveProxy.Proxy.Streaming.BodyRewrite.Unheld
   alias ReactiveProxy.Proxy.Streaming.Bridge.{H1ToH2Translator, HeaderTranslator}
 
-  alias ReactiveProxy.Testing.{AutoMockDispatch, BodyMatch, MockScript, TestExecutor}
+  alias ReactiveProxy.Testing.{AutoMockDispatch, BodyMatch, MockScript, TestExecutor, TestMatcher}
 
   @recv_timeout_default 30_000
 
@@ -1043,8 +1043,17 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   # goes through none.
   # Recorded with no upstream and `answered_by: "pipeline"` for an answer.
   # A spy that matches the request watches the answer
-  # (`watch_pipeline_answer/3`).
+  # (`watch_pipeline_answer/3`). A mock with `answer_over_pipeline` on
+  # that matches answers in place of a pipeline's answer
+  # (`serve_mock_over_pipeline/6`).
   defp serve_pipeline_answer(state, parsed, stop, body) do
+    case switched_mock_match(state, parsed, stop, body) do
+      nil -> serve_pipeline_answer_as_is(state, parsed, stop, body)
+      match -> serve_mock_over_pipeline(state, parsed, stop, body, match)
+    end
+  end
+
+  defp serve_pipeline_answer_as_is(state, parsed, stop, body) do
     case watch_pipeline_answer(state, parsed, body) do
       {:refused, state} ->
         LocalAnswer.release(stop)
@@ -1053,6 +1062,109 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
 
       {state, parsed, body} ->
         serve_watched_pipeline_answer(state, parsed, stop, body)
+    end
+  end
+
+  # Spec 067 FR-058: the switched mock that matches a request a pipeline
+  # answered, `{request, test, match_info, lookup_us}`, or nil. Asked only
+  # for an answer (`LocalAnswer.replaceable_by_mock?/1`: never a failure)
+  # and only when the tenant has a switched mock, one ETS read
+  # (`TestMatcher.switched_mocks?/1`). The request is the one the spies
+  # see here (`watch_pipeline_answer/3`): the client's identity, the
+  # headers the pipelines left, the body when it was read.
+  defp switched_mock_match(%{tenant_id: nil}, _parsed, _stop, _body), do: nil
+
+  defp switched_mock_match(state, parsed, stop, body) do
+    if LocalAnswer.replaceable_by_mock?(stop) and TestMatcher.switched_mocks?(state.tenant_id) do
+      request = pipeline_answer_request(state, parsed, body)
+
+      case TestExecutor.find_switched_mock(request, state.tenant_id) do
+        {{:ok, test, match_info}, lookup_us} ->
+          {request, test, match_info, lookup_us}
+
+        {{:error, :no_match}, _lookup_us} ->
+          nil
+
+        {{:error, reason}, _lookup_us} ->
+          Logger.warning(
+            "[H1PoolForwarder] switched mock lookup failed (#{parsed.method} #{parsed.host}): " <>
+              "#{inspect(reason)} — the pipeline's answer stands"
+          )
+
+          nil
+      end
+    end
+  end
+
+  defp pipeline_answer_request(state, parsed, {:read, _raw, match_body}),
+    do: request_with_match_body(state, parsed, match_body)
+
+  defp pipeline_answer_request(state, parsed, _drain_or_read) do
+    request = head_pipeline_request(state, parsed)
+    if parsed.body_mode == :none, do: request, else: BodyMatch.unavailable(request)
+  end
+
+  # The switched mock answers: the spy that matches watches its answer, the
+  # body is taken off the socket when the mock or the spy asserts on it, as
+  # for a mock matched on the head (`dispatch_url_header_mock/3`), and the
+  # mock's answer goes out in the stop's place (`LocalAnswer.replace_with_mock/3`)
+  # with the meta unchanged: only the pipelines outside the one that
+  # answered run their response sides on it. A mock that does not execute
+  # leaves the pipeline's answer.
+  defp serve_mock_over_pipeline(state, parsed, stop, body, {request, test, match_info, lookup_us}) do
+    parsed = if spied?(parsed), do: parsed, else: put_watching_spy(state, parsed, request)
+
+    captured =
+      case body do
+        :drain -> capture_request_body_after_match(state, parsed, request, test)
+        {:read, raw, _match_body} -> {state, parsed, request, {:read, raw}}
+        {:read, _raw} -> {state, parsed, request, body}
+      end
+
+    case captured do
+      {:refused, state} ->
+        LocalAnswer.release(stop)
+        incr_counter(state, @ctr_requests, 1)
+        :ok
+
+      {state, parsed, request, body} ->
+        body =
+          case body do
+            {:captured, raw} -> {:read, raw}
+            :none -> :drain
+            read -> read
+          end
+
+        parsed = put_spy_request(parsed, request)
+
+        case TestExecutor.execute_matched(test, match_info, request, state.tenant_id, lookup_us) do
+          {:ok, mock_response} ->
+            response = TestExecutor.create_response(mock_response)
+
+            answer = %{
+              status: response.status || 200,
+              headers: mock_resp_headers_list(response.headers),
+              body: resolve_mock_body(response.body)
+            }
+
+            LocalAnswer.release(stop)
+
+            parsed =
+              parsed
+              |> Map.put(:mock_exchange_record_id, exchange_record_id(parsed))
+              |> stash_mock_test_meta(mock_response)
+
+            stop = LocalAnswer.replace_with_mock(stop, answer, Map.get(test, :id))
+            serve_watched_pipeline_answer(state, parsed, stop, body)
+
+          other ->
+            Logger.warning(
+              "[H1PoolForwarder] switched mock #{Map.get(test, :id)} did not execute: " <>
+                "#{inspect(other)} — the pipeline's answer stands"
+            )
+
+            serve_watched_pipeline_answer(state, parsed, stop, body)
+        end
     end
   end
 
@@ -1311,6 +1423,21 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     {:answered, answer.status}
   end
 
+  # A mock that answered in a pipeline's place (`serve_mock_over_pipeline/5`):
+  # the exchange says which mock, as a mock's own does (`emit_mock_recording/3`).
+  defp put_mock_over_pipeline(ctx, parsed) do
+    case Map.get(parsed, :executed_test_id) do
+      nil ->
+        ctx
+
+      test_id ->
+        ctx
+        |> Map.put(:executed_test_id, test_id)
+        |> Map.put(:test_execution_id, Map.get(parsed, :mock_test_execution_id))
+        |> Map.put(:test_assertion_failed, Map.get(parsed, :mock_test_assertion_failed, false))
+    end
+  end
+
   # No connection and no upstream failure: answered on the request, no
   # dial (`Recording`'s `upstream`).
   defp put_upstream_called(ctx, nil, nil), do: Map.put(ctx, :upstream_called, false)
@@ -1416,7 +1543,10 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
       redact_credentials: redact_credentials?(state)
     }
 
-    ctx = put_upstream_called(ctx, conn, termination)
+    ctx =
+      ctx
+      |> put_upstream_called(conn, termination)
+      |> put_mock_over_pipeline(parsed)
 
     ctx = put_reverse_recording_ctx(ctx, state, parsed)
 

@@ -148,4 +148,46 @@ defmodule ReactiveProxy.Proxy.Streaming.LocalAnswerTest do
       assert LocalAnswer.put_recording(meta, nil) == meta
     end
   end
+
+  describe "replaceable_by_mock?/1 and replace_with_mock/3 (spec 067 FR-058, FR-059)" do
+    @respond %{
+      status: :respond,
+      pipeline_id: "p1",
+      step_id: "respond",
+      answer: %{status: 503, headers: [], body: "maintenance"}
+    }
+
+    test "a pipeline's own answer may be replaced, an On error's on the request too" do
+      assert LocalAnswer.replaceable_by_mock?(@respond)
+      assert LocalAnswer.replaceable_by_mock?(Map.put(@respond, :handled_by, "p0"))
+    end
+
+    test "a failure, a cache hit and an answer to an upstream failure never are" do
+      fail_closed = %{status: :error, error: %{type: "auth_failed"}, fail_closed_answer: %{}}
+      refute LocalAnswer.replaceable_by_mock?(fail_closed)
+      refute LocalAnswer.replaceable_by_mock?(%{fail_closed | error: %{type: "blocked"}})
+      refute LocalAnswer.replaceable_by_mock?(Map.put(@respond, :answered_by, "cache"))
+      refute LocalAnswer.replaceable_by_mock?(Map.put(@respond, :upstream_failure, true))
+      refute LocalAnswer.replaceable_by_mock?(nil)
+    end
+
+    test "the mock's answer goes out, recorded as the mock's in place of the pipeline's" do
+      answer = %{status: 200, headers: [{"content-type", "application/json"}], body: "{}"}
+      stop = LocalAnswer.replace_with_mock(Map.put(@respond, :handled_by, "p0"), answer, "t1")
+
+      assert {:respond, %{status: 200, body: "{}"}} = LocalAnswer.for_stop(stop)
+      assert stop.replaced_answer_of == %{pipeline_id: "p0", step_id: "respond"}
+
+      meta =
+        LocalAnswer.put_recording(
+          %ExchangeMetadata{pipelines: [%{execution_data: %{summary: %{}}}]},
+          stop
+        )
+
+      assert meta.answered_by == "mock"
+      assert [%{execution_data: %{summary: summary}}] = meta.pipelines
+      assert summary.answered_by == %{test_id: "t1"}
+      assert summary.replaced_answer_of == %{pipeline_id: "p0", step_id: "respond"}
+    end
+  end
 end

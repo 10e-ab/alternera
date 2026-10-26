@@ -442,6 +442,31 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabUpstreamTest do
       refute has_element?(view, "#upstream-#{exchange.id}")
     end
 
+    test "a mock in a pipeline's place: the Pipelines group says so (spec 067)",
+         %{conn: conn, tenant: tenant} do
+      pipeline = insert_pipeline(%{tenant_id: tenant.id, name: "Maintenance"})
+
+      exchange =
+        create_http_exchange(tenant, %{
+          url: "https://up.example.test/maintenance",
+          upstream: "not_called",
+          answered_by: "mock",
+          executed_test_id: Ecto.UUID.generate(),
+          applied_pipeline_ids: [pipeline.id]
+        })
+
+      {:ok, view, _html} = live(conn, "/monitor")
+      render_async(view, 5_000)
+
+      view
+      |> element("[data-row-id='#{exchange.id}'] .main-row-content")
+      |> render_click()
+
+      outcome = "#exchange-pipeline-outcome-#{exchange.id}"
+      assert has_element?(view, outcome, "Answered on the request by a mock")
+      refute has_element?(view, "#{outcome} [data-upstream]")
+    end
+
     test "Pipelines names the pipeline and the step" do
       info = [%{id: "p1", name: "Demo 01"}, %{id: "p5", name: "Demo 05"}]
 
@@ -454,6 +479,20 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabUpstreamTest do
 
       assert HttpExchangeComponents.pipeline_outcome_text(answered, info) ==
                "Answered on the request by step answer-hello of Demo 01."
+
+      mock = %{
+        upstream: "not_called",
+        answered_by: "mock",
+        pipelines_applied: true,
+        pipeline_stop: %{
+          "answered_by" => %{"test_id" => "t1"},
+          "replaced_answer_of" => %{"pipeline_id" => "p1", "step_id" => "answer-hello"}
+        }
+      }
+
+      assert HttpExchangeComponents.pipeline_outcome_text(mock, info) ==
+               "Answered on the request by a mock, in place of the answer of " <>
+                 "step answer-hello of Demo 01."
 
       on_error = %{
         upstream: "failed",

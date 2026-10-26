@@ -80,6 +80,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   alias ReactiveProxy.Testing.BodyMatch
   alias ReactiveProxy.Testing.MockScript
   alias ReactiveProxy.Testing.TestExecutor
+  alias ReactiveProxy.Testing.TestMatcher
 
   @h2_refused_stream 0x7
   # NO_ERROR on RST_STREAM: "stop sending the rest of the request, the early
@@ -2499,24 +2500,29 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
         state
 
       _none ->
-        {body, end_stream?, body_match} =
-          case held do
-            {body, body_match} -> {body, false, body_match}
-            nil -> {<<>>, end_stream?, :unavailable}
-          end
-
-        request =
-          state
-          |> build_test_request(decoded, body, pending.original_decoded, pending.record_id)
-          |> put_has_body(decoded, end_stream?)
-
-        request =
-          if body_match == :unavailable and request.has_body,
-            do: BodyMatch.unavailable(request),
-            else: request
-
+        request = pipeline_answer_request(state, pending, decoded, end_stream?, held)
         put_watching_spy(state, sid, request, decoded)
     end
+  end
+
+  # The request as the tests see it when a pipeline answered: the client's
+  # identity, the headers the pipelines left, the body a held stream read,
+  # body conditions failing for one still on the wire.
+  defp pipeline_answer_request(state, pending, decoded, end_stream?, held) do
+    {body, end_stream?, body_match} =
+      case held do
+        {body, body_match} -> {body, false, body_match}
+        nil -> {<<>>, end_stream?, :unavailable}
+      end
+
+    request =
+      state
+      |> build_test_request(decoded, body, pending.original_decoded, pending.record_id)
+      |> put_has_body(decoded, end_stream?)
+
+    if body_match == :unavailable and request.has_body,
+      do: BodyMatch.unavailable(request),
+      else: request
   end
 
   defp put_watching_spy(state, sid, request, decoded) do
@@ -5734,6 +5740,99 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   # (`watch_pipeline_answer/5`). `held` is the body a held stream read,
   # `{body, body_match}`, or nil.
   defp serve_pipeline_answer(state, sid, decoded, end_stream?, stop, held \\ nil) do
+    case switched_mock_answer(state, sid, decoded, end_stream?, stop, held) do
+      nil ->
+        serve_pipeline_answer_as_is(state, sid, decoded, end_stream?, stop, held)
+
+      mock_response ->
+        serve_mock_over_pipeline(state, sid, decoded, end_stream?, stop, mock_response)
+    end
+  end
+
+  # Spec 067 FR-058: the executed answer of the switched mock that matches
+  # a request a pipeline answered, or nil. Asked only for an answer
+  # (`LocalAnswer.replaceable_by_mock?/1`: never a failure) and only when
+  # the tenant has a switched mock, one ETS read
+  # (`TestMatcher.switched_mocks?/1`), on the request the spies see here
+  # (`pipeline_answer_request/5`). A body the pipelines did not hold is not
+  # read for it: its body conditions and assertions see none.
+  defp switched_mock_answer(%{tenant_id: nil}, _sid, _decoded, _end_stream?, _stop, _held),
+    do: nil
+
+  defp switched_mock_answer(state, sid, decoded, end_stream?, stop, held) do
+    if LocalAnswer.replaceable_by_mock?(stop) and TestMatcher.switched_mocks?(state.tenant_id) do
+      pending = pending_meta_for(state, sid)
+      request = pipeline_answer_request(state, pending, decoded, end_stream?, held)
+
+      case TestExecutor.find_switched_mock(request, state.tenant_id) do
+        {{:ok, test, match_info}, lookup_us} ->
+          execute_switched_mock(state, request, pending, test, match_info, lookup_us)
+
+        {{:error, :no_match}, _lookup_us} ->
+          nil
+
+        {{:error, reason}, _lookup_us} ->
+          Logger.warning(
+            "[H2HolderCodec] switched mock lookup failed: #{inspect(reason)} — " <>
+              "the pipeline's answer stands"
+          )
+
+          nil
+      end
+    end
+  end
+
+  defp execute_switched_mock(state, request, pending, test, match_info, lookup_us) do
+    execute = fn ->
+      TestExecutor.execute_matched(test, match_info, request, state.tenant_id, lookup_us)
+    end
+
+    case run_executor(state, request, recording_id(pending), execute) do
+      {:mock, mock_response} ->
+        mock_response
+
+      other ->
+        Logger.warning(
+          "[H2HolderCodec] switched mock #{Map.get(test, :id)} did not execute: " <>
+            "#{inspect(other)} — the pipeline's answer stands"
+        )
+
+        nil
+    end
+  end
+
+  # The switched mock's answer goes out in the stop's place
+  # (`LocalAnswer.replace_with_mock/3`) the way a mock's does, with the
+  # meta unchanged: only the pipelines outside the one that answered run
+  # their response sides on it (`mock_response_steps/5`). The spy that
+  # matches watches it (`watch_answer/4`).
+  defp serve_mock_over_pipeline(state, sid, decoded, end_stream?, stop, mock_response) do
+    payload = mock_response |> TestExecutor.create_response() |> response_to_mock_payload()
+    mock_test_meta = mock_test_meta_from(mock_response)
+
+    LocalAnswer.release(stop)
+
+    stop =
+      LocalAnswer.replace_with_mock(
+        stop,
+        %{
+          status: payload.status,
+          headers: normalize_mock_headers(payload.headers),
+          body: mock_body_binary(payload.body)
+        },
+        mock_test_meta.test_id
+      )
+
+    :telemetry.execute(
+      [:reactive_proxy, :streaming, :h2_holder_codec, :pipeline_answer, :served],
+      %{system_time: System.system_time()},
+      %{tenant_id: state.tenant_id, inbound_stream_id: sid, stop: stop.status}
+    )
+
+    serve_mock_stream(state, sid, decoded, payload, end_stream?, mock_test_meta, stop)
+  end
+
+  defp serve_pipeline_answer_as_is(state, sid, decoded, end_stream?, stop, held) do
     {_kind, answer} = LocalAnswer.for_stop(stop)
     state = watch_pipeline_answer(state, sid, decoded, end_stream?, held)
 

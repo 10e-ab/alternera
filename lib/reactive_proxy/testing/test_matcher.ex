@@ -166,6 +166,7 @@ defmodule ReactiveProxy.Testing.TestMatcher do
     _ = bump_generation(tenant_id)
 
     :ets.delete(@test_list_cache, tenant_id)
+    :ets.delete(@test_list_cache, {:switched, tenant_id})
 
     case :ets.info(@no_match_cache) do
       :undefined ->
@@ -1277,6 +1278,92 @@ defmodule ReactiveProxy.Testing.TestMatcher do
     {result, _cacheable?} = find_test_by_conditions(request, tenant_id, :mock)
     result
   end
+
+  @doc """
+  Whether the tenant has an enabled mock with `answer_over_pipeline` on:
+  one that also answers a request a pipeline answers itself. The codecs
+  ask it before every pipeline answer, so it is one ETS read, kept in the
+  enabled-test cache under `{:switched, tenant_id}`, derived from the list
+  and invalidated with it (`invalidate_for_tenant/1`). A flag derived from
+  a list a write invalidated meanwhile is returned but not kept.
+
+  False for no tenant, and when the list cannot be read (logged).
+  """
+  @spec switched_mocks?(binary() | nil) :: boolean()
+  def switched_mocks?(nil), do: false
+
+  def switched_mocks?(tenant_id) do
+    ensure_test_list_cache()
+
+    case :ets.lookup(@test_list_cache, {:switched, tenant_id}) do
+      [{_key, flag}] ->
+        flag
+
+      [] ->
+        gen = current_generation(tenant_id)
+        {tests, _index} = load_test_list(tenant_id)
+        flag = Enum.any?(tests, &switched_mock?/1)
+
+        if current_generation(tenant_id) == gen,
+          do: :ets.insert(@test_list_cache, {{:switched, tenant_id}, flag})
+
+        flag
+    end
+  rescue
+    error ->
+      Logger.error(
+        "[TestMatcher] Could not read the switched mocks of tenant #{tenant_id}: " <>
+          "#{inspect(error)}; no mock answers over a pipeline"
+      )
+
+      false
+  end
+
+  @doc """
+  The first enabled mock with `answer_over_pipeline` on whose host and
+  conditions match the request, in priority order, as the interpreted
+  scan matches (`{:ok, test, match_info}`, else `{:error, :no_match}`).
+  Mock matching is otherwise unchanged: the codecs pass the request the
+  tests see at that point, with its identity restored. The scan reads the
+  enabled list, not a compiled version, so a proxy user's pinned mock
+  version does not apply to it. Writes nothing to the host no-match
+  cache. `prepare:` works as in `find_matching_test_with_mode/3`.
+  """
+  @spec find_switched_mock(map(), binary() | nil, keyword()) ::
+          {:ok, map(), map()} | {:error, :no_match | :list_failed}
+  def find_switched_mock(request, tenant_id, opts \\ [])
+
+  def find_switched_mock(_request, nil, _opts), do: {:error, :no_match}
+
+  def find_switched_mock(request, tenant_id, opts) do
+    index = load_host_index(tenant_id)
+
+    if Index.empty?(index) or
+         not Index.any_for?(index, HttpUtils.get_host_from_request(request)) do
+      {:error, :no_match}
+    else
+      request = prepared(request, tenant_id, Keyword.get(opts, :prepare))
+      {tests, _index} = load_test_list(tenant_id)
+
+      case tests |> Enum.filter(&switched_mock?/1) |> find_first_match(request) do
+        {:ok, test, matched_conditions} ->
+          {:ok, test, %{match_type: :conditions, matched_conditions: matched_conditions}}
+
+        :no_match ->
+          {:error, :no_match}
+      end
+    end
+  rescue
+    error ->
+      Logger.error(
+        "[TestMatcher] Switched mock lookup failed for tenant #{tenant_id}: #{inspect(error)}"
+      )
+
+      {:error, :list_failed}
+  end
+
+  defp switched_mock?(test),
+    do: test.type == :mock and Map.get(test, :answer_over_pipeline) == true
 
   # Private functions
 
