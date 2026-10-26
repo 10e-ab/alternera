@@ -176,7 +176,7 @@ defmodule ReactiveProxy.LicensingTest do
         for feature <- ~w(
           super_admin_bypass multi_tenant compiled_pipelines compiled_tests compiled_proxy_users
           protocol_bridging rate_limiting scheduled_probes scheduled_scenarios
-          test_staleness metrics variables configuration_plugin
+          scheduled_pipeline_tests test_staleness metrics variables configuration_plugin
         )a do
           assert Licensing.feature_enabled?(feature),
                  "Feature #{feature} should be enabled on PRO"

@@ -82,11 +82,14 @@ defmodule ReactiveProxyWeb.PipelinesLive.TestsPanel do
   alias ReactiveProxyWeb.NotificationHelpers
   alias ReactiveProxyWeb.ObservatoryLive.StatusColours
   alias ReactiveProxyWeb.PipelinesLive.Editor
+  alias ReactiveProxyWeb.PipelinesLive.TestSchedule
   alias ReactiveProxyWeb.PipelinesLive.TestStatus
   alias ReactiveProxyWeb.TestWriteAccess
 
   @events ~w(toggle_tests tests_run_all tests_run tests_accept tests_delete save_pipeline_test
-    tests_run_saved tests_toggle_history tests_show_version tests_toggle_auto)
+    tests_run_saved tests_toggle_history tests_show_version tests_toggle_auto
+    tests_schedule_edit tests_schedule_change tests_schedule_save tests_schedule_toggle
+    tests_schedule_cancel tests_schedule_remove)
 
   @doc "The editor events this panel handles."
   def events, do: @events
@@ -108,6 +111,9 @@ defmodule ReactiveProxyWeb.PipelinesLive.TestsPanel do
     |> assign_new(:tests_history, fn -> %{} end)
     |> assign_new(:tests_versions, fn -> %{} end)
     |> assign_new(:history_focus_version, fn -> nil end)
+    |> assign_new(:tests_schedule, fn -> nil end)
+    |> assign_new(:tests_schedule_loaded, fn -> false end)
+    |> assign_new(:tests_schedule_form, fn -> nil end)
     |> assign_new(:can_create_test, fn %{current_user: user, tenant_id: tenant_id} ->
       TestWriteAccess.granted?(TestWriteAccess.check(user, tenant_id))
     end)
@@ -124,7 +130,9 @@ defmodule ReactiveProxyWeb.PipelinesLive.TestsPanel do
   @doc "One of `events/0`; returns `{:noreply, socket}`."
   def handle_event("toggle_tests", _params, socket) do
     socket = assign(socket, :show_tests, !socket.assigns.show_tests)
-    {:noreply, if(socket.assigns.show_tests, do: load(socket), else: socket)}
+
+    {:noreply,
+     if(socket.assigns.show_tests, do: socket |> load() |> load_schedule(), else: socket)}
   end
 
   def handle_event("tests_run_all", _params, socket), do: {:noreply, run_all(socket, :manual)}
@@ -292,7 +300,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.TestsPanel do
 
       case result do
         {:ok, _test} ->
-          {:noreply, socket |> assign(show_tests: true, tests_list: nil) |> load()}
+          {:noreply,
+           socket |> assign(show_tests: true, tests_list: nil) |> load() |> load_schedule()}
 
         {:error, _message} ->
           {:noreply, socket}
@@ -306,6 +315,118 @@ defmodule ReactiveProxyWeb.PipelinesLive.TestsPanel do
     end
   end
 
+  # ── the schedule (spec 067 S8, FR-034) ──────────────────────────────────
+  #
+  # The saved pipeline's schedule. Opening the form reads the role again,
+  # and so does every write: hiding the controls stops nobody from pushing
+  # an event, and a role can change while the editor is open.
+
+  def handle_event("tests_schedule_edit", _params, socket) do
+    case access(socket, "tests_schedule_edit", "change test schedules") do
+      :granted ->
+        form = TestSchedule.new_form(socket.assigns.tests_schedule)
+        {:noreply, assign(socket, :tests_schedule_form, form)}
+
+      {:refused, message} ->
+        {:noreply, NotificationHelpers.notify_error(socket, message)}
+    end
+  end
+
+  def handle_event("tests_schedule_change", %{"schedule" => params}, socket) do
+    if socket.assigns.tests_schedule_form do
+      {:noreply, assign(socket, :tests_schedule_form, TestSchedule.validate(params))}
+    else
+      {:noreply, socket}
+    end
+  end
+
+  def handle_event("tests_schedule_toggle", _params, socket) do
+    case socket.assigns.tests_schedule_form do
+      nil ->
+        {:noreply, socket}
+
+      form ->
+        {:noreply, assign(socket, :tests_schedule_form, TestSchedule.toggle_enabled(form))}
+    end
+  end
+
+  def handle_event("tests_schedule_cancel", _params, socket),
+    do: {:noreply, assign(socket, :tests_schedule_form, nil)}
+
+  def handle_event("tests_schedule_save", %{"schedule" => params}, socket) do
+    %{current_user: user, tenant_id: tenant_id, pipeline: pipeline} = socket.assigns
+
+    with :granted <- access(socket, "tests_schedule_save", "change test schedules"),
+         id when not is_nil(id) <- pipeline.id do
+      case TestSchedule.save(
+             socket.assigns.tests_schedule,
+             {:pipeline, id},
+             params,
+             user,
+             tenant_id
+           ) do
+        {:ok, schedule} ->
+          {:noreply,
+           socket
+           |> assign(tests_schedule: schedule, tests_schedule_form: nil)
+           |> NotificationHelpers.notify_success("Saved the test schedule")}
+
+        {:error, form} ->
+          # Logged by `TestSchedule.save/5`.
+          {:noreply, assign(socket, :tests_schedule_form, form)}
+      end
+    else
+      {:refused, message} ->
+        {:noreply, NotificationHelpers.notify_error(socket, message)}
+
+      nil ->
+        Logger.warning("PipelinesLive.TestsPanel: tests_schedule_save on an unsaved pipeline")
+        {:noreply, socket}
+    end
+  end
+
+  def handle_event("tests_schedule_remove", _params, socket) do
+    %{current_user: user, tenant_id: tenant_id} = socket.assigns
+
+    with :granted <- access(socket, "tests_schedule_remove", "change test schedules"),
+         %{} = schedule <- socket.assigns.tests_schedule do
+      case TestSchedule.remove(schedule, user, tenant_id) do
+        :ok ->
+          {:noreply,
+           socket
+           |> assign(tests_schedule: nil, tests_schedule_form: nil)
+           |> NotificationHelpers.notify_success("Removed the test schedule")}
+
+        {:error, error} ->
+          # Logged by `TestSchedule.remove/3`.
+          {:noreply,
+           NotificationHelpers.notify_error(
+             socket,
+             "The schedule could not be removed: #{NotificationHelpers.format_ash_error(error)}"
+           )}
+      end
+    else
+      {:refused, message} ->
+        {:noreply, NotificationHelpers.notify_error(socket, message)}
+
+      nil ->
+        Logger.warning("PipelinesLive.TestsPanel ignored tests_schedule_remove: no schedule")
+        {:noreply, NotificationHelpers.notify_error(socket, "That schedule is no longer there")}
+    end
+  end
+
+  # The saved pipeline's schedule, read once per editor session.
+  defp load_schedule(%{assigns: %{tests_schedule_loaded: true}} = socket), do: socket
+
+  defp load_schedule(socket) do
+    %{current_user: user, tenant_id: tenant_id, pipeline: pipeline} = socket.assigns
+
+    assign(socket,
+      tests_schedule: TestSchedule.for_pipeline(pipeline.id, tenant_id, user),
+      tests_schedule_loaded: pipeline.id != nil
+    )
+  end
+
   defp destroy(test, user, tenant_id) do
     case PipelineTest.destroy(test, actor: user, tenant: tenant_id) do
       :ok -> :ok
@@ -314,7 +435,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.TestsPanel do
     end
   end
 
-  defp access(socket, event) do
+  defp access(socket, event, action \\ "change tests") do
     %{current_user: user, tenant_id: tenant_id} = socket.assigns
 
     case TestWriteAccess.check(user, tenant_id) do
@@ -323,7 +444,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.TestsPanel do
 
       access ->
         TestWriteAccess.log_refusal("PipelinesLive.TestsPanel #{event}", user, tenant_id, access)
-        {:refused, TestWriteAccess.refusal_message(access, "change tests")}
+        {:refused, TestWriteAccess.refusal_message(access, action)}
     end
   end
 
@@ -741,6 +862,13 @@ defmodule ReactiveProxyWeb.PipelinesLive.TestsPanel do
   attr :can_write, :boolean, default: false
   attr :masked, :boolean, default: true
   attr :auto, :boolean, default: false, doc: "auto-test is on"
+  attr :schedule, :any, default: nil, doc: "the pipeline's `PipelineTestSchedule`, or nil"
+  attr :schedule_form, :any, default: nil, doc: "the schedule form while it is open"
+
+  attr :schedule_licensed, :boolean,
+    default: true,
+    doc: "`scheduled_pipeline_tests`: without it a note says the schedule waits for licensing"
+
   attr :target, :any, required: true
   attr :dom_prefix, :string, default: "", doc: "put before every DOM id here"
 
@@ -817,6 +945,15 @@ defmodule ReactiveProxyWeb.PipelinesLive.TestsPanel do
         <strong>Auto-test</strong>
         runs all the tests on the draft after every change, unstored.
       </p>
+
+      <.schedule
+        schedule={@schedule}
+        form={@schedule_form}
+        licensed={@schedule_licensed}
+        can_write={@can_write}
+        timezone={@timezone}
+        target={@target}
+      />
       <p
         :if={@summary}
         id={@dom_prefix <> "pipeline-tests-summary"}
@@ -857,6 +994,73 @@ defmodule ReactiveProxyWeb.PipelinesLive.TestsPanel do
         />
       </ul>
     </section>
+    """
+  end
+
+  attr :schedule, :any, default: nil
+  attr :form, :any, default: nil
+  attr :licensed, :boolean, required: true
+  attr :can_write, :boolean, required: true
+  attr :timezone, :string, required: true
+  attr :target, :any, required: true
+
+  # The saved pipeline's schedule (FR-034): read-only for a member who may
+  # not write tests, else with Set, Edit and Remove.
+  defp schedule(assigns) do
+    ~H"""
+    <div
+      id="pipeline-tests-schedule"
+      class="mt-3 rounded-md border border-gray-200 dark:border-gray-700 p-3"
+    >
+      <div class="flex flex-wrap items-center gap-2">
+        <span class="inline-flex items-center gap-1 text-xs font-semibold text-gray-900 dark:text-gray-100">
+          <.icon name="hero-clock" class="w-3.5 h-3.5" /> Schedule
+        </span>
+        <TestSchedule.summary
+          :if={is_nil(@form)}
+          id="pipeline-tests-schedule-summary"
+          schedule={@schedule}
+          timezone={@timezone}
+        />
+        <div :if={@can_write && is_nil(@form)} class="ml-auto flex items-center gap-2">
+          <button
+            type="button"
+            id="pipeline-tests-schedule-edit"
+            phx-click="tests_schedule_edit"
+            phx-target={@target}
+            class="rp-btn rp-btn-outline rp-btn-xs"
+          >
+            {if @schedule, do: "Edit schedule", else: "Set schedule"}
+          </button>
+          <button
+            :if={@schedule}
+            type="button"
+            id="pipeline-tests-schedule-remove"
+            phx-click="tests_schedule_remove"
+            phx-target={@target}
+            data-confirm="Remove this pipeline's test schedule?"
+            class="rp-btn rp-btn-danger-outline rp-btn-xs"
+          >
+            Remove
+          </button>
+        </div>
+      </div>
+      <TestSchedule.schedule_form
+        :if={@can_write && @form}
+        id="pipeline-tests-schedule-form"
+        form={@form}
+        on_change="tests_schedule_change"
+        on_submit="tests_schedule_save"
+        on_toggle="tests_schedule_toggle"
+        on_cancel="tests_schedule_cancel"
+        target={@target}
+      />
+      <TestSchedule.licence_note
+        :if={!@licensed && (@schedule != nil or @can_write)}
+        id="pipeline-tests-schedule-licence"
+        class="mt-2"
+      />
+    </div>
     """
   end
 

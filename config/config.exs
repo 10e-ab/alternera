@@ -908,6 +908,8 @@ config :reactive_proxy, Oban,
     maintenance: 1,
     probes: 5,
     scenarios: 3,
+    # Scheduled pipeline tests (spec 067): in-process, a run per schedule.
+    pipeline_tests: 2,
     observatory: 1,
     # Schedule tick/dispatch must never queue behind a multi-minute test run
     # on :observatory (concurrency 1) — a delayed tick misses its minute and

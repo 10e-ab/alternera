@@ -2448,6 +2448,22 @@ DESC)` index) for the badges. `history/3` reads a test's results, each
 with the ordinal of its version among the owner's versions ("version 13")
 and when that version was saved.
 
+*Schedules.* A `Testing.PipelineTestSchedule` holds a cron expression
+(validated with `Crontab`), whether it is enabled, and when it last ran.
+Its target is one pipeline, deleted with it, or a tree node's grouping
+pairs (`labels`); exactly one of the two is set. Every minute, Oban cron
+runs `Workers.PipelineTestScheduler` on the `pipeline_tests` queue
+(concurrency 2):
+
+* a tick reads every tenant's enabled schedules (the resource is
+  `global?` for that read) and enqueues an `execute` job for each one
+  whose cron matches the minute, unique per schedule for 60 s;
+* the job runs the schedule's scope with `run_scope/3` and
+  `trigger: :schedule`, then sets `last_run_at`.
+
+The worker does nothing without `scheduled_pipeline_tests`. Setting a
+schedule and every manual run stay free.
+
 An export (format 7) carries a pipeline's tests under `tests`, with a
 binary body as base64 and the owner's own call stubs pointed at
 `"owner"`. Every recorded value in them (the input, the stubs, the values

@@ -104,6 +104,7 @@ Every feature falls into one of three categories:
 | `rate_limiting` | Config only | The Settings rate-limit card; enforcement engine is ungated | Can't configure → stays at disabled default |
 | `scheduled_probes` | Automation only | The cron worker; manual runs are free | Run probes manually; no cron scheduling |
 | `scheduled_scenarios` | Automation only | The cron worker; manual/webhook/API runs are free | Run scenarios manually/webhook/MCP; no cron |
+| `scheduled_pipeline_tests` | Automation only | The cron worker; manual runs, auto-test and stored history are free | Run pipeline tests by hand; schedules are kept but not acted on |
 | `test_staleness` | Free detection | Kill switch for all staleness detection | Free: manual "Check Staleness" button + candidates + `update_available` |
 | `advanced_staleness` | Automation + tuning | The hourly cron fan-out + tuning of the five `staleness_*` tenant settings | Manual staleness checks with the default tuning only; no background scanning |
 | `metrics` | Fully gated | The collector engine (GenServer not started) + dashboard | No metrics collection, no Metrics tab |
@@ -325,6 +326,21 @@ cron settings are never acted on.
 - `lib/reactive_proxy/workers/probe_scheduler.ex` — worker `perform/1` gate
 - Ungated manual runs: `lib/reactive_proxy_web/live/tests_live.ex`,
   `lib/reactive_proxy_web/live/tests/tests_list_tab.ex`
+
+### `scheduled_pipeline_tests` — Automation only
+
+Gates the `PipelineTestScheduler` Oban worker (spec 067), which runs every
+minute and runs the pipeline tests of each due, enabled
+`PipelineTestSchedule` (one pipeline or a node of the Pipelines tree),
+storing each run with `trigger: :schedule`. Disabled → `perform/1` returns
+`:ok` and skips. Saving, running by hand (the editor, Run all tests, a tree
+node), auto-test, the review, the stored history and setting a schedule are
+**not** gated.
+
+**Free tier:** Everything about pipeline tests except the schedule acting.
+
+**Enforcement:**
+- `lib/reactive_proxy/workers/pipeline_test_scheduler.ex` — worker `perform/1` gate
 
 ### `scheduled_scenarios` — Automation only
 
@@ -783,6 +799,7 @@ code before relying on this — enforcement drifts.
 | `variables` | Top-level `forbid_unless` Ash policy on `Variable` blocks all actions incl. read |
 | `scheduled_probes` | Oban worker gate blocks cron cleanly (manual execution intentionally free) |
 | `scheduled_scenarios` | Oban worker gate blocks cron cleanly (manual/webhook/API intentionally free) |
+| `scheduled_pipeline_tests` | Oban worker gate blocks cron cleanly (manual runs, auto-test and setting a schedule intentionally free) |
 | `reverse_proxy` | Data-layer validation on all `ReverseSite` writes (runs pre-auth, under `authorize?: false`) + `ServerCertificate` policy; listeners omitted at boot / SiteCache refuses vhost rows |
 | `configuration_plugin` | `ValidateSteps` change on every `Pipeline` write that changes `steps` (all write paths, runs under `authorize?: false` too) + `Pipelines.Runner` skips the step as `:unlicensed` on the request path |
 

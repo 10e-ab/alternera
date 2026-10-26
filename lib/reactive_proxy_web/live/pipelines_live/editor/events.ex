@@ -76,7 +76,9 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.Events do
   @steps_events ~w(add_branch add_catch add_condition add_container add_node_condition add_otherwise add_step cache_upstream drop_node fold_section move_node remove_branch remove_catch remove_condition remove_node remove_otherwise restore_folds set_branch_description set_branch_id set_cache_field set_cache_rule set_catch_errors set_catch_then set_step_description set_step_id set_step_on_error set_step_timeout toggle_otherwise_collapsed toggle_part_collapsed toggle_section_collapsed toggle_step_collapsed toggle_step_enabled uncache_upstream update_condition update_condition_field update_condition_operator)
   @run_events ~w(forget_step_output run_step use_recorded_call)
   @tests_events ~w(toggle_tests tests_run_all tests_run tests_accept tests_delete save_pipeline_test
-    tests_run_saved tests_toggle_history tests_show_version tests_toggle_auto)
+    tests_run_saved tests_toggle_history tests_show_version tests_toggle_auto
+    tests_schedule_edit tests_schedule_change tests_schedule_save tests_schedule_toggle
+    tests_schedule_cancel tests_schedule_remove)
   @preview_events ~w(clear_exchange_link link_last_match link_opened_exchange preview_context_add preview_context_remove preview_full_body preview_inputs_change preview_inputs_reset preview_sampling refresh_last_match run_preview set_exchange_id_input set_preview_source toggle_history update_exchange_link)
 
   @doc """

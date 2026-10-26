@@ -5126,6 +5126,39 @@ its changes unfolded. Only a version among the panel's loaded pages
 unfolds; the panel shows the 20 latest, and **Load more...** reaches
 older ones.
 
+### Schedules [pro]
+
+A schedule runs a pipeline's tests, or those of a tree group, unattended,
+as a stored run. It is a cron expression read in UTC (minute, hour, day
+of month, month, day of week): `0 * * * *` runs hourly, `*/15 * * * *`
+every 15 minutes, `0 6 * * 1-5` at 06:00 on weekdays. The proxy checks
+the schedules once a minute and starts each one whose expression matches
+that minute. A scheduled run is stored like any other, with the schedule
+as what started it, and the list and the editor follow it as they follow
+a run started by hand.
+
+- In the editor's **Tests** panel, **Set schedule** gives the pipeline
+  being edited a schedule; the panel then shows its expression, whether
+  it is enabled or paused, and when it last ran, with **Edit schedule**
+  and **Remove**. A pipeline must be saved before it can take one.
+- On the [Pipelines page](app:/pipelines), **Schedule tests…**, the clock
+  among a group's buttons in the list's
+  [tree](#grouping-and-filtering-the-list), opens the group's schedule. It
+  runs what that group's **Run tests** runs, without the page's label
+  chips: the schedule belongs to the group, whatever the page filters
+  on. A group with a schedule shows a clock beside its count, grey while
+  the schedule is paused; pointing at it shows the expression.
+
+The **Enabled** switch in the form pauses a schedule without removing
+it. An expression the proxy cannot read is refused with the reason, and
+nothing is saved. Tenant admins and test admins set, change and remove
+schedules; every other member sees them read-only.
+
+Scheduled runs are gated by licensing. Without it a schedule can still be
+set and is kept, and the form says so, but the proxy does not run it
+until licensing covers scheduled pipeline tests. Running tests by hand
+stays free.
+
 ## Executions
 
 The [**Executions**](app:/pipelines?pipelines_tab=executions) tab lists

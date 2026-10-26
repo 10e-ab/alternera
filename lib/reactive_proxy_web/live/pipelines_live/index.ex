@@ -70,9 +70,11 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
   alias ReactiveProxyWeb.Live.Shared.ViewerModalParam
   alias ReactiveProxyWeb.Periods
   alias ReactiveProxyWeb.PipelinesLive.ExecutionsTab
+  alias ReactiveProxyWeb.PipelinesLive.TestSchedule
   alias ReactiveProxyWeb.PipelinesLive.TestStatus
   alias ReactiveProxyWeb.PipelineWriteAccess
   alias ReactiveProxyWeb.ProxyMonitor.Shared.DatetimeHelpers
+  alias ReactiveProxyWeb.TestWriteAccess
   alias ReactiveProxyWeb.Workbench
   alias ReactiveProxyWeb.Workbench.PipelineEditorItem
 
@@ -239,6 +241,11 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
       |> assign(:pipeline_test_status, %{})
       |> assign(:pipeline_tests_running, MapSet.new())
       |> assign(:pipeline_test_tasks, %{})
+      # Test schedules on tree nodes (spec 067 S8): the tenant's node
+      # schedules by their labels, and the node whose schedule is open.
+      |> assign(:node_schedules, %{})
+      |> assign(:schedule_node, nil)
+      |> assign(:schedule_node_form, nil)
       # Other people's writes, live (spec 061, `ListChanges`)
       |> assign(:page_pipeline_ids, MapSet.new())
       |> ListChanges.init()
@@ -1222,8 +1229,107 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
 
       pairs ->
         scope = {:labels, Enum.sort(socket.assigns.label_filters) ++ pairs}
-        what = Enum.map_join(pairs, " › ", fn {key, value} -> "#{key}: #{value || "none"}" end)
+        what = pairs_label(pairs)
         {:noreply, start_pipeline_tests(socket, path, scope, what)}
+    end
+  end
+
+  # A tree node's test schedule (spec 067 S8, FR-034): set, edited or
+  # removed in a modal by whoever may write tests. The node is kept by its
+  # pairs, not its path: a path is the group's position in the tree, which
+  # a reload can give to another group.
+  def handle_event("node_schedule_open", %{"path" => path}, socket) do
+    with :granted <- test_write(socket, "node_schedule_open"),
+         pairs when is_list(pairs) <- TestStatus.node_pairs(socket.assigns.labels_tree, path) do
+      schedule = socket.assigns.node_schedules[TestSchedule.labels_key(pairs)]
+
+      {:noreply,
+       socket
+       |> assign(:schedule_node, %{pairs: pairs, label: pairs_label(pairs)})
+       |> assign(:schedule_node_form, TestSchedule.new_form(schedule))}
+    else
+      {:refused, message} ->
+        {:noreply, notify_error(socket, message)}
+
+      nil ->
+        Logger.warning("[PipelinesLive] node_schedule_open: no tree group at #{path}")
+        {:noreply, notify_error(socket, "That group is no longer in the tree")}
+    end
+  end
+
+  def handle_event("node_schedule_change", %{"schedule" => params}, socket) do
+    if socket.assigns.schedule_node do
+      {:noreply, assign(socket, :schedule_node_form, TestSchedule.validate(params))}
+    else
+      {:noreply, socket}
+    end
+  end
+
+  def handle_event("node_schedule_toggle", _params, socket) do
+    case socket.assigns.schedule_node_form do
+      nil -> {:noreply, socket}
+      form -> {:noreply, assign(socket, :schedule_node_form, TestSchedule.toggle_enabled(form))}
+    end
+  end
+
+  def handle_event("node_schedule_close", _params, socket),
+    do: {:noreply, assign(socket, schedule_node: nil, schedule_node_form: nil)}
+
+  def handle_event("node_schedule_save", %{"schedule" => params}, socket) do
+    %{current_user: user, tenant_id: tenant_id} = socket.assigns
+
+    with :granted <- test_write(socket, "node_schedule_save"),
+         %{pairs: pairs, label: label} <- socket.assigns.schedule_node do
+      existing = socket.assigns.node_schedules[TestSchedule.labels_key(pairs)]
+
+      case TestSchedule.save(existing, {:labels, pairs}, params, user, tenant_id) do
+        {:ok, _schedule} ->
+          {:noreply,
+           socket
+           |> assign(schedule_node: nil, schedule_node_form: nil)
+           |> load_node_schedules()
+           |> notify_success("Saved the test schedule of #{label}")}
+
+        {:error, form} ->
+          # Logged by `TestSchedule.save/5`.
+          {:noreply, assign(socket, :schedule_node_form, form)}
+      end
+    else
+      {:refused, message} ->
+        {:noreply, notify_error(socket, message)}
+
+      nil ->
+        Logger.warning("[PipelinesLive] node_schedule_save without an open node")
+        {:noreply, socket}
+    end
+  end
+
+  def handle_event("node_schedule_remove", _params, socket) do
+    %{current_user: user, tenant_id: tenant_id} = socket.assigns
+
+    with :granted <- test_write(socket, "node_schedule_remove"),
+         %{pairs: pairs, label: label} <- socket.assigns.schedule_node,
+         %{} = schedule <- socket.assigns.node_schedules[TestSchedule.labels_key(pairs)] do
+      case TestSchedule.remove(schedule, user, tenant_id) do
+        :ok ->
+          {:noreply,
+           socket
+           |> assign(schedule_node: nil, schedule_node_form: nil)
+           |> load_node_schedules()
+           |> notify_success("Removed the test schedule of #{label}")}
+
+        {:error, error} ->
+          # Logged by `TestSchedule.remove/3`.
+          {:noreply,
+           notify_error(socket, "The schedule could not be removed: #{format_ash_error(error)}")}
+      end
+    else
+      {:refused, message} ->
+        {:noreply, notify_error(socket, message)}
+
+      nil ->
+        Logger.warning("[PipelinesLive] node_schedule_remove: no schedule on the open node")
+        {:noreply, notify_error(socket, "That schedule is no longer there")}
     end
   end
 
@@ -2150,6 +2256,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
         |> load_labels_view_pipelines()
         |> then(&load_body_steps(&1, &1.assigns.labels_view_pipelines))
         |> then(&load_test_status(&1, &1.assigns.labels_view_pipelines))
+        |> load_node_schedules()
         |> build_labels_tree()
 
       _ ->
@@ -2671,10 +2778,19 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
     default: MapSet.new(),
     doc: "the tree paths whose tests run now"
 
+  attr :schedules, :map,
+    default: %{},
+    doc: "the tenant's node test schedules by their labels (`TestSchedule.by_labels/2`)"
+
   # The marks go into each leaf's state, not into `ctx`: every renderer reads
   # the context, so a mark there would re-send the whole tree; a leaf's state
   # changes only for the leaf it marks.
   def labels_tree_nodes(assigns) do
+    assigns =
+      assign(assigns,
+        schedule_paths: TestSchedule.by_path(assigns.nodes, assigns.schedules)
+      )
+
     ~H"""
     <.reactive_expandable_tree
       entries={
@@ -2685,7 +2801,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
           fn group ->
             %{
               tests_failing: TestStatus.failing_under(group.children, @test_status),
-              tests_running?: MapSet.member?(@tests_running, group.path)
+              tests_running?: MapSet.member?(@tests_running, group.path),
+              schedule: @schedule_paths[group.path]
             }
           end,
           fn item, _expanded? ->
@@ -2767,6 +2884,19 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
       title="Run tests: the tests of the pipelines in this group, stored"
       class="text-sky-600 hover:text-sky-800 dark:text-sky-400 dark:hover:text-sky-300"
     />
+    <.group_action_button
+      :if={@ctx[:can_write_tests?]}
+      event="node_schedule_open"
+      path={@node.group.path}
+      icon="hero-clock"
+      running={false}
+      disabled={false}
+      dimmed={false}
+      id={"pipelines-tree-node-schedule-#{@node.group.path}"}
+      aria_label={"Schedule the tests of the pipelines in group #{@node.group.key}: #{@node.group.value}"}
+      title="Schedule tests…"
+      class="text-sky-600 hover:text-sky-800 dark:text-sky-400 dark:hover:text-sky-300"
+    />
     """
   end
 
@@ -2778,6 +2908,29 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
       failing={@node.tests_failing}
       running={@node.tests_running?}
     />
+    <span
+      :if={@node[:schedule]}
+      id={"pipelines-tree-node-scheduled-#{@node.group.path}"}
+      data-cron={@node.schedule.cron}
+      data-enabled={to_string(@node.schedule.enabled)}
+      title={
+        if @node.schedule.enabled,
+          do: "Tests scheduled: #{@node.schedule.cron} (UTC)",
+          else: "Tests scheduled, paused: #{@node.schedule.cron} (UTC)"
+      }
+      class={[
+        "inline-flex items-center",
+        if(@node.schedule.enabled,
+          do: "text-sky-600 dark:text-sky-400",
+          else: "text-gray-400 dark:text-gray-500"
+        )
+      ]}
+    >
+      <.icon name="hero-clock" class="w-4 h-4" />
+      <span class="sr-only">
+        {if @node.schedule.enabled, do: "Tests scheduled", else: "Tests scheduled, paused"}: {@node.schedule.cron}
+      </span>
+    </span>
     """
   end
 
@@ -4205,6 +4358,30 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
     end
   end
 
+  defp pairs_label(pairs),
+    do: Enum.map_join(pairs, " › ", fn {key, value} -> "#{key}: #{value || "none"}" end)
+
+  # The tenant's tree-node test schedules, by their labels.
+  defp load_node_schedules(socket) do
+    %{tenant_id: tenant_id, current_user: user} = socket.assigns
+    assign(socket, :node_schedules, TestSchedule.by_labels(tenant_id, user))
+  end
+
+  # The test-writing role, read again for every event (as
+  # `with_pipeline_write/4` does for pipelines).
+  defp test_write(socket, event) do
+    %{current_user: user, tenant_id: tenant_id} = socket.assigns
+
+    case TestWriteAccess.check(user, tenant_id) do
+      :granted ->
+        :granted
+
+      access ->
+        TestWriteAccess.log_refusal("PipelinesLive #{event}", user, tenant_id, access)
+        {:refused, TestWriteAccess.refusal_message(access, "change test schedules")}
+    end
+  end
+
   defp finish_pipeline_tests(socket, ref, result) do
     {{key, what}, tasks} = Map.pop(socket.assigns.pipeline_test_tasks, ref)
 
@@ -4318,6 +4495,14 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
     |> assign(:can_write_pipelines, can_write?)
     |> assign(:pipelines_tree_ctx, %{
       can_write?: can_write?,
+      can_write_tests?:
+        TestWriteAccess.granted?(
+          TestWriteAccess.check(
+            socket.assigns[:current_user],
+            socket.assigns[:tenant_id],
+            memberships
+          )
+        ),
       tenant_id: socket.assigns[:tenant_id],
       current_user: socket.assigns[:current_user],
       drafts: socket.assigns[:pipeline_drafts] || %{},
@@ -4935,6 +5120,61 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
   defp badge_title(step) do
     title = if step.note, do: "#{step.title} (#{step.note}, not applied)", else: step.title
     if step.description, do: "#{title}\n#{step.description}", else: title
+  end
+
+  attr :node, :map, default: nil, doc: "the tree node whose schedule is open: its pairs and label"
+  attr :form, :any, default: nil
+  attr :schedule, :any, default: nil, doc: "the node's schedule, nil before one is set"
+  attr :timezone, :string, default: "UTC"
+
+  # A tree node's test schedule (spec 067 S8): what it runs, its form, and
+  # the licensing note while `scheduled_pipeline_tests` is off.
+  def node_schedule_modal(assigns) do
+    ~H"""
+    <.reactive_modal
+      id="node-schedule-modal"
+      show={@node != nil}
+      title="Schedule tests"
+      on_cancel="node_schedule_close"
+      size="md"
+    >
+      <:body>
+        <div :if={@node} class="space-y-3">
+          <p class="text-sm text-gray-700 dark:text-gray-300">
+            Runs the tests of every pipeline in
+            <strong id="node-schedule-label">{@node.label}</strong>
+            on the saved pipelines and stores the results, as <strong>Run tests</strong>
+            does. The page's label filters are not part of it.
+          </p>
+          <TestSchedule.summary
+            :if={@schedule}
+            id="node-schedule-summary"
+            schedule={@schedule}
+            timezone={@timezone}
+          />
+          <TestSchedule.schedule_form
+            id="node-schedule-form"
+            form={@form}
+            on_change="node_schedule_change"
+            on_submit="node_schedule_save"
+            on_toggle="node_schedule_toggle"
+            on_cancel="node_schedule_close"
+          />
+          <button
+            :if={@schedule}
+            type="button"
+            id="node-schedule-remove"
+            phx-click="node_schedule_remove"
+            data-confirm={"Remove the test schedule of #{@node.label}?"}
+            class="rp-btn rp-btn-danger-outline rp-btn-xs"
+          >
+            Remove schedule
+          </button>
+          <TestSchedule.licence_note :if={!TestSchedule.licensed?()} id="node-schedule-licence" />
+        </div>
+      </:body>
+    </.reactive_modal>
+    """
   end
 
   attr :show_compile_modal, :boolean, required: true

@@ -312,6 +312,7 @@
                   change_marks={@change_marks}
                   test_status={@pipeline_test_status}
                   tests_running={@pipeline_tests_running}
+                  schedules={@node_schedules}
                 />
             <% end %>
           </div>
@@ -796,6 +797,13 @@
       timezone={@timezone}
       return_to={@current_uri}
       stack_patch={ModalEditorNav.live_paths(ReactiveProxyWeb.PipelinesLive.Index)}
+    />
+
+    <.node_schedule_modal
+      node={@schedule_node}
+      form={@schedule_node_form}
+      schedule={@schedule_node && @node_schedules[TestSchedule.labels_key(@schedule_node.pairs)]}
+      timezone={@timezone}
     />
 
     <.compile_options_modal

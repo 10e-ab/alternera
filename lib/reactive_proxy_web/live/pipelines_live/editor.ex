@@ -493,6 +493,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   alias ReactiveProxyWeb.PipelinesLive.NameHints
   alias ReactiveProxyWeb.PipelinesLive.PreviewPanel
   alias ReactiveProxyWeb.PipelinesLive.PreviewSetup
+  alias ReactiveProxyWeb.PipelinesLive.TestSchedule
   alias ReactiveProxyWeb.PipelinesLive.TestsPanel
   alias ReactiveProxyWeb.PipelineWriteAccess
 
@@ -507,6 +508,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   @read_only_events ~w(toggle_history run_preview set_preview_source refresh_last_match
     toggle_tests tests_run_all tests_run tests_accept tests_delete save_pipeline_test
     tests_run_saved tests_toggle_history tests_show_version tests_toggle_auto
+    tests_schedule_edit tests_schedule_change tests_schedule_save tests_schedule_toggle
+    tests_schedule_cancel tests_schedule_remove
     preview_sampling
     preview_full_body preview_inputs_change preview_inputs_reset preview_context_add
     preview_context_remove editing_focus editing_blur
@@ -3740,6 +3743,9 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
           can_write={@can_create_test}
           masked={@tests_values_masked}
           auto={@tests_auto}
+          schedule={@tests_schedule}
+          schedule_form={@tests_schedule_form}
+          schedule_licensed={TestSchedule.licensed?()}
           target={@myself}
         />
 

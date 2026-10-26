@@ -364,6 +364,8 @@ if config_env() != :test do
          {"* * * * *", ReactiveProxy.Workers.ProbeScheduler},
          # Check for scheduled scenarios every minute
          {"* * * * *", ReactiveProxy.Workers.ScenarioScheduler},
+         # Check for scheduled pipeline tests every minute (spec 067)
+         {"* * * * *", ReactiveProxy.Workers.PipelineTestScheduler},
          # Check certificate expiry every 4 hours
          {"0 */4 * * *", ReactiveProxy.Workers.CertificateExpiryChecker},
          # Warn before an API key expires (30/7-day thresholds). An expired key
@@ -911,9 +913,9 @@ if config_env() == :prod do
     socket_options: maybe_ipv6
 
   # ObanRepo for background jobs (keeps Oban queries out of app metrics).
-  # See config/dev.exs for why one connection is not enough: the six queue
+  # See config/dev.exs for why one connection is not enough: the seven queue
   # producers, Oban.Met, the Pruner and the crontab above all contend with the
-  # 21 job slots' completion transactions, and a checkout dropped at the
+  # 23 job slots' completion transactions, and a checkout dropped at the
   # default 50ms queue_target loses a cron tick outright.
   config :reactive_proxy, ReactiveProxy.ObanRepo,
     url: database_url,
