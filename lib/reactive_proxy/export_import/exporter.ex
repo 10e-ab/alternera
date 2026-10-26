@@ -103,9 +103,12 @@ defmodule ReactiveProxy.ExportImport.Exporter do
   an import into another tenant can find the pipeline or user it means
   (`Importer`). `names` maps pipeline ids to names and `users` proxy user
   ids to display names (an archive passes the tenant's, `pipeline_names/1`
-  and `proxy_user_names/1`); without them the names are read.
+  and `proxy_user_names/1`); without them the names are read. `opts`:
+  `:scope` (a `t:ReactiveProxy.DataMasker.scope/0`, default `:unmasked`),
+  which masks the recorded values of the pipeline's tests
+  (`Testing.PipelineTests.export_tests/3`).
   """
-  def export_pipeline(%{} = rule, names \\ nil, users \\ nil) do
+  def export_pipeline(%{} = rule, names \\ nil, users \\ nil, opts \\ []) do
     names = export_names(rule, names, users)
 
     %{
@@ -129,19 +132,20 @@ defmodule ReactiveProxy.ExportImport.Exporter do
       "labels" => export_map(rule.labels)
     }
     |> Map.merge(declarations(rule))
-    |> with_tests(rule)
+    |> with_tests(rule, Keyword.get(opts, :scope, :unmasked))
   end
 
   # The pipeline's tests (spec 067, format 7), only when it has any, so a
-  # pipeline without tests exports as before.
-  defp with_tests(exported, %{id: id, tenant_id: tenant_id}) when not is_nil(id) do
-    case PipelineTests.export_tests(id, tenant_id) do
+  # pipeline without tests exports as before. They hold recorded values, so
+  # they are masked under `scope` as a mock's export is.
+  defp with_tests(exported, %{id: id, tenant_id: tenant_id}, scope) when not is_nil(id) do
+    case PipelineTests.export_tests(id, tenant_id, scope) do
       [] -> exported
       tests -> Map.put(exported, "tests", tests)
     end
   end
 
-  defp with_tests(exported, _rule), do: exported
+  defp with_tests(exported, _rule, _scope), do: exported
 
   # What the pipeline declares (spec 059): its parameters, call and
   # wrapper ones, and the context it owns (spec 063).

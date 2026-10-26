@@ -263,6 +263,47 @@ defmodule ReactiveProxy.Testing.PipelineTestsTest do
     assert imported.expectations == saved.expectations
   end
 
+  test "an export masks a test's recorded values for a viewer who sees them masked", %{
+    admin: admin
+  } do
+    tenant = TestHelpers.create_tenant(%{mask_headers: ["x-api-key"]})
+    TestHelpers.create_membership(admin, tenant, "tenant_admin")
+    pipeline = add_pipeline(tenant, %{})
+
+    ex =
+      exchange(tenant, pipeline, %{request_headers: %{"x-api-key" => "k-123", "accept" => "*/*"}})
+
+    {:ok, _test} = save(ex, pipeline, admin, tenant)
+
+    [masked] = Exporter.export_pipeline(pipeline, nil, nil, scope: tenant.id)["tests"]
+    assert masked["masked"] == true
+    assert masked["input"]["headers"]["x-api-key"] == "**********"
+    assert [%{"request_headers" => %{"x-api-key" => "**********"}}] = masked["stubs"]
+
+    [plain] = Exporter.export_pipeline(pipeline)["tests"]
+    refute Map.has_key?(plain, "masked")
+    assert plain["input"]["headers"]["x-api-key"] == "k-123"
+  end
+
+  test "an import with a malformed test keeps the pipeline's tests", %{
+    tenant: tenant,
+    admin: admin
+  } do
+    pipeline = add_pipeline(tenant, %{})
+    {:ok, kept} = save(exchange(tenant, pipeline), pipeline, admin, tenant)
+
+    bad = [%{"name" => "bad", "input" => %{}, "stubs" => [%{"kind" => "nonsense"}]}]
+
+    ExUnit.CaptureLog.capture_log(fn ->
+      assert :ok = PipelineTests.import_tests(pipeline, bad, admin, tenant.id)
+    end)
+
+    assert {:ok, [%{id: id}]} =
+             PipelineTest.list_for_pipeline(pipeline.id, tenant: tenant.id, authorize?: false)
+
+    assert id == kept.id
+  end
+
   test "a test goes with its pipeline", %{tenant: tenant, admin: admin} do
     pipeline = add_pipeline(tenant, %{})
     {:ok, _test} = save(exchange(tenant, pipeline), pipeline, admin, tenant)

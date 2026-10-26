@@ -18,6 +18,7 @@ defmodule ReactiveProxy.Testing.PipelineTests do
 
   require Logger
 
+  alias ReactiveProxy.DataMasker
   alias ReactiveProxy.Pipelines.Pipeline
   alias ReactiveProxy.Pipelines.Preview
   alias ReactiveProxy.Pipelines.TestRun
@@ -295,12 +296,17 @@ defmodule ReactiveProxy.Testing.PipelineTests do
   input, stubs, expectations, ignore rules, seed. A binary body goes as
   base64 (`*_binary_body_base64`). Stored results and the capture id are
   not exported.
+
+  The recorded values (the input's URL, headers and body, each stub's
+  request and response) are redacted and masked under `scope` as the
+  viewer would see them (`DataMasker.shown_*`); a masked test says so
+  (`"masked" => true`).
   """
-  @spec export_tests(String.t(), String.t()) :: [map()]
-  def export_tests(pipeline_id, tenant_id) do
+  @spec export_tests(String.t(), String.t(), DataMasker.scope()) :: [map()]
+  def export_tests(pipeline_id, tenant_id, scope \\ :unmasked) do
     case PipelineTest.list_for_pipeline(pipeline_id, tenant: tenant_id, authorize?: false) do
       {:ok, tests} ->
-        Enum.map(tests, &exported_test/1)
+        Enum.map(tests, &exported_test(&1, tenant_id, scope))
 
       {:error, error} ->
         Logger.error(
@@ -311,21 +317,37 @@ defmodule ReactiveProxy.Testing.PipelineTests do
     end
   end
 
-  defp exported_test(test) do
+  defp exported_test(test, tenant_id, scope) do
     %{
       "name" => test.name,
       "labels" => test.labels,
       "enabled" => test.enabled,
-      "input" => test.input,
+      "input" => shown_input(test.input, tenant_id, scope),
       "expectations" => test.expectations,
       "ignored_diff_patterns" => test.ignored_diff_patterns,
       "store_seed" => test.store_seed,
-      "stubs" => Enum.map(test.stubs, &exported_stub(&1, test.pipeline_id))
+      "stubs" => Enum.map(test.stubs, &exported_stub(&1, test.pipeline_id, tenant_id, scope))
     }
+    |> then(&if(scope == :unmasked, do: &1, else: Map.put(&1, "masked", true)))
   end
 
-  defp exported_stub(stub, owner_id) do
+  defp shown_input(input, tenant_id, scope) do
+    input
+    |> Map.update("url", nil, &DataMasker.shown_url(&1, tenant_id, scope))
+    |> Map.update("headers", %{}, &DataMasker.shown_headers(&1, tenant_id, scope))
+    |> Map.update("body", nil, &DataMasker.shown_body(&1, tenant_id, scope))
+  end
+
+  defp exported_stub(stub, owner_id, tenant_id, scope) do
     stub
+    |> Map.merge(%{
+      url: DataMasker.shown_url(stub.url, tenant_id, scope),
+      request_headers: DataMasker.shown_headers(stub.request_headers, tenant_id, scope),
+      query_params: DataMasker.shown_query_params(stub.query_params, tenant_id, scope),
+      request_text_body: DataMasker.shown_body(stub.request_text_body, tenant_id, scope),
+      response_headers: DataMasker.shown_headers(stub.response_headers, tenant_id, scope),
+      response_text_body: DataMasker.shown_body(stub.response_text_body, tenant_id, scope)
+    })
     |> Map.take(@exported_stub_fields)
     |> Map.new(fn
       {:pipeline_id, id} when id == owner_id ->
@@ -353,19 +375,66 @@ defmodule ReactiveProxy.Testing.PipelineTests do
   def import_tests(pipeline, tests, actor, tenant_id) do
     opts = [actor: actor, tenant: tenant_id]
 
+    # The document's tests first: the ones the pipeline had are removed
+    # only once all of those are in, so a document that cannot be read
+    # loses nothing.
     case PipelineTest.list_for_pipeline(pipeline.id, opts) do
       {:ok, existing} ->
-        Enum.each(existing, &PipelineTest.destroy(&1, opts))
+        imported = Enum.count(tests, &(import_test(&1, pipeline, opts) == :ok))
+
+        if imported == length(tests),
+          do: Enum.each(existing, &destroy_test(&1, opts)),
+          else:
+            Logger.error(
+              "Import: #{length(tests) - imported} of #{length(tests)} tests of pipeline " <>
+                "#{pipeline.id} were not imported; its #{length(existing)} earlier tests are kept"
+            )
 
       {:error, error} ->
         Logger.error("Import: could not read the tests of #{pipeline.id}: #{inspect(error)}")
     end
 
-    Enum.each(tests, &import_test(&1, pipeline, opts))
+    :ok
+  end
+
+  defp destroy_test(test, opts) do
+    case PipelineTest.destroy(test, opts) do
+      :ok ->
+        :ok
+
+      {:error, error} ->
+        Logger.error("Import: could not remove test #{test.id}: #{inspect(error)}")
+    end
   end
 
   defp import_test(data, pipeline, opts) do
-    attrs = %{
+    data
+    |> import_attrs(pipeline)
+    |> PipelineTest.create(opts)
+    |> case do
+      {:ok, _test} ->
+        :ok
+
+      {:error, error} ->
+        Logger.error(
+          "Import: test #{inspect(data["name"])} of pipeline #{pipeline.id} was not imported: " <>
+            inspect(error)
+        )
+
+        :error
+    end
+  rescue
+    error ->
+      Logger.error(
+        "Import: test #{inspect(Map.get(data, "name"))} of pipeline #{pipeline.id} is malformed: " <>
+          Exception.message(error)
+      )
+
+      :error
+  end
+
+  defp import_attrs(data, pipeline) do
+    %{
       pipeline_id: pipeline.id,
       name: data["name"] || "Imported test",
       labels: data["labels"] || %{},
@@ -377,17 +446,6 @@ defmodule ReactiveProxy.Testing.PipelineTests do
       input_digest: data["input"] && PipelineTestFromExchange.digest(data["input"]),
       stubs: Enum.map(data["stubs"] || [], &imported_stub(&1, pipeline.id))
     }
-
-    case PipelineTest.create(attrs, opts) do
-      {:ok, _test} ->
-        :ok
-
-      {:error, error} ->
-        Logger.error(
-          "Import: test #{inspect(data["name"])} of pipeline #{pipeline.id} was not imported: " <>
-            inspect(error)
-        )
-    end
   end
 
   defp imported_stub(data, owner_id) do
@@ -399,9 +457,8 @@ defmodule ReactiveProxy.Testing.PipelineTests do
         {:ok, :pipeline_id} ->
           [{:pipeline_id, if(value == "owner", do: owner_id, else: value)}]
 
-        {:ok, field}
-        when field in [:kind, :request_storage_type, :response_storage_type] and is_binary(value) ->
-          [{field, String.to_existing_atom(value)}]
+        {:ok, field} when field in [:kind, :request_storage_type, :response_storage_type] ->
+          [{field, known_atom(value)}]
 
         {:ok, field} ->
           [{field, value}]
@@ -414,6 +471,16 @@ defmodule ReactiveProxy.Testing.PipelineTests do
     |> put_decoded(:request_binary_body, data["request_binary_body_base64"])
     |> put_decoded(:response_binary_body, data["response_binary_body_base64"])
   end
+
+  # The values these fields take, named: a document's other strings stay
+  # strings, which the resource then refuses.
+  @known_atoms Map.new(
+                 ~w(upstream call inline_text inline_binary file none)a,
+                 &{to_string(&1), &1}
+               )
+
+  defp known_atom(value) when is_atom(value), do: value
+  defp known_atom(value), do: Map.get(@known_atoms, value, value)
 
   defp put_decoded(map, _key, nil), do: map
 
