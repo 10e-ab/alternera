@@ -443,6 +443,24 @@ defmodule ReactiveProxy.Pipelines.TestRunTest do
     refute log =~ "failed in"
   end
 
+  test "a run stopped at its cap is an error, and its private store is dropped", %{tenant: t} do
+    result =
+      TestRun.run(test_case(), [pipeline("endpoint", %{before: [counter()]})],
+        tenant_id: t,
+        timeout_ms: 0
+      )
+
+    assert %{outcome: :error, detail: %{reason: :timeout}} = result
+
+    scopes =
+      for {{tenant, _ref}, _, _, _, _, _, _, _} <-
+            :ets.tab2list(ReactiveProxy.Pipelines.Store.Table.stats()),
+          is_binary(tenant) and String.starts_with?(tenant, t <> "#run-"),
+          do: tenant
+
+    assert scopes == []
+  end
+
   test "the same test gives the same result every time (FR-030)", %{tenant: t} do
     pipelines = [
       pipeline("endpoint", %{before: [counter()], after: [set_header("tag", "X-Part", "1")]})

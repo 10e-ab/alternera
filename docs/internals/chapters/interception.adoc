@@ -2340,14 +2340,19 @@ The body phases are held, refused or left unheld as `BodyRewrite` decides
 * the client's answer;
 * the pipeline that answered or forwarded;
 * the store writes, the scope against the seed, each with its lifetime
-  as written (`Store.lifetime_ms/3`);
+  as written (`Store.lifetime_ms/3`). At most 1000 entries per store
+  are listed; `store_writes_cut` names a store past that, and a warning
+  is logged;
 * the calls the Request steps' dry runs describe.
 
 The outcome is one of these:
 
 * `:disabled` for a disabled owner, which does not run;
-* `:error` for a missing stub, a crash or a timeout (30 s by default, in
-  a task that is killed at the cap);
+* `:error` for a missing stub, a crash or a timeout (30 s by default).
+  The run is an unlinked task (`Task.Supervisor.async_nolink`), killed at
+  the cap, so an exception, a throw or an exit in it is its error result,
+  never its caller's. `run/3` drops the private store itself afterwards,
+  whether the run ended or was killed;
 * `:stopped_matching` when the owner is not among the applied pipelines,
   naming the host pattern or the first condition that fails;
 * `:answered_by_another` when another pipeline's answer came before the

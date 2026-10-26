@@ -92,7 +92,15 @@ defmodule ReactiveProxy.Pipelines.TestRun do
 
         owner ->
           test = Map.put(test, :owner, owner)
-          guarded(fn -> run_enabled(test, pipelines, opts) end, timeout_ms)
+          scoped = Scope.new(Keyword.fetch!(opts, :tenant_id))
+
+          # The private store is dropped here, after the run ended or was
+          # stopped at its cap: a killed run has no `after` of its own.
+          try do
+            guarded(fn -> run_enabled(test, pipelines, scoped, opts) end, timeout_ms)
+          after
+            Store.drop_tenant(scoped)
+          end
       end
 
     result
@@ -102,12 +110,15 @@ defmodule ReactiveProxy.Pipelines.TestRun do
     |> WireSecrets.unstamp_term()
   end
 
-  # A run never outlives its cap, nor takes its caller down with it.
+  # A run never outlives its cap, nor takes its caller down with it: it
+  # runs unlinked, and an exception, a throw or an exit in it is its
+  # error result.
   defp guarded(fun, timeout_ms) do
-    task = Task.async(fn -> safe(fun) end)
+    task = Task.Supervisor.async_nolink(ReactiveProxy.TaskSupervisor, fn -> safe(fun) end)
 
     case Task.yield(task, timeout_ms) || Task.shutdown(task, :brutal_kill) do
       {:ok, result} -> result
+      {:exit, reason} -> error(%{reason: :crash, message: "the run exited: #{inspect(reason)}"})
       nil -> error(%{reason: :timeout, limit_ms: timeout_ms})
     end
   end
@@ -121,28 +132,27 @@ defmodule ReactiveProxy.Pipelines.TestRun do
       )
 
       error(%{reason: :crash, message: Exception.message(exception)})
+  catch
+    kind, reason ->
+      Logger.debug("Pipeline test run stopped: #{inspect(kind)} #{inspect(reason)}")
+      error(%{reason: :crash, message: "the run #{kind}: #{inspect(reason)}"})
   end
 
-  defp run_enabled(test, pipelines, opts) do
+  defp run_enabled(test, pipelines, scoped, opts) do
     tenant_id = Keyword.fetch!(opts, :tenant_id)
-    scoped = Scope.new(tenant_id)
 
-    try do
-      with :ok <- seed(scoped, Map.get(test, :seed) || []),
-           {:ok, outputs} <- call_outputs(Map.get(test, :calls) || [], pipelines, tenant_id) do
-        enabled = Enum.filter(pipelines, &(Map.get(&1, :enabled) != false))
-        request = request(test.input, tenant_id, scoped, outputs, enabled)
-        {request, applied} = Evaluator.run_cascade(request, tenant_id, enabled)
+    with :ok <- seed(scoped, Map.get(test, :seed) || []),
+         {:ok, outputs} <- call_outputs(Map.get(test, :calls) || [], pipelines, tenant_id) do
+      enabled = Enum.filter(pipelines, &(Map.get(&1, :enabled) != false))
+      request = request(test.input, tenant_id, scoped, outputs, enabled)
+      {request, applied} = Evaluator.run_cascade(request, tenant_id, enabled)
 
-        test
-        |> through(request, applied, body_options(tenant_id, opts))
-        |> with_store_writes(scoped, Map.get(test, :seed) || [])
-        |> judged(test, applied)
-      else
-        {:error, detail} -> error(detail)
-      end
-    after
-      Store.drop_tenant(scoped)
+      test
+      |> through(request, applied, body_options(tenant_id, opts))
+      |> with_store_writes(scoped, Map.get(test, :seed) || [])
+      |> judged(test, applied)
+    else
+      {:error, detail} -> error(detail)
     end
   end
 
@@ -462,12 +472,25 @@ defmodule ReactiveProxy.Pipelines.TestRun do
   defp with_store_writes(run, scoped, seed) do
     seeded = Map.new(seed, &{{&1.store, &1.key}, &1.value})
 
-    final =
+    listed =
       for %{ref: {:named, store}} <- Store.list_stores(scoped),
-          {:ok, entries, _meta} <- [Store.entries(scoped, {:named, store}, limit: 1000)],
+          {:ok, entries, meta} <- [Store.entries(scoped, {:named, store}, limit: 1000)],
+          do: {store, entries, meta.truncated}
+
+    final =
+      for {store, entries, _truncated} <- listed,
           entry <- entries,
           into: %{},
           do: {{store, entry.key}, entry.value}
+
+    cut = for {store, _entries, true} <- listed, do: store
+
+    if cut != [],
+      do:
+        Logger.warning(
+          "Pipeline test run: more than 1000 entries in store(s) #{Enum.join(cut, ", ")}; " <>
+            "the store writes list only the first 1000 of each"
+        )
 
     written =
       for {{store, key} = id, value} <- final, Map.get(seeded, id, :absent) != value do
@@ -486,7 +509,9 @@ defmodule ReactiveProxy.Pipelines.TestRun do
         %{op: :delete, store: store, key: key, value: nil, ttl_ms: nil, deleted: true}
       end
 
-    Map.put(run, :store_writes, Enum.sort_by(written ++ deleted, &{&1.store, &1.key}))
+    run
+    |> Map.put(:store_writes, Enum.sort_by(written ++ deleted, &{&1.store, &1.key}))
+    |> Map.put(:store_writes_cut, cut)
   end
 
   defp lifetime(scoped, store, key) do
@@ -621,6 +646,8 @@ defmodule ReactiveProxy.Pipelines.TestRun do
       response: Map.get(run, :response),
       answered_by: answered_by(stop, applied, Map.get(run, :forwarded)),
       store_writes: Map.get(run, :store_writes, []),
+      # The stores whose writes went past what a run lists (1000 each).
+      store_writes_cut: Map.get(run, :store_writes_cut, []),
       calls: calls(applied),
       steps: Enum.flat_map(applied, &(Map.get(&1, :step_outcomes) || []))
     }
