@@ -303,7 +303,9 @@ defmodule ReactiveProxy.Testing.PipelineTests do
   request and response, the values the expectations check, the seed's
   text values) are redacted and masked under `scope` as the viewer would
   see them (`DataMasker.shown_*`); a masked test says so (`"masked" =>
-  true`). Importing a masked export brings the mask token in as the value:
+  true`). A binary body is not text a mask applies to and passes as
+  stored, as a mock's export treats it (`Exporter`). Importing a masked
+  export brings the mask token in as the value:
   such a test checks for `**********`, and its owner replaces those values
   or re-saves it.
   """
@@ -427,7 +429,9 @@ defmodule ReactiveProxy.Testing.PipelineTests do
   Replaces `pipeline`'s tests with `tests` from an import document. A stub
   of the owner's own calls is re-pointed at the imported pipeline; a
   callee's keeps its id. All or nothing: when a test cannot be imported
-  (logged), none are, and the pipeline keeps the tests it had.
+  (logged), none are, and the pipeline keeps the tests it had. The
+  document's list replaces the pipeline's: an empty `tests` list removes
+  them (a document without the key leaves them alone, `Importer`).
   """
   @spec import_tests(map(), [map()], term(), String.t()) :: :ok
   def import_tests(pipeline, tests, actor, tenant_id) do
@@ -554,8 +558,12 @@ defmodule ReactiveProxy.Testing.PipelineTests do
 
   defp put_decoded(map, key, encoded) do
     case Base.decode64(encoded) do
-      {:ok, body} -> Map.put(map, key, body)
-      :error -> map
+      {:ok, body} ->
+        Map.put(map, key, body)
+
+      :error ->
+        Logger.warning("Import: a stub's #{key} is not valid base64 and was left out")
+        map
     end
   end
 end
