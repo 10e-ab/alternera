@@ -70,6 +70,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
   alias ReactiveProxyWeb.Live.Shared.ViewerModalParam
   alias ReactiveProxyWeb.Periods
   alias ReactiveProxyWeb.PipelinesLive.ExecutionsTab
+  alias ReactiveProxyWeb.PipelinesLive.TestReview
   alias ReactiveProxyWeb.PipelinesLive.TestSchedule
   alias ReactiveProxyWeb.PipelinesLive.TestStatus
   alias ReactiveProxyWeb.PipelineWriteAccess
@@ -1234,6 +1235,25 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
     end
   end
 
+  # The failure review of pipeline tests (spec 067 S5, FR-035): every
+  # pipeline's, a tree node's (the page's label filters and the node's
+  # pairs, as its Run tests takes them) or, from the editor's Tests panel,
+  # one pipeline's. `TestReview` reads the queue and checks the role again.
+  def handle_event("review_pipeline_test_failures", _params, socket),
+    do: {:noreply, open_test_review(socket, :all, "review_pipeline_test_failures")}
+
+  def handle_event("node_review_test_failures", %{"path" => path}, socket) do
+    case TestStatus.node_pairs(socket.assigns.labels_tree, path) do
+      nil ->
+        Logger.warning("[PipelinesLive] node_review_test_failures: no tree group at #{path}")
+        {:noreply, notify_error(socket, "That group is no longer in the tree")}
+
+      pairs ->
+        scope = {:labels, Enum.sort(socket.assigns.label_filters) ++ pairs}
+        {:noreply, open_test_review(socket, scope, "node_review_test_failures")}
+    end
+  end
+
   # A tree node's test schedule (spec 067 S8, FR-034): set, edited or
   # removed in a modal by whoever may write tests. The node is kept by its
   # pairs, not its path: a path is the group's position in the tree, which
@@ -1979,6 +1999,23 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
         notify_success(socket, "#{past} #{total} pipelines")
       end
 
+    {:noreply, socket}
+  end
+
+  # The editor's Tests panel asks for the review of its pipeline's failures.
+  def handle_info({:pipeline_test_review, scope}, socket),
+    do: {:noreply, open_test_review(socket, scope, "pipeline_test_review")}
+
+  # The pipeline test review's shared session (`Review.Session`, joined
+  # with this process) and verdicts (`"tenant:<id>:tests"`, followed while
+  # the review is open), for `TestReview`.
+  def handle_info({:review, tenant_id, message}, socket) when is_binary(tenant_id) do
+    TestReview.review_message(message)
+    {:noreply, socket}
+  end
+
+  def handle_info({:review_decided, event}, socket) do
+    TestReview.review_decided(event)
     {:noreply, socket}
   end
 
@@ -2896,6 +2933,19 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
       aria_label={"Schedule the tests of the pipelines in group #{@node.group.key}: #{@node.group.value}"}
       title="Schedule tests…"
       class="text-sky-600 hover:text-sky-800 dark:text-sky-400 dark:hover:text-sky-300"
+    />
+    <.group_action_button
+      :if={@ctx[:can_write_tests?] and @node.tests_failing > 0}
+      event="node_review_test_failures"
+      path={@node.group.path}
+      icon="hero-clipboard-document-check"
+      running={false}
+      disabled={false}
+      dimmed={false}
+      id={"pipelines-tree-node-review-#{@node.group.path}"}
+      aria_label={"Review the failing tests of the pipelines in group #{@node.group.key}: #{@node.group.value}"}
+      title="Review failures"
+      class="text-orange-600 hover:text-orange-800 dark:text-orange-400 dark:hover:text-orange-300"
     />
     """
   end
@@ -4367,9 +4417,20 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
     assign(socket, :node_schedules, TestSchedule.by_labels(tenant_id, user))
   end
 
+  defp open_test_review(socket, scope, event) do
+    case test_write(socket, event, "review test failures") do
+      :granted ->
+        TestReview.open(scope)
+        socket
+
+      {:refused, message} ->
+        notify_error(socket, message)
+    end
+  end
+
   # The test-writing role, read again for every event (as
   # `with_pipeline_write/4` does for pipelines).
-  defp test_write(socket, event) do
+  defp test_write(socket, event, action \\ "change test schedules") do
     %{current_user: user, tenant_id: tenant_id} = socket.assigns
 
     case TestWriteAccess.check(user, tenant_id) do
@@ -4378,7 +4439,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
 
       access ->
         TestWriteAccess.log_refusal("PipelinesLive #{event}", user, tenant_id, access)
-        {:refused, TestWriteAccess.refusal_message(access, "change test schedules")}
+        {:refused, TestWriteAccess.refusal_message(access, action)}
     end
   end
 

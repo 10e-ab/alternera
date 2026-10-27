@@ -50,6 +50,11 @@ defmodule ReactiveProxyWeb.PipelinesLive.TestsPanel do
   Tests toggle in the editor's heading carries a badge: the passing count,
   the failing count, or running.
 
+  **Review failures** (spec 067 S5), in the heading while a test's latest
+  stored run failed and only for a member who may write tests, asks the
+  Pipelines page (`{:pipeline_test_review, {:pipeline, id}}`) to open
+  `PipelinesLive.TestReview` on this pipeline's failing tests.
+
   The editor delegates `events/0` here (`handle_event/3`) and the
   `:tests` async result (`handle_async/3`). The panel's events are let
   through in a read-only editor: running reads only, and saving, accepting
@@ -89,7 +94,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.TestsPanel do
   @events ~w(toggle_tests tests_run_all tests_run tests_accept tests_delete save_pipeline_test
     tests_run_saved tests_toggle_history tests_show_version tests_toggle_auto
     tests_schedule_edit tests_schedule_change tests_schedule_save tests_schedule_toggle
-    tests_schedule_cancel tests_schedule_remove)
+    tests_schedule_cancel tests_schedule_remove tests_review)
 
   @doc "The editor events this panel handles."
   def events, do: @events
@@ -178,6 +183,24 @@ defmodule ReactiveProxyWeb.PipelinesLive.TestsPanel do
              actor: user
            )
          end)}
+    end
+  end
+
+  # Review failures (spec 067 S5): the failure review of this pipeline's
+  # tests whose latest stored run failed, opened by the Pipelines page
+  # (`TestReview`), which hosts the editor. Needs the test-writing role.
+  def handle_event("tests_review", _params, socket) do
+    case {access(socket, "tests_review", "review test failures"), socket.assigns.pipeline.id} do
+      {:granted, nil} ->
+        Logger.warning("PipelinesLive.TestsPanel: tests_review on an unsaved pipeline")
+        {:noreply, socket}
+
+      {:granted, id} ->
+        send(self(), {:pipeline_test_review, {:pipeline, id}})
+        {:noreply, socket}
+
+      {{:refused, message}, _id} ->
+        {:noreply, NotificationHelpers.notify_error(socket, message)}
     end
   end
 
@@ -911,6 +934,17 @@ defmodule ReactiveProxyWeb.PipelinesLive.TestsPanel do
             <.icon name="hero-arrow-path" class="w-3.5 h-3.5 mr-1 animate-spin" /> Running…
           </span>
           <button
+            :if={@can_write and stored_failing(@saved) > 0}
+            type="button"
+            id="pipeline-tests-review"
+            phx-click="tests_review"
+            phx-target={@target}
+            title="Review the tests whose latest stored run failed, one by one"
+            class="rp-btn rp-btn-outline rp-btn-xs"
+          >
+            <.icon name="hero-clipboard-document-check" class="w-3.5 h-3.5 mr-1" /> Review failures
+          </button>
+          <button
             type="button"
             id={@dom_prefix <> "pipeline-tests-run-saved"}
             phx-click="tests_run_saved"
@@ -1253,6 +1287,12 @@ defmodule ReactiveProxyWeb.PipelinesLive.TestsPanel do
 
   # "Saved: 3 passing · Draft: 1 failing" (FR-040), over the enabled
   # tests; nil before the tests are read or when there are none.
+  @failing_outcomes [:failed, :stopped_matching, :answered_by_another, :error]
+
+  # The tests whose latest stored run failed, as the review's queue counts them.
+  defp stored_failing(saved),
+    do: Enum.count(saved, fn {_id, result} -> result[:outcome] in @failing_outcomes end)
+
   defp summary_line(tests, saved, results) when is_list(tests) and tests != [] do
     ids = for test <- tests, test.enabled != false, do: test.id
 

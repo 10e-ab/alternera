@@ -14,7 +14,8 @@ defmodule ReactiveProxy.Review.Session do
 
   Each person keeps their own queue (its scope and order are the page's);
   the session is the layer over the items. An item is
-  `"candidate:<id>"` (a pending update candidate) or `"failure:<test_id>"`.
+  `"candidate:<id>"` (a pending update candidate), `"failure:<test_id>"`
+  or `"pipeline_failure:<pipeline_test_id>"`.
 
   ## Clients
 
@@ -169,11 +170,17 @@ defmodule ReactiveProxy.Review.Session do
 
   defp call(session, message), do: GenServer.call(session, message, @call_timeout)
 
-  @doc "Whether `item` names a review item: `candidate:<uuid>` or `failure:<uuid>`."
+  @doc """
+  Whether `item` names a review item: `candidate:<uuid>`, `failure:<uuid>`
+  or `pipeline_failure:<uuid>` (a failing pipeline test, spec 067).
+  """
   def item?(item) when is_binary(item) do
     case String.split(item, ":", parts: 2) do
-      [type, id] when type in ["candidate", "failure"] -> match?({:ok, _}, Ecto.UUID.cast(id))
-      _ -> false
+      [type, id] when type in ["candidate", "failure", "pipeline_failure"] ->
+        match?({:ok, _}, Ecto.UUID.cast(id))
+
+      _ ->
+        false
     end
   end
 

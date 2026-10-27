@@ -101,12 +101,35 @@ defmodule ReactiveProxy.Testing.PipelineTest do
       primary? true
       accept @editable
       require_atomic? false
+
+      argument :expected_updated_at, :utc_datetime_usec do
+        allow_nil? true
+
+        description "The test's updated_at as you last read it; the update is refused if the test changed since."
+      end
+
+      validate ReactiveProxy.Testing.Validations.ExpectedUpdatedAt
+
+      change {ReactiveProxy.Editing.RecheckUpdatedAt,
+              validation: ReactiveProxy.Testing.Validations.ExpectedUpdatedAt}
     end
 
     update :accept_result do
       description "Accept new result: the run's snapshot becomes the expectations"
       accept []
       argument :expectations, :map, allow_nil?: false
+
+      argument :expected_updated_at, :utc_datetime_usec do
+        allow_nil? true
+
+        description "The test's updated_at as you last read it; the update is refused if the test changed since."
+      end
+
+      validate ReactiveProxy.Testing.Validations.ExpectedUpdatedAt
+
+      change {ReactiveProxy.Editing.RecheckUpdatedAt,
+              validation: ReactiveProxy.Testing.Validations.ExpectedUpdatedAt}
+
       change set_attribute(:expectations, arg(:expectations))
       change set_attribute(:last_snapshot_at, &DateTime.utc_now/0)
       require_atomic? false

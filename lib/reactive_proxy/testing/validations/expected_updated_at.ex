@@ -1,6 +1,7 @@
 defmodule ReactiveProxy.Testing.Validations.ExpectedUpdatedAt do
   @moduledoc """
-  The stale-write guard of `Test`'s `:update`: when the caller names the
+  The stale-write guard of `Test`'s `:update`, and of `PipelineTest`'s
+  `:update` and `:accept_result` (spec 067): when the caller names the
   `updated_at` it last read (`expected_updated_at`) and the stored one has
   moved, the write is refused with a `StaleTest` error on
   `expected_updated_at` carrying the current `updated_at` (ISO 8601) and `by`, the display name
@@ -22,7 +23,6 @@ defmodule ReactiveProxy.Testing.Validations.ExpectedUpdatedAt do
   require Logger
 
   alias ReactiveProxy.Testing.Errors.StaleTest
-  alias ReactiveProxy.Testing.Test
 
   @impl true
   def validate(changeset, _opts, _context) do
@@ -43,7 +43,7 @@ defmodule ReactiveProxy.Testing.Validations.ExpectedUpdatedAt do
   def stale_error(changeset, %DateTime{} = current_updated_at) do
     StaleTest.exception(
       updated_at: DateTime.to_iso8601(current_updated_at),
-      by: last_editor(changeset.data.id, changeset.tenant)
+      by: last_editor(changeset.resource, changeset.data.id, changeset.tenant)
     )
   end
 
@@ -52,9 +52,10 @@ defmodule ReactiveProxy.Testing.Validations.ExpectedUpdatedAt do
     [message: "the test changed after it was read", vars: []]
   end
 
-  defp last_editor(test_id, tenant) do
+  # The resource's paper-trail versions: `Test.Version`, `PipelineTest.Version`.
+  defp last_editor(resource, test_id, tenant) do
     query =
-      Test.Version
+      Module.concat(resource, Version)
       |> Ash.Query.filter(version_source_id == ^test_id)
       |> Ash.Query.sort(version_inserted_at: :desc, id: :desc)
       |> Ash.Query.limit(1)

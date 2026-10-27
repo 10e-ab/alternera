@@ -2464,6 +2464,34 @@ runs `Workers.PipelineTestScheduler` on the `pipeline_tests` queue
 The worker does nothing without `scheduled_pipeline_tests`. Setting a
 schedule and every manual run stay free.
 
+*The failure review.* `PipelineTests.failing_tests/2` is the queue of a
+scope: the enabled tests whose latest stored result is `:failed`,
+`:stopped_matching`, `:answered_by_another` or `:error`.
+`PipelinesLive.TestReview` walks it in the shared `Review.Session`, whose
+items include `"pipeline_failure:<test_id>"`, with the presence chips of
+`EditingPresence.header/1`. A stored result is JSON and cannot be
+accepted, so each item is run again on the saved pipelines when it opens,
+and the verdicts are taken on that run:
+
+* `Testing.Review.accept_pipeline_result/3` writes `Compare.snapshot/1` of
+  the run through `PipelineTest`'s `:accept_result`;
+* `Testing.Review.ignore_pipeline_field/4` adds what
+  `PipelineTests.ignorable/2` offers for one failing expectation: a header
+  name to the test's `ignored_diff_patterns["headers"]["ignored"]`, which
+  `PipelineTests.test_input/2` drops from the expectations before a run,
+  or a body path (`IgnoreFields.suggest/2`) to the test's body rules or,
+  tenant-wide, to the tenant's `assertion_ignored_field_patterns`, which
+  mocks read too. A header cannot be ignored tenant-wide.
+
+Both write with `expected_updated_at`, the `updated_at` of the test the
+reviewer read (`Testing.Validations.ExpectedUpdatedAt` reads the
+resource's own version table for who wrote since), so a test that moved
+answers `{:error, {:stale, by}}`. Both broadcast `{:review_decided, …}`
+with the item on `"tenant:<id>:tests"`, then run and store the owner's
+tests with `run_scope/3`, so the badges follow the verdict. A tenant-wide
+path refreshes `SettingsCache` synchronously first, since the runs read
+the tenant's paths from it.
+
 An export (format 7) carries a pipeline's tests under `tests`, with a
 binary body as base64 and the owner's own call stubs pointed at
 `"owner"`. Every recorded value in them (the input, the stubs, the values

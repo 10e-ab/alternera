@@ -22,7 +22,7 @@ defmodule ReactiveProxy.Pipelines.TestRun.Compare do
 
   @doc """
   `{:passed, results}` or `{:failed, results, failed}`, where `failed`
-  lists each failing assertion: `%{type, expected, actual, reason}`.
+  lists each failing assertion: `%{id, type, expected, actual, reason}`.
   `ignore` is a list of body path patterns (`IgnoreFields.apply_global/2`).
   """
   @spec compare(map(), map(), [map() | String.t()] | nil) ::
@@ -79,6 +79,7 @@ defmodule ReactiveProxy.Pipelines.TestRun.Compare do
     own =
       for %{passed: false, type: :assertion} = assertion <- Map.get(group, :assertions, []) do
         %{
+          id: Map.get(assertion, :assertion_id),
           type: assertion.assertion_type,
           expected: Map.get(assertion, :expected),
           actual: Map.get(assertion, :actual),

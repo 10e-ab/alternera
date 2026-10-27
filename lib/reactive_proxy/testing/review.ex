@@ -23,26 +23,42 @@ defmodule ReactiveProxy.Testing.Review do
       `updated_at`, retrying from a new read when somebody wrote in between.
 
   Every successful write calls `notify/2`.
+
+  ## Pipeline tests (spec 067)
+
+  `accept_pipeline_result/3` and `ignore_pipeline_field/4` are the failure
+  review's verdicts on a `PipelineTest`. There is no execution to accept
+  from: the reviewer is shown a run on the saved pipelines, and its result
+  is what is accepted. Both write with the `expected_updated_at` of the test
+  the reviewer looked at, broadcast `"pipeline_failure:<id>"`, and then run
+  and store the owner's tests, so the Pipelines page's badges follow.
   """
 
   require Logger
   require Ash.Query
 
   alias Ash.Resource.Info, as: ResourceInfo
+  alias ReactiveProxy.Accounts.Tenant
   alias ReactiveProxy.Changes.Meta
   alias ReactiveProxy.Licensing
+  alias ReactiveProxy.Pipelines.TestRun.Compare
   alias ReactiveProxy.Proxy.HttpExchange
   alias ReactiveProxy.Proxy.TrafficQuery
+  alias ReactiveProxy.SettingsCache
+  alias ReactiveProxy.Testing.Assertions.IgnoreFields
   alias ReactiveProxy.Testing.CandidateSweeper
   alias ReactiveProxy.Testing.DismissedChanges
   alias ReactiveProxy.Testing.Errors.StaleTest
   alias ReactiveProxy.Testing.IgnoreRuleMatcher
+  alias ReactiveProxy.Testing.PipelineTest
+  alias ReactiveProxy.Testing.PipelineTests
   alias ReactiveProxy.Testing.Review.Assertions
   alias ReactiveProxy.Testing.Test
   alias ReactiveProxy.Testing.TestExecution
   alias ReactiveProxy.Testing.TestUpdateCandidate
 
   @max_attempts 3
+  @reviewed "Ignored from pipeline test review"
   @drift_comparisons ["body_drift", "status_only"]
 
   @type opts :: keyword()
@@ -1097,4 +1113,160 @@ defmodule ReactiveProxy.Testing.Review do
   end
 
   defp text_content_type?(_), do: false
+
+  # ---------------------------------------------------------------------------
+  # Pipeline tests (spec 067)
+  # ---------------------------------------------------------------------------
+
+  @doc """
+  Accept new result: `result`'s snapshot (a `TestRun` result of `base`, the
+  test as the reviewer read it) becomes the test's expectations. A test
+  that moved since answers `{:error, {:stale, by}}`. Returns `{:ok, test}`.
+  """
+  @spec accept_pipeline_result(PipelineTest.t(), map(), opts()) ::
+          {:ok, PipelineTest.t()} | {:error, term()}
+  def accept_pipeline_result(%PipelineTest{} = base, %{observed: %{} = observed}, opts) do
+    base
+    |> PipelineTest.accept_result(
+      Compare.snapshot(observed),
+      %{expected_updated_at: base.updated_at},
+      ash_opts(opts)
+    )
+    |> pipeline_written(base, :accepted_result, opts)
+  end
+
+  def accept_pipeline_result(%PipelineTest{} = base, _result, _opts) do
+    Logger.warning("[Testing.Review] Pipeline test #{base.id}: the result observed nothing")
+    {:error, :nothing_observed}
+  end
+
+  @doc """
+  Ignore this field on a pipeline test. `field` is what
+  `PipelineTests.ignorable/2` offers: `{:header, type, name}` or
+  `{:body, type, path}`. `scope` is `:test` (the test's ignore rules) or
+  `:tenant` (a body path in the tenant's assertion ignore list, left out of
+  every test's body comparison, mocks' too). Returns `{:ok, test}`.
+  """
+  @spec ignore_pipeline_field(PipelineTest.t(), tuple(), :test | :tenant, opts()) ::
+          {:ok, PipelineTest.t()} | {:error, term()}
+  def ignore_pipeline_field(%PipelineTest{} = base, {:header, _type, name}, :test, opts) do
+    rules =
+      IgnoreRuleMatcher.add_ignore_rule(base, "headers", %{"name" => name, "reason" => @reviewed})
+
+    write_pipeline_rules(base, rules, opts)
+  end
+
+  def ignore_pipeline_field(%PipelineTest{} = base, {:body, _type, path}, :test, opts) do
+    rules =
+      IgnoreRuleMatcher.add_ignore_rule(base, "body", %{"path" => path, "reason" => @reviewed})
+
+    write_pipeline_rules(base, rules, opts)
+  end
+
+  def ignore_pipeline_field(%PipelineTest{} = base, {:body, _type, path}, :tenant, opts) do
+    with :ok <- add_tenant_ignore_path(path, opts) do
+      pipeline_written({:ok, base}, base, :ignored_field, opts)
+    end
+  end
+
+  def ignore_pipeline_field(%PipelineTest{} = base, field, scope, _opts) do
+    Logger.warning(
+      "[Testing.Review] Pipeline test #{base.id}: cannot ignore #{inspect(field)} for #{scope}"
+    )
+
+    {:error, :not_ignorable}
+  end
+
+  defp write_pipeline_rules(base, rules, opts) do
+    base
+    |> PipelineTest.update(
+      %{ignored_diff_patterns: rules, expected_updated_at: base.updated_at},
+      ash_opts(opts)
+    )
+    |> pipeline_written(base, :ignored_field, opts)
+  end
+
+  defp add_tenant_ignore_path(path, opts) do
+    with {:ok, tenant} <- Ash.get(Tenant, tenant(opts), ash_opts(opts)),
+         existing =
+           IgnoreFields.paths(tenant.assertion_ignored_field_patterns || []),
+         merged =
+           Enum.map(
+             Enum.uniq(existing ++ [path]),
+             &%{"path" => &1, "reason" => @reviewed}
+           ),
+         {:ok, _tenant} <-
+           tenant
+           |> Ash.Changeset.for_update(:update_testing, %{
+             assertion_ignored_field_patterns: merged
+           })
+           |> Ash.update(ash_opts(opts)) do
+      # The runs read the tenant's paths from the settings cache; the rerun
+      # that follows must see this one.
+      case SettingsCache.refresh_sync() do
+        :ok ->
+          :ok
+
+        {:error, reason} ->
+          Logger.warning("[Testing.Review] Settings refresh: #{inspect(reason)}")
+      end
+
+      :ok
+    else
+      {:error, error} = failed ->
+        Logger.error(
+          "[Testing.Review] Could not add tenant ignore path #{path}: #{inspect(error)}"
+        )
+
+        failed
+    end
+  end
+
+  defp pipeline_written({:ok, test}, base, verdict, opts) do
+    notify(tenant(opts), %{
+      test_id: to_string(base.id),
+      item: "pipeline_failure:#{base.id}",
+      verdict: verdict,
+      by: actor_name(opts[:actor]),
+      at: DateTime.utc_now()
+    })
+
+    rerun_owner(base, opts)
+    {:ok, test}
+  end
+
+  defp pipeline_written({:error, error}, base, _verdict, _opts) do
+    case stale_test_error(error) do
+      %StaleTest{by: by} ->
+        Logger.warning(
+          "[Testing.Review] Pipeline test #{base.id} changed (by #{by}) after it was read, " <>
+            "write refused"
+        )
+
+        {:error, {:stale, by}}
+
+      nil ->
+        Logger.error(
+          "[Testing.Review] Failed to write pipeline test #{base.id}: #{inspect(error)}"
+        )
+
+        {:error, error}
+    end
+  end
+
+  # A stored run of the owner's tests, so the badges show the verdict.
+  defp rerun_owner(base, opts) do
+    case PipelineTests.run_scope({:pipeline, base.pipeline_id}, tenant(opts),
+           trigger: :manual,
+           actor: opts[:actor]
+         ) do
+      {:ok, _run, _results} ->
+        :ok
+
+      {:error, error} ->
+        Logger.error(
+          "[Testing.Review] Could not rerun the tests of #{base.pipeline_id}: #{inspect(error)}"
+        )
+    end
+  end
 end

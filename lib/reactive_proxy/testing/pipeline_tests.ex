@@ -25,6 +25,7 @@ defmodule ReactiveProxy.Testing.PipelineTests do
   alias ReactiveProxy.Pipelines.TestRun
   alias ReactiveProxy.Pipelines.TestRun.Compare
   alias ReactiveProxy.SystemActor
+  alias ReactiveProxy.Testing.Assertions.IgnoreFields
   alias ReactiveProxy.Testing.PipelineTest
   alias ReactiveProxy.Testing.PipelineTestFromExchange
   alias ReactiveProxy.Testing.PipelineTestResult
@@ -232,7 +233,7 @@ defmodule ReactiveProxy.Testing.PipelineTests do
         |> Enum.filter(&(&1.kind == :call))
         |> Enum.map(&Map.update!(Map.from_struct(&1), :pipeline_id, fn id -> to_string(id) end)),
       seed: Enum.map(test.store_seed || [], &seed_entry/1),
-      expectations: test.expectations,
+      expectations: drop_ignored_headers(test.expectations, ignored_headers(test)),
       ignore_fields: ignore_fields(test, tenant_id)
     }
   end
@@ -339,6 +340,39 @@ defmodule ReactiveProxy.Testing.PipelineTests do
       ttl_ms: entry["ttl_ms"]
     }
   end
+
+  # The header names the test's ignore rules leave out (Ignore this field on
+  # a header, spec 067 S5), lower-cased.
+  defp ignored_headers(test) do
+    for %{"name" => name} <-
+          get_in(test.ignored_diff_patterns || %{}, ["headers", "ignored"]) || [],
+        into: MapSet.new(),
+        do: String.downcase(name)
+  end
+
+  # The expectations without the header assertions on an ignored header,
+  # in every group.
+  defp drop_ignored_headers(expectations, ignored) do
+    if Enum.empty?(ignored) or not is_map(expectations),
+      do: expectations,
+      else: drop_headers_in(expectations, ignored)
+  end
+
+  defp drop_headers_in(group, ignored) do
+    group
+    |> Map.update("assertions", [], fn assertions ->
+      Enum.reject(assertions || [], &ignored_header?(&1, ignored))
+    end)
+    |> Map.update("groups", [], fn groups ->
+      Enum.map(groups || [], &drop_headers_in(&1, ignored))
+    end)
+  end
+
+  defp ignored_header?(%{"type" => type, "header_name" => name}, ignored)
+       when type in ["request_header", "response_header"] and is_binary(name),
+       do: MapSet.member?(ignored, String.downcase(name))
+
+  defp ignored_header?(_assertion, _ignored), do: false
 
   # The body paths the test's ignore rules and the tenant's leave out of
   # every body comparison.
@@ -929,6 +963,77 @@ defmodule ReactiveProxy.Testing.PipelineTests do
         Logger.error("Pipeline tests: could not read the latest results: #{inspect(error)}")
         %{}
     end
+  end
+
+  @failing [:failed, :stopped_matching, :answered_by_another, :error]
+
+  @doc """
+  The enabled tests of `scope` (as `run_scope/3` takes it) whose latest
+  stored result is a failure (failed, stopped matching, answered by
+  another, error): the failure review's queue (FR-035), by owner and then
+  as saved. Their stubs are loaded.
+  """
+  @spec failing_tests(term(), String.t()) :: [PipelineTest.t()]
+  def failing_tests(scope, tenant_id) do
+    case read_pipelines(tenant_id) do
+      {:ok, pipelines} ->
+        owners = scope_pipeline_ids(scope, pipelines)
+        latest = latest_results(owners, tenant_id)
+
+        owners
+        |> scope_tests(tenant_id)
+        |> Enum.filter(fn test ->
+          test.enabled and Map.get(latest, to_string(test.id), %{})[:outcome] in @failing
+        end)
+        |> Enum.sort_by(
+          &{to_string(&1.pipeline_id), DateTime.to_unix(&1.inserted_at, :microsecond)}
+        )
+
+      {:error, _logged} ->
+        []
+    end
+  end
+
+  @doc """
+  What Ignore this field may leave out of a test's failing expectation
+  `failure` (a `TestRun` result's `detail.failed` entry): `{:header, type,
+  name}` for a header, `{:body, type, path}` for each body path on which
+  the expected and the actual JSON disagree (`IgnoreFields.suggest/2`),
+  leaving out the paths the test or the tenant ignores already: the failure
+  holds the bodies whole.
+  Other failures (a status, the URL, who answered, the store writes) offer
+  nothing: they are accepted, or the pipeline fixed.
+  """
+  @spec ignorable(PipelineTest.t(), map()) :: [tuple()]
+  def ignorable(%PipelineTest{} = test, failure) do
+    type = to_string(failure[:type])
+
+    case type do
+      header when header in ["request_header", "response_header"] ->
+        case find_assertion(test.expectations, failure[:id]) do
+          %{"header_name" => name} when is_binary(name) -> [{:header, header, name}]
+          _ -> []
+        end
+
+      body when body in ["request_body", "response_body"] ->
+        ignored = ignore_fields(test, test.tenant_id)
+
+        failure[:expected]
+        |> IgnoreFields.suggest(failure[:actual])
+        |> Enum.reject(&(&1 in IgnoreFields.paths(ignored)))
+        |> Enum.map(&{:body, body, &1})
+
+      _ ->
+        []
+    end
+  end
+
+  defp find_assertion(nil, _id), do: nil
+  defp find_assertion(_group, nil), do: nil
+
+  defp find_assertion(group, id) do
+    Enum.find(group["assertions"] || [], &(&1["id"] == id)) ||
+      Enum.find_value(group["groups"] || [], &find_assertion(&1, id))
   end
 
   defp dump_all(ids) do

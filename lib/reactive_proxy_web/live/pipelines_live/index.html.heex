@@ -58,6 +58,19 @@
               do: "Running tests…",
               else: "Run all tests"}
           </button>
+          <%!-- The failure review of every pipeline's tests whose latest
+                stored run failed (spec 067 S5), for whoever may write tests. --%>
+          <button
+            :if={@pipelines_tree_ctx[:can_write_tests?]}
+            type="button"
+            id="pipelines-review-failures"
+            phx-click="review_pipeline_test_failures"
+            title="Review the tests whose latest stored run failed, one by one"
+            class="rp-btn rp-btn-secondary rp-btn-sm"
+          >
+            <.icon name="hero-clipboard-document-check" class="w-3.5 h-3.5 mr-1" />
+            Review failures
+          </button>
           <%!-- The tenant is named explicitly: without it the controller falls
                 back to the user's stored default, so a tab switched to another
                 tenant would silently download the wrong tenant's pipelines. --%>
@@ -804,6 +817,17 @@
       form={@schedule_node_form}
       schedule={@schedule_node && @node_schedules[TestSchedule.labels_key(@schedule_node.pairs)]}
       timezone={@timezone}
+    />
+
+    <%!-- The failure review of pipeline tests (spec 067 S5), opened by the
+          Review failures button, a tree node and the editor's Tests panel;
+          after the editor so its modal stacks above it. --%>
+    <.live_component
+      :if={@tenant_id}
+      module={ReactiveProxyWeb.PipelinesLive.TestReview}
+      id={ReactiveProxyWeb.PipelinesLive.TestReview.component_id()}
+      tenant_id={@tenant_id}
+      current_user={@current_user}
     />
 
     <.compile_options_modal

@@ -5102,6 +5102,33 @@ has no result to accept. Tenant admins and test admins can accept a result and
 delete a test (the trash button); every member who can open the editor
 can run them.
 
+### Reviewing failures
+
+**Review failures** walks the failing tests one by one, as the Tests
+page's failure review does. It starts from the **Tests** panel (this
+pipeline's tests), from beside **Run all tests** on the Pipelines page
+(every test), or from a tree node's actions (the tests under that node).
+It takes the tests whose latest stored run failed, and it is offered to
+tenant admins and test admins.
+
+Each test is run again on the saved pipelines as it opens, and the
+review shows that run: its outcome and each expectation that failed, with
+the expected and the actual value. A test that passes now says so. For a
+test that still fails:
+
+- **Accept new result** makes this run's result the test's expectations.
+- **Ignore this field** leaves one field out of the comparison from now
+  on: a header, or a field of a JSON body. A header or a body field can
+  be ignored in this test; a body field can also be ignored in every test
+  of the tenant, mocks included, as the Tests page's failure review does.
+- **Next** leaves it failing.
+
+After a verdict the pipeline's tests run again and the run is stored, so
+the badges on the Pipelines page follow. When someone else changed the
+test after it opened, the verdict is refused with their name, and the
+test opens again as it now stands. Others in the same review show as
+chips in its heading, with the test each one is on.
+
 ### Stored runs
 
 A run of the saved pipelines is stored: when it ran, who started it, what
