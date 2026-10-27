@@ -128,6 +128,10 @@ defmodule ReactiveProxyWeb.Workbench.PipelineEditorItem do
   @impl Workbench.Item
   def pins_frame?, do: true
 
+  # Its sticky heading names it: the frame shows no title of its own.
+  @impl Workbench.Item
+  def own_heading?, do: true
+
   @impl Workbench.Item
   def valid_id?("new"), do: true
   def valid_id?("new?" <> _query), do: true

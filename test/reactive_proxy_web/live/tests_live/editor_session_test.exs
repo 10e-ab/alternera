@@ -96,9 +96,11 @@ defmodule ReactiveProxyWeb.TestsLive.EditorSessionTest do
     again = open(ctx)
     assert again |> element("#test_name") |> render() =~ "Renamed in the draft"
 
+    # Inside one stable element with its placeholder, so their swap never
+    # moves the columns (a moved element loses its scroll position).
     assert has_element?(
              again,
-             "#editing-draft-note",
+             "#editing-draft-line > #editing-draft-note",
              "Unsaved changes are kept as a draft until you save or discard them."
            )
 

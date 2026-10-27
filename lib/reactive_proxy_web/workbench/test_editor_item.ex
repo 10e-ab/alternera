@@ -102,6 +102,10 @@ defmodule ReactiveProxyWeb.Workbench.TestEditorItem do
   @impl ReactiveProxyWeb.Workbench.Item
   def pins_frame?, do: true
 
+  # Its sticky heading names it: the frame shows no title of its own.
+  @impl ReactiveProxyWeb.Workbench.Item
+  def own_heading?, do: true
+
   @impl ReactiveProxyWeb.Workbench.Item
   def valid_id?("new"), do: true
   def valid_id?("new?" <> _query), do: true

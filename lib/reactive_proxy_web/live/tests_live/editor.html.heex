@@ -2,22 +2,7 @@
      another test's editor replaces the component instead of morphing its
      root into the next one's (see the pipeline editor's root). --%>
 <div id={"test-editor-component-#{@id}"} class="contents">
-  <div id="test-editor" class="mt-3">
-    <%!-- Who else is in this test's editing session: one row of a fixed
-       height, so a join or a leave never moves the editor. --%>
-    <div
-      :if={@editing}
-      id="editing-presence-row"
-      class="mb-3 flex h-6 min-w-0 items-center gap-2 overflow-hidden"
-    >
-      <EditingPresence.header
-        clients={@editing_clients}
-        me={@editing.client_id}
-        noun="test"
-        hide_me
-      />
-    </div>
-
+  <div id="test-editor">
     <.callout
       :if={@editing_watching && not @read_only_access}
       id="editing-watching"
@@ -146,72 +131,6 @@
       </div>
     </.callout>
 
-    <%!-- The note's line is kept while the editor edits in a session, empty
-       until the draft has changes: another client's first change must not
-       push the editor down. The discard question replaces the note in
-       place. --%>
-    <p
-      :if={
-        not is_nil(@editing) and @editing_dirty and is_nil(@editing_diverged) and not @read_only
-      }
-      id="editing-draft-note"
-      class="flex items-center gap-2 min-w-0 text-xs leading-4 mb-2 text-gray-500 dark:text-gray-400"
-    >
-      <%= if @editing_discard_confirm do %>
-        <span
-          id="editing-discard-question"
-          class="min-w-0 truncate text-gray-800 dark:text-gray-200"
-        >
-          Your unsaved changes will be lost for everyone in this draft.
-        </span>
-        <button
-          type="button"
-          id="editing-discard-confirm"
-          phx-click="editing_discard"
-          phx-target={@myself}
-          class="shrink-0 leading-4 font-medium underline text-red-600 hover:text-red-700 dark:text-red-400 dark:hover:text-red-300"
-        >
-          Yes, discard
-        </button>
-        <button
-          type="button"
-          id="editing-discard-cancel"
-          phx-click="editing_discard_cancel"
-          phx-target={@myself}
-          class="shrink-0 leading-4 underline text-gray-600 hover:text-gray-800 dark:text-gray-300 dark:hover:text-gray-100"
-        >
-          Cancel
-        </button>
-      <% else %>
-        <span :if={is_nil(Map.get(@test, :id))} class="min-w-0 truncate">
-          Not saved yet: Save creates the test.
-        </span>
-        <span :if={not is_nil(Map.get(@test, :id))} class="min-w-0 truncate">
-          Unsaved changes are kept as a draft until you save or discard them.
-        </span>
-        <button
-          type="button"
-          id="editing-discard"
-          phx-click="editing_discard_ask"
-          phx-target={@myself}
-          class="shrink-0 leading-4 underline text-gray-600 hover:text-red-600 dark:text-gray-300 dark:hover:text-red-400"
-        >
-          Discard draft
-        </button>
-      <% end %>
-    </p>
-    <p
-      :if={
-        not is_nil(@editing) and not (@editing_dirty and is_nil(@editing_diverged)) and
-          not @read_only
-      }
-      id="editing-draft-note-space"
-      aria-hidden="true"
-      class="invisible text-xs mb-2"
-    >
-      &nbsp;
-    </p>
-
     <%!-- The linked exchange's "Paste Exchange ID" box submits this form, not
         the test form it sits in, since forms cannot nest: Enter there links
         the id as Update does instead of saving the test. --%>
@@ -230,15 +149,20 @@
       phx-submit="save"
       class="relative"
     >
-      <%!-- Page title with column headers on same line. Its bottom edge
-         turns amber while the Enabled switch in it is off. --%>
+      <%!-- Page title with column headers on same line, the top line of
+         the modal: the last header stops short of the modal's controls,
+         which float over its right end (`reactive_modal`'s
+         `float_header`). Its bottom edge turns amber while the Enabled
+         switch in it is off. --%>
       <div class={[
         "flex flex-wrap xl:flex-nowrap gap-4 sm:gap-6 mb-4 pb-2",
         EnabledSwitch.heading_class()
       ]}>
-        <div class="w-full xl:flex-1 xl:min-w-[300px]">
-          <div class="flex items-center gap-3">
-            <h2 class="text-lg font-bold text-gray-900 dark:text-white">
+        <div class="w-full min-w-0 xl:flex-1 xl:min-w-[300px]">
+          <%!-- 40px, the floating controls' line, so the title sits level
+             with them. --%>
+          <div class="flex h-10 min-w-0 items-center gap-3">
+            <h2 class="shrink-0 text-lg font-bold text-gray-900 dark:text-white">
               <%= if Map.get(@test, :id) do %>
                 {case to_string(Map.get(@test, :type)) do
                   "probe" -> "Edit Probe"
@@ -288,12 +212,98 @@
               </button>
             <% end %>
           </div>
+          <%!-- The draft's note (its placeholder until the draft has
+             changes, so another client's first change never moves the
+             editor; the discard question replaces the note in place) and
+             who else is in this test's editing session, on a line of
+             their own under the heading, where the first column's width
+             leaves the note room. The note and
+             its placeholder sit in one element: as siblings of the columns,
+             their swap (the first change, a save) made morphdom move the
+             columns, and a moved element loses its scroll position. --%>
+          <div :if={@editing} class="mt-1 flex h-5 min-w-0 items-center gap-3">
+            <div id="editing-draft-line" class="min-w-0 flex-1">
+              <p
+                :if={
+                  @editing_dirty and is_nil(@editing_diverged) and
+                    not @read_only
+                }
+                id="editing-draft-note"
+                class="flex items-center gap-2 min-w-0 text-xs leading-4 text-gray-500 dark:text-gray-400"
+              >
+                <%= if @editing_discard_confirm do %>
+                  <span
+                    id="editing-discard-question"
+                    class="min-w-0 truncate text-gray-800 dark:text-gray-200"
+                  >
+                    Your unsaved changes will be lost for everyone in this draft.
+                  </span>
+                  <button
+                    type="button"
+                    id="editing-discard-confirm"
+                    phx-click="editing_discard"
+                    phx-target={@myself}
+                    class="shrink-0 leading-4 font-medium underline text-red-600 hover:text-red-700 dark:text-red-400 dark:hover:text-red-300"
+                  >
+                    Yes, discard
+                  </button>
+                  <button
+                    type="button"
+                    id="editing-discard-cancel"
+                    phx-click="editing_discard_cancel"
+                    phx-target={@myself}
+                    class="shrink-0 leading-4 underline text-gray-600 hover:text-gray-800 dark:text-gray-300 dark:hover:text-gray-100"
+                  >
+                    Cancel
+                  </button>
+                <% else %>
+                  <span :if={is_nil(Map.get(@test, :id))} class="min-w-0 truncate">
+                    Not saved yet: Save creates the test.
+                  </span>
+                  <span :if={not is_nil(Map.get(@test, :id))} class="min-w-0 truncate">
+                    Unsaved changes are kept as a draft until you save or discard them.
+                  </span>
+                  <button
+                    type="button"
+                    id="editing-discard"
+                    phx-click="editing_discard_ask"
+                    phx-target={@myself}
+                    class="shrink-0 leading-4 underline text-gray-600 hover:text-red-600 dark:text-gray-300 dark:hover:text-red-400"
+                  >
+                    Discard draft
+                  </button>
+                <% end %>
+              </p>
+              <p
+                :if={
+                  not (@editing_dirty and is_nil(@editing_diverged)) and
+                    not @read_only
+                }
+                id="editing-draft-note-space"
+                aria-hidden="true"
+                class="invisible text-xs leading-4"
+              >
+                &nbsp;
+              </p>
+            </div>
+            <div
+              id="editing-presence-row"
+              class="flex h-6 min-w-0 shrink items-center gap-2 overflow-hidden"
+            >
+              <EditingPresence.header
+                clients={@editing_clients}
+                me={@editing.client_id}
+                noun="test"
+                hide_me
+              />
+            </div>
+          </div>
         </div>
         <div class={[
           "hidden xl:block xl:flex-1 xl:min-w-[300px]",
-          to_string(Map.get(@test, :type)) == "spy" && "xl:order-2"
+          to_string(Map.get(@test, :type)) == "spy" && "xl:order-2 xl:pr-36"
         ]}>
-          <div class="flex items-center justify-between">
+          <div class="flex h-10 items-center justify-between">
             <h3 class="text-lg font-bold text-gray-900 dark:text-white">
               {cond do
                 to_string(Map.get(@test, :type)) == "mock" -> "Mock Response"
@@ -319,10 +329,10 @@
           :if={to_string(Map.get(@test, :type)) in ["mock", "spy"]}
           class={[
             "hidden xl:block xl:flex-1 xl:min-w-[300px]",
-            to_string(Map.get(@test, :type)) == "spy" && "xl:order-1"
+            if(to_string(Map.get(@test, :type)) == "spy", do: "xl:order-1", else: "xl:pr-36")
           ]}
         >
-          <h3 class="text-lg font-bold text-gray-900 dark:text-white">
+          <h3 class="flex h-10 items-center text-lg font-bold text-gray-900 dark:text-white">
             Request Assertions
           </h3>
         </div>

@@ -231,7 +231,9 @@ pages you visit while the tabs are open.
   **Close** and **Escape** close the tab on screen and select the one next
   to it; an editor with unsaved changes asks first (**Keep editing**,
   **Discard and close**, **Close and keep the draft**, **Save and close**),
-  and switching to another tab never asks: the draft stays.
+  and switching to another tab never asks: the draft stays. A tab you
+  come back to opens where you left it, its columns and code editors
+  scrolled as they were.
 - **Minimise** hides the Workbench behind a **Workbench · N** button in
   the bottom-right corner, so you can use the page; the button brings it
   back with every tab as it was. **Close all** closes the tabs, stopping

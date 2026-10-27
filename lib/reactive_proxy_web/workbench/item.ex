@@ -69,6 +69,7 @@ defmodule ReactiveProxyWeb.Workbench.Item do
                       closing?: 1,
                       deactivate: 1,
                       pins_frame?: 0,
+                      own_heading?: 0,
                       heading: 1
 
   @typedoc "What the item reads under: the signed-in user and the tab's tenant."
@@ -120,6 +121,14 @@ defmodule ReactiveProxyWeb.Workbench.Item do
   second tab as a viewer does (`Tabs`).
   """
   @callback pins_frame?() :: boolean()
+
+  @doc """
+  Whether the item draws a heading of its own (an editor's sticky heading):
+  the frame then shows no title of its own and floats its controls over the
+  item's top-right corner (`reactive_modal`'s `float_header`), instead of a
+  heading row that repeats the tab's label above the item's.
+  """
+  @callback own_heading?() :: boolean()
 
   @doc "A message for the tab (`tab`), or `:unhandled`."
   @callback handle_info(message :: term(), tab :: map(), info_ctx()) ::

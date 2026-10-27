@@ -59,7 +59,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorColumnsTest do
 
     # The strip stays in view while the column beside it scrolls; the
     # content cannot widen its grid track.
-    assert has_element?(view, "#pipeline-editor-expand-#{column}.sticky.top-12")
+    assert has_element?(view, "#pipeline-editor-expand-#{column}.sticky.top-10")
     assert has_element?(view, "##{content}.min-w-0")
 
     # The collapse control sits in the content it hides; the strip beside it.
@@ -157,12 +157,12 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorColumnsTest do
     path = "/pipelines/new?" <> URI.encode_query(from_exchange: ctx.exchange.id)
     {:ok, view, _html} = live(sign_in(ctx.conn, ctx.tenant, "tenant_admin"), path)
 
-    # Sticks 1.5rem above the body's content and carries that much padding
+    # Sticks 1rem above the body's content and carries that much padding
     # itself, so the modal body's top padding, which a sticky element at
     # `top-0` would leave open, is covered too.
     assert has_element?(
              view,
-             "#pipeline-editor > #pipeline-editor-heading.sticky.-top-6.pt-6.z-20"
+             "#pipeline-editor > #pipeline-editor-heading.sticky.-top-4.pt-4.z-20"
            )
 
     # Opaque, so what scrolls under them does not show through.
@@ -181,7 +181,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorColumnsTest do
         ] do
       assert has_element?(
                view,
-               "#pipeline-editor-#{content}-content [data-editor-header].sticky.top-12.z-10.bg-white #{control}"
+               "#pipeline-editor-#{content}-content [data-editor-header].sticky.top-10.z-10.bg-white #{control}"
              )
     end
   end

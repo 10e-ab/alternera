@@ -131,6 +131,22 @@ function setHtmlPin(top) {
   }
 }
 
+// What the user does to scroll an area: any of these during a restore
+// stops it (`restoreScrolls`).
+const USER_MOVES = ["wheel", "touchstart", "keydown", "pointerdown"];
+
+// The key of the tab on screen and of every open tab, from the tab bar.
+function selectedKey() {
+  const tab = document.querySelector("#workbench-tabs [data-selected='true']");
+  return tab ? tab.dataset.workbenchTab : null;
+}
+
+function openKeys() {
+  return [...document.querySelectorAll("#workbench-tabs [data-workbench-tab]")].map(
+    (tab) => tab.dataset.workbenchTab,
+  );
+}
+
 // The top of the Workbench's panel when it is on the page, from `sm` up
 // (below it the frame is a bottom sheet and is never pinned).
 function panelTop() {
@@ -171,6 +187,16 @@ const Workbench = {
     };
     this.el.addEventListener("click", this.onLinkClick);
 
+    // Each tab's scroll areas, for when it is drawn again (`restoreScrolls`).
+    this.scrolls = {};
+    this.restoringUntil = 0;
+    this.onScrollBound = (e) => this.onScroll(e);
+    this.el.addEventListener("scroll", this.onScrollBound, true);
+    this.onUserMove = () => {
+      this.userMoved = true;
+    };
+    for (const type of USER_MOVES) this.el.addEventListener(type, this.onUserMove, true);
+
     this.pushEvent("init", { url: window.location.href, stored: readStored(this.userId) });
     // Events on one channel arrive in order, so what waited goes after init.
     this.ready = true;
@@ -197,9 +223,66 @@ const Workbench = {
   updated() {
     this.applyPin(this.topBefore);
     this.topBefore = null;
+    this.restoreScrolls();
+  },
+
+  // A scroll inside the frame, of its body or an area in it: kept for the
+  // tab on screen, unless it is the restore's own (`restoringUntil`).
+  onScroll(e) {
+    if (Date.now() < this.restoringUntil && !this.userMoved) return;
+    const panel = document.getElementById("workbench-modal-panel");
+    const key = selectedKey();
+    const el = e.target;
+    if (!panel || !key || !(el instanceof Element) || !panel.contains(el)) return;
+    const path = S.scrollPath(panel, el);
+    if (path === null) return;
+    this.scrolls = S.rememberScroll(this.scrolls, key, path, el.scrollTop, el.scrollLeft);
+  },
+
+  // A tab drawn anew (another one selected, or the panel back after a
+  // minimise) opens where it was left: its areas are scrolled back, once
+  // the patch has landed and again a moment later, for content that grows
+  // after it (an editor's preview, a code editor). Closed tabs are
+  // forgotten.
+  restoreScrolls() {
+    const panel = document.getElementById("workbench-modal-panel");
+    const key = selectedKey();
+    const drawnAnew = panel && (key !== this.drawnKey || panel !== this.drawnPanel);
+    this.drawnKey = key;
+    this.drawnPanel = panel;
+    this.scrolls = S.forgetClosed(this.scrolls, openKeys());
+    if (!drawnAnew || !key) return;
+
+    const areas = this.scrolls[key] || {};
+    if (Object.keys(areas).length === 0) return;
+
+    // The user's own wheel, touch, key or pointer stops the passes still to
+    // come, so a scroll right after the switch is not snapped back, and is
+    // recorded as any other.
+    this.userMoved = false;
+
+    const apply = () => {
+      const current = document.getElementById("workbench-modal-panel");
+      if (this.userMoved || current !== panel || selectedKey() !== key) return;
+      for (const [path, { top, left }] of Object.entries(areas)) {
+        const el = S.followPath(panel, path);
+        if (el) {
+          el.scrollTop = top;
+          el.scrollLeft = left;
+        }
+      }
+    };
+
+    this.restoringUntil = Date.now() + 600;
+    apply();
+    requestAnimationFrame(apply);
+    setTimeout(apply, 250);
+    setTimeout(apply, 550);
   },
 
   destroyed() {
+    this.el.removeEventListener("scroll", this.onScrollBound, true);
+    for (const type of USER_MOVES) this.el.removeEventListener(type, this.onUserMove, true);
     this.el.removeEventListener("click", this.onLinkClick);
     if (active === this) active = null;
     setHtmlPin(null);

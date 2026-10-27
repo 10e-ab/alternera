@@ -261,7 +261,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.Sections do
 
       <%!-- Each section: a coloured rail down its left edge and a header
            that sticks under the Steps header while its steps scroll by
-           (`top-[5.75rem]` = the editor heading's 3rem + the column
+           (`top-[5.25rem]` = the editor heading's 2.5rem + the column
            header's 2.75rem; `xl:top-11` where the column scrolls on its
            own and the column header sits at 0). z-[5] keeps it over the
            cards and under the column header (z-10). --%>
@@ -283,7 +283,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.Sections do
               phx-value-name={name}
               phx-target={@myself}
               class={[
-                "sticky top-[5.75rem] xl:top-11 z-[5] -ml-3 pl-3 pr-2 py-1.5 border-b flex flex-wrap items-start gap-x-3 gap-y-1.5 cursor-pointer select-none hover:brightness-95 dark:hover:brightness-125",
+                "sticky top-[5.25rem] xl:top-11 z-[5] -ml-3 pl-3 pr-2 py-1.5 border-b flex flex-wrap items-start gap-x-3 gap-y-1.5 cursor-pointer select-none hover:brightness-95 dark:hover:brightness-125",
                 section_style(name, :head)
               ]}
             >
