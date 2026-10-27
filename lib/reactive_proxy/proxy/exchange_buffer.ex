@@ -487,6 +487,7 @@ defmodule ReactiveProxy.Proxy.ExchangeBuffer do
       response_body_decompressed: Map.get(exchange, :response_body_decompressed, false),
       pipelines_applied: Map.get(exchange, :pipelines_applied, false),
       applied_pipeline_ids: Map.get(exchange, :applied_pipeline_ids, []),
+      applied_pipeline_revisions: Map.get(exchange, :applied_pipeline_revisions, %{}),
       # The rest of what HttpTab.exchange_base_fields/0 takes off a live row.
       # Map.take/2 drops silently, so a field missing here is not an error —
       # it is a column that renders blank until the operator reloads the page

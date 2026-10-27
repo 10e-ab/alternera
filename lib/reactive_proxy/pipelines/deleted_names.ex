@@ -5,10 +5,9 @@ defmodule ReactiveProxy.Pipelines.DeletedNames do
   A recorded exchange keeps the ids of the pipelines that applied to it
   (`applied_pipeline_ids`), and a pipeline can be deleted afterwards. Its
   versions (`Pipeline.Version`, kept after the destroy) still carry every
-  name it had: the create version holds the first one and an update that
-  renamed it holds the next. `changes_only` tracking stores only the
-  attributes an action changed, so the latest version that has a `name` in
-  its changes holds the last one.
+  name it had: snapshot tracking stores the whole pipeline in every
+  version, so the latest version that has a `name` in its changes holds the
+  last one.
   """
 
   require Ash.Query

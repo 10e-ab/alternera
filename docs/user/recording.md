@@ -395,11 +395,15 @@ spins until the response arrives.
   the request-head time alone: matching and the request-head steps.
   **Show** beside the time opens every
   pipeline execution for the exchange. Each pipeline is listed by name,
-  in the order it ran, with its id, **Show** (the pipelines list
-  filtered to it, its row open) and **Edit** (the pipeline editor, which
-previews against this exchange: [**This exchange**](pipelines.md#previewing-against-the-recorded-exchange)). A
-  pipeline deleted since keeps the name it last had, marked **deleted**,
-  with no links. See [executions](pipelines.md#executions). **Outcome** says what a pipeline
+  in the order it ran, with its id, **Show** (its
+  [flow as it ran on this exchange](pipelines.md#a-pipeline-as-it-ran),
+  at the revision the exchange recorded, even when it has been saved
+  since) and **Edit** (the pipeline editor, which
+  previews against this exchange: [**This exchange**](pipelines.md#previewing-against-the-recorded-exchange)).
+  On an exchange recorded before revisions were, **Show** opens the
+  pipelines list filtered to it, its row open. A pipeline deleted since
+  keeps the name it last had, marked **deleted**, with **Show** alone.
+  See [executions](pipelines.md#executions). **Outcome** says what a pipeline
   did to the upstream and whether its On error ran, naming the pipeline
   and the step ([what happened to the upstream](#what-happened-to-the-upstream)).
   Under the list, [**Changes**](#what-the-pipelines-changed) shows what

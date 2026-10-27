@@ -766,6 +766,8 @@ defmodule ReactiveProxy.Pipelines.Evaluator do
   defp normalize_compiled_pipeline(pipeline_map) when is_map(pipeline_map) do
     %{
       id: get_pipeline_field(pipeline_map, :pipeline_id),
+      # An older payload predates revisions: its executions record none.
+      revision: get_pipeline_field(pipeline_map, :revision),
       name: get_pipeline_field(pipeline_map, :pipeline_name),
       tenant_id: get_pipeline_field(pipeline_map, :tenant_id),
       priority: get_pipeline_field(pipeline_map, :priority, 100),

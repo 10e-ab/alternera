@@ -837,6 +837,7 @@ defmodule ReactiveProxy.Pipelines.Engine do
 
     execution_data = %{
       pipeline_id: nil,
+      pipeline_revision: nil,
       tenant_id: tenant_id,
       request_id: request[:request_id],
       # Not a column: the row gets its exchange when it is saved
@@ -863,6 +864,10 @@ defmodule ReactiveProxy.Pipelines.Engine do
       Map.put(pipeline, :execution_data, %{
         execution_data
         | pipeline_id: pipeline.id,
+          # The saved state it ran at: the interpreted cache's entry is the
+          # record, a compiled one carries the revision it was compiled at
+          # (nil in a version compiled before revisions).
+          pipeline_revision: Map.get(pipeline, :revision),
           summary: %{
             summary
             | steps: Enum.map(outcomes, &StepOutcomes.summary/1),
@@ -1108,6 +1113,7 @@ defmodule ReactiveProxy.Pipelines.Engine do
           tenant_id: Ecto.UUID.dump!(tenant_id),
           exchange_id: if(exchange_id, do: Ecto.UUID.dump!(exchange_id), else: nil),
           pipeline_id: dump_uuid(execution_data[:pipeline_id]),
+          pipeline_revision: execution_data[:pipeline_revision],
           request_id: execution_data[:request_id],
           method: execution_data[:method],
           original_url: execution_data[:original_url],

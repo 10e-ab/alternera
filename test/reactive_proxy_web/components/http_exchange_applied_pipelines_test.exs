@@ -3,7 +3,9 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeAppliedPipelinesTest do
   The expanded exchange's Applied Pipelines list: each pipeline that applied
   is named, with Show and Edit links, however many applied; a pipeline
   deleted since keeps the name its versions last recorded, marked deleted
-  and with no links.
+  and with no links. An exchange that recorded the revisions its pipelines
+  ran at shows each one at that revision (the flow view), a deleted one
+  too.
   """
   use ReactiveProxy.DataCase, async: true
 
@@ -17,7 +19,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeAppliedPipelinesTest do
     {:ok, tenant: create_tenant(%{})}
   end
 
-  defp details(tenant, pipeline_ids) do
+  defp details(tenant, pipeline_ids, revisions \\ %{}) do
     exchange = %{
       id: Ecto.UUID.generate(),
       method: "GET",
@@ -28,6 +30,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeAppliedPipelinesTest do
       tenant_id: tenant.id,
       pipelines_applied: true,
       applied_pipeline_ids: pipeline_ids,
+      applied_pipeline_revisions: revisions,
       pipeline_evaluation_mode: :interpreted
     }
 
@@ -112,6 +115,42 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeAppliedPipelinesTest do
     assert row(doc, exchange, 0) |> LazyHTML.text() =~ "Still here"
     assert row(doc, exchange, 1) |> LazyHTML.text() =~ "Gone now"
     assert [_] = href(doc, "#edit-pipeline-#{live.id}-#{exchange.id}")
+  end
+
+  test "with the revision it ran at, Show opens the flow at that revision", %{tenant: tenant} do
+    pipeline = insert_pipeline(%{tenant_id: tenant.id, name: "Orders auth"})
+    {exchange, doc} = details(tenant, [pipeline.id], %{pipeline.id => 3})
+
+    [show] = href(doc, "#show-pipeline-#{pipeline.id}-#{exchange.id}")
+    uri = URI.parse(show)
+    assert uri.path == "/pipelines/#{pipeline.id}/flow"
+
+    assert URI.decode_query(uri.query) == %{
+             "exchange" => exchange.id,
+             "revision" => "3",
+             "tenant_id" => tenant.id
+           }
+
+    assert [workbench] =
+             doc
+             |> LazyHTML.query("#show-pipeline-#{pipeline.id}-#{exchange.id}")
+             |> LazyHTML.attribute("data-workbench-open")
+
+    assert workbench ==
+             "pipeline-flow:#{pipeline.id}?exchange=#{exchange.id}&revision=3"
+  end
+
+  test "a deleted pipeline with its revision is still shown, from its versions",
+       %{tenant: tenant} do
+    pipeline = insert_pipeline(%{tenant_id: tenant.id, name: "Gone now"})
+    destroy!(pipeline)
+
+    {exchange, doc} = details(tenant, [pipeline.id], %{pipeline.id => 1})
+
+    assert row(doc, exchange, 0) |> LazyHTML.text() =~ "deleted"
+    [show] = href(doc, "#show-pipeline-#{pipeline.id}-#{exchange.id}")
+    assert URI.parse(show).path == "/pipelines/#{pipeline.id}/flow"
+    assert Enum.empty?(LazyHTML.query(doc, "#edit-pipeline-#{pipeline.id}-#{exchange.id}"))
   end
 
   test "an id no version knows falls back to the short id", %{tenant: tenant} do

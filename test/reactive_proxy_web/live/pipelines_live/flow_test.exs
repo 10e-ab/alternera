@@ -549,6 +549,84 @@ defmodule ReactiveProxyWeb.PipelinesLive.FlowTest do
     end
   end
 
+  describe "at a revision" do
+    # The pipeline saved once more: revision 2 has an On error step that
+    # revision 1, the one created, does not.
+    defp save_on_error(pipeline, tenant) do
+      pipeline
+      |> Ash.Changeset.for_update(
+        :update,
+        %{on_error: [%{"id" => "answer", "plugin" => "fail", "settings" => %{}}]},
+        authorize?: false,
+        tenant: tenant.id
+      )
+      |> Ash.update!(tenant: tenant.id)
+    end
+
+    test "draws the pipeline as it was, read only, and links to the current one", %{
+      conn: conn,
+      pipeline: pipeline,
+      tenant: tenant
+    } do
+      %{revision: 2} = save_on_error(pipeline, tenant)
+
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?revision=1")
+
+      refute has_element?(view, "[id='pipeline-flow-node-on_error/0']")
+      assert has_element?(view, "#pipeline-flow-revision", "revision 1")
+      assert has_element?(view, "#pipeline-flow-revision", "revision 2 now")
+
+      assert has_element?(
+               view,
+               ~s(#pipeline-flow-revision-current[href="/pipelines/#{pipeline.id}/flow"])
+             )
+
+      # Nothing is edited at an earlier revision.
+      assert has_element?(view, "#pipeline-flow-open-editor", "Open in editor")
+    end
+
+    test "at the current revision is the pipeline as it is", %{
+      conn: conn,
+      pipeline: pipeline,
+      tenant: tenant
+    } do
+      save_on_error(pipeline, tenant)
+
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?revision=2")
+
+      assert has_element?(view, "[id='pipeline-flow-node-on_error/0']", "answer")
+      refute has_element?(view, "#pipeline-flow-revision")
+    end
+
+    test "a deleted pipeline is drawn from its versions", %{
+      conn: conn,
+      pipeline: pipeline,
+      tenant: tenant
+    } do
+      pipeline
+      |> Ash.Changeset.for_destroy(:destroy, %{}, authorize?: false, tenant: tenant.id)
+      |> Ash.destroy!(tenant: tenant.id)
+
+      {:ok, view, _html} =
+        live(conn, "/pipelines/#{pipeline.id}/flow?revision=1&tenant_id=#{tenant.id}")
+
+      assert has_element?(view, "[id='pipeline-flow-node-before/0']")
+      assert has_element?(view, "#pipeline-flow-revision", "revision 1")
+      refute has_element?(view, "#pipeline-flow-revision-current")
+      refute has_element?(view, "#pipeline-flow-open-editor")
+    end
+
+    test "a revision no version holds draws the pipeline as it is, and says so", %{
+      conn: conn,
+      pipeline: pipeline
+    } do
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?revision=9")
+
+      assert has_element?(view, "#pipeline-flow-revision", "not kept")
+      assert has_element?(view, "[id='pipeline-flow-node-before/0']")
+    end
+  end
+
   describe "the Workbench tab" do
     setup do
       set_feature_flag(:workbench_enabled, true)
@@ -635,6 +713,33 @@ defmodule ReactiveProxyWeb.PipelinesLive.FlowTest do
                view,
                ~s(#{canvas}-preview a[data-workbench-open="exchange:#{second.id}"])
              )
+    end
+
+    test "an earlier revision opens in a tab of its own", %{
+      conn: conn,
+      tenant: tenant,
+      pipeline: pipeline
+    } do
+      pipeline
+      |> Ash.Changeset.for_update(
+        :update,
+        %{on_error: [%{"id" => "answer", "plugin" => "fail", "settings" => %{}}]},
+        authorize?: false,
+        tenant: tenant.id
+      )
+      |> Ash.update!(tenant: tenant.id)
+
+      view = mount_workbench(conn)
+      render_hook(view, "open", %{"item" => "pipeline-flow:#{pipeline.id}"})
+      render_hook(view, "open", %{"item" => "pipeline-flow:#{pipeline.id}?revision=1"})
+
+      assert has_element?(view, "#workbench-tab-0-select", "Flow · #{pipeline.name}")
+      assert has_element?(view, "#workbench-tab-1-select", "(revision 1)")
+
+      key = "pipeline-flow:#{pipeline.id}?revision=1"
+      dom = Workbench.item_dom_id(key)
+      assert has_element?(view, "##{dom}-revision", "revision 1")
+      refute has_element?(view, "[id='#{dom}-flow-node-on_error/0']")
     end
 
     test "opens as a tab, and keeps a pick and the wrappers across a switch", %{

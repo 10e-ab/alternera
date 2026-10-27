@@ -19,6 +19,10 @@ defmodule ReactiveProxyWeb.Workbench.PipelineFlowItem do
   The footer: Edit (or Open in editor) opens the pipeline's editor as a tab
   after this one, and Open as page moves the page behind to the flow page
   and minimises the Workbench.
+
+  `"<pipeline id>?revision=<n>"` opens the pipeline as it was at that
+  revision (`FlowState.read_revision/5`), read only: a tab of its own,
+  keyed with the revision, beside the pipeline's current flow.
   """
 
   use ReactiveProxyWeb, :live_component
@@ -27,7 +31,8 @@ defmodule ReactiveProxyWeb.Workbench.PipelineFlowItem do
 
   require Logger
 
-  import ReactiveProxyWeb.PipelinesLive.FlowComponents, only: [flow_view: 1, edit_link: 1]
+  import ReactiveProxyWeb.PipelinesLive.FlowComponents,
+    only: [flow_view: 1, edit_link: 1, revision_callout: 1]
 
   alias ReactiveProxyWeb.PipelinesLive.FlowComponents
   alias ReactiveProxyWeb.PipelinesLive.FlowState
@@ -42,64 +47,112 @@ defmodule ReactiveProxyWeb.Workbench.PipelineFlowItem do
 
   @impl ReactiveProxyWeb.Workbench.Item
   def valid_id?(id) do
-    {uuid, exchange, _view} = split_id(id)
-    uuid?(uuid) and (is_nil(exchange) or uuid?(exchange))
+    {uuid, exchange, _view, revision} = split_id(id)
+    uuid?(uuid) and (is_nil(exchange) or uuid?(exchange)) and revision != :invalid
   end
 
   defp uuid?(id), do: match?({:ok, _uuid}, Ecto.UUID.cast(id))
 
-  # The pipeline's id, the exchange the flow previews and the tab it opens
-  # on, from `"<id>?exchange=<exchange id>&view=preview"`
-  # (`FlowComponents.workbench_key/3`).
+  # The pipeline's id, the exchange the flow previews, the tab it opens on
+  # and the revision it draws, from
+  # `"<id>?exchange=<exchange id>&view=preview&revision=<n>"`
+  # (`FlowComponents.workbench_key/3`); `:invalid` for a revision that is
+  # not a positive integer.
   defp split_id(id) do
     case String.split(id, "?", parts: 2) do
       [uuid, query] ->
         query = URI.decode_query(query)
         view = if query["view"] == "preview", do: :preview, else: :configuration
-        {uuid, query["exchange"], view}
+        {uuid, query["exchange"], view, parse_revision(query["revision"])}
 
       [uuid] ->
-        {uuid, nil, :configuration}
+        {uuid, nil, :configuration, nil}
+    end
+  end
+
+  defp parse_revision(nil), do: nil
+
+  defp parse_revision(value) do
+    case Integer.parse(value) do
+      {revision, ""} when revision > 0 -> revision
+      _other -> :invalid
     end
   end
 
   @impl ReactiveProxyWeb.Workbench.Item
   def load(id, %{current_user: user, tenant_id: tenant_id}) do
-    {uuid, exchange, view} = split_id(id)
+    {uuid, exchange, view, revision} = split_id(id)
+    opts = [exchange: exchange, view: view]
 
-    case FlowState.read(uuid, user, tenant_id, exchange: exchange, view: view) do
+    read =
+      if is_integer(revision),
+        do: FlowState.read_revision(uuid, revision, user, tenant_id, opts),
+        else: FlowState.read(uuid, user, tenant_id, opts)
+
+    case read do
       {:ok, state} -> {:ok, Map.put(state, :fresh?, true)}
       {:error, :not_found} -> {:error, "not readable in tenant #{tenant_id}"}
       {:error, error} -> {:error, error}
     end
   end
 
-  # One tab per pipeline: the exchange it previews is not part of its key.
+  # One tab per pipeline, and one per earlier revision of it opened: the
+  # exchange it previews is not part of its key.
   @impl ReactiveProxyWeb.Workbench.Item
-  def key(%{pipeline: pipeline}), do: "pipeline-flow:#{pipeline.id}"
+  def key(%{pipeline: pipeline} = state),
+    do: "pipeline-flow:#{pipeline.id}" <> revision_suffix(earlier_revision(state))
 
   @impl ReactiveProxyWeb.Workbench.Item
-  def storage_key(%{pipeline: pipeline, opened_exchange_id: exchange}),
-    do: FlowComponents.workbench_key(to_string(pipeline.id), exchange)
+  def storage_key(%{pipeline: pipeline, opened_exchange_id: exchange} = state),
+    do:
+      FlowComponents.workbench_key(to_string(pipeline.id), exchange,
+        revision: earlier_revision(state)
+      )
 
   @impl ReactiveProxyWeb.Workbench.Item
   def open_key(id, tabs) do
-    {uuid, _exchange, _view} = split_id(id)
-    key = "pipeline-flow:" <> uuid
-    if Enum.any?(tabs, &(&1.key == key)), do: key
+    {uuid, _exchange, _view, revision} = split_id(id)
+    revision = if is_integer(revision), do: revision
+    keys = ["pipeline-flow:" <> uuid <> revision_suffix(revision)]
+    # A revision that is the current one is drawn in the pipeline's tab.
+    keys = if revision, do: keys ++ [current_key(uuid, revision, tabs)], else: keys
+    Enum.find(keys, fn key -> key && Enum.any?(tabs, &(&1.key == key)) end)
   end
+
+  # The pipeline's own tab, when it shows `revision` as its current one.
+  defp current_key(uuid, revision, tabs) do
+    key = "pipeline-flow:" <> uuid
+
+    if Enum.any?(tabs, &(&1.key == key and Map.get(&1.state.pipeline, :revision) == revision)),
+      do: key
+  end
+
+  # The revision a tab draws when it is not the pipeline's saved state.
+  defp earlier_revision(%{revision: %{number: number}} = state) do
+    if FlowState.historical?(state), do: number
+  end
+
+  defp earlier_revision(_state), do: nil
+
+  defp revision_suffix(revision) when is_integer(revision), do: "?revision=#{revision}"
+  defp revision_suffix(_none), do: ""
 
   # The open tab asked for again with an exchange: its Preview follows it;
   # asked for from another flow's Preview, it shows its own.
   @impl ReactiveProxyWeb.Workbench.Item
   def reopen(id, %{state: state}) do
-    {_uuid, exchange, view} = split_id(id)
+    {_uuid, exchange, view, _revision} = split_id(id)
     state = if exchange, do: FlowState.open_exchange(state, exchange), else: state
     if view == :preview, do: FlowState.show_preview(state), else: state
   end
 
   @impl ReactiveProxyWeb.Workbench.Item
-  def title(%{pipeline: pipeline}), do: "Flow · " <> pipeline.name
+  def title(%{pipeline: pipeline} = state) do
+    case earlier_revision(state) do
+      nil -> "Flow · " <> pipeline.name
+      revision -> "Flow · #{pipeline.name} (revision #{revision})"
+    end
+  end
 
   # The draft changed in its editing session, which the tab observes
   # while it is shown: drawn again from it once the changes stop coming
@@ -140,6 +193,7 @@ defmodule ReactiveProxyWeb.Workbench.PipelineFlowItem do
   def actions(assigns) do
     ~H"""
     <.edit_link
+      :if={not @state.deleted?}
       id="workbench-pipeline-flow-edit"
       pipeline_id={@state.pipeline.id}
       can_write?={@state.can_write?}
@@ -209,6 +263,16 @@ defmodule ReactiveProxyWeb.Workbench.PipelineFlowItem do
       <.callout :if={not @state.pipeline.enabled} kind={:info} size={:sm}>
         This pipeline is disabled: no request runs it.
       </.callout>
+      <.callout :if={@state.deleted?} kind={:warning} size={:sm}>
+        This pipeline was deleted. The flow shows it as it was.
+      </.callout>
+      <.revision_callout
+        id={Workbench.item_dom_id(@key) <> "-revision"}
+        revision={@state.revision}
+        pipeline_id={@state.pipeline.id}
+        size={:sm}
+        class={nil}
+      />
       <.flow_view
         id={Workbench.item_dom_id(@key) <> "-flow"}
         state={@state}
@@ -263,12 +327,19 @@ defmodule ReactiveProxyWeb.Workbench.PipelineFlowItem do
   end
 
   def handle_event("open_page", _params, socket) do
+    state = socket.assigns.state
+    revision = earlier_revision(state)
+
+    # An earlier revision, or a deleted pipeline, is read from its versions
+    # in the tab's tenant, which the page is told.
+    tenant_id = if revision || state.deleted?, do: state.tenant_id
+
     {:noreply,
      Workbench.navigate(
        socket,
-       FlowComponents.flow_path(
-         socket.assigns.state.pipeline.id,
-         FlowState.link_exchange(socket.assigns.state)
+       FlowComponents.flow_path(state.pipeline.id, FlowState.link_exchange(state),
+         revision: revision,
+         tenant_id: tenant_id
        ),
        true
      )}

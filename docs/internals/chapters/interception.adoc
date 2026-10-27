@@ -3728,7 +3728,8 @@ value, which the test API's compile endpoint passes through from its JSON
 body, is the default `true`. Only the resulting literal is written into
 the generated source.
 The engine's `with_execution_data/5` builds each row: `pipeline_id`,
-original and transformed URL, `execution_time_us` (the whole engine
+`pipeline_revision` (the `revision` of the pipeline as it was evaluated,
+below), original and transformed URL, `execution_time_us` (the whole engine
 window, repeated on every row of a cascade), and a `summary` of format 2
 (`"format" => 2`) holding `steps`, one entry per node the request phase
 visited, in execution order (`StepOutcomes.summary/1`): its `id` (when
@@ -3764,6 +3765,43 @@ exchanges and broadcasts each durable row on the tenant's
 `:pipeline_executions` stream; without the buffer they go out from an
 unlinked task (<<recording>>). The table has no foreign keys, which a
 partitioned table cannot carry (<<recording>>).
+
+What ran is recorded by revision, so an old exchange's pipeline can be
+shown as it ran rather than as it was saved since. `pipelines.revision`
+is 1 on create, and `Changes.BumpRevision`, the last change of
+`:update`, moves it on by one in a `before_action` when the update
+changes an attribute: the hook runs after every other change, and Ash
+computes `changed?`, which decides whether the row is written and
+paper_trail writes a version, after the hooks, so a revision is taken
+exactly when a version is. It re-reads the revision `FOR UPDATE` inside
+the transaction (as `Editing.RecheckUpdatedAt` does), so two concurrent
+saves cannot take the same one. `Pipeline` tracks its versions in
+paper_trail's `:snapshot` mode: each version's `changes` holds every
+attribute but the ignored ones, `revision` among them. Snapshot tracking
+dumps every attribute of the action's result, so
+`Changes.SelectVersionedAttributes` (on `:update` and `:destroy`) reads
+in a `before_action` the ones a record read with a narrower select lacks
+(the pipelines list's bulk Enable, Disable and Delete hand it such
+records) and puts them on it; a whole record costs no read. The interpreted
+cache's entries are the records, so they carry `revision`; the compiled
+literal carries the one `CompilationSupervisor.pipeline_to_map/1` read
+(nil in a version compiled before revisions), and the version row's
+`metadata` keeps `pipeline_revisions`, id to revision of every pipeline
+compiled. A Call step's outcome summary names its callee's
+`pipeline_revision` beside `pipeline_id` and `pipeline_name`. The
+recorder writes `http_exchanges.applied_pipeline_revisions`, id to
+revision of each applied pipeline and of every callee in their steps at
+any depth (`Pipelines.Revisions.applied/1`), whether or not the
+executions are recorded. `Revisions.fetch/3` reads a revision back: the
+oldest non-destroy version whose `changes->>'revision'` is it, its
+attributes loaded with `Ash.Type.cast_stored/3`, unauthorised (its
+callers check that the viewer may read the tenant first: the version
+read is not gated on `version_history`, since showing what ran is not
+browsing history). `PipelinesLive.FlowState.read_revision/5` builds the
+flow view from it, read only (no draft, `can_write?` false), with the
+wrappers and callees at the revisions the opened exchange recorded
+(<<web-application>>). Versions are never pruned and survive the
+pipeline's destroy, which is what keeps an old revision readable.
 
 Compiled pipeline evaluation degrades rather than fails. A version whose
 bytecode the VM refuses to load resolves to interpreted, and that answer

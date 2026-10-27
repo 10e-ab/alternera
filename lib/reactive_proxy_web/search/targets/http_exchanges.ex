@@ -57,6 +57,7 @@ defmodule ReactiveProxyWeb.Search.Targets.HttpExchanges do
     :response_body_decompressed,
     :retry_count,
     :applied_pipeline_ids,
+    :applied_pipeline_revisions,
     :pipeline_evaluation_mode,
     :pipeline_evaluation_time_us,
     :compiled_pipelines_version,

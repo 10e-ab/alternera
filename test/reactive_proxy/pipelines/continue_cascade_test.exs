@@ -477,6 +477,7 @@ defmodule ReactiveProxy.Pipelines.ContinueCascadeTest do
                  :method,
                  :original_url,
                  :pipeline_id,
+                 :pipeline_revision,
                  :request_id,
                  :success,
                  :summary,
@@ -501,6 +502,8 @@ defmodule ReactiveProxy.Pipelines.ContinueCascadeTest do
 
         assert execution.summary.format == 2
         assert execution.summary.answered_by == nil
+        # The interpreted cache's entry is the record: its revision.
+        assert execution.pipeline_revision == 1
         assert execution.summary.error == nil
 
         assert execution.tenant_id == tenant.id

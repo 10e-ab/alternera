@@ -46,6 +46,7 @@ defmodule ReactiveProxy.Pipelines.PipelineExecution do
 
       accept [
         :pipeline_id,
+        :pipeline_revision,
         :tenant_id,
         :exchange_id,
         :request_id,
@@ -159,6 +160,16 @@ defmodule ReactiveProxy.Pipelines.PipelineExecution do
     attribute :pipeline_id, :uuid do
       allow_nil? false
       public? true
+    end
+
+    # The pipeline's `revision` when it ran: its version of that save holds
+    # the definition (`Pipelines.Revisions`). Nil on executions recorded
+    # before revisions, and for a compiled version compiled before them.
+    attribute :pipeline_revision, :integer do
+      allow_nil? true
+      public? true
+
+      description "The revision of the pipeline that ran (its revision attribute when this execution was recorded); nil on executions recorded before revisions existed"
     end
 
     attribute :tenant_id, :uuid do

@@ -2,9 +2,11 @@ defmodule ReactiveProxy.ExportImport.VersionCompare do
   @moduledoc """
   Computes diffs between PaperTrail version records.
 
-  Works with `:changes_only` mode where each version stores only the
-  attributes that changed. To compare two versions, we diff their
-  changes maps directly.
+  Works with `:changes_only` mode, where each version stores only the
+  attributes that changed (`Test`, `Tenant`), and `:snapshot` mode, where
+  each stores the whole record (`Pipeline`). To compare two versions, we
+  diff their changes maps directly: for snapshots that is the difference
+  between the two states.
   """
 
   @doc """

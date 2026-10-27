@@ -6925,7 +6925,13 @@ defmodule ReactiveProxy.Pipelines.Runner do
         caller_params
       )
 
-    summary = %{pipeline_id: pipeline_id(callee), pipeline_name: Map.get(callee, :name)}
+    # With the saved state it ran at (`Pipeline.revision`; nil for a draft
+    # a preview ran), so the exchange records it with its own pipelines'.
+    summary = %{
+      pipeline_id: pipeline_id(callee),
+      pipeline_name: Map.get(callee, :name),
+      pipeline_revision: Map.get(callee, :revision)
+    }
 
     case status do
       :cont ->
