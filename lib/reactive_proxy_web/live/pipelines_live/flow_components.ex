@@ -371,7 +371,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.FlowComponents do
       aria-label={@section.label}
     >
       <header class="rp-flow-section-label">
-        {@section.label} <span class="font-normal">· {@section.side}</span>
+        {@section.label}
       </header>
       <.flow_seq nodes={@section.nodes} inner={@inner} ctx={@ctx} />
     </section>

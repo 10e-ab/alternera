@@ -22,6 +22,10 @@
 const STORAGE_KEY = "pipeline-flow-orientation";
 const MIN_SCALE = 0.2;
 const MAX_SCALE = 2.5;
+// How far fit() zooms a small flow in, and the share of the viewport it
+// then fills (so a zoomed-in flow keeps a margin).
+const FIT_MAX_SCALE = 1.5;
+const FIT_MARGIN = 0.9;
 const STEP = 1.2;
 const DRAG_THRESHOLD = 4;
 
@@ -122,8 +126,9 @@ export default {
     this.apply();
   },
 
-  // Scales the whole flow into the viewport (never above 100%) and centres
-  // it. The world's own size is read untransformed.
+  // Scales the whole flow into the viewport and centres it: a flow that
+  // has room is zoomed in, up to FIT_MAX_SCALE with a margin around it.
+  // The world's own size is read untransformed.
   fit() {
     const world = this.world();
     if (!world) return;
@@ -131,7 +136,9 @@ export default {
     const width = world.offsetWidth;
     const height = world.offsetHeight;
     if (!width || !height) return;
-    this.scale = Math.max(MIN_SCALE, Math.min(1, rect.width / width, rect.height / height));
+    const room = Math.min(rect.width / width, rect.height / height);
+    this.scale =
+      room > 1 ? Math.min(FIT_MAX_SCALE, Math.max(1, room * FIT_MARGIN)) : Math.max(MIN_SCALE, room);
     this.x = Math.max(0, (rect.width - width * this.scale) / 2);
     this.y = Math.max(0, (rect.height - height * this.scale) / 2);
     this.apply();
