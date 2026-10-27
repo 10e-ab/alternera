@@ -21,7 +21,8 @@ defmodule ReactiveProxy.ExportImport.FormatTest do
       assert Format.supported?(4)
       assert Format.supported?(5)
       assert Format.supported?(6)
-      refute Format.supported?(7)
+      assert Format.supported?(7)
+      refute Format.supported?(8)
     end
 
     test "returns false for version 0" do
