@@ -472,25 +472,23 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   alias ReactiveProxy.Settings.Defaults
   alias ReactiveProxy.Testing.ExchangeSnapshot
   alias ReactiveProxyWeb.Components.ConditionEditor
-  alias ReactiveProxyWeb.Components.EnabledSwitch
   alias ReactiveProxyWeb.Components.ProxyUserCondition
-  alias ReactiveProxyWeb.Components.ReactiveDetailsView
   alias ReactiveProxyWeb.EditingFeedback
   alias ReactiveProxyWeb.EditingPostedFields
   alias ReactiveProxyWeb.NotificationHelpers
   alias ReactiveProxyWeb.PipelinesLive.EditingInside
   alias ReactiveProxyWeb.PipelinesLive.EditingPanels
   alias ReactiveProxyWeb.PipelinesLive.EditingPresence
+  alias ReactiveProxyWeb.PipelinesLive.Editor.DetailsColumn
   alias ReactiveProxyWeb.PipelinesLive.Editor.Draft
   alias ReactiveProxyWeb.PipelinesLive.Editor.Events
+  alias ReactiveProxyWeb.PipelinesLive.Editor.Heading
   alias ReactiveProxyWeb.PipelinesLive.Editor.Layout
-  alias ReactiveProxyWeb.PipelinesLive.Editor.Panels
+  alias ReactiveProxyWeb.PipelinesLive.Editor.PreviewColumn
   alias ReactiveProxyWeb.PipelinesLive.Editor.PreviewFields
   alias ReactiveProxyWeb.PipelinesLive.Editor.Sections
-  alias ReactiveProxyWeb.PipelinesLive.Editor.StepFields
   alias ReactiveProxyWeb.PipelinesLive.EditorSync
   alias ReactiveProxyWeb.PipelinesLive.EditorTree
-  alias ReactiveProxyWeb.PipelinesLive.FlowComponents
   alias ReactiveProxyWeb.PipelinesLive.LastMatch
   alias ReactiveProxyWeb.PipelinesLive.NameHints
   alias ReactiveProxyWeb.PipelinesLive.PreviewPanel
@@ -3401,30 +3399,9 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   defp outcomes_of(%{outcomes: outcomes}) when is_list(outcomes), do: outcomes
   defp outcomes_of(_none), do: []
 
-  # The time of the saved pipeline's copy of its linked exchange, while the
-  # editor still links that exchange.
-  defp linked_copy_at(given, linked_exchange_id) do
-    if linked_exchange_id && Map.get(given, :source_exchange_id) == linked_exchange_id,
-      do: Map.get(given, :linked_exchange_snapshot_at)
-  end
-
   @doc "The exchange a last match ran on (`fetch_last_match/1`), nil without one."
   def last_match_exchange_id({:ok, %{exchange_id: id}}) when is_binary(id), do: id
   def last_match_exchange_id(_last_match), do: nil
-
-  # The editor heading: stays at the top of the modal body while it scrolls.
-  # The body has 1rem of top padding (`reactive_modal/1`) and a sticky
-  # element stops below a scroll container's padding, so at `top-0` the
-  # content scrolled past showed through that band above the heading. The
-  # heading therefore sticks 1rem higher (`-top-4`), starts there in the
-  # flow (`-mt-4`) and carries the padding itself (`pt-4`, h-10 of content),
-  # on the line of the modal's controls, which float over its right end
-  # (`float_header`). Its bottom edge turns amber while the Enabled switch
-  # is off.
-  defp heading_row_class,
-    do:
-      "sticky -top-4 -mt-4 pt-4 h-14 z-20 mb-2 pr-36 flex items-center gap-3 bg-white dark:bg-gray-800 " <>
-        EnabledSwitch.heading_class()
 
   # What the editor shows of the editing session's other clients: built
   # once per render, handed to every card and field that shows who is in
@@ -3468,278 +3445,35 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
            assets/js/hooks/steps_scroll_anchor.js. --%>
         <div id={@dom_prefix <> "pipeline-editor-scroll-anchor"} phx-hook="StepsScrollAnchor" hidden>
         </div>
-        <div id={@dom_prefix <> "pipeline-editor-heading"} class={heading_row_class()}>
-          <h3 class="text-lg font-bold text-gray-900 dark:text-white">
-            {cond do
-              @read_only -> "Pipeline"
-              @pipeline.id -> "Edit Pipeline"
-              true -> "Create New Pipeline"
-            end}
-            <.help_link topic={:pipeline_editor} />
-          </h3>
-          <Panels.pipeline_enabled_switch
-            form={@form}
-            read_only={@read_only}
-            dom_prefix={@dom_prefix}
-          />
-          <%!-- The saved pipeline as a diagram; a draft's unsaved edits are
-             not in it. A Workbench tab after this one with the Workbench
-             on (`Workbench.PipelineFlowItem`), the flow page without; its
-             Preview shows the exchange this editor previews. --%>
-          <.link
-            :if={@pipeline.id}
-            id={@dom_prefix <> "pipeline-editor-flow"}
-            navigate={FlowComponents.flow_path(@pipeline.id, assigns[:preview_exchange_id])}
-            data-workbench-open={
-              FlowComponents.workbench_key(@pipeline.id, assigns[:preview_exchange_id])
-            }
-            class="rp-btn rp-btn-secondary rp-btn-xs"
-            title="The saved pipeline as a flow diagram"
-          >
-            <.icon name="hero-rectangle-group" class="w-3.5 h-3.5 mr-1" /> Flow
-          </.link>
-          <%!-- With the Workbench on, the history opens as a tab after this
-             one (`Workbench.PipelineHistoryItem`; the hook takes the click
-             before `phx-click`); without it, the panel below the editor. --%>
-          <%= if @pipeline.id && ReactiveProxy.Licensing.feature_enabled?(:version_history) do %>
-            <button
-              type="button"
-              id={@dom_prefix <> "pipeline-editor-history"}
-              phx-click="toggle_history"
-              phx-target={@myself}
-              data-workbench-open={"pipeline-history:#{@pipeline.id}"}
-              class={[
-                "rp-btn rp-btn-xs",
-                if(@show_history, do: "rp-btn-primary", else: "rp-btn-secondary")
-              ]}
-            >
-              <.icon name="hero-clock" class="w-3.5 h-3.5 mr-1" /> History
-            </button>
-          <% end %>
-          <%!-- The draft's note, in the heading's line: empty (its
-             placeholder) until the draft has changes, so another client's
-             first change never moves anything; the discard question
-             replaces the note in place. The note and its placeholder sit in
-             one element: as two siblings of the columns, their swap (the
-             first change, a save) made morphdom move the columns, and a
-             moved element loses its scroll position. --%>
-          <div id={@dom_prefix <> "editing-draft-line"} class="min-w-0 flex-1">
-            <p
-              :if={@editing_dirty and is_nil(@editing_diverged) and not @read_only}
-              id={@dom_prefix <> "editing-draft-note"}
-              class="flex items-center gap-2 min-w-0 text-xs leading-4 text-gray-500 dark:text-gray-400"
-            >
-              <%= if @editing_discard_confirm do %>
-                <span
-                  id={@dom_prefix <> "editing-discard-question"}
-                  class="min-w-0 truncate text-gray-800 dark:text-gray-200"
-                >
-                  Your unsaved changes will be lost for everyone in this draft.
-                </span>
-                <button
-                  type="button"
-                  id={@dom_prefix <> "editing-discard-confirm"}
-                  phx-click="editing_discard"
-                  phx-target={@myself}
-                  class="shrink-0 leading-4 font-medium underline text-red-600 hover:text-red-700 dark:text-red-400 dark:hover:text-red-300"
-                >
-                  Yes, discard
-                </button>
-                <button
-                  type="button"
-                  id={@dom_prefix <> "editing-discard-cancel"}
-                  phx-click="editing_discard_cancel"
-                  phx-target={@myself}
-                  class="shrink-0 leading-4 underline text-gray-600 hover:text-gray-800 dark:text-gray-300 dark:hover:text-gray-100"
-                >
-                  Cancel
-                </button>
-              <% else %>
-                <%!-- A pipeline never saved has no stored version to keep a
-                           draft against: Save creates it. --%>
-                <span :if={is_nil(@given_pipeline.id)} class="min-w-0 truncate">
-                  Not saved yet: Save creates the pipeline.
-                </span>
-                <span :if={not is_nil(@given_pipeline.id)} class="min-w-0 truncate">
-                  Unsaved changes are kept as a draft until you save or discard them.
-                </span>
-                <button
-                  type="button"
-                  id={@dom_prefix <> "editing-discard"}
-                  phx-click="editing_discard_ask"
-                  phx-target={@myself}
-                  class="shrink-0 leading-4 underline text-gray-600 hover:text-red-600 dark:text-gray-300 dark:hover:text-red-400"
-                >
-                  Discard draft
-                </button>
-              <% end %>
-            </p>
-            <p
-              :if={
-                not is_nil(@editing) and not (@editing_dirty and is_nil(@editing_diverged)) and
-                  not @read_only
-              }
-              id={@dom_prefix <> "editing-draft-note-space"}
-              aria-hidden="true"
-              class="invisible text-xs leading-4"
-            >
-              &nbsp;
-            </p>
-          </div>
-          <%!-- Who else is here, in the sticky heading so it stays in view
-             while the editor scrolls: one row of a fixed height, cut off
-             rather than wrapped, so a join or a leave never moves anything.
-             The heading stops short of the modal's controls, which float
-             over its right end (`reactive_modal`'s `float_header`). --%>
-          <div
-            :if={@editing}
-            id={@dom_prefix <> "editing-presence-row"}
-            class="flex h-6 min-w-0 shrink items-center gap-2 overflow-hidden"
-          >
-            <EditingPresence.header
-              id_prefix={@dom_prefix <> "editing"}
-              clients={@editing_clients}
-              me={@editing.client_id}
-              hide_me
-            />
-          </div>
-        </div>
+        <Heading.heading
+          read_only={@read_only}
+          pipeline={@pipeline}
+          given_pipeline={@given_pipeline}
+          form={@form}
+          preview_exchange_id={@preview_exchange_id}
+          show_history={@show_history}
+          editing={@editing}
+          editing_clients={@editing_clients}
+          editing_dirty={@editing_dirty}
+          editing_diverged={@editing_diverged}
+          editing_discard_confirm={@editing_discard_confirm}
+          myself={@myself}
+          dom_prefix={@dom_prefix}
+        />
 
-        <.callout
-          :if={@editing_watching}
-          id={@dom_prefix <> "editing-watching"}
-          kind={:info}
-          class="mb-4"
-        >
-          <p :if={not @editing_can_start}>
-            {Enum.join(@editing_watching, ", ")} is editing this pipeline. You are watching.
-          </p>
-          <p :if={@editing_can_start}>Nobody is editing this pipeline now. You are watching.</p>
-          <button
-            :if={@editing_can_start}
-            type="button"
-            id={@dom_prefix <> "editing-start-editing"}
-            phx-click="editing_start_editing"
-            phx-target={@myself}
-            class="rp-btn rp-btn-primary rp-btn-sm text-sm mt-2"
-          >
-            Start editing
-          </button>
-        </.callout>
-
-        <p
-          :if={@read_only_access}
-          id={@dom_prefix <> "pipeline-editor-read-only-note"}
-          class="text-sm text-gray-600 dark:text-gray-300 mb-4"
-        >
-          Read-only: changing pipelines needs the tenant admin role.
-        </p>
-
-        <%= if @form_error do %>
-          <.callout id={@dom_prefix <> "pipeline-editor-save-error"} kind={:error} class="mb-4">
-            {@form_error}
-          </.callout>
-        <% end %>
-
-        <.callout
-          :if={@editing_diverged}
-          id={@dom_prefix <> "editing-diverged"}
-          kind={:warning}
-          class="mb-4"
-        >
-          <:title>Saved outside this editor</:title>
-          <p>
-            {@editing_diverged[:by] || "Someone"} saved this pipeline
-            <span :if={EditingFeedback.saved_at(@editing_diverged[:at], @current_user)}>
-              at {EditingFeedback.saved_at(@editing_diverged[:at], @current_user)}
-            </span>
-            after you started editing. Your changes are not saved yet.
-          </p>
-          <%!-- One line either way: the question replaces the buttons in
-             place, so nothing under the callout moves. --%>
-          <div
-            :if={not @read_only and is_nil(@editing_confirm)}
-            id={@dom_prefix <> "editing-resolve-actions"}
-            class="mt-2 flex gap-2"
-          >
-            <button
-              type="button"
-              id={@dom_prefix <> "editing-take-theirs"}
-              phx-click="editing_confirm_resolve"
-              phx-value-choice="take_theirs"
-              phx-target={@myself}
-              class="px-3 py-1 text-sm font-medium rounded-md bg-gray-200 hover:bg-gray-300 text-gray-800 dark:bg-gray-700 dark:text-gray-200 dark:hover:bg-gray-600"
-            >
-              Take theirs
-            </button>
-            <button
-              type="button"
-              id={@dom_prefix <> "editing-overwrite"}
-              phx-click="editing_confirm_resolve"
-              phx-value-choice="overwrite"
-              phx-target={@myself}
-              class="rp-btn rp-btn-warning rp-btn-sm text-sm"
-            >
-              Overwrite
-            </button>
-          </div>
-          <div
-            :if={not @read_only and not is_nil(@editing_confirm)}
-            id={@dom_prefix <> "editing-resolve-confirm"}
-            class="mt-2 flex items-center gap-2 min-w-0"
-          >
-            <span
-              :if={@editing_confirm == :take_theirs}
-              class="min-w-0 truncate text-sm text-gray-800 dark:text-gray-200"
-            >
-              Your unsaved changes in this draft will be lost.
-            </span>
-            <span
-              :if={@editing_confirm == :overwrite}
-              class="min-w-0 truncate text-sm text-gray-800 dark:text-gray-200"
-            >
-              Your version replaces the one saved {case EditingFeedback.saved_at(
-                                                          @editing_diverged[:at],
-                                                          @current_user
-                                                        ) do
-                nil -> "in the meantime"
-                time -> "at #{time}"
-              end}; theirs stays in History.
-            </span>
-            <button
-              :if={@editing_confirm == :take_theirs}
-              type="button"
-              id={@dom_prefix <> "editing-take-theirs-confirm"}
-              phx-click="editing_take_theirs"
-              phx-target={@myself}
-              class="shrink-0 px-3 py-1 text-sm font-medium rounded-md bg-gray-200 hover:bg-gray-300 text-gray-800 dark:bg-gray-700 dark:text-gray-200 dark:hover:bg-gray-600"
-            >
-              Yes, take theirs
-            </button>
-            <button
-              :if={@editing_confirm == :overwrite}
-              type="button"
-              id={@dom_prefix <> "editing-overwrite-confirm"}
-              phx-click="editing_overwrite"
-              phx-target={@myself}
-              class="rp-btn rp-btn-warning rp-btn-sm text-sm shrink-0"
-            >
-              Yes, overwrite
-            </button>
-            <button
-              type="button"
-              id={@dom_prefix <> "editing-resolve-cancel"}
-              phx-click="editing_confirm_resolve"
-              phx-value-choice="cancel"
-              phx-target={@myself}
-              class="shrink-0 px-3 py-1 text-sm font-medium rounded-md text-gray-700 hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-gray-800"
-            >
-              Cancel
-            </button>
-          </div>
-        </.callout>
-
-        <StepFields.variable_warnings warnings={@variable_warnings} dom_prefix={@dom_prefix} />
+        <Heading.notices
+          read_only={@read_only}
+          read_only_access={@read_only_access}
+          editing_watching={@editing_watching}
+          editing_can_start={@editing_can_start}
+          editing_diverged={@editing_diverged}
+          editing_confirm={@editing_confirm}
+          form_error={@form_error}
+          variable_warnings={@variable_warnings}
+          current_user={@current_user}
+          myself={@myself}
+          dom_prefix={@dom_prefix}
+        />
 
         <%!-- The preview sits to the right of the form on wide screens, each
            column scrolling on its own so the preview stays in view while
@@ -3782,523 +3516,34 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
                   "lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)] xl:grid-cols-1 2xl:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]"
                 ]}
               >
-                <%!-- Left Column: Basic Fields + Conditions. Each column opens
-                    with a header row of one height
-                    (`Layout.column_header_class/0`):
-                    the source exchange and last match here, Steps beside
-                    it, the preview selector in the third, so the boxes
-                    under them start level. --%>
-                <div
-                  id={@dom_prefix <> "pipeline-editor-column-details"}
-                  data-editor-column="details"
-                  class="min-w-0"
-                >
-                  <Layout.column_strip
-                    column="details"
-                    label="Details"
-                    icon="hero-chevron-double-right"
-                    dom_prefix={@dom_prefix}
-                  />
-                  <div
-                    id={@dom_prefix <> "pipeline-editor-details-content"}
-                    data-editor-content="details"
-                    class="min-w-0 space-y-4"
-                  >
-                    <div class={Layout.column_header_class()} data-editor-header>
-                      <%!-- Read once the editor is connected. --%>
-                      <.live_component
-                        :if={@pipeline.id}
-                        module={ReactiveProxyWeb.PipelinesLive.ActivityLinks}
-                        id={"pipeline-editor-activity-#{@pipeline.id}"}
-                        id_prefix={@dom_prefix <> "pipeline-editor-activity"}
-                        pipeline_id={@pipeline.id}
-                        source_exchange_id={@linked_exchange_id}
-                        copy_at={linked_copy_at(@given_pipeline, @linked_exchange_id)}
-                        tenant_id={@tenant_id}
-                        current_user={@current_user}
-                        editor_last_match={@last_match}
-                        refresh_target={@myself}
-                        dom_prefix={@dom_prefix}
-                      />
-                      <Layout.column_collapse
-                        column="details"
-                        class="ml-auto"
-                        label="Details"
-                        icon="hero-chevron-double-left"
-                        dom_prefix={@dom_prefix}
-                      />
-                    </div>
-                    <Layout.linked_exchange_box
-                      linked_exchange_id={@linked_exchange_id}
-                      exchange_id_input={@exchange_id_input}
-                      saved?={not is_nil(@pipeline.id)}
-                      last_match_exchange_id={last_match_exchange_id(@last_match)}
-                      opened_exchange_id={opened_exchange_id(assigns)}
-                      myself={@myself}
-                      dom_prefix={@dom_prefix}
-                    />
-                    <div class="relative">
-                      <label
-                        for={@dom_prefix <> "pipeline_name"}
-                        class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
-                      >
-                        Name
-                      </label>
-                      <input
-                        type="text"
-                        id={@dom_prefix <> "pipeline_name"}
-                        name="pipeline[name]"
-                        value={@form[:name].value}
-                        data-editing-node="meta"
-                        data-editing-field="name"
-                        phx-debounce="300"
-                        required
-                        class="rp-input w-full"
-                        placeholder="Enter pipeline name"
-                      />
-                      <EditingPresence.in_field collab={@collab} node="meta" field="name" />
-                    </div>
-
-                    <div class="relative">
-                      <label
-                        for={@dom_prefix <> "pipeline_description"}
-                        class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
-                      >
-                        Description (Optional)
-                      </label>
-                      <textarea
-                        id={@dom_prefix <> "pipeline_description"}
-                        name="pipeline[description]"
-                        rows="2"
-                        data-editing-node="meta"
-                        data-editing-field="description"
-                        phx-debounce="300"
-                        class="rp-input w-full"
-                        placeholder="Enter pipeline description"
-                      >{@form[:description].value}</textarea>
-                      <EditingPresence.in_field collab={@collab} node="meta" field="description" />
-                    </div>
-
-                    <%!-- One row for the three numbers; each help sentence sits
-                       behind the ⓘ next to its label (`Panels.field_hint/1`) and is
-                       still read out through aria-describedby. --%>
-                    <div class="grid grid-cols-[minmax(0,3fr)_minmax(0,4fr)_minmax(0,5fr)] gap-2">
-                      <div class="relative min-w-0">
-                        <div class="flex items-center gap-1 mb-1">
-                          <label
-                            for={@dom_prefix <> "pipeline_priority"}
-                            class="text-sm font-medium text-gray-700 dark:text-gray-300 truncate"
-                          >
-                            Priority
-                          </label>
-                          <Panels.field_hint id={@dom_prefix <> "pipeline_priority-hint"}>
-                            Lower runs first: a pipeline with a lower number is tried before one with a higher number.
-                          </Panels.field_hint>
-                        </div>
-                        <input
-                          type="number"
-                          id={@dom_prefix <> "pipeline_priority"}
-                          name="pipeline[priority]"
-                          value={@form[:priority].value}
-                          min="1"
-                          max="1000"
-                          data-editing-node="meta"
-                          data-editing-field="priority"
-                          phx-debounce="300"
-                          required
-                          aria-describedby={@dom_prefix <> "pipeline_priority-hint"}
-                          class="rp-input-sm w-full"
-                          placeholder="100"
-                        />
-                        <EditingPresence.in_field collab={@collab} node="meta" field="priority" />
-                      </div>
-
-                      <div class="relative min-w-0">
-                        <div class="flex items-center gap-1 mb-1">
-                          <label
-                            for={@dom_prefix <> "pipeline_deadline_ms"}
-                            class="text-sm font-medium text-gray-700 dark:text-gray-300 truncate"
-                          >
-                            Deadline (ms)
-                          </label>
-                          <Panels.field_hint
-                            id={@dom_prefix <> "pipeline_deadline_ms-hint"}
-                            align="center"
-                          >
-                            The steps' time budget per exchange, across the request and the response; the wait for the upstream does not count.
-                          </Panels.field_hint>
-                        </div>
-                        <input
-                          type="number"
-                          id={@dom_prefix <> "pipeline_deadline_ms"}
-                          name="pipeline[deadline_ms]"
-                          value={@form[:deadline_ms].value}
-                          min="1"
-                          max="600000"
-                          data-editing-node="meta"
-                          data-editing-field="deadline_ms"
-                          phx-debounce="300"
-                          aria-describedby={@dom_prefix <> "pipeline_deadline_ms-hint"}
-                          class="rp-input-sm w-full"
-                          placeholder="10000"
-                        />
-                        <EditingPresence.in_field collab={@collab} node="meta" field="deadline_ms" />
-                      </div>
-
-                      <div class="relative min-w-0">
-                        <div class="flex items-center gap-1 mb-1">
-                          <label
-                            for={@dom_prefix <> "pipeline_body_max_bytes"}
-                            class="text-sm font-medium text-gray-700 dark:text-gray-300 truncate"
-                          >
-                            Body limit (bytes)
-                          </label>
-                          <Panels.field_hint
-                            id={@dom_prefix <> "pipeline_body_max_bytes-hint"}
-                            align="right"
-                          >
-                            The largest body this pipeline's body steps take; 0 for no limit, empty for the tenant's body inspection cap. A body past the tenant's spool threshold is written to disk while the steps run. A limit above 16 MiB must refuse.
-                          </Panels.field_hint>
-                        </div>
-                        <input
-                          type="number"
-                          id={@dom_prefix <> "pipeline_body_max_bytes"}
-                          name="pipeline[body_max_bytes]"
-                          value={@form[:body_max_bytes].value}
-                          min="0"
-                          data-editing-node="meta"
-                          data-editing-field="body_max_bytes"
-                          phx-debounce="300"
-                          aria-describedby={@dom_prefix <> "pipeline_body_max_bytes-hint"}
-                          class="rp-input-sm w-full"
-                          placeholder="Tenant cap"
-                        />
-                        <EditingPresence.in_field collab={@collab} node="meta" field="body_max_bytes" />
-                      </div>
-                    </div>
-
-                    <%!-- Errors under the row: a column is too narrow to hold one. --%>
-                    <div
-                      :if={@form.errors[:deadline_ms] || @form.errors[:body_max_bytes]}
-                      class="-mt-2 space-y-1"
-                    >
-                      <p
-                        :for={{message, _opts} <- Keyword.get_values(@form.errors, :deadline_ms)}
-                        id={@dom_prefix <> "pipeline_deadline_ms-error"}
-                        class="text-xs text-red-600 dark:text-red-400"
-                      >
-                        Deadline {message}
-                      </p>
-                      <p
-                        :for={{message, _opts} <- Keyword.get_values(@form.errors, :body_max_bytes)}
-                        id={@dom_prefix <> "pipeline_body_max_bytes-error"}
-                        class="text-xs text-red-600 dark:text-red-400"
-                      >
-                        Body limit {message}
-                      </p>
-                    </div>
-
-                    <%!-- Shown with or without a limit: the policy also
-                       decides a body the proxy cannot hold for other
-                       reasons (the tenant's cap, transformations off, an
-                       undecodable coding, an event stream, a 206). --%>
-                    <div class="relative">
-                      <div class="flex items-center gap-1 mb-1">
-                        <label
-                          for={@dom_prefix <> "pipeline_over_limit"}
-                          class="text-sm font-medium text-gray-700 dark:text-gray-300"
-                        >
-                          Over the limit
-                        </label>
-                        <Panels.field_hint
-                          id={@dom_prefix <> "pipeline_over_limit-hint"}
-                          align="right"
-                        >
-                          What the body steps do with a body the proxy cannot hold: over this limit or the tenant's cap, body transformations off, a coding it cannot decode, an event stream or a 206.
-                        </Panels.field_hint>
-                      </div>
-                      <select
-                        id={@dom_prefix <> "pipeline_over_limit"}
-                        name="pipeline[over_limit]"
-                        data-editing-node="meta"
-                        data-editing-field="over_limit"
-                        aria-describedby={@dom_prefix <> "pipeline_over_limit-hint"}
-                        class="rp-input w-full"
-                      >
-                        {Phoenix.HTML.Form.options_for_select(
-                          [
-                            {"Refuse — fail the body step", "refuse"},
-                            {"Bypass — send the body on unchanged", "bypass"}
-                          ],
-                          @form[:over_limit].value || "refuse"
-                        )}
-                      </select>
-                      <EditingPresence.in_field collab={@collab} node="meta" field="over_limit" />
-                      <p
-                        :for={{message, _opts} <- Keyword.get_values(@form.errors, :over_limit)}
-                        id={@dom_prefix <> "pipeline_over_limit-error"}
-                        class="mt-1 text-xs text-red-600 dark:text-red-400"
-                      >
-                        Over the limit {message}
-                      </p>
-                    </div>
-
-                    <div class="relative">
-                      <div class="flex items-center gap-1 mb-1">
-                        <label
-                          for={@dom_prefix <> "pipeline_failure_log_level"}
-                          class="text-sm font-medium text-gray-700 dark:text-gray-300"
-                        >
-                          Log failures
-                        </label>
-                        <Panels.field_hint
-                          id={@dom_prefix <> "pipeline_failure_log_level-hint"}
-                          align="right"
-                        >
-                          The level the proxy's log records this pipeline's step failures at. Each failure is in the pipeline's execution either way; a step that crashed is always logged as an error.
-                        </Panels.field_hint>
-                      </div>
-                      <select
-                        id={@dom_prefix <> "pipeline_failure_log_level"}
-                        name="pipeline[failure_log_level]"
-                        data-editing-node="meta"
-                        data-editing-field="failure_log_level"
-                        aria-describedby={@dom_prefix <> "pipeline_failure_log_level-hint"}
-                        class="rp-input w-full"
-                      >
-                        {Phoenix.HTML.Form.options_for_select(
-                          [
-                            {"Off", "off"},
-                            {"Debug (default)", "debug"},
-                            {"Info", "info"},
-                            {"Warning", "warning"},
-                            {"Error", "error"}
-                          ],
-                          @form[:failure_log_level].value || "debug"
-                        )}
-                      </select>
-                      <EditingPresence.in_field
-                        collab={@collab}
-                        node="meta"
-                        field="failure_log_level"
-                      />
-                      <p
-                        :for={
-                          {message, _opts} <- Keyword.get_values(@form.errors, :failure_log_level)
-                        }
-                        id={@dom_prefix <> "pipeline_failure_log_level-error"}
-                        class="mt-1 text-xs text-red-600 dark:text-red-400"
-                      >
-                        Log failures {message}
-                      </p>
-                    </div>
-
-                    <%!-- Labels Section --%>
-                    <div class="border-t border-gray-200 dark:border-gray-700 pt-4">
-                      <div class="flex items-center justify-between mb-3">
-                        <h4 class="text-sm font-medium text-gray-700 dark:text-gray-300">
-                          Labels
-                        </h4>
-                        <span class="text-xs text-gray-500 dark:text-gray-300">
-                          Key-value pairs to organize and filter pipelines
-                        </span>
-                      </div>
-
-                      <div class="space-y-2">
-                        <div
-                          :for={{key, value} <- Enum.sort(Map.get(@pipeline, :labels, %{}))}
-                          class="relative flex items-center gap-2 p-2 bg-gray-50 dark:bg-gray-800 rounded"
-                        >
-                          <span class="text-sm font-medium text-gray-700 dark:text-gray-300 min-w-0 flex-shrink-0">
-                            {key}:
-                          </span>
-                          <input
-                            type="text"
-                            name={"label_value_#{key}"}
-                            value={value}
-                            data-editing-node="labels"
-                            data-editing-field={key}
-                            phx-blur="update_label_value"
-                            phx-value-key={key}
-                            phx-target={@myself}
-                            class="rp-input-sm flex-1"
-                          />
-                          <button
-                            type="button"
-                            phx-click="remove_label"
-                            phx-value-key={key}
-                            phx-target={@myself}
-                            class="text-red-600 hover:text-red-700 dark:text-red-400 dark:hover:text-red-300 flex-shrink-0"
-                            aria-label={"Remove label #{key}"}
-                          >
-                            <.icon name="hero-trash" class="h-3 w-3" />
-                          </button>
-                          <EditingPresence.in_field
-                            collab={@collab}
-                            node="labels"
-                            field={key}
-                            class="right-8 -top-2"
-                          />
-                        </div>
-
-                        <%!-- A new pipeline without a path label is offered its path
-                        condition's pattern (`PathLabel`); nothing is added unasked. The `:for`
-                        binds the suggestion once (none or one). --%>
-                        <div
-                          :for={
-                            path <-
-                              if(@read_only, do: [], else: List.wrap(suggested_path_label(@pipeline)))
-                          }
-                          id={@dom_prefix <> "pipeline-path-label-suggestion"}
-                          class="flex items-center gap-2 text-xs text-gray-500 dark:text-gray-300"
-                        >
-                          <span>Suggested:</span>
-                          <button
-                            type="button"
-                            phx-click="add_path_label"
-                            phx-value-path={path}
-                            phx-target={@myself}
-                            class="rp-btn rp-btn-outline rp-btn-xs min-w-0"
-                            title={"Add the label #{PathLabel.key()}: #{path}"}
-                          >
-                            <.icon name="hero-plus" class="w-3 h-3 mr-1 flex-shrink-0" />
-                            <span class="truncate font-mono">
-                              {PathLabel.key()}: {path}
-                            </span>
-                          </button>
-                        </div>
-
-                        <%!-- Not a <form>: nesting forms is invalid HTML and would break
-                      the parent pipeline form's submit. Track field values via phx-blur
-                      and add the label with a phx-click button. --%>
-                        <div class="flex items-center gap-2">
-                          <input
-                            type="text"
-                            name="key"
-                            value={@new_label_key}
-                            phx-blur="update_new_label"
-                            phx-value-field="key"
-                            phx-target={@myself}
-                            placeholder="Key (e.g., env)"
-                            class="rp-input-sm flex-1 min-w-0"
-                          />
-                          <input
-                            type="text"
-                            name="value"
-                            value={@new_label_value}
-                            phx-blur="update_new_label"
-                            phx-value-field="value"
-                            phx-target={@myself}
-                            placeholder="Value (e.g., prod)"
-                            class="rp-input-sm flex-1 min-w-0"
-                          />
-                          <button
-                            type="button"
-                            phx-click="add_label"
-                            phx-target={@myself}
-                            class="rp-btn rp-btn-primary rp-btn-sm flex-shrink-0"
-                          >
-                            <.icon name="hero-plus" class="w-3 h-3 mr-1" /> Add
-                          </button>
-                        </div>
-                      </div>
-                    </div>
-
-                    <Panels.parameters_panel
-                      parameters={Map.get(@pipeline, :parameters) || []}
-                      continue?={Draft.continue?(@sections)}
-                      undeclared={
-                        Draft.undeclared_reads(@sections, Map.get(@pipeline, :parameters) || [])
-                      }
-                      errors={@parameter_errors}
-                      read_only={@read_only}
-                      collab={@collab}
-                      myself={@myself}
-                      dom_prefix={@dom_prefix}
-                    />
-
-                    <Panels.context_panel
-                      context={Map.get(@pipeline, :context) || []}
-                      undeclared={
-                        Draft.undeclared_context_writes(@sections, Map.get(@pipeline, :context) || [])
-                      }
-                      errors={@context_errors}
-                      read_only={@read_only}
-                      collab={@collab}
-                      myself={@myself}
-                      dom_prefix={@dom_prefix}
-                    />
-
-                    <Panels.nesting_section
-                      pipeline={@pipeline}
-                      sections={@sections}
-                      form={@form}
-                      nesting_pipelines={@nesting_pipelines}
-                      exchange_id={@preview_exchange_id}
-                      dom_prefix={@dom_prefix}
-                    />
-
-                    <%!-- Conditions Section: the host the pipeline matches,
-                       then the condition editor (`Components.ConditionEditor`),
-                       shared with the branches and catches. The tests editor
-                       lays its Match Conditions out the same way. --%>
-                    <div class="border-t border-gray-200 dark:border-gray-700 pt-4">
-                      <div class="flex items-center justify-between mb-3">
-                        <h4 class="text-sm font-medium text-gray-700 dark:text-gray-300">
-                          Match Conditions
-                        </h4>
-                        <ConditionEditor.picker
-                          id={@dom_prefix <> "pipeline-add-condition-picker"}
-                          types={@condition_types}
-                          target={@myself}
-                          aria_label="Add match condition"
-                        />
-                      </div>
-
-                      <%!-- The host pattern is one field: its two choices and
-                         the pattern travel as one `set_meta`. --%>
-                      <fieldset
-                        id={@dom_prefix <> "pipeline-host-editing-field"}
-                        data-editing-node="meta"
-                        data-editing-field="host_pattern"
-                        class="relative min-w-0 border-0 p-0 m-0"
-                      >
-                        <Panels.host_pattern_field
-                          form={@form}
-                          myself={@myself}
-                          class="mb-4"
-                          dom_prefix={@dom_prefix}
-                        />
-                        <%!-- Between the label and the host choices. --%>
-                        <EditingPresence.in_field
-                          collab={@collab}
-                          node="meta"
-                          field="host_pattern"
-                          class="left-28 top-0.5"
-                        />
-                      </fieldset>
-
-                      <ConditionEditor.rows
-                        id_prefix={@dom_prefix <> "pipeline-condition-"}
-                        conditions={Map.get(@pipeline, :conditions) || %{}}
-                        target={@myself}
-                        proxy_user_options={@proxy_user_options}
-                        editing_field="condition"
-                      >
-                        <:presence :let={{_key, condition}}>
-                          <StepFields.condition_presence collab={@collab} condition={condition} />
-                        </:presence>
-                      </ConditionEditor.rows>
-                      <Panels.pipeline_body_matching_note
-                        conditions={Map.get(@pipeline, :conditions, %{})}
-                        enabled={@body_matching_enabled}
-                        max_bytes={@body_match_max_bytes}
-                        tenant_id={@tenant_id}
-                        dom_prefix={@dom_prefix}
-                      />
-                    </div>
-                  </div>
-                </div>
+                <DetailsColumn.details_column
+                  pipeline={@pipeline}
+                  given_pipeline={@given_pipeline}
+                  form={@form}
+                  sections={@sections}
+                  collab={@collab}
+                  read_only={@read_only}
+                  linked_exchange_id={@linked_exchange_id}
+                  exchange_id_input={@exchange_id_input}
+                  last_match={@last_match}
+                  last_match_exchange_id={last_match_exchange_id(@last_match)}
+                  opened_exchange_id={opened_exchange_id(assigns)}
+                  preview_exchange_id={@preview_exchange_id}
+                  suggested_path_label={suggested_path_label(@pipeline)}
+                  new_label_key={@new_label_key}
+                  new_label_value={@new_label_value}
+                  parameter_errors={@parameter_errors}
+                  context_errors={@context_errors}
+                  nesting_pipelines={@nesting_pipelines}
+                  condition_types={@condition_types}
+                  proxy_user_options={@proxy_user_options}
+                  body_matching_enabled={@body_matching_enabled}
+                  body_match_max_bytes={@body_match_max_bytes}
+                  tenant_id={@tenant_id}
+                  current_user={@current_user}
+                  myself={@myself}
+                  dom_prefix={@dom_prefix}
+                />
 
                 <%!-- Right Column: the steps --%>
                 <div
@@ -4390,83 +3635,31 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
             </form>
           </div>
 
-          <aside
-            id={@dom_prefix <> "pipeline-editor-preview-column"}
-            data-editor-column="preview"
-            class="min-w-0 xl:max-h-[calc(100dvh-15rem)] xl:overflow-y-auto"
-          >
-            <Layout.column_strip
-              column="preview"
-              label="Preview"
-              icon="hero-chevron-double-left"
-              dom_prefix={@dom_prefix}
-            />
-            <div
-              id={@dom_prefix <> "pipeline-editor-preview-content"}
-              data-editor-content="preview"
-              class="min-w-0"
-            >
-              <div class={[Layout.column_header_class(), "mb-4"]} data-editor-header>
-                <PreviewPanel.selector
-                  :if={@pipeline.id && @preview_exchange_id}
-                  options={@preview_options}
-                  selected={@preview_kind}
-                  copy_at={@preview_copy_at}
-                  current_user={@current_user}
-                  target={@myself}
-                  dom_prefix={@dom_prefix}
-                />
-                <Layout.column_collapse
-                  column="preview"
-                  class="ml-auto"
-                  label="Preview"
-                  icon="hero-chevron-double-right"
-                  dom_prefix={@dom_prefix}
-                />
-              </div>
-              <p
-                :if={@opened_exchange == :unavailable}
-                id={@dom_prefix <> "pipeline-preview-opened-unavailable"}
-                class="mb-3 text-xs text-gray-600 dark:text-gray-300"
-              >
-                <.icon name="hero-information-circle" class="w-4 h-4 align-text-bottom" />
-                The exchange you opened the editor from is not available: it is not recorded for this tenant, or you cannot read it.
-              </p>
-              <ReactiveDetailsView.details_empty
-                :if={is_nil(@preview_exchange_id)}
-                id={@dom_prefix <> "pipeline-preview-empty"}
-                icon="hero-eye-slash"
-                message={
-                  if @pipeline.id,
-                    do:
-                      "No exchange to preview against. Link an exchange in Details, or send a request this pipeline matches; a match from the last hour is used automatically.",
-                    else: "Link an exchange in Details to preview the pipeline against it."
-                }
-                class="rounded-md border border-dashed border-gray-300 dark:border-gray-600 px-4"
-              />
-              <PreviewPanel.panel
-                :if={@preview_exchange_id}
-                exchange_id={@preview_exchange_id}
-                preview={@preview}
-                copy_at={@preview_copy_at}
-                current_user={@current_user}
-                descriptions={PreviewFields.preview_descriptions(assigns)}
-                streaming={Draft.step_streaming(@sections, @previous)}
-                proxy_user_names={Map.new(@granted_proxy_users, &{&1.id, &1.display_name})}
-                target={@myself}
-                recorded_at={recorded_at(@preview_exchange)}
-                recorded_by={PreviewPanel.recorded_by(@preview_exchange)}
-                updating={@preview_running}
-                failed={@preview_failed}
-                sampling={if @preview_large, do: @preview_sampling}
-                full_body={@preview_full}
-                inputs={PreviewFields.preview_input_rows(assigns)}
-                called_drafts={draft_names(assigns, :call)}
-                wrapper_drafts={draft_names(assigns, :wrapper)}
-                dom_prefix={@dom_prefix}
-              />
-            </div>
-          </aside>
+          <PreviewColumn.preview_column
+            pipeline={@pipeline}
+            sections={@sections}
+            previous={@previous}
+            preview_exchange_id={@preview_exchange_id}
+            preview_exchange={@preview_exchange}
+            preview={@preview}
+            preview_options={@preview_options}
+            preview_kind={@preview_kind}
+            preview_copy_at={@preview_copy_at}
+            preview_running={@preview_running}
+            preview_failed={@preview_failed}
+            preview_large={@preview_large}
+            preview_sampling={@preview_sampling}
+            preview_full={@preview_full}
+            opened_exchange={@opened_exchange}
+            input_rows={if(@preview_exchange_id, do: PreviewFields.preview_input_rows(assigns))}
+            recorded_at={recorded_at(@preview_exchange)}
+            called_drafts={draft_names(assigns, :call)}
+            wrapper_drafts={draft_names(assigns, :wrapper)}
+            granted_proxy_users={@granted_proxy_users}
+            current_user={@current_user}
+            myself={@myself}
+            dom_prefix={@dom_prefix}
+          />
         </div>
 
         <EditingPanels.changes
