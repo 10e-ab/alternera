@@ -19,7 +19,8 @@ defmodule ReactiveProxy.Testing.PipelineTestSchedule do
     otp_app: :reactive_proxy,
     domain: ReactiveProxy.Testing,
     data_layer: AshPostgres.DataLayer,
-    authorizers: [Ash.Policy.Authorizer]
+    authorizers: [Ash.Policy.Authorizer],
+    extensions: [AshJsonApi.Resource]
 
   postgres do
     table "pipeline_test_schedules"
@@ -34,6 +35,32 @@ defmodule ReactiveProxy.Testing.PipelineTestSchedule do
       check_constraint :pipeline_id, "one_target",
         check: "(pipeline_id IS NULL) <> (labels IS NULL)",
         message: "a schedule names a pipeline or a group of pipelines, not both"
+    end
+  end
+
+  # The JSON:API (spec 067 S11, FR-069). A schedule holds no recorded
+  # value, so its resource routes serve it as stored.
+  json_api do
+    type "pipeline_test_schedule"
+
+    default_fields [
+      :pipeline_id,
+      :labels,
+      :cron_schedule,
+      :enabled,
+      :last_run_at,
+      :inserted_at,
+      :updated_at,
+      :licensed
+    ]
+
+    routes do
+      base "/tenants/:tenant_id/pipeline-test-schedules"
+      index :read
+      get :read
+      post :create
+      patch :update
+      delete :destroy
     end
   end
 
@@ -148,6 +175,13 @@ defmodule ReactiveProxy.Testing.PipelineTestSchedule do
       public? true
       domain ReactiveProxy.Pipelines
       define_attribute? false
+    end
+  end
+
+  calculations do
+    calculate :licensed, :boolean, ReactiveProxy.Testing.Calculations.ScheduleLicensed do
+      public? true
+      description "Whether the schedule runs: scheduled_pipeline_tests is licensed"
     end
   end
 

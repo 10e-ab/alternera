@@ -5245,6 +5245,22 @@ set and is kept, and the form says so, but the proxy does not run it
 until licensing covers scheduled pipeline tests. Running tests by hand
 stays free.
 
+### Over the API and MCP
+
+Everything above works from a program as well, under
+`/tenants/:tenant_id/pipeline-tests` on the [API](api.md) and as MCP
+tools ([Using MCP](mcp.md)): list and read tests, save one from an
+exchange, change or delete one, run tests on the saved pipelines (the run
+is stored, started by the API) or on a draft given in the request (not
+stored), read the stored runs under `…/pipeline-test-runs` and a test's
+history, and take the review's actions: accept a new result, ignore a
+field, check for stale answers and update, ignore or dismiss what that
+finds. Schedules are under `…/pipeline-test-schedules`. The roles are the
+editor's, and recorded values come back masked as the monitor shows them
+to you. Each MCP tool's description names the route it equals; both are
+listed in the [MCP tools](reference-mcp-tools.md) and [JSON:API
+routes](reference-json-api.md) reference.
+
 ## Executions
 
 The [**Executions**](app:/pipelines?pipelines_tab=executions) tab lists

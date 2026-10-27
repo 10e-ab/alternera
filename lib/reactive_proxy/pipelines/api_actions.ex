@@ -198,6 +198,16 @@ defmodule ReactiveProxy.Pipelines.ApiActions do
   # The pipeline a preview runs: the stored one's fields, those given
   # replacing them, and the stored outputs of its played steps (never
   # given: they are made by playing).
+  @doc """
+  The pipeline fields of `arguments` a preview takes as a draft (the
+  given, non-nil ones): what `POST /pipelines/preview` replaces a stored
+  pipeline's fields with. Pipeline tests run a draft from the same fields
+  (spec 067, `PipelineTestApi.run_draft/2`).
+  """
+  @spec given_fields(map()) :: map()
+  def given_fields(arguments),
+    do: arguments |> Map.take(@preview_fields) |> Map.reject(fn {_k, v} -> is_nil(v) end)
+
   defp preview_pipeline(stored, arguments, tenant_id) do
     base =
       case stored do
@@ -217,8 +227,7 @@ defmodule ReactiveProxy.Pipelines.ApiActions do
           |> Map.put(:step_outputs, loaded_map(Map.get(pipeline, :step_outputs)))
       end
 
-    given = arguments |> Map.take(@preview_fields) |> Map.reject(fn {_k, v} -> is_nil(v) end)
-    base |> Map.merge(given) |> Map.put(:tenant_id, tenant_id)
+    base |> Map.merge(given_fields(arguments)) |> Map.put(:tenant_id, tenant_id)
   end
 
   defp loaded_map(%{} = map) when not is_struct(map), do: map

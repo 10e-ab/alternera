@@ -31,7 +31,9 @@ defmodule ReactiveProxy.Testing.PipelineTest do
     domain: ReactiveProxy.Testing,
     data_layer: AshPostgres.DataLayer,
     authorizers: [Ash.Policy.Authorizer],
-    extensions: [AshPaperTrail.Resource]
+    extensions: [AshPaperTrail.Resource, AshJsonApi.Resource]
+
+  alias ReactiveProxy.Testing.PipelineTestApi
 
   @editable [
     :name,
@@ -56,6 +58,34 @@ defmodule ReactiveProxy.Testing.PipelineTest do
     custom_indexes do
       index [:pipeline_id]
       index [:tenant_id, :capture_test_id]
+    end
+  end
+
+  # The JSON:API (spec 067 S11, `contracts/json-api.md`). Every route is a
+  # generic action answering `PipelineTestApi`'s map: a resource route
+  # would serialise the stored input, stubs and expectations, which are
+  # recorded traffic and must reach a caller masked (FR-071).
+  json_api do
+    type "pipeline_test"
+
+    routes do
+      base "/tenants/:tenant_id/pipeline-tests"
+      route :get, "/", :api_list, query_params: [:pipeline_id, :label]
+      route :post, "/from-exchange", :api_create_from_exchange
+      route :post, "/run", :api_run
+      route :post, "/run-draft", :api_run_draft
+      route :post, "/updates/:candidate_id/update-answer", :api_update_answer
+      route :post, "/updates/:candidate_id/ignore", :api_ignore_update
+      route :post, "/updates/:candidate_id/dismiss", :api_dismiss_update
+      route :get, "/:id/history", :api_history
+      route :get, "/:id/ignorable", :api_ignorable
+      route :get, "/:id/updates", :api_updates
+      route :post, "/:id/accept", :api_accept
+      route :post, "/:id/ignore", :api_ignore
+      route :post, "/:id/check-staleness", :api_check_staleness
+      route :get, "/:id", :api_get
+      route :patch, "/:id", :api_update
+      route :delete, "/:id", :api_delete
     end
   end
 
@@ -85,6 +115,145 @@ defmodule ReactiveProxy.Testing.PipelineTest do
 
   actions do
     defaults [:read, :destroy]
+
+    action :api_list, :map do
+      description "The tenant's pipeline tests: name, labels, enabled, owner, latest stored outcome, pending updates."
+      argument :pipeline_id, :uuid, description: "Only this pipeline's tests"
+      argument :label, :string, description: ~s(Only tests with this label, "key:value" or "key")
+      run fn input, context -> PipelineTestApi.list(input.arguments, context) end
+    end
+
+    action :api_get, :map do
+      description "One pipeline test: input, stubs, expectations, ignore rules and seed, masked for the caller."
+      argument :id, :uuid, allow_nil?: false
+      run fn input, context -> PipelineTestApi.get(input.arguments, context) end
+    end
+
+    action :api_create_from_exchange, :map do
+      description "Save a recorded exchange as a pipeline test, its snapshot from a run on the saved pipelines."
+      argument :exchange_id, :uuid, allow_nil?: false
+
+      argument :pipeline_id, :uuid,
+        description: "The owner; default: the innermost pipeline that applied"
+
+      run fn input, context -> PipelineTestApi.create_from_exchange(input.arguments, context) end
+    end
+
+    action :api_update, :map do
+      description "Change a pipeline test's name, labels, enabled, input, expectations, ignore rules or seed."
+      argument :id, :uuid, allow_nil?: false
+      argument :name, :string
+      argument :labels, :map
+      argument :enabled, :boolean
+      argument :input, :map
+      argument :expectations, :map
+      argument :ignored_diff_patterns, :map
+      argument :store_seed, {:array, :map}
+
+      argument :expected_updated_at, :utc_datetime_usec,
+        description: "The test's updated_at as you read it; refused (409) if it moved since"
+
+      run fn input, context -> PipelineTestApi.update(input.arguments, context) end
+    end
+
+    action :api_delete, :map do
+      description "Delete a pipeline test with its stubs."
+      argument :id, :uuid, allow_nil?: false
+      run fn input, context -> PipelineTestApi.delete(input.arguments, context) end
+    end
+
+    action :api_history, :map do
+      description "A pipeline test's last 20 stored results, with the owner's version each ran against."
+      argument :id, :uuid, allow_nil?: false
+      run fn input, context -> PipelineTestApi.history(input.arguments, context) end
+    end
+
+    action :api_run, :map do
+      description "Run pipeline tests on the saved pipelines and store the run."
+
+      argument :scope, :map,
+        allow_nil?: false,
+        description:
+          ~s({"test_id": id}, {"pipeline_id": id}, {"labels": [[key, value], ...]} or {"all": true})
+
+      run fn input, context -> PipelineTestApi.run(input.arguments, context) end
+    end
+
+    action :api_run_draft, :map do
+      description "Run a pipeline's tests against a draft of it, given as the preview takes one. Not stored."
+      argument :pipeline_id, :uuid, allow_nil?: false
+      argument :name, :string
+      argument :host_pattern, :string
+      argument :conditions, {:array, :map}
+      argument :before, {:array, :map}
+      argument :implementation, {:array, :map}
+      argument :after, {:array, :map}
+      argument :on_error, {:array, :map}
+      argument :parameters, {:array, :map}
+      argument :context, {:array, :map}
+      argument :deadline_ms, :integer
+      argument :body_max_bytes, :integer
+      argument :over_limit, :string
+      run fn input, context -> PipelineTestApi.run_draft(input.arguments, context) end
+    end
+
+    action :api_accept, :map do
+      description "Accept new result: a run on the saved pipelines becomes the test's expectations."
+      argument :id, :uuid, allow_nil?: false
+      argument :expected_updated_at, :utc_datetime_usec
+      run fn input, context -> PipelineTestApi.accept(input.arguments, context) end
+    end
+
+    action :api_ignorable, :map do
+      description "What each failing expectation of a run on the saved pipelines may ignore."
+      argument :id, :uuid, allow_nil?: false
+      run fn input, context -> PipelineTestApi.ignorable(input.arguments, context) end
+    end
+
+    action :api_ignore, :map do
+      description "Ignore this field: a header (this test) or a JSON body path (this test, or tenant-wide)."
+      argument :id, :uuid, allow_nil?: false
+
+      argument :field, :map,
+        allow_nil?: false,
+        description: ~s({"header": name} or {"body_path": "$.path"})
+
+      argument :scope, :string, description: ~s|"test" (default) or "tenant"|
+      argument :expected_updated_at, :utc_datetime_usec
+      run fn input, context -> PipelineTestApi.ignore(input.arguments, context) end
+    end
+
+    action :api_updates, :map do
+      description "A pipeline test's pending staleness updates, masked."
+      argument :id, :uuid, allow_nil?: false
+      run fn input, context -> PipelineTestApi.updates(input.arguments, context) end
+    end
+
+    action :api_check_staleness, :map do
+      description "Check a pipeline test's stubs for staleness now."
+      argument :id, :uuid, allow_nil?: false
+      run fn input, context -> PipelineTestApi.check_staleness(input.arguments, context) end
+    end
+
+    action :api_update_answer, :map do
+      description "Update the saved answer from a staleness update; the owner's tests run again."
+      argument :candidate_id, :uuid, allow_nil?: false
+      run fn input, context -> PipelineTestApi.update_answer(input.arguments, context) end
+    end
+
+    action :api_ignore_update, :map do
+      description "Ignore a field of a staleness update in the pipeline test's rules."
+      argument :candidate_id, :uuid, allow_nil?: false
+      argument :field, :map, allow_nil?: false
+      argument :scope, :string
+      run fn input, context -> PipelineTestApi.ignore_update(input.arguments, context) end
+    end
+
+    action :api_dismiss_update, :map do
+      description "Dismiss a staleness update."
+      argument :candidate_id, :uuid, allow_nil?: false
+      run fn input, context -> PipelineTestApi.dismiss_update(input.arguments, context) end
+    end
 
     create :create do
       primary? true
@@ -145,6 +314,14 @@ defmodule ReactiveProxy.Testing.PipelineTest do
   policies do
     bypass AshAuthentication.Checks.AshAuthenticationInteraction do
       authorize_if always()
+    end
+
+    # The API's generic actions: a member of the tenant. Each one reads and
+    # writes through the actor, and `PipelineTestApi` asks for the test
+    # writer's roles before a write, a run or a verdict.
+    policy action_type(:action) do
+      authorize_if {ReactiveProxy.Checks.ActorTenantMembership,
+                    roles: [:tenant_admin, :test_admin, :log_viewer]}
     end
 
     bypass actor_attribute_equals(:system, true) do

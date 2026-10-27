@@ -254,6 +254,161 @@ defmodule ReactiveProxy.Mcp do
       """
     end
 
+    # Pipeline tests (spec 067 S11)
+    tool :list_pipeline_tests, ReactiveProxy.Mcp.PipelinesTools, :list_pipeline_tests do
+      description """
+      List the tenant's pipeline tests: name, labels, enabled, owning pipeline, latest stored outcome and when, and pending staleness updates. No recorded value. The same as GET /tenants/:tenant_id/pipeline-tests.
+      """
+    end
+
+    tool :get_pipeline_test, ReactiveProxy.Mcp.PipelinesTools, :get_pipeline_test do
+      description """
+      One pipeline test: its input (the request), stubs (the upstream's and each call's recorded answer), expectations, ignore rules and store seed, masked as the monitor masks them for you. The same as GET /tenants/:tenant_id/pipeline-tests/:id.
+      """
+    end
+
+    tool :create_pipeline_test, ReactiveProxy.Mcp.PipelinesTools, :create_pipeline_test do
+      description """
+      Save a recorded exchange as a pipeline test. Its expectations come from a run on the saved pipelines; refused, saying why, for an exchange that did not complete, has no final status, was cut short, or that the saved pipelines no longer apply to. The same as POST /tenants/:tenant_id/pipeline-tests/from-exchange.
+      """
+    end
+
+    tool :update_pipeline_test, ReactiveProxy.Mcp.PipelinesTools, :update_pipeline_test do
+      description """
+      Change a pipeline test's name, labels, enabled flag, input, expectations, ignore rules or store seed. With expected_updated_at, refused as stale when the test changed after you read it. The same as PATCH /tenants/:tenant_id/pipeline-tests/:id.
+      """
+    end
+
+    tool :delete_pipeline_test, ReactiveProxy.Mcp.PipelinesTools, :delete_pipeline_test do
+      description """
+      Delete a pipeline test with its stubs. The same as DELETE /tenants/:tenant_id/pipeline-tests/:id.
+      """
+    end
+
+    tool :pipeline_test_history, ReactiveProxy.Mcp.PipelinesTools, :pipeline_test_history do
+      description """
+      A pipeline test's last 20 stored results: when, the outcome, and the owner's version it ran against (version N, saved at); who saved that version where version history is licensed. The same as GET /tenants/:tenant_id/pipeline-tests/:id/history.
+      """
+    end
+
+    tool :run_pipeline_tests, ReactiveProxy.Mcp.PipelinesTools, :run_pipeline_tests do
+      description """
+      Run pipeline tests on the saved pipelines, in the proxy, sending nothing, and store the run (trigger api). scope: {\"test_id\": id}, {\"pipeline_id\": id}, {\"labels\": [[key, value], ...]} or {\"all\": true}. Returns the run id, the counts and each result with its failing expectations, masked. The same as POST /tenants/:tenant_id/pipeline-tests/run.
+      """
+    end
+
+    tool :run_pipeline_tests_on_draft,
+         ReactiveProxy.Mcp.PipelinesTools,
+         :run_pipeline_tests_on_draft do
+      description """
+      Run a pipeline's enabled tests against a draft of it, given as preview_pipeline takes one (the fields given replace the stored ones). Nothing is stored. Returns each result with its failing expectations, masked. The same as POST /tenants/:tenant_id/pipeline-tests/run-draft.
+      """
+    end
+
+    tool :accept_pipeline_test_result,
+         ReactiveProxy.Mcp.PipelinesTools,
+         :accept_pipeline_test_result do
+      description """
+      Accept new result: the test runs on the saved pipelines and that run becomes its expectations. With expected_updated_at, refused as stale when the test changed after you read it. The same as POST /tenants/:tenant_id/pipeline-tests/:id/accept.
+      """
+    end
+
+    tool :pipeline_test_ignorable, ReactiveProxy.Mcp.PipelinesTools, :pipeline_test_ignorable do
+      description """
+      Run a pipeline test on the saved pipelines and list each failing expectation (masked) with the fields ignore_pipeline_test_field takes for it: a header, or JSON body paths. The same as GET /tenants/:tenant_id/pipeline-tests/:id/ignorable.
+      """
+    end
+
+    tool :ignore_pipeline_test_field,
+         ReactiveProxy.Mcp.PipelinesTools,
+         :ignore_pipeline_test_field do
+      description """
+      Ignore this field: field is {\"header\": name} (this test only) or {\"body_path\": \"$.path\"}; scope \"test\" (default) or \"tenant\" (a body path, left out of every test of the tenant, mocks included; tenant admins only). The owner's tests then run again and are stored. The same as POST /tenants/:tenant_id/pipeline-tests/:id/ignore.
+      """
+    end
+
+    tool :pipeline_test_updates, ReactiveProxy.Mcp.PipelinesTools, :pipeline_test_updates do
+      description """
+      A pipeline test's pending staleness updates: which stub, when found, the status, header and body changes (masked), and what each may ignore. The same as GET /tenants/:tenant_id/pipeline-tests/:id/updates.
+      """
+    end
+
+    tool :check_pipeline_test_staleness,
+         ReactiveProxy.Mcp.PipelinesTools,
+         :check_pipeline_test_staleness do
+      description """
+      Check a pipeline test's recorded answers against the traffic recorded since, as for mocks. Needs the test_staleness feature. Returns how many stubs were checked and the pending updates. The same as POST /tenants/:tenant_id/pipeline-tests/:id/check-staleness.
+      """
+    end
+
+    tool :update_pipeline_test_answer,
+         ReactiveProxy.Mcp.PipelinesTools,
+         :update_pipeline_test_answer do
+      description """
+      Update the saved answer: the stub takes the answer of the update's exchange, and the owner's tests run again and are stored. The same as POST /tenants/:tenant_id/pipeline-tests/updates/:candidate_id/update-answer.
+      """
+    end
+
+    tool :ignore_pipeline_test_update_field,
+         ReactiveProxy.Mcp.PipelinesTools,
+         :ignore_pipeline_test_update_field do
+      description """
+      Ignore a field of a staleness update in the pipeline test's rules (field and scope as ignore_pipeline_test_field); the update goes when the rule covers all of it. The same as POST /tenants/:tenant_id/pipeline-tests/updates/:candidate_id/ignore.
+      """
+    end
+
+    tool :dismiss_pipeline_test_update,
+         ReactiveProxy.Mcp.PipelinesTools,
+         :dismiss_pipeline_test_update do
+      description """
+      Dismiss a staleness update: the saved answer stays as it is. The same as POST /tenants/:tenant_id/pipeline-tests/updates/:candidate_id/dismiss.
+      """
+    end
+
+    tool :list_pipeline_test_runs, ReactiveProxy.Mcp.PipelinesTools, :list_pipeline_test_runs do
+      description """
+      The tenant's stored pipeline test runs of the last hours (default 24), newest first: trigger, who or which schedule, scope, counts. The same as GET /tenants/:tenant_id/pipeline-test-runs.
+      """
+    end
+
+    tool :get_pipeline_test_run, ReactiveProxy.Mcp.PipelinesTools, :get_pipeline_test_run do
+      description """
+      One stored pipeline test run with each result and its failing expectations, masked. The same as GET /tenants/:tenant_id/pipeline-test-runs/:id.
+      """
+    end
+
+    tool :list_pipeline_test_schedules,
+         ReactiveProxy.Mcp.PipelinesTools,
+         :list_pipeline_test_schedules do
+      description """
+      The tenant's pipeline test schedules, each with licensed: whether it runs. The same as GET /tenants/:tenant_id/pipeline-test-schedules.
+      """
+    end
+
+    tool :set_pipeline_test_schedule,
+         ReactiveProxy.Mcp.PipelinesTools,
+         :set_pipeline_test_schedule do
+      description """
+      Schedule the tests of a pipeline (pipeline_id) or of a Pipelines tree node (labels, [[key, value], ...]) with a cron expression. Free to set; it runs only where scheduled_pipeline_tests is licensed, which licensed says. The same as POST /tenants/:tenant_id/pipeline-test-schedules.
+      """
+    end
+
+    tool :update_pipeline_test_schedule,
+         ReactiveProxy.Mcp.PipelinesTools,
+         :update_pipeline_test_schedule do
+      description """
+      Change a pipeline test schedule's cron expression or enabled flag. The same as PATCH /tenants/:tenant_id/pipeline-test-schedules/:id.
+      """
+    end
+
+    tool :delete_pipeline_test_schedule,
+         ReactiveProxy.Mcp.PipelinesTools,
+         :delete_pipeline_test_schedule do
+      description """
+      Remove a pipeline test schedule. The same as DELETE /tenants/:tenant_id/pipeline-test-schedules/:id.
+      """
+    end
+
     tool :list_pipeline_executions, ReactiveProxy.Mcp.PipelinesTools, :list_pipeline_executions do
       description """
       List pipeline execution history with optional filtering.

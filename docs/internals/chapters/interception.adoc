@@ -2448,6 +2448,26 @@ DESC)` index) for the badges. `history/3` reads a test's results, each
 with the ordinal of its version among the owner's versions ("version 13")
 and when that version was saved.
 
+*The API and MCP.* `Testing.PipelineTestApi` answers the pipeline-test
+routes (`/tenants/:tenant_id/pipeline-tests`, `…/pipeline-test-runs`)
+and the MCP tools in `Mcp.PipelinesTools`, one tool per route, so both
+answer the same. The routes are generic actions on `PipelineTest` and
+`PipelineTestRun` returning a map: a resource route would serialise the
+stored input, stubs and expectations, which must reach a masked caller
+masked. Recorded values go out under `MaskingAccess.scope/2`
+(`PipelineTests.shown_test/3`, the export's view; a failure's expected
+and actual value become the mask). Reads need membership, as reading
+tests does; a write, a run or a verdict asks `PipelineTest`'s create
+policy first (`Ash.can?/2` on a changeset carrying the tenant), so a
+key's role is capped as everywhere. A run on the saved pipelines is
+stored with `trigger: :api`, the user and the key's name; a draft run
+(`ApiActions.given_fields/1`, the preview's fields, over the tenant's
+pipelines) is not. A single test runs as the scope `{:test, test}`,
+stored as `%{"kind" => "test"}`. Schedules are plain resource routes
+(they hold no recorded value) with a `licensed` calculation. The
+assistant's `ToolScope` offers the tools that answer no recorded value,
+counts the others as traffic tools, and asks before every write.
+
 *Schedules.* A `Testing.PipelineTestSchedule` holds a cron expression
 (validated with `Crontab`), whether it is enabled, and when it last ran.
 Its target is one pipeline, deleted with it, or a tree node's grouping

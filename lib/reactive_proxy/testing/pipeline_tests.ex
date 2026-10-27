@@ -416,7 +416,7 @@ defmodule ReactiveProxy.Testing.PipelineTests do
   def export_tests(pipeline_id, tenant_id, scope \\ :unmasked) do
     case PipelineTest.list_for_pipeline(pipeline_id, tenant: tenant_id, authorize?: false) do
       {:ok, tests} ->
-        Enum.map(tests, &exported_test(&1, tenant_id, scope))
+        Enum.map(tests, &shown_test(&1, tenant_id, scope))
 
       {:error, error} ->
         Logger.error(
@@ -427,7 +427,14 @@ defmodule ReactiveProxy.Testing.PipelineTests do
     end
   end
 
-  defp exported_test(test, tenant_id, scope) do
+  @doc """
+  `test` (its stubs loaded) as an export or the API shows it: the input,
+  the stubs, the values the expectations check and the seed redacted and
+  masked under `scope` (`MaskingAccess.scope/2`); `"masked" => true` when
+  anything may be masked.
+  """
+  @spec shown_test(PipelineTest.t(), String.t(), DataMasker.scope()) :: map()
+  def shown_test(test, tenant_id, scope) do
     %{
       "name" => test.name,
       "labels" => test.labels,
@@ -678,7 +685,7 @@ defmodule ReactiveProxy.Testing.PipelineTests do
 
   @doc """
   Runs the saved pipelines' tests of `scope` and stores the run and each
-  result (FR-038): `{:pipeline, id}`, `{:labels, [{key, value}]}` (a node
+  result (FR-038): `{:test, test}` (one `PipelineTest`), `{:pipeline, id}`, `{:labels, [{key, value}]}` (a node
   of the Pipelines tree: every pipeline carrying all those labels, P6;
   `{:label, key, value}` for one; `host` and `name` are the host pattern
   and the name, as the tree groups by them, and a nil value is a group's
@@ -703,9 +710,10 @@ defmodule ReactiveProxy.Testing.PipelineTests do
 
     # As for the pipelines: a failed read of the tests is no run, not an
     # empty one.
-    with {:ok, tests} <- scope_tests(owners, tenant_id),
-         do:
-           run_tests(scope, Enum.filter(tests, & &1.enabled), owners, pipelines, tenant_id, opts)
+    with {:ok, tests} <- scope_tests(owners, tenant_id) do
+      tests = Enum.filter(tests, &(&1.enabled and in_scope?(&1, scope)))
+      run_tests(scope, tests, owners, pipelines, tenant_id, opts)
+    end
   end
 
   defp run_tests(scope, tests, owners, pipelines, tenant_id, opts) do
@@ -744,6 +752,10 @@ defmodule ReactiveProxy.Testing.PipelineTests do
     end
   end
 
+  defp in_scope?(test, {:test, only}), do: test.id == only.id
+  defp in_scope?(_test, _scope), do: true
+
+  defp scope_pipeline_ids({:test, test}, _pipelines), do: [to_string(test.pipeline_id)]
   defp scope_pipeline_ids({:pipeline, id}, _pipelines), do: [to_string(id)]
 
   defp scope_pipeline_ids({:label, key, value}, pipelines),
@@ -839,6 +851,9 @@ defmodule ReactiveProxy.Testing.PipelineTests do
         {:error, error}
     end
   end
+
+  defp stored_scope({:test, test}),
+    do: %{"kind" => "test", "pipeline_test_id" => to_string(test.id)}
 
   defp stored_scope({:pipeline, id}), do: %{"kind" => "pipeline", "pipeline_id" => to_string(id)}
   defp stored_scope({:label, key, value}), do: stored_scope({:labels, [{key, value}]})
