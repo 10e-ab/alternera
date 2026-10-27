@@ -65,6 +65,24 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorLabelsTest do
     assert stored(pipeline).labels == %{"owner" => "ops", "team" => "edge"}
   end
 
+  # What the browser sends: each field's text on its blur, then Add's
+  # click, which carries the button's own `value` (empty) as LiveView puts
+  # an element's value in its click.
+  test "a label typed into the new row keeps its value when Add is clicked",
+       %{conn: conn, pipeline: pipeline} do
+    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+
+    view |> element("input[name='key']") |> render_blur(%{"value" => "owner"})
+    view |> element("input[name='value']") |> render_blur(%{"value" => "ops"})
+    view |> element("button[phx-click='add_label']") |> render_click(%{"value" => ""})
+
+    assert has_element?(view, "input[name='label_value_owner'][value='ops']")
+
+    view |> element("#pipeline-editor-form") |> render_submit(%{"pipeline" => %{}})
+
+    assert stored(pipeline).labels == %{"env" => "prod", "team" => "core", "owner" => "ops"}
+  end
+
   test "removing the last label writes no labels", %{conn: conn, pipeline: pipeline} do
     {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
 

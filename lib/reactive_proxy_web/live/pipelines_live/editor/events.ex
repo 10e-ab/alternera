@@ -365,10 +365,16 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.Events do
   end
 
   defp fields_event("add_label", params, socket) do
-    # Accept both the phx-click path (values tracked in assigns via
-    # update_new_label) and a legacy form-submit payload, if any.
-    key = params["key"] || socket.assigns.new_label_key || ""
-    value = params["value"] || socket.assigns.new_label_value || ""
+    # A pair sent with the event, else the new row as its fields' blurs
+    # left it (`update_new_label`). Add's click carries the button's own
+    # `value`, empty (LiveView puts an element's value in its click), so
+    # a lone "value" is not a pair: taken, it dropped the value typed.
+    {key, value} =
+      case params do
+        %{"key" => key, "value" => value} -> {key, value}
+        _click -> {socket.assigns.new_label_key || "", socket.assigns.new_label_value || ""}
+      end
+
     trimmed_key = String.trim(key)
 
     if trimmed_key == "" do
