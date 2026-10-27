@@ -47,6 +47,7 @@ defmodule ReactiveProxy.Pipelines.TestRun do
   alias ReactiveProxy.Pipelines.Runner
   alias ReactiveProxy.Pipelines.Store
   alias ReactiveProxy.Pipelines.Store.Scope
+  alias ReactiveProxy.Pipelines.Store.Sweeper
   alias ReactiveProxy.Pipelines.TestRun.Compare
   alias ReactiveProxy.Pipelines.WireSecrets
   alias ReactiveProxy.Proxy.HeaderUtils
@@ -73,14 +74,19 @@ defmodule ReactiveProxy.Pipelines.TestRun do
   @doc """
   Runs `test` against `pipelines` (stored form) of `opts[:tenant_id]`.
   Options: `:tenant_id` (required), `:timeout_ms` (default
-  #{@default_timeout_ms}), `:pipeline_version_id` (recorded on the
+  #{@default_timeout_ms}, at most half of `Store.Sweeper.stale_scope_ms/0`,
+  so the sweeper never drops a running test's store), `:pipeline_version_id` (recorded on the
   result), `:body_transformations_enabled` and `:body_cap` (default the
   tenant's settings).
   """
   @spec run(map(), [map()], keyword()) :: result()
   def run(test, pipelines, opts) do
     started = System.monotonic_time(:microsecond)
-    timeout_ms = Keyword.get(opts, :timeout_ms, @default_timeout_ms)
+
+    timeout_ms =
+      opts
+      |> Keyword.get(:timeout_ms, @default_timeout_ms)
+      |> min(div(Sweeper.stale_scope_ms(), 2))
 
     result =
       case owner(pipelines, test.owner_id) do

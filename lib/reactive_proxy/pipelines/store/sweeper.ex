@@ -145,6 +145,10 @@ defmodule ReactiveProxy.Pipelines.Store.Sweeper do
     :ok
   end
 
+  @doc "How old a run's scope must be before `drop_stale_scopes/1` drops it."
+  @spec stale_scope_ms() :: pos_integer()
+  def stale_scope_ms, do: @stale_scope_ms
+
   @doc """
   Drops every pipeline test run's scope (`Store.Scope`) made more than
   #{@stale_scope_ms} ms before `now_ms` (system time). Every scope that
