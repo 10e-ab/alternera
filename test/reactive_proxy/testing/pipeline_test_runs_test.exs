@@ -130,4 +130,19 @@ defmodule ReactiveProxy.Testing.PipelineTestRunsTest do
     assert [%{trigger: :schedule}] =
              Ash.read!(PipelineTestRun, tenant: tenant.id, authorize?: false)
   end
+
+  test "a result holding a struct JSON cannot encode is stored, the struct as its text" do
+    result = %{
+      "url" => URI.parse("http://a.example/x"),
+      "at" => ~U[2026-10-27 10:00:00Z],
+      "status" => 200
+    }
+
+    ExUnit.CaptureLog.capture_log(fn ->
+      assert %{"url" => url, "at" => "2026-10-27T10:00:00Z", "status" => 200} =
+               PipelineTests.plain(result)
+
+      assert url =~ "a.example"
+    end)
+  end
 end

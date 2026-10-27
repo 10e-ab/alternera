@@ -796,9 +796,10 @@ defmodule ReactiveProxy.Testing.PipelineTests do
   # What a result holds, as JSON stores it: atoms as text, tuples as lists.
   # A value JSON cannot hold is kept as its inspected text and logged, so
   # one odd value never loses the whole run.
-  defp plain(nil), do: nil
+  @doc false
+  def plain(nil), do: nil
 
-  defp plain(term) do
+  def plain(term) do
     case term |> jsonable() |> Jason.encode() do
       {:ok, json} ->
         Jason.decode!(json)
@@ -811,7 +812,17 @@ defmodule ReactiveProxy.Testing.PipelineTests do
 
   defp jsonable(tuple) when is_tuple(tuple), do: tuple |> Tuple.to_list() |> jsonable()
   defp jsonable(list) when is_list(list), do: Enum.map(list, &jsonable/1)
-  defp jsonable(%_{} = struct) when is_map_key(struct, :__struct__), do: struct
+  # A struct JSON has an encoder for (a DateTime) stays; any other would
+  # make `Jason.encode/1` raise rather than return an error, so it is kept
+  # as its inspected text and logged.
+  defp jsonable(%module{} = struct) do
+    if Jason.Encoder.impl_for(struct) == Jason.Encoder.Any do
+      Logger.warning("Pipeline tests: a #{inspect(module)} in a result is stored as its text")
+      inspect(struct, limit: 50, printable_limit: 4096)
+    else
+      struct
+    end
+  end
 
   defp jsonable(%{} = map),
     do: Map.new(map, fn {key, value} -> {jsonable_key(key), jsonable(value)} end)
