@@ -205,18 +205,31 @@ defmodule ReactiveProxy.Assistant.ConversationServerTest do
 
     :ok = ConversationServer.send_message(server, "one", ctx.admin, context)
     assert_receive {:assistant_argv, first}, 5_000
+    assert_receive {:assistant_message, first_message}, 5_000
     await_turn()
-    :ok = ConversationServer.send_message(server, "two", ctx.admin)
+
+    elsewhere = PageContext.new(tenant_id: ctx.tenant.id, page: :tests, path: "/tests")
+    :ok = ConversationServer.send_message(server, "two", ctx.admin, elsewhere)
     assert_receive {:assistant_argv, second}, 5_000
+    assert_receive {:assistant_message, second_message}, 5_000
     await_turn()
 
     session = Enum.at(first, Enum.find_index(first, &(&1 == "--session-id")) + 1)
     assert Enum.at(second, Enum.find_index(second, &(&1 == "--resume")) + 1) == session
 
     prompt = Enum.at(first, Enum.find_index(first, &(&1 == "--append-system-prompt")) + 1)
-    assert prompt =~ "pipeline p-1"
     assert prompt =~ "working with Ada"
     assert prompt =~ "configuration only"
+
+    # Where the user is comes with each message: a resumed session keeps the
+    # system prompt it started with, so the prompt names no page.
+    refute prompt =~ "Where the user is"
+
+    assert Enum.at(second, Enum.find_index(second, &(&1 == "--append-system-prompt")) + 1) ==
+             prompt
+
+    assert first_message =~ ~r/\A\[Where the user is .*pipeline p-1.*\]\n\none\z/
+    assert second_message =~ ~r/\A\[Where the user is .*page tests, path \/tests.*\]\n\ntwo\z/
   end
 
   test "one turn at a time", ctx do

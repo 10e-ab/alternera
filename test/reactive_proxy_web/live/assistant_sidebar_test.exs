@@ -574,7 +574,7 @@ defmodule ReactiveProxyWeb.AssistantSidebarTest do
       eventually(next, "#assistant-transcript [data-kind='result']")
     end
 
-    test "the page context reaches the agent's system prompt", ctx do
+    test "the page context reaches the agent with the message", ctx do
       put_env(:assistant_argv_sink, self())
       conversation_with_server(ctx, "simple_text")
       {:ok, view, _html} = live(ctx.conn, ~p"/monitor")
@@ -585,11 +585,12 @@ defmodule ReactiveProxyWeb.AssistantSidebarTest do
       send(view.pid, {:palette_exchange_selected, exchange_id})
       send_message(view, "why did this one not match?")
 
-      assert_receive {:assistant_argv, argv}, 5_000
-      prompt = Enum.at(argv, Enum.find_index(argv, &(&1 == "--append-system-prompt")) + 1)
-      assert prompt =~ "tenant #{ctx.tenant.id}"
-      assert prompt =~ "page monitor"
-      assert prompt =~ "selected exchange #{exchange_id}"
+      assert_receive {:assistant_message, message}, 5_000
+      assert message =~ "tenant #{ctx.tenant.id}"
+      assert message =~ "page monitor"
+      assert message =~ "path /monitor"
+      assert message =~ "selected exchange #{exchange_id}"
+      assert message =~ ~r/\]\n\nwhy did this one not match\?\z/
       await_turn()
     end
   end

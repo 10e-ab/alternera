@@ -11,18 +11,26 @@ defmodule ReactiveProxy.Assistant.PageContext do
   for every other page. The open viewer modal (spec 066), `modal` and the
   id it shows, `modal_id`, comes from the page's URL through
   `ReactiveProxyWeb.ViewerModals`; the two are kept together or not at
-  all. `system_prompt/2` renders it, with the fixed
-  guidance, into the text the CLI agent gets as `--append-system-prompt`.
-  A model API backend gets the guidance alone as its system prompt
-  (`api_system_prompt/1`) and the "where" line at the start of each user
-  message (`api_message/3`): the system prompt and the tool definitions
-  then stay byte-identical from one turn to the next, wherever the user
-  sends from, and a provider or a local server that caches the prompt
-  prefix reuses it.
+  all. `path` is the URL path of the screen (`/pipelines/<id>/flow`),
+  read on the server as the URL changes and never with its query string,
+  which can hold recorded traffic; it tells apart the screens one LiveView
+  serves, which `page` names alike.
+
+  Every backend gets the guidance alone as its system prompt
+  (`api_system_prompt/1`, the CLI agent's `--append-system-prompt`) and
+  the "where" line at the start of each user message (`api_message/3`).
+  The CLI agent needs it there: a resumed session keeps the system prompt
+  it started with, so a "where" line in it named the first turn's page on
+  every turn after. On a model API the system prompt and the tool
+  definitions then stay byte-identical from one turn to the next,
+  wherever the user sends from, and a provider or a local server that
+  caches the prompt prefix reuses it. `system_prompt/2` renders both
+  parts as one text.
   """
 
   defstruct tenant_id: nil,
             page: nil,
+            path: nil,
             tab: nil,
             pipeline_id: nil,
             test_id: nil,
@@ -35,6 +43,7 @@ defmodule ReactiveProxy.Assistant.PageContext do
   @type t :: %__MODULE__{
           tenant_id: String.t() | nil,
           page: atom() | nil,
+          path: String.t() | nil,
           tab: String.t() | atom() | nil,
           pipeline_id: String.t() | nil,
           test_id: String.t() | nil,
@@ -48,6 +57,7 @@ defmodule ReactiveProxy.Assistant.PageContext do
   @fields [
     :tenant_id,
     :page,
+    :path,
     :tab,
     :pipeline_id,
     :test_id,
@@ -61,7 +71,8 @@ defmodule ReactiveProxy.Assistant.PageContext do
   @doc """
   A context from a keyword list or map; unknown keys are dropped and a
   value that is not an id-like string or an atom is dropped too, so no
-  rendered content can ride along. `modal` and `modal_id` are kept only
+  rendered content can ride along. A `path` is kept when it is an absolute
+  path of id-like segments. `modal` and `modal_id` are kept only
   together: a modal without its id, or an id without its modal, is dropped.
   """
   @spec new(keyword() | map()) :: t()
@@ -71,7 +82,7 @@ defmodule ReactiveProxy.Assistant.PageContext do
     attrs =
       for key <- @fields,
           value = Map.get(fields, key),
-          id_like?(value),
+          valid?(key, value),
           into: %{},
           do: {key, value}
 
@@ -83,13 +94,24 @@ defmodule ReactiveProxy.Assistant.PageContext do
     struct(__MODULE__, attrs)
   end
 
+  defp valid?(:path, value), do: path_like?(value)
+  defp valid?(_key, value), do: id_like?(value)
+
+  # The routes' paths are fixed words and ids (`ReactiveProxyWeb.Router`).
+  defp path_like?("/"), do: true
+
+  defp path_like?("/" <> rest) when byte_size(rest) <= 200,
+    do: rest |> String.split("/") |> Enum.all?(&id_like?/1)
+
+  defp path_like?(_value), do: false
+
   defp id_like?(value) when is_atom(value), do: not is_nil(value)
   defp id_like?(value) when is_binary(value), do: Regex.match?(~r/\A[\w:.\-]{1,80}\z/u, value)
   defp id_like?(_value), do: false
 
   @doc """
-  The `--append-system-prompt` text for one turn: where the user is, and
-  how to work with the proxy (research R11). `opts`: `:user_name` (for
+  Where the user is and how to work with the proxy (research R11), as one
+  text. `opts`: `:user_name` (for
   the "working with" line), `:tenant_name`, `:data_access` (the tenant's
   level), `:working_dir`.
   """
@@ -101,7 +123,7 @@ defmodule ReactiveProxy.Assistant.PageContext do
   end
 
   @doc """
-  The system prompt of a model API turn: the guidance of `system_prompt/2`
+  The system prompt of a turn, on every backend: the guidance of `system_prompt/2`
   without where the user is, which comes with each message instead
   (`api_message/3`). It changes only with `opts`, which are fixed for a
   conversation's user and tenant.
@@ -114,7 +136,7 @@ defmodule ReactiveProxy.Assistant.PageContext do
   end
 
   @doc """
-  The user message of a model API turn: `text` after a bracketed line
+  The user message of a turn, on every backend: `text` after a bracketed line
   saying where the user is (`opts` as for `system_prompt/2`), or `text`
   alone when there is nothing to say. The history keeps the message as
   sent, so a resumed session still knows where each one came from.
@@ -132,6 +154,7 @@ defmodule ReactiveProxy.Assistant.PageContext do
   # Each id-bearing field and how the prompt names it, in prompt order.
   @where_labels [
     page: "page",
+    path: "path",
     tab: "tab",
     pipeline_id: "pipeline",
     test_id: "test",

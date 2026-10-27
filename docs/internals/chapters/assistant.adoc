@@ -201,14 +201,16 @@ with `scripts/assistant_spike.sh`:
   (`{:spawn_failed, {:no_working_dir, cwd}}`): a `cd` into a folder that
   is gone makes the port program `erl_child_setup` exit, which takes the
   whole VM down.
-* `--append-system-prompt` from `PageContext.system_prompt/2` (a model
-  API turn splits the same text, see below): where the
-  user is (tenant, page, selected ids, the open test review item — never
-  rendered content), the
+* `--append-system-prompt` from `PageContext.api_system_prompt/1`: the
   tenant's data-access level, how to change a pipeline through its shared
   draft, to look a "how do I" answer up in the user guide
   (`search_user_docs`, `get_user_doc`), and whether the agent has file
-  tools.
+  tools. Where the user is (tenant, page, path, selected ids, the open
+  test review item — never rendered content) is not in it: it goes at
+  the start of the message, as on a model API (below,
+  `PageContext.api_message/3`). A `--resume` keeps the system prompt the
+  session started with, so a "where" line there named the first turn's
+  page on every turn after.
 
 The environment is an allowlist (`Agent.Claude.env/2`): everything of the
 proxy's own environment but `PATH`, `HOME`, `USER`, `LANG`, `LC_*`,
@@ -405,9 +407,8 @@ kind ran. A worker process runs the loop:
   the whole prompt again.
 . The history is loaded, the user's message appended, and the model asked
   (`Agent.Api.answer/3`), streaming. The system prompt is
-  `PageContext.api_system_prompt/1`: the guidance the CLI gets, without
-  where the user is, which depends only on the user and the tenant's
-  data-access level. Where the user is goes at the start of the message
+  `PageContext.api_system_prompt/1`, the guidance the CLI gets, which
+  depends only on the user and the tenant's data-access level. Where the user is goes at the start of the message
   instead, as one bracketed line before the text they typed
   (`PageContext.api_message/3`), and the history keeps the message as
   sent, so a resumed session still knows where each message came from.
@@ -657,7 +658,8 @@ authenticated mount; for anyone else it does nothing, so a page whose user
 cannot have the assistant pays no subscription and no process. For a
 user it admits it assigns the default page context and attaches three hooks
 to the LiveView: one for `handle_info`, one for `handle_event`, and one
-for `handle_params` that keeps the open viewer modal (below). A
+for `handle_params` that keeps the URL's path and the open viewer modal
+(below). A
 LiveComponent cannot subscribe or read its parent's assigns, so the
 LiveView does both:
 
@@ -678,7 +680,8 @@ LiveView does both:
   `send_update/3`. The same JS hook ticks the permission card's countdown.
 * The send form is untargeted, so its event reaches the LiveView, whose
   hook builds the page context at send time (`AssistantHook.page_context/1`:
-  the default, the tab's current tenant, the open viewer modal, and what
+  the default, the tab's current tenant, the URL's path, the open viewer
+  modal, and what
   the LiveView's own `assistant_page_context/1` callback says is selected,
   where it defines one) and hands it to the component. The pipelines page
   names a new pipeline open in the editor by its draft's `"new:<uuid>"`,
@@ -699,6 +702,13 @@ LiveView does both:
   worded in the sidebar rather than logged only.
   The toggle event persists `assistant_sidebar_open` and replaces
   `@current_user`, so the layout re-renders open or closed.
+
+The URL's path comes from the same hook, as `:assistant_path`, and
+reaches the prompt as `path /pipelines/<id>/flow`. `page` is derived from
+the LiveView module, so it names the pipeline list, the editor and the
+flow view alike; the path tells them apart. The query string is never
+read for it, and `PageContext.new/1` keeps a path only when it is
+absolute and every segment is id-like, which every route's path is.
 
 The open viewer modal comes from the URL, read on the server. A viewer
 modal keeps the id of what it shows in a query parameter of its own (see
