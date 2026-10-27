@@ -42,6 +42,21 @@ defmodule ReactiveProxy.Testing.TestUpdateCandidate do
   postgres do
     table "test_update_candidates"
     repo ReactiveProxy.Repo
+
+    references do
+      # A pipeline test's stub (spec 067 S7) goes with its candidates.
+      reference :pipeline_test_stub, on_delete: :delete
+    end
+
+    custom_indexes do
+      index [:pipeline_test_stub_id]
+    end
+
+    check_constraints do
+      check_constraint :test_id, "one_owner",
+        check: "(test_id IS NULL) <> (pipeline_test_stub_id IS NULL)",
+        message: "a candidate belongs to a mock or to a pipeline test's stub"
+    end
   end
 
   # Only the dismissal round-trip is on the JSON:API: a candidate's diff is
@@ -75,6 +90,7 @@ defmodule ReactiveProxy.Testing.TestUpdateCandidate do
       accept [
         :tenant_id,
         :test_id,
+        :pipeline_test_stub_id,
         :exchange_id,
         :similarity_score,
         :diff_summary,
@@ -331,9 +347,15 @@ defmodule ReactiveProxy.Testing.TestUpdateCandidate do
     end
 
     belongs_to :test, ReactiveProxy.Testing.Test do
-      allow_nil? false
+      allow_nil? true
       public? true
-      description "The test that may need updating"
+      description "The mock that may need updating; nil for a pipeline test's stub"
+    end
+
+    belongs_to :pipeline_test_stub, ReactiveProxy.Testing.PipelineTestStub do
+      allow_nil? true
+      public? true
+      description "The pipeline test's stub that may need updating (spec 067); nil for a mock"
     end
 
     belongs_to :exchange, ReactiveProxy.Proxy.HttpExchange do

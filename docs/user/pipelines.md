@@ -5132,6 +5132,32 @@ test after it opened, the verdict is refused with their name, and the
 test opens again as it now stands. Others in the same review show as
 chips in its heading, with the test each one is on.
 
+### Stale answers
+
+A test's recorded answers, the upstream's and those of the calls its
+Request steps made, age as the upstream changes. **Check staleness** on a
+test in the **Tests** panel compares them with the traffic recorded
+since, the way a mock is checked ([Test staleness](staleness.md)): the
+same request (method, host, path, query and, for POST, PUT and PATCH, the
+body), from the last day by default. The upstream's answer is compared as
+the upstream sent it, before the pipelines' response steps changed it.
+Where staleness scanning is licensed, the scheduled scan checks the tests
+on its own as well.
+
+A test with a changed answer gets an **Update** badge in the panel, and
+its pipeline and tree group show how many tests have one. **Review N
+updates** (in the panel, beside **Review failures** on the Pipelines page,
+or in a tree node's actions) walks them one by one, with the change in
+the status, the headers and the body:
+
+- **Update the saved answer** makes the new answer the test's recorded
+  one, and the test runs again. When its outcome changed, it shows in
+  **Review failures**, where **Accept new result** takes it.
+- **Ignore this field** leaves a header or a field of a JSON body out
+  from now on, in this test or (a body field) in every test of the
+  tenant; the update goes away when the rule covers all of it.
+- **Dismiss** leaves the answer as it is.
+
 ### Stored runs
 
 A run of the saved pipelines is stored: when it ran, who started it, what

@@ -55,6 +55,18 @@ defmodule ReactiveProxyWeb.PipelinesLive.TestsPanel do
   Pipelines page (`{:pipeline_test_review, {:pipeline, id}}`) to open
   `PipelinesLive.TestReview` on this pipeline's failing tests.
 
+  Staleness on stubs (spec 067 S7, FR-042 to FR-045): a test's **Check
+  staleness** (with `test_staleness` licensed, for a member who may write
+  tests) checks its stubs against newer recorded traffic
+  (`TestStalenessChecker.check_pipeline_test/2`, off the LiveView process
+  with `start_async(:tests_staleness, …)`) and says how many updates the
+  test has. A test with pending updates carries an **Update** pill
+  (`PipelineTests.update_counts/2`), and the heading a **Review updates**
+  button that asks the page (`{:pipeline_test_review_updates, {:pipeline,
+  id}}`) to open `TestReview`'s update mode. The page calls
+  `reload_updates/1` (through the editor) when a check or a verdict
+  anywhere changes them.
+
   The editor delegates `events/0` here (`handle_event/3`) and the
   `:tests` async result (`handle_async/3`). The panel's events are let
   through in a read-only editor: running reads only, and saving, accepting
@@ -83,6 +95,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.TestsPanel do
   alias ReactiveProxy.Pipelines.Pipeline
   alias ReactiveProxy.Testing.PipelineTest
   alias ReactiveProxy.Testing.PipelineTests
+  alias ReactiveProxy.Workers.TestStalenessChecker
   alias ReactiveProxyWeb.Components.SavePipelineTest
   alias ReactiveProxyWeb.NotificationHelpers
   alias ReactiveProxyWeb.ObservatoryLive.StatusColours
@@ -94,7 +107,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.TestsPanel do
   @events ~w(toggle_tests tests_run_all tests_run tests_accept tests_delete save_pipeline_test
     tests_run_saved tests_toggle_history tests_show_version tests_toggle_auto
     tests_schedule_edit tests_schedule_change tests_schedule_save tests_schedule_toggle
-    tests_schedule_cancel tests_schedule_remove tests_review)
+    tests_schedule_cancel tests_schedule_remove tests_review tests_check_staleness
+    tests_review_updates)
 
   @doc "The editor events this panel handles."
   def events, do: @events
@@ -119,6 +133,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.TestsPanel do
     |> assign_new(:tests_schedule, fn -> nil end)
     |> assign_new(:tests_schedule_loaded, fn -> false end)
     |> assign_new(:tests_schedule_form, fn -> nil end)
+    |> assign_new(:tests_updates, fn -> %{} end)
+    |> assign_new(:tests_staleness_checking, fn -> nil end)
     |> assign_new(:can_create_test, fn %{current_user: user, tenant_id: tenant_id} ->
       TestWriteAccess.granted?(TestWriteAccess.check(user, tenant_id))
     end)
@@ -201,6 +217,54 @@ defmodule ReactiveProxyWeb.PipelinesLive.TestsPanel do
 
       {{:refused, message}, _id} ->
         {:noreply, NotificationHelpers.notify_error(socket, message)}
+    end
+  end
+
+  # Review updates (spec 067 S7): the update review of this pipeline's
+  # tests, opened by the Pipelines page (`TestReview`). Needs the
+  # test-writing role.
+  def handle_event("tests_review_updates", _params, socket) do
+    case {access(socket, "tests_review_updates", "review test updates"),
+          socket.assigns.pipeline.id} do
+      {:granted, nil} ->
+        Logger.warning("PipelinesLive.TestsPanel: tests_review_updates on an unsaved pipeline")
+        {:noreply, socket}
+
+      {:granted, id} ->
+        send(self(), {:pipeline_test_review_updates, {:pipeline, id}})
+        {:noreply, socket}
+
+      {{:refused, message}, _id} ->
+        {:noreply, NotificationHelpers.notify_error(socket, message)}
+    end
+  end
+
+  # Check staleness (spec 067 S7): the test's stubs against newer recorded
+  # traffic, one check at a time.
+  def handle_event("tests_check_staleness", %{"id" => id}, socket) do
+    tenant_id = socket.assigns.tenant_id
+
+    cond do
+      not ReactiveProxy.Licensing.feature_enabled?(:test_staleness) ->
+        Logger.warning("PipelinesLive.TestsPanel: tests_check_staleness without test_staleness")
+        {:noreply, NotificationHelpers.notify_error(socket, "Staleness checks need licensing")}
+
+      socket.assigns.tests_staleness_checking ->
+        {:noreply, NotificationHelpers.notify_info(socket, "A staleness check is running")}
+
+      true ->
+        with :granted <- access(socket, "tests_check_staleness", "check tests for staleness"),
+             %{} = test <- find(socket, id) || missing_test(socket, id) do
+          {:noreply,
+           socket
+           |> assign(:tests_staleness_checking, test.id)
+           |> start_async(:tests_staleness, fn ->
+             {test.id, TestStalenessChecker.check_pipeline_test(test.id, tenant_id)}
+           end)}
+        else
+          {:refused, message} -> {:noreply, NotificationHelpers.notify_error(socket, message)}
+          {:missing, socket} -> {:noreply, socket}
+        end
     end
   end
 
@@ -485,6 +549,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.TestsPanel do
     NotificationHelpers.notify_error(socket, "That test is no longer there")
   end
 
+  defp missing_test(socket, id), do: {:missing, missing(socket, "tests_check_staleness", id)}
+
   defp find(socket, id),
     do: Enum.find(socket.assigns.tests_list || [], &(to_string(&1.id) == id))
 
@@ -503,6 +569,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.TestsPanel do
         socket
         |> assign(:tests_list, Enum.sort_by(tests, & &1.inserted_at, DateTime))
         |> load_saved()
+        |> reload_updates()
 
       {:error, error} ->
         Logger.error(
@@ -530,6 +597,17 @@ defmodule ReactiveProxyWeb.PipelinesLive.TestsPanel do
         )
     end
   end
+
+  @doc """
+  The pending staleness updates of each listed test (spec 067 S7), read
+  again; the editor calls it when the page says they changed.
+  """
+  def reload_updates(%{assigns: %{tests_list: tests}} = socket) when is_list(tests) do
+    ids = Enum.map(tests, &to_string(&1.id))
+    assign(socket, :tests_updates, PipelineTests.update_counts(ids, socket.assigns.tenant_id))
+  end
+
+  def reload_updates(socket), do: socket
 
   # A test's stored results, newest first (FR-041), and, with
   # `version_history`, who saved each version they ran against.
@@ -717,6 +795,38 @@ defmodule ReactiveProxyWeb.PipelinesLive.TestsPanel do
      |> NotificationHelpers.notify_error("The tests could not run")}
   end
 
+  def handle_async(:tests_staleness, {:ok, {test_id, result}}, socket) do
+    socket = socket |> assign(:tests_staleness_checking, nil) |> reload_updates()
+
+    if result[:test_found] == true do
+      if (result[:errors] || 0) > 0 do
+        Logger.warning(
+          "PipelinesLive.TestsPanel: the staleness check of pipeline test #{test_id} " <>
+            "could not check every stub: #{inspect(result)}"
+        )
+      end
+
+      count = Map.get(socket.assigns.tests_updates, to_string(test_id), 0)
+      {:noreply, NotificationHelpers.notify_info(socket, updates_found(count))}
+    else
+      Logger.error(
+        "PipelinesLive.TestsPanel: the staleness check of pipeline test #{test_id} " <>
+          "found no test: #{inspect(result)}"
+      )
+
+      {:noreply, NotificationHelpers.notify_error(socket, "The test could not be checked")}
+    end
+  end
+
+  def handle_async(:tests_staleness, {:exit, reason}, socket) do
+    Logger.error("PipelinesLive.TestsPanel: a staleness check exited: #{inspect(reason)}")
+
+    {:noreply,
+     socket
+     |> assign(:tests_staleness_checking, nil)
+     |> NotificationHelpers.notify_error("The staleness check failed")}
+  end
+
   def handle_async(:tests, {:exit, reason}, socket) do
     Logger.error(
       "PipelinesLive.TestsPanel: the test run of pipeline #{socket.assigns.pipeline.id} " <>
@@ -728,6 +838,10 @@ defmodule ReactiveProxyWeb.PipelinesLive.TestsPanel do
      |> assign(:tests_running, nil)
      |> NotificationHelpers.notify_error("The tests could not run")}
   end
+
+  defp updates_found(0), do: "No updates found"
+  defp updates_found(1), do: "1 update found"
+  defp updates_found(n), do: "#{n} updates found"
 
   # The pipeline as the editor holds it, in stored form: the preview's
   # pipeline, plus the priority and the enabled switch, which decide
@@ -892,6 +1006,13 @@ defmodule ReactiveProxyWeb.PipelinesLive.TestsPanel do
     default: true,
     doc: "`scheduled_pipeline_tests`: without it a note says the schedule waits for licensing"
 
+  attr :updates, :map, default: %{}, doc: "pending staleness updates per test id"
+
+  attr :staleness_licensed, :boolean,
+    default: false,
+    doc: "`test_staleness`: Check staleness is offered"
+
+  attr :staleness_checking, :any, default: nil, doc: "the test whose staleness check runs"
   attr :target, :any, required: true
   attr :dom_prefix, :string, default: "", doc: "put before every DOM id here"
 
@@ -943,6 +1064,18 @@ defmodule ReactiveProxyWeb.PipelinesLive.TestsPanel do
             class="rp-btn rp-btn-outline rp-btn-xs"
           >
             <.icon name="hero-clipboard-document-check" class="w-3.5 h-3.5 mr-1" /> Review failures
+          </button>
+          <button
+            :if={@can_write and map_size(@updates) > 0}
+            type="button"
+            id="pipeline-tests-review-updates"
+            phx-click="tests_review_updates"
+            phx-target={@target}
+            title="Review the changes newer traffic shows in the tests' saved answers, one by one"
+            class="rp-btn rp-btn-outline rp-btn-xs"
+          >
+            <.icon name="hero-arrow-path-rounded-square" class="w-3.5 h-3.5 mr-1" />
+            Review {updates_text(Enum.sum(Map.values(@updates)))}
           </button>
           <button
             type="button"
@@ -1025,6 +1158,10 @@ defmodule ReactiveProxyWeb.PipelinesLive.TestsPanel do
           busy={@running != nil}
           can_write={@can_write}
           masked={@masked}
+          updates={Map.get(@updates, to_string(test.id), 0)}
+          can_check={@can_write and @staleness_licensed}
+          checking={@staleness_checking == test.id}
+          checking_any={@staleness_checking != nil}
           target={@target}
         />
       </ul>
@@ -1112,6 +1249,10 @@ defmodule ReactiveProxyWeb.PipelinesLive.TestsPanel do
   attr :busy, :boolean, required: true
   attr :can_write, :boolean, required: true
   attr :masked, :boolean, default: true
+  attr :updates, :integer, default: 0
+  attr :can_check, :boolean, default: false
+  attr :checking, :boolean, default: false
+  attr :checking_any, :boolean, default: false
   attr :target, :any, required: true
 
   defp test_row(assigns) do
@@ -1147,6 +1288,15 @@ defmodule ReactiveProxyWeb.PipelinesLive.TestsPanel do
           {outcome_label(@outcome)}
         </span>
         <span :if={@running} class="text-xs text-gray-500 dark:text-gray-300">running…</span>
+        <span
+          :if={@updates > 0}
+          id={"#{@dom_id}-updates"}
+          data-updates={@updates}
+          title="Newer recorded traffic answers differently from a saved answer of this test"
+          class="rp-pill rp-pill-amber"
+        >
+          {updates_text(@updates)}
+        </span>
         <div class="ml-auto flex items-center gap-2">
           <button
             type="button"
@@ -1170,6 +1320,22 @@ defmodule ReactiveProxyWeb.PipelinesLive.TestsPanel do
             class="rp-btn rp-btn-outline rp-btn-xs"
           >
             <.icon name="hero-play" class="w-3.5 h-3.5 mr-1" /> Run
+          </button>
+          <button
+            :if={@can_check}
+            type="button"
+            id={"#{@dom_id}-staleness"}
+            phx-click="tests_check_staleness"
+            phx-value-id={@test.id}
+            phx-target={@target}
+            disabled={@checking_any}
+            title="Compare the test's saved answers with newer recorded traffic"
+            class="rp-btn rp-btn-outline rp-btn-xs"
+          >
+            <.icon
+              name={if @checking, do: "hero-arrow-path", else: "hero-magnifying-glass"}
+              class={["w-3.5 h-3.5 mr-1", @checking && "animate-spin"]}
+            /> Check staleness
           </button>
           <button
             :if={@can_write && @outcome == :failed}
@@ -1290,6 +1456,9 @@ defmodule ReactiveProxyWeb.PipelinesLive.TestsPanel do
   @failing_outcomes [:failed, :stopped_matching, :answered_by_another, :error]
 
   # The tests whose latest stored run failed, as the review's queue counts them.
+  defp updates_text(1), do: "1 update"
+  defp updates_text(n), do: "#{n} updates"
+
   defp stored_failing(saved),
     do: Enum.count(saved, fn {_id, result} -> result[:outcome] in @failing_outcomes end)
 

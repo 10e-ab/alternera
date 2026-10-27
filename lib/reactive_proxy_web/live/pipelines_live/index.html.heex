@@ -71,6 +71,19 @@
             <.icon name="hero-clipboard-document-check" class="w-3.5 h-3.5 mr-1" />
             Review failures
           </button>
+          <%!-- The review of the pending staleness updates on every
+                pipeline test's saved answers (spec 067 S7). --%>
+          <button
+            :if={@pipelines_tree_ctx[:can_write_tests?] and @pipeline_tests_with_updates > 0}
+            type="button"
+            id="pipelines-review-updates"
+            phx-click="review_pipeline_test_updates"
+            title="Review the changes newer traffic shows in the tests' saved answers, one by one"
+            class="rp-btn rp-btn-secondary rp-btn-sm"
+          >
+            <.icon name="hero-arrow-path-rounded-square" class="w-3.5 h-3.5 mr-1" />
+            Review updates
+          </button>
           <%!-- The tenant is named explicitly: without it the controller falls
                 back to the user's stored default, so a tab switched to another
                 tenant would silently download the wrong tenant's pipelines. --%>

@@ -78,7 +78,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.Events do
   @tests_events ~w(toggle_tests tests_run_all tests_run tests_accept tests_delete save_pipeline_test
     tests_run_saved tests_toggle_history tests_show_version tests_toggle_auto
     tests_schedule_edit tests_schedule_change tests_schedule_save tests_schedule_toggle
-    tests_schedule_cancel tests_schedule_remove tests_review)
+    tests_schedule_cancel tests_schedule_remove tests_review tests_check_staleness
+    tests_review_updates)
   @preview_events ~w(clear_exchange_link link_last_match link_opened_exchange preview_context_add preview_context_remove preview_full_body preview_inputs_change preview_inputs_reset preview_sampling refresh_last_match run_preview set_exchange_id_input set_preview_source toggle_history update_exchange_link)
 
   @doc """

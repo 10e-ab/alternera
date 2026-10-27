@@ -240,6 +240,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
       # Stored pipeline test runs (spec 067 FR-033): each pipeline's status,
       # the scopes running ("all" or a tree path) and their tasks by ref.
       |> assign(:pipeline_test_status, %{})
+      # Spec 067 S7: how many of the tenant's tests have pending updates.
+      |> assign(:pipeline_tests_with_updates, 0)
       |> assign(:pipeline_tests_running, MapSet.new())
       |> assign(:pipeline_test_tasks, %{})
       # Test schedules on tree nodes (spec 067 S8): the tenant's node
@@ -1254,6 +1256,24 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
     end
   end
 
+  # The update review of pipeline tests (spec 067 S7, FR-045): the pending
+  # staleness updates on the stubs of every pipeline's tests, a tree
+  # node's or, from the editor's Tests panel, one pipeline's.
+  def handle_event("review_pipeline_test_updates", _params, socket),
+    do: {:noreply, open_test_review(socket, :all, "review_pipeline_test_updates", :updates)}
+
+  def handle_event("node_review_test_updates", %{"path" => path}, socket) do
+    case TestStatus.node_pairs(socket.assigns.labels_tree, path) do
+      nil ->
+        Logger.warning("[PipelinesLive] node_review_test_updates: no tree group at #{path}")
+        {:noreply, notify_error(socket, "That group is no longer in the tree")}
+
+      pairs ->
+        scope = {:labels, Enum.sort(socket.assigns.label_filters) ++ pairs}
+        {:noreply, open_test_review(socket, scope, "node_review_test_updates", :updates)}
+    end
+  end
+
   # A tree node's test schedule (spec 067 S8, FR-034): set, edited or
   # removed in a modal by whoever may write tests. The node is kept by its
   # pairs, not its path: a path is the group's position in the tree, which
@@ -2005,6 +2025,19 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
   # The editor's Tests panel asks for the review of its pipeline's failures.
   def handle_info({:pipeline_test_review, scope}, socket),
     do: {:noreply, open_test_review(socket, scope, "pipeline_test_review")}
+
+  # ... and for the review of its tests' staleness updates (spec 067 S7).
+  def handle_info({:pipeline_test_review_updates, scope}, socket),
+    do: {:noreply, open_test_review(socket, scope, "pipeline_test_review_updates", :updates)}
+
+  # A staleness check of a pipeline test finished, here or anywhere else
+  # (`TestStalenessChecker.check_pipeline_test/2`), or the update review
+  # settled an update: the Update badges read their counts again.
+  def handle_info({:pipeline_test_staleness_complete, _test_id, _result}, socket),
+    do: {:noreply, updates_changed(socket)}
+
+  def handle_info({:pipeline_test_updates_changed}, socket),
+    do: {:noreply, updates_changed(socket)}
 
   # The pipeline test review's shared session (`Review.Session`, joined
   # with this process) and verdicts (`"tenant:<id>:tests"`, followed while
@@ -2838,6 +2871,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
           fn group ->
             %{
               tests_failing: TestStatus.failing_under(group.children, @test_status),
+              tests_updates: TestStatus.updates_under(group.children, @test_status),
               tests_running?: MapSet.member?(@tests_running, group.path),
               schedule: @schedule_paths[group.path]
             }
@@ -2947,6 +2981,19 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
       title="Review failures"
       class="text-orange-600 hover:text-orange-800 dark:text-orange-400 dark:hover:text-orange-300"
     />
+    <.group_action_button
+      :if={@ctx[:can_write_tests?] and @node.tests_updates > 0}
+      event="node_review_test_updates"
+      path={@node.group.path}
+      icon="hero-arrow-path-rounded-square"
+      running={false}
+      disabled={false}
+      dimmed={false}
+      id={"pipelines-tree-node-review-updates-#{@node.group.path}"}
+      aria_label={"Review the updates to the saved answers of the tests in group #{@node.group.key}: #{@node.group.value}"}
+      title="Review updates"
+      class="text-amber-600 hover:text-amber-800 dark:text-amber-400 dark:hover:text-amber-300"
+    />
     """
   end
 
@@ -2956,6 +3003,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
     <TestStatus.node_badge
       path={@node.group.path}
       failing={@node.tests_failing}
+      updates={@node.tests_updates}
       running={@node.tests_running?}
     />
     <span
@@ -4372,7 +4420,24 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
   # state, and its nodes their failure count (`labels_tree_nodes/1`).
   defp load_test_status(socket, pipelines) do
     %{tenant_id: tenant_id, current_user: user} = socket.assigns
-    assign(socket, :pipeline_test_status, TestStatus.load(pipelines, tenant_id, user))
+
+    assign(socket,
+      pipeline_test_status: TestStatus.load(pipelines, tenant_id, user),
+      pipeline_tests_with_updates: TestStatus.tenant_updates(tenant_id, user)
+    )
+  end
+
+  # The pending staleness updates changed (spec 067 S7): the page's badges
+  # and, when the editor is open, its Tests panel's.
+  defp updates_changed(socket) do
+    if socket.assigns.show_editor and socket.assigns.selected_pipeline do
+      send_update(ReactiveProxyWeb.PipelinesLive.Editor,
+        id: socket.assigns.selected_pipeline.id || :new,
+        tests_updates_changed: true
+      )
+    end
+
+    refresh_test_status(socket)
   end
 
   # A run finished: the tree's status is read again in place; the table's
@@ -4417,10 +4482,12 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
     assign(socket, :node_schedules, TestSchedule.by_labels(tenant_id, user))
   end
 
-  defp open_test_review(socket, scope, event) do
-    case test_write(socket, event, "review test failures") do
+  defp open_test_review(socket, scope, event, mode \\ :failures) do
+    action = if mode == :updates, do: "review test updates", else: "review test failures"
+
+    case test_write(socket, event, action) do
       :granted ->
-        TestReview.open(scope)
+        if mode == :updates, do: TestReview.open_updates(scope), else: TestReview.open(scope)
         socket
 
       {:refused, message} ->

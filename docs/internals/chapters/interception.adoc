@@ -7245,3 +7245,42 @@ enforced an adopted id as written, which left tests created with
 `REACTIVE-PROXY-TEST-CREATE` without live samples; conditions stored or
 exported before then may still carry the key, and `Matching`,
 the compiler and the gate all ignore it.
+
+*A pipeline test's stubs* (spec 067) are checked the same way. Each
+stub is read as a mock by `Testing.StubView`, which takes the host
+pattern and the method and path conditions from
+`TestFromExchange.params/4`, the answer from the stub's response columns
+and the ignore rules from the pipeline test. A call stub's request is the
+call as the Request step sent it, which is how the call's exchange is
+recorded. The upstream stub's request is the test's input, the client's
+request: recorded traffic keeps the client's URL in `url` and has a target
+a pipeline moved only in `forwarded_url`, which the matcher does not read,
+so traffic through the same pipelines is found by the client's request.
+The stub holds the upstream's answer before any response step, so before
+the comparison `TestStalenessChecker` gives each sampled exchange the
+headers the upstream sent (`TestFromExchange.pre_pipeline_response_headers/1`).
+
+A finding is a `TestUpdateCandidate` with `pipeline_test_stub_id` set and
+`test_id` nil; the `one_owner` check constraint requires exactly one of
+the two, and the foreign key removes the candidates with their stub.
+`Testing.StalenessOwner` names the owner column and writes the owner's
+`last_staleness_check_at` and `update_available` (both on the stub), so
+the checker's queries, `CandidateSweeper` (a tenant sweep includes the
+stubs flagged `update_available`) and `DismissedChanges.load/3` work for
+both kinds. `TestStalenessChecker.check_pipeline_test/2` checks one
+test's stubs on demand, free like a mock's check, and broadcasts
+`{:pipeline_test_staleness_complete, id, result}` on
+`"pipeline_tests:<tenant_id>"`. The scheduled tenant scan, behind
+`advanced_staleness`, also checks the stubs of enabled tests not checked
+within the interval.
+
+`Testing.Review.update_stub_answer/2` (**Update the saved answer**)
+writes the candidate exchange's answer to the stub through
+`PipelineTestFromExchange.answer/1` (the upstream's status and headers,
+the body in full), settles the candidate as applied, and runs and stores
+the owner's tests, so a test whose result changed shows in the failure
+review. `ignore_stub_change/4` writes the rule to the pipeline test, as
+`ignore_pipeline_field/4` does, and sweeps the stub's candidates.
+`PipelineTests.pending_updates/2`, `update_counts/2` and
+`update_ignorable/4` are the review's queue, the **Update** badge and
+what **Ignore this field** offers.

@@ -49,7 +49,7 @@ defmodule ReactiveProxy.Testing.DismissedChanges do
   import Ecto.Query, only: [from: 2]
 
   alias ReactiveProxy.Repo
-  alias ReactiveProxy.Testing.{BodyPaths, CandidateSweeper, TestUpdateCandidate}
+  alias ReactiveProxy.Testing.{BodyPaths, CandidateSweeper, StalenessOwner, TestUpdateCandidate}
 
   # Newest dismissals against the current mock only.
   @load_limit 200
@@ -156,21 +156,23 @@ defmodule ReactiveProxy.Testing.DismissedChanges do
   end
 
   @doc """
-  The fingerprints of the test's operator-dismissed candidates against the
-  mock with `digest`, newest first. The digest is matched in the query, before
+  The fingerprints of `owner`'s operator-dismissed candidates (a mock, or
+  a pipeline test's stub: `StalenessOwner`) against the answer with
+  `digest`, newest first. The digest is matched in the query, before
   the limit: dismissals against earlier versions of the mock cover nothing and
   must not crowd the ones that do out of the window. A failing query is logged
   and read as "nothing dismissed": the cost is one repeated suggestion, not a
   lost one.
   """
-  @spec load(Ecto.UUID.t(), Ecto.UUID.t(), String.t()) :: [map()]
-  def load(test_id, tenant_id, digest) do
+  @spec load(map(), Ecto.UUID.t(), String.t()) :: [map()]
+  def load(owner, tenant_id, digest) do
     swept = CandidateSweeper.dismissed_reason()
+    {field, owner_id} = {StalenessOwner.field(owner), owner.id}
 
     Repo.all(
       from(c in TestUpdateCandidate,
         where:
-          c.test_id == ^test_id and c.tenant_id == ^tenant_id and
+          field(c, ^field) == ^owner_id and c.tenant_id == ^tenant_id and
             not is_nil(c.dismissed_at) and is_nil(c.applied_at) and
             (is_nil(c.dismissed_reason) or c.dismissed_reason != ^swept) and
             fragment("(? -> 'fingerprint' ->> 'mock') = ?", c.diff_summary, ^digest),
@@ -182,7 +184,7 @@ defmodule ReactiveProxy.Testing.DismissedChanges do
   rescue
     error ->
       Logger.error(
-        "Failed to load dismissed candidates for test #{test_id}: #{Exception.message(error)}"
+        "Failed to load dismissed candidates for #{owner.id}: #{Exception.message(error)}"
       )
 
       []

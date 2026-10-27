@@ -268,6 +268,31 @@ defmodule ReactiveProxy.Testing.PipelineTestFromExchange do
     end
   end
 
+  @doc """
+  The answer `exchange` recorded, as a stub's response columns: the status
+  and headers the upstream sent (`OriginalResponse`), the body in full, and
+  `last_updated_from_exchange_id`. **Update the saved answer** writes it to
+  a stub (spec 067 S7). A body the recording kept only in part is refused.
+  """
+  @spec answer(map()) :: {:ok, map()} | {:error, String.t()}
+  def answer(exchange) do
+    with {:ok, body} <- body(exchange, :response, "the answer") do
+      {:ok,
+       %{
+         status_code: upstream_status(exchange),
+         response_headers: TestFromExchange.pre_pipeline_response_headers(exchange),
+         response_content_type: Map.get(exchange, :response_content_type),
+         response_content_encoding: nil,
+         response_time_us: Map.get(exchange, :response_time_us),
+         response_text_body: nil,
+         response_binary_body: nil,
+         response_body_file_path: nil,
+         last_updated_from_exchange_id: Map.get(exchange, :id)
+       }
+       |> Map.merge(body_columns(:response, body, Map.get(exchange, :response_content_type)))}
+    end
+  end
+
   defp upstream_status(exchange) do
     case Map.get(exchange, :original_response) do
       %{} = stored -> stored["status"] || stored[:status] || Map.get(exchange, :status_code)

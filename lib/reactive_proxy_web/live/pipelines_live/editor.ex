@@ -642,6 +642,11 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   def update(%{tests_auto_due: token}, socket),
     do: {:ok, TestsPanel.auto_due(socket, token)}
 
+  # A staleness check or an update verdict changed the tests' pending
+  # updates (spec 067 S7): the Tests panel's Update pills read them again.
+  def update(%{tests_updates_changed: true}, socket),
+    do: {:ok, TestsPanel.reload_updates(socket)}
+
   # A step editor's change (`notify_step_settings_changed/2`). A key the
   # tree no longer has (the step was removed in between) changes nothing.
   def update(%{step_settings_changed: {key, settings}}, socket) do
@@ -2656,6 +2661,9 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   def handle_async(:tests_saved_run, result, socket),
     do: TestsPanel.handle_async(:tests_saved_run, result, socket)
 
+  def handle_async(:tests_staleness, result, socket),
+    do: TestsPanel.handle_async(:tests_staleness, result, socket)
+
   def handle_async(:preview, {:exit, reason}, socket) do
     Logger.error(
       "PipelinesLive.Editor: the background preview of #{pipeline_label(socket)} exited: " <>
@@ -3746,6 +3754,9 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
           schedule={@tests_schedule}
           schedule_form={@tests_schedule_form}
           schedule_licensed={TestSchedule.licensed?()}
+          updates={@tests_updates}
+          staleness_licensed={ReactiveProxy.Licensing.feature_enabled?(:test_staleness)}
+          staleness_checking={@tests_staleness_checking}
           target={@myself}
         />
 

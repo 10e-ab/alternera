@@ -66,6 +66,7 @@ defmodule ReactiveProxy.Testing.PipelineTestStub do
   code_interface do
     domain ReactiveProxy.Testing
     define :update_answer
+    define :record_staleness_state
   end
 
   actions do
@@ -81,11 +82,20 @@ defmodule ReactiveProxy.Testing.PipelineTestStub do
 
     update :update_answer do
       description "Update the saved answer (a staleness finding, a capture UPDATE)"
-      accept @fields -- [:kind, :pipeline_id, :step_id, :ordinal]
+
+      accept (@fields -- [:kind, :pipeline_id, :step_id, :ordinal]) ++
+               [:last_updated_from_exchange_id]
+
       require_atomic? false
 
       validate attribute_does_not_equal(:response_is_truncated, true),
         message: "the recorded answer was cut off, so it is not the whole answer"
+    end
+
+    update :record_staleness_state do
+      description "Record a staleness check's timestamp and update-available badge (spec 067 S7)"
+      accept [:last_staleness_check_at, :update_available]
+      require_atomic? false
     end
   end
 

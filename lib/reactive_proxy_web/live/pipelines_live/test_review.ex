@@ -39,6 +39,20 @@ defmodule ReactiveProxyWeb.PipelinesLive.TestReview do
   `{:review_decided, event}` (`"tenant:<id>:tests"`, subscribed while the
   modal is open) here with `send_update/3`. Only a member who may write
   tests (`TestWriteAccess`) may open the review or decide.
+
+  **Review updates** (spec 067 S7, FR-045) is the second mode
+  (`open_updates/1`, the same three entry points): the pending staleness
+  findings on the stubs of the scope's tests (`PipelineTests.pending_updates/2`),
+  one by one, each shown by `TestReviewUpdate` (the review-session item is
+  `"candidate:<id>"`). Nothing runs on opening an item. **Update the saved
+  answer** (`Review.update_stub_answer/2`) writes the stub and reruns the
+  owner's tests, so a test whose result changed shows in Review failures;
+  **Ignore this field** (`Review.ignore_stub_change/4`) writes the test's or
+  the tenant's rule and sweeps what it covers; **Dismiss**
+  (`Review.dismiss_candidate/3`). A settled item drops out of the queue and
+  the next pending one opens; past the last the modal says "All updates
+  handled". After each verdict the page is told
+  (`{:pipeline_test_updates_changed}`) so its badges are read again.
   """
 
   use ReactiveProxyWeb, :live_component
@@ -54,6 +68,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.TestReview do
   alias ReactiveProxy.Testing.Review
   alias ReactiveProxyWeb.NotificationHelpers
   alias ReactiveProxyWeb.PipelinesLive.EditingPresence
+  alias ReactiveProxyWeb.PipelinesLive.TestReviewUpdate
   alias ReactiveProxyWeb.PipelinesLive.TestsPanel
   alias ReactiveProxyWeb.TestWriteAccess
 
@@ -64,6 +79,9 @@ defmodule ReactiveProxyWeb.PipelinesLive.TestReview do
 
   @doc "Opens the review of `scope`'s failing tests (from the page's process)."
   def open(scope), do: send_update(__MODULE__, id: @component_id, open: scope)
+
+  @doc "Opens the review of `scope`'s staleness updates (from the page's process)."
+  def open_updates(scope), do: send_update(__MODULE__, id: @component_id, open_updates: scope)
 
   @doc "Forwards a review session message (`{:review, tenant_id, message}`)."
   def review_message(message),
@@ -76,7 +94,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.TestReview do
   # ── update ─────────────────────────────────────────────────────────────
 
   @impl true
-  def update(%{open: scope}, socket), do: {:ok, start(socket, scope)}
+  def update(%{open: scope}, socket), do: {:ok, start(socket, scope, :failures)}
+  def update(%{open_updates: scope}, socket), do: {:ok, start(socket, scope, :updates)}
 
   def update(%{review_message: message}, socket),
     do: {:ok, handle_review_message(socket, message)}
@@ -89,6 +108,9 @@ defmodule ReactiveProxyWeb.PipelinesLive.TestReview do
      socket
      |> assign(Map.take(assigns, [:id, :tenant_id, :current_user]))
      |> assign_new(:open?, fn -> false end)
+     |> assign_new(:mode, fn -> :failures end)
+     |> assign_new(:update_exchange, fn -> nil end)
+     |> assign_new(:update_options, fn -> [] end)
      |> assign_new(:complete?, fn -> false end)
      |> assign_new(:scope, fn -> nil end)
      |> assign_new(:queue, fn -> [] end)
@@ -116,19 +138,20 @@ defmodule ReactiveProxyWeb.PipelinesLive.TestReview do
 
   # ── opening ────────────────────────────────────────────────────────────
 
-  defp start(socket, scope) do
+  defp start(socket, scope, mode) do
     %{current_user: user, tenant_id: tenant_id} = socket.assigns
 
-    case access(socket, "open") do
+    case access(socket, "open", mode) do
       :granted ->
-        case PipelineTests.failing_tests(scope, tenant_id) do
+        case queue(mode, scope, tenant_id) do
           [] ->
-            NotificationHelpers.notify_info(socket, "No failures to review")
+            NotificationHelpers.notify_info(socket, nothing_text(mode))
 
           tests ->
             socket
             |> assign(
               open?: true,
+              mode: mode,
               complete?: false,
               scope: scope,
               queue: tests,
@@ -152,6 +175,12 @@ defmodule ReactiveProxyWeb.PipelinesLive.TestReview do
     end
   end
 
+  defp queue(:failures, scope, tenant_id), do: PipelineTests.failing_tests(scope, tenant_id)
+  defp queue(:updates, scope, tenant_id), do: PipelineTests.pending_updates(scope, tenant_id)
+
+  defp nothing_text(:failures), do: "No failures to review"
+  defp nothing_text(:updates), do: "No updates to review"
+
   defp pipeline_names(tenant_id) do
     for pipeline <- PipelineTests.tenant_pipelines(tenant_id),
         into: %{},
@@ -161,7 +190,22 @@ defmodule ReactiveProxyWeb.PipelinesLive.TestReview do
   defp open_current(socket) do
     case current(socket.assigns) do
       nil ->
-        assign(socket, complete?: true, result: nil, failures: [], running?: false)
+        assign(socket,
+          complete?: true,
+          result: nil,
+          failures: [],
+          running?: false,
+          update_exchange: nil,
+          update_options: []
+        )
+
+      %{candidate: _candidate} = entry ->
+        %{current_user: user, tenant_id: tenant_id} = socket.assigns
+        %{exchange: exchange, options: options} = TestReviewUpdate.load(entry, user, tenant_id)
+
+        socket
+        |> assign(complete?: false, update_exchange: exchange, update_options: options)
+        |> sync_review_focus()
 
       test ->
         socket
@@ -263,6 +307,92 @@ defmodule ReactiveProxyWeb.PipelinesLive.TestReview do
      |> NotificationHelpers.notify_error("The test could not be changed")}
   end
 
+  def handle_async(:review_update_verdict, {:ok, {candidate_id, what, outcome}}, socket) do
+    socket = assign(socket, :deciding?, false)
+
+    case outcome do
+      {:ok, _settled} ->
+        send(self(), {:pipeline_test_updates_changed})
+
+        {:noreply,
+         socket
+         |> NotificationHelpers.notify_success(what)
+         |> refresh_updates(candidate_id)}
+
+      {:error, {:already_settled, _candidate}} ->
+        # Logged by `Testing.Review` with the candidate's id.
+        {:noreply,
+         socket
+         |> NotificationHelpers.notify_info("Somebody already handled this update")
+         |> refresh_updates(candidate_id)}
+
+      {:error, {:not_allowed, message}} ->
+        Logger.warning(
+          "[PipelinesLive.TestReview] Update #{candidate_id} refused: #{inspect(message)}"
+        )
+
+        {:noreply, NotificationHelpers.notify_error(socket, message)}
+
+      {:error, :not_licensed} ->
+        Logger.warning("[PipelinesLive.TestReview] Update #{candidate_id}: not licensed")
+
+        {:noreply,
+         NotificationHelpers.notify_error(socket, "Staleness updates need the licence for them")}
+
+      {:error, :tenant_admin_only} ->
+        {:noreply,
+         NotificationHelpers.notify_error(
+           socket,
+           "Only a tenant admin can ignore a field in every test"
+         )}
+
+      {:error, :settings_not_refreshed} ->
+        {:noreply,
+         NotificationHelpers.notify_error(
+           socket,
+           "The field is ignored in every test, but the settings did not reload yet"
+         )}
+
+      {:error, error} ->
+        Logger.error(
+          "[PipelinesLive.TestReview] Verdict on update #{candidate_id} failed: #{inspect(error)}"
+        )
+
+        {:noreply, NotificationHelpers.notify_error(socket, "The update could not be handled")}
+    end
+  end
+
+  def handle_async(:review_update_verdict, {:exit, reason}, socket) do
+    Logger.error("[PipelinesLive.TestReview] An update verdict crashed: #{inspect(reason)}")
+
+    {:noreply,
+     socket
+     |> assign(:deciding?, false)
+     |> NotificationHelpers.notify_error("The update could not be handled")}
+  end
+
+  # The pending updates read again after `candidate_id` was settled: the
+  # next pending item after it opens, else the first one left, else the
+  # review is done.
+  defp refresh_updates(socket, candidate_id) do
+    %{queue: old, index: index, scope: scope, tenant_id: tenant_id} = socket.assigns
+    fresh = PipelineTests.pending_updates(scope, tenant_id)
+    fresh_ids = Enum.map(fresh, &item/1)
+
+    later =
+      old
+      |> Enum.drop(index)
+      |> Enum.map(&item/1)
+      |> Enum.reject(&(&1 == "candidate:#{candidate_id}"))
+      |> Enum.find(&(&1 in fresh_ids))
+
+    slot = (later && Enum.find_index(fresh_ids, &(&1 == later))) || 0
+
+    socket
+    |> assign(queue: fresh, index: slot)
+    |> open_current()
+  end
+
   # The test as stored now, in its slot, run again when it is on screen.
   defp reload_and_rerun(socket, test_id) do
     %{current_user: user, tenant_id: tenant_id} = socket.assigns
@@ -322,6 +452,13 @@ defmodule ReactiveProxyWeb.PipelinesLive.TestReview do
     end
   end
 
+  def handle_event("review_jump", %{"item" => "candidate:" <> candidate_id}, socket) do
+    case Enum.find_index(socket.assigns.queue, &(item(&1) == "candidate:#{candidate_id}")) do
+      nil -> {:noreply, socket}
+      slot -> {:noreply, socket |> assign(:index, slot) |> open_current()}
+    end
+  end
+
   def handle_event("review_jump", params, socket) do
     Logger.warning(
       "[PipelinesLive.TestReview] review_jump with an unknown item: #{inspect(params)}"
@@ -366,8 +503,104 @@ defmodule ReactiveProxyWeb.PipelinesLive.TestReview do
     {:noreply, socket}
   end
 
+  def handle_event("review_update_answer", _params, socket) do
+    case update_decidable(socket, "review_update_answer") do
+      {:ok, entry} ->
+        %{current_user: user, tenant_id: tenant_id} = socket.assigns
+        id = entry.candidate.id
+
+        {:noreply,
+         decide_update(socket, id, "Saved answer updated; the test ran again", fn ->
+           Review.update_stub_answer(id, actor: user, tenant: tenant_id)
+         end)}
+
+      {:refused, message} ->
+        {:noreply, NotificationHelpers.notify_error(socket, message)}
+    end
+  end
+
+  def handle_event("review_update_ignore", %{"option" => option, "scope" => scope}, socket)
+      when scope in ["test", "tenant"] do
+    with {:ok, entry} <- update_decidable(socket, "review_update_ignore"),
+         {:ok, field} <- update_option_field(socket, option),
+         :ok <- ignorable_for(field, scope) do
+      %{current_user: user, tenant_id: tenant_id} = socket.assigns
+      scope = String.to_existing_atom(scope)
+      id = entry.candidate.id
+
+      {:noreply,
+       decide_update(socket, id, ignored_text(field, scope), fn ->
+         Review.ignore_stub_change(id, field, scope, actor: user, tenant: tenant_id)
+       end)}
+    else
+      {:refused, message} -> {:noreply, NotificationHelpers.notify_error(socket, message)}
+    end
+  end
+
+  def handle_event("review_update_ignore", params, socket) do
+    Logger.warning("[PipelinesLive.TestReview] review_update_ignore with #{inspect(params)}")
+    {:noreply, socket}
+  end
+
+  def handle_event("review_dismiss", _params, socket) do
+    case update_decidable(socket, "review_dismiss") do
+      {:ok, entry} ->
+        %{current_user: user, tenant_id: tenant_id} = socket.assigns
+        id = entry.candidate.id
+
+        {:noreply,
+         decide_update(socket, id, "Update dismissed", fn ->
+           Review.dismiss_candidate(id, "Dismissed from the pipeline test review",
+             actor: user,
+             tenant: tenant_id
+           )
+         end)}
+
+      {:refused, message} ->
+        {:noreply, NotificationHelpers.notify_error(socket, message)}
+    end
+  end
+
+  defp update_decidable(socket, event) do
+    with :granted <- access(socket, event, :updates) do
+      case current(socket.assigns) do
+        _entry when socket.assigns.deciding? ->
+          {:refused, "Wait for the last decision to finish"}
+
+        %{candidate: _candidate} = entry ->
+          {:ok, entry}
+
+        _none ->
+          Logger.warning("[PipelinesLive.TestReview] #{event} with no update on screen")
+          {:refused, "There is no update on screen"}
+      end
+    end
+  end
+
+  defp update_option_field(socket, option) do
+    case Enum.find_value(socket.assigns.update_options, fn {field, n} ->
+           to_string(n) == option && field
+         end) do
+      nil ->
+        Logger.warning(
+          "[PipelinesLive.TestReview] review_update_ignore: no option #{inspect(option)}"
+        )
+
+        {:refused, "That field is no longer offered"}
+
+      field ->
+        {:ok, field}
+    end
+  end
+
+  defp decide_update(socket, candidate_id, what, fun) do
+    socket
+    |> assign(:deciding?, true)
+    |> start_async(:review_update_verdict, fn -> {candidate_id, what, fun.()} end)
+  end
+
   defp decidable(socket, event) do
-    with :granted <- access(socket, event) do
+    with :granted <- access(socket, event, :failures) do
       case {current(socket.assigns), socket.assigns.result} do
         {_test, _result} when socket.assigns.deciding? or socket.assigns.running? ->
           {:refused, "Wait for the test to finish running"}
@@ -443,6 +676,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.TestReview do
     |> assign(
       open?: false,
       complete?: false,
+      update_exchange: nil,
+      update_options: [],
       queue: [],
       index: 0,
       result: nil,
@@ -453,7 +688,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.TestReview do
     )
   end
 
-  defp access(socket, event) do
+  defp access(socket, event, mode) do
     %{current_user: user, tenant_id: tenant_id} = socket.assigns
 
     case TestWriteAccess.check(user, tenant_id) do
@@ -462,12 +697,16 @@ defmodule ReactiveProxyWeb.PipelinesLive.TestReview do
 
       access ->
         TestWriteAccess.log_refusal("PipelinesLive.TestReview #{event}", user, tenant_id, access)
-        {:refused, TestWriteAccess.refusal_message(access, "review test failures")}
+        {:refused, TestWriteAccess.refusal_message(access, review_action(mode))}
     end
   end
 
+  defp review_action(:failures), do: "review test failures"
+  defp review_action(:updates), do: "review test updates"
+
   defp current(%{queue: queue, index: index}), do: Enum.at(queue, index)
 
+  defp item(%{candidate: candidate}), do: "candidate:#{candidate.id}"
   defp item(test), do: "pipeline_failure:#{test.id}"
 
   # ── verdicts somebody else made ────────────────────────────────────────
@@ -507,12 +746,19 @@ defmodule ReactiveProxyWeb.PipelinesLive.TestReview do
     shown = current(socket.assigns)
     me = Review.actor_name(socket.assigns.current_user)
 
-    if (shown && item(shown) == item_key) and Map.get(event, :by) != me do
-      socket
-      |> NotificationHelpers.notify_info("#{Map.get(event, :by)} decided on this test")
-      |> reload_and_rerun(shown.id)
-    else
-      socket
+    cond do
+      is_nil(shown) or item(shown) != item_key or Map.get(event, :by) == me ->
+        socket
+
+      socket.assigns.mode == :updates ->
+        socket
+        |> NotificationHelpers.notify_info("#{Map.get(event, :by)} decided on this update")
+        |> refresh_updates(shown.candidate.id)
+
+      true ->
+        socket
+        |> NotificationHelpers.notify_info("#{Map.get(event, :by)} decided on this test")
+        |> reload_and_rerun(shown.id)
     end
   end
 
@@ -706,9 +952,12 @@ defmodule ReactiveProxyWeb.PipelinesLive.TestReview do
 
   @impl true
   def render(assigns) do
+    entry = current(assigns)
+
     assigns =
       assign(assigns,
-        test: current(assigns),
+        entry: entry,
+        test: if(assigns.mode == :updates, do: entry && entry.test, else: entry),
         places: if(assigns.open?, do: review_places(assigns), else: %{})
       )
 
@@ -717,7 +966,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.TestReview do
       <.reactive_modal
         :if={@open?}
         id="pipeline-test-review"
-        title="Review failure"
+        title={if @mode == :updates, do: "Review update", else: "Review failure"}
         on_cancel="review_close"
         on_cancel_target={@myself}
         size="4xl"
@@ -747,7 +996,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.TestReview do
           >
             <.icon name="hero-check-circle" class="w-8 h-8 text-sky-700 dark:text-sky-400" />
             <p class="mt-2 text-sm font-medium text-sky-700 dark:text-sky-400">
-              All failures handled
+              {if @mode == :updates, do: "All updates handled", else: "All failures handled"}
             </p>
             <p class="mt-1 text-xs text-gray-700 dark:text-gray-300">
               Nothing left in this review.
@@ -755,7 +1004,10 @@ defmodule ReactiveProxyWeb.PipelinesLive.TestReview do
           </div>
 
           <div :if={@test && not @complete?} class="space-y-4">
-            <div class="flex items-center justify-between gap-3 px-3 py-2 rounded-lg bg-white dark:bg-gray-900/60 border border-gray-200 dark:border-gray-700 border-l-4 border-l-orange-500">
+            <div class={[
+              "flex items-center justify-between gap-3 px-3 py-2 rounded-lg bg-white dark:bg-gray-900/60 border border-gray-200 dark:border-gray-700 border-l-4",
+              if(@mode == :updates, do: "border-l-amber-500", else: "border-l-orange-500")
+            ]}>
               <div class="min-w-0 flex-1 text-xs text-gray-900 dark:text-gray-100">
                 <div id="pipeline-test-review-position" class="font-semibold">
                   {@index + 1} of {length(@queue)}
@@ -776,7 +1028,19 @@ defmodule ReactiveProxyWeb.PipelinesLive.TestReview do
               </div>
             </div>
 
-            <div class="flex flex-wrap items-center gap-2">
+            <TestReviewUpdate.details
+              :if={@mode == :updates}
+              entry={@entry}
+              exchange={@update_exchange}
+              options={@update_options}
+              masked={@masked}
+              tenant_wide={@tenant_wide?}
+              busy={@deciding?}
+              timezone={(@current_user && @current_user.timezone) || "UTC"}
+              target={@myself}
+            />
+
+            <div :if={@mode == :failures} class="flex flex-wrap items-center gap-2">
               <span class="text-xs text-gray-600 dark:text-gray-300">Run now, on the saved pipelines:</span>
               <span
                 :if={@running?}
@@ -897,7 +1161,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.TestReview do
           </button>
           <button
             :if={
-              @result && @result.outcome != :passed && is_map(@result[:observed]) && not @complete?
+              @mode == :failures && @result && @result.outcome != :passed &&
+                is_map(@result[:observed]) && not @complete?
             }
             type="button"
             id="pipeline-test-review-accept"
@@ -911,6 +1176,33 @@ defmodule ReactiveProxyWeb.PipelinesLive.TestReview do
               name={if @deciding?, do: "hero-arrow-path", else: "hero-check"}
               class={["w-4 h-4 mr-1", @deciding? && "animate-spin"]}
             /> Accept new result
+          </button>
+          <button
+            :if={@mode == :updates && @entry && not @complete?}
+            type="button"
+            id="pipeline-test-review-update-answer"
+            phx-click="review_update_answer"
+            phx-target={@myself}
+            disabled={@deciding?}
+            title="The saved answer takes the answer of the newer exchange, and the test runs again"
+            class="rp-btn rp-btn-primary"
+          >
+            <.icon
+              name={if @deciding?, do: "hero-arrow-path", else: "hero-arrow-down-on-square"}
+              class={["w-4 h-4 mr-1", @deciding? && "animate-spin"]}
+            /> Update the saved answer
+          </button>
+          <button
+            :if={@mode == :updates && @entry && not @complete?}
+            type="button"
+            id="pipeline-test-review-dismiss"
+            phx-click="review_dismiss"
+            phx-target={@myself}
+            disabled={@deciding?}
+            title="Keep the saved answer; this change is not offered again"
+            class="rp-btn rp-btn-danger-outline"
+          >
+            Dismiss
           </button>
           <button
             type="button"

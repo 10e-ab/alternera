@@ -51,8 +51,12 @@ defmodule ReactiveProxy.Testing.Review do
   alias ReactiveProxy.Testing.Errors.StaleTest
   alias ReactiveProxy.Testing.IgnoreRuleMatcher
   alias ReactiveProxy.Testing.PipelineTest
+  alias ReactiveProxy.Testing.PipelineTestFromExchange
   alias ReactiveProxy.Testing.PipelineTests
+  alias ReactiveProxy.Testing.PipelineTestStub
   alias ReactiveProxy.Testing.Review.Assertions
+  alias ReactiveProxy.Testing.StalenessOwner
+  alias ReactiveProxy.Testing.StubView
   alias ReactiveProxy.Testing.Test
   alias ReactiveProxy.Testing.TestExecution
   alias ReactiveProxy.Testing.TestUpdateCandidate
@@ -187,10 +191,10 @@ defmodule ReactiveProxy.Testing.Review do
 
     case result do
       {:ok, settled} ->
-        refresh_update_available(settled.test_id, opts)
+        refresh_owner_flag(settled, opts)
 
         decided(
-          settled.test_id,
+          candidate_test_id(settled, opts),
           "candidate:#{settled.id}",
           if(verdict == :applied, do: :applied, else: :dismissed),
           opts
@@ -243,6 +247,31 @@ defmodule ReactiveProxy.Testing.Review do
   @spec pending?(struct() | nil) :: boolean()
   def pending?(nil), do: false
   def pending?(candidate), do: is_nil(candidate.applied_at) and is_nil(candidate.dismissed_at)
+
+  # A candidate's owner is a mock or, for a pipeline test (spec 067 S7), a
+  # stub: its flag is the stub's.
+  defp refresh_owner_flag(%{test_id: test_id}, opts) when is_binary(test_id),
+    do: refresh_update_available(test_id, opts)
+
+  defp refresh_owner_flag(%{pipeline_test_stub_id: stub_id}, opts) when is_binary(stub_id) do
+    with {:ok, view} <- stub_view(stub_id, opts),
+         do: CandidateSweeper.refresh_update_available(view, tenant(opts))
+  end
+
+  # The test a decision on `candidate` is about: the mock, or the pipeline
+  # test that owns the stub.
+  defp candidate_test_id(%{test_id: test_id}, _opts) when is_binary(test_id), do: test_id
+
+  defp candidate_test_id(%{pipeline_test_stub_id: stub_id}, opts) do
+    case stub_view(stub_id, opts) do
+      {:ok, view} -> view.pipeline_test_id
+      {:error, _logged} -> stub_id
+    end
+  end
+
+  defp stub_view(stub_id, opts) do
+    StalenessOwner.reload(%StubView{id: stub_id}, tenant(opts))
+  end
 
   @doc """
   Sets the test's `update_available` flag from whether it still has a pending
@@ -703,8 +732,8 @@ defmodule ReactiveProxy.Testing.Review do
          {:ok, candidate} <- fetch_candidate(candidate_id, opts),
          :ok <- not_covered_by_rules(candidate),
          {:ok, restored} <- restore_dismissed(candidate, opts) do
-      refresh_update_available(restored.test_id, opts)
-      decided(restored.test_id, "candidate:#{restored.id}", :restored, opts)
+      refresh_owner_flag(restored, opts)
+      decided(candidate_test_id(restored, opts), "candidate:#{restored.id}", :restored, opts)
       {:ok, restored}
     end
   end
@@ -1314,6 +1343,95 @@ defmodule ReactiveProxy.Testing.Review do
         Logger.error(
           "[Testing.Review] Could not rerun the tests of #{base.pipeline_id}: #{inspect(error)}"
         )
+    end
+  end
+
+  @doc """
+  Update the saved answer (spec 067 S7, FR-045): the stub a pending
+  candidate belongs to takes the answer of the candidate's exchange, as the
+  upstream gave it (`PipelineTestFromExchange.answer/1`); the candidate is
+  settled as applied, and the owner's tests run again and are stored, so a
+  test whose result changed shows in **Review failures**. Refused like
+  `accept_candidate/3`, and with `{:error, :not_a_stub}` for a mock's
+  candidate. Returns `{:ok, %{stub: stub, candidate: candidate}}`.
+  """
+  @spec update_stub_answer(String.t(), opts()) ::
+          {:ok, %{stub: struct(), candidate: struct()}} | {:error, term()}
+  def update_stub_answer(candidate_id, opts) do
+    with :ok <- licensed(opts, "update_stub_answer #{candidate_id}"),
+         {:ok, candidate} <- pending_candidate(candidate_id, opts),
+         {:ok, view} <- candidate_stub(candidate, opts),
+         {:ok, exchange} <- get_exchange(candidate, opts),
+         {:ok, answer} <- stub_answer(exchange),
+         {:ok, stub} <- write_stub_answer(view, answer, opts),
+         {:ok, settled} <- settle_candidate(candidate, :applied, opts) do
+      rerun_owner(%{pipeline_id: view.pipeline_id}, opts)
+      {:ok, %{stub: stub, candidate: settled}}
+    end
+  end
+
+  @doc """
+  Ignore this field on a stub's candidate: the pipeline test that owns the
+  stub takes the rule (`ignore_pipeline_field/4`, its `field` and `scope`),
+  and the stub's pending candidates the rule now covers are dismissed
+  (`CandidateSweeper`). Returns `{:ok, test}`.
+  """
+  @spec ignore_stub_change(String.t(), tuple(), :test | :tenant, opts()) ::
+          {:ok, PipelineTest.t()} | {:error, term()}
+  def ignore_stub_change(candidate_id, field, scope, opts) do
+    with {:ok, candidate} <- pending_candidate(candidate_id, opts),
+         {:ok, view} <- candidate_stub(candidate, opts),
+         {:ok, test} <- get_pipeline_test(view.pipeline_test_id, opts),
+         {:ok, updated} <- ignore_pipeline_field(test, field, scope, opts),
+         {:ok, fresh} <- StalenessOwner.reload(view, tenant(opts)) do
+      CandidateSweeper.sweep_test(fresh, tenant(opts))
+      {:ok, updated}
+    end
+  end
+
+  defp candidate_stub(%{pipeline_test_stub_id: stub_id}, opts) when is_binary(stub_id),
+    do: stub_view(stub_id, opts)
+
+  defp candidate_stub(candidate, _opts) do
+    Logger.warning("[Testing.Review] Candidate #{candidate.id} belongs to a mock, not a stub")
+    {:error, :not_a_stub}
+  end
+
+  defp stub_answer(exchange) do
+    case PipelineTestFromExchange.answer(exchange) do
+      {:ok, answer} ->
+        {:ok, answer}
+
+      {:error, message} ->
+        Logger.warning(
+          "[Testing.Review] Exchange #{exchange.id} cannot be a stub's answer: #{message}"
+        )
+
+        {:error, {:not_allowed, message}}
+    end
+  end
+
+  defp write_stub_answer(view, answer, opts) do
+    with {:ok, stub} <- Ash.get(PipelineTestStub, view.id, ash_opts(opts)) do
+      case PipelineTestStub.update_answer(stub, answer, ash_opts(opts)) do
+        {:ok, updated} ->
+          {:ok, updated}
+
+        {:error, error} = failed ->
+          Logger.error("[Testing.Review] Could not update stub #{view.id}: #{inspect(error)}")
+          failed
+      end
+    end
+  end
+
+  defp get_pipeline_test(id, opts) do
+    case Ash.get(PipelineTest, id, ash_opts(opts)) do
+      {:ok, test} ->
+        {:ok, test}
+
+      {:error, error} = failed ->
+        Logger.error("[Testing.Review] Could not read pipeline test #{id}: #{inspect(error)}")
+        failed
     end
   end
 end

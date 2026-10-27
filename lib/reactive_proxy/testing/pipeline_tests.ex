@@ -31,6 +31,7 @@ defmodule ReactiveProxy.Testing.PipelineTests do
   alias ReactiveProxy.Testing.PipelineTestResult
   alias ReactiveProxy.Testing.PipelineTestRun
   alias ReactiveProxy.Testing.PipelineTestStub
+  alias ReactiveProxy.Testing.ResponseDiffer
   alias ReactiveProxy.Testing.TestExecutor
 
   @redacted "[REDACTED]"
@@ -1026,6 +1027,110 @@ defmodule ReactiveProxy.Testing.PipelineTests do
         []
     end
   end
+
+  @doc """
+  The pending staleness updates of `scope`'s tests (spec 067 S7, FR-045):
+  each pending candidate owned by a stub of an enabled test, as
+  `%{candidate, test, stub}`, by test and then oldest first. The review's
+  **Review N updates** walks them.
+  """
+  @spec pending_updates(term(), String.t()) :: [map()]
+  def pending_updates(scope, tenant_id) do
+    with {:ok, pipelines} <- read_pipelines(tenant_id),
+         tests when tests != [] <-
+           scope
+           |> scope_pipeline_ids(pipelines)
+           |> scope_tests(tenant_id)
+           |> Enum.filter(& &1.enabled) do
+      stubs =
+        for test <- tests, stub <- List.wrap(test.stubs), into: %{}, do: {stub.id, {test, stub}}
+
+      stubs
+      |> Map.keys()
+      |> pending_candidates(tenant_id)
+      |> Enum.map(fn candidate ->
+        {test, stub} = Map.fetch!(stubs, candidate.pipeline_test_stub_id)
+        %{candidate: candidate, test: test, stub: stub}
+      end)
+      |> Enum.sort_by(&{to_string(&1.test.pipeline_id), &1.test.id, &1.candidate.detected_at})
+    else
+      _none -> []
+    end
+  end
+
+  @doc """
+  How many pending staleness updates each of `test_ids` has on its stubs:
+  the **Update** badge. Tests without one are left out.
+  """
+  @spec update_counts([String.t()], String.t()) :: %{String.t() => pos_integer()}
+  def update_counts([], _tenant_id), do: %{}
+
+  def update_counts(test_ids, tenant_id) do
+    import Ecto.Query
+
+    ReactiveProxy.Repo.all(
+      from(c in ReactiveProxy.Testing.TestUpdateCandidate,
+        join: s in PipelineTestStub,
+        on: s.id == c.pipeline_test_stub_id,
+        where:
+          c.tenant_id == type(^tenant_id, :binary_id) and
+            s.pipeline_test_id in type(^test_ids, {:array, :binary_id}) and
+            is_nil(c.applied_at) and is_nil(c.dismissed_at),
+        group_by: s.pipeline_test_id,
+        select: {s.pipeline_test_id, count(c.id)}
+      )
+    )
+    |> Map.new()
+  rescue
+    error ->
+      Logger.error("Pipeline tests: could not count the updates: #{Exception.message(error)}")
+      %{}
+  end
+
+  defp pending_candidates([], _tenant_id), do: []
+
+  defp pending_candidates(stub_ids, tenant_id) do
+    ReactiveProxy.Testing.TestUpdateCandidate
+    |> Ash.Query.filter(
+      pipeline_test_stub_id in ^stub_ids and is_nil(applied_at) and is_nil(dismissed_at)
+    )
+    |> Ash.read(tenant: tenant_id, authorize?: false)
+    |> case do
+      {:ok, candidates} ->
+        candidates
+
+      {:error, error} ->
+        Logger.error("Pipeline tests: could not read the updates: #{inspect(error)}")
+        []
+    end
+  end
+
+  @doc """
+  What Ignore this field offers for a stub's staleness update: each header
+  the candidate's header diff names, and each JSON body path on which the
+  stub's answer and `exchange`'s disagree (`IgnoreFields.suggest/2`),
+  minus what the test or the tenant ignores already.
+  """
+  @spec update_ignorable(PipelineTest.t(), map(), map(), map()) :: [tuple()]
+  def update_ignorable(%PipelineTest{} = test, candidate, stub, exchange) do
+    headers =
+      for name <- Map.keys(candidate.headers_diff || %{}),
+          do: {:header, "response_header", String.downcase(to_string(name))}
+
+    ignored = IgnoreFields.paths(ignore_fields(test, test.tenant_id))
+
+    bodies =
+      for path <- IgnoreFields.suggest(stub_body(stub), exchange_body(exchange)),
+          path not in ignored,
+          do: {:body, "response_body", path}
+
+    headers ++ bodies
+  end
+
+  defp stub_body(stub), do: stub.response_text_body || stub.response_binary_body
+
+  defp exchange_body(nil), do: nil
+  defp exchange_body(exchange), do: ResponseDiffer.response_body(exchange)
 
   defp find_assertion(nil, _id), do: nil
   defp find_assertion(_group, nil), do: nil
