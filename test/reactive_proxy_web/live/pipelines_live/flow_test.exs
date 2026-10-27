@@ -620,6 +620,21 @@ defmodule ReactiveProxyWeb.PipelinesLive.FlowTest do
 
       render_hook(view, "open", %{"item" => "#{key}?exchange=#{exchange.id}&view=preview"})
       assert has_element?(view, ~s(#{preview}[aria-checked="true"]))
+
+      # Asked for with another exchange: its Preview is read again, on it.
+      second = record_run(tenant, pipeline)
+      canvas = "#" <> Workbench.item_dom_id(key) <> "-flow"
+      view |> element(String.replace(preview, "preview", "configuration")) |> render_click()
+      view |> element(canvas) |> render_hook("select_node", %{"path" => "implementation/0"})
+
+      render_hook(view, "open", %{"item" => "#{key}?exchange=#{second.id}&view=preview"})
+      refute has_element?(view, "#workbench-tab-1-select")
+      assert has_element?(view, ~s(#{preview}[aria-checked="true"]))
+
+      assert has_element?(
+               view,
+               ~s(#{canvas}-preview a[data-workbench-open="exchange:#{second.id}"])
+             )
     end
 
     test "opens as a tab, and keeps a pick and the wrappers across a switch", %{
