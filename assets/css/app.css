@@ -1071,6 +1071,33 @@
   }
 }
 
+/* The Workbench tab a link just opened or brought forward (`workbench:opened`,
+   the Workbench hook) pulses once: opening is too fast to see otherwise. A
+   blue wash and an inset ring that fade, so the strip does not move; the
+   alpha keeps it readable on the dark theme. */
+@keyframes workbench-tab-opened {
+  0%,
+  25% {
+    background-color: rgb(59 130 246 / 0.3);
+    box-shadow: inset 0 0 0 2px rgb(59 130 246 / 0.7);
+  }
+  100% {
+    box-shadow: inset 0 0 0 2px rgb(59 130 246 / 0);
+  }
+}
+
+.workbench-tab-opened {
+  animation: workbench-tab-opened 0.9s ease-out;
+}
+
+/* Reduced motion: the ring held still while the class lasts. */
+@media (prefers-reduced-motion: reduce) {
+  .workbench-tab-opened {
+    animation: none;
+    box-shadow: inset 0 0 0 2px rgb(59 130 246 / 0.7);
+  }
+}
+
 /* The agent's answers in the assistant sidebar, rendered from markdown
    (ReactiveProxyWeb.Assistant.Markdown): the user guide's prose, tightened
    for a narrow column. */

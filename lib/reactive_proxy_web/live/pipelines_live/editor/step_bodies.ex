@@ -165,6 +165,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.StepBodies do
             pipelines={@ctx.call_targets}
             pipeline_id={@ctx.pipeline_id}
             calls_back={@ctx.calls_back}
+            exchange_id={@ctx.exchange_id}
             granted_proxy_users={@ctx.granted_proxy_users}
             editing_in={@editing_in}
             steps_before={Map.get(@ctx.steps_before, @node.key, [])}

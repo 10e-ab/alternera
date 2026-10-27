@@ -230,6 +230,16 @@ defmodule ReactiveProxy.Pipelines.Preview do
   (`as_call/3`), so the values are bound as a call binds them (a failure
   is the Call's `input_error`), its result is the response, and the
   steps listed are its own.
+  `:called_drafts` (pipeline id => pipeline, in the form this function
+  takes) are the pipelines this one calls, at any depth, as their editors
+  hold them, saved or not: a call to one of them, by id or by name, runs
+  that draft, prepared as a dry run, instead of the saved pipeline
+  (`CallTargets.draft/2`). A pipeline of `:outer` that has a draft there
+  runs as the draft on the way out and in its On error
+  (`with_outer_drafts/1`): which pipelines are outer stays what the
+  recording says, so a draft that changes a wrapper's match changes
+  nothing about whether it wraps. The Workbench passes the drafts of the
+  pipelines open beside the previewed one; nothing else does.
   `:outer`, the pipelines placed before this one on the exchange
   (`PreviewInputs`, outermost first), run their response side on the way
   out (`way_out/2`), each with its own variables as its request side left
@@ -252,6 +262,7 @@ defmodule ReactiveProxy.Pipelines.Preview do
   end
 
   defp do_run(pipeline, exchange, opts) do
+    opts = with_outer_drafts(opts)
     tenant_id = Map.get(pipeline, :tenant_id) || Map.get(exchange, :tenant_id)
     inputs = Keyword.get(opts, :inputs) || %{}
     call = Map.get(inputs, :call)
@@ -268,6 +279,7 @@ defmodule ReactiveProxy.Pipelines.Preview do
       |> preview_request(tenant_id, request_body, inputs)
       |> with_path_params(pipeline, call)
       |> with_recorded_outputs(Keyword.get(opts, :recorded_outputs))
+      |> with_called_drafts(Keyword.get(opts, :called_drafts), tenant_id)
 
     {request_result, request_handled} =
       prepared
@@ -275,7 +287,7 @@ defmodule ReactiveProxy.Pipelines.Preview do
       |> flow_answer(prepared)
       |> request_on_error(prepared, request_handlers(opts, call, tenant_id))
 
-    after_request = Map.drop(request_result.message, [:pipeline_state])
+    after_request = Map.drop(request_result.message, [:pipeline_state, :pipeline_called_drafts])
     directives = request_result.directives
     request_outcomes = called_outcomes(request_result.outcomes, call)
 
@@ -636,6 +648,8 @@ defmodule ReactiveProxy.Pipelines.Preview do
       %{
         id: to_string(Map.get(pipeline, :id)),
         name: Map.get(pipeline, :name),
+        # Run as an editor's unsaved draft (`with_outer_drafts/1`).
+        draft?: Map.get(pipeline, :draft?) == true,
         outcomes: Map.fetch!(trimmed, {:head, index}),
         body_outcomes: Map.fetch!(trimmed, {:body, index})
       }
@@ -876,6 +890,42 @@ defmodule ReactiveProxy.Pipelines.Preview do
     do: Map.put(request, :pipeline_recorded_outputs, outputs)
 
   defp with_recorded_outputs(request, _none), do: request
+
+  # The drafts of the pipelines this one calls that run in place of their
+  # saved versions (`:called_drafts`, pipeline id => the pipeline as its
+  # editor holds it), prepared as this one is, a dry run, on the request
+  # as the runner takes them (`Runner`'s `callee/3`). They ride the
+  # message into the later phases, as the recorded outputs do.
+  defp with_called_drafts(request, drafts, tenant_id)
+       when is_map(drafts) and map_size(drafts) > 0 do
+    prepared = Map.new(drafts, fn {id, draft} -> {id, prepare(draft, tenant_id)} end)
+    Map.put(request, :pipeline_called_drafts, prepared)
+  end
+
+  defp with_called_drafts(request, _none, _tenant_id), do: request
+
+  # An outer pipeline with a draft among `:called_drafts` (a wrapper open
+  # beside the previewed one) runs as the draft, keeping the stored one's
+  # `enabled`: the draft says what its steps are, the recording which
+  # pipelines are outer.
+  defp with_outer_drafts(opts) do
+    drafts = Keyword.get(opts, :called_drafts) || %{}
+
+    case Keyword.get(opts, :outer) do
+      [_ | _] = outer when map_size(drafts) > 0 ->
+        Keyword.put(opts, :outer, Enum.map(outer, &outer_draft(&1, drafts)))
+
+      _none ->
+        opts
+    end
+  end
+
+  defp outer_draft(pipeline, drafts) do
+    case Map.fetch(drafts, to_string(Map.get(pipeline, :id))) do
+      {:ok, draft} -> Map.merge(draft, %{enabled: Map.get(pipeline, :enabled), draft?: true})
+      :error -> pipeline
+    end
+  end
 
   # The context the pipelines around this one wrote (`:inputs`' `context`,
   # spec 063), on the runner's state as a door's request carries it. It

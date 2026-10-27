@@ -298,6 +298,19 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   choice in the selector is sent to the page as
   `{:pipeline_editor_preview, choice}`.
 
+  In the Workbench the editor tells its tab its draft
+  (`{:pipeline_editor_draft, draft}`: `%{name, pipeline}` with
+  `preview_pipeline/2`, nil while the draft has no unsaved changes or the
+  pipeline is not stored yet) and the ids of the pipelines its preview runs
+  on the way out, once per change, and takes `called_drafts` (pipeline id
+  => draft) from it: the drafts of the pipeline editors open beside it
+  that its pipeline calls, at any depth, or that it runs inside
+  (`Workbench.PipelineEditorItem.sync_called_drafts/2`). The preview runs
+  those in place of the saved pipelines (`Preview`'s `:called_drafts`)
+  and names them in a note (`pipeline-preview-called-drafts`,
+  `pipeline-preview-wrapper-drafts`). On the
+  Pipelines page it is given none, and calls run the saved pipelines.
+
   Under the header, a saved pipeline shows its linked exchange and its
   last match in the last hour (`PipelinesLive.ActivityLinks`). The header
   shows the editor's own `last_match` (`editor_last_match`), the one the
@@ -766,6 +779,9 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
       |> assign_new(:preview_parameters_for, fn -> nil end)
       |> assign_new(:preview_parameter_edits, fn -> %{} end)
       |> assign_new(:preview_as_call, fn -> nil end)
+      # The drafts of the pipelines it calls open beside it in the
+      # Workbench (`tell_draft/1`); none on the Pipelines page.
+      |> assign_new(:called_drafts, fn -> %{} end)
       # The preview's Context group (spec 063): nil until the user edits
       # it (the rows are then worked out from the wrappers), else the rows.
       |> assign_new(:preview_context, fn -> nil end)
@@ -1070,6 +1086,44 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
     socket
     |> assign(:editing_dirty, dirty?)
     |> assign(:editing_dirty_told, dirty?)
+    |> tell_draft()
+  end
+
+  # The Workbench's tab hears the draft when it changes (`draft_told`), so
+  # the editors open beside this one whose pipelines call it, or run inside
+  # it, preview on it (`Workbench.PipelineEditorItem`): the pipeline as the
+  # preview runs it and its name, nil while nothing is unsaved or it is not
+  # stored yet (nothing can name it). With it go the ids of the pipelines
+  # this one's preview runs on the way out (`PreviewInputs`' `outer`), so
+  # the tab knows whose drafts this preview takes. The Pipelines page hosts
+  # one editor and hears none.
+  defp tell_draft(%{assigns: %{host_tag: tag}} = socket) when not is_nil(tag) do
+    draft =
+      if socket.assigns[:editing_dirty] == true and is_binary(socket.assigns.pipeline.id) and
+           Map.has_key?(socket.assigns, :sections) do
+        pipeline = preview_pipeline(socket)
+        %{name: pipeline.name, pipeline: pipeline}
+      end
+
+    told = {draft, outer_ids(socket.assigns)}
+
+    case socket.assigns do
+      %{draft_told: ^told} ->
+        socket
+
+      _changed ->
+        notify_host(socket, {:pipeline_editor_draft, draft, elem(told, 1)})
+        assign(socket, :draft_told, told)
+    end
+  end
+
+  defp tell_draft(socket), do: socket
+
+  defp outer_ids(assigns) do
+    case assigns[:preview_inputs] do
+      %{outer: [_ | _] = outer} -> Enum.map(outer, &to_string(Map.get(&1, :id)))
+      _none -> []
+    end
   end
 
   # What a pipeline not saved yet starts with: the fields the page gave the
@@ -2389,7 +2443,10 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   and kept until another is chosen or Refresh; the result is masked on
   every run. Without an exchange to run against there is no preview.
   """
-  def refresh_preview(socket, full? \\ false) do
+  def refresh_preview(socket, full? \\ false),
+    do: socket |> run_preview(full?) |> tell_draft()
+
+  defp run_preview(socket, full?) do
     case socket.assigns.preview_exchange_id do
       nil ->
         socket
@@ -2503,8 +2560,20 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
       outer: Map.get(socket.assigns.preview_inputs, :outer, []),
       outer_vars: Map.get(socket.assigns.preview_inputs, :outer_vars, %{}),
       marks: Map.get(socket.assigns.preview_inputs, :marks, %{}),
-      recorded_outputs: Map.get(socket.assigns, :preview_recorded_outputs, %{})
+      recorded_outputs: Map.get(socket.assigns, :preview_recorded_outputs, %{}),
+      called_drafts: Map.new(called_drafts(socket.assigns), fn {id, d} -> {id, d.pipeline} end)
     ]
+  end
+
+  # The drafts the Workbench gave this preview (`called_drafts`, pipeline
+  # id => `%{name, pipeline, role}`): of the pipelines it calls (`:call`)
+  # and of those it runs inside (`:wrapper`); none on the Pipelines page.
+  defp called_drafts(assigns), do: Map.get(assigns, :called_drafts) || %{}
+
+  # Their names by role, for the preview's note.
+  defp draft_names(assigns, role) do
+    for(%{role: ^role, name: name} <- Map.values(called_drafts(assigns)), do: name)
+    |> Enum.sort()
   end
 
   # What the preview runs with (`Preview`'s `:inputs`): the recorded values
@@ -4484,6 +4553,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
                       sections={@sections}
                       form={@form}
                       nesting_pipelines={@nesting_pipelines}
+                      exchange_id={@preview_exchange_id}
                       dom_prefix={@dom_prefix}
                     />
 
@@ -4586,6 +4656,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
                       json_paths={@json_paths}
                       name_hints={with_path_hints(@name_hints, @pipeline)}
                       step_input?={not is_nil(@preview_exchange_id)}
+                      exchange_id={@preview_exchange_id}
                       proxy_user_options={@proxy_user_options}
                       call_targets={@call_targets}
                       granted_proxy_users={@granted_proxy_users}
@@ -4709,6 +4780,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
                 sampling={if @preview_large, do: @preview_sampling}
                 full_body={@preview_full}
                 inputs={PreviewFields.preview_input_rows(assigns)}
+                called_drafts={draft_names(assigns, :call)}
+                wrapper_drafts={draft_names(assigns, :wrapper)}
                 dom_prefix={@dom_prefix}
               />
             </div>

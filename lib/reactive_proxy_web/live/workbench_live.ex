@@ -115,7 +115,14 @@ defmodule ReactiveProxyWeb.WorkbenchLive do
   alias ReactiveProxyWeb.LiveUserAuth
   alias ReactiveProxyWeb.Workbench
   alias ReactiveProxyWeb.Workbench.Item
+  alias ReactiveProxyWeb.Workbench.PipelineEditorItem
   alias ReactiveProxyWeb.Workbench.Tabs
+
+  # The pause after a draft or tab change before the callers' previews
+  # follow (`schedule_called_drafts/1`). The field typed in has its own
+  # debounce before the change arrives (500 ms in a code editor), so a
+  # caller's preview follows about a second after the last key.
+  @called_drafts_ms 500
 
   on_mount {ReactiveProxyWeb.LiveSessionAuth, :default}
   on_mount {__MODULE__, :user}
@@ -144,6 +151,7 @@ defmodule ReactiveProxyWeb.WorkbenchLive do
       |> assign(:page_tenant_param, nil)
       |> assign(:page_tenant_id, nil)
       |> assign(:replay, nil)
+      |> assign(:called_drafts_timer, nil)
       |> assign(:mounted_at, System.system_time(:millisecond))
 
     socket =
@@ -784,6 +792,20 @@ defmodule ReactiveProxyWeb.WorkbenchLive do
   def handle_info({ReplayModal, :closed, _id}, socket),
     do: {:noreply, assign(socket, :replay, nil)}
 
+  # The pause after the last draft change or tab change is over: each
+  # pipeline tab's preview gets the drafts of the pipelines it calls that
+  # are open beside it (`PipelineEditorItem.sync_called_drafts/2`).
+  def handle_info(:workbench_called_drafts, socket) do
+    tabs = socket.assigns.tabs
+
+    tabs =
+      tabs.tabs
+      |> PipelineEditorItem.sync_called_drafts(Tabs.drawn(tabs))
+      |> Enum.reduce(tabs, fn {key, state}, tabs -> Tabs.put_state(tabs, key, state) end)
+
+    {:noreply, socket |> assign(:called_drafts_timer, nil) |> assign(:tabs, tabs)}
+  end
+
   # An item moved the page behind to one of its dialogs (`Workbench.navigate/3`).
   def handle_info(:workbench_minimise, socket),
     do: {:noreply, change(socket, &Tabs.minimise/1)}
@@ -825,6 +847,23 @@ defmodule ReactiveProxyWeb.WorkbenchLive do
     socket
     |> assign(:tabs, before |> fun.() |> deactivate_left(before))
     |> persist()
+    |> schedule_called_drafts()
+  end
+
+  # The callers' previews follow a called pipeline's draft, or its tab
+  # closing, after a pause (`@called_drafts_ms`, restarted by each change),
+  # so typing in the called pipeline re-runs them once it pauses rather
+  # than on every key. Nothing to settle without a pipeline tab.
+  defp schedule_called_drafts(socket) do
+    if Enum.any?(socket.assigns.tabs.tabs, &(&1.type == PipelineEditorItem)) do
+      if socket.assigns.called_drafts_timer,
+        do: Process.cancel_timer(socket.assigns.called_drafts_timer)
+
+      timer = Process.send_after(self(), :workbench_called_drafts, @called_drafts_ms)
+      assign(socket, :called_drafts_timer, timer)
+    else
+      socket
+    end
   end
 
   # Each tab drawn before a change (in any pane), when the change stops
@@ -988,6 +1027,9 @@ defmodule ReactiveProxyWeb.WorkbenchLive do
 
         :persist, {socket, key} ->
           {persist(socket), key}
+
+        :called_drafts, {socket, key} ->
+          {schedule_called_drafts(socket), key}
       end)
 
     socket
@@ -1004,10 +1046,19 @@ defmodule ReactiveProxyWeb.WorkbenchLive do
     push_event(socket, "workbench:persist", Tabs.to_storage(socket.assigns.tabs))
   end
 
+  # A link's tab, opened or brought forward, pulses once on the client
+  # (`workbench:opened`): the swap is too fast to see otherwise. A tab
+  # restored on a reload does not.
   defp open_item(socket, key, tenant_id) do
     case open_key(socket.assigns.tabs, key) do
-      nil -> load_and_open(socket, key, tenant_id)
-      open -> socket |> reopen(open, key) |> change(&Tabs.open(&1, %{key: open}))
+      nil ->
+        load_and_open(socket, key, tenant_id)
+
+      open ->
+        socket
+        |> reopen(open, key)
+        |> change(&Tabs.open(&1, %{key: open}))
+        |> push_event("workbench:opened", %{key: open})
     end
   end
 
@@ -1043,7 +1094,9 @@ defmodule ReactiveProxyWeb.WorkbenchLive do
   defp load_and_open(socket, key, tenant_id) do
     case load_tab(socket, key, tenant_id) do
       {:ok, tab} ->
-        change(socket, &Tabs.open(&1, tab))
+        socket
+        |> change(&Tabs.open(&1, tab))
+        |> push_event("workbench:opened", %{key: tab.key})
 
       {:error, reason} ->
         Logger.warning("[Workbench] Could not open #{inspect(key)}: #{reason}")

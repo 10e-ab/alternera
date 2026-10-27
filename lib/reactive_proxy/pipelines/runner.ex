@@ -1918,7 +1918,8 @@ defmodule ReactiveProxy.Pipelines.Runner do
           :pipeline_state,
           :pipeline_result,
           :pipeline_dry_run,
-          :pipeline_recorded_outputs
+          :pipeline_recorded_outputs,
+          :pipeline_called_drafts
         ]),
       # A dry run (the match tester's request): every step that reaches
       # outside says what it would do instead (`run_step_within/5`), in the
@@ -1929,6 +1930,11 @@ defmodule ReactiveProxy.Pipelines.Runner do
       # output takes its own, in the pipelines it calls too
       # (`with_recorded_output/3`).
       recorded_outputs: Map.get(request, :pipeline_recorded_outputs) || %{},
+      # The drafts a preview runs in place of the saved pipelines they are
+      # of, pipeline id => prepared pipeline (`Pipelines.Preview`'s
+      # `:called_drafts`): a call finds its callee among them first
+      # (`callee/3`), in the pipelines it calls too.
+      called_drafts: Map.get(request, :pipeline_called_drafts) || %{},
       request_body: nil,
       response: nil,
       decisions: Map.get(state, :decisions, %{}),
@@ -6649,10 +6655,18 @@ defmodule ReactiveProxy.Pipelines.Runner do
 
   # The pipeline a call runs: one a Call step built in code carries
   # (`:callee`, prepared: the preview of a pipeline run as a call, which
-  # runs the editor's version, saved or not), else the tenant's enabled
+  # runs the editor's version, saved or not), else a draft the preview was
+  # given for it (`called_drafts`, the editors open beside the previewed
+  # one in the Workbench, at any depth), else the tenant's enabled
   # pipeline by id or name (`CallTargets`).
   defp callee(%{opts: %{callee: %{} = callee}}, _frame, _callee_id), do: {:ok, callee}
-  defp callee(_step, frame, callee_id), do: CallTargets.fetch(tenant_of(frame), callee_id)
+
+  defp callee(_step, frame, callee_id) do
+    case CallTargets.draft(Map.get(frame.ex, :called_drafts), callee_id) do
+      {:ok, draft} -> {:ok, draft}
+      :error -> CallTargets.fetch(tenant_of(frame), callee_id)
+    end
+  end
 
   # Whether this is the first phase the Call step runs in on this side of
   # the exchange: the callee's phase-neutral steps run then, and only then.

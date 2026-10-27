@@ -32,6 +32,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.Panels do
   alias ReactiveProxy.Pipelines.Nesting
   alias ReactiveProxyWeb.Components.EnabledSwitch
   alias ReactiveProxyWeb.Components.HostPatternField
+  alias ReactiveProxyWeb.Components.PipelineExecutionComponents
   alias ReactiveProxyWeb.PipelinesLive.EditingPresence
   alias ReactiveProxyWeb.PipelinesLive.Editor
 
@@ -469,6 +470,11 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.Panels do
   attr :sections, :any, required: true
   attr :form, :any, required: true
   attr :nesting_pipelines, :list, required: true
+
+  attr :exchange_id, :string,
+    default: nil,
+    doc: "the preview's exchange; the Edit links carry it to the pipeline they open"
+
   attr :dom_prefix, :string, default: "", doc: "put before every DOM id here"
 
   def nesting_section(assigns) do
@@ -500,6 +506,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.Panels do
       names={@names}
       fills={@fills}
       context_reads={@context_reads}
+      exchange_id={@exchange_id}
       dom_prefix={@dom_prefix}
     />
     """
@@ -516,6 +523,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.Panels do
   attr :names, :list, required: true
   attr :fills, :list, required: true
   attr :context_reads, :list, default: []
+  attr :exchange_id, :string, default: nil
   attr :dom_prefix, :string, default: "", doc: "put before every DOM id here"
 
   defp nesting_panel(assigns) do
@@ -572,8 +580,17 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.Panels do
                  it as a Workbench tab after this one instead. --%>
             <.link
               id={"#{@dom_prefix}pipeline-nesting-inner-#{entry.pipeline.id}-open"}
-              patch={~p"/pipelines/#{entry.pipeline.id}/edit"}
-              data-workbench-open={"pipeline:#{entry.pipeline.id}"}
+              patch={
+                PipelineExecutionComponents.pipeline_edit_path(
+                  entry.pipeline.id,
+                  nil,
+                  nil,
+                  @exchange_id
+                )
+              }
+              data-workbench-open={
+                PipelineExecutionComponents.pipeline_workbench_key(entry.pipeline.id, @exchange_id)
+              }
               data-return-to-current
               title="Edit pipeline"
               aria-label={"Edit #{entry.pipeline.name}"}
@@ -653,8 +670,17 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.Panels do
                  it as a Workbench tab after this one instead. --%>
             <.link
               id={"#{@dom_prefix}pipeline-nesting-wrapper-#{entry.pipeline.id}-open"}
-              patch={~p"/pipelines/#{entry.pipeline.id}/edit"}
-              data-workbench-open={"pipeline:#{entry.pipeline.id}"}
+              patch={
+                PipelineExecutionComponents.pipeline_edit_path(
+                  entry.pipeline.id,
+                  nil,
+                  nil,
+                  @exchange_id
+                )
+              }
+              data-workbench-open={
+                PipelineExecutionComponents.pipeline_workbench_key(entry.pipeline.id, @exchange_id)
+              }
               data-return-to-current
               title="Edit pipeline"
               aria-label={"Edit #{entry.pipeline.name}"}

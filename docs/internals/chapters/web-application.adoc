@@ -1053,6 +1053,33 @@ pane's first) and then the rest. On a page an editor has no `host_tag`
 and sends as before. A tab drawn joins its editing session; switching,
 moving it out of sight, closing or minimising leaves it
 (`Item.deactivate/1`) and keeps the draft.
+
+[[workbench-called-drafts]]
+A preview runs the unsaved drafts of the pipelines it calls, and of the
+pipelines it runs on the way out, that are drawn beside it. A drawn
+pipeline editor with a `host_tag` sends `{:pipeline_editor_draft, draft,
+outer_ids}` whenever either changes (`tell_draft/1`, after each
+`refresh_preview/1` and from `put_dirty/2`, compared with `draft_told`):
+`%{name, pipeline}` with `preview_pipeline/2`, nil while nothing is
+unsaved or for a pipeline not stored yet, and the ids of
+`PreviewInputs`' `outer`.
+`Workbench.PipelineEditorItem` keeps it in the tab's state (`draft`,
+cleared by `deactivate/1`, so a tab not drawn gives none) and returns the
+effect `:called_drafts`, on which, and on every `change/2`, `WorkbenchLive`
+restarts a timer (`@called_drafts_ms`, 500 ms). When
+`:workbench_called_drafts` arrives, `PipelineEditorItem.sync_called_drafts/2`
+gives every pipeline tab the drafts of the drawn tabs of its tenant that
+are among its `outer_ids` (role `:wrapper`) or that
+`Pipelines.CalledDrafts.reachable/3` finds from its pipeline (its draft,
+else the saved one) and from those wrappers (role `:call`): call targets by id or name
+(`Callers.call_targets/1`, Call steps and literal `pipeline.call`s),
+followed through drafts and the saved pipelines `CallTargets.pipelines/1`
+reads from the engine's cache, at any depth, never its own. The tab's
+`called_drafts` reach its editor as an attribute, so only an editor whose
+set changed gets an update and runs its preview again, passing them as
+`Preview.run/3`'s `:called_drafts`; the panel names them by role
+(`pipeline-preview-called-drafts`, `pipeline-preview-wrapper-drafts`). On the Pipelines page the editor has
+no `host_tag`, sends nothing and is given none.
 Closing an editor with unsaved changes asks first (`Item.request_close/1`).
 The exchange viewer's Replay opens `Components.ReplayModal`, which
 `WorkbenchLive` renders after its frame while `@replay` holds the tab's

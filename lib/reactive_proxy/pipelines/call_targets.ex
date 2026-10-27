@@ -11,6 +11,11 @@ defmodule ReactiveProxy.Pipelines.CallTargets do
   (`Pipelines.Engine.tenant_pipelines/1`): a compiled caller runs an
   interpreted callee. The cache only holds enabled pipelines, so a
   disabled or deleted callee is not found.
+
+  A preview may run a called pipeline as an editor holds it, saved or not
+  (`Pipelines.Preview`'s `:called_drafts`): `draft/2` finds it among
+  those, by id or by name as `fetch/2` does, and the runner asks it before
+  `fetch/2`. Live traffic has none.
   """
 
   alias ReactiveProxy.Pipelines.Engine
@@ -40,6 +45,35 @@ defmodule ReactiveProxy.Pipelines.CallTargets do
   end
 
   def fetch(_tenant_id, _target), do: :error
+
+  @doc """
+  The prepared draft among `drafts` (pipeline id => prepared pipeline, the
+  preview's `:called_drafts`) that `target` names: by id, else by its
+  name. `:error` when none does, and the saved pipeline runs.
+  """
+  @spec draft(%{optional(String.t()) => map()} | nil, String.t() | nil) :: {:ok, map()} | :error
+  def draft(drafts, target) when is_map(drafts) and map_size(drafts) > 0 and is_binary(target) do
+    case Map.fetch(drafts, target) do
+      {:ok, draft} ->
+        {:ok, draft}
+
+      :error ->
+        case Enum.find(Map.values(drafts), &(Map.get(&1, :name) == target)) do
+          nil -> :error
+          draft -> {:ok, draft}
+        end
+    end
+  end
+
+  def draft(_drafts, _target), do: :error
+
+  @doc """
+  The tenant's enabled pipelines as a call finds them (the engine's cache,
+  filled on a miss), unprepared or prepared: their stored sections are
+  there either way.
+  """
+  @spec pipelines(String.t()) :: [map()]
+  def pipelines(tenant_id) when is_binary(tenant_id), do: cached(tenant_id)
 
   defp cached(tenant_id) do
     case Engine.cached_pipelines(tenant_id) do

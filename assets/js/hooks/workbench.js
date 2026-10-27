@@ -199,6 +199,12 @@ const Workbench = {
     this.handleEvent("workbench:navigate", ({ href }) => {
       if (href) this.js().navigate(href);
     });
+    // The tab a link just opened or brought forward pulses once. A JS
+    // transition, so a patch while it runs keeps the class.
+    this.handleEvent("workbench:opened", ({ key }) => {
+      const tab = this.el.querySelector(`[data-workbench-tab="${CSS.escape(key)}"]`);
+      if (tab) this.js().transition(tab, "workbench-tab-opened", { time: 900 });
+    });
 
     // A live link inside the Workbench moves the page behind, where the
     // dialog it opens is drawn: minimise so that dialog shows.

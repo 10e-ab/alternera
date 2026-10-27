@@ -3132,7 +3132,9 @@ caller's, so the caller passes one on as an input (`"value":
 "${path.id}"`).
 
 In the editor, once a pipeline is chosen, **Edit** beside it opens that
-pipeline's editor (unsaved changes here wait in the draft), and the Call
+pipeline's editor (unsaved changes here wait in the draft; in the
+Workbench, split it beside this one and this pipeline's preview runs its
+[unsaved draft](#previewing-against-the-recorded-exchange)), and the Call
 step lists the inputs that pipeline reads, one field each, for a template; for a pipeline that
 [declares its parameters](#declared-parameters), the parameters it
 declares, the required ones first.
@@ -3622,9 +3624,13 @@ a variable: `vars.health` is another value.
 The save checks both sides against the tenant's other pipelines. It
 compares the wrapper's match with each later pipeline's: hosts,
 methods, and a literal path against the wrapper's path conditions are
-decided; two regexes, a template with parameters, a header or query
-condition, or a pipeline with no path condition inside a wrapper that
-has one (a catch-all, such as a not-found pipeline) **may match**.
+decided. A template with parameters is read with ordinary values in
+them (a number, a plain word): when none reaches the wrapper it does not
+match (`/parts/{id}` is not inside a `/health$` wrapper, though an id
+spelt `health` would be), and otherwise it **may match**. Two regexes, a
+header or query condition, or a pipeline with no path condition inside a
+wrapper that has one (a catch-all, such as a not-found pipeline) **may
+match** too.
 
 - The wrapper's save refuses inner parameters on a pipeline without a
   Continue, reading a name it does not declare (`input.helth`) and
@@ -4003,7 +4009,10 @@ linked**. It works as the box in the
 - **Clear** removes the link, after a confirmation.
 - **Opened from exchange `<id>` · Link it**, under the box, when you
   opened the editor through **Edit Pipeline** on an execution or an
-  exchange and that exchange is not the linked one: **Link it** links it,
+  exchange, or through **Edit** on a Call step or in the nesting panel of
+  another pipeline's editor (which pass on the exchange that editor
+  previews, so the called pipeline previews the same request), and that
+  exchange is not the linked one: **Link it** links it,
   as **Update** does with its id. The line goes once it is the linked
   exchange.
 
@@ -4136,6 +4145,31 @@ header a body step writes shows in the head after it. The exchange is
 read once; **Refresh** reads it again. The exchange it runs on also gives the step editors
 their suggestions (JSON paths, header and query parameter names) and a
 new Rewrite or Transform step its starting side.
+
+A [Call](#the-call-pipeline-plugin) runs the called pipeline as saved,
+except while that pipeline is open beside this one in the
+[Workbench](getting-started.md#the-workbench) with unsaved changes: the
+preview then runs its draft, and says so in a line under the panel's
+heading, **Calls the unsaved draft of «tax»**. A change in the called
+pipeline's editor runs this preview again about a second after you stop
+typing, in every caller open in the Workbench. Calls nest: when
+checkout calls cart and cart calls tax, and cart and tax are both open,
+checkout's preview runs both drafts; with only tax open, the saved cart
+calls tax's draft. Once the called pipeline's tab closes, or another tab
+takes its place in its pane, the preview runs the saved version again.
+Only the editors open in the same browser tab's Workbench count; on the
+Pipelines page, in someone else's browser and on traffic the saved
+pipeline runs. The draft is used for the preview only and stays a draft.
+
+The same goes for the pipelines [around this one](#on-the-way-out): a
+wrapper open beside it with unsaved changes runs as its draft on the way
+out and in its On error, and the preview says **Runs the unsaved draft of
+«request context» around this one**. Which pipelines wrap this one is
+still what the recorded exchange says, so a draft that changes a
+wrapper's host or conditions does not add it or take it away here. A
+wrapper's own preview does not run the pipelines inside it (it starts
+from what they [recorded](#inputs-from-other-pipelines)), so their
+drafts do not change it.
 
 Against a body over 256 KB the preview runs in the background, so the
 editor stays responsive while you type: **Updating…** shows beside
@@ -4348,7 +4382,10 @@ body or proxy user changed. Once an output exists the button reads
 **Use the recorded call** appears on the card when the previewed
 exchange went through the pipeline on live traffic and the step made its
 call then: it keeps that call's response as the step's output, without
-sending anything.
+sending anything. A called pipeline the exchange reached through another
+pipeline's Call step counts too: opened with **Edit** on that Call step,
+its preview takes the calls its steps made inside the call, as the
+caller's preview does.
 
 **Run**, **Use the recorded call** and **Forget** need the right to edit
 the pipeline, and a saved pipeline to keep the output on; the step

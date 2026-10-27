@@ -107,6 +107,11 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.Sections do
   attr :json_paths, :map, required: true
   attr :name_hints, :map, required: true
   attr :step_input?, :boolean, required: true
+
+  attr :exchange_id, :string,
+    default: nil,
+    doc: "the preview's exchange; a Call step's Edit link carries it to the called pipeline"
+
   attr :proxy_user_options, :list, default: []
   attr :call_targets, :list, default: []
   attr :granted_proxy_users, :list, default: []
@@ -161,6 +166,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.Sections do
       json_paths: assigns.json_paths,
       name_hints: assigns.name_hints,
       step_input?: assigns.step_input?,
+      exchange_id: assigns.exchange_id,
       body_note_key: body_note_key(sections),
       streaming: Editor.streaming_cues(sections),
       as_recorded: as_recorded_keys(sections),

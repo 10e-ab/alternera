@@ -374,6 +374,24 @@ defmodule ReactiveProxyWeb.WorkbenchLiveTest do
     end
   end
 
+  describe "the tab a link opens" do
+    test "pulses when opened and when brought forward, not when selected", %{conn: conn} = ctx do
+      view = mount_workbench(conn)
+      open(view, ctx.root)
+      assert_push_event(view, "workbench:opened", %{key: key})
+      assert key == key(ctx.root)
+
+      open(view, ctx.child)
+      assert_push_event(view, "workbench:opened", %{})
+
+      open(view, ctx.root)
+      assert_push_event(view, "workbench:opened", %{key: ^key})
+
+      view |> element("#workbench-tab-1-select") |> render_click()
+      refute_push_event(view, "workbench:opened", %{})
+    end
+  end
+
   describe "stored tabs" do
     test "items that are not a list restore nothing", %{conn: conn} do
       view = mount_workbench(conn)

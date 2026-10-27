@@ -141,6 +141,16 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
       :error
   end
 
+  # «A», «A» and «B», «A», «B» and «C»: the names the note lists.
+  defp draft_names(names) do
+    quoted = Enum.map(names, &("«" <> &1 <> "»"))
+
+    case Enum.split(quoted, -1) do
+      {[], [one]} -> one
+      {rest, [last]} -> Enum.join(rest, ", ") <> " and " <> last
+    end
+  end
+
   @doc """
   "Preview against": one segment per exchange the preview can run against,
   `%{kind: :opened | :source | :last, exchange_id: id, at: DateTime.t() | nil}`
@@ -278,6 +288,16 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
     doc:
       "the variables other pipelines gave this one on the exchange, as `inputs/1` lists them (`%{rows, ran?}`); nil or no rows hides the block. Its `recorded`, what the exchange ended with on the recording, goes to the Outputs block (`outputs/1`)"
 
+  attr :called_drafts, :list,
+    default: [],
+    doc:
+      "the names of the called pipelines whose unsaved drafts the preview runs (the editors open beside it in the Workbench)"
+
+  attr :wrapper_drafts, :list,
+    default: [],
+    doc:
+      "the names of the pipelines around this one whose unsaved drafts the way out runs (the editors open beside it in the Workbench)"
+
   attr :dom_prefix, :string, default: "", doc: "put before every DOM id here"
 
   def panel(assigns) do
@@ -350,6 +370,30 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
 
       <p class="mt-2 text-xs text-gray-500 dark:text-gray-300">
         Runs this pipeline as it stands in the editor, saved or not, against the exchange as it was before any pipeline changed it, and again after every change. Nothing is sent or stored, except when you run a step that reaches outside or call the upstream: that call is sent, and its output is kept for later previews.
+      </p>
+
+      <p
+        :if={@called_drafts != []}
+        id={@dom_prefix <> "pipeline-preview-called-drafts"}
+        role="note"
+        class="mt-2 flex items-start gap-1.5 text-xs text-gray-700 dark:text-gray-200"
+      >
+        <.icon name="hero-pencil-square" class="mt-px h-4 w-4 shrink-0" />
+        <span>
+          Calls the unsaved draft of {draft_names(@called_drafts)}, open beside this one in the Workbench. Everywhere else, and once that editor closes, the saved version runs.
+        </span>
+      </p>
+
+      <p
+        :if={@wrapper_drafts != []}
+        id={@dom_prefix <> "pipeline-preview-wrapper-drafts"}
+        role="note"
+        class="mt-2 flex items-start gap-1.5 text-xs text-gray-700 dark:text-gray-200"
+      >
+        <.icon name="hero-pencil-square" class="mt-px h-4 w-4 shrink-0" />
+        <span>
+          Runs the unsaved draft of {draft_names(@wrapper_drafts)} around this one, open beside it in the Workbench. Everywhere else, and once that editor closes, the saved version runs.
+        </span>
       </p>
 
       <p
@@ -1243,7 +1287,10 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
           </:summary>
           <div id={@dom_prefix <> "pipeline-preview-way-out"} class="space-y-3">
             <p class="text-xs text-gray-500 dark:text-gray-400">
-              The pipelines outside this one run their response side on what it sends back, from the innermost outward, as they are saved. Their steps that reach outside run dry.
+              The pipelines outside this one run their response side on what it sends back, from the innermost outward, as they are saved{if(
+                Enum.any?(@pipelines, & &1[:draft?]),
+                do: ", or as the unsaved draft open beside this one where a row says so"
+              )}. Their steps that reach outside run dry.
             </p>
             <.stop
               id={@dom_prefix <> "pipeline-preview-way-out-stop"}
@@ -1279,6 +1326,13 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
                     <.icon name="hero-pencil" class="h-3.5 w-3.5" /> Edit
                   </.link>
                   <span class="font-semibold">{pipeline.name || pipeline.id}</span>
+                  <span
+                    :if={pipeline[:draft?]}
+                    id={"#{@dom_prefix}pipeline-preview-way-out-#{pipeline.id}-draft"}
+                    class="rp-pill rp-pill-gray ml-1"
+                  >
+                    unsaved draft
+                  </span>
                   <PipelineExecutionComponents.outcome_counts
                     id={"#{@dom_prefix}pipeline-preview-way-out-#{pipeline.id}-counts"}
                     steps={pipeline.outcomes ++ pipeline.body_outcomes}

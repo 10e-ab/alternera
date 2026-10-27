@@ -361,6 +361,56 @@ up to four panes.
   `pane`, `pane_selected` and the browser-kept `ratio`, no `layout`)
   restores as a split of two.
 
+## Decided (2026-10-27): a caller previews the open callee's draft
+
+A caller and the pipeline it calls open side by side preview together:
+an unsaved edit in the callee shows in the caller's preview.
+
+- **Only while open beside it.** A called pipeline's draft is used only
+  while its editor is drawn in a pane of the same Workbench (same browser
+  tab, same user, same tenant); a tab not drawn, closed, or another
+  browser's editor gives none, and the saved version runs, as on the
+  Pipelines page and on traffic. Nothing is stored: the drafts live in
+  the Workbench's process, and the preview stays a dry run.
+- **The flow.** The drawn editor tells its tab its draft on every change
+  (`{:pipeline_editor_draft, %{name, pipeline} | nil}`, nil while
+  nothing is unsaved; `PipelinesLive.Editor`'s `tell_draft/1`, only when
+  it changed). The tab keeps it (`state.draft`, cleared by `deactivate/1`)
+  and asks for `:called_drafts`. The Workbench restarts a 500 ms timer
+  (`@called_drafts_ms`) on that and on every tab change; when it fires,
+  `PipelineEditorItem.sync_called_drafts/2` works out, for every
+  pipeline tab, the drafts it reaches through its calls
+  (`Pipelines.CalledDrafts.reachable/3`: by id or name, through drafts
+  and saved pipelines, at any depth, never its own) and puts them in its
+  state (`called_drafts`). Its editor gets them as an attribute, so only
+  an editor whose set changed runs its preview again (`Preview`'s
+  `:called_drafts`, `CallTargets.draft/2` ahead of the saved pipeline).
+  So typing in the callee re-runs every caller once the typing pauses,
+  and a callee's tab closing reverts its callers on the next tick.
+- **The note.** The caller's preview says "Calls the unsaved draft of
+  «name»" (`pipeline-preview-called-drafts`), in words with an icon, no
+  colour of its own. It lists the drafts given, whether or not the run
+  reached the call.
+- **Why reachability, not every draft.** A draft that the caller does
+  not call must not re-run its preview, and the note must name only what
+  it calls.
+- **Wrappers too (same day).** The pipelines a preview runs on the way
+  out (`PreviewInputs`' `outer`, read off the recorded exchange's
+  executions) take the drafts of open tabs as well. The editor tells its
+  tab their ids with its draft (`{:pipeline_editor_draft, draft,
+  outer_ids}`); `sync_called_drafts/2` gives a tab the drafts among those
+  ids (role `:wrapper`) besides the ones reached through calls, from its
+  own pipeline and from those wrappers (role `:call`). `Preview` swaps an
+  outer pipeline for its draft by id (`with_outer_drafts/1`, keeping the
+  stored `enabled`), so the way out and the request side's On error run
+  it. The note reads "Runs the unsaved draft of «name» around this one"
+  (`pipeline-preview-wrapper-drafts`). Which pipelines are outer is not
+  decided again from the draft: the preview takes them from the
+  recording, so a draft that changes a wrapper's host or conditions
+  changes nothing about whether it wraps. A wrapper's own preview runs
+  no inner pipeline (it starts from their recorded values), so an
+  endpoint's draft does not reach it.
+
 ## Known gaps
 
 - The assistant sidebar reads the page's assigns, so it does not know which
@@ -379,6 +429,9 @@ up to four panes.
   trace's member) shows the value in both until either is drawn again.
 - The editors are laid out for the whole frame; half of it squeezes
   their columns until the divider is moved.
+- A caller's step editors (their JSON-path suggestions, a Script's
+  starter) work out the step input with the saved callees, not the open
+  drafts; only the preview runs the drafts.
 
 ## Open questions
 

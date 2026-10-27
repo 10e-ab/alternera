@@ -18,7 +18,10 @@ defmodule ReactiveProxy.Pipelines.Nesting do
   A decided pair that does not hold is `:never`; every pair decided and
   holding is `:matches` (every request the candidate takes passes the
   wrapper); anything else is `:may_match`: two regexes, a template with
-  parameters, a header or query condition of the wrapper, a candidate
+  parameters some value of which reaches the wrapper (one no ordinary
+  value reaches, a number or a plain word, is `:never`: only a parameter
+  spelling a word of the wrapper's pattern could), a header or query
+  condition of the wrapper, a candidate
   that takes any method or host, and a candidate with no path condition
   inside a wrapper that has one (a catch-all, Q9). The run time is the
   authority (`Pipelines.Runner`); the save warns only about `:matches`.
@@ -162,17 +165,40 @@ defmodule ReactiveProxy.Pipelines.Nesting do
   defp path_pair(_wrapper, []), do: :maybe
 
   defp path_pair(wrapper, candidate) do
-    case Enum.find_value(candidate, &literal_path/1) do
-      nil ->
-        if Enum.sort(wrapper) == Enum.sort(candidate), do: :yes, else: :maybe
+    cond do
+      Enum.sort(wrapper) == Enum.sort(candidate) ->
+        :yes
 
-      path ->
-        request = %{method: "GET", host: "nesting.invalid", path: path, headers: %{}}
+      path = Enum.find_value(candidate, &literal_path/1) ->
+        if path_matches?(wrapper, path), do: :yes, else: :no
 
-        if Matcher.conditions_match?(%{conditions: wrapper}, Map.put(request, :url, path)),
-          do: :yes,
-          else: :no
+      template = Enum.find_value(candidate, &template_path/1) ->
+        template_pair(wrapper, template)
+
+      true ->
+        :maybe
     end
+  end
+
+  # A template with parameters, `/parts/{id}`, read as the paths its
+  # parameters take as ordinary values: when neither sample (a number, a
+  # word no wrapper names) reaches the wrapper, only a parameter spelling a
+  # word of the wrapper's own pattern could (`/parts/health` under a
+  # `/health$` wrapper), and the pair is `:no`. Reaching it with a sample
+  # proves nothing about every value, so that stays `:maybe`.
+  @template_samples ["0", "rp-nesting-sample"]
+
+  defp template_pair(wrapper, template) do
+    if Enum.any?(@template_samples, fn sample ->
+         path_matches?(wrapper, String.replace(template, ~r/\{[^}]*\}/, sample))
+       end),
+       do: :maybe,
+       else: :no
+  end
+
+  defp path_matches?(wrapper, path) do
+    request = %{method: "GET", host: "nesting.invalid", path: path, url: path, headers: %{}}
+    Matcher.conditions_match?(%{conditions: wrapper}, request)
   end
 
   defp literal_path(condition) do
@@ -181,6 +207,13 @@ defmodule ReactiveProxy.Pipelines.Nesting do
     case {Map.get(condition, "operator", "equals"), pattern} do
       {"equals", path} when is_binary(path) -> path
       {"template", path} when is_binary(path) -> unless String.contains?(path, "{"), do: path
+      _other -> nil
+    end
+  end
+
+  defp template_path(condition) do
+    case {Map.get(condition, "operator"), Map.get(condition, "pattern")} do
+      {"template", path} when is_binary(path) -> path
       _other -> nil
     end
   end

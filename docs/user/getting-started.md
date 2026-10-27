@@ -269,7 +269,9 @@ pages you visit while the tabs are open.
   every tab back in one. Tabs of one kind show side by side too: two
   pipeline editors (a pipeline and the one it calls), two test editors,
   two traces, each working on its own, with its own draft, preview and
-  **Save**.
+  **Save**. A pipeline's preview runs the unsaved draft of a pipeline it
+  calls, or of a pipeline around it, that is open beside it, and says so ([Previewing against the
+  recorded exchange](pipelines.md#previewing-against-the-recorded-exchange)).
 - Links inside a tab to another page (a test's **Edit** link when the
   test belongs to another page's dialog) move the page behind and
   minimise the Workbench.

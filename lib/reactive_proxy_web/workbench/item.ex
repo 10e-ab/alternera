@@ -61,8 +61,10 @@ defmodule ReactiveProxyWeb.Workbench.Item do
   @typedoc """
   What `handle_info/3` asks the Workbench to do with the tab: close it
   (without asking), give it another key (in place, keeping its position and
-  selection), toast, push an event to the page, or keep what a reload
-  restores (`storage_key/1` changed).
+  selection), toast, push an event to the page, keep what a reload
+  restores (`storage_key/1` changed), or settle after a pause which
+  called pipelines' drafts the pipeline tabs preview on (`:called_drafts`,
+  a pipeline editor's draft changed, `PipelineEditorItem`).
   """
   @type effect ::
           :close
@@ -70,6 +72,7 @@ defmodule ReactiveProxyWeb.Workbench.Item do
           | {:notify, :success | :error | :info | :warning, String.t()}
           | {:push_event, String.t(), map()}
           | :persist
+          | :called_drafts
 
   @typedoc "What `handle_info/3` is told beside the tab: the user, the tab's tenant, whether it is drawn (in either pane)."
   @type info_ctx :: %{current_user: term(), tenant_id: String.t() | nil, shown?: boolean()}

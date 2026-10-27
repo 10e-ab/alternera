@@ -57,6 +57,23 @@ defmodule ReactiveProxyWeb.Workbench.PipelineEditorItem do
   the footer shows the editor's own question, and the tab stays open until
   an answer that closes. Switching to another tab asks nothing.
 
+  ## A called pipeline's or a wrapper's draft
+
+  A caller and the pipeline it calls, or an endpoint and a wrapper around
+  it, open side by side preview together: the drawn editor tells its tab
+  its draft and the pipelines its preview runs on the way out
+  (`{:pipeline_editor_draft, draft, outer_ids}`, the draft nil while
+  nothing is unsaved), and each change asks the Workbench to settle, after
+  a pause (`:called_drafts`), which drafts each pipeline tab's preview runs
+  in place of saved pipelines (`sync_called_drafts/2`,
+  `Pipelines.CalledDrafts`): the drafts of the drawn pipeline tabs of the
+  same tenant that are among its way-out pipelines, or that it or those
+  reach through their calls, at any depth. Its editor gets them as `called_drafts` and runs
+  its preview again when they change. A tab that stops being drawn
+  (closed, another selected, minimised) has no draft to give, so the
+  callers beside it go back to the saved pipeline. Nothing is stored: the
+  drafts live in this process, and the preview stays a dry run.
+
   A Call step's Edit, a wrapper's or an inner pipeline's Edit and the
   preview's way in and way out rows open that pipeline as a tab after this
   one (`data-workbench-open`). Links to other pages (Search, the tenant's
@@ -71,6 +88,8 @@ defmodule ReactiveProxyWeb.Workbench.PipelineEditorItem do
   require Logger
 
   alias ReactiveProxy.Editing.Sessions
+  alias ReactiveProxy.Pipelines.CalledDrafts
+  alias ReactiveProxy.Pipelines.CallTargets
   alias ReactiveProxyWeb.Live.Shared.ModalEditorNav
   alias ReactiveProxyWeb.Live.Shared.PipelineEditorHost
   alias ReactiveProxyWeb.PipelinesLive.Editor
@@ -212,8 +231,11 @@ defmodule ReactiveProxyWeb.Workbench.PipelineEditorItem do
   # document and seed, what the seed could not give (`notice`), the
   # preview's exchange (`exchange_id`) and choice, a step to bring into view
   # (`reveal_step`, `{id, ref}`), the host's view of the editor
-  # (`PipelineEditorHost.state/0`) and the editing session the drawn editor
-  # joined.
+  # (`PipelineEditorHost.state/0`), the editing session the drawn editor
+  # joined, the draft it last told (`draft`, `%{name, pipeline}` or nil),
+  # the pipelines its preview runs on the way out (`outer_ids`, as the
+  # editor told them) and the drafts its preview runs in place of saved
+  # pipelines (`called_drafts`, `sync_called_drafts/2`).
   defp state(pipeline, access, new_document_id, seed, notice) do
     %{
       pipeline: pipeline,
@@ -225,7 +247,10 @@ defmodule ReactiveProxyWeb.Workbench.PipelineEditorItem do
       preview_choice: nil,
       reveal_step: nil,
       host: PipelineEditorHost.new_state(),
-      session: nil
+      session: nil,
+      draft: nil,
+      outer_ids: [],
+      called_drafts: %{}
     }
   end
 
@@ -326,15 +351,25 @@ defmodule ReactiveProxyWeb.Workbench.PipelineEditorItem do
   # The tab is no longer drawn: the editor is gone, so its editing session
   # is left (the draft stays), and a question it was asking goes with it.
   @impl Workbench.Item
+  # Its draft is no longer one beside the others either (`sync_called_drafts/2`).
   def deactivate(%{state: state}) do
     if state.session, do: ModalEditorNav.leave(state.session)
-    %{state | session: nil, host: PipelineEditorHost.stay(state.host)}
+    %{state | session: nil, host: PipelineEditorHost.stay(state.host), draft: nil}
   end
 
   # Keep editing, from this tab's footer (`handle_event/3`): the question
   # goes. It comes through here, not as a state the component sends, so it
   # cannot overwrite what the editor's messages put in the tab meanwhile.
+  # The drawn editor's draft (`Editor`'s `tell_draft/1`): the Workbench
+  # settles the callers' previews after a pause. One from an editor no
+  # longer drawn is dropped: its tab has no draft beside the others.
   @impl Workbench.Item
+  def handle_info({:pipeline_editor_draft, draft, outer_ids}, %{state: state}, %{shown?: true}),
+    do: {:ok, %{state | draft: draft, outer_ids: outer_ids}, [:called_drafts]}
+
+  def handle_info({:pipeline_editor_draft, _draft, _outer_ids}, %{state: state}, _ctx),
+    do: {:ok, state, []}
+
   def handle_info({:pipeline_editor_stay, key}, %{key: key, state: state}, _ctx),
     do: {:ok, %{state | host: PipelineEditorHost.stay(state.host)}, []}
 
@@ -446,6 +481,72 @@ defmodule ReactiveProxyWeb.Workbench.PipelineEditorItem do
     {state, [{:notify, :error, message}]}
   end
 
+  @doc """
+  The pipeline tabs among `tabs` whose `called_drafts` change, as `{key,
+  state}`: for each, the drafts of the pipeline tabs in `drawn` (the keys
+  drawn in a pane) of its tenant that its preview runs on the way out
+  (`outer_ids`), or that its pipeline (as its draft or else as saved) or
+  those wrappers reach through their calls (`Pipelines.CalledDrafts`). The
+  saved pipelines a call finds are read once per tenant, and only when
+  some tab has a draft to give.
+  """
+  @spec sync_called_drafts([map()], [String.t()]) :: [{String.t(), map()}]
+  def sync_called_drafts(tabs, drawn) do
+    mine = Enum.filter(tabs, &(&1.type == __MODULE__))
+
+    drafts =
+      for %{key: key, tenant_id: tenant_id, state: %{draft: %{} = draft, pipeline: %{id: id}}} <-
+            mine,
+          key in drawn,
+          is_binary(id),
+          reduce: %{} do
+        acc -> Map.update(acc, tenant_id, %{id => draft}, &Map.put(&1, id, draft))
+      end
+
+    saved =
+      Map.new(drafts, fn {tenant_id, _drafts} -> {tenant_id, CallTargets.pipelines(tenant_id)} end)
+
+    for %{key: key, tenant_id: tenant_id, state: state} <- mine,
+        called = called_drafts(state, Map.get(drafts, tenant_id, %{}), Map.get(saved, tenant_id)),
+        called != state.called_drafts,
+        do: {key, %{state | called_drafts: called}}
+  end
+
+  # Each as `%{name, pipeline, role}`: `:wrapper` for a pipeline the
+  # preview runs on the way out (`outer_ids`, what `PreviewInputs` read off
+  # the recorded exchange), `:call` for one reached through the calls of
+  # the tab's pipeline or of those wrappers (as their drafts or as saved).
+  defp called_drafts(%{pipeline: %{id: id}} = state, drafts, saved)
+       when is_binary(id) and map_size(drafts) > 0 do
+    caller = if state.draft, do: state.draft.pipeline, else: state.pipeline
+    pipelines = Map.new(drafts, fn {draft_id, draft} -> {draft_id, draft.pipeline} end)
+    wrapper_ids = Enum.reject(state.outer_ids, &(&1 == id))
+
+    wrappers =
+      for wrapper_id <- wrapper_ids, Map.has_key?(drafts, wrapper_id), into: %{} do
+        {wrapper_id, Map.put(Map.fetch!(drafts, wrapper_id), :role, :wrapper)}
+      end
+
+    wrapper_pipelines =
+      for wrapper_id <- wrapper_ids,
+          pipeline = Map.get(pipelines, wrapper_id) || saved_pipeline(saved, wrapper_id),
+          do: pipeline
+
+    calls =
+      for caller <- [caller | wrapper_pipelines],
+          call_id <- CalledDrafts.reachable(caller, pipelines, saved),
+          call_id != id and not Map.has_key?(wrappers, call_id),
+          into: %{} do
+        {call_id, Map.put(Map.fetch!(drafts, call_id), :role, :call)}
+      end
+
+    Map.merge(calls, wrappers)
+  end
+
+  defp called_drafts(_state, _drafts, _saved), do: %{}
+
+  defp saved_pipeline(saved, id), do: Enum.find(saved, &(to_string(Map.get(&1, :id)) == id))
+
   # The editor component's id: the pipeline's, or its draft's for a new one.
   defp editor_id(%{pipeline: %{id: id}}) when is_binary(id), do: id
   defp editor_id(%{new_document_id: "new:" <> uuid}), do: "new-" <> uuid
@@ -519,6 +620,7 @@ defmodule ReactiveProxyWeb.Workbench.PipelineEditorItem do
      |> assign(:preview_choice, state.preview_choice)
      |> assign(:reveal_step, state.reveal_step)
      |> assign(:notice, state.notice)
+     |> assign(:called_drafts, state.called_drafts)
      |> assign(:dom_prefix, Workbench.dom_prefix(assigns[:pane] || 0))}
   end
 
@@ -546,6 +648,7 @@ defmodule ReactiveProxyWeb.Workbench.PipelineEditorItem do
         opened_from_exchange_id={@exchange_id}
         reveal_step={@reveal_step}
         host_tag={@key}
+        called_drafts={@called_drafts}
         dom_prefix={@dom_prefix}
       />
     </div>
