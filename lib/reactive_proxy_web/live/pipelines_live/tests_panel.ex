@@ -101,7 +101,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.TestsPanel do
   def handle_event("tests_accept", %{"id" => id}, socket) do
     with :granted <- access(socket, "tests_accept"),
          %PipelineTest{} = test <- find(socket, id),
-         %{} = result <- Map.get(socket.assigns.tests_results, test.id) do
+         {:ok, result} <- run_result(socket, test) do
       %{current_user: user, tenant_id: tenant_id} = socket.assigns
 
       case PipelineTests.accept_result(test, result, actor: user, tenant: tenant_id) do
@@ -125,6 +125,15 @@ defmodule ReactiveProxyWeb.PipelinesLive.TestsPanel do
     else
       {:refused, message} ->
         {:noreply, NotificationHelpers.notify_error(socket, message)}
+
+      :not_run ->
+        Logger.warning("PipelinesLive.TestsPanel ignored tests_accept: #{id} has no run result")
+
+        {:noreply,
+         NotificationHelpers.notify_error(
+           socket,
+           "Run the test first: it has no result to accept"
+         )}
 
       nil ->
         {:noreply, missing(socket, "tests_accept", id)}
@@ -210,6 +219,15 @@ defmodule ReactiveProxyWeb.PipelinesLive.TestsPanel do
       access ->
         TestWriteAccess.log_refusal("PipelinesLive.TestsPanel #{event}", user, tenant_id, access)
         {:refused, TestWriteAccess.refusal_message(access, "change tests")}
+    end
+  end
+
+  # The result Accept takes: this panel's latest run of the test, none
+  # before it ran.
+  defp run_result(socket, test) do
+    case Map.get(socket.assigns.tests_results, test.id) do
+      %{} = result -> {:ok, result}
+      nil -> :not_run
     end
   end
 
@@ -460,7 +478,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.TestsPanel do
             phx-value-id={@test.id}
             phx-target={@target}
             disabled={@busy}
-            data-confirm="Make this run's result the test's expectations?"
+            data-confirm="Make this run's result the test's expectations? It is the result of the pipeline as it stands in the editor, saved or not."
             class="rp-btn rp-btn-warning rp-btn-xs"
           >
             Accept new result

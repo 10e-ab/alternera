@@ -5051,7 +5051,10 @@ A pass is blue and a failure orange, and each pill also says its outcome.
 
 When a test fails because the pipeline was changed on purpose, **Accept
 new result** makes the run's result the test's expectations, and the
-test runs again. Tenant admins and test admins can accept a result and
+test runs again. The result is that of the pipeline as it stands in the
+editor, saved or not: accept it from a draft you then discard, and the
+test fails against the saved pipeline. A test the panel has not run yet
+has no result to accept. Tenant admins and test admins can accept a result and
 delete a test (the trash button); every member who can open the editor
 can run them.
 
