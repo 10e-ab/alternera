@@ -50,12 +50,9 @@ defmodule ReactiveProxyWeb.PipelinesLive.FlowComponents do
 
   defp flow_query(exchange_id, view) do
     query =
-      Enum.reject(
-        [
-          is_binary(exchange_id) and exchange_id != "" and {"exchange", exchange_id},
-          view == :preview and {"view", "preview"}
-        ],
-        &(&1 == false)
+      Enum.filter(
+        [{"exchange", exchange_id}, {"view", if(view == :preview, do: "preview")}],
+        fn {_key, value} -> is_binary(value) and value != "" end
       )
 
     if query == [], do: "", else: "?" <> URI.encode_query(query)
