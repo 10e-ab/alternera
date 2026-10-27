@@ -18,15 +18,15 @@ defmodule ReactiveProxy.Testing.StalenessOwner do
   @doc "The candidate column that names the owner."
   @spec field(map()) :: :test_id | :pipeline_test_stub_id
   def field(%StubView{}), do: :pipeline_test_stub_id
-  def field(_test), do: :test_id
+  def field(%Test{}), do: :test_id
 
   @doc "The candidate's `test_id` for `owner`: nil for a stub."
   def test_id(%StubView{}), do: nil
-  def test_id(test), do: test.id
+  def test_id(%Test{id: id}), do: id
 
   @doc "The candidate's `pipeline_test_stub_id` for `owner`: nil for a mock."
   def stub_id(%StubView{id: id}), do: id
-  def stub_id(_test), do: nil
+  def stub_id(%Test{}), do: nil
 
   @doc "The candidate attributes that name the owner."
   @spec attrs(map()) :: map()
