@@ -7,9 +7,9 @@ verified: "0.1.0"
 ---
 
 Tests, pipelines and tenant settings can leave a tenant as YAML and be
-loaded into another. The format is versioned (`format_version: 5`); a
+loaded into another. The format is versioned (`format_version: 6`); a
 file without the field is read as version 1, a newer one is refused with
-"Unsupported format version N. This system supports up to version 5."
+"Unsupported format version N. This system supports up to version 6."
 An older file is brought up to date as it is read, one version at a
 time. From version 1, a [Script](pipelines.md#the-script-plugin)
 step written when scripts read the body as `body` and `content_type` gets
@@ -30,7 +30,10 @@ upgrade applied to stored pipelines
 ([pipelines saved before the sections](pipelines.md#pipelines-saved-before-the-sections)),
 with the host matched against the importing tenant's reverse sites; the
 import's check names each pipeline it converted and the row it took.
-A test exported before tests had a [**Host**](tests.md#the-test-editor)
+Version 6 writes a pipeline step's settings as `configuration`, the
+editor's word for them; a file that writes `settings`, as version 5 did,
+still imports. A step that carries both imports its `configuration`, and
+the import's check says so. A test exported before tests had a [**Host**](tests.md#the-test-editor)
 carries no `host_pattern` and imports as any host.
 
 A pipeline or test whose host was saved when the Host field took more is
@@ -40,6 +43,20 @@ condition, a regular expression naming one host becomes that host, and a
 cannot be rewritten (a wildcard pattern, a regular expression matching
 several hosts, a `host` condition with another operator) is refused, with
 the reason.
+
+A pipeline file reads in the editor's order rather than alphabetically:
+at every level what it is (id, description, type or plugin), then when
+it runs (host pattern and conditions, a branch's `when`), then its
+configuration, and last the steps it holds (`before`, `implementation`,
+`after`, `on_error`; a choice's `branches` and `otherwise`). What a step's
+`configuration` and the labels hold stays alphabetical. Two names
+travel beside the ids they explain: a Call step's `pipeline_name` and a
+[Request](pipelines.md#the-request-plugin) step's `proxy_user_name`, the
+proxy user's display name. An import into a tenant that has no proxy user
+with the exported id uses its one proxy user of that name that pipelines
+may act as; with none or several, the step keeps the exported id and
+fails until you pick its proxy user in the editor. An id the tenant has
+is kept, even when that user may not act for pipelines.
 
 What travels:
 

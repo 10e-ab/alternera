@@ -168,7 +168,7 @@ defmodule ReactiveProxy.ExportImport.ExporterTest do
                %{
                  "id" => "rewrite-1",
                  "plugin" => "rewrite",
-                 "settings" => %{"rewrites" => transforms}
+                 "configuration" => %{"rewrites" => transforms}
                }
              ]
 
@@ -191,6 +191,76 @@ defmodule ReactiveProxy.ExportImport.ExporterTest do
       assert parsed["format_version"] == Format.current_version()
       assert parsed["resource_type"] == "pipeline"
     end
+
+    # A step's configuration is data: its keys stay alphabetical, at any
+    # depth, though `type` and `name` rank first in a node.
+    test "pipeline YAML reads in the editor's order and parses back unchanged" do
+      branch_step = %{
+        "id" => "numeric",
+        "plugin" => "request",
+        "timeout_ms" => 30_000,
+        "configuration" => %{
+          "url" => "https://example.com/",
+          "method" => "GET",
+          "target" => %{"type" => "vars", "name" => "part", "in" => "body"}
+        },
+        "description" => "Get numeric attributes"
+      }
+
+      choice = %{
+        "type" => "choice",
+        "id" => "has-class",
+        "description" => "Has a class?",
+        "otherwise" => [%{"id" => "none", "plugin" => "fail", "configuration" => %{}}],
+        "branches" => [
+          %{
+            "steps" => [branch_step],
+            "when" => [
+              %{
+                "type" => "step",
+                "id" => "class",
+                "output" => "body",
+                "path" => "value.0",
+                "operator" => "exists"
+              }
+            ]
+          }
+        ]
+      }
+
+      pipeline = %{
+        "format_version" => Format.current_version(),
+        "resource_type" => "pipeline",
+        "id" => "p1",
+        "name" => "Master part",
+        "description" => "Called only",
+        "enabled" => true,
+        "host_pattern" => "example.com",
+        "conditions" => [],
+        "priority" => 100,
+        "deadline_ms" => 30_000,
+        "labels" => %{"b" => "2", "a" => "1"},
+        "before" => [],
+        "implementation" => [choice],
+        "after" => [],
+        "on_error" => []
+      }
+
+      yaml = Exporter.to_yaml(pipeline)
+
+      assert top_level_keys(yaml) ==
+               ~w(format_version resource_type id name description enabled host_pattern
+                  conditions priority deadline_ms labels before implementation after on_error)
+
+      assert yaml =~
+               ~r/- id: has-class\n\s+description: Has a class\?\n\s+type: choice\n\s+branches:\n\s+- when:\n\s+- id: class\n\s+type: step\n\s+output: body\n\s+path: value.0\n\s+operator: exists\n\s+steps:\n\s+- id: numeric\n\s+description: Get numeric attributes\n\s+plugin: request\n\s+configuration:\n\s+method: GET\n\s+target:\n\s+in: body\n\s+name: part\n\s+type: vars\n\s+url: https:\/\/example.com\/\n\s+timeout_ms: 30000\n\s+otherwise:/
+
+      assert {:ok, ^pipeline} = YamlElixir.read_from_string(yaml)
+    end
+  end
+
+  defp top_level_keys(yaml) do
+    ~r/^([a-z_]+):/m |> Regex.scan(yaml, capture: :all_but_first) |> List.flatten()
   end
 
   describe "export_settings/1" do

@@ -47,17 +47,20 @@ defmodule ReactiveProxy.ExportImport.CallRemapTest do
         "audit-id" => "audit"
       })
 
-    assert [%{"settings" => %{"pipeline_id" => "tax-id", "pipeline_name" => "tax"}}] =
+    assert [%{"configuration" => %{"pipeline_id" => "tax-id", "pipeline_name" => "tax"}}] =
              exported["implementation"]
 
     [%{"steps" => [inner], "catches" => [%{"steps" => [caught]}]}] = exported["on_error"]
-    assert inner["settings"]["pipeline_name"] == "tax"
-    assert caught["settings"]["pipeline_name"] == "audit"
+    assert inner["configuration"]["pipeline_name"] == "tax"
+    assert caught["configuration"]["pipeline_name"] == "audit"
   end
 
   test "a call to a pipeline the names do not know exports as it is" do
     exported = Exporter.export_pipeline(rule(%{implementation: [call("gone")]}), %{})
-    assert [%{"settings" => %{"pipeline_id" => "gone"} = settings}] = exported["implementation"]
+
+    assert [%{"configuration" => %{"pipeline_id" => "gone"} = settings}] =
+             exported["implementation"]
+
     refute Map.has_key?(settings, "pipeline_name")
   end
 

@@ -410,7 +410,8 @@ defmodule ReactiveProxy.Pipelines.Changes.ValidateSections do
 
   # Every Request step names a granted proxy user of the tenant. An import
   # comes from another installation or tenant, whose users are not these:
-  # its steps are kept, and fail `not_found` until edited.
+  # its steps are kept, and fail `not_found` until edited, unless the export
+  # named a user this tenant has one of (`Importer`, `proxy_user_name`).
   defp check_request_users(changeset, _normalized, true), do: changeset
 
   defp check_request_users(changeset, normalized, _import?) do

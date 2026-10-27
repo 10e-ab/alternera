@@ -6,10 +6,12 @@ defmodule ReactiveProxy.ExportImport.Exporter do
   require Logger
   require Ash.Query
 
+  alias ReactiveProxy.Accounts.ProxyUser
   alias ReactiveProxy.BodyEgress
   alias ReactiveProxy.BodyStorage
   alias ReactiveProxy.DataMasker
   alias ReactiveProxy.ExportImport.Format
+  alias ReactiveProxy.ExportImport.OrderedMap
   alias ReactiveProxy.Pipelines
 
   @inline_threshold 64 * 1024
@@ -93,13 +95,17 @@ defmodule ReactiveProxy.ExportImport.Exporter do
 
   @doc """
   Export a Pipeline resource to a YAML-ready map: its flow and On error,
-  deadline and match. A call step carries the called pipeline's name
-  (`pipeline_name`) next to its id, so an import into another tenant can
-  find the pipeline it means (`Importer`). `names` maps pipeline ids to
-  names (an archive passes the tenant's); without it the names are read.
+  deadline and match. A step's settings are written `configuration`, the
+  editor's word for them (format version 6). A call step carries the called
+  pipeline's name (`pipeline_name`) next to its id, and a Request step its
+  proxy user's display name (`proxy_user_name`) next to `proxy_user_id`, so
+  an import into another tenant can find the pipeline or user it means
+  (`Importer`). `names` maps pipeline ids to names and `users` proxy user
+  ids to display names (an archive passes the tenant's, `pipeline_names/1`
+  and `proxy_user_names/1`); without them the names are read.
   """
-  def export_pipeline(%{} = rule, names \\ nil) do
-    names = names || call_names(rule)
+  def export_pipeline(%{} = rule, names \\ nil, users \\ nil) do
+    names = export_names(rule, names, users)
 
     %{
       "format_version" => Format.current_version(),
@@ -111,10 +117,10 @@ defmodule ReactiveProxy.ExportImport.Exporter do
       "priority" => rule.priority,
       "enabled" => rule.enabled,
       "conditions" => rule.conditions || [],
-      "before" => with_call_names(Map.get(rule, :before) || [], names),
-      "implementation" => with_call_names(Map.get(rule, :implementation) || [], names),
-      "after" => with_call_names(Map.get(rule, :after) || [], names),
-      "on_error" => with_call_names(Map.get(rule, :on_error) || [], names),
+      "before" => export_flow(Map.get(rule, :before) || [], names),
+      "implementation" => export_flow(Map.get(rule, :implementation) || [], names),
+      "after" => export_flow(Map.get(rule, :after) || [], names),
+      "on_error" => export_flow(Map.get(rule, :on_error) || [], names),
       "deadline_ms" => Map.get(rule, :deadline_ms) || Pipelines.Runner.default_timeout_ms(),
       "body_max_bytes" => Map.get(rule, :body_max_bytes),
       "over_limit" => Map.get(rule, :over_limit) || "refuse",
@@ -136,14 +142,13 @@ defmodule ReactiveProxy.ExportImport.Exporter do
   @spec pipeline_names([map()]) :: %{String.t() => String.t()}
   def pipeline_names(pipelines), do: Map.new(pipelines, &{to_string(&1.id), &1.name})
 
-  defp with_call_names(nodes, names) do
+  defp export_flow(nodes, names) do
     Pipelines.Node.map_tree(nodes, "", fn node, _path ->
       case node do
-        %{"plugin" => "call", "settings" => %{"pipeline_id" => id} = settings} ->
-          case Map.get(names, id) do
-            nil -> node
-            name -> %{node | "settings" => Map.put(settings, "pipeline_name", name)}
-          end
+        %{"plugin" => _, "settings" => settings} ->
+          node
+          |> Map.delete("settings")
+          |> Map.put("configuration", with_names(node["plugin"], settings, names))
 
         node ->
           node
@@ -151,12 +156,86 @@ defmodule ReactiveProxy.ExportImport.Exporter do
     end)
   end
 
+  defp export_names(rule, names, users) do
+    %{pipelines: names || call_names(rule), users: users || step_user_names(rule)}
+  end
+
+  defp with_names("call", %{"pipeline_id" => id} = settings, names),
+    do: put_name(settings, "pipeline_name", Map.get(names.pipelines, id))
+
+  defp with_names("request", %{"proxy_user_id" => id} = settings, names),
+    do: put_name(settings, "proxy_user_name", Map.get(names.users, id))
+
+  defp with_names(_plugin, settings, _names), do: settings
+
+  defp put_name(settings, _key, nil), do: settings
+  defp put_name(settings, key, name), do: Map.put(settings, key, name)
+
+  # The steps of a pipeline's sections and On error, at any depth.
+  defp flow_steps(rule) do
+    Pipelines.Flow.keys()
+    |> Enum.flat_map(&Pipelines.Flow.get(rule, &1))
+    |> Pipelines.Node.steps_in()
+  end
+
+  @doc "The display names of a tenant's proxy users by id, for `export_pipeline/3`."
+  @spec proxy_user_names(String.t()) :: %{String.t() => String.t()}
+  def proxy_user_names(tenant_id) when is_binary(tenant_id) do
+    ProxyUser
+    |> Ash.Query.filter(tenant_id == ^tenant_id)
+    |> read_user_names("the proxy users of tenant #{tenant_id}")
+  end
+
+  # The display names of the proxy users a pipeline's Request steps act as,
+  # read from its tenant; none for a pipeline without one.
+  defp step_user_names(rule) do
+    ids =
+      rule
+      |> flow_steps()
+      |> Enum.flat_map(fn
+        %{"plugin" => "request", "settings" => %{"proxy_user_id" => id}} when is_binary(id) ->
+          [id]
+
+        _ ->
+          []
+      end)
+      |> Enum.flat_map(fn id ->
+        case Ecto.UUID.cast(id) do
+          {:ok, uuid} -> [uuid]
+          :error -> []
+        end
+      end)
+
+    case {ids, Map.get(rule, :tenant_id)} do
+      {[], _tenant_id} ->
+        %{}
+
+      {_ids, nil} ->
+        %{}
+
+      {ids, tenant_id} ->
+        ProxyUser
+        |> Ash.Query.filter(id in ^ids and tenant_id == ^tenant_id)
+        |> read_user_names("the proxy users #{inspect(ids)} act as")
+    end
+  end
+
+  defp read_user_names(query, what) do
+    case Ash.read(query, authorize?: false) do
+      {:ok, users} ->
+        Map.new(users, &{to_string(&1.id), &1.display_name})
+
+      {:error, error} ->
+        Logger.error("Export: could not read #{what}: #{inspect(error)}")
+        %{}
+    end
+  end
+
   # The names of the pipelines a pipeline calls, read from its tenant.
   defp call_names(rule) do
     ids =
-      Pipelines.Flow.keys()
-      |> Enum.flat_map(&Pipelines.Flow.get(rule, &1))
-      |> Pipelines.Node.steps_in()
+      rule
+      |> flow_steps()
       |> Enum.flat_map(fn
         %{"plugin" => "call", "settings" => %{"pipeline_id" => id}} -> [id]
         _ -> []
@@ -318,8 +397,34 @@ defmodule ReactiveProxy.ExportImport.Exporter do
     }
   end
 
-  @doc "Convert a map to a YAML string."
-  def to_yaml(map) when is_map(map) do
+  # The order a pipeline document's keys are written in (`OrderedMap`),
+  # following the editor at every level: what it is (id, description,
+  # type), when it runs (match conditions, a branch's or catch's `when`),
+  # its configuration, and then the steps it holds. A key not named here is
+  # configuration (a cache's `key`, `ttl`, …) and sits alphabetically
+  # between the two lists. What a step's `configuration` and the labels
+  # hold is data, written alphabetically throughout.
+  @pipeline_key_rank %{
+    head: ~w(format_version resource_type id name description enabled type plugin
+             host_pattern conditions errors when
+             priority deadline_ms body_max_bytes over_limit failure_log_level
+             labels parameters context configuration timeout_ms then
+             output path operator value),
+    tail: ~w(branches steps otherwise catches before implementation after on_error),
+    plain: ~w(configuration labels)
+  }
+
+  @doc """
+  Convert a map to a YAML string. A pipeline (`export_pipeline/2`) is
+  written with its keys in reading order rather than alphabetically.
+  """
+  def to_yaml(%{"resource_type" => "pipeline"} = map) do
+    map |> OrderedMap.order(@pipeline_key_rank) |> encode_yaml()
+  end
+
+  def to_yaml(map) when is_map(map), do: encode_yaml(map)
+
+  defp encode_yaml(map) do
     case Ymlr.document(map) do
       {:ok, yaml} ->
         yaml

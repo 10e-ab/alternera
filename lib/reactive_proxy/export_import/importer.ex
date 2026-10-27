@@ -3,8 +3,10 @@ defmodule ReactiveProxy.ExportImport.Importer do
   Validates and applies imports of Tests, Pipelines, and Tenant Settings from YAML/ZIP.
   """
 
+  require Ash.Query
   require Logger
 
+  alias ReactiveProxy.Accounts.ProxyUser
   alias ReactiveProxy.Accounts.Tenant
   alias ReactiveProxy.ErrorMessage
   alias ReactiveProxy.ExportImport.{Archive, Exporter, Format}
@@ -136,7 +138,13 @@ defmodule ReactiveProxy.ExportImport.Importer do
   # preview's warning (`flow_warnings/1`) and never written.
   @conversion_key "__flow_conversion"
 
+  # The ids of a document pipeline's steps that carried both `settings` and
+  # `configuration`, for the preview's warning; never written either.
+  @both_keys_key "__settings_and_configuration"
+
   defp to_flow(%{pipelines: pipelines} = parsed, tenant_id) when is_list(pipelines) do
+    pipelines = Enum.map(pipelines, &read_configuration/1)
+
     # The tenant's sites are read once for the document, and only when a
     # pipeline needs converting.
     sites =
@@ -144,7 +152,13 @@ defmodule ReactiveProxy.ExportImport.Importer do
         do: tenant_sites(tenant_id),
         else: []
 
-    %{parsed | pipelines: Enum.map(pipelines, &pipeline_to_flow(&1, sites))}
+    users = proxy_users_by_name(pipelines, tenant_id)
+
+    %{
+      parsed
+      | pipelines:
+          Enum.map(pipelines, &(&1 |> pipeline_to_flow(sites) |> remap_proxy_users(users)))
+    }
   end
 
   defp to_flow(parsed, _tenant_id), do: parsed
@@ -176,6 +190,112 @@ defmodule ReactiveProxy.ExportImport.Importer do
 
   defp pipeline_to_flow(other, _sites), do: other
 
+  # A step's `configuration` (format version 6) read as the `settings` it is
+  # stored as; a document may carry either, whatever version it claims. A
+  # step that carries both keeps `configuration`, the current word, and
+  # the preview says so (`both_keys_warnings/1`).
+  defp read_configuration(%{} = pipeline) do
+    both =
+      for %{"configuration" => _, "settings" => _} = step <- document_steps(pipeline),
+          do: step["id"]
+
+    pipeline
+    |> each_flow(fn
+      %{"configuration" => configuration} = node ->
+        if Node.type(node) == :step,
+          do: node |> Map.delete("configuration") |> Map.put("settings", configuration),
+          else: node
+
+      node ->
+        node
+    end)
+    |> then(fn pipeline ->
+      if both == [], do: pipeline, else: Map.put(pipeline, @both_keys_key, both)
+    end)
+  end
+
+  defp read_configuration(other), do: other
+
+  defp each_flow(pipeline, fun) do
+    Enum.reduce(Flow.names(), pipeline, fn name, acc ->
+      case Map.get(acc, name) do
+        nodes when is_list(nodes) ->
+          Map.put(acc, name, Node.map_tree(nodes, name, fn node, _path -> fun.(node) end))
+
+        _ ->
+          acc
+      end
+    end)
+  end
+
+  # What a Request step's `proxy_user_name` is looked up in: the ids of all
+  # the tenant's proxy users, and its users that pipelines may act as by
+  # display name. Read only when a step names a user.
+  defp proxy_users_by_name(pipelines, tenant_id) do
+    if is_binary(tenant_id) and Enum.any?(pipelines, &names_proxy_user?/1) do
+      %{
+        ids: tenant_proxy_user_ids(tenant_id),
+        granted:
+          tenant_id
+          |> ProxyUser.granted_proxy_users()
+          |> Enum.group_by(& &1.display_name, &to_string(&1.id))
+      }
+    else
+      nil
+    end
+  end
+
+  defp tenant_proxy_user_ids(tenant_id) do
+    ProxyUser
+    |> Ash.Query.filter(tenant_id == ^tenant_id)
+    |> Ash.Query.select([:id])
+    |> Ash.read(authorize?: false)
+    |> case do
+      {:ok, users} ->
+        MapSet.new(users, &to_string(&1.id))
+
+      {:error, error} ->
+        Logger.error(
+          "Import: could not read the proxy users of tenant #{tenant_id}: #{inspect(error)}"
+        )
+
+        MapSet.new()
+    end
+  end
+
+  defp names_proxy_user?(%{} = pipeline) do
+    pipeline
+    |> document_steps()
+    |> Enum.any?(&match?(%{"settings" => %{"proxy_user_name" => _}}, &1))
+  end
+
+  defp names_proxy_user?(_other), do: false
+
+  # A Request step's `proxy_user_id` that is none of this tenant's proxy
+  # users re-pointed at its one user that pipelines may act as with the
+  # name the export gave (`proxy_user_name`), so a pipeline moved between
+  # tenants acts as the user of the same name. An id the tenant has, granted
+  # or not, is kept, as is one no single user's name finds: the step fails
+  # `not_found` until it is edited (`ValidateSections` lets an import's
+  # users through).
+  defp remap_proxy_users(%{} = pipeline, %{ids: ids, granted: granted}) do
+    each_flow(pipeline, fn
+      %{"plugin" => "request", "settings" => %{"proxy_user_name" => name} = settings} = step ->
+        case {MapSet.member?(ids, trimmed(settings["proxy_user_id"])), Map.get(granted, name)} do
+          {false, [id]} -> %{step | "settings" => Map.put(settings, "proxy_user_id", id)}
+          _ -> step
+        end
+
+      node ->
+        node
+    end)
+  end
+
+  defp remap_proxy_users(pipeline, nil), do: pipeline
+
+  defp trimmed(id) when is_binary(id), do: String.trim(id)
+  defp trimmed(other), do: other
+
   # The preview's words for the row `Flow.from_legacy/3` took, read from
   # what it produced, so the two cannot drift apart.
   defp conversion_row([%{"plugin" => "continue"}]),
@@ -192,6 +312,13 @@ defmodule ReactiveProxy.ExportImport.Importer do
     for %{@conversion_key => row} = pipeline <- pipelines do
       "Pipeline #{inspect(pipeline["name"])} was exported before pipelines had sections: " <>
         "it imports with #{row}, as the upgrade converts stored pipelines"
+    end
+  end
+
+  defp both_keys_warnings(pipelines) do
+    for %{@both_keys_key => ids} = pipeline <- pipelines, id <- ids do
+      "Pipeline #{inspect(pipeline["name"])}: step #{inspect(id)} has both configuration " <>
+        "and settings; it imports with its configuration"
     end
   end
 
@@ -493,6 +620,7 @@ defmodule ReactiveProxy.ExportImport.Importer do
       warnings ++
         probe_skip_warnings(parsed.tests) ++
         flow_warnings(parsed.pipelines) ++
+        both_keys_warnings(parsed.pipelines) ++
         unlicensed_step_warnings(parsed.pipelines) ++
         unknown_plugin_warnings(parsed.pipelines) ++
         undefined_variable_warnings(parsed.pipelines, tenant_id)
@@ -1262,21 +1390,7 @@ defmodule ReactiveProxy.ExportImport.Importer do
   # `not_found` when it runs, until a later import brings the pipeline it
   # means (`fix_earlier_imports/5`). A pipeline made by hand under that
   # name does not fix it; the call is re-pointed in the editor.
-  def remap_calls(data, targets) do
-    Enum.reduce(Flow.names(), data, fn name, acc ->
-      case Map.get(acc, name) do
-        nodes when is_list(nodes) ->
-          Map.put(
-            acc,
-            name,
-            Node.map_tree(nodes, name, fn node, _path -> remap_call(node, targets) end)
-          )
-
-        _ ->
-          acc
-      end
-    end)
-  end
+  def remap_calls(data, targets), do: each_flow(data, &remap_call(&1, targets))
 
   defp remap_call(
          %{"plugin" => "call", "settings" => %{"pipeline_id" => id} = settings} = step,
@@ -1970,7 +2084,7 @@ defmodule ReactiveProxy.ExportImport.Importer do
   end
 
   defp clean_step(%{"plugin" => _, "settings" => %{} = settings} = step) do
-    %{step | "settings" => Map.drop(settings, ["direction", "pipeline_name"])}
+    %{step | "settings" => Map.drop(settings, ["direction", "pipeline_name", "proxy_user_name"])}
   end
 
   defp clean_step(node), do: node

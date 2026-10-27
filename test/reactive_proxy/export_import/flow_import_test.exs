@@ -53,8 +53,8 @@ defmodule ReactiveProxy.ExportImport.FlowImportTest do
     %{tenant: TestHelpers.create_tenant()}
   end
 
-  test "the format version is 5", _ctx do
-    assert Format.current_version() == 5
+  test "the format version is 6", _ctx do
+    assert Format.current_version() == 6
   end
 
   defp plugins(pipeline),
@@ -97,7 +97,7 @@ defmodule ReactiveProxy.ExportImport.FlowImportTest do
 
     exported = Exporter.export_pipeline(imported)
 
-    assert exported["format_version"] == 5
+    assert exported["format_version"] == 6
     assert is_list(exported["before"])
     assert [%{"plugin" => "continue"}] = exported["implementation"]
     assert is_list(exported["after"])

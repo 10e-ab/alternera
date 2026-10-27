@@ -38,11 +38,16 @@ defmodule ReactiveProxy.ExportImport.Format do
       tenant's reverse sites (`Pipelines.Flow.from_legacy/3`,
       `Pipelines.SiteUpstream`), and the importer takes the old shape
       whatever version a document claims.
+    * 6 — a pipeline step's settings are written `configuration`, the
+      editor's word, and a Request step carries its proxy user's
+      `proxy_user_name` next to `proxy_user_id`. The importer reads a
+      step's `settings` or `configuration` whatever version a document
+      claims, so a version 5 document needs nothing here.
   """
 
   alias ReactiveProxy.Pipelines.Sections
 
-  @current_version 5
+  @current_version 6
 
   # A name `body` or `content_type` not preceded by a dot nor part of a
   # longer name: what the old globals were read as.
@@ -72,6 +77,9 @@ defmodule ReactiveProxy.ExportImport.Format do
 
   # The flow conversion is the importer's (see version 5 above).
   def migrate(data, 4), do: migrate(data, 5)
+
+  # So is reading `configuration` (see version 6 above).
+  def migrate(data, 5), do: migrate(data, 6)
 
   def migrate(_data, version) when not is_integer(version) or version < 1 do
     {:error, "Invalid format version: #{inspect(version)}"}

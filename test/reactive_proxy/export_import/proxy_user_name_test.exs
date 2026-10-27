@@ -1,0 +1,236 @@
+defmodule ReactiveProxy.ExportImport.ProxyUserNameTest do
+  @moduledoc """
+  A Request step exports its proxy user's display name
+  (`proxy_user_name`) next to `proxy_user_id`, in the step's
+  `configuration`. An import into another tenant acts as that tenant's
+  granted user of the same name, and stores no name; a name it has none
+  or several of leaves the exported id. A document that writes a step's
+  `settings`, as format version 5 did, still imports.
+  """
+  use ReactiveProxy.DataCase, async: true
+
+  alias ReactiveProxy.ExportImport.{Archive, Exporter, Importer}
+  alias ReactiveProxy.Pipelines.Pipeline
+  alias ReactiveProxy.TestHelpers
+
+  setup do
+    %{source: TestHelpers.create_tenant(), target: TestHelpers.create_tenant()}
+  end
+
+  defp granted(tenant, name),
+    do:
+      TestHelpers.create_proxy_user(tenant, %{
+        display_name: name,
+        pipelines_may_act_as: true
+      })
+
+  defp request_step(user) do
+    %{
+      "id" => "item",
+      "plugin" => "request",
+      "settings" => %{"url" => "https://parts.example/PartCatalogSet", "proxy_user_id" => user.id}
+    }
+  end
+
+  defp create_pipeline(tenant, user) do
+    Pipeline
+    |> Ash.Changeset.for_create(:create, %{
+      tenant_id: tenant.id,
+      name: "Master part",
+      host_pattern: "parts.callee.invalid",
+      before: [],
+      implementation: [request_step(user)],
+      after: []
+    })
+    |> Ash.create!(authorize?: false, tenant: tenant.id)
+  end
+
+  defp read_all(tenant), do: Ash.read!(Pipeline, authorize?: false, tenant: tenant.id)
+
+  test "a Request step exports its proxy user's name in its configuration", %{source: s} do
+    user = granted(s, "erp-sapi pipelines")
+    exported = s |> create_pipeline(user) |> Exporter.export_pipeline()
+
+    assert [%{"configuration" => configuration} = step] = exported["implementation"]
+    refute Map.has_key?(step, "settings")
+    assert configuration["proxy_user_id"] == user.id
+    assert configuration["proxy_user_name"] == "erp-sapi pipelines"
+  end
+
+  test "an import into another tenant acts as its user of the same name",
+       %{source: s, target: t} do
+    yaml =
+      s
+      |> create_pipeline(granted(s, "erp-sapi pipelines"))
+      |> Exporter.export_pipeline()
+      |> Exporter.to_yaml()
+
+    local = granted(t, "erp-sapi pipelines")
+
+    assert {:ok, %{pipelines: %{created: 1}}} = Importer.apply_import(yaml, t.id, :create_only)
+
+    assert [%{implementation: [step]}] = read_all(t)
+
+    assert step["settings"] == %{
+             "url" => "https://parts.example/PartCatalogSet",
+             "proxy_user_id" => local.id
+           }
+  end
+
+  test "a name two users share finds neither: the exported id is kept",
+       %{source: s, target: t} do
+    exported = granted(s, "shared")
+
+    yaml =
+      s
+      |> create_pipeline(exported)
+      |> Exporter.export_pipeline()
+      |> Exporter.to_yaml()
+
+    granted(t, "shared")
+    granted(t, "shared")
+
+    assert {:ok, %{pipelines: %{created: 1}}} = Importer.apply_import(yaml, t.id, :create_only)
+    assert [%{implementation: [%{"settings" => %{"proxy_user_id" => id}}]}] = read_all(t)
+    assert id == exported.id
+  end
+
+  # A version 6 document with one Request step acting as `id`, named `name`.
+  defp named_document(id, name) do
+    Exporter.to_yaml(%{
+      "format_version" => 6,
+      "resource_type" => "pipeline",
+      "name" => "Named",
+      "host_pattern" => "named.callee.invalid",
+      "before" => [],
+      "implementation" => [
+        %{
+          "id" => "call-it",
+          "plugin" => "request",
+          "configuration" => %{
+            "url" => "https://parts.example/",
+            "proxy_user_id" => id,
+            "proxy_user_name" => name
+          }
+        }
+      ],
+      "after" => [],
+      "on_error" => []
+    })
+  end
+
+  defp imported_user(tenant) do
+    assert [%{implementation: [%{"settings" => %{"proxy_user_id" => id}}]}] = read_all(tenant)
+    id
+  end
+
+  test "an id the tenant has keeps its user, though not granted, whatever its name",
+       %{target: t} do
+    revoked = TestHelpers.create_proxy_user(t, %{display_name: "erp"})
+    granted(t, "erp")
+
+    assert {:ok, %{pipelines: %{created: 1}}} =
+             Importer.apply_import(named_document(revoked.id, "erp"), t.id, :create_only)
+
+    assert imported_user(t) == revoked.id
+  end
+
+  test "an id is matched trimmed, as the pipeline checks it", %{target: t} do
+    revoked = TestHelpers.create_proxy_user(t, %{display_name: "erp"})
+    granted(t, "erp")
+
+    assert {:ok, %{pipelines: %{created: 1}}} =
+             Importer.apply_import(named_document(" #{revoked.id} ", "erp"), t.id, :create_only)
+
+    assert String.trim(imported_user(t)) == revoked.id
+  end
+
+  test "a step with both settings and configuration imports its configuration, with a warning",
+       %{target: t} do
+    user = granted(t, "erp")
+
+    document =
+      Exporter.to_yaml(%{
+        "format_version" => 6,
+        "resource_type" => "pipeline",
+        "name" => "Both",
+        "host_pattern" => "both.callee.invalid",
+        "before" => [],
+        "implementation" => [
+          request_step(user)
+          |> Map.put("configuration", %{
+            "url" => "https://new.example/",
+            "proxy_user_id" => user.id
+          })
+        ],
+        "after" => [],
+        "on_error" => []
+      })
+
+    assert {:ok, %{warnings: warnings}} = Importer.validate(document, t.id)
+
+    assert Enum.any?(
+             warnings,
+             &(&1 =~ ~s(step "item" has both configuration and settings))
+           )
+
+    assert {:ok, %{pipelines: %{created: 1}}} =
+             Importer.apply_import(document, t.id, :create_only)
+
+    assert [%{implementation: [%{"settings" => %{"url" => "https://new.example/"}}]}] =
+             read_all(t)
+  end
+
+  test "an archive names the proxy users its pipelines act as", %{source: s} do
+    user = granted(s, "erp-sapi pipelines")
+    pipeline = create_pipeline(s, user)
+
+    assert {:ok, zip} = Archive.create_archive([], [pipeline], s)
+    {:ok, entries} = :zip.unzip(zip, [:memory])
+
+    assert Enum.any?(entries, fn {name, content} ->
+             to_string(name) =~ "pipelines/" and content =~ "proxy_user_name: erp-sapi pipelines"
+           end)
+  end
+
+  test "a pipeline map without a tenant exports without the names" do
+    exported =
+      Exporter.export_pipeline(%{
+        id: "p",
+        name: "No tenant",
+        description: nil,
+        host_pattern: "*",
+        priority: 100,
+        enabled: true,
+        conditions: [],
+        before: [],
+        implementation: [request_step(%{id: Ecto.UUID.generate()})],
+        after: [],
+        on_error: [],
+        labels: %{}
+      })
+
+    assert [%{"configuration" => configuration}] = exported["implementation"]
+    refute Map.has_key?(configuration, "proxy_user_name")
+  end
+
+  test "a step's settings, as version 5 wrote them, still import", %{source: s} do
+    user = granted(s, "erp-sapi pipelines")
+
+    yaml =
+      Exporter.to_yaml(%{
+        "format_version" => 5,
+        "resource_type" => "pipeline",
+        "name" => "Version 5",
+        "host_pattern" => "v5.callee.invalid",
+        "before" => [],
+        "implementation" => [request_step(user)],
+        "after" => [],
+        "on_error" => []
+      })
+
+    assert {:ok, %{pipelines: %{created: 1}}} = Importer.apply_import(yaml, s.id, :create_only)
+    assert [%{implementation: [%{"settings" => %{"proxy_user_id" => id}}]}] = read_all(s)
+    assert id == user.id
+  end
+end
