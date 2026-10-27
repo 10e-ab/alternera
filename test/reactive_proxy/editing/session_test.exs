@@ -232,6 +232,36 @@ defmodule ReactiveProxy.Editing.SessionTest do
     send(observer, :stop)
   end
 
+  # `observed?/1` is an allow-list: a broadcast it does not name never
+  # reaches the observers. Every broadcast the session makes is classified
+  # here, so a new one fails this test until it is decided whether it
+  # changes what an observer (the flow view) draws, and `observed?/1` and
+  # this list are updated together.
+  test "every broadcast is classified for the observers" do
+    told = ~w(ops resync committed discarded)
+
+    not_told = %{
+      # A join and a leave tell the observers themselves (`notify_observers/1`);
+      # a focus, typing and another instance's clients change nothing drawn.
+      "presence" => :joins_and_leaves_only,
+      # Each follows an operation, which is told.
+      "changes" => :follows_ops,
+      "errors" => :follows_ops,
+      "activity" => :follows_ops,
+      # The saved pipeline moved under the draft: the draft itself did not
+      # change, and the save reaches the flow on the tenant's topic.
+      "diverged" => :saved_on_topic
+    }
+
+    tags =
+      ~r/broadcast\(\s*state,\s*\{?:([a-z_]+)/
+      |> Regex.scan(File.read!("lib/reactive_proxy/editing/session.ex"), capture: :all_but_first)
+      |> List.flatten()
+      |> MapSet.new()
+
+    assert tags == MapSet.new(told ++ Map.keys(not_told))
+  end
+
   # The flow view observes from its mount and a Workbench tab's draw: a
   # session busy with something else must not hold either up.
   test "observing and unobserving never wait on the session", ctx do
