@@ -197,6 +197,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.StepBodies do
     <StepFields.disclosure
       id={"#{@dom}-advanced"}
       label="Advanced"
+      fold="advanced"
       error?={not is_nil(StepFields.field_error(@ctx.field_errors, @node.key, :timeout_ms))}
       class="mt-2"
       node={@node_id}
@@ -335,6 +336,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.StepBodies do
             <StepFields.disclosure
               id={"#{@dom}-branch-#{i}-meta"}
               label="Id & description"
+              fold="meta"
               class="mb-1"
               node={Map.get(branch, :eid)}
               fields={@meta_fields}

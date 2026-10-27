@@ -4656,6 +4656,21 @@ branch or a catch inside a choice or try folds the same way, its row
 then saying how many conditions and steps it holds); the card keeps it while you move
 it, a card with an error stays open, and nothing of it is saved.
 
+The **⋮** menu beside a section's picker folds a whole section's cards
+at once, those inside a choice, try or cache too: **Collapse steps** and
+**Expand steps** fold or open the cards (and open the section, if it was
+folded); **Collapse branches & catches** and **Expand branches &
+catches** fold or open every branch, catch and **Otherwise** in it; and
+**Collapse Id & description**, **Collapse configuration** and
+**Collapse advanced**, each with its **Expand**, fold or open that part
+of every card and leave the cards open. The menu offers only what the
+section's cards have. Your browser remembers, for each pipeline and by
+step id, the cards, branches, catches, Otherwise lists and parts of a
+card you folded or opened, with the menu or one at a time, and puts them
+back the next time you open the editor. A step whose id you change
+starts again as drawn, a pipeline not saved yet keeps nothing, and a
+folded section is not remembered.
+
 A step that works on a body is marked **streams** when its settings let
 it change the body as it passes, without holding it
 ([streaming](#streaming-the-body)). When a section has such a step, each

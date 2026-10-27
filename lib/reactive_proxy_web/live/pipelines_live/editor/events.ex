@@ -49,6 +49,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.Events do
   alias ReactiveProxyWeb.EditingPostedFields
   alias ReactiveProxyWeb.NotificationHelpers
   alias ReactiveProxyWeb.PipelinesLive.Editor
+  alias ReactiveProxyWeb.PipelinesLive.Editor.Folds
   alias ReactiveProxyWeb.PipelinesLive.Editor.PreviewFields
   alias ReactiveProxyWeb.PipelinesLive.EditorTree
   alias ReactiveProxyWeb.PipelinesLive.Plugins.RequestEditor
@@ -70,7 +71,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.Events do
   # Each family's event names, as its clauses match them.
   @session_events ~w(editing_blur editing_confirm_resolve editing_cursor editing_discard editing_discard_ask editing_discard_cancel editing_discard_close editing_focus editing_mark_open editing_mark_seen editing_overwrite editing_start_editing editing_take_theirs toggle_activity_all toggle_change_diff)
   @fields_events ~w(add_context add_label add_parameter add_path_label context_change declare_parameters parameter_change remove_context remove_label remove_parameter save set_host_mode update_label_value update_new_label validate)
-  @steps_events ~w(add_branch add_catch add_condition add_container add_node_condition add_otherwise add_step cache_upstream drop_node move_node remove_branch remove_catch remove_condition remove_node remove_otherwise set_branch_description set_branch_id set_cache_field set_cache_rule set_catch_errors set_catch_then set_step_description set_step_id set_step_on_error set_step_timeout toggle_otherwise_collapsed toggle_part_collapsed toggle_section_collapsed toggle_step_collapsed toggle_step_enabled uncache_upstream update_condition update_condition_field update_condition_operator)
+  @steps_events ~w(add_branch add_catch add_condition add_container add_node_condition add_otherwise add_step cache_upstream drop_node fold_section move_node remove_branch remove_catch remove_condition remove_node remove_otherwise restore_folds set_branch_description set_branch_id set_cache_field set_cache_rule set_catch_errors set_catch_then set_step_description set_step_id set_step_on_error set_step_timeout toggle_otherwise_collapsed toggle_part_collapsed toggle_section_collapsed toggle_step_collapsed toggle_step_enabled uncache_upstream update_condition update_condition_field update_condition_operator)
   @run_events ~w(forget_step_output run_step use_recorded_call)
   @preview_events ~w(clear_exchange_link link_last_match link_opened_exchange preview_context_add preview_context_remove preview_full_body preview_inputs_change preview_inputs_reset preview_sampling refresh_last_match run_preview set_exchange_id_input set_preview_source toggle_history update_exchange_link)
 
@@ -788,12 +789,84 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.Events do
             Map.put(node, :collapsed, not Map.get(node, :collapsed, false))
           end)
 
-        {:noreply, assign(socket, :sections, sections)}
+        info = Editor.node_info(sections, Editor.previous_sections(socket.assigns))
+
+        {:noreply,
+         socket
+         |> assign(:sections, sections)
+         |> push_folds(Folds.card_folds(sections, info, [key]), %{})}
 
       :error ->
         Editor.log(:warning, "PipelinesLive.Editor ignored toggle_step_collapsed #{inspect(key)}")
         {:noreply, socket}
     end
+  end
+
+  # A section's ⋮ menu: every card in it, at any depth, folds or opens
+  # (`what` "steps"), or every branch, catch and Otherwise in it
+  # (`what` "parts"). The section itself opens, so the result shows.
+  defp steps_event(
+         "fold_section",
+         %{"section" => name, "what" => what, "collapsed" => collapsed},
+         socket
+       )
+       when name in ["before", "implementation", "after", "on_error"] and
+              what in ["steps", "parts"] and collapsed in ["true", "false"] do
+    folded = Folds.fold_section(socket.assigns.sections, name, what, collapsed == "true")
+    sections = Map.merge(socket.assigns.sections, folded)
+    info = Editor.node_info(sections, Editor.previous_sections(socket.assigns))
+
+    {cards, parts} =
+      case what do
+        "steps" -> {Folds.card_folds(folded, info, :all), %{}}
+        "parts" -> {%{}, Folds.part_folds(folded, info, :all)}
+      end
+
+    {:noreply,
+     socket
+     |> assign(:sections, sections)
+     |> Editor.unfold_section(name)
+     |> push_folds(cards, parts)}
+  end
+
+  defp steps_event("fold_section", params, socket) do
+    Editor.log(:warning, "PipelinesLive.Editor ignored fold_section: #{inspect(params)}")
+    {:noreply, socket}
+  end
+
+  # The folds this browser remembers for the pipeline (the `PipelineFolds`
+  # hook, once it mounts): the cards whose step id is in `cards` fold, and
+  # the branches, catches and Otherwise lists in `parts`
+  # (`Editor.Folds`). An id the tree no longer holds (a step
+  # since renamed or removed) is left out.
+  defp steps_event("restore_folds", %{"cards" => cards, "parts" => parts}, socket)
+       when is_list(cards) and is_list(parts) do
+    if Enum.all?(cards ++ parts, &is_binary/1) do
+      sections = socket.assigns.sections
+      info = Editor.node_info(sections, Editor.previous_sections(socket.assigns))
+      {sections, unknown} = Folds.restore(sections, info, cards, parts)
+
+      if unknown != [] do
+        Editor.log(
+          :debug,
+          "PipelinesLive.Editor restore_folds: no step or part #{Enum.join(unknown, ", ")}"
+        )
+      end
+
+      {:noreply, assign(socket, :sections, sections)}
+    else
+      Editor.log(
+        :warning,
+        "PipelinesLive.Editor ignored restore_folds: #{inspect({cards, parts})}"
+      )
+
+      {:noreply, socket}
+    end
+  end
+
+  defp steps_event("restore_folds", params, socket) do
+    Editor.log(:warning, "PipelinesLive.Editor ignored restore_folds: #{inspect(params)}")
+    {:noreply, socket}
   end
 
   # Move up / move down, within the node's list.
@@ -932,7 +1005,12 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.Events do
             )
           end)
 
-        {:noreply, assign(socket, :sections, sections)}
+        info = Editor.node_info(sections, Editor.previous_sections(socket.assigns))
+
+        {:noreply,
+         socket
+         |> assign(:sections, sections)
+         |> push_folds(%{}, Folds.part_folds(sections, info, [key <> "/otherwise"]))}
 
       _other ->
         Editor.log(
@@ -947,9 +1025,14 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.Events do
   # A branch or catch folds to its header row (editor state on the part,
   # `:collapsed`, never saved).
   defp steps_event("toggle_part_collapsed", %{"key" => key}, socket) do
-    change_part(socket, key, "toggle_part_collapsed", fn part ->
-      Map.put(part, :collapsed, not Map.get(part, :collapsed, false))
-    end)
+    {:noreply, socket} =
+      change_part(socket, key, "toggle_part_collapsed", fn part ->
+        Map.put(part, :collapsed, not Map.get(part, :collapsed, false))
+      end)
+
+    sections = socket.assigns.sections
+    info = Editor.node_info(sections, Editor.previous_sections(socket.assigns))
+    {:noreply, push_folds(socket, %{}, Folds.part_folds(sections, info, [key]))}
   end
 
   defp steps_event("remove_branch", %{"key" => key, "branch" => branch_key}, socket) do
@@ -2178,6 +2261,18 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.Events do
       )
 
       {:noreply, socket}
+    end
+  end
+
+  # The folds that just changed, for the `PipelineFolds` hook to remember
+  # in this browser: `cards` and `parts` map a fold key to whether it is
+  # folded. A pipeline not saved yet has no id to keep them under.
+  defp push_folds(socket, cards, parts) when cards == %{} and parts == %{}, do: socket
+
+  defp push_folds(socket, cards, parts) do
+    case socket.assigns.pipeline.id do
+      nil -> socket
+      id -> push_event(socket, "pipeline_folds", %{pipeline: id, cards: cards, parts: parts})
     end
   end
 

@@ -17,6 +17,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.Sections do
 
   use Phoenix.Component
 
+  import ReactiveProxyWeb.Components.ActionsMenu, only: [actions_menu: 1]
   import ReactiveProxyWeb.Components.Callout, only: [callout: 1]
   import ReactiveProxyWeb.Components.Disclosure, only: [disclosure_chevron: 1]
   import ReactiveProxyWeb.Components.HelpLink, only: [help_link: 1]
@@ -31,6 +32,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.Sections do
   alias ReactiveProxyWeb.PipelinesLive.EditingInside
   alias ReactiveProxyWeb.PipelinesLive.EditingPresence
   alias ReactiveProxyWeb.PipelinesLive.Editor
+  alias ReactiveProxyWeb.PipelinesLive.Editor.Folds
   alias ReactiveProxyWeb.PipelinesLive.Editor.Layout
   alias ReactiveProxyWeb.PipelinesLive.Editor.NodeCard
   alias ReactiveProxyWeb.PipelinesLive.Editor.StepFields
@@ -42,6 +44,17 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.Sections do
     "after" => "After",
     "on_error" => "On error"
   }
+
+  # The folds a section's ⋮ menu offers (`Editor.Folds`), as its items
+  # name them; cards and parts fold on the server, the rest on the client.
+  @fold_labels %{
+    "steps" => "steps",
+    "parts" => "branches & catches",
+    "meta" => "Id & description",
+    "configuration" => "configuration",
+    "advanced" => "advanced"
+  }
+  @server_folds ["steps", "parts"]
 
   @section_notes %{
     "before" => "Runs on the request, on its way in.",
@@ -179,8 +192,29 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.Sections do
       |> assign(:ctx, ctx)
       |> assign(:names, EditorTree.section_names())
 
+    # What each section's ⋮ menu folds (`Editor.Folds`): a read-only
+    # editor folds no card or part (those are its events), only the
+    # disclosures, on the client.
+    assigns =
+      assign(
+        assigns,
+        :fold_kinds,
+        Map.new(assigns.names, fn name ->
+          kinds = Folds.kinds(sections, name)
+          {name, if(assigns.read_only, do: kinds -- @server_folds, else: kinds)}
+        end)
+      )
+
     ~H"""
-    <div id="pipeline-steps">
+    <%!-- The `PipelineFolds` hook remembers, per browser and per pipeline,
+         the folds of the cards and of the disclosures inside them, and
+         puts them back when the editor mounts (`Editor.Folds`). --%>
+    <div
+      id="pipeline-steps"
+      phx-hook="PipelineFolds"
+      phx-target={@myself}
+      data-pipeline-id={@pipeline_id}
+    >
       <div class={[Layout.column_header_class(), "mb-4"]} data-editor-header>
         <h4 class="text-sm font-medium text-gray-700 dark:text-gray-300">Steps</h4>
         <Layout.column_collapse
@@ -264,7 +298,9 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.Sections do
            (`top-[5.25rem]` = the editor heading's 2.5rem + the column
            header's 2.75rem; `xl:top-11` where the column scrolls on its
            own and the column header sits at 0). z-[5] keeps it over the
-           cards and under the column header (z-10). --%>
+           cards and under the column header (z-10); while its fold menu is
+           open it rises to z-30, as the menu's panel cannot rise above the
+           header it sits in. --%>
       <div class="space-y-6">
         <%= for name <- @names do %>
           <section
@@ -283,7 +319,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.Sections do
               phx-value-name={name}
               phx-target={@myself}
               class={[
-                "sticky top-[5.25rem] xl:top-11 z-[5] -ml-3 pl-3 pr-2 py-1.5 border-b flex flex-wrap items-start gap-x-3 gap-y-1.5 cursor-pointer select-none hover:brightness-95 dark:hover:brightness-125",
+                "sticky top-[5.25rem] xl:top-11 z-[5] has-[.rp-menu-panel:not(.hidden)]:z-30 -ml-3 pl-3 pr-2 py-1.5 border-b flex flex-wrap items-start gap-x-3 gap-y-1.5 cursor-pointer select-none hover:brightness-95 dark:hover:brightness-125",
                 section_style(name, :head)
               ]}
             >
@@ -344,6 +380,12 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.Sections do
                 section={EditorTree.side_of_list(@sections, name)}
                 ctx={@ctx}
               />
+              <.fold_menu
+                :if={@fold_kinds[name] != []}
+                name={name}
+                kinds={@fold_kinds[name]}
+                myself={@myself}
+              />
             </div>
             <div id={"pipeline-section-#{name}-body"} class={name in @collapsed_sections && "hidden"}>
               <.node_list
@@ -372,6 +414,110 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.Sections do
         <% end %>
       </div>
     </div>
+    """
+  end
+
+  # The ⋮ menu of a section's header: Collapse and Expand for each kind of
+  # fold its cards have (`Folds.kinds/2`), one group per kind. Cards and
+  # parts fold on the server (`fold_section`); the disclosures inside the
+  # cards on the client, through the `PipelineFolds` hook on
+  # `#pipeline-steps`, which flips each toggle of the kind in the
+  # section's body with the toggle's own command, so the fold survives
+  # the re-render every edit brings as a single click's does. The wrapper
+  # opts out of the header's fold, as the picker's does.
+  attr :name, :string, required: true
+  attr :kinds, :list, required: true
+  attr :myself, :any, required: true
+
+  defp fold_menu(assigns) do
+    ~H"""
+    <div id={"pipeline-section-#{@name}-folds"} phx-click={%JS{}} class="cursor-default">
+      <.actions_menu
+        id={"pipeline-section-#{@name}-fold-menu"}
+        palette_scope={"#{section_title(@name)} section"}
+        trigger_id={"pipeline-section-#{@name}-fold-trigger"}
+        trigger_class="rp-icon-btn"
+        width="w-60"
+        fixed
+      >
+        <:trigger>
+          <.icon name="hero-ellipsis-vertical" class="w-4 h-4" />
+          <span class="sr-only">Fold in {section_title(@name)}</span>
+        </:trigger>
+        <%!-- One group per kind, written out rather than a `:for` over
+             the slot: the kinds come and go as steps do. --%>
+        <:group :if={"steps" in @kinds} id={"pipeline-section-#{@name}-fold-steps"}>
+          <.fold_item name={@name} kind="steps" collapsed myself={@myself} />
+          <.fold_item name={@name} kind="steps" collapsed={false} myself={@myself} />
+        </:group>
+        <:group :if={"parts" in @kinds} id={"pipeline-section-#{@name}-fold-parts"}>
+          <.fold_item name={@name} kind="parts" collapsed myself={@myself} />
+          <.fold_item name={@name} kind="parts" collapsed={false} myself={@myself} />
+        </:group>
+        <:group :if={"meta" in @kinds} id={"pipeline-section-#{@name}-fold-meta"}>
+          <.fold_item name={@name} kind="meta" collapsed myself={@myself} />
+          <.fold_item name={@name} kind="meta" collapsed={false} myself={@myself} />
+        </:group>
+        <:group
+          :if={"configuration" in @kinds}
+          id={"pipeline-section-#{@name}-fold-configuration"}
+        >
+          <.fold_item name={@name} kind="configuration" collapsed myself={@myself} />
+          <.fold_item name={@name} kind="configuration" collapsed={false} myself={@myself} />
+        </:group>
+        <:group :if={"advanced" in @kinds} id={"pipeline-section-#{@name}-fold-advanced"}>
+          <.fold_item name={@name} kind="advanced" collapsed myself={@myself} />
+          <.fold_item name={@name} kind="advanced" collapsed={false} myself={@myself} />
+        </:group>
+      </.actions_menu>
+    </div>
+    """
+  end
+
+  # One item: a card or part fold is the editor's `fold_section`; a
+  # disclosure fold the `rp:pipeline-fold` event on the section's body,
+  # which the `PipelineFolds` hook answers.
+  attr :name, :string, required: true
+  attr :kind, :string, required: true
+  attr :collapsed, :boolean, required: true
+  attr :myself, :any, required: true
+
+  defp fold_item(assigns) do
+    %{name: name, kind: kind, collapsed: collapsed} = assigns
+    server? = kind in @server_folds
+
+    assigns =
+      assign(assigns,
+        id:
+          "pipeline-section-#{name}-fold-#{kind}-#{if collapsed, do: "collapse", else: "expand"}",
+        label:
+          "#{if collapsed, do: "Collapse", else: "Expand"} #{Map.fetch!(@fold_labels, kind)}",
+        icon: if(collapsed, do: "hero-arrows-pointing-in", else: "hero-arrows-pointing-out"),
+        server?: server?,
+        click:
+          if(server?,
+            do: "fold_section",
+            else:
+              JS.dispatch("rp:pipeline-fold",
+                to: "#pipeline-section-#{name}-body",
+                detail: %{kind: kind, open: not collapsed}
+              )
+          )
+      )
+
+    ~H"""
+    <button
+      type="button"
+      id={@id}
+      phx-click={@click}
+      phx-value-section={@server? && @name}
+      phx-value-what={@server? && @kind}
+      phx-value-collapsed={@server? && to_string(@collapsed)}
+      phx-target={@server? && @myself}
+      class="rp-menu-item"
+    >
+      <.icon name={@icon} class="w-4 h-4 mr-2" /> <span>{@label}</span>
+    </button>
     """
   end
 

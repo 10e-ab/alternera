@@ -151,6 +151,22 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   (`toggle_part_collapsed`, `:collapsed` on the part, never saved), the
   row then summing up its conditions and steps.
 
+  A section's header has a ⋮ menu (`Sections.fold_menu`, `Editor.Folds`)
+  with Collapse and Expand for each kind of fold its cards have, at any
+  depth: the cards and the branches, catches and Otherwise lists on the
+  server (`fold_section` with `section`, `what` "steps" or "parts" and
+  `collapsed`, which also opens the section), and the Id & description,
+  Configuration and Advanced disclosures inside the cards on the client
+  (a `rp:pipeline-fold` event on the section's body, which the
+  `PipelineFolds` hook answers by running each toggle's own command). The
+  hook remembers every fold but a section's in `localStorage`, one entry
+  per pipeline (`rp-pipeline-folds:<pipeline id>`), keyed by step id: the
+  server pushes each card and part fold as `pipeline_folds`, the hook
+  records the disclosures itself, and on mount it sends the folded cards
+  and parts back as `restore_folds` (a read-only editor answers it too;
+  an id the tree does not hold is logged at debug and left out) and
+  replays the disclosures it remembers.
+
   `reveal_step` (`{id, ref}`, from the page's `?step=<step id>` param;
   the editor's node key is taken too) unfolds that node, every container and branch or catch around
   it and its section, and pushes `pipeline_scroll_to_node` with
@@ -473,13 +489,13 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   # preview are reads (the preview sends and writes nothing), and so are
   # where this client is in the editing session, and *Start editing*
   # (which checks for itself that it may). A watcher points and has a
-  # caret too.
+  # caret too, and gets back the folds its browser remembers.
   @read_only_events ~w(toggle_history run_preview set_preview_source refresh_last_match
     preview_sampling
     preview_full_body preview_inputs_change preview_inputs_reset preview_context_add
     preview_context_remove editing_focus editing_blur
     editing_cursor editing_start_editing toggle_change_diff toggle_activity_all
-    editing_mark_seen editing_mark_open)
+    editing_mark_seen editing_mark_open restore_folds)
 
   # Events that change nothing the editing session holds: reads, the
   # page's own folding, buffers that are not the pipeline yet, the step
@@ -487,7 +503,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   # the session's own buttons, which talk to the session themselves.
   @unsynced_events @read_only_events ++
                      ~w(save toggle_section_collapsed toggle_step_collapsed
-                        toggle_part_collapsed toggle_otherwise_collapsed
+                        toggle_part_collapsed toggle_otherwise_collapsed fold_section
                         update_new_label set_exchange_id_input
                         run_step forget_step_output use_recorded_call
                         editing_confirm_resolve editing_take_theirs editing_overwrite
