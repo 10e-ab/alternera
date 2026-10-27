@@ -292,8 +292,22 @@ defmodule ReactiveProxy.Testing.PipelineTestApi do
     with {:ok, test} <- fetch(id, context, tenant_id), do: {:ok, {:test, test}}
   end
 
-  defp run_scope(%{"pipeline_id" => id}, _context, _tenant_id) when is_binary(id),
-    do: {:ok, {:pipeline, id}}
+  # A pipeline the tenant does not have is not found, rather than run as a
+  # scope of no tests and stored as an empty run.
+  defp run_scope(%{"pipeline_id" => id}, _context, tenant_id) when is_binary(id) do
+    case Ash.get(Pipeline, id, tenant: tenant_id, authorize?: false) do
+      {:ok, _pipeline} ->
+        {:ok, {:pipeline, id}}
+
+      # Unknown or malformed: the caller's id, not a failure of ours.
+      {:error, %Ash.Error.Invalid{}} ->
+        not_found(Pipeline, id)
+
+      {:error, error} ->
+        Logger.error("PipelineTestApi: could not read pipeline #{id}: #{inspect(error)}")
+        not_found(Pipeline, id)
+    end
+  end
 
   defp run_scope(%{"labels" => pairs}, _context, _tenant_id) when is_list(pairs) do
     if Enum.all?(pairs, &match?([key, _value] when is_binary(key), &1)),

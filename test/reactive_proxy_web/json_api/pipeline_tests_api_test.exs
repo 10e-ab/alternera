@@ -230,6 +230,14 @@ defmodule ReactiveProxyWeb.JsonApi.PipelineTestsApiTest do
       assert runs(ctx) == []
     end
 
+    test "a run of a pipeline the tenant does not have is not found, and stores nothing", ctx do
+      conn = key_conn(ctx.conn, ctx.tenant, :test_admin)
+      scope = %{scope: %{pipeline_id: Ecto.UUID.generate()}}
+
+      assert post(conn, "#{base(ctx)}/run", body(scope)).status == 404
+      assert runs(ctx) == []
+    end
+
     test "a log viewer may not run tests", ctx do
       conn = key_conn(ctx.conn, ctx.tenant, :log_viewer)
       assert post(conn, "#{base(ctx)}/run", body(%{scope: %{all: true}})).status == 403
