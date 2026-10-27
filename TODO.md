@@ -95,18 +95,6 @@ repositories"). Do them right after the visibility flip.
 ### Features
 - [ ] Time matching even for exchanges that do not match anything
 - [ ] External notification delivery (email/webhook/Slack alerts on cert expiry, rate-limit trips, cleanup failures) + user-configurable notification preferences/thresholds. Gate via Licensing (new licensed feature flag).
-- [ ] Let mocks beat a pipeline's answer where the author wants it. Since
-  #460 spies watch every answer, but a mock still never answers a request a
-  pipeline answers itself (a Respond step, an On error answer, a failure):
-  the request-side pipelines run first and their answer ends the request
-  before any mock is matched, so `/erp-sapi/...` cannot be stubbed while the
-  erp-sapi pipeline answers it. Give each pipeline a position for tests
-  (tests answer before / after this pipeline, default after, which is
-  today's behaviour), built on the cascade's `answered_at` model, so a mock
-  ends the cascade where it sits and the outer pipelines' response sides
-  still run on its answer. A Fail step or a failure closed (a gate) keeps
-  refusing. Open question: whether tests should match the request as the
-  pipelines rewrote it; today they match the original host and path.
 
 ## Live shared editing (spec 055, phase 5 not started)
 - [ ] Phase 5 (optional): broadcast draft changes on `"editing:changes"`

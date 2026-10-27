@@ -28,6 +28,13 @@ defmodule ReactiveProxyWeb.Components.EnabledSwitch do
   ## Examples
 
       <.enabled_switch id="pipeline_enabled" name="pipeline[enabled]" checked={true} />
+
+  A switch for another on/off field takes its label as the inner block,
+  shown in place of the Enabled word and the Disabled badge:
+
+      <.enabled_switch id="test_answer_over_pipeline" name="test[answer_over_pipeline]" checked={false}>
+        Also answer requests a pipeline answers itself
+      </.enabled_switch>
   """
   attr :id, :string, required: true
   attr :name, :string, required: true
@@ -35,6 +42,10 @@ defmodule ReactiveProxyWeb.Components.EnabledSwitch do
   attr :read_only, :boolean, default: false
   attr :form, :string, default: nil, doc: "the form's id, for a switch outside it"
   attr :rest, :global
+
+  slot :inner_block,
+    doc:
+      "a label of its own, shown on and off, in place of the Enabled word and the Disabled badge"
 
   def enabled_switch(assigns) do
     ~H"""
@@ -64,8 +75,17 @@ defmodule ReactiveProxyWeb.Components.EnabledSwitch do
            because the sr-only checkbox takes no room. --%>
       <span class="rp-switch" />
       <span class="rp-switch-knob" />
-      <span class="hidden text-gray-700 peer-checked:inline dark:text-gray-300">Enabled</span>
+      <span :if={@inner_block != []} class="text-gray-700 dark:text-gray-300">
+        {render_slot(@inner_block)}
+      </span>
       <span
+        :if={@inner_block == []}
+        class="hidden text-gray-700 peer-checked:inline dark:text-gray-300"
+      >
+        Enabled
+      </span>
+      <span
+        :if={@inner_block == []}
         id={"#{@id}-off"}
         class="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 font-medium text-amber-800 peer-checked:hidden dark:bg-amber-900/40 dark:text-amber-300"
       >

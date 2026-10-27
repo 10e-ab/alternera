@@ -28,7 +28,8 @@ defmodule ReactiveProxy.Proxy.Streaming.LocalAnswer do
 
   `put_recording/2` puts what the recorder writes on the pipeline meta:
   `answered_by: "pipeline"` for an answer (`http_exchanges.answered_by`),
-  `"cache"` for a response cache's hit,
+  `"cache"` for a response cache's hit, `"mock"` for a mock that answered
+  in its place (`replace_with_mock/3`),
   and the stop on every applied pipeline's execution
   (`Pipelines.StepOutcomes.record_stop/2`).
   """
@@ -184,6 +185,48 @@ defmodule ReactiveProxy.Proxy.Streaming.LocalAnswer do
       _ ->
         meta
     end
+  end
+
+  @doc """
+  Whether a mock with `answer_over_pipeline` on may answer in place of this
+  stop (spec 067 FR-058, FR-059): a pipeline's own answer on the request (a
+  Respond step, an Implementation of its own, an On error answer). A
+  failure closed, an `auth_failed` and any other error stop never are, nor
+  is a response cache's hit (`answered_by: "cache"`) or an On error's
+  answer to an upstream failure.
+  """
+  @spec replaceable_by_mock?(map() | nil) :: boolean()
+  def replaceable_by_mock?(%{status: :respond, answer: %{}} = stop),
+    do: not Map.has_key?(stop, :answered_by) and not Map.get(stop, :upstream_failure, false)
+
+  def replaceable_by_mock?(_stop), do: false
+
+  @doc """
+  The stop with a mock's answer in place of the pipeline's: `answer` is the
+  mock's (status, headers, body), `test_id` the mock. It stays a `:respond`
+  stop, so the codec serves it as it serves the pipeline's answer, and the
+  response sides of the pipelines outside the one that answered run on it
+  (the exchange's `answered_at` is unchanged). The recording says a mock
+  answered (`answered_by: "mock"`) and whose answer it replaced
+  (`replaced_answer_of`, on the executions by `StepOutcomes.record_stop/2`).
+  The caller releases the replaced stop (`release/1`).
+  """
+  @spec replace_with_mock(map(), map(), binary() | nil) :: map()
+  def replace_with_mock(%{status: :respond} = stop, answer, test_id) do
+    stop
+    |> Map.put(:answer, %{
+      status: answer.status,
+      headers: answer.headers,
+      body: answer.body,
+      trailers: [],
+      content_type: nil
+    })
+    |> Map.put(:answered_by, "mock")
+    |> Map.put(:mock_test_id, test_id)
+    |> Map.put(:replaced_answer_of, %{
+      pipeline_id: Map.get(stop, :handled_by) || Map.get(stop, :pipeline_id),
+      step_id: Map.get(stop, :step_id)
+    })
   end
 
   @doc "The request phase's stop the metadata carries (`Runner.finish_cascade/2`), or nil."

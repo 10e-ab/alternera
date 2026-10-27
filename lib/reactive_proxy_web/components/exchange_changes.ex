@@ -38,8 +38,9 @@ defmodule ReactiveProxyWeb.Components.ExchangeChanges do
       are left out: no step sets them;
     * **who answered** — when the response is not the upstream's as it
       came back, a line above its diff says who made it: a response
-      cache's hit or a pipeline's own answer (`http_exchanges.answered_by`,
-      the step from the executions' stop), or the proxy's error answer to
+      cache's hit, a pipeline's own answer or a mock's in its place
+      (`http_exchanges.answered_by`, the step from the executions' stop), or
+      the proxy's error answer to
       a pipeline failure nothing answered (an error stop on the executions,
       the exchange answered rather than cut off). Such a response counts as
       changed even with no header or body row: no upstream sent it;
@@ -502,6 +503,17 @@ defmodule ReactiveProxyWeb.Components.ExchangeChanges do
           pipeline: pipeline_name(executions, pipeline_id),
           step_id: detail(answered_by, :step_id),
           upstream: Map.get(exchange, :upstream)
+        }
+
+      # A mock with `answer_over_pipeline` on, in place of a pipeline's
+      # answer (spec 067 FR-061).
+      "mock" ->
+        replaced = detail(stop, :replaced_answer_of) || %{}
+
+        %{
+          by: :mock,
+          pipeline: pipeline_name(executions, detail(replaced, :pipeline_id)),
+          step_id: detail(replaced, :step_id)
         }
 
       _none ->
@@ -1181,6 +1193,9 @@ defmodule ReactiveProxyWeb.Components.ExchangeChanges do
 
     "Answered by #{step_name(answered)}#{upstream}."
   end
+
+  defp answered_text(%{by: :mock} = answered),
+    do: "Answered by a mock in place of #{step_name(answered)}, without calling the upstream."
 
   defp answered_text(%{by: :error_answer} = answered) do
     failure = if answered.type, do: " failed with #{answered.type}", else: " failed"

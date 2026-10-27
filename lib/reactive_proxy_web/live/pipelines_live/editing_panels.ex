@@ -58,6 +58,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditingPanels do
     "type" => "Type",
     "use_host_auth" => "Use host auth",
     "response_delay_ms" => "Response delay (ms)",
+    "answer_over_pipeline" => "Also answer requests a pipeline answers itself",
     "status_code" => "Status code",
     "response_content_type" => "Response content type",
     "response_content_encoding" => "Serve compressed as",

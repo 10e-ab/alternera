@@ -66,7 +66,9 @@ defmodule ReactiveProxy.Pipelines.StepOutcomes do
 
   @doc """
   Records the stop a later phase left (`Pipelines.Runner.stop/1`): an
-  answer as `answered_by`, an uncaught error as `error` (with its `cause`,
+  answer as `answered_by` (a mock's that replaced a pipeline's as
+  `%{test_id}`, with the replaced answer as `replaced_answer_of`), an
+  uncaught error as `error` (with its `cause`,
   `Runner.Error.summary/1`; and the execution unsuccessful), the pipeline
   whose On error answered as `handled_by` (nil when none did) and every
   pipeline whose On error ran as `handlers`, in order. A nil stop changes
@@ -98,6 +100,15 @@ defmodule ReactiveProxy.Pipelines.StepOutcomes do
     do: Map.put(summary, :handlers, handlers)
 
   defp put_handlers(summary, _stop), do: summary
+
+  # A mock answered in the pipeline's place (`LocalAnswer.replace_with_mock/3`):
+  # the mock is who answered, and the pipeline's answer it replaced is kept.
+  defp put_stop(summary, %{status: :respond, replaced_answer_of: %{} = replaced} = stop) do
+    summary
+    |> Map.put(:answered_by, %{test_id: Map.get(stop, :mock_test_id)})
+    |> Map.put(:replaced_answer_of, replaced)
+    |> put_error(Map.get(stop, :error))
+  end
 
   defp put_stop(summary, %{status: :respond} = stop) do
     Map.put(summary, :answered_by, %{

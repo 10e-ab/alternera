@@ -782,6 +782,7 @@ defmodule ReactiveProxy.ExportImport.Importer do
     ignored_diff_patterns: %{},
     status_code: 200,
     response_delay_ms: 0,
+    answer_over_pipeline: false,
     response_headers: %{},
     request_headers: %{},
     query_params: %{},
@@ -895,6 +896,7 @@ defmodule ReactiveProxy.ExportImport.Importer do
     response_mappings = [
       {["response", "status_code"], :status_code},
       {["response", "delay_ms"], :response_delay_ms},
+      {["response", "answer_over_pipeline"], :answer_over_pipeline},
       {["response", "content_type"], :response_content_type},
       {["response", "content_encoding"], :response_content_encoding},
       {["response", "script"], :response_script},
@@ -1765,6 +1767,7 @@ defmodule ReactiveProxy.ExportImport.Importer do
       ignored_diff_patterns: data["ignored_diff_patterns"],
       status_code: get_in(data, ["response", "status_code"]),
       response_delay_ms: get_in(data, ["response", "delay_ms"]),
+      answer_over_pipeline: get_in(data, ["response", "answer_over_pipeline"]),
       response_content_type: get_in(data, ["response", "content_type"]),
       response_content_encoding: get_in(data, ["response", "content_encoding"]),
       response_script: get_in(data, ["response", "script"]),

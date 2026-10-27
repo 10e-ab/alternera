@@ -31,7 +31,7 @@ defmodule ReactiveProxy.Proxy.ExchangeMetadata do
   | `test_matching_time_us` | integer | sum | its column | the door, per test lookup |
   | `test_matching_mode` | atom | last | its column | the door, per test lookup |
   | `target_rewritten` | boolean | or | no (`forwarded_url` is set exactly then) | the door, from `Proxy.ForwardedTarget.moved?/2` |
-  | `answered_by` | `"pipeline"` or `"cache"` (a response cache's hit) | once | its column | `Streaming.LocalAnswer.put_recording/2` |
+  | `answered_by` | `"pipeline"`, `"cache"` (a response cache's hit) or `"mock"` (a mock in a pipeline's place) | once | its column | `Streaming.LocalAnswer.put_recording/2` |
 
   The engine's facts take the last value: the engine runs again on the
   body when a body condition decides (`Pipelines.BodyMatch`), and its
@@ -140,7 +140,7 @@ defmodule ReactiveProxy.Proxy.ExchangeMetadata do
     test_matching_time_us: %{type: :integer, merge: :sum, persist: false},
     test_matching_mode: %{type: :atom, merge: :last, persist: false},
     target_rewritten: %{type: :boolean, merge: :or, persist: false},
-    answered_by: %{type: {:enum, ["pipeline", "cache"]}, merge: :once, persist: false}
+    answered_by: %{type: {:enum, ["pipeline", "cache", "mock"]}, merge: :once, persist: false}
   }
 
   defstruct secrets: [],

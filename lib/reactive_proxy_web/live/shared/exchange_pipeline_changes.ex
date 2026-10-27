@@ -70,7 +70,9 @@ defmodule ReactiveProxyWeb.Live.Shared.ExchangePipelineChanges do
   @doc """
   How the pipelines ended an exchange, from its executions' summaries
   (`Pipelines.StepOutcomes.record_stop/2`): `answered_by` (`%{pipeline_id,
-  step_id}` of the step that answered), `handled_by` (the pipeline whose On
+  step_id}` of the step that answered, `%{test_id}` for a mock that
+  answered in its place), `replaced_answer_of` (`%{pipeline_id, step_id}`
+  of the answer that mock replaced), `handled_by` (the pipeline whose On
   error ran) and `error` (the error, with its type, message and step), each
   the first execution that has one, or nil. Nil when there are no
   executions or none recorded a stop.
@@ -82,7 +84,8 @@ defmodule ReactiveProxyWeb.Live.Shared.ExchangePipelineChanges do
     stop = %{
       answered_by: first_value(summaries, "answered_by"),
       handled_by: first_value(summaries, "handled_by"),
-      error: first_value(summaries, "error")
+      error: first_value(summaries, "error"),
+      replaced_answer_of: first_value(summaries, "replaced_answer_of")
     }
 
     if Enum.all?(Map.values(stop), &is_nil/1), do: nil, else: stop

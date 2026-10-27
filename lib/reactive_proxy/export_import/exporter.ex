@@ -647,6 +647,13 @@ defmodule ReactiveProxy.ExportImport.Exporter do
         do: Map.put(response, "script", test.response_script),
         else: response
 
+    # Written only when on, so an export of a test without it reads as
+    # before; an import without the key turns it off.
+    response =
+      if test.answer_over_pipeline == true,
+        do: Map.put(response, "answer_over_pipeline", true),
+        else: response
+
     response =
       if test.response_headers && map_size(test.response_headers) > 0,
         do: Map.put(response, "headers", test.response_headers),

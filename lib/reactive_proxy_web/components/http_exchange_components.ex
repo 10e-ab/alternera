@@ -3005,8 +3005,8 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
 
   @doc """
   Whether a pipeline decided what happened to the upstream: it answered on
-  the request (or failed it with nothing answering) or replaced the
-  upstream's response. Then the Pipelines group's outcome sentence says so,
+  the request (or failed it with nothing answering, or a mock answered in
+  its place) or replaced the upstream's response. Then the Pipelines group's outcome sentence says so,
   with the Replaced pill for a replaced response.
   """
   @spec pipeline_upstream?(map()) :: boolean()
@@ -3015,9 +3015,12 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
       "replaced" ->
         true
 
+      # A mock that answered in a pipeline's place (`answered_by: "mock"`)
+      # is a test that executed, and still the pipeline's answer it replaced.
       "not_called" ->
         Map.get(exchange, :pipelines_applied, false) == true and
-          not Map.get(exchange, :test_executed, false) and not refused?(exchange)
+          (not Map.get(exchange, :test_executed, false) or
+             Map.get(exchange, :answered_by) == "mock") and not refused?(exchange)
 
       _other ->
         false
@@ -3120,6 +3123,12 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
       Map.get(exchange, :answered_by) == "pipeline" ->
         [{:text, "Answered on the request by "}] ++
           who(answered, names) ++ [{:text, "."}]
+
+      # A mock with `answer_over_pipeline` on answered in a pipeline's place
+      # (spec 067 FR-061).
+      Map.get(exchange, :answered_by) == "mock" ->
+        [{:text, "Answered on the request by a mock, in place of the answer of "}] ++
+          who(stop_value(stop, :replaced_answer_of), names) ++ [{:text, "."}]
 
       # A response cache's hit (spec 062 S3): the stored response, no call.
       Map.get(exchange, :answered_by) == "cache" ->

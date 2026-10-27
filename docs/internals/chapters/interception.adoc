@@ -1491,7 +1491,9 @@ phase) or the exchange's `stop` (later phases), a map of `status`,
 and the codec acts on it (<<local-answers>>). `StepOutcomes.record_stop/2`
 puts it on each applied pipeline's execution: `answered_by` (the pipeline
 and step that answered; for an Implementation of own steps the step that
-made the response), `error` (with its `cause`), `handled_by` and `handlers` in the
+made the response; `%{test_id}` for a mock that answered in its place,
+with the replaced pipeline and step as `replaced_answer_of`,
+<<mock-over-pipeline-answer>>), `error` (with its `cause`), `handled_by` and `handlers` in the
 summary, and a failure makes the row `success: false` with
 `error_message` `step <step id> (<type>): <message>`.
 
@@ -3626,7 +3628,9 @@ wire and the failure recording take its status and body. The holder
 codec resets the stream instead (`stream_failed/5`), on either side. `put_recording/2`
 puts the stop on the applied pipelines' executions
 (`StepOutcomes.record_stop/2`) and `answered_by: "pipeline"` on the meta
-for an answer, which `Streaming.Recording` writes to the new
+for an answer (the stop's own `answered_by` when it carries one: `"cache"`
+for a response cache's hit, `"mock"` for a mock in the answer's place,
+<<mock-over-pipeline-answer>>), which `Streaming.Recording` writes to the
 `http_exchanges.answered_by` column (nil otherwise; mock-served rows keep
 their own flag). The row's `upstream` and `on_error` columns follow from
 the same facts (<<exchange-termination>> describes the rule). A HEAD request, a 1xx, a 204 and a 304 get no body. On HTTP/1.1 a
@@ -3753,6 +3757,68 @@ fires, `response_head_timeout/3` resets the upstream stream (CANCEL) and
 hands `:timeout` to `after_promotion_failure/6`: On error answers
 `timeout` 504, else `refuse_head_timeout/2` answers 504 like the H1 door,
 both recorded as `upstream_timeout`.
+
+[[mock-over-pipeline-answer]]
+===== A mock in place of a pipeline's answer
+
+A mock with `answer_over_pipeline` on (spec 067, the editor's "Also
+answer requests a pipeline answers itself", false by default) answers a
+request a pipeline answers itself. Both doors check for one at the top of
+`serve_pipeline_answer` (H1 `serve_pipeline_answer/4`, the holder codec's
+`serve_pipeline_answer/6`), before the spy lookup, and only when:
+
+* `LocalAnswer.replaceable_by_mock?/1` holds: a `:respond` stop (a
+  Respond step, an Implementation of its own, an On error answer on the
+  request) without an `answered_by` of its own (a response cache's hit
+  keeps its answer) and not an On error answer to an upstream failure.
+  An error stop (a Fail step, a failure closed, `auth_failed`) is never
+  replaced;
+* `TestMatcher.switched_mocks?/1` is true: one ETS row,
+  `{{:switched, tenant_id}, flag}` in `:test_list_cache`, derived from the
+  enabled-test list when first asked and deleted with the list by
+  `invalidate_for_tenant/1` (a flag derived from a list a write
+  invalidated meanwhile is not kept, by the generation counter). A tenant
+  with no switched mock pays that one lookup per pipeline answer.
+
+The lookup is `TestExecutor.find_switched_mock/2`, over
+`TestMatcher.find_switched_mock/3`: the interpreted scan of the enabled
+list restricted to switched mocks, in priority order, with the host index
+asked first and the request's secret stamps stripped as in any match. It
+reads the enabled list, never a compiled version, so a proxy user's
+pinned mock version does not apply. The request is the one the spies see
+there: `head_pipeline_request/2` (`with_original_identity/2`'s client
+identity, the headers the pipelines left) with the body when the
+pipelines read it, `BodyMatch.unavailable/1` otherwise; on HTTP/2
+`pipeline_answer_request/5`, the same shape. Mock matching is therefore
+the ordinary rule.
+
+A hit runs `TestExecutor.execute_matched/5` (the execution row, the
+response delay, the request assertions) and
+`LocalAnswer.replace_with_mock/3` swaps the mock's answer into the stop:
+still `:respond`, with `answered_by: "mock"`, `mock_test_id` and
+`replaced_answer_of: %{pipeline_id, step_id}`. The replaced stop is
+released (`LocalAnswer.release/1`). The new stop is served exactly as the
+pipeline's would be, with the meta unchanged, so `MockResponseSteps`
+runs only the response sides of the pipelines outside the exchange's
+`answered_at`. On HTTP/1.1 the spy is looked up on the mock's request
+and the body is taken off the socket when the mock or the spy asserts on
+it (`capture_request_body_after_match/4`, as for a mock matched on the
+head); the recording carries `executed_test_id`, `test_execution_id` and
+`test_assertion_failed` (`put_mock_over_pipeline/2`). On HTTP/2 the
+answer goes through `serve_mock_stream/7` with the mock's test meta and
+the new stop, so `watch_answer/4` looks up the spy and the stream records
+as a mock's; a body the pipelines did not hold is not read for it.
+`put_recording/2` writes `answered_by: "mock"`, and
+`StepOutcomes.record_stop/2` puts `answered_by: %{test_id}` and
+`replaced_answer_of` on every applied pipeline's execution summary, which
+the monitor's outcome sentence and the Changes panel read. A mock that
+does not execute (logged) leaves the pipeline's answer.
+
+A request answered on the request side never reaches an upstream, so the
+H1→H2 bridge and the H2→H1 translator never see one: the doors serve it
+before choosing a path. An answer a response step gives after the
+upstream answered (`answer_response/7`, `answer_in_place/4`) is not
+replaced.
 
 [[body-transformations]]
 === Body transformations
@@ -4411,8 +4477,9 @@ site's upstream), keeping the recorded path and query, and without either
 it says the forwarded URL is not recorded.
 
 The panel's response also says who made it when no upstream sent it as
-it came back (`answered/2`): `answered_by` `"cache"` or `"pipeline"` (the
-step from the executions' recorded stop,
+it came back (`answered/2`): `answered_by` `"cache"`, `"pipeline"` or
+`"mock"` (the step from the executions' recorded stop, for a mock the one
+whose answer it replaced, `replaced_answer_of`,
 `Pipelines.StepOutcomes.record_stop/2`, and `upstream` for whether the
 upstream was skipped or replaced), or, with neither, an error stop on the
 executions of an exchange with a status and no `termination`: the

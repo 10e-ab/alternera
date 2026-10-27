@@ -242,6 +242,24 @@ defmodule ReactiveProxy.Testing.TestExecutor do
       nil
   end
 
+  @doc """
+  The mock that answers in place of a pipeline's own answer: the first
+  enabled mock with `answer_over_pipeline` on that matches the request
+  (`TestMatcher.find_switched_mock/3`), as `{{:ok, test, match_info} |
+  {:error, reason}, lookup_us}`, for `execute_matched/5`. Emits no
+  matching telemetry of its own; `execute_matched/5` reports a hit.
+  """
+  @spec find_switched_mock(map(), binary() | nil) ::
+          {{:ok, map(), map()} | {:error, term()}, non_neg_integer()}
+  def find_switched_mock(request, tenant_id) do
+    started = System.monotonic_time(:microsecond)
+
+    result =
+      TestMatcher.find_switched_mock(request, tenant_id, prepare: &WireSecrets.unstamp_request/1)
+
+    {result, System.monotonic_time(:microsecond) - started}
+  end
+
   defp emit_matching_telemetry(result, timing_details, tenant_id, telemetry_start, extra \\ %{}) do
     duration = System.monotonic_time(:microsecond) - telemetry_start
 

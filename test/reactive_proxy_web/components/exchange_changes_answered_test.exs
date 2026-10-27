@@ -152,6 +152,27 @@ defmodule ReactiveProxyWeb.Components.ExchangeChangesAnsweredTest do
     refute "Content-Length" in names
   end
 
+  test "a mock in place of a pipeline's own answer (spec 067)" do
+    exchange = exchange(%{status_code: 200, answered_by: "mock"})
+
+    executions = [
+      execution(%{
+        "answered_by" => %{"test_id" => "t1"},
+        "replaced_answer_of" => %{"pipeline_id" => "p1", "step_id" => "respond-1"}
+      })
+    ]
+
+    assert %{by: :mock, step_id: "respond-1", pipeline: "062 test · store"} =
+             response(exchange, executions).answered
+
+    {line, none?} = answered_line(exchange, executions)
+    refute none?
+
+    assert line =~
+             "Answered by a mock in place of step respond-1 of 062 test · store, " <>
+               "without calling the upstream."
+  end
+
   test "a pipeline deleted since is named by the name it last had" do
     exchange = exchange(%{status_code: 200, answered_by: "pipeline"})
 
