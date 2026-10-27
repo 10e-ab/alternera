@@ -629,8 +629,19 @@ defmodule ReactiveProxy.Testing.PipelineTests do
     counts =
       Enum.frequencies_by(results, fn {_test, result} -> Atom.to_string(result.outcome) end)
 
-    with {:ok, run} <- create_run(scope, counts, started_at, tenant_id, opts),
-         {:ok, stored} <- store_results(run, results, versions, tenant_id) do
+    # The run and its results go in together: a run row whose results
+    # could not be stored would read as a run of no tests.
+    stored =
+      ReactiveProxy.Repo.transaction(fn ->
+        with {:ok, run} <- create_run(scope, counts, started_at, tenant_id, opts),
+             {:ok, stored} <- store_results(run, results, versions, tenant_id) do
+          {run, stored}
+        else
+          {:error, error} -> ReactiveProxy.Repo.rollback(error)
+        end
+      end)
+
+    with {:ok, {run, stored}} <- stored do
       Phoenix.PubSub.broadcast(
         ReactiveProxy.PubSub,
         "pipeline_tests:#{tenant_id}",
