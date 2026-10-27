@@ -449,10 +449,14 @@ defmodule ReactiveProxy.Testing.PipelineTestDraft do
 
   # A stub the draft keeps is updated in place, and only when it changed:
   # its id stays, and with it what refers to it (a pending update found by
-  # the staleness check, `TestUpdateCandidate`). A stub the draft dropped
-  # goes, a new one is created.
+  # the staleness check, `TestUpdateCandidate`). What is written is what
+  # the person changed from the stub as they opened it (`stored`, the
+  # original's), onto the stub as read now (`old`): a field changed
+  # meanwhile (Update the saved answer) and not in the editor stays. A stub
+  # the draft dropped goes, a new one is created.
   defp sync_stubs(test, old, new, opts) do
     kept = for {%PipelineTestStub{id: id}, _attrs} <- new, into: MapSet.new(), do: id
+    current = Map.new(old, &{&1.id, &1})
 
     with :ok <- each_ok(Enum.reject(old, &MapSet.member?(kept, &1.id)), &Ash.destroy(&1, opts)) do
       each_ok(new, fn
@@ -463,12 +467,17 @@ defmodule ReactiveProxy.Testing.PipelineTestDraft do
           changed =
             for {key, value} <- attrs, Map.get(stored, key) != value, into: %{}, do: {key, value}
 
-          if changed == %{},
-            do: :ok,
-            else: stored |> Ash.Changeset.for_update(:edit, changed, opts) |> Ash.update(opts)
+          edit_stub(Map.get(current, stored.id), changed, opts)
       end)
     end
   end
+
+  defp edit_stub(_current, changed, _opts) when changed == %{}, do: :ok
+
+  defp edit_stub(nil, _changed, _opts), do: {:error, "a stub of the test was removed meanwhile"}
+
+  defp edit_stub(current, changed, opts),
+    do: current |> Ash.Changeset.for_update(:edit, changed, opts) |> Ash.update(opts)
 
   defp each_ok(items, fun) do
     Enum.reduce_while(items, :ok, fn item, :ok ->

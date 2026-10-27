@@ -172,6 +172,27 @@ defmodule ReactiveProxy.Testing.PipelineTestDraftTest do
              PipelineTestDraft.save(dropped, ctx.pipeline.id, updated, ctx.admin, ctx.tenant.id)
   end
 
+  test "a save writes only what was edited, so an answer updated meanwhile stays", ctx do
+    {:ok, saved} = save_new(ctx)
+    upstream = Enum.find(saved.stubs, &(&1.kind == :upstream))
+
+    {:ok, _updated} =
+      upstream
+      |> Ash.Changeset.for_update(:update_answer, %{response_text_body: ~s({"fresh":1})},
+        authorize?: false,
+        tenant: ctx.tenant.id
+      )
+      |> Ash.update(authorize?: false, tenant: ctx.tenant.id)
+
+    draft = saved |> PipelineTestDraft.from_test() |> Map.put("name", "renamed")
+
+    assert {:ok, renamed} =
+             PipelineTestDraft.save(draft, ctx.pipeline.id, saved, ctx.admin, ctx.tenant.id)
+
+    assert %{response_text_body: ~s({"fresh":1})} =
+             Enum.find(renamed.stubs, &(&1.kind == :upstream))
+  end
+
   test "an empty seed value is refused, not taken as null", ctx do
     draft =
       ctx.pipeline
