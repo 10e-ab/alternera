@@ -80,8 +80,9 @@ defmodule ReactiveProxy.Testing.Review do
   @doc """
   Tells everybody on the tenant's tests topic that a verdict was made:
   `{:review_decided, event}` on `"tenant:<tenant_id>:tests"`. `event` is
-  `%{test_id, item, verdict, by, at}`; `item` is `"candidate:<id>"` or
-  `"failure:<test_id>"`.
+  `%{test_id, item, verdict, by, at}`; `item` is `"candidate:<id>"`,
+  `"failure:<test_id>"` for a mock's failure or `"pipeline_failure:<id>"`
+  for a pipeline test's.
   """
   @spec notify(String.t() | nil, map()) :: :ok
   def notify(nil, event) do
