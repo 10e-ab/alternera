@@ -14,7 +14,8 @@ defmodule ReactiveProxyWeb.Workbench do
   `"trace:<exchange id>"` (`Workbench.TraceItem`),
   `"test-execution:<execution id>"` (`Workbench.TestExecutionItem`),
   `"pipeline-executions:<exchange id>"` (`Workbench.PipelineExecutionsItem`),
-  `"exchange:<exchange id>"` (`Workbench.ExchangeItem`)
+  `"exchange:<exchange id>"` (`Workbench.ExchangeItem`),
+  `"pipeline-flow:<pipeline id>"` (`Workbench.PipelineFlowItem`)
   and the test editor, `"test:<test id>"` or, for a test not saved yet,
   `"test:new"` with the seed as a query (`"test:new?type=spy&from_exchange=<id>"`,
   `Workbench.TestEditorItem.new_key/1`), which opens as `"test:new:<uuid>"`,
@@ -45,6 +46,7 @@ defmodule ReactiveProxyWeb.Workbench do
   alias ReactiveProxyWeb.Workbench.ExchangeItem
   alias ReactiveProxyWeb.Workbench.PipelineEditorItem
   alias ReactiveProxyWeb.Workbench.PipelineExecutionsItem
+  alias ReactiveProxyWeb.Workbench.PipelineFlowItem
   alias ReactiveProxyWeb.Workbench.TestEditorItem
   alias ReactiveProxyWeb.Workbench.TestExecutionItem
   alias ReactiveProxyWeb.Workbench.TraceItem
@@ -187,6 +189,7 @@ defmodule ReactiveProxyWeb.Workbench do
           TraceItem,
           TestExecutionItem,
           PipelineExecutionsItem,
+          PipelineFlowItem,
           ExchangeItem,
           TestEditorItem,
           PipelineEditorItem

@@ -3822,6 +3822,19 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
             read_only={@read_only}
             dom_prefix={@dom_prefix}
           />
+          <%!-- The saved pipeline as a diagram; a draft's unsaved edits are
+             not in it. A Workbench tab after this one with the Workbench
+             on (`Workbench.PipelineFlowItem`), the flow page without. --%>
+          <.link
+            :if={@pipeline.id}
+            id={@dom_prefix <> "pipeline-editor-flow"}
+            navigate={~p"/pipelines/#{@pipeline.id}/flow"}
+            data-workbench-open={"pipeline-flow:#{@pipeline.id}"}
+            class="rp-btn rp-btn-secondary rp-btn-xs"
+            title="The saved pipeline as a flow diagram"
+          >
+            <.icon name="hero-rectangle-group" class="w-3.5 h-3.5 mr-1" /> Flow
+          </.link>
           <%= if @pipeline.id && ReactiveProxy.Licensing.feature_enabled?(:version_history) do %>
             <button
               type="button"

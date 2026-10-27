@@ -4826,6 +4826,73 @@ tool `validate_pipeline` and the API route `POST
 /tenants/:tenant_id/pipelines/validate` run the same checks without
 saving.
 
+## The flow view
+
+The flow view draws a pipeline's steps as a diagram you can read at a
+glance, without opening the editor. **Flow** opens it as a tab of the
+Workbench: in a pipeline's row on the [**Pipelines**](app:/pipelines)
+list (the actions menu in the table, the row's icons in the tree, and
+**View flow** in an expanded row), in the editor's heading, and beside
+**Edit** on each pipeline of an exchange's executions and on a Call
+step's called pipeline there. It shows the saved pipeline, not an
+unsaved draft, and changes nothing: every member of the tenant can open
+it. At the tab's foot, **Edit** (**Open in editor** for a member who may
+not write pipelines) opens the editor as a tab, and **Open as page**
+shows the flow as a page of its own at `/pipelines/<id>/flow`, an
+address you can share.
+
+The request comes in on the left and the response goes out on the right:
+**Before**, **Implementation** and **After** in the order they run, each
+a dashed area with its steps joined by arrows. **On error** sits in its
+own area below, because it runs only when a step fails. Each step shows
+its plugin, its step id and a one-line summary of its settings. The step
+in Implementation that says where the response comes from (Continue or
+Upstream, or the Try or cache around it) has a blue border. A disabled
+step, or one whose plugin is not installed or not licensed, is dashed and
+faded, with a note saying why.
+
+A choice, a try and a cache are boxes with a lane for each list of steps
+they hold: a choice has one lane per branch, labelled with the branch's
+description or its When, then **Otherwise**; a try has its body, then
+one lane per catch; a cache has the steps it runs on a miss. Hover a
+lane's label to read a long condition in full.
+
+Click a step or a container's heading to open its details beside the
+diagram: the summary, the step's description, the pipeline a Call step
+runs (a link to that pipeline's flow) and the step's settings as stored.
+The close button closes them.
+
+### Wrappers
+
+A pipeline earlier in the order whose Implementation is Continue runs
+around the pipelines after it ([How pipelines nest](#how-pipelines-nest)).
+**Wrappers** draws them: each wrapper is a frame with its own Before,
+Implementation and After, and the next pipeline sits inside it right
+after its Continue step, the pipeline you opened innermost with a blue
+outline. That is the order a request takes through them. A wrapper marked
+**wraps** takes every request this pipeline takes; **may wrap** means it
+takes some of them, depending on a header, a query parameter or a
+pattern, so which of these actually run is decided per request. A
+wrapper's name opens its own flow. When no pipeline wraps this one, the
+toolbar says so instead of offering the switch.
+
+### Moving around the flow
+
+- **Horizontal** and **Vertical** turn the flow left to right or top to
+  bottom; in vertical, a container's lanes sit side by side. Your browser
+  remembers the choice.
+- Drag the canvas to move it. Hold **Ctrl** (**Cmd** on a Mac) and use
+  the wheel, or pinch on a trackpad, to zoom where the pointer is.
+- **+** and **−** zoom, the percentage between them goes back to 100%,
+  and **Fit** scales the whole flow into view.
+- **Fullscreen** fills the screen with the flow; **Esc** leaves.
+- With the canvas focused, the keys **+**, **-**, **0** (100%), **F**
+  (fit) and the arrow keys do the same.
+
+The page redraws when someone saves the pipeline or one of its wrappers
+while it is open; a Workbench tab shows the flow as it was when the tab
+opened.
+
 ## Executions
 
 The [**Executions**](app:/pipelines?pipelines_tab=executions) tab lists

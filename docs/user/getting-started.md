@@ -220,8 +220,8 @@ is the quickest way into the documentation from anywhere.
 
 The things you work on across pages open in the **Workbench**, a set of
 tabs above whatever page you are on: a trace, an exchange, a test
-execution, a pipeline's executions, the test editor and the pipeline
-editor. Opening
+execution, a pipeline's executions, a pipeline's flow, the test editor
+and the pipeline editor. Opening
 one from the monitor, Search, the Tests or Pipelines page, or from
 another tab adds a tab after the one you are on (or selects it, when it
 is open already), and the page behind stays as it was, however many
@@ -248,8 +248,8 @@ pages you visit while the tabs are open.
   **Show in Search** moves the page behind to [Search](app:/search) on
   the exchange and minimises the Workbench, and **Replay** opens the
   Replay dialog over the Workbench.
-- A trace, an exchange, an execution or a pipeline's executions on its
-  own sits in the middle of the page. An editor, and anything opened beside another tab,
+- A trace, an exchange, an execution, a pipeline's executions or a
+  pipeline's flow on its own sits in the middle of the page. An editor, and anything opened beside another tab,
   keeps the top-left corner where the frame was, so switching between
   tabs of different sizes never moves it; a tall tab grows down to the
   bottom of the window.

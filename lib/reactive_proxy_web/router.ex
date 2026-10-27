@@ -230,6 +230,7 @@ defmodule ReactiveProxyWeb.Router do
       live "/pipelines", PipelinesLive.Index, :index
       live "/pipelines/new", PipelinesLive.Index, :new
       live "/pipelines/:id/edit", PipelinesLive.Index, :edit
+      live "/pipelines/:id/flow", PipelinesLive.Flow, :show
 
       # Import
       live "/import", ImportLive, :index

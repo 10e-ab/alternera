@@ -1265,6 +1265,19 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
         >
           {FormatHelpers.format_reductions(execution_reductions(@execution))} red
         </span>
+        <%!-- The pipeline as a diagram: a Workbench tab with the Workbench
+             on (`Workbench.PipelineFlowItem`), the flow page without. --%>
+        <.link
+          :if={loaded?(@execution.pipeline)}
+          id={"#{@dom}-flow"}
+          data-workbench-open={"pipeline-flow:#{@execution.pipeline.id}"}
+          navigate={"/pipelines/#{@execution.pipeline.id}/flow"}
+          title="The pipeline as a flow diagram"
+          aria-label={"Flow of #{@execution.pipeline.name}"}
+          class="ml-auto inline-flex items-center gap-1 px-2 py-1 text-xs font-medium text-blue-600 hover:text-blue-800 dark:text-blue-400 dark:hover:text-blue-300 rounded hover:bg-gray-100 dark:hover:bg-gray-800"
+        >
+          <.icon name="hero-rectangle-group" class="w-3.5 h-3.5" /> Flow
+        </.link>
         <.link
           :if={loaded?(@execution.pipeline)}
           id={"#{@dom}-edit"}
@@ -1280,7 +1293,7 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
           data-return-to-current
           title="Edit pipeline"
           aria-label={"Edit #{@execution.pipeline.name}"}
-          class="ml-auto inline-flex items-center gap-1 px-2 py-1 text-xs font-medium text-blue-600 hover:text-blue-800 dark:text-blue-400 dark:hover:text-blue-300 rounded hover:bg-gray-100 dark:hover:bg-gray-800"
+          class="inline-flex items-center gap-1 px-2 py-1 text-xs font-medium text-blue-600 hover:text-blue-800 dark:text-blue-400 dark:hover:text-blue-300 rounded hover:bg-gray-100 dark:hover:bg-gray-800"
         >
           <.icon name="hero-pencil" class="w-3.5 h-3.5" /> Edit
         </.link>
@@ -1931,6 +1944,18 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
           >
             → {called_name(row.called, @call_links)}
           </span>
+          <.link
+            :if={row.called && called_exists?(row.called, @call_links)}
+            id={"#{@id}-#{row.position}-called-flow"}
+            data-workbench-open={"pipeline-flow:#{row.called.id}"}
+            navigate={"/pipelines/#{row.called.id}/flow"}
+            data-no-expand
+            title="The called pipeline as a flow diagram"
+            aria-label={"Flow of #{called_name(row.called, @call_links)}"}
+            class="inline-flex items-center gap-1 px-2 py-1 text-xs font-medium text-blue-600 hover:text-blue-800 dark:text-blue-400 dark:hover:text-blue-300 rounded hover:bg-gray-100 dark:hover:bg-gray-800"
+          >
+            <span class="hero-rectangle-group w-3.5 h-3.5" /> Flow
+          </.link>
           <.link
             :if={row.called && called_exists?(row.called, @call_links)}
             id={"#{@id}-#{row.position}-called-edit"}

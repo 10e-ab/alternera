@@ -40,6 +40,7 @@ import EditorColumns from "./hooks/editor_columns";
 import EditingFocus from "./hooks/editing_focus";
 import RememberCollapse from "./hooks/remember_collapse";
 import PipelineFolds from "./hooks/pipeline_folds";
+import FlowCanvas from "./hooks/flow_canvas";
 import ListChangeMarks from "./hooks/list_change_marks";
 import DocsHash from "./hooks/docs_hash";
 import AssistantTranscript from "./hooks/assistant_transcript";
@@ -2177,6 +2178,7 @@ const liveSocket = new LiveSocket("/live", Socket, {
     EditingFocus: EditingFocus,
     RememberCollapse: RememberCollapse,
     PipelineFolds: PipelineFolds,
+    FlowCanvas: FlowCanvas,
     ListChangeMarks: ListChangeMarks,
     DocsHash: DocsHash,
     AssistantTranscript: AssistantTranscript,

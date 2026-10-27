@@ -43,6 +43,7 @@ defmodule ReactiveProxyWeb.RouteProtectionTest do
                     {:get, "/pipelines"},
                     {:get, "/pipelines/new"},
                     {:get, "/pipelines/:id/edit"},
+                    {:get, "/pipelines/:id/flow"},
                     {:get, "/import"},
                     {:get, "/tests"},
                     {:get, "/tests/new"},

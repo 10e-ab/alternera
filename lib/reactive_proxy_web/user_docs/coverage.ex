@@ -185,6 +185,13 @@ defmodule ReactiveProxyWeb.UserDocs.Coverage do
       "pipelines_live/editor.ex"
     ),
     page.(
+      :pipeline_flow,
+      ReactiveProxyWeb.PipelinesLive.Flow,
+      "/pipelines/:id/flow",
+      :pipeline_flow,
+      "pipelines_live/flow.ex"
+    ),
+    page.(
       :import_export,
       ReactiveProxyWeb.ImportLive,
       "/import",

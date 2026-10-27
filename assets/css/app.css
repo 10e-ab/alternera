@@ -425,6 +425,136 @@
     @apply rounded-lg border border-gray-300 bg-white shadow-sm dark:border-gray-700 dark:bg-gray-800;
   }
 
+  /* The pipeline flow view (PipelinesLive.Flow, hook FlowCanvas). Nested
+   * flexbox lays the steps out; `data-orientation="vertical"` on `.rp-flow`
+   * turns every sequence into a column and every container's lanes into a
+   * row, so the orientation is one attribute. The hook pans and zooms
+   * `.rp-flow-world` with a transform. */
+  .rp-flow-viewport {
+    @apply relative h-[70vh] min-h-[24rem] cursor-grab overflow-hidden bg-gray-50 outline-none dark:bg-gray-900;
+    background-image: radial-gradient(circle, rgb(156 163 175 / 0.35) 1px, transparent 1px);
+    background-size: 20px 20px;
+    touch-action: none;
+  }
+  .rp-flow-viewport[data-dragging] {
+    @apply cursor-grabbing select-none;
+  }
+  .rp-flow:fullscreen {
+    @apply flex flex-col rounded-none;
+  }
+  .rp-flow:fullscreen .rp-flow-body {
+    @apply min-h-0 flex-1;
+  }
+  .rp-flow:fullscreen .rp-flow-viewport {
+    @apply h-auto;
+  }
+  /* The canvas and, beside it, the details of the step picked (below it
+   * on a phone). */
+  .rp-flow-body {
+    @apply flex flex-col sm:flex-row;
+  }
+  .rp-flow-body > .rp-flow-viewport {
+    @apply min-w-0 flex-1;
+  }
+  .rp-flow-details {
+    @apply flex max-h-[70vh] flex-none flex-col border-t border-gray-200 bg-white sm:w-96 sm:border-l sm:border-t-0 dark:border-gray-700 dark:bg-gray-800;
+  }
+  /* A pipeline drawn among its wrappers: a wrapper's frame holds the next
+   * pipeline after its Continue step; the pipeline itself is outlined. */
+  .rp-flow-frame {
+    @apply flex flex-none flex-col items-start gap-3 rounded-xl border border-gray-400 bg-white/40 p-3 dark:border-gray-500 dark:bg-gray-800/30;
+  }
+  .rp-flow-frame-self {
+    @apply border-2 border-blue-500 dark:border-blue-400;
+  }
+  .rp-flow-frame-head {
+    @apply flex items-center gap-2 whitespace-nowrap;
+  }
+  .rp-flow-world {
+    @apply absolute left-0 top-0 inline-flex flex-col items-start gap-6 p-8;
+    transform-origin: 0 0;
+  }
+  .rp-flow-seq {
+    @apply flex flex-row items-center;
+  }
+  .rp-flow[data-orientation="vertical"] .rp-flow-seq {
+    @apply flex-col;
+  }
+  .rp-flow-arrow {
+    @apply relative h-px w-6 flex-none bg-gray-400 dark:bg-gray-500;
+  }
+  .rp-flow-arrow::after {
+    content: "";
+    @apply absolute -right-px -top-[4px] border-y-[4.5px] border-l-[6px] border-y-transparent border-l-gray-400 dark:border-l-gray-500;
+  }
+  .rp-flow[data-orientation="vertical"] .rp-flow-arrow {
+    @apply h-5 w-px;
+  }
+  .rp-flow[data-orientation="vertical"] .rp-flow-arrow::after {
+    @apply -bottom-px -left-[4px] right-auto top-auto border-x-[4.5px] border-y-0 border-t-[6px] border-x-transparent border-t-gray-400 dark:border-t-gray-500;
+  }
+  .rp-flow-terminal {
+    @apply flex-none rounded-full border border-gray-400 bg-white px-3 py-1 text-xs font-medium text-gray-600 dark:border-gray-500 dark:bg-gray-800 dark:text-gray-300;
+  }
+  .rp-flow-section {
+    @apply relative flex-none rounded-xl border border-dashed border-gray-300 px-3 pb-3 pt-7 dark:border-gray-600;
+  }
+  .rp-flow-section-error {
+    @apply border-orange-300 dark:border-orange-700;
+  }
+  .rp-flow-section-label {
+    @apply absolute left-3 top-1.5 whitespace-nowrap text-xs font-semibold text-gray-600 dark:text-gray-300;
+  }
+  .rp-flow-node {
+    @apply flex w-44 flex-none cursor-pointer flex-col items-start gap-0.5 rounded-md border border-gray-300 bg-white px-2.5 py-1.5 text-left shadow-sm transition-colors hover:border-blue-400 dark:border-gray-600 dark:bg-gray-800 dark:hover:border-blue-500;
+  }
+  .rp-flow-node[data-selected],
+  .rp-flow-container-head[data-selected] {
+    @apply ring-2 ring-blue-500 ring-offset-2 ring-offset-gray-50 dark:ring-offset-gray-900;
+  }
+  .rp-flow-node-pivot {
+    @apply border-2 border-blue-500 dark:border-blue-400;
+  }
+  .rp-flow-node-inactive {
+    @apply border-dashed opacity-60;
+  }
+  .rp-flow-node-name {
+    @apply text-xs font-semibold text-gray-900 dark:text-white;
+  }
+  .rp-flow-node-id {
+    @apply max-w-full truncate font-mono text-[11px] text-gray-500 dark:text-gray-400;
+  }
+  .rp-flow-node-summary {
+    @apply line-clamp-2 max-w-full text-[11px] leading-snug text-gray-600 dark:text-gray-300;
+  }
+  .rp-flow-container {
+    @apply flex flex-none flex-col rounded-lg border border-gray-300 bg-white/70 dark:border-gray-600 dark:bg-gray-800/60;
+  }
+  .rp-flow-container.rp-flow-node-pivot {
+    @apply border-2 border-blue-500 dark:border-blue-400;
+  }
+  .rp-flow-container-head {
+    @apply flex cursor-pointer items-baseline gap-2 rounded-t-lg border-b border-gray-200 px-2.5 py-1 text-left hover:bg-gray-100 dark:border-gray-700 dark:hover:bg-gray-700/60;
+  }
+  .rp-flow-lanes {
+    @apply flex flex-col gap-2 p-2;
+  }
+  .rp-flow[data-orientation="vertical"] .rp-flow-lanes {
+    @apply flex-row items-start;
+  }
+  .rp-flow-lane {
+    @apply flex flex-col items-start gap-1 border-l-2 border-gray-300 pl-2 dark:border-gray-600;
+  }
+  .rp-flow[data-orientation="vertical"] .rp-flow-lane {
+    @apply items-center border-l-0 border-t-2 pl-0 pt-1;
+  }
+  .rp-flow-lane-label {
+    @apply max-w-[14rem] truncate text-[11px] italic text-gray-500 dark:text-gray-400;
+  }
+  .rp-flow-empty {
+    @apply px-2 py-1 text-xs italic text-gray-400 dark:text-gray-500;
+  }
+
   /* A plain HTML table: the Observatory's results and metrics, the pipeline
    * stores. `rp-table` styles its own header and body cells from here, so a
    * cell carries only what differs (`text-right`, `font-mono`, a width); the
