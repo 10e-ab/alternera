@@ -1037,11 +1037,8 @@ defmodule ReactiveProxy.Testing.PipelineTests do
   @spec pending_updates(term(), String.t()) :: [map()]
   def pending_updates(scope, tenant_id) do
     with {:ok, pipelines} <- read_pipelines(tenant_id),
-         tests when tests != [] <-
-           scope
-           |> scope_pipeline_ids(pipelines)
-           |> scope_tests(tenant_id)
-           |> Enum.filter(& &1.enabled) do
+         {:ok, tests} <- scope |> scope_pipeline_ids(pipelines) |> scope_tests(tenant_id),
+         tests when tests != [] <- Enum.filter(tests, & &1.enabled) do
       stubs =
         for test <- tests, stub <- List.wrap(test.stubs), into: %{}, do: {stub.id, {test, stub}}
 
