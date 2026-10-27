@@ -1169,7 +1169,7 @@ defmodule ReactiveProxy.Testing.Review do
 
   def ignore_pipeline_field(%PipelineTest{} = base, {:body, _type, path}, :tenant, opts) do
     with :ok <- tenant_wide_allowed(opts),
-         :ok <- add_tenant_ignore_path(path, opts) do
+         :ok <- add_tenant_ignore_path(path, base, opts) do
       pipeline_written({:ok, base}, base, :ignored_field, opts)
     end
   end
@@ -1224,7 +1224,10 @@ defmodule ReactiveProxy.Testing.Review do
     |> pipeline_written(base, :ignored_field, opts)
   end
 
-  defp add_tenant_ignore_path(path, opts) do
+  # The reason names the test whose review added it: the tenant's list is
+  # read in the settings, away from any test.
+  defp add_tenant_ignore_path(path, base, opts) do
+    reason = "Ignored from the review of pipeline test #{base.name}"
     # A read-modify-write without a guard: a settings edit made between the
     # read and the write is lost. The window is one request long, and the
     # settings page writes the list the same way.
@@ -1233,7 +1236,7 @@ defmodule ReactiveProxy.Testing.Review do
          merged =
            if(path in IgnoreFields.paths(existing),
              do: existing,
-             else: existing ++ [%{"path" => path, "reason" => @reviewed}]
+             else: existing ++ [%{"path" => path, "reason" => reason}]
            ),
          {:ok, _tenant} <-
            tenant

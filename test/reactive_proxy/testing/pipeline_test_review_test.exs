@@ -173,7 +173,10 @@ defmodule ReactiveProxy.Testing.PipelineTestReviewTest do
     assert {:ok, _} = Review.ignore_pipeline_field(test, field, :tenant, opts(ctx))
 
     tenant = Ash.get!(ReactiveProxy.Accounts.Tenant, ctx.tenant.id, authorize?: false)
-    assert Enum.any?(tenant.assertion_ignored_field_patterns, &(&1["path"] == "$.stock"))
+
+    assert %{"reason" => "Ignored from the review of pipeline test " <> _} =
+             Enum.find(tenant.assertion_ignored_field_patterns, &(&1["path"] == "$.stock"))
+
     assert %{"path" => "$.ts", "reason" => "Clock"} in tenant.assertion_ignored_field_patterns
     assert stored_outcome(ctx) == :passed
   end
