@@ -343,8 +343,9 @@ defmodule ReactiveProxy.Testing.PipelineTests do
 
   # The header names the test's ignore rules leave out (Ignore this field on
   # a header, spec 067 S5), lower-cased.
+  # A rule without a text name (hand-edited or imported) names no header.
   defp ignored_headers(test) do
-    for %{"name" => name} <-
+    for %{"name" => name} when is_binary(name) <-
           get_in(test.ignored_diff_patterns || %{}, ["headers", "ignored"]) || [],
         into: MapSet.new(),
         do: String.downcase(name)
