@@ -472,8 +472,8 @@ are any, or else nothing. A new branch starts with no condition: pick
 one from **Add condition...**. In the editor a branch's conditions sit
 in a framed **When** box and its steps under **Then run** below it (a
 catch's under **Run**). The branches and **Otherwise** sit under the
-choice's **Configuration** toggle, and each branch and **Otherwise** folds on its own chevron to a line that counts
-what it holds.
+choice's **Configuration** toggle, and each branch and **Otherwise**
+folds on its own chevron to a line that counts what it holds.
 The steps after the choice run either way. Branch conditions are the
 pipeline's [conditions](#conditions) without the body ones (read a body
 value into a variable with a body step and branch on the variable),
