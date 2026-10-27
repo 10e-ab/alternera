@@ -100,6 +100,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.TestReview do
      |> assign_new(:running?, fn -> false end)
      |> assign_new(:deciding?, fn -> false end)
      |> assign_new(:masked, fn -> true end)
+     |> assign_new(:tenant_wide?, fn -> false end)
      |> assign_new(:subscribed?, fn -> false end)
      |> assign_review_defaults()}
   end
@@ -133,7 +134,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.TestReview do
               queue: tests,
               index: 0,
               names: pipeline_names(tenant_id),
-              masked: MaskingAccess.scope(user, tenant_id) != :unmasked
+              masked: MaskingAccess.scope(user, tenant_id) != :unmasked,
+              tenant_wide?: Review.may_ignore_tenant_wide?(user, tenant_id)
             )
             |> subscribe()
             |> join_review_session()
@@ -227,6 +229,21 @@ defmodule ReactiveProxyWeb.PipelinesLive.TestReview do
            "#{by} changed this test after you opened it; it was read and run again"
          )
          |> reload_and_rerun(test_id)}
+
+      {:error, :tenant_admin_only} ->
+        {:noreply,
+         NotificationHelpers.notify_error(
+           socket,
+           "Only a tenant admin can ignore a field in every test"
+         )}
+
+      {:error, :settings_not_refreshed} ->
+        {:noreply,
+         NotificationHelpers.notify_error(
+           socket,
+           "The field is ignored in every test, but the settings did not reload yet: " <>
+             "run the tests again in a moment"
+         )}
 
       {:error, error} ->
         Logger.error(
@@ -841,7 +858,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.TestReview do
                           <span>Ignore <span class="font-mono">{field_name(field)}</span> in this test</span>
                         </button>
                         <button
-                          :if={match?({:body, _, _}, field)}
+                          :if={@tenant_wide? and match?({:body, _, _}, field)}
                           type="button"
                           id={"pipeline-test-review-ignore-#{n}-tenant"}
                           phx-click="review_ignore"

@@ -5119,8 +5119,9 @@ test that still fails:
 - **Accept new result** makes this run's result the test's expectations.
 - **Ignore this field** leaves one field out of the comparison from now
   on: a header, or a field of a JSON body. A header or a body field can
-  be ignored in this test; a body field can also be ignored in every test
-  of the tenant, mocks included, as the Tests page's failure review does.
+  be ignored in this test; a tenant admin can also ignore a body field in
+  every test of the tenant, mocks included, as the Tests page's failure
+  review does.
 - **Next** leaves it failing.
 
 After a verdict the pipeline's tests run again and the run is stored, so

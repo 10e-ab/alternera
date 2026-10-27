@@ -1145,7 +1145,11 @@ defmodule ReactiveProxy.Testing.Review do
   `PipelineTests.ignorable/2` offers: `{:header, type, name}` or
   `{:body, type, path}`. `scope` is `:test` (the test's ignore rules) or
   `:tenant` (a body path in the tenant's assertion ignore list, left out of
-  every test's body comparison, mocks' too). Returns `{:ok, test}`.
+  every test's body comparison, mocks' too; a tenant admin's, else
+  `{:error, :tenant_admin_only}`). Returns `{:ok, test}`. When the rule is
+  written but the settings cache could not be refreshed, the answer is
+  `{:error, :settings_not_refreshed}` and the tests are not run again: they
+  would run on the old list.
   """
   @spec ignore_pipeline_field(PipelineTest.t(), tuple(), :test | :tenant, opts()) ::
           {:ok, PipelineTest.t()} | {:error, term()}
@@ -1164,7 +1168,8 @@ defmodule ReactiveProxy.Testing.Review do
   end
 
   def ignore_pipeline_field(%PipelineTest{} = base, {:body, _type, path}, :tenant, opts) do
-    with :ok <- add_tenant_ignore_path(path, opts) do
+    with :ok <- tenant_wide_allowed(opts),
+         :ok <- add_tenant_ignore_path(path, opts) do
       pipeline_written({:ok, base}, base, :ignored_field, opts)
     end
   end
@@ -1175,6 +1180,39 @@ defmodule ReactiveProxy.Testing.Review do
     )
 
     {:error, :not_ignorable}
+  end
+
+  @doc """
+  Whether `actor` may ignore a body path tenant-wide: write the tenant's
+  testing settings (`Tenant` `:update_testing`, a tenant admin's).
+  """
+  @spec may_ignore_tenant_wide?(term(), String.t()) :: boolean()
+  def may_ignore_tenant_wide?(actor, tenant_id) do
+    case Ash.get(Tenant, tenant_id, actor: actor, tenant: tenant_id) do
+      {:ok, tenant} ->
+        Ash.can?({tenant, :update_testing}, actor)
+
+      {:error, error} ->
+        Logger.warning(
+          "[Testing.Review] Could not read tenant #{tenant_id} for a tenant-wide ignore: " <>
+            inspect(error)
+        )
+
+        false
+    end
+  end
+
+  defp tenant_wide_allowed(opts) do
+    if may_ignore_tenant_wide?(opts[:actor], tenant(opts)) do
+      :ok
+    else
+      Logger.warning(
+        "[Testing.Review] #{actor_name(opts[:actor])} may not ignore a field tenant-wide in " <>
+          "#{tenant(opts)}"
+      )
+
+      {:error, :tenant_admin_only}
+    end
   end
 
   defp write_pipeline_rules(base, rules, opts) do
@@ -1202,16 +1240,19 @@ defmodule ReactiveProxy.Testing.Review do
            })
            |> Ash.update(ash_opts(opts)) do
       # The runs read the tenant's paths from the settings cache; the rerun
-      # that follows must see this one.
+      # that follows must see this one, so without a refresh there is none.
       case SettingsCache.refresh_sync() do
         :ok ->
           :ok
 
         {:error, reason} ->
-          Logger.warning("[Testing.Review] Settings refresh: #{inspect(reason)}")
-      end
+          Logger.error(
+            "[Testing.Review] Ignored #{path} tenant-wide, but the settings cache did not " <>
+              "refresh: #{inspect(reason)}"
+          )
 
-      :ok
+          {:error, :settings_not_refreshed}
+      end
     else
       {:error, error} = failed ->
         Logger.error(

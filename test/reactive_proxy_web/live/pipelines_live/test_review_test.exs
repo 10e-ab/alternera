@@ -256,6 +256,19 @@ defmodule ReactiveProxyWeb.PipelinesLive.TestReviewTest do
     assert Enum.any?(tenant.assertion_ignored_field_patterns, &(&1["path"] == "$.stock"))
   end
 
+  test "a test admin may ignore a body path in this test only", ctx do
+    {pipeline, test} = pipeline_with_test(ctx, "parts.example")
+    break_body(ctx, pipeline, test)
+
+    test_admin = MaskingFixtures.member(ctx.tenant, "test_admin")
+    view = open_page(log_in_user(ctx.conn, test_admin))
+    view |> element("#pipelines-review-failures") |> render_click()
+    assert outcome(view) == "failed"
+
+    assert has_element?(view, "#pipeline-test-review-ignore-0-test", "$.stock")
+    refute has_element?(view, "#pipeline-test-review-ignore-0-tenant")
+  end
+
   test "Previous and Next walk the queue to its end", ctx do
     {first, _} = pipeline_with_test(ctx, "a.example")
     {second, _} = pipeline_with_test(ctx, "b.example")

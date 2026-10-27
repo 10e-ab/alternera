@@ -171,6 +171,25 @@ defmodule ReactiveProxy.Testing.PipelineTestReviewTest do
     assert stored_outcome(ctx) == :passed
   end
 
+  test "only a tenant admin may ignore a body path tenant-wide", ctx do
+    change_stub_body(ctx)
+    {test, _result, failed} = failures(ctx)
+    field = failed |> Enum.flat_map(&PipelineTests.ignorable(test, &1)) |> hd()
+    test_admin = MaskingFixtures.member(ctx.tenant, "test_admin")
+
+    refute Review.may_ignore_tenant_wide?(test_admin, ctx.tenant.id)
+    assert Review.may_ignore_tenant_wide?(ctx.admin, ctx.tenant.id)
+
+    assert {:error, :tenant_admin_only} =
+             Review.ignore_pipeline_field(test, field, :tenant,
+               actor: test_admin,
+               tenant: ctx.tenant.id
+             )
+
+    tenant = Ash.get!(ReactiveProxy.Accounts.Tenant, ctx.tenant.id, authorize?: false)
+    refute Enum.any?(tenant.assertion_ignored_field_patterns || [], &(&1["path"] == "$.stock"))
+  end
+
   test "a header cannot be ignored tenant-wide", ctx do
     assert {:error, :not_ignorable} =
              Review.ignore_pipeline_field(
