@@ -2423,7 +2423,10 @@ test says `masked: true`. Imported, a masked test checks for the mask
 token where a value was masked, until its owner replaces those values or
 saves it again. An import replaces the written pipeline's tests with the
 document's, and a document without the key leaves them alone
-(`PipelineTests.export_tests/2`, `import_tests/4`).
+(`PipelineTests.export_tests/2`, `import_tests/5`). A callee's call stub
+is re-pointed where that callee landed in the same import, as Call steps
+are; a stub body that is not valid base64 fails its test, and so the
+whole import of that pipeline's tests.
 
 [[the-exchange]]
 ==== The exchange

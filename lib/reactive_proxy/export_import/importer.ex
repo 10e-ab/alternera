@@ -1365,16 +1365,17 @@ defmodule ReactiveProxy.ExportImport.Importer do
 
     fix_late_calls(Enum.reverse(written), targets, tenant_id, actor)
     fix_earlier_imports(existing_pipelines, written, targets, tenant_id, actor)
-    import_tests(written, tenant_id, actor)
+    import_tests(written, targets, tenant_id, actor)
     results
   end
 
   # A written pipeline whose document carries `tests` (format 7, spec 067)
   # gets those tests in place of the ones it had; a document without the
-  # key leaves its tests alone.
-  defp import_tests(written, tenant_id, actor) do
+  # key leaves its tests alone. A stub of a call to another pipeline of the
+  # document is re-pointed where that pipeline landed, as its Call steps are.
+  defp import_tests(written, targets, tenant_id, actor) do
     for {pipeline, %{"tests" => tests}} when is_list(tests) <- written do
-      PipelineTests.import_tests(pipeline, tests, actor, tenant_id)
+      PipelineTests.import_tests(pipeline, tests, actor, tenant_id, targets.ids)
     end
 
     :ok

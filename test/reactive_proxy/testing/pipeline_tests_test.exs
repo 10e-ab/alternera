@@ -310,6 +310,69 @@ defmodule ReactiveProxy.Testing.PipelineTestsTest do
     assert id == kept.id
   end
 
+  test "an import with a stub body that is not base64 keeps the pipeline's tests", %{
+    tenant: tenant,
+    admin: admin
+  } do
+    pipeline = add_pipeline(tenant, %{})
+    {:ok, kept} = save(exchange(tenant, pipeline), pipeline, admin, tenant)
+
+    [good] = Exporter.export_pipeline(pipeline)["tests"]
+
+    bad =
+      update_in(good, ["stubs"], fn [stub | rest] ->
+        [Map.put(stub, "response_binary_body_base64", "not base64!") | rest]
+      end)
+
+    ExUnit.CaptureLog.capture_log(fn ->
+      assert :ok = PipelineTests.import_tests(pipeline, [good, bad], admin, tenant.id)
+    end)
+
+    assert {:ok, [%{id: id}]} =
+             PipelineTest.list_for_pipeline(pipeline.id, tenant: tenant.id, authorize?: false)
+
+    assert id == kept.id
+  end
+
+  test "a callee's stub is re-pointed where the callee landed in the same import", %{
+    tenant: tenant,
+    admin: admin
+  } do
+    pipeline = add_pipeline(tenant, %{})
+    callee = add_pipeline(tenant, %{priority: 300})
+    {:ok, _saved} = save(exchange(tenant, pipeline), pipeline, admin, tenant)
+
+    [test] = Exporter.export_pipeline(pipeline)["tests"]
+    exported_callee = Ecto.UUID.generate()
+
+    call_stub =
+      test["stubs"]
+      |> hd()
+      |> Map.merge(%{
+        "kind" => "call",
+        "pipeline_id" => exported_callee,
+        "step_id" => "token",
+        "ordinal" => 0
+      })
+
+    test = Map.update!(test, "stubs", &(&1 ++ [call_stub]))
+
+    :ok =
+      PipelineTests.import_tests(pipeline, [test], admin, tenant.id, %{
+        exported_callee => callee.id
+      })
+
+    assert {:ok, [imported]} =
+             PipelineTest.list_for_pipeline(pipeline.id,
+               tenant: tenant.id,
+               authorize?: false,
+               load: [:stubs]
+             )
+
+    assert [%{pipeline_id: callee_id}] = Enum.filter(imported.stubs, &(&1.kind == :call))
+    assert callee_id == callee.id
+  end
+
   test "a test goes with its pipeline", %{tenant: tenant, admin: admin} do
     pipeline = add_pipeline(tenant, %{})
     {:ok, _test} = save(exchange(tenant, pipeline), pipeline, admin, tenant)

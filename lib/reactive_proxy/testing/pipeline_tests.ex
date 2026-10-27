@@ -427,14 +427,16 @@ defmodule ReactiveProxy.Testing.PipelineTests do
 
   @doc """
   Replaces `pipeline`'s tests with `tests` from an import document. A stub
-  of the owner's own calls is re-pointed at the imported pipeline; a
-  callee's keeps its id. All or nothing: when a test cannot be imported
+  of the owner's own calls is re-pointed at the imported pipeline, and a
+  callee's at the id that callee landed as in the same import
+  (`callee_ids`, exported id => landed id), else it keeps its id. A stub
+  body that is not valid base64 fails its test. All or nothing: when a test cannot be imported
   (logged), none are, and the pipeline keeps the tests it had. The
   document's list replaces the pipeline's: an empty `tests` list removes
   them (a document without the key leaves them alone, `Importer`).
   """
-  @spec import_tests(map(), [map()], term(), String.t()) :: :ok
-  def import_tests(pipeline, tests, actor, tenant_id) do
+  @spec import_tests(map(), [map()], term(), String.t(), %{String.t() => String.t()}) :: :ok
+  def import_tests(pipeline, tests, actor, tenant_id, callee_ids \\ %{}) do
     opts = [actor: actor, tenant: tenant_id]
 
     # The document's tests first: the ones the pipeline had are removed
@@ -442,7 +444,7 @@ defmodule ReactiveProxy.Testing.PipelineTests do
     # loses nothing and adds nothing.
     case PipelineTest.list_for_pipeline(pipeline.id, opts) do
       {:ok, existing} ->
-        results = Enum.map(tests, &import_test(&1, pipeline, opts))
+        results = Enum.map(tests, &import_test(&1, pipeline, callee_ids, opts))
         imported = for {:ok, test} <- results, do: test
 
         # All or nothing: with any test left out, the ones that went in are
@@ -477,9 +479,9 @@ defmodule ReactiveProxy.Testing.PipelineTests do
     end
   end
 
-  defp import_test(data, pipeline, opts) do
+  defp import_test(data, pipeline, callee_ids, opts) do
     data
-    |> import_attrs(pipeline)
+    |> import_attrs(pipeline, callee_ids)
     |> PipelineTest.create(opts)
     |> case do
       {:ok, test} ->
@@ -505,7 +507,7 @@ defmodule ReactiveProxy.Testing.PipelineTests do
       :error
   end
 
-  defp import_attrs(data, pipeline) do
+  defp import_attrs(data, pipeline, callee_ids) do
     %{
       pipeline_id: pipeline.id,
       name: data["name"] || "Imported test",
@@ -516,18 +518,18 @@ defmodule ReactiveProxy.Testing.PipelineTests do
       ignored_diff_patterns: data["ignored_diff_patterns"],
       store_seed: data["store_seed"] || [],
       input_digest: data["input"] && PipelineTestFromExchange.digest(data["input"]),
-      stubs: Enum.map(data["stubs"] || [], &imported_stub(&1, pipeline.id))
+      stubs: Enum.map(data["stubs"] || [], &imported_stub(&1, pipeline.id, callee_ids))
     }
   end
 
-  defp imported_stub(data, owner_id) do
+  defp imported_stub(data, owner_id, callee_ids) do
     fields = Map.new(@exported_stub_fields, &{to_string(&1), &1})
 
     data
     |> Enum.flat_map(fn {key, value} ->
       case Map.fetch(fields, key) do
         {:ok, :pipeline_id} ->
-          [{:pipeline_id, if(value == "owner", do: owner_id, else: value)}]
+          [{:pipeline_id, stub_pipeline_id(value, owner_id, callee_ids)}]
 
         {:ok, field} when field in [:kind, :request_storage_type, :response_storage_type] ->
           [{field, known_atom(value)}]
@@ -554,16 +556,18 @@ defmodule ReactiveProxy.Testing.PipelineTests do
   defp known_atom(value) when is_atom(value), do: value
   defp known_atom(value), do: Map.get(@known_atoms, value, value)
 
+  defp stub_pipeline_id("owner", owner_id, _callee_ids), do: owner_id
+  defp stub_pipeline_id(id, _owner_id, callee_ids), do: Map.get(callee_ids, id, id)
+
   defp put_decoded(map, _key, nil), do: map
 
+  # A body that cannot be read fails the test (`import_test/4`'s rescue
+  # logs it), as any other malformed entry does: a stub without its body
+  # would make the test pass or fail for the wrong reason.
   defp put_decoded(map, key, encoded) do
     case Base.decode64(encoded) do
-      {:ok, body} ->
-        Map.put(map, key, body)
-
-      :error ->
-        Logger.warning("Import: a stub's #{key} is not valid base64 and was left out")
-        map
+      {:ok, body} -> Map.put(map, key, body)
+      :error -> raise ArgumentError, "a stub's #{key} is not valid base64"
     end
   end
 end
