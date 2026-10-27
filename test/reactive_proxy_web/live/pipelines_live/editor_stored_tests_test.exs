@@ -6,7 +6,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorStoredTestsTest do
   the saved pipeline and stores the run.
   """
 
-  use ReactiveProxyWeb.ConnCase, async: false
+  use ReactiveProxyWeb.ConnCase, async: true
 
   import Phoenix.LiveViewTest
   import ReactiveProxy.TestHelpers

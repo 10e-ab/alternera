@@ -56,7 +56,7 @@ defmodule ReactiveProxy.Testing.PipelineTestSchedule do
 
     routes do
       base "/tenants/:tenant_id/pipeline-test-schedules"
-      index :read
+      index :api_read
       get :read
       post :create
       patch :update
@@ -74,6 +74,15 @@ defmodule ReactiveProxy.Testing.PipelineTestSchedule do
 
   actions do
     defaults [:read, :destroy]
+
+    # The JSON:API index reads through this rather than the primary `:read`,
+    # which the scheduler and the UI use and which must keep returning a
+    # plain list (the pagination test's invariant).
+    read :api_read do
+      description "Paginated API read for pipeline test schedules"
+
+      pagination offset?: true, keyset?: true, default_limit: 100, max_page_size: 1000
+    end
 
     create :create do
       primary? true

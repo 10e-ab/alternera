@@ -8,7 +8,9 @@ defmodule ReactiveProxy.Testing.PipelineTestFromExchange do
       when a pipeline changed the recorded head, else the recorded method,
       URL and headers; the body as the client sent it. The headers that
       instruct the proxy to create a test (`TestFromExchange`'s creation
-      set) are dropped: a run must not carry them (P7).
+      set) are dropped: a run must not carry them (P7). So is
+      `REACTIVE-PROXY-TEST-ID`, which a captured test keeps as its
+      `capture_test_id`.
     * **Upstream stub** — the answer before any response step: the status
       and headers as the upstream sent them (`Proxy.OriginalResponse`),
       the body from the response body columns, never `rewritten_bodies`;
@@ -133,9 +135,12 @@ defmodule ReactiveProxy.Testing.PipelineTestFromExchange do
     end
   end
 
+  # `REACTIVE-PROXY-TEST-ID` goes too: a captured test keeps it as its
+  # `capture_test_id`, not as a header of its input (P7).
   defp without_instructions(headers) do
     Map.reject(headers, fn {name, _value} ->
-      TestFromExchange.creation_instruction_header?(name)
+      TestFromExchange.creation_instruction_header?(name) or
+        String.downcase(to_string(name)) == "reactive-proxy-test-id"
     end)
   end
 

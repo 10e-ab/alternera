@@ -8,7 +8,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.NodeTestScheduleTest do
   waits for licensing.
   """
 
-  use ReactiveProxyWeb.ConnCase, async: false
+  use ReactiveProxyWeb.ConnCase, async: true
 
   import Phoenix.LiveViewTest
   import ReactiveProxy.TestHelpers

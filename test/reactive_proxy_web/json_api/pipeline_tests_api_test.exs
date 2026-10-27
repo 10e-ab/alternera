@@ -6,7 +6,7 @@ defmodule ReactiveProxyWeb.JsonApi.PipelineTestsApiTest do
   `trigger: :api` and a draft run not stored, the review's verdicts, the
   stored runs, and schedules that work without their licence.
   """
-  use ReactiveProxyWeb.ConnCase, async: false
+  use ReactiveProxyWeb.ConnCase, async: true
 
   import ReactiveProxy.TestHelpers
 
@@ -225,6 +225,8 @@ defmodule ReactiveProxyWeb.JsonApi.PipelineTestsApiTest do
       assert %{"stored" => false, "results" => [result]} = json
       assert result["outcome"] == "failed"
       assert [%{"type" => "response_header", "expected" => "**********"} | _] = result["failures"]
+      # A reason quotes the values, so a masked viewer gets the note instead.
+      assert Enum.all?(result["failures"], &(&1["reason"] =~ "masked for you"))
       assert runs(ctx) == []
     end
 

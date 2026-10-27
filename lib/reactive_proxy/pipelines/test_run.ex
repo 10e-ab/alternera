@@ -346,9 +346,10 @@ defmodule ReactiveProxy.Pipelines.TestRun do
 
   defp forwarded(test, request, applied, body_opts) do
     shared = Runner.exchange(request)
-    body = Map.get(request, :body) || ""
+    sent = Map.get(request, :body) || ""
     type = header(request.headers, "content-type")
-    {body, shared, body_stop} = request_body(applied, body, type, shared, body_opts)
+    {body, shared, body_stop} = request_body(applied, sent, type, shared, body_opts)
+    headers = if body == sent, do: request.headers, else: reframed(request.headers, body)
 
     case LocalAnswer.for_stop(body_stop) do
       {:fail_closed, answer} ->
@@ -367,7 +368,7 @@ defmodule ReactiveProxy.Pipelines.TestRun do
         forwarded = %{
           method: request.method,
           url: forwarded_url(request),
-          headers: request.headers,
+          headers: headers,
           body: body
         }
 
@@ -442,12 +443,25 @@ defmodule ReactiveProxy.Pipelines.TestRun do
                 do: put_header(head.headers, "content-type", result.content_type),
                 else: head.headers
 
-            %{status: head.status, headers: headers, body: read_body(result.body)}
+            body = read_body(result.body)
+            %{status: head.status, headers: reframed(headers, body), body: body}
 
           {_kind, answer} ->
             plain_answer(answer)
         end
     end
+  end
+
+  # A body a step rewrote goes on framed by its own length, as the codecs
+  # re-frame it: the upstream's (or the client's) `content-length` and
+  # `transfer-encoding` no longer describe it.
+  defp reframed(headers, body) do
+    headers
+    |> Enum.reject(fn {name, _value} ->
+      String.downcase(to_string(name)) in ["content-length", "transfer-encoding"]
+    end)
+    |> Map.new()
+    |> Map.put("content-length", Integer.to_string(byte_size(body)))
   end
 
   # One body phase as the codecs run it: not at all when no step runs in
@@ -700,11 +714,14 @@ defmodule ReactiveProxy.Pipelines.TestRun do
     end
   end
 
+  # Unstamped before it is compared: a saved expectation holds the
+  # reference as the setting writes it, `{{secret.NAME}}`, never this run's
+  # token.
   defp observed(run) do
     stop = Map.get(run, :stop)
     applied = Map.get(run, :applied) || []
 
-    %{
+    WireSecrets.unstamp_term(%{
       upstream_request: Map.get(run, :forwarded),
       response: Map.get(run, :response),
       answered_by: answered_by(stop, applied, Map.get(run, :forwarded)),
@@ -713,7 +730,7 @@ defmodule ReactiveProxy.Pipelines.TestRun do
       store_writes_cut: Map.get(run, :store_writes_cut, []),
       calls: calls(applied),
       steps: Enum.flat_map(applied, &(Map.get(&1, :step_outcomes) || []))
-    }
+    })
   end
 
   defp answered_by(%{status: :respond} = stop, applied, _forwarded) do

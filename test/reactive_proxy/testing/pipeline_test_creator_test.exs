@@ -96,6 +96,7 @@ defmodule ReactiveProxy.Testing.PipelineTestCreatorTest do
     assert test.pipeline_id == ctx.endpoint.id
     assert test.capture_test_id == "cap-1"
     refute Map.has_key?(test.input["headers"], "reactive-proxy-test-create")
+    refute Map.has_key?(test.input["headers"], "reactive-proxy-test-id")
 
     again = exchange(ctx)
 

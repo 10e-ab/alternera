@@ -11,6 +11,8 @@ defmodule ReactiveProxy.Testing.Assertions.RequestUrlAssertion do
 
   @behaviour ReactiveProxy.Testing.Assertions.Assertion
 
+  alias ReactiveProxy.RegexCache
+
   @impl true
   def evaluate(config, request, _response) do
     case Map.get(request || %{}, :url) do
@@ -29,7 +31,11 @@ defmodule ReactiveProxy.Testing.Assertions.RequestUrlAssertion do
   defp check("matches_regex", url, expected) when is_binary(expected) do
     case Regex.compile(expected) do
       {:ok, regex} ->
-        verdict(Regex.match?(regex, url), url, "the URL #{url} does not match #{expected}")
+        verdict(
+          RegexCache.match_compiled?(regex, url),
+          url,
+          "the URL #{url} does not match #{expected}"
+        )
 
       {:error, _reason} ->
         {:error, "#{inspect(expected)} is not a valid regular expression"}

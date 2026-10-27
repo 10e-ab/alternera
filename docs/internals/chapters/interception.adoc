@@ -2332,7 +2332,9 @@ than calling.
   over the applied pipelines.
 
 The body phases are held, refused or left unheld as `BodyRewrite` decides
-(`hold_cap/3`, `unheld/5`, `refused/5`).
+(`hold_cap/3`, `unheld/5`, `refused/5`). A body a step rewrote goes on
+with its own `content-length` and no `transfer-encoding`, as the codecs
+re-frame it (`reframed/2`).
 
 *The result* (`contracts/run-result.md` in the spec) observes:
 
@@ -2365,7 +2367,11 @@ tree. The request sent upstream is the evaluator's `request`, so the
 answer is the `response`. Two types read the run's own observations:
 `answered_by` and `store_writes`. `snapshot/1` builds the tree that holds
 exactly for a run. Ignored body paths go in as `global_ignore_fields`.
-Everything the result holds is unstamped, so secrets stay references.
+A failed body assertion carries `paths`, the JSON paths on which the two
+bodies disagree, the ignored ones left out (`IgnoreFields.suggest/2`).
+The observations are unstamped before they are compared, and so is
+everything the result holds: a secret a step set compares as the
+reference the test saved, never as the run's stamped value.
 `Runner` logs a test run's step failures at debug, whatever the
 pipeline's `failure_log_level`, and its step-error telemetry carries
 `test_run: true`.

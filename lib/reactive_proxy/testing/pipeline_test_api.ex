@@ -369,15 +369,28 @@ defmodule ReactiveProxy.Testing.PipelineTestApi do
     }
   end
 
-  defp shown_failure(failure, masked?) do
+  # A reason quotes both values ("expected '36', got '50'"), so a masked
+  # viewer gets the note the Tests panel shows in its place, and no body
+  # paths either.
+  defp shown_failure(failure, true = _masked?) do
+    %{
+      type: to_string(Map.get(failure, :type) || Map.get(failure, "type")),
+      reason: "The values are recorded traffic, masked for you.",
+      expected: DataMasker.mask_value(),
+      actual: DataMasker.mask_value()
+    }
+  end
+
+  defp shown_failure(failure, false = _masked?) do
     get = fn key -> Map.get(failure, key) || Map.get(failure, to_string(key)) end
 
     %{
       type: to_string(get.(:type)),
       reason: get.(:reason),
-      expected: if(masked?, do: DataMasker.mask_value(), else: plain(get.(:expected))),
-      actual: if(masked?, do: DataMasker.mask_value(), else: plain(get.(:actual)))
+      expected: plain(get.(:expected)),
+      actual: plain(get.(:actual))
     }
+    |> then(&if(paths = get.(:paths), do: Map.put(&1, :paths, paths), else: &1))
   end
 
   # -- the review (FR-068) -------------------------------------------------

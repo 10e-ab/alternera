@@ -19,10 +19,13 @@ defmodule ReactiveProxy.Pipelines.TestRun.Compare do
   """
 
   alias ReactiveProxy.Testing.Assertions.Evaluator
+  alias ReactiveProxy.Testing.Assertions.IgnoreFields
 
   @doc """
   `{:passed, results}` or `{:failed, results, failed}`, where `failed`
-  lists each failing assertion: `%{id, type, expected, actual, reason}`.
+  lists each failing assertion: `%{id, type, expected, actual, reason}`,
+  and a body's with `paths`, the JSON paths on which the two bodies
+  disagree (`IgnoreFields.suggest/2`; `[]` when either is not JSON).
   `ignore` is a list of body path patterns (`IgnoreFields.apply_global/2`).
   """
   @spec compare(map(), map(), [map() | String.t()] | nil) ::
@@ -35,7 +38,7 @@ defmodule ReactiveProxy.Pipelines.TestRun.Compare do
 
     case status do
       :success -> {:passed, results}
-      :failure -> {:failed, results, failed(results)}
+      :failure -> {:failed, results, failed(results, IgnoreFields.paths(ignore))}
     end
   end
 
@@ -75,7 +78,7 @@ defmodule ReactiveProxy.Pipelines.TestRun.Compare do
     _malformed -> %{}
   end
 
-  defp failed(%{} = group) do
+  defp failed(%{} = group, ignored) do
     own =
       for %{passed: false, type: :assertion} = assertion <- Map.get(group, :assertions, []) do
         %{
@@ -85,10 +88,38 @@ defmodule ReactiveProxy.Pipelines.TestRun.Compare do
           actual: Map.get(assertion, :actual),
           reason: Map.get(assertion, :reason)
         }
+        |> with_paths(ignored)
       end
 
-    own ++ Enum.flat_map(Map.get(group, :groups, []), &failed/1)
+    own ++ Enum.flat_map(Map.get(group, :groups, []), &failed(&1, ignored))
   end
+
+  # Where two bodies disagree, without the paths the tenant ignores: the
+  # comparison dropped those already.
+  defp with_paths(%{type: type} = failure, ignored)
+       when type in ["request_body", "response_body"] do
+    ignore = Enum.join(ignored, ",")
+
+    paths =
+      case {decoded(failure.expected), decoded(failure.actual)} do
+        {{:ok, expected}, {:ok, actual}} ->
+          IgnoreFields.suggest(
+            IgnoreFields.strip(expected, ignore),
+            IgnoreFields.strip(actual, ignore)
+          )
+
+        _not_json ->
+          []
+      end
+
+    Map.put(failure, :paths, paths)
+  end
+
+  defp with_paths(failure, _ignored), do: failure
+
+  defp decoded(body) when is_binary(body), do: Jason.decode(body)
+  defp decoded(body) when is_map(body) or is_list(body), do: {:ok, body}
+  defp decoded(_body), do: :error
 
   @doc """
   The expectations that hold exactly for `observed`: which pipeline

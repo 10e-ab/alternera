@@ -1531,6 +1531,9 @@ defmodule ReactiveProxyWeb.PipelinesLive.TestsPanel do
             {if @masked,
               do: "The values are recorded traffic, masked for you.",
               else: failure[:reason] && to_string(failure[:reason])}
+            <span :if={not @masked and failure[:paths] not in [nil, []]} class="block">
+              Differs at <span class="font-mono">{Enum.join(failure[:paths], ", ")}</span>
+            </span>
           </td>
         </tr>
       </tbody>

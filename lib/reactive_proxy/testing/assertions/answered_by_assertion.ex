@@ -25,7 +25,8 @@ defmodule ReactiveProxy.Testing.Assertions.AnsweredByAssertion do
              "#{shown(by)}, expected #{expected_kind} by #{Map.get(config, "pipeline_name") || expected_id}"}
 
       _none ->
-        {:error, "no pipeline answered or forwarded the request"}
+        {:error,
+         "no pipeline answered or forwarded the request, expected #{expected_kind} by #{Map.get(config, "pipeline_name") || expected_id}"}
     end
   end
 

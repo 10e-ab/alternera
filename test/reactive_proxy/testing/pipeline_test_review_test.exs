@@ -7,6 +7,8 @@ defmodule ReactiveProxy.Testing.PipelineTestReviewTest do
   reviewer read, broadcast as `"pipeline_failure:<id>"`, and followed by a
   stored run of the owner's tests.
   """
+  # async: false — a tenant-wide ignore is read through SettingsCache, which
+  # its own process refills and which cannot see a sandboxed transaction.
   use ReactiveProxy.DataCase, async: false
 
   import ReactiveProxy.TestHelpers

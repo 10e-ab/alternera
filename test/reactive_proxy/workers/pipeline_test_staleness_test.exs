@@ -8,7 +8,7 @@ defmodule ReactiveProxy.Workers.PipelineTestStalenessTest do
   reruns the owner's tests; **Ignore this field** writes the pipeline
   test's rule and sweeps the candidate.
   """
-  use ReactiveProxy.DataCase, async: false
+  use ReactiveProxy.DataCase, async: true
 
   import ReactiveProxy.TestHelpers
 

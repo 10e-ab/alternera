@@ -5037,7 +5037,8 @@ same proxy-user opt-in and tenant switches apply, and so do the
 
 The test is saved as **Save as pipeline test** saves one, with the
 innermost pipeline that applied as its owner, the test id as its capture
-id and any other `REACTIVE-PROXY-*` header as a label. Only the request
+id (not as a header of its input) and any other `REACTIVE-PROXY-*` header
+as a label. Only the request
 that enters the pipelines needs the header: the calls its Request steps
 make become the test's stubs. A request no pipeline applied to saves
 nothing, and one that already has a test with the same owner, capture id
@@ -5069,6 +5070,7 @@ Each test shows its outcome in words:
 - **Passed**: every expectation held.
 - **Failed**: at least one did not. A table lists each one that failed,
   with what the test expected, what the run produced and why they differ.
+  For a JSON body it also names the paths at which the two differ.
 - **Stopped matching**: the request no longer matches the pipeline, so it
   never ran. The panel names the condition that does not hold, or the
   host pattern.

@@ -376,6 +376,33 @@ defmodule ReactiveProxy.Pipelines.TestRunTest do
     refute shown =~ "s3cr3t-value"
     refute shown =~ ~r/\{\{secret\.E067_KEY\.[A-Za-z0-9_-]+\}\}/
     assert result.observed.upstream_request.headers["X-Api-Key"] =~ "{{secret.E067_KEY}}"
+
+    # The run compares the reference too, not the value stamped with the
+    # run's own token: a test saved with the header passes again.
+    assert snapshot_then_run(test_case(), [endpoint], [endpoint], t).outcome == :passed
+  end
+
+  test "a body a step rewrote goes on with its own length, as the codecs re-frame it",
+       %{tenant: t} do
+    body = ~s({"partNo": "100000001D", "stock": 3})
+
+    stub =
+      upstream(body)
+      |> Map.update!(:response_headers, &Map.put(&1, "content-length", "#{byte_size(body)}"))
+
+    rename = %{
+      "id" => "rename",
+      "plugin" => "transform",
+      "settings" => %{
+        "actions" => [%{"action" => "json_rename", "field" => "partNo", "to" => "PartNo"}]
+      }
+    }
+
+    result = run(test_case(%{upstream: stub}), [pipeline("endpoint", %{after: [rename]})], t)
+    response = result.observed.response
+
+    assert response.body =~ "PartNo"
+    assert response.headers["content-length"] == "#{byte_size(response.body)}"
   end
 
   test "a Call step runs the callee the test was given, not a saved one", %{tenant: t} do

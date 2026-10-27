@@ -5,7 +5,7 @@ defmodule ReactiveProxy.Mcp.PipelineTestsToolsTest do
   as the routes do: masked by the caller's scope, a run stored as the
   API's, a draft run not stored, writes refused below a test writer.
   """
-  use ReactiveProxy.DataCase, async: false
+  use ReactiveProxy.DataCase, async: true
 
   alias ReactiveProxy.Licensing
   alias ReactiveProxy.ListFixtures
