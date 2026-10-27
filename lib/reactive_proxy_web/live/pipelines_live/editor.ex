@@ -647,6 +647,10 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   def update(%{tests_updates_changed: true}, socket),
     do: {:ok, TestsPanel.reload_updates(socket)}
 
+  # A test of this pipeline was saved elsewhere (the pipeline test editor's
+  # Workbench tab): the Tests panel lists them again.
+  def update(%{tests_changed: true}, socket), do: {:ok, TestsPanel.reload(socket)}
+
   # A step editor's change (`notify_step_settings_changed/2`). A key the
   # tree no longer has (the step was removed in between) changes nothing.
   def update(%{step_settings_changed: {key, settings}}, socket) do
@@ -3757,6 +3761,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
           updates={@tests_updates}
           staleness_licensed={ReactiveProxy.Licensing.feature_enabled?(:test_staleness)}
           staleness_checking={@tests_staleness_checking}
+          workbench={ReactiveProxyWeb.Workbench.enabled?()}
+          pipeline_id={@pipeline.id}
           target={@myself}
         />
 

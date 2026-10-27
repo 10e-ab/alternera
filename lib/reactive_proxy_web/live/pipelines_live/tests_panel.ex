@@ -67,6 +67,13 @@ defmodule ReactiveProxyWeb.PipelinesLive.TestsPanel do
   `reload_updates/1` (through the editor) when a check or a verdict
   anywhere changes them.
 
+  With the Workbench on, for a member who may write tests, a test's pencil
+  opens it in the pipeline test editor (`Workbench.PipelineTestEditorItem`,
+  `"pipeline-test:<id>"`) and **New test** in the heading opens a new test
+  of this pipeline there (`"pipeline-test:new?pipeline=<id>"`); New test
+  is left out for a member who sees recorded values masked. Both are
+  `data-workbench-open` buttons the Workbench's hook catches.
+
   The editor delegates `events/0` here (`handle_event/3`) and the
   `:tests` async result (`handle_async/3`). The panel's events are let
   through in a read-only editor: running reads only, and saving, accepting
@@ -554,6 +561,15 @@ defmodule ReactiveProxyWeb.PipelinesLive.TestsPanel do
   defp find(socket, id),
     do: Enum.find(socket.assigns.tests_list || [], &(to_string(&1.id) == id))
 
+  @doc """
+  The pipeline's tests changed elsewhere (saved in the pipeline test
+  editor): an open panel reads them again, a closed one on opening.
+  """
+  def reload(socket) do
+    socket = assign(socket, :tests_list, nil)
+    if socket.assigns[:show_tests], do: load(socket), else: socket
+  end
+
   # The pipeline's tests, read once until something changes them.
   defp load(%{assigns: %{tests_list: list}} = socket) when is_list(list), do: socket
 
@@ -1013,6 +1029,12 @@ defmodule ReactiveProxyWeb.PipelinesLive.TestsPanel do
     doc: "`test_staleness`: Check staleness is offered"
 
   attr :staleness_checking, :any, default: nil, doc: "the test whose staleness check runs"
+
+  attr :workbench, :boolean,
+    default: false,
+    doc: "the Workbench is on: a test's pencil and New test open the test editor there"
+
+  attr :pipeline_id, :any, default: nil, doc: "the pipeline's id, which New test opens with"
   attr :target, :any, required: true
   attr :dom_prefix, :string, default: "", doc: "put before every DOM id here"
 
@@ -1091,6 +1113,19 @@ defmodule ReactiveProxyWeb.PipelinesLive.TestsPanel do
               class={["w-3.5 h-3.5 mr-1", @saving && "animate-spin"]}
             /> Run and save
           </button>
+          <%!-- `data-workbench-open`: the Workbench's hook opens the
+                pipeline test editor as a tab (`Workbench.PipelineTestEditorItem`).
+                A viewer who sees recorded values masked edits nothing. --%>
+          <button
+            :if={@workbench and @can_write and not @masked and @pipeline_id != nil}
+            type="button"
+            id={@dom_prefix <> "pipeline-tests-new"}
+            data-workbench-open={"pipeline-test:new?" <> URI.encode_query(%{"pipeline" => @pipeline_id})}
+            title="Write a test of this pipeline by hand"
+            class="rp-btn rp-btn-outline rp-btn-xs"
+          >
+            <.icon name="hero-plus" class="w-3.5 h-3.5 mr-1" /> New test
+          </button>
           <button
             type="button"
             id={@dom_prefix <> "pipeline-tests-run-all"}
@@ -1162,6 +1197,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.TestsPanel do
           can_check={@can_write and @staleness_licensed}
           checking={@staleness_checking == test.id}
           checking_any={@staleness_checking != nil}
+          workbench={@workbench}
           target={@target}
         />
       </ul>
@@ -1253,6 +1289,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.TestsPanel do
   attr :can_check, :boolean, default: false
   attr :checking, :boolean, default: false
   attr :checking_any, :boolean, default: false
+  attr :workbench, :boolean, default: false
   attr :target, :any, required: true
 
   defp test_row(assigns) do
@@ -1349,6 +1386,17 @@ defmodule ReactiveProxyWeb.PipelinesLive.TestsPanel do
             class="rp-btn rp-btn-warning rp-btn-xs"
           >
             Accept new result
+          </button>
+          <button
+            :if={@workbench and @can_write}
+            type="button"
+            id={"#{@dom_id}-edit"}
+            data-workbench-open={"pipeline-test:#{@test.id}"}
+            title="Edit the test"
+            aria-label="Edit the test"
+            class="rp-icon-btn"
+          >
+            <.icon name="hero-pencil-square" class="w-4 h-4" />
           </button>
           <button
             :if={@can_write}
@@ -1503,11 +1551,21 @@ defmodule ReactiveProxyWeb.PipelinesLive.TestsPanel do
     Calendar.strftime(local, "%Y-%m-%d %H:%M:%S")
   end
 
+  @doc """
+  What a run's result says beyond its pill: a failure's table of the
+  expectations that did not hold (type, expected, actual, why), the
+  sentence `describe/1` gives for any other outcome but a pass. The values
+  are recorded traffic, shown as the mask token when `masked`. The
+  pipeline test editor (`Workbench.PipelineTestEditorItem`) adds a cell of
+  its own to each failing row (`failure_actions`, given the failure).
+  """
   attr :dom_id, :string, required: true
   attr :result, :map, required: true
   attr :masked, :boolean, default: true
 
-  defp result_detail(%{result: %{outcome: :failed}} = assigns) do
+  slot :failure_actions, doc: "a last cell per failing row, given the failure (`:let`)"
+
+  def result_detail(%{result: %{outcome: :failed}} = assigns) do
     ~H"""
     <table id={"#{@dom_id}-failures"} class="rp-table rp-table-compact text-xs mt-2">
       <thead>
@@ -1516,10 +1574,14 @@ defmodule ReactiveProxyWeb.PipelinesLive.TestsPanel do
           <th>Expected</th>
           <th>Actual</th>
           <th>Why</th>
+          <th :if={@failure_actions != []}><span class="sr-only">Actions</span></th>
         </tr>
       </thead>
       <tbody>
-        <tr :for={failure <- List.wrap(@result.detail[:failed])}>
+        <tr
+          :for={{failure, index} <- Enum.with_index(List.wrap(@result.detail[:failed]))}
+          id={"#{@dom_id}-failure-#{index}"}
+        >
           <td>{humanize(failure[:type])}</td>
           <td class="font-mono break-all">
             {if @masked, do: DataMasker.mask_value(), else: shown(failure[:expected])}
@@ -1535,15 +1597,18 @@ defmodule ReactiveProxyWeb.PipelinesLive.TestsPanel do
               Differs at <span class="font-mono">{Enum.join(failure[:paths], ", ")}</span>
             </span>
           </td>
+          <td :if={@failure_actions != []}>
+            {render_slot(@failure_actions, failure)}
+          </td>
         </tr>
       </tbody>
     </table>
     """
   end
 
-  defp result_detail(%{result: %{outcome: :passed}} = assigns), do: ~H""
+  def result_detail(%{result: %{outcome: :passed}} = assigns), do: ~H""
 
-  defp result_detail(assigns) do
+  def result_detail(assigns) do
     ~H"""
     <p id={"#{@dom_id}-detail"} class="mt-2 text-xs text-gray-700 dark:text-gray-300">
       {describe(@result)}

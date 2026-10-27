@@ -34,6 +34,7 @@ defmodule ReactiveProxy.Testing.PipelineTest do
     extensions: [AshPaperTrail.Resource, AshJsonApi.Resource]
 
   alias ReactiveProxy.Testing.PipelineTestApi
+  alias ReactiveProxy.Testing.PipelineTestFromExchange
 
   @editable [
     :name,
@@ -278,6 +279,22 @@ defmodule ReactiveProxy.Testing.PipelineTest do
       end
 
       validate ReactiveProxy.Testing.Validations.ExpectedUpdatedAt
+
+      # Capture finds a test by its input (`PipelineTestCreator`): an edited
+      # input is found by its new digest.
+      change fn changeset, _context ->
+        case Ash.Changeset.fetch_change(changeset, :input) do
+          {:ok, %{} = input} ->
+            Ash.Changeset.force_change_attribute(
+              changeset,
+              :input_digest,
+              PipelineTestFromExchange.digest(input)
+            )
+
+          _unchanged ->
+            changeset
+        end
+      end
 
       change {ReactiveProxy.Editing.RecheckUpdatedAt,
               validation: ReactiveProxy.Testing.Validations.ExpectedUpdatedAt}

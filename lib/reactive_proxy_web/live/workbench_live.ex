@@ -116,6 +116,7 @@ defmodule ReactiveProxyWeb.WorkbenchLive do
   alias ReactiveProxyWeb.Workbench
   alias ReactiveProxyWeb.Workbench.Item
   alias ReactiveProxyWeb.Workbench.PipelineEditorItem
+  alias ReactiveProxyWeb.Workbench.PipelineTestEditorItem
   alias ReactiveProxyWeb.Workbench.Tabs
 
   # The pause after a draft or tab change before the callers' previews
@@ -123,6 +124,11 @@ defmodule ReactiveProxyWeb.WorkbenchLive do
   # debounce before the change arrives (500 ms in a code editor), so a
   # caller's preview follows about a second after the last key.
   @called_drafts_ms 500
+
+  # The item types the pause settles drafts for: the pipeline tabs' called
+  # drafts, and the pipeline test tabs' owner drafts
+  # (`PipelineTestEditorItem.sync_owner_drafts/2`).
+  @draft_types [PipelineEditorItem, PipelineTestEditorItem]
 
   on_mount {ReactiveProxyWeb.LiveSessionAuth, :default}
   on_mount {__MODULE__, :user}
@@ -798,9 +804,11 @@ defmodule ReactiveProxyWeb.WorkbenchLive do
   def handle_info(:workbench_called_drafts, socket) do
     tabs = socket.assigns.tabs
 
+    drawn = Tabs.drawn(tabs)
+
     tabs =
-      tabs.tabs
-      |> PipelineEditorItem.sync_called_drafts(Tabs.drawn(tabs))
+      PipelineEditorItem.sync_called_drafts(tabs.tabs, drawn)
+      |> Kernel.++(PipelineTestEditorItem.sync_owner_drafts(tabs.tabs, drawn))
       |> Enum.reduce(tabs, fn {key, state}, tabs -> Tabs.put_state(tabs, key, state) end)
 
     {:noreply, socket |> assign(:called_drafts_timer, nil) |> assign(:tabs, tabs)}
@@ -855,7 +863,7 @@ defmodule ReactiveProxyWeb.WorkbenchLive do
   # so typing in the called pipeline re-runs them once it pauses rather
   # than on every key. Nothing to settle without a pipeline tab.
   defp schedule_called_drafts(socket) do
-    if Enum.any?(socket.assigns.tabs.tabs, &(&1.type == PipelineEditorItem)) do
+    if Enum.any?(socket.assigns.tabs.tabs, &(&1.type in @draft_types)) do
       if socket.assigns.called_drafts_timer,
         do: Process.cancel_timer(socket.assigns.called_drafts_timer)
 

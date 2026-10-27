@@ -5104,6 +5104,55 @@ has no result to accept. Tenant admins and test admins can accept a result and
 delete a test (the trash button); every member who can open the editor
 can run them.
 
+### Editing and writing tests
+
+With the [Workbench](getting-started.md#the-workbench) on, a test's
+fields can be edited, and a test written by hand, in a Workbench tab of
+their own. In the **Tests** panel, the pencil on a test's row opens it,
+and **New test** beside **Run all** opens a new test of the pipeline: a
+GET of the pipeline's host, an upstream answer of 200 and an answer for
+each call its Request steps make. Both are offered to tenant admins and
+test admins.
+
+The tab's heading holds the test's name, the pipeline it belongs to
+(which opens that pipeline's editor as a tab), the **Enabled** switch
+and the labels, each a chip with its × and **+ label** to add one. The
+tabs below hold the rest of the test:
+
+- **Request**: the method, URL, headers and body the test sends.
+- **Answers**: the upstream's answer and each call's: status, headers and
+  body. A call answer names its step, which call of that step it answers,
+  and the method and URL the step calls. **+ Add call answer** adds one
+  for a Request step of the pipeline, as its next call; an answer
+  recorded as binary or into a file is kept as recorded and cannot be
+  edited here.
+- **Store seed**: the store entries the run starts with: the store, the
+  key, the value as JSON, how long ago it was written and its TTL.
+- **Expectations**: the assertions, as the Tests page's editor builds
+  them.
+- **Ignore**: the header names and the JSON body paths every comparison
+  leaves out.
+
+**Run** runs the test as it stands in the tab, unsaved, against the
+saved pipelines; when the pipeline's own editor is open beside it in the
+Workbench with unsaved changes, against that draft instead. The **Last
+run** panel says which, gives the outcome in words with how many
+assertions held, and lists each one that failed with what was expected
+and what came. On a failing header, **Ignore this header** adds it to the
+**Ignore** tab; on a failing JSON body, **Ignore** adds the path at which
+the two differ. **Take result as expectations** makes what the last run
+did the test's expectations.
+
+**Save** stores the test. A test needs expectations to be saved: run it,
+then take its result. When someone else saved the test after the tab
+read it, Save is refused, and the tab keeps your changes. **Discard**
+goes back to the test as it was read, and closing a tab with unsaved
+changes asks first.
+
+A member who may not change tests, or who sees recorded values masked,
+sees the test read-only, its recorded values masked, without **Run** or
+**Save**. Changes in the tab are not kept across a reload of the page.
+
 ### Reviewing failures
 
 **Review failures** walks the failing tests one by one, as the Tests
