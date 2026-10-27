@@ -316,6 +316,14 @@ defmodule ReactiveProxyWeb.PipelinesLive.FlowState do
         {:ok, _rev} ->
           {:ok, :draft}
 
+        {:error, :gone} ->
+          Logger.warning(
+            "Pipeline flow: step #{step_id} not put in the draft of #{state.pipeline.id}: " <>
+              "it is no longer there"
+          )
+
+          {:error, "This step is no longer in your draft: someone removed it in the editor."}
+
         {:error, :gone, reason} ->
           Logger.warning(
             "Pipeline flow: the draft of #{state.pipeline.id} is gone: #{inspect(reason)}"

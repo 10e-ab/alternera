@@ -1400,7 +1400,9 @@ defmodule ReactiveProxy.Editing.Session do
         Enum.each(state.observers, fn {_ref, pid} -> send(pid, {:editing_observed, state.key}) end)
   end
 
-  # What changes the draft an observer draws, or who has it open.
+  # What changes the draft an observer draws, or who has it open. A new
+  # broadcast that changes either belongs here too, or the flow view
+  # (`PipelinesLive.FlowState`) keeps drawing the draft as it was.
   defp observed?({:ops, _rev, _ops}), do: true
   defp observed?({tag, _detail}) when tag in [:resync, :committed, :presence], do: true
   defp observed?(:discarded), do: true

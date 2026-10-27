@@ -252,6 +252,31 @@ defmodule ReactiveProxyWeb.PipelinesLive.FlowStepEditorTest do
     assert has_element?(view, "#{@editor} [id$='-type'][value='from-the-flow']")
   end
 
+  test "a step removed from the draft while it is edited says so on Save", %{
+    conn: conn,
+    user: user,
+    pipeline: pipeline,
+    key: key
+  } do
+    {:ok, session} = Sessions.open(key, idle_ms: 60_000)
+    {:ok, client_id, _snapshot} = Session.join(session, user)
+
+    view = open_deny(conn, pipeline)
+    view |> element("#pipeline-flow-details-edit-inline") |> render_click()
+    type(view, "denied")
+
+    # Removed in the editor before the flow draws the change.
+    wait = Application.get_env(:reactive_proxy, :flow_follow_draft_ms)
+    Application.put_env(:reactive_proxy, :flow_follow_draft_ms, 60_000)
+    on_exit(fn -> Application.put_env(:reactive_proxy, :flow_follow_draft_ms, wait) end)
+
+    {:ok, _rev} = Session.apply(session, client_id, %{"type" => "remove_node", "id" => "deny"})
+    _ = :sys.get_state(view.pid)
+    view |> element("#{@editor}-save") |> render_click()
+
+    assert has_element?(view, "#{@editor}-message", "no longer in your draft")
+  end
+
   test "a step editor open on a path another step takes in the draft is closed", %{
     conn: conn,
     user: user,
