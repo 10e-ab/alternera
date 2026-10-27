@@ -248,6 +248,15 @@ defmodule ReactiveProxyWeb.PipelinesLive.FlowStepEditor do
     {:noreply, reset(socket, socket.assigns.step, nil)}
   end
 
+  def handle_event("save", _params, %{assigns: %{can_write?: false}} = socket) do
+    Logger.warning(
+      "PipelinesLive.FlowStepEditor: save of step #{socket.assigns.node.path} refused: " <>
+        "the user may not write pipelines"
+    )
+
+    {:noreply, assign(socket, :message, {:error, "You may not edit pipelines in this tenant."})}
+  end
+
   def handle_event("save", _params, %{assigns: %{typed: nil}} = socket) do
     {:noreply, reset(socket, socket.assigns.step, {:info, "Nothing changed."})}
   end

@@ -312,9 +312,16 @@ defmodule ReactiveProxyWeb.PipelinesLive.FlowState do
         "settings" => stored_settings(node.plugin, settings)
       }
 
-      case Session.apply(draft.session, draft.client_id, op) do
+      case apply_to_draft(draft, op) do
         {:ok, _rev} ->
           {:ok, :draft}
+
+        {:error, :gone, reason} ->
+          Logger.warning(
+            "Pipeline flow: the draft of #{state.pipeline.id} is gone: #{inspect(reason)}"
+          )
+
+          {:error, "The editor's draft closed. Open the flow again to save the step."}
 
         {:error, reason} ->
           Logger.warning(
@@ -327,17 +334,17 @@ defmodule ReactiveProxyWeb.PipelinesLive.FlowState do
     else
       write_step(state, node.pipeline_id, node.path, settings, node.plugin, user)
     end
-  catch
-    :exit, reason ->
-      Logger.warning(
-        "Pipeline flow: the draft of #{state.pipeline.id} is gone: #{inspect(reason)}"
-      )
-
-      {:error, "The editor's draft closed. Open the flow again to save the step."}
   end
 
   def save_step(state, node, settings, user),
     do: write_step(state, node.pipeline_id, node.path, settings, node.plugin, user)
+
+  # The draft's editing session may have stopped since the flow read it.
+  defp apply_to_draft(draft, op) do
+    Session.apply(draft.session, draft.client_id, op)
+  catch
+    :exit, reason -> {:error, :gone, reason}
+  end
 
   defp write_step(state, pipeline_id, path, settings, plugin_id, user) do
     {_scope, local} =
