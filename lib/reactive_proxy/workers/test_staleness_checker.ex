@@ -380,7 +380,8 @@ defmodule ReactiveProxy.Workers.TestStalenessChecker do
   end
 
   # The scheduled scan's stubs (`advanced_staleness`, as for mocks): those of
-  # enabled pipeline tests not checked within the check interval.
+  # enabled pipeline tests not checked within the check interval. Listed by
+  # id, then loaded and checked in batches, as the mocks are.
   defp check_tenant_stubs(tenant, settings) do
     cutoff_time = DateTime.utc_now() |> DateTime.add(-settings.check_interval_hours, :hour)
 
@@ -390,6 +391,33 @@ defmodule ReactiveProxy.Workers.TestStalenessChecker do
         is_nil(last_staleness_check_at) or last_staleness_check_at < ^cutoff_time
       )
       |> Ash.Query.filter(pipeline_test.enabled == true)
+      |> Ash.Query.select([:id])
+
+    case Ash.read(query, tenant: tenant.id, actor: ReactiveProxy.SystemActor.new()) do
+      {:ok, stubs} ->
+        stubs
+        |> Enum.map(& &1.id)
+        |> Enum.chunk_every(@batch_size)
+        |> Enum.map(&check_stub_batch(&1, tenant))
+        |> Enum.reduce(
+          %{stubs_checked: 0, candidates_created: 0, hidden_by_dismissal: 0, errors: 0},
+          &Map.merge(&2, &1, fn _key, a, b -> a + b end)
+        )
+
+      {:error, error} ->
+        Logger.error(
+          "Failed to query pipeline test stubs for staleness check for tenant #{tenant.id}: " <>
+            "#{inspect(error)}"
+        )
+
+        %{stubs_checked: 0, candidates_created: 0, hidden_by_dismissal: 0, errors: 1}
+    end
+  end
+
+  defp check_stub_batch(ids, tenant) do
+    query =
+      PipelineTestStub
+      |> Ash.Query.filter(id in ^ids)
       |> Ash.Query.load(:pipeline_test)
 
     case Ash.read(query, tenant: tenant.id, actor: ReactiveProxy.SystemActor.new()) do
@@ -401,11 +429,10 @@ defmodule ReactiveProxy.Workers.TestStalenessChecker do
 
       {:error, error} ->
         Logger.error(
-          "Failed to query pipeline test stubs for staleness check for tenant #{tenant.id}: " <>
-            "#{inspect(error)}"
+          "Failed to load a staleness batch of #{length(ids)} stubs: #{inspect(error)}"
         )
 
-        %{stubs_checked: 0, candidates_created: 0, hidden_by_dismissal: 0, errors: 1}
+        %{stubs_checked: 0, candidates_created: 0, hidden_by_dismissal: 0, errors: length(ids)}
     end
   end
 

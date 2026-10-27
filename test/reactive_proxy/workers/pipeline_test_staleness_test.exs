@@ -162,6 +162,16 @@ defmodule ReactiveProxy.Workers.PipelineTestStalenessTest do
     refute stub(ctx).update_available
   end
 
+  test "the tenant scan checks the stubs that are due", ctx do
+    exchange(ctx.tenant, ctx.pipeline, ~s({"partNo":"1","stock":7}), -60)
+
+    assert {:ok, %{stubs_checked: 1, candidates_created: created}} =
+             TestStalenessChecker.perform(%Oban.Job{args: %{"tenant_id" => ctx.tenant.id}})
+
+    assert created >= 1
+    assert [_ | _] = candidates(ctx)
+  end
+
   test "a mock's candidate is not a stub's", ctx do
     assert {:error, _} = Review.update_stub_answer(Ecto.UUID.generate(), opts(ctx))
   end
