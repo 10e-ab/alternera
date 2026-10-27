@@ -70,25 +70,29 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.Sections do
   @section_styles %{
     "before" => %{
       rail: "border-sky-400 dark:border-sky-600",
-      head: "bg-sky-50 dark:bg-gray-800 border-sky-200 dark:border-sky-900",
+      head:
+        "bg-sky-50 dark:bg-gray-800 hover:bg-sky-100 dark:hover:bg-gray-700/60 border-sky-200 dark:border-sky-900",
       title: "text-sky-900 dark:text-sky-300",
       dot: "bg-sky-500"
     },
     "implementation" => %{
       rail: "border-violet-400 dark:border-violet-600",
-      head: "bg-violet-50 dark:bg-gray-800 border-violet-200 dark:border-violet-900",
+      head:
+        "bg-violet-50 dark:bg-gray-800 hover:bg-violet-100 dark:hover:bg-gray-700/60 border-violet-200 dark:border-violet-900",
       title: "text-violet-900 dark:text-violet-300",
       dot: "bg-violet-500"
     },
     "after" => %{
       rail: "border-emerald-400 dark:border-emerald-600",
-      head: "bg-emerald-50 dark:bg-gray-800 border-emerald-200 dark:border-emerald-900",
+      head:
+        "bg-emerald-50 dark:bg-gray-800 hover:bg-emerald-100 dark:hover:bg-gray-700/60 border-emerald-200 dark:border-emerald-900",
       title: "text-emerald-900 dark:text-emerald-300",
       dot: "bg-emerald-500"
     },
     "on_error" => %{
       rail: "border-amber-400 dark:border-amber-600",
-      head: "bg-amber-50 dark:bg-gray-800 border-amber-200 dark:border-amber-900",
+      head:
+        "bg-amber-50 dark:bg-gray-800 hover:bg-amber-100 dark:hover:bg-gray-700/60 border-amber-200 dark:border-amber-900",
       title: "text-amber-900 dark:text-amber-300",
       dot: "bg-amber-500"
     }
@@ -320,7 +324,10 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.Sections do
             class={["space-y-2 border-l-4 pl-3", section_style(name, :rail)]}
           >
             <%!-- The whole header line folds the section on a click and
-               darkens on hover; the chevron is the keyboard control, and
+               tints on hover (a background, never a `filter`: a filter
+               makes the header the containing block of the fold menu's
+               `fixed` panel, which then opens off-screen while the pointer
+               is still on the header); the chevron is the keyboard control, and
                the picker opts out (`add_row/1`'s empty command), since
                LiveView hands a click to the closest bound element only. --%>
             <div
@@ -329,7 +336,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.Sections do
               phx-value-name={name}
               phx-target={@myself}
               class={[
-                "sticky top-[5.25rem] xl:top-11 z-[5] has-[.rp-menu-panel:not(.hidden)]:z-30 -ml-3 pl-3 pr-2 py-1.5 border-b flex flex-wrap items-start gap-x-3 gap-y-1.5 cursor-pointer select-none hover:brightness-95 dark:hover:brightness-125",
+                "sticky top-[5.25rem] xl:top-11 z-[5] has-[.rp-menu-panel:not(.hidden)]:z-30 -ml-3 pl-3 pr-2 py-1.5 border-b flex flex-wrap items-start gap-x-3 gap-y-1.5 cursor-pointer select-none",
                 section_style(name, :head)
               ]}
             >
@@ -382,22 +389,35 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.Sections do
               <%!-- The section's picker lives here, in the header that stays
                  in view, so a node can be added however far its list
                  scrolls; nested lists keep theirs at their foot.
-                 Implementation has none while it holds the pivot. --%>
-              <.add_row
-                :if={name not in @ctx.pivot_lists}
-                list_key={name}
-                dom={EditorTree.dom(name)}
-                section={EditorTree.side_of_list(@sections, name)}
-                ctx={@ctx}
-                dom_prefix={@dom_prefix}
-              />
-              <.fold_menu
-                :if={@fold_kinds[name] != []}
-                name={name}
-                kinds={@fold_kinds[name]}
-                myself={@myself}
-                dom_prefix={@dom_prefix}
-              />
+                 Implementation has none while it holds the pivot. The fold
+                 menu sits on its right, never wrapped onto a line of its
+                 own; the "Adding step…" indicator goes on the picker's left
+                 here, so the pair stays flush with the header's edge. --%>
+              <div class="flex items-start gap-2">
+                <.add_row
+                  :if={name not in @ctx.pivot_lists}
+                  list_key={name}
+                  dom={EditorTree.dom(name)}
+                  section={EditorTree.side_of_list(@sections, name)}
+                  ctx={@ctx}
+                  dom_prefix={@dom_prefix}
+                  indicator={:start}
+                />
+                <.fold_menu
+                  :if={@fold_kinds[name] != []}
+                  name={name}
+                  kinds={@fold_kinds[name]}
+                  myself={@myself}
+                  dom_prefix={@dom_prefix}
+                />
+                <%!-- Nothing to fold: the menu's room stays, so every
+                   section's picker lines up with the others'. --%>
+                <span
+                  :if={@fold_kinds[name] == []}
+                  class="w-[26px] shrink-0"
+                  aria-hidden="true"
+                ></span>
+              </div>
             </div>
             <div
               id={"#{@dom_prefix}pipeline-section-#{name}-body"}
@@ -453,7 +473,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.Sections do
         id={"#{@dom_prefix}pipeline-section-#{@name}-fold-menu"}
         palette_scope={"#{section_title(@name)} section"}
         trigger_id={"#{@dom_prefix}pipeline-section-#{@name}-fold-trigger"}
-        trigger_class="rp-icon-btn"
+        trigger_class="rp-btn rp-btn-secondary rp-btn-xs rounded p-1"
         width="w-60"
         fixed
       >
@@ -715,6 +735,13 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.Sections do
   attr :section, :string, required: true
   attr :ctx, :map, required: true
   attr :prompt, :string, default: "Add step..."
+
+  attr :indicator, :atom,
+    default: :end,
+    values: [:end, :start],
+    doc:
+      "the Adding step… indicator after the picker in the row, or laid over the space before it"
+
   attr :dom_prefix, :string, default: "", doc: "put before every DOM id here"
 
   defp add_row(assigns) do
@@ -730,7 +757,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.Sections do
     <div
       id={"#{@dom_prefix}pipeline-add-#{@dom}"}
       phx-click={%JS{}}
-      class="flex flex-wrap items-center gap-2 cursor-default"
+      class="relative flex flex-wrap items-center gap-2 cursor-default"
     >
       <select
         id={"#{@dom_prefix}pipeline-add-step-#{@dom}"}
@@ -782,7 +809,11 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.Sections do
       <span
         id={"#{@dom_prefix}pipeline-add-step-#{@dom}-adding"}
         aria-hidden="true"
-        class="inline-flex items-center text-xs text-gray-500 dark:text-gray-300 opacity-0 transition-opacity duration-0 peer-[.phx-change-loading]:opacity-100 peer-[.phx-change-loading]:delay-200"
+        class={[
+          "inline-flex items-center text-xs text-gray-500 dark:text-gray-300 opacity-0 transition-opacity duration-0 peer-[.phx-change-loading]:opacity-100 peer-[.phx-change-loading]:delay-200",
+          @indicator == :start &&
+            "pointer-events-none absolute right-full top-1/2 mr-2 -translate-y-1/2 whitespace-nowrap"
+        ]}
       >
         <.icon name="hero-arrow-path" class="w-3.5 h-3.5 mr-1 animate-spin" /> Adding step…
       </span>

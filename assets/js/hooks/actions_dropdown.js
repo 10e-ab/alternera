@@ -127,6 +127,16 @@ export default {
 
     this.menu.style.top = `${top}px`;
     this.menu.style.left = `${left}px`;
+
+    // `fixed` is relative to the viewport only while no ancestor has a
+    // transform, filter or similar; under one it is relative to that
+    // ancestor and the menu opens off by its offset. Measure where it
+    // landed and take that offset back out.
+    const placed = this.menu.getBoundingClientRect();
+    if (placed.top !== top || placed.left !== left) {
+      this.menu.style.top = `${2 * top - placed.top}px`;
+      this.menu.style.left = `${2 * left - placed.left}px`;
+    }
   },
 
   isOpen() {
