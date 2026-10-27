@@ -160,6 +160,12 @@ defmodule ReactiveProxy.Testing.PipelineTestReviewTest do
   end
 
   test "Ignore this field on a body path, tenant-wide", ctx do
+    ctx.tenant
+    |> Ash.Changeset.for_update(:update_testing, %{
+      assertion_ignored_field_patterns: [%{"path" => "$.ts", "reason" => "Clock"}]
+    })
+    |> Ash.update!(authorize?: false)
+
     change_stub_body(ctx)
     {test, _result, failed} = failures(ctx)
     field = failed |> Enum.flat_map(&PipelineTests.ignorable(test, &1)) |> hd()
@@ -168,6 +174,7 @@ defmodule ReactiveProxy.Testing.PipelineTestReviewTest do
 
     tenant = Ash.get!(ReactiveProxy.Accounts.Tenant, ctx.tenant.id, authorize?: false)
     assert Enum.any?(tenant.assertion_ignored_field_patterns, &(&1["path"] == "$.stock"))
+    assert %{"path" => "$.ts", "reason" => "Clock"} in tenant.assertion_ignored_field_patterns
     assert stored_outcome(ctx) == :passed
   end
 

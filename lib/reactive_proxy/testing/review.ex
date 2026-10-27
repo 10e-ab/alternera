@@ -1225,13 +1225,15 @@ defmodule ReactiveProxy.Testing.Review do
   end
 
   defp add_tenant_ignore_path(path, opts) do
+    # A read-modify-write without a guard: a settings edit made between the
+    # read and the write is lost. The window is one request long, and the
+    # settings page writes the list the same way.
     with {:ok, tenant} <- Ash.get(Tenant, tenant(opts), ash_opts(opts)),
-         existing =
-           IgnoreFields.paths(tenant.assertion_ignored_field_patterns || []),
+         existing = tenant.assertion_ignored_field_patterns || [],
          merged =
-           Enum.map(
-             Enum.uniq(existing ++ [path]),
-             &%{"path" => &1, "reason" => @reviewed}
+           if(path in IgnoreFields.paths(existing),
+             do: existing,
+             else: existing ++ [%{"path" => path, "reason" => @reviewed}]
            ),
          {:ok, _tenant} <-
            tenant
