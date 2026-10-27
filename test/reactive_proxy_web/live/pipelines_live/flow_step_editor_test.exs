@@ -305,6 +305,28 @@ defmodule ReactiveProxyWeb.PipelinesLive.FlowStepEditorTest do
     refute has_element?(view, "#{@editor}-save")
   end
 
+  test "a draft whose session is busy does not hold the flow up: the saved pipeline is drawn", %{
+    conn: conn,
+    user: user,
+    pipeline: pipeline,
+    key: key
+  } do
+    {:ok, session} = Sessions.open(key, idle_ms: 60_000)
+    {:ok, _client_id, _snapshot} = Session.join(session, user)
+    :ok = :sys.suspend(session)
+
+    try do
+      {micros, {:ok, view, _html}} =
+        :timer.tc(fn -> live(conn, ~p"/pipelines/#{pipeline}/flow") end)
+
+      assert micros < 5_000_000
+      refute has_element?(view, "#pipeline-flow-draft")
+      assert has_element?(view, "[id='pipeline-flow-node-before/0']")
+    after
+      :ok = :sys.resume(session)
+    end
+  end
+
   describe "following the draft" do
     defp insert_step(session, client_id, id) do
       {:ok, _rev} =

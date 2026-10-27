@@ -302,11 +302,12 @@ defmodule ReactiveProxy.Editing.Session do
   draft open in an editor. The earliest joined when there are several
   (two browser tabs). Another surface of the same user (the flow view,
   `PipelinesLive.FlowState`) applies its operations as that client, so
-  they reach the open editor as the user's own edits.
+  they reach the open editor as the user's own edits. A surface that can
+  do without the answer passes a short `timeout` and takes the exit.
   """
-  @spec client_of(pid(), term()) :: String.t() | nil
-  def client_of(session, actor),
-    do: GenServer.call(session, {:client_of, actor}, @call_timeout)
+  @spec client_of(pid(), term(), timeout()) :: String.t() | nil
+  def client_of(session, actor, timeout \\ @call_timeout),
+    do: GenServer.call(session, {:client_of, actor}, timeout)
 
   @doc """
   Has `pid` (default the caller) told `{:editing_observed, key}` whenever
@@ -326,8 +327,9 @@ defmodule ReactiveProxy.Editing.Session do
   def unobserve(session, pid \\ self()), do: GenServer.cast(session, {:unobserve, pid})
 
   @doc "The session's current state, as a join returns it."
-  @spec snapshot(pid()) :: map()
-  def snapshot(session), do: GenServer.call(session, :snapshot, @call_timeout)
+  @spec snapshot(pid(), timeout()) :: map()
+  def snapshot(session, timeout \\ @call_timeout),
+    do: GenServer.call(session, :snapshot, timeout)
 
   # ── lifecycle ───────────────────────────────────────────────────────────
 

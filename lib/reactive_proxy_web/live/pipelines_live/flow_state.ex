@@ -223,13 +223,17 @@ defmodule ReactiveProxyWeb.PipelinesLive.FlowState do
   # (`Editing.Session.client_of/2`, on this instance): the editor's client
   # (`client_id`) the flow's step edits are applied as, whether the draft
   # has unsaved changes (`dirty?`), and its document in the stored shape.
-  # Nil when nobody, or somebody else, has it open.
+  # Nil when nobody, or somebody else, has it open, and when the session
+  # does not answer within @draft_read_ms: the flow (a page mounting, the
+  # Workbench) draws the saved pipeline rather than wait on a busy one.
+  @draft_read_ms 1_000
+
   defp open_draft(pipeline, user) do
     key = Sessions.key(pipeline.tenant_id, :pipeline, to_string(pipeline.id))
 
     with pid when is_pid(pid) <- Sessions.lookup(key),
-         client_id when is_binary(client_id) <- Session.client_of(pid, user) do
-      snapshot = Session.snapshot(pid)
+         client_id when is_binary(client_id) <- Session.client_of(pid, user, @draft_read_ms) do
+      snapshot = Session.snapshot(pid, @draft_read_ms)
 
       %{
         session: pid,
