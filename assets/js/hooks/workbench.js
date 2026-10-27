@@ -131,6 +131,10 @@ function setHtmlPin(top) {
   }
 }
 
+// What the user does to scroll an area: any of these during a restore
+// stops it (`restoreScrolls`).
+const USER_MOVES = ["wheel", "touchstart", "keydown", "pointerdown"];
+
 // The key of the tab on screen and of every open tab, from the tab bar.
 function selectedKey() {
   const tab = document.querySelector("#workbench-tabs [data-selected='true']");
@@ -188,6 +192,10 @@ const Workbench = {
     this.restoringUntil = 0;
     this.onScrollBound = (e) => this.onScroll(e);
     this.el.addEventListener("scroll", this.onScrollBound, true);
+    this.onUserMove = () => {
+      this.userMoved = true;
+    };
+    for (const type of USER_MOVES) this.el.addEventListener(type, this.onUserMove, true);
 
     this.pushEvent("init", { url: window.location.href, stored: readStored(this.userId) });
     // Events on one channel arrive in order, so what waited goes after init.
@@ -221,7 +229,7 @@ const Workbench = {
   // A scroll inside the frame, of its body or an area in it: kept for the
   // tab on screen, unless it is the restore's own (`restoringUntil`).
   onScroll(e) {
-    if (Date.now() < this.restoringUntil) return;
+    if (Date.now() < this.restoringUntil && !this.userMoved) return;
     const panel = document.getElementById("workbench-modal-panel");
     const key = selectedKey();
     const el = e.target;
@@ -248,9 +256,14 @@ const Workbench = {
     const areas = this.scrolls[key] || {};
     if (Object.keys(areas).length === 0) return;
 
+    // The user's own wheel, touch, key or pointer stops the passes still to
+    // come, so a scroll right after the switch is not snapped back, and is
+    // recorded as any other.
+    this.userMoved = false;
+
     const apply = () => {
       const current = document.getElementById("workbench-modal-panel");
-      if (current !== panel || selectedKey() !== key) return;
+      if (this.userMoved || current !== panel || selectedKey() !== key) return;
       for (const [path, { top, left }] of Object.entries(areas)) {
         const el = S.followPath(panel, path);
         if (el) {
@@ -269,6 +282,7 @@ const Workbench = {
 
   destroyed() {
     this.el.removeEventListener("scroll", this.onScrollBound, true);
+    for (const type of USER_MOVES) this.el.removeEventListener(type, this.onUserMove, true);
     this.el.removeEventListener("click", this.onLinkClick);
     if (active === this) active = null;
     setHtmlPin(null);
