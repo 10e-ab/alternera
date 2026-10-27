@@ -232,6 +232,31 @@ defmodule ReactiveProxy.Editing.SessionTest do
     send(observer, :stop)
   end
 
+  test "an observer that goes down is dropped, and observing twice watches once", ctx do
+    observer = spawn(fn -> receive(do: (:stop -> :ok)) end)
+    :ok = Session.observe(ctx.session, observer)
+    :ok = Session.observe(ctx.session, observer)
+    assert ctx.session |> :sys.get_state() |> Map.fetch!(:observers) |> Map.values() == [observer]
+
+    ref = Process.monitor(observer)
+    send(observer, :stop)
+    assert_receive {:DOWN, ^ref, :process, ^observer, _reason}
+
+    # The session takes its own :DOWN, which may come after ours.
+    assert observers_drained?(ctx.session, 50)
+  end
+
+  defp observers_drained?(_session, 0), do: false
+
+  defp observers_drained?(session, tries) do
+    if session |> :sys.get_state() |> Map.fetch!(:observers) == %{} do
+      true
+    else
+      Process.sleep(10)
+      observers_drained?(session, tries - 1)
+    end
+  end
+
   # `observed?/1` is an allow-list: a broadcast it does not name never
   # reaches the observers. Every broadcast the session makes is classified
   # here, so a new one fails this test until it is decided whether it
