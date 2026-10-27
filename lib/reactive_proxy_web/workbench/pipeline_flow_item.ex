@@ -182,14 +182,13 @@ defmodule ReactiveProxyWeb.Workbench.PipelineFlowItem do
 
     fresh =
       if first? do
-        fresh =
-          if Map.get(fresh, :fresh?),
-            do: Map.delete(fresh, :fresh?),
-            else: FlowState.refresh(fresh, assigns.current_user)
-
-        # The draft's changes while the tab is shown (`handle_info/3`).
+        # The draft's changes while the tab is shown (`handle_info/3`),
+        # observed before it is read again.
         FlowState.observe_draft(fresh)
-        fresh
+
+        if Map.get(fresh, :fresh?),
+          do: Map.delete(fresh, :fresh?),
+          else: FlowState.refresh(fresh, assigns.current_user)
       else
         fresh
       end

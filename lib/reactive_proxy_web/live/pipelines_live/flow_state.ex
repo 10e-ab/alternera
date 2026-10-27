@@ -849,10 +849,12 @@ defmodule ReactiveProxyWeb.PipelinesLive.FlowState do
 
   @doc """
   The key of the pipeline's editing session (`Editing.Sessions.key/3`):
-  what an `{:editing_observed, key}` names.
+  what an `{:editing_observed, key}` names. Takes the state or the
+  pipeline itself.
   """
-  @spec draft_key(t()) :: Sessions.key()
-  def draft_key(state), do: Sessions.key(state.tenant_id, :pipeline, to_string(state.pipeline.id))
+  @spec draft_key(t() | map()) :: Sessions.key()
+  def draft_key(%{pipeline: pipeline}), do: draft_key(pipeline)
+  def draft_key(pipeline), do: Sessions.key(pipeline.tenant_id, :pipeline, to_string(pipeline.id))
 
   @doc """
   Has `pid` (default the caller) told when the pipeline's draft changes
@@ -860,7 +862,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.FlowState do
   `:none` when none does: a draft opened later is seen when the flow is
   read again (a save, a Workbench tab shown again).
   """
-  @spec observe_draft(t(), pid()) :: :ok | :none
+  @spec observe_draft(t() | map(), pid()) :: :ok | :none
   def observe_draft(state, pid \\ self()) do
     case Sessions.lookup(draft_key(state)) do
       nil -> :none

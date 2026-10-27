@@ -210,6 +210,28 @@ defmodule ReactiveProxy.Editing.SessionTest do
     send(observer, :stop)
   end
 
+  # The flow view draws the draft its user has open: who joins or leaves
+  # changes that; where someone's cursor is does not, and a typist's
+  # every focus must not make it run the draft again.
+  test "an observer is told of a join and a leave, not of a focus", ctx do
+    parent = self()
+    observer = spawn(fn -> forward(parent) end)
+    :ok = Session.observe(ctx.session, observer)
+    key = ctx.key
+
+    {:ok, client, _} = Session.join(ctx.session, ctx.admin)
+    assert_receive {:other, {:editing_observed, ^key}}
+    flush_forwarded()
+
+    Session.focus(ctx.session, client, "tag")
+    _ = Session.snapshot(ctx.session)
+    refute_receive {:other, {:editing_observed, _}}, 100
+
+    :ok = Session.leave(ctx.session, client)
+    assert_receive {:other, {:editing_observed, ^key}}
+    send(observer, :stop)
+  end
+
   # The flow view observes from its mount and a Workbench tab's draw: a
   # session busy with something else must not hold either up.
   test "observing and unobserving never wait on the session", ctx do

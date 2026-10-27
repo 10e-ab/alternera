@@ -406,6 +406,7 @@ defmodule ReactiveProxy.Editing.Session do
       state = cancel_idle(%{state | clients: Map.put(state.clients, client.id, client)})
       upsert_row(state, client)
       broadcast(state, {:presence, client_list(state)})
+      notify_observers(state)
       {:reply, {:ok, client.id, snapshot_of(state)}, state}
     else
       Logger.warning(
@@ -1371,6 +1372,7 @@ defmodule ReactiveProxy.Editing.Session do
         delete_row(state, client_id)
         state = %{state | clients: clients}
         broadcast(state, {:presence, client_list(state)})
+        notify_observers(state)
         state
     end
   end
@@ -1395,16 +1397,21 @@ defmodule ReactiveProxy.Editing.Session do
       {_id, client} -> send(client.pid, {:editing, state.key, message})
     end)
 
-    if observed?(message),
-      do:
-        Enum.each(state.observers, fn {_ref, pid} -> send(pid, {:editing_observed, state.key}) end)
+    if observed?(message), do: notify_observers(state)
   end
 
-  # What changes the draft an observer draws, or who has it open. A new
-  # broadcast that changes either belongs here too, or the flow view
-  # (`PipelinesLive.FlowState`) keeps drawing the draft as it was.
+  defp notify_observers(state),
+    do:
+      Enum.each(state.observers, fn {_ref, pid} -> send(pid, {:editing_observed, state.key}) end)
+
+  # What changes the draft an observer draws. A new broadcast that changes
+  # it belongs here too, or the flow view (`PipelinesLive.FlowState`) keeps
+  # drawing the draft as it was. Who has it open changes on a join and a
+  # leave, which tell the observers themselves (`notify_observers/1`); the
+  # rest of `:presence` (a focus, typing, another instance's clients) does
+  # not change what the flow draws.
   defp observed?({:ops, _rev, _ops}), do: true
-  defp observed?({tag, _detail}) when tag in [:resync, :committed, :presence], do: true
+  defp observed?({tag, _detail}) when tag in [:resync, :committed], do: true
   defp observed?(:discarded), do: true
   defp observed?(_other), do: false
 

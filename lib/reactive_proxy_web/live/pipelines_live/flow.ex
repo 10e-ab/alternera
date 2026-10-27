@@ -33,14 +33,15 @@ defmodule ReactiveProxyWeb.PipelinesLive.Flow do
 
     case load(id, user) do
       {:ok, pipeline} ->
-        flow = FlowState.build(pipeline, user, exchange: exchange_param(params))
-
         # Saves come on the tenant's topic; the draft's changes from its
-        # editing session, which this page observes while it runs.
+        # editing session, which this page observes while it runs: before
+        # the draft is read, so no change falls between the two.
         if connected?(socket) do
           Phoenix.PubSub.subscribe(ReactiveProxy.PubSub, "pipelines:#{pipeline.tenant_id}")
-          FlowState.observe_draft(flow)
+          FlowState.observe_draft(pipeline)
         end
+
+        flow = FlowState.build(pipeline, user, exchange: exchange_param(params))
 
         {:ok,
          socket
@@ -135,9 +136,9 @@ defmodule ReactiveProxyWeb.PipelinesLive.Flow do
   @impl true
   def handle_info({:pipeline_changed, _tenant_id, id, _meta}, socket) do
     if to_string(id) in FlowState.pipeline_ids(socket.assigns.flow) do
-      flow = FlowState.refresh(socket.assigns.flow, socket.assigns.current_user)
       # An editing session opened since is observed from now on.
-      FlowState.observe_draft(flow)
+      FlowState.observe_draft(socket.assigns.flow)
+      flow = FlowState.refresh(socket.assigns.flow, socket.assigns.current_user)
       {:noreply, assign(socket, :flow, flow)}
     else
       {:noreply, socket}

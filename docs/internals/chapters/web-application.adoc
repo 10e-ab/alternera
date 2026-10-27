@@ -529,8 +529,8 @@ any; it then draws that draft's document and applies a step's
 the user's own edit. To redraw as the draft changes it observes the
 session (`Session.observe/2`, a cast, so a busy session never holds up
 a mount): an observer is sent
-`{:editing_observed, key}` on every operation, resync, commit, discard
-and presence change, is no participant (no presence, no lease, no hold
+`{:editing_observed, key}` on every operation, resync, commit, discard,
+join and leave (not on a focus or typing), is no participant (no presence, no lease, no hold
 on the idle stop) and is dropped when it goes down or calls
 `Session.unobserve/2`. The flow draws a burst of those once, when it
 stops: the first message sets a timer (`FlowState.schedule_follow/1`,
