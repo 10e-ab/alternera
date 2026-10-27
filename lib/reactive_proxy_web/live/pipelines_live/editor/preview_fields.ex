@@ -17,10 +17,9 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.PreviewFields do
   the user types, and passes its assigns in. What these functions read
   themselves is what the rows may show: the viewer's masking access
   (`MaskingAccess.scope/2`, which reads the viewer's membership) and the
-  tenant's redaction settings (`DataRedactor`). They still call a few of
-  the editor's helpers (`Editor.stored_sections/1`,
-  `Editor.stored_parameters/1`, `Editor.context_names/1`,
-  `Editor.node_info/2`, `Editor.nesting_subject/3`), a runtime cycle only.
+  tenant's redaction settings (`DataRedactor`). The draft's stored form
+  (`stored_sections/1`, `stored_parameters/1`, `context_names/1`,
+  `node_info/2`, `nesting_subject/3`) they read from `Editor.Draft`.
   """
 
   alias ReactiveProxy.MaskingAccess
@@ -32,7 +31,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.PreviewFields do
   alias ReactiveProxy.Pipelines.PreviewInputs
   alias ReactiveProxy.Pipelines.StepVars
   alias ReactiveProxy.Pipelines.VarRefs
-  alias ReactiveProxyWeb.PipelinesLive.Editor
+  alias ReactiveProxyWeb.PipelinesLive.Editor.Draft
   alias ReactiveProxyWeb.PipelinesLive.EditorTree
   alias ReactiveProxyWeb.PipelinesLive.PreviewSetup
 
@@ -42,7 +41,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.PreviewFields do
   variables are its own (spec 063 S3, E8), so nothing else sets them.
   """
   def var_refs(assigns) do
-    stored = Editor.stored_sections(assigns.sections)
+    stored = Draft.stored_sections(assigns.sections)
     reads = VarRefs.reads(stored)
     known = stored |> VarRefs.writes() |> MapSet.new()
 
@@ -54,12 +53,12 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.PreviewFields do
   declaration as saved and the steps as stored.
   """
   def call_preview_pipeline(assigns) do
-    stored = Editor.stored_sections(assigns.sections)
+    stored = Draft.stored_sections(assigns.sections)
 
     Flow.keys()
     |> Map.new(&{&1, Map.get(stored, Atom.to_string(&1), [])})
     |> Map.put(:id, assigns.pipeline.id)
-    |> Map.put(:parameters, Editor.stored_parameters(Map.get(assigns.pipeline, :parameters)))
+    |> Map.put(:parameters, Draft.stored_parameters(Map.get(assigns.pipeline, :parameters)))
   end
 
   # "Run as a call": as the user set it, else on when the pipeline
@@ -115,8 +114,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.PreviewFields do
   end
 
   defp preview_context_names(assigns) do
-    stored = Editor.stored_sections(assigns.sections)
-    own = Editor.context_names(Map.get(assigns.pipeline, :context) || [])
+    stored = Draft.stored_sections(assigns.sections)
+    own = Draft.context_names(Map.get(assigns.pipeline, :context) || [])
 
     wrapper_names =
       assigns
@@ -129,7 +128,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.PreviewFields do
   end
 
   defp preview_context_wrappers(assigns, stored) do
-    subject = Editor.nesting_subject(assigns.pipeline, stored, assigns.form)
+    subject = Draft.nesting_subject(assigns.pipeline, stored, assigns.form)
     Nesting.wrappers(subject, Map.get(assigns, :nesting_pipelines) || [])
   end
 
@@ -154,7 +153,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.PreviewFields do
     if rows == [] do
       %{}
     else
-      stored = Editor.stored_sections(assigns.sections)
+      stored = Draft.stored_sections(assigns.sections)
 
       declared =
         assigns
@@ -293,7 +292,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.PreviewFields do
   # The description of each step by its effective step id, for the
   # preview's step lists (`PipelineExecutionComponents.step_outcomes/1`).
   defp step_descriptions(sections, previous) do
-    info = Editor.node_info(sections, previous)
+    info = Draft.node_info(sections, previous)
 
     sections
     |> EditorTree.walk()

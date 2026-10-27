@@ -1019,10 +1019,11 @@ ids the Pipelines and Tests pages, the monitor and Search give the same
 editors and viewers, and `p1-`, `p2-`, `p3-` in the others. The prefix
 travels down as a `dom_prefix` attribute: `PipelinesLive.Editor` and
 `TestsLive.Editor` take it as an assign (default `""`) and hand it to
-every function component that draws ids (`Editor.Sections`,
-`Editor.NodeCard`, whose card base `pipeline-step-<path>` carries it,
-`Editor.Panels`, `Editor.Layout`, `PreviewPanel`, `AssertionBuilder`,
-the `id_prefix` of `ConditionEditor`, `HostPatternField`,
+every function component that draws ids (`Editor.Heading`,
+`Editor.DetailsColumn`, `Editor.Sections`, `Editor.NodeCard`, whose
+card base `pipeline-step-<path>` carries it, `Editor.Panels`,
+`Editor.Layout`, `Editor.PreviewColumn`, `PreviewPanel`,
+`AssertionBuilder`, the `id_prefix` of `ConditionEditor`, `HostPatternField`,
 `EditingPresence` and `EditingPanels`); the viewers put it before their
 existing id prefixes (`trace_modal_body/1`'s `dom_prefix`, the exchange
 details' `dom_id_prefix`, the executions' `id_prefix`). A tab moved to

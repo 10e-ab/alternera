@@ -182,7 +182,7 @@ defmodule ReactiveProxyWeb.UserDocs.Coverage do
       ReactiveProxyWeb.PipelinesLive.Index,
       "/pipelines/:id/edit",
       :pipeline_editor,
-      "pipelines_live/editor.ex"
+      "pipelines_live/editor/heading.ex"
     ),
     page.(
       :pipeline_flow,

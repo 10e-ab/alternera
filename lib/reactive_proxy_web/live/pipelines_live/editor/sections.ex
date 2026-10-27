@@ -31,7 +31,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.Sections do
   alias ReactiveProxy.Settings
   alias ReactiveProxyWeb.PipelinesLive.EditingInside
   alias ReactiveProxyWeb.PipelinesLive.EditingPresence
-  alias ReactiveProxyWeb.PipelinesLive.Editor
+  alias ReactiveProxyWeb.PipelinesLive.Editor.Draft
   alias ReactiveProxyWeb.PipelinesLive.Editor.Folds
   alias ReactiveProxyWeb.PipelinesLive.Editor.Layout
   alias ReactiveProxyWeb.PipelinesLive.Editor.NodeCard
@@ -158,7 +158,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.Sections do
 
   def pipeline_sections(assigns) do
     sections = assigns.sections
-    info = Editor.node_info(sections, assigns.previous)
+    info = Draft.node_info(sections, assigns.previous)
 
     ctx = %{
       info: info,
@@ -172,7 +172,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.Sections do
       step_input?: assigns.step_input?,
       exchange_id: assigns.exchange_id,
       body_note_key: body_note_key(sections),
-      streaming: Editor.streaming_cues(sections),
+      streaming: Draft.streaming_cues(sections),
       as_recorded: as_recorded_keys(sections),
       body_transformations?: Settings.body_transformations_enabled?(assigns.tenant_id),
       over_limit: assigns.over_limit,
@@ -614,7 +614,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.Sections do
         kind
 
       nil ->
-        implementation = sections |> Editor.stored_sections() |> Map.get("implementation", [])
+        implementation = sections |> Draft.stored_sections() |> Map.get("implementation", [])
         if Runner.produces_response?(implementation), do: "none", else: "empty"
     end
   end
@@ -863,7 +863,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.Sections do
     do:
       Enum.filter(
         ctx.available,
-        &(not EditorTree.pivot_plugin?(&1) and Plugins.allowed_in?(&1, Editor.plugin_side(side)))
+        &(not EditorTree.pivot_plugin?(&1) and Plugins.allowed_in?(&1, Draft.plugin_side(side)))
       )
 
   # The one step that carries the note that body transformations are off
@@ -873,15 +873,15 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.Sections do
   # Script writing or reading a body, a Map. The note is the same for every
   # such step, so it is shown once.
   defp body_note_key(sections) do
-    Enum.find_value(Editor.side_groups(sections), fn {section, group} ->
+    Enum.find_value(Draft.side_groups(sections), fn {section, group} ->
       group
       |> EditorTree.walk()
       |> Enum.find_value(fn {node, list, _index} ->
         if node.kind == :step and EditorTree.enabled?(node) and
-             Editor.body_step?(
+             Draft.body_step?(
                node.plugin,
                node.settings,
-               Editor.node_side(sections, section, list)
+               Draft.node_side(sections, section, list)
              ),
            do: node.key
       end)
@@ -893,7 +893,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.Sections do
   # do the exchange's JSON paths describe the step's input (a Script
   # step's check of its `stream` line, `ScriptEditor`).
   defp as_recorded_keys(sections) do
-    Enum.reduce(Editor.side_groups(sections), MapSet.new(), fn {section, group}, acc ->
+    Enum.reduce(Draft.side_groups(sections), MapSet.new(), fn {section, group}, acc ->
       group
       |> EditorTree.walk()
       |> Enum.reduce_while(acc, fn {node, list, _index}, acc ->
@@ -902,10 +902,10 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.Sections do
             {:cont, acc}
 
           EditorTree.enabled?(node) and
-              Editor.body_step?(
+              Draft.body_step?(
                 node.plugin,
                 node.settings,
-                Editor.node_side(sections, section, list)
+                Draft.node_side(sections, section, list)
               ) ->
             {:halt, MapSet.put(acc, node.key)}
 
@@ -919,7 +919,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.Sections do
   # Per node key, the earlier steps whose outputs it may read
   # (`EditorTree.steps_before/2`), as the location picker and the `step`
   # condition offer them: `%{id, outputs}`, the id it has or gets on save
-  # (`node_info/2`) and its plugin's `outputs/0`. A step without an id or
+  # (`Draft.node_info/2`) and its plugin's `outputs/0`. A step without an id or
   # whose plugin has no outputs is left out.
   defp readable_steps(sections, info) do
     readable =

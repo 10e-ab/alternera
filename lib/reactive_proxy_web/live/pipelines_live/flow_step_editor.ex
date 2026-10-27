@@ -32,6 +32,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.FlowStepEditor do
   alias ReactiveProxy.Pipelines.Pipeline
   alias ReactiveProxy.Plugins
   alias ReactiveProxyWeb.PipelinesLive.Editor
+  alias ReactiveProxyWeb.PipelinesLive.Editor.Draft
   alias ReactiveProxyWeb.PipelinesLive.Editor.StepBodies
   alias ReactiveProxyWeb.PipelinesLive.FlowState
   alias ReactiveProxyWeb.PipelinesLive.NameHints
@@ -163,7 +164,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.FlowStepEditor do
               node_key={@node.path}
               plugin={@node.plugin}
               section={@node.side}
-              settings={Editor.editor_settings(@node.plugin, @node.settings, @node.side)}
+              settings={Draft.editor_settings(@node.plugin, @node.settings, @node.side)}
               errors={[]}
               tenant_id={@flow.tenant_id}
               read_only={not @editing?}
