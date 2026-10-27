@@ -5531,7 +5531,17 @@ pipeline that did not run on the exchange is placed by its priority. A
 value the record redacted (`DataRedactor`) or cut (`StepVars.cut/1`) is
 listed and never put in. The editor reads them once with the exchange,
 lists them in the panel's Inputs block, and lets the viewer type over an
-unmasked one for the session; `PreviewInputs.parse/2` reads a typed value
+unmasked one for the session. What a run takes besides the pipeline (the
+inputs, the outer pipelines with their variables, the marks, the
+recorded outputs and the sample) is read and assembled by
+`PipelinesLive.PreviewSetup`, which the flow view's Preview uses too.
+A pipeline another calls has no execution of its own on the exchange, so
+its recorded outputs come from the executions whose Call steps called it
+(the caller's `recorded_outputs` hold them under its id), and it runs as
+that call ran it, with the inputs the Call entry recorded. The flow view
+it dry-runs the pipeline as drawn (the user's open draft, else the saved
+one) with the recorded values as they are and the default sample, again
+on every change to the draft; `PreviewInputs.parse/2` reads a typed value
 back as text when the recorded one was a string, as JSON otherwise. The
 values written to inner parameters (`"@outer"` in the variables,
 spec 059 Q10) are left out of `start` and listed in `inner` one per name

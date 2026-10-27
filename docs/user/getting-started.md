@@ -220,8 +220,8 @@ is the quickest way into the documentation from anywhere.
 
 The things you work on across pages open in the **Workbench**, a set of
 tabs above whatever page you are on: a trace, an exchange, a test
-execution, a pipeline's executions, a pipeline's flow, the test editor
-and the pipeline editor. Opening
+execution, a pipeline's executions, a pipeline's flow, a pipeline's
+version history, the test editor and the pipeline editor. Opening
 one from the monitor, Search, the Tests or Pipelines page, or from
 another tab adds a tab after the one you are on (or selects it, when it
 is open already), and the page behind stays as it was, however many

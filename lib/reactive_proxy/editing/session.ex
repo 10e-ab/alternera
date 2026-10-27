@@ -177,6 +177,7 @@ defmodule ReactiveProxy.Editing.Session do
     seed: %{},
     errors: %{},
     clients: %{},
+    observers: %{},
     remote: %{},
     activity: [],
     log: [],
@@ -294,6 +295,36 @@ defmodule ReactiveProxy.Editing.Session do
   @spec held_by?(pid(), String.t(), term()) :: boolean()
   def held_by?(session, client_id, actor),
     do: GenServer.call(session, {:held_by?, client_id, actor}, @call_timeout)
+
+  @doc """
+  The id of a client `actor` joined to edit (`:edit` mode, as a user, not
+  an assistant's or an API key's), or nil: whether that user has the
+  draft open in an editor. The earliest joined when there are several
+  (two browser tabs). Another surface of the same user (the flow view,
+  `PipelinesLive.FlowState`) applies its operations as that client, so
+  they reach the open editor as the user's own edits.
+  """
+  @spec client_of(pid(), term()) :: String.t() | nil
+  def client_of(session, actor),
+    do: GenServer.call(session, {:client_of, actor}, @call_timeout)
+
+  @doc """
+  Has `pid` (default the caller) told `{:editing_observed, key}` whenever
+  the draft changes (an operation applied, a resync, a commit, a discard)
+  or someone joins or leaves it, until it is gone or `unobserve/2`. An
+  observer is not a participant: nobody sees it, it holds no lease and
+  it does not keep an idle session running. The flow view
+  (`PipelinesLive.FlowState`) observes the draft it draws. The message
+  carries nothing of the draft: the observer reads the snapshot itself.
+  """
+  @spec observe(pid(), pid()) :: :ok
+  def observe(session, pid \\ self()),
+    do: GenServer.call(session, {:observe, pid}, @call_timeout)
+
+  @doc "Stops telling `pid` (default the caller) about the draft's changes."
+  @spec unobserve(pid(), pid()) :: :ok
+  def unobserve(session, pid \\ self()),
+    do: GenServer.call(session, {:unobserve, pid}, @call_timeout)
 
   @doc "The session's current state, as a join returns it."
   @spec snapshot(pid()) :: map()
@@ -506,6 +537,41 @@ defmodule ReactiveProxy.Editing.Session do
 
   def handle_call(:snapshot, _from, state), do: {:reply, snapshot_of(state), state}
 
+  def handle_call({:observe, pid}, _from, state) do
+    if Enum.any?(state.observers, fn {_ref, observer} -> observer == pid end) do
+      {:reply, :ok, state}
+    else
+      ref = Process.monitor(pid)
+      {:reply, :ok, %{state | observers: Map.put(state.observers, ref, pid)}}
+    end
+  end
+
+  def handle_call({:unobserve, pid}, _from, state) do
+    {gone, kept} = Enum.split_with(state.observers, fn {_ref, observer} -> observer == pid end)
+    Enum.each(gone, fn {ref, _pid} -> Process.demonitor(ref, [:flush]) end)
+    {:reply, :ok, %{state | observers: Map.new(kept)}}
+  end
+
+  def handle_call({:client_of, actor}, _from, state) do
+    me = identity(actor)
+
+    id =
+      if me != :nobody do
+        state.clients
+        |> Map.values()
+        |> Enum.sort_by(& &1.joined_at, DateTime)
+        |> Enum.find_value(fn
+          %Client{mode: :edit, client_kind: :user, assistant_of: nil, actor: actor} = client ->
+            if identity(actor) == me, do: client.id
+
+          _other ->
+            nil
+        end)
+      end
+
+    {:reply, id, state}
+  end
+
   def handle_call({:held_by?, client_id, actor}, _from, state) do
     held? =
       case state.clients do
@@ -559,7 +625,7 @@ defmodule ReactiveProxy.Editing.Session do
   def handle_info({:DOWN, ref, :process, _pid, _reason}, state) do
     case Enum.find(state.clients, fn {_id, client} -> client.ref == ref end) do
       {client_id, _client} -> {:noreply, state |> drop_client(client_id) |> schedule_idle()}
-      nil -> {:noreply, state}
+      nil -> {:noreply, %{state | observers: Map.delete(state.observers, ref)}}
     end
   end
 
@@ -1327,7 +1393,17 @@ defmodule ReactiveProxy.Editing.Session do
       {_id, %Client{pid: nil}} -> :ok
       {_id, client} -> send(client.pid, {:editing, state.key, message})
     end)
+
+    if observed?(message),
+      do:
+        Enum.each(state.observers, fn {_ref, pid} -> send(pid, {:editing_observed, state.key}) end)
   end
+
+  # What changes the draft an observer draws, or who has it open.
+  defp observed?({:ops, _rev, _ops}), do: true
+  defp observed?({tag, _detail}) when tag in [:resync, :committed, :presence], do: true
+  defp observed?(:discarded), do: true
+  defp observed?(_other), do: false
 
   defp snapshot_of(state) do
     %{
@@ -1840,7 +1916,7 @@ defmodule ReactiveProxy.Editing.Session do
   defp actor_id(%{id: id}), do: id
   defp actor_id(_actor), do: nil
 
-  # Who an actor is, for `held_by?/3`: its user and the key it came with.
+  # Who an actor is, for `held_by?/3` and `client_of/2`: its user and the key it came with.
   # An actor without a user id is nobody, and nobody holds a client.
   defp identity(actor) do
     case actor_id(actor) do

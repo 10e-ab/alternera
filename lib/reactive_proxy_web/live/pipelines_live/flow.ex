@@ -28,20 +28,26 @@ defmodule ReactiveProxyWeb.PipelinesLive.Flow do
   on_mount {ReactiveProxyWeb.LiveUserAuth, :live_user_required}
 
   @impl true
-  def mount(%{"id" => id}, _session, socket) do
+  def mount(%{"id" => id} = params, _session, socket) do
     user = socket.assigns.current_user
 
     case load(id, user) do
       {:ok, pipeline} ->
-        if connected?(socket),
-          do: Phoenix.PubSub.subscribe(ReactiveProxy.PubSub, "pipelines:#{pipeline.tenant_id}")
+        flow = FlowState.build(pipeline, user, exchange: exchange_param(params))
+
+        # Saves come on the tenant's topic; the draft's changes from its
+        # editing session, which this page observes while it runs.
+        if connected?(socket) do
+          Phoenix.PubSub.subscribe(ReactiveProxy.PubSub, "pipelines:#{pipeline.tenant_id}")
+          FlowState.observe_draft(flow)
+        end
 
         {:ok,
          socket
          |> assign(:current_scope, user)
          |> assign(:current_uri, "/pipelines/#{pipeline.id}/flow")
          |> assign(:page_title, "Flow: #{pipeline.name}")
-         |> assign(:flow, FlowState.build(pipeline, user))}
+         |> assign(:flow, flow)}
 
       {:error, message} ->
         {:ok,
@@ -50,6 +56,17 @@ defmodule ReactiveProxyWeb.PipelinesLive.Flow do
          |> push_navigate(to: ~p"/pipelines")}
     end
   end
+
+  # `?exchange=`: the exchange the Preview shows, as the editor's preview
+  # or an exchange's executions linked here. Anything but a UUID is none.
+  defp exchange_param(%{"exchange" => id}) do
+    case Ecto.UUID.cast(id) do
+      {:ok, uuid} -> uuid
+      :error -> nil
+    end
+  end
+
+  defp exchange_param(_params), do: nil
 
   defp load(id, user) do
     case Pipeline.get_pipeline(id, actor: user) do
@@ -74,7 +91,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.Flow do
 
   @impl true
   def handle_event("select_node", %{"path" => path}, socket) do
-    {:noreply, update(socket, :flow, &FlowState.select(&1, path))}
+    user = socket.assigns.current_user
+    {:noreply, update(socket, :flow, &FlowState.select(&1, path, user))}
   end
 
   def handle_event("close_node", _params, socket) do
@@ -82,6 +100,29 @@ defmodule ReactiveProxyWeb.PipelinesLive.Flow do
      socket
      |> update(:flow, &FlowState.deselect/1)
      |> push_event("flow-deselect", %{})}
+  end
+
+  def handle_event("details_tab", %{"tab" => tab}, socket) do
+    user = socket.assigns.current_user
+    {:noreply, update(socket, :flow, &FlowState.show_details_tab(&1, tab, user))}
+  end
+
+  # The "Preview against" selector and the last match's refresh.
+  def handle_event("set_preview_source", %{"source" => source}, socket) do
+    user = socket.assigns.current_user
+    {:noreply, update(socket, :flow, &FlowState.set_preview_source(&1, source, user))}
+  end
+
+  def handle_event("refresh_last_match", _params, socket) do
+    user = socket.assigns.current_user
+    {:noreply, update(socket, :flow, &FlowState.refresh_last_match(&1, user))}
+  end
+
+  def handle_event("toggle_calls", _params, socket) do
+    {:noreply,
+     socket
+     |> update(:flow, &FlowState.toggle_calls/1)
+     |> push_event("flow-refit", %{})}
   end
 
   def handle_event("toggle_wrappers", _params, socket) do
@@ -94,7 +135,29 @@ defmodule ReactiveProxyWeb.PipelinesLive.Flow do
   @impl true
   def handle_info({:pipeline_changed, _tenant_id, id, _meta}, socket) do
     if to_string(id) in FlowState.pipeline_ids(socket.assigns.flow) do
-      {:noreply, update(socket, :flow, &FlowState.refresh(&1, socket.assigns.current_user))}
+      flow = FlowState.refresh(socket.assigns.flow, socket.assigns.current_user)
+      # An editing session opened since is observed from now on.
+      FlowState.observe_draft(flow)
+      {:noreply, assign(socket, :flow, flow)}
+    else
+      {:noreply, socket}
+    end
+  end
+
+  # The draft changed in its editing session: drawn again from it once
+  # the changes stop coming (`FlowState.schedule_follow/1`).
+  def handle_info({:editing_observed, key}, socket) do
+    if key == FlowState.draft_key(socket.assigns.flow) do
+      {:noreply, update(socket, :flow, &FlowState.schedule_follow/1)}
+    else
+      {:noreply, socket}
+    end
+  end
+
+  def handle_info({:flow_follow_draft, key}, socket) do
+    if key == FlowState.draft_key(socket.assigns.flow) do
+      user = socket.assigns.current_user
+      {:noreply, update(socket, :flow, &FlowState.follow_scheduled(&1, user))}
     else
       {:noreply, socket}
     end
@@ -108,6 +171,12 @@ defmodule ReactiveProxyWeb.PipelinesLive.Flow do
     else
       {:noreply, socket}
     end
+  end
+
+  # A step's configuration saved from the details (`FlowStepEditor`): into
+  # the draft, which no topic announces, or to the pipeline.
+  def handle_info(:flow_step_saved, socket) do
+    {:noreply, update(socket, :flow, &FlowState.refresh(&1, socket.assigns.current_user))}
   end
 
   # The tenant's topic carries compilation results too; this page has no
@@ -149,6 +218,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Flow do
           id="pipeline-flow-open-editor"
           pipeline_id={@flow.pipeline.id}
           can_write?={@flow.can_write?}
+          exchange_id={FlowState.link_exchange(@flow)}
         />
       </div>
 
@@ -156,7 +226,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Flow do
         This pipeline was deleted. The flow shows it as it was.
       </.callout>
 
-      <.flow_view id="pipeline-flow" state={@flow} />
+      <.flow_view id="pipeline-flow" state={@flow} current_user={@current_user} />
     </Layouts.app>
     """
   end

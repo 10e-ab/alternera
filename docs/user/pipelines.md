@@ -3768,8 +3768,10 @@ value passes nothing.
 Every save records a version of the pipeline, and so does clicking the
 Enabled/Disabled toggle in the [list](app:/pipelines?pipelines_tab=pipelines).
 With the `version_history` feature licensed, the editor shows a
-**History** button for an existing pipeline. The **Pipeline History**
-panel lists one row per version with its action, the number of fields it
+**History** button for an existing pipeline. It opens the **Pipeline
+History** as a Workbench tab after the editor (with the Workbench
+switched off, as a panel below the editor); the tab's **Edit** goes back
+to the editor. The history lists one row per version with its action, the number of fields it
 changed and its time; expanding a row shows those fields. **Restore this
 version** re-applies only the fields that version changed and records the restore as a new
 version. Each of the three sections counts as one field. Tick two rows to **Compare Selected**; **Load more...** fetches
@@ -4858,9 +4860,80 @@ one lane per catch; a cache has the steps it runs on a miss. Hover a
 lane's label to read a long condition in full.
 
 Click a step or a container's heading to open its details beside the
-diagram: the summary, the step's description, the pipeline a Call step
-runs (a link to that pipeline's flow) and the step's settings as stored.
-The close button closes them.
+diagram: its section, its description and summary, the pipeline a Call
+step runs (a link to that pipeline's flow), a step's error policy and
+timeout, and a choice's branches with their whole When. **Open in
+editor** opens the editor at that step (as a Workbench tab, or the one
+already open on the pipeline): the step and everything around it
+unfold, and it scrolls into view and flashes. A step saved before step
+ids existed has no **Open in editor**. The close button closes the
+details.
+
+### Configuration and Preview
+
+**Configuration** and **Preview** in the flow's toolbar say what the
+diagram and a step's details show: the steps as they are set, or what
+they did on an exchange.
+
+**Preview** runs the pipeline on an exchange without sending anything,
+as the editor's preview does and with the same inputs: a dry run of the
+pipeline as you have it, your draft when you have it open in the editor
+(it runs again as you change the draft), else the saved one. The steps
+that reach outside (a Request, a called pipeline's) use what they
+recorded on the exchange, and the upstream's response is the one
+recorded; the pipelines wrapped around it show what they recorded. A row
+under the toolbar says which exchange, as the editor's **Preview
+against** does: **This exchange** (the one the editor was previewing
+when you pressed **Flow**, or the exchange whose executions you came
+from), **Linked exchange** (or *none*) and **Last match** in the hour;
+the first offered is chosen, and a click picks another. Beside it the
+last match is shown, or **No match in the last hour**, with a button
+that looks again. A step's details show its outcome in each phase, its
+time, the calls it used and its outputs, masked values masked; **Open
+exchange** opens the exchange itself.
+
+In Preview, the diagram marks every step with what it did (**applied**,
+**responded**, **failed**, …; a choice says which branch it took,
+**branch 1**, **otherwise**, or **no branch held** when none matched),
+and the steps that did not run fade. A step that did not run says so.
+The Upstream or Continue step is not run by a dry run and never fades:
+**Response** shows what came back. A called pipeline drawn inside its
+Call step (**Called pipelines**) shows what the Call ran of it; opened
+on its own, from the Call step's link, which carries the exchange along
+(so does a wrapper's name), it is dry-run as that call runs it, with the
+inputs the recorded Call step passed it (as the editor's **Run as a
+call**), not as a pipeline of its own. With no exchange at
+all, **Preview** is greyed out and its tooltip says how to get one;
+otherwise its tooltip names the exchange.
+
+In **Configuration**, a step's details hold the same form the editor
+shows for that plugin, locked. A member who may write pipelines gets
+**Edit inline**, beside **Open in editor**: the form unlocks in place,
+and **Save** writes the step's
+settings, and nothing else, without leaving the flow; **Cancel** drops
+what you typed. The error policy and the timeout stay the editor's.
+
+- When you have the pipeline open in the editor, the flow draws your
+  draft, unsaved changes included, and says so above the diagram. Your
+  change then goes into that draft (the button reads **Put in draft**),
+  and the editor shows it as one of your own unsaved edits: save the
+  pipeline there. A flow tab in the Workbench shows the draft as it is
+  each time you switch back to it.
+- Otherwise **Save** saves the pipeline at once. If someone changes the
+  same step while you edit it, the save is refused and says so; a change
+  elsewhere in the pipeline does not stop it.
+- A Script step's **Generate from step input** needs an exchange to
+  preview against, which only the editor has.
+
+Click **Request** or **Response**, the two ends of the flow, to see what
+the exchange the Preview uses received and sent: its details as the
+monitor shows them, masked values masked, opened on the request or on
+the response and the rest folded. In **Preview**, **Request** first
+lists what goes **into the pipeline** besides the request, as the dry run
+takes it: the **parameters** a call passes (with where each value came
+from, and whether it runs as a call), the **context** the wrappers wrote
+and the **variables** it begins with. **Response** first lists what the
+dry run wrote **out of the pipeline**: the variables it set.
 
 ### Wrappers
 
@@ -4876,6 +4949,18 @@ pattern, so which of these actually run is decided per request. A
 wrapper's name opens its own flow. When no pipeline wraps this one, the
 toolbar says so instead of offering the switch.
 
+### Called pipelines
+
+When the pipeline has Call steps, **Called pipelines** draws each called
+pipeline inside its Call step: the step heads a box holding the called
+pipeline's own Before, Implementation and After, marked **called** (its
+host, conditions and priority do not apply there). A called pipeline's
+own Call steps open the same way, a few levels deep; one that calls back
+into a pipeline already on the way down is not drawn again. Its steps
+open their details like any other, and on the Preview they show what
+the Call step recorded of them. The called pipeline's name opens its own
+flow.
+
 ### Moving around the flow
 
 - **Horizontal** and **Vertical** turn the flow left to right or top to
@@ -4889,9 +4974,11 @@ toolbar says so instead of offering the switch.
 - With the canvas focused, the keys **+**, **-**, **0** (100%), **F**
   (fit) and the arrow keys do the same.
 
-The page redraws when someone saves the pipeline or one of its wrappers
-while it is open; a Workbench tab shows the flow as it was when the tab
-opened.
+The page redraws when someone saves the pipeline, one of its wrappers
+or a pipeline it calls while it is open. With the pipeline open in your
+editor, the flow follows your draft as you work: a step you add, remove
+or change there shows at once, on the page and in a Workbench flow tab
+while it is shown (a tab shown again reads everything afresh).
 
 ## Executions
 

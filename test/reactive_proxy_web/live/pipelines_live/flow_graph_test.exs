@@ -111,4 +111,13 @@ defmodule ReactiveProxyWeb.PipelinesLive.FlowGraphTest do
     assert text =~ "header x-env equals aaaaaaaaa…"
     assert text =~ " and not method GET"
   end
+
+  test "split_scope/1 takes only a wrapper's w<n>: prefix as a scope" do
+    alias ReactiveProxyWeb.PipelinesLive.FlowState
+
+    assert FlowState.split_scope("w0:before/1") == {"w0", "before/1"}
+    assert FlowState.split_scope("w12:after/0/catch:1/0") == {"w12", "after/0/catch:1/0"}
+    assert FlowState.split_scope("before/0/branch:1/0") == {nil, "before/0/branch:1/0"}
+    assert FlowState.split_scope("request") == {nil, "request"}
+  end
 end

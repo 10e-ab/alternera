@@ -118,11 +118,17 @@ defmodule ReactiveProxyWeb.Components.ReactiveModalLayoutTest do
     doc = render_with_actions()
 
     # Shown by app.css only where the navbar's #assistant-toggle exists.
-    assert present?(
-             doc,
-             "#m-assistant-toggle.modal-assistant-toggle.hidden[phx-click=assistant_toggle]"
-           )
+    assert present?(doc, "#m-assistant-toggle.modal-assistant-toggle.hidden")
 
+    # It clicks the navbar's toggle, so the page's LiveView gets the event
+    # even from a modal another LiveView draws (the Workbench's).
+    [click] =
+      doc
+      |> LazyHTML.query("#m-assistant-toggle")
+      |> LazyHTML.attribute("phx-click")
+
+    assert click =~ ~s("dispatch")
+    assert click =~ ~s("#assistant-toggle")
     refute present?(doc, "#m-assistant-toggle[phx-target]")
   end
 

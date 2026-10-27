@@ -11,8 +11,10 @@ defmodule ReactiveProxyWeb.PipelinesLive.FlowTest do
   import Phoenix.LiveViewTest
   import ReactiveProxy.TestHelpers
   import ReactiveProxy.LogLevelHelpers, only: [raise_module_level: 2]
+  import ReactiveProxy.ListFixtures, only: [create_http_exchange: 2]
 
   alias ReactiveProxy.Pipelines.Pipeline
+  alias ReactiveProxy.Pipelines.PipelineExecution
   alias ReactiveProxyWeb.Workbench
   alias ReactiveProxyWeb.WorkbenchLive
 
@@ -85,6 +87,60 @@ defmodule ReactiveProxyWeb.PipelinesLive.FlowTest do
     })
   end
 
+  # An exchange the pipeline ran on, recorded now (so it is the last
+  # match). The Preview dry-runs the pipeline on it: on a GET the choice
+  # takes its branch and the deny step fails; on a POST it holds no branch,
+  # the Upstream answers and After's Call runs. The recorded summary
+  # stands for a wrapper's or a callee's recorded run.
+  defp record_run(tenant, pipeline, method \\ "GET") do
+    exchange =
+      create_http_exchange(tenant, %{url: "https://flow.example.test/orders/1", method: method})
+
+    PipelineExecution
+    |> Ash.Changeset.for_create(:create, %{
+      tenant_id: tenant.id,
+      pipeline_id: pipeline.id,
+      exchange_id: exchange.id,
+      method: "GET",
+      original_url: "https://flow.example.test/orders/1",
+      transformed_url: "https://flow.example.test/orders/1",
+      conditions_matched: true,
+      summary: %{
+        "steps" => [
+          %{
+            "id" => "by-method",
+            "path" => "before/0",
+            "plugin" => nil,
+            "type" => "choice",
+            "outcome" => "branched",
+            "branch" => 0,
+            "summary" => %{}
+          },
+          %{
+            "id" => "deny",
+            "path" => "before/0/branch:0/0",
+            "plugin" => "fail",
+            "outcome" => "skipped",
+            "request_body" => %{"outcome" => "responded"},
+            "summary" => %{}
+          },
+          %{
+            "id" => "upstream",
+            "path" => "implementation/0",
+            "plugin" => "upstream",
+            "outcome" => "applied",
+            "summary" => %{}
+          }
+        ]
+      },
+      execution_time_us: 900,
+      success: true
+    })
+    |> Ash.create!(tenant: tenant.id, authorize?: false)
+
+    exchange
+  end
+
   describe "the page" do
     test "draws the sections, the containers' lanes and the pivot", %{
       conn: conn,
@@ -121,6 +177,19 @@ defmodule ReactiveProxyWeb.PipelinesLive.FlowTest do
       render_hook(view, "select_node", %{"path" => "after/0"})
 
       assert has_element?(view, "#pipeline-flow-details", "audit")
+
+      # Open in editor opens the editor at this step: a Workbench tab with
+      # the Workbench on, the editor's route without.
+      assert has_element?(
+               view,
+               ~s(#pipeline-flow-details-edit[href="/pipelines/#{pipeline.id}/edit?step=audit"][data-workbench-open="pipeline:#{pipeline.id}?step=audit"]),
+               "Open in editor"
+             )
+
+      assert has_element?(view, "#pipeline-flow-details", "After · response")
+      assert has_element?(view, "#pipeline-flow-details", "Fail: the nearest try, else On error")
+      # The Call step's own editor, locked.
+      assert has_element?(view, "#pipeline-flow-step-editor [data-locked='true']")
 
       assert has_element?(
                view,
@@ -160,6 +229,267 @@ defmodule ReactiveProxyWeb.PipelinesLive.FlowTest do
 
       view |> element("#pipeline-flow-wrappers") |> render_click()
       refute has_element?(view, "#pipeline-flow-frame-w0")
+      refute has_element?(view, "#pipeline-flow-details")
+    end
+
+    test "Preview dry-runs the pipeline on the last match, and marks the diagram", %{
+      conn: conn,
+      tenant: tenant,
+      pipeline: pipeline
+    } do
+      exchange = record_run(tenant, pipeline)
+
+      {:ok, view, _html} = live(conn, ~p"/pipelines/#{pipeline}/flow")
+      render_hook(view, "select_node", %{"path" => "before/0/branch:0/0"})
+
+      view
+      |> element("#pipeline-flow-mode [phx-value-tab='preview']")
+      |> render_click()
+
+      assert has_element?(view, "#pipeline-flow-preview", "Last match")
+      assert has_element?(view, "#pipeline-flow-preview-kind", "A dry run of the saved pipeline")
+      # A step inside a branch: its path has a colon of its own, which is
+      # not a wrapper's scope.
+      assert has_element?(view, "#pipeline-flow-details", "Before · request")
+      assert has_element?(view, "#pipeline-flow-preview-steps")
+
+      assert has_element?(
+               view,
+               ~s(#pipeline-flow-preview a[data-workbench-open="exchange:#{exchange.id}"])
+             )
+
+      # The diagram: what ran says so, what did not fades; the Upstream,
+      # which a dry run does not call, does not.
+      assert has_element?(view, "[id='pipeline-flow-node-before/0'] .rp-pill", "branch 1")
+
+      assert has_element?(
+               view,
+               "[id='pipeline-flow-node-before/0/branch:0/0'] .rp-pill",
+               "failed"
+             )
+
+      assert has_element?(view, "[id='pipeline-flow-node-after/0'].rp-flow-node-idle")
+      refute has_element?(view, "[id='pipeline-flow-node-implementation/0'].rp-flow-node-idle")
+
+      render_hook(view, "select_node", %{"path" => "after/0"})
+      assert has_element?(view, "#pipeline-flow-preview-not-run")
+
+      render_hook(view, "select_node", %{"path" => "implementation/0"})
+      assert has_element?(view, "#pipeline-flow-preview-pivot")
+
+      view
+      |> element("#pipeline-flow-mode [phx-value-tab='configuration']")
+      |> render_click()
+
+      refute has_element?(view, "[id='pipeline-flow-node-after/0'].rp-flow-node-idle")
+    end
+
+    test "Preview shows the exchange the flow was opened with", %{
+      conn: conn,
+      tenant: tenant,
+      pipeline: pipeline
+    } do
+      exchange = record_run(tenant, pipeline)
+      {:ok, view, _html} = live(conn, ~p"/pipelines/#{pipeline}/flow?exchange=#{exchange.id}")
+      render_hook(view, "select_node", %{"path" => "implementation/0"})
+
+      view
+      |> element("#pipeline-flow-mode [phx-value-tab='preview']")
+      |> render_click()
+
+      assert has_element?(view, "#pipeline-flow-preview", "This exchange")
+      assert has_element?(view, "#pipeline-flow-preview-pivot")
+
+      # The editor opens previewing the same exchange.
+      assert has_element?(
+               view,
+               ~s(#pipeline-flow-open-editor[data-workbench-open="pipeline:#{pipeline.id}?exchange=#{exchange.id}"])
+             )
+
+      assert has_element?(
+               view,
+               ~s(#pipeline-flow-details-edit[href="/pipelines/#{pipeline.id}/edit?exchange=#{exchange.id}&step=upstream"])
+             )
+
+      # The Request end: that exchange's details, request first.
+      render_hook(view, "select_node", %{"path" => "request"})
+      assert has_element?(view, "#pipeline-flow-details h2", "Request")
+      assert has_element?(view, "#pipeline-flow-exchange")
+
+      assert has_element?(
+               view,
+               ~s(#pipeline-flow-details a[data-workbench-open="exchange:#{exchange.id}"])
+             )
+
+      render_hook(view, "select_node", %{"path" => "response"})
+      assert has_element?(view, "#pipeline-flow-details h2", "Response")
+    end
+
+    test "Preview against offers the opened, linked and last-match exchanges", %{
+      conn: conn,
+      tenant: tenant,
+      pipeline: pipeline
+    } do
+      opened = record_run(tenant, pipeline)
+      last = record_run(tenant, pipeline)
+      {:ok, view, _html} = live(conn, ~p"/pipelines/#{pipeline}/flow?exchange=#{opened.id}")
+
+      view |> element("#pipeline-flow-mode [phx-value-tab='preview']") |> render_click()
+
+      bar = "#pipeline-flow-preview-bar"
+
+      assert has_element?(
+               view,
+               "#{bar} #pipeline-flow-pipeline-preview-option-opened[aria-pressed='true']"
+             )
+
+      assert has_element?(
+               view,
+               "#{bar} #pipeline-flow-pipeline-preview-option-source[disabled]",
+               "none"
+             )
+
+      assert has_element?(
+               view,
+               "#{bar} #pipeline-flow-pipeline-preview-option-last",
+               "Last match"
+             )
+
+      # The last match: the newest run, the second one recorded.
+      view |> element("#{bar} #pipeline-flow-pipeline-preview-option-last") |> render_click()
+      render_hook(view, "select_node", %{"path" => "implementation/0"})
+
+      assert has_element?(
+               view,
+               ~s(#pipeline-flow-preview a[data-workbench-open="exchange:#{last.id}"])
+             )
+
+      assert has_element?(
+               view,
+               "#{bar} #pipeline-flow-pipeline-preview-option-last[aria-pressed='true']"
+             )
+    end
+
+    test "the Request end without an exchange says how to get one", %{
+      conn: conn,
+      pipeline: pipeline
+    } do
+      {:ok, view, _html} = live(conn, ~p"/pipelines/#{pipeline}/flow")
+      render_hook(view, "select_node", %{"path" => "request"})
+      assert has_element?(view, "#pipeline-flow-preview-none", "No exchange to show")
+    end
+
+    test "without an exchange the toolbar's Preview is not offered", %{
+      conn: conn,
+      pipeline: pipeline
+    } do
+      {:ok, view, _html} = live(conn, ~p"/pipelines/#{pipeline}/flow")
+      render_hook(view, "select_node", %{"path" => "implementation/0"})
+
+      assert has_element?(
+               view,
+               "#pipeline-flow-mode button[phx-value-tab='preview'][disabled]"
+             )
+
+      refute has_element?(view, "#pipeline-flow-preview")
+    end
+
+    test "a called pipeline previews what the caller's Call step ran of it", %{
+      conn: conn,
+      tenant: tenant,
+      pipeline: pipeline,
+      callee: callee
+    } do
+      # A step of its own the dry run of the call runs (a Call skips the
+      # callee's Upstream).
+      callee
+      |> Ash.Changeset.for_update(
+        :update,
+        %{
+          before: [
+            %{"id" => "tag", "plugin" => "fail", "settings" => %{}, "on_error" => "continue"}
+          ]
+        },
+        authorize?: false,
+        tenant: tenant.id
+      )
+      |> Ash.update!(tenant: tenant.id)
+
+      # A POST: the caller's choice holds no branch, so After's Call runs.
+      exchange = record_run(tenant, pipeline, "POST")
+
+      # From the caller's flow, the Call step's link carries the exchange.
+      {:ok, view, _html} = live(conn, ~p"/pipelines/#{pipeline}/flow?exchange=#{exchange.id}")
+      render_hook(view, "select_node", %{"path" => "after/0"})
+
+      assert has_element?(
+               view,
+               ~s(#pipeline-flow-details a[href="/pipelines/#{callee.id}/flow?exchange=#{exchange.id}"])
+             )
+
+      # In the caller's flow, the callee drawn in its Call step shows what
+      # the dry run of that step ran of it.
+      view |> element("#pipeline-flow-calls") |> render_click()
+
+      view
+      |> element("#pipeline-flow-mode [phx-value-tab='preview']")
+      |> render_click()
+
+      assert has_element?(view, "[id='pipeline-flow-node-after/0'] .rp-pill", "called")
+      assert has_element?(view, "[id='pipeline-flow-node-c0:before/0'] .rp-pill")
+
+      # Its own flow dry-runs it on the same exchange.
+      {:ok, view, _html} = live(conn, ~p"/pipelines/#{callee}/flow?exchange=#{exchange.id}")
+      render_hook(view, "select_node", %{"path" => "before/0"})
+
+      view
+      |> element("#pipeline-flow-mode [phx-value-tab='preview']")
+      |> render_click()
+
+      assert has_element?(view, "#pipeline-flow-preview-steps")
+      assert has_element?(view, "[id='pipeline-flow-node-before/0'] .rp-pill")
+    end
+
+    test "the called pipelines switch draws a callee inside its Call step", %{
+      conn: conn,
+      tenant: tenant,
+      pipeline: pipeline,
+      callee: callee
+    } do
+      # The callee calls back: it is not drawn again inside itself.
+      callee
+      |> Ash.Changeset.for_update(
+        :update,
+        %{
+          after: [
+            %{"id" => "back", "plugin" => "call", "settings" => %{"pipeline_id" => pipeline.id}}
+          ]
+        },
+        authorize?: false,
+        tenant: tenant.id
+      )
+      |> Ash.update!(tenant: tenant.id)
+
+      {:ok, view, _html} = live(conn, ~p"/pipelines/#{pipeline}/flow")
+      assert has_element?(view, "label", "Called pipelines (1)")
+      refute has_element?(view, "#pipeline-flow-frame-c0")
+
+      view |> element("#pipeline-flow-calls") |> render_click()
+
+      assert has_element?(
+               view,
+               "[id='pipeline-flow-node-after/0'].rp-flow-call #pipeline-flow-frame-c0",
+               callee.name
+             )
+
+      assert has_element?(view, "[id='pipeline-flow-node-c0:implementation/0']")
+      refute has_element?(view, "#pipeline-flow-frame-c1")
+
+      render_hook(view, "select_node", %{"path" => "c0:implementation/0"})
+      assert has_element?(view, "#pipeline-flow-details", "in #{callee.name}")
+
+      view |> element("#pipeline-flow-calls") |> render_click()
+      refute has_element?(view, "#pipeline-flow-frame-c0")
       refute has_element?(view, "#pipeline-flow-details")
     end
 
@@ -204,6 +534,40 @@ defmodule ReactiveProxyWeb.PipelinesLive.FlowTest do
       view
     end
 
+    test "one tab per pipeline: a link with another exchange switches its Preview", %{
+      conn: conn,
+      tenant: tenant,
+      pipeline: pipeline
+    } do
+      first = record_run(tenant, pipeline)
+      second = record_run(tenant, pipeline)
+      key = "pipeline-flow:#{pipeline.id}"
+      canvas = "#" <> Workbench.item_dom_id(key) <> "-flow"
+
+      view = mount_workbench(conn)
+      render_hook(view, "open", %{"item" => "#{key}?exchange=#{first.id}"})
+      assert has_element?(view, "#workbench-tab-0-select")
+
+      view |> element(canvas) |> render_hook("select_node", %{"path" => "implementation/0"})
+
+      view
+      |> element("#{canvas}-mode [phx-value-tab='preview']")
+      |> render_click()
+
+      assert has_element?(
+               view,
+               ~s(#{canvas}-preview a[data-workbench-open="exchange:#{first.id}"])
+             )
+
+      render_hook(view, "open", %{"item" => "#{key}?exchange=#{second.id}"})
+      refute has_element?(view, "#workbench-tab-1-select")
+
+      assert has_element?(
+               view,
+               ~s(#{canvas}-preview a[data-workbench-open="exchange:#{second.id}"])
+             )
+    end
+
     test "opens as a tab, and keeps a pick and the wrappers across a switch", %{
       conn: conn,
       tenant: tenant,
@@ -226,6 +590,17 @@ defmodule ReactiveProxyWeb.PipelinesLive.FlowTest do
       assert has_element?(view, "#{canvas}-details", "Choice")
       assert has_element?(view, "#{canvas}-frame-w0", wrapper.name)
 
+      # A save made meanwhile (in the editor's tab) is there when the tab
+      # is shown again.
+      pipeline
+      |> Ash.Changeset.for_update(
+        :update,
+        %{on_error: [%{"id" => "answer", "plugin" => "fail", "settings" => %{}}]},
+        authorize?: false,
+        tenant: tenant.id
+      )
+      |> Ash.update!(tenant: tenant.id)
+
       # Another tab and back: the tab is drawn again from its state.
       render_hook(view, "open", %{"item" => "pipeline-flow:#{callee.id}"})
       assert has_element?(view, "#workbench-tab-1-select", "Flow · #{callee.name}")
@@ -233,6 +608,12 @@ defmodule ReactiveProxyWeb.PipelinesLive.FlowTest do
 
       assert has_element?(view, "#{canvas}-details", "Choice")
       assert has_element?(view, "#{canvas}-frame-w0", wrapper.name)
+
+      assert has_element?(
+               view,
+               "[id='#{String.trim_leading(canvas, "#")}-node-on_error/0']",
+               "answer"
+             )
     end
   end
 end

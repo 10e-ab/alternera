@@ -521,7 +521,22 @@ checks it against the caller's tenant and asks the session
 (`Session.held_by?/3`) whether the caller joined as that client: the
 same user with the same API key. Client ids are listed to every
 participant, watchers included, so a token built from another agent's
-id is refused as `editing_session_gone`; `Sessions.list/1` finds the drafts people are in from the
+id is refused as `editing_session_gone`. The flow view
+(`PipelinesLive.FlowState`) asks the other way round,
+`Session.client_of/2`: the client the signed-in user joined to edit, if
+any; it then draws that draft's document and applies a step's
+`set_settings` as that client, so the change reaches the open editor as
+the user's own edit. To redraw as the draft changes it observes the
+session (`Session.observe/2`): an observer is sent
+`{:editing_observed, key}` on every operation, resync, commit, discard
+and presence change, is no participant (no presence, no lease, no hold
+on the idle stop) and is dropped when it goes down or calls
+`Session.unobserve/2`. The flow draws a burst of those once, when it
+stops: the first message sets a timer (`FlowState.schedule_follow/1`,
+`flow_follow_draft_ms`, 300 ms by default) and the draft is read and
+dry-run again when it fires; the callees inside the Call steps are
+found again only when the draft's Call steps moved or changed.
+`Sessions.list/1` finds the drafts people are in from the
 live `editing_clients` rows (any instance) and the local sessions, and
 `Sessions.participants/3` is what makes `update_pipeline` (and
 `update_test`) refuse with `editing_session_open` unless `force: true`.
@@ -951,8 +966,10 @@ neighbour. An item type implements `Workbench.Item`: the trace
 (`TraceItem`), the exchange viewer (`ExchangeItem`), the test execution
 (`TestExecutionItem`), Pipeline Executions (`PipelineExecutionsItem`), a
 pipeline's flow diagram (`PipelineFlowItem`, which draws the flow page's
-`PipelinesLive.FlowState` with `PipelinesLive.FlowComponents`), the
-test editor (`TestEditorItem`) and the pipeline editor
+`PipelinesLive.FlowState` with `PipelinesLive.FlowComponents`), a
+pipeline's version history (`PipelineHistoryItem`, hosting
+`Components.VersionHistory`; it answers the restore messages the
+component sends its process), the test editor (`TestEditorItem`) and the pipeline editor
 (`PipelineEditorItem`), named by keys `"<type>:<id>"`
 (`Workbench.parse_key/1`). The trace's open members and the exchange
 viewer draw `http_exchange_details/1` with the same context and event

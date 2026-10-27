@@ -9,8 +9,9 @@ defmodule ReactiveProxyWeb.Workbench.PipelineFlowItem do
   Call step's details.
 
   The state is a `PipelinesLive.FlowState`, read when the tab opens as the
-  user in the tab's tenant; the tab does not follow later saves (the page
-  does). Picking a step, closing its details and drawing the wrappers
+  user in the tab's tenant, and again each time the tab is shown: a save,
+  or a change to the user's draft, made in the editor's tab meanwhile is
+  in it. Picking a step, closing its details and drawing the wrappers
   change the state here and send it to the Workbench, so switching away and
   back keeps them; the pan, zoom and orientation are the browser's
   (`FlowCanvas`).
@@ -40,19 +41,89 @@ defmodule ReactiveProxyWeb.Workbench.PipelineFlowItem do
   def type, do: "pipeline-flow"
 
   @impl ReactiveProxyWeb.Workbench.Item
-  def valid_id?(id), do: match?({:ok, _uuid}, Ecto.UUID.cast(id))
+  def valid_id?(id) do
+    {uuid, exchange} = split_id(id)
+    uuid?(uuid) and (is_nil(exchange) or uuid?(exchange))
+  end
+
+  defp uuid?(id), do: match?({:ok, _uuid}, Ecto.UUID.cast(id))
+
+  # The pipeline's id and the exchange the flow previews, from
+  # `"<id>?exchange=<exchange id>"` (`FlowComponents.workbench_key/2`).
+  defp split_id(id) do
+    case String.split(id, "?", parts: 2) do
+      [uuid, query] -> {uuid, Map.get(URI.decode_query(query), "exchange")}
+      [uuid] -> {uuid, nil}
+    end
+  end
 
   @impl ReactiveProxyWeb.Workbench.Item
   def load(id, %{current_user: user, tenant_id: tenant_id}) do
-    case FlowState.read(id, user, tenant_id) do
-      {:ok, state} -> {:ok, state}
+    {uuid, exchange} = split_id(id)
+
+    case FlowState.read(uuid, user, tenant_id, exchange: exchange) do
+      {:ok, state} -> {:ok, Map.put(state, :fresh?, true)}
       {:error, :not_found} -> {:error, "not readable in tenant #{tenant_id}"}
       {:error, error} -> {:error, error}
     end
   end
 
+  # One tab per pipeline: the exchange it previews is not part of its key.
+  @impl ReactiveProxyWeb.Workbench.Item
+  def key(%{pipeline: pipeline}), do: "pipeline-flow:#{pipeline.id}"
+
+  @impl ReactiveProxyWeb.Workbench.Item
+  def storage_key(%{pipeline: pipeline, opened_exchange_id: exchange}),
+    do: FlowComponents.workbench_key(to_string(pipeline.id), exchange)
+
+  @impl ReactiveProxyWeb.Workbench.Item
+  def open_key(id, tabs) do
+    {uuid, _exchange} = split_id(id)
+    key = "pipeline-flow:" <> uuid
+    if Enum.any?(tabs, &(&1.key == key)), do: key
+  end
+
+  # The open tab asked for again with an exchange: its Preview follows it.
+  @impl ReactiveProxyWeb.Workbench.Item
+  def reopen(id, %{state: state}) do
+    case split_id(id) do
+      {_uuid, nil} -> state
+      {_uuid, exchange} -> FlowState.open_exchange(state, exchange)
+    end
+  end
+
   @impl ReactiveProxyWeb.Workbench.Item
   def title(%{pipeline: pipeline}), do: "Flow · " <> pipeline.name
+
+  # The draft changed in its editing session, which the tab observes
+  # while it is shown: drawn again from it once the changes stop coming
+  # (`FlowState.schedule_follow/1`). Not drawn, it is read again when
+  # shown, so the message is taken and dropped.
+  @impl ReactiveProxyWeb.Workbench.Item
+  def handle_info({:editing_observed, key}, %{state: state}, ctx) do
+    cond do
+      key != FlowState.draft_key(state) -> :unhandled
+      ctx.shown? -> {:ok, FlowState.schedule_follow(state), []}
+      true -> {:ok, state, []}
+    end
+  end
+
+  def handle_info({:flow_follow_draft, key}, %{state: state}, ctx) do
+    cond do
+      key != FlowState.draft_key(state) -> :unhandled
+      ctx.shown? -> {:ok, FlowState.follow_scheduled(state, ctx.current_user), []}
+      true -> {:ok, %{state | follow_timer: nil}, []}
+    end
+  end
+
+  def handle_info(_message, _tab, _ctx), do: :unhandled
+
+  # Not drawn any more: the draft's changes are read when it is shown again.
+  @impl ReactiveProxyWeb.Workbench.Item
+  def deactivate(%{state: state}) do
+    FlowState.unobserve_draft(state)
+    state
+  end
 
   attr :state, :map, required: true
   attr :target, :string, required: true
@@ -66,6 +137,7 @@ defmodule ReactiveProxyWeb.Workbench.PipelineFlowItem do
       id="workbench-pipeline-flow-edit"
       pipeline_id={@state.pipeline.id}
       can_write?={@state.can_write?}
+      exchange_id={FlowState.link_exchange(@state)}
       class="rp-btn rp-btn-primary w-full sm:w-auto"
     />
     <button
@@ -83,13 +155,46 @@ defmodule ReactiveProxyWeb.Workbench.PipelineFlowItem do
   # ---- Component -----------------------------------------------------------
 
   @impl Phoenix.LiveComponent
+  # A step's configuration saved from the details (`FlowStepEditor`): the
+  # flow is read again, keeping what was picked.
+  def update(%{flow_step_saved: true}, socket) do
+    {:ok, put_state(socket, FlowState.refresh(socket.assigns.state, socket.assigns.current_user))}
+  end
+
+  # Only the selected tab is drawn, so a first update is the tab shown
+  # (again): the user may have changed the draft in the editor meanwhile.
+  # A tab just opened was read a moment ago (`load/2`, `fresh?`): it is
+  # not read again.
   def update(assigns, socket) do
     %{tab: tab} = assigns
+    first? = not Map.has_key?(socket.assigns, :key)
 
-    {:ok,
-     socket
-     |> assign(:key, tab.key)
-     |> assign(:state, tab.state)}
+    socket =
+      socket
+      |> assign(:key, tab.key)
+      |> assign(:state, tab.state)
+      |> assign(:current_user, assigns.current_user)
+
+    # A flow switched to another exchange (`reopen/2`) reads its Preview
+    # again. A tab shown (again) reads itself again: the pipeline may have
+    # been saved, or its draft changed, in the editor's tab meanwhile.
+    fresh = FlowState.ensure_preview(tab.state, assigns.current_user)
+
+    fresh =
+      if first? do
+        fresh =
+          if Map.get(fresh, :fresh?),
+            do: Map.delete(fresh, :fresh?),
+            else: FlowState.refresh(fresh, assigns.current_user)
+
+        # The draft's changes while the tab is shown (`handle_info/3`).
+        FlowState.observe_draft(fresh)
+        fresh
+      else
+        fresh
+      end
+
+    {:ok, if(fresh == tab.state, do: socket, else: put_state(socket, fresh))}
   end
 
   @impl Phoenix.LiveComponent
@@ -99,14 +204,20 @@ defmodule ReactiveProxyWeb.Workbench.PipelineFlowItem do
       <.callout :if={not @state.pipeline.enabled} kind={:info} size={:sm}>
         This pipeline is disabled: no request runs it.
       </.callout>
-      <.flow_view id={Workbench.item_dom_id(@key) <> "-flow"} state={@state} target={@myself} />
+      <.flow_view
+        id={Workbench.item_dom_id(@key) <> "-flow"}
+        state={@state}
+        target={@myself}
+        current_user={@current_user}
+      />
     </div>
     """
   end
 
   @impl Phoenix.LiveComponent
   def handle_event("select_node", %{"path" => path}, socket) do
-    {:noreply, put_state(socket, FlowState.select(socket.assigns.state, path))}
+    state = FlowState.select(socket.assigns.state, path, socket.assigns.current_user)
+    {:noreply, put_state(socket, state)}
   end
 
   def handle_event("close_node", _params, socket) do
@@ -114,6 +225,29 @@ defmodule ReactiveProxyWeb.Workbench.PipelineFlowItem do
      socket
      |> put_state(FlowState.deselect(socket.assigns.state))
      |> push_event("flow-deselect", %{})}
+  end
+
+  def handle_event("details_tab", %{"tab" => tab}, socket) do
+    state = FlowState.show_details_tab(socket.assigns.state, tab, socket.assigns.current_user)
+    {:noreply, put_state(socket, state)}
+  end
+
+  # The "Preview against" selector and the last match's refresh.
+  def handle_event("set_preview_source", %{"source" => source}, socket) do
+    %{state: state, current_user: user} = socket.assigns
+    {:noreply, put_state(socket, FlowState.set_preview_source(state, source, user))}
+  end
+
+  def handle_event("refresh_last_match", _params, socket) do
+    %{state: state, current_user: user} = socket.assigns
+    {:noreply, put_state(socket, FlowState.refresh_last_match(state, user))}
+  end
+
+  def handle_event("toggle_calls", _params, socket) do
+    {:noreply,
+     socket
+     |> put_state(FlowState.toggle_calls(socket.assigns.state))
+     |> push_event("flow-refit", %{})}
   end
 
   def handle_event("toggle_wrappers", _params, socket) do
@@ -125,7 +259,14 @@ defmodule ReactiveProxyWeb.Workbench.PipelineFlowItem do
 
   def handle_event("open_page", _params, socket) do
     {:noreply,
-     Workbench.navigate(socket, FlowComponents.path(socket.assigns.state.pipeline.id), true)}
+     Workbench.navigate(
+       socket,
+       FlowComponents.flow_path(
+         socket.assigns.state.pipeline.id,
+         FlowState.link_exchange(socket.assigns.state)
+       ),
+       true
+     )}
   end
 
   def handle_event(event, params, socket) do

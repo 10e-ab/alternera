@@ -178,6 +178,46 @@ defmodule ReactiveProxy.Editing.SessionTest do
     assert draft(ctx).rev == 40
   end
 
+  test "an observer is told the draft changed, without being a participant", ctx do
+    {:ok, client, _} = Session.join(ctx.session, ctx.admin)
+    parent = self()
+    observer = spawn(fn -> forward(parent) end)
+    :ok = Session.observe(ctx.session, observer)
+
+    assert Enum.map(Session.snapshot(ctx.session).clients, & &1.id) == [client]
+
+    Session.apply(ctx.session, client, %{
+      "type" => "set_node",
+      "id" => "tag",
+      "field" => "enabled",
+      "value" => false
+    })
+
+    key = ctx.key
+    assert_receive {:other, {:editing_observed, ^key}}
+
+    :ok = Session.unobserve(ctx.session, observer)
+    flush_forwarded()
+
+    Session.apply(ctx.session, client, %{
+      "type" => "set_node",
+      "id" => "tag",
+      "field" => "enabled",
+      "value" => true
+    })
+
+    refute_receive {:other, {:editing_observed, _}}, 100
+    send(observer, :stop)
+  end
+
+  defp flush_forwarded do
+    receive do
+      {:other, _} -> flush_forwarded()
+    after
+      50 -> :ok
+    end
+  end
+
   test "a refused operation changes nothing and is logged", ctx do
     {:ok, client, _} = Session.join(ctx.session, ctx.admin)
 

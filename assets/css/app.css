@@ -457,7 +457,18 @@
     @apply min-w-0 flex-1;
   }
   .rp-flow-details {
-    @apply flex max-h-[70vh] flex-none flex-col border-t border-gray-200 bg-white sm:w-96 sm:border-l sm:border-t-0 dark:border-gray-700 dark:bg-gray-800;
+    @apply flex max-h-[70vh] flex-none flex-col border-t border-gray-200 bg-white sm:w-[30rem] sm:border-l sm:border-t-0 dark:border-gray-700 dark:bg-gray-800;
+  }
+  /* Edit inline hides while the step's form is unlocked (Save and Cancel
+   * are on it). */
+  .rp-flow-details:has([data-locked="false"]) [data-edit-inline] {
+    display: none;
+  }
+  .rp-flow:fullscreen .rp-flow-details {
+    @apply max-h-none;
+  }
+  .rp-flow-details-heading {
+    @apply mb-1.5 text-xs font-semibold uppercase tracking-wide text-gray-500 dark:text-gray-400;
   }
   /* A pipeline drawn among its wrappers: a wrapper's frame holds the next
    * pipeline after its Continue step; the pipeline itself is outlined. */
@@ -494,7 +505,10 @@
     @apply -bottom-px -left-[4px] right-auto top-auto border-x-[4.5px] border-y-0 border-t-[6px] border-x-transparent border-t-gray-400 dark:border-t-gray-500;
   }
   .rp-flow-terminal {
-    @apply flex-none rounded-full border border-gray-400 bg-white px-3 py-1 text-xs font-medium text-gray-600 dark:border-gray-500 dark:bg-gray-800 dark:text-gray-300;
+    @apply flex-none cursor-pointer rounded-full border border-gray-400 bg-white px-3 py-1 text-xs font-medium text-gray-600 hover:border-blue-400 dark:border-gray-500 dark:bg-gray-800 dark:text-gray-300 dark:hover:border-blue-500;
+  }
+  .rp-flow-terminal[data-selected] {
+    @apply ring-2 ring-blue-500 ring-offset-2 ring-offset-gray-50 dark:ring-offset-gray-900;
   }
   .rp-flow-section {
     @apply relative flex-none rounded-xl border border-dashed border-gray-300 px-3 pb-3 pt-7 dark:border-gray-600;
@@ -518,6 +532,11 @@
   .rp-flow-node-inactive {
     @apply border-dashed opacity-60;
   }
+  /* The Preview's overlay: a node that did not run on the exchange while
+   * its pipeline did. */
+  .rp-flow-node-idle {
+    @apply opacity-40;
+  }
   .rp-flow-node-name {
     @apply text-xs font-semibold text-gray-900 dark:text-white;
   }
@@ -529,6 +548,10 @@
   }
   .rp-flow-container {
     @apply flex flex-none flex-col rounded-lg border border-gray-300 bg-white/70 dark:border-gray-600 dark:bg-gray-800/60;
+  }
+  /* A Call step holding its callee's flow (the Called pipelines switch). */
+  .rp-flow-call {
+    @apply border-indigo-300 dark:border-indigo-700;
   }
   .rp-flow-container.rp-flow-node-pivot {
     @apply border-2 border-blue-500 dark:border-blue-400;
@@ -1314,6 +1337,17 @@
 .editing-agent-pulse {
   animation: editing-agent-pulse 1.6s ease-in-out 9;
   border-radius: 0.375rem;
+}
+
+/* An exchange's details in the flow's side panel (`FlowExchangeDetails`):
+   one column whatever the window's width, the side the end asked for
+   first. Outside the layers, so it wins over the details grid's
+   `lg:grid-cols-2` utility. */
+.rp-flow-exchange .grid.gap-6 {
+  grid-template-columns: minmax(0, 1fr);
+}
+.rp-flow-exchange[data-side="response"] .grid.gap-6 > :last-child {
+  order: -1;
 }
 
 /* The assistant sidebar (spec 057) stays usable while a dialog is open. From

@@ -12,7 +12,10 @@ defmodule ReactiveProxyWeb.PipelinesLive.FlowGraph do
     * a step: `%{kind: :step, id, name, summary, description, disabled?,
       pivot?, continue?, plugin, settings, calls, note, lanes: []}`;
       `continue?` marks the Continue step the next matched pipeline runs
-      in. `name` is the plugin's
+      in; `step_id` is the id the pipeline stores (nil for a node saved
+      before step ids, whose `id` is `Step.display_id/2`'s stand-in), the
+      one a link into the editor names; `on_error` (`"fail"` or
+      `"continue"`) and `timeout_ms` are a step's policy. `name` is the plugin's
       name, `summary` its `describe/1` of the settings, `calls` the id of
       the pipeline a Call step runs (nil otherwise), `note` says why a step
       does nothing (`"disabled"`, `"not installed"`, `"not licensed"`);
@@ -40,6 +43,9 @@ defmodule ReactiveProxyWeb.PipelinesLive.FlowGraph do
           disabled?: boolean(),
           pivot?: boolean(),
           continue?: boolean(),
+          step_id: String.t() | nil,
+          on_error: String.t() | nil,
+          timeout_ms: integer() | nil,
           plugin: String.t() | nil,
           calls: String.t() | nil,
           settings: map() | nil,
@@ -94,6 +100,22 @@ defmodule ReactiveProxyWeb.PipelinesLive.FlowGraph do
     |> Enum.uniq()
   end
 
+  @doc """
+  Every Call step of the flow, at any depth, as `{path, called pipeline
+  id}`, in walk order.
+  """
+  @spec call_nodes(t()) :: [{String.t(), String.t()}]
+  def call_nodes(%{sections: sections, on_error: on_error}) do
+    Enum.flat_map(sections ++ [on_error], &call_nodes_in(&1.nodes))
+  end
+
+  defp call_nodes_in(nodes) do
+    Enum.flat_map(nodes, fn node ->
+      own = if node.calls, do: [{node.path, node.calls}], else: []
+      own ++ Enum.flat_map(node.lanes, &call_nodes_in(&1.nodes))
+    end)
+  end
+
   defp collect_calls(nodes) do
     Enum.flat_map(nodes, fn node ->
       own = if node.calls, do: [node.calls], else: []
@@ -136,6 +158,9 @@ defmodule ReactiveProxyWeb.PipelinesLive.FlowGraph do
       pivot?: pivot?(node, section),
       plugin: nil,
       continue?: false,
+      step_id: Node.id(node),
+      on_error: nil,
+      timeout_ms: nil,
       calls: nil,
       settings: nil,
       note: if(disabled?, do: "disabled"),
@@ -146,7 +171,11 @@ defmodule ReactiveProxyWeb.PipelinesLive.FlowGraph do
       :step ->
         base
         |> Map.merge(step_fields(node, disabled?))
-        |> Map.put(:continue?, continue?(node, section))
+        |> Map.merge(%{
+          continue?: continue?(node, section),
+          on_error: if(field(node, :on_error) == "continue", do: "continue", else: "fail"),
+          timeout_ms: field(node, :timeout_ms)
+        })
 
       :choice ->
         Map.merge(base, %{name: "Choice", summary: nil, lanes: choice_lanes(node, path)})

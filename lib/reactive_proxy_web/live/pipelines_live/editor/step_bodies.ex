@@ -987,7 +987,9 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.StepBodies do
   # A plugin names its step editor (`editor/0`); the LiveComponent for each
   # name lives here, on the web side. Clauses rather than a module
   # attribute, so the editors are runtime references, not compile-time ones.
-  defp step_editor(plugin), do: editor_module(plugin.editor())
+  @doc "The LiveComponent that edits a plugin's settings (`plugin.editor/0`)."
+  @spec step_editor(module()) :: module()
+  def step_editor(plugin), do: editor_module(plugin.editor())
 
   defp editor_module(:authorize), do: AuthorizeEditor
   defp editor_module(:call), do: CallEditor
