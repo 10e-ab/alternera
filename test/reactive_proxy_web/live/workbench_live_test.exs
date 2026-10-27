@@ -374,6 +374,23 @@ defmodule ReactiveProxyWeb.WorkbenchLiveTest do
     end
   end
 
+  describe "stored tabs" do
+    test "items that are not a list restore nothing", %{conn: conn} do
+      view = mount_workbench(conn)
+
+      log =
+        capture_log(fn ->
+          render_hook(view, "init", %{
+            "url" => "http://localhost/monitor",
+            "stored" => %{"items" => "not a list"}
+          })
+        end)
+
+      assert log =~ "Ignoring stored items that are not a list"
+      refute has_element?(view, "#workbench-modal")
+    end
+  end
+
   describe "the page's tenant" do
     test "a page in another tenant clears the Workbench", %{conn: conn, user: user} = ctx do
       other = create_tenant()

@@ -1062,6 +1062,18 @@ defmodule ReactiveProxyWeb.WorkbenchLive do
     end
   end
 
+  # sessionStorage is the browser's to edit; a value that is not a list
+  # restores no tabs rather than crashing the mount.
+  defp stored_items(%{"items" => items}) when is_list(items), do: items
+  defp stored_items(%{"items" => nil}), do: []
+
+  defp stored_items(%{"items" => items}) do
+    Logger.warning("[Workbench] Ignoring stored items that are not a list: #{inspect(items)}")
+    []
+  end
+
+  defp stored_items(_stored), do: []
+
   defp parse(key) do
     case Workbench.parse_key(key) do
       {:ok, item} -> {:ok, item}
@@ -1074,7 +1086,8 @@ defmodule ReactiveProxyWeb.WorkbenchLive do
     tenant_id = socket.assigns.page_tenant_id
 
     tabs =
-      (stored["items"] || [])
+      stored
+      |> stored_items()
       |> Enum.flat_map(fn
         %{"key" => key, "tenant_id" => ^tenant_id} = item ->
           case load_tab(socket, key, tenant_id) do
