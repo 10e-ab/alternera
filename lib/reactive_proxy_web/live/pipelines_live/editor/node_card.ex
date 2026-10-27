@@ -79,6 +79,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.NodeCard do
       data-node-kind={@node.kind}
       data-plugin={Map.get(@node, :plugin)}
       data-path={@path}
+      data-step-id={@effective_id}
       data-disabled={not @enabled? && "true"}
       data-collapsed={@collapsed? && "true"}
       data-error={@error? && "true"}

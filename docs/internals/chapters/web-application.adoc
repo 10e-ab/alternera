@@ -1394,7 +1394,25 @@ the state (`open` or `closed`) under `pipelinePreview.<section>` in
 `localStorage` and replays the toggle on mount when it differs. The same
 hook remembers a step editor's help (`pipelineEditor.help.script`), which
 sits under a **Help** toggle, `PipelinesLive.Editor.StepFields.disclosure/1`, the
-component the step card's Id & description toggle uses too. Header lists in the preview and in the
+component the step card's Id & description toggle uses too.
+
+The step cards' folds are remembered apart, per pipeline, by the
+`PipelineFolds` hook (`assets/js/hooks/pipeline_folds.js`, its logic in
+`pipeline_folds_state.js`) on `#pipeline-steps`: one `localStorage`
+entry per pipeline, `rp-pipeline-folds:<pipeline id>`, keyed by step id.
+A card, branch, catch or Otherwise folds on the server, which pushes each
+change as `pipeline_folds`; on mount the hook sends the folded ones back
+as `restore_folds` (`PipelinesLive.Editor.Folds.restore/4`). A card's
+Id & description, Configuration and Advanced toggles (the buttons with
+`data-fold-kind`) fold on the client: the hook records them after a
+click and replays a toggle's own command when one is drawn whose stored
+state differs, at mount and, through a `MutationObserver`, for a card
+drawn later. A section header's ⋮ menu folds a whole section: its card
+and part items are the `fold_section` event, its disclosure items a
+`rp:pipeline-fold` event dispatched on the section's body, which the
+hook answers by running every toggle of the kind that differs.
+
+Header lists in the preview and in the
 Pipeline Executions modal's Changes view are
 `BeforeAfterComponents.header_diff/1`, drawn as the expanded exchange's
 key/value box: its copy button (`CopyContent` with `data-copy-kv`)

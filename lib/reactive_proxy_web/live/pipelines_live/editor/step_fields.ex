@@ -139,6 +139,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.StepFields do
     <.disclosure
       id={"#{@dom}-meta"}
       label="Id & description"
+      fold="meta"
       error?={@error?}
       class="mb-2"
       node={@node}
@@ -162,6 +163,10 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.StepFields do
   after a click, and would hold it open). With `remember`, the
   `RememberCollapse` hook keeps the open or closed state per browser under
   that `localStorage` key and puts it back when the toggle is drawn.
+  Inside a step card, `fold` names its kind (`"meta"`, `"advanced"`) as
+  the toggle's `data-fold-kind`: a section's ⋮ menu folds every toggle of
+  a kind, and the `PipelineFolds` hook remembers each per step
+  (`Editor.Folds`).
 
   `clients`, the others in one of its `fields` of `node`
   (`EditingPresence.in_fields/3`), show on its heading line
@@ -172,6 +177,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.StepFields do
   attr :label, :string, required: true
   attr :error?, :boolean, default: false
   attr :remember, :string, default: nil
+  attr :fold, :string, default: nil
   attr :class, :string, default: nil
   attr :clients, :list, default: []
   attr :node, :string, default: nil
@@ -191,6 +197,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.StepFields do
           aria-expanded={to_string(@error?)}
           phx-hook={@remember && "RememberCollapse"}
           data-remember={@remember}
+          data-fold-kind={@fold}
           phx-click={
             JS.toggle_attribute({"data-open", "true"}, to: "##{@id}")
             |> JS.toggle_attribute({"aria-expanded", "true", "false"})
@@ -230,7 +237,9 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.StepFields do
   (`<id>`, which carries `group/code`) and `aria-expanded` on itself
   (`<id>-toggle`) with `JS`, on the client, so LiveView keeps both through
   the re-render every edit brings. The section's content (`<id>-content`)
-  hides with `group-data-[collapsed]/code:hidden`.
+  hides with `group-data-[collapsed]/code:hidden`. The toggle's
+  `data-fold-kind="configuration"` is what a section's ⋮ menu and the
+  `PipelineFolds` hook find it by (`Editor.Folds`).
 
   `editing` (`%{node, clients}`, what the pipeline editor hands a plugin's
   editor as `editing_in`) puts the others in the step's settings on the
@@ -253,6 +262,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.StepFields do
         aria-controls={"#{@id}-content"}
         aria-expanded="true"
         aria-label={@aria_label}
+        data-fold-kind="configuration"
         phx-click={
           JS.toggle_attribute({"data-collapsed", "true"}, to: "##{@id}")
           |> JS.toggle_attribute({"aria-expanded", "false", "true"})
