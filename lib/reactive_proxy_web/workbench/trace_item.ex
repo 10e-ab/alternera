@@ -55,12 +55,6 @@ defmodule ReactiveProxyWeb.Workbench.TraceItem do
   @impl ReactiveProxyWeb.Workbench.Item
   def type, do: "trace"
 
-  # Its summary (`trace_modal_body/1`: the trace id, its copy button, the
-  # count) has the same DOM ids for every trace: one trace is drawn at a
-  # time, also with several panes.
-  @impl ReactiveProxyWeb.Workbench.Item
-  def drawn_once?, do: true
-
   @impl ReactiveProxyWeb.Workbench.Item
   def valid_id?(id), do: match?({:ok, _uuid}, Ecto.UUID.cast(id))
 
@@ -123,6 +117,7 @@ defmodule ReactiveProxyWeb.Workbench.TraceItem do
       |> assign(:tenant_id, tab.tenant_id)
       |> assign(:timezone, assigns[:timezone] || "UTC")
       |> assign(:return_to, assigns[:return_to] || ~p"/monitor")
+      |> assign(:dom_prefix, Workbench.dom_prefix(assigns[:pane] || 0))
 
     {:ok,
      if(first?, do: ExchangeDetails.assign_context(socket, user, tab.tenant_id), else: socket)}
@@ -137,6 +132,7 @@ defmodule ReactiveProxyWeb.Workbench.TraceItem do
         timezone={@timezone}
         target={@myself}
         detail_attrs={ExchangeDetails.detail_attrs(assigns)}
+        dom_prefix={@dom_prefix}
       />
     </div>
     """

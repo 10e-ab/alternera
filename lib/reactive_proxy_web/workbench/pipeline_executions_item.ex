@@ -42,12 +42,6 @@ defmodule ReactiveProxyWeb.Workbench.PipelineExecutionsItem do
   @impl ReactiveProxyWeb.Workbench.Item
   def type, do: "pipeline-executions"
 
-  # Its body (`wb-pipeline-executions-*`: the header, the cascade, the
-  # changes) has the same DOM ids for every exchange: one is drawn at a
-  # time, also with several panes.
-  @impl ReactiveProxyWeb.Workbench.Item
-  def drawn_once?, do: true
-
   @impl ReactiveProxyWeb.Workbench.Item
   def valid_id?(id), do: match?({:ok, _uuid}, Ecto.UUID.cast(id))
 
@@ -102,7 +96,8 @@ defmodule ReactiveProxyWeb.Workbench.PipelineExecutionsItem do
      |> assign(:state, tab.state)
      |> assign(:tenant_id, tab.tenant_id)
      |> assign(:timezone, assigns[:timezone] || "UTC")
-     |> assign(:return_to, assigns[:return_to])}
+     |> assign(:return_to, assigns[:return_to])
+     |> assign(:dom_prefix, Workbench.dom_prefix(assigns[:pane] || 0))}
   end
 
   @impl Phoenix.LiveComponent
@@ -114,7 +109,7 @@ defmodule ReactiveProxyWeb.Workbench.PipelineExecutionsItem do
         changes={@state.changes}
         timezone={@timezone}
         return_to={@return_to}
-        id_prefix="wb-"
+        id_prefix={@dom_prefix <> "wb-"}
       />
     </div>
     """

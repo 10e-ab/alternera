@@ -16,10 +16,9 @@ defmodule ReactiveProxyWeb.Workbench.TabsTest do
     def title(state), do: "Viewer #{state}"
   end
 
-  # An item type of which one tab is drawn at a time (an editor).
-  defmodule OneAtATime do
+  # Another item type (an editor).
+  defmodule Editor do
     def title(state), do: "Editor #{state}"
-    def drawn_once?, do: true
   end
 
   defp tab(key, type \\ Viewer),
@@ -207,21 +206,21 @@ defmodule ReactiveProxyWeb.Workbench.TabsTest do
   end
 
   describe "the tabs drawn" do
-    test "two of a type drawn once: only the focused pane's" do
+    test "two of a type: both, the focused pane's first" do
       state =
         Tabs.new()
-        |> Tabs.open(tab("e1", OneAtATime))
-        |> Tabs.open(tab("e2", OneAtATime))
+        |> Tabs.open(tab("e1", Editor))
+        |> Tabs.open(tab("e2", Editor))
         |> Tabs.split(:right)
 
-      assert Tabs.drawn(state) == ["e2"]
-      assert state |> Tabs.focus(0) |> Tabs.drawn() == ["e1"]
+      assert Tabs.drawn(state) == ["e2", "e1"]
+      assert state |> Tabs.focus(0) |> Tabs.drawn() == ["e1", "e2"]
     end
 
     test "one of each type: both" do
       state =
         Tabs.new()
-        |> Tabs.open(tab("e1", OneAtATime))
+        |> Tabs.open(tab("e1", Editor))
         |> Tabs.open(tab("v1"))
         |> Tabs.split(:right)
 
@@ -360,22 +359,21 @@ defmodule ReactiveProxyWeb.Workbench.TabsTest do
       assert Tabs.resize(state, [], "x") == state
     end
 
-    test "of two editors in three panes only the focused one draws", %{state: _state} do
+    test "two editors in three panes both draw, the focused pane's first", %{state: _state} do
       state =
         Tabs.new()
         |> Tabs.open(tab("v1"))
-        |> Tabs.open(tab("e1", OneAtATime))
-        |> Tabs.open(tab("e2", OneAtATime))
+        |> Tabs.open(tab("e1", Editor))
+        |> Tabs.open(tab("e2", Editor))
         |> Tabs.split(:right)
         |> Tabs.focus(0)
         |> Tabs.split(:down)
 
       # Panes: ["v1"], ["e1"], ["e2"]; the focus on pane 1.
       assert pane_keys(state) == [["v1"], ["e1"], ["e2"]]
-      assert Tabs.drawn(state) == ["e1", "v1"]
-      assert state |> Tabs.focus(2) |> Tabs.drawn() == ["e2", "v1"]
-      # The focus on the viewer: the first editor in tree order draws.
-      assert state |> Tabs.focus(0) |> Tabs.drawn() == ["v1", "e1"]
+      assert Tabs.drawn(state) == ["e1", "v1", "e2"]
+      assert state |> Tabs.focus(2) |> Tabs.drawn() == ["e2", "v1", "e1"]
+      assert state |> Tabs.focus(0) |> Tabs.drawn() == ["v1", "e1", "e2"]
     end
   end
 

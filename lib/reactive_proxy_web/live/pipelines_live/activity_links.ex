@@ -27,8 +27,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.ActivityLinks do
   against" selector show the same match; the component then only checks
   whether its exchange is still stored, again when the match changes. With
   `refresh_target` (the editor, the only page that passes it), a button
-  after the line (`pipeline-last-match-refresh`) sends
-  `refresh_last_match` there, which reads it again.
+  after the line (`pipeline-last-match-refresh`, after the editor's
+  `dom_prefix`) sends `refresh_last_match` there, which reads it again.
   """
 
   use ReactiveProxyWeb, :live_component
@@ -46,7 +46,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.ActivityLinks do
      |> assign(:copy_at, nil)
      |> assign(:source, nil)
      |> assign(:last_match, nil)
-     |> assign(:refresh_target, nil)}
+     |> assign(:refresh_target, nil)
+     |> assign(:dom_prefix, "")}
   end
 
   @impl true
@@ -62,7 +63,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.ActivityLinks do
           :copy_at,
           :tenant_id,
           :current_user,
-          :refresh_target
+          :refresh_target,
+          :dom_prefix
         ])
       )
 
@@ -222,7 +224,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.ActivityLinks do
           <button
             :if={@refresh_target}
             type="button"
-            id="pipeline-last-match-refresh"
+            id={@dom_prefix <> "pipeline-last-match-refresh"}
             phx-click="refresh_last_match"
             phx-target={@refresh_target}
             title="Look up the last match again"

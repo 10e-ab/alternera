@@ -524,34 +524,17 @@ defmodule ReactiveProxyWeb.Workbench.Tabs do
   @doc """
   The keys of the tabs that are drawn, the focused pane's first, then the
   others in tree order: each pane's selected tab, none while minimised.
-  Two tabs of a type that draws the same DOM ids for every tab
-  (`Item.drawn_once?/0`, the editors) are never drawn at once: then the
-  focused pane's is (else the first in tree order), and the other panes
-  say so in its place.
+  Every pane draws its tab, also two of a kind (two pipeline editors): an
+  item drawn outside the first pane prefixes its DOM ids with its pane's
+  (`Workbench.dom_prefix/1`).
   """
   @spec drawn(t()) :: [String.t()]
   def drawn(%{minimised?: true}), do: []
 
   def drawn(state) do
-    candidates =
-      [state.selected | Enum.map(state.panes, & &1.selected)]
-      |> Enum.reject(&is_nil/1)
-      |> Enum.uniq()
-
-    candidates
-    |> Enum.reduce([], fn key, drawn ->
-      if Enum.any?(drawn, &clashes?(state, key, &1)), do: drawn, else: [key | drawn]
-    end)
-    |> Enum.reverse()
-  end
-
-  defp clashes?(state, key, other) do
-    with %{type: type} <- get(state, key),
-         %{type: ^type} <- get(state, other) do
-      Item.implements?(type, :drawn_once?, 0) and type.drawn_once?()
-    else
-      _different_types -> false
-    end
+    [state.selected | Enum.map(state.panes, & &1.selected)]
+    |> Enum.reject(&is_nil/1)
+    |> Enum.uniq()
   end
 
   @doc "Replaces the state of tab `key` with `item_state`."

@@ -312,12 +312,13 @@ defmodule ReactiveProxyWeb.Live.Shared.TestEditorHost do
 
   @doc """
   Save and Close. Save submits the editor component's form
-  (`test-editor-form`) through the `form` attribute; the component handles
-  the submit and stays open. Hidden while the editor only reads or watches.
-  Close is left out when `close_event` is nil (the Workbench's frame has
-  its own).
+  (`test-editor-form`, `form_id`) through the `form` attribute; the
+  component handles the submit and stays open. Hidden while the editor only
+  reads or watches. Close is left out when `close_event` is nil (the
+  Workbench's frame has its own).
   """
   attr :id_prefix, :string, default: "test-editor"
+  attr :form_id, :string, default: "test-editor-form", doc: "the editor's form's DOM id"
   attr :watching, :boolean, required: true
   attr :close_event, :string, default: nil
   attr :target, :any, default: nil
@@ -328,7 +329,7 @@ defmodule ReactiveProxyWeb.Live.Shared.TestEditorHost do
       :if={not @watching}
       type="submit"
       id={"#{@id_prefix}-save"}
-      form="test-editor-form"
+      form={@form_id}
       class="rp-btn rp-btn-primary"
     >
       <.icon name="hero-check" class="w-4 h-4 sm:mr-1" />
@@ -359,6 +360,7 @@ defmodule ReactiveProxyWeb.Live.Shared.TestEditorHost do
   modal's stack (`data-modal-stack-close`).
   """
   attr :id_prefix, :string, default: "test-editor"
+  attr :form_id, :string, default: "test-editor-form", doc: "the editor's form's DOM id"
   attr :saved, :boolean, required: true, doc: "whether the test was ever saved"
   attr :discard_target, :string, required: true
   attr :stay_event, :string, default: "close_editor_stay"
@@ -414,7 +416,7 @@ defmodule ReactiveProxyWeb.Live.Shared.TestEditorHost do
           id={"#{@id_prefix}-close-save"}
           data-modal-stack-close={@modal_stack}
           type="submit"
-          form="test-editor-form"
+          form={@form_id}
           name="close"
           value="true"
           class="rp-btn rp-btn-primary shrink-0"

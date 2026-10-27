@@ -481,7 +481,8 @@ defmodule ReactiveProxyWeb.TestsLive.EditorCollabTest do
         message: "dev-agent changed the status code",
         action: %{
           label: "Show",
-          selector: ~s([data-editing-node="meta"][data-editing-field="status_code"])
+          selector:
+            ~s(#test-editor-form [data-editing-node="meta"][data-editing-field="status_code"])
         }
       })
 

@@ -160,12 +160,13 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
 
   attr :current_user, :any, required: true
   attr :target, :any, required: true
+  attr :dom_prefix, :string, default: "", doc: "put before every DOM id here"
 
   def selector(assigns) do
     ~H"""
     <div
       :if={@options != []}
-      id="pipeline-preview-selector"
+      id={@dom_prefix <> "pipeline-preview-selector"}
       class="flex flex-wrap items-center gap-2 text-xs"
     >
       <span class="font-medium text-gray-700 dark:text-gray-300">Preview against:</span>
@@ -177,7 +178,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
         <button
           :for={option <- @options}
           type="button"
-          id={"pipeline-preview-option-#{option.kind}"}
+          id={"#{@dom_prefix}pipeline-preview-option-#{option.kind}"}
           phx-click={if(!disabled?(option), do: "set_preview_source")}
           phx-value-source={option.kind}
           phx-target={@target}
@@ -277,6 +278,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
     doc:
       "the variables other pipelines gave this one on the exchange, as `inputs/1` lists them (`%{rows, ran?}`); nil or no rows hides the block. Its `recorded`, what the exchange ended with on the recording, goes to the Outputs block (`outputs/1`)"
 
+  attr :dom_prefix, :string, default: "", doc: "put before every DOM id here"
+
   def panel(assigns) do
     assigns =
       assign(assigns, :viewer, %{
@@ -297,7 +300,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
 
     ~H"""
     <section
-      id="pipeline-preview"
+      id={@dom_prefix <> "pipeline-preview"}
       class="min-w-0 overflow-x-auto p-4 rounded-md border border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-900/40"
     >
       <div class="flex flex-wrap items-center justify-between gap-2">
@@ -307,7 +310,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
           </h4>
           <p
             :if={match?({:ok, _}, @preview)}
-            id="pipeline-preview-exchange"
+            id={@dom_prefix <> "pipeline-preview-exchange"}
             class="mt-1 text-xs font-mono text-gray-600 dark:text-gray-300 break-all"
           >
             {elem(@preview, 1).request.before.method} {elem(@preview, 1).request.before.url}
@@ -316,7 +319,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
         <div class="flex items-center gap-2">
           <span
             :if={@updating}
-            id="pipeline-preview-updating"
+            id={@dom_prefix <> "pipeline-preview-updating"}
             role="status"
             class="inline-flex items-center text-xs text-gray-500 dark:text-gray-300"
           >
@@ -324,7 +327,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
           </span>
           <.link
             :if={is_nil(@copy_at)}
-            id="pipeline-preview-view-exchange"
+            id={@dom_prefix <> "pipeline-preview-view-exchange"}
             navigate={"/search?exchange_id=#{@exchange_id}"}
             data-workbench-open={"exchange:#{@exchange_id}"}
             class="rp-btn rp-btn-outline rp-btn-xs"
@@ -333,7 +336,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
           </.link>
           <button
             type="button"
-            id="pipeline-preview-run"
+            id={@dom_prefix <> "pipeline-preview-run"}
             phx-click="run_preview"
             phx-target={@target}
             title="Read the exchange again and re-run the preview"
@@ -351,7 +354,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
 
       <p
         :if={@copy_at}
-        id="pipeline-preview-copy"
+        id={@dom_prefix <> "pipeline-preview-copy"}
         class="mt-2 text-xs text-gray-600 dark:text-gray-300"
       >
         The linked exchange is no longer stored; this runs against the copy the pipeline kept of it on {LastMatch.absolute_time(
@@ -362,7 +365,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
 
       <p
         :if={@preview == :gone}
-        id="pipeline-preview-gone"
+        id={@dom_prefix <> "pipeline-preview-gone"}
         class="mt-3 text-sm text-gray-600 dark:text-gray-300"
       >
         This exchange is no longer stored.
@@ -370,7 +373,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
 
       <p
         :if={@preview == :error}
-        id="pipeline-preview-error"
+        id={@dom_prefix <> "pipeline-preview-error"}
         role="alert"
         class="mt-3 text-sm text-red-600 dark:text-red-400"
       >
@@ -379,7 +382,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
 
       <p
         :if={@full_body}
-        id="pipeline-preview-full-body"
+        id={@dom_prefix <> "pipeline-preview-full-body"}
         role="status"
         class="mt-2 text-xs text-gray-600 dark:text-gray-300"
       >
@@ -388,7 +391,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
 
       <p
         :if={@failed}
-        id="pipeline-preview-update-failed"
+        id={@dom_prefix <> "pipeline-preview-update-failed"}
         role="alert"
         class="mt-3 text-sm text-red-600 dark:text-red-400"
       >
@@ -404,6 +407,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
         inputs={@inputs}
         target={@target}
         exchange_id={@viewer.exchange_id}
+        dom_prefix={@dom_prefix}
       />
 
       <div class={[@updating && "opacity-60 transition-opacity"]}>
@@ -415,6 +419,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
           streaming={@streaming}
           viewer={@viewer}
           recorded={@inputs && Map.get(@inputs, :recorded)}
+          dom_prefix={@dom_prefix}
         />
       </div>
     </section>
@@ -456,6 +461,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
 
   attr :target, :any, required: true
   attr :exchange_id, :string, default: nil, doc: "the previewed exchange, for the wrappers' Edit"
+  attr :dom_prefix, :string, default: "", doc: "put before every DOM id here"
 
   def inputs(assigns) do
     parameters = Map.get(assigns.inputs, :parameters)
@@ -489,7 +495,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
 
     ~H"""
     <details
-      id="pipeline-preview-inputs"
+      id={@dom_prefix <> "pipeline-preview-inputs"}
       open
       phx-mounted={JS.ignore_attributes(["open"])}
       class="mt-3 rounded-md border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-900/60 p-3"
@@ -510,14 +516,14 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
       <.form
         for={%{}}
         as={:inputs}
-        id="pipeline-preview-inputs-form"
+        id={@dom_prefix <> "pipeline-preview-inputs-form"}
         phx-change="preview_inputs_change"
         phx-target={@target}
         class="mt-2"
       >
         <.section
           :if={@inputs.rows != [] or @parameters != nil or @context != nil}
-          id="pipeline-preview-inputs-values"
+          id={@dom_prefix <> "pipeline-preview-inputs-values"}
           title="Values"
           remember="inputs_values"
         >
@@ -527,7 +533,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
           <div
             :for={{group, title, note} <- input_groups()}
             :if={Map.has_key?(@groups, group)}
-            id={"pipeline-preview-inputs-#{group}"}
+            id={"#{@dom_prefix}pipeline-preview-inputs-#{group}"}
           >
             <h5 class="text-xs font-semibold uppercase tracking-wide text-gray-600 dark:text-gray-300">
               {title}
@@ -536,13 +542,13 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
             <div class="mt-1 space-y-1">
               <div
                 :for={row <- Map.fetch!(@groups, group)}
-                id={"pipeline-preview-input-#{group}-#{input_dom_name(row.name)}"}
+                id={"#{@dom_prefix}pipeline-preview-input-#{group}-#{input_dom_name(row.name)}"}
                 data-input-state={row.state}
                 data-edited={to_string(row.edited?)}
                 class="grid grid-cols-[minmax(0,10rem)_1fr] gap-2 items-start"
               >
                 <label
-                  for={"pipeline-preview-input-#{group}-#{input_dom_name(row.name)}-value"}
+                  for={"#{@dom_prefix}pipeline-preview-input-#{group}-#{input_dom_name(row.name)}-value"}
                   class="pt-1 font-mono text-xs text-gray-700 dark:text-gray-300 break-all"
                 >
                   {row.name}
@@ -558,7 +564,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
                   <input
                     :if={row.editable?}
                     type="text"
-                    id={"pipeline-preview-input-#{group}-#{input_dom_name(row.name)}-value"}
+                    id={"#{@dom_prefix}pipeline-preview-input-#{group}-#{input_dom_name(row.name)}-value"}
                     name={"inputs[#{group}][#{row.name}]"}
                     value={row.text}
                     phx-debounce="500"
@@ -571,7 +577,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
                   />
                   <p
                     :if={not row.editable?}
-                    id={"pipeline-preview-input-#{group}-#{input_dom_name(row.name)}-value"}
+                    id={"#{@dom_prefix}pipeline-preview-input-#{group}-#{input_dom_name(row.name)}-value"}
                     class="px-2 py-1 font-mono text-xs text-gray-600 dark:text-gray-300 break-all"
                   >
                     {row.text}
@@ -592,12 +598,17 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
               </div>
             </div>
           </div>
-          <.parameters :if={@parameters} parameters={@parameters} />
-          <.context_values :if={@context} context={@context} target={@target} />
+          <.parameters :if={@parameters} parameters={@parameters} dom_prefix={@dom_prefix} />
+          <.context_values
+            :if={@context}
+            context={@context}
+            target={@target}
+            dom_prefix={@dom_prefix}
+          />
           <button
             :if={@edited?}
             type="button"
-            id="pipeline-preview-inputs-reset"
+            id={@dom_prefix <> "pipeline-preview-inputs-reset"}
             phx-click="preview_inputs_reset"
             phx-target={@target}
             class="inline-flex items-center px-2 py-1 text-xs font-medium rounded-md bg-gray-100 text-gray-700 hover:bg-gray-200 dark:bg-gray-700 dark:text-gray-200 dark:hover:bg-gray-600"
@@ -608,24 +619,24 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
       </.form>
       <.section
         :if={@way_in != []}
-        id="pipeline-preview-way-in-section"
+        id={@dom_prefix <> "pipeline-preview-way-in-section"}
         title="On the way in"
         remember="way_in"
       >
         <:summary>
           <PipelineExecutionComponents.outcome_counts
-            id="pipeline-preview-way-in-section-counts"
+            id={@dom_prefix <> "pipeline-preview-way-in-section-counts"}
             steps={Enum.flat_map(@way_in, & &1.steps)}
           />
         </:summary>
-        <div id="pipeline-preview-way-in" class="space-y-2">
+        <div id={@dom_prefix <> "pipeline-preview-way-in"} class="space-y-2">
           <p class="text-xs text-gray-500 dark:text-gray-400">
             The pipelines outside this one ran their request side before it, from the outermost inward. As recorded on this exchange, with the versions that ran then.
           </p>
           <div class="space-y-1">
             <details
               :for={pipeline <- @way_in}
-              id={"pipeline-preview-way-in-#{pipeline.id}"}
+              id={"#{@dom_prefix}pipeline-preview-way-in-#{pipeline.id}"}
               phx-mounted={JS.ignore_attributes(["open"])}
               class="rounded border border-gray-200 dark:border-gray-700 px-2 py-1"
             >
@@ -641,7 +652,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
                   data-workbench-open={
                     PipelineExecutionComponents.pipeline_workbench_key(pipeline.id, @exchange_id)
                   }
-                  id={"pipeline-preview-way-in-#{pipeline.id}-open"}
+                  id={"#{@dom_prefix}pipeline-preview-way-in-#{pipeline.id}-open"}
                   data-return-to-current
                   title="Edit pipeline"
                   aria-label={"Edit #{pipeline.name || pipeline.id}"}
@@ -651,7 +662,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
                 </.link>
                 <span class="font-semibold">{pipeline.name || pipeline.id}</span>
                 <PipelineExecutionComponents.outcome_counts
-                  id={"pipeline-preview-way-in-#{pipeline.id}-counts"}
+                  id={"#{@dom_prefix}pipeline-preview-way-in-#{pipeline.id}-counts"}
                   steps={pipeline.steps}
                 />
                 <span class="ml-1 font-mono text-gray-500 dark:text-gray-400">
@@ -664,7 +675,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
                 </p>
                 <PipelineExecutionComponents.step_outcomes
                   :if={pipeline.steps != []}
-                  id={"pipeline-preview-way-in-#{pipeline.id}-steps"}
+                  id={"#{@dom_prefix}pipeline-preview-way-in-#{pipeline.id}-steps"}
                   steps={pipeline.steps}
                   vars_scope={@scope}
                   controls_for={[]}
@@ -680,22 +691,23 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
 
   # The Parameters group of `inputs/1`, inside its form.
   attr :parameters, :map, required: true
+  attr :dom_prefix, :string, default: "", doc: "put before every DOM id here"
 
   defp parameters(assigns) do
     ~H"""
-    <div id="pipeline-preview-parameters">
+    <div id={@dom_prefix <> "pipeline-preview-parameters"}>
       <div class="flex flex-wrap items-center justify-between gap-2">
         <h5 class="text-xs font-semibold uppercase tracking-wide text-gray-600 dark:text-gray-300">
           Parameters
         </h5>
         <label
-          for="pipeline-preview-as-call"
+          for={@dom_prefix <> "pipeline-preview-as-call"}
           class="inline-flex items-center gap-1.5 text-xs text-gray-700 dark:text-gray-300"
         >
           <input type="hidden" name="inputs[as_call]" value="false" />
           <input
             type="checkbox"
-            id="pipeline-preview-as-call"
+            id={@dom_prefix <> "pipeline-preview-as-call"}
             name="inputs[as_call]"
             value="true"
             checked={@parameters.as_call?}
@@ -709,14 +721,14 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
       <div class={["mt-1 space-y-1", not @parameters.as_call? && "opacity-60"]}>
         <div
           :for={row <- @parameters.rows}
-          id={"pipeline-preview-param-#{row.name}"}
+          id={"#{@dom_prefix}pipeline-preview-param-#{row.name}"}
           data-parameter={row.name}
           data-source={row.source}
           data-edited={to_string(row.edited?)}
           class="grid grid-cols-[minmax(0,10rem)_1fr] gap-2 items-start"
         >
           <label
-            for={"pipeline-preview-param-#{row.name}-value"}
+            for={"#{@dom_prefix}pipeline-preview-param-#{row.name}-value"}
             class="pt-1 text-xs text-gray-700 dark:text-gray-300 break-all"
           >
             <span class="font-mono">{row.name}</span>
@@ -732,7 +744,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
             <div class="flex items-center gap-2">
               <input
                 type="text"
-                id={"pipeline-preview-param-#{row.name}-value"}
+                id={"#{@dom_prefix}pipeline-preview-param-#{row.name}-value"}
                 name={"inputs[call][#{row.name}]"}
                 value={row.text}
                 phx-debounce="500"
@@ -761,17 +773,18 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
   # The Context group of `inputs/1`, inside its form.
   attr :context, :map, required: true
   attr :target, :any, required: true
+  attr :dom_prefix, :string, default: "", doc: "put before every DOM id here"
 
   defp context_values(assigns) do
     ~H"""
-    <div id="pipeline-preview-context">
+    <div id={@dom_prefix <> "pipeline-preview-context"}>
       <div class="flex flex-wrap items-center justify-between gap-2">
         <h5 class="text-xs font-semibold uppercase tracking-wide text-gray-600 dark:text-gray-300">
           Context
         </h5>
         <button
           type="button"
-          id="pipeline-preview-context-add"
+          id={@dom_prefix <> "pipeline-preview-context-add"}
           phx-click="preview_context_add"
           phx-target={@target}
           class="inline-flex items-center px-2 py-0.5 text-xs font-medium rounded-md bg-gray-100 text-gray-700 hover:bg-gray-200 dark:bg-gray-700 dark:text-gray-200 dark:hover:bg-gray-600"
@@ -785,13 +798,13 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
       <div class="mt-1 space-y-1">
         <div
           :for={{row, index} <- Enum.with_index(@context.rows)}
-          id={"pipeline-preview-context-#{index}"}
+          id={"#{@dom_prefix}pipeline-preview-context-#{index}"}
           data-context={row.name}
           class="flex items-center gap-2"
         >
           <input
             type="text"
-            id={"pipeline-preview-context-#{index}-name"}
+            id={"#{@dom_prefix}pipeline-preview-context-#{index}-name"}
             name={"inputs[context][#{index}][name]"}
             value={row.name}
             placeholder="name"
@@ -803,7 +816,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
           />
           <input
             type="text"
-            id={"pipeline-preview-context-#{index}-value"}
+            id={"#{@dom_prefix}pipeline-preview-context-#{index}-value"}
             name={"inputs[context][#{index}][value]"}
             value={row.value}
             placeholder="value"
@@ -814,7 +827,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
           />
           <button
             type="button"
-            id={"pipeline-preview-context-#{index}-remove"}
+            id={"#{@dom_prefix}pipeline-preview-context-#{index}-remove"}
             phx-click="preview_context_remove"
             phx-value-index={index}
             phx-target={@target}
@@ -868,16 +881,17 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
   attr :streaming, :map, default: %{}
   attr :viewer, :map, required: true
   attr :recorded, :list, default: nil
+  attr :dom_prefix, :string, default: "", doc: "put before every DOM id here"
 
   defp result(assigns) do
     assigns = assign(assigns, :controls, controls_by_list(assigns.result))
 
     ~H"""
-    <div id="pipeline-preview-result" class="mt-3 space-y-4">
-      <.match match={@result.match} host_pattern={@result.host_pattern} />
+    <div id={@dom_prefix <> "pipeline-preview-result"} class="mt-3 space-y-4">
+      <.match match={@result.match} host_pattern={@result.host_pattern} dom_prefix={@dom_prefix} />
 
       <.stop
-        id="pipeline-preview-request-stop"
+        id={@dom_prefix <> "pipeline-preview-request-stop"}
         phase="request"
         stop={Map.get(@result, :request_stop)}
         outcomes={@result.request_outcomes ++ body_outcomes(@result.bodies.request)}
@@ -886,40 +900,44 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
       />
       <.stop
         :if={@result.response}
-        id="pipeline-preview-response-stop"
+        id={@dom_prefix <> "pipeline-preview-response-stop"}
         phase="response"
         stop={Map.get(@result.response, :stop) || body_stop(@result.bodies.response)}
         outcomes={@result.response.outcomes ++ body_outcomes(@result.bodies.response)}
       />
 
-      <.section id="pipeline-preview-request-section" title="Request" remember="request">
+      <.section
+        id={@dom_prefix <> "pipeline-preview-request-section"}
+        title="Request"
+        remember="request"
+      >
         <:summary>
           <.change_note
-            id="pipeline-preview-request-section-changes"
+            id={@dom_prefix <> "pipeline-preview-request-section-changes"}
             notes={request_changes(@result.request, @result.bodies.request)}
           />
           <PipelineExecutionComponents.outcome_counts
-            id="pipeline-preview-request-section-counts"
+            id={@dom_prefix <> "pipeline-preview-request-section-counts"}
             steps={body_outcomes(@result.bodies.request)}
           />
         </:summary>
-        <div id="pipeline-preview-request" class="space-y-2">
+        <div id={@dom_prefix <> "pipeline-preview-request"} class="space-y-2">
           <BeforeAfterComponents.line_diff
-            id="pipeline-preview-request-method"
+            id={@dom_prefix <> "pipeline-preview-request-method"}
             label="Method"
             old={@result.request.before.method}
             new={@result.request.after.method}
             changed={changed(@result.request, :method)}
           />
           <BeforeAfterComponents.line_diff
-            id="pipeline-preview-request-url"
+            id={@dom_prefix <> "pipeline-preview-request-url"}
             label="URL"
             old={@result.request.before.url}
             new={@result.request.after.url}
             changed={changed(@result.request, :url)}
           />
           <BeforeAfterComponents.header_diff
-            id="pipeline-preview-request-headers"
+            id={@dom_prefix <> "pipeline-preview-request-headers"}
             old={@result.request.before.headers}
             new={@result.request.after.headers}
             changed={changed(@result.request, :headers) || []}
@@ -927,7 +945,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
           />
         </div>
         <.body_section
-          id="pipeline-preview-body-request"
+          id={@dom_prefix <> "pipeline-preview-body-request"}
           side={:request}
           label="Request body"
           body={@result.bodies.request || passed(@result, :request)}
@@ -937,9 +955,10 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
           viewer={@viewer}
           controls_for={@controls.request_body}
           tenant_id={@result.tenant_id}
+          dom_prefix={@dom_prefix}
         />
         <.cut_body_hint
-          id="pipeline-preview-body-request-cut"
+          id={@dom_prefix <> "pipeline-preview-body-request-cut"}
           side={:request}
           cut={cut_body(@result, :request)}
           upstream={@result.upstream}
@@ -949,11 +968,11 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
 
       <.section
         :if={map_size(@result.directives) > 0}
-        id="pipeline-preview-directives-section"
+        id={@dom_prefix <> "pipeline-preview-directives-section"}
         title="Directives"
         remember="directives"
       >
-        <div id="pipeline-preview-directives" class="space-y-1">
+        <div id={@dom_prefix <> "pipeline-preview-directives"} class="space-y-1">
           <ul class="text-xs font-mono text-gray-700 dark:text-gray-300 space-y-0.5">
             <li
               :for={{key, value} <- Enum.sort_by(@result.directives, &to_string(elem(&1, 0)))}
@@ -968,18 +987,18 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
 
       <.section
         :if={@result.request_outcomes != []}
-        id="pipeline-preview-request-steps-section"
+        id={@dom_prefix <> "pipeline-preview-request-steps-section"}
         title="Request steps"
         remember="request_steps"
       >
         <:summary>
           <PipelineExecutionComponents.outcome_counts
-            id="pipeline-preview-request-steps-section-counts"
+            id={@dom_prefix <> "pipeline-preview-request-steps-section-counts"}
             steps={@result.request_outcomes}
           />
         </:summary>
         <PipelineExecutionComponents.step_outcomes
-          id="pipeline-preview-request-steps"
+          id={@dom_prefix <> "pipeline-preview-request-steps"}
           steps={@result.request_outcomes}
           settings_tenant_id={@result.tenant_id}
           descriptions={@descriptions}
@@ -988,25 +1007,30 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
         >
           <:step_state :let={step}>
             <PipelineExecutionComponents.output_state_badge
-              id={"pipeline-preview-state-#{step.step_id}"}
+              id={"#{@dom_prefix}pipeline-preview-state-#{step.step_id}"}
               saved={step.saved_output}
             />
           </:step_state>
           <:step_controls :let={step}>
-            <.step_output step_id={step.step_id} saved={step.saved_output} viewer={@viewer} />
+            <.step_output
+              step_id={step.step_id}
+              saved={step.saved_output}
+              viewer={@viewer}
+              dom_prefix={@dom_prefix}
+            />
           </:step_controls>
         </PipelineExecutionComponents.step_outcomes>
       </.section>
 
       <.section
         :if={Map.get(@result, :outer_on_error, []) != []}
-        id="pipeline-preview-outer-on-error-section"
+        id={@dom_prefix <> "pipeline-preview-outer-on-error-section"}
         title="On error of the pipelines outside"
         remember="outer_on_error"
       >
         <:summary>
           <PipelineExecutionComponents.outcome_counts
-            id="pipeline-preview-outer-on-error-section-counts"
+            id={@dom_prefix <> "pipeline-preview-outer-on-error-section-counts"}
             steps={Enum.flat_map(@result.outer_on_error, & &1.outcomes)}
           />
         </:summary>
@@ -1016,7 +1040,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
         </p>
         <div
           :for={{handler, index} <- Enum.with_index(@result.outer_on_error)}
-          id={"pipeline-preview-outer-on-error-#{index}"}
+          id={"#{@dom_prefix}pipeline-preview-outer-on-error-#{index}"}
           data-pipeline-id={handler.pipeline_id}
           class="mt-2"
         >
@@ -1024,7 +1048,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
             {handler.name || handler.pipeline_id} · On error
           </p>
           <PipelineExecutionComponents.step_outcomes
-            id={"pipeline-preview-outer-on-error-#{index}-steps"}
+            id={"#{@dom_prefix}pipeline-preview-outer-on-error-#{index}-steps"}
             steps={handler.outcomes}
             settings_tenant_id={@result.tenant_id}
             proxy_user_names={@proxy_user_names}
@@ -1045,30 +1069,35 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
             exchange_id: @viewer.exchange_id
           }
         }
+        dom_prefix={@dom_prefix}
       />
 
-      <.section id="pipeline-preview-response-section" title="Response" remember="response">
+      <.section
+        id={@dom_prefix <> "pipeline-preview-response-section"}
+        title="Response"
+        remember="response"
+      >
         <:summary>
           <.change_note
-            id="pipeline-preview-response-section-changes"
+            id={@dom_prefix <> "pipeline-preview-response-section-changes"}
             notes={response_changes(@result.response, @result.bodies.response)}
           />
           <PipelineExecutionComponents.outcome_counts
-            id="pipeline-preview-response-section-counts"
+            id={@dom_prefix <> "pipeline-preview-response-section-counts"}
             steps={response_outcomes(@result.response) ++ body_outcomes(@result.bodies.response)}
           />
         </:summary>
-        <div id="pipeline-preview-response" class="space-y-2">
+        <div id={@dom_prefix <> "pipeline-preview-response"} class="space-y-2">
           <%= if @result.response do %>
             <BeforeAfterComponents.line_diff
-              id="pipeline-preview-response-status"
+              id={@dom_prefix <> "pipeline-preview-response-status"}
               label="Status"
               old={@result.response.before.status}
               new={@result.response.after.status}
               changed={changed(@result.response, :status)}
             />
             <BeforeAfterComponents.header_diff
-              id="pipeline-preview-response-headers"
+              id={@dom_prefix <> "pipeline-preview-response-headers"}
               old={@result.response.before.headers}
               new={@result.response.after.headers}
               changed={changed(@result.response, :headers) || []}
@@ -1076,7 +1105,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
             />
             <PipelineExecutionComponents.step_outcomes
               :if={@result.response.outcomes != []}
-              id="pipeline-preview-response-steps"
+              id={@dom_prefix <> "pipeline-preview-response-steps"}
               steps={@result.response.outcomes}
               settings_tenant_id={@result.tenant_id}
               descriptions={@descriptions}
@@ -1085,12 +1114,17 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
             >
               <:step_state :let={step}>
                 <PipelineExecutionComponents.output_state_badge
-                  id={"pipeline-preview-state-#{step.step_id}"}
+                  id={"#{@dom_prefix}pipeline-preview-state-#{step.step_id}"}
                   saved={step.saved_output}
                 />
               </:step_state>
               <:step_controls :let={step}>
-                <.step_output step_id={step.step_id} saved={step.saved_output} viewer={@viewer} />
+                <.step_output
+                  step_id={step.step_id}
+                  saved={step.saved_output}
+                  viewer={@viewer}
+                  dom_prefix={@dom_prefix}
+                />
               </:step_controls>
             </PipelineExecutionComponents.step_outcomes>
           <% else %>
@@ -1100,7 +1134,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
           <% end %>
         </div>
         <.body_section
-          id="pipeline-preview-body-response"
+          id={@dom_prefix <> "pipeline-preview-body-response"}
           side={:response}
           label="Response body"
           body={@result.bodies.response || passed(@result, :response)}
@@ -1111,9 +1145,10 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
           controls_for={@controls.response_body}
           sampling={@viewer.sampling}
           tenant_id={@result.tenant_id}
+          dom_prefix={@dom_prefix}
         />
         <.cut_body_hint
-          id="pipeline-preview-body-response-cut"
+          id={@dom_prefix <> "pipeline-preview-body-response-cut"}
           side={:response}
           cut={cut_body(@result, :response)}
           upstream={@result.upstream}
@@ -1128,6 +1163,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
         proxy_user_names={@proxy_user_names}
         tenant_id={@result.tenant_id}
         exchange_id={@viewer.exchange_id}
+        dom_prefix={@dom_prefix}
       />
     </div>
     """
@@ -1149,6 +1185,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
   attr :proxy_user_names, :map, default: %{}
   attr :tenant_id, :string, default: nil
   attr :exchange_id, :string, default: nil, doc: "the previewed exchange, for the wrappers' Edit"
+  attr :dom_prefix, :string, default: "", doc: "put before every DOM id here"
 
   defp to_others(assigns) do
     variables = assigns.variables || %{vars: %{}, outer: %{}}
@@ -1169,7 +1206,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
     ~H"""
     <details
       :if={@shown?}
-      id="pipeline-preview-to-others"
+      id={@dom_prefix <> "pipeline-preview-to-others"}
       open
       phx-mounted={JS.ignore_attributes(["open"])}
       class="rounded-md border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-900/60 p-3"
@@ -1187,29 +1224,29 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
         <p class="text-xs text-gray-600 dark:text-gray-300">
           What this pipeline hands to the pipelines around it, and what they make of it on the way out.
         </p>
-        <.outputs variables={@variables} recorded={@recorded} />
+        <.outputs variables={@variables} recorded={@recorded} dom_prefix={@dom_prefix} />
         <.section
           :if={@way_out}
-          id="pipeline-preview-way-out-section"
+          id={@dom_prefix <> "pipeline-preview-way-out-section"}
           title="On the way out"
           remember="way_out"
         >
           <:summary>
             <.change_note
-              id="pipeline-preview-way-out-section-changes"
+              id={@dom_prefix <> "pipeline-preview-way-out-section-changes"}
               notes={way_out_changes(@way_out)}
             />
             <PipelineExecutionComponents.outcome_counts
-              id="pipeline-preview-way-out-section-counts"
+              id={@dom_prefix <> "pipeline-preview-way-out-section-counts"}
               steps={@steps}
             />
           </:summary>
-          <div id="pipeline-preview-way-out" class="space-y-3">
+          <div id={@dom_prefix <> "pipeline-preview-way-out"} class="space-y-3">
             <p class="text-xs text-gray-500 dark:text-gray-400">
               The pipelines outside this one run their response side on what it sends back, from the innermost outward, as they are saved. Their steps that reach outside run dry.
             </p>
             <.stop
-              id="pipeline-preview-way-out-stop"
+              id={@dom_prefix <> "pipeline-preview-way-out-stop"}
               phase="way out"
               stop={@way_out.stop}
               outcomes={@steps}
@@ -1217,7 +1254,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
             <div class="space-y-1">
               <details
                 :for={pipeline <- @pipelines}
-                id={"pipeline-preview-way-out-#{pipeline.id}"}
+                id={"#{@dom_prefix}pipeline-preview-way-out-#{pipeline.id}"}
                 phx-mounted={JS.ignore_attributes(["open"])}
                 class="rounded border border-gray-200 dark:border-gray-700 px-2 py-1"
               >
@@ -1233,7 +1270,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
                     data-workbench-open={
                       PipelineExecutionComponents.pipeline_workbench_key(pipeline.id, @exchange_id)
                     }
-                    id={"pipeline-preview-way-out-#{pipeline.id}-open"}
+                    id={"#{@dom_prefix}pipeline-preview-way-out-#{pipeline.id}-open"}
                     data-return-to-current
                     title="Edit pipeline"
                     aria-label={"Edit #{pipeline.name || pipeline.id}"}
@@ -1243,7 +1280,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
                   </.link>
                   <span class="font-semibold">{pipeline.name || pipeline.id}</span>
                   <PipelineExecutionComponents.outcome_counts
-                    id={"pipeline-preview-way-out-#{pipeline.id}-counts"}
+                    id={"#{@dom_prefix}pipeline-preview-way-out-#{pipeline.id}-counts"}
                     steps={pipeline.outcomes ++ pipeline.body_outcomes}
                   />
                   <span class="ml-1 font-mono text-gray-500 dark:text-gray-400">
@@ -1259,7 +1296,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
                   </p>
                   <PipelineExecutionComponents.step_outcomes
                     :if={pipeline.outcomes ++ pipeline.body_outcomes != []}
-                    id={"pipeline-preview-way-out-#{pipeline.id}-steps"}
+                    id={"#{@dom_prefix}pipeline-preview-way-out-#{pipeline.id}-steps"}
                     steps={pipeline.outcomes ++ pipeline.body_outcomes}
                     proxy_user_names={@proxy_user_names}
                     settings_tenant_id={@tenant_id}
@@ -1268,19 +1305,19 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
                 </div>
               </details>
             </div>
-            <div id="pipeline-preview-way-out-response" class="space-y-2">
+            <div id={@dom_prefix <> "pipeline-preview-way-out-response"} class="space-y-2">
               <h5 class="text-xs font-semibold uppercase tracking-wide text-gray-600 dark:text-gray-300">
                 What the client gets
               </h5>
               <BeforeAfterComponents.line_diff
-                id="pipeline-preview-way-out-status"
+                id={@dom_prefix <> "pipeline-preview-way-out-status"}
                 label="Status"
                 old={@way_out.response.before.status}
                 new={@way_out.response.after.status}
                 changed={@way_out.response.changed.status}
               />
               <BeforeAfterComponents.header_diff
-                id="pipeline-preview-way-out-headers"
+                id={@dom_prefix <> "pipeline-preview-way-out-headers"}
                 old={@way_out.response.before.headers}
                 new={@way_out.response.after.headers}
                 changed={@way_out.response.changed.headers}
@@ -1288,7 +1325,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
               />
               <BeforeAfterComponents.body_change
                 :if={is_binary(@way_out.body.before) and is_binary(@way_out.body.after)}
-                id="pipeline-preview-way-out-body"
+                id={@dom_prefix <> "pipeline-preview-way-out-body"}
                 side={:response}
                 label="Response body"
                 body={@way_out.body}
@@ -1355,6 +1392,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
   # `pipeline-preview-output-var-<name>`.
   attr :variables, :map, default: nil
   attr :recorded, :list, default: nil
+  attr :dom_prefix, :string, default: "", doc: "put before every DOM id here"
 
   defp outputs(assigns) do
     variables = assigns.variables || %{vars: %{}, outer: %{}, written: %{vars: [], outer: []}}
@@ -1383,7 +1421,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
     ~H"""
     <.section
       :if={@groups != []}
-      id="pipeline-preview-outputs"
+      id={@dom_prefix <> "pipeline-preview-outputs"}
       title="Values"
       remember="outputs"
     >
@@ -1398,7 +1436,10 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
             @recorded?
           }> Recorded is what it ended with when it went through, after every pipeline, as they stood then.</span>
         </p>
-        <div :for={{kind, title, rows} <- @groups} id={"pipeline-preview-outputs-#{kind}"}>
+        <div
+          :for={{kind, title, rows} <- @groups}
+          id={"#{@dom_prefix}pipeline-preview-outputs-#{kind}"}
+        >
           <h5 class="text-xs font-semibold uppercase tracking-wide text-gray-600 dark:text-gray-300">
             {title}
           </h5>
@@ -1429,7 +1470,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
             </span>
             <div
               :for={row <- rows}
-              id={"pipeline-preview-output-#{kind}-#{row.name}"}
+              id={"#{@dom_prefix}pipeline-preview-output-#{kind}-#{row.name}"}
               data-written={to_string(row.written?)}
               data-differs={to_string(row.differs?)}
               class="contents"
@@ -1674,13 +1715,14 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
 
   attr :match, :map, required: true
   attr :host_pattern, :string, default: nil
+  attr :dom_prefix, :string, default: "", doc: "put before every DOM id here"
 
   defp match(assigns) do
     ~H"""
-    <.section id="pipeline-preview-match-section" title="Match" remember="match">
+    <.section id={@dom_prefix <> "pipeline-preview-match-section"} title="Match" remember="match">
       <:aside>
         <span
-          id="pipeline-preview-match-badge"
+          id={@dom_prefix <> "pipeline-preview-match-badge"}
           class={[
             "px-1.5 py-0.5 rounded text-xs font-medium",
             if(@match.matched?,
@@ -1692,15 +1734,19 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
           {if @match.matched?, do: "matched", else: "not matched"}
         </span>
       </:aside>
-      <div id="pipeline-preview-match" data-matched={to_string(@match.matched?)}>
+      <div id={@dom_prefix <> "pipeline-preview-match"} data-matched={to_string(@match.matched?)}>
         <ul class="text-xs text-gray-700 dark:text-gray-300 space-y-0.5">
-          <li id="pipeline-preview-host" data-holds={to_string(@match.host?)} class="flex gap-1">
+          <li
+            id={@dom_prefix <> "pipeline-preview-host"}
+            data-holds={to_string(@match.host?)}
+            class="flex gap-1"
+          >
             <.holds holds?={@match.host?} />
             <span>host pattern <code class="font-mono">{@host_pattern}</code></span>
           </li>
           <li
             :for={{entry, index} <- Enum.with_index(@match.conditions)}
-            id={"pipeline-preview-condition-#{index}"}
+            id={"#{@dom_prefix}pipeline-preview-condition-#{index}"}
             data-holds={to_string(entry.holds?)}
             class="flex gap-1"
           >
@@ -1871,35 +1917,39 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
   # (`Pipelines.BodySample`). Each change re-runs the preview.
   attr :sampling, :map, required: true
   attr :target, :any, required: true
+  attr :dom_prefix, :string, default: "", doc: "put before every DOM id here"
 
   defp sampling_controls(assigns) do
     assigns = assign(assigns, :threshold_kb, div(BodySample.threshold_bytes(), 1024))
 
     ~H"""
     <form
-      id="pipeline-preview-sampling"
+      id={@dom_prefix <> "pipeline-preview-sampling"}
       phx-change="preview_sampling"
       phx-target={@target}
       class="mb-2 flex flex-wrap items-end gap-x-3 text-xs text-gray-700 dark:text-gray-200"
     >
       <%!-- Plain controls in a compact row, not `<.input>`: its labels and
            margins are a form's, too large beside the preview. --%>
-      <label for="pipeline-preview-sampling-enabled" class="flex items-center gap-2 mb-2">
+      <label
+        for={@dom_prefix <> "pipeline-preview-sampling-enabled"}
+        class="flex items-center gap-2 mb-2"
+      >
         <input type="hidden" name="sampling[enabled]" value="false" />
         <input
           type="checkbox"
-          id="pipeline-preview-sampling-enabled"
+          id={@dom_prefix <> "pipeline-preview-sampling-enabled"}
           name="sampling[enabled]"
           value="true"
           checked={@sampling.enabled}
           class="rounded border-gray-300 text-blue-600 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600"
         /> The response is over {@threshold_kb} KB: preview it on a sample
       </label>
-      <label for="pipeline-preview-sampling-items" class="flex flex-col gap-1 mb-2">
+      <label for={@dom_prefix <> "pipeline-preview-sampling-items"} class="flex flex-col gap-1 mb-2">
         Items kept of each array
         <input
           type="number"
-          id="pipeline-preview-sampling-items"
+          id={@dom_prefix <> "pipeline-preview-sampling-items"}
           name="sampling[max_items]"
           value={@sampling.max_items}
           min="1"
@@ -1909,11 +1959,11 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
           class="rp-input-xs w-20"
         />
       </label>
-      <label for="pipeline-preview-sampling-max-kb" class="flex flex-col gap-1 mb-2">
+      <label for={@dom_prefix <> "pipeline-preview-sampling-max-kb"} class="flex flex-col gap-1 mb-2">
         then cut to at most (KB)
         <input
           type="number"
-          id="pipeline-preview-sampling-max-kb"
+          id={@dom_prefix <> "pipeline-preview-sampling-max-kb"}
           name="sampling[max_kb]"
           value={@sampling.max_kb}
           min="1"
@@ -1970,6 +2020,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
   attr :controls_for, :any, default: []
   attr :sampling, :map, default: nil, doc: "the sampling control's settings, nil hides it"
   attr :tenant_id, :string, default: nil
+  attr :dom_prefix, :string, default: "", doc: "put before every DOM id here"
 
   defp body_section(assigns) do
     ~H"""
@@ -1988,7 +2039,12 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
           steps={body_outcomes(@body)}
         />
       </:summary>
-      <.sampling_controls :if={@sampling} sampling={@sampling} target={@viewer.target} />
+      <.sampling_controls
+        :if={@sampling}
+        sampling={@sampling}
+        target={@viewer.target}
+        dom_prefix={@dom_prefix}
+      />
       <.body_preview
         id={@id}
         side={@side}
@@ -2000,6 +2056,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
         viewer={@viewer}
         controls_for={@controls_for}
         tenant_id={@tenant_id}
+        dom_prefix={@dom_prefix}
       />
     </.section>
     """
@@ -2015,6 +2072,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
   attr :viewer, :map, required: true
   attr :controls_for, :any, default: []
   attr :tenant_id, :string, default: nil
+  attr :dom_prefix, :string, default: "", doc: "put before every DOM id here"
 
   defp body_preview(%{body: {:skipped, _reason}} = assigns) do
     ~H"""
@@ -2125,12 +2183,17 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
       >
         <:step_state :let={step}>
           <PipelineExecutionComponents.output_state_badge
-            id={"pipeline-preview-state-#{step.step_id}"}
+            id={"#{@dom_prefix}pipeline-preview-state-#{step.step_id}"}
             saved={step.saved_output}
           />
         </:step_state>
         <:step_controls :let={step}>
-          <.step_output step_id={step.step_id} saved={step.saved_output} viewer={@viewer} />
+          <.step_output
+            step_id={step.step_id}
+            saved={step.saved_output}
+            viewer={@viewer}
+            dom_prefix={@dom_prefix}
+          />
         </:step_controls>
       </PipelineExecutionComponents.step_outcomes>
     </div>
@@ -2165,12 +2228,17 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
       >
         <:step_state :let={step}>
           <PipelineExecutionComponents.output_state_badge
-            id={"pipeline-preview-state-#{step.step_id}"}
+            id={"#{@dom_prefix}pipeline-preview-state-#{step.step_id}"}
             saved={step.saved_output}
           />
         </:step_state>
         <:step_controls :let={step}>
-          <.step_output step_id={step.step_id} saved={step.saved_output} viewer={@viewer} />
+          <.step_output
+            step_id={step.step_id}
+            saved={step.saved_output}
+            viewer={@viewer}
+            dom_prefix={@dom_prefix}
+          />
         </:step_controls>
       </PipelineExecutionComponents.step_outcomes>
     </BeforeAfterComponents.body_change>
@@ -2183,14 +2251,15 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
   attr :current_user, :any, default: nil
   attr :recorded, :map, required: true
   attr :kind, :atom, default: :upstream
+  attr :dom_prefix, :string, default: "", doc: "put before every DOM id here"
 
   defp upstream(assigns) do
     assigns = assign(assigns, :saved, Map.get(assigns.upstream, :saved_output))
 
     ~H"""
     <.upstream_node
-      id="pipeline-preview-upstream"
-      prefix="pipeline-preview-upstream"
+      id={@dom_prefix <> "pipeline-preview-upstream"}
+      prefix={@dom_prefix <> "pipeline-preview-upstream"}
       kind={@kind}
       title={if @kind == :continue, do: "Inner pipelines, then the upstream", else: "Upstream"}
       upstream={@upstream}
@@ -2199,13 +2268,16 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
     >
       <details
         :if={@upstream.state == "called" and is_map(@saved) and is_map(saved(@saved, :record))}
-        id="pipeline-preview-upstream-copy"
+        id={@dom_prefix <> "pipeline-preview-upstream-copy"}
         class="mt-1 text-xs group"
       >
         <summary class="cursor-pointer select-none text-gray-600 hover:text-gray-900 dark:text-gray-300 dark:hover:text-white">
           The call as saved
         </summary>
-        <.saved_call id="pipeline-preview-upstream-copy" record={saved(@saved, :record)} />
+        <.saved_call
+          id={@dom_prefix <> "pipeline-preview-upstream-copy"}
+          record={saved(@saved, :record)}
+        />
       </details>
     </.upstream_node>
     """
@@ -2600,17 +2672,22 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
   attr :step_id, :string, required: true
   attr :saved, :map, default: nil
   attr :viewer, :map, required: true
+  attr :dom_prefix, :string, default: "", doc: "put before every DOM id here"
 
   defp step_output(assigns) do
     ~H"""
-    <div :if={@saved} id={"pipeline-preview-step-output-#{@step_id}"} class="space-y-1 text-xs">
+    <div
+      :if={@saved}
+      id={"#{@dom_prefix}pipeline-preview-step-output-#{@step_id}"}
+      class="space-y-1 text-xs"
+    >
       <.saved_output
         ids={
           %{
-            line: "pipeline-preview-output-#{@step_id}",
-            stale_reason: "pipeline-preview-stale-reason-#{@step_id}",
-            exchange: "pipeline-preview-output-exchange-#{@step_id}",
-            dropped: "pipeline-preview-output-dropped-#{@step_id}"
+            line: "#{@dom_prefix}pipeline-preview-output-#{@step_id}",
+            stale_reason: "#{@dom_prefix}pipeline-preview-stale-reason-#{@step_id}",
+            exchange: "#{@dom_prefix}pipeline-preview-output-exchange-#{@step_id}",
+            dropped: "#{@dom_prefix}pipeline-preview-output-dropped-#{@step_id}"
           }
         }
         saved={@saved}
@@ -2618,14 +2695,14 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
       />
       <details
         :if={is_map(saved(@saved, :record))}
-        id={"pipeline-preview-output-copy-#{@step_id}"}
+        id={"#{@dom_prefix}pipeline-preview-output-copy-#{@step_id}"}
         class="group"
       >
         <summary class="cursor-pointer select-none text-gray-600 hover:text-gray-900 dark:text-gray-300 dark:hover:text-white">
           The call as saved
         </summary>
         <.saved_call
-          id={"pipeline-preview-output-copy-#{@step_id}"}
+          id={"#{@dom_prefix}pipeline-preview-output-copy-#{@step_id}"}
           record={saved(@saved, :record)}
         />
       </details>

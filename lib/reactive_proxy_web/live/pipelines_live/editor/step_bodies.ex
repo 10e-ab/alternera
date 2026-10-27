@@ -68,6 +68,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.StepBodies do
   attr :section, :string, required: true
   attr :ctx, :map, required: true
   attr :effective_id, :string, default: nil
+  attr :dom_prefix, :string, default: "", doc: "put before every DOM id here"
 
   def step_body(assigns) do
     %{node: node, section: section} = assigns
@@ -101,6 +102,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.StepBodies do
           myself={@ctx.myself}
           title={if @node.plugin == "upstream", do: nil, else: "Inner pipelines, then the upstream"}
           kind={if @node.plugin == "upstream", do: :upstream, else: :continue}
+          dom_prefix={@dom_prefix}
         />
         <%!-- The bare pivot Upstream (in Implementation or its Try) can
              take a response cache around it in one click; Continue
@@ -114,7 +116,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.StepBodies do
         >
           <button
             type="button"
-            id="pipeline-upstream-add-cache"
+            id={@dom_prefix <> "pipeline-upstream-add-cache"}
             phx-click="cache_upstream"
             phx-target={@ctx.myself}
             title="Wrap this Upstream in a cache container: a response cache, which replays the upstream's response on a hit"
@@ -145,7 +147,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.StepBodies do
           />
           <.live_component
             module={step_editor(plugin)}
-            id={"pipeline-step-editor-#{@node.key}"}
+            id={"#{@dom_prefix}pipeline-step-editor-#{@node.key}"}
             prefix={@dom}
             node_key={@node.key}
             plugin={@node.plugin}
@@ -275,6 +277,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.StepBodies do
   attr :path, :string, required: true
   attr :section, :string, required: true
   attr :ctx, :map, required: true
+  attr :dom_prefix, :string, default: "", doc: "put before every DOM id here"
 
   def choice_body(assigns) do
     assigns =
@@ -369,6 +372,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.StepBodies do
               list_path={"#{@path}/branch:#{i}"}
               section={@section}
               ctx={@ctx}
+              dom_prefix={@dom_prefix}
             />
           </div>
         </div>
@@ -455,6 +459,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.StepBodies do
               list_path={"#{@path}/otherwise"}
               section={@section}
               ctx={@ctx}
+              dom_prefix={@dom_prefix}
             />
           </div>
         </div>
@@ -472,6 +477,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.StepBodies do
   attr :path, :string, required: true
   attr :section, :string, required: true
   attr :ctx, :map, required: true
+  attr :dom_prefix, :string, default: "", doc: "put before every DOM id here"
 
   def try_body(assigns) do
     assigns =
@@ -492,6 +498,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.StepBodies do
           list_path={"#{@path}/try"}
           section={@section}
           ctx={@ctx}
+          dom_prefix={@dom_prefix}
         />
       </div>
 
@@ -571,6 +578,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.StepBodies do
             list_path={"#{@path}/catch:#{i}"}
             section={@section}
             ctx={@ctx}
+            dom_prefix={@dom_prefix}
           />
           <div class="flex flex-wrap items-center gap-2">
             <label
@@ -625,6 +633,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.StepBodies do
   attr :path, :string, required: true
   attr :section, :string, required: true
   attr :ctx, :map, required: true
+  attr :dom_prefix, :string, default: "", doc: "put before every DOM id here"
 
   def cache_body(assigns) do
     assigns =
@@ -736,6 +745,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.StepBodies do
         path={@path}
         unwrap?={match?(%{key: key} when key == @node.key, @ctx.pivot_cache)}
         ctx={@ctx}
+        dom_prefix={@dom_prefix}
       />
       <div
         id={"#{@dom}-cache"}
@@ -748,6 +758,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.StepBodies do
           list_path={"#{@path}/cache"}
           section={@section}
           ctx={@ctx}
+          dom_prefix={@dom_prefix}
         />
       </div>
     </div>
@@ -763,6 +774,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.StepBodies do
   attr :path, :string, required: true
   attr :unwrap?, :boolean, default: false
   attr :ctx, :map, required: true
+  attr :dom_prefix, :string, default: "", doc: "put before every DOM id here"
 
   defp cache_response_rules(assigns) do
     assigns =
@@ -781,7 +793,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.StepBodies do
         <button
           :if={@unwrap? and not @ctx.read_only}
           type="button"
-          id={"pipeline-cache-unwrap-#{EditorTree.dom(@path)}"}
+          id={"#{@dom_prefix}pipeline-cache-unwrap-#{EditorTree.dom(@path)}"}
           phx-click="uncache_upstream"
           phx-value-key={@node.key}
           phx-target={@ctx.myself}
@@ -904,6 +916,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.StepBodies do
         No conditions.
       </p>
       <ConditionEditor.rows
+        id_prefix={@ctx.dom_prefix <> "pipeline-condition-"}
         conditions={@conditions}
         target={@ctx.myself}
         proxy_user_options={@ctx.proxy_user_options}

@@ -43,6 +43,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.Panels do
   """
   attr :form, Phoenix.HTML.Form, required: true
   attr :read_only, :boolean, required: true
+  attr :dom_prefix, :string, default: "", doc: "put before every DOM id here"
 
   def pipeline_enabled_switch(assigns) do
     # The value is the saved boolean or, after a change, the posted string.
@@ -50,10 +51,10 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.Panels do
 
     ~H"""
     <EnabledSwitch.enabled_switch
-      id="pipeline_enabled"
+      id={@dom_prefix <> "pipeline_enabled"}
       name="pipeline[enabled]"
       checked={@checked}
-      form="pipeline-editor-form"
+      form={@dom_prefix <> "pipeline-editor-form"}
       read_only={@read_only}
     />
     """
@@ -118,6 +119,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.Panels do
   attr :read_only, :boolean, required: true
   attr :collab, :any, required: true
   attr :myself, :any, required: true
+  attr :dom_prefix, :string, default: "", doc: "put before every DOM id here"
 
   def parameters_panel(assigns) do
     assigns =
@@ -128,7 +130,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.Panels do
 
     ~H"""
     <div
-      id="pipeline-parameters"
+      id={@dom_prefix <> "pipeline-parameters"}
       data-editing-node="meta"
       data-editing-field="parameters"
       class="relative border-t border-gray-200 dark:border-gray-700 pt-4"
@@ -138,7 +140,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.Panels do
         <div :if={not @read_only} class="flex items-center gap-2">
           <button
             type="button"
-            id="pipeline-parameters-declare"
+            id={@dom_prefix <> "pipeline-parameters-declare"}
             phx-click="declare_parameters"
             phx-target={@myself}
             disabled={@undeclared == [] or @full?}
@@ -148,7 +150,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.Panels do
           </button>
           <button
             type="button"
-            id="pipeline-parameters-add"
+            id={@dom_prefix <> "pipeline-parameters-add"}
             phx-click="add_parameter"
             phx-target={@myself}
             disabled={@full?}
@@ -159,14 +161,17 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.Panels do
         </div>
       </div>
       <EditingPresence.in_field collab={@collab} node="meta" field="parameters" />
-      <p id="pipeline-parameters-kinds" class="mb-2 text-xs text-gray-500 dark:text-gray-300">
+      <p
+        id={@dom_prefix <> "pipeline-parameters-kinds"}
+        class="mb-2 text-xs text-gray-500 dark:text-gray-300"
+      >
         What this pipeline takes, like a function's arguments, each read as <code class="font-mono">input.&lt;name&gt;</code>.
         A parameter from the caller is passed by a Call step.<span :if={@continue?}> A parameter from the inner pipelines is filled by the pipelines inside this one with a To row to Outer pipeline parameter, and read once they have answered: in After, On error, or a catch around the Continue.</span>
         Once one is declared, the steps may read only the declared names, an omitted optional one gets its default, and each value is converted to its type.
       </p>
       <p
         :if={@parameters == []}
-        id="pipeline-parameters-empty"
+        id={@dom_prefix <> "pipeline-parameters-empty"}
         class="text-xs text-gray-500 dark:text-gray-300"
       >
         None declared: a Call passes any input.
@@ -174,7 +179,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.Panels do
       <div class="space-y-2">
         <div
           :for={{row, index} <- Enum.with_index(@parameters)}
-          id={"pipeline-parameter-#{index}-row"}
+          id={"#{@dom_prefix}pipeline-parameter-#{index}-row"}
           class="p-2 space-y-1.5 bg-gray-50 dark:bg-gray-800 rounded"
         >
           <%!-- One line while the column has room; the kind, type, Required
@@ -185,7 +190,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.Panels do
           <div class="flex flex-wrap items-center gap-2">
             <input
               type="text"
-              id={"pipeline-parameter-#{index}-name"}
+              id={"#{@dom_prefix}pipeline-parameter-#{index}-name"}
               name={"parameters[#{index}][name]"}
               value={row["name"]}
               placeholder="name"
@@ -199,7 +204,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.Panels do
             />
             <div class="flex grow basis-[26rem] items-center gap-2 min-w-0">
               <select
-                id={"pipeline-parameter-#{index}-kind"}
+                id={"#{@dom_prefix}pipeline-parameter-#{index}-kind"}
                 name={"parameters[#{index}][kind]"}
                 aria-label="Parameter kind"
                 phx-change="parameter_change"
@@ -212,7 +217,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.Panels do
                 )}
               </select>
               <select
-                id={"pipeline-parameter-#{index}-type"}
+                id={"#{@dom_prefix}pipeline-parameter-#{index}-type"}
                 name={"parameters[#{index}][type]"}
                 aria-label="Parameter type"
                 phx-change="parameter_change"
@@ -225,7 +230,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.Panels do
                 <input type="hidden" name={"parameters[#{index}][required]"} value="false" />
                 <input
                   type="checkbox"
-                  id={"pipeline-parameter-#{index}-required"}
+                  id={"#{@dom_prefix}pipeline-parameter-#{index}-required"}
                   name={"parameters[#{index}][required]"}
                   value="true"
                   checked={row["required"] == true}
@@ -237,7 +242,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.Panels do
               <button
                 :if={not @read_only}
                 type="button"
-                id={"pipeline-parameter-#{index}-remove"}
+                id={"#{@dom_prefix}pipeline-parameter-#{index}-remove"}
                 phx-click="remove_parameter"
                 phx-value-index={index}
                 phx-target={@myself}
@@ -252,7 +257,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.Panels do
             <input
               :if={row["required"] != true}
               type="text"
-              id={"pipeline-parameter-#{index}-default"}
+              id={"#{@dom_prefix}pipeline-parameter-#{index}-default"}
               name={"parameters[#{index}][default]"}
               value={default_text(row)}
               placeholder="Default (none)"
@@ -266,7 +271,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.Panels do
             />
             <input
               type="text"
-              id={"pipeline-parameter-#{index}-description"}
+              id={"#{@dom_prefix}pipeline-parameter-#{index}-description"}
               name={"parameters[#{index}][description]"}
               value={row["description"]}
               placeholder={
@@ -287,7 +292,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.Panels do
       </div>
       <p
         :if={@parameters != [] and @undeclared != []}
-        id="pipeline-parameters-undeclared"
+        id={@dom_prefix <> "pipeline-parameters-undeclared"}
         role="note"
         class="mt-2 flex items-start gap-1 text-xs text-amber-700 dark:text-amber-300"
       >
@@ -296,7 +301,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.Panels do
       </p>
       <.callout
         :if={@errors != []}
-        id="pipeline-parameters-errors"
+        id={@dom_prefix <> "pipeline-parameters-errors"}
         kind={:error}
         size={:sm}
         class="mt-2"
@@ -320,6 +325,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.Panels do
   attr :read_only, :boolean, required: true
   attr :collab, :any, required: true
   attr :myself, :any, required: true
+  attr :dom_prefix, :string, default: "", doc: "put before every DOM id here"
 
   def context_panel(assigns) do
     assigns =
@@ -330,7 +336,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.Panels do
 
     ~H"""
     <div
-      id="pipeline-context"
+      id={@dom_prefix <> "pipeline-context"}
       data-editing-node="meta"
       data-editing-field="context"
       class="relative border-t border-gray-200 dark:border-gray-700 pt-4"
@@ -342,7 +348,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.Panels do
         <button
           :if={not @read_only}
           type="button"
-          id="pipeline-context-add"
+          id={@dom_prefix <> "pipeline-context-add"}
           phx-click="add_context"
           phx-target={@myself}
           disabled={@full?}
@@ -352,12 +358,15 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.Panels do
         </button>
       </div>
       <EditingPresence.in_field collab={@collab} node="meta" field="context" />
-      <p id="pipeline-context-note" class="mb-2 text-xs text-gray-500 dark:text-gray-300">
+      <p
+        id={@dom_prefix <> "pipeline-context-note"}
+        class="mb-2 text-xs text-gray-500 dark:text-gray-300"
+      >
         Values this pipeline establishes once, from a Before step with a To row to Context, for itself, the pipelines inside it and the pipelines they call, each read as <code class="font-mono">context.&lt;name&gt;</code>.
       </p>
       <p
         :if={@context == []}
-        id="pipeline-context-empty"
+        id={@dom_prefix <> "pipeline-context-empty"}
         class="text-xs text-gray-500 dark:text-gray-300"
       >
         None declared.
@@ -365,12 +374,12 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.Panels do
       <div class="space-y-2">
         <div
           :for={{row, index} <- Enum.with_index(@context)}
-          id={"pipeline-context-#{index}-row"}
+          id={"#{@dom_prefix}pipeline-context-#{index}-row"}
           class="p-2 flex flex-wrap items-center gap-2 bg-gray-50 dark:bg-gray-800 rounded"
         >
           <input
             type="text"
-            id={"pipeline-context-#{index}-name"}
+            id={"#{@dom_prefix}pipeline-context-#{index}-name"}
             name={"context[#{index}][name]"}
             value={row["name"]}
             placeholder="name"
@@ -383,7 +392,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.Panels do
             class="rp-input-sm w-40 min-w-0 font-mono"
           />
           <select
-            id={"pipeline-context-#{index}-type"}
+            id={"#{@dom_prefix}pipeline-context-#{index}-type"}
             name={"context[#{index}][type]"}
             aria-label="Context type"
             phx-change="context_change"
@@ -394,7 +403,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.Panels do
           </select>
           <input
             type="text"
-            id={"pipeline-context-#{index}-description"}
+            id={"#{@dom_prefix}pipeline-context-#{index}-description"}
             name={"context[#{index}][description]"}
             value={row["description"]}
             placeholder="Description, shown to the pipelines inside"
@@ -408,7 +417,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.Panels do
           <button
             :if={not @read_only}
             type="button"
-            id={"pipeline-context-#{index}-remove"}
+            id={"#{@dom_prefix}pipeline-context-#{index}-remove"}
             phx-click="remove_context"
             phx-value-index={index}
             phx-target={@myself}
@@ -421,7 +430,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.Panels do
       </div>
       <p
         :if={@undeclared != []}
-        id="pipeline-context-undeclared"
+        id={@dom_prefix <> "pipeline-context-undeclared"}
         role="note"
         class="mt-2 flex items-start gap-1 text-xs text-amber-700 dark:text-amber-300"
       >
@@ -430,7 +439,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.Panels do
       </p>
       <.callout
         :if={@errors != []}
-        id="pipeline-context-errors"
+        id={@dom_prefix <> "pipeline-context-errors"}
         kind={:error}
         size={:sm}
         class="mt-2"
@@ -460,6 +469,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.Panels do
   attr :sections, :any, required: true
   attr :form, :any, required: true
   attr :nesting_pipelines, :list, required: true
+  attr :dom_prefix, :string, default: "", doc: "put before every DOM id here"
 
   def nesting_section(assigns) do
     stored = Editor.stored_sections(assigns.sections)
@@ -490,6 +500,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.Panels do
       names={@names}
       fills={@fills}
       context_reads={@context_reads}
+      dom_prefix={@dom_prefix}
     />
     """
   end
@@ -505,49 +516,50 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.Panels do
   attr :names, :list, required: true
   attr :fills, :list, required: true
   attr :context_reads, :list, default: []
+  attr :dom_prefix, :string, default: "", doc: "put before every DOM id here"
 
   defp nesting_panel(assigns) do
     ~H"""
     <div
       :if={@inner != [] or @wrappers != []}
-      id="pipeline-nesting"
+      id={@dom_prefix <> "pipeline-nesting"}
       class="mt-3 space-y-3"
     >
-      <div :if={@inner != []} id="pipeline-nesting-inner">
+      <div :if={@inner != []} id={@dom_prefix <> "pipeline-nesting-inner"}>
         <h5 class="text-xs font-medium text-gray-700 dark:text-gray-300 mb-1">
           Endpoints inside this pipeline
         </h5>
         <ul class="space-y-1">
           <li
             :for={entry <- @inner}
-            id={"pipeline-nesting-inner-#{entry.pipeline.id}"}
+            id={"#{@dom_prefix}pipeline-nesting-inner-#{entry.pipeline.id}"}
             class="flex flex-wrap items-center gap-2 text-xs"
           >
             <span
-              id={"pipeline-nesting-inner-#{entry.pipeline.id}-name"}
+              id={"#{@dom_prefix}pipeline-nesting-inner-#{entry.pipeline.id}-name"}
               class="font-medium text-gray-800 dark:text-gray-200"
             >
               {entry.pipeline.name}
             </span>
             <.nesting_class_badge
-              id={"pipeline-nesting-inner-#{entry.pipeline.id}-class"}
+              id={"#{@dom_prefix}pipeline-nesting-inner-#{entry.pipeline.id}-class"}
               class={entry.class}
             />
             <.fills_mark
               :for={name <- @names}
-              id={"pipeline-nesting-inner-#{entry.pipeline.id}-value-#{name}"}
+              id={"#{@dom_prefix}pipeline-nesting-inner-#{entry.pipeline.id}-value-#{name}"}
               name={name}
               fills?={name in entry.outer_fills}
             />
             <span
               :if={entry.pipeline.context_reads != []}
-              id={"pipeline-nesting-inner-#{entry.pipeline.id}-reads"}
+              id={"#{@dom_prefix}pipeline-nesting-inner-#{entry.pipeline.id}-reads"}
               class="inline-flex flex-wrap items-center gap-1 text-gray-600 dark:text-gray-300"
             >
               reads
               <span
                 :for={name <- entry.pipeline.context_reads}
-                id={"pipeline-nesting-inner-#{entry.pipeline.id}-reads-#{name}"}
+                id={"#{@dom_prefix}pipeline-nesting-inner-#{entry.pipeline.id}-reads-#{name}"}
                 class="font-mono"
               >
                 context.{name}
@@ -559,7 +571,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.Panels do
                  mounted. With the Workbench on, `data-workbench-open` opens
                  it as a Workbench tab after this one instead. --%>
             <.link
-              id={"pipeline-nesting-inner-#{entry.pipeline.id}-open"}
+              id={"#{@dom_prefix}pipeline-nesting-inner-#{entry.pipeline.id}-open"}
               patch={~p"/pipelines/#{entry.pipeline.id}/edit"}
               data-workbench-open={"pipeline:#{entry.pipeline.id}"}
               data-return-to-current
@@ -572,29 +584,29 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.Panels do
           </li>
         </ul>
       </div>
-      <div :if={@wrappers != []} id="pipeline-nesting-wrappers">
+      <div :if={@wrappers != []} id={@dom_prefix <> "pipeline-nesting-wrappers"}>
         <h5 class="text-xs font-medium text-gray-700 dark:text-gray-300 mb-1">
           Wrappers around this pipeline
         </h5>
         <ul class="space-y-1">
           <li
             :for={entry <- @wrappers}
-            id={"pipeline-nesting-wrapper-#{entry.pipeline.id}"}
+            id={"#{@dom_prefix}pipeline-nesting-wrapper-#{entry.pipeline.id}"}
             class="flex flex-wrap items-center gap-2 text-xs"
           >
             <span
-              id={"pipeline-nesting-wrapper-#{entry.pipeline.id}-name"}
+              id={"#{@dom_prefix}pipeline-nesting-wrapper-#{entry.pipeline.id}-name"}
               class="font-medium text-gray-800 dark:text-gray-200"
             >
               {entry.pipeline.name}
             </span>
             <.nesting_class_badge
-              id={"pipeline-nesting-wrapper-#{entry.pipeline.id}-class"}
+              id={"#{@dom_prefix}pipeline-nesting-wrapper-#{entry.pipeline.id}-class"}
               class={entry.class}
             />
             <span
               :if={wrapper_names(entry.parameters) == []}
-              id={"pipeline-nesting-wrapper-#{entry.pipeline.id}-none"}
+              id={"#{@dom_prefix}pipeline-nesting-wrapper-#{entry.pipeline.id}-none"}
               class="text-gray-500 dark:text-gray-300"
             >
               no inner parameters
@@ -602,20 +614,20 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.Panels do
             <.fills_mark
               :for={value <- entry.parameters}
               :if={CallInputs.name?(value["name"])}
-              id={"pipeline-nesting-wrapper-#{entry.pipeline.id}-value-#{value["name"]}"}
+              id={"#{@dom_prefix}pipeline-nesting-wrapper-#{entry.pipeline.id}-value-#{value["name"]}"}
               name={value["name"]}
               required?={value["required"] == true}
               fills?={value["name"] in @fills}
             />
             <span
               :if={entry.context != []}
-              id={"pipeline-nesting-wrapper-#{entry.pipeline.id}-context"}
+              id={"#{@dom_prefix}pipeline-nesting-wrapper-#{entry.pipeline.id}-context"}
               class="inline-flex flex-wrap items-center gap-1 text-gray-600 dark:text-gray-300"
             >
               context
               <span
                 :for={name <- entry.context}
-                id={"pipeline-nesting-wrapper-#{entry.pipeline.id}-context-#{name}"}
+                id={"#{@dom_prefix}pipeline-nesting-wrapper-#{entry.pipeline.id}-context-#{name}"}
                 data-reads={to_string(name in @context_reads)}
                 title={
                   if(name in @context_reads,
@@ -640,7 +652,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.Panels do
                  mounted. With the Workbench on, `data-workbench-open` opens
                  it as a Workbench tab after this one instead. --%>
             <.link
-              id={"pipeline-nesting-wrapper-#{entry.pipeline.id}-open"}
+              id={"#{@dom_prefix}pipeline-nesting-wrapper-#{entry.pipeline.id}-open"}
               patch={~p"/pipelines/#{entry.pipeline.id}/edit"}
               data-workbench-open={"pipeline:#{entry.pipeline.id}"}
               data-return-to-current
@@ -713,6 +725,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.Panels do
   attr :form, :any, required: true
   attr :myself, :any, required: true
   attr :class, :any, default: nil
+  attr :dom_prefix, :string, default: "", doc: "put before every DOM id here"
 
   def host_pattern_field(assigns) do
     value = assigns.form[:host_pattern].value
@@ -720,8 +733,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.Panels do
 
     ~H"""
     <HostPatternField.field
-      id_prefix="pipeline-host"
-      input_id="pipeline_host_pattern"
+      id_prefix={@dom_prefix <> "pipeline-host"}
+      input_id={@dom_prefix <> "pipeline_host_pattern"}
       name="pipeline[host_pattern]"
       value={@value}
       any_host={@any_host}
@@ -745,6 +758,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.Panels do
   attr :enabled, :boolean, required: true
   attr :max_bytes, :integer, required: true
   attr :tenant_id, :string, default: nil
+  attr :dom_prefix, :string, default: "", doc: "put before every DOM id here"
 
   def pipeline_body_matching_note(assigns) do
     conditions =
@@ -760,7 +774,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.Panels do
     ~H"""
     <.callout
       :if={@body? and not @enabled}
-      id="pipeline-body-matching-off-note"
+      id={@dom_prefix <> "pipeline-body-matching-off-note"}
       role="alert"
       kind={:warning}
       size={:sm}
@@ -772,7 +786,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.Panels do
       Turn on
       <.link
         :if={@tenant_id}
-        id="pipeline-body-matching-settings-link"
+        id={@dom_prefix <> "pipeline-body-matching-settings-link"}
         navigate={~p"/tenants/#{@tenant_id}?tenants_tab=settings"}
         class="font-medium underline"
       >
@@ -783,7 +797,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.Panels do
     </.callout>
     <.callout
       :if={@body? and @enabled}
-      id="pipeline-body-matching-cost-note"
+      id={@dom_prefix <> "pipeline-body-matching-cost-note"}
       kind={:info}
       size={:sm}
       class="mt-3"

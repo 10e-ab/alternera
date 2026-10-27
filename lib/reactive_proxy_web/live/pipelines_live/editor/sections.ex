@@ -145,6 +145,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.Sections do
     doc:
       "what a step that reaches outside shows on its card: Run's state and the step's saved output"
 
+  attr :dom_prefix, :string, default: "", doc: "put before every DOM id here"
+
   def pipeline_sections(assigns) do
     sections = assigns.sections
     info = Editor.node_info(sections, assigns.previous)
@@ -184,7 +186,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.Sections do
       places: EditingInside.places(sections),
       notes: assigns.notes,
       live_errors: assigns.live_errors,
-      myself: assigns.myself
+      myself: assigns.myself,
+      dom_prefix: assigns.dom_prefix
     }
 
     assigns =
@@ -210,7 +213,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.Sections do
          the folds of the cards and of the disclosures inside them, and
          puts them back when the editor mounts (`Editor.Folds`). --%>
     <div
-      id="pipeline-steps"
+      id={@dom_prefix <> "pipeline-steps"}
       phx-hook="PipelineFolds"
       phx-target={@myself}
       data-pipeline-id={@pipeline_id}
@@ -222,12 +225,13 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.Sections do
           class="ml-auto"
           label="Pipeline"
           icon="hero-chevron-double-right"
+          dom_prefix={@dom_prefix}
         />
       </div>
 
       <p
         :if={@variables_licensed?}
-        id="pipeline-steps-variables-hint"
+        id={@dom_prefix <> "pipeline-steps-variables-hint"}
         class="-mt-2 mb-4 text-xs text-gray-500 dark:text-gray-400"
       >
         Step settings take <code phx-no-curly-interpolation>${…}</code>
@@ -240,13 +244,13 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.Sections do
            (spec 063 S3): a name no step of this pipeline writes is flagged. --%>
       <p
         :if={@var_refs.reads != []}
-        id="pipeline-var-reads"
+        id={@dom_prefix <> "pipeline-var-reads"}
         class="-mt-2 mb-4 flex flex-wrap items-center gap-1 text-xs text-gray-600 dark:text-gray-300"
       >
         <span class="font-medium">Reads variables:</span>
         <code
           :for={name <- @var_refs.reads}
-          id={"pipeline-var-read-#{name}"}
+          id={"#{@dom_prefix}pipeline-var-read-#{name}"}
           data-unset={to_string(name in @var_refs.unknown)}
           title={
             if(name in @var_refs.unknown,
@@ -272,20 +276,20 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.Sections do
            one not before it is refused on save (`Pipelines.FlowCheck`). --%>
       <p
         :if={@step_refs.reads != [] or @step_refs.any?}
-        id="pipeline-step-reads"
+        id={@dom_prefix <> "pipeline-step-reads"}
         class="-mt-2 mb-4 flex flex-wrap items-center gap-1 text-xs text-gray-600 dark:text-gray-300"
       >
         <span class="font-medium">Reads step outputs:</span>
         <code
           :for={ref <- @step_refs.reads}
-          id={"pipeline-step-read-#{String.replace(ref, ".", "-")}"}
+          id={"#{@dom_prefix}pipeline-step-read-#{String.replace(ref, ".", "-")}"}
           class="px-1.5 py-0.5 rounded font-mono bg-gray-100 text-gray-700 dark:bg-gray-800 dark:text-gray-300"
         >
           {ref}
         </code>
         <span
           :if={@step_refs.any?}
-          id="pipeline-step-read-any"
+          id={@dom_prefix <> "pipeline-step-read-any"}
           title="A script reaches steps by a name it computes at run time, so it may read any earlier step"
           class="px-1.5 py-0.5 rounded bg-gray-100 text-gray-700 dark:bg-gray-800 dark:text-gray-300"
         >
@@ -304,7 +308,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.Sections do
       <div class="space-y-6">
         <%= for name <- @names do %>
           <section
-            id={"pipeline-section-#{name}"}
+            id={"#{@dom_prefix}pipeline-section-#{name}"}
             data-section={name}
             data-state={name == "implementation" && @ctx.pivot_state}
             class={["space-y-2 border-l-4 pl-3", section_style(name, :rail)]}
@@ -314,7 +318,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.Sections do
                the picker opts out (`add_row/1`'s empty command), since
                LiveView hands a click to the closest bound element only. --%>
             <div
-              id={"pipeline-section-#{name}-header"}
+              id={"#{@dom_prefix}pipeline-section-#{name}-header"}
               phx-click="toggle_section_collapsed"
               phx-value-name={name}
               phx-target={@myself}
@@ -325,11 +329,11 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.Sections do
             >
               <button
                 type="button"
-                id={"pipeline-section-#{name}-collapse"}
+                id={"#{@dom_prefix}pipeline-section-#{name}-collapse"}
                 phx-click="toggle_section_collapsed"
                 phx-value-name={name}
                 phx-target={@myself}
-                aria-controls={"pipeline-section-#{name}-body"}
+                aria-controls={"#{@dom_prefix}pipeline-section-#{name}-body"}
                 aria-expanded={to_string(name not in @collapsed_sections)}
                 aria-label={"#{section_title(name)} steps"}
                 title={
@@ -341,7 +345,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.Sections do
               >
                 <.disclosure_chevron open={name not in @collapsed_sections} size={:sm} />
               </button>
-              <div id={"pipeline-section-#{name}-head"} class="min-w-0 flex-1 basis-56">
+              <div id={"#{@dom_prefix}pipeline-section-#{name}-head"} class="min-w-0 flex-1 basis-56">
                 <h4 class={[
                   "text-sm font-semibold flex h-5 min-w-0 items-center gap-1.5",
                   section_style(name, :title)
@@ -353,7 +357,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.Sections do
                   <span class="shrink-0">{section_title(name)}</span>
                   <span
                     :if={name in @collapsed_sections}
-                    id={"pipeline-section-#{name}-count"}
+                    id={"#{@dom_prefix}pipeline-section-#{name}-count"}
                     class="ml-1 inline-flex shrink-0 items-center px-1.5 py-0.5 rounded text-xs font-medium bg-white/70 text-gray-700 dark:bg-gray-700 dark:text-gray-200"
                   >
                     {node_count(Map.get(@sections, name, []))}
@@ -362,7 +366,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.Sections do
                        on the title's line, never a line of their own. --%>
                   <.folded_signals
                     :if={name in @collapsed_sections}
-                    dom={"pipeline-section-#{name}"}
+                    dom={"#{@dom_prefix}pipeline-section-#{name}"}
                     region={{:section, name}}
                     ctx={@ctx}
                   />
@@ -379,15 +383,20 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.Sections do
                 dom={EditorTree.dom(name)}
                 section={EditorTree.side_of_list(@sections, name)}
                 ctx={@ctx}
+                dom_prefix={@dom_prefix}
               />
               <.fold_menu
                 :if={@fold_kinds[name] != []}
                 name={name}
                 kinds={@fold_kinds[name]}
                 myself={@myself}
+                dom_prefix={@dom_prefix}
               />
             </div>
-            <div id={"pipeline-section-#{name}-body"} class={name in @collapsed_sections && "hidden"}>
+            <div
+              id={"#{@dom_prefix}pipeline-section-#{name}-body"}
+              class={name in @collapsed_sections && "hidden"}
+            >
               <.node_list
                 nodes={Map.get(@sections, name, [])}
                 list_key={name}
@@ -395,10 +404,11 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.Sections do
                 section={EditorTree.side_of_list(@sections, name)}
                 ctx={@ctx}
                 pickers={:none}
+                dom_prefix={@dom_prefix}
               />
               <.callout
                 :if={name == "implementation" and @ctx.pivot_state == "empty"}
-                id="pipeline-implementation-empty"
+                id={@dom_prefix <> "pipeline-implementation-empty"}
                 kind={:warning}
                 size={:sm}
                 class="mt-2"
@@ -428,14 +438,15 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.Sections do
   attr :name, :string, required: true
   attr :kinds, :list, required: true
   attr :myself, :any, required: true
+  attr :dom_prefix, :string, default: "", doc: "put before every DOM id here"
 
   defp fold_menu(assigns) do
     ~H"""
-    <div id={"pipeline-section-#{@name}-folds"} phx-click={%JS{}} class="cursor-default">
+    <div id={"#{@dom_prefix}pipeline-section-#{@name}-folds"} phx-click={%JS{}} class="cursor-default">
       <.actions_menu
-        id={"pipeline-section-#{@name}-fold-menu"}
+        id={"#{@dom_prefix}pipeline-section-#{@name}-fold-menu"}
         palette_scope={"#{section_title(@name)} section"}
-        trigger_id={"pipeline-section-#{@name}-fold-trigger"}
+        trigger_id={"#{@dom_prefix}pipeline-section-#{@name}-fold-trigger"}
         trigger_class="rp-icon-btn"
         width="w-60"
         fixed
@@ -446,28 +457,73 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.Sections do
         </:trigger>
         <%!-- One group per kind, written out rather than a `:for` over
              the slot: the kinds come and go as steps do. --%>
-        <:group :if={"steps" in @kinds} id={"pipeline-section-#{@name}-fold-steps"}>
-          <.fold_item name={@name} kind="steps" collapsed myself={@myself} />
-          <.fold_item name={@name} kind="steps" collapsed={false} myself={@myself} />
+        <:group :if={"steps" in @kinds} id={"#{@dom_prefix}pipeline-section-#{@name}-fold-steps"}>
+          <.fold_item name={@name} kind="steps" collapsed myself={@myself} dom_prefix={@dom_prefix} />
+          <.fold_item
+            name={@name}
+            kind="steps"
+            collapsed={false}
+            myself={@myself}
+            dom_prefix={@dom_prefix}
+          />
         </:group>
-        <:group :if={"parts" in @kinds} id={"pipeline-section-#{@name}-fold-parts"}>
-          <.fold_item name={@name} kind="parts" collapsed myself={@myself} />
-          <.fold_item name={@name} kind="parts" collapsed={false} myself={@myself} />
+        <:group :if={"parts" in @kinds} id={"#{@dom_prefix}pipeline-section-#{@name}-fold-parts"}>
+          <.fold_item name={@name} kind="parts" collapsed myself={@myself} dom_prefix={@dom_prefix} />
+          <.fold_item
+            name={@name}
+            kind="parts"
+            collapsed={false}
+            myself={@myself}
+            dom_prefix={@dom_prefix}
+          />
         </:group>
-        <:group :if={"meta" in @kinds} id={"pipeline-section-#{@name}-fold-meta"}>
-          <.fold_item name={@name} kind="meta" collapsed myself={@myself} />
-          <.fold_item name={@name} kind="meta" collapsed={false} myself={@myself} />
+        <:group :if={"meta" in @kinds} id={"#{@dom_prefix}pipeline-section-#{@name}-fold-meta"}>
+          <.fold_item name={@name} kind="meta" collapsed myself={@myself} dom_prefix={@dom_prefix} />
+          <.fold_item
+            name={@name}
+            kind="meta"
+            collapsed={false}
+            myself={@myself}
+            dom_prefix={@dom_prefix}
+          />
         </:group>
         <:group
           :if={"configuration" in @kinds}
-          id={"pipeline-section-#{@name}-fold-configuration"}
+          id={"#{@dom_prefix}pipeline-section-#{@name}-fold-configuration"}
         >
-          <.fold_item name={@name} kind="configuration" collapsed myself={@myself} />
-          <.fold_item name={@name} kind="configuration" collapsed={false} myself={@myself} />
+          <.fold_item
+            name={@name}
+            kind="configuration"
+            collapsed
+            myself={@myself}
+            dom_prefix={@dom_prefix}
+          />
+          <.fold_item
+            name={@name}
+            kind="configuration"
+            collapsed={false}
+            myself={@myself}
+            dom_prefix={@dom_prefix}
+          />
         </:group>
-        <:group :if={"advanced" in @kinds} id={"pipeline-section-#{@name}-fold-advanced"}>
-          <.fold_item name={@name} kind="advanced" collapsed myself={@myself} />
-          <.fold_item name={@name} kind="advanced" collapsed={false} myself={@myself} />
+        <:group
+          :if={"advanced" in @kinds}
+          id={"#{@dom_prefix}pipeline-section-#{@name}-fold-advanced"}
+        >
+          <.fold_item
+            name={@name}
+            kind="advanced"
+            collapsed
+            myself={@myself}
+            dom_prefix={@dom_prefix}
+          />
+          <.fold_item
+            name={@name}
+            kind="advanced"
+            collapsed={false}
+            myself={@myself}
+            dom_prefix={@dom_prefix}
+          />
         </:group>
       </.actions_menu>
     </div>
@@ -481,15 +537,17 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.Sections do
   attr :kind, :string, required: true
   attr :collapsed, :boolean, required: true
   attr :myself, :any, required: true
+  attr :dom_prefix, :string, default: "", doc: "put before every DOM id here"
 
   defp fold_item(assigns) do
-    %{name: name, kind: kind, collapsed: collapsed} = assigns
+    %{name: name, kind: kind, collapsed: collapsed, dom_prefix: dom_prefix} = assigns
     server? = kind in @server_folds
 
     assigns =
       assign(assigns,
         id:
-          "pipeline-section-#{name}-fold-#{kind}-#{if collapsed, do: "collapse", else: "expand"}",
+          "#{dom_prefix}pipeline-section-#{name}-fold-#{kind}-" <>
+            if(collapsed, do: "collapse", else: "expand"),
         label:
           "#{if collapsed, do: "Collapse", else: "Expand"} #{Map.fetch!(@fold_labels, kind)}",
         icon: if(collapsed, do: "hero-arrows-pointing-in", else: "hero-arrows-pointing-out"),
@@ -499,7 +557,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.Sections do
             do: "fold_section",
             else:
               JS.dispatch("rp:pipeline-fold",
-                to: "#pipeline-section-#{name}-body",
+                to: "##{dom_prefix}pipeline-section-#{name}-body",
                 detail: %{kind: kind, open: not collapsed}
               )
           )
@@ -594,6 +652,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.Sections do
   # `:foot` renders the list's pickers under it; `:none` leaves them to
   # the caller (a section renders them in its sticky header).
   attr :pickers, :atom, default: :foot
+  attr :dom_prefix, :string, default: "", doc: "put before every DOM id here"
 
   def node_list(assigns) do
     assigns =
@@ -605,14 +664,14 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.Sections do
     <div class="space-y-2">
       <p
         :if={@nodes == []}
-        id={"pipeline-list-#{@dom}-empty"}
+        id={"#{@dom_prefix}pipeline-list-#{@dom}-empty"}
         class="text-xs text-gray-500 dark:text-gray-300"
       >
         No steps.
       </p>
       <%!-- A list that holds the pivot alone takes no drop. --%>
       <div
-        id={"pipeline-list-#{@dom}"}
+        id={"#{@dom_prefix}pipeline-list-#{@dom}"}
         data-node-list={@list_key}
         data-list-path={@list_path}
         data-read-only={to_string(@ctx.read_only or @list_key in @ctx.pivot_lists)}
@@ -627,6 +686,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.Sections do
           last?={index == @last}
           section={@section}
           ctx={@ctx}
+          dom_prefix={@dom_prefix}
         />
       </div>
       <.add_row
@@ -635,6 +695,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.Sections do
         dom={@dom}
         section={@section}
         ctx={@ctx}
+        dom_prefix={@dom_prefix}
       />
     </div>
     """
@@ -648,6 +709,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.Sections do
   attr :section, :string, required: true
   attr :ctx, :map, required: true
   attr :prompt, :string, default: "Add step..."
+  attr :dom_prefix, :string, default: "", doc: "put before every DOM id here"
 
   defp add_row(assigns) do
     %{ctx: ctx, list_key: list_key} = assigns
@@ -660,12 +722,12 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.Sections do
 
     ~H"""
     <div
-      id={"pipeline-add-#{@dom}"}
+      id={"#{@dom_prefix}pipeline-add-#{@dom}"}
       phx-click={%JS{}}
       class="flex flex-wrap items-center gap-2 cursor-default"
     >
       <select
-        id={"pipeline-add-step-#{@dom}"}
+        id={"#{@dom_prefix}pipeline-add-step-#{@dom}"}
         phx-hook="ResetPicker"
         name={"add_step[#{@list_key}]"}
         phx-change="add_step"
@@ -712,7 +774,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.Sections do
            `phx-change-loading`; the indicator fades in after 200 ms, so a
            quick add never flickers. --%>
       <span
-        id={"pipeline-add-step-#{@dom}-adding"}
+        id={"#{@dom_prefix}pipeline-add-step-#{@dom}-adding"}
         aria-hidden="true"
         class="inline-flex items-center text-xs text-gray-500 dark:text-gray-300 opacity-0 transition-opacity duration-0 peer-[.phx-change-loading]:opacity-100 peer-[.phx-change-loading]:delay-200"
       >

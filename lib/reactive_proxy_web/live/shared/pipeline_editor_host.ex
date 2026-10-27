@@ -333,7 +333,7 @@ defmodule ReactiveProxyWeb.Live.Shared.PipelineEditorHost do
   @doc """
   The last save's warnings (just above the buttons until the next save),
   Save and Close. Save submits the editor component's form
-  (`pipeline-editor-form`) through the `form` attribute; the component
+  (`pipeline-editor-form`, `form_id`) through the `form` attribute; the component
   handles the submit and stays open. Save is hidden for a member who may
   not write and while the editor watches. Close is left out when
   `close_event` is nil (the Workbench's frame has its own).
@@ -343,6 +343,7 @@ defmodule ReactiveProxyWeb.Live.Shared.PipelineEditorHost do
   buttons; capped and scrolling so a long list never covers the editor.
   """
   attr :id_prefix, :string, default: "pipeline-editor"
+  attr :form_id, :string, default: "pipeline-editor-form", doc: "the editor's form's DOM id"
   attr :warnings_id, :string, default: "pipeline-save-warnings"
   attr :warning_id_prefix, :string, default: "pipeline-save-warning"
   attr :warnings, :list, default: nil
@@ -374,7 +375,7 @@ defmodule ReactiveProxyWeb.Live.Shared.PipelineEditorHost do
       :if={@can_save}
       id={"#{@id_prefix}-save"}
       type="submit"
-      form="pipeline-editor-form"
+      form={@form_id}
       class="rp-btn rp-btn-primary flex gap-2"
     >
       Save
@@ -402,6 +403,7 @@ defmodule ReactiveProxyWeb.Live.Shared.PipelineEditorHost do
   for the page modal's stack (`data-modal-stack-close`).
   """
   attr :id_prefix, :string, default: "pipeline-editor"
+  attr :form_id, :string, default: "pipeline-editor-form", doc: "the editor's form's DOM id"
   attr :saved, :boolean, required: true, doc: "whether the pipeline was ever saved"
   attr :discard_target, :string, required: true
   attr :stay_event, :string, default: "close_editor_stay"
@@ -457,7 +459,7 @@ defmodule ReactiveProxyWeb.Live.Shared.PipelineEditorHost do
           id={"#{@id_prefix}-close-save"}
           data-modal-stack-close={@modal_stack}
           type="submit"
-          form="pipeline-editor-form"
+          form={@form_id}
           name="close"
           value="true"
           class="rp-btn rp-btn-primary shrink-0"

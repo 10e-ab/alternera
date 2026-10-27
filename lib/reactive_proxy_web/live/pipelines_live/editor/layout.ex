@@ -31,11 +31,12 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.Layout do
     doc: "the exchange the editor was opened from, when it is readable"
 
   attr :myself, :any, required: true
+  attr :dom_prefix, :string, default: "", doc: "put before every DOM id here"
 
   def linked_exchange_box(assigns) do
     ~H"""
     <div
-      id="pipeline-linked-exchange"
+      id={@dom_prefix <> "pipeline-linked-exchange"}
       class="bg-gray-50 dark:bg-gray-800 rounded-lg p-3 border border-gray-200 dark:border-gray-700"
     >
       <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
@@ -44,13 +45,13 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.Layout do
       <%= if @linked_exchange_id do %>
         <div class="flex items-center gap-2 mb-2">
           <span
-            id="pipeline-linked-exchange-id"
+            id={@dom_prefix <> "pipeline-linked-exchange-id"}
             class="text-sm text-gray-600 dark:text-gray-300 font-mono flex-1 truncate"
           >
             {@linked_exchange_id}
           </span>
           <.copy_button
-            id={"copy-exchange-id-#{@linked_exchange_id}"}
+            id={"#{@dom_prefix}copy-exchange-id-#{@linked_exchange_id}"}
             text={@linked_exchange_id}
             title="Copy exchange ID"
           />
@@ -59,7 +60,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.Layout do
           <button
             :if={ReactiveProxyWeb.Workbench.enabled?()}
             type="button"
-            id="pipeline-linked-exchange-show"
+            id={@dom_prefix <> "pipeline-linked-exchange-show"}
             data-workbench-open={"exchange:#{@linked_exchange_id}"}
             title="Show this exchange in a Workbench tab"
             class="rp-btn rp-btn-outline rp-btn-xs shrink-0"
@@ -68,7 +69,10 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.Layout do
           </button>
         </div>
       <% else %>
-        <p id="pipeline-linked-exchange-none" class="text-sm text-gray-500 dark:text-gray-300 mb-2">
+        <p
+          id={@dom_prefix <> "pipeline-linked-exchange-none"}
+          class="text-sm text-gray-500 dark:text-gray-300 mb-2"
+        >
           No exchange linked
         </p>
       <% end %>
@@ -81,8 +85,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.Layout do
           does, instead of saving the pipeline. --%>
         <input
           type="text"
-          id="exchange_id_input"
-          form="pipeline-linked-exchange-form"
+          id={@dom_prefix <> "exchange_id_input"}
+          form={@dom_prefix <> "pipeline-linked-exchange-form"}
           placeholder="Paste Exchange ID"
           value={@exchange_id_input}
           phx-change="set_exchange_id_input"
@@ -93,7 +97,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.Layout do
         <div class="flex flex-wrap gap-2">
           <button
             type="button"
-            id="pipeline-linked-exchange-update"
+            id={@dom_prefix <> "pipeline-linked-exchange-update"}
             phx-click="update_exchange_link"
             phx-target={@myself}
             class="rp-btn rp-btn-primary rp-btn-sm text-sm"
@@ -103,7 +107,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.Layout do
           <button
             :if={@saved?}
             type="button"
-            id="pipeline-linked-exchange-last-match"
+            id={@dom_prefix <> "pipeline-linked-exchange-last-match"}
             phx-click="link_last_match"
             phx-target={@myself}
             disabled={is_nil(@last_match_exchange_id)}
@@ -119,7 +123,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.Layout do
           <%= if @linked_exchange_id do %>
             <button
               type="button"
-              id="pipeline-linked-exchange-clear"
+              id={@dom_prefix <> "pipeline-linked-exchange-clear"}
               phx-click="clear_exchange_link"
               phx-target={@myself}
               data-confirm="Clear the link to this exchange? The preview and the step editors' suggestions will no longer use it."
@@ -132,19 +136,19 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.Layout do
       </div>
       <p
         :if={@opened_exchange_id && @opened_exchange_id != @linked_exchange_id}
-        id="pipeline-opened-exchange"
+        id={@dom_prefix <> "pipeline-opened-exchange"}
         class="mt-2 text-xs text-gray-600 dark:text-gray-300"
       >
         Opened from exchange
         <code
-          id="pipeline-opened-exchange-id"
+          id={@dom_prefix <> "pipeline-opened-exchange-id"}
           class="font-mono text-gray-700 dark:text-gray-200"
           title={@opened_exchange_id}
         >{short_exchange_id(@opened_exchange_id)}</code>
         ·
         <button
           type="button"
-          id="pipeline-link-opened-exchange"
+          id={@dom_prefix <> "pipeline-link-opened-exchange"}
           phx-click="link_opened_exchange"
           phx-target={@myself}
           title="Link this pipeline to the exchange the editor was opened from"
@@ -197,17 +201,18 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.Layout do
   attr :label, :string, required: true
   attr :icon, :string, required: true
   attr :class, :string, default: nil
+  attr :dom_prefix, :string, default: "", doc: "put before every DOM id here"
 
   def column_collapse(assigns) do
     ~H"""
     <span
-      id={"pipeline-editor-collapse-#{@column}"}
+      id={"#{@dom_prefix}pipeline-editor-collapse-#{@column}"}
       role="button"
       tabindex="0"
       data-editor-toggle={@column}
       data-editor-collapse={@column}
       aria-expanded="true"
-      aria-controls={"pipeline-editor-#{@column}-content"}
+      aria-controls={"#{@dom_prefix}pipeline-editor-#{@column}-content"}
       aria-label={"Collapse #{@label}"}
       title={"Collapse #{@label}"}
       class={[
@@ -230,17 +235,18 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.Layout do
   attr :column, :string, required: true
   attr :label, :string, required: true
   attr :icon, :string, required: true
+  attr :dom_prefix, :string, default: "", doc: "put before every DOM id here"
 
   def column_strip(assigns) do
     ~H"""
     <span
-      id={"pipeline-editor-expand-#{@column}"}
+      id={"#{@dom_prefix}pipeline-editor-expand-#{@column}"}
       role="button"
       tabindex="0"
       data-editor-toggle={@column}
       data-editor-strip={@column}
       aria-expanded="false"
-      aria-controls={"pipeline-editor-#{@column}-content"}
+      aria-controls={"#{@dom_prefix}pipeline-editor-#{@column}-content"}
       aria-label={"Expand #{@label}"}
       title={"Expand #{@label}"}
       class="sticky top-10 z-10 w-9 h-[min(24rem,calc(100dvh-20rem))] min-h-32 flex-col items-center gap-3 py-3 rounded-md border cursor-pointer border-gray-200 bg-gray-50 text-gray-600 hover:bg-gray-100 hover:text-gray-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-300 dark:hover:bg-gray-700 dark:hover:text-white"
@@ -255,12 +261,15 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.Layout do
   The collapsible columns' rules (`column_collapse/1`, `column_strip/1`,
   the EditorColumns hook). A component of its own so the <style> is the
   template's top level: nested in markup, the formatter re-indents a
-  phx-no-format block on every run.
+  phx-no-format block on every run. The rules find the editor by its data
+  attributes (`data-pipeline-editor`, `data-editor-fields`,
+  `data-editor-with-preview`), not its ids, which carry the Workbench
+  pane's prefix (`Workbench.dom_prefix/1`) outside the first pane.
   """
   def editor_columns_style(assigns) do
     ~H"""
     <style :type={ReactiveProxyWeb.ColocatedCSS} phx-no-format>/* Collapsible editor columns (`column_collapse/1`, `column_strip/1`).
-       * `data-collapsed` on #pipeline-editor is the EditorColumns hook's,
+       * `data-collapsed` on [data-pipeline-editor] is the EditorColumns hook's,
        * never every column. Each rule below is bound to the breakpoints of
        * one layout: side by side a column collapses to a strip at its side;
        * stacked, a column collapses to a bar across the page, and its
@@ -279,68 +288,68 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.Layout do
       [data-editor-collapse], [data-editor-strip] { display: none; }
 
       @media (64rem <= width < 80rem), (width >= 96rem) {
-        #pipeline-editor [data-editor-collapse="details"],
-        #pipeline-editor [data-editor-collapse="pipeline"] { display: inline-flex; }
+        [data-pipeline-editor] [data-editor-collapse="details"],
+        [data-pipeline-editor] [data-editor-collapse="pipeline"] { display: inline-flex; }
       }
 
       @media (80rem <= width < 96rem) {
-        #pipeline-editor[data-collapsed~="preview"] [data-editor-collapse="details"],
-        #pipeline-editor[data-collapsed~="preview"] [data-editor-collapse="pipeline"] { display: inline-flex; }
-        #pipeline-editor[data-collapsed~="preview"] #pipeline-editor-fields {
+        [data-pipeline-editor][data-collapsed~="preview"] [data-editor-collapse="details"],
+        [data-pipeline-editor][data-collapsed~="preview"] [data-editor-collapse="pipeline"] { display: inline-flex; }
+        [data-pipeline-editor][data-collapsed~="preview"] [data-editor-fields] {
           grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
         }
       }
 
       /* Details and Pipeline, wherever they sit side by side. */
       @media (64rem <= width < 80rem), (width >= 96rem) {
-        #pipeline-editor[data-collapsed~="details"] #pipeline-editor-fields {
+        [data-pipeline-editor][data-collapsed~="details"] [data-editor-fields] {
           grid-template-columns: 2.25rem minmax(0, 1fr);
         }
-        #pipeline-editor[data-collapsed~="pipeline"] #pipeline-editor-fields {
+        [data-pipeline-editor][data-collapsed~="pipeline"] [data-editor-fields] {
           grid-template-columns: minmax(0, 1fr) 2.25rem;
         }
-        #pipeline-editor[data-collapsed~="details"][data-collapsed~="pipeline"] #pipeline-editor-fields {
+        [data-pipeline-editor][data-collapsed~="details"][data-collapsed~="pipeline"] [data-editor-fields] {
           grid-template-columns: 2.25rem 2.25rem;
         }
-        #pipeline-editor[data-collapsed~="details"] [data-editor-content="details"],
-        #pipeline-editor[data-collapsed~="pipeline"] [data-editor-content="pipeline"] { display: none; }
-        #pipeline-editor[data-collapsed~="details"] [data-editor-strip="details"],
-        #pipeline-editor[data-collapsed~="pipeline"] [data-editor-strip="pipeline"] { display: flex; }
+        [data-pipeline-editor][data-collapsed~="details"] [data-editor-content="details"],
+        [data-pipeline-editor][data-collapsed~="pipeline"] [data-editor-content="pipeline"] { display: none; }
+        [data-pipeline-editor][data-collapsed~="details"] [data-editor-strip="details"],
+        [data-pipeline-editor][data-collapsed~="pipeline"] [data-editor-strip="pipeline"] { display: flex; }
       }
 
       @media (80rem <= width < 96rem) {
-        #pipeline-editor[data-collapsed~="preview"][data-collapsed~="details"] #pipeline-editor-fields {
+        [data-pipeline-editor][data-collapsed~="preview"][data-collapsed~="details"] [data-editor-fields] {
           grid-template-columns: 2.25rem minmax(0, 1fr);
         }
-        #pipeline-editor[data-collapsed~="preview"][data-collapsed~="pipeline"] #pipeline-editor-fields {
+        [data-pipeline-editor][data-collapsed~="preview"][data-collapsed~="pipeline"] [data-editor-fields] {
           grid-template-columns: minmax(0, 1fr) 2.25rem;
         }
-        #pipeline-editor[data-collapsed~="preview"][data-collapsed~="details"] [data-editor-content="details"],
-        #pipeline-editor[data-collapsed~="preview"][data-collapsed~="pipeline"] [data-editor-content="pipeline"] { display: none; }
-        #pipeline-editor[data-collapsed~="preview"][data-collapsed~="details"] [data-editor-strip="details"],
-        #pipeline-editor[data-collapsed~="preview"][data-collapsed~="pipeline"] [data-editor-strip="pipeline"] { display: flex; }
+        [data-pipeline-editor][data-collapsed~="preview"][data-collapsed~="details"] [data-editor-content="details"],
+        [data-pipeline-editor][data-collapsed~="preview"][data-collapsed~="pipeline"] [data-editor-content="pipeline"] { display: none; }
+        [data-pipeline-editor][data-collapsed~="preview"][data-collapsed~="details"] [data-editor-strip="details"],
+        [data-pipeline-editor][data-collapsed~="preview"][data-collapsed~="pipeline"] [data-editor-strip="pipeline"] { display: flex; }
       }
 
       /* Preview, beside the form from xl; the form column follows. */
       @media (width >= 80rem) {
-        #pipeline-editor [data-editor-collapse="preview"] { display: inline-flex; }
-        #pipeline-editor[data-collapsed~="preview"] [data-editor-content="preview"] { display: none; }
-        #pipeline-editor[data-collapsed~="preview"] [data-editor-strip="preview"] { display: flex; }
+        [data-pipeline-editor] [data-editor-collapse="preview"] { display: inline-flex; }
+        [data-pipeline-editor][data-collapsed~="preview"] [data-editor-content="preview"] { display: none; }
+        [data-pipeline-editor][data-collapsed~="preview"] [data-editor-strip="preview"] { display: flex; }
       }
 
       @media (width >= 96rem) {
-        #pipeline-editor[data-collapsed~="details"] #pipeline-editor-with-preview,
-        #pipeline-editor[data-collapsed~="pipeline"] #pipeline-editor-with-preview {
+        [data-pipeline-editor][data-collapsed~="details"] [data-editor-with-preview],
+        [data-pipeline-editor][data-collapsed~="pipeline"] [data-editor-with-preview] {
           grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
         }
-        #pipeline-editor[data-collapsed~="details"][data-collapsed~="pipeline"] #pipeline-editor-with-preview {
+        [data-pipeline-editor][data-collapsed~="details"][data-collapsed~="pipeline"] [data-editor-with-preview] {
           grid-template-columns: 6.5rem minmax(0, 1fr);
         }
       }
 
       /* After the 2xl rules: with the preview collapsed, the form takes the row. */
       @media (width >= 80rem) {
-        #pipeline-editor[data-collapsed~="preview"] #pipeline-editor-with-preview {
+        [data-pipeline-editor][data-collapsed~="preview"] [data-editor-with-preview] {
           grid-template-columns: minmax(0, 1fr) 2.25rem;
         }
       }
@@ -350,84 +359,84 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.Layout do
          to a bar across the column (the strip laid flat, its chevrons
          turned to point up and down) rather than a strip at the side. */
       @media (width < 64rem) {
-        #pipeline-editor [data-editor-collapse="details"],
-        #pipeline-editor [data-editor-collapse="pipeline"] { display: inline-flex; }
-        #pipeline-editor[data-collapsed~="details"] [data-editor-content="details"],
-        #pipeline-editor[data-collapsed~="pipeline"] [data-editor-content="pipeline"] { display: none; }
-        #pipeline-editor[data-collapsed~="details"] [data-editor-strip="details"],
-        #pipeline-editor[data-collapsed~="pipeline"] [data-editor-strip="pipeline"] { display: flex; }
-        #pipeline-editor [data-editor-strip="details"],
-        #pipeline-editor [data-editor-strip="pipeline"] {
+        [data-pipeline-editor] [data-editor-collapse="details"],
+        [data-pipeline-editor] [data-editor-collapse="pipeline"] { display: inline-flex; }
+        [data-pipeline-editor][data-collapsed~="details"] [data-editor-content="details"],
+        [data-pipeline-editor][data-collapsed~="pipeline"] [data-editor-content="pipeline"] { display: none; }
+        [data-pipeline-editor][data-collapsed~="details"] [data-editor-strip="details"],
+        [data-pipeline-editor][data-collapsed~="pipeline"] [data-editor-strip="pipeline"] { display: flex; }
+        [data-pipeline-editor] [data-editor-strip="details"],
+        [data-pipeline-editor] [data-editor-strip="pipeline"] {
           position: static; width: auto; height: auto; min-height: 0;
           flex-direction: row; padding: 0.5rem 0.75rem;
         }
-        #pipeline-editor [data-editor-strip] > :last-child { writing-mode: horizontal-tb; }
-        #pipeline-editor [data-editor-collapse="details"] > :first-child,
-        #pipeline-editor [data-editor-strip="details"] > :first-child { transform: rotate(90deg); }
-        #pipeline-editor [data-editor-collapse="pipeline"] > :first-child,
-        #pipeline-editor [data-editor-strip="pipeline"] > :first-child { transform: rotate(-90deg); }
-        #pipeline-editor [data-editor-collapse="details"],
-        #pipeline-editor [data-editor-collapse="pipeline"] { width: auto; gap: 0.375rem; padding: 0 0.5rem; }
-        #pipeline-editor [data-editor-collapse="details"] [data-editor-collapse-label],
-        #pipeline-editor [data-editor-collapse="pipeline"] [data-editor-collapse-label] { display: inline; }
+        [data-pipeline-editor] [data-editor-strip] > :last-child { writing-mode: horizontal-tb; }
+        [data-pipeline-editor] [data-editor-collapse="details"] > :first-child,
+        [data-pipeline-editor] [data-editor-strip="details"] > :first-child { transform: rotate(90deg); }
+        [data-pipeline-editor] [data-editor-collapse="pipeline"] > :first-child,
+        [data-pipeline-editor] [data-editor-strip="pipeline"] > :first-child { transform: rotate(-90deg); }
+        [data-pipeline-editor] [data-editor-collapse="details"],
+        [data-pipeline-editor] [data-editor-collapse="pipeline"] { width: auto; gap: 0.375rem; padding: 0 0.5rem; }
+        [data-pipeline-editor] [data-editor-collapse="details"] [data-editor-collapse-label],
+        [data-pipeline-editor] [data-editor-collapse="pipeline"] [data-editor-collapse-label] { display: inline; }
       }
 
       @media (80rem <= width < 96rem) {
-        #pipeline-editor:not([data-collapsed~="preview"]) [data-editor-collapse="details"],
-        #pipeline-editor:not([data-collapsed~="preview"]) [data-editor-collapse="pipeline"] { display: inline-flex; }
-        #pipeline-editor:not([data-collapsed~="preview"])[data-collapsed~="details"] [data-editor-content="details"],
-        #pipeline-editor:not([data-collapsed~="preview"])[data-collapsed~="pipeline"] [data-editor-content="pipeline"] { display: none; }
-        #pipeline-editor:not([data-collapsed~="preview"])[data-collapsed~="details"] [data-editor-strip="details"],
-        #pipeline-editor:not([data-collapsed~="preview"])[data-collapsed~="pipeline"] [data-editor-strip="pipeline"] { display: flex; }
-        #pipeline-editor:not([data-collapsed~="preview"]) [data-editor-strip="details"],
-        #pipeline-editor:not([data-collapsed~="preview"]) [data-editor-strip="pipeline"] {
+        [data-pipeline-editor]:not([data-collapsed~="preview"]) [data-editor-collapse="details"],
+        [data-pipeline-editor]:not([data-collapsed~="preview"]) [data-editor-collapse="pipeline"] { display: inline-flex; }
+        [data-pipeline-editor]:not([data-collapsed~="preview"])[data-collapsed~="details"] [data-editor-content="details"],
+        [data-pipeline-editor]:not([data-collapsed~="preview"])[data-collapsed~="pipeline"] [data-editor-content="pipeline"] { display: none; }
+        [data-pipeline-editor]:not([data-collapsed~="preview"])[data-collapsed~="details"] [data-editor-strip="details"],
+        [data-pipeline-editor]:not([data-collapsed~="preview"])[data-collapsed~="pipeline"] [data-editor-strip="pipeline"] { display: flex; }
+        [data-pipeline-editor]:not([data-collapsed~="preview"]) [data-editor-strip="details"],
+        [data-pipeline-editor]:not([data-collapsed~="preview"]) [data-editor-strip="pipeline"] {
           position: static; width: auto; height: auto; min-height: 0;
           flex-direction: row; padding: 0.5rem 0.75rem;
         }
-        #pipeline-editor:not([data-collapsed~="preview"]) [data-editor-strip] > :last-child { writing-mode: horizontal-tb; }
-        #pipeline-editor:not([data-collapsed~="preview"]) [data-editor-collapse="details"] > :first-child,
-        #pipeline-editor:not([data-collapsed~="preview"]) [data-editor-strip="details"] > :first-child { transform: rotate(90deg); }
-        #pipeline-editor:not([data-collapsed~="preview"]) [data-editor-collapse="pipeline"] > :first-child,
-        #pipeline-editor:not([data-collapsed~="preview"]) [data-editor-strip="pipeline"] > :first-child { transform: rotate(-90deg); }
-        #pipeline-editor:not([data-collapsed~="preview"]) [data-editor-collapse="details"],
-        #pipeline-editor:not([data-collapsed~="preview"]) [data-editor-collapse="pipeline"] { width: auto; gap: 0.375rem; padding: 0 0.5rem; }
-        #pipeline-editor:not([data-collapsed~="preview"]) [data-editor-collapse="details"] [data-editor-collapse-label],
-        #pipeline-editor:not([data-collapsed~="preview"]) [data-editor-collapse="pipeline"] [data-editor-collapse-label] { display: inline; }
+        [data-pipeline-editor]:not([data-collapsed~="preview"]) [data-editor-strip] > :last-child { writing-mode: horizontal-tb; }
+        [data-pipeline-editor]:not([data-collapsed~="preview"]) [data-editor-collapse="details"] > :first-child,
+        [data-pipeline-editor]:not([data-collapsed~="preview"]) [data-editor-strip="details"] > :first-child { transform: rotate(90deg); }
+        [data-pipeline-editor]:not([data-collapsed~="preview"]) [data-editor-collapse="pipeline"] > :first-child,
+        [data-pipeline-editor]:not([data-collapsed~="preview"]) [data-editor-strip="pipeline"] > :first-child { transform: rotate(-90deg); }
+        [data-pipeline-editor]:not([data-collapsed~="preview"]) [data-editor-collapse="details"],
+        [data-pipeline-editor]:not([data-collapsed~="preview"]) [data-editor-collapse="pipeline"] { width: auto; gap: 0.375rem; padding: 0 0.5rem; }
+        [data-pipeline-editor]:not([data-collapsed~="preview"]) [data-editor-collapse="details"] [data-editor-collapse-label],
+        [data-pipeline-editor]:not([data-collapsed~="preview"]) [data-editor-collapse="pipeline"] [data-editor-collapse-label] { display: inline; }
       }
 
       /* Preview: beside the form from xl to 2xl its control is named too;
          stacked under the form, below xl, it collapses to a bar like the
          others. */
       @media (80rem <= width < 96rem) {
-        #pipeline-editor [data-editor-collapse="preview"] { width: auto; gap: 0.375rem; padding: 0 0.5rem; }
-        #pipeline-editor [data-editor-collapse="preview"] [data-editor-collapse-label] { display: inline; }
+        [data-pipeline-editor] [data-editor-collapse="preview"] { width: auto; gap: 0.375rem; padding: 0 0.5rem; }
+        [data-pipeline-editor] [data-editor-collapse="preview"] [data-editor-collapse-label] { display: inline; }
       }
 
       @media (width < 80rem) {
-        #pipeline-editor [data-editor-collapse="preview"] { display: inline-flex; width: auto; gap: 0.375rem; padding: 0 0.5rem; }
-        #pipeline-editor [data-editor-collapse="preview"] [data-editor-collapse-label] { display: inline; }
-        #pipeline-editor[data-collapsed~="preview"] [data-editor-content="preview"] { display: none; }
-        #pipeline-editor[data-collapsed~="preview"] [data-editor-strip="preview"] { display: flex; }
-        #pipeline-editor [data-editor-strip="preview"] {
+        [data-pipeline-editor] [data-editor-collapse="preview"] { display: inline-flex; width: auto; gap: 0.375rem; padding: 0 0.5rem; }
+        [data-pipeline-editor] [data-editor-collapse="preview"] [data-editor-collapse-label] { display: inline; }
+        [data-pipeline-editor][data-collapsed~="preview"] [data-editor-content="preview"] { display: none; }
+        [data-pipeline-editor][data-collapsed~="preview"] [data-editor-strip="preview"] { display: flex; }
+        [data-pipeline-editor] [data-editor-strip="preview"] {
           position: static; width: auto; height: auto; min-height: 0;
           flex-direction: row; padding: 0.5rem 0.75rem;
         }
-        #pipeline-editor [data-editor-strip="preview"] > :last-child { writing-mode: horizontal-tb; }
-        #pipeline-editor [data-editor-collapse="preview"] > :first-child,
-        #pipeline-editor [data-editor-strip="preview"] > :first-child { transform: rotate(-90deg); }
+        [data-pipeline-editor] [data-editor-strip="preview"] > :last-child { writing-mode: horizontal-tb; }
+        [data-pipeline-editor] [data-editor-collapse="preview"] > :first-child,
+        [data-pipeline-editor] [data-editor-strip="preview"] > :first-child { transform: rotate(-90deg); }
       }
 
       /* The last expanded column cannot be collapsed. */
-      #pipeline-editor[data-collapsed~="details"][data-collapsed~="preview"] [data-editor-collapse="pipeline"],
-      #pipeline-editor[data-collapsed~="pipeline"][data-collapsed~="preview"] [data-editor-collapse="details"],
-      #pipeline-editor[data-collapsed~="details"][data-collapsed~="pipeline"] [data-editor-collapse="preview"] { display: none; }
+      [data-pipeline-editor][data-collapsed~="details"][data-collapsed~="preview"] [data-editor-collapse="pipeline"],
+      [data-pipeline-editor][data-collapsed~="pipeline"][data-collapsed~="preview"] [data-editor-collapse="details"],
+      [data-pipeline-editor][data-collapsed~="details"][data-collapsed~="pipeline"] [data-editor-collapse="preview"] { display: none; }
 
     /* Where the form and the preview each scroll on their own, the
        column header rows and the strips stick to the top of their own
        column; below, under the editor heading (`top-10`). */
     @media (width >= 80rem) {
-      #pipeline-editor [data-editor-header],
-      #pipeline-editor [data-editor-strip] { top: 0; }
+      [data-pipeline-editor] [data-editor-header],
+      [data-pipeline-editor] [data-editor-strip] { top: 0; }
     }</style>
     """
   end

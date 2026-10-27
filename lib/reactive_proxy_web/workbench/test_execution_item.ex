@@ -41,12 +41,6 @@ defmodule ReactiveProxyWeb.Workbench.TestExecutionItem do
   @impl ReactiveProxyWeb.Workbench.Item
   def type, do: "test-execution"
 
-  # Its assertions' rows are named by the assertion's id
-  # (`wb-execution-assertion-<id>`), which two executions of one test
-  # share: one execution is drawn at a time, also with several panes.
-  @impl ReactiveProxyWeb.Workbench.Item
-  def drawn_once?, do: true
-
   @impl ReactiveProxyWeb.Workbench.Item
   def valid_id?(id), do: match?({:ok, _uuid}, Ecto.UUID.cast(id))
 
@@ -120,6 +114,7 @@ defmodule ReactiveProxyWeb.Workbench.TestExecutionItem do
       |> assign(:tenant_id, tab.tenant_id)
       |> assign(:timezone, assigns[:timezone] || "UTC")
       |> assign(:return_to, assigns[:return_to])
+      |> assign(:dom_prefix, Workbench.dom_prefix(assigns[:pane] || 0))
 
     {:ok, if(first?, do: assign_context(socket, user, tab.tenant_id), else: socket)}
   end
@@ -151,7 +146,7 @@ defmodule ReactiveProxyWeb.Workbench.TestExecutionItem do
         resolved_assertions={@state.resolved_assertions}
         ignore_globals={@state.ignore_globals}
         tenant_admin={@tenant_admin}
-        id_prefix="wb-"
+        id_prefix={@dom_prefix <> "wb-"}
       />
     </div>
     """

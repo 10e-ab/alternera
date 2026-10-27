@@ -266,10 +266,10 @@ pages you visit while the tabs are open.
   that pane's tab. A tab is in one pane only: opening it again selects
   it where it is. When a pane's last tab closes or is dragged away, the
   pane goes and the pane beside it takes its room; **Merge panes** puts
-  every tab back in one. Two editors of one kind, two test executions,
-  two traces or two lists of pipeline executions do not show at once:
-  the panes you are not working in say so, and **Work on it here** swaps
-  them.
+  every tab back in one. Tabs of one kind show side by side too: two
+  pipeline editors (a pipeline and the one it calls), two test editors,
+  two traces, each working on its own, with its own draft, preview and
+  **Save**.
 - Links inside a tab to another page (a test's **Edit** link when the
   test belongs to another page's dialog) move the page behind and
   minimise the Workbench.

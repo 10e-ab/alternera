@@ -1,5 +1,5 @@
 // EditorColumns: collapsible columns in the pipeline editor
-// (PipelinesLive.Editor, on #pipeline-editor).
+// (PipelinesLive.Editor, on its root, `[data-pipeline-editor]`).
 //
 // The hook owns one attribute, data-collapsed on its element: the columns
 // collapsed, space-separated ("details", "pipeline", "preview"). It is kept

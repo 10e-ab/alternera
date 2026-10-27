@@ -292,7 +292,7 @@ up to four panes.
   from right to down; merge and split again.
 - **Every pane is live**: each pane's selected tab renders its item
   component (`Tabs.drawn/1`), so a test editor and a pipeline editor run
-  at once. Each pane has its own tab strip and its own footer (the
+  at once, and so do two of a kind (two pipeline editors). Each pane has its own tab strip and its own footer (the
   item's actions and Close); split, the frame has no title, no close
   button and no `float_header`, only the top bar with the split
   buttons, Merge panes, Minimise and Close all. Unsplit, the frame is as
@@ -324,15 +324,34 @@ up to four panes.
   item); an editing session's `{:editing, key, message}` goes to the tab
   whose editor is in that session (`Item.editing_key/1`). On a page the
   editors send as before.
-- **DOM ids.** Two components on one page must not share a DOM id. The
-  test editor's collaboration ids start with `test-editing-` (the
-  pipeline editor's with `editing-`), and a footer's ids go through
-  `Workbench.pane_id/2`. Item types whose bodies still use fixed ids (the
-  editors, the test execution, the trace, Pipeline Executions;
-  `Item.drawn_once?/0`) are drawn once at a time: of two of a kind, the
-  focused pane's draws, else the first in tree order, and the other
-  panes show a note with *Work on it here*. Lifting that limit is the
-  next step.
+- **DOM ids.** Two components on one page must not share a DOM id, and
+  every pane draws its selected tab, two of a kind too (two pipeline
+  editors, two test editors, two traces). Each item is given its pane
+  (`pane`) and puts the pane's prefix before every DOM id it draws
+  (`Workbench.dom_prefix/1`): nothing in the first pane, so an item there
+  (and every page that hosts the same editors and viewers) keeps today's
+  ids, and `p1-`, `p2-`, `p3-` in the others. The item hands the prefix
+  down as a `dom_prefix` attribute (the editors, `trace_modal_body/1`,
+  the exchange details' and executions' id prefixes), and each component
+  passes it to the function components it draws. A footer's ids go
+  through `Workbench.pane_id/2` (the editors' as their `id_prefix`), and
+  Save names its pane's form. A tab's own root (`Workbench.item_dom_id/1`)
+  and the live components' ids are per item already. A tab moved to
+  another pane is drawn again under that pane's prefix.
+- **Hooks and pushed events under a prefix.** A hook finds what it needs
+  from its own element (`this.el`, its data attributes, which carry the
+  prefixed ids) or by a data attribute instead of an id: the pipeline
+  editor's column rules and `StepsScrollAnchor` find the editor by
+  `data-pipeline-editor`, not `#pipeline-editor`. Every hook of a
+  LiveView hears every event it pushes, so the editing session's events
+  to `EditingFocus` (`editing:cursor`, `editing:field-value`,
+  `editing:flash`, `editing:clients`) name the editor's form (`scope`,
+  `EditingFeedback.push/3`) and a hook takes only its own; the ids in
+  `editing:field-value` carry the prefix, and a toast's **Show** looks
+  inside that form. Events matched by something else than an id are
+  unaffected: `pipeline_folds` by pipeline id, `pipeline_scroll_to_node`
+  by node key (unique in the VM), `lua_editor:set` by the textarea's
+  prefixed id.
 - **Restore** puts back the tree (orientation, ratio and children of
   each split, leaves as pane indexes), each tab's pane, each pane's
   selected tab and the focused pane. A layout that does not read, a pane
@@ -355,10 +374,9 @@ up to four panes.
   the Tests page's failure-review View Exchange still goes to Search.
 - The editors' Close-warning buttons now use `rp-btn` classes, on the
   pages too (a small visual change with the flag off).
-- Two pipelines side by side (a caller and the pipeline it calls), two
-  traces, two test executions or two exchanges' pipeline executions are
-  not drawn at once: their components' DOM ids are fixed. Scoping those
-  ids per tab would lift `Item.drawn_once?/0` for them.
+- A peeked masked value is switched in the page by its ref
+  (`peek_value`), so one exchange shown in two panes (its own tab and a
+  trace's member) shows the value in both until either is drawn again.
 - The editors are laid out for the whole frame; half of it squeezes
   their columns until the divider is moved.
 

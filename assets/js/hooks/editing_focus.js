@@ -529,9 +529,15 @@ const EditingFocus = {
     this.luaSent = new Map();
     this.layoutFrame = null;
 
-    this.handleEvent("editing:cursor", (info) => this.onRemoteCursor(info));
-    this.handleEvent("editing:field-value", ({ values }) => this.onRemoteValues(values || []));
-    this.handleEvent("editing:flash", (info) => this.onFlash(info));
+    // Every hook of the LiveView hears every event it pushes, and two
+    // editors can be on one page (the Workbench's panes): an event names
+    // the form it is for (`scope`), and this hook takes only its own.
+    this.handleEvent("editing:cursor", (info) => this.mine(info) && this.onRemoteCursor(info));
+    this.handleEvent(
+      "editing:field-value",
+      (info) => this.mine(info) && this.onRemoteValues(info.values || [])
+    );
+    this.handleEvent("editing:flash", (info) => this.mine(info) && this.onFlash(info));
     // What an agent changed is marked by the page itself
     // (EditingPresence's pills); this browser remembers which marks its
     // user has seen, across visits: their Seen buttons carry the keys, and
@@ -554,7 +560,9 @@ const EditingFocus = {
       )
     );
 
-    this.handleEvent("editing:clients", ({ ids, typing }) => {
+    this.handleEvent("editing:clients", (info) => {
+      if (!this.mine(info)) return;
+      const { ids, typing } = info;
       const keep = new Set(ids || []);
       for (const id of Array.from(this.remote.keys())) if (!keep.has(id)) this.dropClient(id);
       for (const id of keep) if (!this.knownClients.has(id)) this.pulseJoin(id);
@@ -618,6 +626,12 @@ const EditingFocus = {
 
   overlay() {
     return this.el.querySelector("[data-editing-cursors]");
+  },
+
+  // Whether a pushed event is this editor's: it names this form (`scope`),
+  // or no form at all.
+  mine(payload) {
+    return !payload || !payload.scope || payload.scope === this.el.id;
   },
 
   // The heading's chips of this editor's session: the element the form

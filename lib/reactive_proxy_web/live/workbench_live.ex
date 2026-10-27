@@ -47,10 +47,12 @@ defmodule ReactiveProxyWeb.WorkbenchLive do
   its strip, or on another pane) and `focus_pane` when the user presses in
   a pane without the focus; a new tab opens in the focused pane, and
   Escape and the frame's cancel close its selected tab. A pane left with
-  no tab goes, and its sibling takes their split's place. Two tabs of a
-  type whose DOM ids are the same for every tab (`Item.drawn_once?/0`:
-  the editors, the test execution, the trace, Pipeline Executions) are not
-  drawn at once: the panes that do not draw theirs say so in their place.
+  no tab goes, and its sibling takes their split's place. Every pane draws
+  its selected tab, two of a kind too (two pipeline editors, a caller and
+  the pipeline it calls): each item is told its pane (`pane`) and puts the
+  pane's prefix before its DOM ids (`Workbench.dom_prefix/1`, nothing in
+  the first pane, `"p1-"` and on in the others). A tab is open once, in one
+  pane.
 
   A lone tab's frame is centred; from the second tab on it is pinned
   (`pinned?`, rendered as `reactive_modal`'s `pin` and as `data-pinned` on
@@ -293,6 +295,7 @@ defmodule ReactiveProxyWeb.WorkbenchLive do
               module={@selected.type}
               id={"workbench-item:" <> @selected.key}
               tab={@selected}
+              pane={0}
               current_user={@current_user}
               timezone={@timezone}
               return_to={@page_url}
@@ -500,10 +503,10 @@ defmodule ReactiveProxyWeb.WorkbenchLive do
     """
   end
 
-  # One of the panes: its tab strip, its selected tab's item (or, when
-  # another pane draws a tab of the same kind, a note in its place) and its
-  # footer. The focused pane's strip has a coloured top edge and a white
-  # ground; the others' are grey (`data-focused`, also for the hook).
+  # One of the panes: its tab strip, its selected tab's item, drawn with the
+  # pane's DOM-id prefix (`Workbench.dom_prefix/1`), and its footer. The
+  # focused pane's strip has a coloured top edge and a white ground; the
+  # others' are grey (`data-focused`, also for the hook).
   attr :tabs, :map, required: true
   attr :index, :integer, required: true
   attr :drawn, :list, required: true
@@ -545,38 +548,16 @@ defmodule ReactiveProxyWeb.WorkbenchLive do
         data-workbench-scroll
         class="min-h-0 flex-1 overflow-auto px-4 pb-4 pt-3 text-left"
       >
-        <%= cond do %>
-          <% @drawn? -> %>
-            <.live_component
-              module={@tab.type}
-              id={"workbench-item:" <> @tab.key}
-              tab={@tab}
-              current_user={@current_user}
-              timezone={@timezone}
-              return_to={@return_to}
-            />
-          <% @tab -> %>
-            <div
-              id={"workbench-pane-#{@index}-waiting"}
-              class="flex h-full flex-col items-center justify-center gap-3 p-6 text-center text-sm text-gray-600 dark:text-gray-300"
-            >
-              <.icon name="hero-pause-circle" class="size-8 text-gray-400 dark:text-gray-500" />
-              <p class="max-w-sm">
-                <span class="font-medium text-gray-900 dark:text-gray-100">{@tab.title}</span>
-                is not drawn: another pane shows a tab of the same kind, and only one of them is drawn at a time.
-              </p>
-              <button
-                type="button"
-                id={"workbench-pane-#{@index}-focus"}
-                phx-click="focus_pane"
-                phx-value-pane={@index}
-                class="rp-btn rp-btn-secondary rp-btn-sm"
-              >
-                Work on it here
-              </button>
-            </div>
-          <% true -> %>
-        <% end %>
+        <.live_component
+          :if={@drawn?}
+          module={@tab.type}
+          id={"workbench-item:" <> @tab.key}
+          tab={@tab}
+          pane={@index}
+          current_user={@current_user}
+          timezone={@timezone}
+          return_to={@return_to}
+        />
       </div>
       <div
         :if={@drawn?}
@@ -924,8 +905,8 @@ defmodule ReactiveProxyWeb.WorkbenchLive do
 
   # A message for the items. An editor's names its tab
   # (`{:workbench_item, key, message}`, the editor's `host_tag`) and goes
-  # to that tab alone: editors of several kinds can be drawn at once, one
-  # in each pane.
+  # to that tab alone: several editors can be drawn at once, two of a kind
+  # too, one in each pane.
   # A message for a tab that is gone (closed, or re-keyed when a new test
   # was saved) is dropped.
   defp route_to_items(socket, {:workbench_item, key, message}) do

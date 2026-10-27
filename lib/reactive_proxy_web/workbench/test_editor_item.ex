@@ -109,11 +109,6 @@ defmodule ReactiveProxyWeb.Workbench.TestEditorItem do
   @impl ReactiveProxyWeb.Workbench.Item
   def own_heading?, do: true
 
-  # Its form, draft line and footer carry the same DOM ids for every test:
-  # one test editor is drawn at a time, also with several panes.
-  @impl ReactiveProxyWeb.Workbench.Item
-  def drawn_once?, do: true
-
   # The editing session the editor joins: the test's, or a new test's draft.
   @impl ReactiveProxyWeb.Workbench.Item
   def editing_key(%{tenant_id: tenant_id, state: state}),
@@ -342,23 +337,36 @@ defmodule ReactiveProxyWeb.Workbench.TestEditorItem do
   @doc """
   The footer for this tab: Save (unless the editor only reads or watches),
   or the close question while it asks. The frame's Close is beside Save.
+  Its ids, and the form Save submits, are its pane's
+  (`Workbench.pane_id/2`, `Workbench.dom_prefix/1`).
   """
   attr :state, :map, required: true
   attr :target, :string, required: true
+  attr :pane, :integer, required: true
 
   @impl ReactiveProxyWeb.Workbench.Item
   def actions(assigns) do
+    # Called as a function with a plain map (`WorkbenchLive`), not as a
+    # component: no change tracking to keep.
+    assigns =
+      Map.merge(assigns, %{
+        id_prefix: Workbench.pane_id("wb-test-editor", assigns.pane),
+        form_id: Workbench.dom_prefix(assigns.pane) <> "test-editor-form"
+      })
+
     ~H"""
     <TestEditorHost.close_warning
       :if={@state.host.close_warning}
-      id_prefix="wb-test-editor"
+      id_prefix={@id_prefix}
+      form_id={@form_id}
       saved={is_binary(Map.get(@state.test, :id))}
       discard_target={"#test-editor-component-#{editor_id(@state)}"}
       target={@target}
     />
     <TestEditorHost.save_buttons
       :if={not @state.host.close_warning}
-      id_prefix="wb-test-editor"
+      id_prefix={@id_prefix}
+      form_id={@form_id}
       watching={@state.host.watching}
     />
     """
@@ -375,7 +383,8 @@ defmodule ReactiveProxyWeb.Workbench.TestEditorItem do
      |> assign(:key, tab.key)
      |> assign(:state, tab.state)
      |> assign(:current_user, user)
-     |> assign(:tenant_id, tab.tenant_id)}
+     |> assign(:tenant_id, tab.tenant_id)
+     |> assign(:dom_prefix, Workbench.dom_prefix(assigns[:pane] || 0))}
   end
 
   @impl Phoenix.LiveComponent
@@ -384,7 +393,12 @@ defmodule ReactiveProxyWeb.Workbench.TestEditorItem do
 
     ~H"""
     <div id={Workbench.item_dom_id(@key)} data-workbench-item={@key}>
-      <.callout :if={@state.notice} id="wb-test-editor-notice" kind={:warning} class="mb-3">
+      <.callout
+        :if={@state.notice}
+        id={@dom_prefix <> "wb-test-editor-notice"}
+        kind={:warning}
+        class="mb-3"
+      >
         {@state.notice}
       </.callout>
       <.live_component
@@ -395,6 +409,7 @@ defmodule ReactiveProxyWeb.Workbench.TestEditorItem do
         current_user={@current_user}
         new_document_id={@state.new_document_id}
         host_tag={@key}
+        dom_prefix={@dom_prefix}
       />
     </div>
     """

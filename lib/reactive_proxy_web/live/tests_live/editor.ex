@@ -1210,6 +1210,16 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
     # The Workbench tab it is drawn in, which its messages name (`notify_host/2`).
     socket = assign(socket, :host_tag, assigns[:host_tag])
 
+    # What every DOM id here starts with: nothing on the tests page, the
+    # pane's prefix in another pane of the Workbench (`Workbench.dom_prefix/1`),
+    # so two test editors drawn at once have ids of their own.
+    dom_prefix = assigns[:dom_prefix] || ""
+
+    socket =
+      socket
+      |> assign(:dom_prefix, dom_prefix)
+      |> assign(:editing_scope, dom_prefix <> "test-editor-form")
+
     local_test = socket.assigns[:local_test]
     log_local_test(local_test)
 
@@ -2237,7 +2247,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
     socket
     |> assign(:editing_clients, clients)
     |> assign_can_start()
-    |> push_event("editing:clients", %{
+    |> EditingFeedback.push("editing:clients", %{
       ids: Enum.map(clients, & &1.id),
       typing: for(client <- clients, client[:typing], do: client.id)
     })
@@ -2247,7 +2257,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
   # Another client's pointer or caret: straight on to the EditingFocus
   # hook, which draws it. No assign, no render.
   defp on_session_message(socket, {:cursor, info}) do
-    push_event(socket, "editing:cursor", %{
+    EditingFeedback.push(socket, "editing:cursor", %{
       client_id: info.client_id,
       name: info.name,
       kind: info.kind,
@@ -2303,8 +2313,10 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
 
   defp push_field_values(socket, []), do: socket
 
-  defp push_field_values(socket, values),
-    do: push_event(socket, "editing:field-value", %{values: values})
+  defp push_field_values(socket, values) do
+    values = EditingPostedFields.prefix_ids(values, socket.assigns.dom_prefix)
+    EditingFeedback.push(socket, "editing:field-value", %{values: values})
+  end
 
   defp move_focus(%{assigns: %{editing: nil}} = socket, _node, _field),
     do: assign(socket, :editing_focus, nil)
@@ -5850,6 +5862,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
   attr :enabled, :boolean, required: true
   attr :max_bytes, :integer, required: true
   attr :tenant_id, :string, required: true
+  attr :dom_prefix, :string, default: "", doc: "put before every DOM id here"
 
   def body_matching_note(assigns) do
     assigns = assign(assigns, :state, body_condition_state(assigns.conditions))
@@ -5857,7 +5870,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
     ~H"""
     <.callout
       :if={@state != :none and not @enabled}
-      id="body-matching-off-note"
+      id={@dom_prefix <> "body-matching-off-note"}
       role="alert"
       kind={:warning}
       size={:sm}
@@ -5871,7 +5884,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
         <p>
           Turn on
           <.link
-            id="body-matching-settings-link"
+            id={@dom_prefix <> "body-matching-settings-link"}
             navigate={~p"/tenants/#{@tenant_id}?tenants_tab=settings"}
             class="font-medium underline"
           >
@@ -5879,14 +5892,14 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
           </.link>
           in the tenant's Proxy Settings to use body conditions.
         </p>
-        <p :if={@state == :body_only} id="body-matching-needs-other-condition">
+        <p :if={@state == :body_only} id={@dom_prefix <> "body-matching-needs-other-condition"}>
           A body condition also needs at least one other condition (method, host, path, header or query); a test with only body conditions cannot be saved.
         </p>
       </div>
     </.callout>
     <.callout
       :if={@state != :none and @enabled}
-      id="body-matching-cost-note"
+      id={@dom_prefix <> "body-matching-cost-note"}
       kind={:info}
       size={:sm}
       class="mt-3"
@@ -5901,7 +5914,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
           This happens for every request that matches the test's other conditions, so keep those narrow. A body larger than the cap is not matched: the request is forwarded, and this test does not match it.
           <.help_link topic={:body_conditions} />
         </p>
-        <p :if={@state == :body_only} id="body-matching-needs-other-condition">
+        <p :if={@state == :body_only} id={@dom_prefix <> "body-matching-needs-other-condition"}>
           A body condition needs at least one other condition (method, host, path, header or query); a test with only body conditions cannot be saved.
         </p>
       </div>
@@ -6128,6 +6141,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
   attr :masking, :map, default: nil
   attr :errors, :list, default: []
   attr :collab, :map, default: nil
+  attr :dom_prefix, :string, default: "", doc: "put before every DOM id here"
 
   def request_assertions_column(assigns) do
     assigns = assign_masking_default(assigns)
@@ -6169,10 +6183,11 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
             {"Request Method", "request_method"},
             {"Request Query Param", "request_query"}
           ]}
+          dom_prefix={@dom_prefix}
         />
         <.field_errors
           :if={to_string(Map.get(@test, :type)) == "mock"}
-          id="request-assertions-errors"
+          id={@dom_prefix <> "request-assertions-errors"}
           errors={@errors}
         />
       </div>
@@ -6196,6 +6211,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
   attr :masking, :map, default: nil
   attr :errors, :list, default: []
   attr :collab, :map, default: nil
+  attr :dom_prefix, :string, default: "", doc: "put before every DOM id here"
 
   def response_assertions_section(assigns) do
     assigns = assign_masking_default(assigns)
@@ -6218,8 +6234,9 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
         target={@myself}
         exchange_data={@exchange_data}
         masking={@masking}
+        dom_prefix={@dom_prefix}
       />
-      <.field_errors id="assertions-errors" errors={@errors} />
+      <.field_errors id={@dom_prefix <> "assertions-errors"} errors={@errors} />
     </div>
     """
   end
@@ -6249,6 +6266,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
   attr :script_preview_request, :map, default: nil
   attr :script_preview_result, :any, default: nil
   attr :exchange_data, :map, default: %{}
+  attr :dom_prefix, :string, default: "", doc: "put before every DOM id here"
 
   def mock_response_section(assigns) do
     assigns =
@@ -6265,7 +6283,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
     >
       <.callout
         :if={@scripted}
-        id="test-response-script-note"
+        id={@dom_prefix <> "test-response-script-note"}
         kind={:info}
         size={:sm}
       >
@@ -6276,14 +6294,14 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
         <div class="relative" data-editing-node="meta" data-editing-field="status_code">
           <EditingPresence.in_field collab={@collab} node="meta" field="status_code" />
           <label
-            for="test_status_code"
+            for={@dom_prefix <> "test_status_code"}
             class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
           >
             Status Code
           </label>
           <input
             type="number"
-            id="test_status_code"
+            id={@dom_prefix <> "test_status_code"}
             name="test[status_code]"
             value={Map.get(@test, :status_code, 200)}
             min="200"
@@ -6295,14 +6313,14 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
         <div class="relative" data-editing-node="meta" data-editing-field="response_delay_ms">
           <EditingPresence.in_field collab={@collab} node="meta" field="response_delay_ms" />
           <label
-            for="test_response_delay"
+            for={@dom_prefix <> "test_response_delay"}
             class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
           >
             Response Delay (ms)
           </label>
           <input
             type="number"
-            id="test_response_delay"
+            id={@dom_prefix <> "test_response_delay"}
             name="test[response_delay_ms]"
             value={Map.get(@test, :response_delay_ms, 0)}
             min="0"
@@ -6318,13 +6336,13 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
         >
           <EditingPresence.in_field collab={@collab} node="meta" field="response_content_encoding" />
           <label
-            for="test_response_content_encoding"
+            for={@dom_prefix <> "test_response_content_encoding"}
             class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
           >
             Serve compressed as
           </label>
           <select
-            id="test_response_content_encoding"
+            id={@dom_prefix <> "test_response_content_encoding"}
             name="test[response_content_encoding]"
             class="rp-input w-full"
           >
@@ -6351,14 +6369,17 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
       >
         <EditingPresence.in_field collab={@collab} node="meta" field="answer_over_pipeline" />
         <EnabledSwitch.enabled_switch
-          id="test_answer_over_pipeline"
+          id={@dom_prefix <> "test_answer_over_pipeline"}
           name="test[answer_over_pipeline]"
           checked={Map.get(@test, :answer_over_pipeline) == true}
           read_only={@read_only}
         >
           Also answer requests a pipeline answers itself
         </EnabledSwitch.enabled_switch>
-        <p id="test_answer_over_pipeline-help" class="mt-1 text-xs text-gray-500 dark:text-gray-300">
+        <p
+          id={@dom_prefix <> "test_answer_over_pipeline-help"}
+          class="mt-1 text-xs text-gray-500 dark:text-gray-300"
+        >
           A Respond or other answer of a pipeline is replaced by this mock's; a failure never is.
         </p>
       </div>
@@ -6372,6 +6393,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
         errors={Map.get(@field_errors, :response_headers, [])}
         collab={@collab}
         session_errors={@session_errors}
+        dom_prefix={@dom_prefix}
       />
 
       <%!-- While the mock has a script, the script is its body: the stored
@@ -6379,7 +6401,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
         as it is: a missing field is no edit) until *Remove script*. --%>
       <div
         :if={@body_file && not @scripted}
-        id="test-response-body-block"
+        id={@dom_prefix <> "test-response-body-block"}
         class="relative"
         data-editing-node="meta"
         data-editing-field="response_text_body"
@@ -6438,7 +6460,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
 
           <pre
             :if={is_nil(@body_file.error) and @body_file.preview}
-            id="test_response_body_preview"
+            id={@dom_prefix <> "test_response_body_preview"}
             class="px-3 py-2 m-0 font-mono text-xs max-h-72 overflow-auto whitespace-pre-wrap break-all text-gray-800 dark:text-gray-200"
           >{body_file_preview(@body_file, @masking)}</pre>
 
@@ -6455,7 +6477,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
 
         <.masked_body_note
           :if={Map.get(@body_file, :masked?, false)}
-          id="test_response_body_preview_masking"
+          id={@dom_prefix <> "test_response_body_preview_masking"}
           ref="body:response_body_file"
           state={body_file_state(@body_file, @masking)}
           myself={@myself}
@@ -6466,7 +6488,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
             Replace body
           </summary>
           <textarea
-            id="test_response_body_replacement"
+            id={@dom_prefix <> "test_response_body_replacement"}
             name="test[response_text_body]"
             class="rp-input mt-2 w-full font-mono h-48 overflow-y-auto resize-y text-xs"
             placeholder="Type a new response body to replace the stored file. Leave empty to keep it."
@@ -6485,7 +6507,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
 
       <div
         :if={is_nil(@body_file) and not @scripted}
-        id="test-response-body-block"
+        id={@dom_prefix <> "test-response-body-block"}
         class="relative"
         data-editing-node="meta"
         data-editing-field="response_text_body"
@@ -6499,7 +6521,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
         />
         <div class="flex items-center justify-between mb-1">
           <label
-            for="test_response_body"
+            for={@dom_prefix <> "test_response_body"}
             class="block text-sm font-medium text-gray-700 dark:text-gray-300"
           >
             Response Body
@@ -6509,7 +6531,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
           <button
             :if={@body_state in [:plain, :revealed]}
             type="button"
-            phx-click={JS.dispatch("prettify-json", to: "#test_response_body")}
+            phx-click={JS.dispatch("prettify-json", to: "##{@dom_prefix}test_response_body")}
             class="text-xs px-2 py-1 text-blue-600 dark:text-blue-400 hover:text-blue-800 dark:hover:text-blue-300 hover:bg-blue-50 dark:hover:bg-blue-900/20 rounded transition-colors"
             title="Format JSON, XML, or HTML"
           >
@@ -6517,7 +6539,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
           </button>
         </div>
         <textarea
-          id="test_response_body"
+          id={@dom_prefix <> "test_response_body"}
           name="test[response_text_body]"
           readonly={@body_state == :locked}
           class={[
@@ -6528,14 +6550,14 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
           phx-hook="PrettifyJson"
         ><%= @body_text %></textarea>
         <.masked_body_note
-          id="test_response_body_masking"
+          id={@dom_prefix <> "test_response_body_masking"}
           ref="body:response_text_body"
           state={@body_state}
           show_hint={masked_hint?(@body_text)}
           myself={@myself}
         />
         <.field_errors
-          id="test_response_body_errors"
+          id={@dom_prefix <> "test_response_body_errors"}
           errors={Map.get(@field_errors, :response_text_body, [])}
         />
 
@@ -6553,6 +6575,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
         errors={Map.get(@field_errors, :response_script, [])}
         preview_request={@script_preview_request}
         preview_result={@script_preview_result}
+        dom_prefix={@dom_prefix}
       />
     </div>
     """
@@ -6570,13 +6593,14 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
   attr :errors, :list, default: []
   attr :preview_request, :map, default: nil
   attr :preview_result, :any, default: nil
+  attr :dom_prefix, :string, default: "", doc: "put before every DOM id here"
 
   def response_script_field(assigns) do
     assigns = assign(assigns, :script, Map.get(assigns.test, :response_script))
 
     ~H"""
     <div
-      id="test-response-script"
+      id={@dom_prefix <> "test-response-script"}
       class="relative"
       data-editing-node="meta"
       data-editing-field="response_script"
@@ -6589,8 +6613,8 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
       />
       <div class="flex items-center justify-between mb-1">
         <label
-          id="test_response_script_label"
-          for="test_response_script"
+          id={@dom_prefix <> "test_response_script_label"}
+          for={@dom_prefix <> "test_response_script"}
           class="block text-sm font-medium text-gray-700 dark:text-gray-300"
         >
           Response script
@@ -6598,7 +6622,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
         <button
           :if={is_binary(@script)}
           type="button"
-          id="test-response-script-remove"
+          id={@dom_prefix <> "test-response-script-remove"}
           phx-click="remove_response_script"
           phx-target={@myself}
           class="text-xs px-2 py-1 text-red-600 dark:text-red-400 hover:text-red-800 dark:hover:text-red-300 rounded transition-colors"
@@ -6611,7 +6635,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
       <div :if={not is_binary(@script)} class="flex items-center gap-3">
         <button
           type="button"
-          id="test-response-script-convert"
+          id={@dom_prefix <> "test-response-script-convert"}
           phx-click="convert_response_script"
           phx-target={@myself}
           class="rp-btn rp-btn-secondary rp-btn-xs gap-1"
@@ -6627,16 +6651,16 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
         <%!-- The code editor (LuaEditor, CodeMirror) draws into this element
           and hides the textarea, which stays the form's field: the hook
           writes every edit into it and dispatches the form's change. --%>
-        <div id="test_response_script_cm" phx-update="ignore" data-lua-editor></div>
+        <div id={@dom_prefix <> "test_response_script_cm"} phx-update="ignore" data-lua-editor></div>
         <textarea
-          id="test_response_script"
+          id={@dom_prefix <> "test_response_script"}
           name="test[response_script]"
           phx-hook="LuaEditor"
           data-language="lua_mock"
           phx-debounce="500"
-          data-editor-parent="test_response_script_cm"
+          data-editor-parent={@dom_prefix <> "test_response_script_cm"}
           data-editor-src={~p"/assets/js/lua_editor.js"}
-          data-labelled-by="test_response_script_label"
+          data-labelled-by={@dom_prefix <> "test_response_script_label"}
           data-read-only={to_string(@read_only)}
           data-fields="[]"
           rows="16"
@@ -6652,9 +6676,10 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
           request={@preview_request}
           result={@preview_result}
           myself={@myself}
+          dom_prefix={@dom_prefix}
         />
       </div>
-      <.field_errors id="test_response_script_errors" errors={@errors} />
+      <.field_errors id={@dom_prefix <> "test_response_script_errors"} errors={@errors} />
     </div>
     """
   end
@@ -6668,18 +6693,19 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
   attr :request, :map, required: true
   attr :result, :any, default: nil
   attr :myself, :any, required: true
+  attr :dom_prefix, :string, default: "", doc: "put before every DOM id here"
 
   def script_preview(assigns) do
     ~H"""
     <div
-      id="test-response-script-preview"
+      id={@dom_prefix <> "test-response-script-preview"}
       class="mt-3 border border-gray-200 dark:border-gray-700 rounded-md"
     >
       <div class="flex items-center justify-between gap-2 px-3 py-2">
         <span class="text-sm font-medium text-gray-700 dark:text-gray-300">Preview</span>
         <button
           type="button"
-          id="test-response-script-preview-run"
+          id={@dom_prefix <> "test-response-script-preview-run"}
           phx-click="script_preview_run"
           phx-target={@myself}
           class="rp-btn rp-btn-secondary rp-btn-xs gap-1"
@@ -6690,19 +6716,23 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
       </div>
       <div class="px-3 pb-3 space-y-2">
         <p
-          id="test-response-script-preview-request"
+          id={@dom_prefix <> "test-response-script-preview-request"}
           class="font-mono text-xs text-gray-500 dark:text-gray-400 break-all"
           title="The request the preview ran on, from the mock's conditions. Nothing is recorded and store writes are skipped."
         >
           {script_preview_request_line(@request)}
         </p>
 
-        <div :if={@result} id="test-response-script-preview-result" class="space-y-2">
+        <div :if={@result} id={@dom_prefix <> "test-response-script-preview-result"} class="space-y-2">
           <.callout :if={match?({:error, _}, @result)} kind={:error} size={:sm}>
             <:title>Preview could not run</:title>
             {elem(@result, 1)}
           </.callout>
-          <.script_preview_response :if={match?({:ok, _}, @result)} response={elem(@result, 1)} />
+          <.script_preview_response
+            :if={match?({:ok, _}, @result)}
+            response={elem(@result, 1)}
+            dom_prefix={@dom_prefix}
+          />
         </div>
       </div>
     </div>
@@ -6729,6 +6759,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
   end
 
   attr :response, :map, required: true
+  attr :dom_prefix, :string, default: "", doc: "put before every DOM id here"
 
   defp script_preview_response(assigns) do
     ~H"""
@@ -6738,7 +6769,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
     </.callout>
     <div class="flex flex-wrap items-center gap-2 text-xs">
       <span
-        id="test-response-script-preview-status"
+        id={@dom_prefix <> "test-response-script-preview-status"}
         class="font-mono font-semibold text-gray-900 dark:text-white"
       >
         {@response.status}
@@ -6767,7 +6798,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
     </div>
     <ul
       :if={@response.headers != []}
-      id="test-response-script-preview-headers-out"
+      id={@dom_prefix <> "test-response-script-preview-headers-out"}
       class="font-mono text-xs text-gray-700 dark:text-gray-300 break-all"
     >
       <li :for={{name, value} <- @response.headers}>
@@ -6775,7 +6806,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
       </li>
     </ul>
     <pre
-      id="test-response-script-preview-body"
+      id={@dom_prefix <> "test-response-script-preview-body"}
       class="m-0 px-3 py-2 border border-gray-200 dark:border-gray-700 rounded-md font-mono text-xs max-h-72 overflow-auto whitespace-pre-wrap break-all text-gray-800 dark:text-gray-200"
     >{body_preview_text(@response.body)}</pre>
     """
@@ -7174,6 +7205,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
   attr :collab, :map, default: nil
   attr :session_errors, :map, default: %{}
   attr :name_suggestions, :list, default: [], doc: "the linked exchange's response header names"
+  attr :dom_prefix, :string, default: "", doc: "put before every DOM id here"
 
   def response_headers_section(assigns) do
     assigns = assign_masking_default(assigns)
@@ -7188,7 +7220,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
           type="button"
           phx-click={
             JS.push("add_response_header", target: @myself)
-            |> JS.dispatch("scroll-to-top", to: "#response-headers-list")
+            |> JS.dispatch("scroll-to-top", to: "##{@dom_prefix}response-headers-list")
           }
           class="text-xs px-2 py-1 text-blue-600 dark:text-blue-400 hover:text-blue-800 dark:hover:text-blue-300 hover:bg-blue-50 dark:hover:bg-blue-900/20 rounded transition-colors"
         >
@@ -7197,7 +7229,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
       </div>
 
       <div
-        id="response-headers-list"
+        id={@dom_prefix <> "response-headers-list"}
         phx-hook="ScrollToTop"
         class="space-y-2 max-h-96 overflow-y-auto"
       >
@@ -7206,7 +7238,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
             %{key: key, header: header, sensitive?: sensitive?} = row <-
               header_rows(Map.get(@test, :response_headers, %{}), @masking, @tenant_id)
           }
-          id={"response-header-#{key}"}
+          id={"#{@dom_prefix}response-header-#{key}"}
           data-editing-node={header["id"]}
           data-editing-field={header["id"] && "header"}
           class={[
@@ -7249,7 +7281,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
             <% end %>
 
             <.suggest_input
-              id={"response-header-name-#{key}"}
+              id={"#{@dom_prefix}response-header-name-#{key}"}
               value={Map.get(header, "name", "")}
               suggestions={@name_suggestions}
               wrapper_class="flex-1"
@@ -7275,7 +7307,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
 
             <MaskedValue.masked_value
               :if={row.state == :masked}
-              id={"response-header-value-#{key}"}
+              id={"#{@dom_prefix}response-header-value-#{key}"}
               ref={row.ref}
               masking={@masking}
               target={@myself}
@@ -7295,7 +7327,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
                     else: "header value"
                   )
                 }
-                id={"response-header-value-#{key}"}
+                id={"#{@dom_prefix}response-header-value-#{key}"}
                 class={[
                   "rp-input-sm w-full",
                   (sensitive? or row.state == :open) &&
@@ -7306,8 +7338,8 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
                 :if={sensitive?}
                 type="button"
                 phx-hook="TogglePasswordVisibility"
-                id={"toggle-response-header-#{key}"}
-                data-target={"response-header-value-#{key}"}
+                id={"#{@dom_prefix}toggle-response-header-#{key}"}
+                data-target={"#{@dom_prefix}response-header-value-#{key}"}
                 class="absolute inset-y-0 right-0 flex items-center pr-2 text-gray-400 hover:text-gray-600 dark:hover:text-gray-300"
                 title="Toggle visibility"
               >
@@ -7316,7 +7348,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
               </button>
               <div :if={row.state == :open} class="absolute inset-y-0 right-0 flex items-center pr-1">
                 <MaskedValue.open_control
-                  id={"response-header-value-#{key}"}
+                  id={"#{@dom_prefix}response-header-value-#{key}"}
                   ref={row.ref}
                   masking={@masking}
                   target={@myself}
@@ -7343,7 +7375,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
             overlay
           />
           <.field_errors
-            id={"response-header-#{key}-session-errors"}
+            id={"#{@dom_prefix}response-header-#{key}-session-errors"}
             errors={session_errors_for(@session_errors, header["id"])}
           />
         </div>
@@ -7354,7 +7386,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
           </div>
         <% end %>
       </div>
-      <.field_errors id="response-headers-errors" errors={@errors} />
+      <.field_errors id={@dom_prefix <> "response-headers-errors"} errors={@errors} />
     </div>
     """
   end
@@ -7464,6 +7496,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
   attr :available_environments, :list, required: true
   attr :exchange_id_input, :string, default: ""
   attr :collab, :map, default: nil
+  attr :dom_prefix, :string, default: "", doc: "put before every DOM id here"
 
   def basic_fields_section(assigns) do
     ~H"""
@@ -7478,7 +7511,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
             {@test.id}
           </code>
           <.copy_button
-            id={"copy-test-id-editor-#{@test.id}"}
+            id={"#{@dom_prefix}copy-test-id-editor-#{@test.id}"}
             text={@test.id}
             title="Copy test ID to clipboard"
           />
@@ -7510,7 +7543,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
                but not yet saved carries a `created_from_request_id` and no `id`
                at all, and `@test.id` raised on it. --%>
           <.copy_button
-            id={"copy-exchange-id-#{Map.get(@test, :created_from_request_id)}"}
+            id={"#{@dom_prefix}copy-exchange-id-#{Map.get(@test, :created_from_request_id)}"}
             text={Map.get(@test, :created_from_request_id)}
             title="Copy exchange ID"
           />
@@ -7519,7 +7552,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
           <button
             :if={ReactiveProxyWeb.Workbench.enabled?()}
             type="button"
-            id="test-linked-exchange-show"
+            id={@dom_prefix <> "test-linked-exchange-show"}
             data-workbench-open={"exchange:#{Map.get(@test, :created_from_request_id)}"}
             title="Show this exchange in a Workbench tab"
             class="rp-btn rp-btn-outline rp-btn-xs shrink-0"
@@ -7537,8 +7570,8 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
               Enter here links the id instead of saving the test. --%>
         <input
           type="text"
-          id="test-exchange-id-input"
-          form="test-linked-exchange-form"
+          id={@dom_prefix <> "test-exchange-id-input"}
+          form={@dom_prefix <> "test-linked-exchange-form"}
           placeholder="Paste Exchange ID"
           value={@exchange_id_input}
           phx-change="set_exchange_id_input"
@@ -7579,13 +7612,13 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
     >
       <EditingPresence.in_field collab={@collab} node="meta" field="environment_id" />
       <label
-        for="test_environment_id"
+        for={@dom_prefix <> "test_environment_id"}
         class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
       >
         Environment
       </label>
       <select
-        id="test_environment_id"
+        id={@dom_prefix <> "test_environment_id"}
         name="test[environment_id]"
         class="rp-input w-full"
       >
@@ -7615,14 +7648,14 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
     <div class="relative" data-editing-node="meta" data-editing-field="name">
       <EditingPresence.in_field collab={@collab} node="meta" field="name" />
       <label
-        for="test_name"
+        for={@dom_prefix <> "test_name"}
         class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
       >
         Name
       </label>
       <input
         type="text"
-        id="test_name"
+        id={@dom_prefix <> "test_name"}
         name="test[name]"
         value={Map.get(@test, :name, "")}
         required
@@ -7638,13 +7671,13 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
     <div class="relative" data-editing-node="meta" data-editing-field="description">
       <EditingPresence.in_field collab={@collab} node="meta" field="description" />
       <label
-        for="test_description"
+        for={@dom_prefix <> "test_description"}
         class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
       >
         Description
       </label>
       <textarea
-        id="test_description"
+        id={@dom_prefix <> "test_description"}
         name="test[description]"
         rows="2"
         class="rp-input w-full"
@@ -7659,6 +7692,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
   """
   attr :test, :map, required: true
   attr :collab, :map, default: nil
+  attr :dom_prefix, :string, default: "", doc: "put before every DOM id here"
 
   def priority_method_section(assigns) do
     ~H"""
@@ -7670,14 +7704,14 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
     >
       <EditingPresence.in_field collab={@collab} node="meta" field="priority" />
       <label
-        for="test_priority"
+        for={@dom_prefix <> "test_priority"}
         class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
       >
         Priority
       </label>
       <input
         type="number"
-        id="test_priority"
+        id={@dom_prefix <> "test_priority"}
         name="test[priority]"
         value={Map.get(@test, :priority, 100)}
         min="1"
@@ -7703,6 +7737,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
   attr :host_mode, :atom, default: nil, doc: "`:any` or `:pattern` once chosen, else nil"
   attr :myself, :any, required: true
   attr :class, :any, default: nil
+  attr :dom_prefix, :string, default: "", doc: "put before every DOM id here"
 
   def test_host_field(assigns) do
     value = Map.get(assigns.test, :host_pattern)
@@ -7721,8 +7756,8 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
 
     ~H"""
     <HostPatternField.field
-      id_prefix="test-host"
-      input_id="test_host_pattern"
+      id_prefix={@dom_prefix <> "test-host"}
+      input_id={@dom_prefix <> "test_host_pattern"}
       name="test[host_pattern]"
       value={@host_value}
       any_host={@any_host}
@@ -7745,13 +7780,14 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
   attr :test, :map, required: true
   attr :read_only, :boolean, required: true
   attr :collab, :map, default: nil
+  attr :dom_prefix, :string, default: "", doc: "put before every DOM id here"
 
   def enabled_switch(assigns) do
     ~H"""
     <div class="relative" data-editing-node="meta" data-editing-field="enabled">
       <EditingPresence.in_field collab={@collab} node="meta" field="enabled" />
       <EnabledSwitch.enabled_switch
-        id="test_enabled"
+        id={@dom_prefix <> "test_enabled"}
         name="test[enabled]"
         checked={Map.get(@test, :enabled, true) != false}
         read_only={@read_only}
@@ -7766,6 +7802,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
   attr :test, :map, required: true
   attr :myself, :any, required: true
   attr :collab, :map, default: nil
+  attr :dom_prefix, :string, default: "", doc: "put before every DOM id here"
 
   def labels_editor(assigns) do
     labels = Map.get(assigns.test, :labels) || %{}
@@ -7808,7 +7845,12 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
         </div>
       <% end %>
 
-      <div class="flex gap-2" id="add-label-row" phx-hook="AddLabel" data-target={@myself}>
+      <div
+        class="flex gap-2"
+        id={@dom_prefix <> "add-label-row"}
+        phx-hook="AddLabel"
+        data-target={@myself}
+      >
         <input
           type="text"
           data-role="key"
@@ -7846,6 +7888,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
   attr :field_errors, :map, default: %{}
   attr :collab, :map, default: nil
   attr :exchange_data, :map, default: %{}
+  attr :dom_prefix, :string, default: "", doc: "put before every DOM id here"
 
   def probe_request_config_section(assigns) do
     assigns =
@@ -7864,7 +7907,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
           <div class="relative" data-editing-node="meta" data-editing-field="target_url">
             <EditingPresence.in_field collab={@collab} node="meta" field="target_url" />
             <.variable_input
-              id="test_target_url"
+              id={@dom_prefix <> "test_target_url"}
               name="test[target_url]"
               value={Map.get(@test, :target_url, "")}
               label="Target URL"
@@ -7874,7 +7917,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
               required
             />
             <.field_errors
-              id="test_target_url_errors"
+              id={@dom_prefix <> "test_target_url_errors"}
               errors={Map.get(@field_errors, :target_url, [])}
             />
             <p class="mt-1 text-xs text-gray-500 dark:text-gray-300">
@@ -7890,13 +7933,13 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
             <div class="relative" data-editing-node="meta" data-editing-field="target_method">
               <EditingPresence.in_field collab={@collab} node="meta" field="target_method" />
               <label
-                for="test_target_method"
+                for={@dom_prefix <> "test_target_method"}
                 class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
               >
                 HTTP Method
               </label>
               <.http_method_select
-                id="test_target_method"
+                id={@dom_prefix <> "test_target_method"}
                 name="test[target_method]"
                 value={Map.get(@test, :target_method) || "GET"}
               />
@@ -7905,14 +7948,14 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
             <div class="relative" data-editing-node="meta" data-editing-field="timeout_ms">
               <EditingPresence.in_field collab={@collab} node="meta" field="timeout_ms" />
               <label
-                for="test_timeout_ms"
+                for={@dom_prefix <> "test_timeout_ms"}
                 class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
               >
                 Timeout (ms)
               </label>
               <input
                 type="number"
-                id="test_timeout_ms"
+                id={@dom_prefix <> "test_timeout_ms"}
                 name="test[timeout_ms]"
                 value={Map.get(@test, :timeout_ms, 30000)}
                 min="1000"
@@ -7932,6 +7975,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
             masking={@masking}
             errors={Map.get(@field_errors, :request_headers, [])}
             collab={@collab}
+            dom_prefix={@dom_prefix}
           />
 
           <%!-- Query Parameters --%>
@@ -7943,19 +7987,20 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
             masking={@masking}
             errors={Map.get(@field_errors, :query_params, [])}
             collab={@collab}
+            dom_prefix={@dom_prefix}
           />
 
           <%!-- Request Body --%>
           <div class="relative" data-editing-node="meta" data-editing-field="request_text_body">
             <EditingPresence.in_field collab={@collab} node="meta" field="request_text_body" />
             <label
-              for="test_request_body"
+              for={@dom_prefix <> "test_request_body"}
               class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
             >
               Request Body
             </label>
             <textarea
-              id="test_request_body"
+              id={@dom_prefix <> "test_request_body"}
               name="test[request_text_body]"
               rows="4"
               readonly={@body_state == :locked}
@@ -7968,14 +8013,14 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
               placeholder="Request body content (optional). Use {{VARIABLE}} for substitution."
             ><%= @body_text %></textarea>
             <.masked_body_note
-              id="test_request_body_masking"
+              id={@dom_prefix <> "test_request_body_masking"}
               ref="body:request_text_body"
               state={@body_state}
               show_hint={masked_hint?(@body_text)}
               myself={@myself}
             />
             <.field_errors
-              id="test_request_body_errors"
+              id={@dom_prefix <> "test_request_body_errors"}
               errors={Map.get(@field_errors, :request_text_body, [])}
             />
             <p class="mt-1 text-xs text-gray-500 dark:text-gray-300">
@@ -8002,6 +8047,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
   attr :errors, :list, default: []
   attr :collab, :map, default: nil
   attr :name_suggestions, :list, default: [], doc: "the linked exchange's request header names"
+  attr :dom_prefix, :string, default: "", doc: "put before every DOM id here"
 
   def probe_request_headers(assigns) do
     assigns = assign_masking_default(assigns)
@@ -8045,7 +8091,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
             overlay
           />
           <.suggest_input
-            id={"header-name-#{name_id(name)}"}
+            id={"#{@dom_prefix}header-name-#{name_id(name)}"}
             value={name}
             suggestions={@name_suggestions}
             wrapper_class="flex-1"
@@ -8057,7 +8103,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
           />
           <MaskedValue.masked_value
             :if={row.state == :masked}
-            id={"header-value-#{name}"}
+            id={"#{@dom_prefix}header-value-#{name}"}
             ref={row.ref}
             masking={@masking}
             target={@myself}
@@ -8076,7 +8122,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
                   else: "value"
                 )
               }
-              id={"header-value-#{name}"}
+              id={"#{@dom_prefix}header-value-#{name}"}
               class={[
                 "rp-input-sm w-full",
                 (sensitive? or row.state == :open) && "pr-8 border-amber-400 dark:border-amber-500"
@@ -8086,8 +8132,8 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
               :if={sensitive?}
               type="button"
               phx-hook="TogglePasswordVisibility"
-              id={"toggle-header-#{name}"}
-              data-target={"header-value-#{name}"}
+              id={"#{@dom_prefix}toggle-header-#{name}"}
+              data-target={"#{@dom_prefix}header-value-#{name}"}
               class="absolute inset-y-0 right-0 flex items-center pr-2 text-gray-400 hover:text-gray-600 dark:hover:text-gray-300"
               title="Toggle visibility"
             >
@@ -8096,7 +8142,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
             </button>
             <div :if={row.state == :open} class="absolute inset-y-0 right-0 flex items-center pr-1">
               <MaskedValue.open_control
-                id={"header-value-#{name}"}
+                id={"#{@dom_prefix}header-value-#{name}"}
                 ref={row.ref}
                 masking={@masking}
                 target={@myself}
@@ -8121,7 +8167,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
           No headers configured
         </div>
       </div>
-      <.field_errors id="request-headers-errors" errors={@errors} />
+      <.field_errors id={@dom_prefix <> "request-headers-errors"} errors={@errors} />
     </div>
     """
   end
@@ -8136,6 +8182,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
   attr :errors, :list, default: []
   attr :collab, :map, default: nil
   attr :name_suggestions, :list, default: [], doc: "the linked exchange's query parameter names"
+  attr :dom_prefix, :string, default: "", doc: "put before every DOM id here"
 
   def probe_query_params(assigns) do
     assigns = assign_masking_default(assigns)
@@ -8179,7 +8226,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
             overlay
           />
           <.suggest_input
-            id={"query-param-name-#{name_id(name)}"}
+            id={"#{@dom_prefix}query-param-name-#{name_id(name)}"}
             value={name}
             suggestions={@name_suggestions}
             wrapper_class="flex-1"
@@ -8191,7 +8238,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
           />
           <MaskedValue.masked_value
             :if={row.state == :masked}
-            id={"query-param-value-#{name}"}
+            id={"#{@dom_prefix}query-param-value-#{name}"}
             ref={row.ref}
             masking={@masking}
             target={@myself}
@@ -8210,7 +8257,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
                   else: "value"
                 )
               }
-              id={"query-param-value-#{name}"}
+              id={"#{@dom_prefix}query-param-value-#{name}"}
               class={[
                 "rp-input-sm w-full",
                 (sensitive? or row.state == :open) && "pr-8 border-amber-400 dark:border-amber-500"
@@ -8220,8 +8267,8 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
               :if={sensitive?}
               type="button"
               phx-hook="TogglePasswordVisibility"
-              id={"toggle-query-param-#{name}"}
-              data-target={"query-param-value-#{name}"}
+              id={"#{@dom_prefix}toggle-query-param-#{name}"}
+              data-target={"#{@dom_prefix}query-param-value-#{name}"}
               class="absolute inset-y-0 right-0 flex items-center pr-2 text-gray-400 hover:text-gray-600 dark:hover:text-gray-300"
               title="Toggle visibility"
             >
@@ -8230,7 +8277,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
             </button>
             <div :if={row.state == :open} class="absolute inset-y-0 right-0 flex items-center pr-1">
               <MaskedValue.open_control
-                id={"query-param-value-#{name}"}
+                id={"#{@dom_prefix}query-param-value-#{name}"}
                 ref={row.ref}
                 masking={@masking}
                 target={@myself}
@@ -8255,7 +8302,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
           No query parameters configured
         </div>
       </div>
-      <.field_errors id="query-params-errors" errors={@errors} />
+      <.field_errors id={@dom_prefix <> "query-params-errors"} errors={@errors} />
     </div>
     """
   end

@@ -135,11 +135,6 @@ defmodule ReactiveProxyWeb.Workbench.PipelineEditorItem do
   @impl Workbench.Item
   def own_heading?, do: true
 
-  # Its form, draft line and footer carry the same DOM ids for every
-  # pipeline: one pipeline editor is drawn at a time, also with several panes.
-  @impl Workbench.Item
-  def drawn_once?, do: true
-
   # The editing session the editor joins: the pipeline's, or a new
   # pipeline's draft.
   @impl Workbench.Item
@@ -458,26 +453,42 @@ defmodule ReactiveProxyWeb.Workbench.PipelineEditorItem do
   @doc """
   The footer for this tab: the last save's warnings and Save (unless the
   editor only reads or watches), or the close question while it asks. The
-  frame's Close is beside Save.
+  frame's Close is beside Save. Its ids, and the form Save submits, are its
+  pane's (`Workbench.pane_id/2`, `Workbench.dom_prefix/1`).
   """
   attr :state, :map, required: true
   attr :target, :string, required: true
+  attr :pane, :integer, required: true
 
   @impl Workbench.Item
   def actions(assigns) do
+    # Called as a function with a plain map (`WorkbenchLive`), not as a
+    # component: no change tracking to keep.
+    pane = assigns.pane
+
+    assigns =
+      Map.merge(assigns, %{
+        id_prefix: Workbench.pane_id("wb-pipeline-editor", pane),
+        warnings_id: Workbench.pane_id("wb-pipeline-save-warnings", pane),
+        warning_id_prefix: Workbench.pane_id("wb-pipeline-save-warning", pane),
+        form_id: Workbench.dom_prefix(pane) <> "pipeline-editor-form"
+      })
+
     ~H"""
     <PipelineEditorHost.close_warning
       :if={@state.host.close_warning}
-      id_prefix="wb-pipeline-editor"
+      id_prefix={@id_prefix}
+      form_id={@form_id}
       saved={is_binary(@state.pipeline.id)}
       discard_target={"#pipeline-editor-component-#{editor_id(@state)}"}
       target={@target}
     />
     <PipelineEditorHost.save_bar
       :if={not @state.host.close_warning}
-      id_prefix="wb-pipeline-editor"
-      warnings_id="wb-pipeline-save-warnings"
-      warning_id_prefix="wb-pipeline-save-warning"
+      id_prefix={@id_prefix}
+      form_id={@form_id}
+      warnings_id={@warnings_id}
+      warning_id_prefix={@warning_id_prefix}
       warnings={PipelineEditorHost.save_warnings(@state.host, @state.pipeline)}
       can_save={@state.write_access == :granted and not @state.host.watching}
     />
@@ -507,14 +518,20 @@ defmodule ReactiveProxyWeb.Workbench.PipelineEditorItem do
      |> assign(:exchange_id, state.exchange_id)
      |> assign(:preview_choice, state.preview_choice)
      |> assign(:reveal_step, state.reveal_step)
-     |> assign(:notice, state.notice)}
+     |> assign(:notice, state.notice)
+     |> assign(:dom_prefix, Workbench.dom_prefix(assigns[:pane] || 0))}
   end
 
   @impl Phoenix.LiveComponent
   def render(assigns) do
     ~H"""
     <div id={Workbench.item_dom_id(@key)} data-workbench-item={@key}>
-      <.callout :if={@notice} id="wb-pipeline-editor-notice" kind={:warning} class="mb-3">
+      <.callout
+        :if={@notice}
+        id={@dom_prefix <> "wb-pipeline-editor-notice"}
+        kind={:warning}
+        class="mb-3"
+      >
         {@notice}
       </.callout>
       <.live_component
@@ -529,6 +546,7 @@ defmodule ReactiveProxyWeb.Workbench.PipelineEditorItem do
         opened_from_exchange_id={@exchange_id}
         reveal_step={@reveal_step}
         host_tag={@key}
+        dom_prefix={@dom_prefix}
       />
     </div>
     """

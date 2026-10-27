@@ -10,6 +10,12 @@ defmodule ReactiveProxyWeb.Workbench.Item do
   closes. Only the selected tab's component is rendered, so switching
   draws a tab again from that state without reading it again.
 
+  The component is also given the pane it is drawn in (`pane`). Every pane
+  draws its selected tab, two of a kind too (two pipeline editors side by
+  side), so the component puts its pane's prefix (`Workbench.dom_prefix/1`,
+  nothing in the first pane) before every DOM id it draws and hands it to
+  the editor or viewer it draws (their `dom_prefix`).
+
   The component keeps its tab's state current by sending
   `{:workbench_item_state, key, state}` to its own process (the
   Workbench's), moves the page behind with `ReactiveProxyWeb.Workbench.navigate/3`,
@@ -34,10 +40,6 @@ defmodule ReactiveProxyWeb.Workbench.Item do
       Workbench to apply (`t:effect/0`).
     * `editing_key/1`: the editing session the tab's editor joins, so a
       session's messages reach that tab even when two editors are drawn.
-    * `drawn_once?/0`: the component draws the same DOM ids for every tab
-      of the type (an editor's form, its draft line), so two of its tabs
-      are never drawn at once, one in each pane: the unfocused pane then
-      says so instead (`Tabs.drawn/1`).
     * `request_close/1`: Close, ×, Escape, the backdrop and Close all ask
       first; `{:ask, state}` keeps the tab open, selected, showing the
       question in `state`.
@@ -83,8 +85,7 @@ defmodule ReactiveProxyWeb.Workbench.Item do
                       pins_frame?: 0,
                       own_heading?: 0,
                       heading: 1,
-                      editing_key: 1,
-                      drawn_once?: 0
+                      editing_key: 1
 
   @typedoc "What the item reads under: the signed-in user and the tab's tenant."
   @type ctx :: %{current_user: term(), tenant_id: String.t() | nil}
@@ -149,12 +150,6 @@ defmodule ReactiveProxyWeb.Workbench.Item do
 
   @doc "The key of the editing session the tab's editor joins (`Editing.Sessions.key/3`)."
   @callback editing_key(tab :: map()) :: term()
-
-  @doc """
-  Whether at most one tab of this type may be drawn at a time, because its
-  component's DOM ids are the same for every tab of it.
-  """
-  @callback drawn_once?() :: boolean()
 
   @doc "A message for the tab (`tab`), or `:unhandled`."
   @callback handle_info(message :: term(), tab :: map(), info_ctx()) ::

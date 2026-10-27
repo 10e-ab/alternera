@@ -95,6 +95,18 @@ defmodule ReactiveProxyWeb.Workbench do
   def pane_id(id, pane), do: "#{id}-pane-#{pane}"
 
   @doc """
+  What an item drawn in pane `pane` puts before every DOM id of its body:
+  nothing in the first pane (and with one pane), so the editors and viewers
+  keep the ids their pages give them, and `"p<n>-"` in another, so two
+  items of a kind, one in each pane (two pipeline editors), have ids of
+  their own. The item hands it down to the components it draws (their
+  `dom_prefix` attribute); the hooks inside find their elements under it.
+  """
+  @spec dom_prefix(non_neg_integer()) :: String.t()
+  def dom_prefix(0), do: ""
+  def dom_prefix(pane) when is_integer(pane) and pane > 0, do: "p#{pane}-"
+
+  @doc """
   Registers the calling Workbench under `transport_pid`. A second Workbench
   on one websocket (which a page never renders) is refused and logged.
   """

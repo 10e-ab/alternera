@@ -2,10 +2,10 @@
      another test's editor replaces the component instead of morphing its
      root into the next one's (see the pipeline editor's root). --%>
 <div id={"test-editor-component-#{@id}"} class="contents">
-  <div id="test-editor">
+  <div id={@dom_prefix <> "test-editor"}>
     <.callout
       :if={@editing_watching && not @read_only_access}
-      id="test-editing-watching"
+      id={@dom_prefix <> "test-editing-watching"}
       kind={:info}
       class="mb-4"
     >
@@ -16,7 +16,7 @@
       <button
         :if={@editing_can_start}
         type="button"
-        id="test-editing-start-editing"
+        id={@dom_prefix <> "test-editing-start-editing"}
         phx-click="editing_start_editing"
         phx-target={@myself}
         class="rp-btn rp-btn-primary rp-btn-sm text-sm mt-2"
@@ -27,19 +27,29 @@
 
     <p
       :if={@read_only_access}
-      id="test-editor-read-only-note"
+      id={@dom_prefix <> "test-editor-read-only-note"}
       class="text-sm text-gray-600 dark:text-gray-300 mb-4"
     >
       Read-only: changing tests needs the tenant admin or test admin role.
     </p>
 
     <%= if @form_error do %>
-      <.callout id="test-editor-form-error" role="alert" kind={:error} class="mb-4">
+      <.callout
+        id={@dom_prefix <> "test-editor-form-error"}
+        role="alert"
+        kind={:error}
+        class="mb-4"
+      >
         {@form_error}
       </.callout>
     <% end %>
 
-    <.callout :if={@editing_diverged} id="test-editing-diverged" kind={:warning} class="mb-4">
+    <.callout
+      :if={@editing_diverged}
+      id={@dom_prefix <> "test-editing-diverged"}
+      kind={:warning}
+      class="mb-4"
+    >
       <:title>Saved outside this editor</:title>
       <p>
         {@editing_diverged[:by] || "Someone"} saved this test
@@ -51,12 +61,12 @@
       <%!-- One line either way: the question replaces the buttons in place. --%>
       <div
         :if={not @read_only and is_nil(@editing_confirm)}
-        id="test-editing-resolve-actions"
+        id={@dom_prefix <> "test-editing-resolve-actions"}
         class="mt-2 flex gap-2"
       >
         <button
           type="button"
-          id="test-editing-take-theirs"
+          id={@dom_prefix <> "test-editing-take-theirs"}
           phx-click="editing_confirm_resolve"
           phx-value-choice="take_theirs"
           phx-target={@myself}
@@ -66,7 +76,7 @@
         </button>
         <button
           type="button"
-          id="test-editing-overwrite"
+          id={@dom_prefix <> "test-editing-overwrite"}
           phx-click="editing_confirm_resolve"
           phx-value-choice="overwrite"
           phx-target={@myself}
@@ -77,7 +87,7 @@
       </div>
       <div
         :if={not @read_only and not is_nil(@editing_confirm)}
-        id="test-editing-resolve-confirm"
+        id={@dom_prefix <> "test-editing-resolve-confirm"}
         class="mt-2 flex items-center gap-2 min-w-0"
       >
         <span
@@ -101,7 +111,7 @@
         <button
           :if={@editing_confirm == :take_theirs}
           type="button"
-          id="test-editing-take-theirs-confirm"
+          id={@dom_prefix <> "test-editing-take-theirs-confirm"}
           phx-click="editing_take_theirs"
           phx-target={@myself}
           class="shrink-0 px-3 py-1 text-sm font-medium rounded-md bg-gray-200 hover:bg-gray-300 text-gray-800 dark:bg-gray-700 dark:text-gray-200 dark:hover:bg-gray-600"
@@ -111,7 +121,7 @@
         <button
           :if={@editing_confirm == :overwrite}
           type="button"
-          id="test-editing-overwrite-confirm"
+          id={@dom_prefix <> "test-editing-overwrite-confirm"}
           phx-click="editing_overwrite"
           phx-target={@myself}
           class="rp-btn rp-btn-warning rp-btn-sm text-sm shrink-0"
@@ -120,7 +130,7 @@
         </button>
         <button
           type="button"
-          id="test-editing-resolve-cancel"
+          id={@dom_prefix <> "test-editing-resolve-cancel"}
           phx-click="editing_confirm_resolve"
           phx-value-choice="cancel"
           phx-target={@myself}
@@ -135,16 +145,16 @@
         the test form it sits in, since forms cannot nest: Enter there links
         the id as Update does instead of saving the test. --%>
     <form
-      id="test-linked-exchange-form"
+      id={@dom_prefix <> "test-linked-exchange-form"}
       phx-submit="update_exchange_link"
       phx-target={@myself}
       class="hidden"
     >
     </form>
     <form
-      id="test-editor-form"
+      id={@dom_prefix <> "test-editor-form"}
       phx-hook="EditingFocus"
-      data-presence-id="test-editing-presence"
+      data-presence-id={@dom_prefix <> "test-editing-presence"}
       phx-target={@myself}
       phx-change="validate"
       phx-submit="save"
@@ -193,9 +203,10 @@
                   @editing_feedback,
                   @myself,
                   @editing_mark_open,
-                  "test-editing"
+                  @dom_prefix <> "test-editing"
                 )
               }
+              dom_prefix={@dom_prefix}
             />
             <%= if Map.get(@test, :id) && ReactiveProxy.Licensing.feature_enabled?(:version_history) do %>
               <button
@@ -224,25 +235,25 @@
              their swap (the first change, a save) made morphdom move the
              columns, and a moved element loses its scroll position. --%>
           <div :if={@editing} class="mt-1 flex h-5 min-w-0 items-center gap-3">
-            <div id="test-editing-draft-line" class="min-w-0 flex-1">
+            <div id={@dom_prefix <> "test-editing-draft-line"} class="min-w-0 flex-1">
               <p
                 :if={
                   @editing_dirty and is_nil(@editing_diverged) and
                     not @read_only
                 }
-                id="test-editing-draft-note"
+                id={@dom_prefix <> "test-editing-draft-note"}
                 class="flex items-center gap-2 min-w-0 text-xs leading-4 text-gray-500 dark:text-gray-400"
               >
                 <%= if @editing_discard_confirm do %>
                   <span
-                    id="test-editing-discard-question"
+                    id={@dom_prefix <> "test-editing-discard-question"}
                     class="min-w-0 truncate text-gray-800 dark:text-gray-200"
                   >
                     Your unsaved changes will be lost for everyone in this draft.
                   </span>
                   <button
                     type="button"
-                    id="test-editing-discard-confirm"
+                    id={@dom_prefix <> "test-editing-discard-confirm"}
                     phx-click="editing_discard"
                     phx-target={@myself}
                     class="shrink-0 leading-4 font-medium underline text-red-600 hover:text-red-700 dark:text-red-400 dark:hover:text-red-300"
@@ -251,7 +262,7 @@
                   </button>
                   <button
                     type="button"
-                    id="test-editing-discard-cancel"
+                    id={@dom_prefix <> "test-editing-discard-cancel"}
                     phx-click="editing_discard_cancel"
                     phx-target={@myself}
                     class="shrink-0 leading-4 underline text-gray-600 hover:text-gray-800 dark:text-gray-300 dark:hover:text-gray-100"
@@ -267,7 +278,7 @@
                   </span>
                   <button
                     type="button"
-                    id="test-editing-discard"
+                    id={@dom_prefix <> "test-editing-discard"}
                     phx-click="editing_discard_ask"
                     phx-target={@myself}
                     class="shrink-0 leading-4 underline text-gray-600 hover:text-red-600 dark:text-gray-300 dark:hover:text-red-400"
@@ -281,7 +292,7 @@
                   not (@editing_dirty and is_nil(@editing_diverged)) and
                     not @read_only
                 }
-                id="test-editing-draft-note-space"
+                id={@dom_prefix <> "test-editing-draft-note-space"}
                 aria-hidden="true"
                 class="invisible text-xs leading-4"
               >
@@ -289,11 +300,11 @@
               </p>
             </div>
             <div
-              id="test-editing-presence-row"
+              id={@dom_prefix <> "test-editing-presence-row"}
               class="flex h-6 min-w-0 shrink items-center gap-2 overflow-hidden"
             >
               <EditingPresence.header
-                id_prefix="test-editing"
+                id_prefix={@dom_prefix <> "test-editing"}
                 clients={@editing_clients}
                 me={@editing.client_id}
                 noun="test"
@@ -344,7 +355,11 @@
       <%!-- Three column flex layout. A fieldset, so that one attribute
          disables every field and button in it for a viewer who only reads
          or watches the test. --%>
-      <fieldset id="test-editor-fields" disabled={@read_only} class="min-w-0 border-0 p-0 m-0">
+      <fieldset
+        id={@dom_prefix <> "test-editor-fields"}
+        disabled={@read_only}
+        class="min-w-0 border-0 p-0 m-0"
+      >
         <div class="flex flex-wrap xl:flex-nowrap gap-4 sm:gap-6">
           <%!-- LEFT COLUMN: Basic fields and conditions --%>
           <div class="w-full xl:flex-1 xl:min-w-[300px] space-y-4 self-start">
@@ -360,11 +375,12 @@
                   @editing_feedback,
                   @myself,
                   @editing_mark_open,
-                  "test-editing"
+                  @dom_prefix <> "test-editing"
                 )
               }
               available_environments={@available_environments}
               exchange_id_input={Map.get(assigns, :exchange_id_input, "")}
+              dom_prefix={@dom_prefix}
             />
 
             <%!-- Probe-specific request configuration --%>
@@ -380,7 +396,7 @@
                   @editing_feedback,
                   @myself,
                   @editing_mark_open,
-                  "test-editing"
+                  @dom_prefix <> "test-editing"
                 )
               }
               available_variables={@available_variables}
@@ -388,6 +404,7 @@
               masking={@masking}
               body_masking={@body_masking}
               field_errors={@field_errors}
+              dom_prefix={@dom_prefix}
             />
 
             <%!-- Priority (not for probes) --%>
@@ -401,9 +418,10 @@
                   @editing_feedback,
                   @myself,
                   @editing_mark_open,
-                  "test-editing"
+                  @dom_prefix <> "test-editing"
                 )
               }
+              dom_prefix={@dom_prefix}
             />
 
             <%!-- Labels Section --%>
@@ -418,9 +436,10 @@
                   @editing_feedback,
                   @myself,
                   @editing_mark_open,
-                  "test-editing"
+                  @dom_prefix <> "test-editing"
                 )
               }
+              dom_prefix={@dom_prefix}
             />
 
             <%!-- Conditions Section (not shown for probe tests): the host the
@@ -440,7 +459,7 @@
                  in a row fired no change event and silently added nothing. ResetSelect
                  clears it client-side after the push. --%>
                 <ConditionEditor.picker
-                  id="add-condition-picker"
+                  id={@dom_prefix <> "add-condition-picker"}
                   hook="ResetSelect"
                   types={condition_types()}
                   target={@myself}
@@ -451,7 +470,7 @@
               <%!-- The host pattern is one field: its two choices and the
                pattern travel as one `set_field`. --%>
               <fieldset
-                id="test-host-editing-field"
+                id={@dom_prefix <> "test-host-editing-field"}
                 data-editing-node="meta"
                 data-editing-field="host_pattern"
                 class="relative min-w-0 border-0 p-0 m-0"
@@ -461,6 +480,7 @@
                   host_mode={assigns[:host_mode]}
                   myself={@myself}
                   class="mb-4"
+                  dom_prefix={@dom_prefix}
                 />
                 <EditingPresence.in_field
                   collab={
@@ -471,7 +491,7 @@
                       @editing_feedback,
                       @myself,
                       @editing_mark_open,
-                      "test-editing"
+                      @dom_prefix <> "test-editing"
                     )
                   }
                   node="meta"
@@ -481,7 +501,7 @@
                 <%!-- The host field shows its own refusal; the same message
                    from the session's check is not repeated under it. --%>
                 <.field_errors
-                  id="test-host-session-errors"
+                  id={@dom_prefix <> "test-host-session-errors"}
                   errors={
                     session_errors_for(@session_errors, "host_pattern") --
                       [HostPatternField.invalid_message(Map.get(@test, :host_pattern))]
@@ -494,7 +514,7 @@
                 target={@myself}
                 proxy_user_options={@proxy_user_options}
                 class="space-y-3"
-                id_prefix="condition-"
+                id_prefix={@dom_prefix <> "condition-"}
                 name_key="field"
                 enabled_toggle
                 text_event="keyup"
@@ -510,7 +530,7 @@
                     :if={
                       Map.get(@test, :created_from_request_id) && condition_enabled?(condition)
                     }
-                    id={"condition-#{key}-mismatch"}
+                    id={"#{@dom_prefix}condition-#{key}-mismatch"}
                     status={Map.get(@condition_match_status, key)}
                     actual={
                       condition_mismatch_actual(@masking, key, condition, @condition_match_status)
@@ -528,7 +548,7 @@
                         @editing_feedback,
                         @myself,
                         @editing_mark_open,
-                        "test-editing"
+                        @dom_prefix <> "test-editing"
                       )
                     }
                     node={condition["_eid"]}
@@ -543,9 +563,10 @@
                 enabled={@body_matching_enabled}
                 max_bytes={@body_match_max_bytes}
                 tenant_id={@tenant_id}
+                dom_prefix={@dom_prefix}
               />
               <.field_errors
-                id="conditions-errors"
+                id={@dom_prefix <> "conditions-errors"}
                 errors={Map.get(@field_errors, :conditions, [])}
               />
             </div>
@@ -577,7 +598,7 @@
                   @editing_feedback,
                   @myself,
                   @editing_mark_open,
-                  "test-editing"
+                  @dom_prefix <> "test-editing"
                 )
               }
               session_errors={@session_errors}
@@ -590,6 +611,7 @@
               read_only={@read_only}
               script_preview_request={@script_preview_request}
               script_preview_result={@script_preview_result}
+              dom_prefix={@dom_prefix}
             />
             <%!-- Assert, Spy and Probe test fields: Response Assertions --%>
             <.response_assertions_section
@@ -603,13 +625,14 @@
                   @editing_feedback,
                   @myself,
                   @editing_mark_open,
-                  "test-editing"
+                  @dom_prefix <> "test-editing"
                 )
               }
               exchange_data={@exchange_data}
               tenant_id={@tenant_id}
               masking={@masking}
               errors={Map.get(@field_errors, :assertions, [])}
+              dom_prefix={@dom_prefix}
             />
           </div>
           <%!-- End MIDDLE COLUMN --%>
@@ -626,13 +649,14 @@
                 @editing_feedback,
                 @myself,
                 @editing_mark_open,
-                "test-editing"
+                @dom_prefix <> "test-editing"
               )
             }
             exchange_data={@exchange_data}
             tenant_id={@tenant_id}
             masking={@masking}
             errors={Map.get(@field_errors, :assertions, [])}
+            dom_prefix={@dom_prefix}
           />
           <%!-- End THIRD COLUMN --%>
         </div>
@@ -672,7 +696,7 @@
 
           <%= if @show_ignore_rules do %>
             <fieldset
-              id="test-editor-ignore-rules"
+              id={@dom_prefix <> "test-editor-ignore-rules"}
               disabled={@read_only}
               class="min-w-0 border-0 p-0 m-0"
             >
@@ -1158,7 +1182,7 @@
          EditingFocus hook over the form (relative to it). It takes no
          clicks and patches leave it alone. --%>
       <div
-        id="test-editing-cursors"
+        id={@dom_prefix <> "test-editing-cursors"}
         data-editing-cursors
         phx-update="ignore"
         aria-hidden="true"
@@ -1169,7 +1193,7 @@
 
     <EditingPanels.changes
       :if={@editing}
-      id_prefix="test-editing"
+      id_prefix={@dom_prefix <> "test-editing"}
       items={@editing_changes}
       clients={@editing_clients}
       open={@editing_change_open}
@@ -1178,7 +1202,7 @@
 
     <EditingPanels.activity
       :if={@editing}
-      id_prefix="test-editing"
+      id_prefix={@dom_prefix <> "test-editing"}
       activity={@editing_activity}
       clients={@editing_clients}
       all?={@editing_activity_all}

@@ -617,12 +617,13 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.StepFields do
   pipeline.
   """
   attr :warnings, :list, required: true
+  attr :dom_prefix, :string, default: "", doc: "put before every DOM id here"
 
   def variable_warnings(assigns) do
     ~H"""
     <.callout
       :if={@warnings != []}
-      id="pipeline-editor-variable-warnings"
+      id={@dom_prefix <> "pipeline-editor-variable-warnings"}
       role="status"
       kind={:warning}
       size={:sm}

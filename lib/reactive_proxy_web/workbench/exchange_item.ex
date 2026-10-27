@@ -158,6 +158,7 @@ defmodule ReactiveProxyWeb.Workbench.ExchangeItem do
       |> assign(:tenant_id, tab.tenant_id)
       |> assign(:timezone, assigns[:timezone] || "UTC")
       |> assign(:return_to, assigns[:return_to])
+      |> assign(:dom_prefix, Workbench.dom_prefix(assigns[:pane] || 0))
 
     {:ok,
      if(first?, do: ExchangeDetails.assign_context(socket, user, tab.tenant_id), else: socket)}
@@ -171,7 +172,7 @@ defmodule ReactiveProxyWeb.Workbench.ExchangeItem do
         exchange={@state.exchange}
         timezone={@timezone}
         target={@myself}
-        dom_id_prefix="wb-exchange-"
+        dom_id_prefix={@dom_prefix <> "wb-exchange-"}
         show_filter_buttons={false}
         call_links={false}
         page_actions={false}

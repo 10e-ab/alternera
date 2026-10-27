@@ -6,9 +6,10 @@ defmodule ReactiveProxyWeb.WorkbenchSplitTest do
   within and between panes (the hook's `move_tab`), a pane's split
   collapsing when it empties, the dividers' ratios (`resize_split`),
   merging, Close and Escape in the focused pane, Close all across both
-  panes, a reload, and the editors' messages reaching the tab of the editor
+  panes, a reload, the editors' messages reaching the tab of the editor
   that sent them when a test editor and a pipeline editor are drawn at
-  once.
+  once, and two of a kind drawn side by side
+  (`workbench_same_kind_test.exs` has more of that).
 
   As in `workbench_live_test.exs`, the hook's events are pushed with
   `render_hook/3`.
@@ -512,16 +513,16 @@ defmodule ReactiveProxyWeb.WorkbenchSplitTest do
 
     test "both are drawn, each in its session, with its own footer", %{view: view} = ctx do
       assert has_element?(view, "#workbench-pane-0 #test-editor-form")
-      assert has_element?(view, "#workbench-pane-1 #pipeline-editor-form")
+      assert has_element?(view, "#workbench-pane-1 #p1-pipeline-editor-form")
       assert has_element?(view, "#workbench-pane-0-actions #wb-test-editor-save")
-      assert has_element?(view, "#workbench-pane-1-actions #wb-pipeline-editor-save")
+      assert has_element?(view, "#workbench-pane-1-actions #wb-pipeline-editor-pane-1-save")
       assert [_] = clients(ctx.tenant, ctx.test_key)
       assert [_] = clients(ctx.tenant, ctx.pipeline_key)
     end
 
     test "a dirty pipeline editor marks its own tab only", %{view: view} = ctx do
       view
-      |> form("#pipeline-editor-form", %{"pipeline" => %{"name" => "Unsaved pipe"}})
+      |> form("#p1-pipeline-editor-form", %{"pipeline" => %{"name" => "Unsaved pipe"}})
       |> render_change(%{"_target" => ["pipeline", "name"]})
 
       settle(view, ctx.tenant, ctx.pipeline_key)
@@ -553,7 +554,7 @@ defmodule ReactiveProxyWeb.WorkbenchSplitTest do
 
     test "each editor's edits reach its own session", %{view: view} = ctx do
       view
-      |> form("#pipeline-editor-form", %{"pipeline" => %{"name" => "Pipe draft"}})
+      |> form("#p1-pipeline-editor-form", %{"pipeline" => %{"name" => "Pipe draft"}})
       |> render_change(%{"_target" => ["pipeline", "name"]})
 
       view
@@ -567,11 +568,11 @@ defmodule ReactiveProxyWeb.WorkbenchSplitTest do
 
     test "a save retitles the tab of the editor that saved", %{view: view} = ctx do
       view
-      |> form("#pipeline-editor-form", %{"pipeline" => %{"name" => "Renamed pipe"}})
+      |> form("#p1-pipeline-editor-form", %{"pipeline" => %{"name" => "Renamed pipe"}})
       |> render_change(%{"_target" => ["pipeline", "name"]})
 
       settle(view, ctx.tenant, ctx.pipeline_key)
-      view |> form("#pipeline-editor-form") |> render_submit()
+      view |> form("#p1-pipeline-editor-form") |> render_submit()
       settle(view, ctx.tenant, ctx.pipeline_key)
 
       assert has_element?(
@@ -591,7 +592,7 @@ defmodule ReactiveProxyWeb.WorkbenchSplitTest do
 
     test "Close all closes the clean tab and stops at the dirty editor", %{view: view} = ctx do
       view
-      |> form("#pipeline-editor-form", %{"pipeline" => %{"name" => "Unsaved pipe"}})
+      |> form("#p1-pipeline-editor-form", %{"pipeline" => %{"name" => "Unsaved pipe"}})
       |> render_change(%{"_target" => ["pipeline", "name"]})
 
       settle(view, ctx.tenant, ctx.pipeline_key)
@@ -608,7 +609,7 @@ defmodule ReactiveProxyWeb.WorkbenchSplitTest do
   end
 
   describe "two test editors" do
-    test "one is drawn at a time: the other pane says so, and a focus swaps them",
+    test "both are drawn, each in its session, the second pane's ids prefixed",
          %{conn: conn} = ctx do
       view = mount_workbench(conn)
       one = "test:" <> ctx.mock.id
@@ -618,19 +619,18 @@ defmodule ReactiveProxyWeb.WorkbenchSplitTest do
       view |> element("#workbench-split-right") |> render_click()
       settle(view, ctx.tenant, [one, two])
 
-      assert has_element?(view, "#workbench-pane-1 ##{item_id(two)}")
-      refute has_element?(view, "##{item_id(one)}")
-      assert has_element?(view, "#workbench-pane-0-waiting")
-      assert [_] = clients(ctx.tenant, two)
-      assert clients(ctx.tenant, one) == []
-
-      view |> element("#workbench-pane-0-focus") |> render_click()
-      settle(view, ctx.tenant, [one, two])
-
-      assert has_element?(view, "#workbench-pane-0 ##{item_id(one)}")
-      assert has_element?(view, "#workbench-pane-1-waiting")
+      assert has_element?(view, "#workbench-pane-0 ##{item_id(one)} #test-editor-form")
+      assert has_element?(view, "#workbench-pane-1 ##{item_id(two)} #p1-test-editor-form")
       assert [_] = clients(ctx.tenant, one)
-      assert clients(ctx.tenant, two) == []
+      assert [_] = clients(ctx.tenant, two)
+
+      view
+      |> form("#p1-test-editor-form", %{"test" => %{"name" => "Second draft"}})
+      |> render_change()
+
+      settle(view, ctx.tenant, [one, two])
+      assert draft(ctx.tenant, two).document["name"] == "Second draft"
+      refute draft(ctx.tenant, one).dirty
     end
   end
 
@@ -657,7 +657,7 @@ defmodule ReactiveProxyWeb.WorkbenchSplitTest do
              )
     end
 
-    test "two traces: one is drawn at a time", %{conn: conn} = ctx do
+    test "two traces are both drawn", %{conn: conn} = ctx do
       traces =
         for name <- ["one", "two"] do
           root = create_http_exchange(ctx.tenant, %{url: "https://split.example.test/#{name}"})
@@ -673,11 +673,13 @@ defmodule ReactiveProxyWeb.WorkbenchSplitTest do
 
       view = split_with(conn, traces)
 
+      assert has_element?(view, "#workbench-pane-0 ##{item_id(List.first(traces))}")
+      assert has_element?(view, "#workbench-pane-0 #trace-modal-members")
       assert has_element?(view, "#workbench-pane-1 ##{item_id(List.last(traces))}")
-      assert has_element?(view, "#workbench-pane-0-waiting")
+      assert has_element?(view, "#workbench-pane-1 #p1-trace-modal-members")
     end
 
-    test "two exchanges' pipeline executions: one is drawn at a time", %{conn: conn} = ctx do
+    test "two exchanges' pipeline executions are both drawn", %{conn: conn} = ctx do
       pipeline =
         insert_pipeline(%{
           tenant_id: ctx.tenant.id,
@@ -714,10 +716,11 @@ defmodule ReactiveProxyWeb.WorkbenchSplitTest do
 
       view = split_with(conn, keys)
 
+      assert has_element?(view, "#workbench-pane-0 ##{item_id(List.first(keys))}")
       assert has_element?(view, "#workbench-pane-1 ##{item_id(List.last(keys))}")
-      assert has_element?(view, "#workbench-pane-0-waiting")
+      assert has_element?(view, "#workbench-pane-1 #p1-wb-pipeline-executions-header")
 
-      # A trace beside them is drawn: another kind.
+      # A trace beside them is drawn too.
       root = create_http_exchange(ctx.tenant, %{url: "https://split.example.test/t"})
 
       create_http_exchange(ctx.tenant, %{
@@ -732,7 +735,7 @@ defmodule ReactiveProxyWeb.WorkbenchSplitTest do
       assert has_element?(view, "#workbench-pane-1 ##{item_id(List.last(keys))}")
     end
 
-    test "two executions of one test: one is drawn at a time", %{conn: conn} = ctx do
+    test "two executions of one test are both drawn", %{conn: conn} = ctx do
       keys =
         for _n <- 1..2 do
           execution =
@@ -755,8 +758,8 @@ defmodule ReactiveProxyWeb.WorkbenchSplitTest do
 
       view = split_with(conn, keys)
 
+      assert has_element?(view, "#workbench-pane-0 ##{item_id(List.first(keys))}")
       assert has_element?(view, "#workbench-pane-1 ##{item_id(List.last(keys))}")
-      assert has_element?(view, "#workbench-pane-0-waiting")
     end
   end
 end

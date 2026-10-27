@@ -987,11 +987,42 @@ start with `test-editing-` where the pipeline editor's start with
 `editing-` (the `id_prefix` of `EditingPresence` and `EditingPanels`,
 `EditingFeedback.collab/7`; the `EditingFocus` hook finds its heading by
 the form's `data-presence-id`), and footer ids go through
-`Workbench.pane_id/2`. An item type whose component still draws fixed ids
-(`Item.drawn_once?/0`: both editors, the test execution, the trace,
-Pipeline Executions) has one tab drawn at a time: the focused pane's,
-else the first in tree order, and the other panes show a note in its
-place.
+`Workbench.pane_id/2` (the editors' as their footer's `id_prefix`, and
+Save names its pane's form).
+
+Every pane draws its selected tab, two of a kind too (two pipeline
+editors, two test editors, two traces), so an item's body scopes its DOM
+ids by pane. `WorkbenchLive` gives each item component its pane
+(`pane`), and the item puts the pane's prefix before every id it draws
+(`Workbench.dom_prefix/1`): nothing in the first pane, which keeps the
+ids the Pipelines and Tests pages, the monitor and Search give the same
+editors and viewers, and `p1-`, `p2-`, `p3-` in the others. The prefix
+travels down as a `dom_prefix` attribute: `PipelinesLive.Editor` and
+`TestsLive.Editor` take it as an assign (default `""`) and hand it to
+every function component that draws ids (`Editor.Sections`,
+`Editor.NodeCard`, whose card base `pipeline-step-<path>` carries it,
+`Editor.Panels`, `Editor.Layout`, `PreviewPanel`, `AssertionBuilder`,
+the `id_prefix` of `ConditionEditor`, `HostPatternField`,
+`EditingPresence` and `EditingPanels`); the viewers put it before their
+existing id prefixes (`trace_modal_body/1`'s `dom_prefix`, the exchange
+details' `dom_id_prefix`, the executions' `id_prefix`). A tab moved to
+another pane is drawn again under that pane's prefix, and its hooks
+mount again.
+
+Hooks find their elements from their own element or by data attribute.
+The pipeline editor's colocated column rules and `StepsScrollAnchor`
+match `[data-pipeline-editor]`, `[data-editor-fields]` and
+`[data-editor-with-preview]` instead of the ids. A hook hears every event
+its LiveView pushes, so the editing session's events to `EditingFocus`
+(`editing:cursor`, `editing:field-value`, `editing:flash`,
+`editing:clients`) carry the editor's form id as `scope`
+(`EditingFeedback.push/3`, from the socket's `:editing_scope`) and the
+hook takes only its own; the ids in `editing:field-value` are prefixed
+(`EditingPostedFields.prefix_ids/2`), and an agent toast's *Show*
+selector looks inside that form. `pipeline_folds` is matched by
+pipeline id, `pipeline_scroll_to_node` by node key (unique in the VM)
+and `lua_editor:set` by the textarea's own prefixed id. A tab is still
+open in one pane only.
 
 `WorkbenchLive.layout_node/1` renders the tree recursively: a split is
 an element with the `WorkbenchSplit` hook (`#workbench-panes` for the
