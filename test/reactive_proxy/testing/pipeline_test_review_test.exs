@@ -126,8 +126,10 @@ defmodule ReactiveProxy.Testing.PipelineTestReviewTest do
     assert item == "pipeline_failure:#{ctx.saved.id}"
     assert stored_outcome(ctx) == :passed
 
-    # The reviewer's read is now old: a second verdict on it is refused.
-    assert {:error, {:stale, _by}} = Review.accept_pipeline_result(test, result, opts(ctx))
+    # The reviewer's read is now old: a second verdict on it is refused,
+    # naming who wrote since (read from `PipelineTest.Version`).
+    assert {:error, {:stale, by}} = Review.accept_pipeline_result(test, result, opts(ctx))
+    refute by == "someone"
   end
 
   test "Ignore this field on a header, for this test", ctx do
