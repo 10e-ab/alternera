@@ -947,6 +947,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.TestsPanel do
       </p>
 
       <.schedule
+        dom_prefix={@dom_prefix}
         schedule={@schedule}
         form={@schedule_form}
         licensed={@schedule_licensed}
@@ -1003,13 +1004,14 @@ defmodule ReactiveProxyWeb.PipelinesLive.TestsPanel do
   attr :can_write, :boolean, required: true
   attr :timezone, :string, required: true
   attr :target, :any, required: true
+  attr :dom_prefix, :string, default: "", doc: "put before every DOM id here"
 
   # The saved pipeline's schedule (FR-034): read-only for a member who may
   # not write tests, else with Set, Edit and Remove.
   defp schedule(assigns) do
     ~H"""
     <div
-      id="pipeline-tests-schedule"
+      id={@dom_prefix <> "pipeline-tests-schedule"}
       class="mt-3 rounded-md border border-gray-200 dark:border-gray-700 p-3"
     >
       <div class="flex flex-wrap items-center gap-2">
@@ -1018,14 +1020,14 @@ defmodule ReactiveProxyWeb.PipelinesLive.TestsPanel do
         </span>
         <TestSchedule.summary
           :if={is_nil(@form)}
-          id="pipeline-tests-schedule-summary"
+          id={@dom_prefix <> "pipeline-tests-schedule-summary"}
           schedule={@schedule}
           timezone={@timezone}
         />
         <div :if={@can_write && is_nil(@form)} class="ml-auto flex items-center gap-2">
           <button
             type="button"
-            id="pipeline-tests-schedule-edit"
+            id={@dom_prefix <> "pipeline-tests-schedule-edit"}
             phx-click="tests_schedule_edit"
             phx-target={@target}
             class="rp-btn rp-btn-outline rp-btn-xs"
@@ -1035,7 +1037,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.TestsPanel do
           <button
             :if={@schedule}
             type="button"
-            id="pipeline-tests-schedule-remove"
+            id={@dom_prefix <> "pipeline-tests-schedule-remove"}
             phx-click="tests_schedule_remove"
             phx-target={@target}
             data-confirm="Remove this pipeline's test schedule?"
@@ -1047,7 +1049,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.TestsPanel do
       </div>
       <TestSchedule.schedule_form
         :if={@can_write && @form}
-        id="pipeline-tests-schedule-form"
+        id={@dom_prefix <> "pipeline-tests-schedule-form"}
         form={@form}
         on_change="tests_schedule_change"
         on_submit="tests_schedule_save"
@@ -1057,7 +1059,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.TestsPanel do
       />
       <TestSchedule.licence_note
         :if={!@licensed && (@schedule != nil or @can_write)}
-        id="pipeline-tests-schedule-licence"
+        id={@dom_prefix <> "pipeline-tests-schedule-licence"}
         class="mt-2"
       />
     </div>
