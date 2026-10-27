@@ -27,7 +27,7 @@ defmodule ReactiveProxyWeb.Workbench.TestEditorItem do
   The editor's messages to its LiveView process (the Workbench's) come here
   through `handle_info/3` and `TestEditorHost.message/2`. The editor names
   this tab in each (its `host_tag`, `{:workbench_item, key, message}`), and
-  its editing session is this tab's (`editing_key/1`), so with two panes
+  its editing session is this tab's (`editing_key/1`), so with several panes
   drawn the messages reach this tab and no other:
 
     * the editing session it joined is kept in the tab's state and left
@@ -110,7 +110,7 @@ defmodule ReactiveProxyWeb.Workbench.TestEditorItem do
   def own_heading?, do: true
 
   # Its form, draft line and footer carry the same DOM ids for every test:
-  # one test editor is drawn at a time, also with two panes.
+  # one test editor is drawn at a time, also with several panes.
   @impl ReactiveProxyWeb.Workbench.Item
   def drawn_once?, do: true
 

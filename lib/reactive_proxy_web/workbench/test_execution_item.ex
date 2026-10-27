@@ -43,7 +43,7 @@ defmodule ReactiveProxyWeb.Workbench.TestExecutionItem do
 
   # Its assertions' rows are named by the assertion's id
   # (`wb-execution-assertion-<id>`), which two executions of one test
-  # share: one execution is drawn at a time, also with two panes.
+  # share: one execution is drawn at a time, also with several panes.
   @impl ReactiveProxyWeb.Workbench.Item
   def drawn_once?, do: true
 

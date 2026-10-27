@@ -271,38 +271,54 @@ editor) navigates the page behind and leaves the Workbench open.
   the floating Assistant and Close controls (`reactive_modal`'s
   `float_header`), and the draft note sits in the heading.
 
-## Decided (2026-10-27): two panes
+## Decided (2026-10-27): panes, up to four
 
-- **At most two panes**, side by side or stacked. **Split right** and
-  **Split down** sit beside Minimise, shown with two tabs or more and no
-  split: the selected tab moves into a new second pane, which takes the
-  focus. **Merge panes** puts the second pane's tabs after the first's.
-  There is no way to turn a split from right to down; merge and split
-  again.
-- **Both panes are live**: each pane's selected tab renders its item
+First two panes; later the same day, splits in both directions at once,
+up to four panes.
+
+- **A tree of splits.** The layout (`Tabs.layout`) is a pane's index, or
+  a split `{:right | :down, ratio, [first, second]}` of two layouts.
+  Panes are numbered in tree order (depth first, the first child before
+  the second), so their DOM ids (`workbench-pane-0..3`, the strips
+  `workbench-tabs`, `workbench-tabs-1..3`) follow the reading order.
+  **At most four panes** (`Tabs.max_panes/0`).
+- **Splits act on the focused pane.** **Split right** and **Split down**
+  sit beside Minimise, shown when the focused pane has two tabs or more
+  and there are fewer than four panes: its selected tab moves into a new
+  pane beside or below it, the pane's leaf becoming a split at half and
+  half, and the new pane takes the focus. Right, then down on the new
+  pane, then down on the first gives two by two. **Merge panes** puts
+  every tab in one pane, in tree order. There is no way to turn a split
+  from right to down; merge and split again.
+- **Every pane is live**: each pane's selected tab renders its item
   component (`Tabs.drawn/1`), so a test editor and a pipeline editor run
   at once. Each pane has its own tab strip and its own footer (the
   item's actions and Close); split, the frame has no title, no close
-  button and no `float_header`, only the top bar with Merge panes,
-  Minimise and Close all. Unsplit, the frame is as before.
+  button and no `float_header`, only the top bar with the split
+  buttons, Merge panes, Minimise and Close all. Unsplit, the frame is as
+  before.
 - **One place per item**: a tab is in one pane only, and opening an item
-  open in either pane selects it there.
+  open in any pane selects it there and focuses that pane.
 - **The focused pane** is the one last pressed in (the hook pushes
   `focus_pane`), the first by default. A new tab opens there; Close, ×,
   Escape and the close question act on its selected tab. Close all and
   Minimise act on the whole Workbench; Close all still stops at the first
   dirty editor, selected in its pane.
 - **Drag and drop** (HTML drag events in the `Workbench` hook, no
-  library): within a strip to reorder, onto the other pane's strip or
-  body to move the tab there, selected; pushed as `move_tab` {key, pane,
-  index}.
-- **The divider** is the browser's: dragged, arrow keys, double-click for
-  half and half. The first pane's share is `--rp-wb-ratio` on
-  `#workbench-panes`, set by the `WorkbenchSplit` hook and set again
-  after every patch, and kept in the same sessionStorage copy as the tabs
-  (`ratio`), one ratio for both orientations.
-- **The split closes when a pane empties** (its last tab closed or
-  dragged away): the other pane takes the whole frame.
+  library): within a strip to reorder, onto another pane's strip or body
+  to move the tab there, selected, its pane focused; pushed as
+  `move_tab` {key, pane, index}.
+- **A divider per split**, each with its own ratio (its first child's
+  share), kept by the server in the tree (`Tabs.resize/3`, clamped to
+  0.15..0.85): the split's `WorkbenchSplit` hook moves it in the browser
+  while dragged (arrow keys, double-click for half and half) and pushes
+  `resize_split` {path, ratio} when let go, the path being the split's
+  children from the root. The ratio is `--rp-wb-ratio` on the split's
+  element, read by its first child's wrapper; a nested split sets its
+  own.
+- **A pane goes when it empties** (its last tab closed or dragged away):
+  its sibling takes the parent split's place; with one pane left there
+  is no split. A focus on the gone pane goes to the sibling's first pane.
 - **Routing by identity.** An editor in the Workbench sends its messages
   as `{:workbench_item, tab_key, message}` (`host_tag`, given by its
   item); an editing session's `{:editing, key, message}` goes to the tab
@@ -313,10 +329,18 @@ editor) navigates the page behind and leaves the Workbench open.
   pipeline editor's with `editing-`), and a footer's ids go through
   `Workbench.pane_id/2`. Item types whose bodies still use fixed ids (the
   editors, the test execution, the trace, Pipeline Executions;
-  `Item.drawn_once?/0`) are drawn once at a time: with two of a kind,
-  the unfocused pane shows a note with *Work on it here*.
-- **Restore** puts back the panes, each pane's selected tab, the split,
-  the focused pane and the ratio.
+  `Item.drawn_once?/0`) are drawn once at a time: of two of a kind, the
+  focused pane's draws, else the first in tree order, and the other
+  panes show a note with *Work on it here*. Lifting that limit is the
+  next step.
+- **Restore** puts back the tree (orientation, ratio and children of
+  each split, leaves as pane indexes), each tab's pane, each pane's
+  selected tab and the focused pane. A layout that does not read, a pane
+  index that is not in it, or a pane whose tabs no longer open falls
+  back: the tab goes to the first pane, the empty pane goes and its
+  split collapses. A copy from the two-pane days (`split`, each tab's
+  `pane`, `pane_selected` and the browser-kept `ratio`, no `layout`)
+  restores as a split of two.
 
 ## Known gaps
 

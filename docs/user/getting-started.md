@@ -253,26 +253,28 @@ pages you visit while the tabs are open.
   keeps the top-left corner where the frame was, so switching between
   tabs of different sizes never moves it; a tall tab grows down to the
   bottom of the window.
-- **Split right** and **Split down** (beside **Minimise**, with two tabs
-  or more) move the tab on screen into a second pane, beside or below
-  the first, so two tabs show at once: a test editor next to the
-  pipeline it answers over, an exchange next to another. Each pane has
-  its own tabs and its own **Close** and **Save**. Drag a tab's title
-  along its row to reorder it, or onto the other pane to move it there;
-  drag the line between the panes to share out the room, and
-  double-click it for half and half. A new tab opens in the pane you
-  last worked in, and **Close**, × and **Escape** act on that pane's
-  tab. A tab is in one pane only: opening it again selects it where it
-  is. When a pane's last tab closes or is dragged away, the other pane
-  takes the whole frame; **Merge panes** puts every tab back in one.
-  Two editors of one kind, two test executions, two traces or two lists
-  of pipeline executions do not show at once: the pane you are not
-  working in says so, and **Work on it here** swaps them.
+- **Split right** and **Split down** (beside **Minimise**, when the
+  pane you are working in has two tabs or more) move the tab on screen
+  into a new pane beside or below that pane, so two tabs show at once: a
+  test editor next to the pipeline it answers over, an exchange next to
+  another. Split again in any pane, across or down, up to four panes, for
+  example two by two. Each pane has its own tabs and its own **Close**
+  and **Save**. Drag a tab's title along its row to reorder it, or onto
+  another pane to move it there; drag a line between panes to share out
+  the room, and double-click it for half and half. A new tab opens in
+  the pane you last worked in, and **Close**, × and **Escape** act on
+  that pane's tab. A tab is in one pane only: opening it again selects
+  it where it is. When a pane's last tab closes or is dragged away, the
+  pane goes and the pane beside it takes its room; **Merge panes** puts
+  every tab back in one. Two editors of one kind, two test executions,
+  two traces or two lists of pipeline executions do not show at once:
+  the panes you are not working in say so, and **Work on it here** swaps
+  them.
 - Links inside a tab to another page (a test's **Edit** link when the
   test belongs to another page's dialog) move the page behind and
   minimise the Workbench.
 - The tabs belong to the browser tab: a reload brings them back, in
-  their panes and with the line between them where you left it,
+  their panes and with the lines between them where you left them,
   **Back** and **Forward** move the page behind, and switching tenant or
   signing out closes them. A link such as `/monitor?trace=<id>` or
   `/tests/<id>/edit` opens its tab and leaves the page at its list.

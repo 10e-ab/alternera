@@ -22,29 +22,35 @@ defmodule ReactiveProxyWeb.WorkbenchLive do
 
   ## State
 
-  `ReactiveProxyWeb.Workbench.Tabs`: the tabs, in one pane or two, each
-  pane's selected key, the focused pane and whether it is minimised. Each
-  pane's selected tab renders its item component (`Tabs.drawn/1`); the
-  others keep their state here. Nothing is in the URL or in the history:
-  the hook mirrors the keys and the panes (`Tabs.to_storage/1`) to
+  `ReactiveProxyWeb.Workbench.Tabs`: the tabs, in up to four panes laid
+  out as a tree of splits, each pane's selected key, the focused pane and
+  whether it is minimised. Each pane's selected tab renders its item
+  component (`Tabs.drawn/1`); the others keep their state here. Nothing is
+  in the URL or in the history: the hook mirrors the keys, the panes and
+  the splits' ratios (`Tabs.to_storage/1`) to
   sessionStorage under the user's id on every change, and hands them back
   on mount, when each tab is read again.
 
-  ## Two panes
+  ## Panes
 
-  Split right or Split down (with two tabs or more) moves the focused
-  pane's selected tab into a second pane, side by side or below. Each pane
-  has its tab strip and its footer; the frame then has no title and no
-  close button of its own, and keeps Minimise, Close all and Merge panes
-  in its top bar. The hook pushes `move_tab` when a tab is dropped (within
-  its strip, or on the other pane) and `focus_pane` when the user presses
-  in the pane without the focus; a new tab opens in the focused pane, and
+  Split right or Split down (the focused pane with two tabs or more, fewer
+  than four panes) moves the focused pane's selected tab into a new pane
+  beside it or below it, so splits nest: right then down gives a column
+  of two beside the first pane, and so on up to four. Each pane has its
+  tab strip and its footer; split, the frame has no title and no close
+  button of its own, and keeps the split buttons, Merge panes, Minimise
+  and Close all in its top bar. Each split is drawn by `layout_node/1`
+  with a divider of its own (`WorkbenchSplit` hook, one per split): a
+  drag moves it in the browser and, when it ends, pushes `resize_split`
+  with the split's path and ratio, which the tree keeps and the reload
+  copy carries. The hook pushes `move_tab` when a tab is dropped (within
+  its strip, or on another pane) and `focus_pane` when the user presses in
+  a pane without the focus; a new tab opens in the focused pane, and
   Escape and the frame's cancel close its selected tab. A pane left with
-  no tab closes the split. The divider is the browser's alone
-  (`WorkbenchSplit` hook). Two tabs of a type whose DOM ids are the same
-  for every tab (`Item.drawn_once?/0`: the editors, the test execution,
-  the trace, Pipeline Executions) are not drawn at once: the unfocused
-  pane says so in their place.
+  no tab goes, and its sibling takes their split's place. Two tabs of a
+  type whose DOM ids are the same for every tab (`Item.drawn_once?/0`:
+  the editors, the test execution, the trace, Pipeline Executions) are not
+  drawn at once: the panes that do not draw theirs say so in their place.
 
   A lone tab's frame is centred; from the second tab on it is pinned
   (`pinned?`, rendered as `reactive_modal`'s `pin` and as `data-pinned` on
@@ -72,7 +78,7 @@ defmodule ReactiveProxyWeb.WorkbenchLive do
   (its `host_tag`), which goes to that tab alone, and an editing session's
   `{:editing, session_key, message}` goes to the tab whose editor is in
   that session (`Item.editing_key/1`). Any other message is offered to the
-  drawn tabs first, the focused pane's before the other's, then to the
+  drawn tabs first, the focused pane's before the others', then to the
   rest. A tab that stops being drawn in its pane (another one selected,
   moved, closed, minimised, cleared) is told (`Item.deactivate/1`), so an
   editor's editing session is left while its draft stays.
@@ -169,6 +175,7 @@ defmodule ReactiveProxyWeb.WorkbenchLive do
       assigns
       |> assign(:selected, Tabs.selected(assigns.tabs))
       |> assign(:split?, Tabs.split?(assigns.tabs))
+      |> assign(:can_split?, Tabs.can_split?(assigns.tabs))
       |> assign(:drawn, Tabs.drawn(assigns.tabs))
 
     ~H"""
@@ -193,7 +200,7 @@ defmodule ReactiveProxyWeb.WorkbenchLive do
         <.icon name="hero-briefcase" class="w-4 h-4 mr-1.5" /> Workbench · {length(@tabs.tabs)}
       </button>
 
-      <%!-- Split in two panes, the frame has no title and no close button of
+      <%!-- Split in panes, the frame has no title and no close button of
            its own: each pane has its tab strip and its footer. --%>
       <.reactive_modal
         :if={@selected && !@tabs.minimised?}
@@ -215,15 +222,17 @@ defmodule ReactiveProxyWeb.WorkbenchLive do
               class="flex min-w-0 flex-1 items-center gap-1.5 text-xs font-medium text-gray-600 dark:text-gray-300"
             >
               <.icon name="hero-briefcase" class="size-4 shrink-0" />
-              <span class="truncate">Workbench · {length(@tabs.tabs)} tabs in two panes</span>
+              <span class="truncate">
+                Workbench · {length(@tabs.tabs)} tabs in {length(@tabs.panes)} panes
+              </span>
             </p>
-            <%= if not @split? and length(@tabs.tabs) > 1 do %>
+            <%= if @can_split? do %>
               <button
                 type="button"
                 id="workbench-split-right"
                 phx-click="split"
                 phx-value-orientation="right"
-                title="Move this tab into a pane on the right"
+                title="Move the focused pane's tab into a pane on its right"
                 class="rp-btn rp-btn-secondary rp-btn-xs shrink-0"
               >
                 <.icon name="hero-view-columns" class="size-3.5 mr-1" /> Split right
@@ -233,7 +242,7 @@ defmodule ReactiveProxyWeb.WorkbenchLive do
                 id="workbench-split-down"
                 phx-click="split"
                 phx-value-orientation="down"
-                title="Move this tab into a pane below"
+                title="Move the focused pane's tab into a pane below it"
                 class="rp-btn rp-btn-secondary rp-btn-xs shrink-0"
               >
                 <.icon name="hero-view-columns" class="size-3.5 mr-1 rotate-90" /> Split down
@@ -270,53 +279,15 @@ defmodule ReactiveProxyWeb.WorkbenchLive do
         </:tab_bar>
         <:body>
           <%= if @split? do %>
-            <%!-- The divider's ratio is the WorkbenchSplit hook's: it sets
-                 `--rp-wb-ratio` on this element and sets it again after
-                 every patch, which drops what the server did not render. --%>
-            <div
-              id="workbench-panes"
-              phx-hook="WorkbenchSplit"
-              data-split={Atom.to_string(@tabs.split)}
-              data-user-id={@current_user.id}
-              class={[
-                "flex min-h-0 min-w-0 flex-1",
-                if(@tabs.split == :down, do: "flex-col", else: "flex-row")
-              ]}
-            >
-              <.pane
-                tabs={@tabs}
-                index={0}
-                drawn={@drawn}
-                current_user={@current_user}
-                timezone={@timezone}
-                return_to={@page_url}
-              />
-              <div
-                id="workbench-divider"
-                role="separator"
-                tabindex="0"
-                aria-orientation={if(@tabs.split == :down, do: "horizontal", else: "vertical")}
-                aria-label="Resize the panes (double-click: half and half)"
-                title="Drag to resize; double-click for half and half"
-                data-workbench-divider
-                class={[
-                  "group relative shrink-0 bg-gray-200 hover:bg-blue-400 focus:bg-blue-500 focus:outline-none dark:bg-gray-700 dark:hover:bg-blue-500",
-                  if(@tabs.split == :down,
-                    do: "h-1.5 w-full cursor-row-resize",
-                    else: "h-full w-1.5 cursor-col-resize"
-                  )
-                ]}
-              >
-              </div>
-              <.pane
-                tabs={@tabs}
-                index={1}
-                drawn={@drawn}
-                current_user={@current_user}
-                timezone={@timezone}
-                return_to={@page_url}
-              />
-            </div>
+            <.layout_node
+              node={@tabs.layout}
+              path={[]}
+              tabs={@tabs}
+              drawn={@drawn}
+              current_user={@current_user}
+              timezone={@timezone}
+              return_to={@page_url}
+            />
           <% else %>
             <.live_component
               module={@selected.type}
@@ -365,8 +336,8 @@ defmodule ReactiveProxyWeb.WorkbenchLive do
   end
 
   # A pane's tabs: one strip per pane, the first pane's is `workbench-tabs`.
-  # Each tab is named by its place across both panes (`workbench-tab-<n>`)
-  # and can be dragged within its strip or onto the other pane's (the
+  # Each tab is named by its place across the panes (`workbench-tab-<n>`)
+  # and can be dragged within its strip or onto another pane's (the
   # Workbench hook pushes `move_tab`).
   attr :tabs, :map, required: true
   attr :pane, :integer, required: true
@@ -426,10 +397,113 @@ defmodule ReactiveProxyWeb.WorkbenchLive do
     """
   end
 
-  # One of two panes: its tab strip, its selected tab's item (or, when the
-  # other pane draws a tab of the same kind, a note in its place) and its
+  # A node of the layout tree (`Tabs`): a pane, or a split of two nodes with
+  # a divider between them. A split's ratio (its first child's share) is
+  # `--rp-wb-ratio` on its element, which the first child's wrapper reads;
+  # the wrapper sets no ratio of its own, so a split nested inside reads
+  # its own. The `WorkbenchSplit` hook on each split moves its divider and
+  # pushes the new ratio with the split's path (`data-workbench-split`, the
+  # children from the root, `""` for the root). The root keeps the ids
+  # `workbench-panes` and `workbench-divider`; a nested split's ids carry
+  # its path (`workbench-panes-1`, `workbench-divider-0-1`).
+  attr :node, :any, required: true
+  attr :path, :list, required: true
+  attr :tabs, :map, required: true
+  attr :drawn, :list, required: true
+  attr :current_user, :any, required: true
+  attr :timezone, :string, required: true
+  attr :return_to, :string, default: nil
+
+  defp layout_node(%{node: index} = assigns) when is_integer(index) do
+    ~H"""
+    <.pane
+      tabs={@tabs}
+      index={@node}
+      drawn={@drawn}
+      current_user={@current_user}
+      timezone={@timezone}
+      return_to={@return_to}
+    />
+    """
+  end
+
+  defp layout_node(%{node: {orientation, ratio, [first, second]}} = assigns) do
+    path = Enum.join(assigns.path, "-")
+
+    assigns =
+      assign(assigns,
+        down?: orientation == :down,
+        orientation: Atom.to_string(orientation),
+        ratio: ratio,
+        first: first,
+        second: second,
+        path_value: path,
+        suffix: if(path == "", do: "", else: "-" <> path)
+      )
+
+    ~H"""
+    <div
+      id={"workbench-panes" <> @suffix}
+      phx-hook="WorkbenchSplit"
+      data-workbench-split={@path_value}
+      data-split={@orientation}
+      data-ratio={@ratio}
+      style={"--rp-wb-ratio: #{@ratio}"}
+      class={[
+        "flex min-h-0 min-w-0 flex-1",
+        if(@down?, do: "flex-col", else: "flex-row")
+      ]}
+    >
+      <div
+        class="flex min-h-0 min-w-0"
+        style="flex: 0 0 calc(var(--rp-wb-ratio, 0.5) * 100% - 3px)"
+      >
+        <.layout_node
+          node={@first}
+          path={@path ++ [0]}
+          tabs={@tabs}
+          drawn={@drawn}
+          current_user={@current_user}
+          timezone={@timezone}
+          return_to={@return_to}
+        />
+      </div>
+      <div
+        id={"workbench-divider" <> @suffix}
+        role="separator"
+        tabindex="0"
+        aria-orientation={if(@down?, do: "horizontal", else: "vertical")}
+        aria-label="Resize the panes (double-click: half and half)"
+        aria-valuemin="15"
+        aria-valuemax="85"
+        aria-valuenow={round(@ratio * 100)}
+        title="Drag to resize; double-click for half and half"
+        data-workbench-divider
+        class={[
+          "group relative shrink-0 bg-gray-200 hover:bg-blue-400 focus:bg-blue-500 focus:outline-none dark:bg-gray-700 dark:hover:bg-blue-500",
+          if(@down?, do: "h-1.5 w-full cursor-row-resize", else: "h-full w-1.5 cursor-col-resize")
+        ]}
+      >
+      </div>
+      <div class="flex min-h-0 min-w-0" style="flex: 1 1 0%">
+        <.layout_node
+          node={@second}
+          path={@path ++ [1]}
+          tabs={@tabs}
+          drawn={@drawn}
+          current_user={@current_user}
+          timezone={@timezone}
+          return_to={@return_to}
+        />
+      </div>
+    </div>
+    """
+  end
+
+  # One of the panes: its tab strip, its selected tab's item (or, when
+  # another pane draws a tab of the same kind, a note in its place) and its
   # footer. The focused pane's strip has a coloured top edge and a white
-  # ground; the other's is grey (`data-focused`, also for the hook).
+  # ground; the others' are grey (`data-focused`, also for the hook).
   attr :tabs, :map, required: true
   attr :index, :integer, required: true
   attr :drawn, :list, required: true
@@ -453,13 +527,7 @@ defmodule ReactiveProxyWeb.WorkbenchLive do
       data-workbench-pane={@index}
       data-focused={to_string(@focused?)}
       aria-label={"Workbench pane #{@index + 1}" <> if(@focused?, do: " (focused)", else: "")}
-      style={
-        if(@index == 0,
-          do: "flex: 0 0 calc(var(--rp-wb-ratio, 0.5) * 100% - 3px)",
-          else: "flex: 1 1 0%"
-        )
-      }
-      class="flex min-h-0 min-w-0 flex-col overflow-hidden"
+      class="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
     >
       <div class={[
         "shrink-0 border-b border-t-2 px-3 py-1.5",
@@ -495,7 +563,7 @@ defmodule ReactiveProxyWeb.WorkbenchLive do
               <.icon name="hero-pause-circle" class="size-8 text-gray-400 dark:text-gray-500" />
               <p class="max-w-sm">
                 <span class="font-medium text-gray-900 dark:text-gray-100">{@tab.title}</span>
-                is not drawn: the other pane shows a tab of the same kind, and only one of them is drawn at a time.
+                is not drawn: another pane shows a tab of the same kind, and only one of them is drawn at a time.
               </p>
               <button
                 type="button"
@@ -625,7 +693,7 @@ defmodule ReactiveProxyWeb.WorkbenchLive do
     do: {:noreply, change(socket, &Tabs.restore/1)}
 
   # Split right or down: the focused pane's selected tab moves into a new
-  # second pane.
+  # pane beside it or below it.
   def handle_event("split", %{"orientation" => orientation}, socket)
       when orientation in ["right", "down"] do
     split = Tabs.parse_split(orientation)
@@ -635,7 +703,22 @@ defmodule ReactiveProxyWeb.WorkbenchLive do
   def handle_event("unsplit", _params, socket),
     do: {:noreply, change(socket, &Tabs.unsplit/1)}
 
-  # A tab dropped by the hook: within its pane (a reorder) or onto the other
+  # A divider let go (the WorkbenchSplit hook): the split at `path` (its
+  # children from the root, `"0-1"`, `""` for the root) keeps `ratio`.
+  def handle_event("resize_split", %{"path" => path, "ratio" => ratio}, socket)
+      when is_binary(path) and is_number(ratio) do
+    case parse_path(path) do
+      {:ok, steps} ->
+        {:noreply,
+         socket |> assign(:tabs, Tabs.resize(socket.assigns.tabs, steps, ratio)) |> persist()}
+
+      :error ->
+        Logger.warning("[Workbench] Ignoring a resize of split #{inspect(path)}: not a path")
+        {:noreply, socket}
+    end
+  end
+
+  # A tab dropped by the hook: within its pane (a reorder) or onto another
   # pane, at `index` among that pane's tabs without it.
   def handle_event("move_tab", %{"key" => key, "pane" => pane, "index" => index}, socket) do
     with {pane, index} when is_integer(pane) and is_integer(index) <-
@@ -763,7 +846,7 @@ defmodule ReactiveProxyWeb.WorkbenchLive do
     |> persist()
   end
 
-  # Each tab drawn before a change (in either pane), when the change stops
+  # Each tab drawn before a change (in any pane), when the change stops
   # drawing it, lets go of what its component held (`Item.deactivate/1`).
   defp deactivate_left(tabs, before) do
     drawn = Tabs.drawn(tabs)
@@ -792,6 +875,17 @@ defmodule ReactiveProxyWeb.WorkbenchLive do
   end
 
   defp to_int(_value), do: nil
+
+  # A split's path as the hook sends it: `""`, `"1"`, `"0-1"`.
+  defp parse_path(""), do: {:ok, []}
+
+  defp parse_path(path) do
+    steps = String.split(path, "-")
+
+    if Enum.all?(steps, &(&1 in ["0", "1"])),
+      do: {:ok, Enum.map(steps, &String.to_integer/1)},
+      else: :error
+  end
 
   # Closes `key`, unless its item asks first: then the tab is selected (and
   # the Workbench shown) with the item's question.
@@ -830,7 +924,8 @@ defmodule ReactiveProxyWeb.WorkbenchLive do
 
   # A message for the items. An editor's names its tab
   # (`{:workbench_item, key, message}`, the editor's `host_tag`) and goes
-  # to that tab alone: two editors can be drawn at once, one in each pane.
+  # to that tab alone: editors of several kinds can be drawn at once, one
+  # in each pane.
   # A message for a tab that is gone (closed, or re-keyed when a new test
   # was saved) is dropped.
   defp route_to_items(socket, {:workbench_item, key, message}) do
@@ -865,7 +960,7 @@ defmodule ReactiveProxyWeb.WorkbenchLive do
   end
 
   # Anything else: the drawn tabs first (the focused pane's, then the other
-  # pane's), then the rest.
+  # panes' in tree order), then the rest.
   defp route_to_items(socket, message) do
     tabs = socket.assigns.tabs
     drawn = Tabs.drawn(tabs)
@@ -1003,7 +1098,7 @@ defmodule ReactiveProxyWeb.WorkbenchLive do
         %{"key" => key, "tenant_id" => ^tenant_id} = item ->
           case load_tab(socket, key, tenant_id) do
             {:ok, tab} ->
-              [{tab, if(item["pane"] == 1, do: 1, else: 0)}]
+              [{tab, stored_pane(item["pane"])}]
 
             {:error, reason} ->
               Logger.warning("[Workbench] Not restoring #{inspect(key)}: #{reason}")
@@ -1025,7 +1120,9 @@ defmodule ReactiveProxyWeb.WorkbenchLive do
         selected: stored["selected"],
         minimised?: stored["minimised"] == true,
         pinned?: stored["pinned"] == true,
+        layout: stored["layout"],
         split: stored["split"],
+        ratio: stored["ratio"],
         focused: stored["focused"],
         pane_selected: stored["pane_selected"]
       })
@@ -1042,6 +1139,10 @@ defmodule ReactiveProxyWeb.WorkbenchLive do
 
     assign(socket, :tabs, state)
   end
+
+  # A stored tab's pane: an index the layout may have, else the first.
+  defp stored_pane(pane) when is_integer(pane) and pane >= 0, do: pane
+  defp stored_pane(_pane), do: 0
 
   # The page's URL, and from it the page's tenant: its `tenant_id`
   # parameter as `LiveUserAuth` resolves it, else the user's own. Read again

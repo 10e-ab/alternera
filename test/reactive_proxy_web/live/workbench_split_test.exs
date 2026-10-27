@@ -1,8 +1,10 @@
 defmodule ReactiveProxyWeb.WorkbenchSplitTest do
   @moduledoc """
-  The Workbench split in two panes (`docs/WORKBENCH_DESIGN.md`,
-  `Workbench.Tabs`): the split buttons, both panes drawing their selected
-  tab, moving a tab within and between panes (the hook's `move_tab`),
+  The Workbench split in panes (`docs/WORKBENCH_DESIGN.md`,
+  `Workbench.Tabs`): the split buttons, every pane drawing its selected
+  tab, splits nested up to four panes with a divider each, moving a tab
+  within and between panes (the hook's `move_tab`), a pane's split
+  collapsing when it empties, the dividers' ratios (`resize_split`),
   merging, Close and Escape in the focused pane, Close all across both
   panes, a reload, and the editors' messages reaching the tab of the editor
   that sent them when a test editor and a pipeline editor are drawn at
@@ -41,6 +43,7 @@ defmodule ReactiveProxyWeb.WorkbenchSplitTest do
     a = create_http_exchange(tenant, %{url: "https://split.example.test/a"})
     b = create_http_exchange(tenant, %{url: "https://split.example.test/b"})
     c = create_http_exchange(tenant, %{url: "https://split.example.test/c"})
+    d = create_http_exchange(tenant, %{url: "https://split.example.test/d"})
 
     {:ok,
      conn: log_in_user(conn, ada),
@@ -48,6 +51,7 @@ defmodule ReactiveProxyWeb.WorkbenchSplitTest do
      a: "exchange:" <> a.id,
      b: "exchange:" <> b.id,
      c: "exchange:" <> c.id,
+     d: "exchange:" <> d.id,
      mock: create_mock(tenant, "One"),
      other_test: create_mock(tenant, "Two"),
      pipeline: create_pipeline(tenant, "Pipe")}
@@ -112,7 +116,7 @@ defmodule ReactiveProxyWeb.WorkbenchSplitTest do
   defp pane_keys(view) do
     document = doc(view)
 
-    for pane <- ["#workbench-tabs", "#workbench-tabs-1"],
+    for pane <- strips(),
         keys =
           document
           |> LazyHTML.query("#{pane} [data-workbench-tab]")
@@ -124,13 +128,16 @@ defmodule ReactiveProxyWeb.WorkbenchSplitTest do
   defp pane_selected(view) do
     document = doc(view)
 
-    for pane <- ["#workbench-tabs", "#workbench-tabs-1"],
+    for pane <- strips(),
         key <-
           document
           |> LazyHTML.query("#{pane} [data-selected='true']")
           |> attrs("data-workbench-tab"),
         do: key
   end
+
+  defp strips,
+    do: ["#workbench-tabs", "#workbench-tabs-1", "#workbench-tabs-2", "#workbench-tabs-3"]
 
   defp attrs(nodes, name), do: LazyHTML.attribute(nodes, name)
 
@@ -220,6 +227,101 @@ defmodule ReactiveProxyWeb.WorkbenchSplitTest do
       refute has_element?(view, "#workbench-panes")
       assert pane_keys(view) == [[ctx.a, ctx.b, ctx.c]]
       assert pane_selected(view) == [ctx.c]
+    end
+  end
+
+  describe "nested splits" do
+    # a b c d in one pane; Split right (d to the right), c dragged after
+    # it, then Split down on the right pane: three panes, the right one a
+    # column of two.
+    setup %{conn: conn} = ctx do
+      view = mount_workbench(conn)
+      for key <- [ctx.a, ctx.b, ctx.c, ctx.d], do: open(view, key)
+      view |> element("#workbench-split-right") |> render_click()
+      render_hook(view, "move_tab", %{"key" => ctx.c, "pane" => 1, "index" => 0})
+      view |> element("#workbench-split-down") |> render_click()
+      %{view: view}
+    end
+
+    test "Split down on the right pane nests a column: three panes, two dividers",
+         %{view: view} = ctx do
+      assert pane_keys(view) == [[ctx.a, ctx.b], [ctx.d], [ctx.c]]
+      assert focused_pane(view) == "2"
+
+      assert has_element?(view, "#workbench-panes[data-split='right'] > div > #workbench-pane-0")
+      assert has_element?(view, "#workbench-panes-1[data-split='down'][data-workbench-split='1']")
+      assert has_element?(view, "#workbench-panes-1 #workbench-pane-1")
+      assert has_element?(view, "#workbench-panes-1 #workbench-pane-2")
+      assert has_element?(view, "#workbench-divider[aria-orientation='vertical']")
+      assert has_element?(view, "#workbench-divider-1[aria-orientation='horizontal']")
+
+      for key <- [ctx.b, ctx.d, ctx.c],
+          do: assert(has_element?(view, "##{item_id(key)}"))
+
+      assert_push_event(view, "workbench:persist", %{
+        layout: %{split: "right", children: [0, %{split: "down", children: [1, 2]}]}
+      })
+    end
+
+    test "a 2x2 grid of four panes hides the split buttons", %{view: view} = ctx do
+      render_hook(view, "focus_pane", %{"pane" => 0})
+      assert has_element?(view, "#workbench-split-down")
+      view |> element("#workbench-split-down") |> render_click()
+
+      assert pane_keys(view) == [[ctx.a], [ctx.b], [ctx.d], [ctx.c]]
+      assert has_element?(view, "#workbench-panes-0[data-split='down']")
+      assert has_element?(view, "#workbench-panes-1[data-split='down']")
+      for n <- 0..3, do: assert(has_element?(view, "#workbench-pane-#{n}"))
+      refute has_element?(view, "#workbench-split-right")
+      refute has_element?(view, "#workbench-split-down")
+      assert has_element?(view, "#workbench-unsplit")
+    end
+
+    test "a tab dragged between panes that are not siblings", %{view: view} = ctx do
+      render_hook(view, "move_tab", %{"key" => ctx.a, "pane" => 2, "index" => 1})
+      assert pane_keys(view) == [[ctx.b], [ctx.d], [ctx.c, ctx.a]]
+      assert focused_pane(view) == "2"
+      assert has_element?(view, "#workbench-pane-2 ##{item_id(ctx.a)}")
+    end
+
+    test "closing a pane's last tab collapses its split", %{view: view} = ctx do
+      view |> element("#workbench-pane-2-close") |> render_click()
+
+      assert pane_keys(view) == [[ctx.a, ctx.b], [ctx.d]]
+      refute has_element?(view, "#workbench-panes-1")
+      refute has_element?(view, "#workbench-pane-2")
+      assert has_element?(view, "#workbench-panes[data-split='right']")
+      assert focused_pane(view) == "1"
+    end
+
+    test "the left pane emptied leaves the column as the whole layout", %{view: view} = ctx do
+      render_hook(view, "move_tab", %{"key" => ctx.a, "pane" => 1, "index" => 0})
+      render_hook(view, "move_tab", %{"key" => ctx.b, "pane" => 1, "index" => 0})
+
+      assert pane_keys(view) == [[ctx.b, ctx.a, ctx.d], [ctx.c]]
+      assert has_element?(view, "#workbench-panes[data-split='down']")
+      refute has_element?(view, "#workbench-panes-1")
+    end
+
+    test "Merge panes joins all three in tree order", %{view: view} = ctx do
+      view |> element("#workbench-unsplit") |> render_click()
+      assert pane_keys(view) == [[ctx.a, ctx.b, ctx.d, ctx.c]]
+      refute has_element?(view, "#workbench-panes")
+    end
+
+    test "a divider let go keeps its ratio; a bad path is ignored", %{view: view} do
+      render_hook(view, "resize_split", %{"path" => "1", "ratio" => 0.3})
+      assert has_element?(view, "#workbench-panes-1[data-ratio='0.3']")
+      assert has_element?(view, "#workbench-divider-1[aria-valuenow='30']")
+      assert has_element?(view, "#workbench-panes[data-ratio='0.5']")
+
+      assert_push_event(view, "workbench:persist", %{
+        layout: %{ratio: 0.5, children: [0, %{ratio: 0.3}]}
+      })
+
+      render_hook(view, "resize_split", %{"path" => "x-1", "ratio" => 0.3})
+      render_hook(view, "resize_split", %{"path" => "0", "ratio" => 0.3})
+      assert has_element?(view, "#workbench-panes[data-ratio='0.5']")
     end
   end
 
@@ -320,6 +422,79 @@ defmodule ReactiveProxyWeb.WorkbenchSplitTest do
       assert pane_keys(view) == [[ctx.a, ctx.b], [ctx.c]]
       assert pane_selected(view) == [ctx.a, ctx.c]
       assert focused_pane(view) == "0"
+    end
+  end
+
+  describe "a reload of nested panes" do
+    test "restores the tree, its ratios, the selections and the focus", %{conn: conn} = ctx do
+      item = fn key, pane -> %{"key" => key, "tenant_id" => ctx.tenant.id, "pane" => pane} end
+
+      stored = %{
+        "items" => [item.(ctx.a, 0), item.(ctx.b, 1), item.(ctx.c, 2), item.(ctx.d, 2)],
+        "selected" => ctx.c,
+        "minimised" => false,
+        "pinned" => true,
+        "layout" => %{
+          "split" => "down",
+          "ratio" => 0.4,
+          "children" => [0, %{"split" => "right", "ratio" => 0.7, "children" => [1, 2]}]
+        },
+        "split" => "down",
+        "focused" => 2,
+        "pane_selected" => [ctx.a, ctx.b, ctx.c]
+      }
+
+      view = mount_workbench(conn, stored)
+
+      assert pane_keys(view) == [[ctx.a], [ctx.b], [ctx.c, ctx.d]]
+      assert pane_selected(view) == [ctx.a, ctx.b, ctx.c]
+      assert focused_pane(view) == "2"
+      assert has_element?(view, "#workbench-panes[data-split='down'][data-ratio='0.4']")
+      assert has_element?(view, "#workbench-panes-1[data-split='right'][data-ratio='0.7']")
+    end
+
+    test "a pane whose tabs no longer open goes, and its split with it", %{conn: conn} = ctx do
+      item = fn key, pane -> %{"key" => key, "tenant_id" => ctx.tenant.id, "pane" => pane} end
+
+      stored = %{
+        "items" => [
+          item.(ctx.a, 0),
+          item.("exchange:" <> Ecto.UUID.generate(), 1),
+          item.(ctx.c, 2)
+        ],
+        "selected" => ctx.a,
+        "layout" => %{
+          "split" => "right",
+          "children" => [0, %{"split" => "down", "children" => [1, 2]}]
+        },
+        "focused" => 1,
+        "pane_selected" => [ctx.a, nil, ctx.c]
+      }
+
+      view = mount_workbench(conn, stored)
+
+      assert pane_keys(view) == [[ctx.a], [ctx.c]]
+      assert has_element?(view, "#workbench-panes[data-split='right']")
+      refute has_element?(view, "#workbench-panes-1")
+    end
+
+    test "the two-pane copy, with its browser-kept ratio, still restores", %{conn: conn} = ctx do
+      item = fn key, pane -> %{"key" => key, "tenant_id" => ctx.tenant.id, "pane" => pane} end
+
+      stored = %{
+        "items" => [item.(ctx.a, 0), item.(ctx.b, 1)],
+        "selected" => ctx.b,
+        "split" => "right",
+        "focused" => 1,
+        "pane_selected" => [ctx.a, ctx.b],
+        "ratio" => 0.35
+      }
+
+      view = mount_workbench(conn, stored)
+
+      assert pane_keys(view) == [[ctx.a], [ctx.b]]
+      assert has_element?(view, "#workbench-panes[data-split='right'][data-ratio='0.35']")
+      assert focused_pane(view) == "1"
     end
   end
 

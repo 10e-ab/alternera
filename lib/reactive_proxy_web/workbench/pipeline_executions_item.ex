@@ -44,7 +44,7 @@ defmodule ReactiveProxyWeb.Workbench.PipelineExecutionsItem do
 
   # Its body (`wb-pipeline-executions-*`: the header, the cascade, the
   # changes) has the same DOM ids for every exchange: one is drawn at a
-  # time, also with two panes.
+  # time, also with several panes.
   @impl ReactiveProxyWeb.Workbench.Item
   def drawn_once?, do: true
 

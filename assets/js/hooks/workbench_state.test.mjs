@@ -12,6 +12,7 @@ const payload = {
   selected: "trace:b",
   minimised: true,
   pinned: true,
+  layout: 0,
   split: null,
   focused: 0,
   pane_selected: ["trace:b"],
@@ -19,7 +20,7 @@ const payload = {
 
 test("a stored copy comes back for the same user", () => {
   const raw = JSON.stringify(S.toStored("u1", payload));
-  assert.deepEqual(S.fromStored(raw, "u1"), payload);
+  assert.deepEqual(S.fromStored(raw, "u1"), { ...payload, ratio: null });
 });
 
 test("another user's copy is ignored", () => {
@@ -105,37 +106,85 @@ test("scroll areas are kept per tab and found again by their path", () => {
   assert.deepEqual(Object.keys(S.forgetClosed(m, ["trace:t1"])), ["trace:t1"]);
 });
 
-test("two panes come back: each tab's pane, the split, the focus and the selections", () => {
+test("nested panes come back: each tab's pane, the layout, the focus and the selections", () => {
+  const layout = {
+    split: "right",
+    ratio: 0.3,
+    children: [0, { split: "down", ratio: 0.5, children: [1, 2] }],
+  };
   const split = {
+    items: [
+      { key: "test:a", tenant_id: "t1", pane: 0 },
+      { key: "pipeline:b", tenant_id: "t1", pane: 1 },
+      { key: "trace:c", tenant_id: "t1", pane: 2 },
+    ],
+    selected: "trace:c",
+    minimised: false,
+    pinned: true,
+    layout,
+    split: "right",
+    focused: 2,
+    pane_selected: ["test:a", "pipeline:b", "trace:c"],
+  };
+  const raw = JSON.stringify(S.toStored("u1", split));
+  assert.deepEqual(S.fromStored(raw, "u1"), { ...split, ratio: null });
+});
+
+test("a copy of the two-pane days keeps its split and its ratio for the server", () => {
+  const older = {
+    user: "u1",
     items: [
       { key: "test:a", tenant_id: "t1", pane: 0 },
       { key: "pipeline:b", tenant_id: "t1", pane: 1 },
     ],
     selected: "pipeline:b",
-    minimised: false,
-    pinned: true,
     split: "down",
     focused: 1,
     pane_selected: ["test:a", "pipeline:b"],
+    ratio: 0.3,
   };
-  const raw = JSON.stringify(S.toStored("u1", split, 0.3));
-  assert.deepEqual(S.fromStored(raw, "u1"), split);
-  assert.equal(S.ratioFromStored(raw, "u1"), 0.3);
-  assert.equal(S.ratioFromStored(raw, "u2"), null);
+  const read = S.fromStored(JSON.stringify(older), "u1");
+  assert.equal(read.layout, null);
+  assert.equal(read.split, "down");
+  assert.equal(read.ratio, 0.3);
+  assert.deepEqual(
+    read.items.map((item) => item.pane),
+    [0, 1],
+  );
 });
 
 test("an unknown split, focus or pane reads as one pane, the first", () => {
   const stored = S.toStored("u1", {
     items: [{ key: "trace:a", tenant_id: "t", pane: 7 }],
     split: "diagonal",
-    focused: 3,
+    focused: 9,
     pane_selected: "trace:a",
   });
   assert.equal(stored.split, null);
   assert.equal(stored.focused, 0);
   assert.deepEqual(stored.pane_selected, []);
   assert.equal(stored.items[0].pane, 0);
-  assert.equal(stored.ratio, null);
+  assert.equal(stored.layout, null);
+});
+
+test("a layout that is no tree of at most four distinct panes reads as none", () => {
+  const node = (a, b, split = "right") => ({ split, ratio: 0.5, children: [a, b] });
+  assert.deepEqual(S.normalizeLayout(2), 2);
+  assert.deepEqual(S.normalizeLayout(node(0, node(1, 2, "down"))), node(0, node(1, 2, "down")));
+  assert.equal(S.normalizeLayout(node(0, 0)), null);
+  assert.equal(S.normalizeLayout(node(0, 4)), null);
+  assert.equal(S.normalizeLayout({ split: "diagonal", children: [0, 1] }), null);
+  assert.equal(S.normalizeLayout({ split: "right", children: [0] }), null);
+  assert.deepEqual(S.normalizeLayout(node(node(node(0, 1), 2), 3)), node(node(node(0, 1), 2), 3));
+  assert.equal(S.normalizeLayout(node(node(node(node(0, 1), 2), 3), 4)), null);
+  assert.equal(S.normalizeLayout(null), null);
+  assert.equal(S.normalizeLayout("0"), null);
+  assert.deepEqual(S.normalizeLayout({ split: "down", ratio: 9, children: [1, 0] }), {
+    split: "down",
+    ratio: S.MAX_RATIO,
+    children: [1, 0],
+  });
+  assert.deepEqual(S.normalizeLayout({ split: "down", children: [1, 0] }).ratio, S.DEFAULT_RATIO);
 });
 
 test("the divider's ratio is kept within its bounds", () => {

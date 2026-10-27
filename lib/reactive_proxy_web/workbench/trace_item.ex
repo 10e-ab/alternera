@@ -57,7 +57,7 @@ defmodule ReactiveProxyWeb.Workbench.TraceItem do
 
   # Its summary (`trace_modal_body/1`: the trace id, its copy button, the
   # count) has the same DOM ids for every trace: one trace is drawn at a
-  # time, also with two panes.
+  # time, also with several panes.
   @impl ReactiveProxyWeb.Workbench.Item
   def drawn_once?, do: true
 

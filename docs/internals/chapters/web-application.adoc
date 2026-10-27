@@ -960,14 +960,24 @@ An item may name a heading longer than its tab label (`Item.heading/1`,
 the exchange's method and URL), which the frame shows as its title and
 the tab as its tooltip.
 
-The tabs sit in one pane or in two (`Tabs`'s `panes`, `split` `:right` or
-`:down`, `focused`), each pane with its own tab strip, selected tab and
-footer. Split right and Split down move the focused pane's selected tab
-into a new second pane; the hook pushes `move_tab` when a tab is dropped
-(HTML drag events, within its strip or onto the other pane) and
-`focus_pane` on a pointer press in the pane without the focus. A new tab
+The tabs sit in up to four panes (`Tabs.max_panes/0`), laid out as a
+tree (`Tabs`'s `layout`): a leaf is a pane's index in `panes`, a node a
+split `{:right | :down, ratio, [first, second]}`, the ratio being its
+first child's share. The panes are numbered in tree order (depth first),
+which is the order of their DOM ids (`workbench-pane-0` to `-3`) and of
+`tabs`; `sync/1` renumbers them after every move. Each pane has its own
+tab strip, selected tab and footer, and one has the focus (`focused`).
+Split right and Split down, shown while the focused pane has two tabs or
+more and there are fewer than four panes, move its selected tab into a
+new pane: the focused pane's leaf becomes a split of the two at 0.5, and
+the new pane takes the focus. The hook pushes `move_tab` when a tab is
+dropped (HTML drag events, within its strip or onto another pane) and
+`focus_pane` on a pointer press in a pane without the focus. A new tab
 opens in the focused pane, Escape and the frame's cancel close that
-pane's selected tab, and a pane left with no tab closes the split.
+pane's selected tab, and a pane left with no tab goes: its sibling takes
+the parent split's place (`prune/3`), and a focus on the gone pane goes
+to the sibling's first pane. Merge panes (`Tabs.unsplit/1`) puts every
+tab in one pane in tree order.
 `Tabs.drawn/1` lists the tabs drawn, each pane's selected one, and only
 those render their LiveComponent, under `Workbench.item_dom_id/1`: two
 tabs' components under one DOM id are taken for one element by the
@@ -979,11 +989,24 @@ start with `test-editing-` where the pipeline editor's start with
 the form's `data-presence-id`), and footer ids go through
 `Workbench.pane_id/2`. An item type whose component still draws fixed ids
 (`Item.drawn_once?/0`: both editors, the test execution, the trace,
-Pipeline Executions) has one tab drawn at a time: with one in each pane,
-the unfocused pane shows a note in its place. The divider is the
-`WorkbenchSplit` hook's: it sets `--rp-wb-ratio` on `#workbench-panes`,
-again after every patch (which drops what the server did not render),
-and the panes' inline flex styles read it.
+Pipeline Executions) has one tab drawn at a time: the focused pane's,
+else the first in tree order, and the other panes show a note in its
+place.
+
+`WorkbenchLive.layout_node/1` renders the tree recursively: a split is
+an element with the `WorkbenchSplit` hook (`#workbench-panes` for the
+root, `#workbench-panes-<path>` below it, the path being the children
+taken from the root, `1` or `0-1`), its first child's wrapper, its
+divider (`#workbench-divider`, `#workbench-divider-<path>`) and its
+second child's wrapper. The server keeps each ratio (`Tabs.resize/3`,
+clamped to 0.15..0.85) and renders it as `--rp-wb-ratio` and
+`data-ratio` on the split's element; the first child's wrapper reads the
+nearest `--rp-wb-ratio`, which is its own split's, since a nested split
+sets its own. While a divider is dragged the hook sets the property
+itself, again after every patch, and pushes `resize_split` {path, ratio}
+when it is let go (a double-click, Home or End push 0.5, an arrow key a
+step of 0.05); once the server has answered, its render carries the
+ratio and the hook lets go of its own.
 
 The editors share their hosting with their pages
 (`Live.Shared.TestEditorHost`, `Live.Shared.PipelineEditorHost`), and
@@ -1020,9 +1043,14 @@ page at its list.
 
 The Workbench is in no URL and no history entry. The hook mirrors the tab
 keys, each with its pane, to sessionStorage (`rp-workbench`, stamped with
-the user id) with the split, the focused pane, each pane's selected key
-and the divider's ratio, and hands them back on mount, so a reload
-restores the tabs and their panes; it also reports
+the user id) with the layout (`Tabs.to_storage/1`: a pane's index, or
+`%{split, ratio, children}`), the root's orientation, the focused pane
+and each pane's selected key, and hands them back on mount, so a reload
+restores the tabs, their panes and the ratios (`Tabs.restored/2`). A
+layout that does not read (not a tree of at most four distinct panes)
+falls back to the older two-pane copy's `split` and `ratio`, else one
+pane; a tab whose pane is not in the layout goes to the first pane, and
+a pane whose tabs no longer open goes with its split. It also reports
 the page's URL after every navigation, which is how the Workbench learns
 the page's tenant (`?tenant_id=`) and clears itself on a change. The
 sign-in page drops the stored copy. A lone viewer's frame is centred; from
@@ -1038,10 +1066,10 @@ capture-phase `scroll` listener on the Workbench records the scrolled
 element's position under the tab it belongs to (the `data-workbench-item`
 root it is in, or that the frame's or a pane's body scrolls), the element
 named by its path of child indexes from that root, or as the body itself
-(the same for the same tab drawn again in either pane, a code editor's own
+(the same for the same tab drawn again in any pane, a code editor's own
 scroller included). When a tab is drawn anew, its element or the body
-holding it not the last render's (another tab selected, a move to the
-other pane, a merge, the panel back after a minimise), it scrolls that
+holding it not the last render's (another tab selected, a move to
+another pane, a merge, the panel back after a minimise), it scrolls that
 tab's areas back, once the patch has landed and again a moment later for
 content that grows after it.
 

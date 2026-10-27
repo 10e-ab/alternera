@@ -28,7 +28,7 @@ defmodule ReactiveProxyWeb.Workbench.Item do
       message goes to that tab alone. A message of an editing session,
       `{:editing, session_key, message}`, goes to the tab whose editor is in
       that session (`editing_key/1`). Any other message is offered to the
-      drawn tabs first (the focused pane's, then the other pane's), then to
+      drawn tabs first (the focused pane's, then the others' in tree order), then to
       the rest in their order; the first that does not answer `:unhandled`
       takes it. It answers the tab's new state and effects for the
       Workbench to apply (`t:effect/0`).

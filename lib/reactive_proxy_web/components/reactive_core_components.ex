@@ -129,14 +129,14 @@ defmodule ReactiveProxyWeb.ReactiveCoreComponents do
     doc:
       "whether the panel draws its own close button (with `on_cancel`); without it " <>
         "Escape and the backdrop still send `on_cancel` and no heading row is drawn " <>
-        "for the button alone (the Workbench split in two panes, whose tabs and " <>
+        "for the button alone (the Workbench split in panes, whose tabs and " <>
         "panes close themselves)"
 
   attr :body_class, :any,
     default: nil,
     doc:
       "the body's classes in place of its own padding and scrolling, for a body " <>
-        "that lays out and scrolls its parts itself (the Workbench's two panes)"
+        "that lays out and scrolls its parts itself (the Workbench's panes)"
 
   slot :tab_bar,
     doc:

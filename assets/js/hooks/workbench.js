@@ -26,14 +26,14 @@
 //     user's id and handed back on mount ("init"). "workbench:clear" drops
 //     them (the account was disabled or signed out everywhere), and the
 //     sign-in page drops them too: a session that ended takes its tabs.
-//   * Two panes. Split, the server draws each pane's tab strip
-//     (`[data-workbench-strip]`) and its selected tab. A tab is dragged
-//     (HTML drag and drop) within its strip to reorder it, or onto the
-//     other pane (its strip or its body) to move it there: the drop is
-//     pushed as "move_tab" {key, pane, index}. A pointer press in a pane
-//     that does not have the focus gives it the focus ("focus_pane"), so a
-//     new tab, Close and Escape act there. The divider between the panes is
-//     the WorkbenchSplit hook's (below).
+//   * Panes. Split, the server draws each pane's tab strip
+//     (`[data-workbench-strip]`) and its selected tab, up to four panes in
+//     nested splits. A tab is dragged (HTML drag and drop) within its strip
+//     to reorder it, or onto another pane (its strip or its body) to move
+//     it there: the drop is pushed as "move_tab" {key, pane, index}. A
+//     pointer press in a pane that does not have the focus gives it the
+//     focus ("focus_pane"), so a new tab, Close and Escape act there. Each
+//     split's divider is its WorkbenchSplit hook's (below).
 //   * The frame's corner. A lone tab's frame is centred; from the second
 //     tab on the server renders it pinned (`data-pinned` here, `pin` on the
 //     modal) until the Workbench is empty. The hook keeps the top the frame
@@ -53,10 +53,6 @@ import { PIN_MEDIA, htmlPin, normalizeTop, resolveTop } from "./modal_pin_state"
 // The mounted hook (one per page at most), and what waited for it.
 let active = null;
 const queued = [];
-
-// The divider's ratio (the first pane's share), kept with the tabs in the
-// stored copy; the server never sees it.
-let ratio = null;
 
 function pushOpen(item) {
   if (active && active.ready) {
@@ -100,29 +96,8 @@ function writeStored(userId, payload) {
   try {
     window.sessionStorage.setItem(
       S.STORAGE_KEY,
-      JSON.stringify(S.toStored(userId, payload, ratio)),
+      JSON.stringify(S.toStored(userId, payload)),
     );
-  } catch (_e) {
-    // Kept until the next reload only.
-  }
-}
-
-function readRatio(userId) {
-  try {
-    return S.ratioFromStored(window.sessionStorage.getItem(S.STORAGE_KEY), userId);
-  } catch (_e) {
-    return null;
-  }
-}
-
-// The divider moved: the stored copy keeps the new ratio beside the tabs.
-function writeRatio(userId, value) {
-  ratio = S.normalizeRatio(value);
-  try {
-    const raw = window.sessionStorage.getItem(S.STORAGE_KEY);
-    const parsed = raw ? JSON.parse(raw) : null;
-    if (!parsed || String(parsed.user) !== String(userId)) return;
-    window.sessionStorage.setItem(S.STORAGE_KEY, JSON.stringify({ ...parsed, ratio }));
   } catch (_e) {
     // Kept until the next reload only.
   }
@@ -212,7 +187,6 @@ const Workbench = {
   mounted() {
     this.userId = this.el.dataset.userId;
     active = this;
-    ratio = readRatio(this.userId);
     // Kept for the tabs `init` brings back. A fresh Workbench is never
     // pinned, so nothing is applied before the server has answered.
     this.pinTop = readPin(this.userId);
@@ -233,7 +207,7 @@ const Workbench = {
     };
     this.el.addEventListener("click", this.onLinkClick);
 
-    // A press in the pane without the focus gives it the focus.
+    // A press in a pane without the focus gives it the focus.
     this.onPanePress = (e) => {
       const pane = e.target instanceof Element && e.target.closest("[data-workbench-pane]");
       if (pane && pane.dataset.focused !== "true" && this.el.contains(pane)) {
@@ -242,7 +216,7 @@ const Workbench = {
     };
     this.el.addEventListener("pointerdown", this.onPanePress, true);
 
-    // Dragging a tab within its strip or onto the other pane.
+    // Dragging a tab within its strip or onto another pane.
     this.dragHandlers = {
       dragstart: (e) => this.onDragStart(e),
       dragover: (e) => this.onDragOver(e),
@@ -315,15 +289,15 @@ const Workbench = {
     this.scrolls = S.rememberScroll(this.scrolls, key, path, el.scrollTop, el.scrollLeft);
   },
 
-  // A tab drawn anew in either pane (another one selected, moved to the
-  // other pane, or the panel back after a minimise) opens where it was
+  // A tab drawn anew in any pane (another one selected, moved to another
+  // pane, or the panel back after a minimise) opens where it was
   // left: its areas are scrolled back, once the patch has landed and again
   // a moment later, for content that grows after it (an editor's preview,
   // a code editor). Closed tabs are forgotten.
   restoreScrolls() {
     // A tab is drawn anew when its element or the area scrolling it is not
     // the one of the last render: a patch can keep the element and move it
-    // to the other pane's body, or into the frame's on a merge.
+    // to another pane's body, or into the frame's on a merge.
     const before = this.drawnEls || new Map();
     const now = new Map(
       drawnItems(this.el).map((item) => [
@@ -475,19 +449,24 @@ const Workbench = {
   },
 };
 
-// WorkbenchSplit: the divider between the Workbench's two panes, on the
-// element that holds them (`#workbench-panes`, there only while split). The
-// first pane's share is `--rp-wb-ratio` on that element, which the panes'
-// own styles read. A patch drops what the server did not render, so the
-// property is set again after each one (`updated`). Dragging the divider
-// (`[data-workbench-divider]`) moves it, arrow keys move it by a step,
-// Home/End and a double-click put it back at half and half; the ratio is
-// kept in the stored copy beside the tabs, so a reload keeps it.
+// WorkbenchSplit: one split of the Workbench's panes and the divider
+// between its two children (`[data-workbench-split]`, one hook per split;
+// splits nest, up to four panes). The split's ratio, its first child's
+// share, is the server's (`Tabs.resize/3`): rendered as `--rp-wb-ratio` on
+// the element, which the first child's wrapper reads, and as `data-ratio`.
+// Dragging the divider (the element's own `[data-workbench-divider]`, not
+// a nested split's) moves it here at once and, when let go, pushes
+// "resize_split" {path, ratio}, the path being the split's children from
+// the root (`data-workbench-split`); the tree keeps it, and so does the
+// reload copy. Arrow keys move it by a step, Home/End and a double-click
+// put it back at half and half, each pushed at once. A patch before the
+// server has the new ratio puts its old one back on the element, so the
+// one kept here is set again after each (`updated`) until it answers.
 const RATIO_STEP = 0.05;
 
 export const WorkbenchSplit = {
   mounted() {
-    this.userId = this.el.dataset.userId;
+    this.dragRatio = null;
     this.apply();
 
     this.onPointerDown = (e) => {
@@ -500,25 +479,26 @@ export const WorkbenchSplit = {
     this.onPointerMove = (e) => {
       if (!this.dragging) return;
       const rect = this.el.getBoundingClientRect();
-      this.set(S.ratioAt(rect, { x: e.clientX, y: e.clientY }, this.el.dataset.split), false);
+      this.dragRatio = S.ratioAt(rect, { x: e.clientX, y: e.clientY }, this.el.dataset.split);
+      this.apply();
     };
     this.onPointerUp = (e) => {
       if (!this.dragging) return;
       this.dragging = false;
       const divider = this.divider();
       if (divider && divider.hasPointerCapture(e.pointerId)) divider.releasePointerCapture(e.pointerId);
-      writeRatio(this.userId, this.current());
+      if (this.dragRatio !== null) this.push(this.dragRatio);
     };
     this.onDoubleClick = (e) => {
-      if (e.target === this.divider()) this.set(S.DEFAULT_RATIO, true);
+      if (e.target === this.divider()) this.set(S.DEFAULT_RATIO);
     };
     this.onKeyDown = (e) => {
       if (e.target !== this.divider()) return;
       const back = this.el.dataset.split === "down" ? "ArrowUp" : "ArrowLeft";
       const forth = this.el.dataset.split === "down" ? "ArrowDown" : "ArrowRight";
-      if (e.key === back) this.set(this.current() - RATIO_STEP, true);
-      else if (e.key === forth) this.set(this.current() + RATIO_STEP, true);
-      else if (e.key === "Home" || e.key === "End") this.set(S.DEFAULT_RATIO, true);
+      if (e.key === back) this.set(this.current() - RATIO_STEP);
+      else if (e.key === forth) this.set(this.current() + RATIO_STEP);
+      else if (e.key === "Home" || e.key === "End") this.set(S.DEFAULT_RATIO);
       else return;
       e.preventDefault();
     };
@@ -548,25 +528,37 @@ export const WorkbenchSplit = {
     return this.el.querySelector(":scope > [data-workbench-divider]");
   },
 
-  current() {
-    return ratio ?? S.DEFAULT_RATIO;
+  serverRatio() {
+    return S.normalizeRatio(Number(this.el.dataset.ratio)) ?? S.DEFAULT_RATIO;
   },
 
-  set(value, store) {
-    ratio = S.normalizeRatio(value);
+  current() {
+    return this.dragRatio ?? this.serverRatio();
+  },
+
+  // A ratio set at once (a key, a double-click): shown and pushed.
+  set(value) {
+    this.dragRatio = S.normalizeRatio(value);
     this.apply();
-    if (store) writeRatio(this.userId, ratio);
+    this.push(this.dragRatio);
+  },
+
+  // Once the server has answered, its render carries the ratio pushed, and
+  // the one kept here gives way to it (unless a new drag has begun).
+  push(value) {
+    const path = this.el.dataset.workbenchSplit || "";
+    this.pushEvent("resize_split", { path, ratio: value }, () => {
+      if (this.dragging) return;
+      this.dragRatio = null;
+      this.apply();
+    });
   },
 
   apply() {
     const value = this.current();
     this.el.style.setProperty("--rp-wb-ratio", String(value));
     const divider = this.divider();
-    if (divider) {
-      divider.setAttribute("aria-valuemin", String(Math.round(S.MIN_RATIO * 100)));
-      divider.setAttribute("aria-valuemax", String(Math.round(S.MAX_RATIO * 100)));
-      divider.setAttribute("aria-valuenow", String(Math.round(value * 100)));
-    }
+    if (divider) divider.setAttribute("aria-valuenow", String(Math.round(value * 100)));
   },
 };
 

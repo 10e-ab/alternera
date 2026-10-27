@@ -623,7 +623,7 @@ const EditingFocus = {
   // The heading's chips of this editor's session: the element the form
   // names (`data-presence-id`, the test editor's "test-editing-presence"),
   // else "editing-presence" (the pipeline editor's). Two editors can be on
-  // one page (the Workbench's two panes), each with its own heading.
+  // one page (the Workbench's panes), each with its own heading.
   presence() {
     return this.el.ownerDocument.getElementById(this.el.dataset.presenceId || "editing-presence");
   },

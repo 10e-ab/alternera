@@ -31,7 +31,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditingPanels do
 
   @id_prefix_doc "what the panel's DOM ids start with: \"editing\", or the test " <>
                    "editor's \"test-editing\", so its panels and the pipeline editor's " <>
-                   "can be on one page (the Workbench's two panes)"
+                   "can be on one page (the Workbench's panes)"
 
   # A value longer than this, or on more than one line, or a map or a
   # list, goes behind *Show diff*.
