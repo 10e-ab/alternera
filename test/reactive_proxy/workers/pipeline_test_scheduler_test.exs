@@ -131,6 +131,12 @@ defmodule ReactiveProxy.Workers.PipelineTestSchedulerTest do
              )
 
     assert {:error, _} = schedule(%{cron_schedule: "* * * * *"}, ctx)
+
+    # Each label pair is exactly [key, value], as every run reads it.
+    assert {:error, _} = schedule(%{labels: [["host"]], cron_schedule: "* * * * *"}, ctx)
+
+    assert {:error, _} =
+             schedule(%{labels: [["host", "a", "b"]], cron_schedule: "* * * * *"}, ctx)
   end
 
   test "a schedule takes no other tenant's pipeline", ctx do

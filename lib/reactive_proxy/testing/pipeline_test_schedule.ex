@@ -115,8 +115,9 @@ defmodule ReactiveProxy.Testing.PipelineTestSchedule do
 
     attribute :labels, {:array, {:array, :string}} do
       public? true
-      # A "(no key)" group's pair holds nil.
-      constraints items: [nil_items?: true]
+      # A "(no key)" group's pair holds nil. Each pair is exactly [key,
+      # value]: `scope/1` reads it so on every run.
+      constraints items: [nil_items?: true, min_length: 2, max_length: 2]
       description "A tree node's grouping pairs, [[key, value], …]; nil for a pipeline's schedule"
     end
 
