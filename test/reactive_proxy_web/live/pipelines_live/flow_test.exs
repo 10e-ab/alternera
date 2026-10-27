@@ -450,6 +450,39 @@ defmodule ReactiveProxyWeb.PipelinesLive.FlowTest do
       assert has_element?(view, "[id='pipeline-flow-node-before/0'] .rp-pill")
     end
 
+    test "a flow linked from another flow's Preview opens on its Preview", %{
+      conn: conn,
+      tenant: tenant,
+      pipeline: pipeline,
+      callee: callee
+    } do
+      exchange = record_run(tenant, pipeline, "POST")
+      {:ok, view, _html} = live(conn, ~p"/pipelines/#{pipeline}/flow?exchange=#{exchange.id}")
+
+      view
+      |> element("#pipeline-flow-mode [phx-value-tab='preview']")
+      |> render_click()
+
+      render_hook(view, "select_node", %{"path" => "after/0"})
+      link = "/pipelines/#{callee.id}/flow?exchange=#{exchange.id}&view=preview"
+      assert has_element?(view, ~s(#pipeline-flow-details a[href="#{link}"]))
+
+      {:ok, view, _html} = live(conn, link)
+
+      assert has_element?(
+               view,
+               ~s(#pipeline-flow-mode [phx-value-tab='preview'][aria-checked="true"])
+             )
+
+      # Without the view, a flow opens on its Configuration.
+      {:ok, view, _html} = live(conn, ~p"/pipelines/#{callee}/flow?exchange=#{exchange.id}")
+
+      assert has_element?(
+               view,
+               ~s(#pipeline-flow-mode [phx-value-tab='configuration'][aria-checked="true"])
+             )
+    end
+
     test "the called pipelines switch draws a callee inside its Call step", %{
       conn: conn,
       tenant: tenant,
@@ -566,6 +599,27 @@ defmodule ReactiveProxyWeb.PipelinesLive.FlowTest do
                view,
                ~s(#{canvas}-preview a[data-workbench-open="exchange:#{second.id}"])
              )
+    end
+
+    test "a link from another flow's Preview opens or switches the tab to its Preview", %{
+      conn: conn,
+      tenant: tenant,
+      pipeline: pipeline
+    } do
+      exchange = record_run(tenant, pipeline)
+      key = "pipeline-flow:#{pipeline.id}"
+      preview = "#" <> Workbench.item_dom_id(key) <> "-flow-mode [phx-value-tab='preview']"
+
+      view = mount_workbench(conn)
+      render_hook(view, "open", %{"item" => "#{key}?exchange=#{exchange.id}&view=preview"})
+      assert has_element?(view, ~s(#{preview}[aria-checked="true"]))
+
+      # The open tab, back on its Configuration, asked for again.
+      view |> element(String.replace(preview, "preview", "configuration")) |> render_click()
+      refute has_element?(view, ~s(#{preview}[aria-checked="true"]))
+
+      render_hook(view, "open", %{"item" => "#{key}?exchange=#{exchange.id}&view=preview"})
+      assert has_element?(view, ~s(#{preview}[aria-checked="true"]))
     end
 
     test "opens as a tab, and keeps a pick and the wrappers across a switch", %{

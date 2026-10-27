@@ -41,7 +41,11 @@ defmodule ReactiveProxyWeb.PipelinesLive.Flow do
           FlowState.observe_draft(pipeline)
         end
 
-        flow = FlowState.build(pipeline, user, exchange: exchange_param(params))
+        flow =
+          FlowState.build(pipeline, user,
+            exchange: exchange_param(params),
+            view: view_param(params)
+          )
 
         {:ok,
          socket
@@ -68,6 +72,10 @@ defmodule ReactiveProxyWeb.PipelinesLive.Flow do
   end
 
   defp exchange_param(_params), do: nil
+
+  # `?view=preview`: linked from another flow's Preview, it opens on its own.
+  defp view_param(%{"view" => "preview"}), do: :preview
+  defp view_param(_params), do: :configuration
 
   defp load(id, user) do
     case Pipeline.get_pipeline(id, actor: user) do

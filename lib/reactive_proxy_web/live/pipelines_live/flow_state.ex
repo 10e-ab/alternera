@@ -156,10 +156,14 @@ defmodule ReactiveProxyWeb.PipelinesLive.FlowState do
 
     # The Preview's exchange, read now: the toolbar's Preview is offered
     # only when there is one. A refresh hands over the one it has.
-    case Keyword.fetch(opts, :preview) do
-      {:ok, preview} -> %{state | preview: preview}
-      :error -> load_preview(state, user)
-    end
+    state =
+      case Keyword.fetch(opts, :preview) do
+        {:ok, preview} -> %{state | preview: preview}
+        :error -> load_preview(state, user)
+      end
+
+    # `view: :preview`: opened from another flow's Preview, on its own.
+    if Keyword.get(opts, :view) == :preview, do: show_preview(state), else: state
   end
 
   # The callees drawn inside the Call steps (`callee_frames/2`) and the
@@ -471,6 +475,14 @@ defmodule ReactiveProxyWeb.PipelinesLive.FlowState do
     do: %{state | opened_exchange_id: id, preview: nil, preview_choice: nil}
 
   @doc """
+  Shows the Preview tab, when there is something to preview (the Preview
+  read as the tab is shown, `ensure_preview/2`, when not read yet).
+  """
+  @spec show_preview(t()) :: t()
+  def show_preview(%{preview: :none} = state), do: state
+  def show_preview(state), do: %{state | details_tab: :preview}
+
+  @doc """
   Shows the details' Configuration or Preview tab (`"preview"`); the
   Preview's exchange and its executions are read the first time.
   """
@@ -533,11 +545,11 @@ defmodule ReactiveProxyWeb.PipelinesLive.FlowState do
     offered = Enum.reject(preview_options(state), &Map.get(&1, :disabled, false))
     chosen = Enum.find(offered, &(&1.kind == state.preview_choice)) || List.first(offered)
 
-    %{
-      state
-      | preview: if(chosen, do: read_exchange(chosen, state, user), else: :none),
-        preview_choice: chosen && chosen.kind
-    }
+    preview = if(chosen, do: read_exchange(chosen, state, user), else: :none)
+    # Nothing to preview: the Preview tab is not offered.
+    details_tab = if(preview == :none, do: :configuration, else: state.details_tab)
+
+    %{state | preview: preview, preview_choice: chosen && chosen.kind, details_tab: details_tab}
   end
 
   defp read_exchange(%{kind: kind, exchange_id: id, at: at}, state, user) do

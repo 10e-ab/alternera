@@ -4901,7 +4901,8 @@ The Upstream or Continue step is not run by a dry run and never fades:
 **Response** shows what came back. A called pipeline drawn inside its
 Call step (**Called pipelines**) shows what the Call ran of it; opened
 on its own, from the Call step's link, which carries the exchange along
-(so does a wrapper's name), it is dry-run as that call runs it, with the
+(so does a wrapper's name) and, from **Preview**, opens on its
+**Preview**, it is dry-run as that call runs it, with the
 inputs the recorded Call step passed it (as the editor's **Run as a
 call**), not as a pipeline of its own. With no exchange at
 all, **Preview** is greyed out and its tooltip says how to get one;
