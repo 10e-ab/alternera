@@ -286,7 +286,9 @@ defmodule ReactiveProxy.Pipelines.TestRun do
   defp decode_query(query) do
     URI.decode_query(query)
   rescue
-    _malformed -> %{}
+    error ->
+      Logger.debug("Pipeline test run: malformed query #{inspect(query)}: #{inspect(error)}")
+      %{}
   end
 
   defp call_targets(pipelines, tenant_id) do
