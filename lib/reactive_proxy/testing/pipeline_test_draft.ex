@@ -182,7 +182,8 @@ defmodule ReactiveProxy.Testing.PipelineTestDraft do
 
     with {:ok, attrs} <- attrs(draft, original),
          :ok <- savable(attrs) do
-      stubs = Enum.map(draft["stubs"] || [], &stub_attrs(&1, original))
+      stubs =
+        Enum.map(draft["stubs"] || [], &{stored_stub(&1, original), stub_attrs(&1, original)})
 
       result =
         case original do
@@ -328,8 +329,10 @@ defmodule ReactiveProxy.Testing.PipelineTestDraft do
   defp blank_seed_row?(row),
     do: String.trim(row["store"] || "") == "" and String.trim(row["key"] || "") == ""
 
+  # A value is JSON, `null` written out included: an empty one is refused
+  # rather than taken as null.
   defp seed_entry(row) do
-    case Jason.decode(row["value"] || "null") do
+    case Jason.decode(row["value"] || "") do
       {:ok, value} ->
         {:ok,
          %{
@@ -419,7 +422,7 @@ defmodule ReactiveProxy.Testing.PipelineTestDraft do
 
   defp create(attrs, owner_id, stubs, opts) do
     attrs
-    |> Map.merge(%{pipeline_id: owner_id, stubs: stubs})
+    |> Map.merge(%{pipeline_id: owner_id, stubs: Enum.map(stubs, &elem(&1, 1))})
     |> PipelineTest.create(Keyword.put(opts, :load, [:stubs]))
   end
 
@@ -435,7 +438,7 @@ defmodule ReactiveProxy.Testing.PipelineTestDraft do
                |> Map.put(:expected_updated_at, original.updated_at),
                opts
              ),
-           :ok <- replace_stubs(updated, test.stubs, stubs, opts),
+           :ok <- sync_stubs(updated, test.stubs, stubs, opts),
            {:ok, loaded} <- Ash.load(updated, :stubs, Keyword.put(opts, :reuse_values?, false)) do
         loaded
       else
@@ -444,9 +447,26 @@ defmodule ReactiveProxy.Testing.PipelineTestDraft do
     end)
   end
 
-  defp replace_stubs(test, old, new, opts) do
-    with :ok <- each_ok(old, &Ash.destroy(&1, opts)) do
-      each_ok(new, &Ash.create(PipelineTestStub, Map.put(&1, :pipeline_test_id, test.id), opts))
+  # A stub the draft keeps is updated in place, and only when it changed:
+  # its id stays, and with it what refers to it (a pending update found by
+  # the staleness check, `TestUpdateCandidate`). A stub the draft dropped
+  # goes, a new one is created.
+  defp sync_stubs(test, old, new, opts) do
+    kept = for {%PipelineTestStub{id: id}, _attrs} <- new, into: MapSet.new(), do: id
+
+    with :ok <- each_ok(Enum.reject(old, &MapSet.member?(kept, &1.id)), &Ash.destroy(&1, opts)) do
+      each_ok(new, fn
+        {nil, attrs} ->
+          Ash.create(PipelineTestStub, Map.put(attrs, :pipeline_test_id, test.id), opts)
+
+        {stored, attrs} ->
+          changed =
+            for {key, value} <- attrs, Map.get(stored, key) != value, into: %{}, do: {key, value}
+
+          if changed == %{},
+            do: :ok,
+            else: stored |> Ash.Changeset.for_update(:edit, changed, opts) |> Ash.update(opts)
+      end)
     end
   end
 

@@ -92,6 +92,15 @@ defmodule ReactiveProxy.Testing.PipelineTestStub do
         message: "the recorded answer was cut off, so it is not the whole answer"
     end
 
+    update :edit do
+      description "The pipeline test editor's change to a stub (spec 067 S12)"
+      accept @fields
+      require_atomic? false
+
+      validate attribute_does_not_equal(:response_is_truncated, true),
+        message: "the recorded answer was cut off, so it is not the whole answer"
+    end
+
     update :record_staleness_state do
       description "Record a staleness check's timestamp and update-available badge (spec 067 S7)"
       accept [:last_staleness_check_at, :update_available]

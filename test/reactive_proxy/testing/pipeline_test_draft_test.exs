@@ -142,6 +142,50 @@ defmodule ReactiveProxy.Testing.PipelineTestDraftTest do
              Ash.get(PipelineTest, saved.id, tenant: ctx.tenant.id, authorize?: false)
   end
 
+  test "a save keeps the stubs it keeps, so what refers to them stays", ctx do
+    {:ok, saved} = save_new(ctx)
+    [upstream, call] = Enum.sort_by(saved.stubs, &(&1.kind != :upstream))
+
+    draft =
+      saved
+      |> PipelineTestDraft.from_test()
+      |> Map.put("name", "renamed")
+      |> Map.update!("stubs", fn [up | calls] -> [%{up | "status_code" => "202"} | calls] end)
+
+    {:ok, draft} = rerun_and_take(draft, ctx, saved)
+
+    assert {:ok, updated} =
+             PipelineTestDraft.save(draft, ctx.pipeline.id, saved, ctx.admin, ctx.tenant.id)
+
+    assert %{id: up_id, status_code: 202} = Enum.find(updated.stubs, &(&1.kind == :upstream))
+    assert up_id == upstream.id
+
+    assert [%{id: call_id, updated_at: call_updated}] =
+             Enum.filter(updated.stubs, &(&1.kind == :call))
+
+    assert call_id == call.id
+    assert call_updated == call.updated_at
+
+    dropped = Map.update!(PipelineTestDraft.from_test(updated), "stubs", &Enum.take(&1, 1))
+
+    assert {:ok, %{stubs: [%{id: ^up_id}]}} =
+             PipelineTestDraft.save(dropped, ctx.pipeline.id, updated, ctx.admin, ctx.tenant.id)
+  end
+
+  test "an empty seed value is refused, not taken as null", ctx do
+    draft =
+      ctx.pipeline
+      |> PipelineTestDraft.new()
+      |> Map.put("store_seed", [%{"store" => "s", "key" => "k", "value" => ""}])
+
+    assert {:error, _message} = PipelineTestDraft.to_test(draft, ctx.pipeline.id)
+
+    draft = Map.put(draft, "store_seed", [%{"store" => "s", "key" => "k", "value" => "null"}])
+
+    assert {:ok, %{store_seed: [%{"value" => nil}]}} =
+             PipelineTestDraft.to_test(draft, ctx.pipeline.id)
+  end
+
   test "a seed value that is not JSON is refused", ctx do
     draft =
       ctx.pipeline
@@ -208,6 +252,10 @@ defmodule ReactiveProxy.Testing.PipelineTestDraftTest do
     read = PipelineTestDraft.from_test(%{test | stubs: []})
     assert read["ignored_headers"] == ["Date"]
     assert read["ignored_paths"] == ["$.requestId"]
+  end
+
+  defp rerun_and_take(draft, ctx, original) do
+    {:ok, take_result(draft, run(draft, ctx.pipeline, ctx.tenant, original))}
   end
 
   defp save_new(ctx) do
