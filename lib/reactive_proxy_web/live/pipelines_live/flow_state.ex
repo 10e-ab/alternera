@@ -872,13 +872,6 @@ defmodule ReactiveProxyWeb.PipelinesLive.FlowState do
       nil -> :none
       session -> Session.observe(session, pid)
     end
-  catch
-    :exit, reason ->
-      Logger.warning(
-        "Pipeline flow: the draft of #{state.pipeline.id} not observed: #{inspect(reason)}"
-      )
-
-      :none
   end
 
   @doc "Stops `observe_draft/2`."
@@ -888,8 +881,6 @@ defmodule ReactiveProxyWeb.PipelinesLive.FlowState do
       nil -> :ok
       session -> Session.unobserve(session, pid)
     end
-  catch
-    :exit, _gone -> :ok
   end
 
   @doc """
