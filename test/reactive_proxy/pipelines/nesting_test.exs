@@ -105,6 +105,19 @@ defmodule ReactiveProxy.Pipelines.NestingTest do
       end
     end
 
+    # `/parts/{id}` under a `/health$` wrapper: only `id` = `health` would
+    # reach it, which no ordinary id is.
+    test "a template no ordinary parameter value takes to the wrapper: never" do
+      endpoint = pipeline("e", 100, [method("GET"), path("template", "/a/v1/parts/{id}")])
+      assert Nesting.classify(health_wrapper(), endpoint) == :never
+
+      prefix = pipeline("errors", 30, [path("starts_with", "/a/v1")])
+      assert Nesting.classify(prefix, endpoint) == :may_match
+
+      other = pipeline("errors", 30, [path("starts_with", "/b/v1")])
+      assert Nesting.classify(other, endpoint) == :never
+    end
+
     test "a catch-all with no path condition inside a wrapper that has one: may match (Q9)" do
       not_found = pipeline("not found", 900, [], respond("nf"))
       assert Nesting.classify(health_wrapper(), not_found) == :may_match

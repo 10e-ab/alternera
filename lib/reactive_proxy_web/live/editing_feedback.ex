@@ -36,6 +36,12 @@ defmodule ReactiveProxyWeb.EditingFeedback do
   The socket keeps `:editing_feedback`: per agent the places its last
   toast named and when, the notes on show, and the change items this
   page's user has seen (`"<item key>@<at>"`).
+
+  Two editors can be on one page (the Workbench's panes, each with its own
+  `EditingFocus` hook, and a hook hears every event its LiveView pushes),
+  so each event to the hook names the editor's form, `scope`, from the
+  socket's `:editing_scope` (`push/3`), and a toast's **Show** looks only
+  inside that form.
   """
 
   require Logger
@@ -167,10 +173,20 @@ defmodule ReactiveProxyWeb.EditingFeedback do
   color, recent, keys, changes}`, `recent` for a change of the last
   `@pulse_ms` (its pill pulses), `changes` each item's `what`, `from` and
   `to`. Marks come from the draft's change items, so a save clears them.
+
+  `id_prefix` is what the chips' DOM ids start with (`"editing"`, the test
+  editor's `"test-editing"`), so two editors' chips can be on one page.
   """
-  @spec collab(map() | nil, [map()] | nil, [map()] | nil, map() | nil, term(), String.t() | nil) ::
-          map()
-  def collab(editing, clients, changes, feedback, target, open) do
+  @spec collab(
+          map() | nil,
+          [map()] | nil,
+          [map()] | nil,
+          map() | nil,
+          term(),
+          String.t() | nil,
+          String.t()
+        ) :: map()
+  def collab(editing, clients, changes, feedback, target, open, id_prefix \\ "editing") do
     clients = clients || []
     seen = Map.get(feedback || %{}, :seen, MapSet.new())
     now = DateTime.utc_now()
@@ -206,7 +222,8 @@ defmodule ReactiveProxyWeb.EditingFeedback do
       clients: clients,
       marks: marks,
       target: target,
-      open: open
+      open: open,
+      id_prefix: id_prefix
     }
   end
 
@@ -266,6 +283,15 @@ defmodule ReactiveProxyWeb.EditingFeedback do
   defp item_label(%{node: "response_headers", field: name}), do: "the response header #{name}"
   defp item_label(%{node: node, field: field}), do: label({node, field}, %{})
 
+  @doc """
+  Pushes `event` to the editor's `EditingFocus` hook with the editor's
+  form's DOM id as `scope` (the socket's `:editing_scope`): the hook of
+  another editor on the page ignores it.
+  """
+  @spec push(Phoenix.LiveView.Socket.t(), String.t(), map()) :: Phoenix.LiveView.Socket.t()
+  def push(socket, event, payload),
+    do: push_event(socket, event, Map.put(payload, :scope, socket.assigns[:editing_scope]))
+
   # ── the flash ───────────────────────────────────────────────────────────
 
   defp flash(socket, _client_id, _name, [], _agent?, _keys), do: socket
@@ -274,7 +300,7 @@ defmodule ReactiveProxyWeb.EditingFeedback do
   # rings it. A step's settings carry the keys that changed, for the hook
   # to find their controls.
   defp flash(socket, client_id, name, places, agent?, keys) do
-    push_event(socket, "editing:flash", %{
+    push(socket, "editing:flash", %{
       targets:
         Enum.map(places, fn
           {node, "settings"} -> %{node: node, field: "settings", keys: Map.get(keys, node, [])}
@@ -332,7 +358,7 @@ defmodule ReactiveProxyWeb.EditingFeedback do
       id: "editing-changed-#{client_id}",
       message: "#{name} #{what}",
       duration: @toast_ms,
-      action: %{label: "Show", selector: selector(unwrap(List.last(places)))}
+      action: %{label: "Show", selector: selector(socket, unwrap(List.last(places)))}
     })
     |> assign(:editing_feedback, %{
       feedback
@@ -363,7 +389,7 @@ defmodule ReactiveProxyWeb.EditingFeedback do
         do:
           Map.put(payload, :action, %{
             label: "Show",
-            selector: selector({client.focus, client.field})
+            selector: selector(socket, {client.focus, client.field})
           }),
         else: payload
 
@@ -430,9 +456,18 @@ defmodule ReactiveProxyWeb.EditingFeedback do
   defp field_name("response_delay_ms"), do: "response delay"
   defp field_name(field), do: String.replace(to_string(field), "_", " ")
 
-  defp selector({node, nil}), do: ~s([data-editing-node="#{escape(node)}"])
+  # A place inside the editor's form (`:editing_scope`): another editor on
+  # the page has nodes of the same names ("meta").
+  defp selector(socket, place) do
+    case socket.assigns[:editing_scope] do
+      nil -> place_selector(place)
+      scope -> "#" <> scope <> " " <> place_selector(place)
+    end
+  end
 
-  defp selector({node, field}),
+  defp place_selector({node, nil}), do: ~s([data-editing-node="#{escape(node)}"])
+
+  defp place_selector({node, field}),
     do: ~s([data-editing-node="#{escape(node)}"][data-editing-field="#{escape(field)}"])
 
   defp escape(text), do: text |> to_string() |> String.replace(~s("), ~s(\\"))

@@ -6,17 +6,21 @@ import * as S from "./workbench_state.js";
 
 const payload = {
   items: [
-    { key: "trace:a", tenant_id: "t1" },
-    { key: "trace:b", tenant_id: "t1" },
+    { key: "trace:a", tenant_id: "t1", pane: 0 },
+    { key: "trace:b", tenant_id: "t1", pane: 0 },
   ],
   selected: "trace:b",
   minimised: true,
   pinned: true,
+  layout: 0,
+  split: null,
+  focused: 0,
+  pane_selected: ["trace:b"],
 };
 
 test("a stored copy comes back for the same user", () => {
   const raw = JSON.stringify(S.toStored("u1", payload));
-  assert.deepEqual(S.fromStored(raw, "u1"), payload);
+  assert.deepEqual(S.fromStored(raw, "u1"), { ...payload, ratio: null });
 });
 
 test("another user's copy is ignored", () => {
@@ -35,7 +39,7 @@ test("malformed items are dropped", () => {
     items: [{ key: "trace:a", tenant_id: 3 }, { key: "" }, null, { tenant_id: "t" }],
     selected: 5,
   });
-  assert.deepEqual(stored.items, [{ key: "trace:a", tenant_id: null }]);
+  assert.deepEqual(stored.items, [{ key: "trace:a", tenant_id: null, pane: 0 }]);
   assert.equal(stored.selected, null);
   assert.equal(stored.minimised, false);
 });
@@ -100,4 +104,113 @@ test("scroll areas are kept per tab and found again by their path", () => {
   m = S.rememberScroll(m, "pipeline:p1", "0.1", 0, 0);
   assert.deepEqual(m["pipeline:p1"], {});
   assert.deepEqual(Object.keys(S.forgetClosed(m, ["trace:t1"])), ["trace:t1"]);
+});
+
+test("nested panes come back: each tab's pane, the layout, the focus and the selections", () => {
+  const layout = {
+    split: "right",
+    ratio: 0.3,
+    children: [0, { split: "down", ratio: 0.5, children: [1, 2] }],
+  };
+  const split = {
+    items: [
+      { key: "test:a", tenant_id: "t1", pane: 0 },
+      { key: "pipeline:b", tenant_id: "t1", pane: 1 },
+      { key: "trace:c", tenant_id: "t1", pane: 2 },
+    ],
+    selected: "trace:c",
+    minimised: false,
+    pinned: true,
+    layout,
+    split: "right",
+    focused: 2,
+    pane_selected: ["test:a", "pipeline:b", "trace:c"],
+  };
+  const raw = JSON.stringify(S.toStored("u1", split));
+  assert.deepEqual(S.fromStored(raw, "u1"), { ...split, ratio: null });
+});
+
+test("a copy of the two-pane days keeps its split and its ratio for the server", () => {
+  const older = {
+    user: "u1",
+    items: [
+      { key: "test:a", tenant_id: "t1", pane: 0 },
+      { key: "pipeline:b", tenant_id: "t1", pane: 1 },
+    ],
+    selected: "pipeline:b",
+    split: "down",
+    focused: 1,
+    pane_selected: ["test:a", "pipeline:b"],
+    ratio: 0.3,
+  };
+  const read = S.fromStored(JSON.stringify(older), "u1");
+  assert.equal(read.layout, null);
+  assert.equal(read.split, "down");
+  assert.equal(read.ratio, 0.3);
+  assert.deepEqual(
+    read.items.map((item) => item.pane),
+    [0, 1],
+  );
+});
+
+test("an unknown split, focus or pane reads as one pane, the first", () => {
+  const stored = S.toStored("u1", {
+    items: [{ key: "trace:a", tenant_id: "t", pane: 7 }],
+    split: "diagonal",
+    focused: 9,
+    pane_selected: "trace:a",
+  });
+  assert.equal(stored.split, null);
+  assert.equal(stored.focused, 0);
+  assert.deepEqual(stored.pane_selected, []);
+  assert.equal(stored.items[0].pane, 0);
+  assert.equal(stored.layout, null);
+});
+
+test("a layout that is no tree of at most four distinct panes reads as none", () => {
+  const node = (a, b, split = "right") => ({ split, ratio: 0.5, children: [a, b] });
+  assert.deepEqual(S.normalizeLayout(2), 2);
+  assert.deepEqual(S.normalizeLayout(node(0, node(1, 2, "down"))), node(0, node(1, 2, "down")));
+  assert.equal(S.normalizeLayout(node(0, 0)), null);
+  assert.equal(S.normalizeLayout(node(0, 4)), null);
+  assert.equal(S.normalizeLayout({ split: "diagonal", children: [0, 1] }), null);
+  assert.equal(S.normalizeLayout({ split: "right", children: [0] }), null);
+  assert.deepEqual(S.normalizeLayout(node(node(node(0, 1), 2), 3)), node(node(node(0, 1), 2), 3));
+  assert.equal(S.normalizeLayout(node(node(node(node(0, 1), 2), 3), 4)), null);
+  assert.equal(S.normalizeLayout(null), null);
+  assert.equal(S.normalizeLayout("0"), null);
+  assert.deepEqual(S.normalizeLayout({ split: "down", ratio: 9, children: [1, 0] }), {
+    split: "down",
+    ratio: S.MAX_RATIO,
+    children: [1, 0],
+  });
+  assert.deepEqual(S.normalizeLayout({ split: "down", children: [1, 0] }).ratio, S.DEFAULT_RATIO);
+});
+
+test("the divider's ratio is kept within its bounds", () => {
+  assert.equal(S.normalizeRatio(0.5), 0.5);
+  assert.equal(S.normalizeRatio(0.01), S.MIN_RATIO);
+  assert.equal(S.normalizeRatio(2), S.MAX_RATIO);
+  assert.equal(S.normalizeRatio("0.4"), null);
+  assert.equal(S.normalizeRatio(NaN), null);
+});
+
+test("the pointer gives the ratio across for right and down for down", () => {
+  const rect = { left: 100, top: 50, width: 1000, height: 400 };
+  assert.equal(S.ratioAt(rect, { x: 400, y: 0 }, "right"), 0.3);
+  assert.equal(S.ratioAt(rect, { x: 0, y: 250 }, "down"), 0.5);
+  assert.equal(S.ratioAt(rect, { x: 1090, y: 0 }, "right"), S.MAX_RATIO);
+});
+
+test("a drop lands between the tabs it falls between, rows wrapping", () => {
+  // Two rows: a b c on the first (y 0-20), d e on the second (y 24-44).
+  const box = (left, top) => ({ left, right: left + 100, top, bottom: top + 20 });
+  const rects = [box(0, 0), box(110, 0), box(220, 0), box(0, 24), box(110, 24)];
+  assert.equal(S.dropIndex(rects, { x: 10, y: 10 }), 0);
+  assert.equal(S.dropIndex(rects, { x: 70, y: 10 }), 1);
+  assert.equal(S.dropIndex(rects, { x: 400, y: 10 }), 3);
+  assert.equal(S.dropIndex(rects, { x: 20, y: 30 }), 3);
+  assert.equal(S.dropIndex(rects, { x: 400, y: 30 }), 5);
+  assert.equal(S.dropIndex(rects, { x: 0, y: 60 }), 5);
+  assert.equal(S.dropIndex([], { x: 0, y: 0 }), 0);
 });

@@ -1,6 +1,7 @@
 // StepsScrollAnchor: keeps the pipeline editor's steps still while someone
 // else changes the draft (PipelinesLive.Editor, a hidden element inside
-// #pipeline-editor).
+// the editor's root, `[data-pipeline-editor]`: its id carries the Workbench
+// pane's prefix outside the first pane).
 //
 // The editor's columns share one scroller (the modal body). When another
 // member of the draft (the assistant, a colleague) adds a step or makes one
@@ -38,7 +39,7 @@ function scrollerOf(el) {
 
 export default {
   mounted() {
-    this.root = this.el.closest("#pipeline-editor") || this.el.parentElement;
+    this.root = this.el.closest("[data-pipeline-editor]") || this.el.parentElement;
     this.scroller = scrollerOf(this.root);
     this.anchor = null;
     this.lastLocal = 0;

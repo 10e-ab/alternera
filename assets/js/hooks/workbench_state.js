@@ -7,12 +7,25 @@
 // under STORAGE_KEY:
 //
 //   {
-//     user:      the id of the user whose tabs these are,
-//     items:     [{key, tenant_id}], in tab order,
-//     selected:  the selected key | null,
-//     minimised: whether the Workbench was minimised,
-//     pinned:    whether its frame was pinned (a second tab had opened)
+//     user:          the id of the user whose tabs these are,
+//     items:         [{key, tenant_id, pane}], in tab order (the panes'
+//                    tree order; pane 0 to MAX_PANES - 1),
+//     selected:      the focused pane's selected key | null,
+//     minimised:     whether the Workbench was minimised,
+//     pinned:        whether its frame was pinned (a second tab had opened),
+//     layout:        the panes' tree: a pane's index, or
+//                    {split: "right" | "down", ratio, children: [two
+//                    layouts]}, ratio being the first child's share (its
+//                    divider) in [MIN_RATIO, MAX_RATIO]; null for none,
+//     split:         the root's orientation, "right" | "down" | null,
+//     focused:       the focused pane's index,
+//     pane_selected: each pane's selected key
 //   }
+//
+// A copy written before the layout was a tree has no `layout` and at most
+// two panes, laid out by `split` alone, with the divider's `ratio` beside
+// them (which the browser alone kept then). `fromStored` hands both on, so
+// the server can still read it (`Tabs.restored/2`).
 //
 // and, under PIN_STORAGE_KEY, where the pinned frame's top edge is, which
 // only the browser knows (the hook measures it): {user, top}.
@@ -34,7 +47,52 @@ export function toStored(userId, payload) {
     selected: (payload && typeof payload.selected === "string" && payload.selected) || null,
     minimised: Boolean(payload && payload.minimised),
     pinned: Boolean(payload && payload.pinned),
+    layout: normalizeLayout(payload && payload.layout),
+    split: normalizeSplit(payload && payload.split),
+    focused: normalizePane(payload && payload.focused),
+    pane_selected: normalizePaneSelected(payload && payload.pane_selected),
   };
+}
+
+// The most panes there can be (`Tabs.max_panes/0`).
+export const MAX_PANES = 4;
+
+function normalizeSplit(split) {
+  return split === "right" || split === "down" ? split : null;
+}
+
+function normalizePane(pane) {
+  return Number.isInteger(pane) && pane >= 0 && pane < MAX_PANES ? pane : 0;
+}
+
+function normalizePaneSelected(keys) {
+  if (!Array.isArray(keys)) return [];
+  return keys
+    .slice(0, MAX_PANES)
+    .map((key) => (typeof key === "string" && key !== "" ? key : null));
+}
+
+// A layout as kept: the same tree with each ratio within bounds (half and
+// half when it is not a number), or null when it is not a tree of at most
+// MAX_PANES distinct panes.
+export function normalizeLayout(layout) {
+  const seen = new Set();
+  const read = (node, depth) => {
+    if (Number.isInteger(node)) {
+      if (node < 0 || node >= MAX_PANES || seen.has(node)) return undefined;
+      seen.add(node);
+      return node;
+    }
+    if (!node || typeof node !== "object" || depth >= MAX_PANES - 1) return undefined;
+    const split = normalizeSplit(node.split);
+    if (!split || !Array.isArray(node.children) || node.children.length !== 2) return undefined;
+    const first = read(node.children[0], depth + 1);
+    const second = read(node.children[1], depth + 1);
+    if (first === undefined || second === undefined) return undefined;
+    return { split, ratio: normalizeRatio(node.ratio) ?? DEFAULT_RATIO, children: [first, second] };
+  };
+  const tree = read(layout, 0);
+  return tree === undefined ? null : tree;
 }
 
 // The pinned frame's top for `userId`, as stored.
@@ -56,8 +114,9 @@ export function pinFromStored(raw, userId) {
 }
 
 // The stored copy for `userId`, from its raw JSON, as the server's `init`
-// takes it ({items, selected, minimised, pinned}); null when there is none, it is
-// unreadable, empty or another user's.
+// takes it ({items, selected, minimised, pinned, layout, split, focused,
+// pane_selected}, and an older copy's `ratio`); null when there is none,
+// it is unreadable, empty or another user's.
 export function fromStored(raw, userId) {
   if (!raw) return null;
   let parsed;
@@ -77,6 +136,11 @@ export function fromStored(raw, userId) {
     selected: typeof parsed.selected === "string" ? parsed.selected : null,
     minimised: parsed.minimised === true,
     pinned: parsed.pinned === true,
+    layout: normalizeLayout(parsed.layout),
+    split: normalizeSplit(parsed.split),
+    focused: normalizePane(parsed.focused),
+    pane_selected: normalizePaneSelected(parsed.pane_selected),
+    ratio: normalizeRatio(parsed.ratio),
   };
 }
 
@@ -87,7 +151,49 @@ function normalizeItems(items) {
     .map((item) => ({
       key: item.key,
       tenant_id: typeof item.tenant_id === "string" ? item.tenant_id : null,
+      pane: normalizePane(item.pane),
     }));
+}
+
+// ---- The panes -----------------------------------------------------------
+
+// A split's first child's share of it, kept between these bounds so
+// neither child is dragged out of sight; half and half by default (and on
+// a double-click on the divider). The server keeps the same bounds
+// (`Tabs.normalize_ratio/1`).
+export const MIN_RATIO = 0.15;
+export const MAX_RATIO = 0.85;
+export const DEFAULT_RATIO = 0.5;
+
+// A ratio as kept: a number within the bounds (clamped), or null when it
+// is not a number.
+export function normalizeRatio(ratio) {
+  if (typeof ratio !== "number" || !Number.isFinite(ratio)) return null;
+  return Math.min(MAX_RATIO, Math.max(MIN_RATIO, Math.round(ratio * 1000) / 1000));
+}
+
+// The ratio a pointer at `point` ({x, y}) gives the divider of a split
+// laid out in `rect` ({left, top, width, height}): across for "right", down
+// for "down".
+export function ratioAt(rect, point, split) {
+  const share =
+    split === "down" ? (point.y - rect.top) / rect.height : (point.x - rect.left) / rect.width;
+  return normalizeRatio(share) ?? DEFAULT_RATIO;
+}
+
+// Where a tab dropped at `point` ({x, y}) goes in a strip: its index among
+// the strip's other tabs, whose boxes are `rects` ({left, right, top,
+// bottom}) in order (the dragged tab left out). The strip wraps, so a tab
+// is before the point when its row is above the point, or when it is on
+// the point's row and its middle is left of it.
+export function dropIndex(rects, point) {
+  let index = 0;
+  rects.forEach((rect, i) => {
+    const rowAbove = point.y >= rect.bottom;
+    const sameRow = point.y >= rect.top && point.y < rect.bottom;
+    if (rowAbove || (sameRow && point.x > (rect.left + rect.right) / 2)) index = i + 1;
+  });
+  return index;
 }
 
 // The item a clicked element asks the Workbench to open: the value of the
@@ -118,11 +224,15 @@ export function followsLiveLink(el) {
 }
 
 // Where each tab's scroll areas were, so a tab drawn again (switched back
-// to, or the Workbench restored) opens where it was left: the frame's body
-// and the areas inside it (an editor's columns, a code editor). An area is
-// named by its path of child indexes from the panel (`scrollPath`), which
-// is the same for the same tab drawn again; `memory` is
-// {tabKey: {path: {top, left}}}.
+// to, moved to another pane, or the Workbench restored) opens where it
+// was left: the area that scrolls the tab (the frame's body, or its pane's)
+// and the areas inside it (an editor's columns, a code editor). The area
+// that scrolls the tab is named CONTAINER_PATH; one inside is named by its
+// path of child indexes from the tab's own root element (`scrollPath`),
+// which is the same for the same tab drawn again in either pane; `memory`
+// is {tabKey: {path: {top, left}}}.
+
+export const CONTAINER_PATH = "^";
 
 // The child indexes from `root` down to `el`, as a string, or null when
 // `el` is not inside `root`.

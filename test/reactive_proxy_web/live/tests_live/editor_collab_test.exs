@@ -160,12 +160,12 @@ defmodule ReactiveProxyWeb.TestsLive.EditorCollabTest do
     settle(ctx)
 
     # Each header shows the others, never the viewer's own chip.
-    assert has_element?(a, "#editing-presence [data-editing-client]", "Bob")
-    refute has_element?(a, "#editing-presence [data-editing-client]", "Ada")
-    assert has_element?(b, "#editing-presence [data-editing-client]", "Ada")
-    refute has_element?(b, "#editing-presence [data-editing-client]", "Bob")
+    assert has_element?(a, "#test-editing-presence [data-editing-client]", "Bob")
+    refute has_element?(a, "#test-editing-presence [data-editing-client]", "Ada")
+    assert has_element?(b, "#test-editing-presence [data-editing-client]", "Ada")
+    refute has_element?(b, "#test-editing-presence [data-editing-client]", "Bob")
 
-    assert has_element?(a, "#editing-presence[aria-label='In this test now']")
+    assert has_element?(a, "#test-editing-presence[aria-label='In this test now']")
 
     type_name(a, "Renamed together")
     settle(ctx)
@@ -179,13 +179,13 @@ defmodule ReactiveProxyWeb.TestsLive.EditorCollabTest do
 
     focus(a, "meta", "name")
     settle(ctx)
-    assert has_element?(b, "#editing-in-meta-name", "Ada")
-    refute has_element?(a, "#editing-in-meta-name")
+    assert has_element?(b, "#test-editing-in-meta-name", "Ada")
+    refute has_element?(a, "#test-editing-in-meta-name")
     refute has_element?(b, "#test-editor-fields[disabled]")
 
     type_name(a, "Typed by Ada")
     settle(ctx)
-    assert has_element?(b, "#editing-in-meta-name [data-editing-typing='true']", "Ada")
+    assert has_element?(b, "#test-editing-in-meta-name [data-editing-typing='true']", "Ada")
 
     # The last change wins.
     type_name(b, "Typed by Bob")
@@ -203,7 +203,7 @@ defmodule ReactiveProxyWeb.TestsLive.EditorCollabTest do
     settle(ctx)
 
     {b_key, ^id} = header_row(b, "content-type")
-    assert has_element?(b, "#response-header-#{b_key} #editing-in-#{id}-header", "Ada")
+    assert has_element?(b, "#response-header-#{b_key} #test-editing-in-#{id}-header", "Ada")
     assert has_element?(b, "#response-header-value-#{b_key}[value='text/plain']")
     assert row(ctx, id)["value"] == "text/plain"
   end
@@ -252,7 +252,7 @@ defmodule ReactiveProxyWeb.TestsLive.EditorCollabTest do
     settle(ctx)
 
     assert [%{"enabled" => false}] = draft(ctx).document["conditions"]
-    assert has_element?(b, "#editing-in-#{eid}-condition", "Ada")
+    assert has_element?(b, "#test-editing-in-#{eid}-condition", "Ada")
     assert has_element?(b, "#condition-0-enabled")
     refute has_element?(b, "#condition-0-enabled[checked]")
   end
@@ -268,11 +268,11 @@ defmodule ReactiveProxyWeb.TestsLive.EditorCollabTest do
 
     for view <- [a, b] do
       html = render(view)
-      assert has_element?(view, "#editing-activity li", "Ada set name")
-      assert has_element?(view, "#editing-activity li", "Bob changed a response header")
-      assert has_element?(view, "#editing-draft-changes li", "Name")
-      assert has_element?(view, "#editing-draft-changes li [data-change-by='Ada']")
-      assert has_element?(view, "#editing-draft-changes li", "Response header")
+      assert has_element?(view, "#test-editing-activity li", "Ada set name")
+      assert has_element?(view, "#test-editing-activity li", "Bob changed a response header")
+      assert has_element?(view, "#test-editing-draft-changes li", "Name")
+      assert has_element?(view, "#test-editing-draft-changes li [data-change-by='Ada']")
+      assert has_element?(view, "#test-editing-draft-changes li", "Response header")
       assert html =~ "content-type"
     end
   end
@@ -285,14 +285,14 @@ defmodule ReactiveProxyWeb.TestsLive.EditorCollabTest do
     settle(ctx)
     assert b |> element("#test_name") |> render() =~ "To be discarded"
 
-    b |> element("#editing-discard") |> render_click()
-    b |> element("#editing-discard-confirm") |> render_click()
+    b |> element("#test-editing-discard") |> render_click()
+    b |> element("#test-editing-discard-confirm") |> render_click()
     settle(ctx)
 
     refute draft(ctx).dirty
     assert a |> element("#test_name") |> render() =~ ctx.mock.name
-    refute has_element?(a, "#editing-draft-note")
-    assert has_element?(a, "#editing-activity li", "Unsaved changes discarded by Bob")
+    refute has_element?(a, "#test-editing-draft-note")
+    assert has_element?(a, "#test-editing-activity li", "Unsaved changes discarded by Bob")
   end
 
   test "a save by one: the other follows the stored test, editor open on both", ctx do
@@ -305,9 +305,9 @@ defmodule ReactiveProxyWeb.TestsLive.EditorCollabTest do
     assert stored(ctx).name == "Saved by Ada"
     assert has_element?(a, "#test-editor-form")
     assert has_element?(b, "#test-editor-form")
-    refute has_element?(b, "#editing-draft-note")
+    refute has_element?(b, "#test-editing-draft-note")
     assert b |> element("#test_name") |> render() =~ "Saved by Ada"
-    assert has_element?(b, "#editing-activity li", "Saved by Ada")
+    assert has_element?(b, "#test-editing-activity li", "Saved by Ada")
   end
 
   test "a masked value the viewer does not touch stays real in the draft and the save", ctx do
@@ -340,7 +340,7 @@ defmodule ReactiveProxyWeb.TestsLive.EditorCollabTest do
     refute render(t) =~ "cust-NEW-secret"
 
     # The changes panel is masked for her too.
-    refute t |> element("#editing-draft-changes") |> render() =~ "cust-NEW-secret"
+    refute t |> element("#test-editing-draft-changes") |> render() =~ "cust-NEW-secret"
 
     t |> form("#test-editor-form") |> render_submit()
     saved = stored(ctx)
@@ -368,16 +368,16 @@ defmodule ReactiveProxyWeb.TestsLive.EditorCollabTest do
     assert has_element?(v, "#test_enabled[disabled]")
     assert has_element?(v, "#test-editor-read-only-note")
     refute has_element?(v, "#test-editor-save")
-    refute has_element?(v, "#editing-watching")
+    refute has_element?(v, "#test-editing-watching")
     assert has_element?(a, "#test-editor-save")
     # Vic watches: the others see it on his chip; his own header leaves him out.
-    assert has_element?(a, "#editing-presence [data-editing-mode='watch']", "Vic")
-    refute has_element?(v, "#editing-presence [data-editing-client]", "Vic")
+    assert has_element?(a, "#test-editing-presence [data-editing-mode='watch']", "Vic")
+    refute has_element?(v, "#test-editing-presence [data-editing-client]", "Vic")
 
     type_name(a, "Watched")
     settle(ctx)
     assert v |> element("#test_name") |> render() =~ "Watched"
-    refute has_element?(v, "#editing-discard")
+    refute has_element?(v, "#test-editing-discard")
 
     # An event pushed by hand changes nothing.
     v
@@ -399,10 +399,10 @@ defmodule ReactiveProxyWeb.TestsLive.EditorCollabTest do
     {b, log} = with_log(fn -> open(ctx.bob, ctx) end)
     assert log =~ "allows one editor"
 
-    assert has_element?(b, "#editing-watching", "Ada")
+    assert has_element?(b, "#test-editing-watching", "Ada")
     assert has_element?(b, "#test-editor-fields[disabled]")
     assert has_element?(b, "#test_enabled[disabled]")
-    refute has_element?(b, "#editing-start-editing")
+    refute has_element?(b, "#test-editing-start-editing")
     refute has_element?(b, "#test-editor-read-only-note")
     refute has_element?(b, "#test-editor-save")
     assert has_element?(a, "#test-editor-save")
@@ -422,10 +422,10 @@ defmodule ReactiveProxyWeb.TestsLive.EditorCollabTest do
     settle(ctx)
     # The first editor's leaving reaches the watcher's view after the call
     # that caused it returns.
-    await_element(b, "#editing-start-editing")
+    await_element(b, "#test-editing-start-editing")
 
-    b |> element("#editing-start-editing") |> render_click()
-    refute has_element?(b, "#editing-watching")
+    b |> element("#test-editing-start-editing") |> render_click()
+    refute has_element?(b, "#test-editing-watching")
     assert has_element?(b, "#test-editor-save")
     refute has_element?(b, "#test-editor-fields[disabled]")
 
@@ -481,7 +481,8 @@ defmodule ReactiveProxyWeb.TestsLive.EditorCollabTest do
         message: "dev-agent changed the status code",
         action: %{
           label: "Show",
-          selector: ~s([data-editing-node="meta"][data-editing-field="status_code"])
+          selector:
+            ~s(#test-editor-form [data-editing-node="meta"][data-editing-field="status_code"])
         }
       })
 
@@ -506,25 +507,25 @@ defmodule ReactiveProxyWeb.TestsLive.EditorCollabTest do
 
       type_name(b, "Named by Bob")
       settle(ctx)
-      await_element(a, "#editing-mark-meta-status_code[data-editing-mark='dev-agent']")
+      await_element(a, "#test-editing-mark-meta-status_code[data-editing-mark='dev-agent']")
 
       # One pill, the agent's, where it changed something: no separate
       # presence chip beside it; a person's change is not marked.
       assert has_element?(
                a,
-               "#editing-mark-meta-status_code[data-editing-mark='dev-agent']",
+               "#test-editing-mark-meta-status_code[data-editing-mark='dev-agent']",
                "changed"
              )
 
-      refute has_element?(a, "#editing-in-meta-status_code")
+      refute has_element?(a, "#test-editing-in-meta-status_code")
       refute has_element?(a, "[data-editing-mark] ~ [data-editing-client]")
-      refute has_element?(a, "#editing-mark-meta-name")
+      refute has_element?(a, "#test-editing-mark-meta-name")
 
-      a |> element("#editing-mark-meta-status_code") |> render_click()
-      assert has_element?(a, "#editing-mark-panel-meta-status_code", "418")
+      a |> element("#test-editing-mark-meta-status_code") |> render_click()
+      assert has_element?(a, "#test-editing-mark-panel-meta-status_code", "418")
 
-      a |> element("#editing-mark-panel-meta-status_code-seen") |> render_click()
-      refute has_element?(a, "#editing-mark-meta-status_code")
+      a |> element("#test-editing-mark-panel-meta-status_code-seen") |> render_click()
+      refute has_element?(a, "#test-editing-mark-meta-status_code")
     end
 
     test "a person's change flashes but raises no toast", ctx do

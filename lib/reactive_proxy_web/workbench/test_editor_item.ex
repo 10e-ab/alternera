@@ -25,7 +25,10 @@ defmodule ReactiveProxyWeb.Workbench.TestEditorItem do
   ## Hosting the editor
 
   The editor's messages to its LiveView process (the Workbench's) come here
-  through `handle_info/3` and `TestEditorHost.message/2`:
+  through `handle_info/3` and `TestEditorHost.message/2`. The editor names
+  this tab in each (its `host_tag`, `{:workbench_item, key, message}`), and
+  its editing session is this tab's (`editing_key/1`), so with several panes
+  drawn the messages reach this tab and no other:
 
     * the editing session it joined is kept in the tab's state and left
       when the tab stops being drawn (`deactivate/1`: another tab selected,
@@ -105,6 +108,14 @@ defmodule ReactiveProxyWeb.Workbench.TestEditorItem do
   # Its sticky heading names it: the frame shows no title of its own.
   @impl ReactiveProxyWeb.Workbench.Item
   def own_heading?, do: true
+
+  # The editing session the editor joins: the test's, or a new test's draft.
+  @impl ReactiveProxyWeb.Workbench.Item
+  def editing_key(%{tenant_id: tenant_id, state: state}),
+    do: Sessions.key(tenant_id, :test, document_id(state))
+
+  defp document_id(%{test: %{id: id}}) when is_binary(id), do: id
+  defp document_id(%{new_document_id: document_id}), do: document_id
 
   @impl ReactiveProxyWeb.Workbench.Item
   def valid_id?("new"), do: true
@@ -231,6 +242,13 @@ defmodule ReactiveProxyWeb.Workbench.TestEditorItem do
 
   def handle_info({:test_editor_stay, _other_key}, _tab, _ctx), do: :unhandled
 
+  # The version history names the test it restored: another editor's is
+  # not this tab's.
+  def handle_info({tag, resource_id}, %{state: state}, _ctx)
+      when tag in [:version_restored, :version_restore_failed] and
+             resource_id != state.test.id,
+      do: :unhandled
+
   def handle_info(message, %{state: state} = tab, ctx) do
     case TestEditorHost.message(message, state.host) do
       :unhandled ->
@@ -319,23 +337,36 @@ defmodule ReactiveProxyWeb.Workbench.TestEditorItem do
   @doc """
   The footer for this tab: Save (unless the editor only reads or watches),
   or the close question while it asks. The frame's Close is beside Save.
+  Its ids, and the form Save submits, are its pane's
+  (`Workbench.pane_id/2`, `Workbench.dom_prefix/1`).
   """
   attr :state, :map, required: true
   attr :target, :string, required: true
+  attr :pane, :integer, required: true
 
   @impl ReactiveProxyWeb.Workbench.Item
   def actions(assigns) do
+    # Called as a function with a plain map (`WorkbenchLive`), not as a
+    # component: no change tracking to keep.
+    assigns =
+      Map.merge(assigns, %{
+        id_prefix: Workbench.pane_id("wb-test-editor", assigns.pane),
+        form_id: Workbench.dom_prefix(assigns.pane) <> "test-editor-form"
+      })
+
     ~H"""
     <TestEditorHost.close_warning
       :if={@state.host.close_warning}
-      id_prefix="wb-test-editor"
+      id_prefix={@id_prefix}
+      form_id={@form_id}
       saved={is_binary(Map.get(@state.test, :id))}
       discard_target={"#test-editor-component-#{editor_id(@state)}"}
       target={@target}
     />
     <TestEditorHost.save_buttons
       :if={not @state.host.close_warning}
-      id_prefix="wb-test-editor"
+      id_prefix={@id_prefix}
+      form_id={@form_id}
       watching={@state.host.watching}
     />
     """
@@ -352,7 +383,8 @@ defmodule ReactiveProxyWeb.Workbench.TestEditorItem do
      |> assign(:key, tab.key)
      |> assign(:state, tab.state)
      |> assign(:current_user, user)
-     |> assign(:tenant_id, tab.tenant_id)}
+     |> assign(:tenant_id, tab.tenant_id)
+     |> assign(:dom_prefix, Workbench.dom_prefix(assigns[:pane] || 0))}
   end
 
   @impl Phoenix.LiveComponent
@@ -361,7 +393,12 @@ defmodule ReactiveProxyWeb.Workbench.TestEditorItem do
 
     ~H"""
     <div id={Workbench.item_dom_id(@key)} data-workbench-item={@key}>
-      <.callout :if={@state.notice} id="wb-test-editor-notice" kind={:warning} class="mb-3">
+      <.callout
+        :if={@state.notice}
+        id={@dom_prefix <> "wb-test-editor-notice"}
+        kind={:warning}
+        class="mb-3"
+      >
         {@state.notice}
       </.callout>
       <.live_component
@@ -371,6 +408,8 @@ defmodule ReactiveProxyWeb.Workbench.TestEditorItem do
         tenant_id={@tenant_id}
         current_user={@current_user}
         new_document_id={@state.new_document_id}
+        host_tag={@key}
+        dom_prefix={@dom_prefix}
       />
     </div>
     """

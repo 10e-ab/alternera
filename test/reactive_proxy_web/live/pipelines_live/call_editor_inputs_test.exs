@@ -12,6 +12,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.CallEditorInputsTest do
   import Phoenix.LiveViewTest
   import ReactiveProxy.TestHelpers
 
+  alias ReactiveProxy.ListFixtures
   alias ReactiveProxy.Pipelines.Flow
   alias ReactiveProxy.Pipelines.Pipeline
 
@@ -145,6 +146,26 @@ defmodule ReactiveProxyWeb.PipelinesLive.CallEditorInputsTest do
              view,
              "label[for='#{@card}-input-skip_package_parts']",
              "skip_package_parts"
+           )
+  end
+
+  test "Edit opens the callee on the exchange this editor previews", %{
+    conn: conn,
+    tenant: tenant
+  } do
+    part = callee(tenant)
+    main = create_pipeline(tenant, "Main", %{})
+    exchange = ListFixtures.create_http_exchange(tenant, %{url: "https://main.example.com/a"})
+
+    {:ok, view, _html} = live(conn, "/pipelines/#{main.id}/edit?exchange=#{exchange.id}")
+    add_step(view, "call")
+    view |> element("##{@card}-pipeline") |> render_change(%{"#{@card}-pipeline" => part.id})
+
+    assert has_element?(
+             view,
+             "##{@card}-pipeline-edit" <>
+               "[href='/pipelines/#{part.id}/edit?exchange=#{exchange.id}']" <>
+               "[data-workbench-open='pipeline:#{part.id}?exchange=#{exchange.id}']"
            )
   end
 

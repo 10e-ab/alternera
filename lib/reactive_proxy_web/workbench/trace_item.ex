@@ -83,6 +83,7 @@ defmodule ReactiveProxyWeb.Workbench.TraceItem do
   """
   attr :state, :map, required: true
   attr :target, :string, required: true
+  attr :pane, :integer, required: true, doc: "the pane it is in (`Workbench.pane_id/2`)"
 
   @impl ReactiveProxyWeb.Workbench.Item
   def actions(assigns) do
@@ -90,7 +91,7 @@ defmodule ReactiveProxyWeb.Workbench.TraceItem do
     <button
       :if={Map.get(@state, :more?, false)}
       type="button"
-      id="workbench-trace-show-all"
+      id={Workbench.pane_id("workbench-trace-show-all", @pane)}
       phx-click="show_trace"
       phx-value-trace={@state.trace_hex}
       phx-target={@target}
@@ -116,6 +117,7 @@ defmodule ReactiveProxyWeb.Workbench.TraceItem do
       |> assign(:tenant_id, tab.tenant_id)
       |> assign(:timezone, assigns[:timezone] || "UTC")
       |> assign(:return_to, assigns[:return_to] || ~p"/monitor")
+      |> assign(:dom_prefix, Workbench.dom_prefix(assigns[:pane] || 0))
 
     {:ok,
      if(first?, do: ExchangeDetails.assign_context(socket, user, tab.tenant_id), else: socket)}
@@ -130,6 +132,7 @@ defmodule ReactiveProxyWeb.Workbench.TraceItem do
         timezone={@timezone}
         target={@myself}
         detail_attrs={ExchangeDetails.detail_attrs(assigns)}
+        dom_prefix={@dom_prefix}
       />
     </div>
     """

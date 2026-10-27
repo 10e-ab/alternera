@@ -958,15 +958,128 @@ handling (`Workbench.ExchangeDetails`: masking lists, peek through
 `MaskingReveal`, the write roles, a body's controls, the create items).
 An item may name a heading longer than its tab label (`Item.heading/1`,
 the exchange's method and URL), which the frame shows as its title and
-the tab as its tooltip. Only the selected tab renders
-its LiveComponent, under `Workbench.item_dom_id/1`: two tabs' components
-under one DOM id are taken for one element by the client, which then keeps
-the first tab's body. The editors share their hosting with their pages
-(`Live.Shared.TestEditorHost`, `Live.Shared.PipelineEditorHost`): the
-messages an editor sends to its LiveView reach `WorkbenchLive`, which
-offers each unknown message to the selected tab and then the others
-(`Item.handle_info/3`). The tab drawn joins its editing session; switching,
-closing or minimising leaves it (`Item.deactivate/1`) and keeps the draft.
+the tab as its tooltip.
+
+The tabs sit in up to four panes (`Tabs.max_panes/0`), laid out as a
+tree (`Tabs`'s `layout`): a leaf is a pane's index in `panes`, a node a
+split `{:right | :down, ratio, [first, second]}`, the ratio being its
+first child's share. The panes are numbered in tree order (depth first),
+which is the order of their DOM ids (`workbench-pane-0` to `-3`) and of
+`tabs`; `sync/1` renumbers them after every move. Each pane has its own
+tab strip, selected tab and footer, and one has the focus (`focused`).
+Split right and Split down, shown while the focused pane has two tabs or
+more and there are fewer than four panes, move its selected tab into a
+new pane: the focused pane's leaf becomes a split of the two at 0.5, and
+the new pane takes the focus. The hook pushes `move_tab` when a tab is
+dropped (HTML drag events, within its strip or onto another pane) and
+`focus_pane` on a pointer press in a pane without the focus. A new tab
+opens in the focused pane, Escape and the frame's cancel close that
+pane's selected tab, and a pane left with no tab goes: its sibling takes
+the parent split's place (`prune/3`), and a focus on the gone pane goes
+to the sibling's first pane. Merge panes (`Tabs.unsplit/1`) puts every
+tab in one pane in tree order.
+`Tabs.drawn/1` lists the tabs drawn, each pane's selected one, and only
+those render their LiveComponent, under `Workbench.item_dom_id/1`: two
+tabs' components under one DOM id are taken for one element by the
+client, which then keeps the first tab's body. Two components on one page
+must not share any DOM id either, so the test editor's collaboration ids
+start with `test-editing-` where the pipeline editor's start with
+`editing-` (the `id_prefix` of `EditingPresence` and `EditingPanels`,
+`EditingFeedback.collab/7`; the `EditingFocus` hook finds its heading by
+the form's `data-presence-id`), and footer ids go through
+`Workbench.pane_id/2` (the editors' as their footer's `id_prefix`, and
+Save names its pane's form).
+
+Every pane draws its selected tab, two of a kind too (two pipeline
+editors, two test editors, two traces), so an item's body scopes its DOM
+ids by pane. `WorkbenchLive` gives each item component its pane
+(`pane`), and the item puts the pane's prefix before every id it draws
+(`Workbench.dom_prefix/1`): nothing in the first pane, which keeps the
+ids the Pipelines and Tests pages, the monitor and Search give the same
+editors and viewers, and `p1-`, `p2-`, `p3-` in the others. The prefix
+travels down as a `dom_prefix` attribute: `PipelinesLive.Editor` and
+`TestsLive.Editor` take it as an assign (default `""`) and hand it to
+every function component that draws ids (`Editor.Sections`,
+`Editor.NodeCard`, whose card base `pipeline-step-<path>` carries it,
+`Editor.Panels`, `Editor.Layout`, `PreviewPanel`, `AssertionBuilder`,
+the `id_prefix` of `ConditionEditor`, `HostPatternField`,
+`EditingPresence` and `EditingPanels`); the viewers put it before their
+existing id prefixes (`trace_modal_body/1`'s `dom_prefix`, the exchange
+details' `dom_id_prefix`, the executions' `id_prefix`). A tab moved to
+another pane is drawn again under that pane's prefix, and its hooks
+mount again.
+
+Hooks find their elements from their own element or by data attribute.
+The pipeline editor's colocated column rules and `StepsScrollAnchor`
+match `[data-pipeline-editor]`, `[data-editor-fields]` and
+`[data-editor-with-preview]` instead of the ids. A hook hears every event
+its LiveView pushes, so the editing session's events to `EditingFocus`
+(`editing:cursor`, `editing:field-value`, `editing:flash`,
+`editing:clients`) carry the editor's form id as `scope`
+(`EditingFeedback.push/3`, from the socket's `:editing_scope`) and the
+hook takes only its own; the ids in `editing:field-value` are prefixed
+(`EditingPostedFields.prefix_ids/2`), and an agent toast's *Show*
+selector looks inside that form. `pipeline_folds` is matched by
+pipeline id, `pipeline_scroll_to_node` by node key (unique in the VM)
+and `lua_editor:set` by the textarea's own prefixed id. A tab is still
+open in one pane only.
+
+`WorkbenchLive.layout_node/1` renders the tree recursively: a split is
+an element with the `WorkbenchSplit` hook (`#workbench-panes` for the
+root, `#workbench-panes-<path>` below it, the path being the children
+taken from the root, `1` or `0-1`), its first child's wrapper, its
+divider (`#workbench-divider`, `#workbench-divider-<path>`) and its
+second child's wrapper. The server keeps each ratio (`Tabs.resize/3`,
+clamped to 0.15..0.85) and renders it as `--rp-wb-ratio` and
+`data-ratio` on the split's element; the first child's wrapper reads the
+nearest `--rp-wb-ratio`, which is its own split's, since a nested split
+sets its own. While a divider is dragged the hook sets the property
+itself, again after every patch, and pushes `resize_split` {path, ratio}
+when it is let go (a double-click, Home or End push 0.5, an arrow key a
+step of 0.05); once the server has answered, its render carries the
+ratio and the hook lets go of its own.
+
+The editors share their hosting with their pages
+(`Live.Shared.TestEditorHost`, `Live.Shared.PipelineEditorHost`), and
+their messages reach `WorkbenchLive` (`Item.handle_info/3`). Two editors
+can run at once, so the messages say whose they are: given a `host_tag`
+(its tab's key) by its item, an editor sends
+`{:workbench_item, tab_key, message}` (`notify_host/2`), which goes to that
+tab alone, and an editing session's `{:editing, session_key, message}`
+goes to the tab whose editor is in that session (`Item.editing_key/1`).
+A version history names the record it restored, which each editor item
+checks. Any other message is offered to the drawn tabs (the focused
+pane's first) and then the rest. On a page an editor has no `host_tag`
+and sends as before. A tab drawn joins its editing session; switching,
+moving it out of sight, closing or minimising leaves it
+(`Item.deactivate/1`) and keeps the draft.
+
+[[workbench-called-drafts]]
+A preview runs the unsaved drafts of the pipelines it calls, and of the
+pipelines it runs on the way out, that are drawn beside it. A drawn
+pipeline editor with a `host_tag` sends `{:pipeline_editor_draft, draft,
+outer_ids}` whenever either changes (`tell_draft/1`, after each
+`refresh_preview/1` and from `put_dirty/2`, compared with `draft_told`):
+`%{name, pipeline}` with `preview_pipeline/2`, nil while nothing is
+unsaved or for a pipeline not stored yet, and the ids of
+`PreviewInputs`' `outer`.
+`Workbench.PipelineEditorItem` keeps it in the tab's state (`draft`,
+cleared by `deactivate/1`, so a tab not drawn gives none) and returns the
+effect `:called_drafts`, on which, and on every `change/2`, `WorkbenchLive`
+restarts a timer (`@called_drafts_ms`, 500 ms). When
+`:workbench_called_drafts` arrives, `PipelineEditorItem.sync_called_drafts/2`
+gives every pipeline tab the drafts of the drawn tabs of its tenant that
+are among its `outer_ids` (role `:wrapper`) or that
+`Pipelines.CalledDrafts.reachable/3` finds from its pipeline (its draft,
+else the saved one) and from those wrappers (role `:call`): call targets by id or name
+(`Callers.call_targets/1`, Call steps and literal `pipeline.call`s),
+followed through drafts and the saved pipelines `CallTargets.pipelines/1`
+reads from the engine's cache, at any depth, never its own. The tab's
+`called_drafts` reach its editor as an attribute, so only an editor whose
+set changed gets an update and runs its preview again, passing them as
+`Preview.run/3`'s `:called_drafts`; the panel names them by role
+(`pipeline-preview-called-drafts`, `pipeline-preview-wrapper-drafts`). On the Pipelines page the editor has
+no `host_tag`, sends nothing and is given none.
 Closing an editor with unsaved changes asks first (`Item.request_close/1`).
 The exchange viewer's Replay opens `Components.ReplayModal`, which
 `WorkbenchLive` renders after its frame while `@replay` holds the tab's
@@ -987,8 +1100,15 @@ Workbench mounts. The viewer parameters (`trace`, `execution_id`,
 page at its list.
 
 The Workbench is in no URL and no history entry. The hook mirrors the tab
-keys to sessionStorage (`rp-workbench`, stamped with the user id) and
-hands them back on mount, so a reload restores the tabs; it also reports
+keys, each with its pane, to sessionStorage (`rp-workbench`, stamped with
+the user id) with the layout (`Tabs.to_storage/1`: a pane's index, or
+`%{split, ratio, children}`), the root's orientation, the focused pane
+and each pane's selected key, and hands them back on mount, so a reload
+restores the tabs, their panes and the ratios (`Tabs.restored/2`). A
+layout that does not read (not a tree of at most four distinct panes)
+falls back to the older two-pane copy's `split` and `ratio`, else one
+pane; a tab whose pane is not in the layout goes to the first pane, and
+a pane whose tabs no longer open goes with its split. It also reports
 the page's URL after every navigation, which is how the Workbench learns
 the page's tenant (`?tenant_id=`) and clears itself on a change. The
 sign-in page drops the stored copy. A lone viewer's frame is centred; from
@@ -998,14 +1118,18 @@ that top to `--rp-modal-pin-top` on `<html>`, which no patch touches, and
 `app.css` moves the panel from it. The page-owned modal stack does the
 same with `--rp-modal-stack-top`.
 
-Only the selected tab renders, so a tab drawn again is built anew and its
+Only the drawn tabs render, so a tab drawn again is built anew and its
 scroll areas start at the top. The hook keeps each tab's areas instead: a
 capture-phase `scroll` listener on the Workbench records the scrolled
-element's position under the tab on screen, the element named by its path of
-child indexes from the panel (the same for the same tab drawn again, a code
-editor's own scroller included), and when another tab is drawn, or the panel
-comes back after a minimise, it scrolls that tab's areas back, once the
-patch has landed and again a moment later for content that grows after it.
+element's position under the tab it belongs to (the `data-workbench-item`
+root it is in, or that the frame's or a pane's body scrolls), the element
+named by its path of child indexes from that root, or as the body itself
+(the same for the same tab drawn again in any pane, a code editor's own
+scroller included). When a tab is drawn anew, its element or the body
+holding it not the last render's (another tab selected, a move to
+another pane, a merge, the panel back after a minimise), it scrolls that
+tab's areas back, once the patch has landed and again a moment later for
+content that grows after it.
 
 === The Search page's per-type cache
 

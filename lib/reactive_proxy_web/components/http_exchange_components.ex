@@ -4088,10 +4088,14 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
     default: %{},
     doc: "Attrs for `http_exchange_details/1` of an open member, as the table passes them"
 
+  attr :dom_prefix, :string,
+    default: "",
+    doc: "Put before every DOM id here (`Workbench.dom_prefix/1`: a trace in another pane)"
+
   def trace_modal_body(%{modal: %{status: :error}} = assigns) do
     ~H"""
-    <.trace_modal_heading modal={@modal} span={nil} timezone={@timezone} />
-    <p id="trace-modal-error" class="mt-4 text-sm text-red-600 dark:text-red-400">
+    <.trace_modal_heading modal={@modal} span={nil} timezone={@timezone} dom_prefix={@dom_prefix} />
+    <p id={@dom_prefix <> "trace-modal-error"} class="mt-4 text-sm text-red-600 dark:text-red-400">
       Could not read the exchanges of this trace.
     </p>
     """
@@ -4108,18 +4112,18 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
       |> assign(:trace_collapsed_groups, @trace_collapsed_groups)
 
     ~H"""
-    <.trace_modal_heading modal={@modal} span={@span} timezone={@timezone} />
-    <ul id="trace-modal-members" class="mt-4 space-y-1 text-xs">
+    <.trace_modal_heading modal={@modal} span={@span} timezone={@timezone} dom_prefix={@dom_prefix} />
+    <ul id={@dom_prefix <> "trace-modal-members"} class="mt-4 space-y-1 text-xs">
       <li
         :for={{node, depth} <- @rows}
-        id={"trace-modal-member-#{node.exchange.id}"}
+        id={"#{@dom_prefix}trace-modal-member-#{node.exchange.id}"}
         data-depth={depth}
         data-current={node.exchange.id == @modal.opened_from}
         data-expanded={trace_member_open?(@modal, node.exchange.id)}
       >
         <p
           :if={node.orphan?}
-          id={"trace-modal-orphan-#{node.exchange.id}"}
+          id={"#{@dom_prefix}trace-modal-orphan-#{node.exchange.id}"}
           class="italic text-gray-400 dark:text-gray-500"
           style={trace_indent(depth)}
         >
@@ -4128,12 +4132,12 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
         <div class="flex items-center gap-3">
           <button
             type="button"
-            id={"trace-modal-toggle-#{node.exchange.id}"}
+            id={"#{@dom_prefix}trace-modal-toggle-#{node.exchange.id}"}
             phx-click="toggle_trace_member"
             phx-value-id={node.exchange.id}
             phx-target={@target}
             aria-expanded={to_string(trace_member_open?(@modal, node.exchange.id))}
-            aria-controls={"trace-modal-detail-#{node.exchange.id}"}
+            aria-controls={"#{@dom_prefix}trace-modal-detail-#{node.exchange.id}"}
             title={
               if(trace_member_open?(@modal, node.exchange.id),
                 do: "Hide this exchange's details",
@@ -4176,7 +4180,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
           </button>
           <div class="relative h-2.5 w-1/3 shrink-0 rounded-sm bg-gray-100 dark:bg-gray-700/60">
             <div
-              id={"trace-modal-bar-#{node.exchange.id}"}
+              id={"#{@dom_prefix}trace-modal-bar-#{node.exchange.id}"}
               class={[
                 "absolute inset-y-0 rounded-sm",
                 if(node.exchange.id == @modal.opened_from,
@@ -4191,7 +4195,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
             <button
               :if={node.exchange.id != @modal.opened_from}
               type="button"
-              id={"trace-modal-open-#{node.exchange.id}"}
+              id={"#{@dom_prefix}trace-modal-open-#{node.exchange.id}"}
               title={"Open exchange #{node.exchange.id}"}
               phx-click="show_parent_exchange"
               phx-value-id={node.exchange.id}
@@ -4205,7 +4209,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
         <%!-- Under its line and across the modal's width. --%>
         <div
           :if={trace_member_open?(@modal, node.exchange.id)}
-          id={"trace-modal-detail-#{node.exchange.id}"}
+          id={"#{@dom_prefix}trace-modal-detail-#{node.exchange.id}"}
           class="mt-2 mb-4 rounded border border-gray-200 dark:border-gray-700 p-3 text-sm"
         >
           <%= case Map.get(@modal.details, node.exchange.id) do %>
@@ -4214,7 +4218,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
                 exchange={exchange}
                 timezone={@timezone}
                 target={@target}
-                dom_id_prefix="trace-modal-"
+                dom_id_prefix={@dom_prefix <> "trace-modal-"}
                 collapsed_groups={@trace_collapsed_groups}
                 show_filter_buttons={false}
                 call_links={false}
@@ -4223,7 +4227,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
               />
             <% _failed -> %>
               <p
-                id={"trace-modal-detail-error-#{node.exchange.id}"}
+                id={"#{@dom_prefix}trace-modal-detail-error-#{node.exchange.id}"}
                 class="text-xs text-red-600 dark:text-red-400"
               >
                 Could not read this exchange.
@@ -4234,7 +4238,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
     </ul>
     <p
       :if={@modal.more?}
-      id="trace-modal-more"
+      id={@dom_prefix <> "trace-modal-more"}
       class="mt-4 text-xs text-gray-500 dark:text-gray-400"
     >
       Showing the first {@modal.shown} of {@modal.count}
@@ -4245,23 +4249,31 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
   attr :modal, :map, required: true
   attr :span, :any, required: true, doc: "the trace's extent, nil when unknown"
   attr :timezone, :string, required: true
+  attr :dom_prefix, :string, default: ""
 
   defp trace_modal_heading(assigns) do
     ~H"""
     <div class="flex flex-wrap items-center gap-2 text-xs">
-      <code id="trace-modal-trace-id" class="font-mono text-gray-700 dark:text-gray-300 break-all">
+      <code
+        id={@dom_prefix <> "trace-modal-trace-id"}
+        class="font-mono text-gray-700 dark:text-gray-300 break-all"
+      >
         {@modal.trace_hex}
       </code>
       <.copy_button
-        id="trace-modal-copy"
+        id={@dom_prefix <> "trace-modal-copy"}
         text={@modal.trace_hex}
         title="Copy the trace id to clipboard"
       />
-      <span id="trace-modal-count" class="text-gray-500 dark:text-gray-400">
+      <span id={@dom_prefix <> "trace-modal-count"} class="text-gray-500 dark:text-gray-400">
         {@modal.count} {if @modal.count == 1, do: "exchange", else: "exchanges"}
       </span>
     </div>
-    <p :if={@span} id="trace-modal-span" class="mt-1 text-xs text-gray-500 dark:text-gray-400">
+    <p
+      :if={@span}
+      id={@dom_prefix <> "trace-modal-span"}
+      class="mt-1 text-xs text-gray-500 dark:text-gray-400"
+    >
       <span>{datetime_cell_text(@span.from, @timezone)}</span>
       – <span>{datetime_cell_text(@span.to, @timezone)}</span>
       <span>({format_duration(@span.us)})</span>

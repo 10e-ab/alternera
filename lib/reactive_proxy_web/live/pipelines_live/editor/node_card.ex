@@ -44,6 +44,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.NodeCard do
   attr :last?, :boolean, required: true
   attr :section, :string, required: true
   attr :ctx, :map, required: true
+  attr :dom_prefix, :string, default: "", doc: "put before every DOM id here"
 
   def node_card(assigns) do
     %{node: node, ctx: ctx} = assigns
@@ -56,7 +57,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.NodeCard do
     assigns =
       assigns
       |> assign(:path, info.path)
-      |> assign(:dom, "pipeline-step-" <> EditorTree.dom(info.path))
+      |> assign(:dom, assigns.dom_prefix <> "pipeline-step-" <> EditorTree.dom(info.path))
       |> assign(:effective_id, info.id)
       |> assign(:error?, error?)
       |> assign(:collapsed?, Map.get(node, :collapsed, false) and not error?)
@@ -259,6 +260,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.NodeCard do
         step_id={@effective_id}
         run={@ctx.run}
         myself={@ctx.myself}
+        dom_prefix={@dom_prefix}
       />
 
       <%!-- What an agent changed in this step, opened from its heading's
@@ -311,6 +313,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.NodeCard do
               section={@section}
               ctx={@ctx}
               effective_id={@effective_id}
+              dom_prefix={@dom_prefix}
             />
           <% :choice -> %>
             <StepBodies.choice_body
@@ -319,11 +322,26 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.NodeCard do
               path={@path}
               section={@section}
               ctx={@ctx}
+              dom_prefix={@dom_prefix}
             />
           <% :try -> %>
-            <StepBodies.try_body node={@node} dom={@dom} path={@path} section={@section} ctx={@ctx} />
+            <StepBodies.try_body
+              node={@node}
+              dom={@dom}
+              path={@path}
+              section={@section}
+              ctx={@ctx}
+              dom_prefix={@dom_prefix}
+            />
           <% :cache -> %>
-            <StepBodies.cache_body node={@node} dom={@dom} path={@path} section={@section} ctx={@ctx} />
+            <StepBodies.cache_body
+              node={@node}
+              dom={@dom}
+              path={@path}
+              section={@section}
+              ctx={@ctx}
+              dom_prefix={@dom_prefix}
+            />
         <% end %>
       </div>
     </div>
@@ -344,6 +362,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.NodeCard do
   attr :myself, :any, required: true
   attr :title, :string, default: "Upstream"
   attr :kind, :atom, default: :upstream
+  attr :dom_prefix, :string, default: "", doc: "put before every DOM id here"
 
   def upstream_node(assigns) do
     %{run: run} = assigns
@@ -367,8 +386,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.NodeCard do
 
     ~H"""
     <PreviewPanel.upstream_node
-      id="pipeline-upstream-node"
-      prefix="pipeline-upstream"
+      id={@dom_prefix <> "pipeline-upstream-node"}
+      prefix={@dom_prefix <> "pipeline-upstream"}
       title={@title}
       kind={@kind}
       upstream={@upstream}
@@ -386,7 +405,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.NodeCard do
       }>
         <button
           type="button"
-          id="pipeline-upstream-call"
+          id={@dom_prefix <> "pipeline-upstream-call"}
           phx-click="run_step"
           phx-value-step-id={PreviewUpstream.key()}
           phx-target={@myself}
@@ -425,7 +444,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.NodeCard do
         <button
           :if={@called?}
           type="button"
-          id="pipeline-upstream-forget"
+          id={@dom_prefix <> "pipeline-upstream-forget"}
           phx-click="forget_step_output"
           phx-value-step-id={PreviewUpstream.key()}
           phx-target={@myself}
@@ -438,7 +457,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.NodeCard do
       <:cut_action :if={@kind == :upstream and not @run.read_only and @callable? and @run.can_call}>
         <button
           type="button"
-          id="pipeline-upstream-cut-call"
+          id={@dom_prefix <> "pipeline-upstream-cut-call"}
           phx-click="run_step"
           phx-value-step-id={PreviewUpstream.key()}
           phx-target={@myself}
@@ -462,7 +481,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.NodeCard do
       </:cut_action>
       <p
         :if={@error}
-        id="pipeline-upstream-call-error"
+        id={@dom_prefix <> "pipeline-upstream-call-error"}
         role="alert"
         class="mt-1 ml-6 text-xs text-red-700 dark:text-red-400 break-words"
       >
@@ -486,6 +505,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.NodeCard do
   attr :step_id, :string, required: true
   attr :run, :map, required: true
   attr :myself, :any, required: true
+  attr :dom_prefix, :string, default: "", doc: "put before every DOM id here"
 
   defp step_run(assigns) do
     %{run: run, step_id: step_id} = assigns
@@ -505,18 +525,18 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.NodeCard do
 
     ~H"""
     <div
-      id={"pipeline-step-run-row-#{@step_id}"}
+      id={"#{@dom_prefix}pipeline-step-run-row-#{@step_id}"}
       class="mb-2 space-y-1 rounded border border-gray-200 bg-gray-50 px-2 py-1.5 text-xs dark:border-gray-700 dark:bg-gray-900/40"
     >
       <div class="flex flex-wrap items-center gap-2">
         <PipelineExecutionComponents.output_state_badge
-          id={"pipeline-step-state-#{@step_id}"}
+          id={"#{@dom_prefix}pipeline-step-state-#{@step_id}"}
           saved={@saved}
         />
         <button
           :if={not @run.read_only}
           type="button"
-          id={"pipeline-step-run-#{@step_id}"}
+          id={"#{@dom_prefix}pipeline-step-run-#{@step_id}"}
           phx-click="run_step"
           phx-value-step-id={@step_id}
           phx-target={@myself}
@@ -547,7 +567,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.NodeCard do
         <button
           :if={not @run.read_only and @recorded?}
           type="button"
-          id={"pipeline-step-run-use-recorded-#{@step_id}"}
+          id={"#{@dom_prefix}pipeline-step-run-use-recorded-#{@step_id}"}
           phx-click="use_recorded_call"
           phx-value-step-id={@step_id}
           phx-target={@myself}
@@ -560,7 +580,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.NodeCard do
       </div>
       <p
         :if={@error}
-        id={"pipeline-step-run-error-#{@step_id}"}
+        id={"#{@dom_prefix}pipeline-step-run-error-#{@step_id}"}
         role="alert"
         class="text-red-700 dark:text-red-400 break-words"
       >
@@ -570,10 +590,10 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.NodeCard do
         :if={@saved}
         ids={
           %{
-            line: "pipeline-step-output-#{@step_id}",
-            stale_reason: "pipeline-step-stale-reason-#{@step_id}",
-            exchange: "pipeline-step-output-exchange-#{@step_id}",
-            dropped: "pipeline-step-output-dropped-#{@step_id}"
+            line: "#{@dom_prefix}pipeline-step-output-#{@step_id}",
+            stale_reason: "#{@dom_prefix}pipeline-step-stale-reason-#{@step_id}",
+            exchange: "#{@dom_prefix}pipeline-step-output-exchange-#{@step_id}",
+            dropped: "#{@dom_prefix}pipeline-step-output-dropped-#{@step_id}"
           }
         }
         saved={@saved}
@@ -583,7 +603,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.NodeCard do
           <button
             :if={not @run.read_only}
             type="button"
-            id={"pipeline-step-output-forget-#{@step_id}"}
+            id={"#{@dom_prefix}pipeline-step-output-forget-#{@step_id}"}
             phx-click="forget_step_output"
             phx-value-step-id={@step_id}
             phx-target={@myself}

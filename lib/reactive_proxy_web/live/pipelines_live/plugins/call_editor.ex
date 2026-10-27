@@ -65,6 +65,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.CallEditor do
   alias ReactiveProxy.Pipelines.Runner
   alias ReactiveProxy.Plugins.Call
   alias ReactiveProxy.Plugins.Location
+  alias ReactiveProxyWeb.Components.PipelineExecutionComponents
   alias ReactiveProxyWeb.PipelinesLive.Editor
   alias ReactiveProxyWeb.PipelinesLive.Editor.StepFields
   alias ReactiveProxyWeb.PipelinesLive.Plugins.LocationPicker
@@ -84,6 +85,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.CallEditor do
      |> assign_new(:pipelines, fn -> [] end)
      |> assign_new(:pipeline_id, fn -> nil end)
      |> assign_new(:calls_back, fn -> MapSet.new() end)
+     |> assign_new(:exchange_id, fn -> nil end)
      |> assign_new(:json_paths, fn -> %{} end)
      |> assign_new(:name_hints, fn -> %{} end)
      |> assign(:prefix, assigns[:prefix] || socket.assigns[:prefix])}
@@ -449,12 +451,17 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.CallEditor do
                  PipelinesLive.Index's, so the page stays mounted and only
                  the modal's editor changes. With the Workbench on,
                  `data-workbench-open` opens it as a Workbench tab after
-                 this one instead, and this one stays open. --%>
+                 this one instead, and this one stays open. Either way it
+                 previews the exchange this editor previews. --%>
             <.link
               :if={@selected && @known?}
               id={"#{@prefix}-pipeline-edit"}
-              patch={~p"/pipelines/#{@selected}/edit"}
-              data-workbench-open={"pipeline:#{@selected}"}
+              patch={
+                PipelineExecutionComponents.pipeline_edit_path(@selected, nil, nil, @exchange_id)
+              }
+              data-workbench-open={
+                PipelineExecutionComponents.pipeline_workbench_key(@selected, @exchange_id)
+              }
               data-return-to-current
               class="inline-flex items-center gap-1 text-xs font-medium text-blue-600 hover:text-blue-700 dark:text-blue-400 dark:hover:text-blue-300"
             >

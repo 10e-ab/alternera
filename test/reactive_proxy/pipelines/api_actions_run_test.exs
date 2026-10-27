@@ -479,6 +479,43 @@ defmodule ReactiveProxy.Pipelines.ApiActionsRunTest do
       assert Jason.decode!(result.variables.vars["got"]) == %{"ok" => "inside"}
     end
 
+    # The callee's editor, opened from its caller's on the same exchange: the
+    # callee has no execution of its own, the caller's Call step recorded
+    # the calls it made.
+    test "a callee previewed on its own takes the calls it made inside the caller's Call",
+         %{tenant: tenant, proxy_user: proxy_user, exchange: exchange, context: context} do
+      call = exchange(tenant, @url, ~s({"ok":"inside"}), %{response_storage_type: :inline_text})
+      callee = recorded_callee(tenant, proxy_user, "callee alone")
+      other = recorded_callee(tenant, proxy_user, "not called")
+
+      PipelineFactory.insert_pipeline_execution(%{
+        tenant_id: tenant.id,
+        pipeline_id: Ecto.UUID.generate(),
+        exchange_id: exchange.id,
+        summary: %{
+          steps: [
+            %{
+              id: "get",
+              plugin: "call",
+              summary: %{pipeline_id: callee.id},
+              calls: [
+                %{id: "call-1", plugin: "request", summary: %{calls: [%{exchange_id: call.id}]}}
+              ]
+            }
+          ]
+        }
+      })
+
+      assert ApiActions.recorded_calls(callee.id, exchange.id, context.actor, tenant.id) ==
+               %{"call-1" => call.id}
+
+      outputs = ApiActions.recorded_outputs(callee, exchange.id, context.actor, tenant.id)
+      assert %{"call-1" => %{"source" => "recorded"}} = outputs[callee.id]
+
+      assert ApiActions.recorded_calls(other.id, exchange.id, context.actor, tenant.id) == %{}
+      assert ApiActions.recorded_outputs(other, exchange.id, context.actor, tenant.id) == %{}
+    end
+
     test "a Call step pointed elsewhere since keeps its calls under the pipeline it called",
          %{tenant: tenant, proxy_user: proxy_user, exchange: exchange, context: context} do
       call = exchange(tenant, @url, ~s({"ok":"then"}), %{response_storage_type: :inline_text})

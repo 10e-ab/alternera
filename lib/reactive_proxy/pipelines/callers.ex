@@ -140,6 +140,35 @@ defmodule ReactiveProxy.Pipelines.Callers do
 
   defp call_site(step), do: %{step_id: step["id"], passes: nil}
 
+  @doc """
+  The ids and names the steps of `pipeline` call (its sections and On
+  error, at any depth): each Call step's `pipeline_id`, trimmed, and each
+  literal string a Script step's `pipeline.call` names, the two
+  `callers_of/1` matches against. Read on a stored pipeline or on the
+  editor's preview map (`PipelinesLive.Editor.preview_pipeline/2`).
+  """
+  @spec call_targets(map()) :: [String.t()]
+  def call_targets(pipeline) do
+    Flow.keys()
+    |> Enum.flat_map(&Flow.get(pipeline, &1))
+    |> Node.steps_in()
+    |> Enum.flat_map(&step_targets/1)
+    |> Enum.uniq()
+  end
+
+  defp step_targets(%{"plugin" => "call"} = step) do
+    case get_in(step, ["settings", "pipeline_id"]) do
+      stored when is_binary(stored) -> [String.trim(stored)]
+      _other -> []
+    end
+  end
+
+  defp step_targets(%{"plugin" => "script", "settings" => %{"source" => source}})
+       when is_binary(source),
+       do: lua_call_targets(source)
+
+  defp step_targets(_step), do: []
+
   defp targets(%{id: id} = pipeline), do: [to_string(id) | List.wrap(Map.get(pipeline, :name))]
 
   defp others(%{id: id, tenant_id: tenant_id}) do

@@ -502,28 +502,23 @@ defmodule ReactiveProxy.Pipelines.ApiActions do
   @doc """
   The calls each step of `pipeline_id` made when `exchange_id` went through
   it on live traffic, `%{step_id => call exchange id}`, from the pipeline's
-  newest execution for that exchange; `%{}` without one (a failed read is
-  logged). The editor offers "Use the recorded call" for these steps.
+  newest execution for that exchange, or, when the exchange reached it only
+  through another pipeline's Call step, from that call's record
+  (`recorded_entries/4`); `%{}` without either (a failed read is logged).
+  The editor offers "Use the recorded call" for these steps.
   """
   @spec recorded_calls(String.t(), String.t() | nil, term(), String.t()) :: map()
   def recorded_calls(_pipeline_id, nil, _actor, _tenant_id), do: %{}
 
   def recorded_calls(pipeline_id, exchange_id, actor, tenant_id) do
-    case execution(pipeline_id, exchange_id, actor, tenant_id) do
-      {:ok, %{summary: summary}} ->
-        summary
-        |> detail(:steps)
-        |> List.wrap()
-        |> Enum.reduce(%{}, fn step, acc ->
-          case {detail(step, :id), last_call_id(step)} do
-            {id, call} when is_binary(id) and is_binary(call) -> Map.put(acc, id, call)
-            _other -> acc
-          end
-        end)
-
-      _none ->
-        %{}
-    end
+    pipeline_id
+    |> recorded_entries(exchange_id, actor, tenant_id)
+    |> Enum.reduce(%{}, fn step, acc ->
+      case {detail(step, :id), last_call_id(step)} do
+        {id, call} when is_binary(id) and is_binary(call) -> Map.put(acc, id, call)
+        _other -> acc
+      end
+    end)
   end
 
   @doc """
@@ -533,23 +528,18 @@ defmodule ReactiveProxy.Pipelines.ApiActions do
   built, as "Use the recorded call" builds one, from the call the step made
   when the exchange went through the pipeline on live traffic. That covers
   the pipeline's own steps and those of the pipelines its Call steps ran,
-  each under that pipeline's id. Read from the recording: nothing is sent.
-  `%{}` without an execution; a call that can no longer be read or used is
-  left out (logged).
+  each under that pipeline's id. A pipeline the exchange reached only
+  through another's Call step (a callee opened from its caller's editor)
+  reads the call's record in the caller's execution (`recorded_entries/4`).
+  Read from the recording: nothing is sent. `%{}` without either; a call
+  that can no longer be read or used is left out (logged).
   """
   @spec recorded_outputs(map(), String.t() | nil, term(), String.t()) :: map()
   def recorded_outputs(%{id: id} = pipeline, exchange_id, actor, tenant_id)
       when is_binary(id) and is_binary(exchange_id) do
-    case execution(id, exchange_id, actor, tenant_id) do
-      {:ok, %{summary: summary}} ->
-        summary
-        |> detail(:steps)
-        |> List.wrap()
-        |> collect_recorded(pipeline, %{}, {exchange_id, actor, tenant_id}, 0)
-
-      _none ->
-        %{}
-    end
+    id
+    |> recorded_entries(exchange_id, actor, tenant_id)
+    |> collect_recorded(pipeline, %{}, {exchange_id, actor, tenant_id}, 0)
   end
 
   def recorded_outputs(_pipeline, _exchange_id, _actor, _tenant_id), do: %{}
@@ -959,6 +949,64 @@ defmodule ReactiveProxy.Pipelines.ApiActions do
 
       :error ->
         {:error, "The recorded call #{call_id} could not be read"}
+    end
+  end
+
+  # The step entries recorded for `pipeline_id` on `exchange_id`: its own
+  # newest execution's, else those under the Call step that ran it inside
+  # another pipeline's execution of the exchange (as far down as calls
+  # nest, the newest execution first). `[]` without either.
+  defp recorded_entries(pipeline_id, exchange_id, actor, tenant_id) do
+    case execution(pipeline_id, exchange_id, actor, tenant_id) do
+      {:ok, %{summary: summary}} ->
+        summary |> detail(:steps) |> List.wrap()
+
+      _none ->
+        pipeline_id
+        |> other_executions(exchange_id, actor, tenant_id)
+        |> Enum.find_value([], fn %{summary: summary} ->
+          summary |> detail(:steps) |> List.wrap() |> entries_called(pipeline_id, 0)
+        end)
+    end
+  end
+
+  # The `calls` of the first Call step entry that ran `pipeline_id`; nil
+  # when none did.
+  defp entries_called(entries, pipeline_id, depth) do
+    Enum.find_value(entries, fn entry ->
+      with "call" <- detail(entry, :plugin),
+           true <- depth < Runner.max_call_depth() do
+        calls = entry |> detail(:calls) |> List.wrap()
+
+        if entry |> detail(:summary) |> detail(:pipeline_id) == pipeline_id,
+          do: calls,
+          else: entries_called(calls, pipeline_id, depth + 1)
+      else
+        _not_a_call -> nil
+      end
+    end)
+  end
+
+  # The other pipelines' executions of `exchange_id`, the newest first: the
+  # ones whose Call steps may have run `pipeline_id`.
+  defp other_executions(pipeline_id, exchange_id, actor, tenant_id) do
+    PipelineExecution
+    |> Ash.Query.filter(id >= ^TrafficQuery.id_floor_for(exchange_id))
+    |> Ash.Query.filter(pipeline_id != ^pipeline_id and exchange_id == ^exchange_id)
+    |> Ash.Query.sort(inserted_at: :desc)
+    |> Ash.Query.limit(10)
+    |> Ash.read(actor: actor, tenant: tenant_id)
+    |> case do
+      {:ok, executions} ->
+        executions
+
+      {:error, error} ->
+        Logger.error(
+          "Pipeline #{pipeline_id}: failed to read other executions of exchange " <>
+            "#{exchange_id}: #{inspect(error)}"
+        )
+
+        []
     end
   end
 

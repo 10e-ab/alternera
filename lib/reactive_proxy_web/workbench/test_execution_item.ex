@@ -71,6 +71,7 @@ defmodule ReactiveProxyWeb.Workbench.TestExecutionItem do
   """
   attr :state, :map, required: true
   attr :target, :string, required: true
+  attr :pane, :integer, required: true, doc: "the pane it is in (`Workbench.pane_id/2`)"
 
   @impl ReactiveProxyWeb.Workbench.Item
   def actions(assigns) do
@@ -78,7 +79,7 @@ defmodule ReactiveProxyWeb.Workbench.TestExecutionItem do
     <button
       :if={@state.execution.test_id}
       type="button"
-      id="workbench-test-execution-edit-test"
+      id={Workbench.pane_id("workbench-test-execution-edit-test", @pane)}
       phx-click="edit_test"
       phx-target={@target}
       class="rp-btn rp-btn-primary w-full sm:w-auto"
@@ -88,7 +89,7 @@ defmodule ReactiveProxyWeb.Workbench.TestExecutionItem do
     <button
       :if={@state.execution.http_exchange_id}
       type="button"
-      id="workbench-test-execution-view-exchange"
+      id={Workbench.pane_id("workbench-test-execution-view-exchange", @pane)}
       phx-click="view_exchange"
       phx-target={@target}
       class="rp-btn rp-btn-primary w-full sm:w-auto"
@@ -113,6 +114,7 @@ defmodule ReactiveProxyWeb.Workbench.TestExecutionItem do
       |> assign(:tenant_id, tab.tenant_id)
       |> assign(:timezone, assigns[:timezone] || "UTC")
       |> assign(:return_to, assigns[:return_to])
+      |> assign(:dom_prefix, Workbench.dom_prefix(assigns[:pane] || 0))
 
     {:ok, if(first?, do: assign_context(socket, user, tab.tenant_id), else: socket)}
   end
@@ -144,7 +146,7 @@ defmodule ReactiveProxyWeb.Workbench.TestExecutionItem do
         resolved_assertions={@state.resolved_assertions}
         ignore_globals={@state.ignore_globals}
         tenant_admin={@tenant_admin}
-        id_prefix="wb-"
+        id_prefix={@dom_prefix <> "wb-"}
       />
     </div>
     """

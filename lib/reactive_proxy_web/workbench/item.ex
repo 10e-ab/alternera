@@ -10,6 +10,12 @@ defmodule ReactiveProxyWeb.Workbench.Item do
   closes. Only the selected tab's component is rendered, so switching
   draws a tab again from that state without reading it again.
 
+  The component is also given the pane it is drawn in (`pane`). Every pane
+  draws its selected tab, two of a kind too (two pipeline editors side by
+  side), so the component puts its pane's prefix (`Workbench.dom_prefix/1`,
+  nothing in the first pane) before every DOM id it draws and hands it to
+  the editor or viewer it draws (their `dom_prefix`).
+
   The component keeps its tab's state current by sending
   `{:workbench_item_state, key, state}` to its own process (the
   Workbench's), moves the page behind with `ReactiveProxyWeb.Workbench.navigate/3`,
@@ -22,10 +28,18 @@ defmodule ReactiveProxyWeb.Workbench.Item do
   component that talks to its LiveView process (the test editor,
   `Workbench.TestEditorItem`):
 
-    * `handle_info/3`: a message the Workbench does not know is offered to
-      the selected tab first, then to the others in their order; the first
-      that does not answer `:unhandled` takes it. It answers the tab's new
-      state and effects for the Workbench to apply (`t:effect/0`).
+    * `handle_info/3`: a message the Workbench does not know goes to the
+      tab it names. The editor names its tab: drawn in the Workbench it
+      sends `{:workbench_item, tab_key, message}` (its `host_tag`), and the
+      message goes to that tab alone. A message of an editing session,
+      `{:editing, session_key, message}`, goes to the tab whose editor is in
+      that session (`editing_key/1`). Any other message is offered to the
+      drawn tabs first (the focused pane's, then the others' in tree order), then to
+      the rest in their order; the first that does not answer `:unhandled`
+      takes it. It answers the tab's new state and effects for the
+      Workbench to apply (`t:effect/0`).
+    * `editing_key/1`: the editing session the tab's editor joins, so a
+      session's messages reach that tab even when two editors are drawn.
     * `request_close/1`: Close, ×, Escape, the backdrop and Close all ask
       first; `{:ask, state}` keeps the tab open, selected, showing the
       question in `state`.
@@ -47,8 +61,10 @@ defmodule ReactiveProxyWeb.Workbench.Item do
   @typedoc """
   What `handle_info/3` asks the Workbench to do with the tab: close it
   (without asking), give it another key (in place, keeping its position and
-  selection), toast, push an event to the page, or keep what a reload
-  restores (`storage_key/1` changed).
+  selection), toast, push an event to the page, keep what a reload
+  restores (`storage_key/1` changed), or settle after a pause which
+  called pipelines' drafts the pipeline tabs preview on (`:called_drafts`,
+  a pipeline editor's draft changed, `PipelineEditorItem`).
   """
   @type effect ::
           :close
@@ -56,8 +72,9 @@ defmodule ReactiveProxyWeb.Workbench.Item do
           | {:notify, :success | :error | :info | :warning, String.t()}
           | {:push_event, String.t(), map()}
           | :persist
+          | :called_drafts
 
-  @typedoc "What `handle_info/3` is told beside the tab: the user, the tab's tenant, whether it is drawn."
+  @typedoc "What `handle_info/3` is told beside the tab: the user, the tab's tenant, whether it is drawn (in either pane)."
   @type info_ctx :: %{current_user: term(), tenant_id: String.t() | nil, shown?: boolean()}
 
   @optional_callbacks key: 1,
@@ -70,7 +87,8 @@ defmodule ReactiveProxyWeb.Workbench.Item do
                       deactivate: 1,
                       pins_frame?: 0,
                       own_heading?: 0,
-                      heading: 1
+                      heading: 1,
+                      editing_key: 1
 
   @typedoc "What the item reads under: the signed-in user and the tab's tenant."
   @type ctx :: %{current_user: term(), tenant_id: String.t() | nil}
@@ -95,8 +113,11 @@ defmodule ReactiveProxyWeb.Workbench.Item do
   @callback heading(state :: term()) :: String.t()
 
   @doc """
-  The buttons for the selected tab in the corner of the Workbench's frame,
-  given `state` and `target` (a selector of the item component's element).
+  The buttons for the selected tab in the corner of the Workbench's frame
+  (or in its pane's footer), given `state`, `target` (a selector of the
+  item component's element) and `pane`, the pane it is in: a footer's ids
+  go through `Workbench.pane_id/2`, so two tabs of a kind, one in each
+  pane, do not share them.
   """
   @callback actions(assigns :: map()) :: Phoenix.LiveView.Rendered.t()
 
@@ -129,6 +150,9 @@ defmodule ReactiveProxyWeb.Workbench.Item do
   heading row that repeats the tab's label above the item's.
   """
   @callback own_heading?() :: boolean()
+
+  @doc "The key of the editing session the tab's editor joins (`Editing.Sessions.key/3`)."
+  @callback editing_key(tab :: map()) :: term()
 
   @doc "A message for the tab (`tab`), or `:unhandled`."
   @callback handle_info(message :: term(), tab :: map(), info_ctx()) ::

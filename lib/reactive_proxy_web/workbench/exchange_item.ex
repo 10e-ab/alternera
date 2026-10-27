@@ -104,6 +104,7 @@ defmodule ReactiveProxyWeb.Workbench.ExchangeItem do
   """
   attr :state, :map, required: true
   attr :target, :string, required: true
+  attr :pane, :integer, required: true, doc: "the pane it is in (`Workbench.pane_id/2`)"
 
   @impl ReactiveProxyWeb.Workbench.Item
   def actions(assigns) do
@@ -113,7 +114,7 @@ defmodule ReactiveProxyWeb.Workbench.ExchangeItem do
     <button
       :if={@state.can_replay?}
       type="button"
-      id="workbench-exchange-replay"
+      id={Workbench.pane_id("workbench-exchange-replay", @pane)}
       phx-click="replay"
       phx-target={@target}
       class="rp-btn rp-btn-primary w-full sm:w-auto"
@@ -122,7 +123,7 @@ defmodule ReactiveProxyWeb.Workbench.ExchangeItem do
     </button>
     <button
       type="button"
-      id="workbench-exchange-show-in-search"
+      id={Workbench.pane_id("workbench-exchange-show-in-search", @pane)}
       phx-click="show_in_search"
       phx-target={@target}
       class="rp-btn rp-btn-secondary w-full sm:w-auto"
@@ -132,7 +133,7 @@ defmodule ReactiveProxyWeb.Workbench.ExchangeItem do
     <button
       :if={@state.trace_count > 1}
       type="button"
-      id="workbench-exchange-show-trace"
+      id={Workbench.pane_id("workbench-exchange-show-trace", @pane)}
       phx-click="show_trace"
       phx-target={@target}
       class="rp-btn rp-btn-secondary w-full sm:w-auto"
@@ -157,6 +158,7 @@ defmodule ReactiveProxyWeb.Workbench.ExchangeItem do
       |> assign(:tenant_id, tab.tenant_id)
       |> assign(:timezone, assigns[:timezone] || "UTC")
       |> assign(:return_to, assigns[:return_to])
+      |> assign(:dom_prefix, Workbench.dom_prefix(assigns[:pane] || 0))
 
     {:ok,
      if(first?, do: ExchangeDetails.assign_context(socket, user, tab.tenant_id), else: socket)}
@@ -170,7 +172,7 @@ defmodule ReactiveProxyWeb.Workbench.ExchangeItem do
         exchange={@state.exchange}
         timezone={@timezone}
         target={@myself}
-        dom_id_prefix="wb-exchange-"
+        dom_id_prefix={@dom_prefix <> "wb-exchange-"}
         show_filter_buttons={false}
         call_links={false}
         page_actions={false}

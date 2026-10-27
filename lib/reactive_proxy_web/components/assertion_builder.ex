@@ -48,6 +48,7 @@ defmodule ReactiveProxyWeb.Components.AssertionBuilder do
   attr :assertion_types, :list, default: nil
   attr :exchange_data, :map, default: %{}
   attr :masking, :map, default: nil
+  attr :dom_prefix, :string, default: "", doc: "put before every DOM id here"
 
   def assertion_builder(assigns) do
     # Ensure all attributes are properly set with defaults
@@ -69,6 +70,7 @@ defmodule ReactiveProxyWeb.Components.AssertionBuilder do
         assertion_types={@assertion_types}
         exchange_data={@exchange_data}
         masking={@masking}
+        dom_prefix={@dom_prefix}
       />
     </div>
     """
@@ -84,6 +86,7 @@ defmodule ReactiveProxyWeb.Components.AssertionBuilder do
   attr :assertion_types, :list, default: nil
   attr :exchange_data, :map, default: %{}
   attr :masking, :map, default: nil
+  attr :dom_prefix, :string, default: "", doc: "put before every DOM id here"
 
   def assertion_group(assigns) do
     assertions = Map.get(assigns.assertions, "assertions", [])
@@ -109,7 +112,7 @@ defmodule ReactiveProxyWeb.Components.AssertionBuilder do
         !@enabled && @depth > 0 && "border-gray-400 bg-gray-100 dark:bg-gray-900/40 opacity-60",
         @is_root && "border border-gray-200 dark:border-gray-700"
       ]}
-      id={"assertion-group-#{@path}"}
+      id={"#{@dom_prefix}assertion-group-#{@path}"}
     >
       <%!-- Group header with enable/disable, combinator toggle and NOT toggle --%>
       <div class="flex items-center gap-3 mb-3">
@@ -185,7 +188,7 @@ defmodule ReactiveProxyWeb.Components.AssertionBuilder do
       </div>
 
       <%!-- Assertions list --%>
-      <div class="space-y-2" id={"assertions-#{@path}"}>
+      <div class="space-y-2" id={"#{@dom_prefix}assertions-#{@path}"}>
         <.assertion_row
           :for={{assertion, idx} <- Enum.with_index(@assertion_list)}
           assertion={assertion}
@@ -195,6 +198,7 @@ defmodule ReactiveProxyWeb.Components.AssertionBuilder do
           assertion_types={@assertion_types}
           exchange_data={@exchange_data}
           masking={@masking}
+          dom_prefix={@dom_prefix}
         />
       </div>
 
@@ -209,6 +213,7 @@ defmodule ReactiveProxyWeb.Components.AssertionBuilder do
           assertion_types={@assertion_types}
           exchange_data={@exchange_data}
           masking={@masking}
+          dom_prefix={@dom_prefix}
         />
       </div>
 
@@ -248,6 +253,7 @@ defmodule ReactiveProxyWeb.Components.AssertionBuilder do
   attr :exchange_data, :map, default: %{}
   attr :evaluation_result, :map, default: nil
   attr :masking, :map, default: nil
+  attr :dom_prefix, :string, default: "", doc: "put before every DOM id here"
 
   def assertion_row(assigns) do
     # Evaluate the assertion against exchange_data if available
@@ -292,7 +298,7 @@ defmodule ReactiveProxyWeb.Components.AssertionBuilder do
           "bg-white dark:bg-gray-800 border-gray-200 dark:border-gray-700 hover:border-gray-300 dark:hover:border-gray-600",
         !@enabled && "bg-gray-100 dark:bg-gray-900 border-gray-300 dark:border-gray-800 opacity-60"
       ]}
-      id={"assertion-#{@path}-#{@index}"}
+      id={"#{@dom_prefix}assertion-#{@path}-#{@index}"}
     >
       <%!-- First row: Enable checkbox, Type selector, Operator selector, Remove button --%>
       <div class="flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center gap-2">
@@ -316,7 +322,7 @@ defmodule ReactiveProxyWeb.Components.AssertionBuilder do
 
           <%!-- Assertion type selector --%>
           <select
-            id={"assertion-type-#{@path}-#{@index}"}
+            id={"#{@dom_prefix}assertion-type-#{@path}-#{@index}"}
             name={"assertion_type_#{@path}_#{@index}"}
             aria-label="Assertion type"
             phx-change="update_assertion_type"
@@ -338,7 +344,7 @@ defmodule ReactiveProxyWeb.Components.AssertionBuilder do
         <div class="flex items-center gap-2 sm:flex-1">
           <%!-- Operator selector --%>
           <select
-            id={"assertion-operator-#{@path}-#{@index}"}
+            id={"#{@dom_prefix}assertion-operator-#{@path}-#{@index}"}
             name={"assertion_operator_#{@path}_#{@index}"}
             aria-label="Assertion operator"
             phx-change="update_assertion_operator"
@@ -441,6 +447,7 @@ defmodule ReactiveProxyWeb.Components.AssertionBuilder do
               masking={@masking}
               value_ref={@value_ref}
               value_state={@value_state}
+              dom_prefix={@dom_prefix}
             />
           <% "response_body" -> %>
             <.response_body_inputs
@@ -455,6 +462,7 @@ defmodule ReactiveProxyWeb.Components.AssertionBuilder do
               target={@target}
               response_body={Map.get(@exchange_data, :response_body, "")}
               body_paths={Map.get(@exchange_data, :response_body_paths, %{})}
+              dom_prefix={@dom_prefix}
             />
             <%!-- Request assertion types (reuse response components) --%>
           <% "request_header" -> %>
@@ -469,6 +477,7 @@ defmodule ReactiveProxyWeb.Components.AssertionBuilder do
               masking={@masking}
               value_ref={@value_ref}
               value_state={@value_state}
+              dom_prefix={@dom_prefix}
             />
           <% "request_body" -> %>
             <.response_body_inputs
@@ -483,6 +492,7 @@ defmodule ReactiveProxyWeb.Components.AssertionBuilder do
               target={@target}
               response_body={Map.get(@exchange_data, :request_body, "")}
               body_paths={Map.get(@exchange_data, :request_body_paths, %{})}
+              dom_prefix={@dom_prefix}
             />
           <% "request_method" -> %>
             <.request_method_inputs
@@ -504,6 +514,7 @@ defmodule ReactiveProxyWeb.Components.AssertionBuilder do
               masking={@masking}
               value_ref={@value_ref}
               value_state={@value_state}
+              dom_prefix={@dom_prefix}
             />
           <% _ -> %>
             <span class="text-sm text-gray-500">Unknown assertion type</span>
@@ -554,12 +565,13 @@ defmodule ReactiveProxyWeb.Components.AssertionBuilder do
   attr :value_ref, :string, default: nil
   attr :value_state, :atom, default: :plain
   attr :class, :string, default: nil
+  attr :dom_prefix, :string, default: "", doc: "put before every DOM id here"
 
   defp keyed_value_input(assigns) do
     ~H"""
     <MaskedValue.masked_value
       :if={@value_state == :masked}
-      id={"assertion-value-#{@path}-#{@index}"}
+      id={"#{@dom_prefix}assertion-value-#{@path}-#{@index}"}
       ref={@value_ref}
       masking={@masking}
       target={@target}
@@ -569,7 +581,7 @@ defmodule ReactiveProxyWeb.Components.AssertionBuilder do
       <input
         type="text"
         name="value"
-        id={"assertion-value-#{@path}-#{@index}"}
+        id={"#{@dom_prefix}assertion-value-#{@path}-#{@index}"}
         value={@value}
         placeholder={
           if(@value_state == :open and not @masking.permitted,
@@ -588,7 +600,7 @@ defmodule ReactiveProxyWeb.Components.AssertionBuilder do
       />
       <MaskedValue.open_control
         :if={@value_state == :open}
-        id={"assertion-value-#{@path}-#{@index}"}
+        id={"#{@dom_prefix}assertion-value-#{@path}-#{@index}"}
         ref={@value_ref}
         masking={@masking}
         target={@target}
@@ -718,6 +730,7 @@ defmodule ReactiveProxyWeb.Components.AssertionBuilder do
   attr :masking, :map, default: nil
   attr :value_ref, :string, default: nil
   attr :value_state, :atom, default: :plain
+  attr :dom_prefix, :string, default: "", doc: "put before every DOM id here"
 
   defp response_header_inputs(assigns) do
     assigns = assign(assigns, :name_id, "assertion-#{assigns.path}-#{assigns.index}-header-name")
@@ -768,6 +781,7 @@ defmodule ReactiveProxyWeb.Components.AssertionBuilder do
             value_ref={@value_ref}
             value_state={@value_state}
             class="w-full sm:w-auto sm:flex-1 sm:min-w-[120px] sm:max-w-[220px]"
+            dom_prefix={@dom_prefix}
           />
         </div>
       <% end %>
@@ -791,6 +805,8 @@ defmodule ReactiveProxyWeb.Components.AssertionBuilder do
     default: %{},
     doc:
       "the body's key-paths, `%{ignore: [...], jsonpath: [...]}` (`BodyPathSuggestions.paths/1`)"
+
+  attr :dom_prefix, :string, default: "", doc: "put before every DOM id here"
 
   defp response_body_inputs(assigns) do
     ~H"""
@@ -818,7 +834,7 @@ defmodule ReactiveProxyWeb.Components.AssertionBuilder do
               Ignore fields (optional)
             </label>
             <.suggest_input
-              id={"assertion-#{@path}-#{@index}-ignore-fields"}
+              id={"#{@dom_prefix}assertion-#{@path}-#{@index}-ignore-fields"}
               aria-label="Ignore fields (optional)"
               name="ignore_fields"
               value={@ignore_fields}
@@ -877,7 +893,7 @@ defmodule ReactiveProxyWeb.Components.AssertionBuilder do
       <% @operator == "json_path_equals" -> %>
         <div class="flex items-center gap-2">
           <.suggest_input
-            id={"assertion-#{@path}-#{@index}-json-path"}
+            id={"#{@dom_prefix}assertion-#{@path}-#{@index}-json-path"}
             name="path"
             value={@json_path}
             suggestions={Map.get(@body_paths, :jsonpath, [])}
@@ -980,6 +996,7 @@ defmodule ReactiveProxyWeb.Components.AssertionBuilder do
   attr :masking, :map, default: nil
   attr :value_ref, :string, default: nil
   attr :value_state, :atom, default: :plain
+  attr :dom_prefix, :string, default: "", doc: "put before every DOM id here"
 
   defp request_query_inputs(assigns) do
     assigns = assign(assigns, :name_id, "assertion-#{assigns.path}-#{assigns.index}-param-name")
@@ -1014,6 +1031,7 @@ defmodule ReactiveProxyWeb.Components.AssertionBuilder do
               value_ref={@value_ref}
               value_state={@value_state}
               class="w-64"
+              dom_prefix={@dom_prefix}
             />
           <% true -> %>
             <span class="text-sm text-gray-500">Unknown operator: {@operator}</span>

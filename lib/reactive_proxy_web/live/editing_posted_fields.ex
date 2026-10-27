@@ -50,6 +50,22 @@ defmodule ReactiveProxyWeb.EditingPostedFields do
   def text(_value), do: :error
 
   @doc """
+  The values for `editing:field-value` with `dom_prefix` before each DOM
+  id they name: the ids of an editor drawn in another pane of the Workbench
+  (`Workbench.dom_prefix/1`). A value named by its node and field, not an
+  id, is found inside the hook's own form and stays as it is.
+  """
+  @spec prefix_ids([map()], String.t()) :: [map()]
+  def prefix_ids(values, ""), do: values
+
+  def prefix_ids(values, dom_prefix) do
+    Enum.map(values, fn
+      %{id: id} = value when is_binary(id) -> %{value | id: dom_prefix <> id}
+      value -> value
+    end)
+  end
+
+  @doc """
   One `editing:field-value` entry, `[]` when the value did not change or a
   control could not show it.
   """

@@ -1071,6 +1071,33 @@
   }
 }
 
+/* The Workbench tab a link just opened or brought forward (`workbench:opened`,
+   the Workbench hook) pulses once: opening is too fast to see otherwise. A
+   blue wash and an inset ring that fade, so the strip does not move; the
+   alpha keeps it readable on the dark theme. */
+@keyframes workbench-tab-opened {
+  0%,
+  25% {
+    background-color: rgb(59 130 246 / 0.3);
+    box-shadow: inset 0 0 0 2px rgb(59 130 246 / 0.7);
+  }
+  100% {
+    box-shadow: inset 0 0 0 2px rgb(59 130 246 / 0);
+  }
+}
+
+.workbench-tab-opened {
+  animation: workbench-tab-opened 0.9s ease-out;
+}
+
+/* Reduced motion: the ring held still while the class lasts. */
+@media (prefers-reduced-motion: reduce) {
+  .workbench-tab-opened {
+    animation: none;
+    box-shadow: inset 0 0 0 2px rgb(59 130 246 / 0.7);
+  }
+}
+
 /* The agent's answers in the assistant sidebar, rendered from markdown
    (ReactiveProxyWeb.Assistant.Markdown): the user guide's prose, tightened
    for a narrow column. */
@@ -1262,4 +1289,30 @@ html[data-modal-stack-frame] { scrollbar-gutter: stable; }
   html[data-modal-stack-frame][data-modal-stack-top] [data-stack-row] [data-stack-panel] {
     height: calc(100dvh - var(--rp-modal-top) - 2rem);
   }
+}
+
+/* The Workbench split in two panes (`#workbench[data-split]`): the panel
+   takes all the height it may, so each pane scrolls on its own and the
+   divider has a height to share out; pinned, from its pinned top. */
+#workbench[data-split] [data-modal-panel] {
+  height: calc(100dvh - 2rem);
+}
+@media (min-width: 640px) {
+  #workbench[data-split] [data-modal-panel] {
+    height: calc(100dvh - 4rem);
+  }
+  html[data-modal-pin-top] #workbench[data-split] [data-modal-pinned] [data-modal-panel] {
+    height: calc(100dvh - var(--rp-modal-top) - 2rem);
+  }
+}
+
+/* A Workbench tab being dragged, and the strip it would drop into (the
+   `Workbench` hook sets both while the drag lasts). The strip is outlined,
+   not only tinted. */
+#workbench [data-workbench-tab][data-dragging] {
+  opacity: 0.5;
+}
+#workbench [data-workbench-strip][data-drop-target] {
+  outline: 2px dashed var(--color-blue-500, #3b82f6);
+  outline-offset: 2px;
 }

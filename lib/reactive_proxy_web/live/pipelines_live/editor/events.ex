@@ -249,11 +249,11 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.Events do
 
     case session_call(fn -> Session.discard(editing.pid, editing.client_id) end) do
       :ok when close? ->
-        send(self(), {:pipeline_draft_discarded, "Unsaved changes discarded"})
+        Editor.notify_host(socket, {:pipeline_draft_discarded, "Unsaved changes discarded"})
         {:noreply, assign(socket, :editing, nil)}
 
       :ok when new? ->
-        send(self(), {:pipeline_draft_discarded, "Draft discarded"})
+        Editor.notify_host(socket, {:pipeline_draft_discarded, "Draft discarded"})
         {:noreply, assign(socket, :editing, nil)}
 
       :ok ->
@@ -1502,7 +1502,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.Events do
   # which hands it back as `preview_choice`.
   defp preview_event("set_preview_source", %{"source" => choice}, socket)
        when choice in ["opened", "source", "last"] do
-    send(self(), {:pipeline_editor_preview, choice})
+    Editor.notify_host(socket, {:pipeline_editor_preview, choice})
     {:noreply, socket}
   end
 
@@ -1753,8 +1753,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.Events do
   defp saved(socket, id, close?, warnings) do
     case Ash.get(ReactiveProxy.Pipelines.Pipeline, id, actor: socket.assigns.current_user) do
       {:ok, pipeline} ->
-        send(
-          self(),
+        Editor.notify_host(
+          socket,
           {:pipeline_saved, if(close?, do: :updated, else: {:kept_open, pipeline}), warnings}
         )
 
@@ -1773,7 +1773,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.Events do
           "PipelinesLive.Editor: saved pipeline #{id} could not be read back: #{inspect(error)}"
         )
 
-        send(self(), {:pipeline_saved, :updated, warnings})
+        Editor.notify_host(socket, {:pipeline_saved, :updated, warnings})
         {:noreply, socket}
     end
   end

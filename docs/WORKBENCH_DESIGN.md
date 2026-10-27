@@ -271,6 +271,146 @@ editor) navigates the page behind and leaves the Workbench open.
   the floating Assistant and Close controls (`reactive_modal`'s
   `float_header`), and the draft note sits in the heading.
 
+## Decided (2026-10-27): panes, up to four
+
+First two panes; later the same day, splits in both directions at once,
+up to four panes.
+
+- **A tree of splits.** The layout (`Tabs.layout`) is a pane's index, or
+  a split `{:right | :down, ratio, [first, second]}` of two layouts.
+  Panes are numbered in tree order (depth first, the first child before
+  the second), so their DOM ids (`workbench-pane-0..3`, the strips
+  `workbench-tabs`, `workbench-tabs-1..3`) follow the reading order.
+  **At most four panes** (`Tabs.max_panes/0`).
+- **Splits act on the focused pane.** **Split right** and **Split down**
+  sit beside Minimise, shown when the focused pane has two tabs or more
+  and there are fewer than four panes: its selected tab moves into a new
+  pane beside or below it, the pane's leaf becoming a split at half and
+  half, and the new pane takes the focus. Right, then down on the new
+  pane, then down on the first gives two by two. **Merge panes** puts
+  every tab in one pane, in tree order. There is no way to turn a split
+  from right to down; merge and split again.
+- **Every pane is live**: each pane's selected tab renders its item
+  component (`Tabs.drawn/1`), so a test editor and a pipeline editor run
+  at once, and so do two of a kind (two pipeline editors). Each pane has its own tab strip and its own footer (the
+  item's actions and Close); split, the frame has no title, no close
+  button and no `float_header`, only the top bar with the split
+  buttons, Merge panes, Minimise and Close all. Unsplit, the frame is as
+  before.
+- **One place per item**: a tab is in one pane only, and opening an item
+  open in any pane selects it there and focuses that pane.
+- **The focused pane** is the one last pressed in (the hook pushes
+  `focus_pane`), the first by default. A new tab opens there; Close, ×,
+  Escape and the close question act on its selected tab. Close all and
+  Minimise act on the whole Workbench; Close all still stops at the first
+  dirty editor, selected in its pane.
+- **Drag and drop** (HTML drag events in the `Workbench` hook, no
+  library): within a strip to reorder, onto another pane's strip or body
+  to move the tab there, selected, its pane focused; pushed as
+  `move_tab` {key, pane, index}.
+- **A divider per split**, each with its own ratio (its first child's
+  share), kept by the server in the tree (`Tabs.resize/3`, clamped to
+  0.15..0.85): the split's `WorkbenchSplit` hook moves it in the browser
+  while dragged (arrow keys, double-click for half and half) and pushes
+  `resize_split` {path, ratio} when let go, the path being the split's
+  children from the root. The ratio is `--rp-wb-ratio` on the split's
+  element, read by its first child's wrapper; a nested split sets its
+  own.
+- **A pane goes when it empties** (its last tab closed or dragged away):
+  its sibling takes the parent split's place; with one pane left there
+  is no split. A focus on the gone pane goes to the sibling's first pane.
+- **Routing by identity.** An editor in the Workbench sends its messages
+  as `{:workbench_item, tab_key, message}` (`host_tag`, given by its
+  item); an editing session's `{:editing, key, message}` goes to the tab
+  whose editor is in that session (`Item.editing_key/1`). On a page the
+  editors send as before.
+- **DOM ids.** Two components on one page must not share a DOM id, and
+  every pane draws its selected tab, two of a kind too (two pipeline
+  editors, two test editors, two traces). Each item is given its pane
+  (`pane`) and puts the pane's prefix before every DOM id it draws
+  (`Workbench.dom_prefix/1`): nothing in the first pane, so an item there
+  (and every page that hosts the same editors and viewers) keeps today's
+  ids, and `p1-`, `p2-`, `p3-` in the others. The item hands the prefix
+  down as a `dom_prefix` attribute (the editors, `trace_modal_body/1`,
+  the exchange details' and executions' id prefixes), and each component
+  passes it to the function components it draws. A footer's ids go
+  through `Workbench.pane_id/2` (the editors' as their `id_prefix`), and
+  Save names its pane's form. A tab's own root (`Workbench.item_dom_id/1`)
+  and the live components' ids are per item already. A tab moved to
+  another pane is drawn again under that pane's prefix.
+- **Hooks and pushed events under a prefix.** A hook finds what it needs
+  from its own element (`this.el`, its data attributes, which carry the
+  prefixed ids) or by a data attribute instead of an id: the pipeline
+  editor's column rules and `StepsScrollAnchor` find the editor by
+  `data-pipeline-editor`, not `#pipeline-editor`. Every hook of a
+  LiveView hears every event it pushes, so the editing session's events
+  to `EditingFocus` (`editing:cursor`, `editing:field-value`,
+  `editing:flash`, `editing:clients`) name the editor's form (`scope`,
+  `EditingFeedback.push/3`) and a hook takes only its own; the ids in
+  `editing:field-value` carry the prefix, and a toast's **Show** looks
+  inside that form. Events matched by something else than an id are
+  unaffected: `pipeline_folds` by pipeline id, `pipeline_scroll_to_node`
+  by node key (unique in the VM), `lua_editor:set` by the textarea's
+  prefixed id.
+- **Restore** puts back the tree (orientation, ratio and children of
+  each split, leaves as pane indexes), each tab's pane, each pane's
+  selected tab and the focused pane. A layout that does not read, a pane
+  index that is not in it, or a pane whose tabs no longer open falls
+  back: the tab goes to the first pane, the empty pane goes and its
+  split collapses. A copy from the two-pane days (`split`, each tab's
+  `pane`, `pane_selected` and the browser-kept `ratio`, no `layout`)
+  restores as a split of two.
+
+## Decided (2026-10-27): a caller previews the open callee's draft
+
+A caller and the pipeline it calls open side by side preview together:
+an unsaved edit in the callee shows in the caller's preview.
+
+- **Only while open beside it.** A called pipeline's draft is used only
+  while its editor is drawn in a pane of the same Workbench (same browser
+  tab, same user, same tenant); a tab not drawn, closed, or another
+  browser's editor gives none, and the saved version runs, as on the
+  Pipelines page and on traffic. Nothing is stored: the drafts live in
+  the Workbench's process, and the preview stays a dry run.
+- **The flow.** The drawn editor tells its tab its draft on every change
+  (`{:pipeline_editor_draft, %{name, pipeline} | nil}`, nil while
+  nothing is unsaved; `PipelinesLive.Editor`'s `tell_draft/1`, only when
+  it changed). The tab keeps it (`state.draft`, cleared by `deactivate/1`)
+  and asks for `:called_drafts`. The Workbench restarts a 500 ms timer
+  (`@called_drafts_ms`) on that and on every tab change; when it fires,
+  `PipelineEditorItem.sync_called_drafts/2` works out, for every
+  pipeline tab, the drafts it reaches through its calls
+  (`Pipelines.CalledDrafts.reachable/3`: by id or name, through drafts
+  and saved pipelines, at any depth, never its own) and puts them in its
+  state (`called_drafts`). Its editor gets them as an attribute, so only
+  an editor whose set changed runs its preview again (`Preview`'s
+  `:called_drafts`, `CallTargets.draft/2` ahead of the saved pipeline).
+  So typing in the callee re-runs every caller once the typing pauses,
+  and a callee's tab closing reverts its callers on the next tick.
+- **The note.** The caller's preview says "Calls the unsaved draft of
+  «name»" (`pipeline-preview-called-drafts`), in words with an icon, no
+  colour of its own. It lists the drafts given, whether or not the run
+  reached the call.
+- **Why reachability, not every draft.** A draft that the caller does
+  not call must not re-run its preview, and the note must name only what
+  it calls.
+- **Wrappers too (same day).** The pipelines a preview runs on the way
+  out (`PreviewInputs`' `outer`, read off the recorded exchange's
+  executions) take the drafts of open tabs as well. The editor tells its
+  tab their ids with its draft (`{:pipeline_editor_draft, draft,
+  outer_ids}`); `sync_called_drafts/2` gives a tab the drafts among those
+  ids (role `:wrapper`) besides the ones reached through calls, from its
+  own pipeline and from those wrappers (role `:call`). `Preview` swaps an
+  outer pipeline for its draft by id (`with_outer_drafts/1`, keeping the
+  stored `enabled`), so the way out and the request side's On error run
+  it. The note reads "Runs the unsaved draft of «name» around this one"
+  (`pipeline-preview-wrapper-drafts`). Which pipelines are outer is not
+  decided again from the draft: the preview takes them from the
+  recording, so a draft that changes a wrapper's host or conditions
+  changes nothing about whether it wraps. A wrapper's own preview runs
+  no inner pipeline (it starts from their recorded values), so an
+  endpoint's draft does not reach it.
+
 ## Known gaps
 
 - The assistant sidebar reads the page's assigns, so it does not know which
@@ -284,6 +424,14 @@ editor) navigates the page behind and leaves the Workbench open.
   the Tests page's failure-review View Exchange still goes to Search.
 - The editors' Close-warning buttons now use `rp-btn` classes, on the
   pages too (a small visual change with the flag off).
+- A peeked masked value is switched in the page by its ref
+  (`peek_value`), so one exchange shown in two panes (its own tab and a
+  trace's member) shows the value in both until either is drawn again.
+- The editors are laid out for the whole frame; half of it squeezes
+  their columns until the divider is moved.
+- A caller's step editors (their JSON-path suggestions, a Script's
+  starter) work out the step input with the saved callees, not the open
+  drafts; only the preview runs the drafts.
 
 ## Open questions
 
