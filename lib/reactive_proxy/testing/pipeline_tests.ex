@@ -976,22 +976,20 @@ defmodule ReactiveProxy.Testing.PipelineTests do
   """
   @spec failing_tests(term(), String.t()) :: [PipelineTest.t()]
   def failing_tests(scope, tenant_id) do
-    case read_pipelines(tenant_id) do
-      {:ok, pipelines} ->
-        owners = scope_pipeline_ids(scope, pipelines)
-        latest = latest_results(owners, tenant_id)
+    with {:ok, pipelines} <- read_pipelines(tenant_id),
+         owners = scope_pipeline_ids(scope, pipelines),
+         {:ok, tests} <- scope_tests(owners, tenant_id) do
+      latest = latest_results(owners, tenant_id)
 
-        owners
-        |> scope_tests(tenant_id)
-        |> Enum.filter(fn test ->
-          test.enabled and Map.get(latest, to_string(test.id), %{})[:outcome] in @failing
-        end)
-        |> Enum.sort_by(
-          &{to_string(&1.pipeline_id), DateTime.to_unix(&1.inserted_at, :microsecond)}
-        )
-
-      {:error, _logged} ->
-        []
+      tests
+      |> Enum.filter(fn test ->
+        test.enabled and Map.get(latest, to_string(test.id), %{})[:outcome] in @failing
+      end)
+      |> Enum.sort_by(
+        &{to_string(&1.pipeline_id), DateTime.to_unix(&1.inserted_at, :microsecond)}
+      )
+    else
+      {:error, _logged} -> []
     end
   end
 
