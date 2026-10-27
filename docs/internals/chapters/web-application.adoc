@@ -1081,8 +1081,8 @@ pipelines it runs on the way out, that are drawn beside it. A drawn
 pipeline editor with a `host_tag` sends `{:pipeline_editor_draft, draft,
 outer_ids}` whenever either changes (`tell_draft/1`, after each
 `refresh_preview/1` and from `put_dirty/2`, compared with `draft_told`):
-`%{name, pipeline}` with `preview_pipeline/2`, nil while nothing is
-unsaved or for a pipeline not stored yet, and the ids of
+`%{name, pipeline}` with `Editor.Save.preview_pipeline/2`, nil while
+nothing is unsaved or for a pipeline not stored yet, and the ids of
 `PreviewInputs`' `outer`.
 `Workbench.PipelineEditorItem` keeps it in the tab's state (`draft`,
 cleared by `deactivate/1`, so a tab not drawn gives none) and returns the

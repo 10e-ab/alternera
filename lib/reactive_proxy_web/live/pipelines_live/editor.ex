@@ -300,7 +300,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
 
   In the Workbench the editor tells its tab its draft
   (`{:pipeline_editor_draft, draft}`: `%{name, pipeline}` with
-  `preview_pipeline/2`, nil while the draft has no unsaved changes or the
+  `Save.preview_pipeline/2`, nil while the draft has no unsaved changes or the
   pipeline is not stored yet) and the ids of the pipelines its preview runs
   on the way out, once per change, and takes `called_drafts` (pipeline id
   => draft) from it: the drafts of the pipeline editors open beside it
@@ -447,7 +447,6 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   alias ReactiveProxy.Editing.Document
   alias ReactiveProxy.Editing.Session
   alias ReactiveProxy.Editing.Sessions
-  alias ReactiveProxy.HostPattern
   alias ReactiveProxy.Partition.UUIDv7
   alias ReactiveProxy.Pipelines
   alias ReactiveProxy.Pipelines.ApiActions
@@ -469,7 +468,6 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   alias ReactiveProxy.Plugins.Script.Starter
   alias ReactiveProxy.Proxy.HttpExchange
   alias ReactiveProxy.Settings
-  alias ReactiveProxy.Settings.Defaults
   alias ReactiveProxy.Testing.ExchangeSnapshot
   alias ReactiveProxyWeb.Components.ConditionEditor
   alias ReactiveProxyWeb.Components.ProxyUserCondition
@@ -486,6 +484,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   alias ReactiveProxyWeb.PipelinesLive.Editor.Layout
   alias ReactiveProxyWeb.PipelinesLive.Editor.PreviewColumn
   alias ReactiveProxyWeb.PipelinesLive.Editor.PreviewFields
+  alias ReactiveProxyWeb.PipelinesLive.Editor.Save
   alias ReactiveProxyWeb.PipelinesLive.Editor.Sections
   alias ReactiveProxyWeb.PipelinesLive.EditorSync
   alias ReactiveProxyWeb.PipelinesLive.EditorTree
@@ -530,9 +529,9 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
 
   @doc """
   Logs `message` at `level` from this module (`Logger.log/2`). The
-  editor's events (`Editor.Events`) log through here, so a level set for
-  the editor, as its tests set one, covers them as it did when they were
-  the editor's own clauses.
+  editor's events (`Editor.Events`) and its save (`Editor.Save`) log
+  through here, so a level set for the editor, as its tests set one,
+  covers them as it did when they were the editor's own clauses.
   """
   def log(level, message), do: Logger.log(level, message)
 
@@ -547,10 +546,6 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   # Above this body size the preview runs in the background
   # (`background_preview?/2`).
   @background_preview_bytes 262_144
-
-  @default_deadline_ms 10_000
-  @over_limit_values ["refuse", "bypass"]
-  @failure_log_level_values ["off", "debug", "info", "warning", "error"]
 
   @doc """
   Called by a step editor (a plugin's LiveComponent) with the step's new
@@ -598,7 +593,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
     names =
       pipeline
       |> Map.get(:conditions)
-      |> convert_map_to_list()
+      |> Save.convert_map_to_list()
       |> PathParams.names()
 
     context = pipeline |> Map.get(:context) |> List.wrap() |> Draft.context_names()
@@ -723,7 +718,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
       |> Map.put(:parameters, Draft.parameter_rows(Map.get(pipeline, :parameters)))
       |> Map.put(:context, Draft.context_rows(Map.get(pipeline, :context)))
 
-    changeset = build_changeset(pipeline)
+    changeset = Save.build_changeset(pipeline)
     socket_tenant_id = assigns[:tenant_id] || socket.assigns[:tenant_id]
 
     socket =
@@ -1100,7 +1095,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
     draft =
       if socket.assigns[:editing_dirty] == true and is_binary(socket.assigns.pipeline.id) and
            Map.has_key?(socket.assigns, :sections) do
-        pipeline = preview_pipeline(socket)
+        pipeline = Save.preview_pipeline(socket)
         %{name: pipeline.name, pipeline: pipeline}
       end
 
@@ -1191,7 +1186,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
       EditorTree.from_document(doc, socket.assigns.sections, &Draft.stored_skipped/3)
     )
     |> assign(:linked_exchange_id, doc["source_exchange_id"])
-    |> assign(:form, to_form(build_changeset(pipeline)))
+    |> assign(:form, to_form(Save.build_changeset(pipeline)))
     |> assign(:form_params, %{})
     |> assign_variable_warnings()
   end
@@ -1601,7 +1596,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
          {:committed, %{created: true, pipeline_id: id}}
        ) do
     # Someone else's save: its warnings were theirs to see.
-    created(socket, id, false, [])
+    Save.created(socket, id, false, [])
 
     socket
     |> put_dirty(false)
@@ -1739,42 +1734,6 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   end
 
   @doc """
-  Created: a new pipeline's session ends with its create. Kept open, the
-  page opens the editor again on the stored pipeline (its own session);
-  unread back, it closes as on Save and close. Either way the page shows
-  the save's `warnings` (`{:pipeline_saved, action, warnings}`): the
-  editor component that holds them now is replaced by the edit route's.
-  """
-  def created(socket, id, close?, warnings) do
-    case Ash.get(ReactiveProxy.Pipelines.Pipeline, id, actor: socket.assigns.current_user) do
-      {:ok, pipeline} ->
-        keep_unsaved_outputs(socket, pipeline)
-
-        notify_host(
-          socket,
-          {:pipeline_saved, if(close?, do: :created, else: {:created_open, pipeline}), warnings}
-        )
-
-      {:error, error} ->
-        Logger.error(
-          "PipelinesLive.Editor: created pipeline #{id} could not be read back: #{inspect(error)}"
-        )
-
-        notify_host(socket, {:pipeline_saved, :created, warnings})
-    end
-  end
-
-  @doc """
-  The last save's warnings, shown by the page above the Save bar, go
-  with a failed save, a discarded draft and *Take theirs*: what they
-  warned about is no longer what the editor holds.
-  """
-  def clear_save_warnings(socket) do
-    notify_host(socket, :pipeline_editor_save_warnings_cleared)
-    socket
-  end
-
-  @doc """
   The tenant variables the sections and the match conditions reference
   that the tenant does not define (`TenantVars.warnings/3`). Recomputed
   only where the sections or the match conditions change; a save does
@@ -1786,7 +1745,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
     warnings =
       TenantVars.warnings(
         Draft.stored_sections(sections),
-        convert_map_to_list(Map.get(pipeline, :conditions)),
+        Save.convert_map_to_list(Map.get(pipeline, :conditions)),
         socket.assigns[:tenant_id]
       )
 
@@ -2232,7 +2191,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
         section = EditorTree.section_of(sections, key)
         before = EditorTree.steps_before(sections, section, key)
 
-        {:ok, preview_pipeline(socket, truncated_sections(sections, section, before)), exchange}
+        {:ok, Save.preview_pipeline(socket, truncated_sections(sections, section, before)),
+         exchange}
 
       _no_exchange ->
         {:none, "no exchange to preview against"}
@@ -2402,7 +2362,10 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
             # A change previews on a sample again after a full run.
             socket = assign(socket, :preview_full, full?)
             opts = preview_opts(socket)
-            preview = PreviewPanel.run(preview_pipeline(socket), exchange, user, tenant_id, opts)
+
+            preview =
+              PreviewPanel.run(Save.preview_pipeline(socket), exchange, user, tenant_id, opts)
+
             assign(socket, :preview, preview)
         end
     end
@@ -2428,7 +2391,13 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
 
   defp load_recorded_outputs(socket, exchange_id, _copy_at) do
     %{current_user: user, tenant_id: tenant_id} = socket.assigns
-    PreviewSetup.load_recorded_outputs(preview_pipeline(socket), exchange_id, user, tenant_id)
+
+    PreviewSetup.load_recorded_outputs(
+      Save.preview_pipeline(socket),
+      exchange_id,
+      user,
+      tenant_id
+    )
   end
 
   # The fields of the preview of a pipeline another calls (spec 059
@@ -2599,7 +2568,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
     %{current_user: user, tenant_id: tenant_id} = socket.assigns
     socket = assign(socket, :preview_full, full?)
     opts = preview_opts(socket)
-    pipeline = preview_pipeline(socket)
+    pipeline = Save.preview_pipeline(socket)
     generation = socket.assigns.preview_generation + 1
 
     socket
@@ -2749,7 +2718,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   defp run_error_message(%Ash.Error.Forbidden{}),
     do: "Only someone who may edit this pipeline can run its steps or change their outputs."
 
-  defp run_error_message(error), do: format_error(error)
+  defp run_error_message(error), do: Save.format_error(error)
 
   @doc "The steps' saved outputs read again, with the JSON paths and the preview that follow from them."
   def reload_step_outputs(socket) do
@@ -2854,59 +2823,6 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
     end
   end
 
-  @doc "The pipeline as the preview runs it: the form's fields and the conditions, with the sections (the editor's, or `sections`) as stored and with the ids save gives."
-  def preview_pipeline(socket, sections \\ nil) do
-    %{pipeline: pipeline, form: form, tenant_id: tenant_id} = socket.assigns
-    params = prepare_params(%{"conditions" => pipeline.conditions}, tenant_id)
-
-    stored =
-      (sections || socket.assigns.sections)
-      |> Draft.stored_sections()
-      |> EditorTree.with_ids(previous_sections(socket.assigns))
-      |> Map.new(fn {name, nodes} -> {name, drop_typed_timeouts(nodes)} end)
-
-    %{
-      id: pipeline.id,
-      name: Ecto.Changeset.get_field(form.source, :name),
-      tenant_id: tenant_id,
-      host_pattern: Ecto.Changeset.get_field(form.source, :host_pattern),
-      conditions: params["conditions"],
-      before: Map.get(stored, "before", []),
-      implementation: Map.get(stored, "implementation", []),
-      after: Map.get(stored, "after", []),
-      on_error: Map.get(stored, "on_error", []),
-      deadline_ms: deadline(Ecto.Changeset.get_field(form.source, :deadline_ms)),
-      body_max_bytes: body_limit(Ecto.Changeset.get_field(form.source, :body_max_bytes)),
-      over_limit: over_limit(Ecto.Changeset.get_field(form.source, :over_limit)),
-      step_outputs: Map.get(socket.assigns, :step_outputs) || %{},
-      # A preview run as a call binds the caller's values by it.
-      parameters: Draft.stored_parameters(Map.get(pipeline, :parameters)),
-      # The context its steps write (spec 063).
-      context: Map.get(pipeline, :context) || []
-    }
-  end
-
-  defp drop_typed_timeouts(nodes) do
-    Node.map_tree(nodes, "", fn
-      %{"timeout_ms" => ms} = node, _path when not is_integer(ms) ->
-        Map.delete(node, "timeout_ms")
-
-      node, _path ->
-        node
-    end)
-  end
-
-  defp deadline(ms) when is_integer(ms) and ms >= 1 and ms <= 600_000, do: ms
-  defp deadline(_ms), do: @default_deadline_ms
-
-  # 0 is no limit; any other non-negative whole number is the limit.
-  defp body_limit(bytes) when is_integer(bytes) and bytes >= 0, do: bytes
-
-  defp body_limit(_bytes), do: nil
-
-  defp over_limit(value) when value in @over_limit_values, do: value
-  defp over_limit(_value), do: "refuse"
-
   # Why the editor is read-only, for the message: "not a tenant admin" and
   # "could not be determined" must not read the same.
   defp read_only_access(socket) do
@@ -2928,137 +2844,6 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
     assign(socket, :form_error, message)
   end
 
-  @doc "Save outside an editing session: creates the pipeline (`nil`) or updates the given one from the form's params."
-  def save_pipeline(socket, nil, pipeline_params) do
-    params = prepare_params(pipeline_params, socket.assigns.tenant_id)
-    sections = params["sections"] || %{}
-
-    result =
-      ReactiveProxy.Pipelines.Pipeline
-      |> Ash.Changeset.for_create(
-        :create,
-        %{
-          tenant_id: params["tenant_id"],
-          name: params["name"],
-          host_pattern: params["host_pattern"],
-          description: params["description"],
-          priority: params["priority"],
-          enabled: params["enabled"],
-          deadline_ms: params["deadline_ms"],
-          body_max_bytes: params["body_max_bytes"],
-          over_limit: params["over_limit"] || "refuse",
-          failure_log_level: params["failure_log_level"] || "debug",
-          conditions: params["conditions"] || [],
-          before: Map.get(sections, "before", []),
-          implementation: Map.get(sections, "implementation", []),
-          after: Map.get(sections, "after", []),
-          on_error: Map.get(sections, "on_error", []),
-          labels: params["labels"] || %{},
-          parameters: params["parameters"] || [],
-          context: params["context"] || [],
-          # The Linked Exchange box (a seed from an exchange starts
-          # linked to it), never from the form.
-          source_exchange_id: socket.assigns.linked_exchange_id
-        },
-        actor: socket.assigns.current_user
-      )
-      |> Ash.create()
-
-    case result do
-      {:ok, pipeline} ->
-        keep_unsaved_outputs(socket, pipeline)
-        # Clear the pipelines cache for this tenant so changes are reflected immediately
-        Pipelines.clear_cache(params["tenant_id"])
-        notify_host(socket, {:pipeline_saved, :created, record_warnings(pipeline)})
-        {:noreply, socket}
-
-      {:error, error} ->
-        Logger.error("Failed to create pipeline: #{inspect(error)}")
-        {:noreply, assign_save_error(socket, error)}
-    end
-  end
-
-  def save_pipeline(socket, _id, pipeline_params) do
-    params = prepare_params(pipeline_params, socket.assigns.tenant_id)
-    sections = params["sections"] || %{}
-
-    update_attrs = %{
-      name: params["name"],
-      host_pattern: params["host_pattern"],
-      description: params["description"],
-      priority: params["priority"],
-      enabled: params["enabled"],
-      deadline_ms: params["deadline_ms"],
-      # Always present: nil (the field cleared) unsets the limit.
-      body_max_bytes: params["body_max_bytes"],
-      over_limit: posted_or_stored(params, socket.assigns.given_pipeline, :over_limit, "refuse"),
-      failure_log_level:
-        posted_or_stored(params, socket.assigns.given_pipeline, :failure_log_level, "debug"),
-      conditions: params["conditions"] || [],
-      before: Map.get(sections, "before", []),
-      implementation: Map.get(sections, "implementation", []),
-      after: Map.get(sections, "after", []),
-      on_error: Map.get(sections, "on_error", []),
-      labels: params["labels"] || %{},
-      parameters: params["parameters"] || [],
-      context: params["context"] || [],
-      # The Linked Exchange box; `ValidateSourceExchange` checks a new link.
-      source_exchange_id: socket.assigns.linked_exchange_id
-    }
-
-    # The changeset starts from the pipeline as the page handed it in, not
-    # from `@pipeline`: label and condition edits are made on `@pipeline`
-    # in place, and Ash writes only what differs from the changeset's data,
-    # so an edited `@pipeline` would make those edits look like no change.
-    result =
-      socket.assigns.given_pipeline
-      |> Ash.Changeset.for_update(:update, update_attrs, actor: socket.assigns.current_user)
-      |> Ash.update()
-
-    case result do
-      {:ok, updated_pipeline} ->
-        # Clear the pipelines cache for this tenant so changes are reflected immediately
-        Pipelines.clear_cache(params["tenant_id"])
-        notify_host(socket, {:pipeline_saved, :updated, record_warnings(updated_pipeline)})
-        {:noreply, socket}
-
-      {:error, error} ->
-        Logger.error("Failed to update pipeline: #{inspect(error)}")
-        {:noreply, assign_save_error(socket, error)}
-    end
-  end
-
-  # A select the form always posts; a submit without it (an API-shaped
-  # params map) keeps the stored value, else the default.
-  defp posted_or_stored(params, stored, field, default),
-    do: params[Atom.to_string(field)] || Map.get(stored, field) || default
-
-  # An upstream call made before the pipeline existed goes onto it now. A
-  # failure is logged and does not undo the create: the call can be made
-  # again on the saved pipeline.
-  defp keep_unsaved_outputs(socket, pipeline) do
-    %{current_user: user, tenant_id: tenant_id, unsaved_outputs: outputs} = socket.assigns
-
-    case Map.get(outputs, PreviewUpstream.key()) do
-      nil ->
-        :ok
-
-      entry ->
-        case ApiActions.keep_upstream_output(pipeline.id, entry, %{actor: user, tenant: tenant_id}) do
-          {:ok, _pipeline} ->
-            :ok
-
-          {:error, error} ->
-            Logger.error(
-              "PipelinesLive.Editor: failed to keep the upstream call on new pipeline " <>
-                "#{pipeline.id}: #{inspect(error)}"
-            )
-
-            :ok
-        end
-    end
-  end
-
   @doc "`section` unfolded (taken out of `collapsed_sections`), as adding a node to it does."
   def unfold_section(socket, section),
     do:
@@ -3078,203 +2863,6 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
     |> Map.put("mode", Atom.to_string(starter.mode))
   end
 
-  # A save without an editing session (`save_pipeline/3`): the warnings
-  # `Pipelines.Changes.ValidateDeclarations` put on the stored record.
-  defp record_warnings(record), do: Map.get(record.__metadata__ || %{}, :warnings, [])
-
-  @doc "A refused or failed save on the socket: each refusal under the node or panel it names (`step_errors`, `parameter_errors`, `context_errors`), the rest as the form's error, the save's warnings cleared."
-  def assign_save_error(socket, %Ash.Error.Invalid{errors: errors}) do
-    info = Draft.node_info(socket.assigns.sections, previous_sections(socket.assigns))
-
-    {step_errors, other} =
-      Enum.reduce(errors, {%{}, []}, fn error, {by_node, rest} ->
-        case node_error(error, info) do
-          {key, message} -> {Map.update(by_node, key, [message], &(&1 ++ [message])), rest}
-          nil -> {by_node, rest ++ [error]}
-        end
-      end)
-
-    form_error =
-      cond do
-        other != [] -> format_error(%Ash.Error.Invalid{errors: other})
-        step_errors != %{} -> "The pipeline was not saved: a step needs attention."
-        true -> nil
-      end
-
-    parameter_errors =
-      for %{field: :parameters, message: message} when is_binary(message) <- errors,
-          do: message
-
-    context_errors =
-      for %{field: :context, message: message} when is_binary(message) <- errors,
-          do: message
-
-    socket
-    |> assign(:step_errors, step_errors)
-    |> assign(:form_error, form_error)
-    |> assign(:parameter_errors, parameter_errors)
-    |> assign(:context_errors, context_errors)
-    |> clear_save_warnings()
-  end
-
-  def assign_save_error(socket, error) do
-    socket
-    |> clear_save_warnings()
-    |> assign(:step_errors, %{})
-    |> assign(:parameter_errors, [])
-    |> assign(:context_errors, [])
-    |> assign(:form_error, format_error(error))
-  end
-
-  @section_fields Flow.keys()
-
-  defp node_error(%{field: field, message: message}, info)
-       when field in @section_fields and is_binary(message) do
-    with {_section, label, text} <- Pipelines.Validation.locate(message),
-         {key, _info} <-
-           Enum.find(info, fn {_key, %{id: id}} -> id == label end) ||
-             Enum.find(info, fn {_key, %{path: path}} -> path == label end) do
-      {key, text}
-    else
-      _ -> nil
-    end
-  end
-
-  defp node_error(_error, _info), do: nil
-
-  @doc "The schemaless changeset the editor's form is built from: the pipeline's match fields, cast and validated as Save validates them."
-  def build_changeset(pipeline, params \\ %{}) do
-    # Simple changeset for form validation
-    types = %{
-      name: :string,
-      description: :string,
-      host_pattern: :string,
-      priority: :integer,
-      deadline_ms: :integer,
-      body_max_bytes: :integer,
-      over_limit: :string,
-      failure_log_level: :string,
-      enabled: :boolean,
-      conditions: :map
-    }
-
-    pipeline =
-      pipeline
-      |> Map.put(:deadline_ms, Map.get(pipeline, :deadline_ms) || @default_deadline_ms)
-      |> Map.put(:body_max_bytes, Map.get(pipeline, :body_max_bytes))
-      |> Map.put(:over_limit, Map.get(pipeline, :over_limit) || "refuse")
-      |> Map.put(:failure_log_level, Map.get(pipeline, :failure_log_level) || "debug")
-
-    {pipeline, types}
-    |> Ecto.Changeset.cast(params, Map.keys(types))
-    |> Ecto.Changeset.validate_required([:name, :host_pattern, :priority])
-    |> Ecto.Changeset.validate_change(:host_pattern, fn :host_pattern, pattern ->
-      case HostPattern.validate_match_host(pattern) do
-        :ok -> []
-        {:error, reason} -> [host_pattern: HostPattern.match_host_message(pattern, reason)]
-      end
-    end)
-    |> Ecto.Changeset.validate_number(:priority, greater_than: 0, less_than_or_equal_to: 1000)
-    |> Ecto.Changeset.validate_number(:deadline_ms,
-      greater_than: 0,
-      less_than_or_equal_to: 600_000
-    )
-    |> Ecto.Changeset.validate_number(:body_max_bytes, greater_than_or_equal_to: 0)
-    |> Ecto.Changeset.validate_inclusion(:over_limit, @over_limit_values)
-    |> Ecto.Changeset.validate_inclusion(:failure_log_level, @failure_log_level_values)
-    |> validate_bypass_limit()
-  end
-
-  # Bypass sends the held body on untouched, so it is held in memory: a
-  # limit above the in-memory hold must refuse.
-  defp validate_bypass_limit(changeset) do
-    limit = Ecto.Changeset.get_field(changeset, :body_max_bytes)
-
-    if Ecto.Changeset.get_field(changeset, :over_limit) == "bypass" and is_integer(limit) and
-         limit > in_memory_hold_max_bytes() do
-      Ecto.Changeset.add_error(
-        changeset,
-        :over_limit,
-        "must be refuse for a limit above 16 MiB"
-      )
-    else
-      changeset
-    end
-  end
-
-  # The largest body limit that may bypass: past it a body is spooled while
-  # the steps run, and only refuse is accepted (the resource's rule, checked
-  # here too so the select shows it before Save). A call, not a module
-  # attribute, so an edit to `Settings.Defaults` does not recompile this file.
-  defp in_memory_hold_max_bytes, do: Defaults.in_memory_hold_max_bytes()
-
-  defp prepare_params(params, tenant_id) do
-    # The checkbox sends "on" when checked, nothing when unchecked (but the form ensures it's always present)
-    enabled_value = Map.get(params, "enabled") in ["on", "true", true]
-
-    params
-    |> Map.put("tenant_id", tenant_id)
-    |> Map.put("enabled", enabled_value)
-    |> Map.update("priority", 100, fn p ->
-      case p do
-        p when is_binary(p) -> String.to_integer(p)
-        p when is_integer(p) -> p
-        _ -> 100
-      end
-    end)
-    |> Map.update("deadline_ms", @default_deadline_ms, &parse_deadline/1)
-    |> Map.update("body_max_bytes", nil, &parse_body_limit/1)
-    |> Map.update("conditions", %{}, &convert_map_to_list/1)
-    |> Map.update("labels", %{}, &prepare_labels/1)
-  end
-
-  # The Deadline field as typed: a whole number, else as typed for the
-  # resource to refuse by name; blank is the default.
-  defp parse_deadline(value) when is_integer(value), do: value
-
-  defp parse_deadline(value) when is_binary(value) do
-    case String.trim(value) do
-      "" ->
-        @default_deadline_ms
-
-      trimmed ->
-        case Integer.parse(trimmed) do
-          {ms, ""} -> ms
-          _ -> value
-        end
-    end
-  end
-
-  defp parse_deadline(_value), do: @default_deadline_ms
-
-  # The Body limit field as typed: a whole number, else as typed for the
-  # resource to refuse by name; blank is no limit (nil, which unsets it).
-  defp parse_body_limit(value) when is_integer(value), do: value
-
-  defp parse_body_limit(value) when is_binary(value) do
-    case String.trim(value) do
-      "" ->
-        nil
-
-      trimmed ->
-        case Integer.parse(trimmed) do
-          {bytes, ""} -> bytes
-          _ -> value
-        end
-    end
-  end
-
-  defp parse_body_limit(_value), do: nil
-
-  defp prepare_labels(labels) when is_map(labels) do
-    labels
-    |> Enum.reject(fn {key, _value} -> is_nil(key) or key == "" end)
-    |> Enum.map(fn {key, value} -> {to_string(key), to_string(value || "")} end)
-    |> Map.new()
-  end
-
-  defp prepare_labels(_), do: %{}
-
   # The path label offered to a new pipeline (`PathLabel.suggest/2`), its
   # match conditions in the condition editor's row order.
   defp suggested_path_label(%{id: nil} = pipeline) do
@@ -3292,40 +2880,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
     |> Enum.map(&elem(&1, 1))
   end
 
-  defp ordered_conditions(conditions), do: convert_map_to_list(conditions)
-
-  defp convert_map_to_list(value) when is_map(value) do
-    # Convert map to list of values for Ash
-    Map.values(value)
-  end
-
-  defp convert_map_to_list(value) when is_list(value), do: value
-
-  defp convert_map_to_list(value) when is_binary(value) do
-    case Jason.decode(value) do
-      {:ok, parsed} when is_map(parsed) -> Map.values(parsed)
-      {:ok, parsed} when is_list(parsed) -> parsed
-      _ -> []
-    end
-  end
-
-  defp convert_map_to_list(_), do: []
-
-  defp format_error(%Ash.Error.Invalid{errors: errors}) do
-    Enum.map_join(errors, ", ", fn
-      %{field: field, message: message} when not is_nil(field) ->
-        "#{Phoenix.Naming.humanize(to_string(field))}: #{message}"
-
-      %{message: message} ->
-        message
-
-      error ->
-        inspect(error)
-    end)
-  end
-
-  defp format_error(error) when is_binary(error), do: error
-  defp format_error(error), do: inspect(error)
+  defp ordered_conditions(conditions), do: Save.convert_map_to_list(conditions)
 
   # The recorded response the upstream node says is in use: its status (the
   # response side's before) and when the exchange was recorded.
