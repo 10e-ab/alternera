@@ -768,7 +768,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.TestsPanel do
               title="Run the tests on every change to the draft"
             />
             <label
-              for="pipeline-tests-auto"
+              for={@dom_prefix <> "pipeline-tests-auto"}
               class="text-xs font-medium text-gray-700 dark:text-gray-200 cursor-pointer"
             >
               Auto-test
