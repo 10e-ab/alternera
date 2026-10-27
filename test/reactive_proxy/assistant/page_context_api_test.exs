@@ -31,4 +31,27 @@ defmodule ReactiveProxy.Assistant.PageContextApiTest do
     assert PageContext.api_message(nil, "hello") == "hello"
     assert PageContext.api_message(PageContext.new([]), "hello") == "hello"
   end
+
+  test "the URL path says which screen of a page the user is on" do
+    context = PageContext.new(tenant_id: "t-1", page: :pipelines, path: "/pipelines/p-1/flow")
+
+    assert PageContext.api_message(context, "hello") ==
+             "[Where the user is in the proxy's web UI: tenant t-1, page pipelines, " <>
+               "path /pipelines/p-1/flow.]\n\nhello"
+  end
+
+  test "a path that is not made of id-like segments is dropped" do
+    assert PageContext.new(path: "/").path == "/"
+    assert PageContext.new(path: "/docs/the-assistant").path == "/docs/the-assistant"
+
+    for path <- [
+          "pipelines",
+          "/search?url=/orders",
+          "/a b",
+          "/x//y",
+          "/" <> String.duplicate("a", 201)
+        ] do
+      assert PageContext.new(path: path).path == nil, "kept #{inspect(path)}"
+    end
+  end
 end

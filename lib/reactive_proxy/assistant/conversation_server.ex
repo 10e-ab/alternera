@@ -804,12 +804,17 @@ defmodule ReactiveProxy.Assistant.ConversationServer do
     {working_dir, extra_dirs} =
       if user.is_super_admin, do: Folders.configured(), else: {nil, []}
 
-    prompt =
-      PageContext.system_prompt(page_context || PageContext.new(tenant_id: tenant_id),
-        user_name: user.name || to_string(user.email),
-        data_access: Settings.get_assistant_data_access(tenant_id),
-        working_dir: working_dir
-      )
+    opts = [
+      user_name: user.name || to_string(user.email),
+      data_access: Settings.get_assistant_data_access(tenant_id),
+      working_dir: working_dir
+    ]
+
+    # Where the user is rides on the message, as on a model API: a resumed
+    # session keeps the system prompt it started with, so a "where" line in
+    # `--append-system-prompt` would name the first turn's page every turn.
+    message =
+      PageContext.api_message(page_context || PageContext.new(tenant_id: tenant_id), text, opts)
 
     input = %{
       executable: Availability.executable(),
@@ -817,13 +822,13 @@ defmodule ReactiveProxy.Assistant.ConversationServer do
       resume?: resume?,
       mcp_url: Paths.mcp_url(),
       key: state.plaintext,
-      message: text,
+      message: message,
       cwd: working_dir || Paths.scratch_dir(),
       stdin_path: Paths.stdin_path(turn_id),
       stderr_path: Paths.stderr_path(state.conversation.id),
       working_dir: working_dir,
       extra_dirs: extra_dirs,
-      system_prompt: prompt,
+      system_prompt: PageContext.api_system_prompt(opts),
       model: Backends.effective_model("claude_code", state.conversation.model)
     }
 
@@ -841,11 +846,16 @@ defmodule ReactiveProxy.Assistant.ConversationServer do
     end
   end
 
-  # Tests read the argv a turn was started with (page context, folders).
+  # Tests read the argv a turn was started with (folders, the system
+  # prompt) and the message it was sent (the page context).
   defp sink_argv(input) do
     case Application.get_env(:reactive_proxy, :assistant_argv_sink) do
-      pid when is_pid(pid) -> send(pid, {:assistant_argv, Claude.argv(input)})
-      _ -> :ok
+      pid when is_pid(pid) ->
+        send(pid, {:assistant_argv, Claude.argv(input)})
+        send(pid, {:assistant_message, input.message})
+
+      _ ->
+        :ok
     end
   end
 

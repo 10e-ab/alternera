@@ -29,10 +29,10 @@ defmodule ReactiveProxyWeb.Live.Hooks.AssistantHook do
       sent untargeted so the page context comes from this LiveView's assigns,
       which a LiveComponent cannot read).
 
-    * `:assistant_params` (`handle_params`) — the open viewer modal (spec
-      066), read from the URL through `ReactiveProxyWeb.ViewerModals` on
-      every URL change and kept as `:assistant_modal` (`{name, id}` or
-      `nil`).
+    * `:assistant_params` (`handle_params`) — the URL's path, kept as
+      `:assistant_path`, and the open viewer modal (spec 066), read from
+      the URL through `ReactiveProxyWeb.ViewerModals` on every URL change
+      and kept as `:assistant_modal` (`{name, id}` or `nil`).
 
   The conversation topic is subscribed by the sidebar through
   `subscribe/1` when it shows a conversation — the sidebar chooses which one
@@ -43,7 +43,8 @@ defmodule ReactiveProxyWeb.Live.Hooks.AssistantHook do
 
   `page_context/1` builds the context sent with a message: the default
   (tenant and the page, from the LiveView module), the tenant the tab is
-  viewing now, the open viewer modal from the URL (`modal`, `modal_id`),
+  viewing now, the URL's path (`path`, without the query string), the open
+  viewer modal from the URL (`modal`, `modal_id`),
   and, when the LiveView defines `assistant_page_context/1` (taking its
   assigns, returning a keyword list of `PageContext` fields), what it says
   is selected. Computed at send time, so a selection never has to be kept
@@ -130,6 +131,7 @@ defmodule ReactiveProxyWeb.Live.Hooks.AssistantHook do
     base
     |> Map.from_struct()
     |> Map.put(:tenant_id, tenant_id(socket) || base.tenant_id)
+    |> Map.put(:path, socket.assigns[:assistant_path])
     |> Map.merge(modal)
     |> Map.merge(selected)
     |> PageContext.new()
@@ -162,9 +164,13 @@ defmodule ReactiveProxyWeb.Live.Hooks.AssistantHook do
 
   # --- Hooks ---------------------------------------------------------------
 
-  defp handle_params(params, _uri, socket) do
+  defp handle_params(params, uri, socket) do
     modal = ViewerModals.from_params(socket.view, socket.assigns[:live_action], params)
-    {:cont, assign(socket, :assistant_modal, modal)}
+
+    {:cont,
+     socket
+     |> assign(:assistant_path, URI.parse(uri).path)
+     |> assign(:assistant_modal, modal)}
   end
 
   defp handle_info({:assistant, _conversation_id, {:text, turn_id, chunk}}, socket) do

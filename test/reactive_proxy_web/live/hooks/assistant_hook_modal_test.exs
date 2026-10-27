@@ -43,6 +43,13 @@ defmodule ReactiveProxyWeb.Live.Hooks.AssistantHookModalTest do
     assert modal_id == child.id
   end
 
+  test "the context carries the URL path without its query string", %{conn: conn, child: child} do
+    {:ok, view, _html} = live(conn, "/monitor?monitor_tab=http&trace=#{child.id}")
+    render_async(view, 5_000)
+
+    assert %{path: "/monitor"} = context(view)
+  end
+
   test "a patch without the parameter forgets the modal", %{conn: conn, child: child} do
     {:ok, view, _html} = live(conn, "/monitor?monitor_tab=http&trace=#{child.id}")
     render_async(view, 5_000)
