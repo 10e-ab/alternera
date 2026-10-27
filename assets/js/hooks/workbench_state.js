@@ -7,11 +7,19 @@
 // under STORAGE_KEY:
 //
 //   {
-//     user:      the id of the user whose tabs these are,
-//     items:     [{key, tenant_id}], in tab order,
-//     selected:  the selected key | null,
-//     minimised: whether the Workbench was minimised,
-//     pinned:    whether its frame was pinned (a second tab had opened)
+//     user:          the id of the user whose tabs these are,
+//     items:         [{key, tenant_id, pane}], in tab order (the first
+//                    pane's, then the second's; pane 0 or 1),
+//     selected:      the focused pane's selected key | null,
+//     minimised:     whether the Workbench was minimised,
+//     pinned:        whether its frame was pinned (a second tab had opened),
+//     split:         "right" | "down" | null, the two panes' layout,
+//     focused:       the focused pane, 0 or 1,
+//     pane_selected: each pane's selected key,
+//     ratio:         the first pane's share of the frame (the divider), a
+//                    number in [MIN_RATIO, MAX_RATIO]; only the browser
+//                    knows it (the WorkbenchSplit hook), the server never
+//                    sees it
 //   }
 //
 // and, under PIN_STORAGE_KEY, where the pinned frame's top edge is, which
@@ -27,14 +35,28 @@ export const PIN_STORAGE_KEY = "rp-workbench-pin";
 
 // What the server pushes on every change (`Tabs.to_storage/1`), stamped
 // with the user's id, as stored.
-export function toStored(userId, payload) {
+// `ratio` is the divider's, which the server does not send.
+export function toStored(userId, payload, ratio = null) {
   return {
     user: String(userId),
     items: normalizeItems(payload && payload.items),
     selected: (payload && typeof payload.selected === "string" && payload.selected) || null,
     minimised: Boolean(payload && payload.minimised),
     pinned: Boolean(payload && payload.pinned),
+    split: normalizeSplit(payload && payload.split),
+    focused: payload && payload.focused === 1 ? 1 : 0,
+    pane_selected: normalizePaneSelected(payload && payload.pane_selected),
+    ratio: normalizeRatio(ratio),
   };
+}
+
+function normalizeSplit(split) {
+  return split === "right" || split === "down" ? split : null;
+}
+
+function normalizePaneSelected(keys) {
+  if (!Array.isArray(keys)) return [];
+  return keys.slice(0, 2).map((key) => (typeof key === "string" && key !== "" ? key : null));
 }
 
 // The pinned frame's top for `userId`, as stored.
@@ -77,6 +99,9 @@ export function fromStored(raw, userId) {
     selected: typeof parsed.selected === "string" ? parsed.selected : null,
     minimised: parsed.minimised === true,
     pinned: parsed.pinned === true,
+    split: normalizeSplit(parsed.split),
+    focused: parsed.focused === 1 ? 1 : 0,
+    pane_selected: normalizePaneSelected(parsed.pane_selected),
   };
 }
 
@@ -87,7 +112,60 @@ function normalizeItems(items) {
     .map((item) => ({
       key: item.key,
       tenant_id: typeof item.tenant_id === "string" ? item.tenant_id : null,
+      pane: item.pane === 1 ? 1 : 0,
     }));
+}
+
+// ---- The two panes -------------------------------------------------------
+
+// The first pane's share of the frame, kept between these bounds so neither
+// pane is dragged out of sight; half and half by default (and on a
+// double-click on the divider).
+export const MIN_RATIO = 0.15;
+export const MAX_RATIO = 0.85;
+export const DEFAULT_RATIO = 0.5;
+
+// A ratio as kept: a number within the bounds (clamped), or null when it
+// is not a number.
+export function normalizeRatio(ratio) {
+  if (typeof ratio !== "number" || !Number.isFinite(ratio)) return null;
+  return Math.min(MAX_RATIO, Math.max(MIN_RATIO, Math.round(ratio * 1000) / 1000));
+}
+
+// The ratio kept in the stored copy's raw JSON for `userId`, or null.
+export function ratioFromStored(raw, userId) {
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw);
+    if (!parsed || String(parsed.user) !== String(userId)) return null;
+    return normalizeRatio(parsed.ratio);
+  } catch (_e) {
+    return null;
+  }
+}
+
+// The ratio a pointer at `point` ({x, y}) gives the divider of panes laid
+// out in `rect` ({left, top, width, height}): across for "right", down for
+// "down".
+export function ratioAt(rect, point, split) {
+  const share =
+    split === "down" ? (point.y - rect.top) / rect.height : (point.x - rect.left) / rect.width;
+  return normalizeRatio(share) ?? DEFAULT_RATIO;
+}
+
+// Where a tab dropped at `point` ({x, y}) goes in a strip: its index among
+// the strip's other tabs, whose boxes are `rects` ({left, right, top,
+// bottom}) in order (the dragged tab left out). The strip wraps, so a tab
+// is before the point when its row is above the point, or when it is on
+// the point's row and its middle is left of it.
+export function dropIndex(rects, point) {
+  let index = 0;
+  rects.forEach((rect, i) => {
+    const rowAbove = point.y >= rect.bottom;
+    const sameRow = point.y >= rect.top && point.y < rect.bottom;
+    if (rowAbove || (sameRow && point.x > (rect.left + rect.right) / 2)) index = i + 1;
+  });
+  return index;
 }
 
 // The item a clicked element asks the Workbench to open: the value of the
@@ -118,11 +196,15 @@ export function followsLiveLink(el) {
 }
 
 // Where each tab's scroll areas were, so a tab drawn again (switched back
-// to, or the Workbench restored) opens where it was left: the frame's body
-// and the areas inside it (an editor's columns, a code editor). An area is
-// named by its path of child indexes from the panel (`scrollPath`), which
-// is the same for the same tab drawn again; `memory` is
-// {tabKey: {path: {top, left}}}.
+// to, moved to the other pane, or the Workbench restored) opens where it
+// was left: the area that scrolls the tab (the frame's body, or its pane's)
+// and the areas inside it (an editor's columns, a code editor). The area
+// that scrolls the tab is named CONTAINER_PATH; one inside is named by its
+// path of child indexes from the tab's own root element (`scrollPath`),
+// which is the same for the same tab drawn again in either pane; `memory`
+// is {tabKey: {path: {top, left}}}.
+
+export const CONTAINER_PATH = "^";
 
 // The child indexes from `root` down to `el`, as a string, or null when
 // `el` is not inside `root`.

@@ -271,6 +271,53 @@ editor) navigates the page behind and leaves the Workbench open.
   the floating Assistant and Close controls (`reactive_modal`'s
   `float_header`), and the draft note sits in the heading.
 
+## Decided (2026-10-27): two panes
+
+- **At most two panes**, side by side or stacked. **Split right** and
+  **Split down** sit beside Minimise, shown with two tabs or more and no
+  split: the selected tab moves into a new second pane, which takes the
+  focus. **Merge panes** puts the second pane's tabs after the first's.
+  There is no way to turn a split from right to down; merge and split
+  again.
+- **Both panes are live**: each pane's selected tab renders its item
+  component (`Tabs.drawn/1`), so a test editor and a pipeline editor run
+  at once. Each pane has its own tab strip and its own footer (the
+  item's actions and Close); split, the frame has no title, no close
+  button and no `float_header`, only the top bar with Merge panes,
+  Minimise and Close all. Unsplit, the frame is as before.
+- **One place per item**: a tab is in one pane only, and opening an item
+  open in either pane selects it there.
+- **The focused pane** is the one last pressed in (the hook pushes
+  `focus_pane`), the first by default. A new tab opens there; Close, ×,
+  Escape and the close question act on its selected tab. Close all and
+  Minimise act on the whole Workbench; Close all still stops at the first
+  dirty editor, selected in its pane.
+- **Drag and drop** (HTML drag events in the `Workbench` hook, no
+  library): within a strip to reorder, onto the other pane's strip or
+  body to move the tab there, selected; pushed as `move_tab` {key, pane,
+  index}.
+- **The divider** is the browser's: dragged, arrow keys, double-click for
+  half and half. The first pane's share is `--rp-wb-ratio` on
+  `#workbench-panes`, set by the `WorkbenchSplit` hook and set again
+  after every patch, and kept in the same sessionStorage copy as the tabs
+  (`ratio`), one ratio for both orientations.
+- **The split closes when a pane empties** (its last tab closed or
+  dragged away): the other pane takes the whole frame.
+- **Routing by identity.** An editor in the Workbench sends its messages
+  as `{:workbench_item, tab_key, message}` (`host_tag`, given by its
+  item); an editing session's `{:editing, key, message}` goes to the tab
+  whose editor is in that session (`Item.editing_key/1`). On a page the
+  editors send as before.
+- **DOM ids.** Two components on one page must not share a DOM id. The
+  test editor's collaboration ids start with `test-editing-` (the
+  pipeline editor's with `editing-`), and a footer's ids go through
+  `Workbench.pane_id/2`. Item types whose bodies still use fixed ids (the
+  editors, the test execution, the trace, Pipeline Executions;
+  `Item.drawn_once?/0`) are drawn once at a time: with two of a kind,
+  the unfocused pane shows a note with *Work on it here*.
+- **Restore** puts back the panes, each pane's selected tab, the split,
+  the focused pane and the ratio.
+
 ## Known gaps
 
 - The assistant sidebar reads the page's assigns, so it does not know which
@@ -284,6 +331,12 @@ editor) navigates the page behind and leaves the Workbench open.
   the Tests page's failure-review View Exchange still goes to Search.
 - The editors' Close-warning buttons now use `rp-btn` classes, on the
   pages too (a small visual change with the flag off).
+- Two pipelines side by side (a caller and the pipeline it calls), two
+  traces, two test executions or two exchanges' pipeline executions are
+  not drawn at once: their components' DOM ids are fixed. Scoping those
+  ids per tab would lift `Item.drawn_once?/0` for them.
+- The editors are laid out for the whole frame; half of it squeezes
+  their columns until the divider is moved.
 
 ## Open questions
 

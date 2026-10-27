@@ -29,6 +29,10 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditingPanels do
   # The Activity lines shown until *Show all*.
   @activity_shown 8
 
+  @id_prefix_doc "what the panel's DOM ids start with: \"editing\", or the test " <>
+                   "editor's \"test-editing\", so its panels and the pipeline editor's " <>
+                   "can be on one page (the Workbench's two panes)"
+
   # A value longer than this, or on more than one line, or a map or a
   # list, goes behind *Show diff*.
   @inline_max 60
@@ -104,23 +108,24 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditingPanels do
   attr :clients, :list, default: []
   attr :open, :any, required: true
   attr :target, :any, required: true
+  attr :id_prefix, :string, default: "editing", doc: @id_prefix_doc
 
   def changes(assigns) do
     ~H"""
     <section
       :if={@items != []}
-      id="editing-draft-changes"
+      id={"#{@id_prefix}-draft-changes"}
       class="mt-6 border-t border-gray-200 dark:border-gray-700 pt-4"
     >
       <ReactiveDetailsView.details_subsection
-        id="editing-draft-changes-list"
+        id={"#{@id_prefix}-draft-changes-list"}
         title="Changes in this draft"
         remember="editingDraftChanges"
         class=""
       >
         <:aside>
           <span
-            id="editing-draft-changes-count"
+            id={"#{@id_prefix}-draft-changes-count"}
             class="rp-pill rp-pill-gray"
           >
             {length(@items)}
@@ -133,6 +138,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditingPanels do
             clients={@clients}
             open?={MapSet.member?(@open, item.key)}
             target={@target}
+            id_prefix={@id_prefix}
           />
         </ol>
       </ReactiveDetailsView.details_subsection>
@@ -144,13 +150,14 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditingPanels do
   attr :clients, :list, required: true
   attr :open?, :boolean, required: true
   attr :target, :any, required: true
+  attr :id_prefix, :string, required: true
 
   defp change_row(assigns) do
     item = assigns.item
 
     assigns =
       assigns
-      |> assign(:dom, "editing-change-" <> EditingPresence.safe(item.key))
+      |> assign(:dom, "#{assigns.id_prefix}-change-" <> EditingPresence.safe(item.key))
       |> assign(:what, what(item))
       |> assign(:values?, item.kind == :changed)
       |> assign(:inline?, inline?(item.from) and inline?(item.to))
@@ -344,9 +351,10 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditingPanels do
   attr :all?, :boolean, default: false
   attr :target, :any, required: true
   attr :noun, :string, default: "pipeline"
+  attr :id_prefix, :string, default: "editing", doc: @id_prefix_doc
 
   def activity(assigns) do
-    groups = assigns.activity |> groups() |> Enum.reverse()
+    groups = assigns.activity |> groups(assigns.id_prefix) |> Enum.reverse()
 
     assigns =
       assigns
@@ -354,10 +362,13 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditingPanels do
       |> assign(:more?, length(groups) > @activity_shown)
 
     ~H"""
-    <section id="editing-activity" class="mt-6 border-t border-gray-200 dark:border-gray-700 pt-4">
+    <section
+      id={"#{@id_prefix}-activity"}
+      class="mt-6 border-t border-gray-200 dark:border-gray-700 pt-4"
+    >
       <%!-- Not "editing-activity": its toggle id is the Show all button's. --%>
       <ReactiveDetailsView.details_subsection
-        id="editing-activity-list"
+        id={"#{@id_prefix}-activity-list"}
         title="Activity"
         remember="editingActivity"
         class=""
@@ -398,7 +409,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditingPanels do
         <button
           :if={@more?}
           type="button"
-          id="editing-activity-toggle"
+          id={"#{@id_prefix}-activity-toggle"}
           phx-click="toggle_activity_all"
           phx-target={@target}
           class="mt-2 text-xs font-medium text-blue-600 hover:text-blue-800 dark:text-blue-400 dark:hover:text-blue-300"
@@ -414,13 +425,13 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditingPanels do
   The log condensed (`ActivityText.condense/1`), oldest first, each group
   with an `id` from its first entry, which stays while the group grows.
   """
-  @spec groups([map()]) :: [%{id: String.t(), entry: map(), count: pos_integer()}]
-  def groups(entries) do
+  @spec groups([map()], String.t()) :: [%{id: String.t(), entry: map(), count: pos_integer()}]
+  def groups(entries, id_prefix \\ "editing") do
     entries
     |> ActivityText.condense()
     |> Enum.map_reduce(entries, fn group, rest ->
       {[first | _], rest} = Enum.split(rest, group.count)
-      {Map.put(group, :id, "editing-activity-#{row_id(first)}"), rest}
+      {Map.put(group, :id, "#{id_prefix}-activity-#{row_id(first)}"), rest}
     end)
     |> elem(0)
   end

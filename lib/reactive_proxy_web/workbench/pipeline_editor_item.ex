@@ -35,7 +35,10 @@ defmodule ReactiveProxyWeb.Workbench.PipelineEditorItem do
   ## Hosting the editor
 
   The editor's messages to its LiveView process (the Workbench's) come here
-  through `handle_info/3` and `PipelineEditorHost.message/2`:
+  through `handle_info/3` and `PipelineEditorHost.message/2`. The editor
+  names this tab in each (its `host_tag`, `{:workbench_item, key, message}`),
+  and its editing session is this tab's (`editing_key/1`), so with two panes
+  drawn the messages reach this tab and no other:
 
     * the editing session it joined is kept in the tab's state and left
       when the tab stops being drawn (`deactivate/1`: another tab selected,
@@ -131,6 +134,20 @@ defmodule ReactiveProxyWeb.Workbench.PipelineEditorItem do
   # Its sticky heading names it: the frame shows no title of its own.
   @impl Workbench.Item
   def own_heading?, do: true
+
+  # Its form, draft line and footer carry the same DOM ids for every
+  # pipeline: one pipeline editor is drawn at a time, also with two panes.
+  @impl Workbench.Item
+  def drawn_once?, do: true
+
+  # The editing session the editor joins: the pipeline's, or a new
+  # pipeline's draft.
+  @impl Workbench.Item
+  def editing_key(%{tenant_id: tenant_id, state: state}),
+    do: Sessions.key(tenant_id, :pipeline, document_id(state))
+
+  defp document_id(%{pipeline: %{id: id}}) when is_binary(id), do: id
+  defp document_id(%{new_document_id: document_id}), do: document_id
 
   @impl Workbench.Item
   def valid_id?("new"), do: true
@@ -328,6 +345,12 @@ defmodule ReactiveProxyWeb.Workbench.PipelineEditorItem do
 
   def handle_info({:pipeline_editor_stay, _other_key}, _tab, _ctx), do: :unhandled
 
+  # The version history names the pipeline it restored: another editor's.
+  def handle_info({tag, resource_id}, %{state: state}, _ctx)
+      when tag in [:version_restored, :version_restore_failed, :version_restore_refused] and
+             resource_id != state.pipeline.id,
+      do: :unhandled
+
   def handle_info(message, %{state: state} = tab, ctx) do
     case PipelineEditorHost.message(message, state.host) do
       :unhandled ->
@@ -505,6 +528,7 @@ defmodule ReactiveProxyWeb.Workbench.PipelineEditorItem do
         preview_choice={@preview_choice}
         opened_from_exchange_id={@exchange_id}
         reveal_step={@reveal_step}
+        host_tag={@key}
       />
     </div>
     """

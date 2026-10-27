@@ -42,6 +42,12 @@ defmodule ReactiveProxyWeb.Workbench.PipelineExecutionsItem do
   @impl ReactiveProxyWeb.Workbench.Item
   def type, do: "pipeline-executions"
 
+  # Its body (`wb-pipeline-executions-*`: the header, the cascade, the
+  # changes) has the same DOM ids for every exchange: one is drawn at a
+  # time, also with two panes.
+  @impl ReactiveProxyWeb.Workbench.Item
+  def drawn_once?, do: true
+
   @impl ReactiveProxyWeb.Workbench.Item
   def valid_id?(id), do: match?({:ok, _uuid}, Ecto.UUID.cast(id))
 
@@ -64,6 +70,7 @@ defmodule ReactiveProxyWeb.Workbench.PipelineExecutionsItem do
   """
   attr :state, :map, required: true
   attr :target, :string, required: true
+  attr :pane, :integer, required: true, doc: "the pane it is in (`Workbench.pane_id/2`)"
 
   @impl ReactiveProxyWeb.Workbench.Item
   # Called by the Workbench with a plain map, not through HEEx, so it
@@ -73,7 +80,7 @@ defmodule ReactiveProxyWeb.Workbench.PipelineExecutionsItem do
     <button
       :if={PipelineExecutionComponents.edit_target_execution(@state.executions)}
       type="button"
-      id="workbench-pipeline-executions-edit"
+      id={Workbench.pane_id("workbench-pipeline-executions-edit", @pane)}
       phx-click="edit_pipeline"
       phx-target={@target}
       class="rp-btn rp-btn-primary w-full sm:w-auto"

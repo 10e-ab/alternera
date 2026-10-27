@@ -22,10 +22,22 @@ defmodule ReactiveProxyWeb.Workbench.Item do
   component that talks to its LiveView process (the test editor,
   `Workbench.TestEditorItem`):
 
-    * `handle_info/3`: a message the Workbench does not know is offered to
-      the selected tab first, then to the others in their order; the first
-      that does not answer `:unhandled` takes it. It answers the tab's new
-      state and effects for the Workbench to apply (`t:effect/0`).
+    * `handle_info/3`: a message the Workbench does not know goes to the
+      tab it names. The editor names its tab: drawn in the Workbench it
+      sends `{:workbench_item, tab_key, message}` (its `host_tag`), and the
+      message goes to that tab alone. A message of an editing session,
+      `{:editing, session_key, message}`, goes to the tab whose editor is in
+      that session (`editing_key/1`). Any other message is offered to the
+      drawn tabs first (the focused pane's, then the other pane's), then to
+      the rest in their order; the first that does not answer `:unhandled`
+      takes it. It answers the tab's new state and effects for the
+      Workbench to apply (`t:effect/0`).
+    * `editing_key/1`: the editing session the tab's editor joins, so a
+      session's messages reach that tab even when two editors are drawn.
+    * `drawn_once?/0`: the component draws the same DOM ids for every tab
+      of the type (an editor's form, its draft line), so two of its tabs
+      are never drawn at once, one in each pane: the unfocused pane then
+      says so instead (`Tabs.drawn/1`).
     * `request_close/1`: Close, ×, Escape, the backdrop and Close all ask
       first; `{:ask, state}` keeps the tab open, selected, showing the
       question in `state`.
@@ -57,7 +69,7 @@ defmodule ReactiveProxyWeb.Workbench.Item do
           | {:push_event, String.t(), map()}
           | :persist
 
-  @typedoc "What `handle_info/3` is told beside the tab: the user, the tab's tenant, whether it is drawn."
+  @typedoc "What `handle_info/3` is told beside the tab: the user, the tab's tenant, whether it is drawn (in either pane)."
   @type info_ctx :: %{current_user: term(), tenant_id: String.t() | nil, shown?: boolean()}
 
   @optional_callbacks key: 1,
@@ -70,7 +82,9 @@ defmodule ReactiveProxyWeb.Workbench.Item do
                       deactivate: 1,
                       pins_frame?: 0,
                       own_heading?: 0,
-                      heading: 1
+                      heading: 1,
+                      editing_key: 1,
+                      drawn_once?: 0
 
   @typedoc "What the item reads under: the signed-in user and the tab's tenant."
   @type ctx :: %{current_user: term(), tenant_id: String.t() | nil}
@@ -95,8 +109,11 @@ defmodule ReactiveProxyWeb.Workbench.Item do
   @callback heading(state :: term()) :: String.t()
 
   @doc """
-  The buttons for the selected tab in the corner of the Workbench's frame,
-  given `state` and `target` (a selector of the item component's element).
+  The buttons for the selected tab in the corner of the Workbench's frame
+  (or in its pane's footer), given `state`, `target` (a selector of the
+  item component's element) and `pane`, the pane it is in: a footer's ids
+  go through `Workbench.pane_id/2`, so two tabs of a kind, one in each
+  pane, do not share them.
   """
   @callback actions(assigns :: map()) :: Phoenix.LiveView.Rendered.t()
 
@@ -129,6 +146,15 @@ defmodule ReactiveProxyWeb.Workbench.Item do
   heading row that repeats the tab's label above the item's.
   """
   @callback own_heading?() :: boolean()
+
+  @doc "The key of the editing session the tab's editor joins (`Editing.Sessions.key/3`)."
+  @callback editing_key(tab :: map()) :: term()
+
+  @doc """
+  Whether at most one tab of this type may be drawn at a time, because its
+  component's DOM ids are the same for every tab of it.
+  """
+  @callback drawn_once?() :: boolean()
 
   @doc "A message for the tab (`tab`), or `:unhandled`."
   @callback handle_info(message :: term(), tab :: map(), info_ctx()) ::

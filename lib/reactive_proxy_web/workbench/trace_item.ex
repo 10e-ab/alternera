@@ -55,6 +55,12 @@ defmodule ReactiveProxyWeb.Workbench.TraceItem do
   @impl ReactiveProxyWeb.Workbench.Item
   def type, do: "trace"
 
+  # Its summary (`trace_modal_body/1`: the trace id, its copy button, the
+  # count) has the same DOM ids for every trace: one trace is drawn at a
+  # time, also with two panes.
+  @impl ReactiveProxyWeb.Workbench.Item
+  def drawn_once?, do: true
+
   @impl ReactiveProxyWeb.Workbench.Item
   def valid_id?(id), do: match?({:ok, _uuid}, Ecto.UUID.cast(id))
 
@@ -83,6 +89,7 @@ defmodule ReactiveProxyWeb.Workbench.TraceItem do
   """
   attr :state, :map, required: true
   attr :target, :string, required: true
+  attr :pane, :integer, required: true, doc: "the pane it is in (`Workbench.pane_id/2`)"
 
   @impl ReactiveProxyWeb.Workbench.Item
   def actions(assigns) do
@@ -90,7 +97,7 @@ defmodule ReactiveProxyWeb.Workbench.TraceItem do
     <button
       :if={Map.get(@state, :more?, false)}
       type="button"
-      id="workbench-trace-show-all"
+      id={Workbench.pane_id("workbench-trace-show-all", @pane)}
       phx-click="show_trace"
       phx-value-trace={@state.trace_hex}
       phx-target={@target}

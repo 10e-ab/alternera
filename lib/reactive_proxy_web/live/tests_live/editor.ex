@@ -34,22 +34,25 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
   become part of the draft before the save runs. *Save and close* (the
   page's close warning) sends the old `{:test_saved, action, test}`.
 
-  The header (`#editing-presence`) shows everyone in the session; the
+  The header (`#test-editing-presence`) shows everyone in the session; the
   `EditingFocus` hook on the form reports where this client is
   (`data-editing-node` / `data-editing-field`: `"meta"` and a
   `TestDocument` field, a condition's editing id and `"condition"`, a
   response header row's id and `"header"`, `"request_headers"` /
   `"query_params"` and a name, `"labels"` and a key) and draws the
-  others' pointers and carets (`#editing-cursors`). Field chips are drawn
+  others' pointers and carets (`#test-editing-cursors`). Field chips are drawn
   over the page; presence never moves it. Under the form, *Changes in
-  this draft* and *Activity* (`PipelinesLive.EditingPanels`).
+  this draft* and *Activity* (`PipelinesLive.EditingPanels`). These ids
+  start with `test-editing-` where the pipeline editor's start with
+  `editing-` (`id_prefix`, `EditingFeedback.collab/7`), so the two editors
+  can be drawn at once, one in each of the Workbench's panes.
 
   A member who may not change tests (`read_only_access`) watches, and so
   does a second editor without the `:collaborative_editing` gate
-  (`#editing-watching`, with *Start editing* once nobody else edits):
+  (`#test-editing-watching`, with *Start editing* once nobody else edits):
   `read_only` disables every field (`#test-editor-fields`) and the page
   hides Save (`{:test_editor_watching, read_only?}`). *Saved outside this
-  editor* (`#editing-diverged`) offers *Take theirs* and *Overwrite*,
+  editor* (`#test-editing-diverged`) offers *Take theirs* and *Overwrite*,
   each confirmed in the page; *Discard draft* sits on the draft note.
 
   Removing a diff ignore rule changes the draft, like any field: it is
@@ -1204,6 +1207,9 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
     # The draft session of a new test, when the host keeps it ("new:<uuid>").
     socket = assign(socket, :new_document_id, assigns[:new_document_id])
 
+    # The Workbench tab it is drawn in, which its messages name (`notify_host/2`).
+    socket = assign(socket, :host_tag, assigns[:host_tag])
+
     local_test = socket.assigns[:local_test]
     log_local_test(local_test)
 
@@ -1874,11 +1880,24 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
 
   defp leave_session(socket), do: socket
 
+  # What the editor tells its host (`Live.Shared.TestEditorHost.message/2`)
+  # goes to its LiveView process. A page gets the message as it is; the
+  # Workbench, which can draw two editors at once (one in each pane), gets
+  # it as `{:workbench_item, host_tag, message}`, `host_tag` being the key
+  # of the tab the editor is drawn in (`Workbench.TestEditorItem`), so it
+  # reaches that tab and no other.
+  defp notify_host(socket, message) do
+    case socket.assigns[:host_tag] do
+      nil -> send(self(), message)
+      tag -> send(self(), {:workbench_item, tag, message})
+    end
+  end
+
   # The session this editor is in, for the page: a live component has no
   # unmount, so the page leaves it once it shows another editor or none
   # (`Live.Shared.ModalEditorNav.release_session/2`).
   defp tell_session(%{assigns: %{editing: %{pid: pid, client_id: client_id}}} = socket) do
-    send(self(), {:test_editor_session, socket.assigns.id, pid, client_id})
+    notify_host(socket, {:test_editor_session, socket.assigns.id, pid, client_id})
     socket
   end
 
@@ -1893,7 +1912,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
         not is_nil(socket.assigns[:editing_watching])
 
     if socket.assigns[:editing_read_only_told] != read_only?,
-      do: send(self(), {:test_editor_watching, read_only?})
+      do: notify_host(socket, {:test_editor_watching, read_only?})
 
     socket
     |> assign(:read_only, read_only?)
@@ -1905,7 +1924,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
   # changes.
   defp put_dirty(socket, dirty?) do
     if socket.assigns[:editing_dirty_told] != dirty?,
-      do: send(self(), {:test_editor_dirty, dirty?})
+      do: notify_host(socket, {:test_editor_dirty, dirty?})
 
     socket
     |> assign(:editing_dirty, dirty?)
@@ -2502,8 +2521,8 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
            tenant: socket.assigns.tenant_id
          ) do
       {:ok, test} ->
-        send(
-          self(),
+        notify_host(
+          socket,
           if(close?,
             do: {:test_saved, :created, test},
             else: {:test_saved, {:created_open, test}}
@@ -2515,8 +2534,8 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
           "TestsLive.Editor: created test #{id} could not be read back: #{inspect(error)}"
         )
 
-        send(
-          self(),
+        notify_host(
+          socket,
           {:test_saved, :created, %{id: id, type: Map.get(socket.assigns.test, :type)}}
         )
     end
@@ -2532,8 +2551,8 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
            tenant: socket.assigns.tenant_id
          ) do
       {:ok, test} ->
-        send(
-          self(),
+        notify_host(
+          socket,
           if(close?, do: {:test_saved, :updated, test}, else: {:test_saved, {:kept_open, test}})
         )
 
@@ -2549,8 +2568,8 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
           "TestsLive.Editor: saved test #{id} could not be read back: #{inspect(error)}"
         )
 
-        send(
-          self(),
+        notify_host(
+          socket,
           {:test_saved, :updated, %{id: id, type: Map.get(socket.assigns.test, :type)}}
         )
 
@@ -2716,7 +2735,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
 
   # Where this client is: the field (or node) with the focus.
   # The page's user has seen what an agent changed there
-  # (`EditingFeedback.collab/6`): the mark goes until a newer change. The
+  # (`EditingFeedback.collab/7`): the mark goes until a newer change. The
   # keys come joined by "|" from the mark's Seen, as a list from the
   # EditingFocus hook (the ones this browser saw on an earlier visit).
   defp editor_event("editing_mark_seen", %{"keys" => keys}, socket) when is_binary(keys),
@@ -2829,11 +2848,11 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
 
     case session_call(fn -> Session.discard(editing.pid, editing.client_id) end) do
       :ok when close? ->
-        send(self(), {:test_draft_discarded, "Unsaved changes discarded"})
+        notify_host(socket, {:test_draft_discarded, "Unsaved changes discarded"})
         {:noreply, assign(socket, :editing, nil)}
 
       :ok when new? ->
-        send(self(), {:test_draft_discarded, "Draft discarded"})
+        notify_host(socket, {:test_draft_discarded, "Draft discarded"})
         {:noreply, assign(socket, :editing, nil)}
 
       :ok ->
@@ -2865,7 +2884,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
     Logger.warning("TestsLive.Editor ignored #{event}: not in an editing session")
 
     if event == "editing_discard_close",
-      do: send(self(), {:test_draft_discarded, "Unsaved changes discarded"})
+      do: notify_host(socket, {:test_draft_discarded, "Unsaved changes discarded"})
 
     {:noreply, socket}
   end
@@ -4567,7 +4586,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
   # holds the stored values (it was loaded for a viewer who might see them),
   # so it is closed rather than left to render them under another rule.
   defp refuse_reveal(%{assigns: %{masking: %{permitted: true}}} = socket) do
-    send(self(), {:test_canceled})
+    notify_host(socket, {:test_canceled})
 
     push_event(socket, "notification", %{
       type: "error",
@@ -5628,8 +5647,8 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
         # test it is talking about — the save navigates away, and a message
         # naming a test with no way to reach it leaves the operator hunting for
         # it in the list.
-        send(
-          self(),
+        notify_host(
+          socket,
           {:test_saved, if(Map.get(test, :id), do: :updated, else: :created), saved_test}
         )
 
@@ -7518,7 +7537,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
               Enter here links the id instead of saving the test. --%>
         <input
           type="text"
-          id="exchange_id_input"
+          id="test-exchange-id-input"
           form="test-linked-exchange-form"
           placeholder="Paste Exchange ID"
           value={@exchange_id_input}

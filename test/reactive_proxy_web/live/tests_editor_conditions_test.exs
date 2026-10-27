@@ -110,13 +110,13 @@ defmodule ReactiveProxyWeb.TestsEditorConditionsTest do
     mock = create_test(tenant, %{})
     {:ok, view, _html} = live(conn, "/tests/#{mock.id}/edit")
 
-    view |> element("#exchange_id_input") |> render_change(%{"exchange_id" => "not-an-id"})
+    view |> element("#test-exchange-id-input") |> render_change(%{"exchange_id" => "not-an-id"})
     view |> element("button[phx-click='update_exchange_link']") |> render_click()
     assert_push_event(view, "notification", %{type: "error", message: message})
     assert message =~ "not an exchange id"
 
     missing = Ecto.UUID.generate()
-    view |> element("#exchange_id_input") |> render_change(%{"exchange_id" => missing})
+    view |> element("#test-exchange-id-input") |> render_change(%{"exchange_id" => missing})
     view |> element("button[phx-click='update_exchange_link']") |> render_click()
     assert_push_event(view, "notification", %{type: "error", message: message})
     assert message =~ "No exchange with id #{missing}"
@@ -129,7 +129,7 @@ defmodule ReactiveProxyWeb.TestsEditorConditionsTest do
 
     # The input belongs to the box's own form, which is not inside the test
     # form, so the browser's implicit submit on Enter submits that.
-    assert has_element?(view, "#exchange_id_input[form='test-linked-exchange-form']")
+    assert has_element?(view, "#test-exchange-id-input[form='test-linked-exchange-form']")
     assert has_element?(view, "form#test-linked-exchange-form")
     refute has_element?(view, "#test-editor-form #test-linked-exchange-form")
 

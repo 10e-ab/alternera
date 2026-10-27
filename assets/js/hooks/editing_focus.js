@@ -45,11 +45,12 @@
 //
 // The others' arrive as the push event "editing:cursor" {client_id, name,
 // kind, position, color} (color: a background class of the client's) and
-// are drawn into #editing-cursors (phx-update="ignore", over the form,
-// pointer-events none), positioned from the target element's box, again
-// on every scroll, resize, layout change and patch. A caret is placed at
-// its offset with a mirror element copying the field's text layout; a
-// caret in the Lua editor goes to that editor as the DOM event
+// are drawn into the form's [data-editing-cursors] (phx-update="ignore",
+// over the form, pointer-events none), positioned from the target
+// element's box, again on every scroll, resize, layout change and patch.
+// A caret is placed at its offset with a mirror element copying the
+// field's text layout; a caret in the Lua editor goes to that editor as
+// the DOM event
 // "editing:remote-carets" [{client_id, name, color, offset}] on its
 // textarea, which CodeMirror draws itself. "editing:clients" {ids} drops
 // the cursors of clients that left; a pointer without news for
@@ -548,7 +549,7 @@ const EditingFocus = {
     // classes go on through this.js(), so the page's patches keep them.
     this.activeTimers = new Map();
     this.knownClients = new Set(
-      Array.from(this.el.ownerDocument.querySelectorAll("#editing-presence [data-editing-client]")).map(
+      Array.from(this.presence()?.querySelectorAll("[data-editing-client]") || []).map(
         (el) => el.dataset.editingClient
       )
     );
@@ -616,7 +617,15 @@ const EditingFocus = {
   },
 
   overlay() {
-    return this.el.querySelector("#editing-cursors");
+    return this.el.querySelector("[data-editing-cursors]");
+  },
+
+  // The heading's chips of this editor's session: the element the form
+  // names (`data-presence-id`, the test editor's "test-editing-presence"),
+  // else "editing-presence" (the pipeline editor's). Two editors can be on
+  // one page (the Workbench's two panes), each with its own heading.
+  presence() {
+    return this.el.ownerDocument.getElementById(this.el.dataset.presenceId || "editing-presence");
   },
 
   // Another client's values, into the controls whose user has not typed
@@ -626,7 +635,7 @@ const EditingFocus = {
   // label with who changed it, in their colour, over the page.
   onFlash({ targets, client_id, name, color, label: withLabel = true }) {
     this.markActive(client_id);
-    const overlay = this.el.querySelector("#editing-cursors");
+    const overlay = this.overlay();
     for (const { node, field, keys } of targets || []) {
       const el = (field && findTarget(this.el, { node, field })) || findTarget(this.el, { node, field: null }) ||
         this.el.querySelector(`[data-editing-node="${CSS.escape(node || "")}"]`);
@@ -684,7 +693,8 @@ const EditingFocus = {
   },
 
   presenceChip(id) {
-    return this.el.ownerDocument.querySelector(`#editing-presence [data-editing-client="${CSS.escape(id)}"]`);
+    const presence = this.presence();
+    return presence && presence.querySelector(`[data-editing-client="${CSS.escape(id)}"]`);
   },
 
   // The client's dot in the heading pings until it has been still for

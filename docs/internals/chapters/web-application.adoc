@@ -958,15 +958,47 @@ handling (`Workbench.ExchangeDetails`: masking lists, peek through
 `MaskingReveal`, the write roles, a body's controls, the create items).
 An item may name a heading longer than its tab label (`Item.heading/1`,
 the exchange's method and URL), which the frame shows as its title and
-the tab as its tooltip. Only the selected tab renders
-its LiveComponent, under `Workbench.item_dom_id/1`: two tabs' components
-under one DOM id are taken for one element by the client, which then keeps
-the first tab's body. The editors share their hosting with their pages
-(`Live.Shared.TestEditorHost`, `Live.Shared.PipelineEditorHost`): the
-messages an editor sends to its LiveView reach `WorkbenchLive`, which
-offers each unknown message to the selected tab and then the others
-(`Item.handle_info/3`). The tab drawn joins its editing session; switching,
-closing or minimising leaves it (`Item.deactivate/1`) and keeps the draft.
+the tab as its tooltip.
+
+The tabs sit in one pane or in two (`Tabs`'s `panes`, `split` `:right` or
+`:down`, `focused`), each pane with its own tab strip, selected tab and
+footer. Split right and Split down move the focused pane's selected tab
+into a new second pane; the hook pushes `move_tab` when a tab is dropped
+(HTML drag events, within its strip or onto the other pane) and
+`focus_pane` on a pointer press in the pane without the focus. A new tab
+opens in the focused pane, Escape and the frame's cancel close that
+pane's selected tab, and a pane left with no tab closes the split.
+`Tabs.drawn/1` lists the tabs drawn, each pane's selected one, and only
+those render their LiveComponent, under `Workbench.item_dom_id/1`: two
+tabs' components under one DOM id are taken for one element by the
+client, which then keeps the first tab's body. Two components on one page
+must not share any DOM id either, so the test editor's collaboration ids
+start with `test-editing-` where the pipeline editor's start with
+`editing-` (the `id_prefix` of `EditingPresence` and `EditingPanels`,
+`EditingFeedback.collab/7`; the `EditingFocus` hook finds its heading by
+the form's `data-presence-id`), and footer ids go through
+`Workbench.pane_id/2`. An item type whose component still draws fixed ids
+(`Item.drawn_once?/0`: both editors, the test execution, the trace,
+Pipeline Executions) has one tab drawn at a time: with one in each pane,
+the unfocused pane shows a note in its place. The divider is the
+`WorkbenchSplit` hook's: it sets `--rp-wb-ratio` on `#workbench-panes`,
+again after every patch (which drops what the server did not render),
+and the panes' inline flex styles read it.
+
+The editors share their hosting with their pages
+(`Live.Shared.TestEditorHost`, `Live.Shared.PipelineEditorHost`), and
+their messages reach `WorkbenchLive` (`Item.handle_info/3`). Two editors
+can run at once, so the messages say whose they are: given a `host_tag`
+(its tab's key) by its item, an editor sends
+`{:workbench_item, tab_key, message}` (`notify_host/2`), which goes to that
+tab alone, and an editing session's `{:editing, session_key, message}`
+goes to the tab whose editor is in that session (`Item.editing_key/1`).
+A version history names the record it restored, which each editor item
+checks. Any other message is offered to the drawn tabs (the focused
+pane's first) and then the rest. On a page an editor has no `host_tag`
+and sends as before. A tab drawn joins its editing session; switching,
+moving it out of sight, closing or minimising leaves it
+(`Item.deactivate/1`) and keeps the draft.
 Closing an editor with unsaved changes asks first (`Item.request_close/1`).
 The exchange viewer's Replay opens `Components.ReplayModal`, which
 `WorkbenchLive` renders after its frame while `@replay` holds the tab's
@@ -987,8 +1019,10 @@ Workbench mounts. The viewer parameters (`trace`, `execution_id`,
 page at its list.
 
 The Workbench is in no URL and no history entry. The hook mirrors the tab
-keys to sessionStorage (`rp-workbench`, stamped with the user id) and
-hands them back on mount, so a reload restores the tabs; it also reports
+keys, each with its pane, to sessionStorage (`rp-workbench`, stamped with
+the user id) with the split, the focused pane, each pane's selected key
+and the divider's ratio, and hands them back on mount, so a reload
+restores the tabs and their panes; it also reports
 the page's URL after every navigation, which is how the Workbench learns
 the page's tenant (`?tenant_id=`) and clears itself on a change. The
 sign-in page drops the stored copy. A lone viewer's frame is centred; from
@@ -998,14 +1032,18 @@ that top to `--rp-modal-pin-top` on `<html>`, which no patch touches, and
 `app.css` moves the panel from it. The page-owned modal stack does the
 same with `--rp-modal-stack-top`.
 
-Only the selected tab renders, so a tab drawn again is built anew and its
+Only the drawn tabs render, so a tab drawn again is built anew and its
 scroll areas start at the top. The hook keeps each tab's areas instead: a
 capture-phase `scroll` listener on the Workbench records the scrolled
-element's position under the tab on screen, the element named by its path of
-child indexes from the panel (the same for the same tab drawn again, a code
-editor's own scroller included), and when another tab is drawn, or the panel
-comes back after a minimise, it scrolls that tab's areas back, once the
-patch has landed and again a moment later for content that grows after it.
+element's position under the tab it belongs to (the `data-workbench-item`
+root it is in, or that the frame's or a pane's body scrolls), the element
+named by its path of child indexes from that root, or as the body itself
+(the same for the same tab drawn again in either pane, a code editor's own
+scroller included). When a tab is drawn anew, its element or the body
+holding it not the last render's (another tab selected, a move to the
+other pane, a merge, the panel back after a minimise), it scrolls that
+tab's areas back, once the patch has landed and again a moment later for
+content that grows after it.
 
 === The Search page's per-type cache
 

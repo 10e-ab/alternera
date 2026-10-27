@@ -85,6 +85,16 @@ defmodule ReactiveProxyWeb.Workbench do
   def item_dom_id(key), do: "workbench-item-" <> String.replace(key, ~r/[^A-Za-z0-9_-]/, "-")
 
   @doc """
+  The DOM id `id` for an element of a tab's footer (`Item.actions/1`) in
+  pane `pane`: `id` itself in the first pane (and with one pane), with
+  `-pane-<n>` after it in another, so the footers of two tabs of a kind,
+  one in each pane, have ids of their own.
+  """
+  @spec pane_id(String.t(), non_neg_integer()) :: String.t()
+  def pane_id(id, 0), do: id
+  def pane_id(id, pane), do: "#{id}-pane-#{pane}"
+
+  @doc """
   Registers the calling Workbench under `transport_pid`. A second Workbench
   on one websocket (which a page never renders) is refused and logged.
   """

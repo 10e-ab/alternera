@@ -124,6 +124,20 @@ defmodule ReactiveProxyWeb.ReactiveCoreComponents do
         "patches to a stacked modal whose URL matches one instead of navigating, " <>
         "so the page stays mounted"
 
+  attr :close_button, :boolean,
+    default: true,
+    doc:
+      "whether the panel draws its own close button (with `on_cancel`); without it " <>
+        "Escape and the backdrop still send `on_cancel` and no heading row is drawn " <>
+        "for the button alone (the Workbench split in two panes, whose tabs and " <>
+        "panes close themselves)"
+
+  attr :body_class, :any,
+    default: nil,
+    doc:
+      "the body's classes in place of its own padding and scrolling, for a body " <>
+        "that lays out and scrolls its parts itself (the Workbench's two panes)"
+
   slot :tab_bar,
     doc:
       "a row above the title in the stack strip's look, for a panel that holds " <>
@@ -145,12 +159,14 @@ defmodule ReactiveProxyWeb.ReactiveCoreComponents do
 
   def reactive_modal(assigns) do
     has_title? = present?(assigns.title)
+    close_row? = not is_nil(assigns.on_cancel) and assigns.close_button
 
     assigns =
       assigns
       |> assign(:size_class, size_class(assigns.size))
       |> assign(:top?, assigns.anchor == "top")
       |> assign(:has_title, has_title?)
+      |> assign(:close_row, close_row?)
       |> assign(:labelledby, has_title? && "#{assigns.id}-title")
       |> assign(:label, not has_title? && accessible_name(assigns.id, assigns.aria_label))
 
@@ -245,7 +261,7 @@ defmodule ReactiveProxyWeb.ReactiveCoreComponents do
                 {render_slot(@tab_bar)}
               </div>
               <div
-                :if={@has_title or (@on_cancel && !@float_header)}
+                :if={@has_title or (@close_row && !@float_header)}
                 class={[
                   "flex shrink-0 items-center gap-4 bg-white dark:bg-gray-800 px-4 pt-4 sm:px-6",
                   if(@has_title, do: "justify-between", else: "justify-end")
@@ -271,7 +287,7 @@ defmodule ReactiveProxyWeb.ReactiveCoreComponents do
                 <div class="ml-auto flex shrink-0 items-center gap-1">
                   <.modal_assistant_toggle id={@id} />
                   <button
-                    :if={@on_cancel}
+                    :if={@close_row}
                     id={"#{@id}-close-x"}
                     type="button"
                     phx-click={@on_cancel}
@@ -285,13 +301,16 @@ defmodule ReactiveProxyWeb.ReactiveCoreComponents do
               </div>
               <%!-- A modal without a heading row still offers the assistant,
                    in the panel's top-right corner. --%>
-              <div :if={!(@has_title || @on_cancel)} class="absolute right-3 top-3 z-10">
+              <div
+                :if={!(@has_title || @close_row) && @tab_bar == []}
+                class="absolute right-3 top-3 z-10"
+              >
                 <.modal_assistant_toggle id={@id} />
               </div>
               <%!-- `float_header`: the controls over the body's top-right
                    corner, below a tab bar, above a sticky heading (z-20). --%>
               <div
-                :if={@float_header && @on_cancel && !@has_title}
+                :if={@float_header && @close_row && !@has_title}
                 class="relative z-30 shrink-0"
               >
                 <div class="absolute right-4 top-4 flex items-center gap-1 sm:right-6">
@@ -310,11 +329,14 @@ defmodule ReactiveProxyWeb.ReactiveCoreComponents do
               </div>
               <div
                 id={"#{@id}-body"}
-                class={[
-                  "min-h-0 flex-1 overflow-y-auto bg-white dark:bg-gray-800 px-4 text-left sm:px-6",
-                  if(@has_title or @on_cancel, do: "pt-4", else: "pt-8 sm:pt-6"),
-                  if(@actions != [], do: "pb-28 sm:pb-20", else: "pb-4")
-                ]}
+                class={
+                  @body_class ||
+                    [
+                      "min-h-0 flex-1 overflow-y-auto bg-white dark:bg-gray-800 px-4 text-left sm:px-6",
+                      if(@has_title or @on_cancel, do: "pt-4", else: "pt-8 sm:pt-6"),
+                      if(@actions != [], do: "pb-28 sm:pb-20", else: "pb-4")
+                    ]
+                }
               >
                 {render_slot(@body)}
               </div>

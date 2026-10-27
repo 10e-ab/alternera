@@ -1004,7 +1004,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
     watching? = not is_nil(socket.assigns[:editing_watching])
 
     if socket.assigns[:editing_watching_told] != watching?,
-      do: send(self(), {:pipeline_editor_watching, watching?})
+      do: notify_host(socket, {:pipeline_editor_watching, watching?})
 
     socket
     |> assign(:read_only, socket.assigns.read_only_access or watching?)
@@ -1014,11 +1014,26 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   # A new pipeline has no id until it is saved; its draft's "new:<uuid>" is
   # what the page tells the assistant, so the agent can join the same draft.
   defp tell_new_draft(socket, {_tenant_id, :pipeline, "new:" <> _ = document_id}) do
-    send(self(), {:pipeline_editor_new_draft, document_id})
+    notify_host(socket, {:pipeline_editor_new_draft, document_id})
     socket
   end
 
   defp tell_new_draft(socket, _key), do: socket
+
+  @doc """
+  Sends `message` (`Live.Shared.PipelineEditorHost.message/2`) to the
+  editor's LiveView process. A page gets it as it is; the Workbench, which
+  can draw two editors at once (one in each pane), gets it as
+  `{:workbench_item, host_tag, message}`, `host_tag` being the key of the
+  tab the editor is drawn in (`Workbench.PipelineEditorItem`), so it reaches
+  that tab and no other.
+  """
+  def notify_host(socket, message) do
+    case socket.assigns[:host_tag] do
+      nil -> send(self(), message)
+      tag -> send(self(), {:workbench_item, tag, message})
+    end
+  end
 
   @doc """
   The session this editor is in, for the page: a live component has no
@@ -1026,7 +1041,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   (`Live.Shared.ModalEditorNav.release_session/2`).
   """
   def tell_session(%{assigns: %{editing: %{pid: pid, client_id: client_id}}} = socket) do
-    send(self(), {:pipeline_editor_session, socket.assigns.id, pid, client_id})
+    notify_host(socket, {:pipeline_editor_session, socket.assigns.id, pid, client_id})
     socket
   end
 
@@ -1037,7 +1052,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   # changes.
   defp put_dirty(socket, dirty?) do
     if socket.assigns[:editing_dirty_told] != dirty?,
-      do: send(self(), {:pipeline_editor_dirty, dirty?})
+      do: notify_host(socket, {:pipeline_editor_dirty, dirty?})
 
     socket
     |> assign(:editing_dirty, dirty?)
@@ -1667,8 +1682,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
       {:ok, pipeline} ->
         keep_unsaved_outputs(socket, pipeline)
 
-        send(
-          self(),
+        notify_host(
+          socket,
           {:pipeline_saved, if(close?, do: :created, else: {:created_open, pipeline}), warnings}
         )
 
@@ -1677,7 +1692,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
           "PipelinesLive.Editor: created pipeline #{id} could not be read back: #{inspect(error)}"
         )
 
-        send(self(), {:pipeline_saved, :created, warnings})
+        notify_host(socket, {:pipeline_saved, :created, warnings})
     end
   end
 
@@ -1687,7 +1702,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   warned about is no longer what the editor holds.
   """
   def clear_save_warnings(socket) do
-    send(self(), :pipeline_editor_save_warnings_cleared)
+    notify_host(socket, :pipeline_editor_save_warnings_cleared)
     socket
   end
 
@@ -2914,7 +2929,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
     %{current_user: user, tenant_id: tenant_id} = socket.assigns
     PipelineWriteAccess.log_refusal("PipelinesLive.Editor #{event}", user, tenant_id, access)
     message = PipelineWriteAccess.refusal_message(access, "change pipelines")
-    send(self(), {:pipeline_write_refused, message})
+    notify_host(socket, {:pipeline_write_refused, message})
     assign(socket, :form_error, message)
   end
 
@@ -2959,7 +2974,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
         keep_unsaved_outputs(socket, pipeline)
         # Clear the pipelines cache for this tenant so changes are reflected immediately
         Pipelines.clear_cache(params["tenant_id"])
-        send(self(), {:pipeline_saved, :created, record_warnings(pipeline)})
+        notify_host(socket, {:pipeline_saved, :created, record_warnings(pipeline)})
         {:noreply, socket}
 
       {:error, error} ->
@@ -3009,7 +3024,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
       {:ok, updated_pipeline} ->
         # Clear the pipelines cache for this tenant so changes are reflected immediately
         Pipelines.clear_cache(params["tenant_id"])
-        send(self(), {:pipeline_saved, :updated, record_warnings(updated_pipeline)})
+        notify_host(socket, {:pipeline_saved, :updated, record_warnings(updated_pipeline)})
         {:noreply, socket}
 
       {:error, error} ->
@@ -4546,6 +4561,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
                  the form's space-y leaves it no margin. --%>
               <div
                 id="editing-cursors"
+                data-editing-cursors
                 phx-update="ignore"
                 aria-hidden="true"
                 class="pointer-events-none absolute inset-0 z-30 overflow-hidden"

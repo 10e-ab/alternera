@@ -134,6 +134,12 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditingPresence do
     default: false,
     doc: "leave out this client's own chip (`me`): an editor shows only the others in it"
 
+  attr :id_prefix, :string,
+    default: "editing",
+    doc:
+      "what the header's DOM ids start with: \"editing\", or the test editor's " <>
+        "\"test-editing\", so its header and the pipeline editor's can be on one page"
+
   def header(assigns) do
     assigns =
       assigns
@@ -144,7 +150,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditingPresence do
 
     ~H"""
     <div
-      id="editing-presence"
+      id={"#{@id_prefix}-presence"}
+      data-editing-presence
       class="flex h-6 min-w-0 flex-nowrap items-center gap-1.5 overflow-hidden"
       aria-label={"In this #{@noun} now"}
     >
@@ -155,7 +162,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditingPresence do
         phx-click={jump_to(@places, client, @jump) && @jump}
         phx-value-item={jump_to(@places, client, @jump)}
         phx-target={jump_to(@places, client, @jump) && @jump_target}
-        id={"editing-client-" <> safe(client.id)}
+        id={"#{@id_prefix}-client-" <> safe(client.id)}
         data-editing-client={client.id}
         data-editing-mode={client.mode}
         data-editing-remote={client[:remote] && "true"}
@@ -556,17 +563,19 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditingPresence do
           |> in_field_clients(assigns.node, assigns.field)
           |> Enum.reject(fn {client, _typing?} -> MapSet.member?(marked, client.name) end),
         chip_class: @field_chip,
-        open_key: "field:#{assigns.node}:#{assigns.field}"
+        open_key: "field:#{assigns.node}:#{assigns.field}",
+        # The editor's id prefix (`EditingFeedback.collab/7`).
+        id_prefix: Map.get(assigns.collab || %{}, :id_prefix, "editing")
       )
 
     ~H"""
     <div
       :if={@marks != []}
-      id={"editing-mark-in-" <> dom_key(@node, @field)}
+      id={"#{@id_prefix}-mark-in-" <> dom_key(@node, @field)}
       class={["absolute z-20 flex flex-col items-end gap-1", @class]}
     >
       <.mark_pill
-        id={"editing-mark-" <> dom_key(@node, @field)}
+        id={"#{@id_prefix}-mark-" <> dom_key(@node, @field)}
         open_key={@open_key}
         marks={@marks}
         collab={@collab}
@@ -574,7 +583,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditingPresence do
       />
       <.mark_panel
         :if={@collab.open == @open_key}
-        id={"editing-mark-panel-" <> dom_key(@node, @field)}
+        id={"#{@id_prefix}-mark-panel-" <> dom_key(@node, @field)}
         marks={@marks}
         collab={@collab}
         class="w-[28rem] max-w-[80vw]"
@@ -582,7 +591,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditingPresence do
     </div>
     <div
       :if={@clients != [] and @marks == []}
-      id={"editing-in-" <> dom_key(@node, @field)}
+      id={"#{@id_prefix}-in-" <> dom_key(@node, @field)}
       class={[
         "absolute z-10 flex max-w-[70%] flex-nowrap items-center justify-end gap-1 overflow-hidden",
         @overlay && "pointer-events-none",

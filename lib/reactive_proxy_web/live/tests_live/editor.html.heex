@@ -5,7 +5,7 @@
   <div id="test-editor">
     <.callout
       :if={@editing_watching && not @read_only_access}
-      id="editing-watching"
+      id="test-editing-watching"
       kind={:info}
       class="mb-4"
     >
@@ -16,7 +16,7 @@
       <button
         :if={@editing_can_start}
         type="button"
-        id="editing-start-editing"
+        id="test-editing-start-editing"
         phx-click="editing_start_editing"
         phx-target={@myself}
         class="rp-btn rp-btn-primary rp-btn-sm text-sm mt-2"
@@ -39,7 +39,7 @@
       </.callout>
     <% end %>
 
-    <.callout :if={@editing_diverged} id="editing-diverged" kind={:warning} class="mb-4">
+    <.callout :if={@editing_diverged} id="test-editing-diverged" kind={:warning} class="mb-4">
       <:title>Saved outside this editor</:title>
       <p>
         {@editing_diverged[:by] || "Someone"} saved this test
@@ -51,12 +51,12 @@
       <%!-- One line either way: the question replaces the buttons in place. --%>
       <div
         :if={not @read_only and is_nil(@editing_confirm)}
-        id="editing-resolve-actions"
+        id="test-editing-resolve-actions"
         class="mt-2 flex gap-2"
       >
         <button
           type="button"
-          id="editing-take-theirs"
+          id="test-editing-take-theirs"
           phx-click="editing_confirm_resolve"
           phx-value-choice="take_theirs"
           phx-target={@myself}
@@ -66,7 +66,7 @@
         </button>
         <button
           type="button"
-          id="editing-overwrite"
+          id="test-editing-overwrite"
           phx-click="editing_confirm_resolve"
           phx-value-choice="overwrite"
           phx-target={@myself}
@@ -77,7 +77,7 @@
       </div>
       <div
         :if={not @read_only and not is_nil(@editing_confirm)}
-        id="editing-resolve-confirm"
+        id="test-editing-resolve-confirm"
         class="mt-2 flex items-center gap-2 min-w-0"
       >
         <span
@@ -101,7 +101,7 @@
         <button
           :if={@editing_confirm == :take_theirs}
           type="button"
-          id="editing-take-theirs-confirm"
+          id="test-editing-take-theirs-confirm"
           phx-click="editing_take_theirs"
           phx-target={@myself}
           class="shrink-0 px-3 py-1 text-sm font-medium rounded-md bg-gray-200 hover:bg-gray-300 text-gray-800 dark:bg-gray-700 dark:text-gray-200 dark:hover:bg-gray-600"
@@ -111,7 +111,7 @@
         <button
           :if={@editing_confirm == :overwrite}
           type="button"
-          id="editing-overwrite-confirm"
+          id="test-editing-overwrite-confirm"
           phx-click="editing_overwrite"
           phx-target={@myself}
           class="rp-btn rp-btn-warning rp-btn-sm text-sm shrink-0"
@@ -120,7 +120,7 @@
         </button>
         <button
           type="button"
-          id="editing-resolve-cancel"
+          id="test-editing-resolve-cancel"
           phx-click="editing_confirm_resolve"
           phx-value-choice="cancel"
           phx-target={@myself}
@@ -144,6 +144,7 @@
     <form
       id="test-editor-form"
       phx-hook="EditingFocus"
+      data-presence-id="test-editing-presence"
       phx-target={@myself}
       phx-change="validate"
       phx-submit="save"
@@ -191,7 +192,8 @@
                   @editing_changes,
                   @editing_feedback,
                   @myself,
-                  @editing_mark_open
+                  @editing_mark_open,
+                  "test-editing"
                 )
               }
             />
@@ -222,25 +224,25 @@
              their swap (the first change, a save) made morphdom move the
              columns, and a moved element loses its scroll position. --%>
           <div :if={@editing} class="mt-1 flex h-5 min-w-0 items-center gap-3">
-            <div id="editing-draft-line" class="min-w-0 flex-1">
+            <div id="test-editing-draft-line" class="min-w-0 flex-1">
               <p
                 :if={
                   @editing_dirty and is_nil(@editing_diverged) and
                     not @read_only
                 }
-                id="editing-draft-note"
+                id="test-editing-draft-note"
                 class="flex items-center gap-2 min-w-0 text-xs leading-4 text-gray-500 dark:text-gray-400"
               >
                 <%= if @editing_discard_confirm do %>
                   <span
-                    id="editing-discard-question"
+                    id="test-editing-discard-question"
                     class="min-w-0 truncate text-gray-800 dark:text-gray-200"
                   >
                     Your unsaved changes will be lost for everyone in this draft.
                   </span>
                   <button
                     type="button"
-                    id="editing-discard-confirm"
+                    id="test-editing-discard-confirm"
                     phx-click="editing_discard"
                     phx-target={@myself}
                     class="shrink-0 leading-4 font-medium underline text-red-600 hover:text-red-700 dark:text-red-400 dark:hover:text-red-300"
@@ -249,7 +251,7 @@
                   </button>
                   <button
                     type="button"
-                    id="editing-discard-cancel"
+                    id="test-editing-discard-cancel"
                     phx-click="editing_discard_cancel"
                     phx-target={@myself}
                     class="shrink-0 leading-4 underline text-gray-600 hover:text-gray-800 dark:text-gray-300 dark:hover:text-gray-100"
@@ -265,7 +267,7 @@
                   </span>
                   <button
                     type="button"
-                    id="editing-discard"
+                    id="test-editing-discard"
                     phx-click="editing_discard_ask"
                     phx-target={@myself}
                     class="shrink-0 leading-4 underline text-gray-600 hover:text-red-600 dark:text-gray-300 dark:hover:text-red-400"
@@ -279,7 +281,7 @@
                   not (@editing_dirty and is_nil(@editing_diverged)) and
                     not @read_only
                 }
-                id="editing-draft-note-space"
+                id="test-editing-draft-note-space"
                 aria-hidden="true"
                 class="invisible text-xs leading-4"
               >
@@ -287,10 +289,11 @@
               </p>
             </div>
             <div
-              id="editing-presence-row"
+              id="test-editing-presence-row"
               class="flex h-6 min-w-0 shrink items-center gap-2 overflow-hidden"
             >
               <EditingPresence.header
+                id_prefix="test-editing"
                 clients={@editing_clients}
                 me={@editing.client_id}
                 noun="test"
@@ -356,7 +359,8 @@
                   @editing_changes,
                   @editing_feedback,
                   @myself,
-                  @editing_mark_open
+                  @editing_mark_open,
+                  "test-editing"
                 )
               }
               available_environments={@available_environments}
@@ -375,7 +379,8 @@
                   @editing_changes,
                   @editing_feedback,
                   @myself,
-                  @editing_mark_open
+                  @editing_mark_open,
+                  "test-editing"
                 )
               }
               available_variables={@available_variables}
@@ -395,7 +400,8 @@
                   @editing_changes,
                   @editing_feedback,
                   @myself,
-                  @editing_mark_open
+                  @editing_mark_open,
+                  "test-editing"
                 )
               }
             />
@@ -411,7 +417,8 @@
                   @editing_changes,
                   @editing_feedback,
                   @myself,
-                  @editing_mark_open
+                  @editing_mark_open,
+                  "test-editing"
                 )
               }
             />
@@ -463,7 +470,8 @@
                       @editing_changes,
                       @editing_feedback,
                       @myself,
-                      @editing_mark_open
+                      @editing_mark_open,
+                      "test-editing"
                     )
                   }
                   node="meta"
@@ -519,7 +527,8 @@
                         @editing_changes,
                         @editing_feedback,
                         @myself,
-                        @editing_mark_open
+                        @editing_mark_open,
+                        "test-editing"
                       )
                     }
                     node={condition["_eid"]}
@@ -567,7 +576,8 @@
                   @editing_changes,
                   @editing_feedback,
                   @myself,
-                  @editing_mark_open
+                  @editing_mark_open,
+                  "test-editing"
                 )
               }
               session_errors={@session_errors}
@@ -592,7 +602,8 @@
                   @editing_changes,
                   @editing_feedback,
                   @myself,
-                  @editing_mark_open
+                  @editing_mark_open,
+                  "test-editing"
                 )
               }
               exchange_data={@exchange_data}
@@ -614,7 +625,8 @@
                 @editing_changes,
                 @editing_feedback,
                 @myself,
-                @editing_mark_open
+                @editing_mark_open,
+                "test-editing"
               )
             }
             exchange_data={@exchange_data}
@@ -1146,7 +1158,8 @@
          EditingFocus hook over the form (relative to it). It takes no
          clicks and patches leave it alone. --%>
       <div
-        id="editing-cursors"
+        id="test-editing-cursors"
+        data-editing-cursors
         phx-update="ignore"
         aria-hidden="true"
         class="pointer-events-none absolute inset-0 z-30 overflow-hidden"
@@ -1156,6 +1169,7 @@
 
     <EditingPanels.changes
       :if={@editing}
+      id_prefix="test-editing"
       items={@editing_changes}
       clients={@editing_clients}
       open={@editing_change_open}
@@ -1164,6 +1178,7 @@
 
     <EditingPanels.activity
       :if={@editing}
+      id_prefix="test-editing"
       activity={@editing_activity}
       clients={@editing_clients}
       all?={@editing_activity_all}

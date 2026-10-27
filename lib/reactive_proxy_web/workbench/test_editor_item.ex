@@ -25,7 +25,10 @@ defmodule ReactiveProxyWeb.Workbench.TestEditorItem do
   ## Hosting the editor
 
   The editor's messages to its LiveView process (the Workbench's) come here
-  through `handle_info/3` and `TestEditorHost.message/2`:
+  through `handle_info/3` and `TestEditorHost.message/2`. The editor names
+  this tab in each (its `host_tag`, `{:workbench_item, key, message}`), and
+  its editing session is this tab's (`editing_key/1`), so with two panes
+  drawn the messages reach this tab and no other:
 
     * the editing session it joined is kept in the tab's state and left
       when the tab stops being drawn (`deactivate/1`: another tab selected,
@@ -105,6 +108,19 @@ defmodule ReactiveProxyWeb.Workbench.TestEditorItem do
   # Its sticky heading names it: the frame shows no title of its own.
   @impl ReactiveProxyWeb.Workbench.Item
   def own_heading?, do: true
+
+  # Its form, draft line and footer carry the same DOM ids for every test:
+  # one test editor is drawn at a time, also with two panes.
+  @impl ReactiveProxyWeb.Workbench.Item
+  def drawn_once?, do: true
+
+  # The editing session the editor joins: the test's, or a new test's draft.
+  @impl ReactiveProxyWeb.Workbench.Item
+  def editing_key(%{tenant_id: tenant_id, state: state}),
+    do: Sessions.key(tenant_id, :test, document_id(state))
+
+  defp document_id(%{test: %{id: id}}) when is_binary(id), do: id
+  defp document_id(%{new_document_id: document_id}), do: document_id
 
   @impl ReactiveProxyWeb.Workbench.Item
   def valid_id?("new"), do: true
@@ -230,6 +246,13 @@ defmodule ReactiveProxyWeb.Workbench.TestEditorItem do
     do: {:ok, %{state | host: TestEditorHost.stay(state.host)}, []}
 
   def handle_info({:test_editor_stay, _other_key}, _tab, _ctx), do: :unhandled
+
+  # The version history names the test it restored: another editor's is
+  # not this tab's.
+  def handle_info({tag, resource_id}, %{state: state}, _ctx)
+      when tag in [:version_restored, :version_restore_failed] and
+             resource_id != state.test.id,
+      do: :unhandled
 
   def handle_info(message, %{state: state} = tab, ctx) do
     case TestEditorHost.message(message, state.host) do
@@ -371,6 +394,7 @@ defmodule ReactiveProxyWeb.Workbench.TestEditorItem do
         tenant_id={@tenant_id}
         current_user={@current_user}
         new_document_id={@state.new_document_id}
+        host_tag={@key}
       />
     </div>
     """

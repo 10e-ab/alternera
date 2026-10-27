@@ -100,7 +100,7 @@ defmodule ReactiveProxyWeb.TestsLive.EditorSessionTest do
     # moves the columns (a moved element loses its scroll position).
     assert has_element?(
              again,
-             "#editing-draft-line > #editing-draft-note",
+             "#test-editing-draft-line > #test-editing-draft-note",
              "Unsaved changes are kept as a draft until you save or discard them."
            )
 
@@ -117,7 +117,7 @@ defmodule ReactiveProxyWeb.TestsLive.EditorSessionTest do
     assert stored(ctx).name == "Saved together"
     assert has_element?(view, "#test-editor-form")
     settle(ctx)
-    refute has_element?(view, "#editing-draft-note")
+    refute has_element?(view, "#test-editing-draft-note")
     refute draft(ctx).dirty
     # The stored conditions are left as they were: the save writes what
     # the draft changed.
@@ -164,17 +164,17 @@ defmodule ReactiveProxyWeb.TestsLive.EditorSessionTest do
     type_name(view, "Mine")
 
     save_elsewhere(ctx, %{name: "Theirs"})
-    await_element(view, "#editing-diverged")
+    await_element(view, "#test-editing-diverged")
     assert render(view) =~ "Saved outside this editor"
-    assert has_element?(view, "#editing-diverged")
+    assert has_element?(view, "#test-editing-diverged")
 
     view |> form("#test-editor-form") |> render_submit()
     assert stored(ctx).name == "Theirs"
-    assert has_element?(view, "#editing-diverged")
+    assert has_element?(view, "#test-editing-diverged")
 
-    view |> element("#editing-take-theirs") |> render_click()
-    view |> element("#editing-take-theirs-confirm") |> render_click()
-    refute has_element?(view, "#editing-diverged")
+    view |> element("#test-editing-take-theirs") |> render_click()
+    view |> element("#test-editing-take-theirs-confirm") |> render_click()
+    refute has_element?(view, "#test-editing-diverged")
     assert view |> element("#test_name") |> render() =~ "Theirs"
   end
 
@@ -182,13 +182,13 @@ defmodule ReactiveProxyWeb.TestsLive.EditorSessionTest do
     view = open(ctx)
     type_name(view, "Mine")
     save_elsewhere(ctx, %{name: "Theirs"})
-    await_element(view, "#editing-overwrite")
+    await_element(view, "#test-editing-overwrite")
 
-    view |> element("#editing-overwrite") |> render_click()
-    view |> element("#editing-overwrite-confirm") |> render_click()
+    view |> element("#test-editing-overwrite") |> render_click()
+    view |> element("#test-editing-overwrite-confirm") |> render_click()
 
     assert stored(ctx).name == "Mine"
-    refute has_element?(view, "#editing-diverged")
+    refute has_element?(view, "#test-editing-diverged")
   end
 
   test "Take theirs and Overwrite ask in the callout first; Cancel takes the question back",
@@ -197,41 +197,41 @@ defmodule ReactiveProxyWeb.TestsLive.EditorSessionTest do
     type_name(view, "Mine")
     save_elsewhere(ctx, %{name: "Theirs"})
 
-    refute has_element?(view, "#editing-take-theirs[data-confirm]")
-    refute has_element?(view, "#editing-overwrite[data-confirm]")
+    refute has_element?(view, "#test-editing-take-theirs[data-confirm]")
+    refute has_element?(view, "#test-editing-overwrite[data-confirm]")
 
-    view |> element("#editing-take-theirs") |> render_click()
-    assert has_element?(view, "#editing-resolve-confirm", "will be lost")
-    refute has_element?(view, "#editing-take-theirs")
+    view |> element("#test-editing-take-theirs") |> render_click()
+    assert has_element?(view, "#test-editing-resolve-confirm", "will be lost")
+    refute has_element?(view, "#test-editing-take-theirs")
 
-    view |> element("#editing-resolve-cancel") |> render_click()
-    assert has_element?(view, "#editing-take-theirs")
+    view |> element("#test-editing-resolve-cancel") |> render_click()
+    assert has_element?(view, "#test-editing-take-theirs")
 
-    view |> element("#editing-overwrite") |> render_click()
-    assert has_element?(view, "#editing-resolve-confirm", "theirs stays in History")
+    view |> element("#test-editing-overwrite") |> render_click()
+    assert has_element?(view, "#test-editing-resolve-confirm", "theirs stays in History")
     assert stored(ctx).name == "Theirs"
   end
 
   test "Discard draft asks on the note's line first; Yes puts the draft back on the stored test",
        ctx do
     view = open(ctx)
-    refute has_element?(view, "#editing-discard")
+    refute has_element?(view, "#test-editing-discard")
     type_name(view, "Mine")
     settle(ctx)
-    refute has_element?(view, "#editing-discard[data-confirm]")
+    refute has_element?(view, "#test-editing-discard[data-confirm]")
 
-    view |> element("#editing-discard") |> render_click()
-    assert has_element?(view, "#editing-discard-question", "lost for everyone")
-    view |> element("#editing-discard-cancel") |> render_click()
+    view |> element("#test-editing-discard") |> render_click()
+    assert has_element?(view, "#test-editing-discard-question", "lost for everyone")
+    view |> element("#test-editing-discard-cancel") |> render_click()
     assert draft(ctx).dirty
 
-    view |> element("#editing-discard") |> render_click()
-    view |> element("#editing-discard-confirm") |> render_click()
+    view |> element("#test-editing-discard") |> render_click()
+    view |> element("#test-editing-discard-confirm") |> render_click()
     settle(ctx)
 
     refute draft(ctx).dirty
     assert view |> element("#test_name") |> render() =~ ctx.mock.name
-    refute has_element?(view, "#editing-draft-note")
+    refute has_element?(view, "#test-editing-draft-note")
   end
 
   describe "Close" do
@@ -306,7 +306,11 @@ defmodule ReactiveProxyWeb.TestsLive.EditorSessionTest do
       {:ok, view, _html} = live(ctx.conn, "/tests/new?type=mock")
       type_name(view, "Never saved")
 
-      assert has_element?(view, "#editing-draft-note", "Not saved yet: Save creates the test.")
+      assert has_element?(
+               view,
+               "#test-editing-draft-note",
+               "Not saved yet: Save creates the test."
+             )
 
       view |> element("#test-editor-cancel") |> render_click()
 

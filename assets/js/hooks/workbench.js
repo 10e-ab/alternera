@@ -26,6 +26,14 @@
 //     user's id and handed back on mount ("init"). "workbench:clear" drops
 //     them (the account was disabled or signed out everywhere), and the
 //     sign-in page drops them too: a session that ended takes its tabs.
+//   * Two panes. Split, the server draws each pane's tab strip
+//     (`[data-workbench-strip]`) and its selected tab. A tab is dragged
+//     (HTML drag and drop) within its strip to reorder it, or onto the
+//     other pane (its strip or its body) to move it there: the drop is
+//     pushed as "move_tab" {key, pane, index}. A pointer press in a pane
+//     that does not have the focus gives it the focus ("focus_pane"), so a
+//     new tab, Close and Escape act there. The divider between the panes is
+//     the WorkbenchSplit hook's (below).
 //   * The frame's corner. A lone tab's frame is centred; from the second
 //     tab on the server renders it pinned (`data-pinned` here, `pin` on the
 //     modal) until the Workbench is empty. The hook keeps the top the frame
@@ -45,6 +53,10 @@ import { PIN_MEDIA, htmlPin, normalizeTop, resolveTop } from "./modal_pin_state"
 // The mounted hook (one per page at most), and what waited for it.
 let active = null;
 const queued = [];
+
+// The divider's ratio (the first pane's share), kept with the tabs in the
+// stored copy; the server never sees it.
+let ratio = null;
 
 function pushOpen(item) {
   if (active && active.ready) {
@@ -86,7 +98,31 @@ function readStored(userId) {
 
 function writeStored(userId, payload) {
   try {
-    window.sessionStorage.setItem(S.STORAGE_KEY, JSON.stringify(S.toStored(userId, payload)));
+    window.sessionStorage.setItem(
+      S.STORAGE_KEY,
+      JSON.stringify(S.toStored(userId, payload, ratio)),
+    );
+  } catch (_e) {
+    // Kept until the next reload only.
+  }
+}
+
+function readRatio(userId) {
+  try {
+    return S.ratioFromStored(window.sessionStorage.getItem(S.STORAGE_KEY), userId);
+  } catch (_e) {
+    return null;
+  }
+}
+
+// The divider moved: the stored copy keeps the new ratio beside the tabs.
+function writeRatio(userId, value) {
+  ratio = S.normalizeRatio(value);
+  try {
+    const raw = window.sessionStorage.getItem(S.STORAGE_KEY);
+    const parsed = raw ? JSON.parse(raw) : null;
+    if (!parsed || String(parsed.user) !== String(userId)) return;
+    window.sessionStorage.setItem(S.STORAGE_KEY, JSON.stringify({ ...parsed, ratio }));
   } catch (_e) {
     // Kept until the next reload only.
   }
@@ -135,17 +171,26 @@ function setHtmlPin(top) {
 // stops it (`restoreScrolls`).
 const USER_MOVES = ["wheel", "touchstart", "keydown", "pointerdown"];
 
-// The key of the tab on screen and of every open tab, from the tab bar.
-function selectedKey() {
-  const tab = document.querySelector("#workbench-tabs [data-selected='true']");
-  return tab ? tab.dataset.workbenchTab : null;
+// The key of every open tab, from the tab strips (one per pane).
+function openKeys(root) {
+  return [...root.querySelectorAll("[data-workbench-tab]")].map((tab) => tab.dataset.workbenchTab);
 }
 
-function openKeys() {
-  return [...document.querySelectorAll("#workbench-tabs [data-workbench-tab]")].map(
-    (tab) => tab.dataset.workbenchTab,
+// The tabs drawn, each with the area that scrolls it: the root element of
+// each pane's item component (`data-workbench-item`), a child of the
+// frame's body, or of its pane's body when split.
+function drawnItems(root) {
+  return [...root.querySelectorAll("[data-workbench-item]")].filter(
+    (item) => item.parentElement && isContainer(item.parentElement),
   );
 }
+
+function isContainer(el) {
+  return el.id === "workbench-modal-body" || el.hasAttribute("data-workbench-scroll");
+}
+
+// The MIME type a dragged tab carries its key under.
+const TAB_TYPE = "application/x-workbench-tab";
 
 // The top of the Workbench's panel when it is on the page, from `sm` up
 // (below it the frame is a bottom sheet and is never pinned).
@@ -167,6 +212,7 @@ const Workbench = {
   mounted() {
     this.userId = this.el.dataset.userId;
     active = this;
+    ratio = readRatio(this.userId);
     // Kept for the tabs `init` brings back. A fresh Workbench is never
     // pinned, so nothing is applied before the server has answered.
     this.pinTop = readPin(this.userId);
@@ -186,6 +232,27 @@ const Workbench = {
       if (S.plainClick(e) && S.followsLiveLink(e.target)) this.pushEvent("minimise", {});
     };
     this.el.addEventListener("click", this.onLinkClick);
+
+    // A press in the pane without the focus gives it the focus.
+    this.onPanePress = (e) => {
+      const pane = e.target instanceof Element && e.target.closest("[data-workbench-pane]");
+      if (pane && pane.dataset.focused !== "true" && this.el.contains(pane)) {
+        this.pushEvent("focus_pane", { pane: Number(pane.dataset.workbenchPane) });
+      }
+    };
+    this.el.addEventListener("pointerdown", this.onPanePress, true);
+
+    // Dragging a tab within its strip or onto the other pane.
+    this.dragHandlers = {
+      dragstart: (e) => this.onDragStart(e),
+      dragover: (e) => this.onDragOver(e),
+      dragleave: (e) => this.onDragLeave(e),
+      drop: (e) => this.onDrop(e),
+      dragend: () => this.endDrag(),
+    };
+    for (const [type, handler] of Object.entries(this.dragHandlers)) {
+      this.el.addEventListener(type, handler);
+    }
 
     // Each tab's scroll areas, for when it is drawn again (`restoreScrolls`).
     this.scrolls = {};
@@ -226,35 +293,55 @@ const Workbench = {
     this.restoreScrolls();
   },
 
-  // A scroll inside the frame, of its body or an area in it: kept for the
-  // tab on screen, unless it is the restore's own (`restoringUntil`).
+  // A scroll inside the frame, of the area that scrolls a tab (the frame's
+  // body, or a pane's) or an area inside the tab: kept for that tab, unless
+  // it is the restore's own (`restoringUntil`).
   onScroll(e) {
     if (Date.now() < this.restoringUntil && !this.userMoved) return;
-    const panel = document.getElementById("workbench-modal-panel");
-    const key = selectedKey();
     const el = e.target;
-    if (!panel || !key || !(el instanceof Element) || !panel.contains(el)) return;
-    const path = S.scrollPath(panel, el);
-    if (path === null) return;
+    if (!(el instanceof Element) || !this.el.contains(el)) return;
+
+    let item;
+    let path;
+    if (isContainer(el)) {
+      item = [...el.children].find((child) => child.hasAttribute("data-workbench-item"));
+      path = S.CONTAINER_PATH;
+    } else {
+      item = el.closest("[data-workbench-item]");
+      path = item ? S.scrollPath(item, el) : null;
+    }
+    if (!item || path === null) return;
+    const key = item.dataset.workbenchItem;
     this.scrolls = S.rememberScroll(this.scrolls, key, path, el.scrollTop, el.scrollLeft);
   },
 
-  // A tab drawn anew (another one selected, or the panel back after a
-  // minimise) opens where it was left: its areas are scrolled back, once
-  // the patch has landed and again a moment later, for content that grows
-  // after it (an editor's preview, a code editor). Closed tabs are
-  // forgotten.
+  // A tab drawn anew in either pane (another one selected, moved to the
+  // other pane, or the panel back after a minimise) opens where it was
+  // left: its areas are scrolled back, once the patch has landed and again
+  // a moment later, for content that grows after it (an editor's preview,
+  // a code editor). Closed tabs are forgotten.
   restoreScrolls() {
-    const panel = document.getElementById("workbench-modal-panel");
-    const key = selectedKey();
-    const drawnAnew = panel && (key !== this.drawnKey || panel !== this.drawnPanel);
-    this.drawnKey = key;
-    this.drawnPanel = panel;
-    this.scrolls = S.forgetClosed(this.scrolls, openKeys());
-    if (!drawnAnew || !key) return;
+    // A tab is drawn anew when its element or the area scrolling it is not
+    // the one of the last render: a patch can keep the element and move it
+    // to the other pane's body, or into the frame's on a merge.
+    const before = this.drawnEls || new Map();
+    const now = new Map(
+      drawnItems(this.el).map((item) => [
+        item.dataset.workbenchItem,
+        { item, container: item.parentElement },
+      ]),
+    );
+    this.drawnEls = now;
+    this.scrolls = S.forgetClosed(this.scrolls, openKeys(this.el));
 
-    const areas = this.scrolls[key] || {};
-    if (Object.keys(areas).length === 0) return;
+    const anew = [...now]
+      .filter(([key, { item, container }]) => {
+        const last = before.get(key);
+        const moved = !last || last.item !== item || last.container !== container;
+        return moved && Object.keys(this.scrolls[key] || {}).length > 0;
+      })
+      .map(([key, { item }]) => [key, item]);
+    if (anew.length === 0) return;
 
     // The user's own wheel, touch, key or pointer stops the passes still to
     // come, so a scroll right after the switch is not snapped back, and is
@@ -262,13 +349,17 @@ const Workbench = {
     this.userMoved = false;
 
     const apply = () => {
-      const current = document.getElementById("workbench-modal-panel");
-      if (this.userMoved || current !== panel || selectedKey() !== key) return;
-      for (const [path, { top, left }] of Object.entries(areas)) {
-        const el = S.followPath(panel, path);
-        if (el) {
-          el.scrollTop = top;
-          el.scrollLeft = left;
+      if (this.userMoved) return;
+      for (const [key, item] of anew) {
+        const drawn = this.drawnEls.get(key);
+        if (!item.isConnected || !drawn || drawn.item !== item) continue;
+        const container = item.parentElement;
+        for (const [path, { top, left }] of Object.entries(this.scrolls[key] || {})) {
+          const el = path === S.CONTAINER_PATH ? container : S.followPath(item, path);
+          if (el) {
+            el.scrollTop = top;
+            el.scrollLeft = left;
+          }
         }
       }
     };
@@ -280,7 +371,86 @@ const Workbench = {
     setTimeout(apply, 550);
   },
 
+  // ---- Dragging a tab ------------------------------------------------------
+
+  onDragStart(e) {
+    const tab = e.target instanceof Element && e.target.closest("[data-workbench-tab]");
+    if (!tab || !e.dataTransfer) return;
+    this.dragged = tab;
+    e.dataTransfer.effectAllowed = "move";
+    e.dataTransfer.setData(TAB_TYPE, tab.dataset.workbenchTab);
+    e.dataTransfer.setData("text/plain", tab.dataset.workbenchTab);
+    tab.dataset.dragging = "true";
+  },
+
+  // Where a drop over `target` would go: the pane, and the strip whose tabs
+  // give the index (a pane's body drops at the end of its strip).
+  dropTarget(target) {
+    if (!this.dragged || !(target instanceof Element)) return null;
+    const strip = target.closest("[data-workbench-strip]");
+    const pane = target.closest("[data-workbench-pane]");
+    if (strip) return { strip, pane: Number(strip.dataset.workbenchStrip), atEnd: false };
+    if (pane) {
+      const paneStrip = pane.querySelector("[data-workbench-strip]");
+      return paneStrip && { strip: paneStrip, pane: Number(pane.dataset.workbenchPane), atEnd: true };
+    }
+    return null;
+  },
+
+  onDragOver(e) {
+    const target = this.dropTarget(e.target);
+    if (!target) return;
+    e.preventDefault();
+    if (e.dataTransfer) e.dataTransfer.dropEffect = "move";
+    if (this.dropStrip !== target.strip) {
+      this.clearDropMark();
+      this.dropStrip = target.strip;
+      target.strip.dataset.dropTarget = "true";
+    }
+  },
+
+  onDragLeave(e) {
+    if (this.dropStrip && e.target === this.dropStrip && !this.dropStrip.contains(e.relatedTarget)) {
+      this.clearDropMark();
+    }
+  },
+
+  onDrop(e) {
+    const target = this.dropTarget(e.target);
+    const dragged = this.dragged;
+    if (!target || !dragged) return;
+    e.preventDefault();
+
+    const others = [...target.strip.querySelectorAll("[data-workbench-tab]")].filter(
+      (tab) => tab !== dragged,
+    );
+    const index = target.atEnd
+      ? others.length
+      : S.dropIndex(
+          others.map((tab) => tab.getBoundingClientRect()),
+          { x: e.clientX, y: e.clientY },
+        );
+
+    this.endDrag();
+    this.pushEvent("move_tab", { key: dragged.dataset.workbenchTab, pane: target.pane, index });
+  },
+
+  endDrag() {
+    if (this.dragged) delete this.dragged.dataset.dragging;
+    this.dragged = null;
+    this.clearDropMark();
+  },
+
+  clearDropMark() {
+    if (this.dropStrip) delete this.dropStrip.dataset.dropTarget;
+    this.dropStrip = null;
+  },
+
   destroyed() {
+    this.el.removeEventListener("pointerdown", this.onPanePress, true);
+    for (const [type, handler] of Object.entries(this.dragHandlers)) {
+      this.el.removeEventListener(type, handler);
+    }
     this.el.removeEventListener("scroll", this.onScrollBound, true);
     for (const type of USER_MOVES) this.el.removeEventListener(type, this.onUserMove, true);
     this.el.removeEventListener("click", this.onLinkClick);
@@ -302,6 +472,101 @@ const Workbench = {
     if (top !== this.pinTop) writePin(this.userId, top);
     this.pinTop = top;
     setHtmlPin(top);
+  },
+};
+
+// WorkbenchSplit: the divider between the Workbench's two panes, on the
+// element that holds them (`#workbench-panes`, there only while split). The
+// first pane's share is `--rp-wb-ratio` on that element, which the panes'
+// own styles read. A patch drops what the server did not render, so the
+// property is set again after each one (`updated`). Dragging the divider
+// (`[data-workbench-divider]`) moves it, arrow keys move it by a step,
+// Home/End and a double-click put it back at half and half; the ratio is
+// kept in the stored copy beside the tabs, so a reload keeps it.
+const RATIO_STEP = 0.05;
+
+export const WorkbenchSplit = {
+  mounted() {
+    this.userId = this.el.dataset.userId;
+    this.apply();
+
+    this.onPointerDown = (e) => {
+      const divider = this.divider();
+      if (!divider || e.target !== divider || e.button !== 0) return;
+      e.preventDefault();
+      divider.setPointerCapture(e.pointerId);
+      this.dragging = true;
+    };
+    this.onPointerMove = (e) => {
+      if (!this.dragging) return;
+      const rect = this.el.getBoundingClientRect();
+      this.set(S.ratioAt(rect, { x: e.clientX, y: e.clientY }, this.el.dataset.split), false);
+    };
+    this.onPointerUp = (e) => {
+      if (!this.dragging) return;
+      this.dragging = false;
+      const divider = this.divider();
+      if (divider && divider.hasPointerCapture(e.pointerId)) divider.releasePointerCapture(e.pointerId);
+      writeRatio(this.userId, this.current());
+    };
+    this.onDoubleClick = (e) => {
+      if (e.target === this.divider()) this.set(S.DEFAULT_RATIO, true);
+    };
+    this.onKeyDown = (e) => {
+      if (e.target !== this.divider()) return;
+      const back = this.el.dataset.split === "down" ? "ArrowUp" : "ArrowLeft";
+      const forth = this.el.dataset.split === "down" ? "ArrowDown" : "ArrowRight";
+      if (e.key === back) this.set(this.current() - RATIO_STEP, true);
+      else if (e.key === forth) this.set(this.current() + RATIO_STEP, true);
+      else if (e.key === "Home" || e.key === "End") this.set(S.DEFAULT_RATIO, true);
+      else return;
+      e.preventDefault();
+    };
+
+    this.el.addEventListener("pointerdown", this.onPointerDown);
+    this.el.addEventListener("pointermove", this.onPointerMove);
+    this.el.addEventListener("pointerup", this.onPointerUp);
+    this.el.addEventListener("pointercancel", this.onPointerUp);
+    this.el.addEventListener("dblclick", this.onDoubleClick);
+    this.el.addEventListener("keydown", this.onKeyDown);
+  },
+
+  updated() {
+    this.apply();
+  },
+
+  destroyed() {
+    this.el.removeEventListener("pointerdown", this.onPointerDown);
+    this.el.removeEventListener("pointermove", this.onPointerMove);
+    this.el.removeEventListener("pointerup", this.onPointerUp);
+    this.el.removeEventListener("pointercancel", this.onPointerUp);
+    this.el.removeEventListener("dblclick", this.onDoubleClick);
+    this.el.removeEventListener("keydown", this.onKeyDown);
+  },
+
+  divider() {
+    return this.el.querySelector(":scope > [data-workbench-divider]");
+  },
+
+  current() {
+    return ratio ?? S.DEFAULT_RATIO;
+  },
+
+  set(value, store) {
+    ratio = S.normalizeRatio(value);
+    this.apply();
+    if (store) writeRatio(this.userId, ratio);
+  },
+
+  apply() {
+    const value = this.current();
+    this.el.style.setProperty("--rp-wb-ratio", String(value));
+    const divider = this.divider();
+    if (divider) {
+      divider.setAttribute("aria-valuemin", String(Math.round(S.MIN_RATIO * 100)));
+      divider.setAttribute("aria-valuemax", String(Math.round(S.MAX_RATIO * 100)));
+      divider.setAttribute("aria-valuenow", String(Math.round(value * 100)));
+    }
   },
 };
 

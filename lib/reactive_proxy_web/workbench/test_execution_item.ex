@@ -41,6 +41,12 @@ defmodule ReactiveProxyWeb.Workbench.TestExecutionItem do
   @impl ReactiveProxyWeb.Workbench.Item
   def type, do: "test-execution"
 
+  # Its assertions' rows are named by the assertion's id
+  # (`wb-execution-assertion-<id>`), which two executions of one test
+  # share: one execution is drawn at a time, also with two panes.
+  @impl ReactiveProxyWeb.Workbench.Item
+  def drawn_once?, do: true
+
   @impl ReactiveProxyWeb.Workbench.Item
   def valid_id?(id), do: match?({:ok, _uuid}, Ecto.UUID.cast(id))
 
@@ -71,6 +77,7 @@ defmodule ReactiveProxyWeb.Workbench.TestExecutionItem do
   """
   attr :state, :map, required: true
   attr :target, :string, required: true
+  attr :pane, :integer, required: true, doc: "the pane it is in (`Workbench.pane_id/2`)"
 
   @impl ReactiveProxyWeb.Workbench.Item
   def actions(assigns) do
@@ -78,7 +85,7 @@ defmodule ReactiveProxyWeb.Workbench.TestExecutionItem do
     <button
       :if={@state.execution.test_id}
       type="button"
-      id="workbench-test-execution-edit-test"
+      id={Workbench.pane_id("workbench-test-execution-edit-test", @pane)}
       phx-click="edit_test"
       phx-target={@target}
       class="rp-btn rp-btn-primary w-full sm:w-auto"
@@ -88,7 +95,7 @@ defmodule ReactiveProxyWeb.Workbench.TestExecutionItem do
     <button
       :if={@state.execution.http_exchange_id}
       type="button"
-      id="workbench-test-execution-view-exchange"
+      id={Workbench.pane_id("workbench-test-execution-view-exchange", @pane)}
       phx-click="view_exchange"
       phx-target={@target}
       class="rp-btn rp-btn-primary w-full sm:w-auto"

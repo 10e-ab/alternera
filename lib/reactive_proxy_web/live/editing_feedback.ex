@@ -167,10 +167,20 @@ defmodule ReactiveProxyWeb.EditingFeedback do
   color, recent, keys, changes}`, `recent` for a change of the last
   `@pulse_ms` (its pill pulses), `changes` each item's `what`, `from` and
   `to`. Marks come from the draft's change items, so a save clears them.
+
+  `id_prefix` is what the chips' DOM ids start with (`"editing"`, the test
+  editor's `"test-editing"`), so two editors' chips can be on one page.
   """
-  @spec collab(map() | nil, [map()] | nil, [map()] | nil, map() | nil, term(), String.t() | nil) ::
-          map()
-  def collab(editing, clients, changes, feedback, target, open) do
+  @spec collab(
+          map() | nil,
+          [map()] | nil,
+          [map()] | nil,
+          map() | nil,
+          term(),
+          String.t() | nil,
+          String.t()
+        ) :: map()
+  def collab(editing, clients, changes, feedback, target, open, id_prefix \\ "editing") do
     clients = clients || []
     seen = Map.get(feedback || %{}, :seen, MapSet.new())
     now = DateTime.utc_now()
@@ -206,7 +216,8 @@ defmodule ReactiveProxyWeb.EditingFeedback do
       clients: clients,
       marks: marks,
       target: target,
-      open: open
+      open: open,
+      id_prefix: id_prefix
     }
   end
 
