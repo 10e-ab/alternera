@@ -1387,12 +1387,15 @@ defmodule ReactiveProxy.Testing.Review do
   Ignore this field on a stub's candidate: the pipeline test that owns the
   stub takes the rule (`ignore_pipeline_field/4`, its `field` and `scope`),
   and the stub's pending candidates the rule now covers are dismissed
-  (`CandidateSweeper`). Returns `{:ok, test}`.
+  (`CandidateSweeper`). Refused with `{:error, :not_licensed}` without the
+  staleness feature, as every verdict on a candidate is. Returns
+  `{:ok, test}`.
   """
   @spec ignore_stub_change(String.t(), tuple(), :test | :tenant, opts()) ::
           {:ok, PipelineTest.t()} | {:error, term()}
   def ignore_stub_change(candidate_id, field, scope, opts) do
-    with {:ok, candidate} <- pending_candidate(candidate_id, opts),
+    with :ok <- licensed(opts, "ignore_stub_change #{candidate_id}"),
+         {:ok, candidate} <- pending_candidate(candidate_id, opts),
          {:ok, view} <- candidate_stub(candidate, opts),
          {:ok, test} <- get_pipeline_test(view.pipeline_test_id, opts),
          {:ok, updated} <- ignore_pipeline_field(test, field, scope, opts) do

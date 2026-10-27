@@ -172,6 +172,23 @@ defmodule ReactiveProxy.Workers.PipelineTestStalenessTest do
     assert [_ | _] = candidates(ctx)
   end
 
+  test "without test_staleness an update's ignore is refused", ctx do
+    exchange(ctx.tenant, ctx.pipeline, ~s({"partNo":"1","stock":7}), -60)
+    TestStalenessChecker.check_pipeline_test(ctx.saved.id, ctx.tenant.id)
+    assert [candidate | _] = candidates(ctx)
+
+    ReactiveProxy.Licensing.put_test_override(:features, %{test_staleness: false})
+    on_exit(fn -> ReactiveProxy.Licensing.delete_test_override(:features) end)
+
+    assert {:error, :not_licensed} =
+             Review.ignore_stub_change(
+               candidate.id,
+               {:body, "response_body", "$.stock"},
+               :test,
+               opts(ctx)
+             )
+  end
+
   test "a mock's candidate is not a stub's", ctx do
     assert {:error, _} = Review.update_stub_answer(Ecto.UUID.generate(), opts(ctx))
   end
