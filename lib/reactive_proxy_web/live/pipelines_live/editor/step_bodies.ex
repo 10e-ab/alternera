@@ -366,7 +366,9 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.StepBodies do
               types={@types}
               steps_before={Map.get(@ctx.steps_before, @node.key, [])}
               ctx={@ctx}
+              hint="all of these hold"
             />
+            <.steps_heading id={"#{@dom}-branch-#{i}-steps-heading"} />
             <Sections.node_list
               nodes={branch.steps}
               list_key={branch.key}
@@ -572,7 +574,9 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.StepBodies do
             types={@types}
             steps_before={Map.get(@ctx.steps_before, @node.key, [])}
             ctx={@ctx}
+            hint="all of these hold"
           />
+          <.steps_heading id={"#{@dom}-catch-#{i}-steps-heading"} label="Run" />
           <Sections.node_list
             nodes={handler.steps}
             list_key={handler.key}
@@ -898,12 +902,19 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.StepBodies do
   attr :ctx, :map, required: true
   attr :label, :string, default: "When"
   attr :note, :string, default: nil
+  attr :hint, :string, default: nil
 
   defp when_conditions(assigns) do
     ~H"""
-    <div id={"#{@dom}-when"} class="space-y-1">
-      <div class="flex items-center gap-2">
-        <span class="text-xs font-medium text-gray-600 dark:text-gray-300">{@label}</span>
+    <div
+      id={"#{@dom}-when"}
+      class="space-y-1 rounded-md border border-gray-200 bg-gray-50 p-2 dark:border-gray-700 dark:bg-gray-900/40"
+    >
+      <div class="flex flex-wrap items-center gap-2">
+        <span class="text-xs font-semibold uppercase tracking-wide text-gray-700 dark:text-gray-200">
+          {@label}
+        </span>
+        <span :if={@hint} class="text-xs text-gray-500 dark:text-gray-400">{@hint}</span>
         <ConditionEditor.picker
           id={"#{@dom}-add-condition"}
           owner={@owner}
@@ -928,6 +939,23 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.StepBodies do
           <StepFields.condition_presence collab={@ctx.collab} condition={condition} />
         </:presence>
       </ConditionEditor.rows>
+    </div>
+    """
+  end
+
+  # The heading over a branch's or catch's steps, under its When box: what
+  # runs once the conditions hold. A catch says just "Run": its own Then
+  # field follows the steps.
+  attr :id, :string, required: true
+  attr :label, :string, default: "Then run"
+
+  defp steps_heading(assigns) do
+    ~H"""
+    <div
+      id={@id}
+      class="pt-1 text-xs font-semibold uppercase tracking-wide text-gray-700 dark:text-gray-200"
+    >
+      {@label}
     </div>
     """
   end
