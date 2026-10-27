@@ -225,8 +225,9 @@ defmodule ReactiveProxy.Workers.TestStalenessChecker do
     duration_ms = System.monotonic_time(:millisecond) - start_time
 
     Logger.info(
-      "Completed mock staleness check for tenant #{tenant_id} in #{duration_ms}ms: " <>
-        "#{result.tests_checked} tests checked, #{result.candidates_created} update candidates created, " <>
+      "Completed staleness check for tenant #{tenant_id} in #{duration_ms}ms: " <>
+        "#{result.tests_checked} mocks and #{Map.get(result, :stubs_checked, 0)} pipeline test " <>
+        "stubs checked, #{result.candidates_created} update candidates created, " <>
         "#{result.hidden_by_dismissal} hidden by earlier dismissals, #{result.errors} not checked"
     )
 
@@ -352,7 +353,14 @@ defmodule ReactiveProxy.Workers.TestStalenessChecker do
 
         {:error, error} ->
           Logger.error("Failed to load pipeline test #{pipeline_test_id}: #{inspect(error)}")
-          %{candidates_created: 0, hidden_by_dismissal: 0, stubs_checked: 0, test_found: false}
+
+          %{
+            candidates_created: 0,
+            hidden_by_dismissal: 0,
+            stubs_checked: 0,
+            errors: 0,
+            test_found: false
+          }
       end
 
     Phoenix.PubSub.broadcast(
@@ -414,10 +422,12 @@ defmodule ReactiveProxy.Workers.TestStalenessChecker do
     end
   end
 
+  # The id list is a snapshot, so the batch asserts again that the test is
+  # enabled, as `load_test_batch/2` does for mocks.
   defp check_stub_batch(ids, tenant) do
     query =
       PipelineTestStub
-      |> Ash.Query.filter(id in ^ids)
+      |> Ash.Query.filter(id in ^ids and pipeline_test.enabled == true)
       |> Ash.Query.load(:pipeline_test)
 
     case Ash.read(query, tenant: tenant.id, actor: ReactiveProxy.SystemActor.new()) do
