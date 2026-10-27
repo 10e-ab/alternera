@@ -2488,7 +2488,9 @@ reviewer read (`Testing.Validations.ExpectedUpdatedAt` reads the
 resource's own version table for who wrote since), so a test that moved
 answers `{:error, {:stale, by}}`. Both broadcast `{:review_decided, …}`
 with the item on `"tenant:<id>:tests"`, then run and store the owner's
-tests with `run_scope/3`, so the badges follow the verdict. A tenant-wide
+tests with `run_scope/3`, so the badges follow the verdict; a tenant-wide
+path reaches other pipelines' tests too, and their badges follow at their
+next stored run. A tenant-wide
 path is a tenant admin's (`Review.may_ignore_tenant_wide?/2`, the
 tenant's `:update_testing` policy; the review offers it to no one else)
 and refreshes `SettingsCache` synchronously first, since the runs read

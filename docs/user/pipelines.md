@@ -5125,7 +5125,9 @@ test that still fails:
 - **Next** leaves it failing.
 
 After a verdict the pipeline's tests run again and the run is stored, so
-the badges on the Pipelines page follow. When someone else changed the
+the badges on the Pipelines page follow. A field ignored in every test
+changes other pipelines' tests too; their badges follow at their next
+run. When someone else changed the
 test after it opened, the verdict is refused with their name, and the
 test opens again as it now stands. Others in the same review show as
 chips in its heading, with the test each one is on.
