@@ -37,6 +37,9 @@ defmodule ReactiveProxy.Repo.Migrations.PipelineTestStubCandidates do
 
     drop constraint(:test_update_candidates, "test_update_candidates_pipeline_test_stub_id_fkey")
 
+    # A stub's candidates have no mock to belong to once test_id is required.
+    execute "DELETE FROM test_update_candidates WHERE test_id IS NULL"
+
     alter table(:test_update_candidates) do
       modify :test_id, :uuid, null: false
       remove :pipeline_test_stub_id
