@@ -56,17 +56,22 @@ export default {
     this.selected = null;
 
     this.onClick = (e) => this.click(e);
-    this.onPointerDown = (e) => this.pointerDown(e);
+    // The viewport can be replaced by a patch (the Preview bar is drawn above
+    // it), so its events are taken on the hook element, which stays.
+    const inViewport = (handler) => (e) => {
+      if (e.target.closest("[data-flow-viewport]") === this.viewport) handler(e);
+    };
+    this.onPointerDown = inViewport((e) => this.pointerDown(e));
     this.onPointerMove = (e) => this.pointerMove(e);
     this.onPointerUp = (e) => this.pointerUp(e);
-    this.onWheel = (e) => this.wheel(e);
-    this.onKey = (e) => this.key(e);
+    this.onWheel = inViewport((e) => this.wheel(e));
+    this.onKey = inViewport((e) => this.key(e));
     this.onFullscreen = () => this.fullscreenChanged();
 
     this.el.addEventListener("click", this.onClick);
-    this.viewport.addEventListener("pointerdown", this.onPointerDown);
-    this.viewport.addEventListener("wheel", this.onWheel, { passive: false });
-    this.viewport.addEventListener("keydown", this.onKey);
+    this.el.addEventListener("pointerdown", this.onPointerDown);
+    this.el.addEventListener("wheel", this.onWheel, { passive: false });
+    this.el.addEventListener("keydown", this.onKey);
     document.addEventListener("fullscreenchange", this.onFullscreen);
 
     this.handleEvent("flow-deselect", () => {
