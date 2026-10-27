@@ -544,8 +544,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.FlowState do
           %{exchange: :error, executions: []}
       end
 
-    setup =
-      PreviewSetup.load(id, preview_pipeline(state), user, tenant_id, executions: read.executions)
+    setup = PreviewSetup.load(id, preview_pipeline(state), user, tenant_id)
 
     dry_run(
       %{

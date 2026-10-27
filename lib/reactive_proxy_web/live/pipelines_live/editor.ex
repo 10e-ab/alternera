@@ -3852,7 +3852,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
           <%= if @pipeline.id && ReactiveProxy.Licensing.feature_enabled?(:version_history) do %>
             <button
               type="button"
-              id="pipeline-editor-history"
+              id={@dom_prefix <> "pipeline-editor-history"}
               phx-click="toggle_history"
               phx-target={@myself}
               data-workbench-open={"pipeline-history:#{@pipeline.id}"}

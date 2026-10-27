@@ -517,7 +517,7 @@ defmodule ReactiveProxy.Pipelines.ApiActionsRunTest do
       assert ApiActions.recorded_outputs(other, exchange.id, context.actor, tenant.id) == %{}
     end
 
-    # The flow view's and the editor's preview of a called pipeline on its
+    # The flow view's and the editor's dry run of a called pipeline on its
     # own (`PreviewSetup`): it has no execution of its own on the exchange,
     # its calls are under its caller's Call step. Found broken in use: the
     # preview ran no step at all.
@@ -558,7 +558,6 @@ defmodule ReactiveProxy.Pipelines.ApiActionsRunTest do
       })
 
       pipeline = PreviewSetup.pipeline(callee, callee)
-      assert ApiActions.recorded_outputs(pipeline, exchange.id, context.actor, tenant.id) == %{}
 
       outputs =
         PreviewSetup.load_recorded_outputs(pipeline, exchange.id, context.actor, tenant.id)

@@ -23,16 +23,12 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewSetup do
   large preview in the background.
   """
 
-  require Logger
-
   alias ReactiveProxy.MaskingAccess
   alias ReactiveProxy.Pipelines.ContextDeclarations
   alias ReactiveProxy.Pipelines.StepVars
 
   alias ReactiveProxy.Pipelines.ApiActions
   alias ReactiveProxy.Pipelines.BodySample
-  alias ReactiveProxy.Pipelines.CalledPipelines
-  alias ReactiveProxy.Pipelines.ExchangeExecutions
   alias ReactiveProxy.Pipelines.Flow
   alias ReactiveProxy.Pipelines.PreviewInputs
   alias ReactiveProxyWeb.PipelinesLive.PreviewPanel
@@ -49,16 +45,14 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewSetup do
   @doc """
   Reads the exchange and what a dry run of `pipeline` (`pipeline/2`'s
   map) needs off it, as `user` in `tenant_id`: once per exchange.
-  `executions:` hands over the exchange's executions already read
-  (`ExchangeExecutions.load/3`), so they are not read again.
   """
-  @spec load(String.t(), map(), term(), String.t(), keyword()) :: t()
-  def load(exchange_id, pipeline, user, tenant_id, opts \\ []) do
+  @spec load(String.t(), map(), term(), String.t()) :: t()
+  def load(exchange_id, pipeline, user, tenant_id) do
     %{
       exchange_id: exchange_id,
       exchange: PreviewPanel.load_exchange(exchange_id, user, tenant_id),
       inputs: load_inputs(exchange_id, pipeline.id, pipeline.priority, user, tenant_id),
-      recorded_outputs: load_recorded_outputs(pipeline, exchange_id, user, tenant_id, opts),
+      recorded_outputs: load_recorded_outputs(pipeline, exchange_id, user, tenant_id),
       parameters:
         PreviewInputs.load_parameters(exchange_id, call_pipeline(pipeline), user, tenant_id)
     }
@@ -79,54 +73,12 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewSetup do
   @doc """
   What the steps of `pipeline` that reach outside recorded on the
   exchange, theirs and those of the pipelines they call
-  (`ApiActions.recorded_outputs/4`). A pipeline another calls has no
-  execution of its own on the exchange: its steps' calls are recorded
-  under the Call step that ran it, in its caller's execution, and the
-  caller's recorded outputs hold them under its id. So, with none of its
-  own, they come from the executions on the exchange that called it.
+  (`ApiActions.recorded_outputs/4`; a pipeline another calls finds its
+  calls under the Call step that ran it).
   """
-  @spec load_recorded_outputs(map(), String.t(), term(), String.t(), keyword()) :: map()
-  def load_recorded_outputs(pipeline, exchange_id, user, tenant_id, opts \\ []) do
-    case ApiActions.recorded_outputs(pipeline, exchange_id, user, tenant_id) do
-      own when own == %{} ->
-        callers_recorded_outputs(pipeline, exchange_id, user, tenant_id, opts)
-
-      own ->
-        own
-    end
-  end
-
-  defp callers_recorded_outputs(%{id: id}, exchange_id, user, tenant_id, opts)
-       when is_binary(id) do
-    read =
-      case Keyword.fetch(opts, :executions) do
-        {:ok, executions} -> {:ok, %{executions: executions}}
-        :error -> ExchangeExecutions.load(exchange_id, user, tenant_id)
-      end
-
-    case read do
-      {:ok, %{executions: executions}} ->
-        executions
-        |> Enum.filter(&(id in CalledPipelines.called_ids(Map.get(&1, :summary))))
-        |> Enum.map(&Map.get(&1, :pipeline))
-        |> Enum.filter(&match?(%{id: _}, &1))
-        |> Enum.reduce(%{}, fn caller, acc ->
-          caller
-          |> ApiActions.recorded_outputs(exchange_id, user, tenant_id)
-          |> Map.merge(acc, fn _pipeline_id, mine, theirs -> Map.merge(theirs, mine) end)
-        end)
-
-      {:error, error} ->
-        Logger.error(
-          "Pipeline preview: the executions of exchange #{exchange_id} were not read for the " <>
-            "calls of pipeline #{id}: #{inspect(error)}"
-        )
-
-        %{}
-    end
-  end
-
-  defp callers_recorded_outputs(_pipeline, _exchange_id, _user, _tenant_id, _opts), do: %{}
+  @spec load_recorded_outputs(map(), String.t(), term(), String.t()) :: map()
+  def load_recorded_outputs(pipeline, exchange_id, user, tenant_id),
+    do: ApiActions.recorded_outputs(pipeline, exchange_id, user, tenant_id)
 
   @doc """
   The options of a run (`Preview.run/3`'s): the sample, the input values

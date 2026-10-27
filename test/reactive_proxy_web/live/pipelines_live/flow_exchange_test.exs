@@ -315,22 +315,6 @@ defmodule ReactiveProxyWeb.PipelinesLive.FlowExchangeTest do
 
       assert opened <= once
     end
-
-    test "a called pipeline's Preview reads the exchange's executions once", %{
-      user: user,
-      tenant: tenant,
-      callee: callee,
-      exchange: exchange
-    } do
-      reads =
-        count_queries(self(), "pipeline_executions", fn ->
-          {:ok, _state} = FlowState.read(callee.id, user, tenant.id, exchange: exchange.id)
-        end)
-
-      # Once by the flow itself; the inputs, the parameters and the
-      # recorded outputs each read the executions they need of it.
-      assert reads <= 6
-    end
   end
 
   describe "every way out of a flow keeps its exchange" do
