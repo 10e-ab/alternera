@@ -234,5 +234,5 @@ defmodule ReactiveProxy.Testing.PipelineTestCreator do
     end
   end
 
-  defp view_url(view), do: Map.get(view, :url) || "an exchange"
+  defp view_url(view), do: Map.get(view, :url) || "exchange #{Map.get(view, :id)}"
 end
