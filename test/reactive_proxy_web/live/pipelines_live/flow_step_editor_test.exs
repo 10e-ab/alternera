@@ -7,7 +7,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.FlowStepEditorTest do
   open in the user's editor, puts the change in that draft; the flow then
   draws the draft.
 
-  Not async: the draft case runs an editing session.
+  async: false — the draft cases run an editing session, registered by its
+  pipeline's key, and some set the application-wide `flow_follow_draft_ms`.
   """
 
   use ReactiveProxyWeb.ConnCase, async: false
