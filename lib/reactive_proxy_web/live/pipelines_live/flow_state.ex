@@ -475,8 +475,9 @@ defmodule ReactiveProxyWeb.PipelinesLive.FlowState do
     do: %{state | opened_exchange_id: id, preview: nil, preview_choice: nil}
 
   @doc """
-  Shows the Preview tab, when there is something to preview (the Preview
-  read as the tab is shown, `ensure_preview/2`, when not read yet).
+  Shows the Preview tab, unless there is nothing to preview. It reads
+  nothing: a Preview not read yet is read by `ensure_preview/2` as the
+  tab is shown.
   """
   @spec show_preview(t()) :: t()
   def show_preview(%{preview: :none} = state), do: state
