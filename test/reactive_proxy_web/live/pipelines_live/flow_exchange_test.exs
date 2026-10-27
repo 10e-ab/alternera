@@ -265,6 +265,23 @@ defmodule ReactiveProxyWeb.PipelinesLive.FlowExchangeTest do
     end
   end
 
+  describe "a Call step's editor" do
+    test "lists the pipelines as they are when the edit starts", %{
+      conn: conn,
+      tenant: tenant,
+      caller: caller
+    } do
+      {:ok, view, _html} = live(conn, ~p"/pipelines/#{caller}/flow")
+      # Drawn locked first: the editor's list is read then.
+      render_hook(view, "select_node", %{"path" => "implementation/0"})
+
+      fresh = create_pipeline(tenant, %{name: "Fresh #{System.unique_integer([:positive])}"})
+      view |> element("#pipeline-flow-details-edit-inline") |> render_click()
+
+      assert has_element?(view, "#pipeline-flow-step-editor option[value='#{fresh.id}']")
+    end
+  end
+
   describe "FlowState.outcomes/1 of a dry run" do
     test "a step listed once per phase shows the phase that did something" do
       state = %{

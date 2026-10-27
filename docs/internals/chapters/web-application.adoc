@@ -527,7 +527,8 @@ id is refused as `editing_session_gone`. The flow view
 any; it then draws that draft's document and applies a step's
 `set_settings` as that client, so the change reaches the open editor as
 the user's own edit. To redraw as the draft changes it observes the
-session (`Session.observe/2`): an observer is sent
+session (`Session.observe/2`, a cast, so a busy session never holds up
+a mount): an observer is sent
 `{:editing_observed, key}` on every operation, resync, commit, discard
 and presence change, is no participant (no presence, no lease, no hold
 on the idle stop) and is dropped when it goes down or calls

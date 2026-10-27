@@ -228,9 +228,13 @@ defmodule ReactiveProxyWeb.PipelinesLive.FlowStepEditor do
   def handle_event("edit", _params, %{assigns: %{editing?: true}} = socket),
     do: {:noreply, socket}
 
+  # The lists the editor offers (a Call step's pipelines, a Request step's
+  # proxy users) are read again: pipelines may have come or gone since the
+  # step was drawn.
   def handle_event("edit", _params, %{assigns: %{can_write?: true}} = socket) do
     {:noreply,
      socket
+     |> assign(call_targets: nil, proxy_users: nil)
      |> load_editor_context()
      |> assign(editing?: true, typed: nil, message: nil, base: socket.assigns.node.settings)}
   end

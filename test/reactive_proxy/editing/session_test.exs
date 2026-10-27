@@ -210,6 +210,23 @@ defmodule ReactiveProxy.Editing.SessionTest do
     send(observer, :stop)
   end
 
+  # The flow view observes from its mount and a Workbench tab's draw: a
+  # session busy with something else must not hold either up.
+  test "observing and unobserving never wait on the session", ctx do
+    :ok = :sys.suspend(ctx.session)
+
+    try do
+      task =
+        Task.async(fn ->
+          {Session.observe(ctx.session, self()), Session.unobserve(ctx.session, self())}
+        end)
+
+      assert Task.yield(task, 200) == {:ok, {:ok, :ok}}
+    after
+      :ok = :sys.resume(ctx.session)
+    end
+  end
+
   defp flush_forwarded do
     receive do
       {:other, _} -> flush_forwarded()

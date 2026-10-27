@@ -316,15 +316,14 @@ defmodule ReactiveProxy.Editing.Session do
   it does not keep an idle session running. The flow view
   (`PipelinesLive.FlowState`) observes the draft it draws. The message
   carries nothing of the draft: the observer reads the snapshot itself.
+  A cast, so it returns at once even while the session is busy.
   """
   @spec observe(pid(), pid()) :: :ok
-  def observe(session, pid \\ self()),
-    do: GenServer.call(session, {:observe, pid}, @call_timeout)
+  def observe(session, pid \\ self()), do: GenServer.cast(session, {:observe, pid})
 
   @doc "Stops telling `pid` (default the caller) about the draft's changes."
   @spec unobserve(pid(), pid()) :: :ok
-  def unobserve(session, pid \\ self()),
-    do: GenServer.call(session, {:unobserve, pid}, @call_timeout)
+  def unobserve(session, pid \\ self()), do: GenServer.cast(session, {:unobserve, pid})
 
   @doc "The session's current state, as a join returns it."
   @spec snapshot(pid()) :: map()
@@ -537,21 +536,6 @@ defmodule ReactiveProxy.Editing.Session do
 
   def handle_call(:snapshot, _from, state), do: {:reply, snapshot_of(state), state}
 
-  def handle_call({:observe, pid}, _from, state) do
-    if Enum.any?(state.observers, fn {_ref, observer} -> observer == pid end) do
-      {:reply, :ok, state}
-    else
-      ref = Process.monitor(pid)
-      {:reply, :ok, %{state | observers: Map.put(state.observers, ref, pid)}}
-    end
-  end
-
-  def handle_call({:unobserve, pid}, _from, state) do
-    {gone, kept} = Enum.split_with(state.observers, fn {_ref, observer} -> observer == pid end)
-    Enum.each(gone, fn {ref, _pid} -> Process.demonitor(ref, [:flush]) end)
-    {:reply, :ok, %{state | observers: Map.new(kept)}}
-  end
-
   def handle_call({:client_of, actor}, _from, state) do
     me = identity(actor)
 
@@ -586,6 +570,23 @@ defmodule ReactiveProxy.Editing.Session do
   end
 
   @impl true
+  # Casts: the observer (a LiveView mounting, a Workbench tab drawn) never
+  # waits on a session busy with something else.
+  def handle_cast({:observe, pid}, state) do
+    if Enum.any?(state.observers, fn {_ref, observer} -> observer == pid end) do
+      {:noreply, state}
+    else
+      ref = Process.monitor(pid)
+      {:noreply, %{state | observers: Map.put(state.observers, ref, pid)}}
+    end
+  end
+
+  def handle_cast({:unobserve, pid}, state) do
+    {gone, kept} = Enum.split_with(state.observers, fn {_ref, observer} -> observer == pid end)
+    Enum.each(gone, fn {ref, _pid} -> Process.demonitor(ref, [:flush]) end)
+    {:noreply, %{state | observers: Map.new(kept)}}
+  end
+
   def handle_cast({:focus, client_id, node, field}, state) do
     case state.clients do
       %{^client_id => %Client{focus: ^node, field: ^field}} ->
