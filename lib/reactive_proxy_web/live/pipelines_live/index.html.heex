@@ -552,6 +552,19 @@
                       <%!-- `data-workbench-open`: with the Workbench on, the
                            editor opens there as a tab instead. --%>
                       <.link
+                        id={"pipeline-menu-flow-#{pipeline.id}"}
+                        navigate={~p"/pipelines/#{pipeline}/flow"}
+                        data-workbench-open={"pipeline-flow:#{pipeline.id}"}
+                        data-no-expand
+                        class="rp-menu-item"
+                      >
+                        <.icon
+                          name="hero-rectangle-group"
+                          class="w-4 h-4 mr-2 text-indigo-600 dark:text-indigo-400"
+                        />
+                        <span>Flow</span>
+                      </.link>
+                      <.link
                         id={"pipeline-menu-edit-#{pipeline.id}"}
                         patch={editor_path(@current_uri, ~p"/pipelines/#{pipeline}/edit")}
                         data-workbench-open={"pipeline:#{pipeline.id}"}

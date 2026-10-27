@@ -36,6 +36,10 @@ config :reactive_proxy,
 # sandbox and leak a row into the test DB — seeder tests call seed/1 directly.
 config :reactive_proxy, observatory_seed_local_target: false
 
+# The flow view draws a draft's burst of changes once it settles; tests
+# wait this out (`FlowStepEditorTest.settle/1`).
+config :reactive_proxy, flow_follow_draft_ms: 10
+
 # Same rationale for the exchange buffer (on everywhere else): its flusher is a
 # long-lived GenServer, so buffered rows would be inserted from a process that
 # is not the test's sandbox owner, and only after a flush tick — tests that

@@ -2825,6 +2825,16 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
         >
           <.icon name="hero-beaker" class="h-4 w-4" />
         </button>
+        <.link
+          id={"pipeline-tree-flow-#{@item.id}"}
+          navigate={~p"/pipelines/#{@item.id}/flow"}
+          data-workbench-open={"pipeline-flow:#{@item.id}"}
+          class="rp-icon-btn text-indigo-600 hover:text-indigo-900 dark:text-indigo-400 dark:hover:text-indigo-300 hover:bg-indigo-50 dark:hover:bg-indigo-900/20"
+          title="Flow"
+          aria-label={"Flow: #{@item.name}"}
+        >
+          <.icon name="hero-rectangle-group" class="h-4 w-4" />
+        </.link>
         <%!-- A button, not a `patch` link: the editor URL must carry the
              current query string (see `editor_path/2`), and `@ctx` stays
              URL-free so the tree is not re-sent on every patch. With the
@@ -2924,6 +2934,19 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
       <.label_filter_chips labels={@pipeline.labels} />
 
       <.pipeline_detail_box label="Match Conditions" lines={condition_lines(@pipeline)} />
+      <%!-- The steps below as a diagram: a Workbench tab with the Workbench
+           on (`Workbench.PipelineFlowItem`), the flow page without. --%>
+      <div>
+        <.link
+          id={"pipeline-details-flow-#{@pipeline.id}"}
+          navigate={~p"/pipelines/#{@pipeline.id}/flow"}
+          data-workbench-open={"pipeline-flow:#{@pipeline.id}"}
+          data-no-expand
+          class="rp-btn rp-btn-secondary rp-btn-xs"
+        >
+          <.icon name="hero-rectangle-group" class="w-3.5 h-3.5 mr-1" /> View flow
+        </.link>
+      </div>
       <p
         :if={section_nodes(@pipeline) == []}
         class="text-sm text-gray-600 dark:text-gray-300"

@@ -1,0 +1,380 @@
+defmodule ReactiveProxyWeb.PipelinesLive.FlowGraph do
+  @moduledoc """
+  A pipeline's steps as the flow view draws them (`PipelinesLive.Flow`):
+  the sections Before, Implementation and After in flow order, and On
+  error apart, each a list of nodes built from the stored step tree
+  (`Pipelines.Flow`, `Pipelines.Node`). Pure: no socket, no database.
+
+  Every node has a `path` (`Pipelines.Node`'s path convention under its
+  section's name: `"before/2/branch:0/1"`), unique across the flow, which
+  the view uses as its DOM id and selection key. A node is
+
+    * a step: `%{kind: :step, id, name, summary, description, disabled?,
+      pivot?, continue?, plugin, settings, calls, note, lanes: []}`;
+      `continue?` marks the Continue step the next matched pipeline runs
+      in; `step_id` is the id the pipeline stores (nil for a node saved
+      before step ids, whose `id` is `Step.display_id/2`'s stand-in), the
+      one a link into the editor names; `on_error` (`"fail"` or
+      `"continue"`) and `timeout_ms` are a step's policy. `name` is the plugin's
+      name, `summary` its `describe/1` of the settings, `calls` the id of
+      the pipeline a Call step runs (nil otherwise), `note` says why a step
+      does nothing (`"disabled"`, `"not installed"`, `"not licensed"`);
+    * a container (`:choice`, `:try`, `:cache`) with the same keys and
+      `lanes`, each `%{label, title, nodes}`: a choice's branches then
+      Otherwise, a try's body then its catches, a cache's steps.
+
+  The view lays the nodes out with nested flexbox, so the model carries no
+  positions: the orientation is a class on the canvas.
+  """
+
+  alias ReactiveProxy.Pipelines.Flow
+  alias ReactiveProxy.Pipelines.Node
+  alias ReactiveProxy.Pipelines.Step
+  alias ReactiveProxy.Plugins
+
+  @type lane :: %{label: String.t(), title: String.t() | nil, nodes: [view_node()]}
+  @type view_node :: %{
+          kind: :step | :choice | :try | :cache,
+          path: String.t(),
+          id: String.t(),
+          name: String.t(),
+          summary: String.t() | nil,
+          description: String.t() | nil,
+          disabled?: boolean(),
+          pivot?: boolean(),
+          continue?: boolean(),
+          step_id: String.t() | nil,
+          on_error: String.t() | nil,
+          timeout_ms: integer() | nil,
+          plugin: String.t() | nil,
+          calls: String.t() | nil,
+          settings: map() | nil,
+          note: String.t() | nil,
+          lanes: [lane()]
+        }
+  @type section :: %{key: atom(), label: String.t(), side: String.t(), nodes: [view_node()]}
+  @type t :: %{sections: [section()], on_error: section()}
+
+  # A condition's value longer than this is cut in a lane label; the
+  # lane's title carries it whole.
+  @max_value_length 24
+
+  @doc """
+  The flow of a pipeline (or any map holding the section keys).
+
+  `scope:` prefixes every node's path (`"w0:before/1"`), so the flows of
+  several pipelines drawn together (a pipeline inside its wrappers) keep
+  their paths apart.
+  """
+  @spec build(map(), keyword()) :: t()
+  def build(pipeline, opts \\ []) when is_map(pipeline) do
+    prefix =
+      case Keyword.get(opts, :scope) do
+        nil -> ""
+        scope -> "#{scope}:"
+      end
+
+    sections = Enum.map(Flow.step_keys(), &section(&1, pipeline, prefix))
+    %{sections: sections, on_error: section(:on_error, pipeline, prefix)}
+  end
+
+  @doc "The node at this path, at any depth of the flow and On error, or nil."
+  @spec find(t(), String.t()) :: view_node() | nil
+  def find(%{sections: sections, on_error: on_error}, path) do
+    Enum.find_value([on_error | sections], &find_in(&1.nodes, path))
+  end
+
+  defp find_in(nodes, path) do
+    Enum.find_value(nodes, fn node ->
+      if node.path == path,
+        do: node,
+        else: Enum.find_value(node.lanes, &find_in(&1.nodes, path))
+    end)
+  end
+
+  @doc "The ids of the pipelines the flow's Call steps run, at any depth."
+  @spec called_ids(t()) :: [String.t()]
+  def called_ids(%{sections: sections, on_error: on_error}) do
+    [on_error | sections]
+    |> Enum.flat_map(&collect_calls(&1.nodes))
+    |> Enum.uniq()
+  end
+
+  @doc """
+  Every Call step of the flow, at any depth, as `{path, called pipeline
+  id}`, in walk order.
+  """
+  @spec call_nodes(t()) :: [{String.t(), String.t()}]
+  def call_nodes(%{sections: sections, on_error: on_error}) do
+    Enum.flat_map(sections ++ [on_error], &call_nodes_in(&1.nodes))
+  end
+
+  defp call_nodes_in(nodes) do
+    Enum.flat_map(nodes, fn node ->
+      own = if node.calls, do: [{node.path, node.calls}], else: []
+      own ++ Enum.flat_map(node.lanes, &call_nodes_in(&1.nodes))
+    end)
+  end
+
+  defp collect_calls(nodes) do
+    Enum.flat_map(nodes, fn node ->
+      own = if node.calls, do: [node.calls], else: []
+      own ++ Enum.flat_map(node.lanes, &collect_calls(&1.nodes))
+    end)
+  end
+
+  defp section(key, pipeline, prefix) do
+    nodes =
+      pipeline
+      |> Flow.get(key)
+      |> Enum.filter(&is_map/1)
+      |> Enum.with_index()
+      |> Enum.map(fn {node, index} ->
+        view_node(node, index + 1, key, "#{prefix}#{key}/#{index}")
+      end)
+
+    %{key: key, label: section_label(key), side: side_label(key), nodes: nodes}
+  end
+
+  defp section_label(:before), do: "Before"
+  defp section_label(:implementation), do: "Implementation"
+  defp section_label(:after), do: "After"
+  defp section_label(:on_error), do: "On error"
+
+  defp side_label(:before), do: "request"
+  defp side_label(:implementation), do: "response source"
+  defp side_label(:after), do: "response"
+  defp side_label(:on_error), do: "when a step fails"
+
+  defp view_node(node, position, section, path) when is_map(node) do
+    disabled? = Node.disabled?(node)
+
+    base = %{
+      kind: Node.type(node),
+      path: path,
+      id: Node.id(node) || Step.display_id(node, position),
+      description: Step.description(node),
+      disabled?: disabled?,
+      pivot?: pivot?(node, section),
+      plugin: nil,
+      continue?: false,
+      step_id: Node.id(node),
+      on_error: nil,
+      timeout_ms: nil,
+      calls: nil,
+      settings: nil,
+      note: if(disabled?, do: "disabled"),
+      lanes: []
+    }
+
+    case base.kind do
+      :step ->
+        base
+        |> Map.merge(step_fields(node, disabled?))
+        |> Map.merge(%{
+          continue?: continue?(node, section),
+          on_error: if(field(node, :on_error) == "continue", do: "continue", else: "fail"),
+          timeout_ms: field(node, :timeout_ms)
+        })
+
+      :choice ->
+        Map.merge(base, %{name: "Choice", summary: nil, lanes: choice_lanes(node, path)})
+
+      :try ->
+        Map.merge(base, %{name: "Try", summary: nil, lanes: try_lanes(node, path, base.pivot?)})
+
+      :cache ->
+        Map.merge(base, %{
+          name: "Cache",
+          summary: cache_summary(node),
+          lanes: cache_lanes(node, path, base.pivot?)
+        })
+    end
+  end
+
+  # The response's source: in Implementation, the pivot step, a Try or a
+  # cache around it; inside such a container, the pivot step itself.
+  defp pivot?(node, section) when section in [:implementation, :pivot_lane],
+    do: Flow.pivot?(node) or Flow.pivot_try?(node) or Flow.pivot_cache?(node)
+
+  defp pivot?(_node, _section), do: false
+
+  # The Continue step the next matched pipeline runs in: where a wrapper's
+  # flow holds the pipeline inside it.
+  defp continue?(node, section) when section in [:implementation, :pivot_lane],
+    do: Flow.kind(node) == :continue
+
+  defp continue?(_node, _section), do: false
+
+  defp step_fields(node, disabled?) do
+    plugin_id = to_string(field(node, :plugin))
+    settings = settings(node)
+
+    case Plugins.fetch(plugin_id) do
+      {:ok, plugin} ->
+        licensed? = Plugins.licensed?(plugin)
+
+        %{
+          name: plugin.__plugin__().name,
+          summary: plugin.describe(settings),
+          plugin: plugin_id,
+          settings: settings,
+          calls: called_pipeline(plugin_id, settings),
+          note:
+            cond do
+              disabled? -> "disabled"
+              not licensed? -> "not licensed"
+              true -> nil
+            end
+        }
+
+      :error ->
+        %{
+          name: plugin_id,
+          summary: "Plugin not installed",
+          plugin: plugin_id,
+          settings: settings,
+          note: if(disabled?, do: "disabled", else: "not installed")
+        }
+    end
+  end
+
+  defp called_pipeline("call", %{"pipeline_id" => id}) when is_binary(id), do: id
+  defp called_pipeline(_plugin, _settings), do: nil
+
+  defp choice_lanes(node, path) do
+    branches =
+      node
+      |> field(:branches)
+      |> List.wrap()
+      |> Enum.with_index()
+      |> Enum.map(fn {branch, index} ->
+        conditions = branch |> field(:when) |> List.wrap()
+        full = conditions_text(conditions, :infinity)
+
+        %{
+          label: Step.description(branch) || conditions_text(conditions, @max_value_length),
+          title: full,
+          nodes: lane_nodes(field(branch, :steps), "#{path}/branch:#{index}")
+        }
+      end)
+
+    case field(node, :otherwise) do
+      list when is_list(list) ->
+        branches ++
+          [%{label: "Otherwise", title: nil, nodes: lane_nodes(list, "#{path}/otherwise")}]
+
+      _none ->
+        branches
+    end
+  end
+
+  defp try_lanes(node, path, pivot?) do
+    catches =
+      node
+      |> field(:catches)
+      |> List.wrap()
+      |> Enum.with_index()
+      |> Enum.map(fn {handler, index} ->
+        errors =
+          case handler |> field(:errors) |> List.wrap() do
+            [] -> "any error"
+            types -> Enum.join(types, ", ")
+          end
+
+        then = if field(handler, :then) == "propagate", do: ", then propagate", else: ""
+
+        %{
+          label: "Catch " <> errors,
+          title: "Catch #{errors}#{then}",
+          nodes: lane_nodes(field(handler, :steps), "#{path}/catch:#{index}")
+        }
+      end)
+
+    body = lane_nodes(field(node, :steps), "#{path}/try", pivot_lane(pivot?))
+    [%{label: "Try", title: nil, nodes: body} | catches]
+  end
+
+  defp cache_lanes(node, path, pivot?) do
+    nodes = lane_nodes(field(node, :steps), "#{path}/cache", pivot_lane(pivot?))
+    [%{label: "On a miss", title: nil, nodes: nodes}]
+  end
+
+  defp pivot_lane(true), do: :pivot_lane
+  defp pivot_lane(false), do: :lane
+
+  defp cache_summary(node) do
+    [
+      case field(node, :key) do
+        key when is_binary(key) and key != "" -> "key #{key}"
+        _none -> nil
+      end,
+      case field(node, :ttl) do
+        nil -> nil
+        "" -> nil
+        ttl -> "ttl #{ttl}"
+      end
+    ]
+    |> Enum.reject(&is_nil/1)
+    |> case do
+      [] -> nil
+      parts -> Enum.join(parts, ", ")
+    end
+  end
+
+  defp lane_nodes(list, path, context \\ :lane) do
+    list
+    |> List.wrap()
+    |> Enum.filter(&is_map/1)
+    |> Enum.with_index()
+    |> Enum.map(fn {node, index} -> view_node(node, index + 1, context, "#{path}/#{index}") end)
+  end
+
+  @doc """
+  A branch's When as one line: each condition as `type field operator
+  value`, `not` before a negated one, joined by `and`; values cut at
+  `max` characters (`:infinity` for none). No condition is `always`.
+  """
+  @spec conditions_text([map()], pos_integer() | :infinity) :: String.t()
+  def conditions_text([], _max), do: "always"
+
+  def conditions_text(conditions, max) do
+    Enum.map_join(conditions, " and ", &condition_text(&1, max))
+  end
+
+  defp condition_text(condition, max) when is_map(condition) do
+    value = field(condition, :value) || field(condition, :pattern)
+
+    text =
+      [
+        field(condition, :type),
+        field(condition, :field),
+        field(condition, :operator),
+        cut(value, max)
+      ]
+      |> Enum.reject(&(&1 in [nil, ""]))
+      |> Enum.map_join(" ", &to_string/1)
+
+    if field(condition, :negate) == true, do: "not " <> text, else: text
+  end
+
+  defp condition_text(_condition, _max), do: "?"
+
+  defp cut(nil, _max), do: nil
+  defp cut(value, :infinity), do: to_string(value)
+
+  defp cut(value, max) do
+    value = to_string(value)
+    if String.length(value) > max, do: String.slice(value, 0, max - 1) <> "…", else: value
+  end
+
+  defp settings(node) do
+    case field(node, :settings) do
+      %{} = settings -> settings
+      _none -> %{}
+    end
+  end
+
+  defp field(map, key) when is_map(map), do: Map.get(map, Atom.to_string(key), Map.get(map, key))
+  defp field(_other, _key), do: nil
+end

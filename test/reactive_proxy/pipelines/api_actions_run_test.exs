@@ -19,6 +19,7 @@ defmodule ReactiveProxy.Pipelines.ApiActionsRunTest do
   alias ReactiveProxy.Pipelines.Pipeline
   alias ReactiveProxy.Proxy.HttpExchange
   alias ReactiveProxy.TestHelpers
+  alias ReactiveProxyWeb.PipelinesLive.PreviewSetup
 
   @url "https://service.example/check"
 
@@ -514,6 +515,62 @@ defmodule ReactiveProxy.Pipelines.ApiActionsRunTest do
 
       assert ApiActions.recorded_calls(other.id, exchange.id, context.actor, tenant.id) == %{}
       assert ApiActions.recorded_outputs(other, exchange.id, context.actor, tenant.id) == %{}
+    end
+
+    # The flow view's and the editor's dry run of a called pipeline on its
+    # own (`PreviewSetup`): it has no execution of its own on the exchange,
+    # its calls are under its caller's Call step. Found broken in use: the
+    # preview ran no step at all.
+    test "a called pipeline previewed on its own takes the calls its caller's Call recorded",
+         %{tenant: tenant, proxy_user: proxy_user, exchange: exchange, context: context} do
+      call = exchange(tenant, @url, ~s({"ok":"inside"}), %{response_storage_type: :inline_text})
+      callee = recorded_callee(tenant, proxy_user, "called alone")
+
+      caller =
+        Pipeline
+        |> Ash.Changeset.for_create(:create, %{
+          tenant_id: tenant.id,
+          name: "caller #{System.unique_integer([:positive])}",
+          host_pattern: "runs.example.test",
+          before: [
+            %{"id" => "get", "plugin" => "call", "settings" => %{"pipeline_id" => callee.id}}
+          ],
+          implementation: [@upstream]
+        })
+        |> Ash.create!(authorize?: false, tenant: tenant.id)
+
+      PipelineFactory.insert_pipeline_execution(%{
+        tenant_id: tenant.id,
+        pipeline_id: caller.id,
+        exchange_id: exchange.id,
+        summary: %{
+          steps: [
+            %{
+              id: "get",
+              plugin: "call",
+              summary: %{pipeline_id: callee.id},
+              calls: [
+                %{id: "call-1", plugin: "request", summary: %{calls: [%{exchange_id: call.id}]}}
+              ]
+            }
+          ]
+        }
+      })
+
+      pipeline = PreviewSetup.pipeline(callee, callee)
+
+      outputs =
+        PreviewSetup.load_recorded_outputs(pipeline, exchange.id, context.actor, tenant.id)
+
+      assert %{"call-1" => %{"source" => "recorded"}} = outputs[callee.id]
+
+      # The dry run of it alone then runs its Request on that call: nothing is sent.
+      setup = PreviewSetup.load(exchange.id, pipeline, context.actor, tenant.id)
+      assert {:ok, result} = PreviewSetup.run(pipeline, setup, context.actor, tenant.id)
+      refute_received {:called, _}
+
+      assert %{outcome: :applied} =
+               Enum.find(PreviewSetup.outcomes(result), &(Map.get(&1, :id) == "call-1"))
     end
 
     test "a Call step pointed elsewhere since keeps its calls under the pipeline it called",

@@ -493,9 +493,11 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   alias ReactiveProxyWeb.PipelinesLive.Editor.StepFields
   alias ReactiveProxyWeb.PipelinesLive.EditorSync
   alias ReactiveProxyWeb.PipelinesLive.EditorTree
+  alias ReactiveProxyWeb.PipelinesLive.FlowComponents
   alias ReactiveProxyWeb.PipelinesLive.LastMatch
   alias ReactiveProxyWeb.PipelinesLive.NameHints
   alias ReactiveProxyWeb.PipelinesLive.PreviewPanel
+  alias ReactiveProxyWeb.PipelinesLive.PreviewSetup
   alias ReactiveProxyWeb.PipelineWriteAccess
 
   # What a read-only editor still answers: the history panel and the
@@ -1854,7 +1856,13 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
 
   defp read_tenant_pipelines(_assigns), do: []
 
-  defp call_target(pipeline) do
+  @doc """
+  What a Call step's editor (`Plugins.CallEditor`'s `pipelines`) needs of
+  a pipeline it may call: its id and name, the pipelines it calls, the
+  inputs it reads and its declared parameters.
+  """
+  @spec call_target(map()) :: map()
+  def call_target(pipeline) do
     %{
       id: pipeline.id,
       name: pipeline.name,
@@ -2505,7 +2513,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   defp load_preview_inputs(socket, exchange_id, _copy_at) do
     %{pipeline: pipeline, form: form, current_user: user, tenant_id: tenant_id} = socket.assigns
     priority = Ecto.Changeset.get_field(form.source, :priority)
-    PreviewInputs.load(exchange_id, pipeline.id, priority, user, tenant_id)
+    PreviewSetup.load_inputs(exchange_id, pipeline.id, priority, user, tenant_id)
   end
 
   # The calls the steps that reach outside made on the exchange, theirs and
@@ -2517,7 +2525,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
 
   defp load_recorded_outputs(socket, exchange_id, _copy_at) do
     %{current_user: user, tenant_id: tenant_id} = socket.assigns
-    ApiActions.recorded_outputs(preview_pipeline(socket), exchange_id, user, tenant_id)
+    PreviewSetup.load_recorded_outputs(preview_pipeline(socket), exchange_id, user, tenant_id)
   end
 
   # The fields of the preview of a pipeline another calls (spec 059
@@ -2549,20 +2557,20 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
     end
   end
 
-  # The options a preview run takes: the sample, the inputs and the
-  # pipelines outside this one, whose response side runs after its own,
-  # each with its own recorded variables (`Preview`'s `:outer` and
-  # `:outer_vars`, `PreviewInputs`' `outer` and `outer_vars`).
+  # The options a preview run takes (`PreviewSetup.opts/4`, the flow
+  # view's too): the sample, the inputs as typed over, and the pipelines
+  # outside this one with their recorded variables.
   defp preview_opts(socket) do
-    [
-      sample: sample_opts(socket),
-      inputs: preview_input_values(socket),
-      outer: Map.get(socket.assigns.preview_inputs, :outer, []),
-      outer_vars: Map.get(socket.assigns.preview_inputs, :outer_vars, %{}),
-      marks: Map.get(socket.assigns.preview_inputs, :marks, %{}),
-      recorded_outputs: Map.get(socket.assigns, :preview_recorded_outputs, %{}),
-      called_drafts: Map.new(called_drafts(socket.assigns), fn {id, d} -> {id, d.pipeline} end)
-    ]
+    socket.assigns.preview_inputs
+    |> PreviewSetup.opts(
+      preview_input_values(socket),
+      Map.get(socket.assigns, :preview_recorded_outputs, %{}),
+      sample_opts(socket)
+    )
+    |> Keyword.put(
+      :called_drafts,
+      Map.new(called_drafts(socket.assigns), fn {id, d} -> {id, d.pipeline} end)
+    )
   end
 
   # The drafts the Workbench gave this preview (`called_drafts`, pipeline
@@ -3822,16 +3830,35 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
             read_only={@read_only}
             dom_prefix={@dom_prefix}
           />
+          <%!-- The saved pipeline as a diagram; a draft's unsaved edits are
+             not in it. A Workbench tab after this one with the Workbench
+             on (`Workbench.PipelineFlowItem`), the flow page without; its
+             Preview shows the exchange this editor previews. --%>
+          <.link
+            :if={@pipeline.id}
+            id={@dom_prefix <> "pipeline-editor-flow"}
+            navigate={FlowComponents.flow_path(@pipeline.id, assigns[:preview_exchange_id])}
+            data-workbench-open={
+              FlowComponents.workbench_key(@pipeline.id, assigns[:preview_exchange_id])
+            }
+            class="rp-btn rp-btn-secondary rp-btn-xs"
+            title="The saved pipeline as a flow diagram"
+          >
+            <.icon name="hero-rectangle-group" class="w-3.5 h-3.5 mr-1" /> Flow
+          </.link>
+          <%!-- With the Workbench on, the history opens as a tab after this
+             one (`Workbench.PipelineHistoryItem`; the hook takes the click
+             before `phx-click`); without it, the panel below the editor. --%>
           <%= if @pipeline.id && ReactiveProxy.Licensing.feature_enabled?(:version_history) do %>
             <button
               type="button"
+              id={@dom_prefix <> "pipeline-editor-history"}
               phx-click="toggle_history"
               phx-target={@myself}
+              data-workbench-open={"pipeline-history:#{@pipeline.id}"}
               class={[
-                "inline-flex items-center px-2 py-1 text-xs font-medium rounded-md transition-colors",
-                @show_history && "rp-pill-indigo",
-                !@show_history &&
-                  "bg-gray-100 text-gray-600 hover:bg-gray-200 dark:bg-gray-700 dark:text-gray-300 dark:hover:bg-gray-600"
+                "rp-btn rp-btn-xs",
+                if(@show_history, do: "rp-btn-primary", else: "rp-btn-secondary")
               ]}
             >
               <.icon name="hero-clock" class="w-3.5 h-3.5 mr-1" /> History

@@ -364,8 +364,10 @@ defmodule ReactiveProxyWeb.ReactiveCoreComponents do
   # navbar's own toggle is under the modal's backdrop. A modal has no
   # current user, so the button is always rendered and shown by CSS only
   # where the navbar's toggle exists (`#assistant-toggle`, a super admin
-  # while the assistant is available; assets/css/app.css). It sends the
-  # navbar's event, untargeted, to the page's LiveView.
+  # while the assistant is available; assets/css/app.css). It clicks the
+  # navbar's toggle, so the event reaches the page's LiveView, which owns
+  # the sidebar, from a modal the Workbench (a LiveView of its own,
+  # `WorkbenchLive`) draws too.
   attr :id, :string, required: true
 
   defp modal_assistant_toggle(assigns) do
@@ -373,7 +375,7 @@ defmodule ReactiveProxyWeb.ReactiveCoreComponents do
     <button
       type="button"
       id={"#{@id}-assistant-toggle"}
-      phx-click="assistant_toggle"
+      phx-click={JS.dispatch("click", to: "#assistant-toggle")}
       title="Assistant"
       aria-label="Assistant"
       class="modal-assistant-toggle hidden items-center gap-1.5 rounded-md border border-transparent bg-gray-100 px-2.5 py-1 text-xs text-gray-600 hover:bg-gray-200 hover:text-gray-900 dark:border-gray-600 dark:bg-gray-700 dark:text-gray-300 dark:hover:bg-gray-600 dark:hover:text-white"

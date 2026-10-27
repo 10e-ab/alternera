@@ -754,6 +754,15 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
     Off where the details are themselves shown in a modal.
     """
 
+  attr :row_actions, :boolean,
+    default: true,
+    doc: """
+    Render the Response section's Actions menu (create a test or a
+    pipeline, replay, ignore, …). Off where the details only show an
+    exchange beside something else (the flow view's Request and Response
+    ends).
+    """
+
   attr :pipeline_executions_show, :boolean,
     default: false,
     doc: """
@@ -1201,7 +1210,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
 
         <%!-- Response Details --%>
         <.details_section title="Response" id={"#{@dom_id_prefix}resp-section-#{@full_exchange.id}"}>
-          <:actions>
+          <:actions :if={@row_actions}>
             <.actions_dropdown
               exchange={@full_exchange}
               show_ignore_buttons={@show_ignore_buttons}

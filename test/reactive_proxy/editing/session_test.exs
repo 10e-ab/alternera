@@ -178,6 +178,140 @@ defmodule ReactiveProxy.Editing.SessionTest do
     assert draft(ctx).rev == 40
   end
 
+  test "an observer is told the draft changed, without being a participant", ctx do
+    {:ok, client, _} = Session.join(ctx.session, ctx.admin)
+    parent = self()
+    observer = spawn(fn -> forward(parent) end)
+    :ok = Session.observe(ctx.session, observer)
+
+    assert Enum.map(Session.snapshot(ctx.session).clients, & &1.id) == [client]
+
+    Session.apply(ctx.session, client, %{
+      "type" => "set_node",
+      "id" => "tag",
+      "field" => "enabled",
+      "value" => false
+    })
+
+    key = ctx.key
+    assert_receive {:other, {:editing_observed, ^key}}
+
+    :ok = Session.unobserve(ctx.session, observer)
+    flush_forwarded()
+
+    Session.apply(ctx.session, client, %{
+      "type" => "set_node",
+      "id" => "tag",
+      "field" => "enabled",
+      "value" => true
+    })
+
+    refute_receive {:other, {:editing_observed, _}}, 100
+    send(observer, :stop)
+  end
+
+  # The flow view draws the draft its user has open: who joins or leaves
+  # changes that; where someone's cursor is does not, and a typist's
+  # every focus must not make it run the draft again.
+  test "an observer is told of a join and a leave, not of a focus", ctx do
+    parent = self()
+    observer = spawn(fn -> forward(parent) end)
+    :ok = Session.observe(ctx.session, observer)
+    key = ctx.key
+
+    {:ok, client, _} = Session.join(ctx.session, ctx.admin)
+    assert_receive {:other, {:editing_observed, ^key}}
+    flush_forwarded()
+
+    Session.focus(ctx.session, client, "tag")
+    _ = Session.snapshot(ctx.session)
+    refute_receive {:other, {:editing_observed, _}}, 100
+
+    :ok = Session.leave(ctx.session, client)
+    assert_receive {:other, {:editing_observed, ^key}}
+    send(observer, :stop)
+  end
+
+  test "an observer that goes down is dropped, and observing twice watches once", ctx do
+    observer = spawn(fn -> receive(do: (:stop -> :ok)) end)
+    :ok = Session.observe(ctx.session, observer)
+    :ok = Session.observe(ctx.session, observer)
+    assert ctx.session |> :sys.get_state() |> Map.fetch!(:observers) |> Map.values() == [observer]
+
+    ref = Process.monitor(observer)
+    send(observer, :stop)
+    assert_receive {:DOWN, ^ref, :process, ^observer, _reason}
+
+    # The session takes its own :DOWN, which may come after ours.
+    assert observers_drained?(ctx.session, 50)
+  end
+
+  defp observers_drained?(_session, 0), do: false
+
+  defp observers_drained?(session, tries) do
+    if session |> :sys.get_state() |> Map.fetch!(:observers) == %{} do
+      true
+    else
+      Process.sleep(10)
+      observers_drained?(session, tries - 1)
+    end
+  end
+
+  # `observed?/1` is an allow-list: a broadcast it does not name never
+  # reaches the observers. Every broadcast the session makes is classified
+  # here, so a new one fails this test until it is decided whether it
+  # changes what an observer (the flow view) draws, and `observed?/1` and
+  # this list are updated together.
+  test "every broadcast is classified for the observers" do
+    told = ~w(ops resync committed discarded)
+
+    not_told = %{
+      # A join and a leave tell the observers themselves (`notify_observers/1`);
+      # a focus, typing and another instance's clients change nothing drawn.
+      "presence" => :joins_and_leaves_only,
+      # Each follows an operation, which is told.
+      "changes" => :follows_ops,
+      "errors" => :follows_ops,
+      "activity" => :follows_ops,
+      # The saved pipeline moved under the draft: the draft itself did not
+      # change, and the save reaches the flow on the tenant's topic.
+      "diverged" => :saved_on_topic
+    }
+
+    tags =
+      ~r/broadcast\(\s*state,\s*\{?:([a-z_]+)/
+      |> Regex.scan(File.read!("lib/reactive_proxy/editing/session.ex"), capture: :all_but_first)
+      |> List.flatten()
+      |> MapSet.new()
+
+    assert tags == MapSet.new(told ++ Map.keys(not_told))
+  end
+
+  # The flow view observes from its mount and a Workbench tab's draw: a
+  # session busy with something else must not hold either up.
+  test "observing and unobserving never wait on the session", ctx do
+    :ok = :sys.suspend(ctx.session)
+
+    try do
+      task =
+        Task.async(fn ->
+          {Session.observe(ctx.session, self()), Session.unobserve(ctx.session, self())}
+        end)
+
+      assert Task.yield(task, 200) == {:ok, {:ok, :ok}}
+    after
+      :ok = :sys.resume(ctx.session)
+    end
+  end
+
+  defp flush_forwarded do
+    receive do
+      {:other, _} -> flush_forwarded()
+    after
+      50 -> :ok
+    end
+  end
+
   test "a refused operation changes nothing and is logged", ctx do
     {:ok, client, _} = Session.join(ctx.session, ctx.admin)
 

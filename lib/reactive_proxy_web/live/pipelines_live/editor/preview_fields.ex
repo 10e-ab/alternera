@@ -34,6 +34,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.PreviewFields do
   alias ReactiveProxy.Pipelines.VarRefs
   alias ReactiveProxyWeb.PipelinesLive.Editor
   alias ReactiveProxyWeb.PipelinesLive.EditorTree
+  alias ReactiveProxyWeb.PipelinesLive.PreviewSetup
 
   @doc """
   The variables the steps read (`VarRefs.reads/1`), and those of them no
@@ -133,42 +134,14 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.PreviewFields do
   end
 
   # The context the outer pipelines wrote on the previewed exchange, as
-  # recorded (`PreviewInputs`' `way_in`, each step's `context`): a value
-  # recorded whole, not redacted and shown to the viewer unmasked, as
-  # text; any other is left out (its row starts empty).
-  defp recorded_context(assigns) do
-    way_in = Map.get(assigns.preview_inputs, :way_in, [])
-
-    written =
-      for pipeline <- way_in,
-          step <- Map.get(pipeline, :steps, []),
-          is_map(step),
-          context = Map.get(step, :context) || Map.get(step, "context"),
-          is_map(context),
-          {name, value} <- context,
-          into: %{},
-          do: {to_string(name), value}
-
-    if written == %{} do
-      %{}
-    else
-      scope = MaskingAccess.scope(assigns.current_user, assigns.tenant_id)
-      shown = StepVars.shown(written, assigns.tenant_id, scope)
-
-      for {name, value} <- written,
-          not match?(%{"$cut" => true}, value),
-          not redacted_name?(name, assigns.tenant_id),
-          text = PreviewInputs.text(value),
-          Map.get(shown, name) == text,
-          into: %{},
-          do: {name, text}
-    end
-  end
-
-  defp redacted_name?(name, tenant_id) do
-    probe = %{name => "probe"}
-    ReactiveProxy.DataRedactor.redact_headers(probe, tenant_id) != probe
-  end
+  # recorded and shown to the viewer (`PreviewSetup.recorded_context/3`).
+  defp recorded_context(assigns),
+    do:
+      PreviewSetup.recorded_context(
+        assigns.preview_inputs,
+        assigns.current_user,
+        assigns.tenant_id
+      )
 
   @doc """
   What the preview runs with as `inputs.context` (name => value): the

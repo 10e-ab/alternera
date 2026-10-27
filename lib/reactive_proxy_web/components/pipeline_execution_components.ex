@@ -37,6 +37,7 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
   alias ReactiveProxyWeb.Components.BeforeAfterComponents
   alias ReactiveProxyWeb.Components.ExchangeChanges
   alias ReactiveProxyWeb.Components.HttpExchangeComponents
+  alias ReactiveProxyWeb.PipelinesLive.FlowComponents
   alias ReactiveProxyWeb.ProxyMonitor.Shared.FormatHelpers
   alias ReactiveProxyWeb.XmlFormatter
 
@@ -1265,6 +1266,22 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
         >
           {FormatHelpers.format_reductions(execution_reductions(@execution))} red
         </span>
+        <%!-- The pipeline as a diagram: a Workbench tab with the Workbench
+             on (`Workbench.PipelineFlowItem`), the flow page without; its
+             Preview shows this exchange. --%>
+        <.link
+          :if={loaded?(@execution.pipeline)}
+          id={"#{@dom}-flow"}
+          data-workbench-open={
+            FlowComponents.workbench_key(@execution.pipeline.id, @execution.exchange_id)
+          }
+          navigate={FlowComponents.flow_path(@execution.pipeline.id, @execution.exchange_id)}
+          title="The pipeline as a flow diagram"
+          aria-label={"Flow of #{@execution.pipeline.name}"}
+          class="ml-auto inline-flex items-center gap-1 px-2 py-1 text-xs font-medium text-blue-600 hover:text-blue-800 dark:text-blue-400 dark:hover:text-blue-300 rounded hover:bg-gray-100 dark:hover:bg-gray-800"
+        >
+          <.icon name="hero-rectangle-group" class="w-3.5 h-3.5" /> Flow
+        </.link>
         <.link
           :if={loaded?(@execution.pipeline)}
           id={"#{@dom}-edit"}
@@ -1280,7 +1297,7 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
           data-return-to-current
           title="Edit pipeline"
           aria-label={"Edit #{@execution.pipeline.name}"}
-          class="ml-auto inline-flex items-center gap-1 px-2 py-1 text-xs font-medium text-blue-600 hover:text-blue-800 dark:text-blue-400 dark:hover:text-blue-300 rounded hover:bg-gray-100 dark:hover:bg-gray-800"
+          class="inline-flex items-center gap-1 px-2 py-1 text-xs font-medium text-blue-600 hover:text-blue-800 dark:text-blue-400 dark:hover:text-blue-300 rounded hover:bg-gray-100 dark:hover:bg-gray-800"
         >
           <.icon name="hero-pencil" class="w-3.5 h-3.5" /> Edit
         </.link>
@@ -1931,6 +1948,18 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
           >
             → {called_name(row.called, @call_links)}
           </span>
+          <.link
+            :if={row.called && called_exists?(row.called, @call_links)}
+            id={"#{@id}-#{row.position}-called-flow"}
+            data-workbench-open={FlowComponents.workbench_key(row.called.id, @call_links.exchange_id)}
+            navigate={FlowComponents.flow_path(row.called.id, @call_links.exchange_id)}
+            data-no-expand
+            title="The called pipeline as a flow diagram"
+            aria-label={"Flow of #{called_name(row.called, @call_links)}"}
+            class="inline-flex items-center gap-1 px-2 py-1 text-xs font-medium text-blue-600 hover:text-blue-800 dark:text-blue-400 dark:hover:text-blue-300 rounded hover:bg-gray-100 dark:hover:bg-gray-800"
+          >
+            <span class="hero-rectangle-group w-3.5 h-3.5" /> Flow
+          </.link>
           <.link
             :if={row.called && called_exists?(row.called, @call_links)}
             id={"#{@id}-#{row.position}-called-edit"}
@@ -3306,33 +3335,41 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
   end
 
   # A streamed step changed the body as it passed.
-  defp outcome_class(outcome) when outcome in ["applied", "streamed"],
+  @doc """
+  The pill colour of a recorded step outcome (`"applied"`, `"branched"`,
+  `"failed"`, …), as the executions draw it: `rp-pill-<colour>`. The pill
+  always says the outcome in words too.
+  """
+  @spec outcome_class(String.t()) :: String.t()
+  def outcome_class(outcome)
+
+  def outcome_class(outcome) when outcome in ["applied", "streamed"],
     do: "rp-pill-green"
 
   # A Respond step answered the exchange.
-  defp outcome_class("responded"),
+  def outcome_class("responded"),
     do: "rp-pill-teal"
 
   # A cache container replayed an entry.
-  defp outcome_class("hit"),
+  def outcome_class("hit"),
     do: "rp-pill-green"
 
   # A container did its work: took a branch, caught an error, ran a call,
   # filled a cache.
-  defp outcome_class(outcome) when outcome in ["branched", "caught", "called", "miss"],
+  def outcome_class(outcome) when outcome in ["branched", "caught", "called", "miss"],
     do: "rp-pill-indigo"
 
-  defp outcome_class("failed"), do: "rp-pill-red"
+  def outcome_class("failed"), do: "rp-pill-red"
 
   # A disabled step was turned off on purpose: grey, like `skipped`, not a
   # warning.
-  defp outcome_class("disabled"),
+  def outcome_class("disabled"),
     do: "bg-gray-100 text-gray-600 dark:bg-gray-700 dark:text-gray-300"
 
-  defp outcome_class(outcome) when outcome in ["unlicensed", "unavailable"],
+  def outcome_class(outcome) when outcome in ["unlicensed", "unavailable"],
     do: "rp-pill-amber"
 
-  defp outcome_class(_outcome),
+  def outcome_class(_outcome),
     do: "rp-pill-gray"
 
   # What one step's plugin recorded. A Rewrite step records its rewrites
