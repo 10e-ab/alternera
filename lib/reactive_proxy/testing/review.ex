@@ -265,7 +265,7 @@ defmodule ReactiveProxy.Testing.Review do
   defp candidate_test_id(%{pipeline_test_stub_id: stub_id}, opts) do
     case stub_view(stub_id, opts) do
       {:ok, view} -> view.pipeline_test_id
-      {:error, _logged} -> stub_id
+      {:error, _logged} -> nil
     end
   end
 
@@ -1363,11 +1363,24 @@ defmodule ReactiveProxy.Testing.Review do
          {:ok, view} <- candidate_stub(candidate, opts),
          {:ok, exchange} <- get_exchange(candidate, opts),
          {:ok, answer} <- stub_answer(exchange),
-         {:ok, stub} <- write_stub_answer(view, answer, opts),
-         {:ok, settled} <- settle_candidate(candidate, :applied, opts) do
+         {:ok, {stub, settled}} <- answer_and_settle(view, answer, candidate, opts) do
       rerun_owner(%{pipeline_id: view.pipeline_id}, opts)
       {:ok, %{stub: stub, candidate: settled}}
     end
+  end
+
+  # The stub takes the answer and the candidate is settled together, or
+  # neither: a stub with the new answer under a pending candidate would be
+  # offered the same update again.
+  defp answer_and_settle(view, answer, candidate, opts) do
+    ReactiveProxy.Repo.transaction(fn ->
+      with {:ok, stub} <- write_stub_answer(view, answer, opts),
+           {:ok, settled} <- settle_candidate(candidate, :applied, opts) do
+        {stub, settled}
+      else
+        {:error, error} -> ReactiveProxy.Repo.rollback(error)
+      end
+    end)
   end
 
   @doc """
@@ -1382,9 +1395,13 @@ defmodule ReactiveProxy.Testing.Review do
     with {:ok, candidate} <- pending_candidate(candidate_id, opts),
          {:ok, view} <- candidate_stub(candidate, opts),
          {:ok, test} <- get_pipeline_test(view.pipeline_test_id, opts),
-         {:ok, updated} <- ignore_pipeline_field(test, field, scope, opts),
-         {:ok, fresh} <- StalenessOwner.reload(view, tenant(opts)) do
-      CandidateSweeper.sweep_test(fresh, tenant(opts))
+         {:ok, updated} <- ignore_pipeline_field(test, field, scope, opts) do
+      # The rule is saved; a sweep that cannot run now runs at the next check.
+      case StalenessOwner.reload(view, tenant(opts)) do
+        {:ok, fresh} -> CandidateSweeper.sweep_test(fresh, tenant(opts))
+        {:error, _logged} -> :ok
+      end
+
       {:ok, updated}
     end
   end
