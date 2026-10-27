@@ -936,7 +936,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.TestsPanel do
           <button
             :if={@can_write and stored_failing(@saved) > 0}
             type="button"
-            id="pipeline-tests-review"
+            id={@dom_prefix <> "pipeline-tests-review"}
             phx-click="tests_review"
             phx-target={@target}
             title="Review the tests whose latest stored run failed, one by one"
