@@ -608,7 +608,15 @@ defmodule ReactiveProxy.Testing.PipelineTests do
 
   defp run_scope(scope, pipelines, tenant_id, opts) do
     owners = scope_pipeline_ids(scope, pipelines)
-    tests = Enum.filter(scope_tests(owners, tenant_id), & &1.enabled)
+
+    # As for the pipelines: a failed read of the tests is no run, not an
+    # empty one.
+    with {:ok, tests} <- scope_tests(owners, tenant_id),
+         do:
+           run_tests(scope, Enum.filter(tests, & &1.enabled), owners, pipelines, tenant_id, opts)
+  end
+
+  defp run_tests(scope, tests, owners, pipelines, tenant_id, opts) do
     versions = Map.new(owners, &{&1, latest_version_id(&1, tenant_id)})
     started_at = DateTime.utc_now()
 
@@ -656,7 +664,7 @@ defmodule ReactiveProxy.Testing.PipelineTests do
   defp blank_nil(""), do: nil
   defp blank_nil(value), do: value
 
-  defp scope_tests([], _tenant_id), do: []
+  defp scope_tests([], _tenant_id), do: {:ok, []}
 
   defp scope_tests(owner_ids, tenant_id) do
     PipelineTest
@@ -666,14 +674,14 @@ defmodule ReactiveProxy.Testing.PipelineTests do
     |> Ash.read(tenant: tenant_id, authorize?: false)
     |> case do
       {:ok, tests} ->
-        tests
+        {:ok, tests}
 
       {:error, error} ->
         Logger.error(
           "Pipeline tests: could not read the tests of #{tenant_id}: #{inspect(error)}"
         )
 
-        []
+        {:error, error}
     end
   end
 
