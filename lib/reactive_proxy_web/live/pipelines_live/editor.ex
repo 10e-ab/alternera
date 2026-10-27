@@ -3469,7 +3469,12 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
           dom_prefix={@dom_prefix}
         >
           <:tools>
-            <TestsPanel.toggle :if={@pipeline.id} open={@show_tests} target={@myself} />
+            <TestsPanel.toggle
+              :if={@pipeline.id}
+              dom_prefix={@dom_prefix}
+              open={@show_tests}
+              target={@myself}
+            />
           </:tools>
         </Heading.heading>
 
@@ -3695,6 +3700,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
 
         <TestsPanel.panel
           :if={@show_tests && @pipeline.id}
+          dom_prefix={@dom_prefix}
           tests={@tests_list}
           results={@tests_results}
           running={@tests_running}

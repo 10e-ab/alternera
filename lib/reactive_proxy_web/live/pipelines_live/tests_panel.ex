@@ -338,12 +338,13 @@ defmodule ReactiveProxyWeb.PipelinesLive.TestsPanel do
   @doc "The Tests toggle in the editor's heading, beside History."
   attr :open, :boolean, required: true
   attr :target, :any, required: true
+  attr :dom_prefix, :string, default: "", doc: "put before every DOM id here"
 
   def toggle(assigns) do
     ~H"""
     <button
       type="button"
-      id="pipeline-tests-toggle"
+      id={@dom_prefix <> "pipeline-tests-toggle"}
       phx-click="toggle_tests"
       phx-target={@target}
       aria-pressed={to_string(@open)}
@@ -366,10 +367,14 @@ defmodule ReactiveProxyWeb.PipelinesLive.TestsPanel do
   attr :can_write, :boolean, default: false
   attr :masked, :boolean, default: true
   attr :target, :any, required: true
+  attr :dom_prefix, :string, default: "", doc: "put before every DOM id here"
 
   def panel(assigns) do
     ~H"""
-    <section id="pipeline-tests" class="mt-6 border-t border-gray-200 dark:border-gray-700 pt-6">
+    <section
+      id={@dom_prefix <> "pipeline-tests"}
+      class="mt-6 border-t border-gray-200 dark:border-gray-700 pt-6"
+    >
       <div class="flex flex-wrap items-center justify-between gap-2">
         <h4 class="text-sm font-semibold text-gray-900 dark:text-gray-100">
           Tests <.help_link topic={:pipeline_tests} />
@@ -377,7 +382,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.TestsPanel do
         <div class="flex items-center gap-2">
           <span
             :if={@running}
-            id="pipeline-tests-running"
+            id={@dom_prefix <> "pipeline-tests-running"}
             role="status"
             class="inline-flex items-center text-xs text-gray-500 dark:text-gray-300"
           >
@@ -385,7 +390,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.TestsPanel do
           </span>
           <button
             type="button"
-            id="pipeline-tests-run-all"
+            id={@dom_prefix <> "pipeline-tests-run-all"}
             phx-click="tests_run_all"
             phx-target={@target}
             disabled={@running != nil or @tests in [nil, []]}
@@ -401,7 +406,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.TestsPanel do
 
       <p
         :if={@tests == []}
-        id="pipeline-tests-empty"
+        id={@dom_prefix <> "pipeline-tests-empty"}
         class="mt-3 text-sm text-gray-600 dark:text-gray-300"
       >
         No tests yet. Pick <strong>Save as pipeline test</strong>
@@ -410,7 +415,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.TestsPanel do
 
       <ul
         :if={@tests not in [nil, []]}
-        id="pipeline-tests-list"
+        id={@dom_prefix <> "pipeline-tests-list"}
         class="mt-3 divide-y divide-gray-100 dark:divide-gray-800"
       >
         <.test_row
