@@ -1068,7 +1068,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.TestsPanel do
           <button
             :if={@can_write and map_size(@updates) > 0}
             type="button"
-            id="pipeline-tests-review-updates"
+            id={@dom_prefix <> "pipeline-tests-review-updates"}
             phx-click="tests_review_updates"
             phx-target={@target}
             title="Review the changes newer traffic shows in the tests' saved answers, one by one"
