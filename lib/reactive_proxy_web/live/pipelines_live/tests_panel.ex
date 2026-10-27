@@ -637,12 +637,13 @@ defmodule ReactiveProxyWeb.PipelinesLive.TestsPanel do
       ]}
     >
       <.icon name="hero-check-badge" class="w-3.5 h-3.5 mr-1" /> Tests
-      <.auto_badge :if={@status} status={@status} />
+      <.auto_badge :if={@status} status={@status} dom_prefix={@dom_prefix} />
     </button>
     """
   end
 
   attr :status, :any, required: true
+  attr :dom_prefix, :string, default: "", doc: "put before every DOM id here"
 
   defp auto_badge(%{status: :running} = assigns) do
     ~H"""
