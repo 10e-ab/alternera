@@ -292,21 +292,8 @@ defmodule ReactiveProxy.Testing.PipelineTestApi do
     with {:ok, test} <- fetch(id, context, tenant_id), do: {:ok, {:test, test}}
   end
 
-  # A pipeline the tenant does not have is not found, rather than run as a
-  # scope of no tests and stored as an empty run.
   defp run_scope(%{"pipeline_id" => id}, _context, tenant_id) when is_binary(id) do
-    case Ash.get(Pipeline, id, tenant: tenant_id, authorize?: false) do
-      {:ok, _pipeline} ->
-        {:ok, {:pipeline, id}}
-
-      # Unknown or malformed: the caller's id, not a failure of ours.
-      {:error, %Ash.Error.Invalid{}} ->
-        not_found(Pipeline, id)
-
-      {:error, error} ->
-        Logger.error("PipelineTestApi: could not read pipeline #{id}: #{inspect(error)}")
-        not_found(Pipeline, id)
-    end
+    with :ok <- existing_pipeline(id, tenant_id), do: {:ok, {:pipeline, id}}
   end
 
   defp run_scope(%{"labels" => pairs}, _context, _tenant_id) when is_list(pairs) do
@@ -319,6 +306,17 @@ defmodule ReactiveProxy.Testing.PipelineTestApi do
 
   defp run_scope(_scope, _context, _tenant_id),
     do: refused(:scope, ~s(scope is {"test_id"}, {"pipeline_id"}, {"labels"} or {"all": true}))
+
+  # A pipeline the tenant does not have is not found, rather than run as a
+  # scope of no tests (and, for a stored run, kept as an empty one).
+  defp existing_pipeline(id, tenant_id) do
+    case Ash.get(Pipeline, id, tenant: tenant_id, authorize?: false) do
+      {:ok, _pipeline} -> :ok
+      # Unknown or malformed: the caller's id, not a failure of ours.
+      {:error, %Ash.Error.Invalid{}} -> not_found(Pipeline, id)
+      {:error, error} -> failed("read pipeline #{id}", error)
+    end
+  end
 
   # A stored result: JSON already, its failures masked.
   defp stored_view(row, context, tenant_id) do
@@ -344,6 +342,7 @@ defmodule ReactiveProxy.Testing.PipelineTestApi do
   def run_draft(%{pipeline_id: pipeline_id} = args, context) do
     with {:ok, tenant_id} <- tenant(context),
          :ok <- writer(context, tenant_id, "run pipeline tests"),
+         :ok <- existing_pipeline(to_string(pipeline_id), tenant_id),
          {:ok, tests} <- read_tests(%{pipeline_id: pipeline_id}, context, tenant_id) do
       draft = ApiActions.given_fields(args)
 
@@ -621,14 +620,19 @@ defmodule ReactiveProxy.Testing.PipelineTestApi do
 
   # -- the stored runs (FR-067) --------------------------------------------
 
+  @max_run_hours 24 * 90
+  @max_runs 1000
+
   @doc """
-  The tenant's stored runs, newest first, of the last `hours` (default 24):
+  The tenant's stored runs, newest first, of the last `hours` (default 24,
+  1 to #{@max_run_hours}), at most `limit` (default 100, 1 to #{@max_runs}):
   the run tables are partitioned by time, so a range is required.
   """
   @spec list_runs(map(), map()) :: result()
   def list_runs(args, context) do
     with {:ok, tenant_id} <- tenant(context) do
-      hours = Map.get(args, :hours) || 24
+      # Bounded, so no key asks for the whole partitioned table.
+      hours = (Map.get(args, :hours) || 24) |> max(1) |> min(@max_run_hours)
       from = DateTime.add(DateTime.utc_now(), -hours * 3600, :second)
 
       PipelineTestRun
@@ -636,7 +640,7 @@ defmodule ReactiveProxy.Testing.PipelineTestApi do
       |> filter_trigger(Map.get(args, :trigger))
       |> filter_schedule(Map.get(args, :schedule_id))
       |> Ash.Query.sort(id: :desc)
-      |> Ash.Query.limit(Map.get(args, :limit) || 100)
+      |> Ash.Query.limit((Map.get(args, :limit) || 100) |> max(1) |> min(@max_runs))
       |> Ash.read(actor: context.actor, tenant: tenant_id)
       |> case do
         {:ok, runs} -> {:ok, %{runs: Enum.map(runs, &run_summary/1), count: length(runs)}}

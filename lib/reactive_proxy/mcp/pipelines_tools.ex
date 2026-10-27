@@ -1374,10 +1374,17 @@ defmodule ReactiveProxy.Mcp.PipelinesTools do
       The tenant's stored pipeline test runs of the last hours (default 24), newest first: trigger, who or which schedule, scope, counts. The same as GET /tenants/:tenant_id/pipeline-test-runs.
       """
 
-      argument :hours, :integer, description: "How far back"
+      argument :hours, :integer,
+        description: "How far back, 1 to 2160 (90 days)",
+        constraints: [min: 1, max: 24 * 90]
+
       argument :trigger, :string, description: "manual, schedule or api"
       argument :schedule_id, :uuid
-      argument :limit, :integer, description: "Default 100"
+
+      argument :limit, :integer,
+        description: "Default 100, at most 1000",
+        constraints: [min: 1, max: 1000]
+
       run fn input, context -> PipelineTestApi.list_runs(input.arguments, context) end
     end
 

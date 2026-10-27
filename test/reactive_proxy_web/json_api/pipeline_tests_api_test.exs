@@ -236,6 +236,9 @@ defmodule ReactiveProxyWeb.JsonApi.PipelineTestsApiTest do
 
       assert post(conn, "#{base(ctx)}/run", body(scope)).status == 404
       assert runs(ctx) == []
+
+      draft = %{pipeline_id: Ecto.UUID.generate(), after: []}
+      assert post(conn, "#{base(ctx)}/run-draft", body(draft)).status == 404
     end
 
     test "a log viewer may not run tests", ctx do
