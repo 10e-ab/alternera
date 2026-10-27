@@ -202,16 +202,17 @@ defmodule ReactiveProxyWeb.Components.SavePipelineTest do
   end
 
   # The pipelines by name, in the order given. One since deleted reads as
-  # such: saving it is refused by the backend, which says why.
+  # such: saving it is refused by the backend, which says why. When the
+  # names cannot be read at all, each shows its id instead.
   defp names(ids, tenant_id) do
-    by_id =
+    {by_id, missing} =
       Pipeline
       |> Ash.Query.filter(id in ^ids)
       |> Ash.Query.select([:id, :name])
       |> Ash.read(tenant: tenant_id, authorize?: false)
       |> case do
         {:ok, pipelines} ->
-          Map.new(pipelines, &{to_string(&1.id), &1.name})
+          {Map.new(pipelines, &{to_string(&1.id), &1.name}), fn _id -> "(deleted pipeline)" end}
 
         {:error, error} ->
           Logger.error(
@@ -219,10 +220,10 @@ defmodule ReactiveProxyWeb.Components.SavePipelineTest do
               inspect(error)
           )
 
-          %{}
+          {%{}, &"pipeline #{&1}"}
       end
 
-    Enum.map(ids, &%{id: &1, name: Map.get(by_id, &1, "(deleted pipeline)")})
+    Enum.map(ids, &%{id: &1, name: Map.get_lazy(by_id, &1, fn -> missing.(&1) end)})
   end
 
   @doc """
