@@ -363,6 +363,11 @@ it as usual, then turns the recorded exchange into a test. Point a test
 suite or a crawl at the proxy once and it writes the mocks for
 everything it touched.
 
+The control headers start with `REACTIVE-PROXY-`, from the product's
+earlier name. They kept that prefix when the product became Alternera
+Proxy, so clients and test suites written for them keep working; there
+is no `ALTERNERA-PROXY-` spelling. Header names are case-insensitive.
+
 Every control header needs `REACTIVE-PROXY-TEST-ID` alongside it — that
 id names the test being written, becomes a header condition on it, and
 later selects it. Without the id the control headers are ignored. They
