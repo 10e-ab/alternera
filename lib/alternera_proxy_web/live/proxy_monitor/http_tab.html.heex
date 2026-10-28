@@ -22,21 +22,21 @@
          read lands and when the last one failed, and the helpers then
          answer "-". --%>
     <:stat>
-      <.reactive_stat_card
+      <.alternera_stat_card
         id="http-stat-requests"
         label="Requests"
         {HttpTabStatistics.requests_card(@http_stats, @http_stats_cap_limit)}
       />
     </:stat>
     <:stat>
-      <.reactive_stat_card
+      <.alternera_stat_card
         id="http-stat-errors"
         label="Errors"
         {HttpTabStatistics.errors_card(@http_stats)}
       />
     </:stat>
     <:stat>
-      <.reactive_stat_card
+      <.alternera_stat_card
         id="http-stat-avg-response"
         label="Avg response"
         value={HttpTabStatistics.avg_response(@http_stats)}
@@ -44,7 +44,7 @@
       />
     </:stat>
     <:stat>
-      <.reactive_stat_card
+      <.alternera_stat_card
         id="http-stat-data"
         label="Data transferred"
         value={HttpTabStatistics.data_transferred(@http_stats)}
@@ -222,14 +222,14 @@
         id="filter-inputs"
       >
         <%!-- Method Filter --%>
-        <.reactive_filter_checkbox_group
+        <.alternera_filter_checkbox_group
           label="Methods"
           name="filters[methods][]"
           options={["GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS", "HEAD", "CONNECT"]}
           selected={@filters["methods"] || []}
         />
         <%!-- URL Filter --%>
-        <.reactive_filter_text_input
+        <.alternera_filter_text_input
           label="URL"
           name="filters[url]"
           value={@filters["url"] || ""}
@@ -238,7 +238,7 @@
         />
         <%!-- Body Filter --%>
         <div>
-          <%!-- Hand-rolled rather than <.reactive_filter_text_input> because of
+          <%!-- Hand-rolled rather than <.alternera_filter_text_input> because of
                the tooltip beside the label text, so the for/id wiring that the
                component does has to be repeated here. --%>
           <label
@@ -269,7 +269,7 @@
           />
         </div>
         <%!-- Headers Filter --%>
-        <.reactive_filter_text_input
+        <.alternera_filter_text_input
           label="Headers"
           name="filters[headers]"
           value={@filters["headers"] || ""}
@@ -277,7 +277,7 @@
           id="headers-filter"
         />
         <%!-- Query Params Filter --%>
-        <.reactive_filter_text_input
+        <.alternera_filter_text_input
           label="Query Params"
           name="filters[query_params]"
           value={@filters["query_params"] || ""}
@@ -285,7 +285,7 @@
           id="query-params-filter"
         />
         <%!-- Status Filter --%>
-        <.reactive_filter_text_input
+        <.alternera_filter_text_input
           label="Status"
           name="filters[status]"
           value={@filters["status"] || ""}
@@ -293,7 +293,7 @@
           id="status-filter"
         />
         <%!-- Protocol Filter (Server) --%>
-        <.reactive_filter_select
+        <.alternera_filter_select
           label="Protocol (Server)"
           name="filters[protocol]"
           value={@filters["protocol"] || ""}
@@ -306,7 +306,7 @@
           id="protocol-filter"
         />
         <%!-- Client Protocol Filter --%>
-        <.reactive_filter_select
+        <.alternera_filter_select
           label="Client Protocol"
           name="filters[client_protocol]"
           value={@filters["client_protocol"] || ""}
@@ -322,7 +322,7 @@
               Hidden unless the reverse-proxy ingress is switched on for this
               installation — otherwise "Inbound (reverse)" could only ever
               match zero exchanges. --%>
-        <.reactive_filter_select
+        <.alternera_filter_select
           :if={@reverse_proxy_enabled}
           label="Direction"
           name="filters[direction]"
@@ -337,7 +337,7 @@
         <%!-- Termination Filter (feature 038). Always shown — every
               installation records terminated exchanges. A NULL termination
               means the exchange completed. --%>
-        <.reactive_filter_select
+        <.alternera_filter_select
           label="Termination"
           name="filters[termination]"
           value={@filters["termination"] || ""}
@@ -355,7 +355,7 @@
         <%!-- Upstream Filter: what happened to the upstream
               (`http_exchanges.upstream`). A row recorded before the column,
               or ended by the client or the proxy, matches only All. --%>
-        <.reactive_filter_select
+        <.alternera_filter_select
           label="Upstream"
           name="filters[upstream]"
           value={@filters["upstream"] || ""}
@@ -371,7 +371,7 @@
         <%!-- On error Filter: whether a pipeline's On error ran
               (`http_exchanges.on_error`), apart from whether the upstream
               failed: it also runs on a step's error. --%>
-        <.reactive_filter_select
+        <.alternera_filter_select
           label="On error"
           name="filters[on_error]"
           value={@filters["on_error"] || ""}
@@ -384,7 +384,7 @@
           id="on-error-filter"
         />
         <%!-- Response Time Min --%>
-        <.reactive_filter_text_input
+        <.alternera_filter_text_input
           label="Min Time (ms)"
           name="filters[response_time_min]"
           value={@filters["response_time_min"] || ""}
@@ -394,7 +394,7 @@
           min="0"
         />
         <%!-- Response Time Max --%>
-        <.reactive_filter_text_input
+        <.alternera_filter_text_input
           label="Max Time (ms)"
           name="filters[response_time_max]"
           value={@filters["response_time_max"] || ""}
@@ -405,7 +405,7 @@
         />
 
         <%!-- Request Body Size Filter --%>
-        <.reactive_filter_text_input
+        <.alternera_filter_text_input
           label="Request Size"
           name="filters[request_body_size]"
           value={@filters["request_body_size"] || ""}
@@ -415,7 +415,7 @@
         />
 
         <%!-- Response Body Size Filter --%>
-        <.reactive_filter_text_input
+        <.alternera_filter_text_input
           label="Response Size"
           name="filters[response_body_size]"
           value={@filters["response_body_size"] || ""}
@@ -425,7 +425,7 @@
         />
 
         <%!-- Exchange ID Filter --%>
-        <.reactive_filter_text_input
+        <.alternera_filter_text_input
           label="Exchange ID"
           name="filters[id]"
           value={@filters["id"] || ""}
@@ -435,7 +435,7 @@
         />
 
         <%!-- Connection ID --%>
-        <.reactive_filter_text_input
+        <.alternera_filter_text_input
           label="Connection ID"
           name="filters[connection_id]"
           value={@filters["connection_id"] || ""}
@@ -468,7 +468,7 @@
           phx-target={@myself}
         />
 
-        <.reactive_filter_text_input
+        <.alternera_filter_text_input
           :if={@http_time_range == :custom}
           label="From Date"
           name="date_from"
@@ -478,7 +478,7 @@
           phx-change="change_date_range"
           phx-target={@myself}
         />
-        <.reactive_filter_text_input
+        <.alternera_filter_text_input
           :if={@http_time_range == :custom}
           label="To Date"
           name="date_to"
@@ -490,7 +490,7 @@
         />
       </div>
 
-      <.reactive_filter_action_bar
+      <.alternera_filter_action_bar
         active_filter_count={@active_filter_count}
         pending_updates={@pending_updates}
         show_pending={@paused && @pending_updates > 0}
@@ -517,7 +517,7 @@
             phx-target={@myself}
           />
         </:action>
-      </.reactive_filter_action_bar>
+      </.alternera_filter_action_bar>
     </form>
   </div>
 
@@ -669,7 +669,7 @@
           </p>
         </div>
       </div>
-      <.reactive_button
+      <.alternera_button
         variant="outline"
         size="sm"
         phx-click="http_page_change"
@@ -677,11 +677,11 @@
         phx-value-page="1"
       >
         Go to Page 1
-      </.reactive_button>
+      </.alternera_button>
     </div>
 
     <%!-- Pagination Controls --%>
-    <.reactive_pagination
+    <.alternera_pagination
       current_page={@http_page}
       has_next_page={@has_next_page}
       displayed_count={@displayed_count}
@@ -707,7 +707,7 @@
   <%!-- Trace modal (feature 054): opened from an expanded exchange's trace
         panel, over the table, which it leaves as it was. Outside the
         stream, so it re-renders on its own assign. --%>
-  <.reactive_modal
+  <.alternera_modal
     :if={@trace_modal}
     id="trace-modal"
     title={"Trace " <> String.slice(@trace_modal.trace_hex, 0, 8)}
@@ -768,7 +768,7 @@
         Close
       </button>
     </:actions>
-  </.reactive_modal>
+  </.alternera_modal>
 
   <%!-- Save as pipeline test: the owner dialog, when several pipelines
         ran on the exchange (SavePipelineTest). --%>

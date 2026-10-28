@@ -115,8 +115,8 @@
 
 /* This file is for your main application CSS */
 
-/* A stream table's empty state (reactive_simple_table and
- * reactive_expandable_table). It is the sibling right after the stream
+/* A stream table's empty state (alternera_simple_table and
+ * alternera_expandable_table). It is the sibling right after the stream
  * container rather than a `hidden only:block` child of it: LiveView's client
  * counts a positive `at:` and `limit:` over every child of the container, so a
  * child empty state cost a full page one row and was eventually removed by the
@@ -131,7 +131,7 @@
 }
 
 /* Expandable-table row state. Deliberately NOT colocated into
- * reactive_expandable_table.ex: .row-expanded is a contract between that
+ * alternera_expandable_table.ex: .row-expanded is a contract between that
  * template and ServerRowExpander in assets/js/app.js, which toggles it from a
  * dozen places, and .ap-row's own rules interlock with it
  * (`.ap-row:not(.row-expanded):hover`). app.css is the neutral ground both
@@ -330,7 +330,7 @@
   /* Underline tabs: `ap-tab` is the look of a tab (a bottom border that
    * turns blue on the active one), `ap-tab-active` the active one,
    * `ap-tab-sm` the compact text of a sub-tab bar inside a panel. Padding is
-   * the bar's layout and stays beside them. `<.reactive_tabs>` renders them;
+   * the bar's layout and stays beside them. `<.alternera_tabs>` renders them;
    * a tab bar that sits in a row with other controls (the monitor's
    * Inbound/Outbound, Search's Simple/Advanced) uses them by hand. The
    * active rule repeats under :hover, which would otherwise win over it. */
@@ -586,7 +586,7 @@
    * the borderless stats table inside a card (no header band, a rule under
    * the header, flush outer columns). The selectors go through `>` so a
    * table nested in a cell keeps its own look. The resizable, sortable lists
-   * are `<.reactive_simple_table>`, a different component. */
+   * are `<.alternera_simple_table>`, a different component. */
   .ap-table {
     @apply min-w-full divide-y divide-gray-200 text-sm dark:divide-gray-700;
   }
@@ -633,7 +633,7 @@
     @apply divide-gray-100 dark:divide-gray-800;
   }
 
-  /* Key/value lists (`<.reactive_detail_list>`): the label and value colours.
+  /* Key/value lists (`<.alternera_detail_list>`): the label and value colours.
    * In the components layer so a colour utility on one item (an amber
    * warning, a blue overhead row) wins. */
   .ap-detail-label {
@@ -1351,7 +1351,7 @@
 }
 
 /* The assistant sidebar (spec 057) stays usable while a dialog is open. From
-   lg up the modal's panel area (`reactive_modal`'s scrolling
+   lg up the modal's panel area (`alternera_modal`'s scrolling
    `fixed inset-0 z-10` layer) ends at the open sidebar's left edge, so a
    permission card can be answered with the pipeline editor open. The
    backdrop keeps the full width, so the whole navbar dims evenly behind
@@ -1368,7 +1368,7 @@ body:has([role="dialog"][aria-modal="true"]) #assistant-sidebar[data-state="open
   z-index: 60;
 }
 
-/* Every modal's Assistant button (`reactive_modal`), shown only where the
+/* Every modal's Assistant button (`alternera_modal`), shown only where the
    navbar's toggle exists: a super admin while the assistant is available.
    While the sidebar is open it reads as pressed, like the navbar's. */
 body:has(#assistant-toggle) .modal-assistant-toggle {
@@ -1398,7 +1398,7 @@ html.ap-modal-stack-quiet [role="dialog"][aria-modal="true"] * {
 /* A stack that has held two or more modals gives each the biggest one's
    frame (`ModalStack`) until it ends: its width and the full height, so the
    strip and the frame stay where they are when the user switches. The widths
-   are what `reactive_modal`'s size classes give from `sm` up, where the
+   are what `alternera_modal`'s size classes give from `sm` up, where the
    percentage of "4xl" and "full" wins over their pixel cap: a cap here would
    make a wide window's stacked editor narrower than the same editor alone. */
 html[data-modal-stack-frame] [data-stack-panel] {
@@ -1425,7 +1425,7 @@ html[data-modal-stack-frame] { scrollbar-gutter: stable; }
 
 /* A modal on its own is centred. Once a second one joins (a stack's second
    modal, `ModalStack`; the Workbench's second tab, `Workbench` with
-   `reactive_modal`'s `pin`) the frame is pinned at the top-left corner the
+   `alternera_modal`'s `pin`) the frame is pinned at the top-left corner the
    first one had then, until the stack ends: the hook puts that top on
    <html>, which LiveView never patches, so no render of the page can drop
    it. The panel grows down from there and is capped at the viewport, its

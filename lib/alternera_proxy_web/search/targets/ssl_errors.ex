@@ -317,40 +317,40 @@ defmodule AlterneraProxyWeb.Search.Targets.SslErrors do
       )
 
     ~H"""
-    <.reactive_filter_text_input
+    <.alternera_filter_text_input
       label="Host"
       name="filters[host]"
       value={@filters["host"] || ""}
       placeholder="api.example.com|cdn"
     />
-    <.reactive_filter_text_input
+    <.alternera_filter_text_input
       label="Error Message"
       name="filters[message]"
       value={@filters["message"] || ""}
       placeholder="issuer|expired"
     />
-    <.reactive_filter_select
+    <.alternera_filter_select
       label="Error Type"
       name="filters[error_type]"
       value={@filters["error_type"] || ""}
       options={@error_type_options}
       id="ssl-error-type-filter"
     />
-    <.reactive_filter_select
+    <.alternera_filter_select
       label="Direction"
       name="filters[direction]"
       value={@filters["direction"] || ""}
       options={[{"All", ""}, {"Upstream", "upstream"}, {"Client", "client_handshake"}]}
       id="ssl-direction-filter"
     />
-    <.reactive_filter_text_input
+    <.alternera_filter_text_input
       label="Inbound Conn ID"
       name="filters[inbound_connection_id]"
       value={@filters["inbound_connection_id"] || ""}
       placeholder="UUID..."
       error={Map.get(@filter_errors, :inbound_connection_id)}
     />
-    <.reactive_filter_text_input
+    <.alternera_filter_text_input
       label="Error ID"
       name="filters[id]"
       value={@filters["id"] || ""}

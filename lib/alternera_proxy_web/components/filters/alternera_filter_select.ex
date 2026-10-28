@@ -1,11 +1,11 @@
-defmodule AlterneraProxyWeb.Filters.ReactiveFilterSelect do
+defmodule AlterneraProxyWeb.Filters.AlterneraFilterSelect do
   @moduledoc """
   Reusable select/dropdown component for filters.
 
   ## Examples
 
       # Basic select with options list
-      <.reactive_filter_select
+      <.alternera_filter_select
         label="Protocol"
         name="filters[protocol]"
         value={@filters["protocol"]}
@@ -17,7 +17,7 @@ defmodule AlterneraProxyWeb.Filters.ReactiveFilterSelect do
       />
 
       # With prompt option (All)
-      <.reactive_filter_select
+      <.alternera_filter_select
         label="Status"
         name="filters[status]"
         value={@filters["status"]}
@@ -30,7 +30,7 @@ defmodule AlterneraProxyWeb.Filters.ReactiveFilterSelect do
       />
 
       # Custom class
-      <.reactive_filter_select
+      <.alternera_filter_select
         label="Category"
         name="filters[category]"
         value={@filters["category"]}
@@ -66,7 +66,7 @@ defmodule AlterneraProxyWeb.Filters.ReactiveFilterSelect do
 
   attr :rest, :global, doc: "Additional HTML attributes"
 
-  def reactive_filter_select(assigns) do
+  def alternera_filter_select(assigns) do
     # No derived assigns here. A function component gets a fresh assigns map
     # on every call, so `assign/3` never finds the key and marks it changed:
     # the label's `for`, the select's `id` and the label colour were re-sent

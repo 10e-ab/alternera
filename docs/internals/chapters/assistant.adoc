@@ -735,7 +735,7 @@ link form, and `AppLinks` accepts every route's viewer-modal parameters
 from the same list, plus the test version history's route.
 
 The sidebar is a fixed panel under the header at `z-30`, below the
-modals' `z-50`. Every `reactive_modal` carries its own **Assistant**
+modals' `z-50`. Every `alternera_modal` carries its own **Assistant**
 button beside the close button, since the navbar's is under the modal's
 backdrop: it sends the navbar's `assistant_toggle`, untargeted, to the
 page's LiveView, and as a modal has no current user it is rendered hidden

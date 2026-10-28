@@ -7,7 +7,7 @@ defmodule AlterneraProxyWeb.Tests.TestsListTab do
   use AlterneraProxyWeb, :live_component
 
   import AlterneraProxyWeb.Components.DiffComponents, only: [colorized_diff: 1]
-  import AlterneraProxyWeb.Components.ReactiveDetailsView
+  import AlterneraProxyWeb.Components.AlterneraDetailsView
   require Logger
   require Ash.Query
   import AlterneraProxyWeb.NotificationHelpers
@@ -28,7 +28,7 @@ defmodule AlterneraProxyWeb.Tests.TestsListTab do
   alias AlterneraProxy.Testing.TestsRuntime
   alias AlterneraProxy.Testing.TestsStorage
   alias AlterneraProxy.Workers.TestStalenessChecker
-  alias AlterneraProxyWeb.Components.ReactiveExpandableTree
+  alias AlterneraProxyWeb.Components.AlterneraExpandableTree
   alias AlterneraProxyWeb.Components.TestExecutionDetails
   alias AlterneraProxyWeb.{JsonFormatter, XmlFormatter}
   alias AlterneraProxyWeb.ListChanges
@@ -42,7 +42,7 @@ defmodule AlterneraProxyWeb.Tests.TestsListTab do
   alias AlterneraProxyWeb.TestWriteAccess
   alias AlterneraProxyWeb.Workbench
 
-  import AlterneraProxyWeb.Components.ReactiveExpandableTree
+  import AlterneraProxyWeb.Components.AlterneraExpandableTree
   import AlterneraProxyWeb.Components.ListChangeChip, only: [list_change_chip: 1]
 
   import AlterneraProxyWeb.Components.ListView,
@@ -54,7 +54,7 @@ defmodule AlterneraProxyWeb.Tests.TestsListTab do
       group_action_button: 1
     ]
 
-  import AlterneraProxyWeb.ReactiveEmptyState, only: [reactive_empty_state: 1]
+  import AlterneraProxyWeb.AlterneraEmptyState, only: [alternera_empty_state: 1]
   import AlterneraProxyWeb.Components.SuggestInput, only: [suggest_input: 1]
 
   @page_size 20
@@ -4373,7 +4373,7 @@ defmodule AlterneraProxyWeb.Tests.TestsListTab do
 
   def labels_tree_nodes(assigns) do
     ~H"""
-    <.reactive_expandable_tree
+    <.alternera_expandable_tree
       entries={
         tree_entries(
           @nodes,
@@ -4414,7 +4414,7 @@ defmodule AlterneraProxyWeb.Tests.TestsListTab do
          dismissed_changes,
          change_marks
        ) do
-    ReactiveExpandableTree.entries(
+    AlterneraExpandableTree.entries(
       nodes,
       expanded,
       node_bulk_running,

@@ -11,7 +11,7 @@ defmodule AlterneraProxyWeb.Components.ReplayModal do
 
   Fixed-size, two-column layout: the editable request on the left, the replay
   response on the right. Body rendering reuses the shared
-  `ReactiveDetailsView.body_display` pipeline (masking, prettify controls,
+  `AlterneraDetailsView.body_display` pipeline (masking, prettify controls,
   hex preview) used by the exchange views.
 
   Masking is respected throughout, mirroring the exchange views' rule
@@ -56,11 +56,11 @@ defmodule AlterneraProxyWeb.Components.ReplayModal do
 
   import AlterneraProxyWeb.Components.HttpExchangeComponents
   import AlterneraProxyWeb.NotificationHelpers, only: [notify_error: 2]
-  import AlterneraProxyWeb.Components.ReactiveDetailsView
+  import AlterneraProxyWeb.Components.AlterneraDetailsView
 
   require Logger
 
-  import AlterneraProxyWeb.ReactiveCoreComponents, only: [reactive_modal: 1]
+  import AlterneraProxyWeb.AlterneraCoreComponents, only: [alternera_modal: 1]
   import AlterneraProxyWeb.Components.SuggestInput, only: [suggest_input: 1]
 
   alias AlterneraProxy.Accounts.TenantRole
@@ -1650,7 +1650,7 @@ defmodule AlterneraProxyWeb.Components.ReplayModal do
   def render(assigns) do
     ~H"""
     <div id={@id}>
-      <.reactive_modal
+      <.alternera_modal
         id={"#{@id}-dialog"}
         title="Replay Request"
         show={@open}
@@ -2083,7 +2083,7 @@ defmodule AlterneraProxyWeb.Components.ReplayModal do
             Close
           </button>
         </:actions>
-      </.reactive_modal>
+      </.alternera_modal>
     </div>
     """
   end

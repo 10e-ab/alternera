@@ -358,7 +358,7 @@ defmodule AlterneraProxyWeb.TenantShow.AccessCertificatesTab do
 
   @doc """
   Expiry presentation for a certificate's `valid_until`: `{color, label}`
-  for a `reactive_badge`. Red "Expired" when `valid_until` is in the past
+  for a `alternera_badge`. Red "Expired" when `valid_until` is in the past
   (expiry never auto-deactivates), yellow when expiring within
   #{@expiry_warning_days} days, green otherwise.
   """
@@ -379,7 +379,7 @@ defmodule AlterneraProxyWeb.TenantShow.AccessCertificatesTab do
     end
   end
 
-  @doc "Active-state presentation: `{color, label}` for a `reactive_badge`."
+  @doc "Active-state presentation: `{color, label}` for a `alternera_badge`."
   def active_badge(true), do: {"green", "Active"}
   def active_badge(false), do: {"gray", "Inactive"}
 

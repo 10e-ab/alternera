@@ -355,7 +355,7 @@ export function commandPaletteData() {
           };
         });
 
-      // Simple table rows — scan [data-palette-row] divs (non-navigable rows in reactive_simple_table)
+      // Simple table rows — scan [data-palette-row] divs (non-navigable rows in alternera_simple_table)
       const simpleRows = [...document.querySelectorAll("[data-palette-row]")]
         .filter((el) => {
           if (paletteEl && paletteEl.contains(el)) return false;

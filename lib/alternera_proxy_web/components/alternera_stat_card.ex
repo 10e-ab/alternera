@@ -1,14 +1,14 @@
-defmodule AlterneraProxyWeb.ReactiveStatCard do
+defmodule AlterneraProxyWeb.AlterneraStatCard do
   @moduledoc """
   Reusable statistics card component for displaying metrics.
 
   ## Examples
 
       # Basic stat card
-      <.reactive_stat_card label="Total" value="1,234" unit="requests" />
+      <.alternera_stat_card label="Total" value="1,234" unit="requests" />
 
       # With color variant
-      <.reactive_stat_card
+      <.alternera_stat_card
         label="Dropped"
         value={@dropped_messages}
         unit="messages"
@@ -16,7 +16,7 @@ defmodule AlterneraProxyWeb.ReactiveStatCard do
       />
 
       # With conditional color
-      <.reactive_stat_card
+      <.alternera_stat_card
         label="Queue"
         value={@queue_length}
         unit="pending"
@@ -24,12 +24,12 @@ defmodule AlterneraProxyWeb.ReactiveStatCard do
       />
 
       # Using slot for custom value formatting
-      <.reactive_stat_card label="Rate" unit="msg/sec">
+      <.alternera_stat_card label="Rate" unit="msg/sec">
         {Float.round(@message_rate, 1)}
-      </.reactive_stat_card>
+      </.alternera_stat_card>
 
       # With a DOM id (for tests) and a hover tooltip
-      <.reactive_stat_card
+      <.alternera_stat_card
         id="queue-stat"
         label="Queue"
         value={@queue_length}
@@ -54,7 +54,7 @@ defmodule AlterneraProxyWeb.ReactiveStatCard do
 
   slot :inner_block, doc: "Custom value content (alternative to value attr)"
 
-  def reactive_stat_card(assigns) do
+  def alternera_stat_card(assigns) do
     ~H"""
     <div
       id={@id}

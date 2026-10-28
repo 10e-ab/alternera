@@ -181,7 +181,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Heading do
          while the editor scrolls: one row of a fixed height, cut off
          rather than wrapped, so a join or a leave never moves anything.
          The heading stops short of the modal's controls, which float
-         over its right end (`reactive_modal`'s `float_header`). --%>
+         over its right end (`alternera_modal`'s `float_header`). --%>
       <div
         :if={@editing}
         id={@dom_prefix <> "editing-presence-row"}
@@ -368,7 +368,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Heading do
   end
 
   # The editor heading: stays at the top of the modal body while it scrolls.
-  # The body has 1rem of top padding (`reactive_modal/1`) and a sticky
+  # The body has 1rem of top padding (`alternera_modal/1`) and a sticky
   # element stops below a scroll container's padding, so at `top-0` the
   # content scrolled past showed through that band above the heading. The
   # heading therefore sticks 1rem higher (`-top-4`), starts there in the

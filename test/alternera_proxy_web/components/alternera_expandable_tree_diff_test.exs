@@ -1,4 +1,4 @@
-defmodule AlterneraProxyWeb.Components.ReactiveExpandableTreeDiffTest do
+defmodule AlterneraProxyWeb.Components.AlterneraExpandableTreeDiffTest do
   @moduledoc """
   What the tree sends when one node changes.
 
@@ -13,7 +13,7 @@ defmodule AlterneraProxyWeb.Components.ReactiveExpandableTreeDiffTest do
 
   import Phoenix.Component
 
-  alias AlterneraProxyWeb.Components.ReactiveExpandableTree
+  alias AlterneraProxyWeb.Components.AlterneraExpandableTree
   alias Phoenix.LiveView.Diff
 
   defmodule Renderer do
@@ -32,7 +32,7 @@ defmodule AlterneraProxyWeb.Components.ReactiveExpandableTreeDiffTest do
 
   defp tree(assigns) do
     ~H"""
-    <ReactiveExpandableTree.reactive_expandable_tree entries={@entries} renderer={Renderer} />
+    <AlterneraExpandableTree.alternera_expandable_tree entries={@entries} renderer={Renderer} />
     """
   end
 
@@ -80,8 +80,8 @@ defmodule AlterneraProxyWeb.Components.ReactiveExpandableTreeDiffTest do
   end
 
   test "a bulk action starting on one group re-sends only that group" do
-    before = ReactiveExpandableTree.entries(nodes(), MapSet.new(), MapSet.new())
-    after_ = ReactiveExpandableTree.entries(nodes(), MapSet.new(), MapSet.new(["1:enable"]))
+    before = AlterneraExpandableTree.entries(nodes(), MapSet.new(), MapSet.new())
+    after_ = AlterneraExpandableTree.entries(nodes(), MapSet.new(), MapSet.new(["1:enable"]))
 
     diff = second_diff(before, after_)
 
@@ -91,8 +91,8 @@ defmodule AlterneraProxyWeb.Components.ReactiveExpandableTreeDiffTest do
   end
 
   test "expanding one group sends its children, not its siblings" do
-    before = ReactiveExpandableTree.entries(nodes(), MapSet.new(), MapSet.new())
-    after_ = ReactiveExpandableTree.entries(nodes(), MapSet.new(["1"]), MapSet.new())
+    before = AlterneraExpandableTree.entries(nodes(), MapSet.new(), MapSet.new())
+    after_ = AlterneraExpandableTree.entries(nodes(), MapSet.new(["1"]), MapSet.new())
 
     diff = second_diff(before, after_)
 

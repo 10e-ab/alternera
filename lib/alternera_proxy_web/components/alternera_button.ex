@@ -1,4 +1,4 @@
-defmodule AlterneraProxyWeb.ReactiveButton do
+defmodule AlterneraProxyWeb.AlterneraButton do
   @moduledoc """
   Reusable button component for forms and actions.
 
@@ -10,39 +10,39 @@ defmodule AlterneraProxyWeb.ReactiveButton do
   ## Examples
 
       # Primary submit button
-      <.reactive_button type="submit">
+      <.alternera_button type="submit">
         Save Changes
-      </.reactive_button>
+      </.alternera_button>
 
       # Success button with icon
-      <.reactive_button variant="success" phx-click="approve">
+      <.alternera_button variant="success" phx-click="approve">
         <.icon name="hero-check" class="w-4 h-4 mr-2" /> Approve
-      </.reactive_button>
+      </.alternera_button>
 
       # Danger button
-      <.reactive_button variant="danger" phx-click="delete" data-confirm="Are you sure?">
+      <.alternera_button variant="danger" phx-click="delete" data-confirm="Are you sure?">
         Delete
-      </.reactive_button>
+      </.alternera_button>
 
       # Secondary/cancel button
-      <.reactive_button variant="secondary" phx-click="cancel">
+      <.alternera_button variant="secondary" phx-click="cancel">
         Cancel
-      </.reactive_button>
+      </.alternera_button>
 
       # Disabled button
-      <.reactive_button disabled>
+      <.alternera_button disabled>
         Loading...
-      </.reactive_button>
+      </.alternera_button>
 
       # Custom variant with size
-      <.reactive_button variant="primary" size="large">
+      <.alternera_button variant="primary" size="large">
         Get Started
-      </.reactive_button>
+      </.alternera_button>
 
       # Outline button
-      <.reactive_button variant="outline" size="sm" phx-click="go_back">
+      <.alternera_button variant="outline" size="sm" phx-click="go_back">
         Go Back
-      </.reactive_button>
+      </.alternera_button>
   """
   use Phoenix.Component
 
@@ -62,7 +62,7 @@ defmodule AlterneraProxyWeb.ReactiveButton do
   attr :rest, :global, doc: "Additional HTML attributes (phx-click, etc.)"
   slot :inner_block, required: true, doc: "Button text/content"
 
-  def reactive_button(assigns) do
+  def alternera_button(assigns) do
     ~H"""
     <button
       type={@type}

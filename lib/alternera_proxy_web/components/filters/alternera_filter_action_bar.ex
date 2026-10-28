@@ -1,11 +1,11 @@
-defmodule AlterneraProxyWeb.Filters.ReactiveFilterActionBar do
+defmodule AlterneraProxyWeb.Filters.AlterneraFilterActionBar do
   @moduledoc """
   Reusable action bar component for filter forms with badges and buttons.
 
   ## Examples
 
       # Simple action bar with filter count and clear/search buttons
-      <.reactive_filter_action_bar
+      <.alternera_filter_action_bar
         active_filter_count={@active_filter_count}
         clear_event="clear_filters"
         submit_label="Search"
@@ -13,7 +13,7 @@ defmodule AlterneraProxyWeb.Filters.ReactiveFilterActionBar do
       />
 
       # With result count on left side
-      <.reactive_filter_action_bar
+      <.alternera_filter_action_bar
         active_filter_count={@active_filter_count}
         clear_event="clear_filters"
         submit_label="Search"
@@ -21,10 +21,10 @@ defmodule AlterneraProxyWeb.Filters.ReactiveFilterActionBar do
         <:left_content>
           Showing {@displayed_count} of {@total_count} results
         </:left_content>
-      </.reactive_filter_action_bar>
+      </.alternera_filter_action_bar>
 
       # With pending updates badge
-      <.reactive_filter_action_bar
+      <.alternera_filter_action_bar
         active_filter_count={@active_filter_count}
         pending_updates={@pending_updates}
         show_pending={@paused && @pending_updates > 0}
@@ -36,10 +36,10 @@ defmodule AlterneraProxyWeb.Filters.ReactiveFilterActionBar do
             <.icon name="hero-arrow-path" class="w-4 h-4 mr-1" /> Refresh
           </.button>
         </:action>
-      </.reactive_filter_action_bar>
+      </.alternera_filter_action_bar>
 
       # Custom actions only (no default buttons)
-      <.reactive_filter_action_bar
+      <.alternera_filter_action_bar
         active_filter_count={@active_filter_count}
         show_default_buttons={false}
       >
@@ -48,7 +48,7 @@ defmodule AlterneraProxyWeb.Filters.ReactiveFilterActionBar do
             Custom Action
           </button>
         </:action>
-      </.reactive_filter_action_bar>
+      </.alternera_filter_action_bar>
   """
   use Phoenix.Component
   import AlterneraProxyWeb.CoreComponents, only: [icon: 1]
@@ -94,7 +94,7 @@ defmodule AlterneraProxyWeb.Filters.ReactiveFilterActionBar do
   slot :left_content, doc: "Optional left-side content (e.g., result count)"
   slot :action, doc: "Custom action buttons"
 
-  def reactive_filter_action_bar(assigns) do
+  def alternera_filter_action_bar(assigns) do
     ~H"""
     <div class={["mt-4 flex items-center flex-wrap gap-2", justify_class(@justify), @class]}>
       <%= if @left_content != [] do %>

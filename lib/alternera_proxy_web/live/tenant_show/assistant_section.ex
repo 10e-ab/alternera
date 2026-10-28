@@ -55,7 +55,7 @@ defmodule AlterneraProxyWeb.TenantShow.AssistantSection do
 
   use AlterneraProxyWeb, :live_component
 
-  import AlterneraProxyWeb.ReactiveActionLink
+  import AlterneraProxyWeb.AlterneraActionLink
 
   require Logger
 

@@ -7,7 +7,7 @@ defmodule AlterneraProxyWeb.Search.ExtraColumns do
   A type declares its extras with `column/4` in its `table_columns/0`
   (after the built-in columns) and passes them to its table component as
   `extra_columns`, which renders each one as a `:col` slot of
-  `reactive_expandable_table/1`. The cells are rendered on every row with
+  `alternera_expandable_table/1`. The cells are rendered on every row with
   the `hidden` class and the layout's CSS shows them
   (`AlterneraProxyWeb.Search.TableLayouts`), so showing one re-sends no
   rows; a Search page holds 20 rows, and the Monitor's tables get no

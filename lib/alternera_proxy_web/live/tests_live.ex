@@ -614,7 +614,7 @@ defmodule AlterneraProxyWeb.TestsLive do
     |> assign(:return_to, return_to)
   end
 
-  # The editor's place in the browser tab's modal stack (`reactive_modal`
+  # The editor's place in the browser tab's modal stack (`alternera_modal`
   # `stack_key`): one entry per test; a new one is the one new test of the tab.
   defp test_editor_stack_key(%{id: id}) when is_binary(id), do: "test:" <> id
   defp test_editor_stack_key(_new), do: "test:new"

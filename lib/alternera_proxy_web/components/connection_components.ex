@@ -4,8 +4,8 @@ defmodule AlterneraProxyWeb.Components.ConnectionComponents do
   """
   use Phoenix.Component
   import AlterneraProxyWeb.CoreComponents, only: [icon: 1]
-  import AlterneraProxyWeb.Components.ReactiveExpandableTable
-  import AlterneraProxyWeb.Components.ReactiveDetailsView
+  import AlterneraProxyWeb.Components.AlterneraExpandableTable
+  import AlterneraProxyWeb.Components.AlterneraDetailsView
   alias AlterneraProxyWeb.Components.BlockedAddressNote
   alias AlterneraProxyWeb.ProxyMonitor.Shared.FormatHelpers
   import AlterneraProxyWeb.ProxyMonitor.Shared.FormatHelpers, only: [format_bytes: 1]
@@ -41,11 +41,11 @@ defmodule AlterneraProxyWeb.Components.ConnectionComponents do
 
   attr :table_layout, :string,
     default: nil,
-    doc: "`reactive_expandable_table/1`'s `layout`: the Search page's table layout, as JSON"
+    doc: "`alternera_expandable_table/1`'s `layout`: the Search page's table layout, as JSON"
 
   attr :column_widths_event, :string,
     default: nil,
-    doc: "`reactive_expandable_table/1`'s `widths_event`"
+    doc: "`alternera_expandable_table/1`'s `widths_event`"
 
   attr :extra_columns, :list,
     default: [],
@@ -65,7 +65,7 @@ defmodule AlterneraProxyWeb.Components.ConnectionComponents do
           width for an outbound-only column survive the mount-time scrub
           (which only sees the inbound columns) and pin the outbound Host
           column, so the table stopped filling the screen. --%>
-    <.reactive_expandable_table
+    <.alternera_expandable_table
       layout={@table_layout}
       widths_event={@column_widths_event}
       id="connections-stream-inbound"
@@ -151,7 +151,7 @@ defmodule AlterneraProxyWeb.Components.ConnectionComponents do
           operator={@operator}
         />
       </:expanded>
-    </.reactive_expandable_table>
+    </.alternera_expandable_table>
     """
   end
 
@@ -184,11 +184,11 @@ defmodule AlterneraProxyWeb.Components.ConnectionComponents do
 
   attr :table_layout, :string,
     default: nil,
-    doc: "`reactive_expandable_table/1`'s `layout`: the Search page's table layout, as JSON"
+    doc: "`alternera_expandable_table/1`'s `layout`: the Search page's table layout, as JSON"
 
   attr :column_widths_event, :string,
     default: nil,
-    doc: "`reactive_expandable_table/1`'s `widths_event`"
+    doc: "`alternera_expandable_table/1`'s `widths_event`"
 
   attr :extra_columns, :list,
     default: [],
@@ -198,7 +198,7 @@ defmodule AlterneraProxyWeb.Components.ConnectionComponents do
   def outbound_connection_table(assigns) do
     ~H"""
     <%!-- See the inbound table above for why the id is per-direction. --%>
-    <.reactive_expandable_table
+    <.alternera_expandable_table
       layout={@table_layout}
       widths_event={@column_widths_event}
       id="connections-stream-outbound"
@@ -271,7 +271,7 @@ defmodule AlterneraProxyWeb.Components.ConnectionComponents do
           actions={@actions}
         />
       </:expanded>
-    </.reactive_expandable_table>
+    </.alternera_expandable_table>
     """
   end
 

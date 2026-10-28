@@ -1,7 +1,7 @@
-defmodule AlterneraProxyWeb.Components.ReactiveExpandableTreeLevel do
+defmodule AlterneraProxyWeb.Components.AlterneraExpandableTreeLevel do
   @moduledoc """
   The children of one expanded group in a
-  `AlterneraProxyWeb.Components.ReactiveExpandableTree`.
+  `AlterneraProxyWeb.Components.AlterneraExpandableTree`.
 
   A LiveComponent for its change tracking, not for state: it holds none, and
   its nodes' clicks carry the tree's own `phx-target` (none for a LiveView
@@ -16,14 +16,14 @@ defmodule AlterneraProxyWeb.Components.ReactiveExpandableTreeLevel do
 
   use AlterneraProxyWeb, :live_component
 
-  import AlterneraProxyWeb.Components.ReactiveExpandableTree,
-    only: [reactive_expandable_tree: 1]
+  import AlterneraProxyWeb.Components.AlterneraExpandableTree,
+    only: [alternera_expandable_tree: 1]
 
   @impl true
   def render(assigns) do
     ~H"""
     <div class={@class}>
-      <.reactive_expandable_tree
+      <.alternera_expandable_tree
         entries={@entries}
         renderer={@renderer}
         ctx={@ctx}

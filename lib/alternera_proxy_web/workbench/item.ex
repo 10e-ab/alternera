@@ -146,7 +146,7 @@ defmodule AlterneraProxyWeb.Workbench.Item do
   @doc """
   Whether the item draws a heading of its own (an editor's sticky heading):
   the frame then shows no title of its own and floats its controls over the
-  item's top-right corner (`reactive_modal`'s `float_header`), instead of a
+  item's top-right corner (`alternera_modal`'s `float_header`), instead of a
   heading row that repeats the tab's label above the item's.
   """
   @callback own_heading?() :: boolean()

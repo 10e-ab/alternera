@@ -1,11 +1,11 @@
-defmodule AlterneraProxyWeb.ReactiveCoreComponents do
+defmodule AlterneraProxyWeb.AlterneraCoreComponents do
   @moduledoc """
-  Custom reactive UI components for AlterneraProxy.
+  Custom UI components for AlterneraProxy.
 
   These components provide consistent, reusable UI patterns across the application
   including modals, forms, tables, badges, and pagination.
 
-  All components follow the `reactive_*` naming convention and are designed to work
+  All components follow the `alternera_*` naming convention and are designed to work
   together with Tailwind CSS and dark mode support.
   """
   use Phoenix.Component
@@ -36,7 +36,7 @@ defmodule AlterneraProxyWeb.ReactiveCoreComponents do
 
   ## Examples
 
-      <.reactive_modal :if={@show_modal} id="add-user" title="Add User" on_cancel="hide_modal">
+      <.alternera_modal :if={@show_modal} id="add-user" title="Add User" on_cancel="hide_modal">
         <:body>
           <.form for={@form} id="add-user-form" phx-submit="save">
             <.input field={@form[:email]} type="email" label="Email" />
@@ -46,7 +46,7 @@ defmodule AlterneraProxyWeb.ReactiveCoreComponents do
           <button type="submit" form="add-user-form" class="btn btn-primary">Save</button>
           <button type="button" phx-click="hide_modal" class="btn">Cancel</button>
         </:actions>
-      </.reactive_modal>
+      </.alternera_modal>
   """
   attr :id, :string, required: true, doc: "unique identifier for the modal"
   attr :title, :string, required: true, doc: "modal title text"
@@ -157,7 +157,7 @@ defmodule AlterneraProxyWeb.ReactiveCoreComponents do
       "modal action buttons, floating in the bottom-right corner over the scrolling body. " <>
         "A submit button for a form in :body names it with form=\"<form id>\""
 
-  def reactive_modal(assigns) do
+  def alternera_modal(assigns) do
     has_title? = present?(assigns.title)
     close_row? = not is_nil(assigns.on_cancel) and assigns.close_button
 
@@ -437,7 +437,7 @@ defmodule AlterneraProxyWeb.ReactiveCoreComponents do
       aria_label
     else
       Logger.warning(
-        "reactive_modal #{inspect(id)} renders no visible title and no aria_label, " <>
+        "alternera_modal #{inspect(id)} renders no visible title and no aria_label, " <>
           "so it has no accessible name of its own; pass aria_label to name it"
       )
 
@@ -455,7 +455,7 @@ defmodule AlterneraProxyWeb.ReactiveCoreComponents do
 
   ## Examples
 
-      <.reactive_inline_form
+      <.alternera_inline_form
         id="edit-name-form"
         for={@form}
         phx-submit="save"
@@ -467,7 +467,7 @@ defmodule AlterneraProxyWeb.ReactiveCoreComponents do
         <:actions>
           <button type="submit">Save</button>
         </:actions>
-      </.reactive_inline_form>
+      </.alternera_inline_form>
   """
   attr :id, :string, required: true, doc: "unique identifier for the form"
   attr :for, :any, default: nil, doc: "the form data structure"
@@ -490,7 +490,7 @@ defmodule AlterneraProxyWeb.ReactiveCoreComponents do
   #
   # phx-target: `<.form>` merged `@rest` last, so a target given there wins
   # over `on_cancel_target`; `rest_target/2` keeps that.
-  def reactive_inline_form(assigns) do
+  def alternera_inline_form(assigns) do
     ~H"""
     <form
       id={@id}
@@ -515,11 +515,11 @@ defmodule AlterneraProxyWeb.ReactiveCoreComponents do
 
   ## Examples
 
-      <.reactive_tabs active={@active_tab} on_change="switch_tab">
+      <.alternera_tabs active={@active_tab} on_change="switch_tab">
         <:tab id="user" label="Personal Settings" />
         <:tab id="security" label="Security" />
         <:tab id="api" label="API & Integration" />
-      </.reactive_tabs>
+      </.alternera_tabs>
 
       <%!-- Tab content --%>
       <div :if={@active_tab == "user"}>
@@ -546,12 +546,12 @@ defmodule AlterneraProxyWeb.ReactiveCoreComponents do
     attr :label, :string, required: true
   end
 
-  def reactive_tabs(assigns) do
+  def alternera_tabs(assigns) do
     # Each tab carries its own `active?` so a switch re-sends only the two tabs
     # that flip. Reading `@active` inside the loop made every tab depend on it,
     # and every tab re-sent its full class string on every switch, twice over
     # with the overflow menu. Plain maps, not the slot entries: see
-    # `reactive_simple_table/1`.
+    # `alternera_simple_table/1`.
     assigns =
       assigns
       |> assign(
@@ -651,28 +651,28 @@ defmodule AlterneraProxyWeb.ReactiveCoreComponents do
 
   ## Examples
 
-      <.reactive_simple_table id="users-table" rows={@users} empty_message="No users found">
+      <.alternera_simple_table id="users-table" rows={@users} empty_message="No users found">
         <:col :let={user} label="Name">{user.name}</:col>
         <:col :let={user} label="Email">{user.email}</:col>
         <:col :let={user} label="Actions">
           <button phx-click="edit" phx-value-id={user.id}>Edit</button>
         </:col>
-      </.reactive_simple_table>
+      </.alternera_simple_table>
 
   For datetime columns with timezone support:
 
-      <.reactive_simple_table id="users-table" rows={@users} timezone={@timezone}>
+      <.alternera_simple_table id="users-table" rows={@users} timezone={@timezone}>
         <:col :let={user} label="Name">{user.name}</:col>
         <:col :let={user} label="Created" type="datetime" field={:inserted_at} />
         <:col :let={user} label="Last Sign In" type="datetime" field={:last_signed_in_at} />
-      </.reactive_simple_table>
+      </.alternera_simple_table>
 
   ## Sorting
 
   To enable sorting, provide `sort_field`, `sort_direction`, and `sort_event` attributes.
   Mark columns as sortable with `sortable={true}` and specify the field with `field={:field_name}`.
 
-      <.reactive_simple_table
+      <.alternera_simple_table
         id="users-table"
         rows={@users}
         sort_field={@sort_field}
@@ -682,7 +682,7 @@ defmodule AlterneraProxyWeb.ReactiveCoreComponents do
         <:col :let={user} label="Name" field={:name} sortable={true}>{user.name}</:col>
         <:col :let={user} label="Email" field={:email} sortable={true}>{user.email}</:col>
         <:col :let={user} label="Actions">Actions here</:col>
-      </.reactive_simple_table>
+      </.alternera_simple_table>
   """
   attr :id, :string, required: true, doc: "unique identifier for the table"
   attr :rows, :list, required: true, doc: "list of data rows to display"
@@ -743,14 +743,14 @@ defmodule AlterneraProxyWeb.ReactiveCoreComponents do
     attr :sortable, :boolean, doc: "whether this column is sortable"
   end
 
-  def reactive_simple_table(assigns) do
+  def alternera_simple_table(assigns) do
     # Nothing in the template binds a local (`<% x = ... %>`): HEEx cannot
     # change-track a dynamic that reads one, so each used to be re-sent on
     # every render, and one inside the row loop re-sent every row whole —
     # unchanged rows included — whenever a single cell moved.
     #
     # The columns are flattened into plain maps for the same reason as in
-    # `reactive_expandable_table/1`: a `:col` slot entry carries an
+    # `alternera_expandable_table/1`: a `:col` slot entry carries an
     # `inner_block` closure, and closures built on different renders never
     # compare equal, so anything iterating the slot entries themselves is
     # re-sent in full. Header cells and each body cell's attributes read the
@@ -927,7 +927,7 @@ defmodule AlterneraProxyWeb.ReactiveCoreComponents do
               <% end %>
             </div>
             <%!-- The stream's empty state sits after the container, not in it:
-                 see the same div in `reactive_expandable_table/1`. --%>
+                 see the same div in `alternera_expandable_table/1`. --%>
             <div
               :if={@is_stream}
               id={"#{@id}-empty"}
@@ -950,7 +950,7 @@ defmodule AlterneraProxyWeb.ReactiveCoreComponents do
   defp simple_table_dom_id(_row, false), do: nil
 
   # The `:col` slot flattened into plain maps of primitives — see the comment
-  # at the top of `reactive_simple_table/1` for why.
+  # at the top of `alternera_simple_table/1` for why.
   defp simple_table_col_states(assigns) do
     %{col: cols, sort_event: sort_event, sort_field: sort_field, sort_direction: sort_direction} =
       assigns
@@ -994,7 +994,7 @@ defmodule AlterneraProxyWeb.ReactiveCoreComponents do
 
   # Convert column label to a valid CSS/HTML ID
   # `data-row-id` carries a row's OWN id, the same way
-  # `AlterneraProxyWeb.ReactiveExpandableTable` stamps it, so a test can read
+  # `AlterneraProxyWeb.AlterneraExpandableTable` stamps it, so a test can read
   # which rows a list is showing without matching on rendered text. Falls back
   # to the row's `:id` field, which most callers already have; a row with
   # neither simply omits the attribute.
@@ -1089,15 +1089,15 @@ defmodule AlterneraProxyWeb.ReactiveCoreComponents do
   `layout="grid"` (the default) puts the label above the value, in `cols`
   columns from the `sm` breakpoint up (1, 2, 3 or 4):
 
-      <.reactive_detail_list>
+      <.alternera_detail_list>
         <:item label="Request ID">{@exchange.id}</:item>
         <:item label="Method" class="font-mono">{@exchange.method}</:item>
         <:item label="URL" class="break-all">{@exchange.url}</:item>
-      </.reactive_detail_list>
+      </.alternera_detail_list>
 
-      <.reactive_detail_list cols={3} size="xs" class="p-4 rounded-md">
+      <.alternera_detail_list cols={3} size="xs" class="p-4 rounded-md">
         <:item label="Files" class="text-2xl font-semibold">{@count}</:item>
-      </.reactive_detail_list>
+      </.alternera_detail_list>
 
   At `size="xs"` the grid label is `text-xs` and the value takes its size
   from the list (`text-xs`) unless the item's `class` sets one.
@@ -1105,31 +1105,31 @@ defmodule AlterneraProxyWeb.ReactiveCoreComponents do
   `layout="rows"` puts the label left and the value right, one row per item;
   `row_class` and `title` go on the row:
 
-      <.reactive_detail_list layout="rows">
+      <.alternera_detail_list layout="rows">
         <:item label="Test Name" class="font-medium">{@test.name}</:item>
         <:item :if={@delay} label="Delay" class="text-amber-600" title="Added by a rule">
           {@delay} ms
         </:item>
-      </.reactive_detail_list>
+      </.alternera_detail_list>
 
   Rows built by a helper component go in the inner block as `<.detail_row>`s;
   they render after the `<:item>`s:
 
-      <.reactive_detail_list layout="rows" size="xs">
+      <.alternera_detail_list layout="rows" size="xs">
         <.my_stat label="P95" value={@p95} />
         <.detail_row label="Total" class="font-mono">{@total}</.detail_row>
-      </.reactive_detail_list>
+      </.alternera_detail_list>
 
   `layout="inline"` puts a fixed-width label (`label_width`) before the
   value; a `stacked` item puts its label above the value under a rule, for a
   block such as headers or a body preview:
 
-      <.reactive_detail_list layout="inline" label_width="w-24">
+      <.alternera_detail_list layout="inline" label_width="w-24">
         <:item label="Status" class="font-mono">{@status}</:item>
         <:item label="Headers" stacked>
           <pre>{@headers}</pre>
         </:item>
-      </.reactive_detail_list>
+      </.alternera_detail_list>
   """
   attr :layout, :string, default: "grid", values: ["grid", "rows", "inline"]
   attr :size, :string, default: "sm", values: ["sm", "xs"]
@@ -1151,7 +1151,7 @@ defmodule AlterneraProxyWeb.ReactiveCoreComponents do
 
   slot :inner_block, doc: "extra rows after the items, such as `<.detail_row>`s"
 
-  def reactive_detail_list(%{layout: "grid"} = assigns) do
+  def alternera_detail_list(%{layout: "grid"} = assigns) do
     ~H"""
     <dl class={[
       "grid grid-cols-1 gap-x-4 gap-y-3",
@@ -1172,7 +1172,7 @@ defmodule AlterneraProxyWeb.ReactiveCoreComponents do
     """
   end
 
-  def reactive_detail_list(%{layout: "rows"} = assigns) do
+  def alternera_detail_list(%{layout: "rows"} = assigns) do
     ~H"""
     <dl class={[
       if(@size == "xs", do: "space-y-1", else: "space-y-2"),
@@ -1194,7 +1194,7 @@ defmodule AlterneraProxyWeb.ReactiveCoreComponents do
     """
   end
 
-  def reactive_detail_list(%{layout: "inline"} = assigns) do
+  def alternera_detail_list(%{layout: "inline"} = assigns) do
     ~H"""
     <dl class={["space-y-2", detail_list_size(@size), @class]}>
       <%= for item <- @item do %>
@@ -1223,14 +1223,14 @@ defmodule AlterneraProxyWeb.ReactiveCoreComponents do
   defp detail_list_size("xs"), do: "text-xs"
 
   @doc """
-  Renders one label-left, value-right row of a `<.reactive_detail_list
+  Renders one label-left, value-right row of a `<.alternera_detail_list
   layout="rows">`. The list renders its `<:item>`s through this; a caller
   puts it in the list's inner block directly when a helper component builds
   the rows.
 
   ## Examples
 
-      <.reactive_detail_list layout="rows" size="xs">
+      <.alternera_detail_list layout="rows" size="xs">
         <.detail_row label="Avg" class="font-mono">{@avg} ms</.detail_row>
         <.detail_row
           label="Overhead"
@@ -1239,7 +1239,7 @@ defmodule AlterneraProxyWeb.ReactiveCoreComponents do
         >
           {@overhead} ms
         </.detail_row>
-      </.reactive_detail_list>
+      </.alternera_detail_list>
   """
   attr :label, :string, required: true
   attr :class, :any, default: nil, doc: "classes for the value"
@@ -1262,18 +1262,18 @@ defmodule AlterneraProxyWeb.ReactiveCoreComponents do
 
   ## Examples
 
-      <.reactive_badge color="green">Active</.reactive_badge>
-      <.reactive_badge color="red">Disabled</.reactive_badge>
-      <.reactive_badge color="blue" variant="pill">Confirmed</.reactive_badge>
-      <.reactive_badge color="purple" variant="small">Admin</.reactive_badge>
+      <.alternera_badge color="green">Active</.alternera_badge>
+      <.alternera_badge color="red">Disabled</.alternera_badge>
+      <.alternera_badge color="blue" variant="pill">Confirmed</.alternera_badge>
+      <.alternera_badge color="purple" variant="small">Admin</.alternera_badge>
 
   An `id` (or any other attribute) passes straight through, so a badge a test
   or a hook needs to address does not have to be hand-rolled back into a
   `<span>`:
 
-      <.reactive_badge id={"user-status-\#{@user.id}"} color="green" title="Signed in">
+      <.alternera_badge id={"user-status-\#{@user.id}"} color="green" title="Signed in">
         Active
-      </.reactive_badge>
+      </.alternera_badge>
   """
   attr :color, :string,
     default: "gray",
@@ -1309,7 +1309,7 @@ defmodule AlterneraProxyWeb.ReactiveCoreComponents do
 
   slot :inner_block, required: true
 
-  def reactive_badge(assigns) do
+  def alternera_badge(assigns) do
     ~H"""
     <span
       class={["ap-pill", @variant == "pill" && "ap-pill-round", "ap-pill-#{@color}", @class]}
@@ -1328,7 +1328,7 @@ defmodule AlterneraProxyWeb.ReactiveCoreComponents do
 
   ## Examples
 
-      <.reactive_input
+      <.alternera_input
         label="Email Address"
         type="email"
         name="user[email]"
@@ -1336,7 +1336,7 @@ defmodule AlterneraProxyWeb.ReactiveCoreComponents do
         required
       />
 
-      <.reactive_input
+      <.alternera_input
         label="Description"
         type="textarea"
         name="item[description]"
@@ -1345,7 +1345,7 @@ defmodule AlterneraProxyWeb.ReactiveCoreComponents do
         help="Brief description of the item"
       />
 
-      <.reactive_input
+      <.alternera_input
         label="Password"
         type="password"
         name="user[password]"
@@ -1373,7 +1373,7 @@ defmodule AlterneraProxyWeb.ReactiveCoreComponents do
   attr :class, :string, default: nil, doc: "additional CSS classes for the input"
   attr :rest, :global, include: ~w(pattern title autocomplete step)
 
-  def reactive_input(assigns) do
+  def alternera_input(assigns) do
     assigns = assign(assigns, :id, assigns.id || String.replace(assigns.name, ~r/\W/, "_"))
 
     ~H"""
@@ -1443,7 +1443,7 @@ defmodule AlterneraProxyWeb.ReactiveCoreComponents do
   ## Examples
 
       # Single event pattern (most common)
-      <.reactive_pagination
+      <.alternera_pagination
         current_page={@current_page}
         total_pages={@total_pages}
         total_count={@total_count}
@@ -1452,7 +1452,7 @@ defmodule AlterneraProxyWeb.ReactiveCoreComponents do
       />
 
       # Separate events pattern
-      <.reactive_pagination
+      <.alternera_pagination
         current_page={@current_page}
         total_pages={@total_pages}
         total_count={@total_count}
@@ -1498,7 +1498,7 @@ defmodule AlterneraProxyWeb.ReactiveCoreComponents do
     default: nil,
     doc: "Target for phx-click events (e.g., @myself for LiveComponents)"
 
-  def reactive_pagination(assigns) do
+  def alternera_pagination(assigns) do
     # Determine if we're in sentinel mode (no total_count) or legacy mode
     sentinel_mode = is_nil(assigns.total_count)
 
@@ -1577,18 +1577,18 @@ defmodule AlterneraProxyWeb.ReactiveCoreComponents do
 
   ## Examples
 
-      <.reactive_section title="Personal Preferences">
+      <.alternera_section title="Personal Preferences">
         <.form for={@form} phx-submit="save">
           ...
         </.form>
-      </.reactive_section>
+      </.alternera_section>
 
-      <.reactive_section title="Environments" description="Organize variables by environment.">
+      <.alternera_section title="Environments" description="Organize variables by environment.">
         <:action>
-          <.reactive_button phx-click="add">Add</.reactive_button>
+          <.alternera_button phx-click="add">Add</.alternera_button>
         </:action>
         ...content...
-      </.reactive_section>
+      </.alternera_section>
   """
   attr :title, :string, required: true, doc: "section title"
   attr :description, :string, default: nil, doc: "optional description below the title"
@@ -1598,7 +1598,7 @@ defmodule AlterneraProxyWeb.ReactiveCoreComponents do
   slot :inner_block, required: true, doc: "section content"
   slot :action, doc: "optional action buttons in the header"
 
-  def reactive_section(assigns) do
+  def alternera_section(assigns) do
     padding_class =
       case assigns.padding do
         "normal" -> "px-4 py-5 sm:p-6"
@@ -1647,14 +1647,14 @@ defmodule AlterneraProxyWeb.ReactiveCoreComponents do
 
   ## Examples
 
-      <.reactive_select
+      <.alternera_select
         label="Timezone"
         name="timezone"
         value={@form[:timezone]}
         options={@timezone_options}
       />
 
-      <.reactive_select
+      <.alternera_select
         label="Status"
         name="status"
         value="active"
@@ -1675,7 +1675,7 @@ defmodule AlterneraProxyWeb.ReactiveCoreComponents do
   attr :class, :string, default: nil, doc: "additional CSS classes for the select"
   attr :rest, :global
 
-  def reactive_select(assigns) do
+  def alternera_select(assigns) do
     assigns = assign(assigns, :id, assigns.id || String.replace(assigns.name, ~r/\W/, "_"))
 
     ~H"""
@@ -1720,27 +1720,27 @@ defmodule AlterneraProxyWeb.ReactiveCoreComponents do
 
   ## Examples
 
-      <.reactive_checkbox
+      <.alternera_checkbox
         label="Auto-pause on expand"
         name="auto_pause"
         checked={@form[:auto_pause]}
       />
 
-      <.reactive_checkbox
+      <.alternera_checkbox
         label="Enable notifications"
         name="notifications"
         checked={true}
         help="Receive email notifications for important events"
       />
 
-      <.reactive_checkbox
+      <.alternera_checkbox
         label="Secret value"
         name="is_secret"
         checked={@is_secret}
         help="Encrypt this value in storage"
       >
         <.icon name="hero-key" class="w-4 h-4 inline mr-1" />
-      </.reactive_checkbox>
+      </.alternera_checkbox>
   """
   attr :id, :string, default: nil
   attr :name, :string, required: true
@@ -1754,7 +1754,7 @@ defmodule AlterneraProxyWeb.ReactiveCoreComponents do
 
   slot :inner_block, doc: "optional content to prepend to label (e.g., icon)"
 
-  def reactive_checkbox(assigns) do
+  def alternera_checkbox(assigns) do
     assigns = assign(assigns, :id, assigns.id || String.replace(assigns.name, ~r/\W/, "_"))
 
     ~H"""

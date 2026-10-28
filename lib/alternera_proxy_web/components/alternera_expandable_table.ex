@@ -1,8 +1,8 @@
-defmodule AlterneraProxyWeb.Components.ReactiveExpandableTable do
+defmodule AlterneraProxyWeb.Components.AlterneraExpandableTable do
   @moduledoc """
   Renders an expandable data table with consistent styling and row expansion support.
 
-  This component extends `reactive_simple_table` with expandable rows. Clicking a row
+  This component extends `alternera_simple_table` with expandable rows. Clicking a row
   toggles an expanded details section below the main row content.
   """
   use Phoenix.Component
@@ -20,7 +20,7 @@ defmodule AlterneraProxyWeb.Components.ReactiveExpandableTable do
 
   ### Client-side expansion (default)
 
-      <.reactive_expandable_table
+      <.alternera_expandable_table
         id="sessions-table"
         rows={@streams.sessions}
         empty_message="No sessions found"
@@ -36,7 +36,7 @@ defmodule AlterneraProxyWeb.Components.ReactiveExpandableTable do
             </div>
           </div>
         </:expanded>
-      </.reactive_expandable_table>
+      </.alternera_expandable_table>
 
   ### Server-side expansion
 
@@ -54,7 +54,7 @@ defmodule AlterneraProxyWeb.Components.ReactiveExpandableTable do
       end
 
       # In your template:
-      <.reactive_expandable_table
+      <.alternera_expandable_table
         id="pipelines-table"
         rows={@streams.pipelines}
         row_id={fn pipeline -> pipeline.id end}
@@ -63,7 +63,7 @@ defmodule AlterneraProxyWeb.Components.ReactiveExpandableTable do
         expand_target={@myself}
       >
         ...
-      </.reactive_expandable_table>
+      </.alternera_expandable_table>
   """
   attr :id, :string, required: true, doc: "unique identifier for the table"
   attr :rows, :list, required: true, doc: "list of data rows to display"
@@ -158,7 +158,7 @@ defmodule AlterneraProxyWeb.Components.ReactiveExpandableTable do
 
   slot :expanded, required: true, doc: "content to show when row is expanded"
 
-  def reactive_expandable_table(assigns) do
+  def alternera_expandable_table(assigns) do
     # Derived values are computed HERE, not as `<% x = ... %>` inside the
     # template. HEEx cannot change-track a dynamic that reads a template-local
     # variable, so every one of them was re-sent on every render — including

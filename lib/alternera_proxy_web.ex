@@ -127,18 +127,18 @@ defmodule AlterneraProxyWeb do
 
       # This project's own component set, which the generated bundle used to
       # pull in on its way past.
-      import AlterneraProxyWeb.ReactiveCoreComponents
+      import AlterneraProxyWeb.AlterneraCoreComponents
       # Variable input with autocomplete
       # Reusable custom components
-      import AlterneraProxyWeb.ReactiveStatCard
-      import AlterneraProxyWeb.ReactiveButton
+      import AlterneraProxyWeb.AlterneraStatCard
+      import AlterneraProxyWeb.AlterneraButton
       import AlterneraProxyWeb.StatisticsPanel
-      import AlterneraProxyWeb.Components.ReactiveExpandableTable
-      import AlterneraProxyWeb.Filters.ReactiveFilterTextInput
-      import AlterneraProxyWeb.Filters.ReactiveFilterSelect
+      import AlterneraProxyWeb.Components.AlterneraExpandableTable
+      import AlterneraProxyWeb.Filters.AlterneraFilterTextInput
+      import AlterneraProxyWeb.Filters.AlterneraFilterSelect
       import AlterneraProxyWeb.Filters.RangeSelect
-      import AlterneraProxyWeb.Filters.ReactiveFilterActionBar
-      import AlterneraProxyWeb.Filters.ReactiveFilterPanel
+      import AlterneraProxyWeb.Filters.AlterneraFilterActionBar
+      import AlterneraProxyWeb.Filters.AlterneraFilterPanel
       # Contextual help links into the user guide (/docs)
       import AlterneraProxyWeb.Components.HelpLink, only: [help_link: 1]
       # Formatting helpers

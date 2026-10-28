@@ -3,7 +3,7 @@
     <.help_link topic={:admin_users} />
   </div>
   <%!-- Search Box --%>
-  <.reactive_filter_panel
+  <.alternera_filter_panel
     id="users-filter-form"
     collapsed={@filters_collapsed}
     active_filter_count={if @user_search != "", do: 1, else: 0}
@@ -17,7 +17,7 @@
     target={@myself}
     grid_class="grid-cols-1"
   >
-    <.reactive_filter_text_input
+    <.alternera_filter_text_input
       label="Search Users"
       name="user_search"
       value={@user_search}
@@ -28,7 +28,7 @@
     />
 
     <:action>
-      <.reactive_button
+      <.alternera_button
         :if={AlterneraProxy.Licensing.feature_enabled?(:multi_user)}
         type="button"
         variant="primary"
@@ -40,13 +40,13 @@
         <span class="hidden sm:inline ml-1">
           New User
         </span>
-      </.reactive_button>
+      </.alternera_button>
     </:action>
-  </.reactive_filter_panel>
+  </.alternera_filter_panel>
 
   <%!-- Users Table --%>
   <div data-palette-section="Users">
-    <.reactive_simple_table
+    <.alternera_simple_table
       id="admin-users-table"
       rows={@streams.users}
       empty_message={if @list_loading, do: "Loading users...", else: "No users found"}
@@ -74,13 +74,13 @@
       </:col>
       <:col :let={user} label="Status" class="w-36">
         <div class="flex items-center gap-2 flex-wrap">
-          <.reactive_badge color={if user.disabled, do: "red", else: "green"}>
+          <.alternera_badge color={if user.disabled, do: "red", else: "green"}>
             {if user.disabled, do: "Disabled", else: "Active"}
-          </.reactive_badge>
+          </.alternera_badge>
           <%= if user.is_super_admin do %>
-            <.reactive_badge color="purple">
+            <.alternera_badge color="purple">
               Super Admin
-            </.reactive_badge>
+            </.alternera_badge>
           <% end %>
         </div>
       </:col>
@@ -90,9 +90,9 @@
         label="Email Confirmed"
         class="hidden md:block w-40"
       >
-        <.reactive_badge color={if user.confirmed_at, do: "blue", else: "yellow"}>
+        <.alternera_badge color={if user.confirmed_at, do: "blue", else: "yellow"}>
           {if user.confirmed_at, do: "Confirmed", else: "Pending"}
-        </.reactive_badge>
+        </.alternera_badge>
       </:col>
       <:col :let={user} label="Tenants" class="hidden lg:block w-28">
         {length(user.tenant_memberships || [])}
@@ -111,10 +111,10 @@
         sortable={true}
         class="hidden xl:block w-44"
       />
-    </.reactive_simple_table>
+    </.alternera_simple_table>
   </div>
 
-  <.reactive_pagination
+  <.alternera_pagination
     current_page={@current_page}
     total_pages={@total_pages}
     total_count={@total_count}
@@ -124,7 +124,7 @@
   />
 
   <%!-- Create User Modal --%>
-  <.reactive_modal
+  <.alternera_modal
     :if={@show_add_user_modal}
     id="create-user-modal"
     title="New User"
@@ -133,7 +133,7 @@
   >
     <:body>
       <form id="create-user-form" phx-submit="create_user" phx-target={@myself} class="space-y-4">
-        <.reactive_input
+        <.alternera_input
           label="Email Address"
           type="email"
           name="user[email]"
@@ -142,7 +142,7 @@
           required
         />
 
-        <.reactive_input
+        <.alternera_input
           label="Name (Optional)"
           type="text"
           name="user[name]"
@@ -150,7 +150,7 @@
           placeholder="Enter full name"
         />
 
-        <.reactive_input
+        <.alternera_input
           label="Password"
           type="password"
           name="user[password]"
@@ -160,7 +160,7 @@
           required
         />
 
-        <.reactive_input
+        <.alternera_input
           label="Confirm Password"
           type="password"
           name="user[password_confirmation]"
@@ -174,17 +174,17 @@
       </form>
     </:body>
     <:actions>
-      <.reactive_button type="submit" variant="primary" form="create-user-form">
+      <.alternera_button type="submit" variant="primary" form="create-user-form">
         Create User
-      </.reactive_button>
-      <.reactive_button
+      </.alternera_button>
+      <.alternera_button
         type="button"
         variant="secondary"
         phx-click="hide_create_user_modal"
         phx-target={@myself}
       >
         Cancel
-      </.reactive_button>
+      </.alternera_button>
     </:actions>
-  </.reactive_modal>
+  </.alternera_modal>
 </div>

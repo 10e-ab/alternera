@@ -1,5 +1,5 @@
 // ModalStack: the strip of titles above a stacked modal's heading
-// (`reactive_modal` with a `stack_key`), and the bookkeeping behind it.
+// (`alternera_modal` with a `stack_key`), and the bookkeeping behind it.
 //
 // When a modal opens another modal, the new one goes on a per-tab stack. Each
 // modal stays its own page and URL; only the top one is live. The strip lists

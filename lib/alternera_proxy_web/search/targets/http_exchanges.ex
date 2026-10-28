@@ -13,7 +13,7 @@ defmodule AlterneraProxyWeb.Search.Targets.HttpExchanges do
 
   import AlterneraProxyWeb.Components.Badge, only: [badge: 1]
   import AlterneraProxyWeb.Components.HttpExchangeComponents
-  import AlterneraProxyWeb.Filters.ReactiveFilterCheckboxGroup
+  import AlterneraProxyWeb.Filters.AlterneraFilterCheckboxGroup
 
   alias AlterneraProxy.Proxy.HttpExchange
   alias AlterneraProxy.ReverseProxy.SiteCache
@@ -540,92 +540,92 @@ defmodule AlterneraProxyWeb.Search.Targets.HttpExchanges do
   @impl true
   def simple_fields(assigns) do
     ~H"""
-    <.reactive_filter_checkbox_group
+    <.alternera_filter_checkbox_group
       label="Methods"
       name="filters[methods][]"
       options={["GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS", "HEAD", "CONNECT"]}
       selected={@filters["methods"] || []}
     />
-    <.reactive_filter_text_input
+    <.alternera_filter_text_input
       label="URL"
       name="filters[url]"
       value={@filters["url"] || ""}
       placeholder="google|microsoft"
     />
-    <.reactive_filter_text_input
+    <.alternera_filter_text_input
       label="Body"
       name="filters[body]"
       value={@filters["body"] || ""}
       placeholder="error|success"
     />
-    <.reactive_filter_text_input
+    <.alternera_filter_text_input
       label="Headers"
       name="filters[headers]"
       value={@filters["headers"] || ""}
       placeholder="json|xml"
     />
-    <.reactive_filter_text_input
+    <.alternera_filter_text_input
       label="Query Params"
       name="filters[query_params]"
       value={@filters["query_params"] || ""}
       placeholder="user_id|api_key"
     />
-    <.reactive_filter_text_input
+    <.alternera_filter_text_input
       label="Status"
       name="filters[status]"
       value={@filters["status"] || ""}
       placeholder="200|404|5xx"
     />
-    <.reactive_filter_select
+    <.alternera_filter_select
       label="Protocol (Server)"
       name="filters[protocol]"
       value={@filters["protocol"] || ""}
       options={[{"All", ""}, {"HTTP/1.x", "http1"}, {"HTTP/2", "http2"}, {"Unknown", "none"}]}
       id="protocol-filter"
     />
-    <.reactive_filter_select
+    <.alternera_filter_select
       label="Client Protocol"
       name="filters[client_protocol]"
       value={@filters["client_protocol"] || ""}
       options={[{"All", ""}, {"HTTP/1.x", "http1"}, {"HTTP/2", "http2"}, {"Unknown", "none"}]}
       id="client-protocol-filter"
     />
-    <.reactive_filter_text_input
+    <.alternera_filter_text_input
       label="Min Time (ms)"
       name="filters[response_time_min]"
       value={@filters["response_time_min"] || ""}
       placeholder="0"
       type="number"
     />
-    <.reactive_filter_text_input
+    <.alternera_filter_text_input
       label="Max Time (ms)"
       name="filters[response_time_max]"
       value={@filters["response_time_max"] || ""}
       placeholder="10000"
       type="number"
     />
-    <.reactive_filter_text_input
+    <.alternera_filter_text_input
       label="Req Size"
       name="filters[request_body_size]"
       value={@filters["request_body_size"] || ""}
       placeholder=">100&<1MB"
       error={Map.get(@filter_errors, :request_body_size)}
     />
-    <.reactive_filter_text_input
+    <.alternera_filter_text_input
       label="Resp Size"
       name="filters[response_body_size]"
       value={@filters["response_body_size"] || ""}
       placeholder=">100&<1MB"
       error={Map.get(@filter_errors, :response_body_size)}
     />
-    <.reactive_filter_text_input
+    <.alternera_filter_text_input
       label="Exchange ID"
       name="filters[id]"
       value={@filters["id"] || ""}
       placeholder="UUID..."
       error={Map.get(@filter_errors, :id)}
     />
-    <.reactive_filter_text_input
+    <.alternera_filter_text_input
       label="Connection ID"
       name="filters[connection_id]"
       value={@filters["connection_id"] || ""}

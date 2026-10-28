@@ -1,11 +1,11 @@
-defmodule AlterneraProxyWeb.Filters.ReactiveFilterTextInput do
+defmodule AlterneraProxyWeb.Filters.AlterneraFilterTextInput do
   @moduledoc """
   Reusable text input component for filters.
 
   ## Examples
 
       # Basic filter input
-      <.reactive_filter_text_input
+      <.alternera_filter_text_input
         label="URL"
         name="filters[url]"
         value={@filters["url"]}
@@ -13,7 +13,7 @@ defmodule AlterneraProxyWeb.Filters.ReactiveFilterTextInput do
       />
 
       # With default empty string
-      <.reactive_filter_text_input
+      <.alternera_filter_text_input
         label="Body"
         name="filters[body]"
         value={@filters["body"] || ""}
@@ -21,7 +21,7 @@ defmodule AlterneraProxyWeb.Filters.ReactiveFilterTextInput do
       />
 
       # Custom styling
-      <.reactive_filter_text_input
+      <.alternera_filter_text_input
         label="Query"
         name="filters[query]"
         value={@filters["query"]}
@@ -55,7 +55,7 @@ defmodule AlterneraProxyWeb.Filters.ReactiveFilterTextInput do
 
   attr :rest, :global, doc: "Additional HTML attributes"
 
-  def reactive_filter_text_input(assigns) do
+  def alternera_filter_text_input(assigns) do
     # No derived assigns: see `AlterneraProxyWeb.Filters.FilterField`.
     ~H"""
     <div class={@class}>

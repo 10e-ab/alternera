@@ -1,11 +1,11 @@
-defmodule AlterneraProxyWeb.Filters.ReactiveFilterCheckboxGroup do
+defmodule AlterneraProxyWeb.Filters.AlterneraFilterCheckboxGroup do
   @moduledoc """
   Reusable checkbox group component for filters.
 
   ## Examples
 
       # HTTP methods checkbox group
-      <.reactive_filter_checkbox_group
+      <.alternera_filter_checkbox_group
         label="Methods"
         name="filters[methods][]"
         options={["GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS", "HEAD", "CONNECT"]}
@@ -13,7 +13,7 @@ defmodule AlterneraProxyWeb.Filters.ReactiveFilterCheckboxGroup do
       />
 
       # Custom options with labels
-      <.reactive_filter_checkbox_group
+      <.alternera_filter_checkbox_group
         label="Categories"
         name="filters[categories][]"
         options={[
@@ -25,7 +25,7 @@ defmodule AlterneraProxyWeb.Filters.ReactiveFilterCheckboxGroup do
       />
 
       # With custom height
-      <.reactive_filter_checkbox_group
+      <.alternera_filter_checkbox_group
         label="Tags"
         name="filters[tags][]"
         options={@tag_list}
@@ -55,9 +55,9 @@ defmodule AlterneraProxyWeb.Filters.ReactiveFilterCheckboxGroup do
 
   attr :rest, :global, doc: "Additional HTML attributes"
 
-  def reactive_filter_checkbox_group(assigns) do
+  def alternera_filter_checkbox_group(assigns) do
     # No derived assigns, and each box carries its own `checked?`: see
-    # `ReactiveFilterSelect.reactive_filter_select/1`.
+    # `AlterneraFilterSelect.alternera_filter_select/1`.
     ~H"""
     <div class={["row-span-2", @class]}>
       <label

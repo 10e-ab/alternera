@@ -374,7 +374,7 @@ defmodule AlterneraProxyWeb.Live.Shared.MaskingReveal do
     do: push_event(socket, "peek_value", Map.put(display, :ref, ref))
 
   # The DOM ids the components give these elements
-  # (ReactiveDetailsView.body_display/1, WebSocketMessageComponents,
+  # (AlterneraDetailsView.body_display/1, WebSocketMessageComponents,
   # WebSocketSessionComponents).
   defp body_dom_id(%{kind: "wsm", record_id: id}), do: "ws-payload-#{id}"
   defp body_dom_id(%{field: "request_body", record_id: id}), do: "body-probe-#{id}"

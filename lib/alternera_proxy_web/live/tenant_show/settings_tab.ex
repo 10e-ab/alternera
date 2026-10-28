@@ -21,7 +21,7 @@ defmodule AlterneraProxyWeb.TenantShow.SettingsTab do
 
   use AlterneraProxyWeb, :live_component
 
-  import AlterneraProxyWeb.ReactiveActionLink
+  import AlterneraProxyWeb.AlterneraActionLink
   require Logger
 
   alias AlterneraProxy.Accounts.EffectiveRole

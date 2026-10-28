@@ -1,4 +1,4 @@
-defmodule AlterneraProxyWeb.ReactiveActionLink do
+defmodule AlterneraProxyWeb.AlterneraActionLink do
   @moduledoc """
   Reusable action link/button component for inline actions in tables and lists.
 
@@ -7,40 +7,40 @@ defmodule AlterneraProxyWeb.ReactiveActionLink do
   ## Examples
 
       # View action (navigate)
-      <.reactive_action_link
+      <.alternera_action_link
         variant="view"
         navigate="/users/123"
       >
         View
-      </.reactive_action_link>
+      </.alternera_action_link>
 
       # Edit action (click event)
-      <.reactive_action_link
+      <.alternera_action_link
         variant="edit"
         phx-click="edit_user"
         phx-value-id="123"
       >
         Edit
-      </.reactive_action_link>
+      </.alternera_action_link>
 
       # Delete action with confirmation
-      <.reactive_action_link
+      <.alternera_action_link
         variant="delete"
         phx-click="delete_user"
         phx-value-id="123"
         data-confirm="Are you sure?"
       >
         Delete
-      </.reactive_action_link>
+      </.alternera_action_link>
 
       # Custom variant
-      <.reactive_action_link
+      <.alternera_action_link
         variant="custom"
         color="purple"
         phx-click="approve"
       >
         Approve
-      </.reactive_action_link>
+      </.alternera_action_link>
   """
   use Phoenix.Component
 
@@ -59,7 +59,7 @@ defmodule AlterneraProxyWeb.ReactiveActionLink do
   attr :rest, :global, doc: "Additional HTML attributes (phx-click, etc.)"
   slot :inner_block, required: true, doc: "Link text content"
 
-  def reactive_action_link(assigns) do
+  def alternera_action_link(assigns) do
     # Determine color based on variant if not explicitly set
     color =
       assigns.color ||

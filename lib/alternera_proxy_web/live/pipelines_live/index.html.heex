@@ -111,7 +111,7 @@
         data-palette-section="Navigation"
         class="bg-white dark:bg-gray-800 shadow-sm rounded-lg mb-6 px-6"
       >
-        <.reactive_tabs
+        <.alternera_tabs
           id="pipelines-tabs"
           active={@active_tab}
           on_change="select_pipelines_tab"
@@ -120,7 +120,7 @@
           <:tab id="pipelines" label="Pipelines" />
           <:tab id="executions" label="Executions" />
           <:tab id="stores" label="Stores" />
-        </.reactive_tabs>
+        </.alternera_tabs>
       </div>
 
       <div :if={@active_tab == "pipelines"}>
@@ -151,7 +151,7 @@
 
         <.compilation_progress :if={@compiling} />
 
-        <.reactive_filter_panel
+        <.alternera_filter_panel
           id="pipelines-filter-form"
           collapsed={@filters_collapsed}
           active_filter_count={@active_filter_count}
@@ -163,26 +163,26 @@
           clear_event="clear_filters"
           filter_event="update_filters"
         >
-          <.reactive_filter_text_input
+          <.alternera_filter_text_input
             label="Name/Description"
             name="filters[name]"
             value={@filters["name"] || ""}
             placeholder="Search by name/description..."
           />
-          <.reactive_filter_text_input
+          <.alternera_filter_text_input
             label="Pattern"
             name="filters[pattern]"
             value={@filters["pattern"] || ""}
             placeholder="Search by pattern..."
           />
-          <.reactive_filter_select
+          <.alternera_filter_select
             label="Status"
             name="filters[enabled]"
             value={@filters["enabled"]}
             default="all"
             options={[{"All", "all"}, {"Enabled", "enabled"}, {"Disabled", "disabled"}]}
           />
-          <.reactive_filter_select
+          <.alternera_filter_select
             label="Pivot"
             name="filters[pivot]"
             value={@filters["pivot"]}
@@ -214,7 +214,7 @@
               <span class="hidden sm:inline">New Pipeline</span>
             </a>
           </:action>
-        </.reactive_filter_panel>
+        </.alternera_filter_panel>
 
         <%!-- View Mode Toggle & Organize By --%>
         <div class="flex flex-wrap items-center justify-between gap-y-2 mb-3">
@@ -323,7 +323,7 @@
                   Loading pipelines...
                 </div>
               <% @labels_tree == [] -> %>
-                <.reactive_empty_state
+                <.alternera_empty_state
                   variant="card"
                   icon="hero-tag"
                   message="No labeled pipelines"
@@ -345,7 +345,7 @@
 
           <%!-- Pipelines Table --%>
           <div :if={@view_mode == :table} data-palette-section="Pipelines">
-            <.reactive_expandable_table
+            <.alternera_expandable_table
               id="pipelines-table"
               rows={@streams.pipelines}
               row_id={fn pipeline -> pipeline.id end}
@@ -662,11 +662,11 @@
                   current_user={@current_user}
                 />
               </:expanded>
-            </.reactive_expandable_table>
+            </.alternera_expandable_table>
           </div>
         </div>
 
-        <.reactive_pagination
+        <.alternera_pagination
           :if={@view_mode == :table and @displayed_count > 0}
           current_page={@current_page}
           total_pages={@total_pages}
@@ -679,7 +679,7 @@
 
         <%!-- No visible title: the editor's own heading names it, with the
               help link and History beside it; aria_label names the dialog. --%>
-        <.reactive_modal
+        <.alternera_modal
           id="pipeline-editor-modal"
           show={@show_editor}
           title=""
@@ -735,9 +735,9 @@
               modal_stack
             />
           </:actions>
-        </.reactive_modal>
+        </.alternera_modal>
 
-        <.reactive_modal
+        <.alternera_modal
           id="pipeline-test-modal"
           show={@show_test}
           title={"Match tester: #{@selected_pipeline && @selected_pipeline.name}"}
@@ -775,7 +775,7 @@
               <.icon name="hero-x-mark" class="w-4 h-4" /> Cancel
             </button>
           </:actions>
-        </.reactive_modal>
+        </.alternera_modal>
       </div>
 
       <%!-- Executions Tab --%>

@@ -3,7 +3,7 @@
     <.help_link topic={:tests_executions} />
   </div>
   <%!-- Filter Panel (collapsible) --%>
-  <.reactive_filter_panel
+  <.alternera_filter_panel
     id="executions-filter-form"
     collapsed={@filters_collapsed}
     active_filter_count={@active_filter_count}
@@ -87,7 +87,7 @@
     </:collapsed_extra>
     <%!-- Test Name Filter --%>
     <div>
-      <.reactive_filter_text_input
+      <.alternera_filter_text_input
         label="Test Name"
         name="test_name"
         value={@filters["test_name"] || ""}
@@ -98,7 +98,7 @@
 
     <%!-- Result Filter --%>
     <div>
-      <.reactive_filter_select
+      <.alternera_filter_select
         label="Result"
         name="result"
         value={@filters["result"] || "all"}
@@ -118,7 +118,7 @@
       <%!-- The options are an expression over @probes_enabled, not a template
            local: a local is never change-tracked, so the whole select was
            re-sent on every render of the form. --%>
-      <.reactive_filter_select
+      <.alternera_filter_select
         label="Type"
         name="type"
         value={@filters["type"] || "all"}
@@ -144,7 +144,7 @@
     </div>
 
     <%!-- Custom Date Range Inputs --%>
-    <.reactive_filter_text_input
+    <.alternera_filter_text_input
       :if={@time_range == :custom}
       label="From Date"
       name="date_from"
@@ -154,7 +154,7 @@
       phx-target={@myself}
       error={Map.get(@filter_errors, :date_from)}
     />
-    <.reactive_filter_text_input
+    <.alternera_filter_text_input
       :if={@time_range == :custom}
       label="To Date"
       name="date_to"
@@ -164,11 +164,11 @@
       phx-target={@myself}
       error={Map.get(@filter_errors, :date_to)}
     />
-  </.reactive_filter_panel>
+  </.alternera_filter_panel>
 
   <%!-- Executions Table --%>
   <div data-palette-section="Executions">
-    <.reactive_expandable_table
+    <.alternera_expandable_table
       id="test-executions-table"
       rows={@streams.executions}
       row_id={fn execution -> execution.id end}
@@ -260,7 +260,7 @@
               <h3 class="text-sm font-semibold text-gray-700 dark:text-gray-300 mb-3">
                 Test Information
               </h3>
-              <.reactive_detail_list layout="rows">
+              <.alternera_detail_list layout="rows">
                 <:item label="Test Name:" class="font-medium">
                   {execution_test_name(execution)}
                 </:item>
@@ -270,12 +270,12 @@
                 <:item :if={execution.triggered_by} label="Triggered By:">
                   {execution.triggered_by}
                 </:item>
-              </.reactive_detail_list>
+              </.alternera_detail_list>
             </div>
 
             <div class="bg-gray-50 dark:bg-gray-700/50 rounded-lg p-4">
               <h3 class="text-sm font-semibold text-gray-700 dark:text-gray-300 mb-3">Timing</h3>
-              <.reactive_detail_list layout="rows">
+              <.alternera_detail_list layout="rows">
                 <:item label="Executed At:">
                   {format_timestamp(execution.inserted_at, @timezone)}
                 </:item>
@@ -308,7 +308,7 @@
                 <:item :if={execution.response_time_us} label="Response Time:">
                   {format_duration(execution.response_time_us)}
                 </:item>
-              </.reactive_detail_list>
+              </.alternera_detail_list>
             </div>
           </div>
 
@@ -331,7 +331,7 @@
           <%= if map_size(req) > 0 do %>
             <div class="bg-gray-50 dark:bg-gray-700/50 rounded-lg p-4">
               <h3 class="text-sm font-semibold text-gray-700 dark:text-gray-300 mb-3">Request</h3>
-              <.reactive_detail_list layout="inline" label_width="w-20">
+              <.alternera_detail_list layout="inline" label_width="w-20">
                 <:item :if={req["method"] || req[:method]} label="Method:" class="font-mono">
                   {req["method"] || req[:method]}
                 </:item>
@@ -368,7 +368,7 @@
                     phx-no-format
                   >{req["body_preview"] || req[:body_preview]}</div>
                 </:item>
-              </.reactive_detail_list>
+              </.alternera_detail_list>
             </div>
           <% end %>
 
@@ -380,7 +380,7 @@
               <h3 class="text-sm font-semibold text-gray-700 dark:text-gray-300 mb-3">
                 Response
               </h3>
-              <.reactive_detail_list layout="inline" label_width="w-24">
+              <.alternera_detail_list layout="inline" label_width="w-24">
                 <:item
                   :if={resp["status_code"] || resp[:status_code]}
                   label="Status Code:"
@@ -421,7 +421,7 @@
                     phx-no-format
                   >{resp["body_preview"] || resp[:body_preview] || resp["body"] || resp[:body]}</div>
                 </:item>
-              </.reactive_detail_list>
+              </.alternera_detail_list>
             </div>
           <% end %>
 
@@ -662,7 +662,7 @@
           </div>
         </div>
       </:expanded>
-    </.reactive_expandable_table>
+    </.alternera_expandable_table>
   </div>
 
   <%!-- New Executions Notification --%>
@@ -683,7 +683,7 @@
         </p>
       </div>
     </div>
-    <.reactive_button
+    <.alternera_button
       variant="outline"
       size="sm"
       phx-click="go_to_page"
@@ -691,7 +691,7 @@
       phx-value-page="1"
     >
       Go to Page 1
-    </.reactive_button>
+    </.alternera_button>
   </div>
 
   <%!-- Pagination --%>

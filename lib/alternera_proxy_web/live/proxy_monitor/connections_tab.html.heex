@@ -12,7 +12,7 @@
     grid_cols="4"
   >
     <:stat>
-      <.reactive_stat_card
+      <.alternera_stat_card
         id="conn-stat-active"
         label="Active"
         value={@conn_stats.active}
@@ -28,19 +28,19 @@
       />
     </:stat>
     <:stat>
-      <.reactive_stat_card id="conn-stat-requests" label="Requests" unit="total requests">
+      <.alternera_stat_card id="conn-stat-requests" label="Requests" unit="total requests">
         {format_number(@conn_stats.total_requests)}
-      </.reactive_stat_card>
+      </.alternera_stat_card>
     </:stat>
     <:stat>
-      <.reactive_stat_card id="conn-stat-data" label="Data Transferred" unit="sent + received">
+      <.alternera_stat_card id="conn-stat-data" label="Data Transferred" unit="sent + received">
         {FormatHelpers.format_bytes(@conn_stats.total_bytes)}
-      </.reactive_stat_card>
+      </.alternera_stat_card>
     </:stat>
     <:stat>
-      <.reactive_stat_card id="conn-stat-handshake" label="Avg Handshake" unit="TLS negotiation">
+      <.alternera_stat_card id="conn-stat-handshake" label="Avg Handshake" unit="TLS negotiation">
         {format_handshake(@conn_stats.avg_handshake_us)}
-      </.reactive_stat_card>
+      </.alternera_stat_card>
     </:stat>
   </.statistics_panel>
 
@@ -214,14 +214,14 @@
                 on one row on wide screens; custom-range From/To wrap below. --%>
           <div class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-7 gap-4 items-end">
             <%!-- Host Filter --%>
-            <.reactive_filter_text_input
+            <.alternera_filter_text_input
               label={if(@subtab == "inbound", do: "Target Host", else: "Host")}
               name="conn_filters[host]"
               value={@conn_filters["host"] || ""}
               placeholder="google|api"
             />
             <%!-- Connection ID Filter --%>
-            <.reactive_filter_text_input
+            <.alternera_filter_text_input
               label="Connection ID"
               name="conn_filters[connection_id]"
               value={@conn_filters["connection_id"] || ""}
@@ -230,7 +230,7 @@
               error={@filter_errors[:connection_id]}
             />
             <%!-- Close Reason Filter --%>
-            <.reactive_filter_text_input
+            <.alternera_filter_text_input
               label="Close Reason"
               name="conn_filters[close_reason]"
               value={@conn_filters["close_reason"] || ""}
@@ -238,7 +238,7 @@
             />
             <%!-- Type Filter (inbound) / Pool Type Filter (outbound) --%>
             <%= if @subtab == "inbound" do %>
-              <.reactive_filter_select
+              <.alternera_filter_select
                 label="Type"
                 name="conn_filters[connection_type]"
                 value={@conn_filters["connection_type"] || ""}
@@ -253,7 +253,7 @@
                 ]}
                 id="conn-type-filter"
               />
-              <.reactive_filter_select
+              <.alternera_filter_select
                 label="Proxy User"
                 name="conn_filters[proxy_user_id]"
                 value={@conn_filters["proxy_user_id"] || ""}
@@ -261,7 +261,7 @@
                 id="conn-proxy-user-filter"
               />
             <% else %>
-              <.reactive_filter_select
+              <.alternera_filter_select
                 label="Pool Type"
                 name="conn_filters[pool_type]"
                 value={@conn_filters["pool_type"] || ""}
@@ -270,7 +270,7 @@
               />
             <% end %>
             <%!-- Status Filter --%>
-            <.reactive_filter_select
+            <.alternera_filter_select
               label="Status"
               name="conn_filters[status]"
               value={@conn_filters["status"] || ""}
@@ -289,7 +289,7 @@
               phx-change="change_conn_time_range"
               phx-target={@myself}
             />
-            <.reactive_filter_text_input
+            <.alternera_filter_text_input
               :if={@conn_time_range == :custom}
               label="From"
               name="conn_date_from"
@@ -299,7 +299,7 @@
               phx-change="change_conn_date_range"
               phx-target={@myself}
             />
-            <.reactive_filter_text_input
+            <.alternera_filter_text_input
               :if={@conn_time_range == :custom}
               label="To"
               name="conn_date_to"
@@ -311,7 +311,7 @@
             />
           </div>
 
-          <.reactive_filter_action_bar
+          <.alternera_filter_action_bar
             active_filter_count={@conn_active_filter_count}
             clear_event="clear_conn_filters"
             pending_updates={@conn_pending_updates}
@@ -338,7 +338,7 @@
                 phx-target={@myself}
               />
             </:action>
-          </.reactive_filter_action_bar>
+          </.alternera_filter_action_bar>
         </form>
       </div>
     <% end %>
@@ -392,7 +392,7 @@
           </p>
         </div>
       </div>
-      <.reactive_button
+      <.alternera_button
         variant="outline"
         size="sm"
         phx-click="conn_page_change"
@@ -400,11 +400,11 @@
         phx-value-page="1"
       >
         Go to Page 1
-      </.reactive_button>
+      </.alternera_button>
     </div>
 
     <%!-- Pagination Controls --%>
-    <.reactive_pagination
+    <.alternera_pagination
       current_page={@conn_page}
       has_next_page={@has_next_page}
       displayed_count={@conn_displayed_count}

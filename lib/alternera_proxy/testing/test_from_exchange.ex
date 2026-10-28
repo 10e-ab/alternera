@@ -331,7 +331,7 @@ defmodule AlterneraProxy.Testing.TestFromExchange do
 
     test_id_conditions = if test_id, do: [TestIdHeader.condition(test_id)], else: []
 
-    (base ++ test_id_conditions ++ reactive_header_conditions(exchange))
+    (base ++ test_id_conditions ++ alternera_header_conditions(exchange))
     |> Enum.with_index()
     |> Map.new(fn {condition, index} -> {Integer.to_string(index), condition} end)
   end
@@ -534,15 +534,15 @@ defmodule AlterneraProxy.Testing.TestFromExchange do
 
   # Only mocks and spies reach this, and both always have an id, which carries its
   # own condition — so the test-id header is skipped here rather than restated.
-  defp reactive_header_conditions(exchange) do
+  defp alternera_header_conditions(exchange) do
     (exchange.request_headers || %{})
-    |> Enum.filter(fn {key, _value} -> identifying_reactive_header?(key) end)
+    |> Enum.filter(fn {key, _value} -> identifying_alternera_header?(key) end)
     |> Enum.map(fn {key, value} ->
       %{"type" => "header", "field" => key, "operator" => "equals", "value" => value}
     end)
   end
 
-  defp identifying_reactive_header?(key) do
+  defp identifying_alternera_header?(key) do
     downcased = String.downcase(to_string(key))
 
     String.starts_with?(downcased, "alternera-proxy-") and

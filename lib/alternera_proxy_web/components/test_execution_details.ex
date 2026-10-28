@@ -24,8 +24,8 @@ defmodule AlterneraProxyWeb.Components.TestExecutionDetails do
   use Phoenix.Component
 
   import AlterneraProxyWeb.Components.Icon, only: [icon: 1]
-  import AlterneraProxyWeb.Components.ReactiveDetailsView, only: [body_display: 1]
-  import AlterneraProxyWeb.ReactiveCoreComponents, only: [reactive_detail_list: 1]
+  import AlterneraProxyWeb.Components.AlterneraDetailsView, only: [body_display: 1]
+  import AlterneraProxyWeb.AlterneraCoreComponents, only: [alternera_detail_list: 1]
 
   alias AlterneraProxy.Testing.AssertionHelpers
   alias AlterneraProxy.Testing.Review.Assertions, as: ReviewAssertions
@@ -505,7 +505,7 @@ defmodule AlterneraProxyWeb.Components.TestExecutionDetails do
             <h3 class="text-sm font-semibold text-gray-700 dark:text-gray-300 mb-3">
               Request
             </h3>
-            <.reactive_detail_list layout="inline" label_width="w-20">
+            <.alternera_detail_list layout="inline" label_width="w-20">
               <:item :if={req["method"] || req[:method]} label="Method:" class="font-mono">
                 {req["method"] || req[:method]}
               </:item>
@@ -519,7 +519,7 @@ defmodule AlterneraProxyWeb.Components.TestExecutionDetails do
               >
                 {req["path"] || req[:path]}
               </:item>
-            </.reactive_detail_list>
+            </.alternera_detail_list>
           </div>
         <% end %>
       </div>
@@ -530,7 +530,7 @@ defmodule AlterneraProxyWeb.Components.TestExecutionDetails do
           <h3 class="text-sm font-semibold text-gray-700 dark:text-gray-300 mb-3">
             Response
           </h3>
-          <.reactive_detail_list layout="inline" label_width="w-24">
+          <.alternera_detail_list layout="inline" label_width="w-24">
             <:item
               :if={resp["status_code"] || resp[:status_code]}
               label="Status Code:"
@@ -538,7 +538,7 @@ defmodule AlterneraProxyWeb.Components.TestExecutionDetails do
             >
               {resp["status_code"] || resp[:status_code]}
             </:item>
-          </.reactive_detail_list>
+          </.alternera_detail_list>
           <%!-- The shared body component, so a recorded payload gets the
                 same prettifying, masking and copy control it gets in the
                 monitor. This was a raw <pre> of the stored snapshot. --%>

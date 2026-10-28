@@ -235,7 +235,7 @@
                     timezone={@timezone}
                     phx-change="time_range_changed"
                   />
-                  <.reactive_filter_text_input
+                  <.alternera_filter_text_input
                     :if={@filters["time_range"] == "custom"}
                     label="From Date"
                     name="filters[date_from]"
@@ -243,7 +243,7 @@
                     type="datetime-local"
                     error={Map.get(@filter_errors, :date_from)}
                   />
-                  <.reactive_filter_text_input
+                  <.alternera_filter_text_input
                     :if={@filters["time_range"] == "custom"}
                     label="To Date"
                     name="filters[date_to]"
@@ -324,7 +324,7 @@
   </div>
 
   <%!-- Save Search Dialog --%>
-  <.reactive_modal
+  <.alternera_modal
     id="save-search-modal"
     show={@show_save_dialog}
     title={if @current_saved_search, do: "Update Search", else: "Save Search"}
@@ -425,10 +425,10 @@
         {if @current_saved_search, do: "Update", else: "Save"}
       </button>
     </:actions>
-  </.reactive_modal>
+  </.alternera_modal>
 
   <%!-- Load Search Dialog --%>
-  <.reactive_modal
+  <.alternera_modal
     id="load-search-modal"
     show={@show_load_dialog}
     title="Load Saved Search"
@@ -503,5 +503,5 @@
         Close
       </button>
     </:actions>
-  </.reactive_modal>
+  </.alternera_modal>
 </div>

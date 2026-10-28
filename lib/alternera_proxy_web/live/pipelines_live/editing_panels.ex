@@ -21,7 +21,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditingPanels do
 
   require Logger
 
-  alias AlterneraProxyWeb.Components.ReactiveDetailsView
+  alias AlterneraProxyWeb.Components.AlterneraDetailsView
   alias AlterneraProxyWeb.Components.VersionDiff
   alias AlterneraProxyWeb.PipelinesLive.ActivityText
   alias AlterneraProxyWeb.PipelinesLive.EditingPresence
@@ -117,7 +117,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditingPanels do
       id={"#{@id_prefix}-draft-changes"}
       class="mt-6 border-t border-gray-200 dark:border-gray-700 pt-4"
     >
-      <ReactiveDetailsView.details_subsection
+      <AlterneraDetailsView.details_subsection
         id={"#{@id_prefix}-draft-changes-list"}
         title="Changes in this draft"
         remember="editingDraftChanges"
@@ -141,7 +141,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditingPanels do
             id_prefix={@id_prefix}
           />
         </ol>
-      </ReactiveDetailsView.details_subsection>
+      </AlterneraDetailsView.details_subsection>
     </section>
     """
   end
@@ -367,7 +367,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditingPanels do
       class="mt-6 border-t border-gray-200 dark:border-gray-700 pt-4"
     >
       <%!-- Not "editing-activity": its toggle id is the Show all button's. --%>
-      <ReactiveDetailsView.details_subsection
+      <AlterneraDetailsView.details_subsection
         id={"#{@id_prefix}-activity-list"}
         title="Activity"
         remember="editingActivity"
@@ -416,7 +416,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditingPanels do
         >
           {if @all?, do: "Show fewer", else: "Show all"}
         </button>
-      </ReactiveDetailsView.details_subsection>
+      </AlterneraDetailsView.details_subsection>
     </section>
     """
   end

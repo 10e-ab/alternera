@@ -3,7 +3,7 @@ defmodule AlterneraProxyWeb.ProxyMonitor.FilterLabelActiveHighlightTest do
   Filter panel labels turn amber when the filter holds a value, so a user can
   see at a glance which filters are narrowing the view. The Inbound Conn ID
   fields on the WebSocket Sessions and SSL Errors tabs were hand-rolled copies
-  of `reactive_filter_text_input` with a hardcoded gray label, so they never
+  of `alternera_filter_text_input` with a hardcoded gray label, so they never
   highlighted.
   """
 

@@ -194,7 +194,7 @@ another page, sort, filter, grouping or view.
 
 *Marks.* A stream row renders its dot as a literal span from
 `@change_marks`; a tree leaf gets its mark as its own leaf state
-(`ReactiveExpandableTree.entries/5`), never through the shared `ctx`,
+(`AlterneraExpandableTree.entries/5`), never through the shared `ctx`,
 which every renderer reads. `apply_batch/3` pushes `"list:pulse"` with
 the marked ids and, in the tree, each one's group paths deepest first
 (`tree_paths/2`); the `ListChangeMarks` hook pulses each drawn
@@ -1176,7 +1176,7 @@ the page's URL after every navigation, which is how the Workbench learns
 the page's tenant (`?tenant_id=`) and clears itself on a change. The
 sign-in page drops the stored copy. A lone viewer's frame is centred; from
 the second tab, or an editor's first (`Item.pins_frame?/0`), the frame is
-pinned at the top it had then (`reactive_modal`'s `pin`): the hook writes
+pinned at the top it had then (`alternera_modal`'s `pin`): the hook writes
 that top to `--ap-modal-pin-top` on `<html>`, which no patch touches, and
 `app.css` moves the panel from it. The page-owned modal stack does the
 same with `--ap-modal-stack-top`.
@@ -1286,7 +1286,7 @@ search links one through `table_layout_id` (`ON DELETE SET NULL`), and
 
 A type takes part by returning its columns from the `table_columns/0`
 target callback: the key is the column's `data-col-id` (its label,
-slugified, in `reactive_expandable_table/1`) and `display` is the CSS
+slugified, in `alternera_expandable_table/1`) and `display` is the CSS
 display the cell has where its responsive classes show it. Every target
 returns its columns; the callback's default, `[]`, hides the **Columns**
 button for a type that does not. Each type's `results_table/1` passes the
@@ -1574,7 +1574,7 @@ the preview scroll on their own, the colocated style sets them to
 column beside it is scrolled.
 
 The preview's sections (Match, Request, Directives, Request steps,
-Response) are `ReactiveDetailsView.details_subsection/1` in its
+Response) are `AlterneraDetailsView.details_subsection/1` in its
 client-side mode with `remember`: the title's `JS.toggle` commands are
 sticky across the patches every editor change brings, and the
 `RememberCollapse` hook (`assets/js/hooks/remember_collapse.js`) stores

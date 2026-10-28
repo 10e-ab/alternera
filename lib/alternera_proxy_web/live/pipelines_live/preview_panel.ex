@@ -52,7 +52,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.PreviewPanel do
   error a try caught, `PipelineExecutionComponents.step_outcomes/1`) and each
   body as the staleness review's line diff (`DiffComponents.colorized_diff/1`
   over `ResponseDiffer.diff_bodies/3`), the full bodies behind a toggle,
-  formatted and coloured by `ReactiveDetailsView.body_display/1`. A body
+  formatted and coloured by `AlterneraDetailsView.body_display/1`. A body
   no body step runs on (`result.passed`) has nothing to diff and is shown
   whole behind a Show body toggle. The diffs and the body views are
   `Components.BeforeAfterComponents`, shared with the Pipeline Executions
@@ -81,9 +81,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.PreviewPanel do
   alias AlterneraProxy.Plugins.Configuration.Overrides
   alias AlterneraProxy.Settings.Defaults
   alias AlterneraProxy.Testing.ExchangeSnapshot
+  alias AlterneraProxyWeb.Components.AlterneraDetailsView
   alias AlterneraProxyWeb.Components.BeforeAfterComponents
   alias AlterneraProxyWeb.Components.PipelineExecutionComponents
-  alias AlterneraProxyWeb.Components.ReactiveDetailsView
   alias AlterneraProxyWeb.PipelinesLive.LastMatch
   alias Phoenix.LiveView.JS
 
@@ -1848,7 +1848,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.PreviewPanel do
 
   defp section(assigns) do
     ~H"""
-    <ReactiveDetailsView.details_subsection
+    <AlterneraDetailsView.details_subsection
       id={@id}
       title={@title}
       remember={"pipelinePreview." <> @remember}
@@ -1865,7 +1865,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.PreviewPanel do
         </span>
       </:aside>
       {render_slot(@inner_block)}
-    </ReactiveDetailsView.details_subsection>
+    </AlterneraDetailsView.details_subsection>
     """
   end
 

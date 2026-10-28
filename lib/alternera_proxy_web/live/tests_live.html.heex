@@ -49,7 +49,7 @@
     data-palette-section="Navigation"
     class="bg-white dark:bg-gray-800 shadow-sm rounded-lg px-6"
   >
-    <.reactive_tabs
+    <.alternera_tabs
       id="tests-tabs"
       active={@active_tab}
       on_change="select_tab"
@@ -59,7 +59,7 @@
       <:tab :if={@probes_enabled} id="probes" label="Probes" />
       <:tab :if={@scenarios_enabled} id="scenarios" label="Scenarios" />
       <:tab id="executions" label="Executions" />
-    </.reactive_tabs>
+    </.alternera_tabs>
   </div>
 
   <%!-- Compilation Controls - Only show for Mocks and Spies tabs --%>
@@ -211,7 +211,7 @@
   <% end %>
 
   <%!-- Test Editor Modal --%>
-  <.reactive_modal
+  <.alternera_modal
     id="test-editor-modal"
     show={@show_editor}
     title=""
@@ -250,9 +250,9 @@
         modal_stack
       />
     </:actions>
-  </.reactive_modal>
+  </.alternera_modal>
 
-  <.reactive_modal
+  <.alternera_modal
     id="test-history-modal"
     show={@show_history_modal}
     title="Version History"
@@ -272,10 +272,10 @@
         />
       <% end %>
     </:body>
-  </.reactive_modal>
+  </.alternera_modal>
 
   <%!-- Compile Options Modal --%>
-  <.reactive_modal
+  <.alternera_modal
     id="compile-options-modal"
     show={@show_compile_modal}
     title={if @compile_modal_type == :spy, do: "Compile Spies", else: "Compile Mocks"}
@@ -430,7 +430,7 @@
           <%= if @compile_form[:scope].value == "selected" do %>
             <% visible_tests = filter_compile_tests(@compile_modal_tests, @compile_test_filter) %>
             <div>
-              <.reactive_filter_text_input
+              <.alternera_filter_text_input
                 label="Filter"
                 name={@compile_form[:test_filter].name}
                 value={@compile_test_filter}
@@ -560,5 +560,5 @@
         Cancel
       </button>
     </:actions>
-  </.reactive_modal>
+  </.alternera_modal>
 </Layouts.app>

@@ -1,11 +1,11 @@
 <div class="space-y-6">
-  <.reactive_section
+  <.alternera_section
     title="Upstream Client Certificates"
     description="mTLS client identities the proxy presents to upstream servers whose host matches one of the certificate's host patterns. Only derived metadata is shown — the private key is encrypted at rest and never displayed."
   >
     <:action>
       <.help_link topic={:upstream_client_certificates} />
-      <.reactive_button
+      <.alternera_button
         type="button"
         id="new-client-certificate"
         variant="primary"
@@ -15,14 +15,14 @@
         data-palette-action
       >
         <.icon name="hero-plus" class="w-4 h-4 mr-1" /> Upload Certificate
-      </.reactive_button>
+      </.alternera_button>
     </:action>
 
     <div :if={@list_error} id="client-certificates-error">
       <.callout kind={:error} class="mb-4">{@list_error}</.callout>
     </div>
 
-    <.reactive_simple_table
+    <.alternera_simple_table
       min_width="min-w-[64rem]"
       id="client-certificates-list"
       rows={@certificates}
@@ -41,9 +41,9 @@
           </div>
           <% {active_color, active_label} = active_badge(cert.active) %>
           <span id={"client-cert-active-badge-#{cert.id}"} class="inline-block mt-1">
-            <.reactive_badge color={active_color} variant="small">
+            <.alternera_badge color={active_color} variant="small">
               {active_label}
-            </.reactive_badge>
+            </.alternera_badge>
           </span>
         </div>
       </:col>
@@ -70,9 +70,9 @@
             {format_date(cert.valid_until)}
           </span>
           <span id={"client-cert-expiry-badge-#{cert.id}"}>
-            <.reactive_badge color={badge_color} variant="pill">
+            <.alternera_badge color={badge_color} variant="pill">
               {badge_label}
-            </.reactive_badge>
+            </.alternera_badge>
           </span>
         </div>
       </:col>
@@ -129,9 +129,9 @@
           </button>
         </div>
       </:col>
-    </.reactive_simple_table>
+    </.alternera_simple_table>
 
-    <.reactive_pagination
+    <.alternera_pagination
       id="client-certificates-pagination"
       current_page={@certificates_page}
       total_pages={@certificates_total_pages}
@@ -140,10 +140,10 @@
       page_event="certificates_page"
       target={@myself}
     />
-  </.reactive_section>
+  </.alternera_section>
 
   <%!-- Upload Modal --%>
-  <.reactive_modal
+  <.alternera_modal
     id="client-certificate-modal"
     show={@show_certificate_modal}
     title="Upload Client Certificate"
@@ -163,7 +163,7 @@
           <.callout kind={:error}>{@certificate_form_error}</.callout>
         </div>
 
-        <.reactive_input
+        <.alternera_input
           label="Name"
           type="text"
           name="client_certificate_form[name]"
@@ -172,7 +172,7 @@
           required
         />
 
-        <.reactive_input
+        <.alternera_input
           label="Description (optional)"
           type="text"
           name="client_certificate_form[description]"
@@ -180,7 +180,7 @@
           placeholder="What this identity is used for"
         />
 
-        <.reactive_input
+        <.alternera_input
           label="Certificate (PEM)"
           type="textarea"
           rows={6}
@@ -192,7 +192,7 @@
           required
         />
 
-        <.reactive_input
+        <.alternera_input
           label="Intermediate Chain (PEM, optional)"
           type="textarea"
           rows={4}
@@ -243,7 +243,7 @@
           </p>
         </div>
 
-        <.reactive_input
+        <.alternera_input
           label="Host Patterns"
           type="textarea"
           rows={3}
@@ -257,22 +257,22 @@
       </form>
     </:body>
     <:actions>
-      <.reactive_button
+      <.alternera_button
         type="button"
         variant="secondary"
         phx-click="hide_certificate_modal"
         phx-target={@myself}
       >
         Cancel
-      </.reactive_button>
-      <.reactive_button
+      </.alternera_button>
+      <.alternera_button
         type="submit"
         variant="primary"
         form="client-certificate-form"
         id="save-client-certificate"
       >
         Upload
-      </.reactive_button>
+      </.alternera_button>
     </:actions>
-  </.reactive_modal>
+  </.alternera_modal>
 </div>

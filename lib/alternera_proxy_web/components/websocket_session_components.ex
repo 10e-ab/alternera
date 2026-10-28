@@ -17,8 +17,8 @@ defmodule AlterneraProxyWeb.Components.WebSocketSessionComponents do
   use Phoenix.Component
 
   import AlterneraProxyWeb.CoreComponents, only: [icon: 1]
-  import AlterneraProxyWeb.Components.ReactiveExpandableTable
-  import AlterneraProxyWeb.Components.ReactiveDetailsView
+  import AlterneraProxyWeb.Components.AlterneraExpandableTable
+  import AlterneraProxyWeb.Components.AlterneraDetailsView
   import AlterneraProxyWeb.ProxyMonitor.Shared.FormatHelpers
 
   alias AlterneraProxyWeb.Components.HttpExchangeComponents
@@ -56,11 +56,11 @@ defmodule AlterneraProxyWeb.Components.WebSocketSessionComponents do
 
   attr :table_layout, :string,
     default: nil,
-    doc: "`reactive_expandable_table/1`'s `layout`: the Search page's table layout, as JSON"
+    doc: "`alternera_expandable_table/1`'s `layout`: the Search page's table layout, as JSON"
 
   attr :column_widths_event, :string,
     default: nil,
-    doc: "`reactive_expandable_table/1`'s `widths_event`"
+    doc: "`alternera_expandable_table/1`'s `widths_event`"
 
   attr :extra_columns, :list,
     default: [],
@@ -69,7 +69,7 @@ defmodule AlterneraProxyWeb.Components.WebSocketSessionComponents do
 
   def websocket_session_table(assigns) do
     ~H"""
-    <.reactive_expandable_table
+    <.alternera_expandable_table
       layout={@table_layout}
       widths_event={@column_widths_event}
       id={@id}
@@ -144,7 +144,7 @@ defmodule AlterneraProxyWeb.Components.WebSocketSessionComponents do
           peek={@peek}
         />
       </:expanded>
-    </.reactive_expandable_table>
+    </.alternera_expandable_table>
     """
   end
 

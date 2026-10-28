@@ -50,7 +50,7 @@
       data-palette-section="Navigation"
       class="bg-white dark:bg-gray-800 shadow-sm rounded-lg mb-6 px-6"
     >
-      <.reactive_tabs
+      <.alternera_tabs
         id="monitor-tabs"
         active={@active_tab}
         on_change="switch_tab"
@@ -63,7 +63,7 @@
         <:tab id="passthrough" label="Passthrough" />
         <:tab id="ssl_errors" label="SSL Errors" />
         <:tab :if={@performance_metrics_enabled} id="metrics" label="Metrics" />
-      </.reactive_tabs>
+      </.alternera_tabs>
     </div>
 
     <%!-- HTTP Traffic Tab --%>

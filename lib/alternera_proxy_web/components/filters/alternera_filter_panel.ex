@@ -1,4 +1,4 @@
-defmodule AlterneraProxyWeb.Filters.ReactiveFilterPanel do
+defmodule AlterneraProxyWeb.Filters.AlterneraFilterPanel do
   @moduledoc """
   Reusable collapsible filter panel component.
 
@@ -12,7 +12,7 @@ defmodule AlterneraProxyWeb.Filters.ReactiveFilterPanel do
   ## Examples
 
       # Basic usage with filter inputs
-      <.reactive_filter_panel
+      <.alternera_filter_panel
         id="tests-filters"
         collapsed={@filters_collapsed}
         active_filter_count={@active_filter_count}
@@ -25,22 +25,22 @@ defmodule AlterneraProxyWeb.Filters.ReactiveFilterPanel do
         filter_event="update_filters"
         target={@myself}
       >
-        <.reactive_filter_text_input
+        <.alternera_filter_text_input
           label="Search"
           name="filters[name]"
           value={@filters["name"] || ""}
           placeholder="Search..."
         />
-        <.reactive_filter_select
+        <.alternera_filter_select
           label="Status"
           name="filters[status]"
           value={@filters["status"]}
           options={[{"All", "all"}, {"Active", "active"}]}
         />
-      </.reactive_filter_panel>
+      </.alternera_filter_panel>
 
       # With custom actions
-      <.reactive_filter_panel
+      <.alternera_filter_panel
         id="monitor-filters"
         collapsed={@filters_collapsed}
         active_filter_count={@active_filter_count}
@@ -56,7 +56,7 @@ defmodule AlterneraProxyWeb.Filters.ReactiveFilterPanel do
         <:action>
           <button type="button" phx-click="refresh">Refresh</button>
         </:action>
-      </.reactive_filter_panel>
+      </.alternera_filter_panel>
   """
   use Phoenix.Component
 
@@ -133,7 +133,7 @@ defmodule AlterneraProxyWeb.Filters.ReactiveFilterPanel do
     doc:
       "Optional controls rendered below the filter grid, right-aligned (inside the form). Use for time range + date pickers."
 
-  def reactive_filter_panel(assigns) do
+  def alternera_filter_panel(assigns) do
     ~H"""
     <div
       data-palette-section={@palette_section}

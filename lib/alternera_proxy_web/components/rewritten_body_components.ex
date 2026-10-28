@@ -5,7 +5,7 @@ defmodule AlterneraProxyWeb.Components.RewrittenBodyComponents do
   The exchange's own `request_*` / `response_*` body columns hold the body as
   the client or the upstream sent it; `AlterneraProxy.Proxy.RewrittenBodies`
   reads what the pipelines turned it into. Both are shown through
-  `ReactiveDetailsView.body_display/1`, so the body after the pipelines gets the
+  `AlterneraDetailsView.body_display/1`, so the body after the pipelines gets the
   same formatting and the same masking as the one before them:
   `after_pipelines_record/3` puts the rewritten body into the exchange's body
   fields for one side, and the copy goes through `DataMasker` like the
@@ -22,7 +22,7 @@ defmodule AlterneraProxyWeb.Components.RewrittenBodyComponents do
 
   require Logger
 
-  import AlterneraProxyWeb.Components.ReactiveDetailsView, only: [body_display: 1]
+  import AlterneraProxyWeb.Components.AlterneraDetailsView, only: [body_display: 1]
 
   alias AlterneraProxy.BodyStorage
   alias AlterneraProxy.DataMasker

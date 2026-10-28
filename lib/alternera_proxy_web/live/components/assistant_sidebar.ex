@@ -58,7 +58,7 @@ defmodule AlterneraProxyWeb.Components.AssistantSidebar do
   alias AlterneraProxy.Assistant.Message
   alias AlterneraProxy.Assistant.Permissions
   alias AlterneraProxyWeb.Assistant.Markdown
-  alias AlterneraProxyWeb.Components.ReactiveDetailsView
+  alias AlterneraProxyWeb.Components.AlterneraDetailsView
   alias AlterneraProxyWeb.Live.Hooks.AssistantHook
   alias AlterneraProxyWeb.ProxyMonitor.Shared.FormatHelpers
 
@@ -703,7 +703,7 @@ defmodule AlterneraProxyWeb.Components.AssistantSidebar do
               value={@conversation.effort}
               myself={@myself}
             />
-            <.reactive_button
+            <.alternera_button
               :if={@turn_id == nil and @messages != []}
               type="button"
               id="assistant-clear-context"
@@ -714,10 +714,10 @@ defmodule AlterneraProxyWeb.Components.AssistantSidebar do
               class="shrink-0"
             >
               <.icon name="hero-arrow-path" class="w-3 h-3 mr-1" /> Clear context
-            </.reactive_button>
+            </.alternera_button>
             <%!-- Untargeted: the LiveView's hook saves it on the user and
                  replaces @current_user, as the sidebar's open state. --%>
-            <.reactive_checkbox
+            <.alternera_checkbox
               id="assistant-show-tools"
               name="assistant_show_tools"
               label="Show tool calls"
@@ -866,7 +866,7 @@ defmodule AlterneraProxyWeb.Components.AssistantSidebar do
               <p id="assistant-input-hint" class="mr-auto text-xs text-gray-500 dark:text-gray-400">
                 Enter to send, Shift+Enter for a new line
               </p>
-              <.reactive_button
+              <.alternera_button
                 :if={@turn_id}
                 type="button"
                 id="assistant-stop"
@@ -876,10 +876,10 @@ defmodule AlterneraProxyWeb.Components.AssistantSidebar do
                 phx-target={@myself}
               >
                 Stop
-              </.reactive_button>
-              <.reactive_button type="submit" id="assistant-send" size="sm">
+              </.alternera_button>
+              <.alternera_button type="submit" id="assistant-send" size="sm">
                 Send
-              </.reactive_button>
+              </.alternera_button>
             </div>
           </.form>
         </div>
@@ -924,7 +924,7 @@ defmodule AlterneraProxyWeb.Components.AssistantSidebar do
       phx-target={@myself}
       class="shrink-0 [&_label]:sr-only"
     >
-      <.reactive_select
+      <.alternera_select
         id="assistant-model"
         name="model"
         label="Model"
@@ -960,7 +960,7 @@ defmodule AlterneraProxyWeb.Components.AssistantSidebar do
       phx-target={@myself}
       class="shrink-0 [&_label]:sr-only"
     >
-      <.reactive_select
+      <.alternera_select
         id="assistant-effort"
         name="effort"
         label="Reasoning"
@@ -1122,7 +1122,7 @@ defmodule AlterneraProxyWeb.Components.AssistantSidebar do
           <%!-- The monitor's body viewer, without its buttons: they reread a
                recorded body, which a tool result is not. Its hook colours
                JSON. --%>
-          <ReactiveDetailsView.body_text_display
+          <AlterneraDetailsView.body_text_display
             content={@row.result_preview}
             body_id={"assistant-result-#{@row.id}"}
             record_id={@row.id}
@@ -1330,7 +1330,7 @@ defmodule AlterneraProxyWeb.Components.AssistantSidebar do
           >{countdown(@card.expires_at)}</time>
         </span>
         <div class="ml-auto flex gap-2">
-          <.reactive_button
+          <.alternera_button
             type="button"
             id="assistant-permission-deny"
             variant="secondary"
@@ -1341,8 +1341,8 @@ defmodule AlterneraProxyWeb.Components.AssistantSidebar do
             phx-target={@myself}
           >
             Deny
-          </.reactive_button>
-          <.reactive_button
+          </.alternera_button>
+          <.alternera_button
             type="button"
             id="assistant-permission-allow"
             size="sm"
@@ -1352,7 +1352,7 @@ defmodule AlterneraProxyWeb.Components.AssistantSidebar do
             phx-target={@myself}
           >
             Allow
-          </.reactive_button>
+          </.alternera_button>
         </div>
       </div>
     </div>

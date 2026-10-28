@@ -29,7 +29,7 @@ defmodule AlterneraProxyWeb.Components.SavePipelineTest do
   require Ash.Query
   require Logger
 
-  import AlterneraProxyWeb.ReactiveCoreComponents, only: [reactive_modal: 1]
+  import AlterneraProxyWeb.AlterneraCoreComponents, only: [alternera_modal: 1]
 
   alias AlterneraProxy.Pipelines.Pipeline
   alias AlterneraProxy.Pipelines.Preview
@@ -237,7 +237,7 @@ defmodule AlterneraProxyWeb.Components.SavePipelineTest do
 
   def owner_choice_modal(assigns) do
     ~H"""
-    <.reactive_modal
+    <.alternera_modal
       :if={@choice}
       id="pipeline-test-owner-modal"
       title="Save as pipeline test"
@@ -295,7 +295,7 @@ defmodule AlterneraProxyWeb.Components.SavePipelineTest do
           Cancel
         </button>
       </:actions>
-    </.reactive_modal>
+    </.alternera_modal>
     """
   end
 end

@@ -25,7 +25,7 @@
     </div>
   </div>
 
-  <.reactive_simple_table
+  <.alternera_simple_table
     id="ssl-certs-table"
     rows={@certificates}
     empty_message="No certificates. Get started by generating or uploading a certificate."
@@ -48,12 +48,12 @@
     <:col label="Valid Until" class="w-44 hidden md:block" type="datetime" field={:valid_until}>
     </:col>
     <:col :let={cert} label="Status" class="w-24">
-      <.reactive_badge
+      <.alternera_badge
         color={if cert.active, do: "green", else: "gray"}
         variant="small"
       >
         {if cert.active, do: "Active", else: "Inactive"}
-      </.reactive_badge>
+      </.alternera_badge>
     </:col>
     <:col :let={cert} label="Actions" class="w-26">
       <div class="flex items-center space-x-1">
@@ -114,9 +114,9 @@
         <% end %>
       </div>
     </:col>
-  </.reactive_simple_table>
+  </.alternera_simple_table>
 
-  <.reactive_pagination
+  <.alternera_pagination
     current_page={@certificates_page}
     total_pages={@certificates_total_pages}
     total_count={@certificates_total_count}
@@ -228,7 +228,7 @@
       <% end %>
 
       <%!-- Domain Certificates Table --%>
-      <.reactive_simple_table
+      <.alternera_simple_table
         id="domain-certs-table"
         rows={@domain_certificates}
         empty_message="No domain certificates. Generate domain certificates to have them ready before any HTTPS request arrives."
@@ -265,9 +265,9 @@
             </button>
           </div>
         </:col>
-      </.reactive_simple_table>
+      </.alternera_simple_table>
 
-      <.reactive_pagination
+      <.alternera_pagination
         current_page={@domain_cert_page}
         total_pages={@domain_cert_total_pages}
         total_count={@domain_cert_total_count}
@@ -279,7 +279,7 @@
   <% end %>
 
   <%!-- Generate Certificate Modal --%>
-  <.reactive_modal
+  <.alternera_modal
     id="generate-cert-modal"
     show={@show_generate_cert_form}
     title="Generate New Certificate"
@@ -447,10 +447,10 @@
         Cancel
       </button>
     </:actions>
-  </.reactive_modal>
+  </.alternera_modal>
 
   <%!-- Upload Certificate Modal --%>
-  <.reactive_modal
+  <.alternera_modal
     id="upload-cert-modal"
     show={@show_upload_cert_form}
     title="Upload Certificate"
@@ -544,10 +544,10 @@
         Cancel
       </button>
     </:actions>
-  </.reactive_modal>
+  </.alternera_modal>
 
   <%!-- Certificate Details Modal --%>
-  <.reactive_modal
+  <.alternera_modal
     id="cert-details-modal"
     show={@selected_certificate != nil}
     title="Certificate Details"
@@ -643,5 +643,5 @@
         Close
       </button>
     </:actions>
-  </.reactive_modal>
+  </.alternera_modal>
 </div>

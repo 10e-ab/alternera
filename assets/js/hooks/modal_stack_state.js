@@ -99,10 +99,10 @@ function refresh(stack, entry) {
   return { ...refreshed, frame: stack.frame ? frameSize(refreshed) : null };
 }
 
-// The bigger of two `reactive_modal` sizes.
+// The bigger of two `alternera_modal` sizes.
 export const bigger = (a, b) => (sizeRank(a) >= sizeRank(b) ? a : b);
 
-// The `reactive_modal` sizes, smallest first ("md" is the default).
+// The `alternera_modal` sizes, smallest first ("md" is the default).
 export const SIZES = ["sm", "md", "lg", "xl", "2xl", "3xl", "4xl", "full"];
 
 const sizeRank = (size) => {

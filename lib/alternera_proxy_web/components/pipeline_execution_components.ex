@@ -16,16 +16,16 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionComponents do
   import AlterneraProxyWeb.Components.FilterActions,
     only: [clear_filters_button: 1, pause_button: 1, refresh_button: 1]
 
-  import AlterneraProxyWeb.ReactiveCoreComponents, only: [reactive_pagination: 1]
-  import AlterneraProxyWeb.ReactiveButton
+  import AlterneraProxyWeb.AlterneraCoreComponents, only: [alternera_pagination: 1]
+  import AlterneraProxyWeb.AlterneraButton
   import AlterneraProxyWeb.Components.ExecutionModeBadge
-  import AlterneraProxyWeb.Components.ReactiveDetailsView
-  import AlterneraProxyWeb.Components.ReactiveExpandableTable
+  import AlterneraProxyWeb.Components.AlterneraDetailsView
+  import AlterneraProxyWeb.Components.AlterneraExpandableTable
   import AlterneraProxyWeb.Components.HttpExchangeComponents, only: [method_badge: 1]
   import AlterneraProxyWeb.CoreComponents, only: [format_integer: 1]
-  import AlterneraProxyWeb.Filters.ReactiveFilterTextInput
+  import AlterneraProxyWeb.Filters.AlterneraFilterTextInput
   import AlterneraProxyWeb.Filters.RangeSelect
-  import AlterneraProxyWeb.Filters.ReactiveFilterSelect
+  import AlterneraProxyWeb.Filters.AlterneraFilterSelect
 
   alias AlterneraProxy.DataMasker
   alias AlterneraProxy.DataRedactor
@@ -151,7 +151,7 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionComponents do
         >
           <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-6 gap-4">
             <%!-- Pipeline Name Search --%>
-            <.reactive_filter_text_input
+            <.alternera_filter_text_input
               label="Pipeline Name"
               name="pipelines_filters[pipeline_name]"
               value={Map.get(assigns, :pipelines_filters, %{}) |> Map.get("pipeline_name", "")}
@@ -159,7 +159,7 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionComponents do
             />
 
             <%!-- Host Filter --%>
-            <.reactive_filter_text_input
+            <.alternera_filter_text_input
               label="Host"
               name="pipelines_filters[host]"
               value={Map.get(assigns, :pipelines_filters, %{}) |> Map.get("host", "")}
@@ -167,7 +167,7 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionComponents do
             />
 
             <%!-- Path Search --%>
-            <.reactive_filter_text_input
+            <.alternera_filter_text_input
               label="Path"
               name="pipelines_filters[path]"
               value={Map.get(assigns, :pipelines_filters, %{}) |> Map.get("path", "")}
@@ -175,7 +175,7 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionComponents do
             />
 
             <%!-- Exchange ID Filter --%>
-            <.reactive_filter_text_input
+            <.alternera_filter_text_input
               label="Exchange ID"
               name="pipelines_filters[exchange_id]"
               value={Map.get(assigns, :pipelines_filters, %{}) |> Map.get("exchange_id", "")}
@@ -183,7 +183,7 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionComponents do
             />
 
             <%!-- Status Filter --%>
-            <.reactive_filter_select
+            <.alternera_filter_select
               label="Status"
               name="pipelines_filters[status]"
               value={Map.get(assigns, :pipelines_filters, %{}) |> Map.get("status", "all")}
@@ -331,7 +331,7 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionComponents do
       </div>
 
       <%!-- Executions Table --%>
-      <.reactive_expandable_table
+      <.alternera_expandable_table
         id="pipeline-executions-stream"
         expanded_ids={@expanded_rows}
         expand_event="toggle_expand"
@@ -417,7 +417,7 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionComponents do
             return_to={@return_to}
           />
         </:expanded>
-      </.reactive_expandable_table>
+      </.alternera_expandable_table>
 
       <%!-- New Executions Notification --%>
       <div
@@ -442,7 +442,7 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionComponents do
             </p>
           </div>
         </div>
-        <.reactive_button
+        <.alternera_button
           variant="outline"
           size="sm"
           phx-click="pipelines_page_change"
@@ -450,11 +450,11 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionComponents do
           phx-value-page="1"
         >
           Go to Page 1
-        </.reactive_button>
+        </.alternera_button>
       </div>
 
       <%!-- Pagination Controls --%>
-      <.reactive_pagination
+      <.alternera_pagination
         current_page={@page}
         has_next_page={@has_next_page}
         per_page={@per_page}

@@ -14,7 +14,7 @@ defmodule AlterneraProxyWeb.Components.BeforeAfterComponents do
   Every value comes in already redacted and masked for the viewer
   (`AlterneraProxy.DataMasker.shown_headers/3`, `shown_url/3`,
   `shown_body/3`): the bodies are shown through
-  `ReactiveDetailsView.body_display/1` with `masking_scope: :unmasked`
+  `AlterneraDetailsView.body_display/1` with `masking_scope: :unmasked`
   (masking them again changes nothing) and without the Prettify / Raw
   buttons, which re-read a stored body.
 
@@ -28,10 +28,10 @@ defmodule AlterneraProxyWeb.Components.BeforeAfterComponents do
   use Phoenix.Component
 
   alias AlterneraProxy.Testing.ResponseDiffer
+  alias AlterneraProxyWeb.Components.AlterneraDetailsView
   alias AlterneraProxyWeb.Components.CopyButton
   alias AlterneraProxyWeb.Components.DiffComponents
   alias AlterneraProxyWeb.Components.HttpExchangeComponents
-  alias AlterneraProxyWeb.Components.ReactiveDetailsView
   alias AlterneraProxyWeb.JsonFormatter
   alias AlterneraProxyWeb.XmlFormatter
   alias Phoenix.LiveView.JS
@@ -93,7 +93,7 @@ defmodule AlterneraProxyWeb.Components.BeforeAfterComponents do
 
   @doc """
   A header list with what happened to each header, in the expanded
-  exchange's key/value box (`ReactiveDetailsView.details_kv_list/1`'s
+  exchange's key/value box (`AlterneraDetailsView.details_kv_list/1`'s
   look: bordered, scrolling past `max-h-48`, one line per value of a
   repeated header, and its copy button). Either `old` and `new` (every
   header of either side, `header_rows/2`) or ready `rows` (`%{name,
@@ -496,7 +496,7 @@ defmodule AlterneraProxyWeb.Components.BeforeAfterComponents do
 
     ~H"""
     <div class="min-w-0">
-      <ReactiveDetailsView.body_display
+      <AlterneraDetailsView.body_display
         record={@view.record}
         masking_scope={:unmasked}
         body_type={viewer_body_type(@side)}
@@ -631,7 +631,7 @@ defmodule AlterneraProxyWeb.Components.BeforeAfterComponents do
 
   defp text_body?(body), do: is_nil(body) or (is_binary(body) and String.valid?(body))
 
-  # A body as a record-like map for `ReactiveDetailsView.body_display/1` and a
+  # A body as a record-like map for `AlterneraDetailsView.body_display/1` and a
   # note: a body that is not UTF-8 goes in as binary (the viewer's hex
   # preview), text up to the display cap with a note when cut. A JSON body
   # longer than the cap is pretty-printed before it is cut, since the viewer

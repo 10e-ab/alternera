@@ -15,7 +15,7 @@ defmodule AlterneraProxyWeb.Live.Shared.Pagination do
   ## Assign naming
 
   `assign_page/5` writes four assigns from one prefix, which is what the
-  `reactive_pagination` component reads:
+  `alternera_pagination` component reads:
 
       assign_page(socket, :members, all_members, 2)
       #=> :members, :members_page, :members_total_pages, :members_total_count

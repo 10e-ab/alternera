@@ -448,7 +448,7 @@ defmodule AlterneraProxyWeb.Workbench.PipelineTestEditorItem do
 
       <div class="mt-3 grid gap-4 xl:grid-cols-[minmax(0,1fr)_26rem]">
         <div class="min-w-0">
-          <.reactive_tabs
+          <.alternera_tabs
             id={@dom_prefix <> "pte-tabs"}
             active={@active_tab}
             on_change="set_tab"
@@ -475,7 +475,7 @@ defmodule AlterneraProxyWeb.Workbench.PipelineTestEditorItem do
                 )
               }
             />
-          </.reactive_tabs>
+          </.alternera_tabs>
           <%= case @active_tab do %>
             <% "answers" -> %>
               <View.answers_tab

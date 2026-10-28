@@ -650,7 +650,7 @@ defmodule AlterneraProxyWeb.Tests.ExecutionsTab do
     {:noreply, socket}
   end
 
-  # Server-side row expansion (reactive_expandable_table). With the
+  # Server-side row expansion (alternera_expandable_table). With the
   # Workbench on, a click on a collapsed row opens the execution there as a
   # tab instead of expanding it in place (the Workbench reads it and logs
   # one that does not open); a row the URL expanded still collapses.

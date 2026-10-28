@@ -1725,11 +1725,11 @@ const FOCUSABLE_SELECTOR = [
   "[tabindex]:not([tabindex='-1'])"
 ].join(", ");
 
-// Focus management for reactive_modal.
+// Focus management for alternera_modal.
 //
 // The dialog declares `aria-modal="true"`, which tells assistive tech the rest
 // of the page is unavailable — so the keyboard has to actually honour that.
-// Tab containment is focus_wrap's job (see reactive_core_components.ex); this
+// Tab containment is focus_wrap's job (see alternera_core_components.ex); this
 // hook owns the two ends: moving focus into the dialog on open, and returning
 // it to whatever opened the dialog on close. Without it, focus stayed on the
 // trigger behind the overlay and tabbed straight out into a page the screen

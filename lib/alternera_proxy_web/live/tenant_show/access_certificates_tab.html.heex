@@ -2,14 +2,14 @@
   <%!-- Host for the app-wide "Download" hook: the reveal pushes base64
         payloads to it, so the generated key is never written server-side. --%>
   <div phx-hook="Download" id="access-certificate-download-handler" style="display: none;"></div>
-  <.reactive_section
+  <.alternera_section
     title="Access Certificates"
     description="Public client certificates that authenticate inbound clients to the proxy's secure listener. Register or generate them here first, then assign each to a proxy user when you create it — an unassigned certificate authenticates as nobody. Only derived metadata is shown; no private key is ever uploaded or stored."
   >
     <:action>
       <div class="flex items-center gap-2">
         <.help_link topic={:access_certificates} />
-        <.reactive_button
+        <.alternera_button
           :if={@licensed}
           type="button"
           id="generate-access-certificate"
@@ -20,8 +20,8 @@
           data-palette-action
         >
           <.icon name="hero-key" class="w-4 h-4 mr-1" /> Generate Certificate
-        </.reactive_button>
-        <.reactive_button
+        </.alternera_button>
+        <.alternera_button
           :if={@licensed}
           type="button"
           id="new-access-certificate"
@@ -32,7 +32,7 @@
           data-palette-action
         >
           <.icon name="hero-plus" class="w-4 h-4 mr-1" /> Register Certificate
-        </.reactive_button>
+        </.alternera_button>
       </div>
     </:action>
 
@@ -46,7 +46,7 @@
       <.callout kind={:error} class="mb-4">{@list_error}</.callout>
     </div>
 
-    <.reactive_simple_table
+    <.alternera_simple_table
       min_width="min-w-[64rem]"
       id="access-certificates-list"
       rows={@certificates}
@@ -65,9 +65,9 @@
           </div>
           <% {active_color, active_label} = active_badge(cert.active) %>
           <span id={"access-cert-active-badge-#{cert.id}"} class="inline-block mt-1">
-            <.reactive_badge color={active_color} variant="small">
+            <.alternera_badge color={active_color} variant="small">
               {active_label}
-            </.reactive_badge>
+            </.alternera_badge>
           </span>
         </div>
       </:col>
@@ -101,9 +101,9 @@
             {format_date(cert.valid_from)} – {format_date(cert.valid_until)}
           </span>
           <span id={"access-cert-expiry-badge-#{cert.id}"}>
-            <.reactive_badge color={badge_color} variant="pill">
+            <.alternera_badge color={badge_color} variant="pill">
               {badge_label}
-            </.reactive_badge>
+            </.alternera_badge>
           </span>
         </div>
       </:col>
@@ -160,9 +160,9 @@
           </button>
         </div>
       </:col>
-    </.reactive_simple_table>
+    </.alternera_simple_table>
 
-    <.reactive_pagination
+    <.alternera_pagination
       id="access-certificates-pagination"
       current_page={@certificates_page}
       total_pages={@certificates_total_pages}
@@ -171,10 +171,10 @@
       page_event="certificates_page"
       target={@myself}
     />
-  </.reactive_section>
+  </.alternera_section>
 
   <%!-- Register Modal --%>
-  <.reactive_modal
+  <.alternera_modal
     id="access-certificate-modal"
     show={@show_certificate_modal}
     title="Register Access Certificate"
@@ -194,7 +194,7 @@
           <.callout kind={:error}>{@certificate_form_error}</.callout>
         </div>
 
-        <.reactive_input
+        <.alternera_input
           label="Name"
           type="text"
           name="access_certificate_form[name]"
@@ -203,7 +203,7 @@
           required
         />
 
-        <.reactive_input
+        <.alternera_input
           label="Description (optional)"
           type="text"
           name="access_certificate_form[description]"
@@ -242,7 +242,7 @@
           </p>
         </div>
 
-        <.reactive_input
+        <.alternera_input
           label="Certificate (PEM)"
           type="textarea"
           rows={8}
@@ -256,27 +256,27 @@
       </form>
     </:body>
     <:actions>
-      <.reactive_button
+      <.alternera_button
         type="button"
         variant="secondary"
         phx-click="hide_certificate_modal"
         phx-target={@myself}
       >
         Cancel
-      </.reactive_button>
-      <.reactive_button
+      </.alternera_button>
+      <.alternera_button
         type="submit"
         variant="primary"
         form="access-certificate-form"
         id="save-access-certificate"
       >
         Register
-      </.reactive_button>
+      </.alternera_button>
     </:actions>
-  </.reactive_modal>
+  </.alternera_modal>
 
   <%!-- Generate Modal --%>
-  <.reactive_modal
+  <.alternera_modal
     id="generate-access-certificate-modal"
     show={@show_generate_modal}
     title="Generate Access Certificate"
@@ -301,7 +301,7 @@
           The private key is shown exactly once after generation — it is never stored.
         </p>
 
-        <.reactive_input
+        <.alternera_input
           label="Name"
           type="text"
           name="generate_access_certificate_form[name]"
@@ -311,7 +311,7 @@
           required
         />
 
-        <.reactive_input
+        <.alternera_input
           label="Description (optional)"
           type="text"
           name="generate_access_certificate_form[description]"
@@ -350,7 +350,7 @@
           </p>
         </div>
 
-        <.reactive_input
+        <.alternera_input
           label="Validity (days)"
           type="number"
           name="generate_access_certificate_form[validity_days]"
@@ -360,7 +360,7 @@
           help="1–1095 days"
         />
 
-        <.reactive_input
+        <.alternera_input
           label="PKCS#12 passphrase"
           type="text"
           name="generate_access_certificate_form[p12_passphrase]"
@@ -370,29 +370,29 @@
       </form>
     </:body>
     <:actions>
-      <.reactive_button
+      <.alternera_button
         type="button"
         variant="secondary"
         phx-click="hide_generate_certificate_modal"
         phx-target={@myself}
       >
         Cancel
-      </.reactive_button>
-      <.reactive_button
+      </.alternera_button>
+      <.alternera_button
         type="submit"
         variant="primary"
         form="generate-access-certificate-form"
         id="save-generated-access-certificate"
       >
         Generate
-      </.reactive_button>
+      </.alternera_button>
     </:actions>
-  </.reactive_modal>
+  </.alternera_modal>
 
   <%!-- One-time reveal of a just-generated certificate + private key.
        @generated_certificate is nil'ed on close: the key leaves the
        socket and the modal cannot be reopened. --%>
-  <.reactive_modal
+  <.alternera_modal
     :if={@generated_certificate}
     id="generated-access-certificate-reveal"
     title="Access Certificate Generated"
@@ -466,7 +466,7 @@
             <span class="font-normal text-gray-500 dark:text-gray-300">— the key PEM and the .p12 contain the private key</span>
           </p>
           <div class="flex flex-wrap items-center gap-2">
-            <.reactive_button
+            <.alternera_button
               type="button"
               variant="secondary"
               id="download-generated-cert-pem"
@@ -475,8 +475,8 @@
               phx-target={@myself}
             >
               <.icon name="hero-arrow-down-tray" class="w-4 h-4" /> Certificate .pem
-            </.reactive_button>
-            <.reactive_button
+            </.alternera_button>
+            <.alternera_button
               type="button"
               variant="secondary"
               id="download-generated-key-pem"
@@ -485,8 +485,8 @@
               phx-target={@myself}
             >
               <.icon name="hero-arrow-down-tray" class="w-4 h-4" /> Private key .pem
-            </.reactive_button>
-            <.reactive_button
+            </.alternera_button>
+            <.alternera_button
               :if={@generated_certificate.p12}
               type="button"
               variant="secondary"
@@ -497,7 +497,7 @@
             >
               <.icon name="hero-arrow-down-tray" class="w-4 h-4" />
               PKCS#12 .p12 (certificate + key)
-            </.reactive_button>
+            </.alternera_button>
           </div>
 
           <div :if={@generated_certificate.p12} class="mt-3">
@@ -547,7 +547,7 @@
       </div>
     </:body>
     <:actions>
-      <.reactive_button
+      <.alternera_button
         type="button"
         variant="primary"
         id="close-generated-access-certificate"
@@ -555,7 +555,7 @@
         phx-target={@myself}
       >
         I have saved the private key — Close
-      </.reactive_button>
+      </.alternera_button>
     </:actions>
-  </.reactive_modal>
+  </.alternera_modal>
 </div>

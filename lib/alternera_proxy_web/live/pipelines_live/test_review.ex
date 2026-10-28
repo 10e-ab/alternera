@@ -981,7 +981,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.TestReview do
 
     ~H"""
     <div id={@id}>
-      <.reactive_modal
+      <.alternera_modal
         :if={@open?}
         id="pipeline-test-review"
         title={if @mode == :updates, do: "Review update", else: "Review failure"}
@@ -1243,7 +1243,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.TestReview do
             Close
           </button>
         </:actions>
-      </.reactive_modal>
+      </.alternera_modal>
     </div>
     """
   end
