@@ -119,6 +119,35 @@ defmodule ReactiveProxy.Pipelines.Store.ScopeTest do
     end
   end
 
+  describe "the version sweep (spec 062 R4)" do
+    # A run prepares its pipelines itself, at a version the engine may not
+    # hold: the sweep that drops a container's entries of another version
+    # must pass a scope by, even one the engine's cache has a list for.
+    test "never drops a running test's private entries", %{tenant: t, scoped: s, limits: limits} do
+      pipeline_id = Ecto.UUID.generate()
+      run_ref = {:private, pipeline_id, "draft", "own"}
+      old_ref = {:private, pipeline_id, "old", "own"}
+
+      for key <- [t, s] do
+        :ets.insert(
+          :pipelines_cache,
+          {{key, :pipelines}, [%{id: pipeline_id, cache_version: "now"}]}
+        )
+      end
+
+      on_exit(fn -> for key <- [t, s], do: :ets.delete(:pipelines_cache, {key, :pipelines}) end)
+
+      :ok = Store.put(s, run_ref, "k", "run", limits: limits)
+      :ok = Store.put(t, old_ref, "k", "old", limits: limits)
+
+      :ok = Sweeper.sweep_loaded_versions(:all)
+
+      assert {:ok, "run", _meta} = Store.get(s, run_ref, "k")
+      # The sweep ran: the tenant's own entry of an old version is gone.
+      refute Enum.any?(Store.list_stores(t), &(&1.ref == old_ref))
+    end
+  end
+
   describe "a seed's age" do
     test ":age_ms makes an entry that old", %{scoped: s, limits: limits} do
       :ok = Store.put(s, ref(), "k", 1, age_ms: 59_000, limits: limits)

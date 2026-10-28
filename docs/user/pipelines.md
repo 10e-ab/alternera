@@ -5212,8 +5212,13 @@ the badges on the Pipelines page follow. A field ignored in every test
 changes other pipelines' tests too; their badges follow at their next
 run. When someone else changed the
 test after it opened, the verdict is refused with their name, and the
-test opens again as it now stands. Others in the same review show as
-chips in its heading, with the test each one is on.
+test opens again as it now stands. When the test's pipeline was saved
+after the run you are looking at, **Accept new result** is refused too:
+that result is not what the pipeline does now, so the test runs again on
+the saved pipeline and you decide on that run. A verdict in the review
+open in another tab, yours or someone else's, opens the test again in
+this one. Others in the same review show as chips in its heading, with
+the test each one is on.
 
 ### Stale answers
 
@@ -5334,8 +5339,9 @@ Everything above works from a program as well, under
 `/tenants/:tenant_id/pipeline-tests` on the [API](api.md) and as MCP
 tools ([Using MCP](mcp.md)): list and read tests, save one from an
 exchange, change or delete one, run tests on the saved pipelines (the run
-is stored, started by the API) or on a draft given in the request (not
-stored), read the stored runs under `…/pipeline-test-runs` and a test's
+is stored, started by the API; the answer waits for it, so a run takes at
+most 100 tests: run a pipeline or a label at a time) or on a draft given
+in the request (not stored), read the stored runs under `…/pipeline-test-runs` and a test's
 history, and take the review's actions: accept a new result, ignore a
 field, check for stale answers and update, ignore or dismiss what that
 finds. Schedules are under `…/pipeline-test-schedules`. The roles are the

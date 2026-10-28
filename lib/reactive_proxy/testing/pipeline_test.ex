@@ -170,7 +170,8 @@ defmodule ReactiveProxy.Testing.PipelineTest do
     end
 
     action :api_run, :map do
-      description "Run pipeline tests on the saved pipelines and store the run."
+      description "Run pipeline tests on the saved pipelines and store the run; the answer waits " <>
+                    "for it, so a scope of more than 100 enabled tests is refused."
 
       argument :scope, :map,
         allow_nil?: false,
@@ -199,7 +200,9 @@ defmodule ReactiveProxy.Testing.PipelineTest do
     end
 
     action :api_accept, :map do
-      description "Accept new result: a run on the saved pipelines becomes the test's expectations."
+      description "Accept new result: a run on the saved pipelines becomes the test's expectations. " <>
+                    "Refused (invalid id) when the pipeline was saved while the test ran; accept again."
+
       argument :id, :uuid, allow_nil?: false
       argument :expected_updated_at, :utc_datetime_usec
       run fn input, context -> PipelineTestApi.accept(input.arguments, context) end

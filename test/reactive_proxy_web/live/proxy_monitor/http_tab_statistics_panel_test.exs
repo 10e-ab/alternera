@@ -67,14 +67,18 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabStatisticsPanelTest do
     end
   end
 
+  # How long a `render_async/2` waits for a read the view started: each is a
+  # real query, and the 500 ms default ran out on a loaded CI runner and in
+  # a full local suite (the filter test, after a stats tick). A slow read
+  # still fails the test, at 5 s; nothing here measures its speed.
+  @read_wait 5_000
+
   # The first page is read in a task and the figures' read starts only once it
   # has landed, so a fresh mount has two reads to wait for, one after the
   # other. `render_async/2` waits for the tasks running when it is called.
-  # The 5 s: the read is a real query, and the 500 ms default ran out on a
-  # loaded CI runner.
   defp await_reads(view) do
-    render_async(view, 5_000)
-    render_async(view, 5_000)
+    render_async(view, @read_wait)
+    render_async(view, @read_wait)
   end
 
   # How many times this view read the figures since this was last asked,
@@ -131,8 +135,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabStatisticsPanelTest do
     assert_receive {:DOWN, ^ref, :process, ^task, _reason}, 1_000
   end
 
-  # Mounts the monitor and lets the first read land. The read is a real
-  # query: `render_async/2`'s 500 ms default ran out on a loaded CI runner.
+  # Mounts the monitor and lets the first read land.
   defp open_monitor(conn, path \\ "/monitor") do
     {:ok, view, _html} = live(conn, path)
     await_reads(view)
@@ -286,7 +289,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabStatisticsPanelTest do
 
       # The 200 and the 404: nothing failed, 1.5ms on average, 524 bytes.
       assert_eventually(fn ->
-        render_async(view)
+        render_async(view, @read_wait)
         assert card_value?(view, "requests", "2")
       end)
 
@@ -318,7 +321,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabStatisticsPanelTest do
       view |> element("button[phx-click='refresh']") |> render_click()
 
       assert_eventually(fn ->
-        render_async(view)
+        render_async(view, @read_wait)
         assert card_value?(view, "requests", "5")
       end)
 
@@ -350,7 +353,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabStatisticsPanelTest do
       assert has_element?(view, @loading)
 
       release(task)
-      render_async(view)
+      render_async(view, @read_wait)
 
       assert card_value?(view, "requests", "5")
       refute has_element?(view, @loading)
@@ -373,7 +376,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabStatisticsPanelTest do
       assert has_element?(view, "#http-tab .opacity-60 #http-stat-requests")
 
       release(task)
-      render_async(view)
+      render_async(view, @read_wait)
 
       assert card_value?(view, "requests", "5")
       refute has_element?(view, @loading)
@@ -423,7 +426,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabStatisticsPanelTest do
       assert_receive {:statistics_held, filtered}, 1_000
 
       release(filtered)
-      render_async(view)
+      render_async(view, @read_wait)
       assert card_value?(view, "requests", "2")
 
       # The older read lands last and changes nothing.
@@ -466,7 +469,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabStatisticsPanelTest do
       view |> element(@toggle_panel) |> render_click()
 
       assert_eventually(fn ->
-        render_async(view)
+        render_async(view, @read_wait)
         assert card_value?(view, "requests", "5")
       end)
     end
@@ -643,7 +646,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabStatisticsPanelTest do
       create_http_exchange(tenant, %{url: "https://billing.example.test/v2"})
 
       send_stats_tick(view, later_ms())
-      render_async(view)
+      render_async(view, @read_wait)
 
       assert card_value?(view, "requests", "3")
     end
@@ -833,7 +836,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabStatisticsPanelTest do
       view |> element(@toggle_panel) |> render_click()
 
       assert_eventually(fn ->
-        render_async(view)
+        render_async(view, @read_wait)
         assert card_value?(view, "requests", "4")
       end)
 

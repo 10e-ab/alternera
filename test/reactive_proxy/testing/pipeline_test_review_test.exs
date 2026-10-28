@@ -134,6 +134,29 @@ defmodule ReactiveProxy.Testing.PipelineTestReviewTest do
     refute by == "someone"
   end
 
+  test "Accept refuses a result of a pipeline version that is no longer the latest", ctx do
+    drop_header_step(ctx)
+    {test, result, [_ | _]} = failures(ctx)
+    assert is_binary(result.pipeline_version_id)
+
+    # The owner is saved again after the reviewed run.
+    ctx.pipeline
+    |> Ash.Changeset.for_update(:update, %{description: "moved"})
+    |> Ash.update!(authorize?: false, tenant: ctx.tenant.id)
+
+    assert {:error, :pipeline_changed} = Review.accept_pipeline_result(test, result, opts(ctx))
+    assert fresh(ctx).expectations == test.expectations
+    refute_receive {:review_decided, _}
+
+    # A run on the pipeline as saved now is accepted.
+    assert {:ok, _} =
+             Review.accept_pipeline_result(
+               test,
+               PipelineTests.run(test, ctx.tenant.id),
+               opts(ctx)
+             )
+  end
+
   test "Ignore this field on a header, for this test", ctx do
     drop_header_step(ctx)
     {test, _result, [failure]} = failures(ctx)

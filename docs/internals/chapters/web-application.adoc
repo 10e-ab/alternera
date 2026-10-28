@@ -644,9 +644,13 @@ build the edit from it, write with that read's `updated_at`, and retry from
 a new read on `StaleTest`, three attempts, then `:busy`. Two people
 accepting different assertions of one test therefore keep both. Every
 successful write calls `Review.notify/2`, which broadcasts
-`{:review_decided, %{test_id, item, verdict, by, at}}` on
+`{:review_decided, %{test_id, item, verdict, by, origin, at}}` on
 `"tenant:<tenant_id>:tests"`; `item` is `"candidate:<id>"` or
-`"failure:<test_id>"`.
+`"failure:<test_id>"`. `origin` is the caller's `origin:` option (`nil`
+without one): the Pipelines page's review passes its review session client
+id (its LiveView process when it reviews alone) and skips only events of
+its own origin, so the same person's verdict in another tab reloads the
+item; `by` is a display name and cannot tell two tabs apart.
 
 *The session.* One `Review.Session` per tenant and instance, registered by
 tenant id in `Review.SessionRegistry` and started under

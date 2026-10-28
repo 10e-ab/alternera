@@ -1263,7 +1263,7 @@ defmodule ReactiveProxy.Mcp.PipelinesTools do
 
     action :run_pipeline_tests, :map do
       description """
-      Run pipeline tests on the saved pipelines, in the proxy, sending nothing, and store the run (trigger api). scope: {\"test_id\": id}, {\"pipeline_id\": id}, {\"labels\": [[key, value], ...]} or {\"all\": true}. Returns the run id, the counts and each result with its failing expectations, masked. The same as POST /tenants/:tenant_id/pipeline-tests/run.
+      Run pipeline tests on the saved pipelines, in the proxy, sending nothing, and store the run (trigger api). scope: {\"test_id\": id}, {\"pipeline_id\": id}, {\"labels\": [[key, value], ...]} or {\"all\": true}. Returns the run id, the counts and each result with its failing expectations, masked, in the order the tests ran. The answer waits for the run, so a scope of more than 100 enabled tests is refused, naming the count: run a pipeline or a label at a time. The same as POST /tenants/:tenant_id/pipeline-tests/run.
       """
 
       argument :scope, :map, allow_nil?: false, description: "Which tests to run"
@@ -1293,7 +1293,7 @@ defmodule ReactiveProxy.Mcp.PipelinesTools do
 
     action :accept_pipeline_test_result, :map do
       description """
-      Accept new result: the test runs on the saved pipelines and that run becomes its expectations. With expected_updated_at, refused as stale when the test changed after you read it. The same as POST /tenants/:tenant_id/pipeline-tests/:id/accept.
+      Accept new result: the test runs on the saved pipelines and that run becomes its expectations. With expected_updated_at, refused as stale when the test changed after you read it. Refused (invalid id) when the pipeline was saved while the test ran; accept again. The same as POST /tenants/:tenant_id/pipeline-tests/:id/accept.
       """
 
       argument :id, :uuid, allow_nil?: false, description: "The pipeline test"

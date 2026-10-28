@@ -1128,38 +1128,12 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
         :ok
 
       {state, parsed, request, body} ->
-        # Back to the shapes `serve_watched_pipeline_answer/4` takes: a body
-        # read for the mock or the spy (`{:captured, raw}`) or by the
-        # pipelines is `{:read, raw}`; one still on the socket (`:none`) is
-        # `:drain`, drained before the answer.
-        body =
-          case body do
-            {:captured, raw} -> {:read, raw}
-            :none -> :drain
-            read -> read
-          end
-
         parsed = put_spy_request(parsed, request)
+        body = watched_answer_body(body)
 
         case TestExecutor.execute_matched(test, match_info, request, state.tenant_id, lookup_us) do
           {:ok, mock_response} ->
-            response = TestExecutor.create_response(mock_response)
-
-            answer = %{
-              status: response.status || 200,
-              headers: mock_resp_headers_list(response.headers),
-              body: resolve_mock_body(response.body)
-            }
-
-            LocalAnswer.release(stop)
-
-            parsed =
-              parsed
-              |> Map.put(:mock_exchange_record_id, exchange_record_id(parsed))
-              |> stash_mock_test_meta(mock_response)
-
-            stop = LocalAnswer.replace_with_mock(stop, answer, Map.get(test, :id))
-            serve_watched_pipeline_answer(state, parsed, stop, body)
+            serve_switched_mock(state, parsed, stop, body, test, mock_response)
 
           other ->
             Logger.warning(
@@ -1170,6 +1144,34 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
             serve_watched_pipeline_answer(state, parsed, stop, body)
         end
     end
+  end
+
+  # Back to the shapes `serve_watched_pipeline_answer/4` takes: a body read
+  # for the mock or the spy (`{:captured, raw}`) or by the pipelines is
+  # `{:read, raw}`; one still on the socket (`:none`) is `:drain`, drained
+  # before the answer.
+  defp watched_answer_body({:captured, raw}), do: {:read, raw}
+  defp watched_answer_body(:none), do: :drain
+  defp watched_answer_body(read), do: read
+
+  defp serve_switched_mock(state, parsed, stop, body, test, mock_response) do
+    response = TestExecutor.create_response(mock_response)
+
+    answer = %{
+      status: response.status || 200,
+      headers: mock_resp_headers_list(response.headers),
+      body: resolve_mock_body(response.body)
+    }
+
+    LocalAnswer.release(stop)
+
+    parsed =
+      parsed
+      |> Map.put(:mock_exchange_record_id, exchange_record_id(parsed))
+      |> stash_mock_test_meta(mock_response)
+
+    stop = LocalAnswer.replace_with_mock(stop, answer, Map.get(test, :id))
+    serve_watched_pipeline_answer(state, parsed, stop, body)
   end
 
   # The spy that watches a pipeline's answer (`TestExecutor.watching_spy/2`).

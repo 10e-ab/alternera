@@ -13,6 +13,7 @@ defmodule ReactiveProxy.Mcp.PipelineTestsToolsTest do
   alias ReactiveProxy.Mcp.PipelinesTools
   alias ReactiveProxy.Pipelines.Pipeline
   alias ReactiveProxy.TestHelpers
+  alias ReactiveProxy.Testing.PipelineTest
   alias ReactiveProxy.Testing.PipelineTestRun
   alias ReactiveProxy.Testing.PipelineTests
 
@@ -111,6 +112,52 @@ defmodule ReactiveProxy.Mcp.PipelineTestsToolsTest do
              )
 
     assert [_one] = Ash.read!(PipelineTestRun, tenant: ctx.tenant.id, authorize?: false)
+  end
+
+  # Copies of the saved test (no stubs), oldest first after it.
+  defp copies(ctx, n) do
+    rows =
+      for i <- 1..n,
+          do: %{
+            pipeline_id: ctx.pipeline.id,
+            name: "copy #{i}",
+            input: ctx.saved.input,
+            expectations: ctx.saved.expectations
+          }
+
+    %Ash.BulkResult{status: :success, records: records} =
+      Ash.bulk_create(rows, PipelineTest, :create,
+        tenant: ctx.tenant.id,
+        authorize?: false,
+        return_records?: true,
+        sorted?: true
+      )
+
+    records
+  end
+
+  test "a run's results come in the order the tests ran", ctx do
+    # One create each: a bulk create may stamp its rows with one inserted_at.
+    expected = [ctx.saved.id | for(_ <- 1..3, do: hd(copies(ctx, 1)).id)]
+
+    assert {:ok, %{results: results}} =
+             run(:run_pipeline_tests, %{scope: %{"all" => true}}, ctx, :test_admin)
+
+    assert Enum.map(results, & &1.test_id) == expected
+  end
+
+  test "a scope above 100 enabled tests is refused and runs nothing", ctx do
+    copies(ctx, 100)
+
+    assert {:error, error} =
+             run(:run_pipeline_tests, %{scope: %{"all" => true}}, ctx, :test_admin)
+
+    assert Exception.message(error) =~ "101 enabled tests, above the 100"
+    assert [] = Ash.read!(PipelineTestRun, tenant: ctx.tenant.id, authorize?: false)
+
+    # One pipeline's worth under the cap still runs.
+    assert {:ok, %{results: [_one]}} =
+             run(:run_pipeline_tests, %{scope: %{"test_id" => ctx.saved.id}}, ctx, :test_admin)
   end
 
   test "a log viewer may not run or write", ctx do

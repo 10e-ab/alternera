@@ -151,10 +151,23 @@ defmodule ReactiveProxy.Testing.PipelineTests do
 
   @doc """
   Runs a stored test (its stubs loaded). Options: `:pipelines` (stored
-  form; default the tenant's saved ones), and `TestRun.run/3`'s.
+  form; default the tenant's saved ones), and `TestRun.run/3`'s. A run on
+  the saved pipelines records the owner's latest version on the result
+  (`:pipeline_version_id`, read before the pipelines, so a save in between
+  leaves it older than what ran, never newer); `accept_pipeline_result/3`
+  of `Testing.Review` refuses a result whose version is no longer the
+  latest.
   """
   @spec run(PipelineTest.t(), String.t(), keyword()) :: TestRun.result()
   def run(%PipelineTest{} = test, tenant_id, opts \\ []) do
+    opts =
+      if Keyword.has_key?(opts, :pipelines),
+        do: opts,
+        else:
+          Keyword.put_new_lazy(opts, :pipeline_version_id, fn ->
+            latest_version_id(to_string(test.pipeline_id), tenant_id)
+          end)
+
     {pipelines, opts} = Keyword.pop_lazy(opts, :pipelines, fn -> tenant_pipelines(tenant_id) end)
 
     test
@@ -692,10 +705,13 @@ defmodule ReactiveProxy.Testing.PipelineTests do
   "(no key)") or `:all`. Disabled tests are left
   out; a pipeline under several groups runs once. Options: `:trigger`
   (`:manual`, `:schedule`, `:api`; default `:manual`), `:actor` (a user,
-  recorded as who started it), `:api_key_name`, `:schedule_id`.
+  recorded as who started it), `:api_key_name`, `:schedule_id`, and
+  `:max_tests`: a scope of more enabled tests than that runs nothing and
+  answers `{:error, {:too_many_tests, count, max}}` (logged).
 
   When done it broadcasts `{:pipeline_test_run, run_id, counts}` on
-  `"pipeline_tests:<tenant_id>"`. Returns `{:ok, run, results}`.
+  `"pipeline_tests:<tenant_id>"`. Returns `{:ok, run, results}`, the
+  results in the order the tests ran (oldest test first).
   """
   @spec run_scope(term(), String.t(), keyword()) :: {:ok, map(), [map()]} | {:error, term()}
   def run_scope(scope, tenant_id, opts \\ []) do
@@ -712,8 +728,22 @@ defmodule ReactiveProxy.Testing.PipelineTests do
     # empty one.
     with {:ok, tests} <- scope_tests(owners, tenant_id) do
       tests = Enum.filter(tests, &(&1.enabled and in_scope?(&1, scope)))
-      run_tests(scope, tests, owners, pipelines, tenant_id, opts)
+
+      with :ok <- within_max(scope, length(tests), opts[:max_tests], tenant_id),
+           do: run_tests(scope, tests, owners, pipelines, tenant_id, opts)
     end
+  end
+
+  defp within_max(_scope, _count, nil, _tenant_id), do: :ok
+  defp within_max(_scope, count, max, _tenant_id) when count <= max, do: :ok
+
+  defp within_max(scope, count, max, tenant_id) do
+    Logger.warning(
+      "Pipeline tests: a run of #{inspect(scope)} in #{tenant_id} has #{count} tests, " <>
+        "above the cap of #{max}; nothing ran"
+    )
+
+    {:error, {:too_many_tests, count, max}}
   end
 
   defp run_tests(scope, tests, owners, pipelines, tenant_id, opts) do
@@ -886,7 +916,8 @@ defmodule ReactiveProxy.Testing.PipelineTests do
            actor: SystemActor.new(),
            tenant: tenant_id,
            return_records?: true,
-           return_errors?: true
+           return_errors?: true,
+           sorted?: true
          ) do
       %Ash.BulkResult{status: :success, records: records} ->
         {:ok, records || []}
