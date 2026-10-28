@@ -256,7 +256,7 @@ defmodule AlterneraProxy.ReverseProxyTestHelpers do
   same value `peer_cert_sha256/1` yields for a served certificate.
   """
   def generate_self_signed_cert(hostname, opts \\ []) do
-    work_dir = Path.join(System.tmp_dir!(), "rp_reverse_cert_#{Ecto.UUID.generate()}")
+    work_dir = Path.join(System.tmp_dir!(), "alternera_reverse_cert_#{Ecto.UUID.generate()}")
     File.mkdir_p!(work_dir)
     key_file = Path.join(work_dir, "key.pem")
     cert_file = Path.join(work_dir, "cert.pem")

@@ -19,7 +19,10 @@ defmodule AlterneraProxy.SSL.CertificateExtractorCloseRaceTest do
 
   setup do
     cert = ReverseProxyTestHelpers.generate_self_signed_cert("localhost")
-    dir = Path.join(System.tmp_dir!(), "rp_extract_race_#{System.unique_integer([:positive])}")
+
+    dir =
+      Path.join(System.tmp_dir!(), "alternera_extract_race_#{System.unique_integer([:positive])}")
+
     File.mkdir_p!(dir)
     certfile = Path.join(dir, "cert.pem")
     keyfile = Path.join(dir, "key.pem")

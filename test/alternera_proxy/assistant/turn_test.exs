@@ -20,7 +20,7 @@ defmodule AlterneraProxy.Assistant.TurnTest do
         session_id: "11111111-2222-4333-8444-555555555555",
         resume?: false,
         mcp_url: "http://127.0.0.1:1/mcp",
-        key: "rp_test_key",
+        key: "alternera_test_key",
         message: "hello",
         cwd: dir,
         stdin_path: Path.join(dir, "stdin.json"),
@@ -212,10 +212,10 @@ defmodule AlterneraProxy.Assistant.TurnTest do
     test "the key is passed in a file only the proxy's user can read, never in the argv", %{
       dir: dir
     } do
-      input = input(dir, %{key: "rp_secret_key"})
+      input = input(dir, %{key: "alternera_secret_key"})
       argv = Claude.argv(input)
 
-      refute Enum.any?(argv, &String.contains?(&1, "rp_secret_key"))
+      refute Enum.any?(argv, &String.contains?(&1, "alternera_secret_key"))
       path = Enum.at(argv, Enum.find_index(argv, &(&1 == "--mcp-config")) + 1)
       assert path == Claude.mcp_config_path(input)
 
@@ -241,22 +241,22 @@ defmodule AlterneraProxy.Assistant.TurnTest do
       assert %{mode: mode} = File.stat!(path)
       assert Bitwise.band(mode, 0o777) == 0o600
       assert Bitwise.band(File.stat!(Path.dirname(path)).mode, 0o777) == 0o700
-      assert File.read!(path) =~ "rp_secret_key"
+      assert File.read!(path) =~ "alternera_secret_key"
 
       {_events, {:done, _}} = collect(turn)
       ref = Process.monitor(turn)
       assert_receive {:DOWN, ^ref, :process, ^turn, _}, 5_000
       refute File.exists?(path)
-      refute File.read!(log) =~ "rp_secret_key"
+      refute File.read!(log) =~ "alternera_secret_key"
     end
 
     test "the MCP config names our server with the key and a long timeout" do
-      config = Jason.decode!(Claude.mcp_config("http://127.0.0.1:4000/mcp", "rp_k"))
+      config = Jason.decode!(Claude.mcp_config("http://127.0.0.1:4000/mcp", "alternera_k"))
 
       assert %{
                "type" => "http",
                "url" => "http://127.0.0.1:4000/mcp",
-               "headers" => %{"Authorization" => "Bearer rp_k"},
+               "headers" => %{"Authorization" => "Bearer alternera_k"},
                "timeout" => timeout
              } = config["mcpServers"]["alternera_proxy"]
 

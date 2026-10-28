@@ -705,8 +705,8 @@ defmodule AlterneraProxy.Conformance.HttpGardenReportTest do
     # rather than assume the default name.
     test "our identity is read from the document, not assumed" do
       doc =
-        %{"us" => "rp_under_test"}
-        |> Map.merge(cases_with_canaries(List.duplicate(%{"rp_under_test" => false}, 3)))
+        %{"us" => "alternera_under_test"}
+        |> Map.merge(cases_with_canaries(List.duplicate(%{"alternera_under_test" => false}, 3)))
 
       assert [problem] = Report.validity_problems(doc, @refs)
       assert problem =~ "OUR canary failed on all 3 case(s)"

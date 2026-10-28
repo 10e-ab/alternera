@@ -25,7 +25,7 @@ defmodule AlterneraProxyWeb.ProxyMonitor.SslErrorsExtractAccessTest do
     tenant = create_tenant()
 
     cert = ReverseProxyTestHelpers.generate_self_signed_cert("localhost")
-    dir = Path.join(System.tmp_dir!(), "rp_ssl_errors_extract_#{unique_id}")
+    dir = Path.join(System.tmp_dir!(), "alternera_ssl_errors_extract_#{unique_id}")
     File.mkdir_p!(dir)
     certfile = Path.join(dir, "cert.pem")
     keyfile = Path.join(dir, "key.pem")

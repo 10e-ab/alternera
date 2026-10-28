@@ -29,7 +29,10 @@ defmodule AlterneraProxy.SSL.CertificateVerifierPinnedLeafTest do
     AlterneraProxy.SettingsCache.update_tenant_settings_sync(tenant.id, tenant)
 
     cert = ReverseProxyTestHelpers.generate_self_signed_cert("pinned.internal.example")
-    dir = Path.join(System.tmp_dir!(), "rp_pinned_leaf_#{System.unique_integer([:positive])}")
+
+    dir =
+      Path.join(System.tmp_dir!(), "alternera_pinned_leaf_#{System.unique_integer([:positive])}")
+
     File.mkdir_p!(dir)
     certfile = Path.join(dir, "cert.pem")
     keyfile = Path.join(dir, "key.pem")
