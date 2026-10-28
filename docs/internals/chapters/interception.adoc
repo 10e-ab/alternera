@@ -2512,7 +2512,15 @@ and the verdicts are taken on that run:
 Both write with `expected_updated_at`, the `updated_at` of the test the
 reviewer read (`Testing.Validations.ExpectedUpdatedAt` reads the
 resource's own version table for who wrote since), so a test that moved
-answers `{:error, {:stale, by}}`. Both broadcast `{:review_decided, …}`
+answers `{:error, {:stale, by}}`. Accept also refuses a result of a
+pipeline version that is no longer the latest: `PipelineTests.run/3` on
+the saved pipelines records the owner's latest `Pipeline.Version` id on
+the result (`:pipeline_version_id`, read before the pipelines, so a save
+in between makes it older than what ran, never newer), and
+`accept_pipeline_result/3` compares it with the latest now, answering
+`{:error, :pipeline_changed}` (logged with both ids) when they differ. A
+result without a version, a run on given pipelines, is not checked. Both
+broadcast `{:review_decided, …}`
 with the item on `"tenant:<id>:tests"`, then run and store the owner's
 tests with `run_scope/3`, so the badges follow the verdict; a tenant-wide
 path reaches other pipelines' tests too, and their badges follow at their

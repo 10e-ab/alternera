@@ -5212,8 +5212,13 @@ the badges on the Pipelines page follow. A field ignored in every test
 changes other pipelines' tests too; their badges follow at their next
 run. When someone else changed the
 test after it opened, the verdict is refused with their name, and the
-test opens again as it now stands. Others in the same review show as
-chips in its heading, with the test each one is on.
+test opens again as it now stands. When the test's pipeline was saved
+after the run you are looking at, **Accept new result** is refused too:
+that result is not what the pipeline does now, so the test runs again on
+the saved pipeline and you decide on that run. A verdict in the review
+open in another tab, yours or someone else's, opens the test again in
+this one. Others in the same review show as chips in its heading, with
+the test each one is on.
 
 ### Stale answers
 

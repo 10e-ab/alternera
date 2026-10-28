@@ -32,7 +32,8 @@ defmodule ReactiveProxy.Testing.Review do
   review's verdicts on a `PipelineTest`. There is no execution to accept
   from: the reviewer is shown a run on the saved pipelines, and its result
   is what is accepted. Both write with the `expected_updated_at` of the test
-  the reviewer looked at, broadcast `"pipeline_failure:<id>"`, and then run
+  the reviewer looked at (accept also refuses a run of a pipeline version
+  that is no longer the latest, `{:error, :pipeline_changed}`), broadcast `"pipeline_failure:<id>"`, and then run
   and store the owner's tests, so the Pipelines page's badges follow.
   """
 
@@ -1156,24 +1157,49 @@ defmodule ReactiveProxy.Testing.Review do
   @doc """
   Accept new result: `result`'s snapshot (a `TestRun` result of `base`, the
   test as the reviewer read it) becomes the test's expectations. A test
-  that moved since answers `{:error, {:stale, by}}`. Returns `{:ok, test}`.
+  that moved since answers `{:error, {:stale, by}}`. A result of a run on
+  the saved pipelines carries the owner's version it ran against
+  (`:pipeline_version_id`, `PipelineTests.run/3`); when the owner was saved
+  since, the result is not what the pipeline does now and the answer is
+  `{:error, :pipeline_changed}`, nothing written. A result without a
+  version (a run on given pipelines, a draft's) is not checked. Returns
+  `{:ok, test}`.
   """
   @spec accept_pipeline_result(PipelineTest.t(), map(), opts()) ::
           {:ok, PipelineTest.t()} | {:error, term()}
-  def accept_pipeline_result(%PipelineTest{} = base, %{observed: %{} = observed}, opts) do
-    base
-    |> PipelineTest.accept_result(
-      Compare.snapshot(observed),
-      %{expected_updated_at: base.updated_at},
-      ash_opts(opts)
-    )
-    |> pipeline_written(base, :accepted_result, opts)
+  def accept_pipeline_result(%PipelineTest{} = base, %{observed: %{} = observed} = result, opts) do
+    with :ok <- same_pipeline_version(base, result, opts) do
+      base
+      |> PipelineTest.accept_result(
+        Compare.snapshot(observed),
+        %{expected_updated_at: base.updated_at},
+        ash_opts(opts)
+      )
+      |> pipeline_written(base, :accepted_result, opts)
+    end
   end
 
   def accept_pipeline_result(%PipelineTest{} = base, _result, _opts) do
     Logger.warning("[Testing.Review] Pipeline test #{base.id}: the result observed nothing")
     {:error, :nothing_observed}
   end
+
+  defp same_pipeline_version(base, %{pipeline_version_id: ran}, opts) when is_binary(ran) do
+    case PipelineTests.latest_version_id(to_string(base.pipeline_id), tenant(opts)) do
+      ^ran ->
+        :ok
+
+      latest ->
+        Logger.warning(
+          "[Testing.Review] Pipeline test #{base.id}: pipeline #{base.pipeline_id} was saved " <>
+            "after the reviewed run (ran #{ran}, latest #{inspect(latest)}), accept refused"
+        )
+
+        {:error, :pipeline_changed}
+    end
+  end
+
+  defp same_pipeline_version(_base, _result, _opts), do: :ok
 
   @doc """
   Ignore this field on a pipeline test. `field` is what

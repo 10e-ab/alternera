@@ -274,6 +274,16 @@ defmodule ReactiveProxyWeb.PipelinesLive.TestReview do
          )
          |> reload_and_rerun(test_id)}
 
+      {:error, :pipeline_changed} ->
+        # Logged by `Testing.Review` with both versions.
+        {:noreply,
+         socket
+         |> NotificationHelpers.notify_error(
+           "The pipeline was saved after this run, so its result was not accepted; " <>
+             "it ran again on the saved pipeline"
+         )
+         |> reload_and_rerun(test_id)}
+
       {:error, :tenant_admin_only} ->
         {:noreply,
          NotificationHelpers.notify_error(

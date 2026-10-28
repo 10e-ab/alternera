@@ -909,6 +909,11 @@ defmodule ReactiveProxy.Testing.PipelineTestApi do
       {:error, StaleTest.exception(updated_at: nil, by: by)}
       |> logged("pipeline test #{id} is stale")
 
+  defp verdict_failed(id, :pipeline_changed),
+    do:
+      refused(:id, "the pipeline was saved during the run; accept again to use the saved one")
+      |> logged("accept on #{id} refused, the pipeline changed during the run")
+
   defp verdict_failed(id, :tenant_admin_only),
     do: {:error, Forbidden.exception([])} |> logged("tenant-wide ignore on #{id} refused")
 

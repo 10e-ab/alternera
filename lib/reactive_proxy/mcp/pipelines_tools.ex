@@ -1293,7 +1293,7 @@ defmodule ReactiveProxy.Mcp.PipelinesTools do
 
     action :accept_pipeline_test_result, :map do
       description """
-      Accept new result: the test runs on the saved pipelines and that run becomes its expectations. With expected_updated_at, refused as stale when the test changed after you read it. The same as POST /tenants/:tenant_id/pipeline-tests/:id/accept.
+      Accept new result: the test runs on the saved pipelines and that run becomes its expectations. With expected_updated_at, refused as stale when the test changed after you read it. Refused (invalid id) when the pipeline was saved while the test ran; accept again. The same as POST /tenants/:tenant_id/pipeline-tests/:id/accept.
       """
 
       argument :id, :uuid, allow_nil?: false, description: "The pipeline test"

@@ -151,10 +151,23 @@ defmodule ReactiveProxy.Testing.PipelineTests do
 
   @doc """
   Runs a stored test (its stubs loaded). Options: `:pipelines` (stored
-  form; default the tenant's saved ones), and `TestRun.run/3`'s.
+  form; default the tenant's saved ones), and `TestRun.run/3`'s. A run on
+  the saved pipelines records the owner's latest version on the result
+  (`:pipeline_version_id`, read before the pipelines, so a save in between
+  leaves it older than what ran, never newer); `accept_pipeline_result/3`
+  of `Testing.Review` refuses a result whose version is no longer the
+  latest.
   """
   @spec run(PipelineTest.t(), String.t(), keyword()) :: TestRun.result()
   def run(%PipelineTest{} = test, tenant_id, opts \\ []) do
+    opts =
+      if Keyword.has_key?(opts, :pipelines),
+        do: opts,
+        else:
+          Keyword.put_new_lazy(opts, :pipeline_version_id, fn ->
+            latest_version_id(to_string(test.pipeline_id), tenant_id)
+          end)
+
     {pipelines, opts} = Keyword.pop_lazy(opts, :pipelines, fn -> tenant_pipelines(tenant_id) end)
 
     test
