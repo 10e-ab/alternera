@@ -648,6 +648,13 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.SessionBridge do
     EditingFeedback.push(socket, "editing:field-value", %{values: values})
   end
 
+  @doc """
+  A message of the editing session, which the host forwards to the
+  editor's `update/2`: the others' operations, a resync, a divergence,
+  presence and cursors, activity, changes, the save check's errors, a
+  commit or a discard. An editor that is not in a session ignores them
+  all, and one that is ignores a message it does not know.
+  """
   def on_session_message(%{assigns: %{editing: nil}} = socket, _message), do: socket
 
   def on_session_message(socket, {:ops, rev, entries}) do
@@ -733,10 +740,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.SessionBridge do
     |> EditingFeedback.after_presence(clients, socket.assigns.editing.doc)
   end
 
-  @doc """
-  Another client's pointer or caret: straight on to the EditingFocus
-  hook, which draws it. No assign, no render.
-  """
+  # Another client's pointer or caret: straight on to the EditingFocus
+  # hook, which draws it. No assign, no render.
   def on_session_message(socket, {:cursor, info}) do
     EditingFeedback.push(socket, "editing:cursor", %{
       client_id: info.client_id,
