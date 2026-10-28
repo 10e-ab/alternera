@@ -565,7 +565,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.NodeCard do
   # (`PipelineExecutionComponents.output_state_badge/1`), Run (Run again
   # once it has an output) and Use the recorded call (editors only), the
   # error of the last try, then the output saved for it, as the preview
-  # judges it (`card_outputs/2`), with why it is stale. Under the card's header, so a
+  # judges it (`PreviewRuntime.card_outputs/2`), with why it is stale. Under the card's header, so a
   # collapsed card shows it too.
   attr :step_id, :string, required: true
   attr :run, :map, required: true

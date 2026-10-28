@@ -360,7 +360,7 @@ defmodule ReactiveProxyWeb.Workbench.PipelineEditorItem do
   # Keep editing, from this tab's footer (`handle_event/3`): the question
   # goes. It comes through here, not as a state the component sends, so it
   # cannot overwrite what the editor's messages put in the tab meanwhile.
-  # The drawn editor's draft (`Editor`'s `tell_draft/1`): the Workbench
+  # The drawn editor's draft (`Editor.SessionBridge.tell_draft/1`): the Workbench
   # settles the callers' previews after a pause. One from an editor no
   # longer drawn is dropped: its tab has no draft beside the others.
   @impl Workbench.Item

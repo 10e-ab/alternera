@@ -20,7 +20,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.Events do
       inputs, Run preview, the linked exchange, the last match).
 
   The helpers only these events use live here; the ones the editor's
-  callbacks use too stay public on `Editor`. An event name no list holds
+  callbacks use too are public on `Editor`, `Editor.SessionBridge` or
+  `Editor.PreviewRuntime`. An event name no list holds
   raises, as it did in the editor. The events log through `Editor.log/2`,
   so they log as the editor: a level set for that module (the editor's
   tests set one) covers them as it did when they were its own clauses.
@@ -44,7 +45,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.Events do
   execution for the preview's exchange recorded a call of the step
   (`recorded_calls`, read again when the preview's exchange changes),
   **Use the recorded call** (`use_recorded_call`, a text link). Under
-  them, the saved output as the last preview run judged it (`Editor.card_outputs/2`:
+  them, the saved output as the last preview run judged it (`Editor.PreviewRuntime.card_outputs/2`:
   stale or not, and for a stale one what changed; before a run, the stored
   entry without a verdict) with **Forget** (`forget_step_output`). The
   preview's step row shows the same badge and output read-only, with a
@@ -100,7 +101,9 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.Events do
   alias ReactiveProxyWeb.PipelinesLive.Editor.Draft
   alias ReactiveProxyWeb.PipelinesLive.Editor.Folds
   alias ReactiveProxyWeb.PipelinesLive.Editor.PreviewFields
+  alias ReactiveProxyWeb.PipelinesLive.Editor.PreviewRuntime
   alias ReactiveProxyWeb.PipelinesLive.Editor.Save
+  alias ReactiveProxyWeb.PipelinesLive.Editor.SessionBridge
   alias ReactiveProxyWeb.PipelinesLive.EditorTree
   alias ReactiveProxyWeb.PipelinesLive.Plugins.RequestEditor
   alias ReactiveProxyWeb.PipelinesLive.TestsPanel
@@ -184,7 +187,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.Events do
   end
 
   defp session_event("editing_focus", %{"node" => node} = params, socket) when is_binary(node),
-    do: {:noreply, Editor.move_focus(socket, node, field_param(params["field"]))}
+    do: {:noreply, SessionBridge.move_focus(socket, node, field_param(params["field"]))}
 
   defp session_event("editing_focus", params, socket) do
     Editor.log(:warning, "PipelinesLive.Editor ignored editing_focus: #{inspect(params)}")
@@ -192,7 +195,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.Events do
   end
 
   defp session_event("editing_blur", _params, socket),
-    do: {:noreply, Editor.move_focus(socket, nil, nil)}
+    do: {:noreply, SessionBridge.move_focus(socket, nil, nil)}
 
   # This client's mouse pointer or text caret, for the others to see.
   defp session_event("editing_cursor", params, socket) do
@@ -238,10 +241,10 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.Events do
          })
          |> assign(:editing_watching, nil)
          |> assign(:editing_focus, nil)
-         |> Editor.put_read_only()
-         |> Editor.assign_snapshot_state(snapshot)
-         |> Editor.show_document(snapshot.document)
-         |> Editor.tell_session()}
+         |> SessionBridge.put_read_only()
+         |> SessionBridge.assign_snapshot_state(snapshot)
+         |> SessionBridge.show_document(snapshot.document)
+         |> SessionBridge.tell_session()}
 
       {:error, {:editor_cap, names}} ->
         Editor.log(
@@ -358,11 +361,11 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.Events do
         {:noreply,
          socket
          |> assign(:editing, %{editing | doc: snapshot.document, rev: snapshot.rev})
-         |> Editor.assign_snapshot_state(snapshot)
-         |> Editor.show_document(snapshot.document)
+         |> SessionBridge.assign_snapshot_state(snapshot)
+         |> SessionBridge.show_document(snapshot.document)
          |> assign(:step_errors, %{})
          |> Save.clear_save_warnings()
-         |> Editor.refresh_preview()}
+         |> PreviewRuntime.refresh_preview()}
 
       {:error, reason} ->
         Editor.log(:error, "PipelinesLive.Editor: take theirs failed: #{inspect(reason)}")
@@ -373,7 +376,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.Events do
   end
 
   defp session_event("editing_overwrite", _params, %{assigns: %{editing: %{} = editing}} = socket) do
-    socket = Editor.sync_session(socket)
+    socket = SessionBridge.sync_session(socket)
 
     case Session.resolve_divergence(editing.pid, editing.client_id, :overwrite) do
       {:ok, %{pipeline_id: id} = info} ->
@@ -627,7 +630,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.Events do
     socket =
       if preview_form_fields(changeset) == preview_form_fields(previous),
         do: socket,
-        else: Editor.refresh_preview(socket)
+        else: PreviewRuntime.refresh_preview(socket)
 
     {:noreply, socket}
   end
@@ -669,7 +672,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.Events do
      socket
      |> assign(form: to_form(changeset), form_params: form_params)
      |> follow_host_default(previous, changeset)
-     |> Editor.refresh_preview()}
+     |> PreviewRuntime.refresh_preview()}
   end
 
   defp fields_event("save", %{"pipeline" => pipeline_params} = params, socket) do
@@ -939,7 +942,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.Events do
   defp steps_event("move_node", %{"key" => key, "direction" => direction}, socket) do
     case EditorTree.shift(socket.assigns.sections, key, direction) do
       {:ok, sections} ->
-        {:noreply, socket |> Editor.put_sections(sections) |> Editor.refresh_preview()}
+        {:noreply, socket |> Editor.put_sections(sections) |> PreviewRuntime.refresh_preview()}
 
       :error ->
         Editor.log(
@@ -956,7 +959,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.Events do
   defp steps_event("drop_node", %{"key" => key, "list" => list_key, "index" => index}, socket) do
     with {at, ""} <- Integer.parse(to_string(index)),
          {:ok, sections} <- EditorTree.move(socket.assigns.sections, key, list_key, at) do
-      {:noreply, socket |> Editor.put_sections(sections) |> Editor.refresh_preview()}
+      {:noreply, socket |> Editor.put_sections(sections) |> PreviewRuntime.refresh_preview()}
     else
       {:error, reason} ->
         Editor.log(:warning, "PipelinesLive.Editor ignored drop_node #{inspect(key)}: #{reason}")
@@ -972,7 +975,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.Events do
     case EditorTree.find(socket.assigns.sections, key) do
       {:ok, _node, _list, _index} ->
         sections = EditorTree.remove(socket.assigns.sections, key)
-        {:noreply, socket |> Editor.put_sections(sections) |> Editor.refresh_preview()}
+        {:noreply, socket |> Editor.put_sections(sections) |> PreviewRuntime.refresh_preview()}
 
       :error ->
         Editor.log(:warning, "PipelinesLive.Editor ignored remove_node #{inspect(key)}")
@@ -992,7 +995,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.Events do
          |> Editor.put_sections(sections)
          |> Editor.unfold_section("implementation")
          |> scroll_to_node(cache)
-         |> Editor.refresh_preview()}
+         |> PreviewRuntime.refresh_preview()}
 
       :error ->
         Editor.log(
@@ -1012,7 +1015,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.Events do
          socket
          |> Editor.put_sections(sections)
          |> scroll_to_node(upstream)
-         |> Editor.refresh_preview()}
+         |> PreviewRuntime.refresh_preview()}
 
       :error ->
         Editor.log(
@@ -1353,7 +1356,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.Events do
         Editor.log(
           :info,
           "PipelinesLive.Editor ignored run_step #{step_id}: step " <>
-            "#{socket.assigns.running} of #{Editor.pipeline_label(socket)} is running"
+            "#{socket.assigns.running} of #{PreviewRuntime.pipeline_label(socket)} is running"
         )
 
         {:noreply, socket}
@@ -1377,7 +1380,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.Events do
       not can_run?(socket.assigns) ->
         Editor.log(
           :warning,
-          "PipelinesLive.Editor refused run_step #{step_id} of #{Editor.pipeline_label(socket)}: " <>
+          "PipelinesLive.Editor refused run_step #{step_id} of #{PreviewRuntime.pipeline_label(socket)}: " <>
             "the pipeline is not saved or has no exchange to preview against"
         )
 
@@ -1404,7 +1407,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.Events do
      socket
      |> assign(:run_error, nil)
      |> assign(:unsaved_outputs, Map.delete(socket.assigns.unsaved_outputs, step_id))
-     |> Editor.reload_step_outputs()}
+     |> PreviewRuntime.reload_step_outputs()}
   end
 
   defp run_event("forget_step_output", %{"step-id" => step_id}, socket)
@@ -1416,10 +1419,10 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.Events do
            %{actor: user, tenant: tenant_id}
          ) do
       {:ok, _forgotten} ->
-        {:noreply, socket |> assign(:run_error, nil) |> Editor.reload_step_outputs()}
+        {:noreply, socket |> assign(:run_error, nil) |> PreviewRuntime.reload_step_outputs()}
 
       {:error, error} ->
-        {:noreply, Editor.run_step_failed(socket, step_id, "forget the output of", error)}
+        {:noreply, PreviewRuntime.run_step_failed(socket, step_id, "forget the output of", error)}
     end
   end
 
@@ -1432,10 +1435,11 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.Events do
            tenant: tenant_id
          }) do
       {:ok, _shown} ->
-        {:noreply, socket |> assign(:run_error, nil) |> Editor.reload_step_outputs()}
+        {:noreply, socket |> assign(:run_error, nil) |> PreviewRuntime.reload_step_outputs()}
 
       {:error, error} ->
-        {:noreply, Editor.run_step_failed(socket, step_id, "use the recorded call of", error)}
+        {:noreply,
+         PreviewRuntime.run_step_failed(socket, step_id, "use the recorded call of", error)}
     end
   end
 
@@ -1468,13 +1472,13 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.Events do
     {:noreply,
      socket
      |> assign(:preview_sampling, sampling)
-     |> Editor.assign_json_paths()
-     |> Editor.refresh_preview()}
+     |> PreviewRuntime.assign_json_paths()
+     |> PreviewRuntime.refresh_preview()}
   end
 
   # One run on the whole response body; the next change samples again.
   defp preview_event("preview_full_body", _params, socket) do
-    {:noreply, Editor.refresh_preview(socket, true)}
+    {:noreply, PreviewRuntime.refresh_preview(socket, true)}
   end
 
   # A value typed over a recorded input (`PreviewPanel.inputs/1`): kept
@@ -1502,7 +1506,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.Events do
      |> assign(:preview_input_edits, edits)
      |> put_parameter_edits(params)
      |> put_preview_context(params)
-     |> Editor.refresh_preview()}
+     |> PreviewRuntime.refresh_preview()}
   end
 
   defp preview_event("preview_inputs_change", _params, socket), do: {:noreply, socket}
@@ -1513,13 +1517,13 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.Events do
      |> assign(:preview_input_edits, Editor.no_input_edits())
      |> assign(:preview_parameter_edits, %{})
      |> assign(:preview_context, nil)
-     |> Editor.refresh_preview()}
+     |> PreviewRuntime.refresh_preview()}
   end
 
   # The preview's Context group (spec 063): a row more, or one less.
   defp preview_event("preview_context_add", _params, socket) do
     rows = PreviewFields.preview_context_rows(socket.assigns) ++ [%{"name" => "", "value" => ""}]
-    {:noreply, socket |> assign(:preview_context, rows) |> Editor.refresh_preview()}
+    {:noreply, socket |> assign(:preview_context, rows) |> PreviewRuntime.refresh_preview()}
   end
 
   defp preview_event("preview_context_remove", %{"index" => index}, socket) do
@@ -1528,7 +1532,9 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.Events do
     case parameter_index(index, rows) do
       {:ok, at} ->
         {:noreply,
-         socket |> assign(:preview_context, List.delete_at(rows, at)) |> Editor.refresh_preview()}
+         socket
+         |> assign(:preview_context, List.delete_at(rows, at))
+         |> PreviewRuntime.refresh_preview()}
 
       :error ->
         Editor.log(
@@ -1553,14 +1559,14 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.Events do
       kind ->
         socket =
           if kind == :last,
-            do: assign(socket, :last_match, Editor.fetch_last_match(socket)),
+            do: assign(socket, :last_match, PreviewRuntime.fetch_last_match(socket)),
             else: socket
 
         {:noreply,
          socket
-         |> Editor.assign_preview_target()
+         |> PreviewRuntime.assign_preview_target()
          |> assign(:preview_exchange, nil)
-         |> Editor.refresh_preview()}
+         |> PreviewRuntime.refresh_preview()}
     end
   end
 
@@ -1610,23 +1616,23 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.Events do
   end
 
   defp preview_event("refresh_last_match", _params, socket) do
-    before = Editor.last_match_exchange_id(socket.assigns.last_match)
-    last_match = Editor.fetch_last_match(socket)
+    before = PreviewRuntime.last_match_exchange_id(socket.assigns.last_match)
+    last_match = PreviewRuntime.fetch_last_match(socket)
 
     Editor.log(
       :info,
-      "PipelinesLive.Editor refreshed the last match of #{Editor.pipeline_label(socket)}: " <>
-        "exchange #{inspect(before)} -> #{inspect(Editor.last_match_exchange_id(last_match))}"
+      "PipelinesLive.Editor refreshed the last match of #{PreviewRuntime.pipeline_label(socket)}: " <>
+        "exchange #{inspect(before)} -> #{inspect(PreviewRuntime.last_match_exchange_id(last_match))}"
     )
 
     socket =
       socket
       |> assign(:last_match, last_match)
-      |> Editor.assign_preview_target()
+      |> PreviewRuntime.assign_preview_target()
 
     socket =
       if socket.assigns.preview_kind == :last,
-        do: socket |> assign(:preview_exchange, nil) |> Editor.refresh_preview(),
+        do: socket |> assign(:preview_exchange, nil) |> PreviewRuntime.refresh_preview(),
         else: socket
 
     {:noreply, socket}
@@ -1650,7 +1656,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.Events do
   # "Link it" under the Linked Exchange box: links the exchange the editor
   # was opened from, as Update links a pasted id.
   defp preview_event("link_opened_exchange", _params, socket) do
-    case Editor.opened_exchange_id(socket.assigns) do
+    case PreviewRuntime.opened_exchange_id(socket.assigns) do
       nil ->
         Editor.log(
           :warning,
@@ -1668,14 +1674,14 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.Events do
   defp preview_event("clear_exchange_link", _params, socket) do
     Editor.log(
       :info,
-      "PipelinesLive.Editor cleared the linked exchange of #{Editor.pipeline_label(socket)}"
+      "PipelinesLive.Editor cleared the linked exchange of #{PreviewRuntime.pipeline_label(socket)}"
     )
 
     {:noreply,
      socket
      |> assign(:linked_exchange_id, nil)
-     |> Editor.assign_preview_target()
-     |> Editor.refresh_preview()}
+     |> PreviewRuntime.assign_preview_target()
+     |> PreviewRuntime.refresh_preview()}
   end
 
   # ── helpers only these events use ─────────────────────────────
@@ -1741,7 +1747,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.Events do
   # Save, through the session: the editor's last changes first (a field
   # typed just before Save), then the session stores the working copy.
   defp session_save(socket, close?) do
-    socket = Editor.sync_session(socket)
+    socket = SessionBridge.sync_session(socket)
 
     if socket.assigns.editing_refused == [] do
       commit(socket, close?)
@@ -1765,7 +1771,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.Events do
   defp refusal_errors(socket) do
     socket
     |> assign(:step_errors, %{})
-    |> Editor.show_refusals(socket.assigns.editing_refused)
+    |> SessionBridge.show_refusals(socket.assigns.editing_refused)
     |> Map.get(:assigns)
     |> Map.fetch!(:step_errors)
   end
@@ -1827,7 +1833,10 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.Events do
         {:noreply,
          socket
          |> assign(:given_pipeline, pipeline)
-         |> assign(:step_outputs, Editor.read_step_outputs(pipeline, socket.assigns, socket))
+         |> assign(
+           :step_outputs,
+           PreviewRuntime.read_step_outputs(pipeline, socket.assigns, socket)
+         )
          |> assign(:step_errors, %{})
          |> assign(:form_error, nil)
          |> assign(:editing_diverged, nil)
@@ -1849,7 +1858,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.Events do
   # enabled steps before it leave it (`Pipelines.Preview.step_content_type/4`).
   # nil without an exchange or a content type.
   defp step_content_type(socket, sections, key, side) do
-    case Editor.step_input_pipeline(socket, sections, key) do
+    case PreviewRuntime.step_input_pipeline(socket, sections, key) do
       {:ok, pipeline, exchange} ->
         Pipelines.Preview.step_content_type(pipeline, exchange, side)
 
@@ -1927,18 +1936,18 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.Events do
   defp link_exchange(socket, exchange_id) do
     %{current_user: user, tenant_id: tenant_id} = socket.assigns
 
-    with {:ok, uuid} <- Editor.cast_exchange_id(exchange_id),
-         {:ok, _exchange} <- Editor.readable_exchange(uuid, user, tenant_id) do
+    with {:ok, uuid} <- PreviewRuntime.cast_exchange_id(exchange_id),
+         {:ok, _exchange} <- PreviewRuntime.readable_exchange(uuid, user, tenant_id) do
       Editor.log(
         :info,
-        "PipelinesLive.Editor linked #{Editor.pipeline_label(socket)} to exchange #{uuid}"
+        "PipelinesLive.Editor linked #{PreviewRuntime.pipeline_label(socket)} to exchange #{uuid}"
       )
 
       socket
       |> assign(:linked_exchange_id, uuid)
       |> assign(:exchange_id_input, "")
-      |> Editor.assign_preview_target()
-      |> Editor.refresh_preview()
+      |> PreviewRuntime.assign_preview_target()
+      |> PreviewRuntime.refresh_preview()
     else
       {:error, message} ->
         push_event(socket, "notification", %{type: "error", message: message})
@@ -2130,7 +2139,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.Events do
          |> Editor.put_sections(sections)
          |> Editor.unfold_section(section)
          |> scroll_to_node(node)
-         |> Editor.refresh_preview()}
+         |> PreviewRuntime.refresh_preview()}
     end
   end
 
@@ -2186,7 +2195,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.Events do
        |> Editor.put_sections(sections)
        |> Editor.unfold_section(section)
        |> scroll_to_node(step)
-       |> Editor.refresh_preview()}
+       |> PreviewRuntime.refresh_preview()}
     else
       {:list, false} ->
         Editor.log(
@@ -2239,7 +2248,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.Events do
   # its source when there is one (Stream is the user's switch); the
   # default script stays otherwise.
   defp with_starter(socket, sections, %{plugin: "script", key: key} = step) do
-    case Editor.step_input_starter(socket, sections, key) do
+    case PreviewRuntime.step_input_starter(socket, sections, key) do
       {:ok, starter} ->
         EditorTree.update_node(sections, key, fn node ->
           node
@@ -2291,7 +2300,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.Events do
     case EditorTree.find(socket.assigns.sections, key) do
       {:ok, _node, _list, _index} ->
         sections = EditorTree.update_node(socket.assigns.sections, key, fun)
-        {:noreply, socket |> Editor.put_sections(sections) |> Editor.refresh_preview()}
+        {:noreply, socket |> Editor.put_sections(sections) |> PreviewRuntime.refresh_preview()}
 
       :error ->
         Editor.log(
@@ -2319,7 +2328,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.Events do
   defp change_part(socket, key, event, fun) do
     if EditorTree.part?(socket.assigns.sections, key) do
       sections = EditorTree.update_part(socket.assigns.sections, key, fun)
-      {:noreply, socket |> Editor.put_sections(sections) |> Editor.refresh_preview()}
+      {:noreply, socket |> Editor.put_sections(sections) |> PreviewRuntime.refresh_preview()}
     else
       Editor.log(
         :warning,
@@ -2356,7 +2365,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.Events do
     socket
     |> assign(form: to_form(changeset), pipeline: pipeline)
     |> Editor.assign_variable_warnings()
-    |> Editor.refresh_preview()
+    |> PreviewRuntime.refresh_preview()
   end
 
   # A condition by its key, wherever it sits: the match's, or a branch's
@@ -2375,7 +2384,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.Events do
             %{part | conditions: apply_condition_change(part.conditions, key, change)}
           end)
 
-        socket |> Editor.put_sections(sections) |> Editor.refresh_preview()
+        socket |> Editor.put_sections(sections) |> PreviewRuntime.refresh_preview()
       else
         Editor.log(:warning, "PipelinesLive.Editor ignored a change to condition #{inspect(key)}")
         socket
@@ -2400,7 +2409,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.Events do
 
     if is_binary(value) and match?({:ok, _, _, _}, EditorTree.find(socket.assigns.sections, key)) do
       sections = with_typed(socket.assigns.sections, field, %{key => value})
-      {:noreply, socket |> Editor.put_sections(sections) |> Editor.refresh_preview()}
+      {:noreply, socket |> Editor.put_sections(sections) |> PreviewRuntime.refresh_preview()}
     else
       Editor.log(:warning, "PipelinesLive.Editor ignored a #{param} change for #{inspect(key)}")
       {:noreply, socket}
@@ -2500,7 +2509,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.Events do
     |> assign(:pipeline, Map.put(socket.assigns.pipeline, :parameters, rows))
     |> assign(:parameter_errors, [])
     # The preview binds a call by the declaration (and lists its fields).
-    |> Editor.refresh_preview()
+    |> PreviewRuntime.refresh_preview()
   end
 
   defp parameter_index(index, rows) do
@@ -2544,7 +2553,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.Events do
     |> assign(:pipeline, Map.put(socket.assigns.pipeline, :context, rows))
     |> assign(:context_errors, [])
     # The preview's steps write by the declaration.
-    |> Editor.refresh_preview()
+    |> PreviewRuntime.refresh_preview()
   end
 
   # The fields the panel posts (`context[<index>][<field>]`), on top of the

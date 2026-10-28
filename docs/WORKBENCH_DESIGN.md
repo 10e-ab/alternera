@@ -379,7 +379,7 @@ an unsaved edit in the callee shows in the caller's preview.
   the Workbench's process, and the preview stays a dry run.
 - **The flow.** The drawn editor tells its tab its draft on every change
   (`{:pipeline_editor_draft, %{name, pipeline} | nil}`, nil while
-  nothing is unsaved; `PipelinesLive.Editor`'s `tell_draft/1`, only when
+  nothing is unsaved; `Editor.SessionBridge.tell_draft/1`, only when
   it changed). The tab keeps it (`state.draft`, cleared by `deactivate/1`)
   and asks for `:called_drafts`. The Workbench restarts a 500 ms timer
   (`@called_drafts_ms`) on that and on every tab change; when it fires,
