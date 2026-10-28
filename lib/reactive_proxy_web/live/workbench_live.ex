@@ -26,10 +26,22 @@ defmodule ReactiveProxyWeb.WorkbenchLive do
   out as a tree of splits, each pane's selected key, the focused pane and
   whether it is minimised. Each pane's selected tab renders its item
   component (`Tabs.drawn/1`); the others keep their state here. Nothing is
-  in the URL or in the history: the hook mirrors the keys, the panes and
-  the splits' ratios (`Tabs.to_storage/1`) to
-  sessionStorage under the user's id on every change, and hands them back
-  on mount, when each tab is read again.
+  in the URL: the hook mirrors the keys, the panes and the splits' ratios
+  (`Tabs.to_storage/1`) to sessionStorage under the user's id on every
+  change, and hands them back on mount, when each tab is read again.
+
+  ## Back and Forward
+
+  Selecting a tab, or opening one (`with_history/2`), pushes
+  `workbench:history` {from, to}: the hook marks the current history entry
+  with what was on screen, the tab left or, when `from` is nil, the page
+  (the Workbench empty or minimised), and adds one for the new tab at the
+  same URL, so Back shows what the user came from. Back or Forward sends
+  `history` with the entry's tab: a tab is selected and the Workbench
+  shown, adding no entry; nil (an entry of the page, a navigation's
+  included) minimises the Workbench, so the page shows. A tab closed
+  since stays closed (no tab is ever opened or closed by it), and the
+  reply tells the hook to step over its entry in the same direction.
 
   ## Panes
 
@@ -628,11 +640,30 @@ defmodule ReactiveProxyWeb.WorkbenchLive do
 
   # A link marked `data-workbench-open`, in the page's tenant.
   def handle_event("open", %{"item" => key}, %{assigns: %{active?: true}} = socket) do
-    {:noreply, open_item(socket, key, socket.assigns.page_tenant_id)}
+    {:noreply, with_history(socket, &open_item(&1, key, socket.assigns.page_tenant_id))}
   end
 
   def handle_event("select", %{"key" => key}, socket),
-    do: {:noreply, change(socket, &Tabs.select(&1, key))}
+    do: {:noreply, with_history(socket, &change(&1, fn tabs -> Tabs.select(tabs, key) end))}
+
+  # Back or Forward reached an entry `with_history/2` made: its tab is
+  # selected again (and the Workbench shown), with no entry of its own. A
+  # tab closed since stays closed (Back never opens or closes a tab): the
+  # reply says so, and the hook steps over its entry. An entry with no tab
+  # is the page's (a navigation, or the page before a tab showed): the
+  # Workbench minimises, so the page shows.
+  def handle_event("history", %{"key" => nil}, %{assigns: %{active?: true}} = socket),
+    do: {:reply, %{closed: false}, change(socket, &Tabs.minimise/1)}
+
+  def handle_event("history", %{"key" => key}, %{assigns: %{active?: true}} = socket)
+      when is_binary(key) do
+    if Tabs.open?(socket.assigns.tabs, key) do
+      {:reply, %{closed: false}, change(socket, &(&1 |> Tabs.select(key) |> Tabs.restore()))}
+    else
+      Logger.debug("[Workbench] Back or Forward to #{inspect(key)}, which is closed")
+      {:reply, %{closed: true}, socket}
+    end
+  end
 
   def handle_event("close", %{"key" => key}, socket),
     do: {:noreply, request_close(socket, key)}
@@ -766,7 +797,7 @@ defmodule ReactiveProxyWeb.WorkbenchLive do
         do: switch_tenant(socket, tenant_id),
         else: socket
 
-    {:noreply, open_item(socket, key, socket.assigns.page_tenant_id)}
+    {:noreply, with_history(socket, &open_item(&1, key, socket.assigns.page_tenant_id))}
   end
 
   # The selected item's component changed its state (a member opened).
@@ -1049,6 +1080,31 @@ defmodule ReactiveProxyWeb.WorkbenchLive do
   defp notify(socket, _info, message), do: notify_info(socket, message)
 
   defp implements?(module, function, arity), do: Item.implements?(module, function, arity)
+
+  # The user moved to a tab (selected it, or opened it) from another tab
+  # or from the page (the Workbench empty or minimised): the hook adds a
+  # browser history entry for the new tab, after marking the current one
+  # with what was on screen (`workbench:history`, `from` nil for the page),
+  # so Back shows it again.
+  defp with_history(socket, fun) do
+    from = on_screen(socket.assigns.tabs)
+    socket = fun.(socket)
+    to = on_screen(socket.assigns.tabs)
+
+    if to && from != to,
+      do: push_event(socket, "workbench:history", %{from: from, to: to}),
+      else: socket
+  end
+
+  # The tab on screen, or nil when the page is.
+  defp on_screen(%{minimised?: true}), do: nil
+
+  defp on_screen(tabs) do
+    case Tabs.selected(tabs) do
+      %{key: key} -> key
+      nil -> nil
+    end
+  end
 
   defp persist(socket) do
     push_event(socket, "workbench:persist", Tabs.to_storage(socket.assigns.tabs))

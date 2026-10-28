@@ -1143,7 +1143,23 @@ Workbench mounts. The viewer parameters (`trace`, `execution_id`,
 `pipeline_executions`) and the editor routes open their tab and leave the
 page at its list.
 
-The Workbench is in no URL and no history entry. The hook mirrors the tab
+The Workbench is in no URL. A move to a tab is a history entry:
+selecting a tab, or opening one (`WorkbenchLive.with_history/2`), pushes
+`workbench:history` {from, to}, and the hook marks the current entry's
+state with what was on screen, the tab left (`workbenchTab`) or, when
+`from` is nil (the Workbench empty or minimised), no tab for the page,
+and pushes an entry for the new tab at the same URL,
+each a copy of LiveView's state (`historyEntries/4` in
+`workbench_state.js`) with a step (`workbenchStep`, `Date.now()` and one
+more) that orders the Workbench's entries. LiveView's own `popstate` handler compares only
+path and query, so it sees no new location and leaves the page alone;
+the hook's sends the entry's tab as `history`, which selects it and
+restores a minimised Workbench without an entry of its own. An entry with
+no tab, the page's or a page navigation's, sends nil, which minimises the
+Workbench so the page it lands on shows. A tab closed
+since stays closed: the reply says `closed: true` and the hook goes on
+the way the steps say it went (`history.back()` or `forward()`), so the
+entry is stepped over. The hook mirrors the tab
 keys, each with its pane, to sessionStorage (`rp-workbench`, stamped with
 the user id) with the layout (`Tabs.to_storage/1`: a pane's index, or
 `%{split, ratio, children}`), the root's orientation, the focused pane

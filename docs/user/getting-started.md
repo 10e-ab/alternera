@@ -276,9 +276,13 @@ pages you visit while the tabs are open.
   test belongs to another page's dialog) move the page behind and
   minimise the Workbench.
 - The tabs belong to the browser tab: a reload brings them back, in
-  their panes and with the lines between them where you left them,
-  **Back** and **Forward** move the page behind, and switching tenant or
-  signing out closes them. A link such as `/monitor?trace=<id>` or
+  their panes and with the lines between them where you left them, and
+  switching tenant or signing out closes them. **Back** goes to what you
+  were looking at before you switched tabs or opened one: the tab you
+  came from, or the page, with the Workbench minimised. **Forward**
+  returns. Back to a page you visited earlier minimises the Workbench
+  too, so you see that page. Neither opens or closes a tab, and a tab
+  closed since is skipped over. A link such as `/monitor?trace=<id>` or
   `/tests/<id>/edit` opens its tab and leaves the page at its list.
 
 ### Dialogs opened from dialogs

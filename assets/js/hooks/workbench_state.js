@@ -273,3 +273,48 @@ export function forgetClosed(memory, openKeys) {
   const open = new Set(openKeys);
   return Object.fromEntries(Object.entries(memory).filter(([key]) => open.has(key)));
 }
+
+// ---- Back and Forward between tabs ------------------------------------------
+
+// The fields of a history entry's state that hold the Workbench tab it
+// shows and its step, which orders the entries the Workbench made so a
+// popstate tells Back from Forward. The rest of the state is LiveView's
+// (type, id, position, scroll) and is kept as it is.
+export const HISTORY_FIELD = "workbenchTab";
+export const STEP_FIELD = "workbenchStep";
+
+// The tab a history entry's state names, or null for the page (an entry
+// of a page navigation, one marked with the page, or one a browser left
+// without state).
+export function historyKey(state) {
+  const key = state && typeof state === "object" ? state[HISTORY_FIELD] : null;
+  return typeof key === "string" && key !== "" ? key : null;
+}
+
+// The step a history entry's state carries, or null.
+export function historyStep(state) {
+  const step = state && typeof state === "object" ? state[STEP_FIELD] : null;
+  return Number.isFinite(step) ? step : null;
+}
+
+// A move from `from` (a tab, or null for the page) to tab `to` at `step`:
+// the current entry's state marked with `from` (step `step`; the page's
+// carries no tab), and the state of the new entry for `to` (`step + 1`),
+// each a copy of the current one so LiveView reads the same page from
+// both.
+export function historyEntries(state, from, to, step) {
+  const { [HISTORY_FIELD]: _tab, ...base } = state && typeof state === "object" ? state : {};
+  const current = from ? { ...base, [HISTORY_FIELD]: from } : { ...base };
+  return [
+    { ...current, [STEP_FIELD]: step },
+    { ...base, [HISTORY_FIELD]: to, [STEP_FIELD]: step + 1 },
+  ];
+}
+
+// Which way a popstate went, from the step of the entry left (`last`) to
+// the one reached: "back", "forward", or null when either is not the
+// Workbench's.
+export function historyDirection(last, reached) {
+  if (last === null || reached === null || last === reached) return null;
+  return reached < last ? "back" : "forward";
+}

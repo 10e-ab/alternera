@@ -217,9 +217,14 @@ editor) navigates the page behind and leaves the Workbench open.
   that corner; an empty Workbench releases it. Today's stack does the
   same from its second modal (`top` in the `ModalStack` state). From `sm`
   up; a phone keeps its bottom sheet.
-- **History:** the Workbench is not in the URL or in history. Back and
-  Forward move the page behind; reload restores the Workbench from
-  sessionStorage; deep links open their item in it.
+- **History:** the Workbench is not in the URL. A move to a tab
+  (selecting it, or opening it) is a history entry at the same URL: Back
+  shows what the user came from, the tab before or the page (the
+  Workbench minimised), Forward returns, neither opens or closes a tab,
+  and an entry whose tab was closed is stepped over. An entry of a page
+  navigation minimises the Workbench, so that page shows; reload
+  restores the Workbench from sessionStorage; deep links open their item
+  in it.
 - **A link to a page-owned dialog** (during the migration) navigates the
   page behind and minimises the Workbench, so the dialog shows.
 

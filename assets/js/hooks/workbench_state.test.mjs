@@ -214,3 +214,45 @@ test("a drop lands between the tabs it falls between, rows wrapping", () => {
   assert.equal(S.dropIndex(rects, { x: 0, y: 60 }), 5);
   assert.equal(S.dropIndex([], { x: 0, y: 0 }), 0);
 });
+
+test("a move between tabs marks the current entry and copies LiveView's state", () => {
+  const lv = { type: "patch", id: "phx-1", position: 3, scroll: 120 };
+  const [current, next] = S.historyEntries(lv, "trace:a", "trace:b", 7);
+
+  assert.deepEqual(current, { ...lv, [S.HISTORY_FIELD]: "trace:a", [S.STEP_FIELD]: 7 });
+  assert.deepEqual(next, { ...lv, [S.HISTORY_FIELD]: "trace:b", [S.STEP_FIELD]: 8 });
+  assert.deepEqual(lv, { type: "patch", id: "phx-1", position: 3, scroll: 120 });
+});
+
+test("a move from an entry without state starts from an empty one", () => {
+  const [current, next] = S.historyEntries(null, "trace:a", "trace:b", 1);
+  assert.deepEqual(current, { [S.HISTORY_FIELD]: "trace:a", [S.STEP_FIELD]: 1 });
+  assert.deepEqual(next, { [S.HISTORY_FIELD]: "trace:b", [S.STEP_FIELD]: 2 });
+});
+
+test("a move from the page leaves no tab on the current entry", () => {
+  const marked = { type: "patch", [S.HISTORY_FIELD]: "trace:a", [S.STEP_FIELD]: 3 };
+  const [current, next] = S.historyEntries(marked, null, "trace:b", 9);
+
+  assert.deepEqual(current, { type: "patch", [S.STEP_FIELD]: 9 });
+  assert.equal(S.historyKey(current), null);
+  assert.deepEqual(next, { type: "patch", [S.HISTORY_FIELD]: "trace:b", [S.STEP_FIELD]: 10 });
+});
+
+test("the steps of the entries left and reached give the direction", () => {
+  assert.equal(S.historyStep({ [S.STEP_FIELD]: 4 }), 4);
+  assert.equal(S.historyStep({ type: "patch" }), null);
+  assert.equal(S.historyDirection(5, 4), "back");
+  assert.equal(S.historyDirection(4, 5), "forward");
+  assert.equal(S.historyDirection(null, 4), null);
+  assert.equal(S.historyDirection(4, null), null);
+  assert.equal(S.historyDirection(4, 4), null);
+});
+
+test("only an entry the Workbench marked names a tab", () => {
+  assert.equal(S.historyKey({ [S.HISTORY_FIELD]: "trace:a", type: "patch" }), "trace:a");
+  assert.equal(S.historyKey({ type: "patch", id: "phx-1" }), null);
+  assert.equal(S.historyKey({ [S.HISTORY_FIELD]: "" }), null);
+  assert.equal(S.historyKey({ [S.HISTORY_FIELD]: 3 }), null);
+  assert.equal(S.historyKey(null), null);
+});

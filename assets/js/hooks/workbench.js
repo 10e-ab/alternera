@@ -21,6 +21,17 @@
 //     must not navigate itself (it would stop), so "workbench:navigate"
 //     navigates here. A live link followed from inside the Workbench opens
 //     a dialog of the page behind: the Workbench minimises ("minimise").
+//   * Back and Forward between tabs and the page. Selecting a tab, or
+//     opening one ("workbench:history" {from, to}), marks the current
+//     history entry with what was on screen (the tab left, or no tab for
+//     the page) and pushes an entry for the new tab, at the same URL and
+//     with LiveView's own state copied, so LiveView sees no new location
+//     and leaves the page alone. Back or Forward sends the entry's tab
+//     ("history"): the Workbench selects it again, or minimises when the
+//     entry has none (the page's, a navigation's too), so the page shows.
+//     It opens and closes no tab. A tab closed since is stepped over: the
+//     reply says so and the browser goes on the same way, which each
+//     entry's step tells.
 //   * A reload. The server pushes its tabs' keys on every change
 //     ("workbench:persist"); they are kept in sessionStorage under the
 //     user's id and handed back on mount ("init"). "workbench:clear" drops
@@ -78,6 +89,21 @@ document.addEventListener(
 window.addEventListener("phx:workbench:open", (e) => {
   const item = e.detail && e.detail.item;
   if (item) pushOpen(item);
+});
+
+// The step of the history entry on screen, when the Workbench made it.
+let historyStep = S.historyStep(window.history.state);
+
+window.addEventListener("popstate", (e) => {
+  const reached = S.historyStep(e.state);
+  const direction = S.historyDirection(historyStep, reached);
+  historyStep = reached;
+  const key = S.historyKey(e.state);
+  if (!active || !active.ready) return;
+  active.pushEvent("history", { key }, (reply) => {
+    if (reply && reply.closed && direction === "back") window.history.back();
+    else if (reply && reply.closed && direction === "forward") window.history.forward();
+  });
 });
 
 window.addEventListener("phx:navigate", () => {
@@ -195,6 +221,17 @@ const Workbench = {
     this.handleEvent("workbench:clear", () => {
       clearStored();
       writePin(null, null);
+    });
+    this.handleEvent("workbench:history", ({ from, to }) => {
+      try {
+        const step = Date.now();
+        const [current, next] = S.historyEntries(window.history.state, from, to, step);
+        window.history.replaceState(current, "", window.location.href);
+        window.history.pushState(next, "", window.location.href);
+        historyStep = step + 1;
+      } catch (_e) {
+        // No history entry; the tab switch itself stands.
+      }
     });
     this.handleEvent("workbench:navigate", ({ href }) => {
       if (href) this.js().navigate(href);

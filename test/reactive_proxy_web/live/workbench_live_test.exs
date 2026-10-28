@@ -571,4 +571,98 @@ defmodule ReactiveProxyWeb.WorkbenchLiveTest do
       assert result == {:error, :not_running}
     end
   end
+
+  describe "Back and Forward" do
+    test "opening the first tab adds an entry from the page", %{conn: conn} = ctx do
+      view = mount_workbench(conn)
+      open(view, ctx.root)
+
+      to = key(ctx.root)
+      assert_push_event(view, "workbench:history", %{from: nil, to: ^to})
+    end
+
+    test "opening a tab over the minimised Workbench adds an entry from the page",
+         %{conn: conn} = ctx do
+      view = mount_workbench(conn)
+      open(view, ctx.root)
+      assert_push_event(view, "workbench:history", _first)
+      view |> element("#workbench-minimise") |> render_click()
+      open(view, ctx.child)
+
+      to = key(ctx.child)
+      assert_push_event(view, "workbench:history", %{from: nil, to: ^to})
+    end
+
+    test "an entry of the page minimises the Workbench, its tabs kept",
+         %{conn: conn} = ctx do
+      view = mount_workbench(conn)
+      open(view, ctx.root)
+      open(view, ctx.child)
+
+      render_hook(view, "history", %{"key" => nil})
+      assert_reply(view, %{closed: false})
+
+      refute has_element?(view, "#workbench-modal")
+      assert has_element?(view, "#workbench-pill", "Workbench · 2")
+    end
+
+    test "opening a tab beside another adds an entry from it", %{conn: conn} = ctx do
+      view = mount_workbench(conn)
+      open(view, ctx.root)
+      assert_push_event(view, "workbench:history", _first)
+      open(view, ctx.child)
+
+      from = key(ctx.root)
+      to = key(ctx.child)
+      assert_push_event(view, "workbench:history", %{from: ^from, to: ^to})
+    end
+
+    test "selecting another tab adds an entry; the tab on screen adds none",
+         %{conn: conn} = ctx do
+      view = mount_workbench(conn)
+      open(view, ctx.root)
+      open(view, ctx.child)
+      assert_push_event(view, "workbench:history", _first)
+      assert_push_event(view, "workbench:history", _opened)
+
+      select_tab(view, 1)
+      refute_push_event(view, "workbench:history", _payload)
+
+      select_tab(view, 0)
+      from = key(ctx.child)
+      to = key(ctx.root)
+      assert_push_event(view, "workbench:history", %{from: ^from, to: ^to})
+    end
+
+    test "an entry's tab is selected again, shown, with no entry of its own",
+         %{conn: conn} = ctx do
+      view = mount_workbench(conn)
+      open(view, ctx.root)
+      open(view, ctx.child)
+      assert_push_event(view, "workbench:history", _first)
+      assert_push_event(view, "workbench:history", _opened)
+      view |> element("#workbench-minimise") |> render_click()
+
+      render_hook(view, "history", %{"key" => key(ctx.root)})
+      assert_reply(view, %{closed: false})
+
+      assert selected_key(view) == key(ctx.root)
+      assert has_element?(view, "#workbench-modal")
+      assert tab_keys(view) == [key(ctx.root), key(ctx.child)]
+      refute_push_event(view, "workbench:history", _payload)
+    end
+
+    test "an entry's tab closed since stays closed, and the reply says so", %{conn: conn} = ctx do
+      view = mount_workbench(conn)
+      open(view, ctx.root)
+      open(view, ctx.child)
+      close_tab(view, 0)
+
+      render_hook(view, "history", %{"key" => key(ctx.root)})
+      assert_reply(view, %{closed: true})
+
+      assert tab_keys(view) == [key(ctx.child)]
+      assert selected_key(view) == key(ctx.child)
+    end
+  end
 end
