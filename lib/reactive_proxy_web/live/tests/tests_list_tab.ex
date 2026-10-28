@@ -3141,12 +3141,19 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
   end
 
   # Options every `Testing.Review` call takes.
+  # `origin:` names this view in the verdict's broadcast, so the event can be
+  # told from one the same person made in another tab (`by` is a name).
   defp review_opts(socket),
     do: [
       actor: socket.assigns.current_user,
       tenant: socket.assigns.tenant_id,
-      context: change_origin()
+      context: change_origin(),
+      origin: review_origin(socket)
     ]
+
+  # The review session's client id; a view reviewing alone (no session)
+  # has none and is named by its LiveView process instead.
+  defp review_origin(socket), do: socket.assigns.review_client_id || self()
 
   # The same, naming the candidate a verdict is about (for the notification).
   defp update_review_opts(socket, candidate, verdict) do
@@ -6000,10 +6007,10 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
     end
   end
 
-  # Own decisions arrive too, after this view already showed them; the same
-  # person's other tab is caught by the settle it made.
+  # Own decisions arrive too, after this view already showed them; they are
+  # told by their `origin`, so the same person's other tab is somebody else.
   defp follow_decision(socket, shown, fresh, candidate_id, event) do
-    own? = Map.get(event, :by) == Review.actor_name(socket.assigns.current_user)
+    own? = Map.get(event, :origin) == review_origin(socket)
 
     cond do
       not own? ->
@@ -6049,7 +6056,7 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
   end
 
   defp refresh_shown_failure(socket, test_id, event) do
-    own? = Map.get(event, :by) == Review.actor_name(socket.assigns.current_user)
+    own? = Map.get(event, :origin) == review_origin(socket)
     execution = socket.assigns.selected_execution
 
     if not own? and socket.assigns.failure_queue != [] and execution != nil and

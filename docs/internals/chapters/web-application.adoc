@@ -648,10 +648,11 @@ successful write calls `Review.notify/2`, which broadcasts
 `{:review_decided, %{test_id, item, verdict, by, origin, at}}` on
 `"tenant:<tenant_id>:tests"`; `item` is `"candidate:<id>"` or
 `"failure:<test_id>"`. `origin` is the caller's `origin:` option (`nil`
-without one): the Pipelines page's review passes its review session client
-id (its LiveView process when it reviews alone) and skips only events of
-its own origin, so the same person's verdict in another tab reloads the
-item; `by` is a display name and cannot tell two tabs apart.
+without one): the Tests list's review and the Pipelines page's review pass
+their review session client id (their LiveView process when they review
+alone) and skip only events of their own origin, so the same person's
+verdict in another tab reloads the item; `by` is a display name and cannot
+tell two tabs apart.
 
 *The session.* One `Review.Session` per tenant and instance, registered by
 tenant id in `Review.SessionRegistry` and started under

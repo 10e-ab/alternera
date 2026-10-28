@@ -305,6 +305,28 @@ defmodule ReactiveProxyWeb.TestsReviewSessionTest do
     refute has_element?(ada, "#diff-review-presence-outside")
   end
 
+  test "one person in two tabs: a dismiss in one reaches the modal in the other", ctx do
+    [one, _two] = candidates(ctx.tenant, ["AAA one", "BBB two"])
+
+    first = open_review(ctx.ada)
+    second = open_review(log_in_user(build_conn(), ctx.ada_user))
+    assert render(second) =~ "BBB two"
+    second |> element(~s(button[phx-click="review_previous"])) |> render_click()
+    assert render(second) =~ "AAA one"
+
+    first |> element(~s(button[phx-click="dismiss_update"])) |> render_click()
+    assert stored(ctx.tenant, one).dismissed_at
+
+    # The verdict is told by the tab it came from, not by the name on it.
+    settle(second)
+    html = render(second)
+    assert has_element?(second, "#diff-review-presence-outside", "Dismissed by Ada")
+    assert html =~ "1 of 2 · 1 left"
+
+    settle(first)
+    refute has_element?(first, "#diff-review-presence-outside")
+  end
+
   test "an agent's proposal is taken with one click", ctx do
     [one, _two] = candidates(ctx.tenant, ["AAA one", "BBB two"])
     ada = open_review(ctx.ada)
