@@ -67,8 +67,8 @@ defmodule AlterneraProxyWeb.TenantShow.ReverseSitesTab do
     socket =
       socket
       |> assign(:tenant_record, tenant)
-      |> assign(:rp_enabled, tenant.reverse_proxy_enabled)
-      |> assign(:rp_max_sites, tenant.max_reverse_sites)
+      |> assign(:reverse_proxy_enabled, tenant.reverse_proxy_enabled)
+      |> assign(:max_reverse_sites, tenant.max_reverse_sites)
 
     socket =
       if Map.get(socket.assigns, :tenant_id) != tenant.id do
@@ -100,7 +100,7 @@ defmodule AlterneraProxyWeb.TenantShow.ReverseSitesTab do
   def handle_event("toggle_reverse_proxy", _params, socket) do
     guard_licensed(socket, fn ->
       tenant = socket.assigns.tenant_record
-      new_value = !socket.assigns.rp_enabled
+      new_value = !socket.assigns.reverse_proxy_enabled
 
       case tenant
            |> Ash.Changeset.for_update(:update_reverse_proxy, %{reverse_proxy_enabled: new_value},
@@ -111,8 +111,8 @@ defmodule AlterneraProxyWeb.TenantShow.ReverseSitesTab do
           socket =
             socket
             |> assign(:tenant_record, updated_tenant)
-            |> assign(:rp_enabled, updated_tenant.reverse_proxy_enabled)
-            |> assign(:rp_max_sites, updated_tenant.max_reverse_sites)
+            |> assign(:reverse_proxy_enabled, updated_tenant.reverse_proxy_enabled)
+            |> assign(:max_reverse_sites, updated_tenant.max_reverse_sites)
             |> assign(:master_switch_error, nil)
 
           state = if updated_tenant.reverse_proxy_enabled, do: "enabled", else: "disabled"

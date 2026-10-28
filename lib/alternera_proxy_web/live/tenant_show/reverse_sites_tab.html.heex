@@ -15,24 +15,24 @@
 
     <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
       <div class="flex items-center gap-3">
-        <.alternera_badge :if={@rp_enabled} color="green" variant="pill">
+        <.alternera_badge :if={@reverse_proxy_enabled} color="green" variant="pill">
           Enabled
         </.alternera_badge>
-        <.alternera_badge :if={!@rp_enabled} color="gray" variant="pill">
+        <.alternera_badge :if={!@reverse_proxy_enabled} color="gray" variant="pill">
           Disabled
         </.alternera_badge>
         <span id="reverse-sites-usage" class="text-sm text-gray-600 dark:text-gray-300">
-          Using {@site_count} of {@rp_max_sites} sites
+          Using {@site_count} of {@max_reverse_sites} sites
         </span>
       </div>
       <.alternera_button
         type="button"
         id="toggle-reverse-proxy"
-        variant={if @rp_enabled, do: "secondary", else: "primary"}
+        variant={if @reverse_proxy_enabled, do: "secondary", else: "primary"}
         phx-click="toggle_reverse_proxy"
         phx-target={@myself}
       >
-        {if @rp_enabled, do: "Disable Reverse Proxy", else: "Enable Reverse Proxy"}
+        {if @reverse_proxy_enabled, do: "Disable Reverse Proxy", else: "Enable Reverse Proxy"}
       </.alternera_button>
     </div>
   </.alternera_section>
