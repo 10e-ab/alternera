@@ -375,7 +375,7 @@ defmodule AlterneraProxy.SystemTest.SystemTestHelper do
     :ok
   end
 
-  # The auto-mock suites send the REACTIVE-PROXY-TEST-* headers as these
+  # The auto-mock suites send the ALTERNERA-PROXY-TEST-* headers as these
   # users, and a proxy user has to be opted in to those. setup_tenants.exs
   # sets the flag; this converges a database that was seeded before it
   # existed, so the suites do not depend on the setup script being re-run.

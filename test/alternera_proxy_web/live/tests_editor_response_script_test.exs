@@ -317,13 +317,13 @@ defmodule AlterneraProxyWeb.TestsEditorResponseScriptTest do
          %{conn: conn, tenant: tenant} do
       mock =
         create_test(tenant, %{
-          response_script: ~s|return req.headers["reactive-proxy-test-id"]|,
+          response_script: ~s|return req.headers["alternera-proxy-test-id"]|,
           conditions: %{
             "0" => %{"type" => "method", "value" => "POST"},
             "1" => %{"type" => "path", "pattern" => "/orders/1", "operator" => "equals"},
             "2" => %{
               "type" => "header",
-              "field" => "REACTIVE-PROXY-TEST-ID",
+              "field" => "ALTERNERA-PROXY-TEST-ID",
               "operator" => "equals",
               "value" => "abc-123"
             }
@@ -338,7 +338,7 @@ defmodule AlterneraProxyWeb.TestsEditorResponseScriptTest do
       assert has_element?(
                view,
                "#test-response-script-preview-request",
-               "REACTIVE-PROXY-TEST-ID: abc-123"
+               "ALTERNERA-PROXY-TEST-ID: abc-123"
              )
 
       assert has_element?(view, "#test-response-script-preview-body", "abc-123")

@@ -215,7 +215,7 @@ defmodule AlterneraProxyWeb.TestsLive.EditorConditionsTest do
         create_test(ctx.tenant, %{
           created_from_request_id: exchange.id,
           conditions: %{
-            "0" => %{"type" => "header", "field" => "REACTIVE-PROXY-TEST-ID", "value" => "abc"}
+            "0" => %{"type" => "header", "field" => "ALTERNERA-PROXY-TEST-ID", "value" => "abc"}
           }
         })
 
@@ -223,11 +223,11 @@ defmodule AlterneraProxyWeb.TestsLive.EditorConditionsTest do
 
       assert has_element?(view, "#condition-0", "Mismatch")
       assert has_element?(view, "#condition-0-mismatch", "Linked exchange has no")
-      assert has_element?(view, "#condition-0-mismatch .font-mono", "REACTIVE-PROXY-TEST-ID")
+      assert has_element?(view, "#condition-0-mismatch .font-mono", "ALTERNERA-PROXY-TEST-ID")
 
       assert has_element?(
                view,
-               "#condition-0 [title='Linked exchange has no REACTIVE-PROXY-TEST-ID header']"
+               "#condition-0 [title='Linked exchange has no ALTERNERA-PROXY-TEST-ID header']"
              )
 
       refute view |> element("#condition-0") |> render() =~ "nil"
@@ -242,7 +242,7 @@ defmodule AlterneraProxyWeb.TestsLive.EditorConditionsTest do
           conditions: %{
             "0" => %{
               "type" => "header",
-              "field" => "REACTIVE-PROXY-TEST-ID",
+              "field" => "ALTERNERA-PROXY-TEST-ID",
               "value" => "abc",
               "enabled" => false
             }

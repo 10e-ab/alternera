@@ -617,7 +617,7 @@ defmodule AlterneraProxy.SystemTest.ProtocolFeaturesTest do
              "#{ctx.protocol_name}: upstream_protocol (upstream) should be HTTP/1.1, got #{exchange.upstream_protocol}"
 
       # Check for spy result headers
-      spy_executed = find_header(response.headers, "reactive-proxy-test-executed")
+      spy_executed = find_header(response.headers, "alternera-proxy-test-executed")
       assert spy_executed == "true",
              "#{ctx.protocol_name}: Spy should add execution header"
 
@@ -658,13 +658,13 @@ defmodule AlterneraProxy.SystemTest.ProtocolFeaturesTest do
       assert response.body == "exact-body",
              "#{ctx.protocol_name}: upstream body should pass through after spy buffering"
 
-      assert find_header(response.headers, "reactive-proxy-test-executed") == "true",
+      assert find_header(response.headers, "alternera-proxy-test-executed") == "true",
              "#{ctx.protocol_name}: spy should mark request as executed"
 
-      assert find_header(response.headers, "reactive-proxy-test-result") == "success",
+      assert find_header(response.headers, "alternera-proxy-test-result") == "success",
              "#{ctx.protocol_name}: passing body assertion should produce result=success"
 
-      assert find_header(response.headers, "reactive-proxy-test-failure-reason") == nil,
+      assert find_header(response.headers, "alternera-proxy-test-failure-reason") == nil,
              "#{ctx.protocol_name}: success path should not emit failure-reason"
 
       cleanup_spy(spy)
@@ -754,13 +754,13 @@ defmodule AlterneraProxy.SystemTest.ProtocolFeaturesTest do
       assert response.body == "actual upstream response",
              "#{ctx.protocol_name}: upstream body still passes through under failing spy"
 
-      assert find_header(response.headers, "reactive-proxy-test-executed") == "true",
+      assert find_header(response.headers, "alternera-proxy-test-executed") == "true",
              "#{ctx.protocol_name}: spy should mark request as executed"
 
-      assert find_header(response.headers, "reactive-proxy-test-result") == "failure",
+      assert find_header(response.headers, "alternera-proxy-test-result") == "failure",
              "#{ctx.protocol_name}: failing body assertion should produce result=failure"
 
-      assert find_header(response.headers, "reactive-proxy-test-failure-reason") != nil,
+      assert find_header(response.headers, "alternera-proxy-test-failure-reason") != nil,
              "#{ctx.protocol_name}: failing path must populate failure-reason"
 
       cleanup_spy(spy)

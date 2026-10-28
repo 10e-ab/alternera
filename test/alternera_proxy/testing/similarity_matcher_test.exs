@@ -90,11 +90,11 @@ defmodule AlterneraProxy.Testing.SimilarityMatcherTest do
       assert score_match > score_no_match
     end
 
-    test "filters out reactive-proxy- headers from comparison" do
+    test "filters out alternera-proxy- headers from comparison" do
       test =
         build_test(%{
           request_headers: %{
-            "reactive-proxy-test-id" => "abc",
+            "alternera-proxy-test-id" => "abc",
             "content-type" => "application/json"
           }
         })
@@ -102,7 +102,7 @@ defmodule AlterneraProxy.Testing.SimilarityMatcherTest do
       exchange =
         build_exchange(%{
           request_headers: %{
-            "reactive-proxy-test-id" => "xyz",
+            "alternera-proxy-test-id" => "xyz",
             "content-type" => "application/json"
           }
         })

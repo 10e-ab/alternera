@@ -390,7 +390,7 @@ defmodule AlterneraProxy.SystemTest.MockCompressedResponseTest do
 
       {response, test_id} = h2_request(path, "gzip, deflate, br")
 
-      assert header_value(response.headers, "reactive-proxy-test-executed") == "true",
+      assert header_value(response.headers, "alternera-proxy-test-executed") == "true",
              "the request must have been answered by the mock"
 
       assert_compressed(response, "gzip")
@@ -466,20 +466,20 @@ defmodule AlterneraProxy.SystemTest.MockCompressedResponseTest do
       # addressed by that header. Read it off the stored request.
       test_id_header =
         Enum.find_value(mock.attributes["request_headers"] || %{}, fn {k, v} ->
-          if String.downcase(k) == "reactive-proxy-test-id", do: v
+          if String.downcase(k) == "alternera-proxy-test-id", do: v
         end)
 
       assert is_binary(test_id_header)
 
-      {response, _} = request(path, "gzip", [{"reactive-proxy-test-id", test_id_header}])
+      {response, _} = request(path, "gzip", [{"alternera-proxy-test-id", test_id_header}])
 
-      assert header_value(response.headers, "reactive-proxy-test-executed") == "true",
+      assert header_value(response.headers, "alternera-proxy-test-executed") == "true",
              "the request must have been answered by the mock, not the origin"
 
       assert_compressed(response, "gzip")
 
-      {response, _} = request(path, "br", [{"reactive-proxy-test-id", test_id_header}])
-      assert header_value(response.headers, "reactive-proxy-test-executed") == "true"
+      {response, _} = request(path, "br", [{"alternera-proxy-test-id", test_id_header}])
+      assert header_value(response.headers, "alternera-proxy-test-executed") == "true"
       assert_identity(response)
     end
   end

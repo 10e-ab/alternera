@@ -50,7 +50,7 @@ defmodule AlterneraProxy.Testing.ResponseDiffer do
     "x-cache",
     "x-served-by",
     "x-timer",
-    "reactive-proxy-"
+    "alternera-proxy-"
   ]
 
   @doc """

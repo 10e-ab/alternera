@@ -671,7 +671,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H2ResponseBodyTransformTest do
       {"200", headers, body} = fetch(ctx, 200, [], ~s({"a":1}))
       assert body == ~s({"a":1,"b":2})
       assert header(headers, "content-length") == "13"
-      assert header(headers, "reactive-proxy-test-result") == "success"
+      assert header(headers, "alternera-proxy-test-result") == "success"
     end
 
     test "with the rewrite skipped, evaluates the body as forwarded", ctx do
@@ -687,7 +687,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H2ResponseBodyTransformTest do
 
       {"200", headers, body} = fetch(ctx, 200, [], ~s({"a":1}))
       assert body == ~s({"a":1})
-      assert header(headers, "reactive-proxy-test-result") == "success"
+      assert header(headers, "alternera-proxy-test-result") == "success"
     end
   end
 
@@ -740,7 +740,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H2ResponseBodyTransformTest do
         start_raw_upstream(head_then_empty_data([{":status", "200"}, {"content-length", "0"}]))
 
       assert {"200", headers, "X"} = raw_fetch(ctx, authority)
-      assert header(headers, "reactive-proxy-test-result") == "success"
+      assert header(headers, "alternera-proxy-test-result") == "success"
     end
 
     # Head, then the trailers with END_STREAM and no DATA at all: the

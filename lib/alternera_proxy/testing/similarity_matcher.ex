@@ -21,7 +21,7 @@ defmodule AlterneraProxy.Testing.SimilarityMatcher do
      - Response status code range
 
   3. **Always Excluded**:
-     - `reactive-proxy-*` headers (system headers)
+     - `alternera-proxy-*` headers (system headers)
      - Timestamps
      - Request/Response IDs
 
@@ -86,7 +86,7 @@ defmodule AlterneraProxy.Testing.SimilarityMatcher do
 
   # Headers to always exclude from matching
   @excluded_headers [
-    "reactive-proxy-",
+    "alternera-proxy-",
     "date",
     "set-cookie",
     "etag",

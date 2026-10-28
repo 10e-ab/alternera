@@ -122,11 +122,11 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
   # This list is scrubbed EARLY, before the parsed head is built, so nothing
   # downstream can read a credential the proxy hop owns.
   #
-  # `x-reactive-proxy-depth` is the proxy's own too: a pipeline's Request
+  # `x-alternera-proxy-depth` is the proxy's own too: a pipeline's Request
   # step sets it on its call (`Proxy.ForwardCall`), and the door reads it
   # into the exchange's starting call depth (`ForwardCall.call_depth/1`) before
   # the scrub drops it.
-  @upstream_strip_request_headers ~w(proxy-authorization proxy-connection x-reactive-proxy-depth)
+  @upstream_strip_request_headers ~w(proxy-authorization proxy-connection x-alternera-proxy-depth)
 
   # Upgrade-offer headers, stripped LATE — at the wire send, not at parse.
   #
@@ -927,7 +927,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
     )
   end
 
-  # True when the request carries a REACTIVE-PROXY-TEST-CREATE/UPDATE/DELETE
+  # True when the request carries a ALTERNERA-PROXY-TEST-CREATE/UPDATE/DELETE
   # header — an auto-mock mutation that must be forwarded to upstream rather
   # than served from an existing mock.
   # Only prebuffer (and thus fully buffer in memory) bodies small enough to
@@ -2621,7 +2621,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
       {:spy_and_continue, spy_info} ->
         # T103: spy match at HEADERS time (URL/header-only assertions).
         # Thread spy_info through to the exchange so `recv_phase/4` can
-        # inject `reactive-proxy-test-*` headers into the response head
+        # inject `alternera-proxy-test-*` headers into the response head
         # and `evaluate_spy_assertions/4` can score the result post-
         # response. Mirrors H2HolderCodec's `put_spy_info/3` arm.
         {:spy, Map.put(spy_info, :pipeline_request, pipeline_request), state, parsed}
@@ -3898,7 +3898,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
   end
 
   # Names the upstream sent get its casing back; names it did not send (a
-  # step's new header, the spy's `reactive-proxy-test-*` lines) keep their own.
+  # step's new header, the spy's `alternera-proxy-test-*` lines) keep their own.
   # `recv_phase/4` sets the map for every response, and the H1→H2 bridge an
   # empty one (`emit_bridge_recording/4`); a head built without it is a bug,
   # so the access is assertive.
@@ -4048,8 +4048,8 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
     end
   end
 
-  # The request's REACTIVE-PROXY-TEST-SEQ value, if present (case-insensitive).
-  defp request_test_seq(parsed), do: request_header(parsed, "reactive-proxy-test-seq")
+  # The request's ALTERNERA-PROXY-TEST-SEQ value, if present (case-insensitive).
+  defp request_test_seq(parsed), do: request_header(parsed, "alternera-proxy-test-seq")
 
   # Overflow telemetry. Uses `parsed.target` as the stream identifier (H1
   # has no numeric stream id; target/path gives the same diagnostic context).
@@ -8819,7 +8819,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
         end
 
       # T103: a spy matched but asserts only on URL/headers (or no
-      # spy at all). Inject the `reactive-proxy-test-*` result headers
+      # spy at all). Inject the `alternera-proxy-test-*` result headers
       # into `raw_resp_head` BEFORE sending it so the client sees them
       # as part of the response head — matches the H2HolderCodec
       # `inject_spy_result_headers/4` flow — then stream the body.
@@ -10044,7 +10044,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
 
   # Scores the spy watching an answer the proxy gave itself on that answer
   # as the client gets it: the headers to send, with the spy's
-  # `reactive-proxy-test-*` lines, and the acc carrying the result for the
+  # `alternera-proxy-test-*` lines, and the acc carrying the result for the
   # recording, which keeps the answer's own headers. Without a spy, both
   # come back as they were.
   defp spy_on_answer(state, parsed, acc, status, headers, body) do
@@ -10968,7 +10968,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
   end
 
   # Both emit sites (H1→H1 here and H1→H2 in `emit_bridge_recording`)
-  # fire the same `REACTIVE-PROXY-TEST-CREATE/UPDATE/DELETE` post-emit
+  # fire the same `ALTERNERA-PROXY-TEST-CREATE/UPDATE/DELETE` post-emit
   # hook against the `{:ok, view}` returned by `Recording.emit/2`. The
   # actual dispatch lives in `Testing.AutoMockDispatch` so both call
   # sites stay in lockstep — the bridge path missing this hook was the

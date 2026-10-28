@@ -106,18 +106,6 @@ The Observatory and conformance runners read their own set when a run starts:
 | `INSTANCE_ID`, `DNS_CLUSTER_QUERY`, `RELEASE_NAME`, `LOG_DIR`, `LOG_ROTATION_ENABLED`, `LOG_{DEBUG,INFO,ERROR}_MAX_{BYTES,FILES}`.
 |===
 
-The `ALTERNERA_PROXY_*` variables carried the product's previous prefix
-until the rename (`docs/RENAME_TO_ALTERNERA.md`). `runtime.exs` reads every
-one of them through a `get_env` helper at the top of the file that falls
-back to the old name while the new one is unset, so
-// rename:keep (the old prefix)
-`REACTIVE_PROXY_PORT=9000` still sets the port; `config/dev.exs` does the
-same for the Observatory's `ALTERNERA_PROXY_PORT`. Every old name in the
-environment, read or shadowed by its new one, is listed in
-`:legacy_env_vars`, and `Application.start/2` passes the list to
-`AlterneraProxy.LegacyEnvVars.warn/1`, which logs one deprecation warning
-per name once the log files are open. The fallback goes in a later release.
-
 Mail is not an environment variable: outbound email (relay, port, credentials, TLS,
 sender identity) is configured in Admin → System and stored in the
 `installation_settings` singleton row (`AlterneraProxy.Accounts.InstallationSettings`,

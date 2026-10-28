@@ -248,8 +248,8 @@ defmodule AlterneraProxy.SystemTest.BridgeH1ToH2PipelineParityTest do
              "pipeline's response header must survive the spy-buffering path"
 
       # Spy still reports success against the real body.
-      assert find_header(response.headers, "reactive-proxy-test-executed") == "true"
-      assert find_header(response.headers, "reactive-proxy-test-result") == "success"
+      assert find_header(response.headers, "alternera-proxy-test-executed") == "true"
+      assert find_header(response.headers, "alternera-proxy-test-result") == "success"
     end
   end
 

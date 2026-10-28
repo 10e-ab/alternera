@@ -58,42 +58,42 @@ defmodule AlterneraProxy.Testing.TestMatcher do
   }
 
   # Header names for test identification (normalized to uppercase for comparison)
-  @test_header "REACTIVE-PROXY-TEST-ID"
-  @test_create_header "REACTIVE-PROXY-TEST-CREATE"
-  @test_update_header "REACTIVE-PROXY-TEST-UPDATE"
-  @test_delete_header "REACTIVE-PROXY-TEST-DELETE"
-  @test_labels_header "REACTIVE-PROXY-TEST-LABELS"
-  @test_create_include_url_header "REACTIVE-PROXY-TEST-CREATE-INCLUDE-URL"
-  @test_create_exclude_url_header "REACTIVE-PROXY-TEST-CREATE-EXCLUDE-URL"
-  @test_spy_url_header "REACTIVE-PROXY-TEST-SPY-URL"
-  @test_mock_url_header "REACTIVE-PROXY-TEST-MOCK-URL"
-  @test_spy_seq_header "REACTIVE-PROXY-TEST-SPY-SEQ"
-  @test_create_max_depth_header "REACTIVE-PROXY-TEST-CREATE-MAX-DEPTH"
-  @test_delay_header "REACTIVE-PROXY-TEST-DELAY"
-  @test_assert_request_body_header "REACTIVE-PROXY-TEST-ASSERT-REQUEST-BODY"
-  @test_assert_request_body_skip_header "REACTIVE-PROXY-TEST-ASSERT-REQUEST-BODY-SKIP"
+  @test_header "ALTERNERA-PROXY-TEST-ID"
+  @test_create_header "ALTERNERA-PROXY-TEST-CREATE"
+  @test_update_header "ALTERNERA-PROXY-TEST-UPDATE"
+  @test_delete_header "ALTERNERA-PROXY-TEST-DELETE"
+  @test_labels_header "ALTERNERA-PROXY-TEST-LABELS"
+  @test_create_include_url_header "ALTERNERA-PROXY-TEST-CREATE-INCLUDE-URL"
+  @test_create_exclude_url_header "ALTERNERA-PROXY-TEST-CREATE-EXCLUDE-URL"
+  @test_spy_url_header "ALTERNERA-PROXY-TEST-SPY-URL"
+  @test_mock_url_header "ALTERNERA-PROXY-TEST-MOCK-URL"
+  @test_spy_seq_header "ALTERNERA-PROXY-TEST-SPY-SEQ"
+  @test_create_max_depth_header "ALTERNERA-PROXY-TEST-CREATE-MAX-DEPTH"
+  @test_delay_header "ALTERNERA-PROXY-TEST-DELAY"
+  @test_assert_request_body_header "ALTERNERA-PROXY-TEST-ASSERT-REQUEST-BODY"
+  @test_assert_request_body_skip_header "ALTERNERA-PROXY-TEST-ASSERT-REQUEST-BODY-SKIP"
 
   # Headers that are control actions, not labels
   @control_headers MapSet.new([
-                     "REACTIVE-PROXY-TEST-CREATE",
-                     "REACTIVE-PROXY-TEST-UPDATE",
-                     "REACTIVE-PROXY-TEST-DELETE",
-                     "REACTIVE-PROXY-TEST-ID",
-                     "REACTIVE-PROXY-TEST-CREATE-INCLUDE-URL",
-                     "REACTIVE-PROXY-TEST-CREATE-EXCLUDE-URL",
-                     "REACTIVE-PROXY-TEST-SPY-URL",
-                     "REACTIVE-PROXY-TEST-MOCK-URL",
-                     "REACTIVE-PROXY-TEST-SPY-SEQ",
-                     "REACTIVE-PROXY-TEST-CREATE-MAX-DEPTH",
+                     "ALTERNERA-PROXY-TEST-CREATE",
+                     "ALTERNERA-PROXY-TEST-UPDATE",
+                     "ALTERNERA-PROXY-TEST-DELETE",
+                     "ALTERNERA-PROXY-TEST-ID",
+                     "ALTERNERA-PROXY-TEST-CREATE-INCLUDE-URL",
+                     "ALTERNERA-PROXY-TEST-CREATE-EXCLUDE-URL",
+                     "ALTERNERA-PROXY-TEST-SPY-URL",
+                     "ALTERNERA-PROXY-TEST-MOCK-URL",
+                     "ALTERNERA-PROXY-TEST-SPY-SEQ",
+                     "ALTERNERA-PROXY-TEST-CREATE-MAX-DEPTH",
                      # Consumed by the instrumenting policy (count scoping), which
-                     # forwards every reactive-proxy-test-* header to in-scope
+                     # forwards every alternera-proxy-test-* header to in-scope
                      # backend calls — so the proxy sees it too. Never a label.
-                     "REACTIVE-PROXY-TEST-COUNT-EXCLUDE-PATH",
-                     "REACTIVE-PROXY-TEST-LABELS",
-                     "REACTIVE-PROXY-TEST-SEQ",
-                     "REACTIVE-PROXY-TEST-DELAY",
-                     "REACTIVE-PROXY-TEST-ASSERT-REQUEST-BODY",
-                     "REACTIVE-PROXY-TEST-ASSERT-REQUEST-BODY-SKIP"
+                     "ALTERNERA-PROXY-TEST-COUNT-EXCLUDE-PATH",
+                     "ALTERNERA-PROXY-TEST-LABELS",
+                     "ALTERNERA-PROXY-TEST-SEQ",
+                     "ALTERNERA-PROXY-TEST-DELAY",
+                     "ALTERNERA-PROXY-TEST-ASSERT-REQUEST-BODY",
+                     "ALTERNERA-PROXY-TEST-ASSERT-REQUEST-BODY-SKIP"
                    ])
 
   @doc """
@@ -420,20 +420,20 @@ defmodule AlterneraProxy.Testing.TestMatcher do
   - `:exclude_url` — regex; skip creation for URLs matching this (wins over include)
   - `:spy_url` — regex; URLs matching this become spies (when types includes :spy)
   - `:mock_url` — regex; URLs matching this become mocks (when types includes :mock)
-  - `:spy_seq` — comma-separated list of `REACTIVE-PROXY-TEST-SEQ` values (or
+  - `:spy_seq` — comma-separated list of `ALTERNERA-PROXY-TEST-SEQ` values (or
     `null` for the entry request, which carries no seq) whose calls become spies
   - `:create_max_depth` — the raw header value; skip creation for calls nested
     deeper than this. Depth is the number of dot-separated components in
-    `REACTIVE-PROXY-TEST-SEQ`: a request with no seq is 0, `22` is 1, `22.1`
+    `ALTERNERA-PROXY-TEST-SEQ`: a request with no seq is 0, `22` is 1, `22.1`
     is 2. Absent = no limit. Validated in `AutoMockCreator`, not here.
   - `:delay` — either `:real` (use observed upstream response time) or a
     non-negative integer (explicit milliseconds) to set `response_delay_ms`
 
-  The `REACTIVE-PROXY-TEST-DELAY` header accepts:
+  The `ALTERNERA-PROXY-TEST-DELAY` header accepts:
   - `real` or `auto` — match the observed upstream response time
   - a non-negative integer — explicit delay in milliseconds
 
-  The `REACTIVE-PROXY-TEST-ASSERT-REQUEST-BODY` header accepts:
+  The `ALTERNERA-PROXY-TEST-ASSERT-REQUEST-BODY` header accepts:
   - `auto` (the default when the header is absent) — mirror the observed
     request: no payload asserts `is_empty`, a payload asserts `equals` against
     the exact bytes that were sent
@@ -441,7 +441,7 @@ defmodule AlterneraProxy.Testing.TestMatcher do
     `not_empty`), never its content
   - `off` — create no request-body assertion at all
 
-  `REACTIVE-PROXY-TEST-ASSERT-REQUEST-BODY-SKIP` takes the same
+  `ALTERNERA-PROXY-TEST-ASSERT-REQUEST-BODY-SKIP` takes the same
   `mock`/`spy`/`mock,spy` list the CREATE header does, and suppresses the
   assertion for those types only.
   """
@@ -507,7 +507,7 @@ defmodule AlterneraProxy.Testing.TestMatcher do
   def check_test_header(_), do: :no_header
 
   @doc """
-  True when the request carries a REACTIVE-PROXY-TEST-{CREATE,UPDATE,DELETE}
+  True when the request carries a ALTERNERA-PROXY-TEST-{CREATE,UPDATE,DELETE}
   header, i.e. it is an auto-mock MUTATION. Such requests must reach the
   upstream so the post-emit `AutoMockDispatch` hook captures the REAL
   response — never short-circuit them on an existing mock (an UPDATE would
@@ -531,11 +531,17 @@ defmodule AlterneraProxy.Testing.TestMatcher do
 
   def auto_mock_mutation?(_), do: false
 
-  @control_prefix "reactive-proxy-"
+  @control_prefix "alternera-proxy-"
   @control_prefix_size byte_size(@control_prefix)
+  # The prefix's first byte in both cases, taken from the prefix itself so a
+  # rename of the prefix cannot leave this check behind.
+  @control_first_bytes [
+    :binary.first(@control_prefix),
+    :binary.first(String.upcase(@control_prefix))
+  ]
 
   @doc false
-  # The `reactive-proxy-*` headers, keys uppercased: the only ones
+  # The `alternera-proxy-*` headers, keys uppercased: the only ones
   # `check_test_header/1` reads (the TEST-* controls and the auto-labels).
   # Every request passes through here, and almost none carries one, so the
   # other keys are skipped on their first byte without being copied.
@@ -547,10 +553,10 @@ defmodule AlterneraProxy.Testing.TestMatcher do
   end
 
   @doc false
-  # `key` starts with `reactive-proxy-`, in any case.
+  # `key` starts with `alternera-proxy-`, in any case.
   @spec control_header_key?(term()) :: boolean()
   def control_header_key?(<<first, _::binary>> = key)
-      when first in [?r, ?R] and byte_size(key) >= @control_prefix_size do
+      when first in @control_first_bytes and byte_size(key) >= @control_prefix_size do
     String.downcase(binary_part(key, 0, @control_prefix_size), :ascii) == @control_prefix
   end
 
@@ -593,7 +599,7 @@ defmodule AlterneraProxy.Testing.TestMatcher do
 
   defp parse_assert_mode(_value), do: :auto
 
-  # Parses the REACTIVE-PROXY-TEST-DELAY header.
+  # Parses the ALTERNERA-PROXY-TEST-DELAY header.
   #
   # Returns:
   # - `:real` — use the observed upstream response time
@@ -636,29 +642,29 @@ defmodule AlterneraProxy.Testing.TestMatcher do
     if types == [], do: nil, else: types
   end
 
-  # Extract labels from reactive-proxy-* headers:
-  # 1. All REACTIVE-PROXY-* headers (excluding control headers) → strip prefix, use as key:value
-  # 2. REACTIVE-PROXY-TEST-LABELS header → parse comma-separated key:value pairs
+  # Extract labels from alternera-proxy-* headers:
+  # 1. All ALTERNERA-PROXY-* headers (excluding control headers) → strip prefix, use as key:value
+  # 2. ALTERNERA-PROXY-TEST-LABELS header → parse comma-separated key:value pairs
   @max_label_count 20
   @max_label_key_length 64
   @max_label_value_length 256
 
   defp extract_labels(normalized_headers) do
-    # Auto-labels from reactive-proxy-* headers (capped to prevent abuse)
+    # Auto-labels from alternera-proxy-* headers (capped to prevent abuse)
     auto_labels =
       normalized_headers
       |> Enum.filter(fn {k, _v} ->
-        String.starts_with?(k, "REACTIVE-PROXY-") and not MapSet.member?(@control_headers, k)
+        String.starts_with?(k, "ALTERNERA-PROXY-") and not MapSet.member?(@control_headers, k)
       end)
       |> Enum.take(@max_label_count)
       |> Map.new(fn {k, v} ->
-        key = k |> String.replace_prefix("REACTIVE-PROXY-", "") |> String.downcase()
+        key = k |> String.replace_prefix("ALTERNERA-PROXY-", "") |> String.downcase()
 
         {String.slice(key, 0, @max_label_key_length),
          String.slice(to_string(v), 0, @max_label_value_length)}
       end)
 
-    # Extra labels from REACTIVE-PROXY-TEST-LABELS header (comma-separated key:value)
+    # Extra labels from ALTERNERA-PROXY-TEST-LABELS header (comma-separated key:value)
     labels_header = Map.get(normalized_headers, @test_labels_header, "")
 
     extra_labels =

@@ -2564,7 +2564,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarderTest do
     end
   end
 
-  # The REACTIVE-PROXY-TEST-CREATE/UPDATE/DELETE headers write to the tenant's
+  # The ALTERNERA-PROXY-TEST-CREATE/UPDATE/DELETE headers write to the tenant's
   # tests, so they act only for a proxy user that has `test_control_headers`
   # set. A request the proxy acts on bypasses a matching mock and reaches the
   # upstream; for everyone else the header is an ordinary request header.
@@ -2618,7 +2618,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarderTest do
         :gen_tcp.send(
           client_sock,
           "GET /mocked HTTP/1.1\r\nHost: 127.0.0.1:#{ctx.upstream_port}\r\n" <>
-            "REACTIVE-PROXY-TEST-ID: update-me\r\nREACTIVE-PROXY-TEST-UPDATE: mock\r\n" <>
+            "ALTERNERA-PROXY-TEST-ID: update-me\r\nALTERNERA-PROXY-TEST-UPDATE: mock\r\n" <>
             "Connection: close\r\n\r\n"
         )
 

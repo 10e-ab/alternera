@@ -55,13 +55,13 @@ defmodule AlterneraProxy.Proxy.ReplayExecutorDirectTest do
     assert request =~ ~r/host: 127\.0\.0\.1:#{ctx.port}/i
   end
 
-  test "REACTIVE-PROXY-* headers are sent like any other", ctx do
-    attrs = %{attrs(ctx.port) | headers: [{"REACTIVE-PROXY-TEST-ID", "cart-42"}]}
+  test "ALTERNERA-PROXY-* headers are sent like any other", ctx do
+    attrs = %{attrs(ctx.port) | headers: [{"ALTERNERA-PROXY-TEST-ID", "cart-42"}]}
 
     assert {:ok, %{status: 200}} = ReplayExecutor.replay(attrs, timeout: 5_000)
 
     assert_receive {:upstream_request, request}, 1_000
-    assert request =~ "REACTIVE-PROXY-TEST-ID: cart-42"
+    assert request =~ "ALTERNERA-PROXY-TEST-ID: cart-42"
   end
 
   # INT-11 in docs/PROXY_SECURITY_REVIEW.md. The listener of `setup` answers

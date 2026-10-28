@@ -319,7 +319,7 @@ defmodule AlterneraProxy.Testing.SimilarityMatcherRelevanceTest do
     # from the request, the gate reads the condition the same way.
     defp test_id_mock(tenant) do
       mock_map(tenant, %{
-        request_headers: %{"host" => "api.example.com", "REACTIVE-PROXY-TEST-ID" => @test_id},
+        request_headers: %{"host" => "api.example.com", "ALTERNERA-PROXY-TEST-ID" => @test_id},
         conditions: %{
           "0" => %{"type" => "method", "operator" => "equals", "value" => "GET"},
           "1" => %{
@@ -329,7 +329,7 @@ defmodule AlterneraProxy.Testing.SimilarityMatcherRelevanceTest do
           },
           "2" => %{
             "type" => "header",
-            "field" => "REACTIVE-PROXY-TEST-ID",
+            "field" => "ALTERNERA-PROXY-TEST-ID",
             "operator" => "equals",
             "value" => @test_id
           }
@@ -351,7 +351,7 @@ defmodule AlterneraProxy.Testing.SimilarityMatcherRelevanceTest do
       other =
         create_exchange(tenant, %{
           url: "https://api.example.com/users/123",
-          request_headers: %{"host" => "api.example.com", "REACTIVE-PROXY-TEST-ID" => "other"}
+          request_headers: %{"host" => "api.example.com", "ALTERNERA-PROXY-TEST-ID" => "other"}
         })
 
       analysis = analyze(tenant, test_id_mock(tenant))
@@ -372,7 +372,7 @@ defmodule AlterneraProxy.Testing.SimilarityMatcherRelevanceTest do
           "url" => "https://api.example.com/users/123",
           "request_headers" => %{
             "host" => "api.example.com",
-            "REACTIVE-PROXY-TEST-ID" => @test_id
+            "ALTERNERA-PROXY-TEST-ID" => @test_id
           }
         })
 

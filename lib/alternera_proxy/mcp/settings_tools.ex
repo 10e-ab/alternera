@@ -547,15 +547,15 @@ defmodule AlterneraProxy.Mcp.SettingsTools do
       end
 
       argument :auto_mock_create_enabled, :boolean do
-        description "Whether auto-mock CREATE via REACTIVE-PROXY-TEST-CREATE header is enabled"
+        description "Whether auto-mock CREATE via ALTERNERA-PROXY-TEST-CREATE header is enabled"
       end
 
       argument :auto_mock_update_enabled, :boolean do
-        description "Whether auto-mock UPDATE via REACTIVE-PROXY-TEST-UPDATE header is enabled"
+        description "Whether auto-mock UPDATE via ALTERNERA-PROXY-TEST-UPDATE header is enabled"
       end
 
       argument :auto_mock_delete_enabled, :boolean do
-        description "Whether auto-mock DELETE via REACTIVE-PROXY-TEST-DELETE header is enabled"
+        description "Whether auto-mock DELETE via ALTERNERA-PROXY-TEST-DELETE header is enabled"
       end
 
       argument :ignored_diff_patterns, :map do

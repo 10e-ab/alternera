@@ -1,6 +1,6 @@
 defmodule AlterneraProxy.Testing.AutoMockDispatchTest do
   @moduledoc """
-  Who may write tests with the `REACTIVE-PROXY-TEST-CREATE`, `-UPDATE` and
+  Who may write tests with the `ALTERNERA-PROXY-TEST-CREATE`, `-UPDATE` and
   `-DELETE` headers: a forward-door client whose proxy user has
   `test_control_headers` set, and nobody else. For every other client the
   headers are ordinary request headers: the request is not treated as a
@@ -16,8 +16,8 @@ defmodule AlterneraProxy.Testing.AutoMockDispatchTest do
 
   @delete_headers [
     {"host", "api.example.com"},
-    {"REACTIVE-PROXY-TEST-ID", "session-1"},
-    {"REACTIVE-PROXY-TEST-DELETE", "mock"}
+    {"ALTERNERA-PROXY-TEST-ID", "session-1"},
+    {"ALTERNERA-PROXY-TEST-DELETE", "mock"}
   ]
 
   @reverse %{site_id: "00000000-0000-0000-0000-000000000000"}
@@ -58,7 +58,7 @@ defmodule AlterneraProxy.Testing.AutoMockDispatchTest do
     end
 
     test "does not hold for a request without a control header", ctx do
-      headers = [{"host", "api.example.com"}, {"REACTIVE-PROXY-TEST-ID", "session-1"}]
+      headers = [{"host", "api.example.com"}, {"ALTERNERA-PROXY-TEST-ID", "session-1"}]
       refute AutoMockDispatch.mutation?(headers, nil, ctx.opted_in, ctx.tenant.id)
     end
   end
@@ -74,7 +74,7 @@ defmodule AlterneraProxy.Testing.AutoMockDispatchTest do
           status_code: 200,
           request_headers: %{
             "host" => "api.example.com",
-            "REACTIVE-PROXY-TEST-ID" => "session-1"
+            "ALTERNERA-PROXY-TEST-ID" => "session-1"
           },
           response_headers: %{"content-type" => "application/json"},
           response_text_body: ~s({"name":"Alice"}),
@@ -132,8 +132,8 @@ defmodule AlterneraProxy.Testing.AutoMockDispatchTest do
     test "`only: [:pipeline]` (a pipeline's own answer) leaves a mock named beside it alone",
          ctx do
       headers =
-        List.keyreplace(@delete_headers, "REACTIVE-PROXY-TEST-DELETE", 0, {
-          "REACTIVE-PROXY-TEST-DELETE",
+        List.keyreplace(@delete_headers, "ALTERNERA-PROXY-TEST-DELETE", 0, {
+          "ALTERNERA-PROXY-TEST-DELETE",
           "mock,pipeline"
         })
 

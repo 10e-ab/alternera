@@ -108,7 +108,7 @@ defmodule AlterneraProxy.Proxy.ForwardCall do
   # The request header that carries a call's depth across a hop (FR-056).
   # Both doors read it into the exchange's starting call depth and strip it
   # before forwarding.
-  @depth_header "x-reactive-proxy-depth"
+  @depth_header "x-alternera-proxy-depth"
 
   # A response read into a step is held whole; this bounds it unless the
   # caller passes its own `:cap`.

@@ -20,7 +20,7 @@ defmodule AlterneraProxy.Proxy.Streaming.SpyInjectionTest do
       lines = SpyInjection.build_header_lines(spy_info, :failure, results, nil)
 
       {_, reason} =
-        Enum.find(lines, fn {k, _} -> k == "reactive-proxy-test-failure-reason" end)
+        Enum.find(lines, fn {k, _} -> k == "alternera-proxy-test-failure-reason" end)
 
       refute reason =~ "\r", "CR must be stripped from the failure reason"
       refute reason =~ "\n", "LF must be stripped from the failure reason"
@@ -32,9 +32,9 @@ defmodule AlterneraProxy.Proxy.Streaming.SpyInjectionTest do
       lines =
         SpyInjection.build_header_lines(%{test_id: "t-2"}, :success, %{assertions: []}, "7")
 
-      assert {"reactive-proxy-test-result", "success"} in lines
-      assert {"reactive-proxy-test-seq", "7"} in lines
-      assert {"reactive-proxy-test-executed", "true"} in lines
+      assert {"alternera-proxy-test-result", "success"} in lines
+      assert {"alternera-proxy-test-seq", "7"} in lines
+      assert {"alternera-proxy-test-executed", "true"} in lines
     end
   end
 
@@ -42,9 +42,9 @@ defmodule AlterneraProxy.Proxy.Streaming.SpyInjectionTest do
     @report ~s({"summary": {"count": 1,"matched": 1,"success": 1,"failure": 0,"excluded": 0},"calls": {"1": "mock:success"},"subtrees": {}})
 
     test "a failing entry spy is added as call 0 and the summary counts it" do
-      headers = [{"content-type", "application/json"}, {"Reactive-Proxy-Test-Report", @report}]
+      headers = [{"content-type", "application/json"}, {"Alternera-Proxy-Test-Report", @report}]
 
-      assert [{"content-type", _}, {"Reactive-Proxy-Test-Report", json}] =
+      assert [{"content-type", _}, {"Alternera-Proxy-Test-Report", json}] =
                SpyInjection.fold_entry_into_report(headers, :failure)
 
       assert %{
@@ -62,7 +62,7 @@ defmodule AlterneraProxy.Proxy.Streaming.SpyInjectionTest do
 
     test "a passing entry spy bumps success" do
       [{_, json}] =
-        SpyInjection.fold_entry_into_report([{"reactive-proxy-test-report", @report}], :success)
+        SpyInjection.fold_entry_into_report([{"alternera-proxy-test-report", @report}], :success)
 
       assert %{
                "summary" => %{"count" => 2, "success" => 2, "failure" => 0},
@@ -76,12 +76,15 @@ defmodule AlterneraProxy.Proxy.Streaming.SpyInjectionTest do
     end
 
     test "an unparseable report is left untouched" do
-      headers = [{"reactive-proxy-test-report", "not json"}]
+      headers = [{"alternera-proxy-test-report", "not json"}]
       assert SpyInjection.fold_entry_into_report(headers, :failure) == headers
     end
 
     test "only the first of duplicated report headers is folded" do
-      headers = [{"reactive-proxy-test-report", @report}, {"Reactive-Proxy-Test-Report", @report}]
+      headers = [
+        {"alternera-proxy-test-report", @report},
+        {"Alternera-Proxy-Test-Report", @report}
+      ]
 
       assert [{_, first}, {_, second}] = SpyInjection.fold_entry_into_report(headers, :failure)
       assert %{"calls" => %{"0" => "spy:failure"}} = Jason.decode!(first)
@@ -90,7 +93,7 @@ defmodule AlterneraProxy.Proxy.Streaming.SpyInjectionTest do
 
     test "a JSON-array report is passed through and logged by shape, not by value" do
       big = Jason.encode!(Enum.map(1..2000, &"call-#{&1}"))
-      headers = [{"reactive-proxy-test-report", big}]
+      headers = [{"alternera-proxy-test-report", big}]
 
       # Module-scoped: this file is async, and raising the GLOBAL primary level
       # unmutes every test running beside it for the duration.
@@ -112,7 +115,7 @@ defmodule AlterneraProxy.Proxy.Streaming.SpyInjectionTest do
       Logger.put_module_level(AlterneraProxy.Proxy.Streaming.SpyInjection, :warning)
       on_exit(fn -> Logger.delete_module_level(AlterneraProxy.Proxy.Streaming.SpyInjection) end)
 
-      headers = [{"reactive-proxy-test-report", ~s({"summary":{"count":1},"calls":[]})}]
+      headers = [{"alternera-proxy-test-report", ~s({"summary":{"count":1},"calls":[]})}]
 
       log =
         ExUnit.CaptureLog.capture_log(fn ->
@@ -123,21 +126,21 @@ defmodule AlterneraProxy.Proxy.Streaming.SpyInjectionTest do
     end
 
     test "finalize_response_headers/5 folds the report and appends the spy lines" do
-      headers = [{"content-type", "application/json"}, {"reactive-proxy-test-report", @report}]
+      headers = [{"content-type", "application/json"}, {"alternera-proxy-test-report", @report}]
 
       out = SpyInjection.finalize_response_headers(headers, %{test_id: "t1"}, :failure, %{}, "3")
 
-      assert [{"content-type", _}, {"reactive-proxy-test-report", json} | spy_lines] = out
+      assert [{"content-type", _}, {"alternera-proxy-test-report", json} | spy_lines] = out
       assert %{"calls" => %{"0" => "spy:failure"}} = Jason.decode!(json)
-      assert {"reactive-proxy-test-result", "failure"} in spy_lines
-      assert {"reactive-proxy-test-seq", "3"} in spy_lines
-      assert {"reactive-proxy-test-id", "t1"} in spy_lines
+      assert {"alternera-proxy-test-result", "failure"} in spy_lines
+      assert {"alternera-proxy-test-seq", "3"} in spy_lines
+      assert {"alternera-proxy-test-id", "t1"} in spy_lines
     end
 
     test "the raw twin matches a padded header name like the tuple path does" do
-      raw = "HTTP/1.1 200 OK\r\nReactive-Proxy-Test-Report : #{@report}\r\n\r\n"
+      raw = "HTTP/1.1 200 OK\r\nAlternera-Proxy-Test-Report : #{@report}\r\n\r\n"
 
-      assert "HTTP/1.1 200 OK\r\nReactive-Proxy-Test-Report : " <> tail =
+      assert "HTTP/1.1 200 OK\r\nAlternera-Proxy-Test-Report : " <> tail =
                SpyInjection.fold_entry_into_raw(raw, :failure)
 
       assert %{"calls" => %{"0" => "spy:failure"}} =
@@ -146,14 +149,14 @@ defmodule AlterneraProxy.Proxy.Streaming.SpyInjectionTest do
 
     test "the raw H1 head twin rewrites the line in place" do
       raw =
-        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nReactive-Proxy-Test-Report: #{@report}\r\nDate: x\r\n\r\n"
+        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nAlternera-Proxy-Test-Report: #{@report}\r\nDate: x\r\n\r\n"
 
       rewritten = SpyInjection.fold_entry_into_raw(raw, :failure)
 
       assert [
                "HTTP/1.1 200 OK",
                "Content-Type: application/json",
-               "Reactive-Proxy-Test-Report: " <> json,
+               "Alternera-Proxy-Test-Report: " <> json,
                "Date: x"
              ] =
                rewritten |> String.trim_trailing("\r\n\r\n") |> String.split("\r\n")
@@ -235,7 +238,7 @@ defmodule AlterneraProxy.Proxy.Streaming.SpyInjectionTest do
       # A non-map spy_info raises BadMapError inside the evaluation body —
       # standing in for any TestExecutor/Evaluator crash. Pre-fix the rescue
       # returned {:success, %{assertions: []}}, so the client saw
-      # `reactive-proxy-test-result: success` for a spy that never ran.
+      # `alternera-proxy-test-result: success` for a spy that never ran.
       assert {:failure, results} = SpyInjection.evaluate(:not_a_map, [], 0, <<>>)
 
       assert [%{passed: false, reason: reason}] = results.assertions
@@ -247,8 +250,8 @@ defmodule AlterneraProxy.Proxy.Streaming.SpyInjectionTest do
 
       lines = SpyInjection.build_header_lines(%{test_id: "t-3"}, status, results, nil)
 
-      assert {"reactive-proxy-test-result", "failure"} in lines
-      assert Enum.any?(lines, fn {k, _} -> k == "reactive-proxy-test-failure-reason" end)
+      assert {"alternera-proxy-test-result", "failure"} in lines
+      assert Enum.any?(lines, fn {k, _} -> k == "alternera-proxy-test-failure-reason" end)
     end
   end
 end

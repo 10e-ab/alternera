@@ -128,7 +128,7 @@ defmodule AlterneraProxy.Integration.ForwardProxyH2cAuthTest do
 
     send_h2_request!(sock, ctx.origin.port, nil,
       path: "/mocked",
-      extra: [{"reactive-proxy-test-id", "update-me"}, {"reactive-proxy-test-update", "mock"}]
+      extra: [{"alternera-proxy-test-id", "update-me"}, {"alternera-proxy-test-update", "mock"}]
     )
 
     assert recv_h2_status(sock) == {:ok, "200"}

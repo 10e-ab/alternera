@@ -1,7 +1,7 @@
 defmodule AlterneraProxy.Proxy.Streaming.SpyInjection do
   @moduledoc """
   Pure-function helpers for evaluating a spy's assertions against an upstream
-  response and serializing the result into the `reactive-proxy-test-*` header
+  response and serializing the result into the `alternera-proxy-test-*` header
   lines that get injected into the response head.
 
   Used by:
@@ -104,10 +104,10 @@ defmodule AlterneraProxy.Proxy.Streaming.SpyInjection do
       )
 
       # A crashed evaluation must not report success: the client would see
-      # `reactive-proxy-test-result: success` (and a :success
+      # `alternera-proxy-test-result: success` (and a :success
       # test_executions row) for assertions that never ran. Report a
       # failure carrying the crash reason instead — it flows into the
-      # `reactive-proxy-test-failure-reason` header and the persisted
+      # `alternera-proxy-test-failure-reason` header and the persisted
       # assertion_results.
       crashed = %{
         assertions: [
@@ -185,15 +185,15 @@ defmodule AlterneraProxy.Proxy.Streaming.SpyInjection do
   end
 
   @doc """
-  Build the `[{name, value}]` list of `reactive-proxy-test-*` headers
+  Build the `[{name, value}]` list of `alternera-proxy-test-*` headers
   describing the spy result.
 
-    * `reactive-proxy-test-executed: true`
-    * `reactive-proxy-test-type: spy`
-    * `reactive-proxy-test-id: <id>`
-    * `reactive-proxy-test-result: success | failure`
-    * `reactive-proxy-test-seq: <seq>` (when the request carried a seq)
-    * `reactive-proxy-test-failure-reason: <"; "-joined reasons>` (failures only)
+    * `alternera-proxy-test-executed: true`
+    * `alternera-proxy-test-type: spy`
+    * `alternera-proxy-test-id: <id>`
+    * `alternera-proxy-test-result: success | failure`
+    * `alternera-proxy-test-seq: <seq>` (when the request carried a seq)
+    * `alternera-proxy-test-failure-reason: <"; "-joined reasons>` (failures only)
   """
   @spec build_header_lines(map(), :success | :failure, map(), binary() | nil) ::
           [{String.t(), String.t()}]
@@ -202,22 +202,22 @@ defmodule AlterneraProxy.Proxy.Streaming.SpyInjection do
     status_str = if status == :success, do: "success", else: "failure"
 
     base = [
-      {"reactive-proxy-test-executed", "true"},
-      {"reactive-proxy-test-type", "spy"},
-      {"reactive-proxy-test-id", to_string(test_id)},
-      {"reactive-proxy-test-result", status_str}
+      {"alternera-proxy-test-executed", "true"},
+      {"alternera-proxy-test-type", "spy"},
+      {"alternera-proxy-test-id", to_string(test_id)},
+      {"alternera-proxy-test-result", status_str}
     ]
 
     base =
       case seq do
-        s when is_binary(s) and s != "" -> base ++ [{"reactive-proxy-test-seq", s}]
+        s when is_binary(s) and s != "" -> base ++ [{"alternera-proxy-test-seq", s}]
         _ -> base
       end
 
     lines =
       case extract_failure_reasons(assertion_results) do
         "" -> base
-        reasons -> base ++ [{"reactive-proxy-test-failure-reason", reasons}]
+        reasons -> base ++ [{"alternera-proxy-test-failure-reason", reasons}]
       end
 
     # Strip CR/LF from every value: these pairs are spliced verbatim into the
@@ -232,13 +232,13 @@ defmodule AlterneraProxy.Proxy.Streaming.SpyInjection do
     end)
   end
 
-  @report_header "reactive-proxy-test-report"
+  @report_header "alternera-proxy-test-report"
   @entry_call_key "0"
 
   @doc """
   THE entry point for putting a spy verdict on a response: folds the entry
-  verdict into an upstream `Reactive-Proxy-Test-Report` (see
-  `fold_entry_into_report/2`) and appends the `reactive-proxy-test-*` lines
+  verdict into an upstream `Alternera-Proxy-Test-Report` (see
+  `fold_entry_into_report/2`) and appends the `alternera-proxy-test-*` lines
   (`build_header_lines/4`). Every codec goes through here (or
   `finalize_raw_head/5` for raw H1 bytes) so a spy-visible change is made
   once, never per call site.
@@ -268,7 +268,7 @@ defmodule AlterneraProxy.Proxy.Streaming.SpyInjection do
   end
 
   @doc """
-  Fold the entry spy's verdict into an aggregated `Reactive-Proxy-Test-Report`
+  Fold the entry spy's verdict into an aggregated `Alternera-Proxy-Test-Report`
   the upstream already put on its response.
 
   The report is written by the app under test (the instrumenting policy) from the
@@ -309,13 +309,13 @@ defmodule AlterneraProxy.Proxy.Streaming.SpyInjection do
 
   @doc """
   `fold_entry_into_report/2` for the raw HTTP/1.1 head bytes of the H1→H1
-  splice path: rewrites the `Reactive-Proxy-Test-Report:` line in place.
+  splice path: rewrites the `Alternera-Proxy-Test-Report:` line in place.
   """
   @spec fold_entry_into_raw(binary(), :success | :failure) :: binary()
   # Cheap pre-scan: most spy-matched responses come from uninstrumented
   # upstreams and carry no report, so the split/rebuild below must not run
   # for them.
-  @report_line_re ~r/^reactive-proxy-test-report[ \t]*:/im
+  @report_line_re ~r/^alternera-proxy-test-report[ \t]*:/im
 
   def fold_entry_into_raw(raw, status) do
     with {pos, 4} <- :binary.match(raw, "\r\n\r\n"),

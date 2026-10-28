@@ -3,7 +3,11 @@
 **Status:** carried out on 2026-10-28 by
 [10e-ab/reactive_proxy#494](https://github.com/10e-ab/reactive_proxy/pull/494),
 following "Order of work" below; the text after this line describes the
-tree as it was before.
+tree as it was before. Nothing is kept for the old name, because the
+product has not been released: there is no env-var fallback (item 1 of
+"Needs a compatibility step" was dropped), and the `reactive-proxy-*`
+headers of item 4 were renamed to `alternera-proxy-*` like everything
+else, with no old name accepted.
 
 Everything known about the rename as of 2026-10-28, measured on `main` at
 `cdadc5ae8`. Written so that the whole file can be pasted as the first
@@ -329,11 +333,11 @@ which is the window this needs.
 What an operator or developer sees change when the rename lands. Every
 item below is also in the pull request that carried it out.
 
-- **Environment variables** are `ALTERNERA_PROXY_*` now. The old
-  `REACTIVE_PROXY_*` names are still read while the new one is unset, and
-  the node logs one deprecation warning per old name at boot; a later
-  release stops reading them. `RP_P12_*` in the test scripts are
-  `AP_P12_*`.
+- **Environment variables** are `ALTERNERA_PROXY_*` now, and the old
+  `REACTIVE_PROXY_*` names are not read at all: no fallback and no
+  warning. Rename them in every unit file, compose file and shell profile
+  before the deploy, or the node runs on the defaults. `RP_P12_*` in the
+  test scripts are `AP_P12_*`.
 - **Release and binary**: the release is `_build/prod/rel/alternera_proxy`
   and the binary `bin/alternera_proxy` (`bin/server`, `bin/migrate` and
   `bin/seed` call it); unit files that exec `bin/reactive_proxy` need the
@@ -381,11 +385,14 @@ item below is also in the pull request that carried it out.
   working. The endpoint certificate downloads as
   `alternera-proxy-endpoint.pem`, and the macOS keychain command shown on
   the Certificates tab names the CA `AlterneraProxy-CA`.
-- **Unchanged on the wire**: the `reactive-proxy-*` request and response
-  headers (`reactive-proxy-test-id`, `REACTIVE-PROXY-TEST-CREATE`,
-  `REACTIVE-PROXY-SCENARIO-EXECUTION-ID`, `x-reactive-proxy-depth`, …)
-  keep their names. They are a client-facing protocol, and nothing about
-  the product name needs to be in them.
+- **HTTP headers**: the proxy's request and response headers are
+  `alternera-proxy-*` now (`ALTERNERA-PROXY-TEST-ID`,
+  `ALTERNERA-PROXY-TEST-CREATE`, `ALTERNERA-PROXY-SCENARIO-EXECUTION-ID`,
+  `x-alternera-proxy-depth`, …), and the old `reactive-proxy-*` names are
+  not recognised. A client or test suite that sends them needs the new
+  names, and a stored test whose conditions name an old header (such as
+  a mock that matches on `REACTIVE-PROXY-TEST-ID`) needs its condition
+  edited.
 - **Assistant and MCP**: the in-app assistant's tool prefix is
   `mcp__alternera_proxy__`; an external MCP client keeps whatever server
   name it was configured with. The Postman collections are

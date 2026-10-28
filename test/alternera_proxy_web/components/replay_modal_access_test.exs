@@ -2,7 +2,7 @@ defmodule AlterneraProxyWeb.Components.ReplayModalAccessTest do
   @moduledoc """
   Replaying an exchange takes the tenant admin or test admin role: a replay
   sends recorded credentials, runs the tenant's pipelines, mocks and spies,
-  and can create or delete tests with the `REACTIVE-PROXY-TEST-*` headers.
+  and can create or delete tests with the `ALTERNERA-PROXY-TEST-*` headers.
   A `log_viewer` is refused when the modal opens and on any send they push
   anyway. A test admin gets the form, with re-authorization on by default
   when a profile matches, and a recorded control header starts unchecked.
@@ -187,7 +187,7 @@ defmodule AlterneraProxyWeb.Components.ReplayModalAccessTest do
 
       assert has_element?(
                view,
-               ~s(input[name^='headers['][data-suggestions*='"reactive-proxy-test-id"'])
+               ~s(input[name^='headers['][data-suggestions*='"alternera-proxy-test-id"'])
              )
 
       refute has_element?(view, "input[name^='params['][data-suggestions]")
@@ -268,12 +268,12 @@ defmodule AlterneraProxyWeb.Components.ReplayModalAccessTest do
           url: "http://#{@host}/orders/8",
           status_code: 200,
           request_headers: %{
-            "REACTIVE-PROXY-TEST-ID" => "cart-42",
-            "REACTIVE-PROXY-TEST-CREATE" => "true",
-            "REACTIVE-PROXY-TEST-UPDATE" => "true",
-            "REACTIVE-PROXY-TEST-DELETE" => "true",
-            "REACTIVE-PROXY-SCENARIO-EXECUTION-ID" => "scenario-1",
-            "REACTIVE-PROXY-REQUEST-TEST-ID" => "probe-1"
+            "ALTERNERA-PROXY-TEST-ID" => "cart-42",
+            "ALTERNERA-PROXY-TEST-CREATE" => "true",
+            "ALTERNERA-PROXY-TEST-UPDATE" => "true",
+            "ALTERNERA-PROXY-TEST-DELETE" => "true",
+            "ALTERNERA-PROXY-SCENARIO-EXECUTION-ID" => "scenario-1",
+            "ALTERNERA-PROXY-REQUEST-TEST-ID" => "probe-1"
           },
           response_headers: %{},
           response_time_us: 50_000,
@@ -287,12 +287,12 @@ defmodule AlterneraProxyWeb.Components.ReplayModalAccessTest do
       enabled = Map.new(modal(view).headers, &{&1.key, &1.enabled})
 
       assert enabled == %{
-               "REACTIVE-PROXY-TEST-ID" => true,
-               "REACTIVE-PROXY-TEST-CREATE" => false,
-               "REACTIVE-PROXY-TEST-UPDATE" => false,
-               "REACTIVE-PROXY-TEST-DELETE" => false,
-               "REACTIVE-PROXY-SCENARIO-EXECUTION-ID" => false,
-               "REACTIVE-PROXY-REQUEST-TEST-ID" => true
+               "ALTERNERA-PROXY-TEST-ID" => true,
+               "ALTERNERA-PROXY-TEST-CREATE" => false,
+               "ALTERNERA-PROXY-TEST-UPDATE" => false,
+               "ALTERNERA-PROXY-TEST-DELETE" => false,
+               "ALTERNERA-PROXY-SCENARIO-EXECUTION-ID" => false,
+               "ALTERNERA-PROXY-REQUEST-TEST-ID" => true
              }
     end
   end

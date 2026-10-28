@@ -3,10 +3,10 @@ defmodule AlterneraProxy.Testing.AutoMockCreator do
   Automatically creates or updates mock tests from proxied exchanges.
 
   Triggered by special request headers:
-  - `REACTIVE-PROXY-TEST-CREATE=true` + `REACTIVE-PROXY-TEST-ID=<id>` — creates a new mock
-  - `REACTIVE-PROXY-TEST-UPDATE=true` + `REACTIVE-PROXY-TEST-ID=<id>` — updates existing mock
-  - `REACTIVE-PROXY-TEST-CREATE-INCLUDE-URL=<regex>` — only create mocks for URLs matching the regex
-  - `REACTIVE-PROXY-TEST-CREATE-EXCLUDE-URL=<regex>` — skip URLs matching the regex; wins over include
+  - `ALTERNERA-PROXY-TEST-CREATE=true` + `ALTERNERA-PROXY-TEST-ID=<id>` — creates a new mock
+  - `ALTERNERA-PROXY-TEST-UPDATE=true` + `ALTERNERA-PROXY-TEST-ID=<id>` — updates existing mock
+  - `ALTERNERA-PROXY-TEST-CREATE-INCLUDE-URL=<regex>` — only create mocks for URLs matching the regex
+  - `ALTERNERA-PROXY-TEST-CREATE-EXCLUDE-URL=<regex>` — skip URLs matching the regex; wins over include
 
   Both modes forward the request to upstream normally and use the real response
   to populate the mock test data.
@@ -45,7 +45,7 @@ defmodule AlterneraProxy.Testing.AutoMockCreator do
   - `exclude_url` — regex; skip creation for URLs matching this (wins over include)
   - `spy_url` — regex; URLs matching this become spies (when types includes :spy)
   - `mock_url` — regex; URLs matching this become mocks (when types includes :mock)
-  - `spy_seq` — comma-separated `REACTIVE-PROXY-TEST-SEQ` values whose calls
+  - `spy_seq` — comma-separated `ALTERNERA-PROXY-TEST-SEQ` values whose calls
     become spies; the token `null` (or an empty token) matches the entry
     request, which carries no seq header
   - `create_max_depth` — non-negative integer; skip creation for calls nested
@@ -158,7 +158,7 @@ defmodule AlterneraProxy.Testing.AutoMockCreator do
     create_max_depth = Keyword.get(opts, :create_max_depth)
     delay = Keyword.get(opts, :delay)
 
-    call_seq = get_header_case_insensitive(exchange.request_headers, "reactive-proxy-test-seq")
+    call_seq = get_header_case_insensitive(exchange.request_headers, "alternera-proxy-test-seq")
 
     test_type = determine_test_type(exchange.url, types, spy_url, mock_url, spy_seq, call_seq)
     assert_mode = assert_request_body_mode(opts, test_type)
@@ -211,14 +211,14 @@ defmodule AlterneraProxy.Testing.AutoMockCreator do
   @doc """
   Why a CREATE should not capture `exchange` as a pipeline test (spec 067):
   the same depth and URL filters a mock's capture obeys
-  (`REACTIVE-PROXY-TEST-CREATE-MAX-DEPTH`, `-INCLUDE-URL`, `-EXCLUDE-URL`).
+  (`ALTERNERA-PROXY-TEST-CREATE-MAX-DEPTH`, `-INCLUDE-URL`, `-EXCLUDE-URL`).
   `{:skipped, reason}`, or nil to capture. The already-saved check is the
   pipeline test's own (`PipelineTestCreator`).
   """
   @spec capture_skip_reason(map(), String.t(), map()) :: {:skipped, atom()} | nil
   def capture_skip_reason(exchange, tenant_id, opts) do
     creation_skip_reason(exchange, %{
-      call_seq: get_header_case_insensitive(exchange.request_headers, "reactive-proxy-test-seq"),
+      call_seq: get_header_case_insensitive(exchange.request_headers, "alternera-proxy-test-seq"),
       create_max_depth: Map.get(opts, :create_max_depth),
       exclude_url: Map.get(opts, :exclude_url),
       include_url: Map.get(opts, :include_url),
@@ -236,7 +236,7 @@ defmodule AlterneraProxy.Testing.AutoMockCreator do
     case depth_verdict(gate.call_seq, gate.create_max_depth) do
       {:skipped, :invalid_max_depth} = skip ->
         Logger.warning(
-          "[AutoMockCreator] Skipping - REACTIVE-PROXY-TEST-CREATE-MAX-DEPTH " <>
+          "[AutoMockCreator] Skipping - ALTERNERA-PROXY-TEST-CREATE-MAX-DEPTH " <>
             "#{inspect(gate.create_max_depth)} is not a non-negative integer; refusing to " <>
             "record #{exchange.url} rather than ignoring the limit"
         )
@@ -386,7 +386,7 @@ defmodule AlterneraProxy.Testing.AutoMockCreator do
   end
 
   @doc """
-  Deletes all tests with the given REACTIVE-PROXY-TEST-ID condition.
+  Deletes all tests with the given ALTERNERA-PROXY-TEST-ID condition.
 
   Options:
   - `types` — list of types to delete, e.g. `[:mock]`, `[:spy]`, `[:mock, :spy]` (default: all types)
@@ -404,7 +404,7 @@ defmodule AlterneraProxy.Testing.AutoMockCreator do
       |> Ash.Query.select([:id, :type, :conditions, :response_body_file_path])
       |> Ash.Query.filter(
         fragment(
-          "EXISTS (SELECT 1 FROM jsonb_each(?) c WHERE c.value->>'type' = 'header' AND upper(c.value->>'field') = 'REACTIVE-PROXY-TEST-ID' AND c.value->>'value' = ?)",
+          "EXISTS (SELECT 1 FROM jsonb_each(?) c WHERE c.value->>'type' = 'header' AND upper(c.value->>'field') = 'ALTERNERA-PROXY-TEST-ID' AND c.value->>'value' = ?)",
           conditions,
           ^test_id
         )
@@ -448,7 +448,7 @@ defmodule AlterneraProxy.Testing.AutoMockCreator do
   @doc """
   Updates an existing mock or spy test with fresh response data from a completed exchange.
 
-  Finds the test by matching the REACTIVE-PROXY-TEST-ID condition value,
+  Finds the test by matching the ALTERNERA-PROXY-TEST-ID condition value,
   then updates its response data.
 
   Options:
@@ -568,7 +568,7 @@ defmodule AlterneraProxy.Testing.AutoMockCreator do
   end
 
   @doc """
-  How deep in the call tree a request sits, from its `REACTIVE-PROXY-TEST-SEQ`.
+  How deep in the call tree a request sits, from its `ALTERNERA-PROXY-TEST-SEQ`.
 
   The instrumenting policy stamps a plain integer on a call the entry request
   made, and extends it with `.N` for each further hop, so the depth is the
@@ -589,7 +589,7 @@ defmodule AlterneraProxy.Testing.AutoMockCreator do
   separator (`"22."`) is not read as one level deeper than it is.
 
   Public because the depth is a wire-visible concept operators reason about
-  when they set `REACTIVE-PROXY-TEST-CREATE-MAX-DEPTH`.
+  when they set `ALTERNERA-PROXY-TEST-CREATE-MAX-DEPTH`.
   """
   @spec call_depth(String.t() | nil) :: non_neg_integer()
   def call_depth(call_seq) when is_binary(call_seq) do
@@ -639,7 +639,7 @@ defmodule AlterneraProxy.Testing.AutoMockCreator do
   #
   # An explicit `mock_url` match always wins. Otherwise every spy filter that is
   # PRESENT must hold — `spy_url` on the URL and `spy_seq` on the call's
-  # `REACTIVE-PROXY-TEST-SEQ` value — so the two together narrow rather than
+  # `ALTERNERA-PROXY-TEST-SEQ` value — so the two together narrow rather than
   # widen (a same-host downstream call can be excluded from a `spy_url` match by
   # a `spy_seq` that only names the entry request). With no spy filter present
   # at all, the types default decides.
@@ -667,8 +667,8 @@ defmodule AlterneraProxy.Testing.AutoMockCreator do
       (spy_seq == nil or spy_seq_match?(call_seq, spy_seq))
   end
 
-  # Matches the call's own `REACTIVE-PROXY-TEST-SEQ` value against the
-  # comma-separated token list from `REACTIVE-PROXY-TEST-SPY-SEQ`.
+  # Matches the call's own `ALTERNERA-PROXY-TEST-SEQ` value against the
+  # comma-separated token list from `ALTERNERA-PROXY-TEST-SPY-SEQ`.
   #
   # The seq is opaque: `22.1` matches only `22.1`, never `22`. The entry request
   # carries no seq header at all and is addressed by the `null` token (or an
@@ -961,7 +961,7 @@ defmodule AlterneraProxy.Testing.AutoMockCreator do
       # A single test_id can group MANY tests of the same type — e.g. one mock
       # per upstream endpoint in a call flow (a primary request plus the
       # downstream sub-calls it triggers, all tagged with the same
-      # REACTIVE-PROXY-TEST-ID). A duplicate therefore exists only when an
+      # ALTERNERA-PROXY-TEST-ID). A duplicate therefore exists only when an
       # existing test of this id+type actually MATCHES this request's
       # URL/method/body — NOT merely when ANY test with this id exists.
       # (Keying on id alone made only the first sub-call create a mock and
@@ -984,7 +984,7 @@ defmodule AlterneraProxy.Testing.AutoMockCreator do
   defp get_test_id_from_request(request_data) do
     headers = request_data[:headers] || %{}
     normalized = Map.new(headers, fn {k, v} -> {String.upcase(to_string(k)), v} end)
-    Map.get(normalized, "REACTIVE-PROXY-TEST-ID")
+    Map.get(normalized, "ALTERNERA-PROXY-TEST-ID")
   end
 
   defp find_all_tests_by_test_id(test_id, tenant_id) do
@@ -998,7 +998,7 @@ defmodule AlterneraProxy.Testing.AutoMockCreator do
       Test
       |> Ash.Query.filter(
         fragment(
-          "EXISTS (SELECT 1 FROM jsonb_each(?) c WHERE c.value->>'type' = 'header' AND upper(c.value->>'field') = 'REACTIVE-PROXY-TEST-ID' AND c.value->>'value' = ?)",
+          "EXISTS (SELECT 1 FROM jsonb_each(?) c WHERE c.value->>'type' = 'header' AND upper(c.value->>'field') = 'ALTERNERA-PROXY-TEST-ID' AND c.value->>'value' = ?)",
           conditions,
           ^test_id
         )
@@ -1021,7 +1021,7 @@ defmodule AlterneraProxy.Testing.AutoMockCreator do
   # condition evaluation. Returns a list with the single matched test,
   # or all tests as fallback if request_data is unavailable.
   # A single test-id-matched candidate is unambiguous — update it directly.
-  # `find_all_tests_by_test_id/2` already matched on the REACTIVE-PROXY-TEST-ID
+  # `find_all_tests_by_test_id/2` already matched on the ALTERNERA-PROXY-TEST-ID
   # header condition, so re-running the full `TestMatcher.find_matching_test/2`
   # here is both redundant and fragile (compiled-rule/mock cache misses make it
   # intermittently return `[]`, silently dropping the update).
@@ -1179,7 +1179,7 @@ defmodule AlterneraProxy.Testing.AutoMockCreator do
     assertion_updates = rebaselined_assertions(test, exchange, assert_mode)
 
     # No delay asked for means no delay: an UPDATE without
-    # REACTIVE-PROXY-TEST-DELAY refreshes the mock to answer immediately
+    # ALTERNERA-PROXY-TEST-DELAY refreshes the mock to answer immediately
     # rather than silently keeping whatever delay it carried before.
     delay_updates = %{response_delay_ms: resolve_response_delay_ms(delay, exchange)}
 
@@ -1233,7 +1233,7 @@ defmodule AlterneraProxy.Testing.AutoMockCreator do
           "[AutoMockCreator] Refusing to create a mock from exchange #{exchange.id}: the " <>
             "recorded response body is TRUNCATED (#{truncation_detail(exchange)}). A mock built " <>
             "from a prefix replays it as a complete response, so consumers fail mid-parse " <>
-            "instead of seeing an error. Requests carrying REACTIVE-PROXY-TEST-CREATE/UPDATE " <>
+            "instead of seeing an error. Requests carrying ALTERNERA-PROXY-TEST-CREATE/UPDATE " <>
             "spill the full body to disk; a truncated capture here means the body was recorded " <>
             "without that header."
         )
@@ -1305,7 +1305,7 @@ defmodule AlterneraProxy.Testing.AutoMockCreator do
     url_without_query =
       %{uri | query: nil, fragment: nil} |> URI.to_string()
 
-    seq_value = get_header_case_insensitive(exchange.request_headers, "reactive-proxy-test-seq")
+    seq_value = get_header_case_insensitive(exchange.request_headers, "alternera-proxy-test-seq")
 
     labels = Map.merge(TestFromExchange.default_labels(exchange, test_id), labels)
 
@@ -1323,7 +1323,7 @@ defmodule AlterneraProxy.Testing.AutoMockCreator do
       if seq_value do
         Map.put(conditions, "3", %{
           "type" => "header",
-          "field" => "REACTIVE-PROXY-TEST-SEQ",
+          "field" => "ALTERNERA-PROXY-TEST-SEQ",
           "operator" => "equals",
           "value" => seq_value
         })
@@ -1404,14 +1404,14 @@ defmodule AlterneraProxy.Testing.AutoMockCreator do
     end
   end
 
-  # Add REACTIVE-PROXY-TEST-SEQ condition if present in request but missing from conditions
+  # Add ALTERNERA-PROXY-TEST-SEQ condition if present in request but missing from conditions
   defp maybe_add_seq_condition(conditions, request_headers) do
-    seq_value = get_header_case_insensitive(request_headers, "reactive-proxy-test-seq")
+    seq_value = get_header_case_insensitive(request_headers, "alternera-proxy-test-seq")
 
     has_seq_condition =
       Enum.any?(conditions, fn {_key, c} ->
         c["type"] == "header" &&
-          String.upcase(c["field"] || "") == "REACTIVE-PROXY-TEST-SEQ"
+          String.upcase(c["field"] || "") == "ALTERNERA-PROXY-TEST-SEQ"
       end)
 
     if seq_value && !has_seq_condition do
@@ -1430,7 +1430,7 @@ defmodule AlterneraProxy.Testing.AutoMockCreator do
 
       Map.put(conditions, next_key, %{
         "type" => "header",
-        "field" => "REACTIVE-PROXY-TEST-SEQ",
+        "field" => "ALTERNERA-PROXY-TEST-SEQ",
         "operator" => "equals",
         "value" => seq_value
       })

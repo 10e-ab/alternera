@@ -6,7 +6,7 @@ defmodule AlterneraProxy.Proxy.Streaming.RequestStepDoorTest do
     * FR-057: in On receive, with body matching on, the request phase runs
       provisionally on the head first; the step sends nothing then and
       fires once, in the pass that decides.
-    * FR-056: a request arrives with the depth `x-reactive-proxy-depth`
+    * FR-056: a request arrives with the depth `x-alternera-proxy-depth`
       carries; the door reads it into the exchange, never forwards it, and
       refuses an exchange that arrives at the cap before any step. The H2
       door reads and scrubs it the same way.
@@ -209,7 +209,7 @@ defmodule AlterneraProxy.Proxy.Streaming.RequestStepDoorTest do
     test "the H1 door reads the depth into the exchange and never forwards the header", ctx do
       create_pipeline(ctx.tenant, [request_step(ctx.user)])
 
-      assert h1(ctx.tenant, post_orders("x-reactive-proxy-depth: 2\r\n")) =~ "200 OK"
+      assert h1(ctx.tenant, post_orders("x-alternera-proxy-depth: 2\r\n")) =~ "200 OK"
       assert_received {:called, %{depth: 3}}
       assert_received {:upstream_request, upstream}
       refute String.downcase(upstream) =~ ForwardCall.depth_header()
@@ -219,17 +219,17 @@ defmodule AlterneraProxy.Proxy.Streaming.RequestStepDoorTest do
       create_pipeline(ctx.tenant, [set_header("X-Seen", "1")])
       cap = Pipelines.Runner.max_call_depth()
 
-      response = h1(ctx.tenant, post_orders("x-reactive-proxy-depth: #{cap}\r\n"))
+      response = h1(ctx.tenant, post_orders("x-alternera-proxy-depth: #{cap}\r\n"))
       assert response =~ "502"
       refute_received {:upstream_request, _}
     end
 
     test "a depth that is not a small number counts as none" do
-      assert ForwardCall.call_depth([{"x-reactive-proxy-depth", "3"}]) == 3
-      assert ForwardCall.call_depth([{"x-reactive-proxy-depth", " 3 "}]) == 3
-      assert ForwardCall.call_depth([{"x-reactive-proxy-depth", "-1"}]) == 0
-      assert ForwardCall.call_depth([{"x-reactive-proxy-depth", "9999"}]) == 0
-      assert ForwardCall.call_depth([{"x-reactive-proxy-depth", "x"}]) == 0
+      assert ForwardCall.call_depth([{"x-alternera-proxy-depth", "3"}]) == 3
+      assert ForwardCall.call_depth([{"x-alternera-proxy-depth", " 3 "}]) == 3
+      assert ForwardCall.call_depth([{"x-alternera-proxy-depth", "-1"}]) == 0
+      assert ForwardCall.call_depth([{"x-alternera-proxy-depth", "9999"}]) == 0
+      assert ForwardCall.call_depth([{"x-alternera-proxy-depth", "x"}]) == 0
       assert ForwardCall.call_depth([]) == 0
     end
 
@@ -239,17 +239,17 @@ defmodule AlterneraProxy.Proxy.Streaming.RequestStepDoorTest do
         {":scheme", "https"},
         {":authority", "h.example"},
         {":path", "/x"},
-        {"x-reactive-proxy-depth", "4"},
+        {"x-alternera-proxy-depth", "4"},
         {"accept", "*/*"}
       ]
 
       request = H2HolderCodec.build_pipeline_request(%{tenant_id: nil}, headers)
       assert request.call_depth == 4
-      refute Map.has_key?(request.headers, "x-reactive-proxy-depth")
+      refute Map.has_key?(request.headers, "x-alternera-proxy-depth")
 
       refute Enum.any?(
                HeaderTranslator.scrub_h2_request_headers(headers),
-               &match?({"x-reactive-proxy-depth", _}, &1)
+               &match?({"x-alternera-proxy-depth", _}, &1)
              )
     end
   end

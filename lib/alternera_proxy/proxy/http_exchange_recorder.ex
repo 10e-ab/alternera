@@ -180,7 +180,7 @@ defmodule AlterneraProxy.Proxy.HttpExchangeRecorder do
   Record a complete HTTP exchange (request + response) to the database.
   This is called when the response is received.
 
-  If the request is part of a scenario (has REACTIVE-PROXY-SCENARIO-EXECUTION-ID header),
+  If the request is part of a scenario (has ALTERNERA-PROXY-SCENARIO-EXECUTION-ID header),
   recording is done synchronously so verification steps can find the execution.
   Otherwise, recording is async to not block the proxy response.
   """
@@ -724,7 +724,7 @@ defmodule AlterneraProxy.Proxy.HttpExchangeRecorder do
   # commit that follows.
   defp scenario_execution_id(prepared_request) do
     headers = prepared_request[:headers] || %{}
-    Map.get(headers, "REACTIVE-PROXY-SCENARIO-EXECUTION-ID")
+    Map.get(headers, "ALTERNERA-PROXY-SCENARIO-EXECUTION-ID")
   end
 
   # Post-insert side effects for a successful direct exchange insert: spy-test
@@ -2009,7 +2009,7 @@ defmodule AlterneraProxy.Proxy.HttpExchangeRecorder do
     test_id = spy_test_info[:test_id]
 
     # Extract scenario_execution_id from headers if present (for linking to scenario)
-    scenario_execution_id = Map.get(headers, "REACTIVE-PROXY-SCENARIO-EXECUTION-ID")
+    scenario_execution_id = Map.get(headers, "ALTERNERA-PROXY-SCENARIO-EXECUTION-ID")
 
     cond do
       not has_results ->

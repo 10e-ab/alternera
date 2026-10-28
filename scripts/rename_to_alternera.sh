@@ -12,10 +12,6 @@
 #
 # What it leaves alone, on purpose:
 #
-#   * The `reactive-proxy-*` HTTP header family (`reactive-proxy-test-id`,
-#     `REACTIVE-PROXY-SCENARIO-EXECUTION-ID`, `x-reactive-proxy-depth`, ...):
-#     a client-facing protocol, kept as is. Only the lowercase non-header
-#     names in RENAMED_DASH_NAMES below change.
 #   * Any line carrying the marker `rename:keep`, and the line right after
 #     it (the compatibility fallbacks that must still spell the old name;
 #     `mix format` moves a trailing comment onto the line above, so the
@@ -89,11 +85,6 @@ KEEP_FILES=(
   docs/RENAME_TO_ALTERNERA.md
 )
 
-# The lowercase `reactive-proxy-*` names that are not HTTP headers: file
-# and image names, telemetry handler ids, the MCP client name, compose and
-# sysctl names. Every other `reactive-proxy-…` is a header and stays.
-RENAMED_DASH_NAMES='logo|endpoint|launch|localhost|somaxconn|ha-example|process-tree-test|leaf-mint|pipelines-handler|assistant'
-
 # `rp_` is the container/service prefix only in these places; in lib and
 # test `rp_enabled`, `rp_max_sites` and friends are not the prefix.
 RP_UNDERSCORE_PATHS='^(docker-compose[^/]*\.ya?ml|deploy/.*|scripts/.*|docs/.*)$'
@@ -117,7 +108,7 @@ while IFS= read -r -d '' file; do
   is_kept "$file" || files+=("$file")
 done < <(
   git ls-files -z |
-    xargs -0 grep -Il --null -E 'ReactiveProxy|REACTIVE_PROXY|reactive_proxy|reactive-proxy|Reactive Proxy|reactiveProxy|RP_P12_|(^|[^A-Za-z0-9_-])rp[-_]|--rp-' 2>/dev/null || true
+    xargs -0 grep -Il --null -E 'ReactiveProxy|REACTIVE_PROXY|reactive_proxy|reactive-proxy|REACTIVE-PROXY|Reactive-Proxy|Reactive Proxy|reactiveProxy|RP_P12_|(^|[^A-Za-z0-9_-])rp[-_]|--rp-' 2>/dev/null || true
 )
 
 if [ "${#files[@]}" -eq 0 ]; then
@@ -132,8 +123,8 @@ for file in "${files[@]}"; do
     rp_underscore=0
   fi
 
-  RENAMED_DASH_NAMES="$RENAMED_DASH_NAMES" RP_UNDERSCORE="$rp_underscore" perl -pi -e '
-    BEGIN { $dash = $ENV{RENAMED_DASH_NAMES}; $rp_underscore = $ENV{RP_UNDERSCORE} }
+  RP_UNDERSCORE="$rp_underscore" perl -pi -e '
+    BEGIN { $rp_underscore = $ENV{RP_UNDERSCORE} }
     $block = 1 if /rename:keep-begin/;
     $kept = $block || $marked || /rename:keep/;
     $marked = /rename:keep(?!-)/;
@@ -143,7 +134,9 @@ for file in "${files[@]}"; do
     s/ReactiveProxy/AlterneraProxy/g;
     s/REACTIVE_PROXY/ALTERNERA_PROXY/g;
     s/reactive_proxy/alternera_proxy/g;
-    s/reactive-proxy(?=-(?:$dash)\b|[^-]|$)/alternera-proxy/g;
+    s/reactive-proxy/alternera-proxy/g;
+    s/REACTIVE-PROXY/ALTERNERA-PROXY/g;
+    s/Reactive-Proxy/Alternera-Proxy/g;
     s/Reactive Proxy/Alternera Proxy/g;
     s/reactiveProxy/alterneraProxy/g;
     s/RP_P12_/AP_P12_/g;

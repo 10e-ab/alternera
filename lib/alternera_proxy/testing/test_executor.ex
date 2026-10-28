@@ -499,8 +499,8 @@ defmodule AlterneraProxy.Testing.TestExecutor do
       safely(fn -> format_assertion_results(assertion_results) end, %{})
 
     # Extract request headers for response correlation
-    seq_value = get_request_header_case_insensitive(request, "reactive-proxy-test-seq")
-    request_test_id = get_request_header_case_insensitive(request, "reactive-proxy-test-id")
+    seq_value = get_request_header_case_insensitive(request, "alternera-proxy-test-seq")
+    request_test_id = get_request_header_case_insensitive(request, "alternera-proxy-test-id")
 
     # Add metadata about assertion results and execution
     updated_metadata =
@@ -1095,7 +1095,7 @@ defmodule AlterneraProxy.Testing.TestExecutor do
       )
 
     # Withheld before anything reads the results: the log lines below, the
-    # `reactive-proxy-test-failure-reason` header the codec builds from the
+    # `alternera-proxy-test-failure-reason` header the codec builds from the
     # return value, and the execution row all take them from here.
     assertion_results =
       if Keyword.get(opts, :redact_credentials, false) or
@@ -1628,7 +1628,7 @@ defmodule AlterneraProxy.Testing.TestExecutor do
        ) do
     # Extract scenario_execution_id from headers if present (when triggered by scenario)
     headers = request[:headers] || %{}
-    scenario_execution_id = Map.get(headers, "REACTIVE-PROXY-SCENARIO-EXECUTION-ID")
+    scenario_execution_id = Map.get(headers, "ALTERNERA-PROXY-SCENARIO-EXECUTION-ID")
 
     match_fields = execution_match_fields(match_info, matching_duration, match_context)
 
@@ -1721,7 +1721,7 @@ defmodule AlterneraProxy.Testing.TestExecutor do
 
     # Extract scenario_execution_id from headers if present (when triggered by scenario)
     headers = request[:headers] || %{}
-    scenario_execution_id = Map.get(headers, "REACTIVE-PROXY-SCENARIO-EXECUTION-ID")
+    scenario_execution_id = Map.get(headers, "ALTERNERA-PROXY-SCENARIO-EXECUTION-ID")
 
     execution_data = %{
       tenant_id: tenant_id,
@@ -2009,7 +2009,7 @@ defmodule AlterneraProxy.Testing.TestExecutor do
       status: status_code,
       headers: %{
         "content-type" => ["application/json"],
-        "reactive-proxy-test-error" => ["true"]
+        "alternera-proxy-test-error" => ["true"]
       },
       body: body,
       private: %{}
@@ -2025,16 +2025,16 @@ defmodule AlterneraProxy.Testing.TestExecutor do
 
     # Add test metadata headers (test-id is the test definition UUID)
     metadata_headers = %{
-      "Reactive-Proxy-Test-Executed" => "true",
-      "Reactive-Proxy-Test-Id" => to_string(test_response.metadata.test_id),
-      "Reactive-Proxy-Test-Type" => to_string(test_response.metadata.test_type),
-      "Reactive-Proxy-Test-Executed-At" => to_string(test_response.metadata.mocked_at)
+      "Alternera-Proxy-Test-Executed" => "true",
+      "Alternera-Proxy-Test-Id" => to_string(test_response.metadata.test_id),
+      "Alternera-Proxy-Test-Type" => to_string(test_response.metadata.test_type),
+      "Alternera-Proxy-Test-Executed-At" => to_string(test_response.metadata.mocked_at)
     }
 
     # Add test name if present
     metadata_headers =
       if test_response.metadata.test_name do
-        Map.put(metadata_headers, "Reactive-Proxy-Test-Name", test_response.metadata.test_name)
+        Map.put(metadata_headers, "Alternera-Proxy-Test-Name", test_response.metadata.test_name)
       else
         metadata_headers
       end
@@ -2042,7 +2042,7 @@ defmodule AlterneraProxy.Testing.TestExecutor do
     # Add seq header if present in original request
     metadata_headers =
       if test_response.metadata[:test_seq] do
-        Map.put(metadata_headers, "Reactive-Proxy-Test-Seq", test_response.metadata.test_seq)
+        Map.put(metadata_headers, "Alternera-Proxy-Test-Seq", test_response.metadata.test_seq)
       else
         metadata_headers
       end
@@ -2050,11 +2050,11 @@ defmodule AlterneraProxy.Testing.TestExecutor do
     # Add assertion result only for mocks that have assertions (test_execution_id is set).
     # Name matches the spy paths (`SpyInjection.build_header_lines/4`,
     # `H2HolderCodec.inject_spy_result_headers/4`) so a consumer can read one
-    # header for both test types. Was `Reactive-Proxy-Assert-Result`.
+    # header for both test types. Was `Alternera-Proxy-Assert-Result`.
     metadata_headers =
       if test_response.metadata[:test_execution_id] do
         result = if test_response.metadata.assertion_failed, do: "failure", else: "success"
-        Map.put(metadata_headers, "Reactive-Proxy-Test-Result", result)
+        Map.put(metadata_headers, "Alternera-Proxy-Test-Result", result)
       else
         metadata_headers
       end
@@ -2064,7 +2064,7 @@ defmodule AlterneraProxy.Testing.TestExecutor do
       if test_response.metadata.response_delay_ms do
         Map.put(
           metadata_headers,
-          "Reactive-Proxy-Test-Delay-Ms",
+          "Alternera-Proxy-Test-Delay-Ms",
           to_string(test_response.metadata.response_delay_ms)
         )
       else

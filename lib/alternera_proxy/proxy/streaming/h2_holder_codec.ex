@@ -1616,10 +1616,10 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
         )
 
       {:spy, spy_info} ->
-        # The verdict headers echo the request's REACTIVE-PROXY-TEST-SEQ; the
+        # The verdict headers echo the request's ALTERNERA-PROXY-TEST-SEQ; the
         # H1 paths read it off the parsed head, here it rides on spy_info.
         spy_info =
-          Map.put(spy_info, :request_seq, h2_header_value(decoded, "reactive-proxy-test-seq"))
+          Map.put(spy_info, :request_seq, h2_header_value(decoded, "alternera-proxy-test-seq"))
 
         state = put_spy_info(state, sid, spy_info)
         open_upstream_or_hold(state, sid, decoded, end_stream?)
@@ -2531,7 +2531,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
         spy_info =
           spy_info
           |> Map.put(:pipeline_request, request)
-          |> Map.put(:request_seq, h2_header_value(decoded, "reactive-proxy-test-seq"))
+          |> Map.put(:request_seq, h2_header_value(decoded, "alternera-proxy-test-seq"))
 
         put_spy_info(state, sid, spy_info)
 
@@ -2542,7 +2542,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
 
   # Scores the stream's spy on an answer the proxy gives itself:
   # `{spy_result | nil, headers to send}`, the spy's
-  # `reactive-proxy-test-*` lines added to the head; the recording keeps the
+  # `alternera-proxy-test-*` lines added to the head; the recording keeps the
   # answer's own head.
   defp score_answer_spy(state, %{} = spy_info, headers, body, arrived_mono)
        when map_size(spy_info) > 0 do
@@ -2970,14 +2970,14 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
         #
         # The seq stamp mirrors it too: both branches end up in
         # `finalize_response_headers/5`, which echoes the request's
-        # REACTIVE-PROXY-TEST-SEQ off `spy_info`. Without it here a
+        # ALTERNERA-PROXY-TEST-SEQ off `spy_info`. Without it here a
         # body-matched spy over H2 silently dropped that header from its
         # verdict.
         spy_info =
           Map.put(
             spy_info,
             :request_seq,
-            h2_header_value(headers, "reactive-proxy-test-seq")
+            h2_header_value(headers, "alternera-proxy-test-seq")
           )
 
         state = put_spy_info(state, sid, spy_info)
@@ -3755,7 +3755,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
   # at this point, stash the result on the stream entry (so
   # `emit_recording/3` can persist a `test_executions` row via the
   # recorder), and return the decoded list with the
-  # `reactive-proxy-test-*` headers prepended in one go.
+  # `alternera-proxy-test-*` headers prepended in one go.
   #
   # The two-tuple return is so callers update both `state` (with the
   # stashed spy result) and `decoded` (with the headers) atomically.
@@ -11645,11 +11645,11 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
 
       {:ok, view} = result ->
         # H2 inbound parity with H1PoolForwarder: when the request
-        # carried REACTIVE-PROXY-TEST-{CREATE,UPDATE,DELETE} headers,
+        # carried ALTERNERA-PROXY-TEST-{CREATE,UPDATE,DELETE} headers,
         # fire the auto-mock side effect against the recorded view.
         # The H2-decoded headers include pseudo-headers (`:method`,
         # `:path`, etc.) — TestMatcher.check_test_header uppercases
-        # keys and only matches the REACTIVE-PROXY-TEST-* names, so
+        # keys and only matches the ALTERNERA-PROXY-TEST-* names, so
         # the pseudos are harmless.
         AutoMockDispatch.dispatch(
           view,

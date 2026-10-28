@@ -186,7 +186,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H2RequestBodyAssertionTest do
 
       assert header_value(decoded, ":status") == "200"
 
-      assert header_value(decoded, "reactive-proxy-test-result") == "success",
+      assert header_value(decoded, "alternera-proxy-test-result") == "success",
              "expected the request-body assertion to pass, got: #{inspect(decoded)}"
     end
 
@@ -206,7 +206,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H2RequestBodyAssertionTest do
 
       decoded = post_body(tenant, ~s({"well":"over the sixteen byte cap"}))
 
-      assert header_value(decoded, "reactive-proxy-test-result") == "failure",
+      assert header_value(decoded, "alternera-proxy-test-result") == "failure",
              "expected the over-cap body to be streamed, not buffered, got: #{inspect(decoded)}"
     end
 
@@ -216,7 +216,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H2RequestBodyAssertionTest do
 
       decoded = post_body(tenant, ~s({"hello":"h2"}))
 
-      assert header_value(decoded, "reactive-proxy-test-result") == "failure",
+      assert header_value(decoded, "alternera-proxy-test-result") == "failure",
              "expected is_empty to fail against a real payload, got: #{inspect(decoded)}"
     end
   end

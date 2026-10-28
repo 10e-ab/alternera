@@ -112,9 +112,9 @@ defmodule AlterneraProxy.SystemTest.H1PoolSpyBodyAssertionsTest do
 
     assert response.status == 200
     assert response.body == big_body, "full body must pass through after buffering"
-    assert find_header(response.headers, "reactive-proxy-test-executed") == "true"
+    assert find_header(response.headers, "alternera-proxy-test-executed") == "true"
 
-    assert find_header(response.headers, "reactive-proxy-test-result") == "success",
+    assert find_header(response.headers, "alternera-proxy-test-result") == "success",
            "body fits under cap → assertion sees real bytes → needle found → success"
 
     events = RemoteTelemetry.drain(300)
@@ -141,9 +141,9 @@ defmodule AlterneraProxy.SystemTest.H1PoolSpyBodyAssertionsTest do
 
     assert response.status == 200
     assert response.body == big_body, "overflow must not drop bytes — full body passes through"
-    assert find_header(response.headers, "reactive-proxy-test-executed") == "true"
+    assert find_header(response.headers, "alternera-proxy-test-executed") == "true"
 
-    assert find_header(response.headers, "reactive-proxy-test-result") == "failure",
+    assert find_header(response.headers, "alternera-proxy-test-result") == "failure",
            "overflow downgrades eval to <<>>; needle assertion against empty body must fail"
 
     events = drain_until_truncated(2_000)

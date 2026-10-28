@@ -6,7 +6,7 @@ defmodule AlterneraProxy.Testing.AutoMockDispatch do
   Streaming emit sites — both H1→H1 (`H1PoolForwarder.emit_recording`)
   and H1→H2 bridge (`H1PoolForwarder.emit_bridge_recording`) — see the
   `{:ok, exchange_view}` from `Recording.emit/2` and need to fire the
-  `REACTIVE-PROXY-TEST-CREATE/UPDATE/DELETE` hook. Both used to inline
+  `ALTERNERA-PROXY-TEST-CREATE/UPDATE/DELETE` hook. Both used to inline
   the same `check_test_header` → `schedule_*` → `Task.Supervisor.start_child`
   pipeline; getting one site wrong (the bridge case, fd9d5a68 → 8297462b)
   silently dropped auto-mock for any H1 request bridged to an H2 upstream.
@@ -77,7 +77,7 @@ defmodule AlterneraProxy.Testing.AutoMockDispatch do
   end
 
   @doc """
-  Inspect `headers` for `REACTIVE-PROXY-TEST-CREATE/UPDATE/DELETE` and,
+  Inspect `headers` for `ALTERNERA-PROXY-TEST-CREATE/UPDATE/DELETE` and,
   if present, schedule the matching `AutoMockCreator` action against
   `exchange_view`. No-op otherwise, and for a client that may not send
   them (`reverse` and `auth_info` as in `client_may_mutate?/3`).

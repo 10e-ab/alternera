@@ -1529,7 +1529,7 @@ defmodule AlterneraProxyWeb.TenantShow.ProxyUsersTab do
 
   defp test_control_headers_hint do
     "Lets this user's requests create, update and delete tests with the " <>
-      "REACTIVE-PROXY-TEST-* headers."
+      "ALTERNERA-PROXY-TEST-* headers."
   end
 
   attr :form, :map, required: true

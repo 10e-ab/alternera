@@ -305,7 +305,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodecDispatchTest do
       # re-recorded the mock's own stale body as the upstream's.
       update_headers =
         get_headers(authority, "/mocked") ++
-          [{"reactive-proxy-test-id", "update-me"}, {"reactive-proxy-test-update", "mock"}]
+          [{"alternera-proxy-test-id", "update-me"}, {"alternera-proxy-test-update", "mock"}]
 
       # The headers act only for a proxy user that is opted in.
       opted_in = create_proxy_user(tenant, %{test_control_headers: true})

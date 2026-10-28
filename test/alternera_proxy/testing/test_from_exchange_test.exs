@@ -98,10 +98,10 @@ defmodule AlterneraProxy.Testing.TestFromExchangeTest do
       end
     end
 
-    test "covers reactive-proxy-* control headers whatever their casing" do
-      assert TestFromExchange.reserved_header?("REACTIVE-PROXY-TEST-ID")
-      assert TestFromExchange.reserved_header?("reactive-proxy-test-seq")
-      assert TestFromExchange.reserved_header?("Reactive-Proxy-Anything")
+    test "covers alternera-proxy-* control headers whatever their casing" do
+      assert TestFromExchange.reserved_header?("ALTERNERA-PROXY-TEST-ID")
+      assert TestFromExchange.reserved_header?("alternera-proxy-test-seq")
+      assert TestFromExchange.reserved_header?("Alternera-Proxy-Anything")
     end
 
     test "leaves ordinary headers alone" do
@@ -123,7 +123,7 @@ defmodule AlterneraProxy.Testing.TestFromExchangeTest do
               "Content-Type" => "application/json",
               "Content-Length" => "12",
               "Date" => "Mon, 01 Jan 2026 00:00:00 GMT",
-              "REACTIVE-PROXY-PIPELINE-APPLIED" => "1",
+              "ALTERNERA-PROXY-PIPELINE-APPLIED" => "1",
               "X-Trace-Id" => "abc"
             }
           }),
@@ -478,7 +478,7 @@ defmodule AlterneraProxy.Testing.TestFromExchangeTest do
 
     test "labels the sequence position, whatever the header's casing" do
       labels =
-        exchange(%{request_headers: %{"reactive-proxy-test-seq" => "3"}})
+        exchange(%{request_headers: %{"alternera-proxy-test-seq" => "3"}})
         |> TestFromExchange.default_labels("cart-42")
 
       assert labels["test-seq"] == "3"
@@ -496,7 +496,7 @@ defmodule AlterneraProxy.Testing.TestFromExchangeTest do
         exchange(%{
           method: "",
           url: "/relative/path",
-          request_headers: %{"REACTIVE-PROXY-TEST-SEQ" => ""}
+          request_headers: %{"ALTERNERA-PROXY-TEST-SEQ" => ""}
         })
         |> TestFromExchange.default_labels("cart-42")
 
@@ -508,7 +508,7 @@ defmodule AlterneraProxy.Testing.TestFromExchangeTest do
     test "labels a test id the request actually sent" do
       params =
         full_exchange(%{
-          request_headers: %{"host" => "api.example.com", "reactive-proxy-test-id" => "cart-42"}
+          request_headers: %{"host" => "api.example.com", "alternera-proxy-test-id" => "cart-42"}
         })
         |> TestFromExchange.params(:mock, "tenant-1")
 
@@ -560,7 +560,7 @@ defmodule AlterneraProxy.Testing.TestFromExchangeTest do
 
       adopted =
         full_exchange(%{
-          request_headers: %{"host" => "api.example.com", "reactive-proxy-test-id" => "cart-42"}
+          request_headers: %{"host" => "api.example.com", "alternera-proxy-test-id" => "cart-42"}
         })
         |> TestFromExchange.params(:mock, "tenant-1")
         |> Map.fetch!(:conditions)
@@ -581,19 +581,19 @@ defmodule AlterneraProxy.Testing.TestFromExchangeTest do
 
       assert params.conditions["2"] == %{
                "type" => "header",
-               "field" => "REACTIVE-PROXY-TEST-ID",
+               "field" => "ALTERNERA-PROXY-TEST-ID",
                "operator" => "equals",
                "value" => "shown-id"
              }
 
-      assert params.request_headers["REACTIVE-PROXY-TEST-ID"] == "shown-id"
+      assert params.request_headers["ALTERNERA-PROXY-TEST-ID"] == "shown-id"
     end
 
     test "a probe still carries none, whatever was passed" do
       params = TestFromExchange.params(full_exchange(), :probe, "tenant-1", test_id: "shown-id")
 
       assert params.conditions == %{}
-      refute Map.has_key?(params.request_headers || %{}, "REACTIVE-PROXY-TEST-ID")
+      refute Map.has_key?(params.request_headers || %{}, "ALTERNERA-PROXY-TEST-ID")
     end
 
     test "a blank pin falls back to resolving, rather than storing an empty id" do
@@ -606,7 +606,7 @@ defmodule AlterneraProxy.Testing.TestFromExchangeTest do
     test "pinning the id the request already sent still labels it as adopted" do
       exchange =
         full_exchange(%{
-          request_headers: %{"host" => "api.example.com", "reactive-proxy-test-id" => "cart-42"}
+          request_headers: %{"host" => "api.example.com", "alternera-proxy-test-id" => "cart-42"}
         })
 
       params = TestFromExchange.params(exchange, :mock, "tenant-1", test_id: "cart-42")

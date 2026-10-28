@@ -1729,7 +1729,7 @@ defmodule AlterneraProxyWeb.TestsLive.Editor do
       %{
         "item_0" => %{
           "type" => "header",
-          "field" => "REACTIVE-PROXY-TEST-ID",
+          "field" => "ALTERNERA-PROXY-TEST-ID",
           "operator" => "equals",
           "value" => Ecto.UUID.generate()
         }

@@ -28,7 +28,7 @@ defmodule AlterneraProxy.Testing.CreateFromExchangeTerminationTest do
       status_code: 200,
       request_headers: %{
         "host" => "api.example.com",
-        "REACTIVE-PROXY-TEST-ID" => "session-1"
+        "ALTERNERA-PROXY-TEST-ID" => "session-1"
       },
       response_headers: %{"content-type" => "application/json"},
       response_text_body: ~s({"name":"Alice"}),
@@ -168,7 +168,7 @@ defmodule AlterneraProxy.Testing.CreateFromExchangeTerminationTest do
   # `truncated_response?/1` guard already there does not cover this — it reads
   # `response_is_truncated`, which is about the CAPTURE limit, not about who
   # ended the exchange.
-  describe "AutoMockCreator update (REACTIVE-PROXY-TEST-UPDATE)" do
+  describe "AutoMockCreator update (ALTERNERA-PROXY-TEST-UPDATE)" do
     setup %{tenant: tenant} do
       exchange = create_exchange(tenant, %{})
       {:ok, test} = AutoMockCreator.create_test(exchange.id, "session-upd", tenant.id)

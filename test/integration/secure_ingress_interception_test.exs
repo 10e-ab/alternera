@@ -252,7 +252,7 @@ defmodule AlterneraProxy.Integration.SecureIngressInterceptionTest do
                MtlsFixtures.mtls_client(ctx.port, identity: :client, alpn: ["http/1.1"])
 
       response =
-        connect_with_headers!(sock, dead_port, "REACTIVE-PROXY-TEST-ID: #{mock.id}\r\n")
+        connect_with_headers!(sock, dead_port, "ALTERNERA-PROXY-TEST-ID: #{mock.id}\r\n")
 
       assert response =~ "HTTP/1.1 200",
              "the island CONNECT must be granted without dialing, got: #{inspect(response)}"

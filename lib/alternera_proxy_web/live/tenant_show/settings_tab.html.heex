@@ -3423,7 +3423,7 @@
                     class="h-4 w-4 rounded border-gray-300 text-blue-600 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600"
                   />
                   <span class="ml-2 text-sm text-gray-700 dark:text-gray-300">
-                    Allow CREATE (REACTIVE-PROXY-TEST-CREATE header)
+                    Allow CREATE (ALTERNERA-PROXY-TEST-CREATE header)
                   </span>
                 </label>
                 <label class="flex items-center">
@@ -3436,7 +3436,7 @@
                     class="h-4 w-4 rounded border-gray-300 text-blue-600 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600"
                   />
                   <span class="ml-2 text-sm text-gray-700 dark:text-gray-300">
-                    Allow UPDATE (REACTIVE-PROXY-TEST-UPDATE header)
+                    Allow UPDATE (ALTERNERA-PROXY-TEST-UPDATE header)
                   </span>
                 </label>
                 <label class="flex items-center">
@@ -3449,7 +3449,7 @@
                     class="h-4 w-4 rounded border-gray-300 text-blue-600 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600"
                   />
                   <span class="ml-2 text-sm text-gray-700 dark:text-gray-300">
-                    Allow DELETE (REACTIVE-PROXY-TEST-DELETE header)
+                    Allow DELETE (ALTERNERA-PROXY-TEST-DELETE header)
                   </span>
                 </label>
               </div>
@@ -3924,7 +3924,7 @@
         <div class="mt-2 space-y-2">
           <div>
             <span class="font-mono text-xs bg-gray-200 dark:bg-gray-700 px-1.5 py-0.5 rounded">
-              REACTIVE-PROXY-TEST-ID
+              ALTERNERA-PROXY-TEST-ID
             </span>
             <span class="ml-1">
               Unique test identifier. Used to match, create, update, or delete mocks/spies.
@@ -3932,7 +3932,7 @@
           </div>
           <div>
             <span class="font-mono text-xs bg-gray-200 dark:bg-gray-700 px-1.5 py-0.5 rounded">
-              REACTIVE-PROXY-TEST-SEQ
+              ALTERNERA-PROXY-TEST-SEQ
             </span>
             <span class="ml-1">
               Sequence number for multi-step test scenarios (e.g. <code class="font-mono text-xs">1</code>, <code class="font-mono text-xs">2</code>).
@@ -3940,7 +3940,7 @@
           </div>
           <div>
             <span class="font-mono text-xs bg-gray-200 dark:bg-gray-700 px-1.5 py-0.5 rounded">
-              REACTIVE-PROXY-TEST-CREATE
+              ALTERNERA-PROXY-TEST-CREATE
             </span>
             <span class="ml-1">
               Create mock/spy from response. Values: <code class="font-mono text-xs">true</code>, <code class="font-mono text-xs">mock</code>, <code class="font-mono text-xs">spy</code>,
@@ -3949,7 +3949,7 @@
           </div>
           <div>
             <span class="font-mono text-xs bg-gray-200 dark:bg-gray-700 px-1.5 py-0.5 rounded">
-              REACTIVE-PROXY-TEST-UPDATE
+              ALTERNERA-PROXY-TEST-UPDATE
             </span>
             <span class="ml-1">
               Update existing mock/spy with new response. Same values as CREATE.
@@ -3957,13 +3957,13 @@
           </div>
           <div>
             <span class="font-mono text-xs bg-gray-200 dark:bg-gray-700 px-1.5 py-0.5 rounded">
-              REACTIVE-PROXY-TEST-DELETE
+              ALTERNERA-PROXY-TEST-DELETE
             </span>
             <span class="ml-1">Delete matching mock/spy. Same values as CREATE.</span>
           </div>
           <div>
             <span class="font-mono text-xs bg-gray-200 dark:bg-gray-700 px-1.5 py-0.5 rounded">
-              REACTIVE-PROXY-TEST-LABELS
+              ALTERNERA-PROXY-TEST-LABELS
             </span>
             <span class="ml-1">
               Comma-separated labels. Format:
@@ -3972,13 +3972,13 @@
           </div>
           <div>
             <span class="font-mono text-xs bg-gray-200 dark:bg-gray-700 px-1.5 py-0.5 rounded">
-              REACTIVE-PROXY-TEST-CREATE-INCLUDE-URL
+              ALTERNERA-PROXY-TEST-CREATE-INCLUDE-URL
             </span>
             <span class="ml-1">Regex filter: only create for matching URLs.</span>
           </div>
           <div>
             <span class="font-mono text-xs bg-gray-200 dark:bg-gray-700 px-1.5 py-0.5 rounded">
-              REACTIVE-PROXY-TEST-CREATE-EXCLUDE-URL
+              ALTERNERA-PROXY-TEST-CREATE-EXCLUDE-URL
             </span>
             <span class="ml-1">
               Regex filter: skip creation for matching URLs (overrides include).
@@ -3986,20 +3986,20 @@
           </div>
           <div>
             <span class="font-mono text-xs bg-gray-200 dark:bg-gray-700 px-1.5 py-0.5 rounded">
-              REACTIVE-PROXY-TEST-MOCK-URL
+              ALTERNERA-PROXY-TEST-MOCK-URL
             </span>
             /
             <span class="font-mono text-xs bg-gray-200 dark:bg-gray-700 px-1.5 py-0.5 rounded">
-              REACTIVE-PROXY-TEST-SPY-URL
+              ALTERNERA-PROXY-TEST-SPY-URL
             </span>
             <span class="ml-1">Regex: route matching URLs to mock or spy type.</span>
           </div>
           <div>
             <span class="font-mono text-xs bg-gray-200 dark:bg-gray-700 px-1.5 py-0.5 rounded">
-              REACTIVE-PROXY-TEST-CREATE-MAX-DEPTH
+              ALTERNERA-PROXY-TEST-CREATE-MAX-DEPTH
             </span>
             <span class="ml-1">
-              How deep to record. Depth is the number of dot-separated components in <code class="font-mono text-xs">REACTIVE-PROXY-TEST-SEQ</code>: no seq is 0,
+              How deep to record. Depth is the number of dot-separated components in <code class="font-mono text-xs">ALTERNERA-PROXY-TEST-SEQ</code>: no seq is 0,
               <code class="font-mono text-xs">22</code>
               is 1, <code class="font-mono text-xs">22.1</code>
               is 2 — so the caller must extend the seq per hop. Absent means no limit; an
@@ -4008,14 +4008,14 @@
           </div>
           <div>
             <span class="font-mono text-xs bg-gray-200 dark:bg-gray-700 px-1.5 py-0.5 rounded">
-              REACTIVE-PROXY-TEST-COUNT-EXCLUDE-PATH
+              ALTERNERA-PROXY-TEST-COUNT-EXCLUDE-PATH
             </span>
             <span class="ml-1">
               Regex evaluated by the instrumenting policy, not the proxy: backend calls whose
               outgoing <em>path</em>
               (host and base path stripped) matches are counted in the
               report's <code class="font-mono text-xs">summary.excluded</code>, get no
-              <code class="font-mono text-xs">REACTIVE-PROXY-TEST-SEQ</code>
+              <code class="font-mono text-xs">ALTERNERA-PROXY-TEST-SEQ</code>
               and carry no test headers at all — plain passthrough, never mocked/spied. Keeps
               conditional calls (e.g. an OAuth2 token fetch) from making
               <code class="font-mono text-xs">summary.count</code>
@@ -4025,10 +4025,10 @@
           </div>
           <div>
             <span class="font-mono text-xs bg-gray-200 dark:bg-gray-700 px-1.5 py-0.5 rounded">
-              REACTIVE-PROXY-TEST-SPY-SEQ
+              ALTERNERA-PROXY-TEST-SPY-SEQ
             </span>
             <span class="ml-1">
-              Comma-separated <code class="font-mono text-xs">REACTIVE-PROXY-TEST-SEQ</code>
+              Comma-separated <code class="font-mono text-xs">ALTERNERA-PROXY-TEST-SEQ</code>
               values whose calls become spies, e.g.
               <code class="font-mono text-xs">null,1,22.1</code>
               — <code class="font-mono text-xs">null</code>
@@ -4038,7 +4038,7 @@
           </div>
           <div>
             <span class="font-mono text-xs bg-gray-200 dark:bg-gray-700 px-1.5 py-0.5 rounded">
-              REACTIVE-PROXY-TEST-DELAY
+              ALTERNERA-PROXY-TEST-DELAY
             </span>
             <span class="ml-1">
               Mock response delay: <code class="font-mono text-xs">real</code>
@@ -4049,7 +4049,7 @@
           </div>
           <div>
             <span class="font-mono text-xs bg-gray-200 dark:bg-gray-700 px-1.5 py-0.5 rounded">
-              REACTIVE-PROXY-TEST-ASSERT-REQUEST-BODY
+              ALTERNERA-PROXY-TEST-ASSERT-REQUEST-BODY
             </span>
             <span class="ml-1">
               Request-body assertion on the created test.
@@ -4062,7 +4062,7 @@
           </div>
           <div>
             <span class="font-mono text-xs bg-gray-200 dark:bg-gray-700 px-1.5 py-0.5 rounded">
-              REACTIVE-PROXY-TEST-ASSERT-REQUEST-BODY-SKIP
+              ALTERNERA-PROXY-TEST-ASSERT-REQUEST-BODY-SKIP
             </span>
             <span class="ml-1">
               Suppress that assertion for one type. Same values as CREATE.
@@ -4071,7 +4071,7 @@
         </div>
         <p class="mt-3 text-xs">
           All headers are passed through to upstream. Headers prefixed with
-          <code class="font-mono">REACTIVE-PROXY-*</code>
+          <code class="font-mono">ALTERNERA-PROXY-*</code>
           (not listed above) are auto-captured as labels.
         </p>
       </.callout>

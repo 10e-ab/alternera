@@ -99,7 +99,7 @@ defmodule AlterneraProxy.Testing.RequestIdentityTest do
     @test_id "11111111-2222-4333-8444-555555555555"
     @test_id_condition %{
       "type" => "header",
-      "field" => "REACTIVE-PROXY-TEST-ID",
+      "field" => "ALTERNERA-PROXY-TEST-ID",
       "operator" => "equals",
       "value" => @test_id
     }
@@ -109,7 +109,7 @@ defmodule AlterneraProxy.Testing.RequestIdentityTest do
     # upstream does not.
     defp test_id_mock(extra_conditions \\ %{}) do
       build_mock(%{
-        request_headers: %{"Accept" => "application/json", "REACTIVE-PROXY-TEST-ID" => @test_id},
+        request_headers: %{"Accept" => "application/json", "ALTERNERA-PROXY-TEST-ID" => @test_id},
         conditions:
           Map.merge(
             %{
@@ -138,7 +138,10 @@ defmodule AlterneraProxy.Testing.RequestIdentityTest do
     test "a request sending this mock's id is adoptable too" do
       exchange =
         build_exchange(%{
-          request_headers: %{"Accept" => "application/json", "reactive-proxy-test-id" => @test_id}
+          request_headers: %{
+            "Accept" => "application/json",
+            "alternera-proxy-test-id" => @test_id
+          }
         })
 
       request = RequestIdentity.build_request(exchange, never_loaded())
@@ -150,7 +153,7 @@ defmodule AlterneraProxy.Testing.RequestIdentityTest do
     test "a request addressed to a different test id still fails the gate" do
       exchange =
         build_exchange(%{
-          request_headers: %{"Accept" => "application/json", "REACTIVE-PROXY-TEST-ID" => "other"}
+          request_headers: %{"Accept" => "application/json", "ALTERNERA-PROXY-TEST-ID" => "other"}
         })
 
       request = RequestIdentity.build_request(exchange, never_loaded())
@@ -164,7 +167,7 @@ defmodule AlterneraProxy.Testing.RequestIdentityTest do
         test_id_mock(%{
           "3" => %{
             "type" => "header",
-            "field" => "REACTIVE-PROXY-TEST-SEQ",
+            "field" => "ALTERNERA-PROXY-TEST-SEQ",
             "operator" => "equals",
             "value" => "3"
           }
@@ -201,7 +204,7 @@ defmodule AlterneraProxy.Testing.RequestIdentityTest do
         Map.put(test_id_mock(), :source_exchange_snapshot, %{
           "request_headers" => %{
             "Accept" => "application/json",
-            "Reactive-Proxy-Test-Id" => @test_id
+            "Alternera-Proxy-Test-Id" => @test_id
           }
         })
 

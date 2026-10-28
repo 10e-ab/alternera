@@ -119,7 +119,7 @@ Not re-reported: the fixed items in `docs/SECURITY_AUDIT.md`, the triage in
 | 6 | INT-3 | **Fixed.** Replay sends recorded masked values to a URL the viewer can edit | `log_viewer` | Traced twice |
 | 7 | INT-4 | **Fixed.** Import preview returns existing tests unmasked | Any tenant member | Read traced twice, diff output traced once |
 | 8 | FWD-1 | **Fixed**, with residuals; see Remediation status. A tenant can claim any unregistered source address, and an IP match overrides explicit credentials | Tenant admin or test admin | Traced twice |
-| 9 | INT-5 | **Fixed.** `REACTIVE-PROXY-TEST-*` headers mutate tests with no direction or identity check | Anonymous on the reverse door | Traced twice |
+| 9 | INT-5 | **Fixed.** `ALTERNERA-PROXY-TEST-*` headers mutate tests with no direction or identity check | Anonymous on the reverse door | Traced twice |
 | 10 | H1-1 | **Fixed.** Bytes after a `Content-Length` response stay buffered and the upstream connection is re-pooled | Needs an injection bug in the origin | Traced twice, reproduced in a test |
 | 11 | FWD-2 | **Fixed.** The SSRF guard and the dial resolve the hostname separately | Proxy user who controls a DNS name | Traced twice |
 | 12 | FWD-3 | **Fixed.** The failed-auth limiter does not stop password guessing on plain HTTP/1.1 requests | Anonymous | Traced twice |
@@ -605,7 +605,7 @@ enforced).
 - **Status:** fixed. See Remediation status. The description below is the behaviour at the reviewed commit.
 - **Severity:** medium to high.
 - **Verified:** the missing gate traced twice; not run on the reverse door.
-- **Where:** `h1_pool_forwarder.ex:6503-6522` and `h2_holder_codec.ex:6662` call `AutoMockDispatch.dispatch/4`; `lib/alternera_proxy/testing/auto_mock_dispatch.ex:45-66` checks only the three tenant toggles, which default to on (`lib/alternera_proxy/accounts/tenant.ex:1333-1350`). The reverse ingress strips no `REACTIVE-PROXY-*` header.
+- **Where:** `h1_pool_forwarder.ex:6503-6522` and `h2_holder_codec.ex:6662` call `AutoMockDispatch.dispatch/4`; `lib/alternera_proxy/testing/auto_mock_dispatch.ex:45-66` checks only the three tenant toggles, which default to on (`lib/alternera_proxy/accounts/tenant.ex:1333-1350`). The reverse ingress strips no `ALTERNERA-PROXY-*` header.
 - **Effect:** an anonymous client of a reverse site can create tests and body files without limit, delete tests with guessable ids (`lib/alternera_proxy/testing/auto_mock_creator.ex:371-411`), overwrite a mock's recorded response, and submit regexes that are compiled, matched with the default limit and cached with no eviction (`lib/alternera_proxy/regex_cache.ex:186-198`).
 - **Fix:** ignore mutation headers on `direction: :reverse`; make them opt-in per proxy user; do not cache client-supplied patterns.
 

@@ -9,7 +9,7 @@ defmodule AlterneraProxy.Proxy.Streaming.SpyOnLocalAnswerTest do
 
   Through the HTTP/1.1 and HTTP/2 doors (the reverse door, which routes by a
   site, is `test/integration/reverse_proxy_spy_on_answer_test.exs`): the
-  answer carries the `reactive-proxy-test-*` lines, and the spy leaves a
+  answer carries the `alternera-proxy-test-*` lines, and the spy leaves a
   test execution linked to the exchange.
 
   async: false — the application's recorder writes the rows, reaching the
@@ -282,8 +282,8 @@ defmodule AlterneraProxy.Proxy.Streaming.SpyOnLocalAnswerTest do
 
       assert status_line =~ "HTTP/1.1 201"
       assert body == "answered"
-      assert header(headers, "reactive-proxy-test-result") == "success"
-      assert header(headers, "reactive-proxy-test-id") == spy.id
+      assert header(headers, "alternera-proxy-test-result") == "success"
+      assert header(headers, "alternera-proxy-test-id") == spy.id
 
       row = exchange_row(tenant.id)
       assert %{answered_by: "pipeline", test_assertion_failed: false} = row
@@ -298,8 +298,8 @@ defmodule AlterneraProxy.Proxy.Streaming.SpyOnLocalAnswerTest do
 
       {_status_line, headers, _body} = h1(tenant, unused_port())
 
-      assert header(headers, "reactive-proxy-test-result") == "failure"
-      assert header(headers, "reactive-proxy-test-failure-reason")
+      assert header(headers, "alternera-proxy-test-result") == "failure"
+      assert header(headers, "alternera-proxy-test-failure-reason")
       assert %{test_assertion_failed: true} = exchange_row(tenant.id)
       assert %{result: "failure"} = execution(spy.id)
     end
@@ -310,7 +310,7 @@ defmodule AlterneraProxy.Proxy.Streaming.SpyOnLocalAnswerTest do
 
       {_status_line, headers, _body} = h1(tenant, unused_port())
 
-      assert header(headers, "reactive-proxy-test-result") == "success"
+      assert header(headers, "alternera-proxy-test-result") == "success"
       assert %{result: "success"} = execution(spy.id)
     end
 
@@ -328,7 +328,7 @@ defmodule AlterneraProxy.Proxy.Streaming.SpyOnLocalAnswerTest do
       {status_line, headers, _body} = h1(tenant, unused_port())
 
       assert status_line =~ "HTTP/1.1 201"
-      refute header(headers, "reactive-proxy-test-executed")
+      refute header(headers, "alternera-proxy-test-executed")
     end
   end
 
@@ -342,10 +342,10 @@ defmodule AlterneraProxy.Proxy.Streaming.SpyOnLocalAnswerTest do
 
       assert status_line =~ "HTTP/1.1 203"
       assert body == "mocked"
-      assert header(headers, "reactive-proxy-test-result") == "success"
+      assert header(headers, "alternera-proxy-test-result") == "success"
       # The mock's own lines come first, the spy's after them.
-      assert header_values(headers, "reactive-proxy-test-id") == [mock.id, spy.id]
-      assert header_values(headers, "reactive-proxy-test-type") == ["mock", "spy"]
+      assert header_values(headers, "alternera-proxy-test-id") == [mock.id, spy.id]
+      assert header_values(headers, "alternera-proxy-test-type") == ["mock", "spy"]
 
       row = exchange_row(tenant.id)
       assert row.executed_test_id == mock.id
@@ -359,7 +359,7 @@ defmodule AlterneraProxy.Proxy.Streaming.SpyOnLocalAnswerTest do
 
       {_status_line, headers, _body} = h1(tenant, unused_port())
 
-      assert header(headers, "reactive-proxy-test-result") == "failure"
+      assert header(headers, "alternera-proxy-test-result") == "failure"
       assert %{test_assertion_failed: true} = exchange_row(tenant.id)
       assert %{result: "failure"} = execution(spy.id)
     end
@@ -374,7 +374,7 @@ defmodule AlterneraProxy.Proxy.Streaming.SpyOnLocalAnswerTest do
       {status_line, headers, _body} = h1(tenant, answering_upstream())
 
       assert status_line =~ "HTTP/1.1 202"
-      assert header(headers, "reactive-proxy-test-result") == "success"
+      assert header(headers, "alternera-proxy-test-result") == "success"
       assert %{result: "success"} = execution(spy.id)
     end
   end
@@ -390,7 +390,7 @@ defmodule AlterneraProxy.Proxy.Streaming.SpyOnLocalAnswerTest do
 
       assert status == "201"
       assert body == "answered"
-      assert header(headers, "reactive-proxy-test-result") == "success"
+      assert header(headers, "alternera-proxy-test-result") == "success"
 
       row = exchange_row(tenant.id)
       assert %{answered_by: "pipeline"} = row
@@ -406,7 +406,7 @@ defmodule AlterneraProxy.Proxy.Streaming.SpyOnLocalAnswerTest do
 
       assert status == "203"
       assert body == "mocked"
-      assert header(headers, "reactive-proxy-test-result") == "success"
+      assert header(headers, "alternera-proxy-test-result") == "success"
 
       row = exchange_row(tenant.id)
       assert row.executed_test_id == mock.id
@@ -422,7 +422,7 @@ defmodule AlterneraProxy.Proxy.Streaming.SpyOnLocalAnswerTest do
       {status, headers, _body} = h2(tenant, "127.0.0.1:#{port}")
 
       assert status == "202"
-      assert header(headers, "reactive-proxy-test-result") == "success"
+      assert header(headers, "alternera-proxy-test-result") == "success"
       assert %{result: "success"} = execution(spy.id)
     end
   end

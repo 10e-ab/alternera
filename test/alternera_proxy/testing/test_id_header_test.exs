@@ -1,6 +1,6 @@
 defmodule AlterneraProxy.Testing.TestIdHeaderTest do
   @moduledoc """
-  Covers the REACTIVE-PROXY-TEST-ID rules shared by every "create a test from an
+  Covers the ALTERNERA-PROXY-TEST-ID rules shared by every "create a test from an
   exchange" surface: adopt the id the recorded request already carried (whatever
   casing it used) instead of minting one nothing sends, and never let the map end
   up with the same header twice.
@@ -21,14 +21,14 @@ defmodule AlterneraProxy.Testing.TestIdHeaderTest do
 
   doctest AlterneraProxy.Testing.TestIdHeader
 
-  @header "REACTIVE-PROXY-TEST-ID"
+  @header "ALTERNERA-PROXY-TEST-ID"
 
   describe "resolve/1" do
     test "adopts the id the request carried, whatever the casing" do
       assert TestIdHeader.resolve(%{@header => "abc"}) == "abc"
-      assert TestIdHeader.resolve(%{"reactive-proxy-test-id" => "abc"}) == "abc"
-      assert TestIdHeader.resolve(%{"Reactive-Proxy-Test-Id" => "abc"}) == "abc"
-      assert TestIdHeader.resolve([{"rEaCtIvE-pRoXy-TeSt-Id", "abc"}]) == "abc"
+      assert TestIdHeader.resolve(%{"alternera-proxy-test-id" => "abc"}) == "abc"
+      assert TestIdHeader.resolve(%{"Alternera-Proxy-Test-Id" => "abc"}) == "abc"
+      assert TestIdHeader.resolve([{"aLtErNeRa-pRoXy-TeSt-Id", "abc"}]) == "abc"
     end
 
     test "takes the value verbatim, whitespace included" do
@@ -50,9 +50,9 @@ defmodule AlterneraProxy.Testing.TestIdHeaderTest do
 
   describe "put/2" do
     test "writes under the existing key instead of adding a second spelling" do
-      headers = TestIdHeader.put(%{"reactive-proxy-test-id" => "old", "host" => "x"}, "new")
+      headers = TestIdHeader.put(%{"alternera-proxy-test-id" => "old", "host" => "x"}, "new")
 
-      assert headers == %{"reactive-proxy-test-id" => "new", "host" => "x"}
+      assert headers == %{"alternera-proxy-test-id" => "new", "host" => "x"}
     end
 
     test "uses the canonical name when the header is absent" do
@@ -63,7 +63,7 @@ defmodule AlterneraProxy.Testing.TestIdHeaderTest do
     test "leaves the recorded header untouched when it already carries the id" do
       # These headers are the request the test was built from, so an adopted id
       # must not rewrite them — not even to recase.
-      recorded = %{"Reactive-Proxy-Test-Id" => "  cart-42  ", "host" => "x"}
+      recorded = %{"Alternera-Proxy-Test-Id" => "  cart-42  ", "host" => "x"}
 
       assert TestIdHeader.put(recorded, TestIdHeader.resolve(recorded)) == recorded
     end
@@ -71,7 +71,7 @@ defmodule AlterneraProxy.Testing.TestIdHeaderTest do
     test "collapses a header already stored under two spellings" do
       # The state the old Map.put/3 calls left behind: replacing only one of them
       # would leave a stale id that a replay then sends alongside the new one.
-      duplicated = %{@header => "old", "reactive-proxy-test-id" => "old", "host" => "x"}
+      duplicated = %{@header => "old", "alternera-proxy-test-id" => "old", "host" => "x"}
 
       collapsed = TestIdHeader.put(duplicated, "new")
 
@@ -81,11 +81,11 @@ defmodule AlterneraProxy.Testing.TestIdHeaderTest do
     end
 
     test "overwrites a blank or disagreeing value, keeping its casing" do
-      assert TestIdHeader.put(%{"reactive-proxy-test-id" => "   "}, "new") ==
-               %{"reactive-proxy-test-id" => "new"}
+      assert TestIdHeader.put(%{"alternera-proxy-test-id" => "   "}, "new") ==
+               %{"alternera-proxy-test-id" => "new"}
 
-      assert TestIdHeader.put(%{"reactive-proxy-test-id" => "old"}, "new") ==
-               %{"reactive-proxy-test-id" => "new"}
+      assert TestIdHeader.put(%{"alternera-proxy-test-id" => "old"}, "new") ==
+               %{"alternera-proxy-test-id" => "new"}
     end
   end
 
@@ -101,9 +101,9 @@ defmodule AlterneraProxy.Testing.TestIdHeaderTest do
 
   describe "test_id_header?/1" do
     test "matches any casing and nothing else" do
-      assert TestIdHeader.test_id_header?("reactive-proxy-test-id")
+      assert TestIdHeader.test_id_header?("alternera-proxy-test-id")
       assert TestIdHeader.test_id_header?(@header)
-      refute TestIdHeader.test_id_header?("REACTIVE-PROXY-TEST-SEQ")
+      refute TestIdHeader.test_id_header?("ALTERNERA-PROXY-TEST-SEQ")
     end
   end
 
@@ -182,7 +182,7 @@ defmodule AlterneraProxy.Testing.TestIdHeaderTest do
     } do
       exchange =
         create_exchange(tenant, %{
-          request_headers: %{"host" => "api.example.com", "reactive-proxy-test-id" => "cart-42"}
+          request_headers: %{"host" => "api.example.com", "alternera-proxy-test-id" => "cart-42"}
         })
 
       for type <- [:mock, :spy] do
@@ -192,7 +192,7 @@ defmodule AlterneraProxy.Testing.TestIdHeaderTest do
 
         # Adopted, so the stored request keeps the client's own spelling and
         # carries the header exactly once.
-        assert test_record.request_headers["reactive-proxy-test-id"] == "cart-42"
+        assert test_record.request_headers["alternera-proxy-test-id"] == "cart-42"
         refute Map.has_key?(test_record.request_headers, @header)
       end
     end
@@ -244,14 +244,14 @@ defmodule AlterneraProxy.Testing.TestIdHeaderTest do
     } do
       exchange =
         create_exchange(tenant, %{
-          request_headers: %{"host" => "api.example.com", "Reactive-Proxy-Test-Id" => "cart-42"}
+          request_headers: %{"host" => "api.example.com", "Alternera-Proxy-Test-Id" => "cart-42"}
         })
 
       for type <- ["mock", "spy"] do
         test_record = run_mcp_create(exchange, type, tenant)
 
         assert test_id_condition(test_record) == "cart-42"
-        assert test_record.request_headers["Reactive-Proxy-Test-Id"] == "cart-42"
+        assert test_record.request_headers["Alternera-Proxy-Test-Id"] == "cart-42"
         refute Map.has_key?(test_record.request_headers, @header)
       end
     end
@@ -260,9 +260,9 @@ defmodule AlterneraProxy.Testing.TestIdHeaderTest do
   describe "adopted?/1" do
     test "is true exactly when resolve/1 adopts rather than mints" do
       for headers <- [
-            %{"reactive-proxy-test-id" => "cart-42"},
-            %{"REACTIVE-PROXY-TEST-ID" => "cart-42"},
-            %{"Reactive-Proxy-Test-Id" => "  padded  "}
+            %{"alternera-proxy-test-id" => "cart-42"},
+            %{"ALTERNERA-PROXY-TEST-ID" => "cart-42"},
+            %{"Alternera-Proxy-Test-Id" => "  padded  "}
           ] do
         assert TestIdHeader.adopted?(headers)
         assert TestIdHeader.resolve(headers) == Map.values(headers) |> List.first()
@@ -270,7 +270,7 @@ defmodule AlterneraProxy.Testing.TestIdHeaderTest do
     end
 
     test "is false when the header is missing, blank or the map is nil" do
-      for headers <- [%{"host" => "example.com"}, %{"reactive-proxy-test-id" => "   "}, %{}, nil] do
+      for headers <- [%{"host" => "example.com"}, %{"alternera-proxy-test-id" => "   "}, %{}, nil] do
         refute TestIdHeader.adopted?(headers)
         assert {:ok, _uuid} = Ecto.UUID.cast(TestIdHeader.resolve(headers))
       end

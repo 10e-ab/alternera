@@ -1,7 +1,7 @@
 defmodule AlterneraProxy.Testing.TestControlAccess do
   @moduledoc """
   Answers whether a proxy user may drive the tenant's tests through the
-  `REACTIVE-PROXY-TEST-CREATE`, `-UPDATE` and `-DELETE` request headers.
+  `ALTERNERA-PROXY-TEST-CREATE`, `-UPDATE` and `-DELETE` request headers.
 
   Those headers create, overwrite and delete tests, so a request is only
   allowed to use them when the proxy user it authenticated as has the

@@ -283,7 +283,7 @@ defmodule AlterneraProxy.SystemTest.MockResponseScriptTest do
   # The request was answered by the mock, its body framed from the bytes
   # the script returned.
   defp assert_mock_answered(response) do
-    assert header_value(response.headers, "reactive-proxy-test-executed") == "true",
+    assert header_value(response.headers, "alternera-proxy-test-executed") == "true",
            "the request must have been answered by the mock, not the origin: " <>
              inspect(response.headers)
 
@@ -417,7 +417,7 @@ defmodule AlterneraProxy.SystemTest.MockResponseScriptTest do
       assert response.status == 200
       assert response.body == @stored_body, "no body in the table: the stored one is sent"
       assert elapsed >= 400, "answered after #{elapsed} ms, before the script's delay"
-      assert header_value(response.headers, "reactive-proxy-test-delay-ms") == "400"
+      assert header_value(response.headers, "alternera-proxy-test-delay-ms") == "400"
     end
 
     test "a failing script answers instead of the stored response", %{

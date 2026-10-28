@@ -7,11 +7,6 @@ config :test_server,
   # 2 minutes
   dispatch_timeout: 120_000
 
-# ALTERNERA_PROXY_PORT under its name from before the rename, read while the
-# new one is unset, as config/runtime.exs does for every ALTERNERA_PROXY_*.
-# rename:keep (the old name, which the rename script must not rewrite)
-legacy_proxy_port = System.get_env("REACTIVE_PROXY_PORT")
-
 # Development-specific configuration
 # Proxy defaults are in config.exs under :proxy_defaults
 config :alternera_proxy,
@@ -43,8 +38,7 @@ config :alternera_proxy,
   # the proxy) so a 024-worktree Observatory hits its own proxy
   # instead of the main repo's defaults at 8888/4000.
   observatory_proxy_host: System.get_env("OBSERVATORY_PROXY_HOST", "127.0.0.1"),
-  observatory_proxy_port:
-    String.to_integer(System.get_env("ALTERNERA_PROXY_PORT") || legacy_proxy_port || "8888"),
+  observatory_proxy_port: String.to_integer(System.get_env("ALTERNERA_PROXY_PORT") || "8888"),
   observatory_phoenix_host: System.get_env("OBSERVATORY_PHOENIX_HOST", "127.0.0.1"),
   observatory_phoenix_port: String.to_integer(System.get_env("PORT") || "4000"),
   # Enable TLS debug logging in development

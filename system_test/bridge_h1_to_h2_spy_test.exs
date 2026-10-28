@@ -10,7 +10,7 @@ defmodule AlterneraProxy.SystemTest.BridgeH1ToH2SpyTest do
   T103 follow-up: spy result-header injection on the H1→H2 bridge path.
 
   The H1→H1 path (`H1PoolForwarder.maybe_inject_spy_headers/6` →
-  `Streaming.SpyInjection`) has always injected `reactive-proxy-test-*`
+  `Streaming.SpyInjection`) has always injected `alternera-proxy-test-*`
   headers when a spy matched. The bridge path
   (`Streaming.Bridge.H1ToH2Translator.handle_outbound_event({:headers, …})`)
   did NOT until this task — meaning a spy matched on an H1 inbound request
@@ -144,18 +144,18 @@ defmodule AlterneraProxy.SystemTest.BridgeH1ToH2SpyTest do
       assert response.status == 200, "bridge request should succeed"
       assert response.body == "h2-body", "upstream body must pass through"
 
-      assert find_header(response.headers, "reactive-proxy-test-executed") == "true",
-             "bridge spy must inject reactive-proxy-test-executed header"
+      assert find_header(response.headers, "alternera-proxy-test-executed") == "true",
+             "bridge spy must inject alternera-proxy-test-executed header"
 
-      assert find_header(response.headers, "reactive-proxy-test-type") == "spy",
-             "bridge spy must inject reactive-proxy-test-type=spy"
+      assert find_header(response.headers, "alternera-proxy-test-type") == "spy",
+             "bridge spy must inject alternera-proxy-test-type=spy"
 
-      assert find_header(response.headers, "reactive-proxy-test-id") == to_string(spy.id)
+      assert find_header(response.headers, "alternera-proxy-test-id") == to_string(spy.id)
 
-      assert find_header(response.headers, "reactive-proxy-test-result") == "success",
+      assert find_header(response.headers, "alternera-proxy-test-result") == "success",
              "passing status_code assertion should produce result=success"
 
-      assert find_header(response.headers, "reactive-proxy-test-failure-reason") == nil,
+      assert find_header(response.headers, "alternera-proxy-test-failure-reason") == nil,
              "success path should not emit failure-reason"
 
       # Telemetry: bridge spy evaluated event must fire.
@@ -218,16 +218,16 @@ defmodule AlterneraProxy.SystemTest.BridgeH1ToH2SpyTest do
 
       assert response.status == 200
 
-      assert find_header(response.headers, "reactive-proxy-test-result") == "failure",
+      assert find_header(response.headers, "alternera-proxy-test-result") == "failure",
              "status assertion expecting 999 against actual 200 must yield failure"
 
-      failure_reason = find_header(response.headers, "reactive-proxy-test-failure-reason")
+      failure_reason = find_header(response.headers, "alternera-proxy-test-failure-reason")
 
       assert is_binary(failure_reason) and failure_reason != "",
              "bridged spy failure must emit a non-empty failure-reason header"
     end
 
-    test "spy echoes REACTIVE-PROXY-TEST-SEQ on the response when request carries one",
+    test "spy echoes ALTERNERA-PROXY-TEST-SEQ on the response when request carries one",
          %{tenant: tenant} do
       spy =
         create_spy(tenant.id, %{
@@ -264,13 +264,13 @@ defmodule AlterneraProxy.SystemTest.BridgeH1ToH2SpyTest do
       {response, _test_id} =
         SystemTestHelper.make_proxy_request(
           to: TestServer.url("/bridge-spy-seq"),
-          headers: [{"reactive-proxy-test-seq", seq_value}]
+          headers: [{"alternera-proxy-test-seq", seq_value}]
         )
 
       assert response.status == 200
 
-      assert find_header(response.headers, "reactive-proxy-test-seq") == seq_value,
-             "bridge spy must echo the request's REACTIVE-PROXY-TEST-SEQ on the response"
+      assert find_header(response.headers, "alternera-proxy-test-seq") == seq_value,
+             "bridge spy must echo the request's ALTERNERA-PROXY-TEST-SEQ on the response"
     end
 
     test "test_executions row is persisted for bridged spies (T098 parity)",
@@ -371,12 +371,12 @@ defmodule AlterneraProxy.SystemTest.BridgeH1ToH2SpyTest do
       assert response.body == "the-real-body",
              "upstream body must pass through unchanged after translator buffering"
 
-      assert find_header(response.headers, "reactive-proxy-test-executed") == "true"
+      assert find_header(response.headers, "alternera-proxy-test-executed") == "true"
 
-      assert find_header(response.headers, "reactive-proxy-test-result") == "success",
+      assert find_header(response.headers, "alternera-proxy-test-result") == "success",
              "body assertion matching the real body must yield result=success"
 
-      assert find_header(response.headers, "reactive-proxy-test-failure-reason") == nil,
+      assert find_header(response.headers, "alternera-proxy-test-failure-reason") == nil,
              "success path should not emit failure-reason"
 
       # Recording accounting: `summary.response_body_size` is set on the
@@ -433,10 +433,10 @@ defmodule AlterneraProxy.SystemTest.BridgeH1ToH2SpyTest do
       assert response.status == 200
       assert response.body == "actual-body", "upstream body must pass through unchanged"
 
-      assert find_header(response.headers, "reactive-proxy-test-result") == "failure",
+      assert find_header(response.headers, "alternera-proxy-test-result") == "failure",
              "body assertion that doesn't match the real body must yield result=failure"
 
-      assert is_binary(find_header(response.headers, "reactive-proxy-test-failure-reason"))
+      assert is_binary(find_header(response.headers, "alternera-proxy-test-failure-reason"))
     end
 
     test "over-cap body downgrades to <<>> eval + emits :body_truncated telemetry",
@@ -497,10 +497,10 @@ defmodule AlterneraProxy.SystemTest.BridgeH1ToH2SpyTest do
       assert byte_size(response.body) == byte_size(large_body),
              "over-cap path must still forward every upstream body byte to inbound"
 
-      assert find_header(response.headers, "reactive-proxy-test-executed") == "true"
+      assert find_header(response.headers, "alternera-proxy-test-executed") == "true"
 
       # Eval against `<<>>` — the `contains "needle-..."` assertion fails.
-      assert find_header(response.headers, "reactive-proxy-test-result") == "failure",
+      assert find_header(response.headers, "alternera-proxy-test-result") == "failure",
              "over-cap downgrade evaluates against <<>> → contains assertion must fail"
 
       events = RemoteTelemetry.drain(500)

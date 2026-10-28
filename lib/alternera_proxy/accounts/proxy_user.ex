@@ -465,8 +465,8 @@ defmodule AlterneraProxy.Accounts.ProxyUser do
 
       description """
       Whether requests authenticated as this proxy user may carry the
-      REACTIVE-PROXY-TEST-CREATE, REACTIVE-PROXY-TEST-UPDATE and
-      REACTIVE-PROXY-TEST-DELETE headers, which create, overwrite and delete
+      ALTERNERA-PROXY-TEST-CREATE, ALTERNERA-PROXY-TEST-UPDATE and
+      ALTERNERA-PROXY-TEST-DELETE headers, which create, overwrite and delete
       the tenant's tests from a request. Off by default. The tenant's own
       switches for those headers must be on as well; this flag only opts
       this user in.

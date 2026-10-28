@@ -32,7 +32,7 @@ defmodule AlterneraProxyWeb.Components.ReplayModal do
   Replaying takes the role that may create tests
   (`AlterneraProxyWeb.TestWriteAccess`). A replay sends recorded credentials
   the sender may not see, runs the tenant's pipelines, mocks and spies, and
-  can create, change or delete tests with the `REACTIVE-PROXY-TEST-*`
+  can create, change or delete tests with the `ALTERNERA-PROXY-TEST-*`
   control headers, so it is an action on the tenant, not a read. The pages
   offer **Replay** to that role only; the modal reads the role again when it
   opens and on every send (`replay_access/1`), since the event can be pushed
@@ -82,7 +82,7 @@ defmodule AlterneraProxyWeb.Components.ReplayModal do
   # Headers not surfaced for editing: framing headers are recomputed by the
   # transport (Mint sets content-length from the actual body) and proxy-control
   # headers are added by the proxy hop. Host and User-Agent ARE kept (recorded
-  # casing/value preserved), and so are REACTIVE-PROXY-* headers: the client
+  # casing/value preserved), and so are ALTERNERA-PROXY-* headers: the client
   # sent them, and a replay sends them again unless the row is disabled.
   @excluded_headers ~w(content-length transfer-encoding connection proxy-connection proxy-authorization keep-alive upgrade)
 
@@ -90,23 +90,23 @@ defmodule AlterneraProxyWeb.Components.ReplayModal do
   # request: create, update or delete tests (`AutoMockCreator`), or tie the
   # exchange to a scenario run (`HttpExchangeRecorder`). A replay made to
   # look at a status code must not do that again, so their rows start
-  # unchecked. REACTIVE-PROXY-TEST-ID only says which mock or spy the request
+  # unchecked. ALTERNERA-PROXY-TEST-ID only says which mock or spy the request
   # is for, and stays checked.
-  @control_headers ~w(reactive-proxy-test-create reactive-proxy-test-update reactive-proxy-test-delete reactive-proxy-scenario-execution-id)
+  @control_headers ~w(alternera-proxy-test-create alternera-proxy-test-update alternera-proxy-test-delete alternera-proxy-scenario-execution-id)
 
   # Header names offered in the name inputs' datalist: the proxy's own
-  # request-side REACTIVE-PROXY-TEST-* headers (read by `TestExecutor`,
+  # request-side ALTERNERA-PROXY-TEST-* headers (read by `TestExecutor`,
   # `AutoMockCreator` and `TestFromExchange`) first, then common request
   # headers. Framing headers in @excluded_headers are left out — the
   # transport sets them.
   @header_name_suggestions ~w(
-    reactive-proxy-test-id reactive-proxy-test-seq reactive-proxy-test-labels
-    reactive-proxy-test-create reactive-proxy-test-update reactive-proxy-test-delete
-    reactive-proxy-test-create-include-url reactive-proxy-test-create-exclude-url
-    reactive-proxy-test-create-max-depth reactive-proxy-test-spy-url
-    reactive-proxy-test-mock-url reactive-proxy-test-spy-seq
-    reactive-proxy-test-count-exclude-path reactive-proxy-test-delay
-    reactive-proxy-test-assert-request-body reactive-proxy-test-assert-request-body-skip
+    alternera-proxy-test-id alternera-proxy-test-seq alternera-proxy-test-labels
+    alternera-proxy-test-create alternera-proxy-test-update alternera-proxy-test-delete
+    alternera-proxy-test-create-include-url alternera-proxy-test-create-exclude-url
+    alternera-proxy-test-create-max-depth alternera-proxy-test-spy-url
+    alternera-proxy-test-mock-url alternera-proxy-test-spy-seq
+    alternera-proxy-test-count-exclude-path alternera-proxy-test-delay
+    alternera-proxy-test-assert-request-body alternera-proxy-test-assert-request-body-skip
     accept accept-encoding accept-language authorization cache-control content-type
     cookie host if-match if-modified-since if-none-match origin pragma range referer
     user-agent x-api-key x-correlation-id x-forwarded-for x-forwarded-host

@@ -1,7 +1,7 @@
 defmodule AlterneraProxy.Testing.PipelineTestCreator do
   @moduledoc """
   Pipeline tests captured from live traffic (spec 067 S9, FR-047 to
-  FR-053): `pipeline` as a value of `REACTIVE-PROXY-TEST-CREATE`, `-UPDATE`
+  FR-053): `pipeline` as a value of `ALTERNERA-PROXY-TEST-CREATE`, `-UPDATE`
   and `-DELETE`, beside `mock` and `spy`. `AutoMockDispatch` calls it, after
   the same gates a mock's capture passes (a forward-door client whose proxy
   user has `test_control_headers`, the tenant's switches), in a task.

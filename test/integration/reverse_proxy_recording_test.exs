@@ -249,7 +249,7 @@ defmodule AlterneraProxy.Integration.ReverseProxyRecordingTest do
     defp control_request(ctx, path, control_header) do
       plain_request(
         ctx.http_port,
-        "GET #{path} HTTP/1.1\r\nHost: #{ctx.host}\r\nREACTIVE-PROXY-TEST-ID: rev-client\r\n" <>
+        "GET #{path} HTTP/1.1\r\nHost: #{ctx.host}\r\nALTERNERA-PROXY-TEST-ID: rev-client\r\n" <>
           "#{control_header}\r\nConnection: close\r\n\r\n"
       )
     end
@@ -261,7 +261,7 @@ defmodule AlterneraProxy.Integration.ReverseProxyRecordingTest do
     defp settle, do: Process.sleep(1_500)
 
     test "a CREATE header is forwarded like any header and creates no test", ctx do
-      response = control_request(ctx, "/ctl-create", "REACTIVE-PROXY-TEST-CREATE: true")
+      response = control_request(ctx, "/ctl-create", "ALTERNERA-PROXY-TEST-CREATE: true")
 
       assert response =~ "HTTP/1.1 200"
       assert response =~ "reverse-upstream-body"
@@ -281,7 +281,7 @@ defmodule AlterneraProxy.Integration.ReverseProxyRecordingTest do
           conditions: %{
             "1" => %{
               "type" => "header",
-              "field" => "REACTIVE-PROXY-TEST-ID",
+              "field" => "ALTERNERA-PROXY-TEST-ID",
               "value" => "rev-client",
               "operator" => "equals",
               "enabled" => true
@@ -291,7 +291,7 @@ defmodule AlterneraProxy.Integration.ReverseProxyRecordingTest do
         })
         |> Ash.create(authorize?: false, tenant: ctx.tenant.id)
 
-      response = control_request(ctx, "/ctl-delete", "REACTIVE-PROXY-TEST-DELETE: true")
+      response = control_request(ctx, "/ctl-delete", "ALTERNERA-PROXY-TEST-DELETE: true")
       assert response =~ "HTTP/1.1 200"
 
       settle()

@@ -681,7 +681,7 @@ defmodule AlterneraProxy.Testing.LoadTestSetup do
     )
   end
 
-  # Load scenarios send the REACTIVE-PROXY-TEST-* headers as this user, which
+  # Load scenarios send the ALTERNERA-PROXY-TEST-* headers as this user, which
   # a proxy user has to be opted in to. A user created by an earlier setup is
   # converged, not skipped.
   defp ensure_test_control_headers(%{test_control_headers: true} = proxy_user),

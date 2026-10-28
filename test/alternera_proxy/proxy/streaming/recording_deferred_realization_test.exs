@@ -5,7 +5,7 @@ defmodule AlterneraProxy.Proxy.Streaming.RecordingDeferredRealizationTest do
   (compressed / body-redaction). The read is deferred into
   `HttpExchangeRecorder`'s async commit task via the
   `realize_before_store: true` storage marker — EXCEPT when the request
-  carries a REACTIVE-PROXY-TEST-* header, because then the returned
+  carries a ALTERNERA-PROXY-TEST-* header, because then the returned
   exchange view feeds auto-mock and needs the body content synchronously.
 
   Observable contract used here:
@@ -134,7 +134,7 @@ defmodule AlterneraProxy.Proxy.Streaming.RecordingDeferredRealizationTest do
 
     acc =
       acc_with_spilled_gzip_response(tenant.id, plain, [
-        {"reactive-proxy-test-create", "test-#{System.unique_integer([:positive])}"}
+        {"alternera-proxy-test-create", "test-#{System.unique_integer([:positive])}"}
       ])
 
     staging_path = acc.response_body_tee.file_path

@@ -412,7 +412,7 @@ defmodule AlterneraProxy.Testing.PipelineTest do
 
     attribute :capture_test_id, :string do
       public? true
-      description "REACTIVE-PROXY-TEST-ID of the traffic the test was captured from"
+      description "ALTERNERA-PROXY-TEST-ID of the traffic the test was captured from"
     end
 
     attribute :input, :map do

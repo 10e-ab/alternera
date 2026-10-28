@@ -57,8 +57,8 @@ defmodule AlterneraProxyWeb.CreateFromExchangeParityTest do
   @request_headers %{
     "host" => "api.example.com",
     "user-agent" => "curl/8.4.0",
-    "reactive-proxy-test-id" => "cart-42",
-    "REACTIVE-PROXY-TEST-SEQ" => "3"
+    "alternera-proxy-test-id" => "cart-42",
+    "ALTERNERA-PROXY-TEST-SEQ" => "3"
   }
 
   setup do

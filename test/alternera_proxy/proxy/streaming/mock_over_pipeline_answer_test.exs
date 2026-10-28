@@ -297,7 +297,7 @@ defmodule AlterneraProxy.Proxy.Streaming.MockOverPipelineAnswerTest do
         assert body == "maintenance"
         assert header(headers, "x-e067") == "wrapped"
         refute header(headers, "x-inner")
-        refute header(headers, "reactive-proxy-test-executed")
+        refute header(headers, "alternera-proxy-test-executed")
 
         assert %{answered_by: "pipeline", executed_test_id: nil, upstream: "not_called"} =
                  exchange_row(tenant.id)
@@ -314,7 +314,7 @@ defmodule AlterneraProxy.Proxy.Streaming.MockOverPipelineAnswerTest do
         assert body == ~s({"ok":1})
         assert header(headers, "x-e067") == "wrapped"
         refute header(headers, "x-inner")
-        assert header(headers, "reactive-proxy-test-id") == mock.id
+        assert header(headers, "alternera-proxy-test-id") == mock.id
 
         row = exchange_row(tenant.id)
         assert %{status: 200, answered_by: "mock", upstream: "not_called"} = row
@@ -339,7 +339,7 @@ defmodule AlterneraProxy.Proxy.Streaming.MockOverPipelineAnswerTest do
         {status_line, headers, _body} = request(@door, tenant)
 
         refute status_line =~ " 200"
-        refute header(headers, "reactive-proxy-test-executed")
+        refute header(headers, "alternera-proxy-test-executed")
         assert %{answered_by: nil, executed_test_id: nil} = exchange_row(tenant.id)
       end
 
@@ -362,7 +362,7 @@ defmodule AlterneraProxy.Proxy.Streaming.MockOverPipelineAnswerTest do
 
         {_status_line, headers, _body} = request(@door, tenant)
 
-        assert header(headers, "reactive-proxy-test-result") == "success"
+        assert header(headers, "alternera-proxy-test-result") == "success"
         row = exchange_row(tenant.id)
         assert %{type: "spy", result: "success", exchange_id: exchange_id} = execution(spy.id)
         assert exchange_id == row.id

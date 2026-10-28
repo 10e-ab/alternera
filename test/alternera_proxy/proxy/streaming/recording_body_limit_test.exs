@@ -130,7 +130,7 @@ defmodule AlterneraProxy.Proxy.Streaming.RecordingBodyLimitTest do
 
     acc =
       tenant.id
-      |> start([{"reactive-proxy-test-create", "mock"}])
+      |> start([{"alternera-proxy-test-create", "mock"}])
       |> with_response(body())
 
     assert acc.response_body_tee.mode == :file

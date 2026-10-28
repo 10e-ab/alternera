@@ -590,14 +590,14 @@ defmodule AlterneraProxy.Testing.ResponseDifferTest do
       assert result.headers_diff == %{}
     end
 
-    test "excludes reactive-proxy- prefixed headers" do
+    test "excludes alternera-proxy- prefixed headers" do
       result =
         ResponseDiffer.generate_diff(
           build_test(%{
-            response_headers: %{"reactive-proxy-test-id" => "abc"}
+            response_headers: %{"alternera-proxy-test-id" => "abc"}
           }),
           build_exchange(%{
-            response_headers: %{"reactive-proxy-test-id" => "xyz"}
+            response_headers: %{"alternera-proxy-test-id" => "xyz"}
           })
         )
 

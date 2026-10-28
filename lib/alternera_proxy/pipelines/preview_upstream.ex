@@ -85,7 +85,7 @@ defmodule AlterneraProxy.Pipelines.PreviewUpstream do
   # what the pipeline decides to send.
   @ignored_headers ~w(host content-length connection keep-alive proxy-connection
     proxy-authorization proxy-authenticate te trailer transfer-encoding upgrade
-    x-reactive-proxy-depth)
+    x-alternera-proxy-depth)
 
   # Above this a kept response body goes to a file (`keep_body/3`): the cap
   # of one saved value. Read at run time: `SavedStepOutputs` aliases this module.

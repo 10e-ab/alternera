@@ -1543,21 +1543,21 @@ defmodule AlterneraProxy.Accounts.Tenant do
     end
 
     attribute :auto_mock_create_enabled, :boolean do
-      description "Whether auto-mock CREATE via REACTIVE-PROXY-TEST-CREATE header is enabled"
+      description "Whether auto-mock CREATE via ALTERNERA-PROXY-TEST-CREATE header is enabled"
       allow_nil? false
       default true
       public? true
     end
 
     attribute :auto_mock_update_enabled, :boolean do
-      description "Whether auto-mock UPDATE via REACTIVE-PROXY-TEST-UPDATE header is enabled"
+      description "Whether auto-mock UPDATE via ALTERNERA-PROXY-TEST-UPDATE header is enabled"
       allow_nil? false
       default true
       public? true
     end
 
     attribute :auto_mock_delete_enabled, :boolean do
-      description "Whether auto-mock DELETE via REACTIVE-PROXY-TEST-DELETE header is enabled"
+      description "Whether auto-mock DELETE via ALTERNERA-PROXY-TEST-DELETE header is enabled"
       allow_nil? false
       default true
       public? true

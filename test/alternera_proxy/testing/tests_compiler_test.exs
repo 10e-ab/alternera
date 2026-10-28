@@ -606,7 +606,7 @@ defmodule AlterneraProxy.Testing.TestsCompilerTest do
     defp url_conditions(seq) do
       [
         %{"type" => "url", "operator" => "equals", "pattern" => "https://example.com/api/x"},
-        %{"type" => "header", "field" => "reactive-proxy-test-seq", "value" => seq}
+        %{"type" => "header", "field" => "alternera-proxy-test-seq", "value" => seq}
       ]
     end
 

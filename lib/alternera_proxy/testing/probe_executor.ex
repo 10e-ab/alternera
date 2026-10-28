@@ -205,7 +205,7 @@ defmodule AlterneraProxy.Testing.ProbeExecutor do
         update_test_execution_status(original_test, execution_result, actor)
 
         # Note: Mock/spy executions are now linked to scenario_execution_id at creation time
-        # via the REACTIVE-PROXY-SCENARIO-EXECUTION-ID header (recorded synchronously)
+        # via the ALTERNERA-PROXY-SCENARIO-EXECUTION-ID header (recorded synchronously)
 
         # Broadcast execution result to LiveView
         Phoenix.PubSub.broadcast(
@@ -233,12 +233,12 @@ defmodule AlterneraProxy.Testing.ProbeExecutor do
     # Build headers with identification
     base_headers =
       (test.request_headers || %{})
-      |> Map.put("REACTIVE-PROXY-REQUEST-TEST-ID", test.id)
+      |> Map.put("ALTERNERA-PROXY-REQUEST-TEST-ID", test.id)
 
     # Add scenario execution ID if present (to link mock executions)
     headers =
       if scenario_execution_id do
-        Map.put(base_headers, "REACTIVE-PROXY-SCENARIO-EXECUTION-ID", scenario_execution_id)
+        Map.put(base_headers, "ALTERNERA-PROXY-SCENARIO-EXECUTION-ID", scenario_execution_id)
       else
         base_headers
       end

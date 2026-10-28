@@ -333,7 +333,7 @@ defmodule AlterneraProxy.Proxy.Streaming.Bridge.H1ToH2BridgeOnErrorTest do
     Task.shutdown(task, :brutal_kill)
 
     assert response =~ "HTTP/1.1 202"
-    assert response =~ ~r/reactive-proxy-test-result: success\r\n/i
+    assert response =~ ~r/alternera-proxy-test-result: success\r\n/i
   end
 
   test "with no On error the client gets the translator's 502" do

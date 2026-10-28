@@ -1,29 +1,12 @@
 import Config
 
-# Every ALTERNERA_PROXY_* variable in this file had the prefix below before
-# the product was renamed (docs/RENAME_TO_ALTERNERA.md). Until a later release
-# drops the fallback, an unset ALTERNERA_PROXY_X is read under the old prefix.
-# Each old name found in the environment is listed in :legacy_env_vars at the
-# end of this file, and AlterneraProxy.Application warns about it once at
-# boot: logging is not configured yet while this file runs.
-# rename:keep (the old prefix, which the rename script must not rewrite)
-legacy_env_prefix = "REACTIVE_PROXY_"
-
-get_env = fn
-  "ALTERNERA_PROXY_" <> rest = name ->
-    System.get_env(name) || System.get_env(legacy_env_prefix <> rest)
-
-  name ->
-    System.get_env(name)
-end
-
 # Safe environment variable parsing helpers.
 # Return nil when the env var is unset; raise with the var name on bad values.
 # Note: these validate format (strict integer/float, no trailing chars) but not
 # range. Range validation is intentionally left to each consumer (Ash constraints,
 # GenServer init, etc.) since valid ranges differ per setting.
 env_int = fn env_var ->
-  case get_env.(env_var) do
+  case System.get_env(env_var) do
     nil ->
       nil
 
@@ -43,7 +26,7 @@ env_int_or = fn env_var, default ->
 end
 
 env_float = fn env_var ->
-  case get_env.(env_var) do
+  case System.get_env(env_var) do
     nil ->
       nil
 
@@ -243,7 +226,7 @@ config :alternera_proxy, web_trusted_proxies: System.get_env("WEB_TRUSTED_PROXIE
 # other value, is the Free edition: no key form, the gated sections of the
 # guide hidden, and a stored key ignored. No environment variable carries a
 # key, and the `:pro` flag (licensed without a key) is dev/test only.
-if env = get_env.("ALTERNERA_PROXY_PRO") do
+if env = System.get_env("ALTERNERA_PROXY_PRO") do
   config :alternera_proxy, pro_edition: env == "true"
 end
 
@@ -697,7 +680,7 @@ monitoring_overrides =
     if(val = env_int.("ALTERNERA_PROXY_SOCKET_SUSTAINED_SAMPLES"),
       do: {:socket_sustained_samples, val}
     ),
-    if(val = get_env.("ALTERNERA_PROXY_SOCKET_MONITOR_NOTIFICATIONS"),
+    if(val = System.get_env("ALTERNERA_PROXY_SOCKET_MONITOR_NOTIFICATIONS"),
       do: {:socket_monitor_notifications, String.downcase(val) in ["true", "1", "yes"]}
     ),
     if(val = env_int.("ALTERNERA_PROXY_CONNECTION_IDLE_TIMEOUT_S"),
@@ -1049,10 +1032,3 @@ if config_env() == :prod do
   #
   # See https://hexdocs.pm/swoosh/Swoosh.html#module-installation for details.
 end
-
-config :alternera_proxy,
-  legacy_env_vars:
-    System.get_env()
-    |> Map.keys()
-    |> Enum.filter(&String.starts_with?(&1, legacy_env_prefix))
-    |> Enum.sort()

@@ -356,7 +356,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PipelineBodyMatchTest do
   # carries one goes past a matching mock to the upstream, so the header of a
   # client that may not send it must not decide that here either.
   describe "a test-control header and a pipeline with a body condition" do
-    @update_headers "Reactive-Proxy-Test-Id: update-me\r\nReactive-Proxy-Test-Update: mock\r\n"
+    @update_headers "Alternera-Proxy-Test-Id: update-me\r\nAlternera-Proxy-Test-Update: mock\r\n"
 
     defp post_update(tenant, path, body, opts \\ []) do
       request(

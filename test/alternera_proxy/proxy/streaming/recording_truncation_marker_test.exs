@@ -13,7 +13,7 @@ defmodule AlterneraProxy.Proxy.Streaming.RecordingTruncationMarkerTest do
        never re-derive it.
 
     2. It must never happen at all for a request that is about to become a
-       MOCK. `REACTIVE-PROXY-TEST-CREATE/UPDATE/DELETE` forces
+       MOCK. `ALTERNERA-PROXY-TEST-CREATE/UPDATE/DELETE` forces
        `:spill_to_file` regardless of the tenant's
        `save_large_payload_to_file_domains` allowlist, because a mock built
        from a 64 KB prefix replays it as a complete 200.
@@ -140,9 +140,9 @@ defmodule AlterneraProxy.Proxy.Streaming.RecordingTruncationMarkerTest do
 
   describe "auto-mock requests override the truncate strategy" do
     for header <- [
-          "reactive-proxy-test-create",
-          "reactive-proxy-test-update",
-          "reactive-proxy-test-delete"
+          "alternera-proxy-test-create",
+          "alternera-proxy-test-update",
+          "alternera-proxy-test-delete"
         ] do
       test "#{header} forces spill-to-file and keeps the whole body", %{tenant: tenant} do
         body = json_body(400)
@@ -175,7 +175,7 @@ defmodule AlterneraProxy.Proxy.Streaming.RecordingTruncationMarkerTest do
     test "an explicit :discard strategy is never upgraded", %{tenant: tenant} do
       acc =
         tenant.id
-        |> start(:discard, [{"reactive-proxy-test-create", "mock"}])
+        |> start(:discard, [{"alternera-proxy-test-create", "mock"}])
         |> with_response(json_body(400))
 
       assert acc.response_body_tee.mode == :discard

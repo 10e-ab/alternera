@@ -711,7 +711,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H1ResponseBodyTransformTest do
     }
 
   defp spy_result(head) do
-    case Regex.run(~r/\r\nreactive-proxy-test-result:\s*(\S+)/i, head) do
+    case Regex.run(~r/\r\nalternera-proxy-test-result:\s*(\S+)/i, head) do
       [_, result] -> result
       nil -> flunk("no spy result header in #{inspect(head)}")
     end

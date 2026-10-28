@@ -18,7 +18,7 @@ defmodule AlterneraProxy.SystemTest.StreamingSpyBodyAssertionsTest do
        with `tenant_id`, `inbound_stream_id`, `cap_bytes`, and
        `buffered_bytes` ≥ cap,
     3. Downgrade evaluation to the partial-eval (`<<>>` body) path
-       so the request still completes with `reactive-proxy-test-*`
+       so the request still completes with `alternera-proxy-test-*`
        headers,
     4. Pass the full upstream body through to the client (no bytes
        dropped just because the buffer overflowed).
@@ -146,7 +146,7 @@ defmodule AlterneraProxy.SystemTest.StreamingSpyBodyAssertionsTest do
     assert response.body == big_body,
            "full upstream body must pass through to client; overflow path must not drop bytes"
 
-    assert find_header(response.headers, "reactive-proxy-test-executed") == "true",
+    assert find_header(response.headers, "alternera-proxy-test-executed") == "true",
            "spy result headers must still inject after downgrade"
 
     # With the buffer overflowed, the eval runs against `<<>>` —
@@ -155,7 +155,7 @@ defmodule AlterneraProxy.SystemTest.StreamingSpyBodyAssertionsTest do
     # observable consequence of the downgrade; if T097's overflow
     # path silently kept buffering past the cap we'd get a
     # `result=success` instead.
-    assert find_header(response.headers, "reactive-proxy-test-result") == "failure",
+    assert find_header(response.headers, "alternera-proxy-test-result") == "failure",
            "overflow downgrade evaluates against <<>>; assertion that wanted the needle must fail"
 
     events = drain_until_truncated(2_000)
@@ -255,13 +255,13 @@ defmodule AlterneraProxy.SystemTest.StreamingSpyBodyAssertionsTest do
     assert response.status == 200
     assert response.body == big_body
 
-    assert find_header(response.headers, "reactive-proxy-test-executed") == "true"
+    assert find_header(response.headers, "alternera-proxy-test-executed") == "true"
 
     # The body fits under the raised cap → the needle assertion runs
     # against the real bytes → success. If `spy_buffer_cap/1` were
     # still wired to the global inline_threshold (65_536), the body
     # would overflow → eval against <<>> → failure (same as test 1).
-    assert find_header(response.headers, "reactive-proxy-test-result") == "success",
+    assert find_header(response.headers, "alternera-proxy-test-result") == "success",
            "with body_inspect_max_bytes raised, the assertion must see the real body and pass"
 
     # And: no body_truncated telemetry this time.

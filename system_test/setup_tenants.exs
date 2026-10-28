@@ -106,7 +106,7 @@ defmodule SetupHelper do
     end
   end
 
-  # The system tests drive auto-mock creation with the REACTIVE-PROXY-TEST-*
+  # The system tests drive auto-mock creation with the ALTERNERA-PROXY-TEST-*
   # headers, which a proxy user has to be opted in to. A user left over from an
   # earlier setup run is converged, not skipped.
   defp ensure_test_control_headers(%{test_control_headers: true} = user), do: user

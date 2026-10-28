@@ -27,7 +27,7 @@ defmodule AlterneraProxy.Testing.TestFromExchange do
   What the four copies disagreed on, and what this module settles:
 
     * **Conditions** — method, URL, the test-id header for mocks and spies (see
-      `AlterneraProxy.Testing.TestIdHeader`), then every other `reactive-proxy-*`
+      `AlterneraProxy.Testing.TestIdHeader`), then every other `alternera-proxy-*`
       header the request carried. Two surfaces special-cased only `TEST-SEQ` and
       one dropped the lot. Probes get no conditions at all: `TestMatcher` skips
       them, so conditions on a probe are dead data.
@@ -44,7 +44,7 @@ defmodule AlterneraProxy.Testing.TestFromExchange do
       column width. Only the Ash action did this; the others could fail the
       insert on a long header.
     * **Response headers** — a flat map minus the headers the proxy manages
-      itself and the `reactive-proxy-*` control headers.
+      itself and the `alternera-proxy-*` control headers.
     * **Labels** — the same host / method / test-id / test-seq labels auto mode
       attaches (`default_labels/2`). None of the four set any, so a test made by
       hand was invisible to the labels tree and to every label filter beside the
@@ -85,27 +85,27 @@ defmodule AlterneraProxy.Testing.TestFromExchange do
     "proxy-authorization"
   ]
 
-  # `reactive-proxy-test-*` headers that tell the proxy to create, update or
+  # `alternera-proxy-test-*` headers that tell the proxy to create, update or
   # scope a test. They describe the act of creation, not the request's identity,
   # so a test conditioned on one could only ever match another creation request —
-  # and `REACTIVE-PROXY-TEST-DELETE` would demand a delete instruction to match.
+  # and `ALTERNERA-PROXY-TEST-DELETE` would demand a delete instruction to match.
   # Everything else (`TEST-SEQ`, and the labels `TestMatcher` reads) identifies
   # the call and stays.
   @creation_instruction_headers MapSet.new([
-                                  "reactive-proxy-test-create",
-                                  "reactive-proxy-test-update",
-                                  "reactive-proxy-test-delete",
-                                  "reactive-proxy-test-create-include-url",
-                                  "reactive-proxy-test-create-exclude-url",
-                                  "reactive-proxy-test-create-max-depth",
-                                  "reactive-proxy-test-spy-url",
-                                  "reactive-proxy-test-mock-url",
-                                  "reactive-proxy-test-spy-seq",
-                                  "reactive-proxy-test-count-exclude-path",
-                                  "reactive-proxy-test-labels",
-                                  "reactive-proxy-test-delay",
-                                  "reactive-proxy-test-assert-request-body",
-                                  "reactive-proxy-test-assert-request-body-skip"
+                                  "alternera-proxy-test-create",
+                                  "alternera-proxy-test-update",
+                                  "alternera-proxy-test-delete",
+                                  "alternera-proxy-test-create-include-url",
+                                  "alternera-proxy-test-create-exclude-url",
+                                  "alternera-proxy-test-create-max-depth",
+                                  "alternera-proxy-test-spy-url",
+                                  "alternera-proxy-test-mock-url",
+                                  "alternera-proxy-test-spy-seq",
+                                  "alternera-proxy-test-count-exclude-path",
+                                  "alternera-proxy-test-labels",
+                                  "alternera-proxy-test-delay",
+                                  "alternera-proxy-test-assert-request-body",
+                                  "alternera-proxy-test-assert-request-body-skip"
                                 ])
 
   @doc """
@@ -120,7 +120,7 @@ defmodule AlterneraProxy.Testing.TestFromExchange do
 
   # The call's position within a scripted sequence. Carried as a label rather
   # than only as a condition so the tests of one run group together.
-  @seq_header "REACTIVE-PROXY-TEST-SEQ"
+  @seq_header "ALTERNERA-PROXY-TEST-SEQ"
 
   @doc """
   Attributes for a test of `type` built from `exchange`.
@@ -199,7 +199,7 @@ defmodule AlterneraProxy.Testing.TestFromExchange do
   (without its query, which would make a label per call and could carry a
   value the tenant masks; `/` for a URL without one, as the path condition
   reads it), the method, the test id and the call's
-  `REACTIVE-PROXY-TEST-SEQ` — so a mock created by hand
+  `ALTERNERA-PROXY-TEST-SEQ` — so a mock created by hand
   from the monitor lands in the same labels tree and answers the same label
   filters as one the proxy created from a control header. Shared with that
   module so the two cannot drift apart again.
@@ -230,7 +230,7 @@ defmodule AlterneraProxy.Testing.TestFromExchange do
 
   Either one the proxy owns on the wire — serving a recorded `content-length` or
   `connection` would contradict the response actually being sent — or a
-  `reactive-proxy-*` control header, which instructs the proxy rather than
+  `alternera-proxy-*` control header, which instructs the proxy rather than
   describing the call.
 
   Shared with the test editor so a header this module drops when building a test
@@ -240,7 +240,7 @@ defmodule AlterneraProxy.Testing.TestFromExchange do
 
       iex> AlterneraProxy.Testing.TestFromExchange.reserved_header?("Content-Length")
       true
-      iex> AlterneraProxy.Testing.TestFromExchange.reserved_header?("REACTIVE-PROXY-TEST-ID")
+      iex> AlterneraProxy.Testing.TestFromExchange.reserved_header?("ALTERNERA-PROXY-TEST-ID")
       true
       iex> AlterneraProxy.Testing.TestFromExchange.reserved_header?("Accept")
       false
@@ -249,7 +249,7 @@ defmodule AlterneraProxy.Testing.TestFromExchange do
   def reserved_header?(name) do
     downcased = String.downcase(to_string(name))
 
-    downcased in @proxy_managed_headers or String.starts_with?(downcased, "reactive-proxy-")
+    downcased in @proxy_managed_headers or String.starts_with?(downcased, "alternera-proxy-")
   end
 
   # The id to label, which is the resolved one only when the request actually
@@ -545,7 +545,7 @@ defmodule AlterneraProxy.Testing.TestFromExchange do
   defp identifying_reactive_header?(key) do
     downcased = String.downcase(to_string(key))
 
-    String.starts_with?(downcased, "reactive-proxy-") and
+    String.starts_with?(downcased, "alternera-proxy-") and
       not TestIdHeader.test_id_header?(key) and
       not MapSet.member?(@creation_instruction_headers, downcased)
   end

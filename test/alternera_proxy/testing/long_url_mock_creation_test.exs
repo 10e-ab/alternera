@@ -32,7 +32,7 @@ defmodule AlterneraProxy.Testing.LongUrlMockCreationTest do
       method: "GET",
       url: @long_url,
       status_code: 200,
-      request_headers: %{"REACTIVE-PROXY-TEST-ID" => "long-url"},
+      request_headers: %{"ALTERNERA-PROXY-TEST-ID" => "long-url"},
       response_headers: %{"content-type" => "application/json"},
       response_text_body: ~s({"ok":true}),
       client_ip: "127.0.0.1",
@@ -80,7 +80,7 @@ defmodule AlterneraProxy.Testing.LongUrlMockCreationTest do
 
     exchange =
       create_exchange(tenant, %{
-        request_headers: %{"REACTIVE-PROXY-TEST-ID" => "long-url", "User-Agent" => long_agent},
+        request_headers: %{"ALTERNERA-PROXY-TEST-ID" => "long-url", "User-Agent" => long_agent},
         request_content_type: long_type,
         response_content_type: long_type
       })
@@ -102,7 +102,7 @@ defmodule AlterneraProxy.Testing.LongUrlMockCreationTest do
     exchange =
       create_exchange(tenant, %{
         request_headers: %{
-          "REACTIVE-PROXY-TEST-ID" => "long-url",
+          "ALTERNERA-PROXY-TEST-ID" => "long-url",
           "user-agent" => String.duplicate("u", 400)
         },
         response_content_type: "application/json;" <> String.duplicate("a=b;", 100)

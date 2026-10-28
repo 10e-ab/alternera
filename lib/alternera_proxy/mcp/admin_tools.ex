@@ -367,7 +367,7 @@ defmodule AlterneraProxy.Mcp.AdminTools do
       argument :test_control_headers, :boolean do
         description """
         Whether requests authenticated as this user may carry the
-        REACTIVE-PROXY-TEST-CREATE, -UPDATE and -DELETE headers, which
+        ALTERNERA-PROXY-TEST-CREATE, -UPDATE and -DELETE headers, which
         create, overwrite and delete the tenant's tests. Default false. The
         tenant's own switches for those headers must be on as well.
         """
@@ -474,7 +474,7 @@ defmodule AlterneraProxy.Mcp.AdminTools do
       argument :test_control_headers, :boolean do
         description """
         Whether requests authenticated as this user may carry the
-        REACTIVE-PROXY-TEST-CREATE, -UPDATE and -DELETE headers, which
+        ALTERNERA-PROXY-TEST-CREATE, -UPDATE and -DELETE headers, which
         create, overwrite and delete the tenant's tests (true = allow,
         false = refuse, omitted = leave unchanged). The tenant's own
         switches for those headers must be on as well.

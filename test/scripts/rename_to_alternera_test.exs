@@ -1,12 +1,12 @@
 defmodule AlterneraProxy.Scripts.RenameToAlterneraTest do
   @moduledoc """
   `scripts/rename_to_alternera.sh`, run against a scratch git repository:
-  it moves the paths carrying the old name, rewrites every form of it, and
-  leaves alone what has to keep it — the `reactive-proxy-*` HTTP header
-  family (a client-facing protocol), lines under a `rename:keep` marker or
-  between `rename:keep-begin` and `rename:keep-end`, and the `rp_` names in
-  `lib` that are not the prefix. A second run changes
-  nothing, which is what lets it rewrite each commit of a stale branch.
+  it moves the paths carrying the old name and rewrites every form of it,
+  the HTTP header names in all three casings included, and leaves alone
+  what has to keep it: lines under a `rename:keep` marker or between
+  `rename:keep-begin` and `rename:keep-end`, and the `rp_` names in `lib`
+  that are not the prefix. A second run changes nothing, which is what
+  lets it rewrite each commit of a stale branch.
 
   The old names are assembled from pieces so the script, run over this
   repository, does not rewrite this file's fixtures.
@@ -22,6 +22,7 @@ defmodule AlterneraProxy.Scripts.RenameToAlterneraTest do
   @dash "reactive" <> "-proxy"
   @env "REACTIVE" <> "_PROXY"
   @title "Reactive" <> " Proxy"
+  @title_dash "Reactive" <> "-Proxy"
   @rp "r" <> "p"
 
   defp git!(dir, args) do
@@ -49,6 +50,7 @@ defmodule AlterneraProxy.Scripts.RenameToAlterneraTest do
       @scenario "#{String.upcase(@dash)}-SCENARIO-EXECUTION-ID"
       @depth "x-#{@dash}-depth"
       @control_prefix "#{@dash}-"
+      @report "#{@title_dash}-Test-Report"
       @logo "/images/#{@dash}-logo.svg"
       @handler "#{@dash}-leaf-mint"
       def port, do: System.get_env("#{@env}_PORT")
@@ -91,6 +93,11 @@ defmodule AlterneraProxy.Scripts.RenameToAlterneraTest do
     assert source =~ ~s|"ap-btn ap-pill-gray"|
     assert source =~ "/images/alternera-proxy-logo.svg"
     assert source =~ ~s|"alternera-proxy-leaf-mint"|
+    assert source =~ ~s|@test_id "alternera-proxy-test-id"|
+    assert source =~ ~s|@scenario "ALTERNERA-PROXY-SCENARIO-EXECUTION-ID"|
+    assert source =~ ~s|@depth "x-alternera-proxy-depth"|
+    assert source =~ ~s|@control_prefix "alternera-proxy-"|
+    assert source =~ ~s|@report "Alternera-Proxy-Test-Report"|
 
     assert File.read!(Path.join(dir, "assets/css/app.css")) ==
              ".ap-card { color: var(--ap-ink); }\n"
@@ -98,15 +105,11 @@ defmodule AlterneraProxy.Scripts.RenameToAlterneraTest do
     assert File.read!(Path.join(dir, "docker-compose.yml")) =~ "container_name: ap_db"
   end
 
-  test "keeps the header protocol, the marked line and the rp_ variables", %{tmp_dir: dir} do
+  test "keeps the marked lines and the rp_ variables", %{tmp_dir: dir} do
     run!(dir)
 
     source = File.read!(Path.join(dir, "lib/alternera_proxy/proxy/headers.ex"))
 
-    assert source =~ ~s|@test_id "#{@dash}-test-id"|
-    assert source =~ ~s|@scenario "#{String.upcase(@dash)}-SCENARIO-EXECUTION-ID"|
-    assert source =~ ~s|@depth "x-#{@dash}-depth"|
-    assert source =~ ~s|@control_prefix "#{@dash}-"|
     assert source =~ ~s|@legacy "#{@env}_"|
     assert source =~ "socket.assigns.#{@rp}_enabled"
 

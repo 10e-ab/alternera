@@ -674,7 +674,7 @@ mock created from an exchange, matched case-insensitively at creation
 time only; `set-cookie` by default, because a recorded one would hand a
 captured session to whoever hits the mock. Spies keep every header. The
 three **Auto-Mock Headers** switches, all on by default, allow the
-`REACTIVE-PROXY-TEST-CREATE`, `-UPDATE` and `-DELETE` request headers;
+`ALTERNERA-PROXY-TEST-CREATE`, `-UPDATE` and `-DELETE` request headers;
 a switched-off operation is skipped, not refused. They are the tenant's
 half of the permission: the headers also need a
 [proxy user](members-and-proxy-users.md#creating-a-proxy-user) with
@@ -693,7 +693,7 @@ removing one takes effect on compiled tests only after a recompile. The
 five **Staleness Detection** knobs appear only when `advanced_staleness`
 is licensed; without it checks run on the defaults ([staleness
 settings](staleness.md#automatic-scanning)). The card ends with a
-**Supported Proxy Headers** box listing every `REACTIVE-PROXY-*` request
+**Supported Proxy Headers** box listing every `ALTERNERA-PROXY-*` request
 header the proxy understands ([header-driven tests](tests.md#creating-tests-with-headers)).
 Fields: [Testing](reference-settings.md#testing).
 

@@ -227,8 +227,8 @@ defmodule AlterneraProxy.Proxy.Streaming.H2PipelineBodyMatchTest do
   # client that may not send it must not decide that here either.
   describe "a test-control header and a pipeline with a body condition" do
     @update_headers [
-      {"reactive-proxy-test-id", "update-me"},
-      {"reactive-proxy-test-update", "mock"}
+      {"alternera-proxy-test-id", "update-me"},
+      {"alternera-proxy-test-update", "mock"}
     ]
 
     defp post_update(ctx, body, connect_opts \\ []) do

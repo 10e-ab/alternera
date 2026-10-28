@@ -10,7 +10,7 @@ defmodule AlterneraProxy.Testing.RequestIdentity do
        the exchange's reconstructed request, evaluated by the same
        `ConditionEvaluator` used at serving time (including the 031 request
        body assertions). One exception, for the test-id header: a
-       `REACTIVE-PROXY-TEST-ID equals <id>` condition says which mock answers
+       `ALTERNERA-PROXY-TEST-ID equals <id>` condition says which mock answers
        a request, not what the request is, and live traffic that reached the
        upstream rarely carries one. That condition is satisfied by a request
        carrying no test id at all; a request addressed to a *different* test
@@ -107,7 +107,7 @@ defmodule AlterneraProxy.Testing.RequestIdentity do
 
   # -- Conditions --------------------------------------------------------------
 
-  # A mock or spy is addressed by a `REACTIVE-PROXY-TEST-ID equals <id>`
+  # A mock or spy is addressed by a `ALTERNERA-PROXY-TEST-ID equals <id>`
   # header condition. For staleness that condition is not identity: the id
   # picks the mock that answers, and a request carrying it is normally
   # answered by the mock and so never reaches the upstream — the only traffic

@@ -145,7 +145,7 @@ flowchart TD
     RT1 --> RESP["upstream response"]
     AMF --> RESP
     RESP --> RT["response phase (pipelines),<br/>body phase held and rewritten"]
-    RT --> SI["SpyInjection: evaluate assertions,<br/>inject reactive-proxy-test-* headers"]
+    RT --> SI["SpyInjection: evaluate assertions,<br/>inject alternera-proxy-test-* headers"]
     SI --> OUT["forward response head verbatim, then body"]
 ....
 endif::[]
@@ -2045,7 +2045,7 @@ exchange's outbound pipeline time (<<recording>>). A failed step carries
 `outbound_us` on its error, which `Runner.fail_step/4` moves onto the
 failed outcome's summary.
 
-The depth crosses the hop in the request header `x-reactive-proxy-depth`
+The depth crosses the hop in the request header `x-alternera-proxy-depth`
 (`ForwardCall.depth_header/0`), the caller's `call_depth` plus one. Both
 doors read it with `ForwardCall.call_depth/1` (a small non-negative
 integer, else 0): the H1 head parser before the scrub that drops it with
@@ -6444,7 +6444,7 @@ response including bodies, which for large bodies live in files. A mock's
 response can be served from that stored body, streamed from a file, and
 delayed by `response_delay_ms`. Its stored response headers are filtered
 once, at creation, because whatever survives is what it will send: the
-names the proxy owns on the wire and the `reactive-proxy-*` control
+names the proxy owns on the wire and the `alternera-proxy-*` control
 headers go, so do values the redactor replaced with a placeholder, so do
 the names in the tenant's `strip_mock_response_headers` (`set-cookie` by
 default, since a recorded one would hand a captured session to whoever
@@ -6455,7 +6455,7 @@ as recorded: they are the reference the staleness differ compares live
 samples against, and any creation-time filtering would read as permanent
 drift.
 
-Matching is by conditions, or by the `REACTIVE-PROXY-TEST-ID` header: a
+Matching is by conditions, or by the `ALTERNERA-PROXY-TEST-ID` header: a
 test created from a recorded exchange is addressed by an id, the
 identifying condition is a header equality, and the same header is stored
 on the test's request so the editor shows what triggers it. If the recorded
@@ -6551,7 +6551,7 @@ A matched spy rides the real exchange: `SpyInjection.evaluate/4` runs the
 assertions against the response as the client receives it, after the
 pipelines' response steps (headers and, when held, body; see
 <<body-transformations>>), and its result is serialised
-into `reactive-proxy-test-*` header lines spliced into the response head
+into `alternera-proxy-test-*` header lines spliced into the response head
 before it is forwarded. The same evaluation is shared by the H1 codec, the
 H1-to-H2 translator and the H2 codec, so a spy means the same thing on
 every path. A spy that asserts only on the URL, headers or status costs
@@ -6616,9 +6616,9 @@ error paths; the holder codec's `score_answer_spy/5` in
 `serve_mock_stream/7`, which serves mocks and pipeline answers, and
 `maybe_apply_spy_headers/4` in `answer_response_stream/5`; the bridge's
 `answer_in_place/4` goes through its `evaluate_buffered_spy/4`. The
-`reactive-proxy-test-*` lines go on the wire head only; the recording
+`alternera-proxy-test-*` lines go on the wire head only; the recording
 keeps the answer's own headers, as it keeps the upstream's. On a mock's
-answer both the mock's `Reactive-Proxy-Test-*` headers and the spy's
+answer both the mock's `Alternera-Proxy-Test-*` headers and the spy's
 lines are sent, the mock's first.
 
 The result travels to the recording as the forwarded path's does
@@ -6852,7 +6852,7 @@ the same rule.
 A table's `delay` (0..60000 ms) goes into the response metadata as
 `response_delay_ms`, in place of the stored one. `TestExecutor` sleeps
 after the response is built, scripted and re-compressed, so it sleeps
-what the metadata says; `Reactive-Proxy-Test-Delay-Ms` reads the same
+what the metadata says; `Alternera-Proxy-Test-Delay-Ms` reads the same
 key. `req.path_params` holds what the mock's enabled, not negated
 template path condition matched (`Pipelines.PathParams.extract/2`,
 whose `template/1` takes a mock's map of conditions in key order):
@@ -6891,7 +6891,7 @@ such a mock before Apply.
 ==== Creating mocks from traffic
 
 `AutoMockCreator` turns real exchanges into mocks on request. A client
-adds `REACTIVE-PROXY-TEST-CREATE=true` or `-UPDATE=true` with a test id,
+adds `ALTERNERA-PROXY-TEST-CREATE=true` or `-UPDATE=true` with a test id,
 the request is forwarded normally, and the real response populates the
 test. Create is idempotent: a request that already matches an existing mock
 under the full matching logic is skipped, so a recording session can be
@@ -6915,7 +6915,7 @@ deletes nothing and logs the attempt: the headers are ordinary request
 headers, forwarded and recorded, and such a request is matched against
 mocks like any other (`AutoMockDispatch.mutation?/4`, which both codecs
 ask with their reverse context and the connection's `auth_info`; the
-headers are looked at before the proxy user is). `REACTIVE-PROXY-TEST-ID`
+headers are looked at before the proxy user is). `ALTERNERA-PROXY-TEST-ID`
 still selects tests for every client on both doors. The work itself runs in a task under
 `AlterneraProxy.TaskSupervisor`, so the client's response never waits on
 it, and the codec threads the original request map along, since without
@@ -6953,7 +6953,7 @@ marked `upstream_failure`) is not captured at either door: a stub cannot
 hold the failure. A Request step's calls carry no test header, so they
 create nothing of their own: they become the test's stubs.
 
-`REACTIVE-PROXY-*` headers ride through to the upstream unchanged (the
+`ALTERNERA-PROXY-*` headers ride through to the upstream unchanged (the
 streaming path strips only `proxy-authorization`, `proxy-connection` and
 the hop-by-hop fields `Connection` names),
 so an instrumented client's headers are visible to the backend it is
@@ -6962,11 +6962,11 @@ included. Two narrower rules apply instead: `TestFromExchange` never
 derives a condition from a creation-instruction header (`-CREATE`,
 `-UPDATE`, `-DELETE`, the URL and depth scopes, `-LABELS`, `-DELAY`, the
 assert-body pair), because a test conditioned on one could only match
-another creation request, while every other `reactive-proxy-*` header the
+another creation request, while every other `alternera-proxy-*` header the
 call carried becomes a header-equality condition; and a mock's stored
-*response* headers drop every `reactive-proxy-*` name, since the proxy
+*response* headers drop every `alternera-proxy-*` name, since the proxy
 writes those itself. Replay strips the prefix outright so a replayed
-exchange cannot re-trigger creation. Any `REACTIVE-PROXY-*` header that is
+exchange cannot re-trigger creation. Any `ALTERNERA-PROXY-*` header that is
 not one of the control headers below also becomes a label on the created
 test.
 
@@ -6992,42 +6992,42 @@ assertion is added to a spy.
 |===
 | Header | Meaning
 
-| `REACTIVE-PROXY-TEST-ID`
+| `ALTERNERA-PROXY-TEST-ID`
 | The test identifier. Required for every operation; it becomes the
   matching condition of the created test.
 
-| `REACTIVE-PROXY-TEST-CREATE`, `-UPDATE`, `-DELETE`
+| `ALTERNERA-PROXY-TEST-CREATE`, `-UPDATE`, `-DELETE`
 | `true`, `mock`, `spy`, `pipeline`, or a comma list of them. Forward
   normally and create or update the test from the real response, or
   delete the test with that id. `pipeline` acts on pipeline tests
   (`PipelineTestCreator`).
 
-| `REACTIVE-PROXY-TEST-SEQ`
+| `ALTERNERA-PROXY-TEST-SEQ`
 | Step number for multi-call scenarios, added as a condition so one id can
   answer differently per step. Dotted values (`22.1`) express nesting.
 
-| `REACTIVE-PROXY-TEST-CREATE-INCLUDE-URL`, `-EXCLUDE-URL`, `-MAX-DEPTH`
+| `ALTERNERA-PROXY-TEST-CREATE-INCLUDE-URL`, `-EXCLUDE-URL`, `-MAX-DEPTH`
 | Which calls get a test: URL regexes (exclude wins) and a cap on the
   nesting depth of the sequence. The regexes are a client's, so they are
   matched through `RegexCache.match_untrusted/2`: under the match limit,
   and never compiled into the cache, which has no eviction.
 
-| `REACTIVE-PROXY-TEST-MOCK-URL`, `-SPY-URL`, `-SPY-SEQ`
+| `ALTERNERA-PROXY-TEST-MOCK-URL`, `-SPY-URL`, `-SPY-SEQ`
 | When both types are requested, which calls become mocks and which spies,
   by URL regex or by exact sequence value.
 
-| `REACTIVE-PROXY-TEST-COUNT-EXCLUDE-PATH`
+| `ALTERNERA-PROXY-TEST-COUNT-EXCLUDE-PATH`
 | Read by the instrumenting client policy, not the proxy: calls whose path
   matches are sent no test headers at all.
 
-| `REACTIVE-PROXY-TEST-DELAY`
+| `ALTERNERA-PROXY-TEST-DELAY`
 | `real` or `auto` mirrors the observed upstream response time; an integer
   is milliseconds.
 
-| `REACTIVE-PROXY-TEST-LABELS`
+| `ALTERNERA-PROXY-TEST-LABELS`
 | `key:value` pairs applied to the created test.
 
-| `REACTIVE-PROXY-TEST-ASSERT-REQUEST-BODY`, `-SKIP`
+| `ALTERNERA-PROXY-TEST-ASSERT-REQUEST-BODY`, `-SKIP`
 | `auto` (default) pins the request body that was sent, JSON-normalised;
   `presence` asserts only whether one was sent; `off` asserts nothing.
   `-SKIP` names the test types exempted.
@@ -7039,7 +7039,7 @@ way: the call is deeper than `-MAX-DEPTH`, the URL matches
 `-EXCLUDE-URL`, the URL does not match `-INCLUDE-URL`, or a test of the
 type about to be created already matches the request.
 `AutoMockCreator.call_depth/1` reads the depth off
-`REACTIVE-PROXY-TEST-SEQ` as the number of non-empty dot-separated
+`ALTERNERA-PROXY-TEST-SEQ` as the number of non-empty dot-separated
 components: no seq is depth 0, `22` is 1 and `22.1` is 2. The proxy
 neither stamps nor validates that nesting. The instrumenting client has
 to extend the seq by one component per hop, and a request that uses the
@@ -7078,7 +7078,7 @@ operator is left as written. A test with no request-body assertion at all
 gains the generated one on an UPDATE whose mode is not `off`, and a test
 that already has one, whoever wrote it, does not get a second.
 
-An instrumented client answers with a `Reactive-Proxy-Test-Report` header
+An instrumented client answers with a `Alternera-Proxy-Test-Report` header
 summarising its own outbound calls; the proxy folds the entry request's
 spy verdict into that report on the way back. The client wrote the report
 before the proxy evaluated the spy on the entry request, so
@@ -7089,11 +7089,11 @@ the header under its existing key. Only the first occurrence of the header
 is folded and a response without one is left alone. A value that is not a
 JSON object, or whose `calls` is not an object, passes through unchanged
 with a warning that states its size, never its content. A spy-matched exchange also
-carries the verdict in `Reactive-Proxy-Test-Result` alongside
+carries the verdict in `Alternera-Proxy-Test-Result` alongside
 `-test-executed`, `-test-type`, `-test-id`, `-test-seq` when the request
 carried one, and, on failure, `-test-failure-reason`. A mock-served
 response is the recorded one plus its own set:
-`Reactive-Proxy-Test-Executed`, `-Test-Id`, `-Test-Type`,
+`Alternera-Proxy-Test-Executed`, `-Test-Id`, `-Test-Type`,
 `-Test-Executed-At`, the test name, the seq and the configured delay, and
 `-Test-Result` when the mock has request assertions. Those metadata
 headers are merged *over* the stored ones, so a mock cannot serve a
@@ -7160,7 +7160,7 @@ reason becomes one fixed sentence, since the assertion modules write
 values into theirs. It is an allow-list, so a field a new assertion adds
 is withheld until it is listed. Matching and evaluation still run on the
 real bytes; the results are also redacted where they are evaluated, so
-the failure log and the `reactive-proxy-test-failure-reason` header carry
+the failure log and the `alternera-proxy-test-failure-reason` header carry
 no value either. On the spy path the mark rides on the map `execute_spy/3`
 returns, which every codec keeps whole until `SpyInjection.evaluate/4`.
 
@@ -7316,7 +7316,7 @@ two live samples that disagree on a value mark it volatile and suppress
 the diff instead of producing two candidates.
 
 The test-id condition is read differently by the gate. A
-`REACTIVE-PROXY-TEST-ID equals <id>` condition names the mock that answers
+`ALTERNERA-PROXY-TEST-ID equals <id>` condition names the mock that answers
 a request, not the request itself, and a request that carries a mock's id
 is answered by the mock, so it never reaches the upstream: the traffic
 that can show what the upstream returns today is the traffic that sends no
@@ -7329,7 +7329,7 @@ is unaffected. Until 2026-10 the gate told a minted id from an adopted one
 (`"generated" => true` stamped on the condition by `TestIdHeader`, with
 the `source_exchange_snapshot` request headers as the fallback) and
 enforced an adopted id as written, which left tests created with
-`REACTIVE-PROXY-TEST-CREATE` without live samples; conditions stored or
+`ALTERNERA-PROXY-TEST-CREATE` without live samples; conditions stored or
 exported before then may still carry the key, and `Matching`,
 the compiler and the gate all ignore it.
 

@@ -184,8 +184,8 @@ defmodule AlterneraProxy.Integration.ReverseProxyH2Test do
           {":scheme", "https"},
           {":authority", ctx.host_a},
           {":path", "/h2-ctl-create"},
-          {"reactive-proxy-test-id", "rev-client"},
-          {"reactive-proxy-test-create", "true"}
+          {"alternera-proxy-test-id", "rev-client"},
+          {"alternera-proxy-test-create", "true"}
         ])
 
       {status, _body, _ps, _pair} = read_response(sock, ps, pair, 1)

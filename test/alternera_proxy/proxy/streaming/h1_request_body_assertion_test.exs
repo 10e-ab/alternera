@@ -308,7 +308,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H1RequestBodyAssertionTest do
       # The body the spy asserted on is the same one upstream got.
       assert String.contains?(upstream_request, body)
 
-      assert String.contains?(String.downcase(response), "reactive-proxy-test-result: success"),
+      assert String.contains?(String.downcase(response), "alternera-proxy-test-result: success"),
              "expected the spy's request-body assertion to pass, got: #{inspect(response)}"
     end
   end
@@ -324,7 +324,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H1RequestBodyAssertionTest do
 
       # Without the per-match capture the assertion reads the empty default
       # and reports a failure here.
-      assert String.contains?(String.downcase(response), "reactive-proxy-test-result: success"),
+      assert String.contains?(String.downcase(response), "alternera-proxy-test-result: success"),
              "expected the request-body assertion to pass, got: #{inspect(response)}"
     end
 
@@ -336,7 +336,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H1RequestBodyAssertionTest do
 
       assert String.starts_with?(response, "HTTP/1.1 200")
 
-      assert String.contains?(String.downcase(response), "reactive-proxy-test-result: failure"),
+      assert String.contains?(String.downcase(response), "alternera-proxy-test-result: failure"),
              "expected is_empty to fail against a real payload, got: #{inspect(response)}"
     end
 
@@ -346,7 +346,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H1RequestBodyAssertionTest do
 
       response = post_with_body(tenant, "")
 
-      assert String.contains?(String.downcase(response), "reactive-proxy-test-result: success"),
+      assert String.contains?(String.downcase(response), "alternera-proxy-test-result: success"),
              "expected is_empty to pass on a bodyless request, got: #{inspect(response)}"
     end
   end

@@ -20,7 +20,7 @@ defmodule AlterneraProxy.Testing.AutoMockCreatorTest do
       status_code: 200,
       request_headers: %{
         "host" => "api.example.com",
-        "REACTIVE-PROXY-TEST-ID" => "test-session-1"
+        "ALTERNERA-PROXY-TEST-ID" => "test-session-1"
       },
       response_headers: %{
         "content-type" => "application/json",
@@ -74,7 +74,7 @@ defmodule AlterneraProxy.Testing.AutoMockCreatorTest do
       # Test ID header condition
       assert Enum.any?(condition_values, fn c ->
                c["type"] == "header" and
-                 c["field"] == "REACTIVE-PROXY-TEST-ID" and
+                 c["field"] == "ALTERNERA-PROXY-TEST-ID" and
                  c["value"] == "session-1"
              end)
     end
@@ -86,22 +86,22 @@ defmodule AlterneraProxy.Testing.AutoMockCreatorTest do
         create_exchange(tenant, %{
           request_headers: %{
             "host" => "api.example.com",
-            "reactive-proxy-test-id" => "session-1"
+            "alternera-proxy-test-id" => "session-1"
           }
         })
 
       {:ok, test} = AutoMockCreator.create_test(exchange.id, "session-1", tenant.id)
 
-      assert test.request_headers["reactive-proxy-test-id"] == "session-1"
-      refute Map.has_key?(test.request_headers, "REACTIVE-PROXY-TEST-ID")
+      assert test.request_headers["alternera-proxy-test-id"] == "session-1"
+      refute Map.has_key?(test.request_headers, "ALTERNERA-PROXY-TEST-ID")
     end
 
-    test "adds SEQ condition when REACTIVE-PROXY-TEST-SEQ header present", %{tenant: tenant} do
+    test "adds SEQ condition when ALTERNERA-PROXY-TEST-SEQ header present", %{tenant: tenant} do
       exchange =
         create_exchange(tenant, %{
           request_headers: %{
-            "REACTIVE-PROXY-TEST-ID" => "session-1",
-            "REACTIVE-PROXY-TEST-SEQ" => "3"
+            "ALTERNERA-PROXY-TEST-ID" => "session-1",
+            "ALTERNERA-PROXY-TEST-SEQ" => "3"
           }
         })
 
@@ -111,7 +111,7 @@ defmodule AlterneraProxy.Testing.AutoMockCreatorTest do
 
       assert Enum.any?(condition_values, fn c ->
                c["type"] == "header" and
-                 c["field"] == "REACTIVE-PROXY-TEST-SEQ" and
+                 c["field"] == "ALTERNERA-PROXY-TEST-SEQ" and
                  c["value"] == "3"
              end)
     end
@@ -219,15 +219,15 @@ defmodule AlterneraProxy.Testing.AutoMockCreatorTest do
       assert test.labels["test-id"] == "my-session"
     end
 
-    test "auto-generates test-seq label when REACTIVE-PROXY-TEST-SEQ header present", %{
+    test "auto-generates test-seq label when ALTERNERA-PROXY-TEST-SEQ header present", %{
       tenant: tenant
     } do
       exchange =
         create_exchange(tenant, %{
           request_headers: %{
             "host" => "api.example.com",
-            "REACTIVE-PROXY-TEST-ID" => "seq-session",
-            "REACTIVE-PROXY-TEST-SEQ" => "7"
+            "ALTERNERA-PROXY-TEST-ID" => "seq-session",
+            "ALTERNERA-PROXY-TEST-SEQ" => "7"
           }
         })
 
@@ -236,7 +236,7 @@ defmodule AlterneraProxy.Testing.AutoMockCreatorTest do
       assert test.labels["test-seq"] == "7"
     end
 
-    test "omits test-seq label when REACTIVE-PROXY-TEST-SEQ header absent", %{tenant: tenant} do
+    test "omits test-seq label when ALTERNERA-PROXY-TEST-SEQ header absent", %{tenant: tenant} do
       exchange = create_exchange(tenant)
 
       {:ok, test} = AutoMockCreator.create_test(exchange.id, "no-seq", tenant.id)
@@ -556,7 +556,7 @@ defmodule AlterneraProxy.Testing.AutoMockCreatorTest do
         path: "/users/123",
         headers: %{
           "host" => "api.example.com",
-          "reactive-proxy-test-id" => "rebaseline"
+          "alternera-proxy-test-id" => "rebaseline"
         }
       }
 
@@ -699,7 +699,7 @@ defmodule AlterneraProxy.Testing.AutoMockCreatorTest do
         path: "/users/123",
         headers: %{
           "host" => "api.example.com",
-          "reactive-proxy-test-id" => test_id
+          "alternera-proxy-test-id" => test_id
         }
       }
     end
@@ -742,7 +742,7 @@ defmodule AlterneraProxy.Testing.AutoMockCreatorTest do
         scheme: "https",
         host: "api.example.com",
         path: "/users/123",
-        headers: %{"host" => "api.example.com", "reactive-proxy-test-id" => "authored"}
+        headers: %{"host" => "api.example.com", "alternera-proxy-test-id" => "authored"}
       }
 
       {:ok, updated} =
@@ -866,13 +866,13 @@ defmodule AlterneraProxy.Testing.AutoMockCreatorTest do
   end
 
   describe "create_test/4 - spy selection by sequence step" do
-    # The instrumenting policy stamps REACTIVE-PROXY-TEST-SEQ on every backend call the
+    # The instrumenting policy stamps ALTERNERA-PROXY-TEST-SEQ on every backend call the
     # entry request fans out to; the entry request itself carries none.
     defp seq_exchange(tenant, seq, attrs \\ %{}) do
       headers =
-        %{"host" => "api.example.com", "REACTIVE-PROXY-TEST-ID" => "test-session-1"}
+        %{"host" => "api.example.com", "ALTERNERA-PROXY-TEST-ID" => "test-session-1"}
         |> then(fn h ->
-          if seq, do: Map.put(h, "REACTIVE-PROXY-TEST-SEQ", seq), else: h
+          if seq, do: Map.put(h, "ALTERNERA-PROXY-TEST-SEQ", seq), else: h
         end)
 
       create_exchange(tenant, Map.put(attrs, :request_headers, headers))
@@ -991,8 +991,8 @@ defmodule AlterneraProxy.Testing.AutoMockCreatorTest do
     # header's dots are the nesting, so they are the depth.
     defp depth_exchange(tenant, seq, attrs) do
       headers =
-        %{"host" => "api.example.com", "REACTIVE-PROXY-TEST-ID" => "depth"}
-        |> then(fn h -> if seq, do: Map.put(h, "REACTIVE-PROXY-TEST-SEQ", seq), else: h end)
+        %{"host" => "api.example.com", "ALTERNERA-PROXY-TEST-ID" => "depth"}
+        |> then(fn h -> if seq, do: Map.put(h, "ALTERNERA-PROXY-TEST-SEQ", seq), else: h end)
 
       create_exchange(tenant, Map.merge(%{request_headers: headers}, attrs))
     end
@@ -1102,7 +1102,7 @@ defmodule AlterneraProxy.Testing.AutoMockCreatorTest do
         create_exchange(tenant, %{
           request_headers: %{
             "host" => "api.example.com",
-            "REACTIVE-PROXY-TEST-ID" => "session-1"
+            "ALTERNERA-PROXY-TEST-ID" => "session-1"
           }
         })
 
@@ -1114,7 +1114,7 @@ defmodule AlterneraProxy.Testing.AutoMockCreatorTest do
         path: "/users/123",
         headers: %{
           "host" => "api.example.com",
-          "reactive-proxy-test-id" => "session-1"
+          "alternera-proxy-test-id" => "session-1"
         }
       }
 
@@ -1141,7 +1141,7 @@ defmodule AlterneraProxy.Testing.AutoMockCreatorTest do
           url: "https://api.example.com/spy-endpoint",
           request_headers: %{
             "host" => "api.example.com",
-            "REACTIVE-PROXY-TEST-ID" => "shared-id"
+            "ALTERNERA-PROXY-TEST-ID" => "shared-id"
           }
         })
 
@@ -1152,7 +1152,7 @@ defmodule AlterneraProxy.Testing.AutoMockCreatorTest do
         path: "/spy-endpoint",
         headers: %{
           "host" => "api.example.com",
-          "reactive-proxy-test-id" => "shared-id"
+          "alternera-proxy-test-id" => "shared-id"
         }
       }
 
@@ -1189,7 +1189,7 @@ defmodule AlterneraProxy.Testing.AutoMockCreatorTest do
           url: "https://api.example.com/sub-call",
           request_headers: %{
             "host" => "api.example.com",
-            "REACTIVE-PROXY-TEST-ID" => "flow-id"
+            "ALTERNERA-PROXY-TEST-ID" => "flow-id"
           }
         })
 
@@ -1200,7 +1200,7 @@ defmodule AlterneraProxy.Testing.AutoMockCreatorTest do
         path: "/sub-call",
         headers: %{
           "host" => "api.example.com",
-          "reactive-proxy-test-id" => "flow-id"
+          "alternera-proxy-test-id" => "flow-id"
         }
       }
 
@@ -1228,7 +1228,7 @@ defmodule AlterneraProxy.Testing.AutoMockCreatorTest do
         create_exchange(tenant, %{
           request_headers: %{
             "host" => "api.example.com",
-            "REACTIVE-PROXY-TEST-ID" => "spy-only"
+            "ALTERNERA-PROXY-TEST-ID" => "spy-only"
           }
         })
 
@@ -1239,7 +1239,7 @@ defmodule AlterneraProxy.Testing.AutoMockCreatorTest do
         path: "/users/123",
         headers: %{
           "host" => "api.example.com",
-          "reactive-proxy-test-id" => "spy-only"
+          "alternera-proxy-test-id" => "spy-only"
         }
       }
 
@@ -1275,7 +1275,7 @@ defmodule AlterneraProxy.Testing.AutoMockCreatorTest do
       exchange2 =
         create_exchange(tenant, %{
           url: "https://api.example.com/other",
-          request_headers: %{"REACTIVE-PROXY-TEST-ID" => "delete-me"}
+          request_headers: %{"ALTERNERA-PROXY-TEST-ID" => "delete-me"}
         })
 
       {:ok, _test2} = AutoMockCreator.create_test(exchange2.id, "delete-me", tenant.id)
@@ -1305,7 +1305,7 @@ defmodule AlterneraProxy.Testing.AutoMockCreatorTest do
       exchange2 =
         create_exchange(tenant, %{
           url: "https://api.example.com/spy-endpoint",
-          request_headers: %{"REACTIVE-PROXY-TEST-ID" => "filter-type"}
+          request_headers: %{"ALTERNERA-PROXY-TEST-ID" => "filter-type"}
         })
 
       {:ok, _spy} =
@@ -1347,7 +1347,7 @@ defmodule AlterneraProxy.Testing.AutoMockCreatorTest do
         path: "/users/123",
         headers: %{
           "host" => "api.example.com",
-          "reactive-proxy-test-id" => "update-test"
+          "alternera-proxy-test-id" => "update-test"
         }
       }
 
@@ -1378,7 +1378,7 @@ defmodule AlterneraProxy.Testing.AutoMockCreatorTest do
         path: "/users/123",
         headers: %{
           "host" => "api.example.com",
-          "reactive-proxy-test-id" => "label-test"
+          "alternera-proxy-test-id" => "label-test"
         }
       }
 
@@ -1405,7 +1405,7 @@ defmodule AlterneraProxy.Testing.AutoMockCreatorTest do
         path: "/users/123",
         headers: %{
           "host" => "api.example.com",
-          "reactive-proxy-test-id" => "id-label-test"
+          "alternera-proxy-test-id" => "id-label-test"
         }
       }
 
@@ -1425,8 +1425,8 @@ defmodule AlterneraProxy.Testing.AutoMockCreatorTest do
         create_exchange(tenant, %{
           request_headers: %{
             "host" => "api.example.com",
-            "REACTIVE-PROXY-TEST-ID" => "seq-label-test",
-            "REACTIVE-PROXY-TEST-SEQ" => "42"
+            "ALTERNERA-PROXY-TEST-ID" => "seq-label-test",
+            "ALTERNERA-PROXY-TEST-SEQ" => "42"
           }
         })
 
@@ -1437,7 +1437,7 @@ defmodule AlterneraProxy.Testing.AutoMockCreatorTest do
         path: "/users/123",
         headers: %{
           "host" => "api.example.com",
-          "reactive-proxy-test-id" => "seq-label-test"
+          "alternera-proxy-test-id" => "seq-label-test"
         }
       }
 
@@ -1457,7 +1457,7 @@ defmodule AlterneraProxy.Testing.AutoMockCreatorTest do
         scheme: "https",
         host: "api.example.com",
         path: "/nonexistent",
-        headers: %{"reactive-proxy-test-id" => "no-match"}
+        headers: %{"alternera-proxy-test-id" => "no-match"}
       }
 
       result =
@@ -1482,15 +1482,15 @@ defmodule AlterneraProxy.Testing.AutoMockCreatorTest do
 
       # Verify no SEQ condition yet
       refute Enum.any?(Map.values(mock.conditions), fn c ->
-               c["field"] == "REACTIVE-PROXY-TEST-SEQ"
+               c["field"] == "ALTERNERA-PROXY-TEST-SEQ"
              end)
 
       # Update with exchange that has SEQ header
       exchange2 =
         create_exchange(tenant, %{
           request_headers: %{
-            "REACTIVE-PROXY-TEST-ID" => "seq-test",
-            "REACTIVE-PROXY-TEST-SEQ" => "5"
+            "ALTERNERA-PROXY-TEST-ID" => "seq-test",
+            "ALTERNERA-PROXY-TEST-SEQ" => "5"
           }
         })
 
@@ -1501,7 +1501,7 @@ defmodule AlterneraProxy.Testing.AutoMockCreatorTest do
         path: "/users/123",
         headers: %{
           "host" => "api.example.com",
-          "reactive-proxy-test-id" => "seq-test"
+          "alternera-proxy-test-id" => "seq-test"
         }
       }
 
@@ -1512,7 +1512,7 @@ defmodule AlterneraProxy.Testing.AutoMockCreatorTest do
 
       assert Enum.any?(Map.values(updated.conditions), fn c ->
                c["type"] == "header" and
-                 c["field"] == "REACTIVE-PROXY-TEST-SEQ" and
+                 c["field"] == "ALTERNERA-PROXY-TEST-SEQ" and
                  c["value"] == "5"
              end)
     end
@@ -1542,7 +1542,7 @@ defmodule AlterneraProxy.Testing.AutoMockCreatorTest do
         path: "/users/123",
         headers: %{
           "host" => "api.example.com",
-          "reactive-proxy-test-id" => "spy-update"
+          "alternera-proxy-test-id" => "spy-update"
         }
       }
 
@@ -1574,7 +1574,7 @@ defmodule AlterneraProxy.Testing.AutoMockCreatorTest do
         path: "/users/123",
         headers: %{
           "host" => "api.example.com",
-          "reactive-proxy-test-id" => "type-mismatch"
+          "alternera-proxy-test-id" => "type-mismatch"
         }
       }
 
@@ -1615,7 +1615,7 @@ defmodule AlterneraProxy.Testing.AutoMockCreatorTest do
         create_exchange(tenant, %{
           request_headers: %{
             "host" => "api.example.com",
-            "REACTIVE-PROXY-TEST-ID" => "strip-mock-test"
+            "ALTERNERA-PROXY-TEST-ID" => "strip-mock-test"
           },
           response_headers: @with_cookie
         })
@@ -1633,7 +1633,7 @@ defmodule AlterneraProxy.Testing.AutoMockCreatorTest do
         create_exchange(tenant, %{
           request_headers: %{
             "host" => "api.example.com",
-            "REACTIVE-PROXY-TEST-ID" => "strip-spy-test"
+            "ALTERNERA-PROXY-TEST-ID" => "strip-spy-test"
           },
           response_headers: @with_cookie
         })
@@ -1654,7 +1654,7 @@ defmodule AlterneraProxy.Testing.AutoMockCreatorTest do
         create_exchange(tenant, %{
           request_headers: %{
             "host" => "api.example.com",
-            "REACTIVE-PROXY-TEST-ID" => "spy-reserved-test"
+            "ALTERNERA-PROXY-TEST-ID" => "spy-reserved-test"
           },
           response_headers: %{
             "content-type" => "application/json",
@@ -1676,7 +1676,7 @@ defmodule AlterneraProxy.Testing.AutoMockCreatorTest do
         create_exchange(tenant, %{
           request_headers: %{
             "host" => "api.example.com",
-            "REACTIVE-PROXY-TEST-ID" => "redacted-resp-test"
+            "ALTERNERA-PROXY-TEST-ID" => "redacted-resp-test"
           },
           response_headers: %{
             "Content-Type" => "application/json",
@@ -1702,7 +1702,7 @@ defmodule AlterneraProxy.Testing.AutoMockCreatorTest do
         create_exchange(tenant, %{
           request_headers: %{
             "host" => "api.example.com",
-            "REACTIVE-PROXY-TEST-ID" => "sensitive-test",
+            "ALTERNERA-PROXY-TEST-ID" => "sensitive-test",
             "Authorization" => "Bearer secret-token",
             "Cookie" => "session=abc123",
             "X-Api-Key" => "sk-1234",
@@ -1718,7 +1718,7 @@ defmodule AlterneraProxy.Testing.AutoMockCreatorTest do
 
       assert test.request_headers["host"] == "api.example.com"
       assert test.request_headers["Accept"] == "application/json"
-      assert Map.has_key?(test.request_headers, "REACTIVE-PROXY-TEST-ID")
+      assert Map.has_key?(test.request_headers, "ALTERNERA-PROXY-TEST-ID")
     end
 
     test "inherits the redacted value when the exchange was redacted", %{tenant: tenant} do
@@ -1728,7 +1728,7 @@ defmodule AlterneraProxy.Testing.AutoMockCreatorTest do
         create_exchange(tenant, %{
           request_headers: %{
             "host" => "api.example.com",
-            "REACTIVE-PROXY-TEST-ID" => "redacted-test",
+            "ALTERNERA-PROXY-TEST-ID" => "redacted-test",
             "Authorization" => "[REDACTED]",
             "Accept" => "application/json"
           }
@@ -1763,8 +1763,8 @@ defmodule AlterneraProxy.Testing.AutoMockCreatorTest do
       exchange2 =
         create_exchange(tenant, %{
           request_headers: %{
-            "REACTIVE-PROXY-TEST-ID" => "nonnum-test",
-            "REACTIVE-PROXY-TEST-SEQ" => "1"
+            "ALTERNERA-PROXY-TEST-ID" => "nonnum-test",
+            "ALTERNERA-PROXY-TEST-SEQ" => "1"
           }
         })
 
@@ -1775,7 +1775,7 @@ defmodule AlterneraProxy.Testing.AutoMockCreatorTest do
             scheme: "https",
             host: "api.example.com",
             path: "/users/123",
-            headers: %{"reactive-proxy-test-id" => "nonnum-test"}
+            headers: %{"alternera-proxy-test-id" => "nonnum-test"}
           }
         )
 
@@ -1783,7 +1783,7 @@ defmodule AlterneraProxy.Testing.AutoMockCreatorTest do
 
       assert Enum.any?(Map.values(updated.conditions), fn c ->
                c["type"] == "header" and
-                 c["field"] == "REACTIVE-PROXY-TEST-SEQ" and
+                 c["field"] == "ALTERNERA-PROXY-TEST-SEQ" and
                  c["value"] == "1"
              end)
     end
@@ -1885,7 +1885,7 @@ defmodule AlterneraProxy.Testing.AutoMockCreatorTest do
         path: "/users/123",
         headers: %{
           "host" => "api.example.com",
-          "reactive-proxy-test-id" => "keep-delay"
+          "alternera-proxy-test-id" => "keep-delay"
         }
       }
 
@@ -1917,7 +1917,7 @@ defmodule AlterneraProxy.Testing.AutoMockCreatorTest do
         path: "/users/123",
         headers: %{
           "host" => "api.example.com",
-          "reactive-proxy-test-id" => "update-delay"
+          "alternera-proxy-test-id" => "update-delay"
         }
       }
 
@@ -1949,7 +1949,7 @@ defmodule AlterneraProxy.Testing.AutoMockCreatorTest do
         path: "/users/123",
         headers: %{
           "host" => "api.example.com",
-          "reactive-proxy-test-id" => "int-delay"
+          "alternera-proxy-test-id" => "int-delay"
         }
       }
 

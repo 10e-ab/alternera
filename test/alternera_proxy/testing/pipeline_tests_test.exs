@@ -62,7 +62,7 @@ defmodule AlterneraProxy.Testing.PipelineTestsTest do
           direction: :reverse,
           request_headers: %{
             "accept" => "application/json",
-            "reactive-proxy-test-create" => "pipeline"
+            "alternera-proxy-test-create" => "pipeline"
           },
           status_code: 200,
           upstream: "called",
@@ -90,7 +90,7 @@ defmodule AlterneraProxy.Testing.PipelineTestsTest do
       assert {:ok, test} = save(ex, pipeline, admin, tenant)
 
       assert test.input["url"] == "http://parts.example/parts/1"
-      refute Map.has_key?(test.input["headers"], "reactive-proxy-test-create")
+      refute Map.has_key?(test.input["headers"], "alternera-proxy-test-create")
       assert test.input["headers"]["accept"] == "application/json"
 
       # The answer as the upstream sent it: before the After step's header.

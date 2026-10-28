@@ -256,7 +256,7 @@ back.
 
 **Test-control headers**, off by default, lets requests that
 authenticate as this user create, update and delete the tenant's tests
-with the `REACTIVE-PROXY-TEST-CREATE`, `-UPDATE` and `-DELETE` headers
+with the `ALTERNERA-PROXY-TEST-CREATE`, `-UPDATE` and `-DELETE` headers
 ([creating tests with headers](tests.md#creating-tests-with-headers)).
 Without it those headers are ordinary request headers. Switch it on for
 the user a test suite or a recording session runs as, not for the users

@@ -1,5 +1,5 @@
 defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarderTestIdInlineTest do
-  # Regression lock: a request carrying a bare `REACTIVE-PROXY-TEST-ID` header
+  # Regression lock: a request carrying a bare `ALTERNERA-PROXY-TEST-ID` header
   # (for a tenant that has tests) that matches a mock Test must be served the
   # mock response INLINE by `H1PoolForwarder` — it must NOT be deferred to the
   # legacy parse-reserialize handler via `{:fallback, _}`, and it must reach no
@@ -119,7 +119,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarderTestIdInlineTest do
 
   # ── test ─────────────────────────────────────────────────────────────────
 
-  describe "bare REACTIVE-PROXY-TEST-ID request that matches a mock" do
+  describe "bare ALTERNERA-PROXY-TEST-ID request that matches a mock" do
     test "is served the mock response inline (no upstream, no fallback)" do
       tenant = create_tenant()
 
@@ -170,7 +170,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarderTestIdInlineTest do
           client_sock,
           "GET /mockme HTTP/1.1\r\n" <>
             "Host: mock.test\r\n" <>
-            "reactive-proxy-test-id: #{mock.id}\r\n" <>
+            "alternera-proxy-test-id: #{mock.id}\r\n" <>
             "Connection: close\r\n\r\n"
         )
 

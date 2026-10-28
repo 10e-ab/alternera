@@ -101,14 +101,14 @@ defmodule AlterneraProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
         * `:spy_info` — `%{}` (or `nil`) of spy match info from
           `H1PoolForwarder.maybe_serve_url_header_mock/2`. When set, the
           translator evaluates assertions against the upstream response
-          headers at H2 `:headers` time and appends `reactive-proxy-test-*`
+          headers at H2 `:headers` time and appends `alternera-proxy-test-*`
           result lines onto the H1 response head before serializing.
           Returned via `:exchange_done` summary as `:spy_result` so the
           owner can persist `test_executions` (T098 parity with H1→H1).
           MVP scope: response-body assertions evaluate against `<<>>` — full
           body buffering on the bridge is a future task; spies with body
           assertions on H1→H2 are best-effort today.
-        * `:request_seq` — `REACTIVE-PROXY-TEST-SEQ` request header value;
+        * `:request_seq` — `ALTERNERA-PROXY-TEST-SEQ` request header value;
           echoed on the spy response when present (parity with the H1→H1
           path's `request_test_seq/1`).
         * `:applied_pipelines` — list of applied pipelines (the subset
@@ -322,7 +322,7 @@ defmodule AlterneraProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
               request_done?: end_stream_on_headers?,
               # Optional spy state (T103 bridge spy injection). When
               # `spy_info` is set, the headers-emit handler appends
-              # `reactive-proxy-test-*` result lines onto the H1 head
+              # `alternera-proxy-test-*` result lines onto the H1 head
               # before serializing, and stashes `spy_result` so it
               # rides home on the `:exchange_done` summary for
               # `test_executions` persistence in the owner.
@@ -1791,7 +1791,7 @@ defmodule AlterneraProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
   end
 
   # Direct-emit path (URL/header-only spies and the no-spy case). Builds
-  # framing per the current rules and appends `reactive-proxy-test-*` lines
+  # framing per the current rules and appends `alternera-proxy-test-*` lines
   # when a spy matched but body assertions aren't present (or the response
   # has no body to assert on, e.g. 204/304/HEAD).
   defp emit_response_head_immediately(state, status, h1_headers, end_stream?) do

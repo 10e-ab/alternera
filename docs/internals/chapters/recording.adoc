@@ -399,7 +399,7 @@ rest without writing it; `finalize/1` returns `{:file_truncated, path,
 size}`, which `to_recording_result/2` turns into a file storage map with
 `is_truncated: true` and the body's whole size. A cap at or below the
 threshold lowers the threshold and truncates in memory. A request that
-carries an auto-mock header (`reactive-proxy-test-create`, `-update`,
+carries an auto-mock header (`alternera-proxy-test-create`, `-update`,
 `-delete`) gets no cap, as it gets `:spill_to_file` whatever the
 allowlist says: the mock is built from the whole body. `Proxy.BodySpool`
 never passes a cap: a held body is forwarded, and must be whole.

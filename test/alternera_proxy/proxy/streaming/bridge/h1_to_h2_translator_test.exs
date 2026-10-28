@@ -721,7 +721,7 @@ defmodule AlterneraProxy.Proxy.Streaming.Bridge.H1ToH2TranslatorTest do
 
       assert body == "rewritten"
       assert head =~ ~r/\r\nx-rewritten: yes\r\n/i
-      assert head =~ ~r/\r\nreactive-proxy-test-result: success(\r\n|$)/i
+      assert head =~ ~r/\r\nalternera-proxy-test-result: success(\r\n|$)/i
 
       assert_receive {:h1_to_h2_translator, ^ref,
                       {:exchange_done, %{reason: :complete, spy_result: %{status: :success}}}},
@@ -756,7 +756,7 @@ defmodule AlterneraProxy.Proxy.Streaming.Bridge.H1ToH2TranslatorTest do
 
       raw = recv_until(sock, "0\r\n\r\n", 5_000)
       refute raw =~ "rewritten"
-      assert raw =~ ~r/\r\nreactive-proxy-test-result: success\r\n/i
+      assert raw =~ ~r/\r\nalternera-proxy-test-result: success\r\n/i
 
       assert_receive {:h1_to_h2_translator, ^ref,
                       {:exchange_done, %{spy_result: %{status: :success}}}},

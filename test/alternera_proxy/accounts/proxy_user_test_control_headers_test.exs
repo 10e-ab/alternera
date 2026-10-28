@@ -1,7 +1,7 @@
 defmodule AlterneraProxy.Accounts.ProxyUserTestControlHeadersTest do
   @moduledoc """
   `test_control_headers` is the per-proxy-user opt-in for the
-  `REACTIVE-PROXY-TEST-CREATE/-UPDATE/-DELETE` request headers.
+  `ALTERNERA-PROXY-TEST-CREATE/-UPDATE/-DELETE` request headers.
   `TestControlAccess.allowed?/2` is the one read the proxy path makes.
   """
   use AlterneraProxy.DataCase, async: true

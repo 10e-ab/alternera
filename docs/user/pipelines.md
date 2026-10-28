@@ -5062,14 +5062,14 @@ test runs on the placeholder, not on the value the client sent.
 A client can save pipeline tests as it runs, with the test control
 headers a mock is captured with ([Creating tests with
 headers](tests.md#creating-tests-with-headers)):
-`REACTIVE-PROXY-TEST-CREATE: pipeline` beside a `REACTIVE-PROXY-TEST-ID`,
+`ALTERNERA-PROXY-TEST-CREATE: pipeline` beside a `ALTERNERA-PROXY-TEST-ID`,
 alone or in a list with `mock` and `spy`. The
 same proxy-user opt-in and tenant switches apply, and so do the
 `-INCLUDE-URL`, `-EXCLUDE-URL` and `-MAX-DEPTH` filters.
 
 The test is saved as **Save as pipeline test** saves one, with the
 innermost pipeline that applied as its owner, the test id as its capture
-id (not as a header of its input) and any other `REACTIVE-PROXY-*` header
+id (not as a header of its input) and any other `ALTERNERA-PROXY-*` header
 as a label. Only the request
 that enters the pipelines needs the header: the calls its Request steps
 make become the test's stubs. A request no pipeline applied to saves
@@ -5080,12 +5080,12 @@ When a pipeline answered the request itself, without the upstream, only
 the pipeline test is saved: a `mock` or `spy` in the same header is left
 alone, since no upstream answer was recorded to build one from.
 
-`REACTIVE-PROXY-TEST-UPDATE: pipeline` refreshes the tests saved with
+`ALTERNERA-PROXY-TEST-UPDATE: pipeline` refreshes the tests saved with
 that test id for the same request (the same owner, and the same method,
 URL, headers and body): their recorded answers become the new
 exchange's, and the new outcome becomes their expectations, at once. A
 request that has changed matches none of them and updates nothing; send
-it with CREATE to save it as a new test. `REACTIVE-PROXY-TEST-DELETE: pipeline` removes
+it with CREATE to save it as a new test. `ALTERNERA-PROXY-TEST-DELETE: pipeline` removes
 every pipeline test saved with that test id.
 
 ### Running tests in the editor

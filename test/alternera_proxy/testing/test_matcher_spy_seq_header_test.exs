@@ -3,12 +3,12 @@ defmodule AlterneraProxy.Testing.TestMatcherSpySeqHeaderTest do
 
   alias AlterneraProxy.Testing.TestMatcher
 
-  describe "check_test_header/1 - REACTIVE-PROXY-TEST-SPY-SEQ parsing" do
+  describe "check_test_header/1 - ALTERNERA-PROXY-TEST-SPY-SEQ parsing" do
     test "the header reaches the create opts verbatim" do
       headers = %{
-        "REACTIVE-PROXY-TEST-ID" => "session-1",
-        "REACTIVE-PROXY-TEST-CREATE" => "mock,spy",
-        "REACTIVE-PROXY-TEST-SPY-SEQ" => "null, 1, 22.1"
+        "ALTERNERA-PROXY-TEST-ID" => "session-1",
+        "ALTERNERA-PROXY-TEST-CREATE" => "mock,spy",
+        "ALTERNERA-PROXY-TEST-SPY-SEQ" => "null, 1, 22.1"
       }
 
       assert {:auto_create, "session-1", opts} = TestMatcher.check_test_header(headers)
@@ -17,9 +17,9 @@ defmodule AlterneraProxy.Testing.TestMatcherSpySeqHeaderTest do
 
     test "the key is absent when the header is not sent" do
       headers = %{
-        "REACTIVE-PROXY-TEST-ID" => "session-1",
-        "REACTIVE-PROXY-TEST-CREATE" => "mock,spy",
-        "REACTIVE-PROXY-TEST-SPY-URL" => "/api/"
+        "ALTERNERA-PROXY-TEST-ID" => "session-1",
+        "ALTERNERA-PROXY-TEST-CREATE" => "mock,spy",
+        "ALTERNERA-PROXY-TEST-SPY-URL" => "/api/"
       }
 
       assert {:auto_create, "session-1", opts} = TestMatcher.check_test_header(headers)
@@ -29,23 +29,23 @@ defmodule AlterneraProxy.Testing.TestMatcherSpySeqHeaderTest do
 
     test "the header is a control action, not a label" do
       headers = %{
-        "REACTIVE-PROXY-TEST-ID" => "session-1",
-        "REACTIVE-PROXY-TEST-CREATE" => "mock,spy",
-        "REACTIVE-PROXY-TEST-SPY-SEQ" => "null"
+        "ALTERNERA-PROXY-TEST-ID" => "session-1",
+        "ALTERNERA-PROXY-TEST-CREATE" => "mock,spy",
+        "ALTERNERA-PROXY-TEST-SPY-SEQ" => "null"
       }
 
-      assert "REACTIVE-PROXY-TEST-SPY-SEQ" in TestMatcher.control_headers()
+      assert "ALTERNERA-PROXY-TEST-SPY-SEQ" in TestMatcher.control_headers()
       assert {:auto_create, _id, opts} = TestMatcher.check_test_header(headers)
       refute Map.has_key?(opts.labels, "test-spy-seq")
     end
   end
 
-  describe "check_test_header/1 - REACTIVE-PROXY-TEST-CREATE-MAX-DEPTH" do
+  describe "check_test_header/1 - ALTERNERA-PROXY-TEST-CREATE-MAX-DEPTH" do
     defp create_headers(extra) do
       Map.merge(
         %{
-          "REACTIVE-PROXY-TEST-ID" => "session-1",
-          "REACTIVE-PROXY-TEST-CREATE" => "mock,spy"
+          "ALTERNERA-PROXY-TEST-ID" => "session-1",
+          "ALTERNERA-PROXY-TEST-CREATE" => "mock,spy"
         },
         extra
       )
@@ -56,7 +56,7 @@ defmodule AlterneraProxy.Testing.TestMatcherSpySeqHeaderTest do
       # parsing and emits no log line; `AutoMockCreator` validates the value
       # once, on the CREATE it governs.
       for sent <- ["0", "1", " 3 ", "not-a-number"] do
-        headers = create_headers(%{"REACTIVE-PROXY-TEST-CREATE-MAX-DEPTH" => sent})
+        headers = create_headers(%{"ALTERNERA-PROXY-TEST-CREATE-MAX-DEPTH" => sent})
 
         assert {:auto_create, _id, opts} = TestMatcher.check_test_header(headers)
         assert opts.create_max_depth == sent
@@ -69,15 +69,15 @@ defmodule AlterneraProxy.Testing.TestMatcherSpySeqHeaderTest do
     end
 
     test "a malformed value still yields an :auto_create for the creator to judge" do
-      headers = create_headers(%{"REACTIVE-PROXY-TEST-CREATE-MAX-DEPTH" => "two"})
+      headers = create_headers(%{"ALTERNERA-PROXY-TEST-CREATE-MAX-DEPTH" => "two"})
 
       assert {:auto_create, "session-1", _opts} = TestMatcher.check_test_header(headers)
     end
 
     test "the header is a control action, not a label" do
-      assert "REACTIVE-PROXY-TEST-CREATE-MAX-DEPTH" in TestMatcher.control_headers()
+      assert "ALTERNERA-PROXY-TEST-CREATE-MAX-DEPTH" in TestMatcher.control_headers()
 
-      headers = create_headers(%{"REACTIVE-PROXY-TEST-CREATE-MAX-DEPTH" => "1"})
+      headers = create_headers(%{"ALTERNERA-PROXY-TEST-CREATE-MAX-DEPTH" => "1"})
       assert {:auto_create, _id, opts} = TestMatcher.check_test_header(headers)
       refute Map.has_key?(opts.labels, "test-create-max-depth")
     end

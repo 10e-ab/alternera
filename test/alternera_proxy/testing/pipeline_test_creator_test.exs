@@ -52,8 +52,8 @@ defmodule AlterneraProxy.Testing.PipelineTestCreatorTest do
         %{
           url: "http://a.example/parts/1",
           request_headers: %{
-            "reactive-proxy-test-id" => "cap-1",
-            "reactive-proxy-test-create" => "pipeline"
+            "alternera-proxy-test-id" => "cap-1",
+            "alternera-proxy-test-create" => "pipeline"
           },
           status_code: 200,
           upstream: "called",
@@ -72,20 +72,20 @@ defmodule AlterneraProxy.Testing.PipelineTestCreatorTest do
   test "the CREATE header takes pipeline beside mock and spy; true stays mock" do
     assert {:auto_create, "t", %{types: [:pipeline]}} =
              TestMatcher.check_test_header(%{
-               "REACTIVE-PROXY-TEST-ID" => "t",
-               "REACTIVE-PROXY-TEST-CREATE" => "pipeline"
+               "ALTERNERA-PROXY-TEST-ID" => "t",
+               "ALTERNERA-PROXY-TEST-CREATE" => "pipeline"
              })
 
     assert {:auto_create, "t", %{types: [:mock, :pipeline]}} =
              TestMatcher.check_test_header(%{
-               "REACTIVE-PROXY-TEST-ID" => "t",
-               "REACTIVE-PROXY-TEST-CREATE" => "mock,pipeline"
+               "ALTERNERA-PROXY-TEST-ID" => "t",
+               "ALTERNERA-PROXY-TEST-CREATE" => "mock,pipeline"
              })
 
     assert {:auto_create, "t", %{types: [:mock]}} =
              TestMatcher.check_test_header(%{
-               "REACTIVE-PROXY-TEST-ID" => "t",
-               "REACTIVE-PROXY-TEST-CREATE" => "true"
+               "ALTERNERA-PROXY-TEST-ID" => "t",
+               "ALTERNERA-PROXY-TEST-CREATE" => "true"
              })
   end
 
@@ -95,8 +95,8 @@ defmodule AlterneraProxy.Testing.PipelineTestCreatorTest do
     assert {:ok, test} = PipelineTestCreator.create_from_view(view, "cap-1", ctx.tenant.id, %{})
     assert test.pipeline_id == ctx.endpoint.id
     assert test.capture_test_id == "cap-1"
-    refute Map.has_key?(test.input["headers"], "reactive-proxy-test-create")
-    refute Map.has_key?(test.input["headers"], "reactive-proxy-test-id")
+    refute Map.has_key?(test.input["headers"], "alternera-proxy-test-create")
+    refute Map.has_key?(test.input["headers"], "alternera-proxy-test-id")
 
     again = exchange(ctx)
 

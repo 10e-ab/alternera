@@ -1,10 +1,10 @@
 defmodule AlterneraProxy.Testing.TestIdHeader do
   @moduledoc """
-  Shared handling of the `REACTIVE-PROXY-TEST-ID` header for mocks and spies
+  Shared handling of the `ALTERNERA-PROXY-TEST-ID` header for mocks and spies
   created from a recorded exchange.
 
   Both types are addressed by a test id: the identifying routing condition is a
-  header equality on `REACTIVE-PROXY-TEST-ID`, and the same header is stored on
+  header equality on `ALTERNERA-PROXY-TEST-ID`, and the same header is stored on
   the test's request so the editor shows the request that triggers it.
 
   When the recorded request already carried the header — under any casing, since
@@ -15,7 +15,7 @@ defmodule AlterneraProxy.Testing.TestIdHeader do
 
   alias AlterneraProxy.Proxy.HeaderUtils
 
-  @header "REACTIVE-PROXY-TEST-ID"
+  @header "ALTERNERA-PROXY-TEST-ID"
 
   @doc "The canonical header name."
   @spec header_name() :: String.t()
@@ -28,7 +28,7 @@ defmodule AlterneraProxy.Testing.TestIdHeader do
   @doc """
   Returns the test id to use for a test built from `request_headers`.
 
-  Adopts the request's own `REACTIVE-PROXY-TEST-ID` (case-insensitive) and
+  Adopts the request's own `ALTERNERA-PROXY-TEST-ID` (case-insensitive) and
   generates a UUID when the request carries none or carries a blank one.
 
   The adopted value is taken verbatim, whitespace and all: it becomes both the
@@ -57,9 +57,9 @@ defmodule AlterneraProxy.Testing.TestIdHeader do
 
   ## Examples
 
-      iex> AlterneraProxy.Testing.TestIdHeader.adopted?(%{"reactive-proxy-test-id" => "cart-42"})
+      iex> AlterneraProxy.Testing.TestIdHeader.adopted?(%{"alternera-proxy-test-id" => "cart-42"})
       true
-      iex> AlterneraProxy.Testing.TestIdHeader.adopted?(%{"REACTIVE-PROXY-TEST-ID" => "   "})
+      iex> AlterneraProxy.Testing.TestIdHeader.adopted?(%{"ALTERNERA-PROXY-TEST-ID" => "   "})
       false
       iex> AlterneraProxy.Testing.TestIdHeader.adopted?(%{"host" => "example.com"})
       false

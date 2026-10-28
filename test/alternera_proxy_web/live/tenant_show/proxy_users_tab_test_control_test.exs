@@ -5,7 +5,7 @@ defmodule AlterneraProxyWeb.TenantShow.ProxyUsersTabTestControlTest do
 
   The flag is `ProxyUser.test_control_headers`: it lets that user's requests
   create, update and delete the tenant's tests with the
-  `REACTIVE-PROXY-TEST-*` headers. It is off unless ticked, an unticked box
+  `ALTERNERA-PROXY-TEST-*` headers. It is off unless ticked, an unticked box
   on edit stores `false`, and no other action of the tab (an unrelated edit,
   activate/deactivate, regenerate) may change it.
 
@@ -22,7 +22,7 @@ defmodule AlterneraProxyWeb.TenantShow.ProxyUsersTabTestControlTest do
 
   alias AlterneraProxy.Accounts.ProxyUser
 
-  @hint "Lets this user's requests create, update and delete tests with the REACTIVE-PROXY-TEST-* headers."
+  @hint "Lets this user's requests create, update and delete tests with the ALTERNERA-PROXY-TEST-* headers."
 
   setup %{conn: conn} do
     tenant = create_tenant()

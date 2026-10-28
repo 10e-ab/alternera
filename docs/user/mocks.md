@@ -26,7 +26,7 @@ a mock needs the `test_admin` or `tenant_admin` role, see
    method, the URL and the recorded response filled in
    ([creating a test from an exchange](tests.md#creating-a-test-from-an-exchange)).
 3. Look at **Match Conditions**. Unless the recorded request carried a
-   `REACTIVE-PROXY-TEST-ID` header, the editor has added a condition on
+   `ALTERNERA-PROXY-TEST-ID` header, the editor has added a condition on
    that header with a generated id, which no ordinary client sends:
    untick it, or remove it with its bin icon, to make the mock answer
    ordinary traffic — the method and URL conditions stay and keep the
@@ -101,21 +101,21 @@ and writes an execution like any other; its result headers are not added
 to that response. The session's frames are recorded as for any WebSocket.
 A mock cannot be made from a recorded handshake: its `101` is not a
 final status, so the row's **Actions** menu offers **Create Spy** but not
-**Create Mock**, and `REACTIVE-PROXY-TEST-CREATE: mock` skips it.
+**Create Mock**, and `ALTERNERA-PROXY-TEST-CREATE: mock` skips it.
 
 A mock with no conditions at all never matches, but one whose
 conditions are all unticked matches every request, so always leave at
 least a **Method** and a **Path Pattern** enabled. A mock created
 [from an exchange](tests.md#making-the-mock-answer-ordinary-traffic) or
-with **New Mock** starts with a `REACTIVE-PROXY-TEST-ID` header
+with **New Mock** starts with a `ALTERNERA-PROXY-TEST-ID` header
 condition that ordinary traffic does not satisfy.
 
 ### Selecting a mock with a header
 
 A client can also select a mock explicitly with the
-`REACTIVE-PROXY-TEST-ID` header, and can create, update or delete mocks
-from live traffic with `REACTIVE-PROXY-TEST-CREATE`,
-`REACTIVE-PROXY-TEST-UPDATE` and `REACTIVE-PROXY-TEST-DELETE` (value
+`ALTERNERA-PROXY-TEST-ID` header, and can create, update or delete mocks
+from live traffic with `ALTERNERA-PROXY-TEST-CREATE`,
+`ALTERNERA-PROXY-TEST-UPDATE` and `ALTERNERA-PROXY-TEST-DELETE` (value
 `mock`, `spy` or `mock,spy`). Each of those is switched per tenant under
 [Testing](tenant-settings.md#testing).
 
@@ -413,7 +413,7 @@ A spy checks the response after the [pipelines'](pipelines.md) response
 steps, as the client receives it: a header or body a pipeline rewrote is
 seen rewritten. For the same reason a response assertion a spy is given
 from its exchange — the **Response Body** value the editor fills in, or
-the body assertion of a spy created with `REACTIVE-PROXY-TEST-CREATE` —
+the body assertion of a spy created with `ALTERNERA-PROXY-TEST-CREATE` —
 starts from the body the client got, the rewritten one when a pipeline
 rewrote it.
 
@@ -439,7 +439,7 @@ each assertion's outcome.
 1. Send the request through the proxy once, expand it on the monitor's
    [HTTP](app:/monitor?monitor_tab=http) tab and choose **Actions →
    Create Spy**.
-2. In the editor, deal with the generated `REACTIVE-PROXY-TEST-ID`
+2. In the editor, deal with the generated `ALTERNERA-PROXY-TEST-ID`
    condition as for a mock
    ([making the mock answer ordinary traffic](tests.md#making-the-mock-answer-ordinary-traffic)),
    then add **Request Assertions** for what the client must send — a
@@ -447,12 +447,12 @@ each assertion's outcome.
 3. **Save** and run the client.
 4. Read the verdict on the [Executions](tests.md#executions) tab, where
    each assertion shows its outcome, or in the response itself: a spy
-   adds `reactive-proxy-test-result: success` or `failure` (with
+   adds `alternera-proxy-test-result: success` or `failure` (with
    `-failure-reason`), so a test suite can assert without the UI.
 
-Spies can be created from traffic like mocks: `REACTIVE-PROXY-TEST-CREATE:
-spy` creates one from the next exchange, and `REACTIVE-PROXY-TEST-SPY-URL`
-and `REACTIVE-PROXY-TEST-MOCK-URL` hold regexes that decide, per URL,
+Spies can be created from traffic like mocks: `ALTERNERA-PROXY-TEST-CREATE:
+spy` creates one from the next exchange, and `ALTERNERA-PROXY-TEST-SPY-URL`
+and `ALTERNERA-PROXY-TEST-MOCK-URL` hold regexes that decide, per URL,
 which of the two a `mock,spy` request creates.
 
 ## Compiled mocks and spies [pro]

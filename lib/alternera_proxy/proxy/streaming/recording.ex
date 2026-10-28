@@ -1465,7 +1465,7 @@ defmodule AlterneraProxy.Proxy.Streaming.Recording do
 
     # 7.3: whether the exchange view we return will actually be consumed
     # with body content. Only the auto-mock hook reads it, and only when
-    # the request carries a REACTIVE-PROXY-TEST-* header — for everything
+    # the request carries a ALTERNERA-PROXY-TEST-* header — for everything
     # else the view is dropped, so a file-spilled body's realization can
     # move into the recorder's async commit task instead of blocking this
     # (codec) process on File.read.
@@ -1933,9 +1933,9 @@ defmodule AlterneraProxy.Proxy.Streaming.Recording do
   # Presence check on the raw decoded header list (same source
   # `AutoMockDispatch.dispatch/4` later matches against).
   @auto_mock_header_names [
-    "reactive-proxy-test-create",
-    "reactive-proxy-test-update",
-    "reactive-proxy-test-delete"
+    "alternera-proxy-test-create",
+    "alternera-proxy-test-update",
+    "alternera-proxy-test-delete"
   ]
 
   defp auto_mock_view_consumer?(headers) when is_list(headers) do

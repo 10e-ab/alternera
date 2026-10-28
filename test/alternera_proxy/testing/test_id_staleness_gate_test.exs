@@ -1,7 +1,7 @@
 defmodule AlterneraProxy.Testing.TestIdStalenessGateTest do
   @moduledoc """
   The staleness relevance gate (`RequestIdentity`) reads a mock's
-  `REACTIVE-PROXY-TEST-ID` condition the same way however the mock came to
+  `ALTERNERA-PROXY-TEST-ID` condition the same way however the mock came to
   be: live traffic without a test id passes it, traffic addressed to another
   id does not. Nothing a mock goes through later — a header-driven UPDATE,
   an MCP `update_test` that rewrites the conditions, an export/import round
@@ -23,7 +23,7 @@ defmodule AlterneraProxy.Testing.TestIdStalenessGateTest do
   @url "https://api.example.com/users/123"
   @test_id "cart-42"
   @id_less %{"host" => "api.example.com"}
-  @with_id Map.put(@id_less, "REACTIVE-PROXY-TEST-ID", @test_id)
+  @with_id Map.put(@id_less, "ALTERNERA-PROXY-TEST-ID", @test_id)
 
   setup do
     {:ok, tenant: create_tenant()}
@@ -101,7 +101,7 @@ defmodule AlterneraProxy.Testing.TestIdStalenessGateTest do
       assert test_id_condition(mock) == TestIdHeader.condition(@test_id)
       assert {:adoptable, _} = gate(mock, @id_less)
       assert {:adoptable, _} = gate(mock, @with_id)
-      assert {:drift, :conditions} = gate(mock, Map.put(@id_less, "reactive-proxy-test-id", "x"))
+      assert {:drift, :conditions} = gate(mock, Map.put(@id_less, "alternera-proxy-test-id", "x"))
     end
 
     test "an adopted id (the source request carried it): the same", %{tenant: tenant} do
@@ -110,10 +110,10 @@ defmodule AlterneraProxy.Testing.TestIdStalenessGateTest do
       assert TestIdHeader.adopted?(mock.source_exchange_snapshot["request_headers"])
       assert test_id_condition(mock) == TestIdHeader.condition(@test_id)
       assert {:adoptable, _} = gate(mock, @id_less)
-      assert {:drift, :conditions} = gate(mock, Map.put(@id_less, "reactive-proxy-test-id", "x"))
+      assert {:drift, :conditions} = gate(mock, Map.put(@id_less, "alternera-proxy-test-id", "x"))
     end
 
-    test "a header-created mock (REACTIVE-PROXY-TEST-CREATE, no snapshot): the same",
+    test "a header-created mock (ALTERNERA-PROXY-TEST-CREATE, no snapshot): the same",
          %{tenant: tenant} do
       exchange = create_exchange(tenant, @with_id)
       {:ok, mock} = AutoMockCreator.create_test(exchange.id, @test_id, tenant.id)

@@ -80,7 +80,7 @@ defmodule AlterneraProxy.Testing.MockStatusCodeTest do
       request_headers: %{
         "host" => "ws.example.com",
         "upgrade" => "websocket",
-        "REACTIVE-PROXY-TEST-ID" => "ws-session"
+        "ALTERNERA-PROXY-TEST-ID" => "ws-session"
       },
       response_headers: %{"upgrade" => "websocket", "connection" => "Upgrade"},
       response_time_us: 1_000,
@@ -265,7 +265,7 @@ defmodule AlterneraProxy.Testing.MockStatusCodeTest do
     end
   end
 
-  describe "auto mode (REACTIVE-PROXY-TEST-CREATE/UPDATE)" do
+  describe "auto mode (ALTERNERA-PROXY-TEST-CREATE/UPDATE)" do
     test "create skips a handshake with a log line", %{tenant: tenant} do
       exchange = websocket_handshake(tenant)
 

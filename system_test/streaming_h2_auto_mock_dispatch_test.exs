@@ -11,7 +11,7 @@ defmodule AlterneraProxy.SystemTest.StreamingH2AutoMockDispatchTest do
   H1PoolForwarder's `do_emit_recording` and `emit_bridge_recording` have
   routed through `Testing.AutoMockDispatch` since `06c059be`+`8297462b`,
   but `H2HolderCodec.emit_recording/3` did not — meaning an H2 client
-  sending `REACTIVE-PROXY-TEST-CREATE` would NOT trigger auto-mock
+  sending `ALTERNERA-PROXY-TEST-CREATE` would NOT trigger auto-mock
   creation on the streaming H2 path. The existing
   `auto_mock_creation_test.exs` exercises HTTP/1.1 inbound only and
   wouldn't have caught this.
@@ -72,7 +72,7 @@ defmodule AlterneraProxy.SystemTest.StreamingH2AutoMockDispatchTest do
   end
 
   describe "h2c inbound — H2HolderCodec.emit_recording auto-mock dispatch" do
-    test "REACTIVE-PROXY-TEST-CREATE=true creates a mock from an h2c request",
+    test "ALTERNERA-PROXY-TEST-CREATE=true creates a mock from an h2c request",
          %{tenant: tenant} do
       test_id = "h2c-auto-create-#{System.unique_integer([:positive])}"
 
@@ -89,8 +89,8 @@ defmodule AlterneraProxy.SystemTest.StreamingH2AutoMockDispatchTest do
           method: :get,
           url: url,
           headers: [
-            {"REACTIVE-PROXY-TEST-ID", test_id},
-            {"REACTIVE-PROXY-TEST-CREATE", "true"}
+            {"ALTERNERA-PROXY-TEST-ID", test_id},
+            {"ALTERNERA-PROXY-TEST-CREATE", "true"}
           ]
         )
 
@@ -113,7 +113,7 @@ defmodule AlterneraProxy.SystemTest.StreamingH2AutoMockDispatchTest do
       assert mock.response_text_body =~ "h2c"
     end
 
-    test "REACTIVE-PROXY-TEST-CREATE=spy creates a spy from an h2c request",
+    test "ALTERNERA-PROXY-TEST-CREATE=spy creates a spy from an h2c request",
          %{tenant: tenant} do
       test_id = "h2c-auto-create-spy-#{System.unique_integer([:positive])}"
 
@@ -134,8 +134,8 @@ defmodule AlterneraProxy.SystemTest.StreamingH2AutoMockDispatchTest do
           method: :get,
           url: url,
           headers: [
-            {"REACTIVE-PROXY-TEST-ID", test_id},
-            {"REACTIVE-PROXY-TEST-CREATE", "spy"}
+            {"ALTERNERA-PROXY-TEST-ID", test_id},
+            {"ALTERNERA-PROXY-TEST-CREATE", "spy"}
           ]
         )
 
@@ -208,7 +208,7 @@ defmodule AlterneraProxy.SystemTest.StreamingH2AutoMockDispatchTest do
       conditions = t.conditions || %{}
 
       Enum.any?(conditions, fn {_key, c} ->
-        c["field"] == "REACTIVE-PROXY-TEST-ID" and c["value"] == test_id
+        c["field"] == "ALTERNERA-PROXY-TEST-ID" and c["value"] == test_id
       end)
     end)
   end
