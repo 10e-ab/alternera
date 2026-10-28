@@ -1,0 +1,23 @@
+# alternera_plugin_camel
+
+The Camel pipeline plugin (`AlterneraProxy.Plugins.Camel`): a step that
+calls an Apache Camel route on a Camel plugin host the proxy runs. It is
+built on the plugin hosts' runtime, `alternera_plugin_hosts`, and is
+experimental: `PluginRegistry` lists it in `@experimental`, so it is
+installed only while `:alternera_proxy, :experimental_plugins` is true.
+
+The hosts are the installation's, configured under the package's own
+application:
+
+    config :alternera_plugin_camel,
+      hosts: [%{name: "erp", routes: ["file:…/*.yaml"], protocol: :http2, tenants: ["…"]}]
+
+The package's application starts a `PluginHosts.Supervisor` for the Camel
+kind. The Camel host itself is the Java project in `plugin_host`
+(`mvn package`; see its README), and `Plugins.Camel.HostSpec` builds its
+command line. The step editor is `Plugins.Camel.Editor`.
+
+`test/` here checks the contract with the SDK's kit and runs the hosts'
+`Host` and `Pool` against the built Camel host (`mvn package` first; the
+JVM tests skip when it is not built). The internals section is
+`docs/internals.adoc`.

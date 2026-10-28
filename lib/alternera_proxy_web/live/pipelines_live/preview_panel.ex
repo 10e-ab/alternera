@@ -2876,15 +2876,20 @@ defmodule AlterneraProxyWeb.PipelinesLive.PreviewPanel do
 
   defp step_id_of(_outcome), do: nil
 
-  # Under the row of a step that reaches outside: the output saved for it,
-  # read-only (the step's card in the editor runs it), and the call as
-  # saved.
+  @doc """
+  Under the row of a step that reaches outside: the output saved for it,
+  read-only (the step's card in the editor runs it), and the call as
+  saved. Nothing when there is none. The editor's preview and the flow's
+  step panel (on a dry run) render it in `step_outcomes/1`'s
+  `step_controls`; `viewer` carries the `current_user` its times are
+  shown for.
+  """
   attr :step_id, :string, required: true
   attr :saved, :map, default: nil
   attr :viewer, :map, required: true
   attr :dom_prefix, :string, default: "", doc: "put before every DOM id here"
 
-  defp step_output(assigns) do
+  def step_output(assigns) do
     ~H"""
     <div
       :if={@saved}
@@ -3117,10 +3122,40 @@ defmodule AlterneraProxyWeb.PipelinesLive.PreviewPanel do
     """
   end
 
+  # An External step's output saved before its record took a Request
+  # step's shape holds only the input and the answer: shown as a call to
+  # the operation with the input as its body and the answer as the
+  # response's.
+  defp record_side(%{"answer" => answer, "operation" => op} = record, side)
+       when not is_map_key(record, "request") do
+    case side do
+      "request" ->
+        %{
+          "method" => "CALL",
+          "url" => "#{record["host"]} #{op}",
+          "headers" => [],
+          "body" => legacy_body(Map.get(record, "input"))
+        }
+
+      "response" ->
+        %{"status" => 200, "headers" => [], "body" => legacy_body(answer)}
+    end
+  end
+
   defp record_side(%{} = record, side) do
     case Map.get(record, side) do
       %{} = message -> message
       _none -> nil
+    end
+  end
+
+  defp legacy_body(nil), do: %{}
+  defp legacy_body(text) when is_binary(text), do: %{"text" => text}
+
+  defp legacy_body(value) do
+    case Jason.encode(value, pretty: true) do
+      {:ok, json} -> %{"text" => json}
+      {:error, _reason} -> %{}
     end
   end
 

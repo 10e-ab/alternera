@@ -1,0 +1,203 @@
+defmodule AlterneraProxy.PluginHosts.PoolTest do
+  # async: false — starts real JVMs (plugin_host, built with
+  # `mvn package`); skipped when the host is not built.
+  use ExUnit.Case, async: false
+
+  alias AlterneraProxy.PluginHosts.{Host, Pool}
+  alias AlterneraProxy.Plugins.Camel.HostSpec
+
+  @root Path.expand("../plugin_host", __DIR__)
+  @routes "file:" <> Path.join(@root, "examples/routes") <> "/*.yaml"
+  @registry __MODULE__.Registry
+
+  # PLUGIN_HOST_NATIVE=1 runs the same tests against the GraalVM native
+  # image (target/plugin-host) instead of a JVM.
+  @native System.get_env("PLUGIN_HOST_NATIVE") == "1"
+
+  if not HostSpec.built?(@root) do
+    @moduletag skip: "plugin_host is not built (mvn package)"
+  end
+
+  @moduletag :tmp_dir
+
+  @fast [
+    boot_timeout_ms: 30_000,
+    ping_interval_ms: 200,
+    ping_timeout_ms: 500,
+    backoff_min_ms: 100,
+    backoff_max_ms: 400,
+    max_failures: 3,
+    stable_after_ms: 60_000,
+    stop_grace_ms: 2_000
+  ]
+
+  setup do
+    start_supervised!({Registry, keys: :duplicate, name: @registry})
+    :ok
+  end
+
+  defp start_pool(tmp_dir, opts) do
+    spec =
+      Keyword.get_lazy(opts, :spec, fn ->
+        HostSpec.spec(
+          native: @native,
+          root: @root,
+          routes: [@routes],
+          debug_ops: true,
+          log_path: Path.join(tmp_dir, "host.log")
+        )
+      end)
+
+    pool =
+      start_supervised!(
+        {Pool,
+         [name: "p", spec: spec, registry: @registry] ++ @fast ++ Keyword.delete(opts, :spec)}
+      )
+
+    pool
+  end
+
+  defp call(op, input, opts \\ []), do: Pool.call("p", op, input, [registry: @registry] ++ opts)
+
+  defp all_ready(pool, size) do
+    assert wait_until(fn -> length(Registry.lookup(@registry, {:pool, "p"})) == size end),
+           "the pool never had #{size} ready members"
+
+    Pool.status(pool)
+  end
+
+  defp wait_until(fun, timeout \\ 30_000), do: wait_until(fun, now() + timeout, :deadline)
+
+  defp wait_until(fun, deadline, :deadline) do
+    cond do
+      fun.() ->
+        true
+
+      now() >= deadline ->
+        false
+
+      true ->
+        Process.sleep(25)
+        wait_until(fun, deadline, :deadline)
+    end
+  end
+
+  defp now, do: System.monotonic_time(:millisecond)
+
+  # `workers` processes calling `op` in a loop until told to stop; each
+  # returns its results.
+  defp load(workers, op, input) do
+    for _ <- 1..workers do
+      Task.async(fn ->
+        Stream.repeatedly(fn ->
+          receive do
+            :stop -> :stop
+          after
+            0 -> call(op, input, deadline_ms: 5_000)
+          end
+        end)
+        |> Enum.take_while(&(&1 != :stop))
+      end)
+    end
+  end
+
+  defp stop_load(tasks) do
+    Enum.each(tasks, &send(&1.pid, :stop))
+    tasks |> Task.await_many(30_000) |> List.flatten()
+  end
+
+  test "calls spread over the members", %{tmp_dir: tmp_dir} do
+    pool = start_pool(tmp_dir, size: 3)
+    pids = pool |> all_ready(3) |> Enum.map(& &1.os_pid)
+
+    served =
+      1..300
+      |> Task.async_stream(fn _ -> call("debug.pid", %{}) end, max_concurrency: 30)
+      |> Enum.map(fn {:ok, {:ok, %{"body" => pid}}} -> pid end)
+      |> Enum.frequencies()
+
+    assert Enum.sort(Map.keys(served)) == Enum.sort(pids)
+    # Spread, not perfectly even: no member served fewer than a sixth.
+    assert Enum.all?(Map.values(served), &(&1 >= 50))
+  end
+
+  test "a member that crashes fails only its own calls in flight", %{tmp_dir: tmp_dir} do
+    pool = start_pool(tmp_dir, size: 3)
+    [%{os_pid: victim} | _] = all_ready(pool, 3)
+
+    tasks = load(6, "debug.sleep", %{"ms" => 20})
+    Process.sleep(500)
+    {_, 0} = System.cmd("kill", ["-KILL", "#{victim}"])
+    Process.sleep(1_000)
+    results = stop_load(tasks)
+
+    {ok, failed} = Enum.split_with(results, &match?({:ok, _}, &1))
+    # At most one call per worker can have been on the victim when it died.
+    assert length(failed) <= 6
+    assert Enum.all?(failed, &(&1 == {:error, :host_down}))
+    assert length(ok) > 100
+
+    statuses = all_ready(pool, 3)
+    refute victim in Enum.map(statuses, & &1.os_pid)
+  end
+
+  test "a busy member's calls go to another", %{tmp_dir: tmp_dir} do
+    pool = start_pool(tmp_dir, size: 2, max_in_flight: 1)
+    all_ready(pool, 2)
+    [busy, _free] = Pool.members(pool)
+
+    blocker =
+      Task.async(fn -> Host.call(busy, "debug.sleep", %{"ms" => 2_000}, deadline_ms: 5_000) end)
+
+    assert wait_until(fn -> Host.status(busy).in_flight == 1 end)
+
+    results = for _ <- 1..20, do: call("greet", %{"name" => "x"})
+    assert Enum.all?(results, &match?({:ok, %{"body" => "Hello x"}}, &1))
+    assert {:ok, _} = Task.await(blocker)
+  end
+
+  test "with no ready member a call fails at once", %{tmp_dir: tmp_dir} do
+    spec = %{
+      executable: System.find_executable("java"),
+      args: ["NoSuchMainClass"],
+      cd: @root,
+      log_path: Path.join(tmp_dir, "host.log")
+    }
+
+    start_pool(tmp_dir, size: 2, spec: spec)
+    assert {:error, :no_ready_host} = call("greet", %{})
+  end
+
+  test "a restart drains: the call in flight is answered first", %{tmp_dir: tmp_dir} do
+    pool = start_pool(tmp_dir, size: 1)
+    [%{os_pid: old}] = all_ready(pool, 1)
+    [member] = Pool.members(pool)
+
+    slow = Task.async(fn -> Host.call(member, "debug.sleep", %{"ms" => 800}) end)
+    assert wait_until(fn -> Host.status(member).in_flight == 1 end)
+    assert :ok = Host.restart(member)
+    assert {:error, :host_restarting} = Host.call(member, "greet", %{})
+
+    assert {:ok, %{"body" => "slept"}} = Task.await(slow)
+    [%{os_pid: new, failures: 0}] = all_ready(pool, 1)
+    assert new != old
+  end
+
+  test "a rolling restart replaces every member without failing a call", %{tmp_dir: tmp_dir} do
+    pool = start_pool(tmp_dir, size: 3)
+    before = pool |> all_ready(3) |> Enum.map(& &1.os_pid)
+
+    tasks = load(6, "debug.sleep", %{"ms" => 10})
+    assert :ok = Pool.rolling_restart(pool, timeout_ms: 60_000)
+    results = stop_load(tasks)
+
+    assert results != []
+
+    assert Enum.all?(results, &match?({:ok, _}, &1)),
+           inspect(Enum.reject(results, &match?({:ok, _}, &1)))
+
+    after_restart = pool |> all_ready(3)
+    assert Enum.all?(after_restart, &(&1.failures == 0))
+    assert MapSet.disjoint?(MapSet.new(before), MapSet.new(Enum.map(after_restart, & &1.os_pid)))
+  end
+end

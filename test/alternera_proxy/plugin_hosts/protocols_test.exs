@@ -1,0 +1,345 @@
+defmodule AlterneraProxy.PluginHosts.ProtocolsTest do
+  @moduledoc """
+  A host's `protocol` setting: one real Camel host (the Camel package's plugin_host, built
+  with `mvn package`; skipped when it is not) per protocol, called by the
+  pipeline runner.
+
+  async: false — the hosts are configured through the application env, and
+  the rows are written by the application's recorder in shared sandbox mode.
+  """
+  use ExUnit.Case, async: false
+
+  import AlterneraProxy.TestHelpers
+
+  alias AlterneraProxy.Pipelines.Runner
+  alias AlterneraProxy.Pipelines.Runner.Result
+  alias AlterneraProxy.PluginHosts
+  alias AlterneraProxy.PluginHosts.{Endpoint, Frame}
+  alias AlterneraProxy.Plugins.Camel
+  alias AlterneraProxy.Plugins.Camel.HostSpec
+  alias AlterneraProxy.TrafficRepo
+
+  @root Path.expand("../../../packages/alternera_plugin_camel/plugin_host", __DIR__)
+  @routes "file:" <> Path.join(@root, "examples/routes") <> "/*.yaml"
+
+  describe "without a host" do
+    setup do
+      previous = Application.get_env(:alternera_plugin_camel, :hosts)
+
+      Application.put_env(:alternera_plugin_camel, :hosts, [
+        %{name: "plain"},
+        %{name: "binary", protocol: :msgpack},
+        %{name: "web", protocol: :https2}
+      ])
+
+      on_exit(fn ->
+        if previous,
+          do: Application.put_env(:alternera_plugin_camel, :hosts, previous),
+          else: Application.delete_env(:alternera_plugin_camel, :hosts)
+      end)
+    end
+
+    test "a host says its protocol and whether calls are recorded" do
+      assert PluginHosts.protocol(Camel, "plain") == :frames
+      assert PluginHosts.describe(Camel, "plain").recorded? == false
+      assert PluginHosts.describe(Camel, "binary").recorded? == false
+      assert %{label: "HTTPS (HTTP/2)", recorded?: true} = PluginHosts.describe(Camel, "web")
+      assert PluginHosts.describe(Camel, "nope") == nil
+    end
+
+    test "only a protocol on the list starts" do
+      assert PluginHosts.valid_protocol?(%{})
+      refute PluginHosts.valid_protocol?(%{protocol: :carrier_pigeon})
+    end
+
+    test "an entry with an unknown protocol is no host" do
+      Application.put_env(:alternera_plugin_camel, :hosts, [
+        %{name: "typo", protocol: :http3},
+        %{name: "fine"}
+      ])
+
+      assert Enum.map(PluginHosts.hosts(Camel), & &1.name) == ["fine"]
+      assert [%{name: "typo"}] = PluginHosts.invalid_hosts(Camel)
+      assert PluginHosts.describe(Camel, "typo") == nil
+    end
+
+    test "an entry that names no tenants is open to none" do
+      refute PluginHosts.allowed?(Camel, "plain", "tenant-1")
+      assert PluginHosts.names_for(Camel, "tenant-1") == []
+    end
+
+    test "no ready member means no TLS options or dial" do
+      assert Endpoint.tls(Camel, "web.camel.internal") == {:error, :not_listening}
+      assert Endpoint.dial(Camel, "web.camel.internal", 4000) == {:error, :not_listening}
+    end
+  end
+
+  test "MessagePack carries bytes JSON cannot" do
+    term = %{"text" => "Åsa", "bytes" => <<0, 255, 1>>, "list" => [1, nil, true]}
+
+    assert term |> Frame.pack(:msgpack) |> Frame.unpack(:msgpack) ==
+             {:ok, %{term | "bytes" => <<0, 255, 1>>}}
+
+    assert_raise ErlangError, fn -> Frame.pack(term, :json) end
+  end
+
+  describe "with a host" do
+    if not HostSpec.built?(@root) do
+      @describetag skip: "the Camel package's plugin_host is not built (mvn package)"
+    end
+
+    @describetag :tmp_dir
+    @describetag timeout: 120_000
+
+    setup ctx do
+      checkout_proxy_repos!()
+
+      tenant =
+        create_tenant(Map.merge(%{body_transformations_enabled: false}, ctx[:tenant] || %{}))
+
+      previous = Application.get_env(:alternera_plugin_camel, :hosts)
+
+      entry = %{
+        name: "camel-protocol",
+        size: 1,
+        root: @root,
+        routes: [@routes],
+        protocol: ctx.protocol,
+        log_path: Path.join(ctx.tmp_dir, "host.log"),
+        tenants: [tenant.id]
+      }
+
+      Application.put_env(:alternera_plugin_camel, :hosts, [entry])
+      start_supervised!(PluginHosts.pool_child(Camel, entry))
+      assert ready?(System.monotonic_time(:millisecond) + 60_000)
+
+      on_exit(fn ->
+        if previous,
+          do: Application.put_env(:alternera_plugin_camel, :hosts, previous),
+          else: Application.delete_env(:alternera_plugin_camel, :hosts)
+      end)
+
+      %{tenant: tenant}
+    end
+
+    for {protocol, scheme, wire} <- [
+          {:http1, "http", "HTTP/1.1"},
+          {:http2, "http", "HTTP/2"},
+          {:https1, "https", "HTTP/1.1"},
+          {:https2, "https", "HTTP/2"}
+        ] do
+      @tag protocol: protocol
+      test "#{protocol}: the call is recorded over #{wire}", ctx do
+        result = greet(ctx.tenant)
+
+        assert result.status == :cont, inspect(result.error)
+        assert result.exchange.vars["answer"] == "Hello Ada"
+
+        assert [[url, 200, recorded_wire]] = rows(ctx.tenant)
+
+        assert url =~
+                 ~r{\A#{unquote(scheme)}://camel-protocol\.camel\.internal:\d+/ops/greet\z}
+
+        assert recorded_wire == unquote(wire)
+      end
+    end
+
+    @tag protocol: :http1
+    @tag tenant: %{streaming_bridge_h1_to_h2: :force_on}
+    test "a tenant that forces the H2 bridge does not change an HTTP/1.1 host", ctx do
+      result = greet(ctx.tenant)
+
+      assert result.status == :cont, inspect(result.error)
+      assert [[_url, 200, "HTTP/1.1"]] = rows(ctx.tenant)
+    end
+
+    @tag protocol: :https2
+    @tag tenant: %{streaming_bridge_h1_to_h2: :disabled}
+    test "a tenant that disables the bridge does not change an HTTP/2 host", ctx do
+      result = greet(ctx.tenant)
+
+      assert result.status == :cont, inspect(result.error)
+      assert [[_url, 200, "HTTP/2"]] = rows(ctx.tenant)
+    end
+
+    @tag protocol: :https2
+    @tag tenant: %{allowed_outbound_protocols: [:http1]}
+    test "a tenant's outbound protocols do not change an HTTP/2 host", ctx do
+      result = greet(ctx.tenant)
+
+      assert result.status == :cont, inspect(result.error)
+      assert [[_url, 200, "HTTP/2"]] = rows(ctx.tenant)
+    end
+
+    for protocol <- [:frames, :msgpack] do
+      @tag protocol: protocol
+      test "#{protocol}: the call is answered and leaves no exchange", ctx do
+        result = greet(ctx.tenant)
+
+        assert result.status == :cont, inspect(result.error)
+        assert result.exchange.vars["answer"] == "Hello Ada"
+        assert rows(ctx.tenant, 10) == []
+      end
+    end
+
+    for protocol <- [:frames, :msgpack, :http1, :http2, :https1, :https2] do
+      @tag protocol: protocol
+      test "#{protocol}: each input goes where its row says", ctx do
+        result =
+          greet(ctx.tenant, %{
+            "route" => "tag",
+            "inputs" => [
+              %{"name" => "name", "value" => "Ada"},
+              %{"name" => "who", "value" => "${var.who}", "as" => "header"},
+              %{"name" => "role", "value" => "admin", "as" => "property"}
+            ]
+          })
+
+        assert result.status == :cont, inspect(result.error)
+        assert result.exchange.vars["answer"] == "Ada by Ada as admin"
+      end
+
+      @tag protocol: protocol
+      test "#{protocol}: the answer's headers are the headers output", ctx do
+        result =
+          greet(ctx.tenant, %{
+            "route" => "tag",
+            "inputs" => [%{"name" => "name", "value" => "Ada"}],
+            "targets" => [
+              %{"output" => "headers", "key" => "Tagged-By", "to" => vars("tagged")},
+              %{"output" => "headers", "to" => vars("all")}
+            ]
+          })
+
+        assert result.status == :cont, inspect(result.error)
+        assert result.exchange.vars["tagged"] == "tag"
+        assert %{"tagged-by" => "tag"} = all = result.exchange.vars["all"]
+        refute Enum.any?(Map.keys(all), &String.starts_with?(&1, "camel"))
+      end
+    end
+
+    for protocol <- [:frames, :msgpack, :http1, :http2, :https1, :https2] do
+      @tag protocol: protocol
+      test "#{protocol}: the route's trace, an exception and a failure on purpose", ctx do
+        number = fn text ->
+          greet(ctx.tenant, %{
+            "route" => "number",
+            "inputs" => [%{"name" => "text", "value" => text}]
+          })
+        end
+
+        result = number.("42")
+        assert result.status == :cont, inspect(result.error)
+        assert result.exchange.vars["answer"] == 42
+        assert Enum.map(step_summary(result).trace, & &1["step"]) == ["text", "parse"]
+
+        assert %Result{status: :error, error: error} = result = number.("x")
+        assert error.type == "operation_failed"
+        assert error.message =~ "NumberFormatException at route number, step parse"
+        assert step_summary(result).exception == "java.lang.NumberFormatException"
+        assert Enum.map(step_summary(result).trace, & &1["step"]) == ["text", "parse"]
+
+        assert %Result{status: :error, error: error} =
+                 greet(ctx.tenant, %{
+                   "route" => "find",
+                   "inputs" => [%{"name" => "name", "value" => "Cy"}]
+                 })
+
+        assert {error.type, error.message, error.status, error.on_purpose} ==
+                 {"not_found", "no one called Cy", 404, true}
+      end
+    end
+
+    @tag protocol: :http2
+    test "with a source, rows default to headers and a property row goes beside them", ctx do
+      result =
+        greet(ctx.tenant, %{
+          "route" => "shout",
+          "source" => %{"in" => "vars", "name" => "who"},
+          "inputs" => [
+            %{"name" => "label", "value" => "x"},
+            %{"name" => "role", "value" => "admin", "as" => "property"}
+          ]
+        })
+
+      assert result.status == :cont, inspect(result.error)
+      assert result.exchange.vars["answer"] == "x: ADA"
+    end
+
+    @tag protocol: :frames
+    test "a source on a host over the port fails the step", ctx do
+      assert %Result{status: :error} =
+               greet(ctx.tenant, %{"source" => %{"in" => "vars", "name" => "who"}})
+    end
+  end
+
+  defp vars(name), do: %{"in" => "vars", "name" => name}
+
+  defp step_summary(%Result{outcomes: outcomes}) do
+    %{summary: summary} = Enum.find(outcomes, &(&1.plugin == "camel"))
+    summary
+  end
+
+  defp ready?(deadline) do
+    cond do
+      match?({:ok, [%{status: :ready}]}, PluginHosts.status(Camel, "camel-protocol")) ->
+        true
+
+      System.monotonic_time(:millisecond) >= deadline ->
+        false
+
+      true ->
+        Process.sleep(25)
+        ready?(deadline)
+    end
+  end
+
+  defp greet(tenant, settings \\ %{}) do
+    step = %{
+      "plugin" => "camel",
+      "id" => "ext",
+      "settings" =>
+        Map.merge(
+          %{
+            "host" => "camel-protocol",
+            "route" => "greet",
+            "inputs" => [%{"name" => "name", "value" => "Ada"}],
+            "targets" => [%{"output" => "body", "to" => %{"in" => "vars", "name" => "answer"}}]
+          },
+          settings
+        )
+    }
+
+    pipeline =
+      Map.merge(
+        %{id: "p", name: "t", tenant_id: tenant.id},
+        Runner.prepare(%{on_receive: [step]}, %{tenant_id: tenant.id})
+      )
+
+    Runner.run_request(pipeline, %{
+      id: Uniq.UUID.uuid7(),
+      method: "GET",
+      url: "http://h/x",
+      path: "/x",
+      headers: %{},
+      pipeline_vars: %{"who" => "Ada"},
+      tenant_id: tenant.id
+    })
+  end
+
+  defp rows(tenant, attempts \\ 150) do
+    {:ok, %{rows: rows}} =
+      TrafficRepo.query(
+        "SELECT url, status_code, upstream_protocol FROM http_exchanges " <>
+          "WHERE tenant_id = $1 AND url LIKE '%/ops/greet'",
+        [Ecto.UUID.dump!(tenant.id)]
+      )
+
+    if rows == [] and attempts > 0 do
+      Process.sleep(20)
+      rows(tenant, attempts - 1)
+    else
+      rows
+    end
+  end
+end

@@ -1,0 +1,17 @@
+# A route that can throw: `number` parses input.text as a whole number,
+# and text that is not one ends the exchange with Java's
+# NumberFormatException. The step fails with the exception's class, at the
+# step that threw (`parse`), with the route's trace.
+- route:
+    id: number
+    description: Parses input.text as a whole number.
+    from:
+      uri: direct:number
+      steps:
+        - setBody:
+            id: text
+            simple: "${body[text]}"
+        - bean:
+            id: parse
+            beanType: java.lang.Integer
+            method: "parseInt(${body})"

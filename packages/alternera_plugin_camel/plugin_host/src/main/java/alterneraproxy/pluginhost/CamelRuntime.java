@@ -1,0 +1,344 @@
+package alterneraproxy.pluginhost;
+
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.locks.ReentrantReadWriteLock;
+import org.apache.camel.CamelContext;
+import org.apache.camel.Exchange;
+import org.apache.camel.Message;
+import org.apache.camel.ProducerTemplate;
+import org.apache.camel.Route;
+import org.apache.camel.RoutesBuilder;
+import org.apache.camel.main.BaseMainSupport;
+import org.apache.camel.main.DefaultRoutesCollector;
+import org.apache.camel.main.Main;
+import org.apache.camel.main.MainListenerSupport;
+import org.apache.camel.model.ModelCamelContext;
+import org.apache.camel.model.RouteDefinition;
+import org.apache.camel.model.RouteDefinitionHelper;
+import org.apache.camel.spi.Resource;
+import org.apache.camel.support.PluginHelper;
+
+/**
+ * Camel as the operation runtime: every route that starts at {@code
+ * direct:<name>} is the operation {@code <name>}, and a call is one
+ * exchange sent to that endpoint: its body, the headers and the exchange
+ * properties the call names ({@link #call}), on either channel.
+ */
+final class CamelRuntime {
+    static final class UnknownOperation extends Exception {
+        UnknownOperation(String op) {
+            super("no route starts at direct:" + op);
+        }
+    }
+
+    /** A call the host refuses before it reaches a route: the proxy's {@code invalid_input}. */
+    static final class BadInput extends Exception {
+        BadInput(String message) {
+            super(message);
+        }
+    }
+
+    private final Main main;
+    private final CamelContext context;
+    private final ProducerTemplate producer;
+    private final List<String> routes;
+    // Calls read, a reload writes: a call waits for a reload rather than
+    // finding its route gone, and a reload waits for the calls in flight.
+    private final ReentrantReadWriteLock lock = new ReentrantReadWriteLock(true);
+    private volatile Map<String, Map<String, Object>> operations = Map.of();
+
+    private CamelRuntime(Main main, List<String> routes) {
+        this.main = main;
+        this.context = main.getCamelContext();
+        this.producer = context.createProducerTemplate();
+        this.routes = List.copyOf(routes);
+        this.operations = catalogue();
+    }
+
+    // Every route that starts at direct:<name>, with the inputs its
+    // expressions read (RouteInputs), from the context as it stands.
+    private Map<String, Map<String, Object>> catalogue() {
+        Map<String, RouteDefinition> definitions = new LinkedHashMap<>();
+        if (context instanceof ModelCamelContext model) {
+            for (RouteDefinition definition : model.getRouteDefinitions()) {
+                definitions.put(definition.getRouteId(), definition);
+            }
+        }
+        Map<String, List<RouteInputs.Input>> inputs = RouteInputs.of(definitions);
+
+        Map<String, Map<String, Object>> ops = new LinkedHashMap<>();
+        for (Route route : context.getRoutes()) {
+            String name = RouteInputs.direct(route.getEndpoint().getEndpointUri());
+            if (name == null) continue;
+            Map<String, Object> op = new LinkedHashMap<>();
+            op.put("name", name);
+            op.put("description", route.getDescription() == null ? "" : route.getDescription());
+            op.put("route", route.getRouteId());
+            // Read from the route's expressions (RouteInputs), so only when
+            // its model is there to read.
+            List<RouteInputs.Input> read = inputs.get(route.getRouteId());
+            if (read != null) {
+                op.put("inputs", read.stream().map(RouteInputs.Input::toMap).toList());
+                op.put("inputs_from", "expressions");
+            }
+            ops.put(name, op);
+        }
+        return ops;
+    }
+
+    /** Why a reload left the routes as they were: the proxy's {@code reload_failed}. */
+    static final class ReloadFailed extends Exception {
+        ReloadFailed(String message, Throwable cause) {
+            super(message, cause);
+        }
+    }
+
+    /**
+     * Reads the route files again (the {@code --routes} patterns) and
+     * replaces every route with what they hold now, then lists the
+     * operations again. The files are parsed before any route goes, so a
+     * file that does not parse leaves the routes as they were; a route that
+     * then fails to start puts the old ones back. Waits for the calls in
+     * flight (up to {@value #RELOAD_WAIT_S} s), and calls that arrive meanwhile
+     * wait for it.
+     */
+    List<Map<String, Object>> reload() throws ReloadFailed {
+        if (routes.isEmpty()) throw new ReloadFailed("the host was started with no route files", null);
+        long started = System.nanoTime();
+        boolean locked;
+        try {
+            locked = lock.writeLock().tryLock(RELOAD_WAIT_S, TimeUnit.SECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new ReloadFailed("interrupted while waiting for the calls in flight", e);
+        }
+        if (!locked) throw new ReloadFailed("calls still in flight after " + RELOAD_WAIT_S + " s", null);
+        try {
+            Collection<RoutesBuilder> builders;
+            try {
+                Collection<Resource> resources = new DefaultRoutesCollector()
+                        .findRouteResourcesFromDirectory(context, null, String.join(",", routes));
+                builders = PluginHelper.getRoutesLoader(context).findRoutesBuilders(resources);
+            } catch (Exception e) {
+                throw new ReloadFailed("the route files did not load, so the routes are as they were: "
+                        + describe(e), e);
+            }
+
+            ModelCamelContext model = (ModelCamelContext) context;
+            List<RouteDefinition> previous = new ArrayList<>(model.getRouteDefinitions());
+            removeAll();
+            try {
+                for (RoutesBuilder builder : builders) context.addRoutes(builder);
+                requireUniqueIds(model);
+            } catch (Exception e) {
+                System.err.println("plugin host: the reloaded routes did not start, putting the old ones back: " + e);
+                removeAll();
+                try {
+                    model.addRouteDefinitions(previous);
+                } catch (Exception again) {
+                    System.err.println("plugin host: the old routes did not start again either: " + again);
+                    operations = catalogue();
+                    throw new ReloadFailed("the reloaded routes did not start (" + describe(e)
+                            + "), and the old ones did not start again (" + describe(again) + ")", again);
+                }
+                operations = catalogue();
+                throw new ReloadFailed("the reloaded routes did not start, so the routes are as they were: "
+                        + describe(e), e);
+            }
+            operations = catalogue();
+            System.err.printf("plugin host: routes reloaded in %d ms, %d operation(s)%n",
+                    (System.nanoTime() - started) / 1_000_000, operations.size());
+            return operations();
+        } finally {
+            lock.writeLock().unlock();
+        }
+    }
+
+    /**
+     * Refuses a step id two routes share, as a boot does. A boot checks
+     * every route against all the others; adding routes to a running context
+     * checks each file's on their own, so without this a reload would serve
+     * routes the next start of the host refuses.
+     */
+    private static void requireUniqueIds(ModelCamelContext model) {
+        List<RouteDefinition> all = model.getRouteDefinitions();
+        for (RouteDefinition definition : all) {
+            String duplicate = RouteDefinitionHelper.validateUniqueIds(definition, all, definition.getNodePrefixId());
+            if (duplicate != null) {
+                throw new IllegalStateException("Duplicate id detected: " + duplicate
+                        + ". Please correct ids to be unique among all your routes.");
+            }
+        }
+    }
+
+    private void removeAll() {
+        for (Route route : new ArrayList<>(context.getRoutes())) {
+            String id = route.getRouteId();
+            try {
+                context.getRouteController().stopRoute(id, RELOAD_WAIT_S, TimeUnit.SECONDS);
+                context.removeRoute(id);
+            } catch (Exception e) {
+                System.err.println("plugin host: could not remove route " + id + ": " + e);
+            }
+        }
+    }
+
+    private static String describe(Throwable e) {
+        Throwable cause = rootCause(e);
+        return cause.getClass().getSimpleName() + ": " + cause.getMessage();
+    }
+
+    /** The patterns the routes were read from: the files a watch follows. */
+    List<String> routes() {
+        return routes;
+    }
+
+    static final int RELOAD_WAIT_S = 30;
+
+    static CamelRuntime start(List<String> routes, String properties) throws Exception {
+        Main main = new Main();
+        if (!routes.isEmpty()) main.configure().withRoutesIncludePattern(String.join(",", routes));
+        if (properties != null) main.setPropertyPlaceholderLocations(properties);
+        // Every exchange keeps the steps it passed: each call's trace
+        // (RouteOutcome), and where a failed one stopped.
+        main.configure().withMessageHistory(true);
+        // Each call blocks a virtual thread, not a platform one.
+        System.setProperty("camel.threads.virtual.enabled", "true");
+
+        CountDownLatch started = new CountDownLatch(1);
+        Throwable[] failure = new Throwable[1];
+        main.addMainListener(new MainListenerSupport() {
+            @Override
+            public void afterStart(BaseMainSupport m) {
+                started.countDown();
+            }
+        });
+        Thread runner = new Thread(() -> {
+            try {
+                main.run();
+            } catch (Throwable e) {
+                failure[0] = e;
+            } finally {
+                started.countDown();
+            }
+        }, "camel-main");
+        runner.setDaemon(true);
+        runner.start();
+
+        if (!started.await(120, TimeUnit.SECONDS)) throw new IllegalStateException("Camel did not start in 120 s");
+        if (failure[0] != null) throw new IllegalStateException("Camel failed to start", failure[0]);
+        return new CamelRuntime(main, routes);
+    }
+
+    List<Map<String, Object>> operations() {
+        return new ArrayList<>(operations.values());
+    }
+
+    /**
+     * One call: an exchange whose body is {@code body}, with {@code headers}
+     * and {@code properties} on it and, when it is not null, {@code
+     * contentType} as its Content-Type, answered with the whole exchange (the
+     * HTTP channel reads the answer's Content-Type header as well as its
+     * body). A failure is on the exchange, not thrown.
+     *
+     * <p>A header or property whose name is Camel's own ({@link
+     * #controlName}) is refused: components read their control headers
+     * before the route's settings ({@code CamelSqlQuery} replaces a camel-sql
+     * route's query, {@code CamelHttpUri} an HTTP producer's address), and
+     * Camel keeps its own state in {@code Camel…} properties, so a call that
+     * set one would run what the installation configured on its own terms.
+     */
+    Exchange call(String op, Object body, String contentType, Map<String, Object> headers,
+            Map<String, Object> properties) throws UnknownOperation, BadInput {
+        refuseControl("header", headers);
+        refuseControl("property", properties);
+        lock.readLock().lock();
+        try {
+            if (!operations.containsKey(op)) throw new UnknownOperation(op);
+            return producer.request("direct:" + op, exchange -> {
+                exchange.getIn().setBody(body);
+                exchange.getIn().getHeaders().putAll(headers);
+                properties.forEach(exchange::setProperty);
+                if (contentType != null) exchange.getIn().setHeader(Exchange.CONTENT_TYPE, contentType);
+            });
+        } finally {
+            lock.readLock().unlock();
+        }
+    }
+
+    /**
+     * The headers on an answered exchange, as the proxy's {@code headers}
+     * output takes them: each name to its value as text (a list of values
+     * joined with {@code ", "}), leaving out a name of Camel's or the host's own ({@link
+     * #controlName}) and a value that is not text, a number, a boolean or a
+     * list of them (a stream, a component's object). The headers a call set
+     * are on the exchange too, unless the route removed them.
+     */
+    static Map<String, String> answerHeaders(Message message) {
+        Map<String, String> headers = new LinkedHashMap<>();
+        message.getHeaders().forEach((name, value) -> {
+            if (controlName(name)) return;
+            String text = text(value);
+            if (text != null) headers.put(name, text);
+        });
+        return headers;
+    }
+
+    private static String text(Object value) {
+        if (value instanceof CharSequence || value instanceof Number || value instanceof Boolean
+                || value instanceof Character || value instanceof Enum<?>) {
+            return value.toString();
+        }
+        if (value instanceof Collection<?> values) {
+            List<String> texts = new ArrayList<>();
+            for (Object item : values) {
+                String text = text(item);
+                if (text == null || item instanceof Collection<?>) return null;
+                texts.add(text);
+            }
+            return String.join(", ", texts);
+        }
+        return null;
+    }
+
+    private static void refuseControl(String what, Map<String, Object> values) throws BadInput {
+        for (String name : values.keySet()) {
+            if (controlName(name)) {
+                System.err.println("plugin host: refused " + what + " " + name + ", a name of Camel's or the host's own");
+                throw new BadInput("the " + what + " " + name
+                        + " is a name of Camel's or the host's own, which a step may not set");
+            }
+        }
+    }
+
+    /**
+     * {@code Camel…} or {@code org.apache.camel.…}, Camel's own, or {@code
+     * Alternera…}, the host's ({@link RouteOutcome}'s error properties), in
+     * any case.
+     */
+    static boolean controlName(String name) {
+        String lower = name.toLowerCase(Locale.ROOT);
+        return lower.startsWith("camel") || lower.startsWith("org.apache.camel.") || lower.startsWith("alternera");
+    }
+
+    void stop() {
+        try {
+            main.stop();
+        } catch (Throwable e) {
+            System.err.println("plugin host: Camel did not stop cleanly: " + e);
+        }
+    }
+
+    static Throwable rootCause(Throwable e) {
+        Throwable cause = e;
+        while (cause.getCause() != null && cause.getCause() != cause) cause = cause.getCause();
+        return cause;
+    }
+}

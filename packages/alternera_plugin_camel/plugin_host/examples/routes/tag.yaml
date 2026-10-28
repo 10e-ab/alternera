@@ -1,0 +1,15 @@
+# An operation that reads all three places a Camel step's inputs go: a
+# field of the body, a header and an exchange property (each input row's
+# `as`), and answers with a header of its own, which the step's `headers`
+# output brings back.
+- route:
+    id: tag
+    description: Answers body name, header who and exchange property role.
+    from:
+      uri: direct:tag
+      steps:
+        - setBody:
+            simple: "${body[name]} by ${header.who} as ${exchangeProperty.role}"
+        - setHeader:
+            name: Tagged-By
+            constant: "tag"

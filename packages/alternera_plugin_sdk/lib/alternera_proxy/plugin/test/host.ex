@@ -243,6 +243,9 @@ defmodule AlterneraProxy.Plugin.Test.Host do
   def saved_body_max_bytes, do: 65_536
 
   @impl true
+  def max_header_size_bytes, do: 8192
+
+  @impl true
   def condition_errors(conditions, _side) do
     conditions
     |> Enum.with_index(1)

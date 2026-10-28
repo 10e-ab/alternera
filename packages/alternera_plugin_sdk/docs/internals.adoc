@@ -224,7 +224,8 @@ editor's draft check settings with `CallAdapter.init/2`.
 * a failure (`AlterneraProxy.Plugin.call_failure/0`): `{:error, type,
   message}`, or `{:error, type, message, %{status: status, outputs:
   values, target: text, on_purpose: true, outbound_us: us, header_vars:
-  map, request: map, response: map, calls: list, retry_after_ms: ms}}`,
+  map, request: map, response: map, calls: list, retry_after_ms: ms,
+  summary: map}}`,
   each key optional: the status (100..599) the error answer takes, the
   step's outputs as the step failed, what in the request the error is
   about (`error.target`, text or nil), that the pipeline's author raised
@@ -233,10 +234,13 @@ editor's draft check settings with `CallAdapter.init/2`.
   (Authorize's token fetch, a Request's call; a whole number, 0 or more),
   the variables the step's header rows name for redaction, the request
   it sent and the response it got (cut, as the error shows them), the
-  calls it made, and the pause a `429` or `503` asked for (a whole
-  number, 0 or more). These are the keys a failure's map holds
-  (`CallAdapter.failure_keys/0`); each joined the list with the first
-  plugin that needed it, the last five with Request.
+  calls it made, the pause a `429` or `503` asked for (a whole
+  number, 0 or more), and more entries of the failed step's own summary
+  (a plugin host step's `trace` and `exception`), which the runner puts
+  there and the error does not carry. These are the keys a failure's map
+  holds (`CallAdapter.failure_keys/0`); each joined the list with the
+  first plugin that needed it, five with Request and `summary` with the
+  plugin hosts.
 
 A write's value is what the location takes (`Location.write/3`), or an
 op on it. A header name is matched without regard to case, a query
@@ -820,7 +824,8 @@ proxy run against the stand-in. Its callbacks are the tenant variables
 (`tenant_var_references?/1`, `resolve_tenant_vars!/4`, `tenant_var_value/4`),
 `${allowed_methods}` (`allowed_methods/1`, `allowed_method_list/1`), the
 limits a step reads (`in_memory_hold_max_bytes/0`, `read_timeout_ms/1`,
-`script_cache_max_entries/1`, `saved_body_max_bytes/0`), `error_map/1`, the
+`script_cache_max_entries/1`, `saved_body_max_bytes/0`,
+`max_header_size_bytes/0`), `error_map/1`, the
 named stores (`store_get/3`, `store_put/5`, `store_update/5`,
 `store_delete/4`, `store_entries/3`, with `store_valid_name?/1`,
 `store_plain?/1`, `store_secret?/2` and a cache container's entries
@@ -1127,7 +1132,11 @@ call was built from, the call's exchange is told which of its parts may
 hold the exchange's stamped secret references
 (`Pipelines.SecretParts.of_call/4`); without it they may be anywhere.
 `Outbound.framing_headers/0` names the headers the forward side writes
-itself, `Outbound.unstamp/1` gives a stamped reference back as the
+itself, `Outbound.max_header_bytes/0` the most bytes one field line of a
+call's request may hold (`Host.max_header_size_bytes/0`, the proxy's
+`Http1Head.max_header_size_bytes/0`, 8 KB by default), which External
+checks the header it builds its inputs into against before it sends,
+`Outbound.unstamp/1` gives a stamped reference back as the
 setting wrote it, and `Outbound.retry_after_ms/2` reads the pause a `429`
 or `503` asks for (seconds or an HTTP date), as the guards do. The call then passes the guards of the
 containers around the step, the context's `guards`

@@ -1,0 +1,290 @@
+package alterneraproxy.pluginhost;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import java.io.IOException;
+import java.io.PrintStream;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.FutureTask;
+import org.apache.camel.Exchange;
+import org.msgpack.jackson.dataformat.MessagePackFactory;
+
+/**
+ * Entry point. Starts Camel with the routes it is given, answers the proxy's
+ * hello with the catalogue of operations (every route that starts at
+ * {@code direct:<name>}), then serves calls until fd 3 reaches end of file.
+ *
+ * <p>Arguments: {@code --routes <pattern>} (a Camel routes include pattern,
+ * such as {@code file:/etc/alternera/routes/*.yaml}; repeatable), {@code
+ * --properties <location>} (a Camel properties location), {@code --max-frame
+ * <bytes>}, {@code --debug-ops} (adds the {@code debug.*} operations the
+ * proxy's tests use to make the host misbehave), {@code --watch} (reload the
+ * routes when their files change, {@link RouteWatch}).
+ *
+ * <p>A {@code reload} frame reads the route files again ({@link
+ * CamelRuntime#reload}); the host answers with a {@code catalogue} frame of
+ * the same id, {@code {"ops":[…]}} or {@code {"error":{"type","message"}}}.
+ * A watched change sends one of id 0.
+ *
+ * <p>{@code ALTERNERA_HOST_PROTOCOL} says how calls arrive: unset or {@code
+ * frames}, JSON on the channel; {@code msgpack}, MessagePack on the channel
+ * (the hello stays JSON); {@code http1}, {@code http2}, {@code https1} or
+ * {@code https2}, on a loopback port as well, see {@link HttpChannel}; the
+ * hello names the port.
+ */
+public final class PluginHost {
+    static final int PROTOCOL = 1;
+    static final ObjectMapper JSON = new ObjectMapper();
+
+    public static void main(String[] args) throws Exception {
+        // Nothing may print to the real stdout's place in the protocol: it is
+        // not the channel (fds 3 and 4 are), but keep it quiet and in one log.
+        PrintStream err = System.err;
+        System.setOut(err);
+
+        List<String> routes = new ArrayList<>();
+        String properties = null;
+        int maxFrame = 16 * 1024 * 1024;
+        boolean debugOps = false;
+        boolean watch = false;
+        for (int i = 0; i < args.length; i++) {
+            switch (args[i]) {
+                case "--routes" -> routes.add(args[++i]);
+                case "--properties" -> properties = args[++i];
+                case "--max-frame" -> maxFrame = Integer.parseInt(args[++i]);
+                case "--debug-ops" -> debugOps = true;
+                case "--watch" -> watch = true;
+                default -> throw new IllegalArgumentException("unknown argument " + args[i]);
+            }
+        }
+
+        Channel channel = new Channel(maxFrame);
+        long started = System.nanoTime();
+        CamelRuntime camel = CamelRuntime.start(routes, properties);
+        err.printf("plugin host: Camel started in %d ms, %d operation(s)%n",
+                (System.nanoTime() - started) / 1_000_000, camel.operations().size());
+
+        PluginHost host = new PluginHost(channel, camel, debugOps);
+        String protocol = System.getenv("ALTERNERA_HOST_PROTOCOL");
+        if (protocol != null && protocol.startsWith("http")) {
+            host.protocol = protocol;
+            host.http = HttpChannel.start(camel, host.debug, host.workers, System.getenv("ALTERNERA_HOST_TOKEN"), maxFrame, protocol);
+            err.printf("plugin host: HTTP channel on 127.0.0.1:%d%n", host.http.port());
+        }
+        if (watch) RouteWatch.start(routes, () -> host.reload(0));
+        host.serve();
+    }
+
+    private final Channel channel;
+    private final CamelRuntime camel;
+    private final DebugOps debug;
+    private final ExecutorService workers = Executors.newVirtualThreadPerTaskExecutor();
+    private final Map<Long, Future<?>> running = new ConcurrentHashMap<>();
+    private HttpChannel http;
+    private String protocol;
+    private final ObjectMapper payloads = "msgpack".equals(System.getenv("ALTERNERA_HOST_PROTOCOL"))
+            ? new ObjectMapper(new MessagePackFactory())
+            : JSON;
+
+    private PluginHost(Channel channel, CamelRuntime camel, boolean debugOps) {
+        this.channel = channel;
+        this.camel = camel;
+        this.debug = debugOps ? new DebugOps(channel) : null;
+    }
+
+    private void serve() {
+        try {
+            Channel.Frame frame;
+            while ((frame = channel.read()) != null) {
+                switch (frame.type()) {
+                    case Channel.HELLO -> channel.write(Channel.HELLO, frame.id(), hello());
+                    case Channel.PING -> channel.write(Channel.PONG, frame.id(), new byte[0]);
+                    case Channel.CALL -> call(frame.id(), frame.payload());
+                    case Channel.CANCEL -> cancel(frame.id());
+                    case Channel.RELOAD -> {
+                        long id = frame.id();
+                        workers.execute(() -> reload(id));
+                    }
+                    default -> System.err.println("plugin host: ignoring frame of type " + frame.type());
+                }
+            }
+            System.err.println("plugin host: the proxy closed the channel, exiting");
+        } catch (IOException e) {
+            System.err.println("plugin host: channel failed, exiting: " + e);
+        }
+        exit(0);
+    }
+
+    /**
+     * Stops Camel and exits, but never lets a stuck shutdown keep the process
+     * alive. System.exit, not halt: the JVM writes a class-data or AOT cache
+     * archive (-XX:+AutoCreateSharedArchive, -XX:AOTCacheOutput) on a normal
+     * exit only, and writing one takes seconds, hence the long watchdog.
+     */
+    private void exit(int status) {
+        Thread watchdog = new Thread(() -> {
+            try {
+                Thread.sleep(30_000);
+            } catch (InterruptedException ignored) {
+            }
+            Runtime.getRuntime().halt(status);
+        });
+        watchdog.setDaemon(true);
+        watchdog.start();
+        if (http != null) http.stop();
+        workers.shutdownNow();
+        camel.stop();
+        System.exit(status);
+    }
+
+    private byte[] hello() throws IOException {
+        ObjectNode reply = JSON.createObjectNode();
+        reply.put("v", PROTOCOL);
+        reply.put("host", "camel");
+        reply.set("ops", JSON.valueToTree(ops()));
+        if (http != null) {
+            Map<String, Object> endpoint = new LinkedHashMap<>();
+            endpoint.put("port", http.port());
+            endpoint.put("protocols", HttpChannel.protocols(protocol));
+            reply.set("http", JSON.valueToTree(endpoint));
+        }
+        return JSON.writeValueAsBytes(reply);
+    }
+
+    private List<Map<String, Object>> ops() {
+        List<Map<String, Object>> ops = new ArrayList<>(camel.operations());
+        if (debug != null) ops.addAll(DebugOps.catalogue());
+        return ops;
+    }
+
+    /**
+     * Reads the routes again and tells the proxy the operations now served,
+     * or why the routes stayed as they were. Off the reader, which keeps
+     * answering pings meanwhile. Reloads run one at a time.
+     */
+    private synchronized void reload(long id) {
+        Map<String, Object> catalogue = new LinkedHashMap<>();
+        try {
+            camel.reload();
+            catalogue.put("ops", ops());
+        } catch (CamelRuntime.ReloadFailed e) {
+            System.err.println("plugin host: reload failed: " + e.getMessage());
+            catalogue.put("error", Map.of("type", "reload_failed", "message", e.getMessage()));
+        } catch (Throwable e) {
+            System.err.println("plugin host: reload failed: " + e);
+            catalogue.put("error", Map.of("type", "reload_failed", "message", String.valueOf(e.getMessage())));
+        }
+        try {
+            channel.write(Channel.CATALOGUE, id, JSON.writeValueAsBytes(catalogue));
+        } catch (IOException e) {
+            System.err.println("plugin host: could not write the catalogue after a reload: " + e);
+        }
+    }
+
+    private void call(long id, byte[] payload) {
+        // Registered before it runs, so the reply below always finds it,
+        // unless a cancel removed it first.
+        FutureTask<Void> task = new FutureTask<>(() -> {
+            byte[] reply;
+            try {
+                JsonNode request = payloads.readTree(payload);
+                String op = request.path("op").asText();
+                Object input = payloads.treeToValue(request.path("input"), Object.class);
+                if (op.startsWith("debug.") && debug != null) {
+                    reply = ok(debug.run(op, input), Map.of(), RouteOutcome.Trace.NONE);
+                } else {
+                    // The input is the body; a Camel step's header and
+                    // property rows come beside it.
+                    Exchange exchange = camel.call(op, input, null,
+                            object(request, "headers"), object(request, "properties"));
+                    RouteOutcome.Trace trace = RouteOutcome.trace(exchange);
+                    RouteOutcome.Failure failure = RouteOutcome.failure(exchange, trace);
+                    reply = failure != null
+                            ? error(failure, trace)
+                            : ok(exchange.getMessage().getBody(),
+                                    CamelRuntime.answerHeaders(exchange.getMessage()), trace);
+                }
+            } catch (CamelRuntime.UnknownOperation e) {
+                reply = error("unknown_op", e.getMessage());
+            } catch (CamelRuntime.BadInput e) {
+                reply = error("invalid_input", e.getMessage());
+            } catch (InterruptedException e) {
+                return; // cancelled: the proxy has stopped waiting
+            } catch (Throwable e) {
+                Throwable cause = CamelRuntime.rootCause(e);
+                reply = error(cause.getClass().getSimpleName(), String.valueOf(cause.getMessage()));
+            }
+            if (running.remove(id) != null) {
+                try {
+                    channel.write(Channel.REPLY, id, reply);
+                } catch (IOException e) {
+                    System.err.println("plugin host: could not write reply " + id + ": " + e);
+                }
+            }
+        }, null);
+        running.put(id, task);
+        workers.execute(task);
+    }
+
+    /** A call frame's {@code headers} or {@code properties}: an object, or none. */
+    @SuppressWarnings("unchecked")
+    private Map<String, Object> object(JsonNode request, String key) throws Exception {
+        JsonNode node = request.path(key);
+        if (node.isMissingNode() || node.isNull()) return Map.of();
+        if (!node.isObject()) throw new CamelRuntime.BadInput(key + " is not an object");
+        return payloads.treeToValue(node, Map.class);
+    }
+
+    private void cancel(long id) {
+        Future<?> future = running.remove(id);
+        if (future != null) future.cancel(true);
+    }
+
+    private byte[] ok(Object body, Map<String, String> headers, RouteOutcome.Trace trace) throws IOException {
+        Map<String, Object> reply = new LinkedHashMap<>();
+        reply.put("ok", true);
+        // A HashMap, not Map.of: a route that found nothing answers null.
+        Map<String, Object> values = new HashMap<>();
+        values.put("body", body);
+        // The answer's headers, which a Camel step offers as its keyed
+        // headers output.
+        if (!headers.isEmpty()) values.put("headers", headers);
+        // The route's steps: no output, the step's summary.
+        trace.putInto(values);
+        reply.put("values", values);
+        return payloads.writeValueAsBytes(reply);
+    }
+
+    private byte[] error(String type, String message) {
+        return error(Map.of("type", type, "message", message));
+    }
+
+    /** A route's failure, with the steps that led to it. */
+    private byte[] error(RouteOutcome.Failure failure, RouteOutcome.Trace trace) {
+        Map<String, Object> error = failure.toMap();
+        trace.putInto(error);
+        return error(error);
+    }
+
+    private byte[] error(Map<String, Object> error) {
+        Map<String, Object> reply = new LinkedHashMap<>();
+        reply.put("ok", false);
+        reply.put("error", error);
+        try {
+            return payloads.writeValueAsBytes(reply);
+        } catch (IOException e) {
+            return "{\"ok\":false,\"error\":{\"type\":\"encode_failed\",\"message\":\"\"}}"
+                    .getBytes(StandardCharsets.UTF_8);
+        }
+    }
+}

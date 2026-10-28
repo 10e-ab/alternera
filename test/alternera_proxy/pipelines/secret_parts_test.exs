@@ -190,6 +190,9 @@ defmodule AlterneraProxy.Pipelines.SecretPartsTest do
       "assert_caller" => %{"audience" => "{{secret.TOKEN}}"},
       "call" => %{},
       "for_each" => %{},
+      # Their input templates take plain variables only.
+      "camel" => %{},
+      "command" => %{},
       "return" => %{"value" => "{{secret.TOKEN}}"},
       # Refuses a secret in its templates (`Plugins.Store`).
       "store" => %{

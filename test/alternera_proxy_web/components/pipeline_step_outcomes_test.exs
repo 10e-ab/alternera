@@ -782,6 +782,42 @@ defmodule AlterneraProxyWeb.Components.PipelineStepOutcomesTest do
       assert text(doc, "#steps-1-summary [data-summary='attempts']") =~ "attempts: 2"
     end
 
+    test "a plugin host step's trace is one line per step, the failed one's exception beside it" do
+      doc =
+        render_steps([
+          %{
+            plugin: "camel",
+            outcome: :failed,
+            summary: %{
+              "exception" => "java.lang.NumberFormatException",
+              "trace" => [
+                %{"route" => "number", "step" => "text", "label" => "setBody[simple]", "ms" => 2},
+                %{
+                  "route" => "number",
+                  "step" => "parse",
+                  "label" => "bean[java.lang.Integer]",
+                  "ms" => 0
+                }
+              ]
+            }
+          }
+        ])
+
+      [_trace] =
+        doc |> LazyHTML.query("#steps-1-summary [data-summary='trace'] ol") |> Enum.to_list()
+
+      first = text(doc, "#steps-1-summary [data-summary='trace'] li:nth-child(1)")
+      assert first =~ "number ›"
+      assert first =~ "text"
+      assert first =~ "setBody[simple]"
+      assert first =~ "2 ms"
+      assert text(doc, "#steps-1-summary [data-summary='trace'] li:nth-child(2)") =~ "parse"
+      refute text(doc, "#steps-1-summary [data-summary='trace']") =~ "{"
+
+      assert text(doc, "#steps-1-summary [data-summary='exception']") =~
+               "java.lang.NumberFormatException"
+    end
+
     test "a map summary value is JSON, a long one folded into the viewer" do
       doc =
         render_steps([

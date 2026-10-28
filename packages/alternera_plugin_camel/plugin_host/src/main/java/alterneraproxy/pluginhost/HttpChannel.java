@@ -1,0 +1,394 @@
+package alterneraproxy.pluginhost;
+
+import com.fasterxml.jackson.core.json.JsonWriteFeature;
+import com.fasterxml.jackson.databind.ObjectWriter;
+import io.vertx.core.Context;
+import io.vertx.core.Vertx;
+import io.vertx.core.VertxOptions;
+import io.vertx.core.buffer.Buffer;
+import io.vertx.core.http.HttpMethod;
+import io.vertx.core.http.Http2Settings;
+import io.vertx.core.http.HttpServer;
+import io.vertx.core.http.HttpServerOptions;
+import io.vertx.core.http.HttpServerRequest;
+import io.vertx.core.http.HttpServerResponse;
+import io.vertx.core.http.HttpVersion;
+import io.vertx.core.net.PemKeyCertOptions;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.FutureTask;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import org.apache.camel.Exchange;
+
+/**
+ * The call channel over HTTP: {@code POST /ops/<name>} on a loopback port
+ * the host picks, HTTP/1.1 and h2c (prior knowledge) on the same port. The
+ * frame channel on fds 3 and 4 stays the lifecycle: the hello announces this
+ * port, and end of file there still ends the process.
+ *
+ * <p>A request carries {@code Alternera-Host-Token: <token>}, the token the
+ * proxy handed this process in {@code ALTERNERA_HOST_TOKEN}; anything else on the
+ * machine that finds the port gets a 401. A JSON body (or none) is the
+ * operation's input, parsed as it is on the frame channel; any other body
+ * reaches the route as bytes, with its {@code Content-Type} header. A call
+ * whose body is not its inputs (a step with a source) carries them in
+ * {@code Alternera-Inputs}, a JSON object whose names become headers of
+ * the exchange, and the body is the route's body (parsed when it is JSON).
+ * A Camel step's header and property rows come in {@code
+ * Alternera-Headers} and {@code Alternera-Properties}, JSON objects,
+ * with or without a source; a name of Camel's own is refused in either
+ * ({@link CamelRuntime#call}). The
+ * answer's status says the outcome: 200 (or 204 for no body) with the
+ * route's body and content type, else a JSON {@code {"error":{"type",
+ * "message"}}}.
+ */
+final class HttpChannel {
+    /** What each {@code ALTERNERA_HOST_PROTOCOL} that serves HTTP accepts. */
+    static List<String> protocols(String protocol) {
+        return switch (protocol) {
+            case "http1", "https1" -> List.of("h1");
+            case "http2" -> List.of("h1", "h2c");
+            case "https2" -> List.of("h2");
+            default -> throw new IllegalArgumentException("not an HTTP protocol: " + protocol);
+        };
+    }
+
+    private static final int MAX_HEAD_BYTES = 64 * 1024;
+    /** The most bytes of answer headers sent, as JSON: under the proxy's default field line. */
+    static final int MAX_ANSWER_HEADERS = 8_000;
+    private static final ObjectWriter ASCII_JSON =
+            PluginHost.JSON.writer().with(JsonWriteFeature.ESCAPE_NON_ASCII);
+
+    private final Vertx vertx;
+    private final HttpServer server;
+    private final CamelRuntime camel;
+    private final DebugOps debug;
+    private final ExecutorService workers;
+    private final byte[] token;
+    private final int maxBody;
+
+    private HttpChannel(Vertx vertx, HttpServer server, CamelRuntime camel, DebugOps debug,
+            ExecutorService workers, String token, int maxBody) {
+        this.vertx = vertx;
+        this.server = server;
+        this.camel = camel;
+        this.debug = debug;
+        this.workers = workers;
+        this.token = token.getBytes(StandardCharsets.UTF_8);
+        this.maxBody = maxBody;
+    }
+
+    static HttpChannel start(CamelRuntime camel, DebugOps debug, ExecutorService workers, String token,
+            int maxBody, String protocol) throws Exception {
+        if (token == null || token.isEmpty()) throw new IllegalStateException("ALTERNERA_HOST_TOKEN is not set");
+        // One event loop: it only parses and writes; the calls run on
+        // virtual threads.
+        Vertx vertx = Vertx.vertx(new VertxOptions().setEventLoopPoolSize(1));
+        HttpServerOptions options = new HttpServerOptions()
+                .setHost("127.0.0.1")
+                .setPort(0)
+                // Alternera-Inputs may fill the field the proxy allows.
+                .setMaxHeaderSize(MAX_HEAD_BYTES)
+                .setInitialSettings(new Http2Settings().setMaxHeaderListSize(MAX_HEAD_BYTES))
+                .setHttp2ClearTextEnabled(protocol.equals("http2"));
+        if (protocol.startsWith("https")) {
+            // The proxy minted this certificate for this start, and pins it.
+            options.setSsl(true)
+                    .setKeyCertOptions(new PemKeyCertOptions()
+                            .setCertValue(Buffer.buffer(System.getenv("ALTERNERA_HOST_CERT")))
+                            .setKeyValue(Buffer.buffer(System.getenv("ALTERNERA_HOST_KEY"))))
+                    .setUseAlpn(true)
+                    .setAlpnVersions(List.of(protocol.equals("https2") ? HttpVersion.HTTP_2 : HttpVersion.HTTP_1_1));
+        }
+        HttpServer server = vertx.createHttpServer(options);
+        HttpChannel channel = new HttpChannel(vertx, server, camel, debug, workers, token, maxBody);
+        server.requestHandler(channel::handle);
+        server.listen().toCompletionStage().toCompletableFuture().get(30, TimeUnit.SECONDS);
+        return channel;
+    }
+
+    int port() {
+        return server.actualPort();
+    }
+
+    void stop() {
+        try {
+            vertx.close().toCompletionStage().toCompletableFuture().get(5, TimeUnit.SECONDS);
+        } catch (Throwable e) {
+            System.err.println("plugin host: the HTTP channel did not stop cleanly: " + e);
+        }
+    }
+
+    private void handle(HttpServerRequest request) {
+        HttpServerResponse response = request.response();
+        String path = request.path();
+
+        if (!authorized(request.getHeader("Alternera-Host-Token"))) {
+            error(response, 401, "unauthorized", "missing or wrong token");
+            return;
+        }
+        if (!path.startsWith("/ops/")) {
+            error(response, 404, "not_found", "calls are POST /ops/<operation>");
+            return;
+        }
+        if (request.method() != HttpMethod.POST) {
+            error(response, 405, "method_not_allowed", "calls are POST /ops/<operation>");
+            return;
+        }
+
+        String op = path.substring("/ops/".length());
+        String contentType = request.getHeader("Content-Type");
+        String inputs = request.getHeader("Alternera-Inputs");
+        String headers = request.getHeader("Alternera-Headers");
+        String properties = request.getHeader("Alternera-Properties");
+        long deadlineMs = parseLong(request.getHeader("Alternera-Deadline-Ms"), 30_000);
+        Context context = Vertx.currentContext();
+        Buffer body = Buffer.buffer();
+        AtomicBoolean refused = new AtomicBoolean(false);
+
+        request.handler(chunk -> {
+            if (refused.get()) return;
+            if (body.length() + chunk.length() > maxBody) {
+                refused.set(true);
+                error(response, 413, "too_large", "the body is over " + maxBody + " bytes");
+            } else {
+                body.appendBuffer(chunk);
+            }
+        });
+        request.endHandler(ignored -> {
+            if (!refused.get()) run(context, response, new Call(op, contentType, inputs, headers, properties, body.getBytes()), deadlineMs);
+        });
+    }
+
+    /**
+     * What a request asks for: the operation, its body and content type, and
+     * the inputs, headers and properties headers.
+     */
+    private record Call(String op, String contentType, String inputs, String headers, String properties,
+            byte[] body) {}
+
+    private void run(Context context, HttpServerResponse response, Call call, long deadlineMs) {
+        FutureTask<Void> task = new FutureTask<>(() -> {
+            Answer answer;
+            try {
+                answer = call(call);
+            } catch (CamelRuntime.UnknownOperation e) {
+                answer = Answer.error(404, "unknown_op", e.getMessage());
+            } catch (CamelRuntime.BadInput e) {
+                answer = Answer.error(400, "invalid_input", e.getMessage());
+            } catch (InterruptedException e) {
+                return; // cancelled: the proxy has stopped waiting
+            } catch (Throwable e) {
+                Throwable cause = CamelRuntime.rootCause(e);
+                answer = Answer.error(500, cause.getClass().getSimpleName(), String.valueOf(cause.getMessage()));
+            }
+            Answer done = answer;
+            context.runOnContext(ignored -> write(response, done));
+        }, null);
+
+        // The proxy gave up (a closed HTTP/1.1 connection, an h2 RST_STREAM):
+        // stop the call. Past its deadline: stop it and say so.
+        response.closeHandler(ignored -> task.cancel(true));
+        long timer = vertx.setTimer(Math.max(deadlineMs, 1), ignored -> {
+            if (task.cancel(true)) write(response, Answer.error(504, "timeout", "no answer in " + deadlineMs + " ms"));
+        });
+        response.endHandler(ignored -> vertx.cancelTimer(timer));
+        workers.execute(task);
+    }
+
+    private Answer call(Call call) throws Exception {
+        String op = call.op();
+        String contentType = call.contentType();
+        byte[] body = call.body();
+        boolean json = contentType == null || contentType.toLowerCase().contains("json");
+        Map<String, Object> headers = new LinkedHashMap<>(object("Alternera-Inputs", call.inputs()));
+        headers.putAll(object("Alternera-Headers", call.headers()));
+        Map<String, Object> properties = object("Alternera-Properties", call.properties());
+        Object input;
+        if (!json) {
+            input = body;
+        } else if (body.length == 0) {
+            input = call.inputs() == null ? Map.of() : null;
+        } else {
+            try {
+                input = PluginHost.JSON.readValue(body, Object.class);
+            } catch (Exception e) {
+                throw new CamelRuntime.BadInput("the body is not JSON: " + e.getMessage());
+            }
+        }
+
+        if (op.equals("debug.body") && debug != null) {
+            // The body back as it came, with its content type.
+            return new Answer(200, contentType, body, Map.of());
+        }
+        if (op.startsWith("debug.") && debug != null) {
+            return Answer.of(debug.run(op, call.inputs() == null ? input : headers), null);
+        }
+
+        // A parsed JSON input carries no content type: a route answering
+        // text would otherwise be labelled with its input's application/json.
+        Exchange exchange = camel.call(op, input, json ? null : contentType, headers, properties);
+        RouteOutcome.Trace trace = RouteOutcome.trace(exchange);
+        RouteOutcome.Failure failure = RouteOutcome.failure(exchange, trace);
+        if (failure != null) {
+            Map<String, Object> error = failure.toMap();
+            trace.putInto(error);
+            return Answer.error(500, error);
+        }
+        return Answer.of(exchange.getMessage().getBody(), exchange.getMessage().getHeader(Exchange.CONTENT_TYPE, String.class))
+                .with(CamelRuntime.answerHeaders(exchange.getMessage()))
+                .traced(trace);
+    }
+
+    /** One of the call's JSON-object headers, or none. */
+    @SuppressWarnings("unchecked")
+    private static Map<String, Object> object(String name, String header) throws CamelRuntime.BadInput {
+        if (header == null) return Map.of();
+        Object value;
+        try {
+            value = PluginHost.JSON.readValue(header, Object.class);
+        } catch (Exception e) {
+            throw new CamelRuntime.BadInput(name + " is not JSON: " + e.getMessage());
+        }
+        if (value instanceof Map<?, ?> map) return (Map<String, Object>) map;
+        throw new CamelRuntime.BadInput(name + " is not a JSON object");
+    }
+
+    private boolean authorized(String header) {
+        return header != null && MessageDigest.isEqual(token, header.getBytes(StandardCharsets.UTF_8));
+    }
+
+    private static void write(HttpServerResponse response, Answer answer) {
+        if (response.ended() || response.closed()) return;
+        response.setStatusCode(answer.status);
+        if (answer.contentType != null) response.putHeader("Content-Type", answer.contentType);
+        answerHeaders(response, answer.headers);
+        trace(response, answer.trace);
+        if (answer.body == null) {
+            response.end();
+        } else {
+            response.end(Buffer.buffer(answer.body));
+        }
+    }
+
+    /**
+     * The route's answer headers as one JSON object in {@code
+     * Alternera-Answer-Headers}, every character past ASCII escaped so the
+     * field stays valid. A field line the proxy reads is bounded (8192 bytes
+     * by default), so an object past {@link #MAX_ANSWER_HEADERS} bytes is
+     * left out, logged, and its size named in {@code
+     * Alternera-Answer-Headers-Omitted}: the call still answers.
+     */
+    private static void answerHeaders(HttpServerResponse response, Map<String, String> headers) {
+        if (headers.isEmpty()) return;
+        String json;
+        try {
+            json = ASCII_JSON.writeValueAsString(headers);
+        } catch (Exception e) {
+            System.err.println("plugin host: the answer's headers are not JSON: " + e);
+            return;
+        }
+        if (json.length() <= MAX_ANSWER_HEADERS) {
+            response.putHeader("Alternera-Answer-Headers", json);
+        } else {
+            System.err.println("plugin host: left out the answer's headers, " + json.length()
+                    + " bytes as JSON, past " + MAX_ANSWER_HEADERS);
+            response.putHeader("Alternera-Answer-Headers-Omitted", Integer.toString(json.length()));
+        }
+    }
+
+    /**
+     * An answered call's trace ({@link RouteOutcome}) as one JSON object in
+     * {@code Alternera-Trace}, {@code {"trace": [...], "trace_omitted": n}},
+     * ASCII as the answer's headers are. Past {@link #MAX_ANSWER_HEADERS}
+     * bytes the oldest steps go first, counted in {@code trace_omitted}; a
+     * failed call carries its trace in the error body instead.
+     */
+    private static void trace(HttpServerResponse response, RouteOutcome.Trace trace) {
+        RouteOutcome.Trace kept = trace;
+        while (!kept.isEmpty()) {
+            Map<String, Object> object = new LinkedHashMap<>();
+            kept.putInto(object);
+            String json;
+            try {
+                json = ASCII_JSON.writeValueAsString(object);
+            } catch (Exception e) {
+                System.err.println("plugin host: the trace is not JSON: " + e);
+                return;
+            }
+            if (json.length() <= MAX_ANSWER_HEADERS) {
+                response.putHeader("Alternera-Trace", json);
+                return;
+            }
+            kept = kept.last(kept.steps().size() / 2);
+        }
+    }
+
+    private static void error(HttpServerResponse response, int status, String type, String message) {
+        write(response, Answer.error(status, type, message));
+    }
+
+    private static long parseLong(String text, long fallback) {
+        try {
+            return text == null ? fallback : Long.parseLong(text.trim());
+        } catch (NumberFormatException e) {
+            return fallback;
+        }
+    }
+
+    /** A status, a content type, the body's bytes and the route's answer headers. */
+    private record Answer(int status, String contentType, byte[] body, Map<String, String> headers,
+            RouteOutcome.Trace trace) {
+        Answer(int status, String contentType, byte[] body, Map<String, String> headers) {
+            this(status, contentType, body, headers, RouteOutcome.Trace.NONE);
+        }
+
+        static Answer of(Object body, String contentType) throws Exception {
+            if (body == null) return new Answer(204, null, null, Map.of());
+            if (body instanceof byte[] bytes) return new Answer(200, or(contentType, "application/octet-stream"), bytes, Map.of());
+            if (body instanceof InputStream stream) {
+                try (stream) {
+                    return new Answer(200, or(contentType, "application/octet-stream"), stream.readAllBytes(), Map.of());
+                }
+            }
+            if (body instanceof String text) {
+                return new Answer(200, or(contentType, "text/plain; charset=utf-8"), text.getBytes(StandardCharsets.UTF_8), Map.of());
+            }
+            return new Answer(200, or(contentType, "application/json"), PluginHost.JSON.writeValueAsBytes(body), Map.of());
+        }
+
+        Answer with(Map<String, String> answerHeaders) {
+            return new Answer(status, contentType, body, answerHeaders, trace);
+        }
+
+        Answer traced(RouteOutcome.Trace routeTrace) {
+            return new Answer(status, contentType, body, headers, routeTrace);
+        }
+
+        static Answer error(int status, String type, String message) {
+            Map<String, Object> error = new LinkedHashMap<>();
+            error.put("type", type);
+            error.put("message", message);
+            return error(status, error);
+        }
+
+        /** A JSON {@code {"error": …}} answer, the error's trace in it. */
+        static Answer error(int status, Map<String, Object> error) {
+            try {
+                return new Answer(status, "application/json", PluginHost.JSON.writeValueAsBytes(Map.of("error", error)), Map.of());
+            } catch (Exception e) {
+                return new Answer(status, null, null, Map.of());
+            }
+        }
+
+        private static String or(String value, String fallback) {
+            return value == null || value.isEmpty() ? fallback : value;
+        }
+    }
+}

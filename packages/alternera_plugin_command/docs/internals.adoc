@@ -1,0 +1,24 @@
+[[command-plugin]]
+=== Command
+
+`Plugins.Command` (`command`, experimental, no feature) calls an operation
+of a command plugin host: a program in any language that speaks the
+protocol. It is a kind of plugin host (<<plugin-hosts>>): its hosts are
+`:alternera_plugin_command, :hosts`, its suffix `.command.internal`, and a
+host's command is its entry's `executable` and `args` as given, with `cd`,
+`env` and `log_path` (default `logs/plugin-host-command-<name>.log`).
+
+The step names the operation in `operation`, one of the names the host's
+hello lists. A host may declare each operation's inputs in its catalogue
+entry (`inputs`, each a `name` and optionally `required` and a
+`description`), which the editor lists and adds as rows
+(<<plugin-hosts>>); a Command step sends every input as a field of the
+input object, so an input declared as a header or property is not
+listed. The protocol a host speaks is the runtime's: frames on file
+descriptors 3 and 4 in JSON or MessagePack, a hello with the catalogue,
+pings, cancellation by id, and for HTTP or HTTPS a loopback channel
+announced in the hello. A command host whose entry allows a reload
+(`reload: true`) is reloaded by a rolling restart
+(<<plugin-hosts-reload>>), so a program need not know the `reload`
+frame. The proxy's `test/alternera_proxy/plugins/command_run_test.exs`
+runs the Camel host's JVM as a command host over MessagePack.

@@ -44,6 +44,7 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionComponents do
   alias AlterneraProxy.Proxy.Streaming.BodyRewrite.Unheld
   alias AlterneraProxyWeb.Components.BeforeAfterComponents
   alias AlterneraProxyWeb.Components.CacheOutcome
+  alias AlterneraProxyWeb.Components.CallResponse
   alias AlterneraProxyWeb.Components.ExchangeChanges
   alias AlterneraProxyWeb.Components.HttpExchangeComponents
   alias AlterneraProxyWeb.Components.RecordedCallerFields
@@ -86,6 +87,11 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionComponents do
     default: %{},
     doc:
       "Per expanded execution id, what the pipelines changed on its exchange (`ExchangeChanges.t()`). Read when the row expands; a row without an entry shows its steps and details alone."
+
+  attr :viewer, :any,
+    default: nil,
+    doc:
+      "the signed-in user: with one, each call a step made gets a toggle that reads its response from the call's exchange as that user (`CallResponse`); none without"
 
   attr :expanded_rows, :any,
     default: nil,
@@ -471,6 +477,7 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionComponents do
             changes={Map.get(@changes, to_string(execution.id))}
             timezone={@timezone}
             return_to={@return_to}
+            viewer={@viewer}
           />
         </:expanded>
       </.alternera_expandable_table>
@@ -546,6 +553,11 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionComponents do
     default: false,
     doc: "One column (the modal's), instead of two from `lg`"
 
+  attr :viewer, :any,
+    default: nil,
+    doc:
+      "the signed-in user: with one, each call a step made gets a toggle that reads its response from the call's exchange as that user (`CallResponse`); none without"
+
   attr :show_steps, :boolean,
     default: true,
     doc:
@@ -563,6 +575,7 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionComponents do
           :if={not @url_transformation and @show_steps}
           execution={@execution}
           return_to={@return_to}
+          viewer={@viewer}
         />
 
         <%!-- Left Column: URL Transformation --%>
@@ -609,6 +622,7 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionComponents do
                 vars_scope={Map.get(@execution, :tenant_id)}
                 settings_tenant_id={Map.get(@execution, :tenant_id)}
                 call_links={call_links(@execution, @return_to)}
+                call_responses={call_responses(@viewer, @execution)}
               />
               <div :if={execution_body(@execution)} class="pt-2">
                 <.body_transformation
@@ -846,6 +860,11 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionComponents do
   attr :execution, :map, required: true
   attr :return_to, :string, default: nil
 
+  attr :viewer, :any,
+    default: nil,
+    doc:
+      "the signed-in user: with one, each call a step made gets a toggle that reads its response from the call's exchange as that user (`CallResponse`); none without"
+
   def steps_section(assigns) do
     assigns = assign(assigns, :steps, steps_with_body_outcomes(assigns.execution))
 
@@ -865,6 +884,7 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionComponents do
           vars_scope={Map.get(@execution, :tenant_id)}
           settings_tenant_id={Map.get(@execution, :tenant_id)}
           call_links={call_links(@execution, @return_to)}
+          call_responses={call_responses(@viewer, @execution)}
         />
         <div :if={execution_body(@execution)} class="pt-2">
           <.body_transformation
@@ -1008,6 +1028,11 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionComponents do
   attr :timezone, :string, default: "UTC"
   attr :return_to, :string, default: nil
 
+  attr :viewer, :any,
+    default: nil,
+    doc:
+      "the signed-in user: with one, each call a step made gets a toggle that reads its response from the call's exchange as that user (`CallResponse`); none without"
+
   def pipeline_execution_row_details(assigns) do
     ~H"""
     <div id={"pipeline-execution-row-#{@execution.id}"}>
@@ -1021,6 +1046,7 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionComponents do
             url_transformation={false}
             show_steps={false}
             stacked
+            viewer={@viewer}
           />
         </div>
         <div class="min-w-0 space-y-6">
@@ -1028,7 +1054,7 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionComponents do
             :if={PipelineExecution.consumed(@execution)}
             execution={@execution}
           />
-          <.steps_section execution={@execution} return_to={@return_to} />
+          <.steps_section execution={@execution} return_to={@return_to} viewer={@viewer} />
           <ExchangeChanges.changes
             :if={@changes}
             id={"pipeline-changes-#{@execution.id}"}
@@ -1210,6 +1236,11 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionComponents do
     copy buttons and the `JS` toggles that address them.
     """
 
+  attr :viewer, :any,
+    default: nil,
+    doc:
+      "the signed-in user: with one, each call a step made gets a toggle that reads its response from the call's exchange as that user (`CallResponse`); none without"
+
   def pipeline_executions_modal_body(assigns) do
     first = List.first(assigns.executions)
 
@@ -1243,6 +1274,7 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionComponents do
             answered_id={@answered_id}
             return_to={@return_to}
             id_prefix={@id_prefix}
+            viewer={@viewer}
           />
         </div>
         <div class="min-w-0">
@@ -1384,6 +1416,7 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionComponents do
   attr :answered_id, :string, default: nil
   attr :return_to, :string, default: nil
   attr :id_prefix, :string, default: ""
+  attr :viewer, :any, default: nil
 
   defp cascade_card(assigns) do
     [execution | inner] = assigns.executions
@@ -1525,6 +1558,7 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionComponents do
           execution={@execution}
           return_to={@return_to}
           id_prefix={@id_prefix}
+          viewer={@viewer}
           group={group}
           open={@unfold? or group_failed?(group)}
         />
@@ -1540,6 +1574,7 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionComponents do
           answered_id={@answered_id}
           return_to={@return_to}
           id_prefix={@id_prefix}
+          viewer={@viewer}
         />
       </div>
 
@@ -1549,6 +1584,7 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionComponents do
           execution={@execution}
           return_to={@return_to}
           id_prefix={@id_prefix}
+          viewer={@viewer}
           group={group}
           open={@unfold? or group_failed?(group) or group.key == "on_error"}
         />
@@ -1603,6 +1639,7 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionComponents do
   attr :group, :map, required: true
   attr :open, :boolean, default: false
   attr :id_prefix, :string, default: ""
+  attr :viewer, :any, default: nil
 
   defp card_step_group(assigns) do
     dom =
@@ -1633,6 +1670,7 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionComponents do
           vars_scope={Map.get(@execution, :tenant_id)}
           settings_tenant_id={Map.get(@execution, :tenant_id)}
           call_links={call_links(@execution, @return_to)}
+          call_responses={call_responses(@viewer, @execution)}
         />
       </div>
     </details>
@@ -2122,6 +2160,11 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionComponents do
     doc:
       "`call_links/2` of the execution the steps belong to: a Call step's row links to the editor of the pipeline it called while that still exists; no links without it (the editor's preview)"
 
+  attr :call_responses, :map,
+    default: nil,
+    doc:
+      "`%{actor, tenant_id}`, who is viewing and the tenant the steps ran in (`call_responses/2`): each call of a step's `calls` with an exchange gets a toggle that reads the call's response from that exchange as the viewer (`CallResponse`). Nil, the default, lists the calls without it (a host that cannot say who is viewing)"
+
   attr :controls_for, :any,
     default: nil,
     doc:
@@ -2355,6 +2398,7 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionComponents do
             proxy_user_names={@proxy_user_names}
             settings_tenant_id={@settings_tenant_id}
             call_links={@call_links}
+            call_responses={@call_responses}
             called_states={@called_states or @step_state != []}
           />
         </div>
@@ -2395,7 +2439,8 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionComponents do
             {render_step_summary(
               "#{@id}-#{row.position}-summary-#{index}",
               to_string(key),
-              value
+              value,
+              @call_responses
             )}
           </div>
         </div>
@@ -3835,19 +3880,52 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionComponents do
     """
   end
 
+  # A plugin host step's trace (`PluginHosts.Step`): the steps of the
+  # operation the call passed through, one line each, its route, its step
+  # id, its label and its time; on a failed step the last is where it
+  # failed.
+  defp render_step_summary(id, "trace", steps) when is_list(steps) and steps != [] do
+    if Enum.all?(steps, &is_map/1) do
+      assigns = %{id: id, steps: Enum.with_index(steps)}
+
+      ~H"""
+      <span class="text-xs font-semibold text-gray-600 dark:text-gray-300 uppercase">trace</span>
+      <ol id={@id} class="ml-4 text-xs font-mono text-gray-700 dark:text-gray-300 space-y-0.5">
+        <li :for={{step, index} <- @steps} id={"#{@id}-#{index}"} class="break-all">
+          <span class="text-gray-500 dark:text-gray-400">{trace_text(step, "route")} ›</span>
+          {trace_text(step, "step")}
+          <span :if={trace_text(step, "label") != ""} class="text-gray-500 dark:text-gray-400">
+            {trace_text(step, "label")}
+          </span>
+          <span :if={is_integer(trace_value(step, "ms"))} class="text-gray-500 dark:text-gray-400">
+            · {trace_value(step, "ms")} ms
+          </span>
+        </li>
+      </ol>
+      """
+    else
+      render_summary_value(id, "trace", steps)
+    end
+  end
+
   # A Transform step's skipped body actions, as its body phase words them.
   defp render_step_summary(id, "skipped", skipped) when is_list(skipped),
     do: render_step_summary(id, "skipped", body_summary_value("skipped", skipped))
 
-  # A Request step's calls (`Plugins.Request`): one line each, its attempt,
-  # method, URL, status and time, and the exchange it recorded.
-  defp render_step_summary(id, "calls", calls) when is_list(calls) and calls != [] do
+  defp render_step_summary(id, key, value), do: render_summary_value(id, key, value)
+
+  # A Request or External step's calls (`Plugins.Request`): one line each,
+  # its attempt, method, URL, status and time, and the exchange it recorded;
+  # with `call_responses`, a toggle under it for the call's response.
+  defp render_step_summary(id, "calls", calls, call_responses)
+       when is_list(calls) and calls != [] do
     if Enum.all?(calls, &is_map/1),
-      do: render_calls(id, calls),
+      do: render_calls(id, calls, call_responses),
       else: render_summary_value(id, "calls", calls)
   end
 
-  defp render_step_summary(id, key, value), do: render_summary_value(id, key, value)
+  defp render_step_summary(id, key, value, _call_responses),
+    do: render_step_summary(id, key, value)
 
   # Any other summary value: text as it is, a map or list as compact JSON,
   # inline when short; a long one folded into the body viewer when it is
@@ -3866,6 +3944,20 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionComponents do
     """
   end
 
+  # A trace step's field: recorded summaries come back with string keys,
+  # a live one has the host's string keys too.
+  @trace_keys %{"route" => :route, "step" => :step, "label" => :label, "ms" => :ms}
+
+  defp trace_value(step, key),
+    do: Map.get(step, key) || Map.get(step, Map.fetch!(@trace_keys, key))
+
+  defp trace_text(step, key) do
+    case trace_value(step, key) do
+      nil -> ""
+      value -> to_string(value)
+    end
+  end
+
   defp summary_text(value) when is_binary(value), do: value
 
   defp summary_text(value) when is_map(value) or is_list(value) do
@@ -3877,9 +3969,10 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionComponents do
 
   defp summary_text(value), do: to_string_or_inspect(value)
 
-  defp render_calls(id, calls) do
+  defp render_calls(id, calls, call_responses) do
     assigns = %{
       id: id,
+      call_responses: call_responses,
       calls:
         calls
         |> Enum.with_index()
@@ -3918,10 +4011,33 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionComponents do
           >
             exchange
           </.link>
+          <.live_component
+            :if={@call_responses && call.exchange_id}
+            module={CallResponse}
+            id={"#{@id}-#{index}-response"}
+            exchange_id={call.exchange_id}
+            actor={@call_responses.actor}
+            tenant_id={@call_responses.tenant_id}
+          />
         </li>
       </ol>
     </div>
     """
+  end
+
+  @doc """
+  `step_outcomes/1`'s `call_responses` for the steps of `execution` seen by
+  `viewer`: nil without a viewer or a tenant, so the calls are listed
+  without the response toggle.
+  """
+  @spec call_responses(term(), map()) :: %{actor: term(), tenant_id: String.t()} | nil
+  def call_responses(nil, _execution), do: nil
+
+  def call_responses(viewer, execution) do
+    case Map.get(execution, :tenant_id) do
+      nil -> nil
+      tenant_id -> %{actor: viewer, tenant_id: to_string(tenant_id)}
+    end
   end
 
   defp call_line(call) do

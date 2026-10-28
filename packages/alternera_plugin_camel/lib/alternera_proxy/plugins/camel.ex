@@ -1,0 +1,149 @@
+defmodule AlterneraProxy.Plugins.Camel do
+  @moduledoc """
+  Calls an Apache Camel route on a Camel plugin host the proxy runs: a JVM
+  (or a GraalVM native image) of this package's `plugin_host`, loaded with
+  the installation's routes. A route whose `from` is `direct:<name>` is the
+  route `<name>` a step names in its `route` setting:
+
+      %{"host" => "erp",
+        "route" => "customer.lookup",
+        "inputs" => [%{"name" => "id", "value" => "${path.id}"}],
+        "targets" => [%{"output" => "body", "to" => %{"in" => "vars", "name" => "customer"}}]}
+
+  The step itself is `AlterneraProxy.PluginHosts.Step`; this module is the
+  kind of its hosts (`PluginHosts.Kind`): their configuration,
+
+      config :alternera_plugin_camel,
+        hosts: [
+          %{name: "erp", size: 2, protocol: :http2,
+            routes: ["file:/etc/alternera/routes/erp/*.yaml"],
+            properties: "file:/etc/alternera/routes/erp/erp.properties",
+            tenants: :all}
+        ]
+
+  their command (`Plugins.Camel.HostSpec`, from `root`, `routes`,
+  `properties`, `native`, `java`, `jvm_args`, `env`, `debug_ops`,
+  `classpath` and `log_path`, and `reload: :watch` for `--watch`), and the suffix of their HTTP channel, `.camel.internal`
+  (`Plugin.Provisional.Upstream`, `PluginHosts.Endpoint`).
+
+  Not shipped: installed only with `:experimental_plugins`
+  (`AlterneraProxy.Plugins`).
+  """
+
+  use AlterneraProxy.Plugin,
+    id: "camel",
+    directional: true,
+    stoppable: true,
+    run_in_task: true,
+    body_handles: true,
+    name: "Camel",
+    description:
+      "Calls an Apache Camel route on a Camel plugin host the proxy runs, with named inputs, and writes its JSON answer where its To rows say. It reaches outside the proxy: in the editor's preview it sends nothing until you play it.",
+    feature: nil
+
+  @behaviour AlterneraProxy.Plugin.Provisional.Analysis
+  @behaviour AlterneraProxy.Plugin.Provisional.Editing
+  @behaviour AlterneraProxy.Plugin.Provisional.Upstream
+  @behaviour AlterneraProxy.PluginHosts.Kind
+
+  alias AlterneraProxy.PluginHosts
+  alias AlterneraProxy.PluginHosts.Endpoint
+  alias AlterneraProxy.PluginHosts.Step
+  alias AlterneraProxy.Plugins.Camel.HostSpec
+
+  @step %Step{
+    plugin: __MODULE__,
+    id: "camel",
+    name: "Camel",
+    op_key: "route",
+    op_noun: "route",
+    op_description:
+      "The route to call, by the name the host's catalogue lists: a route whose `from` is `direct:<route>`.",
+    # Camel's control headers (`Camel…`): the host makes inputs headers of the
+    # exchange. An input name holds no dot, so `org.apache.camel.…` is no name.
+    reserved_inputs: ["camel", "alternera"],
+    input_destinations?: true,
+    answer_headers?: true
+  }
+
+  @doc "The step's `PluginHosts.Step`."
+  def step, do: @step
+
+  @impl true
+  def outputs, do: Step.outputs(@step)
+
+  @impl true
+  def init(settings), do: Step.init(@step, settings)
+
+  @impl true
+  def side_effect?, do: true
+
+  @impl AlterneraProxy.Plugin
+  def signature(settings, derived), do: Step.signature(settings, derived)
+
+  @impl true
+  def call(inputs, opts, context), do: Step.call(@step, inputs, opts, context)
+
+  @impl true
+  def replay_recorded(opts, exchange), do: Step.replay_recorded(@step, opts, exchange)
+
+  @impl true
+  def editor, do: AlterneraProxy.Plugins.Camel.Editor
+
+  @impl true
+  def describe(settings), do: Step.describe(@step, settings)
+
+  @impl true
+  def settings_schema, do: Step.settings_schema(@step)
+
+  @impl AlterneraProxy.Plugin.Provisional.Analysis
+  def produces_response?(settings), do: Step.produces_response?(settings)
+
+  # Its editor draws the Configuration section toggle, so a section's menu
+  # folds it with the others.
+  @impl AlterneraProxy.Plugin.Provisional.Editing
+  def configuration_toggle?, do: true
+
+  ## Upstream: the hosts' HTTP channel (`PluginHosts.Endpoint`)
+
+  @impl AlterneraProxy.Plugin.Provisional.Upstream
+  def upstream_suffix, do: ".camel.internal"
+
+  @impl AlterneraProxy.Plugin.Provisional.Upstream
+  def dial(host, port), do: Endpoint.dial(__MODULE__, host, port)
+
+  @impl AlterneraProxy.Plugin.Provisional.Upstream
+  def tls(host), do: Endpoint.tls(__MODULE__, host)
+
+  ## The hosts' kind
+
+  @impl PluginHosts.Kind
+  def hosts_app, do: :alternera_plugin_camel
+
+  @impl PluginHosts.Kind
+  def host_label, do: "Camel"
+
+  # Routes are read again in place (`--watch`, the `reload` frame).
+  @impl PluginHosts.Kind
+  def reloads_in_place?, do: true
+
+  @impl PluginHosts.Kind
+  def host_spec(entry) do
+    entry
+    |> Map.take([
+      :root,
+      :routes,
+      :properties,
+      :native,
+      :java,
+      :jvm_args,
+      :env,
+      :debug_ops,
+      :classpath
+    ])
+    |> Map.put(:watch, Map.get(entry, :reload) == :watch)
+    |> Map.put_new_lazy(:log_path, fn -> PluginHosts.default_log_path(__MODULE__, entry) end)
+    |> Map.to_list()
+    |> HostSpec.spec()
+  end
+end

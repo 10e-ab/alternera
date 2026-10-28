@@ -20,11 +20,17 @@ ExUnit.configure(
 )
 
 # Install the experimental plugins (AlterneraProxy.Plugins, @experimental: the
-# Map plugin today) so their tests keep running. Set here rather than in
+# Map and External plugins) so their tests keep running. Set here rather than in
 # config/test.exs because no build ships them: compile-time readers, such as
 # the generated reference-plugins page, never see them, and only the runtime
 # registry (all/0, fetch/1, available/0) does.
 Application.put_env(:alternera_proxy, :experimental_plugins, true)
+
+# The boot installed the host suffixes before the flag was on, so an
+# experimental plugin's claim (Camel's `.camel.internal`, Command's
+# `.command.internal`) is not in the table; install them again as a build
+# with the flag would at boot.
+AlterneraProxy.ReservedUpstreams.install(AlterneraProxy.Pipelines.PluginRegistry.all())
 
 ExUnit.start()
 

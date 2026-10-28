@@ -1,0 +1,277 @@
+defmodule AlterneraProxy.PluginHosts.Pool do
+  @moduledoc """
+  One plugin host served by several processes: `:size` `PluginHosts.Host`
+  members, each with its own OS process started from the same spec. Calls
+  spread over them, a crash takes down only the calls in flight on one
+  member, and `rolling_restart/2` replaces them one at a time while the
+  others serve.
+
+  ## Picking a member
+
+  A member is in the pool's registry (duplicate keys, `{:pool, name}`) only
+  while it is ready, and keeps its number of calls in flight in a
+  `:counters` array shared by the pool. `call/4` reads both, with no message
+  to any member: of two ready members picked at random it takes the one
+  with fewer calls in flight ("power of two choices"), which spreads load
+  nearly as well as asking every member and costs two counter reads.
+
+  ## Failing over
+
+  A call that a member refused before sending it (`Host.not_sent?/1`:
+  starting, restarting, busy, unavailable, gone) goes to another ready
+  member, each member tried at most once, within the call's deadline. A
+  call that was sent and then lost (`:host_down`, `:timeout`) is never
+  repeated: its operation may have had effects. With no ready member the
+  call fails with `:no_ready_host`.
+  """
+
+  use Supervisor
+
+  require Logger
+
+  alias AlterneraProxy.PluginHosts.Host
+
+  @registry AlterneraProxy.PluginHosts.PoolRegistry
+
+  @doc """
+  Starts a pool. Options: `:name` (the pool's name: the key calls use),
+  `:size` (default 2), `:spec` (`t:Host.spec/0`; each member's log file
+  gets its number, `host.log` → `host-1.log`), `:registry` (a registry
+  with duplicate keys, default `#{inspect(@registry)}`), `:supervisor_name`,
+  and the `Host` tunables, passed to every member.
+  """
+  def start_link(opts) do
+    case Keyword.fetch(opts, :supervisor_name) do
+      {:ok, server} -> Supervisor.start_link(__MODULE__, opts, name: server)
+      :error -> Supervisor.start_link(__MODULE__, opts)
+    end
+  end
+
+  def child_spec(opts) do
+    %{
+      id: {__MODULE__, Keyword.fetch!(opts, :name)},
+      start: {__MODULE__, :start_link, [opts]},
+      type: :supervisor
+    }
+  end
+
+  @impl true
+  def init(opts) do
+    name = Keyword.fetch!(opts, :name)
+    size = Keyword.get(opts, :size, 2)
+    spec = Keyword.fetch!(opts, :spec)
+    registry = Keyword.get(opts, :registry, @registry)
+    counters = :counters.new(size, [:write_concurrency])
+    host_opts = Keyword.drop(opts, [:name, :size, :spec, :registry, :supervisor_name])
+
+    members =
+      for index <- 1..size do
+        pool = %{registry: registry, key: {:pool, name}, index: index, counters: counters}
+
+        {Host,
+         host_opts ++
+           [name: "#{name}/#{index}", spec: member_spec(spec, index), pool: pool]}
+      end
+
+    Supervisor.init(members, strategy: :one_for_one)
+  end
+
+  defp member_spec(spec, index) do
+    log_path = spec.log_path
+    ext = Path.extname(log_path)
+    %{spec | log_path: Path.rootname(log_path) <> "-#{index}" <> ext}
+  end
+
+  ## Calls
+
+  @doc """
+  Calls `op` on a ready member of pool `name` (see `Host.call/4`; options
+  `:deadline_ms` and `:registry`). Returns what the member returned, or
+  `{:error, :no_ready_host}`.
+  """
+  @spec call(term(), String.t(), term(), keyword()) :: {:ok, map()} | {:error, term()}
+  def call(name, op, input, opts \\ []) do
+    registry = Keyword.get(opts, :registry, @registry)
+    deadline_ms = Keyword.get(opts, :deadline_ms, 5_000)
+    members = Registry.lookup(registry, {:pool, name})
+    attempt(members, name, op, input, opts, now() + deadline_ms, nil)
+  end
+
+  defp attempt([], name, op, _input, _opts, _deadline, last) do
+    Logger.warning(
+      "Plugin host pool #{inspect(name)}: no ready member for #{op}" <>
+        if(last, do: " (last refusal: #{inspect(last)})", else: "")
+    )
+
+    {:error, :no_ready_host}
+  end
+
+  defp attempt(members, name, op, input, opts, deadline, _last) do
+    left = deadline - now()
+
+    if left <= 0 do
+      {:error, :timeout}
+    else
+      {pid, _value} = member = pick(members)
+
+      case Host.call(pid, op, input, Keyword.put(opts, :deadline_ms, left)) do
+        {:error, reason} = error ->
+          if Host.not_sent?(reason),
+            do: attempt(List.delete(members, member), name, op, input, opts, deadline, reason),
+            else: error
+
+        reply ->
+          reply
+      end
+    end
+  end
+
+  @doc """
+  A ready member of pool `name` that serves calls over HTTP, picked as
+  `call/4` picks one and counting the caller's call until `checkin/1`:
+  `{:ok, %{pid, ref, port, protocols, token, cert}}`, or `{:error,
+  :no_ready_host}` (no ready member has an HTTP endpoint). A member that
+  stopped being ready since its registration is passed over. Option:
+  `:registry`.
+  """
+  @spec checkout(term(), keyword()) :: {:ok, map()} | {:error, :no_ready_host}
+  def checkout(name, opts \\ []) do
+    registry = Keyword.get(opts, :registry, @registry)
+
+    members =
+      for {_pid, {_index, _counters, %{}}} = member <- Registry.lookup(registry, {:pool, name}),
+          do: member
+
+    claim(members, name)
+  end
+
+  defp claim([], name) do
+    Logger.warning("Plugin host pool #{inspect(name)}: no ready member serves HTTP")
+    {:error, :no_ready_host}
+  end
+
+  defp claim(members, name) do
+    {pid, {_index, _counters, endpoint}} = member = pick(members)
+
+    case Host.begin_http(pid) do
+      {:ok, ref} ->
+        {:ok, Map.merge(endpoint, %{pid: pid, ref: ref})}
+
+      {:error, reason} ->
+        Logger.warning("Plugin host pool #{inspect(name)}: member refused: #{inspect(reason)}")
+
+        claim(List.delete(members, member), name)
+    end
+  end
+
+  @doc "Ends a call over HTTP that `checkout/2` began."
+  @spec checkin(map()) :: :ok
+  def checkin(%{pid: pid, ref: ref}), do: Host.end_http(pid, ref)
+
+  @doc """
+  Whether a ready member of pool `name` listens on `port` over HTTP.
+  Option: `:registry`.
+  """
+  @spec listening?(term(), :inet.port_number(), keyword()) :: boolean()
+  def listening?(name, port, opts \\ []) do
+    registry = Keyword.get(opts, :registry, @registry)
+
+    Enum.any?(
+      Registry.lookup(registry, {:pool, name}),
+      &match?({_pid, {_i, _c, %{port: ^port}}}, &1)
+    )
+  end
+
+  # Two at random, the less loaded of the two. Each member registers
+  @doc "The certificates of host `name`'s ready TLS members, as DER."
+  @spec certs(String.t(), keyword()) :: [binary()]
+  def certs(name, opts \\ []) do
+    registry = Keyword.get(opts, :registry, @registry)
+
+    for {_pid, {_index, _counters, %{cert: cert}}} <- Registry.lookup(registry, {:pool, name}),
+        is_binary(cert),
+        do: cert
+  end
+
+  # `{index, counters, endpoint}`; the counters are the pool's, shared by all.
+  defp pick([member]), do: member
+
+  defp pick(members) do
+    [a, b] = Enum.take_random(members, 2)
+    if in_flight(a) <= in_flight(b), do: a, else: b
+  end
+
+  defp in_flight({_pid, {index, counters, _endpoint}}), do: :counters.get(counters, index)
+
+  ## Administration
+
+  @doc "Every member's `Host.status/1`, in order."
+  def status(pool), do: Enum.map(members(pool), &Host.status/1)
+
+  @doc """
+  Restarts the members one at a time, each drained first, waiting for each
+  to be ready again (with a new OS process) before the next. The others
+  serve meanwhile. Option: `:timeout_ms` per member (default 120000).
+  """
+  def rolling_restart(pool, opts \\ []) do
+    timeout = Keyword.get(opts, :timeout_ms, 120_000)
+
+    Enum.reduce_while(members(pool), :ok, fn member, :ok ->
+      %{name: name, os_pid: old_pid} = Host.status(member)
+
+      with :ok <- Host.restart(member),
+           :ok <- await_replaced(member, old_pid, now() + timeout) do
+        {:cont, :ok}
+      else
+        error ->
+          Logger.error("Plugin host pool: rolling restart stopped at #{name}: #{inspect(error)}")
+
+          {:halt, {:error, {name, error}}}
+      end
+    end)
+  end
+
+  @doc """
+  Has every member read its operations again in place (`Host.reload/1`),
+  one at a time: `{:ok, catalogue}`, the last member's, or the first
+  member's error, the members after it left as they were.
+  """
+  @spec reload(Supervisor.supervisor()) :: {:ok, [map()]} | {:error, term()}
+  def reload(pool) do
+    Enum.reduce_while(members(pool), {:ok, []}, fn member, _acc ->
+      case Host.reload(member) do
+        {:ok, _ops} = ok ->
+          {:cont, ok}
+
+        {:error, reason} = error ->
+          Logger.error("Plugin host pool: reload stopped at a member: #{inspect(reason)}")
+          {:halt, error}
+      end
+    end)
+  end
+
+  defp await_replaced(member, old_pid, deadline) do
+    case Host.status(member) do
+      %{status: :ready, os_pid: pid} when pid != old_pid ->
+        :ok
+
+      %{status: status} ->
+        if now() >= deadline do
+          {:not_ready, status}
+        else
+          Process.sleep(50)
+          await_replaced(member, old_pid, deadline)
+        end
+    end
+  end
+
+  @doc "The members' pids, in order."
+  def members(pool) do
+    pool
+    |> Supervisor.which_children()
+    |> Enum.sort_by(fn {{Host, name}, _pid, _type, _modules} -> name end)
+    |> Enum.map(fn {_id, pid, _type, _modules} -> pid end)
+  end
+
+  defp now, do: System.monotonic_time(:millisecond)
+end

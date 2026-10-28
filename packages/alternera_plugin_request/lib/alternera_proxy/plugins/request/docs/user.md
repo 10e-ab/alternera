@@ -164,7 +164,12 @@ in the [HTTP](app:/monitor?monitor_tab=http) tab the call shows **Called
 by**, and the exchange that made calls shows **N calls**
 ([recording](recording.md)). The step's execution lists each call with
 its exchange, method, URL, status, time and attempt, also when the step
-failed.
+failed. In the
+[Executions](app:/pipelines?pipelines_tab=executions) tab and the
+Pipeline Executions view of an exchange, **Response** under a call opens
+what it answered: its status, Content-Type and body, read from the
+call's exchange when you open it, and masked as that exchange's details
+mask it. A call whose exchange is no longer stored says so.
 
 ## Authorizing the call with an auth profile
 

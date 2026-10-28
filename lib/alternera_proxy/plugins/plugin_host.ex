@@ -36,6 +36,7 @@ defmodule AlterneraProxy.Plugins.PluginHost do
   alias AlterneraProxy.Plugins.PluginHost.Identity
   alias AlterneraProxy.Proxy.CallerLimits.Rate
   alias AlterneraProxy.Proxy.RecordedBody
+  alias AlterneraProxy.Proxy.Streaming.Http1Head
   alias AlterneraProxy.Settings
   alias AlterneraProxy.Settings.Defaults
 
@@ -159,6 +160,9 @@ defmodule AlterneraProxy.Plugins.PluginHost do
 
   @impl true
   defdelegate saved_body_max_bytes, to: ExchangeSnapshot, as: :max_body_size
+
+  @impl true
+  defdelegate max_header_size_bytes, to: Http1Head
 
   @impl true
   defdelegate condition_errors(conditions, side), to: FlowCheck, as: :condition_list_errors

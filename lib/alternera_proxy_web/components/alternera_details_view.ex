@@ -1287,6 +1287,11 @@ defmodule AlterneraProxyWeb.Components.AlterneraDetailsView do
       database by record id, so a pane showing anything else (the body after
       the pipelines), or one on a page that does not handle those events, turns
       them off
+    * `download_target` - phx-target of the Download buttons of a file-stored
+      or binary body (`download_body`). Nil sends them to the LiveView, which
+      the monitor and the search page handle; a component that renders a body
+      on another page (`AlterneraProxyWeb.Components.CallResponse`) handles
+      them itself
 
   ## Examples
 
@@ -1319,6 +1324,7 @@ defmodule AlterneraProxyWeb.Components.AlterneraDetailsView do
   attr :fill_height, :boolean, default: false
   attr :body_id, :string, default: nil
   attr :format_controls, :boolean, default: true
+  attr :download_target, :any, default: nil
 
   attr :collapsible, :boolean,
     default: false,
@@ -1465,6 +1471,7 @@ defmodule AlterneraProxyWeb.Components.AlterneraDetailsView do
           record_id={@record_id}
           record_type={@record_type}
           note={@truncation_note}
+          download_target={@download_target}
         />
 
         <.body_text_display
@@ -1488,6 +1495,7 @@ defmodule AlterneraProxyWeb.Components.AlterneraDetailsView do
           content_type={@content_type}
           record_id={@record_id}
           record_type={@record_type}
+          download_target={@download_target}
         />
       </div>
     </div>
@@ -1530,6 +1538,7 @@ defmodule AlterneraProxyWeb.Components.AlterneraDetailsView do
           record_id={@record_id}
           record_type={@record_type}
           body_id={@body_id}
+          download_target={@download_target}
         />
       </div>
     </div>
@@ -1693,6 +1702,7 @@ defmodule AlterneraProxyWeb.Components.AlterneraDetailsView do
   attr :record_id, :string, required: true
   attr :record_type, :string, required: true
   attr :note, :string, default: nil, doc: "why it was cut, when not the domain's storage setting"
+  attr :download_target, :any, default: nil, doc: "phx-target of the Download button"
 
   def body_truncation_warning(assigns) do
     ~H"""
@@ -1703,6 +1713,7 @@ defmodule AlterneraProxyWeb.Components.AlterneraDetailsView do
           <button
             class="inline-flex items-center underline hover:no-underline"
             phx-click="download_body"
+            phx-target={@download_target}
             phx-value-record-id={@record_id}
             phx-value-type={@record_type}
           >
@@ -1848,6 +1859,7 @@ defmodule AlterneraProxyWeb.Components.AlterneraDetailsView do
   attr :record_id, :string, required: true
   attr :record_type, :string, required: true
   attr :body_id, :string, required: true
+  attr :download_target, :any, default: nil, doc: "phx-target of the Download button"
 
   def body_binary_display(assigns) do
     ~H"""
@@ -1858,6 +1870,7 @@ defmodule AlterneraProxyWeb.Components.AlterneraDetailsView do
           <button
             class="inline-flex items-center underline hover:no-underline"
             phx-click="download_body"
+            phx-target={@download_target}
             phx-value-record-id={@record_id}
             phx-value-type={@record_type}
           >
@@ -1897,6 +1910,7 @@ defmodule AlterneraProxyWeb.Components.AlterneraDetailsView do
   attr :content_type, :string, default: nil
   attr :record_id, :string, required: true
   attr :record_type, :string, required: true
+  attr :download_target, :any, default: nil, doc: "phx-target of the Download button"
 
   def body_file_info(assigns) do
     ~H"""
@@ -1906,6 +1920,7 @@ defmodule AlterneraProxyWeb.Components.AlterneraDetailsView do
       </span>
       <button
         phx-click="download_body"
+        phx-target={@download_target}
         phx-value-record-id={@record_id}
         phx-value-type={@record_type}
         class="alternera-btn alternera-btn-primary alternera-btn-xs"

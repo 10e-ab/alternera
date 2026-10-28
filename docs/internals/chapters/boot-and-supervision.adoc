@@ -194,6 +194,14 @@ its `Registry` and `DynamicSupervisor`, and, being a dependency, starts
 before the proxy's (xref:plugins.adoc#throttle-plugin[Throttle],
 xref:plugins.adoc#circuit-breaker-plugin[Circuit breaker]).
 
+The plugin hosts the experimental Camel and Command steps call are not in
+this tree either: `alternera_plugin_camel` and `alternera_plugin_command`
+each have an application, which starts a `PluginHosts.Supervisor` for its
+kind with the hosts' registries and pools and, being a dependency, starts
+before the proxy's, so the pools are up before a pipeline or the forward
+side's dial reaches them
+(xref:plugins.adoc#plugin-hosts-supervision[Plugin hosts]).
+
 `Accounts.SignInThrottle` is the last of the group. It owns
 `:sign_in_throttle`, the failed web sign-in counters the sign-in action
 reads before it verifies a password (<<tenancy-and-auth>>), so it starts

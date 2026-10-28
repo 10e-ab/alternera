@@ -209,7 +209,8 @@ defmodule AlterneraProxy.Plugin do
   the step waited on calls outside the proxy before it failed, which stays
   outbound pipeline time (`Pipelines.StepOutcomes.outbound_time/1`), and
   `calls` the calls it made (each a map, as a Request step's summary
-  lists them), which stay on the failed step's summary.
+  lists them), which stay on the failed step's summary, and `summary`
+  more entries of that summary (a plugin host's trace).
   `retry_after_ms` is when a refused call may try again (a throttle's or
   a circuit breaker's): the error answer's `Retry-After`. A step may end the walk
   with a value, `{:return, value}` (`Plugins.Return`): the result of the
@@ -589,7 +590,8 @@ defmodule AlterneraProxy.Plugin do
                optional(:request) => map(),
                optional(:response) => map(),
                optional(:calls) => [map()],
-               optional(:retry_after_ms) => non_neg_integer() | nil
+               optional(:retry_after_ms) => non_neg_integer() | nil,
+               optional(:summary) => map()
              }}
 
   @typedoc """

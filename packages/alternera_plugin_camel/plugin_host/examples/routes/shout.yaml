@@ -1,0 +1,17 @@
+# An operation that takes a body: `shout`, called by a Camel step with a
+# source. The body arrives as bytes (here text), the step's inputs as
+# headers of the exchange (`label`), and the answer is text with its own
+# content type.
+- route:
+    id: shout
+    description: Answers the text body upper-cased, after header label.
+    from:
+      uri: direct:shout
+      steps:
+        - convertBodyTo:
+            type: String
+        - setBody:
+            simple: "${header.label}: ${body.toUpperCase()}"
+        - setHeader:
+            name: Content-Type
+            constant: "text/plain; charset=utf-8"

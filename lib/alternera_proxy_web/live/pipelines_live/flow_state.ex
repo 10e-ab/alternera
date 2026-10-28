@@ -446,10 +446,34 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
     end)
   end
 
+  # The pipeline with its saved step outputs (`Pipeline.step_outputs`, a
+  # private attribute a read does not select): the Preview's dry run uses
+  # them as the editor's preview does (`PreviewSetup.pipeline/2`). Without
+  # them it runs those steps dry.
+  defp with_step_outputs(%Pipeline{step_outputs: %Ash.NotLoaded{}} = pipeline, user) do
+    case Ash.load(pipeline, [:step_outputs], actor: user, tenant: pipeline.tenant_id) do
+      {:ok, loaded} ->
+        loaded
+
+      {:error, error} ->
+        Logger.error(
+          "Pipeline flow: failed to read the step outputs of pipeline #{pipeline.id}: " <>
+            inspect(error)
+        )
+
+        %{pipeline | step_outputs: %{}}
+    end
+  end
+
+  defp with_step_outputs(pipeline, _user), do: pipeline
+
   @doc "The state of a pipeline already read, as `user` sees it."
   @spec build(map(), term(), keyword()) :: t()
   def build(pipeline, user, opts \\ []) do
     tenant_id = pipeline.tenant_id
+    new? = new?(pipeline)
+    # A new pipeline has no row to read them from.
+    pipeline = if new?, do: pipeline, else: with_step_outputs(pipeline, user)
     revision = Keyword.get(opts, :revision)
     # A revision that is not the saved one is read only: nobody edits it.
     # `read_only: true` draws the saved one so too, its draft left alone
@@ -460,7 +484,6 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
     draft = draft_of(read)
     drawn_from = if draft, do: draft.document, else: pipeline
     flow = FlowGraph.build(drawn_from)
-    new? = new?(pipeline)
     new_or_historical? = new? or historical?
 
     others = other_pipelines(pipeline, new?, user, opts)

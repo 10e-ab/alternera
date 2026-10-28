@@ -1,0 +1,752 @@
+defmodule AlterneraProxy.Plugins.Camel.EditorTest do
+  @moduledoc """
+  The Camel step editor (`Plugins.Camel.Editor`, on `PluginHosts.StepEditor`): the
+  host select of the hosts the tenant may call, the operation (a text field
+  while the host is not running: no pool runs here, so `catalogue/1` is
+  `{:error, :not_found}`), free input rows and the To list; every change
+  keeps the settings it does not touch.
+
+  async: false — the hosts are the application environment's.
+  """
+
+  use AlterneraProxyWeb.ConnCase, async: false
+  import Phoenix.LiveViewTest
+  import AlterneraProxy.TestHelpers
+
+  alias AlterneraProxy.Pipelines.Flow
+  alias AlterneraProxy.Pipelines.Pipeline
+  alias AlterneraProxy.PluginHosts
+  alias AlterneraProxy.Plugins.Camel
+  alias AlterneraProxy.Plugins.Camel.HostSpec
+
+  @card "pipeline-step-before-0"
+
+  setup %{conn: conn} do
+    previous = Application.fetch_env(:alternera_plugin_camel, :hosts)
+
+    on_exit(fn ->
+      case previous do
+        {:ok, value} -> Application.put_env(:alternera_plugin_camel, :hosts, value)
+        :error -> Application.delete_env(:alternera_plugin_camel, :hosts)
+      end
+    end)
+
+    tenant = create_tenant(%{name: "Camel Editor #{System.unique_integer([:positive])}"})
+
+    user =
+      create_user(%{
+        email: "external_editor_#{System.unique_integer([:positive])}@example.com",
+        password: "Password123!",
+        password_confirmation: "Password123!",
+        current_tenant_id: tenant.id
+      })
+
+    {:ok, conn: log_in_user(conn, user), tenant: tenant}
+  end
+
+  defp configure_hosts(hosts),
+    do: Application.put_env(:alternera_plugin_camel, :hosts, hosts)
+
+  defp host(name, tenants \\ :all),
+    do: %{name: name, executable: "/bin/false", tenants: tenants}
+
+  defp create_pipeline(tenant, before) do
+    Pipeline
+    |> Ash.Changeset.for_create(
+      :create,
+      %{
+        tenant_id: tenant.id,
+        name: "Ext #{System.unique_integer([:positive])}",
+        host_pattern: "ext.example.com",
+        priority: 50,
+        before: before,
+        implementation: [%{"id" => "next", "type" => "continue"}],
+        after: []
+      },
+      authorize?: false,
+      tenant: tenant.id
+    )
+    |> Ash.create!(tenant: tenant.id)
+  end
+
+  defp request_steps(pipeline, tenant) do
+    Pipeline
+    |> Ash.get!(pipeline.id, authorize?: false, tenant: tenant.id)
+    |> Flow.split()
+    |> Map.fetch!(:request)
+  end
+
+  defp add_step(view, plugin) do
+    view
+    |> element("#pipeline-add-step-before")
+    |> render_change(%{"_target" => ["add_step", "before"], "add_step" => %{"before" => plugin}})
+  end
+
+  defp type_into(view, name, value) do
+    view
+    |> element("##{name}")
+    |> render_change(%{"_target" => [name], name => value})
+  end
+
+  defp save(view, pipeline) do
+    view
+    |> form("#pipeline-editor-form", %{
+      "pipeline" => %{
+        "name" => pipeline.name,
+        "host_pattern" => pipeline.host_pattern,
+        "priority" => "50"
+      }
+    })
+    |> render_submit()
+  end
+
+  defp external_step(settings),
+    do: %{"id" => "ext", "plugin" => "camel", "settings" => settings}
+
+  test "with no hosts configured, a callout says so", %{conn: conn, tenant: tenant} do
+    configure_hosts([])
+    pipeline = create_pipeline(tenant, [])
+
+    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+    add_step(view, "camel")
+
+    assert has_element?(view, "##{@card}-no-hosts")
+    assert has_element?(view, "##{@card}-host")
+    refute has_element?(view, "##{@card}-operation")
+  end
+
+  test "the host select lists the hosts the tenant may call", %{conn: conn, tenant: tenant} do
+    configure_hosts([host("erp"), host("crm", [tenant.id]), host("other", ["someone-else"])])
+    pipeline = create_pipeline(tenant, [])
+
+    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+    add_step(view, "camel")
+
+    refute has_element?(view, "##{@card}-no-hosts")
+    assert has_element?(view, "##{@card}-host option[value='erp']")
+    assert has_element?(view, "##{@card}-host option[value='crm']")
+    refute has_element?(view, "##{@card}-host option[value='other']")
+  end
+
+  test "a host without a running pool takes the operation as text, and saves", %{
+    conn: conn,
+    tenant: tenant
+  } do
+    configure_hosts([host("erp")])
+    pipeline = create_pipeline(tenant, [])
+
+    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+    add_step(view, "camel")
+
+    view |> element("##{@card}-host") |> render_change(%{"#{@card}-host" => "erp"})
+
+    assert has_element?(view, "input##{@card}-operation[type='text']")
+    assert has_element?(view, "##{@card}-operation-offline")
+
+    type_into(view, "#{@card}-operation", "customer.lookup")
+
+    view |> element("##{@card}-input-add") |> render_click()
+    type_into(view, "#{@card}-input-0-name", "id")
+    type_into(view, "#{@card}-input-0-value", "${path}")
+
+    view
+    |> element("##{@card}-input-0-omit")
+    |> render_change(%{"_target" => ["#{@card}-omit-0"], "#{@card}-omit-0" => "true"})
+
+    save(view, pipeline)
+
+    assert [%{"plugin" => "camel", "settings" => settings}] = request_steps(pipeline, tenant)
+    assert settings["host"] == "erp"
+    assert settings["route"] == "customer.lookup"
+    assert settings["inputs"] == [%{"name" => "id", "value" => "${path}", "omit_empty" => true}]
+  end
+
+  test "a bad input name is marked", %{conn: conn, tenant: tenant} do
+    configure_hosts([host("erp")])
+    pipeline = create_pipeline(tenant, [])
+
+    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+    add_step(view, "camel")
+    view |> element("##{@card}-input-add") |> render_click()
+
+    type_into(view, "#{@card}-input-0-name", "9lives")
+    assert has_element?(view, "##{@card}-input-0-name-error")
+
+    type_into(view, "#{@card}-input-0-name", "lives")
+    refute has_element?(view, "##{@card}-input-0-name-error")
+
+    type_into(view, "#{@card}-input-0-name", "CamelSqlQuery")
+    assert view |> element("##{@card}-input-0-name-error") |> render() =~ "Camel reserves"
+  end
+
+  test "a To row may take the answer's headers, one by key", %{conn: conn, tenant: tenant} do
+    configure_hosts([host("erp")])
+    pipeline = create_pipeline(tenant, [external_step(%{"host" => "erp", "route" => "op"})])
+
+    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+    view |> element("##{@card}-to-add") |> render_click()
+    assert has_element?(view, "select[id$=-output] option[value=headers]")
+
+    [_, output] = Regex.run(~r/id="([^"]+-output)"/, render(element(view, "select[id$=-output]")))
+    type_into(view, output, "headers")
+    key = String.replace_suffix(output, "-output", "-key")
+    assert has_element?(view, "##{key}")
+  end
+
+  describe "the host's protocol and recording" do
+    defp host_on(name, protocol), do: Map.put(host(name), :protocol, protocol)
+
+    test "an HTTP host shows its label and Recorded", %{conn: conn, tenant: tenant} do
+      configure_hosts([host_on("web", :http2)])
+      pipeline = create_pipeline(tenant, [external_step(%{"host" => "web", "route" => "op"})])
+
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+
+      assert view |> element("##{@card}-protocol") |> render() =~ "Protocol: HTTP/2"
+      assert has_element?(view, "##{@card}-recording.alternera-pill-sky", "Recorded")
+      assert has_element?(view, "##{@card}-recording-note", "exchange of its own")
+    end
+
+    test "a host over the port shows Not recorded", %{conn: conn, tenant: tenant} do
+      configure_hosts([host_on("binary", :msgpack)])
+      pipeline = create_pipeline(tenant, [])
+
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      add_step(view, "camel")
+      view |> element("##{@card}-host") |> render_change(%{"#{@card}-host" => "binary"})
+
+      assert view |> element("##{@card}-protocol") |> render() =~
+               "Protocol: MessagePack over Ports"
+
+      assert has_element?(view, "##{@card}-recording.alternera-pill-orange", "Not recorded")
+      assert has_element?(view, "##{@card}-recording-note", "leave no exchange")
+    end
+
+    test "no host and an unknown host show neither", %{conn: conn, tenant: tenant} do
+      configure_hosts([host_on("web", :http2)])
+      pipeline = create_pipeline(tenant, [])
+
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      add_step(view, "camel")
+
+      refute has_element?(view, "##{@card}-protocol")
+      refute has_element?(view, "##{@card}-recording")
+      refute has_element?(view, "##{@card}-recording-note")
+
+      gone =
+        create_pipeline(tenant, [external_step(%{"host" => "gone", "route" => "x.y"})])
+
+      {:ok, view, _html} = live(conn, "/pipelines/#{gone.id}/edit")
+
+      assert has_element?(view, "##{@card}-host-unknown")
+      refute has_element?(view, "##{@card}-protocol")
+      refute has_element?(view, "##{@card}-recording")
+      refute has_element?(view, "##{@card}-recording-note")
+    end
+
+    test "a body on a host that does not serve HTTP is a warning", %{
+      conn: conn,
+      tenant: tenant
+    } do
+      configure_hosts([host_on("binary", :msgpack), host_on("web", :http2)])
+
+      pipeline =
+        create_pipeline(tenant, [external_step(%{"host" => "binary", "route" => "op"})])
+
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      tick_send_body(view, true)
+
+      assert has_element?(view, "##{@card}-body-note", "does not serve HTTP")
+
+      view |> element("##{@card}-host") |> render_change(%{"#{@card}-host" => "web"})
+
+      assert has_element?(view, "p##{@card}-body-note", "Only a host that serves HTTP")
+      refute has_element?(view, "##{@card}-body-note", "does not serve HTTP")
+    end
+  end
+
+  test "a stored host the tenant may not call is shown and noted", %{
+    conn: conn,
+    tenant: tenant
+  } do
+    configure_hosts([host("erp")])
+
+    pipeline =
+      create_pipeline(tenant, [external_step(%{"host" => "gone", "route" => "x.y"})])
+
+    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+
+    assert has_element?(view, "##{@card}-host option[value='gone'][selected]")
+    assert has_element?(view, "##{@card}-host-unknown")
+    assert has_element?(view, "##{@card}-operation[value='x.y']")
+  end
+
+  test "a change keeps the settings it does not touch, a from input among them", %{
+    conn: conn,
+    tenant: tenant
+  } do
+    configure_hosts([host("erp")])
+
+    from = %{"name" => "who", "from" => %{"in" => "request_headers", "name" => "X-User"}}
+    target = %{"output" => "body", "to" => %{"in" => "vars", "name" => "customer"}}
+
+    pipeline =
+      create_pipeline(tenant, [
+        external_step(%{
+          "host" => "erp",
+          "route" => "customer.lookup",
+          "inputs" => [from, %{"name" => "id", "value" => "1"}],
+          "targets" => [target]
+        })
+      ])
+
+    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+
+    assert has_element?(view, "##{@card}-input-0-value[placeholder^='Read from the']")
+
+    type_into(view, "#{@card}-input-1-value", "${path}")
+    type_into(view, "#{@card}-operation", "customer.find")
+    save(view, pipeline)
+
+    assert [%{"settings" => settings}] = request_steps(pipeline, tenant)
+    assert settings["host"] == "erp"
+    assert settings["route"] == "customer.find"
+    assert settings["targets"] == [target]
+    assert settings["inputs"] == [from, %{"name" => "id", "value" => "${path}"}]
+  end
+
+  test "each input row picks where it goes; with a body Field is not offered", %{
+    conn: conn,
+    tenant: tenant
+  } do
+    configure_hosts([host("erp")])
+
+    pipeline =
+      create_pipeline(tenant, [
+        external_step(%{
+          "host" => "erp",
+          "route" => "op",
+          "inputs" => [%{"name" => "a", "value" => "1"}, %{"name" => "b", "value" => "2"}]
+        })
+      ])
+
+    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+    assert has_element?(view, "##{@card}-input-0-as-field[aria-checked=true]")
+    assert has_element?(view, "##{@card}-inputs-as-note")
+
+    view |> element("##{@card}-input-0-as-property") |> render_click()
+    assert has_element?(view, "##{@card}-input-0-as-property[aria-checked=true]")
+    view |> element("##{@card}-input-1-as-field") |> render_click()
+
+    tick_send_body(view, true)
+    refute has_element?(view, "##{@card}-input-1-as-field")
+    assert has_element?(view, "##{@card}-input-1-as-header[aria-checked=true]")
+    save(view, pipeline)
+
+    assert [%{"settings" => settings}] = request_steps(pipeline, tenant)
+
+    assert settings["inputs"] == [
+             %{"name" => "a", "value" => "1", "as" => "property"},
+             %{"name" => "b", "value" => "2"}
+           ]
+  end
+
+  test "remove drops an input row", %{conn: conn, tenant: tenant} do
+    configure_hosts([host("erp")])
+
+    pipeline =
+      create_pipeline(tenant, [
+        external_step(%{
+          "host" => "erp",
+          "route" => "op",
+          "inputs" => [%{"name" => "a", "value" => "1"}, %{"name" => "b", "value" => "2"}]
+        })
+      ])
+
+    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+    view |> element("##{@card}-input-0-remove") |> render_click()
+    save(view, pipeline)
+
+    assert [%{"settings" => settings}] = request_steps(pipeline, tenant)
+    assert settings["inputs"] == [%{"name" => "b", "value" => "2"}]
+  end
+
+  defp tick_send_body(view, on?) do
+    name = "#{@card}-send-body"
+
+    view
+    |> element("##{name}")
+    |> render_change(%{"_target" => [name], name => if(on?, do: "true", else: "false")})
+  end
+
+  test "Send a body stores the side's body, and unticking drops source and content type", %{
+    conn: conn,
+    tenant: tenant
+  } do
+    configure_hosts([host("erp")])
+    pipeline = create_pipeline(tenant, [external_step(%{"host" => "erp", "route" => "op"})])
+
+    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+    refute has_element?(view, "##{@card}-send-body[checked]")
+    refute has_element?(view, "##{@card}-loc-source")
+    refute has_element?(view, "##{@card}-content-type")
+
+    tick_send_body(view, true)
+
+    assert has_element?(view, "##{@card}-send-body[checked]")
+    assert has_element?(view, "##{@card}-loc-source-in")
+    assert has_element?(view, "##{@card}-content-type")
+    assert has_element?(view, "##{@card}-body-note")
+
+    type_into(view, "#{@card}-content-type", "text/csv")
+    save(view, pipeline)
+
+    assert [%{"settings" => settings}] = request_steps(pipeline, tenant)
+    assert settings["source"] == %{"in" => "request_body"}
+    assert settings["content_type"] == "text/csv"
+
+    tick_send_body(view, false)
+    refute has_element?(view, "##{@card}-content-type")
+    save(view, pipeline)
+
+    assert [%{"settings" => settings}] = request_steps(pipeline, tenant)
+    refute Map.has_key?(settings, "source")
+    refute Map.has_key?(settings, "content_type")
+    assert settings["route"] == "op"
+  end
+
+  test "the source picker keeps its choice, and clearing the content type drops it", %{
+    conn: conn,
+    tenant: tenant
+  } do
+    configure_hosts([host("erp")])
+
+    pipeline =
+      create_pipeline(tenant, [
+        external_step(%{
+          "host" => "erp",
+          "route" => "op",
+          "source" => %{"in" => "request_headers", "name" => "X-Doc"},
+          "content_type" => "text/csv"
+        })
+      ])
+
+    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+    assert has_element?(view, "##{@card}-send-body[checked]")
+    assert has_element?(view, "##{@card}-content-type[value='text/csv']")
+
+    type_into(view, "#{@card}-content-type", "  ")
+
+    # Back to the side's whole body: still stored, as the choice it is.
+    kind = "#{@card}-loc-source-in"
+
+    view
+    |> element("##{kind}")
+    |> render_change(%{"_target" => [kind], kind => "request_body"})
+
+    save(view, pipeline)
+
+    assert [%{"settings" => settings}] = request_steps(pipeline, tenant)
+    assert settings["source"] == %{"in" => "request_body"}
+    refute Map.has_key?(settings, "content_type")
+  end
+
+  test "a bad content type is shown under its field", %{conn: conn, tenant: tenant} do
+    configure_hosts([host("erp")])
+    pipeline = create_pipeline(tenant, [external_step(%{"host" => "erp", "route" => "op"})])
+
+    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+    tick_send_body(view, true)
+    type_into(view, "#{@card}-content-type", "csv")
+    save(view, pipeline)
+
+    assert has_element?(view, "##{@card}-content-type-error")
+    assert has_element?(view, "##{@card}-content-type.alternera-input-error")
+  end
+
+  describe "with a running host" do
+    @root Path.expand("../../../../packages/alternera_plugin_camel/plugin_host", __DIR__)
+
+    if not HostSpec.built?(@root) do
+      @describetag skip: "the Camel package's plugin_host is not built (mvn package)"
+    end
+
+    @describetag :tmp_dir
+    @describetag timeout: 120_000
+
+    setup ctx do
+      # A copy the reload test edits, in a directory whose name holds no
+      # comma: Camel splits its route patterns at commas, and a tmp_dir is
+      # named after its test.
+      routes =
+        Path.join(
+          System.tmp_dir!(),
+          "alternera-camel-editor-#{System.unique_integer([:positive])}"
+        )
+
+      File.mkdir_p!(routes)
+
+      for file <- Path.wildcard(Path.join(@root, "examples/routes/*.yaml")),
+          do: File.cp!(file, Path.join(routes, Path.basename(file)))
+
+      on_exit(fn -> File.rm_rf(routes) end)
+
+      entry = %{
+        name: "erp",
+        size: 1,
+        root: @root,
+        routes: ["file:" <> routes <> "/*.yaml"],
+        log_path: Path.join(ctx.tmp_dir, "host.log"),
+        tenants: :all,
+        reload: true
+      }
+
+      configure_hosts([entry])
+
+      start_supervised!(PluginHosts.pool_child(Camel, entry))
+
+      assert ready?(System.monotonic_time(:millisecond) + 60_000)
+      {:ok, routes: routes, entry: entry}
+    end
+
+    test "Reload has the host read its routes again, and the route list follows", %{
+      conn: conn,
+      tenant: tenant,
+      routes: routes
+    } do
+      pipeline = create_pipeline(tenant, [external_step(%{"host" => "erp", "route" => "greet"})])
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+
+      refute has_element?(view, "##{@card}-operation option[value='fresh']")
+
+      File.write!(Path.join(routes, "fresh.yaml"), """
+      - route:
+          id: fresh
+          description: Written after the host started.
+          from:
+            uri: direct:fresh
+            steps:
+              - setBody:
+                  constant: new
+      """)
+
+      view |> element("##{@card}-reload") |> render_click()
+      render_async(view, 30_000)
+
+      assert has_element?(view, "##{@card}-reload-status[data-outcome='ok']", "Reloaded")
+      assert has_element?(view, "##{@card}-operation option[value='fresh']")
+
+      File.write!(Path.join(routes, "fresh.yaml"), "- route: [not: {a route")
+      view |> element("##{@card}-reload") |> render_click()
+      render_async(view, 30_000)
+
+      assert has_element?(view, "##{@card}-reload-status[data-outcome='error']", "as they were")
+      assert has_element?(view, "##{@card}-operation option[value='fresh']")
+    end
+
+    test "a host that reloads on its own says so, and its route list follows without Reload", %{
+      conn: conn,
+      tenant: tenant,
+      routes: routes,
+      entry: entry
+    } do
+      # As `reload: :watch` configures it; the reload below stands in for
+      # the host's own, which a file change starts.
+      configure_hosts([Map.put(entry, :reload, :watch)])
+      pipeline = create_pipeline(tenant, [external_step(%{"host" => "erp", "route" => "greet"})])
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+
+      assert has_element?(view, "##{@card}-auto-reload", "Auto reload is on")
+      refute has_element?(view, "##{@card}-reload")
+
+      File.write!(Path.join(routes, "watched.yaml"), """
+      - route:
+          id: watched
+          from:
+            uri: direct:watched
+            steps:
+              - setBody:
+                  constant: seen
+      """)
+
+      assert {:ok, _ops} = PluginHosts.reload(Camel, "erp")
+      refute has_element?(view, "##{@card}-operation option[value='watched']")
+
+      view |> element("##{@card}-operation") |> render_focus()
+      assert has_element?(view, "##{@card}-operation option[value='watched']")
+    end
+
+    test "a host whose reload is off is not reloaded" do
+      configure_hosts([%{name: "erp", tenants: :all}])
+      assert {:error, :not_reloadable} = PluginHosts.reload(Camel, "erp")
+    end
+
+    test "Try calls the route with sample values and shows the answer and its trace", %{
+      conn: conn,
+      tenant: tenant
+    } do
+      pipeline =
+        create_pipeline(tenant, [
+          external_step(%{
+            "host" => "erp",
+            "route" => "tag",
+            "inputs" => [
+              %{"name" => "name", "value" => "${method}", "as" => "field"},
+              %{"name" => "who", "value" => "Bea", "as" => "header"}
+            ]
+          })
+        ])
+
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+
+      view |> element("##{@card}-try-toggle") |> render_click()
+      # A literal value is the sample; a template is not.
+      assert has_element?(view, "##{@card}-try-1[value='Bea']")
+      assert has_element?(view, "##{@card}-try-0[value='']")
+      type_into(view, "#{@card}-try-0", "Ada")
+
+      view |> element("##{@card}-try-run") |> render_click()
+      render_async(view, 30_000)
+
+      assert has_element?(view, "##{@card}-try-result[data-outcome='ok']")
+      assert has_element?(view, "##{@card}-try-result-body", "Ada")
+      assert has_element?(view, "##{@card}-try-result-headers", "Tagged-By")
+      assert has_element?(view, "##{@card}-try-result-trace li")
+
+      # Another route: the outcome was the other's.
+      view
+      |> element("##{@card}-operation")
+      |> render_change(%{"_target" => ["#{@card}-operation"], "#{@card}-operation" => "greet"})
+
+      refute has_element?(view, "##{@card}-try-result")
+    end
+
+    test "Try shows where a route failed", %{conn: conn, tenant: tenant} do
+      pipeline =
+        create_pipeline(tenant, [
+          external_step(%{
+            "host" => "erp",
+            "route" => "number",
+            "inputs" => [%{"name" => "text", "value" => "twelve", "as" => "field"}]
+          })
+        ])
+
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+
+      view |> element("##{@card}-try-toggle") |> render_click()
+      view |> element("##{@card}-try-run") |> render_click()
+      render_async(view, 30_000)
+
+      assert has_element?(
+               view,
+               "##{@card}-try-result[data-outcome='error']",
+               "NumberFormatException"
+             )
+
+      assert has_element?(view, "##{@card}-try-result-at", "step parse")
+      assert has_element?(view, "##{@card}-try-result-trace li", "number › parse")
+    end
+
+    test "the route's inputs are listed, and Add puts each where the route reads it", %{
+      conn: conn,
+      tenant: tenant
+    } do
+      pipeline = create_pipeline(tenant, [external_step(%{"host" => "erp", "route" => "greet"})])
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+
+      assert has_element?(view, "select##{@card}-operation")
+      assert has_element?(view, "##{@card}-listed-0[data-status='missing']", "name")
+      # One missing: no Add all.
+      refute has_element?(view, "##{@card}-listed-add-all")
+
+      view
+      |> element("##{@card}-operation")
+      |> render_change(%{"_target" => ["#{@card}-operation"], "#{@card}-operation" => "tag"})
+
+      assert has_element?(view, "##{@card}-listed", "The route's expressions read:")
+      assert has_element?(view, "##{@card}-listed-note")
+      assert has_element?(view, "##{@card}-listed-0[data-status='missing']", "name")
+      assert has_element?(view, "##{@card}-listed-1[data-status='missing']", "Header")
+      assert has_element?(view, "##{@card}-listed-2[data-status='missing']", "Property")
+
+      view |> element("##{@card}-listed-1-add") |> render_click()
+      assert has_element?(view, "##{@card}-listed-1[data-status='sent']")
+      assert has_element?(view, "##{@card}-input-0-as-header[aria-checked='true']")
+
+      # Two are still missing.
+      view |> element("##{@card}-listed-add-all") |> render_click()
+      refute has_element?(view, "##{@card}-listed [data-status='missing']")
+      refute has_element?(view, "##{@card}-listed-add-all")
+
+      save(view, pipeline)
+
+      assert [%{"settings" => settings}] = request_steps(pipeline, tenant)
+
+      assert settings["inputs"] == [
+               %{"name" => "who", "value" => "", "as" => "header"},
+               %{"name" => "name", "value" => "", "as" => "field"},
+               %{"name" => "role", "value" => "", "as" => "property"}
+             ]
+    end
+
+    test "a row the route does not read, or reads elsewhere, is noted", %{
+      conn: conn,
+      tenant: tenant
+    } do
+      pipeline =
+        create_pipeline(tenant, [
+          external_step(%{
+            "host" => "erp",
+            "route" => "tag",
+            "inputs" => [
+              %{"name" => "whoo", "value" => "x"},
+              %{"name" => "who", "value" => "Bea"}
+            ]
+          })
+        ])
+
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+
+      assert has_element?(view, "##{@card}-input-0-listed", "Not read in the route's expressions")
+      assert has_element?(view, "##{@card}-input-1-listed", "The route reads it as a header.")
+      assert has_element?(view, "##{@card}-listed-1[data-status='elsewhere']")
+
+      view |> element("##{@card}-input-1-listed-fix") |> render_click()
+
+      refute has_element?(view, "##{@card}-input-1-listed")
+      assert has_element?(view, "##{@card}-listed-1[data-status='sent']")
+      assert has_element?(view, "##{@card}-input-1-as-header[aria-checked='true']")
+    end
+
+    test "with a body, a field the route reads is the body's", %{conn: conn, tenant: tenant} do
+      pipeline =
+        create_pipeline(tenant, [
+          external_step(%{
+            "host" => "erp",
+            "route" => "tag",
+            "source" => %{"in" => "request_body"}
+          })
+        ])
+
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+
+      assert has_element?(view, "##{@card}-listed-0[data-status='body']", "In the body")
+      refute has_element?(view, "##{@card}-listed-0-add")
+      assert has_element?(view, "##{@card}-listed-1-add")
+    end
+
+    defp ready?(deadline) do
+      cond do
+        match?({:ok, [%{status: :ready}]}, PluginHosts.status(Camel, "erp")) ->
+          true
+
+        System.monotonic_time(:millisecond) >= deadline ->
+          false
+
+        true ->
+          Process.sleep(25)
+          ready?(deadline)
+      end
+    end
+  end
+end

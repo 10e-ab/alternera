@@ -65,6 +65,7 @@ defmodule AlterneraProxy.Plugin.Host do
               {:ok, binary()} | {:error, :none} | {:error, String.t()}
   @callback fingerprint_key() :: binary()
   @callback saved_body_max_bytes() :: pos_integer()
+  @callback max_header_size_bytes() :: pos_integer()
   @callback condition_errors([term()], :request | :response) :: [String.t()]
   @callback cache_settings_errors(map()) :: [String.t()]
   @callback cache_key_reads_body?(term()) :: boolean()

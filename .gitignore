@@ -9,6 +9,7 @@
 /packages/*/_build/
 /packages/*/deps/
 /packages/*/mix.lock
+/packages/*/tmp/
 
 # Where 3rd-party dependencies like ExDoc output generated docs.
 /doc/

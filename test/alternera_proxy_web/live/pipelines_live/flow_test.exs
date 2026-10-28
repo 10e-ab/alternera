@@ -423,6 +423,89 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTest do
       refute has_element?(view, "#pipeline-flow-preview")
     end
 
+    test "a dry run shows what a step that reaches outside used: its saved output", %{
+      conn: conn,
+      tenant: tenant,
+      user: user
+    } do
+      bot =
+        create_proxy_user(tenant, %{
+          display_name: "Lookup bot",
+          auth_methods: [:password],
+          auth_match: :any,
+          pipelines_may_act_as: true
+        })
+
+      lookup = %{
+        "id" => "lookup",
+        "plugin" => "request",
+        "on_error" => "continue",
+        "settings" => %{
+          "method" => "GET",
+          "url" => "https://api.example.test/lookup",
+          "target" => %{"in" => "vars", "name" => "result"},
+          "proxy_user_id" => bot.id
+        }
+      }
+
+      pipeline =
+        create_pipeline(tenant, %{
+          name: "Lookup #{System.unique_integer([:positive])}",
+          before: [lookup]
+        })
+
+      call_exchange_id = Ecto.UUID.generate()
+
+      pipeline
+      |> Ash.Changeset.for_update(
+        :save_step_output,
+        %{
+          step_id: "lookup",
+          entry: %{
+            "plugin" => "request",
+            "fingerprint" => nil,
+            "ran_at" => "2026-10-16T12:00:00.000000Z",
+            "source" => "run",
+            "exchange_id" => call_exchange_id,
+            "summary" => %{"status" => 201},
+            "writes" => [[%{"in" => "vars", "name" => "result"}, 201]],
+            "writes_kept" => true,
+            "record" => %{
+              "request" => %{"method" => "GET", "url" => "https://api.example.test/lookup"},
+              "response" => %{
+                "status" => 201,
+                "headers" => [["content-type", "application/json"]],
+                "body" => %{"text" => ~s({"ok":true}), "size" => 11, "truncated" => false}
+              }
+            }
+          }
+        },
+        tenant: tenant.id,
+        actor: user
+      )
+      |> Ash.update!(tenant: tenant.id, actor: user)
+
+      record_run(tenant, pipeline)
+
+      {:ok, view, _html} = live(conn, ~p"/pipelines/#{pipeline}/flow")
+      render_hook(view, "select_node", %{"path" => "before/0"})
+      render_async(view)
+
+      prefix = "#pipeline-flow-preview-"
+
+      assert has_element?(view, "#{prefix}state-lookup[data-state]")
+      refute has_element?(view, "#{prefix}state-lookup[data-state='dry']")
+      assert has_element?(view, "#{prefix}pipeline-preview-step-output-lookup")
+      assert has_element?(view, "#{prefix}pipeline-preview-output-lookup", "201")
+
+      assert has_element?(
+               view,
+               "#{prefix}pipeline-preview-output-exchange-lookup[href='/search?exchange_id=#{call_exchange_id}']"
+             )
+
+      assert has_element?(view, "details#{prefix}pipeline-preview-output-copy-lookup")
+    end
+
     test "a called pipeline previews what the caller's Call step ran of it", %{
       conn: conn,
       tenant: tenant,

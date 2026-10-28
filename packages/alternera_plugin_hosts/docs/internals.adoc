@@ -1,0 +1,295 @@
+[[plugin-hosts]]
+== Plugin hosts
+
+A plugin host is an OS process the proxy supervises, in any language that
+speaks the protocol (`PluginHosts.Host`), whose operations pipeline steps
+call. Two experimental plugins call them, each with hosts of its own kind:
+`Plugins.Camel` (<<camel-plugin>>) for Apache Camel routes and
+`Plugins.Command` (<<command-plugin>>) for any other program. Both are built
+on `packages/alternera_plugin_hosts`, a runtime package that holds no plugin
+and calls nothing of the proxy: the hosts, their pools and supervisor, the
+HTTP channel, and the step and its editor that both plugins run, each with
+its own wording.
+
+A kind (`PluginHosts.Kind`) is the plugin module itself: it names the
+application whose env lists its hosts (`hosts_app/0`), builds a host's
+command from its entry (`host_spec/1`) and claims the suffix of its hosts'
+HTTP channel (`upstream_suffix/0`). Every function of `PluginHosts` takes
+the kind first, and each kind has its own registries, supervisor and
+suffix, so a Camel host and a command host may share a name. The hosts are
+the installation's, not a tenant's: the kind's application env lists them
+with their credentials, and each is a pool of `size` members
+(`PluginHosts.Pool`) under the kind's `PluginHosts.Supervisor`
+(<<plugin-hosts-supervision>>). A host without `tenants` is open to no
+tenant.
+
+[[plugin-hosts-supervision]]
+=== Supervision
+
+Each kind's package has an application (`Plugins.Camel.Application`,
+`Plugins.Command.Application`) that starts a `PluginHosts.Supervisor` for
+its kind, `:rest_for_one`: the unique `<Kind>.HostRegistry` (pools by
+name), the duplicate-key `<Kind>.HostPoolRegistry` (each pool's ready
+members), then one `PluginHosts.Pool` per host the kind's application env
+lists (`:alternera_plugin_camel, :hosts`, `:alternera_plugin_command,
+:hosts`). Only the dev config's example lists any
+(`EXTERNAL_PLUGINS_EXAMPLE=1`), so by default only the registries start. A
+pool is a `:one_for_one` supervisor of `PluginHosts.Host` processes, each
+the owner of a port to an OS process (a JVM running Camel, say); a Host
+restarts its own OS process with a backoff and never exits because of it,
+so a host that crashes, hangs or sends bytes that are not a frame restarts
+nothing outside its Host. Each start hands the OS process a new random
+token (`ALTERNERA_HOST_TOKEN`) and the entry's `protocol`
+(`ALTERNERA_HOST_PROTOCOL`); an entry naming any other value than the six
+protocols of `PluginHosts` is logged at boot and left out of
+`PluginHosts.hosts/1`, and one without `tenants` is logged and open to no
+tenant. A host that serves calls over HTTP or HTTPS names its loopback port
+in its hello, and the Host registers that endpoint in the pool registry
+beside its in-flight counter while it is ready. The packages are
+dependencies of the proxy, so their applications start before the proxy's
+(xref:index.adoc#boot-and-supervision[Boot and supervision]): the steps
+call the pools from pipelines, and the forward side's dial of a name a kind
+claims asks that plugin, which reads its pool registry, whether a member
+listens on a port and, over HTTPS, which certificates to trust.
+
+=== Settings and a run
+
+The step (`PluginHosts.Step`) takes a `host`, the name of what the host
+runs (the kind's `op_key`: `route` for Camel, `operation` for a command),
+`inputs` parsed as a Call step's (`Plugin.Provisional.Inputs`) and a To
+list of its outputs (`Step.outputs/1`): `body`, the answer, and for a step
+with `answer_headers?` (Camel) the keyed `headers`, the answer's headers by
+lower-case name, as a Request step's response headers are. A kind whose step has destinations
+(`input_destinations?` of `%PluginHosts.Step{}`, Camel) lets each input row
+say where it goes, `as`: `field` (a field of the input object), `header` or
+`property`. The step takes `as` off a row before the SDK's parser sees it,
+and a row without one is a field, or a header when the step has a source,
+which is then the body, so a `field` row with a source is refused at save.
+A step without destinations refuses `as` as an unknown key: a command gets
+one object. Each plugin is a `call/3` plugin
+(xref:plugins.adoc#plugin-sdk-shapes[the plugin model]), declared
+`stoppable`, `run_in_task` and `body_handles`, and `side_effect?/0`, like
+Request, that hands its callbacks to `PluginHosts.Step` with its
+`%PluginHosts.Step{}`. Its signature comes from its schema: each input's
+`value` is a `:plain` template, so a credential is refused at save and
+lives in the host's configuration, each `from` and the `source` are reads,
+and the To rows are its writes. `signature/2` adds the Content-Type a
+whole-body source is sent with when the step names none, and, for a row to
+the whole response body, the response's Content-Type, which the step reads
+and sets. So the step runs in its side's head phase, or in its body phase
+when it reads or writes that side's own body, and `writes/2` and
+`templates/1` follow from the signature. `produces_response?/1`
+(`Plugin.Provisional.Analysis`) holds when a To row writes the response.
+The host, the operation and the inputs are `configurable: false`: they
+decide what the step calls and reads, so a Configuration step cannot fill
+them.
+
+A run resolves each input by its place in the settings
+(`Plugin.Inputs.resolve/2`) or reads it (`Plugin.Inputs.read/2`); a stored
+boolean or number is its text and holds no template. The field rows make
+the input object, and the header and property rows the extras beside it,
+`"headers"` and `"properties"`, each only when it holds a name. It refuses a host the
+tenant is not listed for, or one of another kind (`unavailable`), before
+anything is sent. The dry run sends nothing and returns a fingerprint of
+the plugin id, the host, the operation and the input as canonical JSON
+(`Plugin.Provisional.SavedOutput.fingerprint/1`): the input object alone,
+or, when extras go beside it, the extras with the object under `input`, so
+moving a row from a field to a header changes the call it fingerprints.
+
+The editor (`PluginHosts.StepEditor`) is the same for both: each plugin's
+`Editor` LiveComponent hands `update`, `handle_event` and `render` to it
+with a `%PluginHosts.StepEditor{}` that names its step and its words (the
+field label "Route" or "Operation", the intro under the toggle). The host
+select lists the kind's hosts open to the tenant, and the operation select
+the catalogue a ready member of the chosen host sent in its hello. With
+destinations each input row has a segmented control of Field, Header and
+Property, without Field while Send a body is ticked; ticking it turns a
+row stored as `field` into the default, a header.
+
+A catalogue entry may list the operation's inputs: `inputs`, each a `name`,
+an `as` (`field`, the default, `header` or `property`) and optionally
+`required` and `description`. A Camel host reads them from each route
+(<<camel-plugin>>) and marks the list `"inputs_from": "expressions"`; a
+command host declares them, or lists none, and an entry without `inputs`
+says nothing. The editor shows the chosen operation's list under it, leaving
+out what the step cannot send: a name it refuses, and without destinations
+anything but a field. Each input reads Sent (a row sends that name there),
+In the body (a field while the step sends a body), elsewhere (a row of
+that name goes to another place) or has an Add button, which appends a row
+with an empty value and, with destinations, its `as` stored; Add all comes
+with two or more missing. A row whose name the list does not have, or has
+going elsewhere, is noted, the latter with a button that moves it. The
+list is advice: the step saves and runs whatever the rows say, as the
+catalogue may change with the host.
+
+[[plugin-hosts-reload]]
+=== Reload and Try
+
+A host entry's `reload` lets the step editor reload it while operations
+are being written: `false` by default, `true` for a Reload button beside
+the operation (`<prefix>-reload`), and for a Camel host `:watch`, which
+also reloads its routes when their files change (<<camel-plugin>>).
+`PluginHosts.reload/2` refuses a host whose `reload` is off
+(`:not_reloadable`). A kind whose hosts reload in place
+(`reloads_in_place?/0` of `PluginHosts.Kind`, an optional callback; Camel)
+reloads every member in turn (`Pool.reload/1`): `Host.reload/1` sends a
+`reload` frame (type 7) and the host answers with a `catalogue` frame
+(type 8) of the same id, `{"ops": […]}` or `{"error": {"type",
+"message"}}` when it kept its old operations, and the Host keeps the new
+catalogue. A host may send a `catalogue` of id 0 on its own, which the
+Host takes the same way. A reload that has no answer within
+`:reload_timeout_ms` (60000) fails with `:timeout` and leaves the host
+running. Any other kind (Command) reloads by `Pool.rolling_restart/2`, a
+new process per member, and reads the catalogue again. The editor runs
+the reload off its LiveView (`start_async`, the plugin's `Editor`
+handing `handle_async` to `StepEditor`) and, when it succeeds, lists the
+operations it got back; `<prefix>-reload-status` says what happened. A
+host that reloads on its own (`PluginHosts.auto_reload?/2`: `reload:
+:watch` on a kind that reloads in place) has no button but the note Auto
+reload is on (`<prefix>-auto-reload`), and the editor reads its catalogue
+again on every update and event and when the operation's select gets
+focus, so a new route, or a changed route's inputs, shows without a
+reload.
+
+Try (`<prefix>-try`, below the To list) calls the chosen operation once
+with sample values, for a step whose host is open to the tenant and whose
+operation the catalogue lists: a field per input row with a name
+(`<prefix>-try-<n>`), filled with the row's value when it holds no
+template, and a sample body when the step sends one. `Step.try_call/5`
+parses the settings as save does (`init/2`), refuses a host the tenant
+may not call, sends the samples where the rows say, and calls over the
+host's port whatever its protocol, so nothing is recorded and no To row is
+written; a body goes as the input, JSON when it parses as JSON. It waits
+15000 ms. The panel shows the answer's body, its headers and the trace, or
+the error with where it failed and the trace up to there
+(`<prefix>-try-result`, `data-outcome` `ok` or `error`). What the
+operation does, it does: the panel says so.
+
+=== Over the port
+
+A host whose `protocol` is `:frames` (the default) or `:msgpack` is called
+over its port, in JSON or MessagePack frames (`PluginHosts.call/5`), the
+call frame `{"op", "input", "deadline_ms"}` with the extras as more keys
+(`Host.call/4`'s `:extras`). The
+pool picks two ready members at random and takes the less loaded, and
+fails over to another only for a refusal that sent nothing
+(`Host.not_sent?/1`). A call that was sent and lost is `connection` or
+`timeout`, never repeated; an error the operation answered is the
+operation's failure (<<plugin-hosts-failures>>). Such a call leaves no
+exchange. A reply's `values` may carry `headers` beside `body`, an object
+of names to text, which a step with `answer_headers?` makes its `headers`
+output, and the preview record lists as the response's headers; and
+`trace`, with `trace_omitted`, which goes on the step's summary.
+
+[[plugin-hosts-failures]]
+=== Failures and traces
+
+An error the operation answered is an object with a `type` and a
+`message`, and optionally `status`, `on_purpose`, `exception`, `at` (where
+it failed, as text), `trace` and `trace_omitted`; the Host hands back
+`{:op_failed, type, message, details}`, the rest of the object in
+`details`, on either channel. The step makes its error of it
+(`PluginHosts.Step`):
+
+* `invalid_input`: the host refused the call before it reached the
+  operation (a Camel host, a name of Camel's or the host's own), the
+  step's `invalid_input`.
+* `on_purpose: true` with a type that is an error type
+  (`Plugin.Error.valid_type?/1`): an error the operation raised on
+  purpose, as a Fail step does, with that type, its message and its
+  `status` (100..599), and `on_purpose`, so the error answer passes the
+  message and the status on to the client (`Pipelines.ErrorAnswer`). With
+  a type that is not one, `operation_failed`, logged.
+* anything else: `operation_failed`, its message `<type> at <at>:
+  <message>` (`<type>: <message>` without `at`), answered as a 502.
+
+A trace is a list of the steps the operation passed, each a map (a Camel
+host's `route`, `step`, `label` and `ms`), oldest first. It goes on the
+step's summary as `trace` (and `trace_omitted`), on an answered call and
+on a failed one alike, beside a failure's `exception`; a failure hands
+them over in the SDK's failure `summary` key, which the runner puts on
+the failed step's summary, not on the error. The execution details show a
+trace one line per step.
+
+=== Over HTTP
+
+A host whose `protocol` is `:http1`, `:http2`, `:https1` or `:https2` is
+called over its HTTP channel instead (`PluginHosts.HttpCall`):
+`Pool.checkout/2` picks the member the same way, and the call is `POST
+/ops/<operation>` with the inputs as a JSON object to `http://` or
+`https://<host><suffix>:<port>`, the loopback port the member announced in
+its hello, under its kind's suffix: `.camel.internal` or
+`.command.internal`.
+
+Each plugin claims its suffix (`Plugin.Provisional.Upstream`), so the SSRF
+guard refuses those names to everyone else
+(xref:plugins.adoc#plugin-sdk-outbound[Outbound calls and reserved names]).
+The call is the plugin's own outbound call (`Plugin.Provisional.Outbound`
+with `upstream:`): it is dialed where the plugin's `dial/2` says,
+`127.0.0.1` when a ready member of that host of that kind announced the
+port and `:not_listening` otherwise, a name under another suffix included
+(`PluginHosts.Endpoint.dial/3`), and speaks HTTP/2 exactly when the host's
+protocol is `:http2` or `:https2`, whatever the tenant's outbound settings
+or a Configuration step say. The member's token, `Alternera-Host-Token`,
+is the call's one upstream header, written into the head as the request
+leaves, past every pipeline step and the recording. Over HTTPS, `tls/1`
+verifies the peer against exactly the self-signed certificates the host's
+ready members were started with (`Endpoint.tls/2`), and the dial fails when
+it has none.
+
+The member counts the call as in flight (`Host.begin_http/1`,
+`Host.end_http/2`) and monitors the caller, so a drain waits for it and a
+killed step does not stay counted. The call is an exchange of its own,
+recorded with no proxy user and listed in the step's `summary.calls` as a
+Request step's is.
+
+A 2xx answer is the `body` output (JSON decoded, anything else as text or
+bytes, a 204 as nil) and brings its content type to the response when
+written as the whole body. Its `Alternera-Answer-Headers`, a JSON object,
+is the `headers` output of a step with `answer_headers?`
+(`HttpCall.answer_headers/3`): names lower-cased, a name sent in two cases
+joined with `, `, a value that is not text left out and logged. A host
+that left them out for their size says so in
+`Alternera-Answer-Headers-Omitted`, and the output is empty, logged. A
+replay reads the same header from the recorded exchange. A trace comes
+in `Alternera-Trace`, `{"trace": [...], "trace_omitted": n}` as JSON
+(`HttpCall.trace/3`), the oldest steps left out past 8000 bytes; a replay
+reads it too. A 400 or 413 is `invalid_input`, a 401 `unavailable`, a 504
+`timeout`, and any other status the operation's failure, read from the
+`{"error": {...}}` body as a frame reply's error object.
+
+A `source` (a location, as a Request step's, with an optional
+`content_type`) is sent as the call's body as it is: a whole body with its
+side's Content-Type unless `content_type` names one, text as `text/plain`,
+anything else as JSON. The inputs then go in the `Alternera-Inputs`
+header (JSON, escaped to ASCII, refused as `invalid_input` past
+`Plugin.Provisional.Outbound.max_header_bytes/0`, the proxy's
+`Http1Head.max_header_size_bytes/0`), which the Camel host turns into
+headers of the exchange. The extras go in `Alternera-Headers` and
+`Alternera-Properties`, with or without a source, each escaped and
+bounded as `Alternera-Inputs` is; an empty input object beside them is
+not sent. A kind may reserve input names by prefix
+(`reserved_inputs` of `%PluginHosts.Step{}`, checked by
+`Step.reserved_input?/2` at save and marked on the editor's row): Camel
+reserves `camel`, its control headers' names (<<camel-plugin>>); a command
+reserves none. A step whose source is its side's body runs in
+that body phase, where the body passes through unchanged, and a spooled
+body goes as its file (`body_handles`); a source on a host over its port
+fails `invalid_input`.
+
+The answer is the step's `body` output; the adapter writes it where the
+To rows say (`Plugin.CallAdapter`), and the step's own write is the
+Content-Type a row to the whole response body brings.
+
+Its `record`, kept when a preview plays it, has a Request step's shape (the
+request as sent and the response, `SavedOutput.copy_body/1`), and
+`replay_recorded/2` builds the same from the call's own exchange
+(`Outbound.recorded_body/2`), so a preview of an exchange the step ran on
+uses the call it made.
+
+The claims are installed at boot from the registry
+(`ReservedUpstreams.install/1`), and Camel and Command are in the registry
+only while `:experimental_plugins` is on. A flag turned on after the boot
+leaves the suffixes unclaimed and every HTTP call refused
+`invalid_request`; `test/test_helper.exs`, which sets the flag after the
+application started, installs the claims again.
