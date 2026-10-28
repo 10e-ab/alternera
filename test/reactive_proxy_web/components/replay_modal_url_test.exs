@@ -120,4 +120,77 @@ defmodule ReactiveProxyWeb.Components.ReplayModalUrlTest do
     assert ReplayModal.outgoing_url(%{url: display_url, params: re_derived}) ==
              "https://h.example/z?token=A&token=B"
   end
+
+  describe "the Host header follows the URL's host (follow_host/3)" do
+    defp host_row(value, opts \\ []),
+      do: %{
+        key: Keyword.get(opts, :key, "Host"),
+        value: value,
+        enabled: true,
+        masked: Keyword.get(opts, :masked, false),
+        override: false,
+        override_value: ""
+      }
+
+    defp accept, do: %{key: "Accept", value: "*/*", enabled: true, masked: false}
+
+    test "a Host naming the old host takes the new one; other rows stay" do
+      {rows, authority} =
+        ReplayModal.follow_host(
+          [accept(), host_row("api-a.example")],
+          "api-a.example",
+          "https://api-b.example/x"
+        )
+
+      assert rows == [accept(), host_row("api-b.example")]
+      assert authority == "api-b.example"
+    end
+
+    test "a port that is not the scheme's default goes into Host" do
+      {[row], authority} =
+        ReplayModal.follow_host(
+          [host_row("API-A.example", key: "host")],
+          "api-a.example",
+          "http://api-b.example:8080/x"
+        )
+
+      assert row.value == "api-b.example:8080"
+      assert authority == "api-b.example:8080"
+
+      {[row], _authority} =
+        ReplayModal.follow_host([row], authority, "https://api-b.example:443/x")
+
+      assert row.value == "api-b.example"
+    end
+
+    test "a Host edited to another host, or masked, stays as it is" do
+      edited = host_row("elsewhere.example")
+      masked = host_row("api-a.example", masked: true)
+
+      {rows, authority} =
+        ReplayModal.follow_host([edited, masked], "api-a.example", "https://api-b.example/")
+
+      assert rows == [edited, masked]
+      assert authority == "api-b.example"
+    end
+
+    test "a URL with no host leaves Host alone and keeps the host followed" do
+      {rows, authority} =
+        ReplayModal.follow_host([host_row("api-a.example")], "api-a.example", "https:///x")
+
+      assert rows == [host_row("api-a.example")]
+      assert authority == "api-a.example"
+
+      {[row], authority} = ReplayModal.follow_host(rows, authority, "https://b.example/x")
+      assert row.value == "b.example"
+      assert authority == "b.example"
+    end
+
+    test "a path or query edit changes no header" do
+      rows = [host_row("api-a.example")]
+
+      assert ReplayModal.follow_host(rows, "api-a.example", "https://api-a.example/y?q=1") ==
+               {rows, "api-a.example"}
+    end
+  end
 end

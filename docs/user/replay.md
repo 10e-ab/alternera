@@ -91,7 +91,10 @@ ticked. The replay uses the original inbound protocol — HTTP/1.1 for an
 HTTP/1.1 exchange, HTTP/2 for HTTP/2 — keeps header names in their
 recorded casing (their original order on the wire is not recorded, so
 the order may differ from the original request), and keeps the recorded `Host` and
-`User-Agent`. `Content-Length` is recomputed for the body you send;
+`User-Agent`. When you edit the host in the URL, the `Host` header
+follows it (with the port, when it is not the scheme's default), so the
+request goes where the URL says; a `Host` you changed to something else
+on the **Headers** tab stays as you set it. `Content-Length` is recomputed for the body you send;
 `Transfer-Encoding`, `Connection`, `Proxy-Authorization` and the other
 hop-by-hop headers are dropped. `REACTIVE-PROXY-*` headers are sent like
 any other, recorded or added, so a `REACTIVE-PROXY-TEST-ID` reaches the

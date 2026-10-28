@@ -4,7 +4,8 @@ defmodule ReactiveProxyWeb.Components.ReplayModalAuthTest do
 
     * indicator visibility keyed to `AuthHostMatcher.match_url/2` (present only for
       an enabled matching profile; absent for no-match/disabled-only), and
-      live recompute as the URL's host is edited (FR-023);
+      live recompute as the URL's host is edited (FR-023), and the Host
+      header following that edit;
     * the header-injection seam `ReplayModal.resolve_outgoing_headers/4`
       extracted from `send_replay`'s `start_async` closure — unit-tested
       directly since the closure itself is awkward to drive in isolation
@@ -96,6 +97,25 @@ defmodule ReactiveProxyWeb.Components.ReplayModalAuthTest do
     live_isolated(build_conn(), HostLive,
       session: %{"tenant_id" => tenant.id, "user" => user, "exchange_id" => exchange.id}
     )
+  end
+
+  describe "editing the URL's host" do
+    test "the Host header follows it", %{tenant: tenant, user: user} do
+      exchange = create_exchange(tenant, %{url: "https://api.example.com/users/123"})
+
+      {:ok, view, _html} = mount_modal(tenant, user, exchange)
+
+      view
+      |> form("#replay-modal-form")
+      |> render_change(%{"url" => "https://other.example.com:8443/users/1", "_target" => ["url"]})
+
+      view |> element("button[phx-value-tab='headers']") |> render_click()
+
+      assert has_element?(
+               view,
+               "input[name='headers[0][value]'][value='other.example.com:8443']"
+             )
+    end
   end
 
   describe "indicator visibility (scenario 9)" do

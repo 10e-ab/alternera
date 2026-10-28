@@ -216,6 +216,7 @@ defmodule ReactiveProxyWeb.Components.ReplayModal do
     |> assign_new(:method, fn -> "GET" end)
     |> assign_new(:client_protocol, fn -> "HTTP/1.1" end)
     |> assign_new(:url, fn -> "" end)
+    |> assign_new(:url_authority, fn -> nil end)
     |> assign_new(:params, fn -> [] end)
     |> assign_new(:headers, fn -> [] end)
     |> assign_new(:body, fn -> "" end)
@@ -266,6 +267,7 @@ defmodule ReactiveProxyWeb.Components.ReplayModal do
     assign(socket,
       exchange_record: nil,
       url: "",
+      url_authority: nil,
       params: [],
       headers: [],
       body: "",
@@ -313,6 +315,7 @@ defmodule ReactiveProxyWeb.Components.ReplayModal do
           method: exchange.method || "GET",
           client_protocol: exchange.client_protocol || "HTTP/1.1",
           url: display_url,
+          url_authority: url_authority(display_url),
           params: params,
           headers: build_header_rows(exchange.request_headers, socket.assigns),
           body: if(body_lock == nil, do: body || "", else: ""),
@@ -643,12 +646,18 @@ defmodule ReactiveProxyWeb.Components.ReplayModal do
           # URL is the source of truth: re-derive the query-param rows, keeping
           # the previous rows so masked params' real values survive (the URL
           # shows them as the mask token). The auth-profile match is
-          # recomputed against the new host (FR-023).
+          # recomputed against the new host (FR-023), and the Host header
+          # follows the new host (`follow_host/3`).
           url = form_params["url"] || ""
+
+          {headers, authority} =
+            follow_host(socket.assigns.headers, socket.assigns.url_authority, url)
 
           socket
           |> assign(
             url: url,
+            url_authority: authority,
+            headers: headers,
             params: derive_params(url, socket.assigns, socket.assigns.params)
           )
           |> compute_auth_match(url)
@@ -1216,6 +1225,52 @@ defmodule ReactiveProxyWeb.Components.ReplayModal do
       Map.put(updated, :raw, nil)
     else
       updated
+    end
+  end
+
+  # An HTTP/1.1 replay sends the Host header as it is, so an edited URL host
+  # would still reach the recorded one: a Host row that still names the host
+  # the URL had (`authority`, the last one it followed) takes the new URL's
+  # host. A Host edited to something else, or masked, stays as it is. While
+  # the URL has no host (mid-edit) nothing changes, and the host followed is
+  # kept for the next edit. Returns the rows and the host followed now.
+  # Public for unit tests (like `outgoing_url/1`); not part of any API.
+  @doc false
+  def follow_host(headers, authority, url) do
+    case url_authority(url) do
+      nil ->
+        {headers, authority}
+
+      new when new == authority ->
+        {headers, authority}
+
+      new ->
+        rows =
+          Enum.map(headers, fn row ->
+            if host_row_naming?(row, authority), do: %{row | value: new}, else: row
+          end)
+
+        {rows, new}
+    end
+  end
+
+  defp host_row_naming?(_row, nil), do: false
+
+  defp host_row_naming?(row, authority) do
+    not Map.get(row, :masked, false) and
+      String.downcase(String.trim(row.key)) == "host" and
+      String.downcase(String.trim(row.value)) == String.downcase(authority)
+  end
+
+  # The URL's host as a Host header names it: with the port when it is not
+  # the scheme's default. Nil when the URL has no host yet.
+  defp url_authority(url) do
+    uri = URI.parse(url || "")
+
+    cond do
+      uri.host in [nil, ""] -> nil
+      uri.port in [nil, URI.default_port(uri.scheme || "")] -> uri.host
+      true -> "#{uri.host}:#{uri.port}"
     end
   end
 
