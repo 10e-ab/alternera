@@ -12,6 +12,56 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.Panels do
 
   Function components only: the editor's events go to the editor, whose
   `myself` each takes as `myself`.
+
+  ## Parameters
+
+  The **Parameters** panel (`#pipeline-parameters`, spec 059 FR-008,
+  Q10) edits the pipeline's `parameters` (`Pipelines.Declarations`): one
+  row per parameter (`pipeline-parameter-<index>-<field>`: name, kind,
+  type, required, default, description; a required one has no default
+  field), **Add** and a row's remove. A row's kind (spec 063 D5, D7) is
+  `input`, "From the caller", a value a Call step
+  passes, or `inner`, "From the inner pipelines", a value the pipelines
+  inside this one fill with a To row to Outer pipeline parameter and this
+  one reads as `input.<name>` after its Continue. A new row is `input`;
+  the kind select offers `inner` only while the Implementation is a
+  Continue, and an inner row left on a pipeline without one stays shown
+  (save refuses it). **Declare from the steps** adds every input the
+  steps read (`CallInputs.refs/1`) that is not declared, as an optional
+  text parameter: of kind `inner` on a wrapper when it is read only once
+  the pipelines inside have answered
+  (`CallInputs.read_after_continue_only/1`), else `input`. While the
+  declaration is not empty, a line names the inputs
+  the steps read that it lacks (`#pipeline-parameters-undeclared`); save
+  refuses those. A save refusal on `parameters` is shown under the panel
+  too (`#pipeline-parameters-errors`). The rows are one editing field,
+  `{"meta", "parameters"}`, sent to the session whole (`set_parameters`).
+
+  Under it, the nesting (`Pipelines.Nesting`) over the tenant's other
+  pipelines, read with the Call editor's list (`nesting_pipelines`): on a
+  wrapper, the endpoints inside it (`#pipeline-nesting-inner`, rows
+  `pipeline-nesting-inner-<id>`), each classed matches or may match, with
+  whether it fills each inner parameter; on any pipeline, the wrappers
+  around it (`#pipeline-nesting-wrappers`, rows
+  `pipeline-nesting-wrapper-<id>`) with their inner parameters and
+  whether this pipeline, as edited, fills each.
+
+  ## Context
+
+  The **Context** panel (`#pipeline-context`, spec 063 FR-020) edits the
+  pipeline's `context` (`Pipelines.ContextDeclarations`): one row per
+  name (`pipeline-context-<index>-<field>`: name, type, description),
+  **Add** and a row's remove. The rows are one editing field,
+  `{"meta", "context"}`, sent to the session whole (`set_context`). A
+  line names the context names the steps write (`ContextRefs.write_sites/1`)
+  that the rows do not declare (`#pipeline-context-undeclared`); save
+  refuses those, and a save refusal on `context` is shown under the panel
+  (`#pipeline-context-errors`). The declared names are the To place
+  Context's suggestions (`LocationPicker`, `name_hints[:context]`), which
+  is offered as a To place only while there are any. In the nesting lists
+  a wrapper row names the context it declares, the names this pipeline
+  reads marked (`-context-<name>`, `data-reads`), and an endpoint row the
+  context names it reads (`-reads-<name>`).
   """
 
   use Phoenix.Component

@@ -24,6 +24,54 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.Events do
   raises, as it did in the editor. The events log through `Editor.log/2`,
   so they log as the editor: a level set for that module (the editor's
   tests set one) covers them as it did when they were its own clauses.
+
+  ## Steps that run for real
+
+  A step whose plugin reaches outside the proxy (`side_effect?/0`,
+  `Pipelines.Catalogue.side_effect?/1`: the Request step) is marked with a
+  globe beside its plugin's name on its card and in the preview, and a `↗`
+  on its option in the plugin picker (a `<select>` holds no icon). The
+  preview runs it dry, unless it has a saved output (`step_outputs`, read
+  with the pipeline: a private attribute not selected by default), which
+  its dry run then writes. Such a step's card has, under its header (shown
+  while the card is collapsed too), the state badge
+  (`PipelineExecutionComponents.output_state_badge/1`: dry, ran,
+  recorded, stale or dropped, the same badge the preview's row carries),
+  **Run** (**Run again** once an output exists; `run_step`:
+  `Pipelines.ApiActions.run_step/2` on the pipeline as the editor holds
+  it, run with `start_async/3` since the call can take up to the step's
+  timeout; `running` names the step meanwhile) and, when the pipeline's
+  execution for the preview's exchange recorded a call of the step
+  (`recorded_calls`, read again when the preview's exchange changes),
+  **Use the recorded call** (`use_recorded_call`, a text link). Under
+  them, the saved output as the last preview run judged it (`Editor.card_outputs/2`:
+  stale or not, and for a stale one what changed; before a run, the stored
+  entry without a verdict) with **Forget** (`forget_step_output`). The
+  preview's step row shows the same badge and output read-only, with a
+  coloured edge when it uses a saved output and a copy of the call. Run needs a saved pipeline, the
+  output being kept on it. The three events write, so a read-only editor
+  refuses them and hides their buttons; it still shows the saved outputs.
+  After each the editor reads `step_outputs` again and re-runs the
+  preview; a failure is logged and shown on the card (`run_error`).
+
+  Implementation with a pivot carries the upstream call
+  (`#pipeline-upstream-node`, `PreviewPanel.upstream_node/1`, as in the
+  preview). It names the request the steps forward and says, as one
+  sentence, what the response side runs on (the preview's `upstream`,
+  `Pipelines.PreviewUpstream`: the recorded response, the response of a call, either
+  with the request changed since, or no call because a step answered).
+  For editors, Call upstream now (`run_step` with `PreviewUpstream.key/0`;
+  Call again once called; confirmed for a method that is not safe; not
+  offered when a step answers; disabled for an exchange that cannot be called)
+  and, once called, Use the recording again (`forget_step_output`). A
+  failed call saves nothing; the sender's error from the run that tried is
+  kept in `run_error`. Unlike a step, the upstream can be called before
+  the pipeline is stored: `ApiActions.call_upstream/2` (refused unless the
+  user may create pipelines) answers the kept copy without saving it, the
+  editor holds it in `unsaved_outputs` and previews on it, Use the
+  recording again drops it, and Create saves it onto the new pipeline
+  (`ApiActions.keep_upstream_output/3`, a failure logged without undoing
+  the create).
   """
 
   import Phoenix.Component, only: [assign: 2, assign: 3, to_form: 1, update: 3]

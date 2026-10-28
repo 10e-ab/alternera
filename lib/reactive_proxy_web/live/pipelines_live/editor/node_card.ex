@@ -10,6 +10,71 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.NodeCard do
 
   Function components only: the editor's events go to the editor, whose
   `myself` each takes in `ctx` or as `myself`.
+
+  ## A node's card
+
+  A card's header names the node's step id (typed, or the one save gives
+  it, `Step.assign_flow_ids/2`) and its plugin (or Choice, Try), with a
+  drag handle, a chevron that collapses the card to its header
+  (`toggle_step_collapsed`, from the chevron or a click on the title;
+  the flag moves with the node, save never
+  stores it; the body is hidden, not dropped), move up and down, an
+  Enabled switch (`toggle_step_enabled`: a disabled node keeps its card,
+  muted and badged "Disabled", is stored with `"enabled" => false` and
+  does not run; a disabled container skips everything in it) and remove.
+  Under it, behind an "Id & description" toggle
+  (`StepFields.step_meta/1`), the node's Id and optional Description,
+  checked as they are typed (`set_step_id`, `set_step_description`): an
+  id that is not a slug, or that another node has anywhere in the
+  pipeline, is flagged under the field.
+
+  A plugin step has, under its plugin's editor and behind an "Advanced"
+  toggle (`StepFields.disclosure/1`, shown when the timeout has an error), an
+  **On failure** select
+  (`set_step_on_error`: **Fail**, the default, or **on failure: go on**,
+  worded apart from the Continue step) and, when
+  its plugin's `stoppable?/1` says a timeout interrupts it (Script, Call),
+  **Timeout (ms)** (`set_step_timeout`); the card's header badge says
+  "Goes on after a failure" whatever the toggle shows. Its plugin's editor (`plugin.editor/0`
+  names it, `StepBodies` maps the name to the module) is a
+  LiveComponent given `id`, `prefix`, `node_key`, `plugin`, `section`,
+  `settings`, `errors`, `tenant_id`, `read_only`, `json_paths`,
+  `name_hints`, `step_input?`, `starter`, `pipelines`,
+  `pipeline_id`, `calls_back`, `granted_proxy_users` (the tenant's proxy
+  users granted to pipelines, `ProxyUser.granted_proxy_users/1`, read once
+  when the editor mounts; the Request editor's picker) and `notify` (the
+  editor's `@myself`). Under
+  it, the first enabled step whose plugin asks for a body phase carries the
+  note that body transformations are off for the tenant, when they are. The
+  step's side is its phase: a step's settings carry no `direction`, so
+  the editor hands a directional plugin's editor (Rewrite, Transform, Map,
+  Script, Request, Validate) its settings with the side's direction
+  (`Runner.side_direction/2`: `request` in Before, `answer` for the own
+  Implementation steps, `response` in After; On error: the request) and drops it
+  again from what the editor sends back.
+  `pipelines` lists the tenant's other pipelines (`%{id, name, inputs,
+  parameters}`, `inputs` the names each reads, `parameters` its
+  declaration) and `calls_back` the ids of those that
+  call this one back, directly or through others (the Call editor notes
+  the cycle).
+
+  A step editor reports a change with `Editor.notify_step_settings_changed/2`,
+  which hands the editor `{:step_settings_changed, key, settings}` through
+  `send_update/2`. A Script step's starter (`Plugins.Script.Starter`, key
+  names only) is built from its input: its side's body of the preview
+  exchange as the enabled steps the walk visits before it leave it
+  (`Pipelines.Preview.step_input/4`); a Script step added from a picker
+  gets it at once, and one whose editor asks with `Editor.request_step_input/1`.
+
+  A node with an error, from the live check of its fields or from the last
+  save, is marked as a whole (`data-error`, a red border), and the save's
+  message is shown in a red box under its header. Save refusals name the
+  node by its step id or path (`"after step rewrite-1: …"`,
+  `Pipelines.FlowCheck`); everything else goes above the form.
+
+  A stored step whose plugin is not licensed, or not installed, is shown
+  read-only with a note and can be moved, switched or removed, never
+  edited.
   """
 
   use Phoenix.Component

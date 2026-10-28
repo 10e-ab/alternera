@@ -20,6 +20,18 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.PreviewFields do
   tenant's redaction settings (`DataRedactor`). The draft's stored form
   (`stored_sections/1`, `stored_parameters/1`, `context_names/1`,
   `node_info/2`, `nesting_subject/3`) they read from `Editor.Draft`.
+
+  ## The Context group
+
+  The preview's **Context** group (`#pipeline-preview-context`) holds the
+  values the pipelines around this one would have written, name and value
+  rows (`inputs[context][<index>][name|value]`) passed to the run as
+  `inputs.context`. It starts from the names the wrappers around this
+  pipeline declare and the names its steps read, less the ones it declares
+  itself, each with the value an outer pipeline wrote on the previewed
+  exchange when that was recorded whole and is shown unmasked, else empty.
+  An empty value passes nothing; a value is converted to the type its
+  wrapper declares it with.
   """
 
   alias ReactiveProxy.MaskingAccess

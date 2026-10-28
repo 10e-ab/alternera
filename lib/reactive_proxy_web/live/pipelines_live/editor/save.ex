@@ -17,6 +17,14 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.Save do
   It logs through `Editor.log/2`, so a level the editor's tests set for
   the editor covers it; the host and the stored sections it reads through
   the editor too (`Editor.notify_host/2`, `Editor.previous_sections/1`).
+
+  ## What a save writes
+
+  Save writes `before`, `implementation`, `after`, `on_error`,
+  `parameters` and `deadline_ms`, building the update from the pipeline
+  as the page handed it in (`given_pipeline`), not from `@pipeline`: label
+  and condition edits are made on `@pipeline` in place, and a changeset
+  whose data already holds the new values sees no change to write.
   """
 
   import Phoenix.Component, only: [assign: 3]
