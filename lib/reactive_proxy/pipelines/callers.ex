@@ -145,7 +145,7 @@ defmodule ReactiveProxy.Pipelines.Callers do
   error, at any depth): each Call step's `pipeline_id`, trimmed, and each
   literal string a Script step's `pipeline.call` names, the two
   `callers_of/1` matches against. Read on a stored pipeline or on the
-  editor's preview map (`PipelinesLive.Editor.preview_pipeline/2`).
+  editor's preview map (`PipelinesLive.Editor.Save.preview_pipeline/2`).
   """
   @spec call_targets(map()) :: [String.t()]
   def call_targets(pipeline) do

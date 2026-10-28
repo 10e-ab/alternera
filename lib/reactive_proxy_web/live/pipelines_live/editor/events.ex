@@ -52,6 +52,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.Events do
   alias ReactiveProxyWeb.PipelinesLive.Editor.Draft
   alias ReactiveProxyWeb.PipelinesLive.Editor.Folds
   alias ReactiveProxyWeb.PipelinesLive.Editor.PreviewFields
+  alias ReactiveProxyWeb.PipelinesLive.Editor.Save
   alias ReactiveProxyWeb.PipelinesLive.EditorTree
   alias ReactiveProxyWeb.PipelinesLive.Plugins.RequestEditor
   alias ReactiveProxyWeb.PipelineWriteAccess
@@ -262,7 +263,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.Events do
          socket
          |> assign(:step_errors, %{})
          |> assign(:form_error, nil)
-         |> Editor.clear_save_warnings()
+         |> Save.clear_save_warnings()
          |> NotificationHelpers.notify_info("Unsaved changes discarded")}
 
       {:error, access} when access in [:denied, :unknown] ->
@@ -302,7 +303,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.Events do
          |> Editor.assign_snapshot_state(snapshot)
          |> Editor.show_document(snapshot.document)
          |> assign(:step_errors, %{})
-         |> Editor.clear_save_warnings()
+         |> Save.clear_save_warnings()
          |> Editor.refresh_preview()}
 
       {:error, reason} ->
@@ -322,7 +323,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.Events do
 
       {:error, %Ash.Error.Invalid{} = error} ->
         Editor.log(:error, "Failed to save pipeline over the stored one: #{inspect(error)}")
-        {:noreply, Editor.assign_save_error(socket, error)}
+        {:noreply, Save.assign_save_error(socket, error)}
 
       {:error, reason} ->
         Editor.log(:error, "PipelinesLive.Editor: overwrite failed: #{inspect(reason)}")
@@ -544,7 +545,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.Events do
 
     changeset =
       pipeline
-      |> Editor.build_changeset(updated_params)
+      |> Save.build_changeset(updated_params)
       |> Map.put(:action, :validate)
 
     # DON'T update the pipeline in the socket - this causes Ash to not see changes
@@ -603,7 +604,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.Events do
 
     changeset =
       socket.assigns.pipeline
-      |> Editor.build_changeset(form_params)
+      |> Save.build_changeset(form_params)
       |> Map.put(:action, :validate)
 
     {:noreply,
@@ -673,11 +674,11 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.Events do
             |> Map.reject(fn {_key, value} -> is_nil(value) end)
 
           socket
-          |> assign(:form, to_form(Editor.build_changeset(pipeline, form_params)))
+          |> assign(:form, to_form(Save.build_changeset(pipeline, form_params)))
           |> assign(:form_params, form_params)
           |> session_save(Map.get(params, "close") == "true")
         else
-          Editor.save_pipeline(socket, pipeline.id, complete_params)
+          Save.save_pipeline(socket, pipeline.id, complete_params)
         end
 
       access ->
@@ -1304,7 +1305,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.Events do
 
         arguments = %{
           exchange_id: socket.assigns.preview_exchange_id,
-          pipeline: Editor.preview_pipeline(socket)
+          pipeline: Save.preview_pipeline(socket)
         }
 
         {:noreply,
@@ -1716,7 +1717,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.Events do
 
     case Session.commit(editing.pid, editing.client_id, close: close?) do
       {:ok, %{created: true, pipeline_id: id} = info} ->
-        Editor.created(socket, id, close?, save_warnings(info))
+        Save.created(socket, id, close?, save_warnings(info))
         {:noreply, assign(socket, :editing, nil)}
 
       {:ok, %{pipeline_id: id} = info} ->
@@ -1737,7 +1738,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.Events do
           do: Editor.log(:error, "Failed to create pipeline: #{inspect(error)}"),
           else: Editor.log(:error, "Failed to update pipeline: #{inspect(error)}")
 
-        {:noreply, Editor.assign_save_error(socket, error)}
+        {:noreply, Save.assign_save_error(socket, error)}
     end
   catch
     :exit, reason ->
@@ -1983,7 +1984,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.Events do
       step_id: step_id,
       exchange_id:
         if(socket.assigns.preview_copy_at, do: nil, else: socket.assigns.preview_exchange_id),
-      pipeline: Editor.preview_pipeline(socket)
+      pipeline: Save.preview_pipeline(socket)
     }
   end
 
@@ -2292,7 +2293,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.Events do
   # params, and the preview runs again.
   defp put_match_conditions(socket, conditions) do
     pipeline = Map.put(socket.assigns.pipeline, :conditions, conditions)
-    changeset = Editor.build_changeset(pipeline, socket.assigns.form_params)
+    changeset = Save.build_changeset(pipeline, socket.assigns.form_params)
 
     socket
     |> assign(form: to_form(changeset), pipeline: pipeline)
