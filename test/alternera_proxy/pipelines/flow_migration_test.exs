@@ -174,10 +174,10 @@ defmodule AlterneraProxy.Pipelines.FlowMigrationTest do
 
   test "continue: false on an answer-only site: on_receive is the implementation" do
     tenant = create_tenant()
-    answer_only_site(tenant, "reactive-api.example.test")
+    answer_only_site(tenant, "alternera-api.example.test")
 
     pipeline =
-      insert_pipeline(%{tenant_id: tenant.id, host_pattern: "reactive-api.example.test"})
+      insert_pipeline(%{tenant_id: tenant.id, host_pattern: "alternera-api.example.test"})
 
     store_legacy(pipeline.id, false)
 

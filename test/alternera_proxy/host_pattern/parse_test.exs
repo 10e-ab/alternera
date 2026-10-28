@@ -189,7 +189,7 @@ defmodule AlterneraProxy.HostPattern.ParseTest do
     # every host one character away from it must still be normalised.
     test "a host one character from normal still goes the full way" do
       assert HostPattern.normalize("mule.local") == "mule.local"
-      assert HostPattern.normalize("reactive-api.acme.test") == "reactive-api.acme.test"
+      assert HostPattern.normalize("alternera-api.acme.test") == "alternera-api.acme.test"
       assert HostPattern.normalize("10.0.0.1") == "10.0.0.1"
       assert HostPattern.normalize(".a") == ".a"
       assert HostPattern.normalize("Mule.local") == "mule.local"

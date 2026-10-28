@@ -117,7 +117,7 @@ defmodule AlterneraProxy.Pipelines.ErrorAnswerTest do
           step: %{
             "id" => "map-error",
             "plugin" => "script",
-            "pipeline_name" => "reactive-api · request context"
+            "pipeline_name" => "alternera-api · request context"
           },
           cause: erp_404()
         )
@@ -126,7 +126,7 @@ defmodule AlterneraProxy.Pipelines.ErrorAnswerTest do
       assert answer.status == 502
 
       assert answer.body ==
-               ~s({"error":{"code":"script_error","message":"attempt to index a nil value","innererror":{"request_id":"#{@id}","pipeline":"reactive-api · request context","step":{"id":"map-error","plugin":"script"},"innererror":{"code":"http_status","message":"the call answered 404","pipeline":"erp · get item","step":{"id":"item","plugin":"request"},"innererror":{"code":"ODP_RESOURCE_NOTFOUND","status":404}}}}})
+               ~s({"error":{"code":"script_error","message":"attempt to index a nil value","innererror":{"request_id":"#{@id}","pipeline":"alternera-api · request context","step":{"id":"map-error","plugin":"script"},"innererror":{"code":"http_status","message":"the call answered 404","pipeline":"erp · get item","step":{"id":"item","plugin":"request"},"innererror":{"code":"ODP_RESOURCE_NOTFOUND","status":404}}}}})
 
       assert body(own, :none) ==
                ~s({"error":{"code":"script_error","message":"A pipeline script failed.","innererror":{"request_id":"#{@id}","innererror":{"code":"http_status","message":"The upstream answered 404 Not Found.","innererror":{"code":"ODP_RESOURCE_NOTFOUND","status":404}}}}})

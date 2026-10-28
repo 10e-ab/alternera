@@ -13,7 +13,7 @@ defmodule AlterneraProxy.Pipelines.MatchTestAllowedMethodsTest do
   alias AlterneraProxy.Pipelines.MatchTest
   alias AlterneraProxy.Pipelines.Pipeline
 
-  @host "reactive-api.example.test"
+  @host "alternera-api.example.test"
 
   # The last-resort pipeline's Implementation: a script keeps the list as
   # `allow` (nothing when it is empty), a choice answers from it.
@@ -58,7 +58,7 @@ defmodule AlterneraProxy.Pipelines.MatchTestAllowedMethodsTest do
   defp definitions do
     [
       %{
-        name: "reactive-api · health",
+        name: "alternera-api · health",
         priority: 50,
         conditions: [
           %{"type" => "path", "operator" => "regex", "pattern" => "/health$"},
@@ -76,7 +76,7 @@ defmodule AlterneraProxy.Pipelines.MatchTestAllowedMethodsTest do
         implementation: ok()
       },
       %{
-        name: "reactive-api · not found",
+        name: "alternera-api · not found",
         priority: 900,
         conditions: [],
         implementation: @not_found
@@ -117,7 +117,7 @@ defmodule AlterneraProxy.Pipelines.MatchTestAllowedMethodsTest do
                url: "https://#{@host}/translate-sapi/v1/ping"
              })
 
-    assert Enum.map(result.pipelines, & &1.name) == ["reactive-api · not found"]
+    assert Enum.map(result.pipelines, & &1.name) == ["alternera-api · not found"]
     assert result |> Jason.encode!() |> is_binary()
 
     assert {:ok, %{allowed_methods: []}} =
