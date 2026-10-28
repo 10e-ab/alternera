@@ -119,6 +119,10 @@ defmodule ReactiveProxyWeb.PipelinesLive.TestReviewTest do
   end
 
   defp outcome(view) do
+    # `render_async/2` waits for the tasks running when it is called. A
+    # verdict's task starts the rerun's task from its `handle_async/3`, so
+    # the second call waits for that one (and costs nothing without it).
+    render_async(view, 10_000)
     render_async(view, 10_000)
 
     [value] =
