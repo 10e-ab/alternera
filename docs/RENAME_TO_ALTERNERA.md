@@ -1,5 +1,10 @@
 # Renaming ReactiveProxy to Alternera
 
+**Status:** carried out on 2026-10-28 by
+[10e-ab/reactive_proxy#494](https://github.com/10e-ab/reactive_proxy/pull/494),
+following "Order of work" below; the text after this line describes the
+tree as it was before.
+
 Everything known about the rename as of 2026-10-28, measured on `main` at
 `cdadc5ae8`. Written so that the whole file can be pasted as the first
 message of a fresh session: it holds the decision, the inventory, the
