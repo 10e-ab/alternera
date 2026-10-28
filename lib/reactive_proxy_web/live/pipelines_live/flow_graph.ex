@@ -52,7 +52,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.FlowGraph do
           note: String.t() | nil,
           lanes: [lane()]
         }
-  @type section :: %{key: atom(), label: String.t(), side: String.t(), nodes: [view_node()]}
+  @type section :: %{key: atom(), label: String.t(), nodes: [view_node()]}
   @type t :: %{sections: [section()], on_error: section()}
 
   # A condition's value longer than this is cut in a lane label; the
@@ -133,18 +133,13 @@ defmodule ReactiveProxyWeb.PipelinesLive.FlowGraph do
         view_node(node, index + 1, key, "#{prefix}#{key}/#{index}")
       end)
 
-    %{key: key, label: section_label(key), side: side_label(key), nodes: nodes}
+    %{key: key, label: section_label(key), nodes: nodes}
   end
 
   defp section_label(:before), do: "Before"
   defp section_label(:implementation), do: "Implementation"
   defp section_label(:after), do: "After"
   defp section_label(:on_error), do: "On error"
-
-  defp side_label(:before), do: "request"
-  defp side_label(:implementation), do: "response source"
-  defp side_label(:after), do: "response"
-  defp side_label(:on_error), do: "when a step fails"
 
   defp view_node(node, position, section, path) when is_map(node) do
     disabled? = Node.disabled?(node)

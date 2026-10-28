@@ -42,26 +42,32 @@ defmodule ReactiveProxyWeb.Workbench.PipelineFlowItem do
 
   @impl ReactiveProxyWeb.Workbench.Item
   def valid_id?(id) do
-    {uuid, exchange} = split_id(id)
+    {uuid, exchange, _view} = split_id(id)
     uuid?(uuid) and (is_nil(exchange) or uuid?(exchange))
   end
 
   defp uuid?(id), do: match?({:ok, _uuid}, Ecto.UUID.cast(id))
 
-  # The pipeline's id and the exchange the flow previews, from
-  # `"<id>?exchange=<exchange id>"` (`FlowComponents.workbench_key/2`).
+  # The pipeline's id, the exchange the flow previews and the tab it opens
+  # on, from `"<id>?exchange=<exchange id>&view=preview"`
+  # (`FlowComponents.workbench_key/3`).
   defp split_id(id) do
     case String.split(id, "?", parts: 2) do
-      [uuid, query] -> {uuid, Map.get(URI.decode_query(query), "exchange")}
-      [uuid] -> {uuid, nil}
+      [uuid, query] ->
+        query = URI.decode_query(query)
+        view = if query["view"] == "preview", do: :preview, else: :configuration
+        {uuid, query["exchange"], view}
+
+      [uuid] ->
+        {uuid, nil, :configuration}
     end
   end
 
   @impl ReactiveProxyWeb.Workbench.Item
   def load(id, %{current_user: user, tenant_id: tenant_id}) do
-    {uuid, exchange} = split_id(id)
+    {uuid, exchange, view} = split_id(id)
 
-    case FlowState.read(uuid, user, tenant_id, exchange: exchange) do
+    case FlowState.read(uuid, user, tenant_id, exchange: exchange, view: view) do
       {:ok, state} -> {:ok, Map.put(state, :fresh?, true)}
       {:error, :not_found} -> {:error, "not readable in tenant #{tenant_id}"}
       {:error, error} -> {:error, error}
@@ -78,18 +84,18 @@ defmodule ReactiveProxyWeb.Workbench.PipelineFlowItem do
 
   @impl ReactiveProxyWeb.Workbench.Item
   def open_key(id, tabs) do
-    {uuid, _exchange} = split_id(id)
+    {uuid, _exchange, _view} = split_id(id)
     key = "pipeline-flow:" <> uuid
     if Enum.any?(tabs, &(&1.key == key)), do: key
   end
 
-  # The open tab asked for again with an exchange: its Preview follows it.
+  # The open tab asked for again with an exchange: its Preview follows it;
+  # asked for from another flow's Preview, it shows its own.
   @impl ReactiveProxyWeb.Workbench.Item
   def reopen(id, %{state: state}) do
-    case split_id(id) do
-      {_uuid, nil} -> state
-      {_uuid, exchange} -> FlowState.open_exchange(state, exchange)
-    end
+    {_uuid, exchange, view} = split_id(id)
+    state = if exchange, do: FlowState.open_exchange(state, exchange), else: state
+    if view == :preview, do: FlowState.show_preview(state), else: state
   end
 
   @impl ReactiveProxyWeb.Workbench.Item

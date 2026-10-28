@@ -35,21 +35,28 @@ defmodule ReactiveProxyWeb.PipelinesLive.FlowComponents do
 
   @doc """
   The Workbench key of a pipeline's flow tab, previewing `exchange_id`
-  (the editor's preview exchange, an exchange's executions) when given.
+  (the editor's preview exchange, an exchange's executions) when given,
+  and opening on its Preview when `view` is `:preview` (a flow linked
+  from another flow's Preview).
   """
-  @spec workbench_key(String.t(), String.t() | nil) :: String.t()
-  def workbench_key(pipeline_id, exchange_id \\ nil),
-    do: "pipeline-flow:#{pipeline_id}" <> exchange_query(exchange_id)
+  @spec workbench_key(String.t(), String.t() | nil, :configuration | :preview) :: String.t()
+  def workbench_key(pipeline_id, exchange_id \\ nil, view \\ :configuration),
+    do: "pipeline-flow:#{pipeline_id}" <> flow_query(exchange_id, view)
 
   @doc "The flow page of a pipeline: the link's `href` when the Workbench is off."
-  @spec flow_path(String.t(), String.t() | nil) :: String.t()
-  def flow_path(pipeline_id, exchange_id \\ nil),
-    do: "/pipelines/#{pipeline_id}/flow" <> exchange_query(exchange_id)
+  @spec flow_path(String.t(), String.t() | nil, :configuration | :preview) :: String.t()
+  def flow_path(pipeline_id, exchange_id \\ nil, view \\ :configuration),
+    do: "/pipelines/#{pipeline_id}/flow" <> flow_query(exchange_id, view)
 
-  defp exchange_query(id) when is_binary(id) and id != "",
-    do: "?" <> URI.encode_query(%{"exchange" => id})
+  defp flow_query(exchange_id, view) do
+    query =
+      Enum.filter(
+        [{"exchange", exchange_id}, {"view", if(view == :preview, do: "preview")}],
+        fn {_key, value} -> is_binary(value) and value != "" end
+      )
 
-  defp exchange_query(_none), do: ""
+    if query == [], do: "", else: "?" <> URI.encode_query(query)
+  end
 
   attr :id, :string, required: true, doc: "the DOM id of the hook element, and every id's prefix"
   attr :state, :map, required: true
@@ -81,6 +88,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.FlowComponents do
           called: assigns.state.called,
           outcomes: FlowState.outcomes(assigns.state),
           link_exchange: FlowState.link_exchange(assigns.state),
+          view: assigns.state.details_tab,
           calls: if(assigns.state.show_calls?, do: assigns.state.calls, else: %{})
         }
       )
@@ -328,8 +336,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.FlowComponents do
           <span class="rp-pill rp-pill-blue">This pipeline</span>
         <% else %>
           <.link
-            navigate={flow_path(@frame.pipeline.id, @ctx.link_exchange)}
-            data-workbench-open={workbench_key(@frame.pipeline.id, @ctx.link_exchange)}
+            navigate={flow_path(@frame.pipeline.id, @ctx.link_exchange, @ctx.view)}
+            data-workbench-open={workbench_key(@frame.pipeline.id, @ctx.link_exchange, @ctx.view)}
             class="rp-flow-node-name hover:underline"
             title="This pipeline's own flow"
           >
@@ -371,7 +379,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.FlowComponents do
       aria-label={@section.label}
     >
       <header class="rp-flow-section-label">
-        {@section.label} <span class="font-normal">· {@section.side}</span>
+        {@section.label}
       </header>
       <.flow_seq nodes={@section.nodes} inner={@inner} ctx={@ctx} />
     </section>
@@ -843,8 +851,10 @@ defmodule ReactiveProxyWeb.PipelinesLive.FlowComponents do
           <:item label="Calls">
             <%= if name = @called[@node.calls] do %>
               <.link
-                navigate={flow_path(@node.calls, FlowState.link_exchange(@flow))}
-                data-workbench-open={workbench_key(@node.calls, FlowState.link_exchange(@flow))}
+                navigate={flow_path(@node.calls, FlowState.link_exchange(@flow), @flow.details_tab)}
+                data-workbench-open={
+                  workbench_key(@node.calls, FlowState.link_exchange(@flow), @flow.details_tab)
+                }
                 class="text-blue-600 hover:underline dark:text-blue-400"
               >
                 {name}
