@@ -390,9 +390,10 @@ item below is also in the pull request that carried it out.
   `ALTERNERA-PROXY-TEST-CREATE`, `ALTERNERA-PROXY-SCENARIO-EXECUTION-ID`,
   `x-alternera-proxy-depth`, …), and the old `reactive-proxy-*` names are
   not recognised. A client or test suite that sends them needs the new
-  names, and a stored test whose conditions name an old header (such as
-  a mock that matches on `REACTIVE-PROXY-TEST-ID`) needs its condition
-  edited.
+  names, and stored work that names an old header needs editing: a test
+  whose conditions match on one (such as a mock that matches on
+  `REACTIVE-PROXY-TEST-ID`), and a pipeline condition, step or Lua script
+  that reads or writes one.
 - **Assistant and MCP**: the in-app assistant's tool prefix is
   `mcp__alternera_proxy__`; an external MCP client keeps whatever server
   name it was configured with. The Postman collections are
