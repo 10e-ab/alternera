@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.Repo.Migrations.AddLastSignedInAtToUsers do
+defmodule AlterneraProxy.Repo.Migrations.AddLastSignedInAtToUsers do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

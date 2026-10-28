@@ -2,11 +2,11 @@ Code.require_file("system_test/support/system_test_bootstrap.ex")
 Code.require_file("system_test/support/streaming_raw_upstream_helper.ex")
 Code.require_file("system_test/support/protocol_request_helper.ex")
 Code.require_file("system_test/support/db_verifier.ex")
-ReactiveProxy.SystemTest.Bootstrap.start()
+AlterneraProxy.SystemTest.Bootstrap.start()
 
 ExUnit.start(autorun: false)
 
-defmodule ReactiveProxy.SystemTest.PipelineBodyTransformationsTest do
+defmodule AlterneraProxy.SystemTest.PipelineBodyTransformationsTest do
   @moduledoc """
   Pipeline body transformations, request and response, against a live
   proxy, over HTTP/1.1 and h2c.
@@ -24,10 +24,10 @@ defmodule ReactiveProxy.SystemTest.PipelineBodyTransformationsTest do
 
   require Logger
 
-  alias ReactiveProxy.Proxy.RewrittenBodies
-  alias ReactiveProxy.SystemTest.{DbVerifier, ProtocolRequestHelper, SystemTestHelper}
+  alias AlterneraProxy.Proxy.RewrittenBodies
+  alias AlterneraProxy.SystemTest.{DbVerifier, ProtocolRequestHelper, SystemTestHelper}
 
-  @tenant_id ReactiveProxy.SystemTest.StreamingRawUpstreamHelper.system_test_tenant_id()
+  @tenant_id AlterneraProxy.SystemTest.StreamingRawUpstreamHelper.system_test_tenant_id()
   @phoenix_base_url "http://localhost:#{System.get_env("PHOENIX_PORT", "4000")}/api"
 
   setup_all do

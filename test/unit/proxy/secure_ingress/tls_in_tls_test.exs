@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.Proxy.SecureIngress.TlsInTlsTest do
+defmodule AlterneraProxy.Proxy.SecureIngress.TlsInTlsTest do
   @moduledoc """
   T048 — direct cover for the `cb_info` inner-TLS transport (feature 029
   Amendment 5, research R11).
@@ -22,8 +22,8 @@ defmodule ReactiveProxy.Proxy.SecureIngress.TlsInTlsTest do
 
   use ExUnit.Case, async: true
 
-  alias ReactiveProxy.Proxy.SecureIngress.TlsInTls
-  alias ReactiveProxy.Proxy.SecureIngress.TlsInTlsCb
+  alias AlterneraProxy.Proxy.SecureIngress.TlsInTls
+  alias AlterneraProxy.Proxy.SecureIngress.TlsInTlsCb
 
   @moduletag timeout: 60_000
 

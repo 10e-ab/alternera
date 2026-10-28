@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.Repo.Migrations.AddCascadeDeleteToTestExecutions do
+defmodule AlterneraProxy.Repo.Migrations.AddCascadeDeleteToTestExecutions do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

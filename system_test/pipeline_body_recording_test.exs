@@ -1,11 +1,11 @@
 # Bootstrap system test environment
 Code.require_file("system_test/support/system_test_bootstrap.ex")
-ReactiveProxy.SystemTest.Bootstrap.start()
+AlterneraProxy.SystemTest.Bootstrap.start()
 Code.require_file("system_test/support/pipeline_matrix.ex")
 
 ExUnit.start(autorun: false)
 
-defmodule ReactiveProxy.SystemTest.PipelineBodyRecordingTest do
+defmodule AlterneraProxy.SystemTest.PipelineBodyRecordingTest do
   @moduledoc """
   How a large rewritten body is recorded (spec 047, T066: B-18…B-21), at
   the forward door in both evaluation modes, over HTTP/1.1 and h2c (M-fwd:
@@ -36,16 +36,16 @@ defmodule ReactiveProxy.SystemTest.PipelineBodyRecordingTest do
   Run with: ./system_test/run_system_test.sh system_test/pipeline_body_recording_test.exs
   """
 
-  alias ReactiveProxy.SystemTest.PipelineMatrix
+  alias AlterneraProxy.SystemTest.PipelineMatrix
 
   use ExUnit.Case,
     async: false,
     parameterize: PipelineMatrix.rows(protocols: [:http1, :h2c], doors: [:forward])
 
-  alias ReactiveProxy.SystemTest.BodyGen
-  alias ReactiveProxy.SystemTest.PipelineScenarioHelper, as: H
-  alias ReactiveProxy.SystemTest.ProxyProbe
-  alias ReactiveProxy.SystemTest.SystemTestHelper
+  alias AlterneraProxy.SystemTest.BodyGen
+  alias AlterneraProxy.SystemTest.PipelineScenarioHelper, as: H
+  alias AlterneraProxy.SystemTest.ProxyProbe
+  alias AlterneraProxy.SystemTest.SystemTestHelper
 
   require Logger
 
@@ -120,7 +120,7 @@ defmodule ReactiveProxy.SystemTest.PipelineBodyRecordingTest do
     db = SystemTestHelper.get_system_test_tenant().save_large_payload_to_file_domains
 
     cached =
-      ProxyProbe.call!(ReactiveProxy.Settings, :get_save_large_payload_to_file_domains, [
+      ProxyProbe.call!(AlterneraProxy.Settings, :get_save_large_payload_to_file_domains, [
         ctx.tenant.id
       ])
 
@@ -146,7 +146,7 @@ defmodule ReactiveProxy.SystemTest.PipelineBodyRecordingTest do
   end
 
   defp read_after_pipelines(exchange),
-    do: ProxyProbe.call!(ReactiveProxy.Proxy.RewrittenBodies, :read, [exchange, :request])
+    do: ProxyProbe.call!(AlterneraProxy.Proxy.RewrittenBodies, :read, [exchange, :request])
 
   test "B-18: a held rewritten body is recorded by renaming its spool", ctx do
     size = 5 * @mib
@@ -230,7 +230,7 @@ defmodule ReactiveProxy.SystemTest.PipelineBodyRecordingTest do
 
       assert {:ok, record, _cut?} =
                ProxyProbe.call!(
-                 ReactiveProxyWeb.Components.RewrittenBodyComponents,
+                 AlterneraProxyWeb.Components.RewrittenBodyComponents,
                  :after_pipelines_record,
                  [
                    exchange,

@@ -1,11 +1,11 @@
 Code.require_file("system_test/support/system_test_bootstrap.ex")
 Code.require_file("system_test/support/streaming_raw_upstream_helper.ex")
 Code.require_file("system_test/support/remote_telemetry.ex")
-ReactiveProxy.SystemTest.Bootstrap.start()
+AlterneraProxy.SystemTest.Bootstrap.start()
 
 ExUnit.start(autorun: false)
 
-defmodule ReactiveProxy.SystemTest.StreamingH2BodyMatcherOverCapTest do
+defmodule AlterneraProxy.SystemTest.StreamingH2BodyMatcherOverCapTest do
   @moduledoc """
   H2 over-cap partial-flush — analogue of the H1 over-cap URL-mock case
   in `streaming_body_matcher_over_cap_url_mock_test.exs`.
@@ -32,9 +32,9 @@ defmodule ReactiveProxy.SystemTest.StreamingH2BodyMatcherOverCapTest do
   @moduletag :system_test
   @moduletag :streaming
 
-  alias ReactiveProxy.SystemTest.RemoteTelemetry
-  alias ReactiveProxy.SystemTest.StreamingRawUpstreamHelper, as: BF
-  alias ReactiveProxy.SystemTest.SystemTestHelper
+  alias AlterneraProxy.SystemTest.RemoteTelemetry
+  alias AlterneraProxy.SystemTest.StreamingRawUpstreamHelper, as: BF
+  alias AlterneraProxy.SystemTest.SystemTestHelper
 
   @phoenix_base_url "http://localhost:#{System.get_env("PHOENIX_PORT", "4000")}/api"
   @tenant_id BF.system_test_tenant_id()
@@ -111,9 +111,9 @@ defmodule ReactiveProxy.SystemTest.StreamingH2BodyMatcherOverCapTest do
     RemoteTelemetry.attach(
       handler_id,
       [
-        [:reactive_proxy, :streaming, :body_inspection, :skipped],
-        [:reactive_proxy, :streaming, :body_inspection, :buffered],
-        [:reactive_proxy, :streaming, :phase_b, :over_cap_dispatched]
+        [:alternera_proxy, :streaming, :body_inspection, :skipped],
+        [:alternera_proxy, :streaming, :body_inspection, :buffered],
+        [:alternera_proxy, :streaming, :phase_b, :over_cap_dispatched]
       ]
     )
 
@@ -198,19 +198,19 @@ defmodule ReactiveProxy.SystemTest.StreamingH2BodyMatcherOverCapTest do
 
     skipped =
       Enum.find(events, fn
-        {[:reactive_proxy, :streaming, :body_inspection, :skipped], _, _} -> true
+        {[:alternera_proxy, :streaming, :body_inspection, :skipped], _, _} -> true
         _ -> false
       end)
 
     assert skipped != nil,
-           "Expected [:reactive_proxy, :streaming, :body_inspection, :skipped] event"
+           "Expected [:alternera_proxy, :streaming, :body_inspection, :skipped] event"
 
     {_event, _measurements, metadata} = skipped
     assert metadata[:reason] == :over_cap
 
     dispatched =
       Enum.find(events, fn
-        {[:reactive_proxy, :streaming, :phase_b, :over_cap_dispatched], _, m} ->
+        {[:alternera_proxy, :streaming, :phase_b, :over_cap_dispatched], _, m} ->
           m[:outcome] == :flush
 
         _ ->
@@ -663,7 +663,7 @@ defmodule ReactiveProxy.SystemTest.StreamingH2BodyMatcherOverCapTest do
 
     skipped? =
       Enum.any?(acc, fn
-        {[:reactive_proxy, :streaming, :body_inspection, :skipped], _, _} -> true
+        {[:alternera_proxy, :streaming, :body_inspection, :skipped], _, _} -> true
         _ -> false
       end)
 

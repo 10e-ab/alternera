@@ -36,8 +36,8 @@ shows; nothing that decides for a user asks it.
 |===
 | Module | Role
 
-| `Assistant.Availability` | Detection of the coding agent: `init/0` (called from `Application.start/2` beside `InstanceIdentity.init/0`) looks for the executable (`config :reactive_proxy, :assistant_executable`, else `claude` on `PATH`), runs it with `--version` and stores the outcome in `persistent_term`, with whether the proxy runs in a container (`in_container?/0`: `/.dockerenv` or `/run/.containerenv` exists). A path a super admin stored on the System tab (`backends["claude_code"]["executable"]`) cannot be read before the Repo starts, so a one-shot task right after the Repo (`apply_stored_path/0`) detects again with it; the configuration's path wins over it. `redetect/0` detects again on demand (the System tab's **Detect again**, and a saved path, which the tab first checks with `detect/1`: it must be absolute and answer `--version`).
-| `Assistant.Conversation`, `Assistant.Message` | Ash resources of the `ReactiveProxy.Assistant` domain, tables `assistant_conversations` and `assistant_messages`. A conversation belongs to a user and works in one tenant; its messages are the transcript, one row per event, ordered by a per-conversation `seq` that `Changes.AssignSeq` assigns as the highest stored plus one (a unique index backs it).
+| `Assistant.Availability` | Detection of the coding agent: `init/0` (called from `Application.start/2` beside `InstanceIdentity.init/0`) looks for the executable (`config :alternera_proxy, :assistant_executable`, else `claude` on `PATH`), runs it with `--version` and stores the outcome in `persistent_term`, with whether the proxy runs in a container (`in_container?/0`: `/.dockerenv` or `/run/.containerenv` exists). A path a super admin stored on the System tab (`backends["claude_code"]["executable"]`) cannot be read before the Repo starts, so a one-shot task right after the Repo (`apply_stored_path/0`) detects again with it; the configuration's path wins over it. `redetect/0` detects again on demand (the System tab's **Detect again**, and a saved path, which the tab first checks with `detect/1`: it must be absolute and answer `--version`).
+| `Assistant.Conversation`, `Assistant.Message` | Ash resources of the `AlterneraProxy.Assistant` domain, tables `assistant_conversations` and `assistant_messages`. A conversation belongs to a user and works in one tenant; its messages are the transcript, one row per event, ordered by a per-conversation `seq` that `Changes.AssignSeq` assigns as the highest stored plus one (a unique index backs it).
 | `Assistant.Conversations` | Start, list, delete; lookup-or-start of a conversation's server; the retention sweep.
 | `Assistant.ConversationServer` | One process per active conversation: runs its turns one at a time, writes the rows, holds the open permission card, broadcasts to the sidebars.
 | `Assistant.Backends` | The three backends, which can run on the installation, whether the installation shares each with its tenants, and each backend's settings from the installation or from a tenant (a `source`).
@@ -51,7 +51,7 @@ shows; nothing that decides for a user asks it.
 | `Assistant.ToolScope` | Which MCP tools that key may use.
 | `Assistant.Permissions`, `Mcp.AssistantTools` | The permission card and the MCP tool the agent calls to ask for one.
 | `Assistant.PageContext` | Where the user is (ids only), and the system prompt and (on a model API) the message line built from it.
-| `Assistant.UiForms`, `ReactiveProxyWeb.Assistant.AppLinks` | The settings forms the agent may prepare for the user, and the `app:` links it may write.
+| `Assistant.UiForms`, `AlterneraProxyWeb.Assistant.AppLinks` | The settings forms the agent may prepare for the user, and the `app:` links it may write.
 | `Assistant.Paths` | The scratch folder, the prompt files, the stderr files, the MCP URL.
 |===
 
@@ -143,7 +143,7 @@ with `scripts/assistant_spike.sh`:
   mode the agent actually runs in (`manual` shows as `default`); any other
   mode, as from a CLI that ignored the flag, kills the turn at once
   (`{:permission_mode, mode}`).
-* `--permission-prompt-tool mcp__reactive_proxy__assistant_permission`
+* `--permission-prompt-tool mcp__alternera_proxy__assistant_permission`
   and `--allowedTools` listing, comma-separated, the permission tool and
   every proxy tool in `ToolScope.pre_approved/0` (`Agent.Claude.allowed_tools/0`).
   In `manual` mode the CLI asks before MCP tools too, so a proxy tool left
@@ -180,12 +180,12 @@ with `scripts/assistant_spike.sh`:
   (`<turn>.mcp.json`) in a folder it makes 0700, sets the file to 0600
   before the key is written, and removes it when the turn ends (a failed
   removal is logged), so the conversation key never appears in the process
-  list or in a file another user can open. It holds one HTTP server named `reactive_proxy` at
+  list or in a file another user can open. It holds one HTTP server named `alternera_proxy` at
   `Paths.mcp_url/0` (`http://127.0.0.1:<endpoint port>/mcp`), the key as a
   bearer header and `"timeout": 660000`. The CLI aborts an HTTP MCP request
   after `max(timeout, MCP_TOOL_TIMEOUT, 60 s)`, so without the entry's own
   timeout a permission card would fail after a minute. The name
-  `reactive_proxy` replaces a user-scoped server of the same name, which a
+  `alternera_proxy` replaces a user-scoped server of the same name, which a
   developer of the proxy usually has with their own unnarrowed key.
 * `--tools ""` with no working folder (no built-in tools at all), else
   `--tools default` plus `--add-dir` per extra folder, with the folder as
@@ -268,7 +268,7 @@ The installation's settings (`SystemSettings.assistant/0`, Admin → System
 id to config: `model`, `effort`, `base_url`), the `default_backend`, and
 the two API keys, Vault-encrypted in the `installation_settings` row like
 the SMTP password. `ASSISTANT_ANTHROPIC_API_KEY` and
-`ASSISTANT_OPENAI_API_KEY` (`config :reactive_proxy, :assistant_api_keys`)
+`ASSISTANT_OPENAI_API_KEY` (`config :alternera_proxy, :assistant_api_keys`)
 replace a stored key when set. `SystemSettings.assistant_api_key/1` reads a
 key on every call and is the only way to it: `assistant/0` and its cache
 carry only whether each key is set, no tool returns one, and the CLI agent
@@ -538,7 +538,7 @@ target — the file, command, URL or the proxy tool's arguments without a
 draft token — and, for an edit, the old and new text) and
 replies when the user answers (`Permissions.answer/4`, the conversation's
 user only) or after 600 s
-(`config :reactive_proxy, :assistant_permission_timeout_ms`). The answer is
+(`config :alternera_proxy, :assistant_permission_timeout_ms`). The answer is
 the JSON the CLI expects, `{"behavior":"allow","updatedInput":…}` or
 `{"behavior":"deny","message":…}`; every failure on our side (a second
 card while one is open, a server that is gone, a turn that ended) is a
@@ -553,7 +553,7 @@ mechanisms, neither of which makes a turn wait on a browser.
 *Links.* The agent writes markdown links whose target is an `app:` path,
 as the user guide does; the system prompt lists the forms it may use. The
 sidebar renders an `:assistant` row as markdown
-(`ReactiveProxyWeb.Assistant.Markdown`): `EarmarkParser`, as the user guide
+(`AlterneraProxyWeb.Assistant.Markdown`): `EarmarkParser`, as the user guide
 uses, cut down to an allowlist of tags (paragraphs, emphasis, lists, code,
 quotes, tables; headings become bold paragraphs) with every attribute
 dropped, then serialised by `UserDocs.Html`, which escapes all text and
@@ -650,7 +650,7 @@ form's own Save.
 
 === The sidebar
 
-The sidebar is `ReactiveProxyWeb.Components.AssistantSidebar`, a
+The sidebar is `AlterneraProxyWeb.Components.AssistantSidebar`, a
 LiveComponent rendered by `Layouts.app` with a toggle in the navbar
 (shortcut `G ?`) for a user `Access.offered?/2` admits in their current
 tenant. `LiveUserAuth` calls `Live.Hooks.AssistantHook.attach/1` on every
@@ -713,7 +713,7 @@ absolute and every segment is id-like, which every route's path is.
 The open viewer modal comes from the URL, read on the server. A viewer
 modal keeps the id of what it shows in a query parameter of its own (see
 the web application chapter's URL state section), and
-`ReactiveProxyWeb.ViewerModals` lists them: the LiveView, the parameter,
+`AlterneraProxyWeb.ViewerModals` lists them: the LiveView, the parameter,
 the modal's name. The `handle_params` hook reads the page's entries from
 the params on every URL change and assigns `:assistant_modal`, `{name, id}`
 or `nil`; `page_context/1` adds it as `PageContext` `modal` and `modal_id`,

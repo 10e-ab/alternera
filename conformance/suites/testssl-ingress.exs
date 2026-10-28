@@ -4,13 +4,13 @@
 #     MIX_ENV=dev mix run --no-deps-check --no-start conformance/suites/testssl-ingress.exs
 #
 # Topology: testssl.sh (docker or a local script) --TLS--> the proxy port
-# :8888, which serves TLS through ReactiveProxy.Proxy.SecureIngress.
+# :8888, which serves TLS through AlterneraProxy.Proxy.SecureIngress.
 #
 # This suite creates NO fixtures and makes NO dashboard calls: the proxy
 # port already speaks TLS (`provision_endpoint_cert: true`), so there is
 # nothing to set up and TEST_API_KEY / TEST_TENANT_ID are not required.
 #
-# Everything interesting lives in ReactiveProxy.Conformance.TestsslRunner
+# Everything interesting lives in AlterneraProxy.Conformance.TestsslRunner
 # (compiled, unit-tested), including the environment mapping — see
 # `TestsslRunner.opts_from_env/2`.
 #
@@ -28,7 +28,7 @@
 
 {:ok, _} = Application.ensure_all_started(:ssl)
 
-alias ReactiveProxy.Conformance.TestsslRunner
+alias AlterneraProxy.Conformance.TestsslRunner
 
 case TestsslRunner.opts_from_env(:ingress, log: &IO.puts/1) do
   {:ok, opts} ->

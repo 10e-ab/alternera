@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.Repo.Migrations.AddExchangeTermination do
+defmodule AlterneraProxy.Repo.Migrations.AddExchangeTermination do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

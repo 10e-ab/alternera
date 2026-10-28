@@ -10,13 +10,13 @@ repositories"). Do them right after the visibility flip.
   the self-hosted runner until the `run-ci` label is added; this setting is the
   platform-level guard behind them.
   ```bash
-  gh api -X PUT repos/10e-ab/reactive_proxy/actions/permissions/fork-pr-contributor-approval -f approval_policy=all_external_contributors
+  gh api -X PUT repos/10e-ab/alternera_proxy/actions/permissions/fork-pr-contributor-approval -f approval_policy=all_external_contributors
   ```
 - [ ] GitHub private vulnerability reporting is off by default. Enable it in
   the repo's Security settings once the repo is public, or drop that bullet
   from `SECURITY.md`.
   ```bash
-  gh api -X PUT repos/10e-ab/reactive_proxy/private-vulnerability-reporting
+  gh api -X PUT repos/10e-ab/alternera_proxy/private-vulnerability-reporting
   ```
 
 ## Web UI
@@ -76,7 +76,7 @@ repositories"). Do them right after the visibility flip.
     so a `log_viewer` cannot. A `test_admin` still can, while reading
     recorded traffic masked.
   - Background: masking applies on every surface that shows recorded data
-    (`ReactiveProxy.MaskingAccess`); `tenant_admin`, or a membership/key with
+    (`AlterneraProxy.MaskingAccess`); `tenant_admin`, or a membership/key with
     `view_unmasked` under the `:masking_access` gate, sees values unmasked
     (PR #176). Not masked, by decision: binary bodies (the patterns are
     written for text), and the values `TestsCompiler` is handed, which the

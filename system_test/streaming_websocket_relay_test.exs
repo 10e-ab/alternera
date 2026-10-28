@@ -2,11 +2,11 @@ Code.require_file("system_test/support/system_test_bootstrap.ex")
 Code.require_file("system_test/support/streaming_raw_upstream_helper.ex")
 Code.require_file("system_test/support/websocket_echo_server.ex")
 Code.require_file("system_test/support/websocket_client.ex")
-ReactiveProxy.SystemTest.Bootstrap.start()
+AlterneraProxy.SystemTest.Bootstrap.start()
 
 ExUnit.start(autorun: false)
 
-defmodule ReactiveProxy.SystemTest.StreamingWebsocketRelayTest do
+defmodule AlterneraProxy.SystemTest.StreamingWebsocketRelayTest do
   @moduledoc """
   Spec § 023-streaming-proxy Acceptance Scenario 2 (T015).
 
@@ -33,20 +33,20 @@ defmodule ReactiveProxy.SystemTest.StreamingWebsocketRelayTest do
   @moduletag :system_test
   @moduletag :streaming
 
-  alias ReactiveProxy.SystemTest.StreamingRawUpstreamHelper, as: BF
-  alias ReactiveProxy.SystemTest.SystemTestHelper
-  alias ReactiveProxy.SystemTest.WebSocketClient
-  alias ReactiveProxy.SystemTest.WebSocketEchoServer
+  alias AlterneraProxy.SystemTest.StreamingRawUpstreamHelper, as: BF
+  alias AlterneraProxy.SystemTest.SystemTestHelper
+  alias AlterneraProxy.SystemTest.WebSocketClient
+  alias AlterneraProxy.SystemTest.WebSocketEchoServer
 
-  alias ReactiveProxy.Proxy.WebSocketMessage
-  alias ReactiveProxy.Proxy.WebSocketSession
-  alias ReactiveProxy.SystemTest.TrafficBound
+  alias AlterneraProxy.Proxy.WebSocketMessage
+  alias AlterneraProxy.Proxy.WebSocketSession
+  alias AlterneraProxy.SystemTest.TrafficBound
 
   require Ash.Query
 
   # Identity-aware (027): {127,0,0,3} in ip mode; nil in basic mode (no
   # source bind — WebSocketClient injects proxy-authorization instead).
-  @client_ip ReactiveProxy.SystemTest.TestIdentity.client_ip(:primary)
+  @client_ip AlterneraProxy.SystemTest.TestIdentity.client_ip(:primary)
   @tenant_id BF.system_test_tenant_id()
 
   setup_all do

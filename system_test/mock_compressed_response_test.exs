@@ -1,10 +1,10 @@
 # Bootstrap system test environment
 Code.require_file("system_test/support/system_test_bootstrap.ex")
-ReactiveProxy.SystemTest.Bootstrap.start()
+AlterneraProxy.SystemTest.Bootstrap.start()
 
 ExUnit.start(autorun: false)
 
-defmodule ReactiveProxy.SystemTest.MockCompressedResponseTest do
+defmodule AlterneraProxy.SystemTest.MockCompressedResponseTest do
   @moduledoc """
   Serve-time re-compression of mock responses, end to end through the proxy.
 
@@ -33,10 +33,10 @@ defmodule ReactiveProxy.SystemTest.MockCompressedResponseTest do
   @moduletag :system_test
   @moduletag :mock_compression
 
-  alias ReactiveProxy.Compression
-  alias ReactiveProxy.Proxy.Authenticator
-  alias ReactiveProxy.SystemTest.SystemTestHelper
-  alias ReactiveProxy.SystemTest.TestIdentity
+  alias AlterneraProxy.Compression
+  alias AlterneraProxy.Proxy.Authenticator
+  alias AlterneraProxy.SystemTest.SystemTestHelper
+  alias AlterneraProxy.SystemTest.TestIdentity
 
   @phoenix_base_url "http://localhost:#{System.get_env("PHOENIX_PORT", "4000")}/api"
   @proxy_host System.get_env("PROXY_HOST", "127.0.0.1")

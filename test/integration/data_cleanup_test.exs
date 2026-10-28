@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.Integration.DataCleanupTest do
+defmodule AlterneraProxy.Integration.DataCleanupTest do
   @moduledoc """
   Integration tests for the DataCleanupWorker.
 
@@ -8,15 +8,15 @@ defmodule ReactiveProxy.Integration.DataCleanupTest do
   - Error handling
   """
 
-  use ReactiveProxy.DataCase
+  use AlterneraProxy.DataCase
 
-  alias ReactiveProxy.Accounts.Tenant
-  alias ReactiveProxy.Monitoring.CleanupStats
-  alias ReactiveProxy.Settings.Defaults
-  alias ReactiveProxy.Telemetry.PipelineMetricSnapshot
-  alias ReactiveProxy.Telemetry.SystemMetricSnapshot
-  alias ReactiveProxy.UUIDv7TestHelper
-  alias ReactiveProxy.Workers.DataCleanupWorker
+  alias AlterneraProxy.Accounts.Tenant
+  alias AlterneraProxy.Monitoring.CleanupStats
+  alias AlterneraProxy.Settings.Defaults
+  alias AlterneraProxy.Telemetry.PipelineMetricSnapshot
+  alias AlterneraProxy.Telemetry.SystemMetricSnapshot
+  alias AlterneraProxy.UUIDv7TestHelper
+  alias AlterneraProxy.Workers.DataCleanupWorker
 
   describe "perform/1 with tenant_id" do
     setup do

@@ -1,13 +1,13 @@
 # Bootstrap system test environment
 Code.require_file("system_test/support/system_test_bootstrap.ex")
-ReactiveProxy.SystemTest.Bootstrap.start()
+AlterneraProxy.SystemTest.Bootstrap.start()
 
 Code.require_file("system_test/support/protocol_request_helper.ex")
 Code.require_file("system_test/support/remote_telemetry.ex")
 
 ExUnit.start(autorun: false)
 
-defmodule ReactiveProxy.SystemTest.H1PoolSpyBodyAssertionsTest do
+defmodule AlterneraProxy.SystemTest.H1PoolSpyBodyAssertionsTest do
   @moduledoc """
   T103 — the H1 pool analogue of `streaming_spy_body_assertions_test.exs`.
 
@@ -21,7 +21,7 @@ defmodule ReactiveProxy.SystemTest.H1PoolSpyBodyAssertionsTest do
        bytes when the body fits — `result=success` when the needle is
        present.
     2. On overflow: emit
-       `[:reactive_proxy, :streaming, :spy, :body_truncated]` with
+       `[:alternera_proxy, :streaming, :spy, :body_truncated]` with
        `tenant_id`, `cap_bytes`, `buffered_bytes` ≥ cap; downgrade eval to
        the `<<>>` partial path (`result=failure` for a needle assertion);
        and still pass the full upstream body through (no bytes dropped —
@@ -34,15 +34,15 @@ defmodule ReactiveProxy.SystemTest.H1PoolSpyBodyAssertionsTest do
 
   use ExUnit.Case, async: false
 
-  alias ReactiveProxy.SystemTest.Bootstrap
-  alias ReactiveProxy.SystemTest.ProtocolRequestHelper
-  alias ReactiveProxy.SystemTest.RemoteTelemetry
-  alias ReactiveProxy.SystemTest.SystemTestHelper
+  alias AlterneraProxy.SystemTest.Bootstrap
+  alias AlterneraProxy.SystemTest.ProtocolRequestHelper
+  alias AlterneraProxy.SystemTest.RemoteTelemetry
+  alias AlterneraProxy.SystemTest.SystemTestHelper
 
   @moduletag :system_test
   @moduletag :streaming
 
-  @proxy_node System.get_env("PROXY_NODE", "reactive_proxy@127.0.0.1") |> String.to_atom()
+  @proxy_node System.get_env("PROXY_NODE", "alternera_proxy@127.0.0.1") |> String.to_atom()
 
   # Pin the tenant cap to 65_536 so an 80 KB body overflows while keeping
   # the test fast (mirrors the H2 file).
@@ -82,7 +82,7 @@ defmodule ReactiveProxy.SystemTest.H1PoolSpyBodyAssertionsTest do
     TestServer.start(scheme: :http)
 
     handler_id = "h1-pool-spy-body-#{:erlang.unique_integer([:positive])}"
-    RemoteTelemetry.attach(handler_id, [[:reactive_proxy, :streaming, :spy, :body_truncated]])
+    RemoteTelemetry.attach(handler_id, [[:alternera_proxy, :streaming, :spy, :body_truncated]])
     on_exit(fn -> RemoteTelemetry.detach(handler_id) end)
     _ = RemoteTelemetry.drain(0)
 
@@ -164,12 +164,12 @@ defmodule ReactiveProxy.SystemTest.H1PoolSpyBodyAssertionsTest do
     :binary.copy("payload-payload-payload-", div(@body_size, 23)) <> "needle-in-the-big-body"
   end
 
-  defp truncated?({[:reactive_proxy, :streaming, :spy, :body_truncated], _, _}), do: true
+  defp truncated?({[:alternera_proxy, :streaming, :spy, :body_truncated], _, _}), do: true
   defp truncated?(_), do: false
 
   defp create_body_spy(tenant_id, name, path) do
     {:ok, spy} =
-      ReactiveProxy.Testing.Test
+      AlterneraProxy.Testing.Test
       |> Ash.Changeset.for_create(:create, %{
         name: name,
         tenant_id: tenant_id,
@@ -204,7 +204,7 @@ defmodule ReactiveProxy.SystemTest.H1PoolSpyBodyAssertionsTest do
 
   defp cleanup_spy(spy) do
     Ash.destroy!(spy, authorize?: false, tenant: spy.tenant_id)
-    ReactiveProxy.Settings.refresh()
+    AlterneraProxy.Settings.refresh()
   end
 
   defp find_header(headers, name) do

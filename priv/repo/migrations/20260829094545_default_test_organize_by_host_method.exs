@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.Repo.Migrations.DefaultTestOrganizeByHostMethod do
+defmodule AlterneraProxy.Repo.Migrations.DefaultTestOrganizeByHostMethod do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

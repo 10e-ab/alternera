@@ -1,12 +1,12 @@
 # Bootstrap system test environment
 Code.require_file("system_test/support/system_test_bootstrap.ex")
-ReactiveProxy.SystemTest.Bootstrap.start()
+AlterneraProxy.SystemTest.Bootstrap.start()
 Code.require_file("system_test/support/pipeline_matrix.ex")
 Code.require_file("system_test/support/remote_telemetry.ex")
 
 ExUnit.start(autorun: false)
 
-defmodule ReactiveProxy.SystemTest.PipelineBodyH2PacingTest do
+defmodule AlterneraProxy.SystemTest.PipelineBodyH2PacingTest do
   @moduledoc """
   Rewritten bodies over the HTTP/2 send caps (spec 047, T068: B-31), in
   every door × evaluation mode × h2c and HTTP/2 (h2c at the forward door
@@ -24,32 +24,32 @@ defmodule ReactiveProxy.SystemTest.PipelineBodyH2PacingTest do
        connection (`:large_body`).
 
   Each arrives whole (hash of the rewritten bytes), no stream is reset,
-  and the proxy emits no `[:reactive_proxy, :streaming, :send_queue,
+  and the proxy emits no `[:alternera_proxy, :streaming, :send_queue,
   :overflow | :stalled]` event (`RemoteTelemetry`). Every test ends with
   `ProxyProbe.await_baseline!/3`.
 
   Run with: ./system_test/run_system_test.sh system_test/pipeline_body_h2_pacing_test.exs
   """
 
-  alias ReactiveProxy.SystemTest.PipelineMatrix
+  alias AlterneraProxy.SystemTest.PipelineMatrix
 
   use ExUnit.Case,
     async: false,
     parameterize: PipelineMatrix.rows(protocols: [:h2c, :http2])
 
-  alias ReactiveProxy.SystemTest.BodyGen
-  alias ReactiveProxy.SystemTest.PipelineClient
-  alias ReactiveProxy.SystemTest.PipelineScenarioHelper, as: H
-  alias ReactiveProxy.SystemTest.ProxyProbe
-  alias ReactiveProxy.SystemTest.RemoteTelemetry
+  alias AlterneraProxy.SystemTest.BodyGen
+  alias AlterneraProxy.SystemTest.PipelineClient
+  alias AlterneraProxy.SystemTest.PipelineScenarioHelper, as: H
+  alias AlterneraProxy.SystemTest.ProxyProbe
+  alias AlterneraProxy.SystemTest.RemoteTelemetry
 
   @moduletag :system_test
 
   @mib 1_048_576
   @window 65_535
   @events [
-    [:reactive_proxy, :streaming, :send_queue, :overflow],
-    [:reactive_proxy, :streaming, :send_queue, :stalled]
+    [:alternera_proxy, :streaming, :send_queue, :overflow],
+    [:alternera_proxy, :streaming, :send_queue, :stalled]
   ]
 
   setup_all ctx do

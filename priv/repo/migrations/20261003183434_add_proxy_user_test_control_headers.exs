@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.Repo.Migrations.AddProxyUserTestControlHeaders do
+defmodule AlterneraProxy.Repo.Migrations.AddProxyUserTestControlHeaders do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

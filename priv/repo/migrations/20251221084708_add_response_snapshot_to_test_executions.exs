@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.Repo.Migrations.AddResponseSnapshotToTestExecutions do
+defmodule AlterneraProxy.Repo.Migrations.AddResponseSnapshotToTestExecutions do
   use Ecto.Migration
 
   def change do

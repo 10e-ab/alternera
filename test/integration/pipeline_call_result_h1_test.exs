@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.Integration.PipelineCallResultH1Test do
+defmodule AlterneraProxy.Integration.PipelineCallResultH1Test do
   @moduledoc """
   A Call as a pivotless flow's only step, at the HTTP/1.1 reverse door
   (spec 056 S4, `contracts/call-inputs-return.md` case 8, FR-063): the
@@ -14,17 +14,17 @@ defmodule ReactiveProxy.Integration.PipelineCallResultH1Test do
 
   # async: false — shared-mode sandbox so listener/recorder processes can reach
   # Repo + TrafficRepo.
-  use ReactiveProxy.DataCase, async: false
+  use AlterneraProxy.DataCase, async: false
 
   @moduletag :integration
   @moduletag :reverse_proxy
   @moduletag :use_traffic_repo
   @moduletag timeout: 120_000
 
-  import ReactiveProxy.PipelineFactory, only: [insert_pipeline: 1]
-  import ReactiveProxy.ReverseProxyTestHelpers
+  import AlterneraProxy.PipelineFactory, only: [insert_pipeline: 1]
+  import AlterneraProxy.ReverseProxyTestHelpers
 
-  alias ReactiveProxy.Pipelines
+  alias AlterneraProxy.Pipelines
 
   defp append_response(letter),
     do: %{

@@ -1,15 +1,15 @@
-defmodule ReactiveProxy.Search.TimelineEventsContractTest do
+defmodule AlterneraProxy.Search.TimelineEventsContractTest do
   @moduledoc """
   Contract tests for Timeline LiveView events.
 
   These tests verify the event format contracts between server and client
   as defined in specs/011-add-timeline-view/contracts/timeline-events.md
   """
-  use ReactiveProxyWeb.ConnCase, async: true
+  use AlterneraProxyWeb.ConnCase, async: true
 
   import Phoenix.LiveViewTest
 
-  alias ReactiveProxy.Accounts.{Tenant, User, UserTenantMembership}
+  alias AlterneraProxy.Accounts.{Tenant, User, UserTenantMembership}
 
   setup do
     # Create tenant for testing

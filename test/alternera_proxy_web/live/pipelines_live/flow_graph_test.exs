@@ -1,0 +1,123 @@
+defmodule AlterneraProxyWeb.PipelinesLive.FlowGraphTest do
+  use ExUnit.Case, async: true
+
+  alias AlterneraProxyWeb.PipelinesLive.FlowGraph
+
+  defp step(plugin, extra \\ %{}), do: Map.merge(%{"plugin" => plugin, "settings" => %{}}, extra)
+
+  test "the three sections in flow order, On error apart" do
+    flow =
+      FlowGraph.build(%{
+        "before" => [step("fail", %{"id" => "deny"})],
+        "implementation" => [step("upstream", %{"id" => "upstream"})],
+        "after" => [],
+        "on_error" => [step("respond", %{"id" => "answer"})]
+      })
+
+    assert Enum.map(flow.sections, & &1.key) == [:before, :implementation, :after]
+    assert [%{id: "deny", kind: :step, pivot?: false}] = Enum.at(flow.sections, 0).nodes
+    assert [%{id: "upstream", pivot?: true, name: name}] = Enum.at(flow.sections, 1).nodes
+    assert is_binary(name)
+    assert Enum.at(flow.sections, 2).nodes == []
+    assert [%{id: "answer"}] = flow.on_error.nodes
+  end
+
+  test "a choice has a lane per branch, then Otherwise" do
+    choice = %{
+      "type" => "choice",
+      "id" => "by-method",
+      "branches" => [
+        %{"when" => [%{"type" => "method", "value" => "GET"}], "steps" => [step("fail")]},
+        %{"description" => "Writes", "when" => [], "steps" => []}
+      ],
+      "otherwise" => [step("fail"), step("fail")]
+    }
+
+    [node] = FlowGraph.build(%{"before" => [choice]}).sections |> hd() |> Map.fetch!(:nodes)
+
+    assert node.kind == :choice
+
+    assert [
+             %{label: "method GET", nodes: [_]},
+             %{label: "Writes"},
+             %{label: "Otherwise", nodes: [_, _]}
+           ] =
+             node.lanes
+  end
+
+  test "a try has its body then a lane per catch" do
+    try_node = %{
+      "type" => "try",
+      "steps" => [step("upstream")],
+      "catches" => [%{"errors" => ["timeout"], "then" => "propagate", "steps" => []}]
+    }
+
+    [node] =
+      FlowGraph.build(%{"implementation" => [try_node]}).sections
+      |> Enum.at(1)
+      |> Map.fetch!(:nodes)
+
+    assert node.pivot?
+
+    assert [%{label: "Try"}, %{label: "Catch timeout", title: "Catch timeout, then propagate"}] =
+             node.lanes
+  end
+
+  test "a cache around the Upstream and the Upstream in it are the pivot" do
+    cache = %{"type" => "cache", "key" => "k", "steps" => [step("upstream")]}
+
+    [node] =
+      FlowGraph.build(%{"implementation" => [cache]}).sections |> Enum.at(1) |> Map.fetch!(:nodes)
+
+    assert node.pivot?
+    assert [%{nodes: [%{pivot?: true}]}] = node.lanes
+  end
+
+  test "a disabled step says so, an unknown plugin is not installed" do
+    flow = FlowGraph.build(%{"before" => [step("fail", %{"enabled" => false}), step("nope")]})
+
+    assert [%{disabled?: true, note: "disabled"}, %{note: "not installed", name: "nope"}] =
+             hd(flow.sections).nodes
+  end
+
+  test "called_ids finds Call steps at any depth" do
+    call = step("call", %{"settings" => %{"pipeline_id" => "p-1"}})
+    choice = %{"type" => "choice", "branches" => [%{"when" => [], "steps" => [call]}]}
+
+    assert FlowGraph.called_ids(FlowGraph.build(%{"after" => [choice]})) == ["p-1"]
+  end
+
+  test "every node has a unique path, and find/2 reaches it at any depth" do
+    choice = %{"type" => "choice", "branches" => [%{"when" => [], "steps" => [step("fail")]}]}
+    flow = FlowGraph.build(%{"before" => [step("fail")], "after" => [step("fail"), choice]})
+
+    assert %{path: "before/0"} = FlowGraph.find(flow, "before/0")
+    assert %{kind: :step, path: "after/1/branch:0/0"} = FlowGraph.find(flow, "after/1/branch:0/0")
+    assert FlowGraph.find(flow, "after/9") == nil
+  end
+
+  test "conditions_text cuts long values and marks negation" do
+    conditions = [
+      %{
+        "type" => "header",
+        "field" => "x-env",
+        "operator" => "equals",
+        "value" => String.duplicate("a", 40)
+      },
+      %{"type" => "method", "value" => "GET", "negate" => true}
+    ]
+
+    text = FlowGraph.conditions_text(conditions, 10)
+    assert text =~ "header x-env equals aaaaaaaaa…"
+    assert text =~ " and not method GET"
+  end
+
+  test "split_scope/1 takes only a wrapper's w<n>: prefix as a scope" do
+    alias AlterneraProxyWeb.PipelinesLive.FlowState
+
+    assert FlowState.split_scope("w0:before/1") == {"w0", "before/1"}
+    assert FlowState.split_scope("w12:after/0/catch:1/0") == {"w12", "after/0/catch:1/0"}
+    assert FlowState.split_scope("before/0/branch:1/0") == {nil, "before/0/branch:1/0"}
+    assert FlowState.split_scope("request") == {nil, "request"}
+  end
+end

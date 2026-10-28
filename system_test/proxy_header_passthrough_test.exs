@@ -1,12 +1,12 @@
 # Bootstrap system test environment
 Code.require_file("system_test/support/system_test_bootstrap.ex")
 Code.require_file("system_test/support/protocol_request_helper.ex")
-ReactiveProxy.SystemTest.Bootstrap.start()
+AlterneraProxy.SystemTest.Bootstrap.start()
 
 # Start ExUnit before loading test modules
 ExUnit.start(autorun: false)
 
-defmodule ReactiveProxy.SystemTest.ProxyHeaderPassthroughTest do
+defmodule AlterneraProxy.SystemTest.ProxyHeaderPassthroughTest do
   @moduledoc """
   System tests verifying that REACTIVE-PROXY-* headers are passed through
   to upstream backends and that auto_labels are correctly created/updated
@@ -21,10 +21,10 @@ defmodule ReactiveProxy.SystemTest.ProxyHeaderPassthroughTest do
 
   @moduletag :system_test
 
-  alias ReactiveProxy.Proxy.Authenticator
-  alias ReactiveProxy.SystemTest.ProtocolRequestHelper
-  alias ReactiveProxy.SystemTest.SystemTestHelper
-  alias ReactiveProxy.Testing.Test
+  alias AlterneraProxy.Proxy.Authenticator
+  alias AlterneraProxy.SystemTest.ProtocolRequestHelper
+  alias AlterneraProxy.SystemTest.SystemTestHelper
+  alias AlterneraProxy.Testing.Test
 
   @phoenix_base_url "http://localhost:#{System.get_env("PHOENIX_PORT", "4000")}/api"
 
@@ -116,7 +116,7 @@ defmodule ReactiveProxy.SystemTest.ProxyHeaderPassthroughTest do
   defp wait_for_auto_mock, do: Process.sleep(2000)
 
   defp find_tests_by_test_id_header(tenant_id, test_id) do
-    tests = Ash.read!(Test, actor: ReactiveProxy.SystemActor.new(), tenant: tenant_id)
+    tests = Ash.read!(Test, actor: AlterneraProxy.SystemActor.new(), tenant: tenant_id)
 
     Enum.filter(tests, fn test ->
       conditions = test.conditions || %{}

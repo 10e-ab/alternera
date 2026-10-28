@@ -1,8 +1,8 @@
-defmodule ReactiveProxy.SettingsCacheInvalidateTenantTest do
-  use ReactiveProxy.DataCase, async: true
+defmodule AlterneraProxy.SettingsCacheInvalidateTenantTest do
+  use AlterneraProxy.DataCase, async: true
 
-  alias ReactiveProxy.Accounts.Tenant
-  alias ReactiveProxy.SettingsCache
+  alias AlterneraProxy.Accounts.Tenant
+  alias AlterneraProxy.SettingsCache
 
   setup do
     {:ok, tenant} =

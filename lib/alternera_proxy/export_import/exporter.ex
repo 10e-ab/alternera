@@ -1,0 +1,862 @@
+defmodule AlterneraProxy.ExportImport.Exporter do
+  @moduledoc """
+  Serializes Tests, Rules, and Tenant Settings to YAML format.
+  """
+
+  require Logger
+  require Ash.Query
+
+  alias AlterneraProxy.Accounts.ProxyUser
+  alias AlterneraProxy.BodyEgress
+  alias AlterneraProxy.BodyStorage
+  alias AlterneraProxy.DataMasker
+  alias AlterneraProxy.ExportImport.Format
+  alias AlterneraProxy.ExportImport.OrderedMap
+  alias AlterneraProxy.Pipelines
+  alias AlterneraProxy.Testing.PipelineTests
+
+  @inline_threshold 64 * 1024
+
+  @doc """
+  Export a Test resource to a YAML-ready map.
+
+  `bodies:` decides how a body that cannot sit in YAML as plain text travels:
+
+  - `:inline` (the default, for a single-file export) — text bodies of any
+    size stay inline, a binary body is inlined base64-encoded and marked
+    `"body_encoding" => "base64"`. The file is self-contained.
+  - `:ref` (the archive) — a text body over #{div(@inline_threshold, 1024)} KB
+    and every binary body become a `body_ref` to a `bodies/<sha256>.bin`
+    sidecar the archive carries (see `extract_body/2`).
+
+  A single-file export must never carry a `body_ref` for an ordinary body:
+  there is no sidecar to resolve it against, and the importer would land the
+  test without its body. The one deliberate exception is `scope` (see below):
+  a body that cannot be masked also lands as an (unresolvable) `body_ref` here,
+  on purpose — the importer already treats a `body_ref` with nothing to
+  resolve it against as "leave this body out", which is exactly what an
+  unmaskable body must do.
+
+  `scope` (a `t:AlterneraProxy.DataMasker.scope/0`, default `:unmasked`) is for
+  a caller exporting for an actor who may not see this tenant's recorded data
+  unmasked (`AlterneraProxy.MaskingAccess`). The caller is expected to have
+  already run `test` through `AlterneraProxy.Testing.TestMasking.mask/2`, which
+  masks headers, query params, `conditions`/`assertions`, the
+  `source_exchange_snapshot`, and the `response_text_body` /
+  `request_text_body` attributes; passing `scope` here additionally:
+
+    * marks the export `"masked" => true` with the `"mask_token"` in use, so
+      an importer can tell a masked file from one where a literal mask token
+      was really stored;
+    * masks a FILE-STORED body, which `TestMasking.mask/2` cannot reach since
+      it never touches disk: the file is read, decompressed if needed and
+      masked exactly like a body download
+      (`AlterneraProxy.BodyEgress.decompress/3` then `mask_text/3`) — see
+      `effective_body/3`. A binary body is never masked and passes as stored.
+
+  Under `:unmasked` nothing here changes: the export is byte for byte what it
+  was before `scope` existed.
+  """
+  def export_test(%{} = test, opts \\ []) do
+    bodies = Keyword.get(opts, :bodies, :inline)
+    scope = Keyword.get(opts, :scope, :unmasked)
+
+    base = %{
+      "format_version" => Format.current_version(),
+      "resource_type" => "test",
+      "id" => test.id,
+      "name" => test.name,
+      "type" => to_string(test.type),
+      "description" => test.description,
+      "priority" => test.priority,
+      "host_pattern" => Map.get(test, :host_pattern),
+      "enabled" => test.enabled,
+      "labels" => export_map(test.labels),
+      "conditions" => export_map(test.conditions),
+      "assertions" => export_map(test.assertions),
+      "similarity_config" => export_map(test.similarity_config),
+      "url_pattern_config" => export_map(test.url_pattern_config),
+      "ignored_diff_patterns" => export_map(test.ignored_diff_patterns)
+    }
+
+    base
+    |> mark_masked(scope)
+    |> maybe_add_request(test, bodies, scope)
+    |> maybe_add_response(test, bodies, scope)
+    |> maybe_add_probe_fields(test)
+  end
+
+  # Only stamped when the export is actually masked: an unmasked export must
+  # stay byte for byte what it was before this field existed.
+  defp mark_masked(map, :unmasked), do: map
+
+  defp mark_masked(map, _scope) do
+    Map.merge(map, %{"masked" => true, "mask_token" => DataMasker.mask_value()})
+  end
+
+  @doc """
+  Export a Pipeline resource to a YAML-ready map: its flow and On error,
+  deadline and match. A step's settings are written `configuration`, the
+  editor's word for them (format version 6). A call step carries the called
+  pipeline's name (`pipeline_name`) next to its id, and a Request step its
+  proxy user's display name (`proxy_user_name`) next to `proxy_user_id`, so
+  an import into another tenant can find the pipeline or user it means
+  (`Importer`). `names` maps pipeline ids to names and `users` proxy user
+  ids to display names (an archive passes the tenant's, `pipeline_names/1`
+  and `proxy_user_names/1`); without them the names are read. `opts`:
+  `:scope` (a `t:AlterneraProxy.DataMasker.scope/0`, default `:unmasked`),
+  which masks the recorded values of the pipeline's tests
+  (`Testing.PipelineTests.export_tests/3`).
+  """
+  def export_pipeline(%{} = rule, names \\ nil, users \\ nil, opts \\ []) do
+    names = export_names(rule, names, users)
+
+    %{
+      "format_version" => Format.current_version(),
+      "resource_type" => "pipeline",
+      "id" => rule.id,
+      "name" => rule.name,
+      "description" => rule.description,
+      "host_pattern" => rule.host_pattern,
+      "priority" => rule.priority,
+      "enabled" => rule.enabled,
+      "conditions" => rule.conditions || [],
+      "before" => export_flow(Map.get(rule, :before) || [], names),
+      "implementation" => export_flow(Map.get(rule, :implementation) || [], names),
+      "after" => export_flow(Map.get(rule, :after) || [], names),
+      "on_error" => export_flow(Map.get(rule, :on_error) || [], names),
+      "deadline_ms" => Map.get(rule, :deadline_ms) || Pipelines.Runner.default_timeout_ms(),
+      "body_max_bytes" => Map.get(rule, :body_max_bytes),
+      "over_limit" => Map.get(rule, :over_limit) || "refuse",
+      "failure_log_level" => Map.get(rule, :failure_log_level) || "debug",
+      "labels" => export_map(rule.labels)
+    }
+    |> Map.merge(declarations(rule))
+    |> with_tests(rule, Keyword.get(opts, :scope, :unmasked))
+  end
+
+  # The pipeline's tests (spec 067, format 7), only when it has any, so a
+  # pipeline without tests exports as before. They hold recorded values, so
+  # they are masked under `scope` as a mock's export is.
+  defp with_tests(exported, %{id: id, tenant_id: tenant_id}, scope) when not is_nil(id) do
+    case PipelineTests.export_tests(id, tenant_id, scope) do
+      [] -> exported
+      tests -> Map.put(exported, "tests", tests)
+    end
+  end
+
+  defp with_tests(exported, _rule, _scope), do: exported
+
+  # What the pipeline declares (spec 059): its parameters, call and
+  # wrapper ones, and the context it owns (spec 063).
+  defp declarations(rule),
+    do: %{
+      "parameters" => Map.get(rule, :parameters) || [],
+      "context" => Map.get(rule, :context) || []
+    }
+
+  @doc "The names of pipelines by id, for `export_pipeline/2`."
+  @spec pipeline_names([map()]) :: %{String.t() => String.t()}
+  def pipeline_names(pipelines), do: Map.new(pipelines, &{to_string(&1.id), &1.name})
+
+  defp export_flow(nodes, names) do
+    Pipelines.Node.map_tree(nodes, "", fn node, _path ->
+      case node do
+        %{"plugin" => _, "settings" => settings} ->
+          node
+          |> Map.delete("settings")
+          |> Map.put("configuration", with_names(node["plugin"], settings, names))
+
+        node ->
+          node
+      end
+    end)
+  end
+
+  defp export_names(rule, names, users) do
+    %{pipelines: names || call_names(rule), users: users || step_user_names(rule)}
+  end
+
+  defp with_names("call", %{"pipeline_id" => id} = settings, names),
+    do: put_name(settings, "pipeline_name", Map.get(names.pipelines, id))
+
+  defp with_names("request", %{"proxy_user_id" => id} = settings, names),
+    do: put_name(settings, "proxy_user_name", Map.get(names.users, id))
+
+  defp with_names(_plugin, settings, _names), do: settings
+
+  defp put_name(settings, _key, nil), do: settings
+  defp put_name(settings, key, name), do: Map.put(settings, key, name)
+
+  # The steps of a pipeline's sections and On error, at any depth.
+  defp flow_steps(rule) do
+    Pipelines.Flow.keys()
+    |> Enum.flat_map(&Pipelines.Flow.get(rule, &1))
+    |> Pipelines.Node.steps_in()
+  end
+
+  @doc "The display names of a tenant's proxy users by id, for `export_pipeline/3`."
+  @spec proxy_user_names(String.t()) :: %{String.t() => String.t()}
+  def proxy_user_names(tenant_id) when is_binary(tenant_id) do
+    ProxyUser
+    |> Ash.Query.filter(tenant_id == ^tenant_id)
+    |> read_user_names("the proxy users of tenant #{tenant_id}")
+  end
+
+  # The display names of the proxy users a pipeline's Request steps act as,
+  # read from its tenant; none for a pipeline without one.
+  defp step_user_names(rule) do
+    ids =
+      rule
+      |> flow_steps()
+      |> Enum.flat_map(fn
+        %{"plugin" => "request", "settings" => %{"proxy_user_id" => id}} when is_binary(id) ->
+          [id]
+
+        _ ->
+          []
+      end)
+      |> Enum.flat_map(fn id ->
+        case Ecto.UUID.cast(id) do
+          {:ok, uuid} -> [uuid]
+          :error -> []
+        end
+      end)
+
+    case {ids, Map.get(rule, :tenant_id)} do
+      {[], _tenant_id} ->
+        %{}
+
+      {_ids, nil} ->
+        %{}
+
+      {ids, tenant_id} ->
+        ProxyUser
+        |> Ash.Query.filter(id in ^ids and tenant_id == ^tenant_id)
+        |> read_user_names("the proxy users #{inspect(ids)} act as")
+    end
+  end
+
+  defp read_user_names(query, what) do
+    case Ash.read(query, authorize?: false) do
+      {:ok, users} ->
+        Map.new(users, &{to_string(&1.id), &1.display_name})
+
+      {:error, error} ->
+        Logger.error("Export: could not read #{what}: #{inspect(error)}")
+        %{}
+    end
+  end
+
+  # The names of the pipelines a pipeline calls, read from its tenant.
+  defp call_names(rule) do
+    ids =
+      rule
+      |> flow_steps()
+      |> Enum.flat_map(fn
+        %{"plugin" => "call", "settings" => %{"pipeline_id" => id}} -> [id]
+        _ -> []
+      end)
+
+    case ids do
+      [] ->
+        %{}
+
+      ids ->
+        Pipelines.Pipeline
+        |> Ash.Query.filter(id in ^ids)
+        |> Ash.read(tenant: rule.tenant_id, authorize?: false)
+        |> case do
+          {:ok, pipelines} ->
+            pipeline_names(pipelines)
+
+          {:error, error} ->
+            Logger.error(
+              "Export: could not read the pipelines #{inspect(ids)} calls name: #{inspect(error)}"
+            )
+
+            %{}
+        end
+    end
+  end
+
+  @doc """
+  Export Tenant settings to a YAML-ready map grouped by category.
+
+  Every field in `AlterneraProxy.Accounts.Tenant.settings_field_groups/0` lands
+  in exactly one section, except the identity pair `name` and `disabled`:
+  importing those would rename or disable the destination tenant, which is not
+  a setting an operator carries between instances. A guard test
+  (`settings_coverage_test.exs`) walks the Tenant's field groups and fails on
+  any field no section carries, so a setting added to the resource cannot be
+  dropped from the export silently.
+
+  Sections are additive and each one is optional on import: the importer treats
+  a missing block as "no statement about those fields", so an export written
+  before a section existed still imports unchanged. The section-to-action
+  pairing lives in `AlterneraProxy.ExportImport.Importer`; note that `ssl` is
+  imported through the protocol action and `redaction` through the masking
+  action, and that `storage` mixes retention-owned caps with buffer tuning
+  (the importer splits it by owning action).
+  """
+  def export_settings(%{} = tenant) do
+    %{
+      "format_version" => Format.current_version(),
+      "resource_type" => "tenant_settings",
+      "recording" => recording_section(tenant),
+      "protocol" => %{
+        "outbound_protocol_preference" => atom_to_string(tenant.outbound_protocol_preference),
+        "inbound_protocol_preference" => atom_to_string(tenant.inbound_protocol_preference),
+        "websocket_enabled" => tenant.websocket_enabled,
+        # nil means "not set, use the default" for the allow-lists; it must
+        # not be flattened to [] — an empty allow-list refuses every protocol.
+        "allowed_inbound_protocols" => atoms_to_strings(tenant.allowed_inbound_protocols),
+        "allowed_outbound_protocols" => atoms_to_strings(tenant.allowed_outbound_protocols),
+        "protocol_bridging" => atom_to_string(tenant.protocol_bridging),
+        "allowed_protocol_bridges" => atoms_to_strings(tenant.allowed_protocol_bridges),
+        "retry_policy" => atom_to_string(tenant.retry_policy),
+        "enable_response_decompression" => tenant.enable_response_decompression,
+        "body_inspect_max_bytes" => tenant.body_inspect_max_bytes,
+        "body_matching_enabled" => tenant.body_matching_enabled,
+        "body_transformations_enabled" => tenant.body_transformations_enabled,
+        "body_match_max_bytes" => tenant.body_match_max_bytes,
+        "spool_threshold_bytes" => tenant.spool_threshold_bytes,
+        "script_cache_max_entries" => tenant.script_cache_max_entries,
+        "pipeline_error_detail" => atom_to_string(tenant.pipeline_error_detail),
+        "streaming_bridge_h2_to_h1" => atom_to_string(tenant.streaming_bridge_h2_to_h1),
+        "streaming_bridge_h1_to_h2" => atom_to_string(tenant.streaming_bridge_h1_to_h2),
+        "bridge_refusal_action" => atom_to_string(tenant.bridge_refusal_action)
+      },
+      "ssl" => ssl_section(tenant),
+      "rate_limits" => %{
+        "rate_limit_enabled" => tenant.rate_limit_enabled,
+        "rate_limit_http_per_second" => tenant.rate_limit_http_per_second,
+        "rate_limit_http_per_minute" => tenant.rate_limit_http_per_minute,
+        "rate_limit_http_per_hour" => tenant.rate_limit_http_per_hour,
+        "rate_limit_http_per_day" => tenant.rate_limit_http_per_day,
+        "rate_limit_http_per_week" => tenant.rate_limit_http_per_week,
+        "rate_limit_http_per_month" => tenant.rate_limit_http_per_month,
+        "rate_limit_websocket_per_second" => tenant.rate_limit_websocket_per_second,
+        "rate_limit_websocket_per_minute" => tenant.rate_limit_websocket_per_minute,
+        "rate_limit_websocket_per_hour" => tenant.rate_limit_websocket_per_hour,
+        "rate_limit_websocket_per_day" => tenant.rate_limit_websocket_per_day,
+        "rate_limit_websocket_per_week" => tenant.rate_limit_websocket_per_week,
+        "rate_limit_websocket_per_month" => tenant.rate_limit_websocket_per_month,
+        "rate_limit_persist_second" => tenant.rate_limit_persist_second,
+        "rate_limit_persist_minute" => tenant.rate_limit_persist_minute,
+        "rate_limit_persist_hour" => tenant.rate_limit_persist_hour,
+        "rate_limit_persist_day" => tenant.rate_limit_persist_day,
+        "rate_limit_persist_week" => tenant.rate_limit_persist_week,
+        "rate_limit_persist_month" => tenant.rate_limit_persist_month
+      },
+      "pool" => %{
+        "http1_pool_timeout_ms" => tenant.http1_pool_timeout_ms,
+        "http1_idle_timeout_ms" => tenant.http1_idle_timeout_ms,
+        "http2_max_connections_per_host" => tenant.http2_max_connections_per_host,
+        "http2_busy_threshold" => tenant.http2_busy_threshold,
+        "http2_fallback_to_http1" => tenant.http2_fallback_to_http1,
+        "http2_idle_timeout_ms" => tenant.http2_idle_timeout_ms,
+        "read_timeout_ms" => tenant.read_timeout_ms,
+        "inbound_body_min_rate_bytes_per_sec" => tenant.inbound_body_min_rate_bytes_per_sec,
+        "inbound_http2_max_concurrent_streams" => tenant.inbound_http2_max_concurrent_streams,
+        "streaming_h1_pool_size" => tenant.streaming_h1_pool_size,
+        "upstream_connect_timeout_ms" => tenant.upstream_connect_timeout_ms
+      },
+      "masking" => masking_section(tenant),
+      # Redaction is destructive at record time: the source destroyed these
+      # values before storing anything. Its own block keeps that visible to an
+      # operator reading the file; the importer feeds it to the same masking
+      # action as the block above.
+      "redaction" => redaction_section(tenant),
+      "retention" => %{
+        "http_exchanges_retention" => tenant.http_exchanges_retention,
+        "websocket_sessions_retention" => tenant.websocket_sessions_retention,
+        "pipeline_executions_retention" => tenant.pipeline_executions_retention,
+        "test_executions_retention" => tenant.test_executions_retention,
+        "passthrough_stats_retention" => tenant.passthrough_stats_retention,
+        "certificate_errors_retention" => tenant.certificate_errors_retention,
+        "performance_metrics_retention" => tenant.performance_metrics_retention,
+        "inbound_connections_retention" => tenant.inbound_connections_retention,
+        "outbound_connections_retention" => tenant.outbound_connections_retention
+      },
+      "storage" => %{
+        "cleanup_interval_hours" => tenant.cleanup_interval_hours,
+        "compiled_versions_to_keep" => tenant.compiled_versions_to_keep,
+        "body_max_size_bytes" => tenant.body_max_size_bytes,
+        "websocket_max_body_size_bytes" => tenant.websocket_max_body_size_bytes
+      },
+      "monitor" => %{
+        "monitor_max_scan_rows" => tenant.monitor_max_scan_rows,
+        "search_sort_row_threshold" => tenant.search_sort_row_threshold
+      },
+      "store" => %{
+        "store_default_ttl_seconds" => tenant.store_default_ttl_seconds,
+        "store_max_entries" => tenant.store_max_entries,
+        "store_max_value_bytes" => tenant.store_max_value_bytes,
+        "store_tenant_max_bytes" => tenant.store_tenant_max_bytes,
+        "store_tenant_max_entries" => tenant.store_tenant_max_entries,
+        "cache_max_body_bytes" => tenant.cache_max_body_bytes,
+        "cache_spill_threshold_bytes" => tenant.cache_spill_threshold_bytes,
+        "cache_wait_ms" => tenant.cache_wait_ms
+      },
+      "connection_quota" => %{
+        "max_concurrent_connections" => tenant.max_concurrent_connections
+      },
+      "testing" => testing_section(tenant),
+      "tree_views" => %{
+        "default_pipeline_organize_by" => tenant.default_pipeline_organize_by || [],
+        "default_search_organize_by" => tenant.default_search_organize_by || []
+      },
+      "reverse_proxy" => %{
+        "reverse_proxy_enabled" => tenant.reverse_proxy_enabled,
+        "max_reverse_sites" => tenant.max_reverse_sites
+      }
+    }
+  end
+
+  # The order a pipeline document's keys are written in (`OrderedMap`),
+  # following the editor at every level: what it is (id, description,
+  # type), when it runs (match conditions, a branch's or catch's `when`),
+  # its configuration, and then the steps it holds. A key not named here is
+  # configuration (a cache's `key`, `ttl`, …) and sits alphabetically
+  # between the two lists. What a step's `configuration` and the labels
+  # hold is data, written alphabetically throughout.
+  @pipeline_key_rank %{
+    head: ~w(format_version resource_type id name description enabled type plugin
+             host_pattern conditions errors when
+             priority deadline_ms body_max_bytes over_limit failure_log_level
+             labels parameters context configuration timeout_ms then
+             output path operator value),
+    tail: ~w(branches steps otherwise catches before implementation after on_error),
+    plain: ~w(configuration labels)
+  }
+
+  @doc """
+  Convert a map to a YAML string. A pipeline (`export_pipeline/2`) is
+  written with its keys in reading order rather than alphabetically.
+  """
+  def to_yaml(%{"resource_type" => "pipeline"} = map) do
+    map |> OrderedMap.order(@pipeline_key_rank) |> encode_yaml()
+  end
+
+  def to_yaml(map) when is_map(map), do: encode_yaml(map)
+
+  defp encode_yaml(map) do
+    case Ymlr.document(map) do
+      {:ok, yaml} ->
+        yaml
+
+      {:error, reason} ->
+        Logger.error("Failed to generate YAML: #{inspect(reason)}")
+        raise "Failed to generate YAML: #{inspect(reason)}"
+    end
+  end
+
+  @doc """
+  Returns `{body_data, bodies_map}` where body_data is either the inline body
+  or a body_ref string, and bodies_map contains any referenced binary bodies.
+  """
+  def extract_body(nil, _type), do: {nil, %{}}
+  def extract_body("", _type), do: {nil, %{}}
+
+  def extract_body(body, :text) when is_binary(body) do
+    if byte_size(body) > @inline_threshold do
+      hash = body_hash(body)
+      {%{"body_ref" => "sha256:#{hash}"}, %{hash => body}}
+    else
+      {body, %{}}
+    end
+  end
+
+  def extract_body(body, :binary) when is_binary(body) do
+    hash = body_hash(body)
+    {%{"body_ref" => "sha256:#{hash}"}, %{hash => body}}
+  end
+
+  def body_hash(data), do: :crypto.hash(:sha256, data) |> Base.encode16(case: :lower)
+
+  @doc """
+  Returns a test's effective body for one side (`:response` | `:request`) as
+  `{kind, body}` with kind `:text` or `:binary`, `{:unavailable, raw}` (see
+  below), or nil when there is none.
+
+  Handles all storage variants: inline text, inline binary, and file-stored
+  (read back from disk; file content that is not valid UTF-8 is treated as
+  binary so it is never inlined into YAML).
+
+  `scope` (a `t:AlterneraProxy.DataMasker.scope/0`, default `:unmasked`) matters
+  only for a FILE-STORED body: an inline attribute is never re-read from disk,
+  so masking it is the caller's job
+  (`AlterneraProxy.Testing.TestMasking.mask/2`) before the test ever reaches
+  here, and an inline binary body is never masked (it passes as stored,
+  whatever `scope` is). Under any other scope, a file's bytes are decompressed
+  and masked exactly like a body download does
+  (`AlterneraProxy.BodyEgress.decompress/3` then `mask_text/3`) — the
+  UTF-8-validity check this function otherwise uses to tell text from binary
+  is not enough on its own: a compressed text body is not valid UTF-8 either,
+  and would otherwise leave here, and the tenant's data, unmasked. When the
+  bytes are compressed and cannot be decompressed while the tenant has body
+  patterns, the raw bytes are refused rather than leaked compressed:
+  `{:unavailable, raw}` — the caller drops the body rather than exporting it.
+  """
+  def effective_body(test, side, scope \\ :unmasked)
+
+  def effective_body(test, :response, scope) do
+    effective_body_from(
+      test.response_storage_type,
+      test.response_text_body,
+      test.response_binary_body,
+      test.response_body_file_path,
+      test,
+      :response,
+      scope
+    )
+  end
+
+  def effective_body(test, :request, scope) do
+    effective_body_from(
+      test.request_storage_type,
+      test.request_text_body,
+      test.request_binary_body,
+      test.request_body_file_path,
+      test,
+      :request,
+      scope
+    )
+  end
+
+  @doc "The effective response body content only, regardless of kind."
+  def effective_response_body(test) do
+    case effective_body(test, :response) do
+      {_kind, body} -> body
+      nil -> nil
+    end
+  end
+
+  @doc "The effective request body content only, regardless of kind."
+  def effective_request_body(test) do
+    case effective_body(test, :request) do
+      {_kind, body} -> body
+      nil -> nil
+    end
+  end
+
+  # Prefer the stamped storage type — it is what TestExecutor serves, and the
+  # update hooks never clear the other body attributes, so a record can carry
+  # e.g. stale inline text alongside storage_type :file. Fall back to
+  # presence-based detection for unstamped/legacy records.
+  defp effective_body_from(storage_type, text, binary, path, test, side, scope) do
+    stamped_body(storage_type, text, binary, path, test, side, scope) ||
+      fallback_body(text, binary, path, test, side, scope)
+  end
+
+  defp stamped_body(:inline_text, text, _binary, _path, _test, _side, _scope)
+       when is_binary(text) and text != "",
+       do: {:text, text}
+
+  defp stamped_body(:inline_binary, _text, binary, _path, _test, _side, _scope)
+       when is_binary(binary) and binary != "",
+       do: {:binary, binary}
+
+  defp stamped_body(:file, _text, _binary, path, test, side, scope) when is_binary(path),
+    do: read_stored_body_kind(path, test, side, scope)
+
+  defp stamped_body(_storage_type, _text, _binary, _path, _test, _side, _scope), do: nil
+
+  defp fallback_body(text, binary, path, test, side, scope) do
+    cond do
+      is_binary(text) and text != "" ->
+        {:text, text}
+
+      is_binary(binary) and binary != "" ->
+        {:binary, binary}
+
+      is_binary(path) ->
+        read_stored_body_kind(path, test, side, scope)
+
+      true ->
+        nil
+    end
+  end
+
+  defp read_stored_body_kind(path, test, side, scope) do
+    case read_stored_body(path, test) do
+      nil -> nil
+      body -> classify_stored_body(body, test, side, scope)
+    end
+  end
+
+  # `:unmasked` (including every existing caller, which only ever passes the
+  # default 2-arity `effective_body/2`): the plain UTF-8-validity check this
+  # always used.
+  defp classify_stored_body(body, _test, _side, :unmasked),
+    do: {if(String.valid?(body), do: :text, else: :binary), body}
+
+  # Any other scope: decompress first — a compressed body is never valid
+  # UTF-8, so the check above would call it binary and skip masking it
+  # entirely, exporting the tenant's data compressed but otherwise unmasked.
+  # `mask_text/3` itself tells real binary content (an image, say) from text
+  # once decompressed, via the content type; real binary content still passes
+  # through unmasked, same as `:unmasked` above.
+  defp classify_stored_body(body, test, side, scope) do
+    fields = body_egress_fields(test, side)
+
+    case BodyEgress.decompress(body, fields, scope) do
+      {:ok, content, _decompressed?} ->
+        {masked, _changed?} = BodyEgress.mask_text(content, fields, scope)
+
+        kind =
+          if BodyStorage.is_binary_content?(content, fields.content_type || ""),
+            do: :binary,
+            else: :text
+
+        {kind, masked}
+
+      {:error, reason} ->
+        Logger.warning(
+          "Cannot mask file-stored #{side} body of test #{inspect(test.name)} for export " <>
+            "(#{inspect(reason)}); leaving it out of the export"
+        )
+
+        {:unavailable, body}
+    end
+  end
+
+  # A test does not record whether its file-stored body was decompressed
+  # before it was stored (see `AlterneraProxyWeb.TestBodyController`, which
+  # applies this exact same treatment to a body download); its content-type
+  # and headers, which creation drops the content-encoding of for a
+  # decompressed body, say how the bytes are stored.
+  defp body_egress_fields(test, :response) do
+    %{
+      content_type: test.response_content_type,
+      headers: test.response_headers || %{},
+      decompressed: false
+    }
+  end
+
+  defp body_egress_fields(test, :request) do
+    %{
+      content_type: test.request_content_type,
+      headers: test.request_headers || %{},
+      decompressed: false
+    }
+  end
+
+  defp read_stored_body(path, test) do
+    case AlterneraProxy.BodyStorage.retrieve_body(%{storage_type: :file, file_path: path}) do
+      {:ok, body} ->
+        body
+
+      {:error, reason} ->
+        Logger.error(
+          "Failed to read file-stored body for test #{inspect(test.name)} at #{path}: #{inspect(reason)}"
+        )
+
+        nil
+    end
+  end
+
+  # Private helpers
+
+  defp export_map(nil), do: %{}
+  defp export_map(map) when is_map(map), do: map
+  defp export_map(other), do: other
+
+  defp recording_section(tenant) do
+    %{
+      "recording_mode" => atom_to_string(tenant.recording_mode),
+      "recorded_hosts" => tenant.recorded_hosts || [],
+      "ignored_hosts" => tenant.ignored_hosts || [],
+      "save_large_payload_to_file_domains" => tenant.save_large_payload_to_file_domains || [],
+      "websocket_close_on_recording_stop" => tenant.websocket_close_on_recording_stop,
+      "pipeline_calls_send_traceparent" => tenant.pipeline_calls_send_traceparent
+    }
+  end
+
+  defp ssl_section(tenant) do
+    %{
+      "ssl_verification_mode" => atom_to_string(tenant.ssl_verification_mode),
+      "ssl_skip_verification_hostnames" => tenant.ssl_skip_verification_hostnames || []
+    }
+  end
+
+  defp masking_section(tenant) do
+    %{
+      "mask_headers" => tenant.mask_headers || [],
+      "mask_query_params" => tenant.mask_query_params || [],
+      "mask_body_patterns" => tenant.mask_body_patterns || [],
+      "allow_filter_on_masked_data" => tenant.allow_filter_on_masked_data,
+      "assistant_data_access" => atom_to_string(tenant.assistant_data_access)
+    }
+  end
+
+  defp redaction_section(tenant) do
+    %{
+      "redaction_enabled" => tenant.redaction_enabled,
+      "redact_headers" => tenant.redact_headers || [],
+      "redact_query_params" => tenant.redact_query_params || [],
+      "redact_body_patterns" => tenant.redact_body_patterns || []
+    }
+  end
+
+  defp testing_section(tenant) do
+    %{
+      "strip_mock_response_headers" => tenant.strip_mock_response_headers || [],
+      "default_test_organize_by" => tenant.default_test_organize_by || [],
+      "auto_mock_create_enabled" => tenant.auto_mock_create_enabled,
+      "auto_mock_update_enabled" => tenant.auto_mock_update_enabled,
+      "auto_mock_delete_enabled" => tenant.auto_mock_delete_enabled,
+      "ignored_diff_patterns" => export_map(tenant.ignored_diff_patterns),
+      "assertion_ignored_field_patterns" => tenant.assertion_ignored_field_patterns || [],
+      "staleness_sample_size" => tenant.staleness_sample_size,
+      "staleness_similarity_threshold" => tenant.staleness_similarity_threshold,
+      "staleness_window_hours" => tenant.staleness_window_hours,
+      "staleness_check_interval_hours" => tenant.staleness_check_interval_hours,
+      "staleness_max_pending_candidates" => tenant.staleness_max_pending_candidates
+    }
+  end
+
+  # Atom-typed settings travel as strings; Ash casts them back on import. nil
+  # stays nil so "unset, use the default" survives the round-trip.
+  defp atom_to_string(nil), do: nil
+  defp atom_to_string(atom) when is_atom(atom), do: Atom.to_string(atom)
+
+  defp atoms_to_strings(nil), do: nil
+  defp atoms_to_strings(atoms) when is_list(atoms), do: Enum.map(atoms, &atom_to_string/1)
+
+  defp maybe_add_request(map, test, bodies, scope) do
+    request = %{}
+
+    request =
+      if test.request_content_type,
+        do: Map.put(request, "content_type", test.request_content_type),
+        else: request
+
+    request = put_exported_body(request, test, :request, bodies, scope)
+
+    request =
+      if test.request_headers && map_size(test.request_headers) > 0,
+        do: Map.put(request, "headers", test.request_headers),
+        else: request
+
+    request =
+      if test.query_params && map_size(test.query_params) > 0,
+        do: Map.put(request, "query_params", test.query_params),
+        else: request
+
+    if map_size(request) > 0, do: Map.put(map, "request", request), else: map
+  end
+
+  defp maybe_add_response(map, test, bodies, scope) do
+    response = %{
+      "status_code" => test.status_code,
+      "delay_ms" => test.response_delay_ms || 0
+    }
+
+    response =
+      if test.response_content_type,
+        do: Map.put(response, "content_type", test.response_content_type),
+        else: response
+
+    response =
+      if test.response_content_encoding,
+        do: Map.put(response, "content_encoding", test.response_content_encoding),
+        else: response
+
+    response =
+      if test.response_script,
+        do: Map.put(response, "script", test.response_script),
+        else: response
+
+    # Written only when on, so an export of a test without it reads as
+    # before; an import without the key turns it off.
+    response =
+      if test.answer_over_pipeline == true,
+        do: Map.put(response, "answer_over_pipeline", true),
+        else: response
+
+    response =
+      if test.response_headers && map_size(test.response_headers) > 0,
+        do: Map.put(response, "headers", test.response_headers),
+        else: response
+
+    response = put_exported_body(response, test, :response, bodies, scope)
+
+    Map.put(map, "response", response)
+  end
+
+  # Raw bytes cannot be embedded in YAML, so a binary body is either
+  # base64-encoded in place (single file) or referenced (archive); the
+  # "body_encoding" mark tells the importer which, and that the binary
+  # attribute is the target. Text bodies inline, except that the archive
+  # references them above the threshold to keep its YAML readable.
+  defp put_exported_body(section_map, test, side, bodies, scope) do
+    case {effective_body(test, side, scope), bodies} do
+      {nil, _} ->
+        section_map
+
+      {{:text, ""}, _} ->
+        section_map
+
+      {{:text, body}, :inline} ->
+        Map.put(section_map, "body", body)
+
+      {{:text, body}, :ref} ->
+        {body_value, _bodies} = extract_body(body, :text)
+        if body_value, do: Map.put(section_map, "body", body_value), else: section_map
+
+      {{:binary, body}, :inline} ->
+        section_map
+        |> Map.put("body", Base.encode64(body))
+        |> Map.put("body_encoding", "base64")
+
+      {{:binary, body}, :ref} ->
+        {body_value, _bodies} = extract_body(body, :binary)
+
+        section_map
+        |> Map.put("body", body_value)
+        |> Map.put("body_encoding", "binary")
+
+      # The one deliberate exception to "a single-file export never carries a
+      # body_ref" (see the moduledoc of `export_test/2`): this body could not
+      # be masked, so it must not leave at all. A `body_ref` with no sidecar
+      # to resolve it against is already how the importer says "leave this
+      # body out" (`AlterneraProxy.ExportImport.Importer`), in both the archive
+      # (a missing `bodies/` entry) and a single file (nothing ever resolves
+      # one there); reusing it here, instead of just omitting the key, keeps
+      # that fact visible in the file and in the import preview, rather than
+      # silently looking like the test never had a body.
+      {{:unavailable, raw}, _bodies} ->
+        Map.put(section_map, "body", %{"body_ref" => "sha256:#{body_hash(raw)}"})
+    end
+  end
+
+  defp maybe_add_probe_fields(map, %{type: :probe} = test) do
+    probe = %{}
+
+    probe =
+      if test.target_url, do: Map.put(probe, "target_url", test.target_url), else: probe
+
+    probe =
+      if test.target_method,
+        do: Map.put(probe, "target_method", test.target_method),
+        else: probe
+
+    probe = Map.put(probe, "timeout_ms", test.timeout_ms || 30_000)
+
+    probe =
+      if test.cron_schedule,
+        do: Map.put(probe, "cron_schedule", test.cron_schedule),
+        else: probe
+
+    probe = Map.put(probe, "schedule_enabled", test.schedule_enabled || false)
+
+    # Off is a deliberate bad-auth probe; it must not come back on.
+    probe = Map.put(probe, "use_host_auth", test.use_host_auth != false)
+
+    if map_size(probe) > 0, do: Map.put(map, "probe", probe), else: map
+  end
+
+  defp maybe_add_probe_fields(map, _test), do: map
+end

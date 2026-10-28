@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.Integration.PipelineWrapperParametersH1Test do
+defmodule AlterneraProxy.Integration.PipelineWrapperParametersH1Test do
   @moduledoc """
   A wrapper's inner parameters at the HTTP/1.1 reverse door (spec 059
   FR-021, FR-025, scenarios 10, 15 and 16, Q4, Q9, Q10): the health onion.
@@ -25,17 +25,17 @@ defmodule ReactiveProxy.Integration.PipelineWrapperParametersH1Test do
 
   # async: false — shared-mode sandbox so listener/recorder processes can reach
   # Repo + TrafficRepo.
-  use ReactiveProxy.DataCase, async: false
+  use AlterneraProxy.DataCase, async: false
 
   @moduletag :integration
   @moduletag :reverse_proxy
   @moduletag :use_traffic_repo
   @moduletag timeout: 120_000
 
-  import ReactiveProxy.PipelineFactory, only: [insert_pipeline: 1]
-  import ReactiveProxy.ReverseProxyTestHelpers
+  import AlterneraProxy.PipelineFactory, only: [insert_pipeline: 1]
+  import AlterneraProxy.ReverseProxyTestHelpers
 
-  alias ReactiveProxy.Pipelines
+  alias AlterneraProxy.Pipelines
 
   @continue %{"id" => "next", "plugin" => "continue"}
 

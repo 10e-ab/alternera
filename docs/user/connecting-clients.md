@@ -6,7 +6,7 @@ summary: Point a tool at the proxy, trust the tenant CA, and choose how the conn
 verified: "0.1.0"
 ---
 
-The forward proxy listens on port `8888` (`REACTIVE_PROXY_PORT`); the
+The forward proxy listens on port `8888` (`ALTERNERA_PROXY_PORT`); the
 web application on port `4000`. A client needs three things: the proxy address, trust in the
 tenant's CA for HTTPS interception, and a way to identify itself so the
 proxy knows which tenant to record under. The examples below use
@@ -65,7 +65,7 @@ The JVM does not use the OS trust store; import the CA into the JDK's
 
 ```bash
 keytool -importcert -trustcacerts -keystore "$JAVA_HOME/lib/security/cacerts" \
-  -storepass changeit -alias ReactiveProxy-CA -file Acme-CA.pem -noprompt
+  -storepass changeit -alias AlterneraProxy-CA -file Acme-CA.pem -noprompt
 ```
 
 Maven reads `~/.m2/settings.xml` instead of the system properties. Add a
@@ -166,7 +166,7 @@ a self-signed one on first boot, with the host names from
 `SECURE_INGRESS_HOSTNAMES` (`localhost` by default). The public
 certificate of a generated endpoint is downloadable by any signed-in
 user from `/api/certificates/endpoint/download` as
-`reactive-proxy-endpoint.pem`, for pinning; with an operator-supplied
+`alternera-proxy-endpoint.pem`, for pinning; with an operator-supplied
 file the download has nothing to serve, so pin the file you configured.
 A generated certificate is valid for 365 days and renews itself in the
 last 30 days before it expires, with the same key pair: a client that
@@ -175,7 +175,7 @@ renewal, while one that pins the certificate file, as below, has to
 download it again.
 
 ```bash
-curl -x https://localhost:8888 --proxy-cacert reactive-proxy-endpoint.pem \
+curl -x https://localhost:8888 --proxy-cacert alternera-proxy-endpoint.pem \
   --proxy-user 'proxy_user_0123456789abcdef:secret' \
   --cacert Acme-CA.pem https://example.com/
 ```
@@ -247,7 +247,7 @@ client-certificate method enabled. See
    Rejected** (`proxy_client_cert_rejected`).
 
 ```bash
-curl -x https://localhost:8888 --proxy-cacert reactive-proxy-endpoint.pem \
+curl -x https://localhost:8888 --proxy-cacert alternera-proxy-endpoint.pem \
   --proxy-cert client.pem --proxy-key client.key \
   --cacert Acme-CA.pem https://example.com/
 ```
@@ -279,11 +279,11 @@ the proxy for a user, since a certificate can only be presented there.
 
 A request without valid credentials on a tenant that expects them gets
 `407 Proxy Authentication Required` with
-`Proxy-Authenticate: Basic realm="ReactiveProxy"` and the connection is
+`Proxy-Authenticate: Basic realm="AlterneraProxy"` and the connection is
 closed. After 10 failures from one address the proxy answers
 `429 Too Many Requests` for 60 seconds before looking at credentials at
-all (`REACTIVE_PROXY_FAILED_AUTH_MAX_ATTEMPTS`,
-`REACTIVE_PROXY_FAILED_AUTH_BLOCK_DURATION_MS`); a refused certificate
+all (`ALTERNERA_PROXY_FAILED_AUTH_MAX_ATTEMPTS`,
+`ALTERNERA_PROXY_FAILED_AUTH_BLOCK_DURATION_MS`); a refused certificate
 counts as a failure. HTTP/2 with prior knowledge has no request to
 answer with a 407: without an allow-listed address (or, on the TLS leg,
 a client certificate), the proxy reads the credentials from the

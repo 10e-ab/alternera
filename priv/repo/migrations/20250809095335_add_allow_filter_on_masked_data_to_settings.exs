@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.Repo.Migrations.AddAllowFilterOnMaskedDataToSettings do
+defmodule AlterneraProxy.Repo.Migrations.AddAllowFilterOnMaskedDataToSettings do
   use Ecto.Migration
 
   def change do

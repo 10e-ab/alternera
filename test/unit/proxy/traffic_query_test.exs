@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.Proxy.TrafficQueryTest do
+defmodule AlterneraProxy.Proxy.TrafficQueryTest do
   @moduledoc """
   The two bounds every partitioned-table reader falls back to: a default
   window of ONE retention unit, and an id floor derived from the row that
@@ -7,8 +7,8 @@ defmodule ReactiveProxy.Proxy.TrafficQueryTest do
 
   use ExUnit.Case, async: true
 
-  alias ReactiveProxy.Partition.UUIDv7
-  alias ReactiveProxy.Proxy.TrafficQuery
+  alias AlterneraProxy.Partition.UUIDv7
+  alias AlterneraProxy.Proxy.TrafficQuery
 
   describe "default_lookback_start/2" do
     # An unknown tenant is the shape every non-tenant-scoped caller passes

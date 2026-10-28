@@ -1,4 +1,4 @@
-defmodule ReactiveProxyWeb.SettingsLiveTest do
+defmodule AlterneraProxyWeb.SettingsLiveTest do
   @moduledoc """
   Tests for the Settings LiveView.
   Tests user preferences and tenant configuration management.
@@ -7,11 +7,11 @@ defmodule ReactiveProxyWeb.SettingsLiveTest do
   from what was expected in the test specifications.
   """
 
-  use ReactiveProxyWeb.ConnCase, async: true
+  use AlterneraProxyWeb.ConnCase, async: true
   import Phoenix.LiveViewTest
-  import ReactiveProxy.TestHelpers
+  import AlterneraProxy.TestHelpers
 
-  alias ReactiveProxy.SSL.TenantCertificate
+  alias AlterneraProxy.SSL.TenantCertificate
 
   setup do
     unique_id = System.unique_integer([:positive])
@@ -90,7 +90,7 @@ defmodule ReactiveProxyWeb.SettingsLiveTest do
 
       # Verify user was updated
       updated_user =
-        ReactiveProxy.Accounts.User
+        AlterneraProxy.Accounts.User
         |> Ash.get!(user.id, authorize?: false)
 
       assert updated_user.timezone == "US/Eastern"
@@ -127,7 +127,7 @@ defmodule ReactiveProxyWeb.SettingsLiveTest do
   describe "API keys tab pagination" do
     # The control used to be gated in the template on a hardcoded
     # `total_count > 10`; it is now driven by the page count the shared
-    # `ReactiveProxyWeb.Live.Shared.Pagination` helper computes.
+    # `AlterneraProxyWeb.Live.Shared.Pagination` helper computes.
 
     test "a table that exactly fills one page renders no pagination control", %{
       conn: conn,
@@ -325,5 +325,5 @@ defmodule ReactiveProxyWeb.SettingsLiveTest do
 
   defp names_shown(html, names), do: Enum.filter(names, &String.contains?(html, &1))
 
-  # Helper functions are provided by ReactiveProxy.TestHelpers
+  # Helper functions are provided by AlterneraProxy.TestHelpers
 end

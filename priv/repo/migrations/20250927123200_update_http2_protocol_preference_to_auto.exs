@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.Repo.Migrations.UpdateHttp2ProtocolPreferenceToAuto do
+defmodule AlterneraProxy.Repo.Migrations.UpdateHttp2ProtocolPreferenceToAuto do
   use Ecto.Migration
 
   def change do

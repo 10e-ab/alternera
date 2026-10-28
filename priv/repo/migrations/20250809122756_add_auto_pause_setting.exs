@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.Repo.Migrations.AddAutoPauseSetting do
+defmodule AlterneraProxy.Repo.Migrations.AddAutoPauseSetting do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

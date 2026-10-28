@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.Proxy.TrailingHeadersTest do
+defmodule AlterneraProxy.Proxy.TrailingHeadersTest do
   @moduledoc """
   Unit tests for trailing header conversion.
 
@@ -7,9 +7,9 @@ defmodule ReactiveProxy.Proxy.TrailingHeadersTest do
   redaction pipeline as regular headers via DataRedactor.redact_headers/2.
   """
 
-  use ReactiveProxy.DataCase, async: true
+  use AlterneraProxy.DataCase, async: true
 
-  alias ReactiveProxy.Proxy.HttpExchangeRecorder
+  alias AlterneraProxy.Proxy.HttpExchangeRecorder
 
   describe "trailers_to_map/1" do
     test "converts list of {key, value} tuples to a map preserving original key case" do

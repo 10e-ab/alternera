@@ -1,16 +1,16 @@
-defmodule ReactiveProxy.Proxy.AuthenticatorTest do
+defmodule AlterneraProxy.Proxy.AuthenticatorTest do
   @moduledoc """
   Unit tests for the Authenticator module.
   Tests authentication logic, caching, and the unified auth model
   (auth_methods + auth_match, Phase 3.5b amendment of feature 029).
   """
 
-  use ReactiveProxy.DataCase, async: true
-  import ReactiveProxy.TestHelpers
+  use AlterneraProxy.DataCase, async: true
+  import AlterneraProxy.TestHelpers
   import Ash.Query
 
-  alias ReactiveProxy.Accounts.ProxyIpAddress
-  alias ReactiveProxy.Proxy.Authenticator
+  alias AlterneraProxy.Accounts.ProxyIpAddress
+  alias AlterneraProxy.Proxy.Authenticator
 
   setup do
     # Create isolated cache tables for this test process
@@ -341,7 +341,7 @@ defmodule ReactiveProxy.Proxy.AuthenticatorTest do
       # changes, this node's ETS entry does not. Going through Ash would
       # fire the local invalidation hook and mask the bug entirely.
       {1, _} =
-        ReactiveProxy.Repo.update_all(
+        AlterneraProxy.Repo.update_all(
           from(u in "proxy_users", where: u.id == type(^proxy_user.id, :binary_id)),
           set: [active: false]
         )
@@ -572,7 +572,7 @@ defmodule ReactiveProxy.Proxy.AuthenticatorTest do
   end
 
   describe "internal token auth" do
-    alias ReactiveProxy.Proxy.InternalAuth
+    alias AlterneraProxy.Proxy.InternalAuth
 
     test "a valid token on loopback authenticates to the token's tenant" do
       token = InternalAuth.issue("tenant-from-token", record_exchange: true)
@@ -678,7 +678,7 @@ defmodule ReactiveProxy.Proxy.AuthenticatorTest do
   end
 
   describe "internal token auth — security boundary" do
-    alias ReactiveProxy.Proxy.InternalAuth
+    alias AlterneraProxy.Proxy.InternalAuth
 
     @loopback_ips ["127.0.0.1", "127.0.0.5", "::1", "::ffff:127.0.0.1"]
     # Public/remote + IPs crafted to slip past a naive prefix check.
@@ -804,7 +804,7 @@ defmodule ReactiveProxy.Proxy.AuthenticatorTest do
       import Ecto.Query
 
       {1, _} =
-        ReactiveProxy.Repo.update_all(
+        AlterneraProxy.Repo.update_all(
           from(t in "tenants", where: t.id == type(^tenant.id, Ecto.UUID)),
           set: [disabled: true]
         )

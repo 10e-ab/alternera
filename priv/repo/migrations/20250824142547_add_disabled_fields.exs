@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.Repo.Migrations.AddDisabledFields do
+defmodule AlterneraProxy.Repo.Migrations.AddDisabledFields do
   use Ecto.Migration
 
   def change do

@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.Repo.Migrations.AddRetryCountToProxyResponses do
+defmodule AlterneraProxy.Repo.Migrations.AddRetryCountToProxyResponses do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

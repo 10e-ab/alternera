@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.Repo.Migrations.PipelineBeforeImplementationAfter do
+defmodule AlterneraProxy.Repo.Migrations.PipelineBeforeImplementationAfter do
   @moduledoc """
   A pipeline's `on_receive`, `on_send` and `continue` become three
   sections, `before`, `implementation` and `after` (spec 056 S1,
@@ -208,7 +208,7 @@ defmodule ReactiveProxy.Repo.Migrations.PipelineBeforeImplementationAfter do
             do: "site-upstream-probe." <> String.trim_leading(hostname, "*."),
             else: hostname
 
-        ReactiveProxy.HostPattern.match?(host_pattern, host)
+        AlterneraProxy.HostPattern.match?(host_pattern, host)
       end)
 
     matched == [] or Enum.any?(matched, fn [_hostname, _wildcard?, up?] -> up? end)

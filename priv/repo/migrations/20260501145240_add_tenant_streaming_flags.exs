@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.Repo.Migrations.AddTenantStreamingFlags do
+defmodule AlterneraProxy.Repo.Migrations.AddTenantStreamingFlags do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

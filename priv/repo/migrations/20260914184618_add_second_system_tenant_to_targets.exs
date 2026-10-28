@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.Repo.Migrations.AddSecondSystemTenantToTargets do
+defmodule AlterneraProxy.Repo.Migrations.AddSecondSystemTenantToTargets do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

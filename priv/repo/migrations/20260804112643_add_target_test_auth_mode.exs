@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.Repo.Migrations.AddTargetTestAuthMode do
+defmodule AlterneraProxy.Repo.Migrations.AddTargetTestAuthMode do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

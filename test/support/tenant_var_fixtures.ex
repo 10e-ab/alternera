@@ -1,11 +1,11 @@
-defmodule ReactiveProxy.TenantVarFixtures do
+defmodule AlterneraProxy.TenantVarFixtures do
   @moduledoc """
-  Tenant variables (`ReactiveProxy.Testing.Variable`) for tests of what
+  Tenant variables (`AlterneraProxy.Testing.Variable`) for tests of what
   pipelines do with them: a global plain or secret variable, created as
   the system would, its cache entry invalidated by the resource itself.
   """
 
-  alias ReactiveProxy.Testing.Variable
+  alias AlterneraProxy.Testing.Variable
 
   @doc "A global variable `key` of `tenant_id`; `secret: true` stores it encrypted."
   @spec create_variable(String.t(), String.t(), String.t(), keyword()) :: Variable.t()

@@ -1,11 +1,11 @@
 # Bootstrap system test environment
 Code.require_file("system_test/support/system_test_bootstrap.ex")
 Code.require_file("system_test/support/remote_telemetry.ex")
-ReactiveProxy.SystemTest.Bootstrap.start()
+AlterneraProxy.SystemTest.Bootstrap.start()
 
 ExUnit.start(autorun: false)
 
-defmodule ReactiveProxy.SystemTest.BridgeH1ToH2SpyTest do
+defmodule AlterneraProxy.SystemTest.BridgeH1ToH2SpyTest do
   @moduledoc """
   T103 follow-up: spy result-header injection on the H1→H2 bridge path.
 
@@ -23,7 +23,7 @@ defmodule ReactiveProxy.SystemTest.BridgeH1ToH2SpyTest do
   supported via in-translator buffering up to the per-tenant
   `body_inspect_max_bytes` cap (mirrors `H1PoolForwarder.recv_spy_buffered_body/6`).
   Over-cap bodies fall back to evaluating against `<<>>` and emit the
-  shared `[:reactive_proxy, :streaming, :spy, :body_truncated]` telemetry
+  shared `[:alternera_proxy, :streaming, :spy, :body_truncated]` telemetry
   event — same name the H1→H1 path uses.
 
   Setup: H1 inbound client → tenant `outbound_protocol_preference: :http2`
@@ -37,15 +37,15 @@ defmodule ReactiveProxy.SystemTest.BridgeH1ToH2SpyTest do
   require Ash.Query
   require Logger
 
-  alias ReactiveProxy.Proxy.Authenticator
-  alias ReactiveProxy.Settings
-  alias ReactiveProxy.SystemTest.{Bootstrap, RemoteTelemetry, SystemTestHelper, TrafficBound}
+  alias AlterneraProxy.Proxy.Authenticator
+  alias AlterneraProxy.Settings
+  alias AlterneraProxy.SystemTest.{Bootstrap, RemoteTelemetry, SystemTestHelper, TrafficBound}
 
   @moduletag :system_test
   @moduletag :streaming
   @moduletag :bridge_h1_to_h2_spy
 
-  @proxy_node System.get_env("PROXY_NODE", "reactive_proxy@127.0.0.1") |> String.to_atom()
+  @proxy_node System.get_env("PROXY_NODE", "alternera_proxy@127.0.0.1") |> String.to_atom()
 
   setup_all do
     case SystemTestHelper.ResourceTracker.start_link() do
@@ -94,8 +94,8 @@ defmodule ReactiveProxy.SystemTest.BridgeH1ToH2SpyTest do
     handler_id = "bridge-h1-h2-spy-#{:erlang.unique_integer([:positive])}"
 
     RemoteTelemetry.attach(handler_id, [
-      [:reactive_proxy, :streaming, :bridge, :spy, :evaluated],
-      [:reactive_proxy, :streaming, :spy, :body_truncated]
+      [:alternera_proxy, :streaming, :bridge, :spy, :evaluated],
+      [:alternera_proxy, :streaming, :spy, :body_truncated]
     ])
 
     on_exit(fn -> RemoteTelemetry.detach(handler_id) end)
@@ -162,7 +162,7 @@ defmodule ReactiveProxy.SystemTest.BridgeH1ToH2SpyTest do
       events = RemoteTelemetry.drain(500)
 
       assert Enum.any?(events, fn
-               {[:reactive_proxy, :streaming, :bridge, :spy, :evaluated], _meas, md} ->
+               {[:alternera_proxy, :streaming, :bridge, :spy, :evaluated], _meas, md} ->
                  md[:tenant_id] == tenant.id and md[:test_id] == spy.id
 
                _ ->
@@ -506,7 +506,7 @@ defmodule ReactiveProxy.SystemTest.BridgeH1ToH2SpyTest do
       events = RemoteTelemetry.drain(500)
 
       assert Enum.any?(events, fn
-               {[:reactive_proxy, :streaming, :spy, :body_truncated], meas, md} ->
+               {[:alternera_proxy, :streaming, :spy, :body_truncated], meas, md} ->
                  md[:tenant_id] == tenant.id and md[:cap_bytes] == cap and
                    meas[:buffered_bytes] > cap
 
@@ -521,7 +521,7 @@ defmodule ReactiveProxy.SystemTest.BridgeH1ToH2SpyTest do
 
   defp create_spy(tenant_id, attrs) do
     {:ok, spy} =
-      ReactiveProxy.Testing.Test
+      AlterneraProxy.Testing.Test
       |> Ash.Changeset.for_create(
         :create,
         Map.merge(attrs, %{
@@ -545,7 +545,7 @@ defmodule ReactiveProxy.SystemTest.BridgeH1ToH2SpyTest do
 
   defp cleanup_artifacts(tenant_id) do
     tests =
-      ReactiveProxy.Testing.Test
+      AlterneraProxy.Testing.Test
       |> Ash.Query.filter(tenant_id: tenant_id)
       |> Ash.read!(authorize?: false, tenant: tenant_id)
       |> Enum.filter(fn t -> String.starts_with?(t.name || "", "bridge-spy-") end)
@@ -567,7 +567,7 @@ defmodule ReactiveProxy.SystemTest.BridgeH1ToH2SpyTest do
   end
 
   defp do_wait(exchange_id, tenant_id, deadline, interval) do
-    case ReactiveProxy.Testing.TestExecution
+    case AlterneraProxy.Testing.TestExecution
          |> Ash.Query.filter(http_exchange_id == ^exchange_id)
          |> Ash.Query.filter(id >= ^TrafficBound.id_floor_for(exchange_id))
          |> Ash.read(authorize?: false, tenant: tenant_id) do

@@ -1,11 +1,11 @@
 # Bootstrap system test environment
 Code.require_file("system_test/support/system_test_bootstrap.ex")
-ReactiveProxy.SystemTest.Bootstrap.start()
+AlterneraProxy.SystemTest.Bootstrap.start()
 Code.require_file("system_test/support/pipeline_matrix.ex")
 
 ExUnit.start(autorun: false)
 
-defmodule ReactiveProxy.SystemTest.PipelineBodyBudgetHeapTest do
+defmodule AlterneraProxy.SystemTest.PipelineBodyBudgetHeapTest do
   @moduledoc """
   The two bounds on what a held body may cost (spec 047, T067: B-22,
   B-23), at the forward door in both evaluation modes, over HTTP/1.1 and
@@ -30,15 +30,15 @@ defmodule ReactiveProxy.SystemTest.PipelineBodyBudgetHeapTest do
   Run with: ./system_test/run_system_test.sh system_test/pipeline_body_budget_heap_test.exs
   """
 
-  alias ReactiveProxy.SystemTest.PipelineMatrix
+  alias AlterneraProxy.SystemTest.PipelineMatrix
 
   use ExUnit.Case,
     async: false,
     parameterize: PipelineMatrix.rows(protocols: [:http1, :h2c], doors: [:forward])
 
-  alias ReactiveProxy.SystemTest.BodyGen
-  alias ReactiveProxy.SystemTest.PipelineScenarioHelper, as: H
-  alias ReactiveProxy.SystemTest.ProxyProbe
+  alias AlterneraProxy.SystemTest.BodyGen
+  alias AlterneraProxy.SystemTest.PipelineScenarioHelper, as: H
+  alias AlterneraProxy.SystemTest.ProxyProbe
 
   @moduletag :system_test
 

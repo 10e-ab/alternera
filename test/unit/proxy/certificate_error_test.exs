@@ -1,11 +1,11 @@
-defmodule ReactiveProxy.Proxy.CertificateErrorTest do
-  use ReactiveProxy.DataCase, async: true
+defmodule AlterneraProxy.Proxy.CertificateErrorTest do
+  use AlterneraProxy.DataCase, async: true
 
+  alias AlterneraProxy.Accounts.Tenant
+  alias AlterneraProxy.InstanceIdentity
+  alias AlterneraProxy.Proxy.CertificateError
+  alias AlterneraProxy.Proxy.UpstreamFailure
   alias Ash.Resource.Info
-  alias ReactiveProxy.Accounts.Tenant
-  alias ReactiveProxy.InstanceIdentity
-  alias ReactiveProxy.Proxy.CertificateError
-  alias ReactiveProxy.Proxy.UpstreamFailure
 
   describe "classify_ssl_error/1" do
     test "classifies TLS alert for unknown CA" do

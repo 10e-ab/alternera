@@ -274,7 +274,7 @@ short, a notice under the panel says from when, and links to
 
 A body is recorded as the bytes pass through, without slowing the
 forwarding. Up to the installation's inline threshold (64 KiB unless
-`REACTIVE_PROXY_BODY_INLINE_THRESHOLD_BYTES` says otherwise) it is
+`ALTERNERA_PROXY_BODY_INLINE_THRESHOLD_BYTES` says otherwise) it is
 stored in the database with the exchange. Beyond that the default is to
 keep the first 64 KiB and count the rest: the record is marked
 **truncated** with the true total size, and the client still receives the

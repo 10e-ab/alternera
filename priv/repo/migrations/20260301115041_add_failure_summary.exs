@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.Repo.Migrations.AddFailureSummary do
+defmodule AlterneraProxy.Repo.Migrations.AddFailureSummary do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

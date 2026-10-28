@@ -1,11 +1,11 @@
 # Bootstrap system test environment
 Code.require_file("system_test/support/system_test_bootstrap.ex")
-ReactiveProxy.SystemTest.Bootstrap.start()
+AlterneraProxy.SystemTest.Bootstrap.start()
 
 # Start ExUnit before loading test modules
 ExUnit.start(autorun: false)
 
-defmodule ReactiveProxy.SystemTest.AutoMockCreationTest do
+defmodule AlterneraProxy.SystemTest.AutoMockCreationTest do
   @moduledoc """
   System tests for auto-mock creation, update, and delete via proxy headers.
 
@@ -29,9 +29,9 @@ defmodule ReactiveProxy.SystemTest.AutoMockCreationTest do
 
   @moduletag :system_test
 
-  alias ReactiveProxy.Proxy.Authenticator
-  alias ReactiveProxy.SystemTest.SystemTestHelper
-  alias ReactiveProxy.Testing.Test
+  alias AlterneraProxy.Proxy.Authenticator
+  alias AlterneraProxy.SystemTest.SystemTestHelper
+  alias AlterneraProxy.Testing.Test
 
   @phoenix_base_url "http://localhost:#{System.get_env("PHOENIX_PORT", "4000")}/api"
 
@@ -123,7 +123,7 @@ defmodule ReactiveProxy.SystemTest.AutoMockCreationTest do
   defp wait_for_auto_mock, do: Process.sleep(2000)
 
   defp find_tests_by_condition_value(tenant_id, field, value) do
-    tests = Ash.read!(Test, actor: ReactiveProxy.SystemActor.new(), tenant: tenant_id)
+    tests = Ash.read!(Test, actor: AlterneraProxy.SystemActor.new(), tenant: tenant_id)
 
     Enum.filter(tests, fn test ->
       conditions = test.conditions || %{}

@@ -1,10 +1,10 @@
 # Bootstrap system test environment
 Code.require_file("system_test/support/system_test_bootstrap.ex")
-ReactiveProxy.SystemTest.Bootstrap.start()
+AlterneraProxy.SystemTest.Bootstrap.start()
 
 ExUnit.start(autorun: false)
 
-defmodule ReactiveProxy.SystemTest.BridgeH1ToH2PipelineParityTest do
+defmodule AlterneraProxy.SystemTest.BridgeH1ToH2PipelineParityTest do
   @moduledoc """
   Post-T095 audit follow-up: close the two H1→H1 parity gaps on the
   H1→H2 bridge response path that the spy-injection work uncovered.
@@ -36,9 +36,9 @@ defmodule ReactiveProxy.SystemTest.BridgeH1ToH2PipelineParityTest do
   require Ash.Query
   require Logger
 
-  alias ReactiveProxy.Proxy.{Authenticator, HttpExchange}
-  alias ReactiveProxy.Settings
-  alias ReactiveProxy.SystemTest.SystemTestHelper
+  alias AlterneraProxy.Proxy.{Authenticator, HttpExchange}
+  alias AlterneraProxy.Settings
+  alias AlterneraProxy.SystemTest.SystemTestHelper
 
   @moduletag :system_test
   @moduletag :streaming
@@ -257,7 +257,7 @@ defmodule ReactiveProxy.SystemTest.BridgeH1ToH2PipelineParityTest do
 
   defp create_pipeline(tenant_id, attrs) do
     {:ok, pipeline} =
-      ReactiveProxy.Pipelines.Pipeline
+      AlterneraProxy.Pipelines.Pipeline
       |> Ash.Changeset.for_create(:create, attrs |> SystemTestHelper.with_steps() |> Map.put(:tenant_id, tenant_id))
       |> Ash.create(authorize?: false, tenant: tenant_id)
 
@@ -275,7 +275,7 @@ defmodule ReactiveProxy.SystemTest.BridgeH1ToH2PipelineParityTest do
 
   defp create_spy(tenant_id, attrs) do
     {:ok, spy} =
-      ReactiveProxy.Testing.Test
+      AlterneraProxy.Testing.Test
       |> Ash.Changeset.for_create(
         :create,
         Map.merge(attrs, %{
@@ -299,7 +299,7 @@ defmodule ReactiveProxy.SystemTest.BridgeH1ToH2PipelineParityTest do
 
   defp cleanup_artifacts(tenant_id) do
     pipelines =
-      ReactiveProxy.Pipelines.Pipeline
+      AlterneraProxy.Pipelines.Pipeline
       |> Ash.Query.filter(tenant_id: tenant_id)
       |> Ash.read!(authorize?: false, tenant: tenant_id)
       |> Enum.filter(fn r -> String.starts_with?(r.name || "", "bridge-pipeline-parity-") end)
@@ -307,7 +307,7 @@ defmodule ReactiveProxy.SystemTest.BridgeH1ToH2PipelineParityTest do
     Enum.each(pipelines, &Ash.destroy!(&1, authorize?: false, tenant: tenant_id))
 
     tests =
-      ReactiveProxy.Testing.Test
+      AlterneraProxy.Testing.Test
       |> Ash.Query.filter(tenant_id: tenant_id)
       |> Ash.read!(authorize?: false, tenant: tenant_id)
       |> Enum.filter(fn t -> String.starts_with?(t.name || "", "bridge-pipeline-") end)

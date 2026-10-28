@@ -1,4 +1,4 @@
-defmodule ReactiveProxyWeb.SearchUrlParamsTest do
+defmodule AlterneraProxyWeb.SearchUrlParamsTest do
   @moduledoc """
   Tests that filter parameters are preserved in the URL and restored on:
   - Page reload (handle_params with URL params)
@@ -6,9 +6,9 @@ defmodule ReactiveProxyWeb.SearchUrlParamsTest do
   - Collapsed filter bar: default dates and validation
   """
 
-  use ReactiveProxyWeb.ConnCase, async: true
+  use AlterneraProxyWeb.ConnCase, async: true
   import Phoenix.LiveViewTest
-  import ReactiveProxy.TestHelpers
+  import AlterneraProxy.TestHelpers
 
   setup do
     tenant = create_tenant()
@@ -236,7 +236,7 @@ defmodule ReactiveProxyWeb.SearchUrlParamsTest do
 
       html = render(view)
       # Red border class should appear on the date_from input
-      assert html =~ "rp-input-error"
+      assert html =~ "ap-input-error"
     end
 
     test "custom dates restored when page reloads in collapsed state", %{conn: conn, user: user} do

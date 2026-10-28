@@ -1,10 +1,10 @@
-defmodule ReactiveProxy.SystemTest.ReverseSite do
+defmodule AlterneraProxy.SystemTest.ReverseSite do
   @moduledoc """
   A reverse site for the pipeline system tests' reverse door: the system
   test tenant with reverse proxy enabled, a throwaway self-signed
   certificate and a site whose fixed upstream is the test file's upstream.
 
-  Built on `ReactiveProxy.Conformance.Fixtures`, whose `with_*/N` helpers
+  Built on `AlterneraProxy.Conformance.Fixtures`, whose `with_*/N` helpers
   run a function and undo their fixture afterwards. A test file needs the
   site for all of its tests, from `setup_all` to its `on_exit`, so
   `start!/3` runs the nested `with_*` calls in a holder process that parks
@@ -20,7 +20,7 @@ defmodule ReactiveProxy.SystemTest.ReverseSite do
 
   require Logger
 
-  alias ReactiveProxy.Conformance.Fixtures
+  alias AlterneraProxy.Conformance.Fixtures
 
   @suite_tag "systest-047"
 
@@ -47,13 +47,13 @@ defmodule ReactiveProxy.SystemTest.ReverseSite do
   end
 
   @doc """
-  Creates the site for `slug` (`"<slug>.rp-systest.test"`) pointing at
+  Creates the site for `slug` (`"<slug>.ap-systest.test"`) pointing at
   `upstream` (`%{scheme: "http" | "https", host, port}`) and returns
   `{:ok, site}` with `%{id, host, cert_id, holder}`, or `{:skip, reason}`
   when the reverse door cannot be used (not licensed, listener down).
   """
   def start(ctx, slug, upstream) do
-    host = "#{slug}.rp-systest.test"
+    host = "#{slug}.ap-systest.test"
 
     api =
       Fixtures.new(

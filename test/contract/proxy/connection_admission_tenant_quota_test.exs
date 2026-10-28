@@ -1,8 +1,8 @@
-defmodule ReactiveProxy.Proxy.ConnectionAdmissionTenantQuotaTest do
-  use ReactiveProxy.DataCase, async: true
+defmodule AlterneraProxy.Proxy.ConnectionAdmissionTenantQuotaTest do
+  use AlterneraProxy.DataCase, async: true
 
-  alias ReactiveProxy.Accounts.Tenant
-  alias ReactiveProxy.Proxy.ConnectionAdmission
+  alias AlterneraProxy.Accounts.Tenant
+  alias AlterneraProxy.Proxy.ConnectionAdmission
 
   setup do
     # Create a tenant with a connection quota
@@ -15,7 +15,7 @@ defmodule ReactiveProxy.Proxy.ConnectionAdmissionTenantQuotaTest do
         authorize?: false
       )
 
-    ReactiveProxy.SettingsCache.update_tenant_settings_sync(tenant.id, tenant)
+    AlterneraProxy.SettingsCache.update_tenant_settings_sync(tenant.id, tenant)
 
     # Create a tenant without quota (unlimited)
     {:ok, unlimited_tenant} =
@@ -27,7 +27,10 @@ defmodule ReactiveProxy.Proxy.ConnectionAdmissionTenantQuotaTest do
         authorize?: false
       )
 
-    ReactiveProxy.SettingsCache.update_tenant_settings_sync(unlimited_tenant.id, unlimited_tenant)
+    AlterneraProxy.SettingsCache.update_tenant_settings_sync(
+      unlimited_tenant.id,
+      unlimited_tenant
+    )
 
     on_exit(fn ->
       # Clean up connection counts after each test
@@ -300,7 +303,7 @@ defmodule ReactiveProxy.Proxy.ConnectionAdmissionTenantQuotaTest do
         authorize?: false
       )
 
-    ReactiveProxy.SettingsCache.update_tenant_settings_sync(t.id, t)
+    AlterneraProxy.SettingsCache.update_tenant_settings_sync(t.id, t)
     on_exit(fn -> ConnectionAdmission.reset_tenant_connection_count(t.id) end)
     {:ok, t}
   end

@@ -1,11 +1,11 @@
 # Bootstrap system test environment
 Code.require_file("system_test/support/system_test_bootstrap.ex")
-ReactiveProxy.SystemTest.Bootstrap.start()
+AlterneraProxy.SystemTest.Bootstrap.start()
 
 # Start ExUnit before loading test modules
 ExUnit.start(autorun: false)
 
-defmodule ReactiveProxy.SystemTest.MultitenancyTest do
+defmodule AlterneraProxy.SystemTest.MultitenancyTest do
   @moduledoc """
   System tests for multi-tenant isolation.
 
@@ -35,8 +35,8 @@ defmodule ReactiveProxy.SystemTest.MultitenancyTest do
   # Subject is IP-based tenant attribution (multi-loopback binds) — ip-auth-only (FR-053)
   @moduletag :requires_ip_auth
 
-  alias ReactiveProxy.Proxy.Authenticator
-  alias ReactiveProxy.SystemTest.SystemTestHelper
+  alias AlterneraProxy.Proxy.Authenticator
+  alias AlterneraProxy.SystemTest.SystemTestHelper
 
   @phoenix_base_url "http://localhost:#{System.get_env("PHOENIX_PORT", "4000")}/api"
 

@@ -184,7 +184,7 @@ to everything that shows recorded data, for everyone who does not act
 as an Administrator of the tenant; see
 [who sees the recorded values](recording.md#who-sees-the-recorded-values).
 A body stored on disk (above the installation's inline threshold,
-`REACTIVE_PROXY_BODY_INLINE_THRESHOLD_BYTES`) is masked whole before its
+`ALTERNERA_PROXY_BODY_INLINE_THRESHOLD_BYTES`) is masked whole before its
 1 KB preview is cut.
 
 The switch **Allow filtering on masked data** decides whether a search
@@ -273,7 +273,7 @@ expression is refused when the settings are saved, with the entry named.
 The **Large Payload File Storage** card lists domain
 patterns, in the same syntax, whose bodies above the inline threshold
 (64 KB unless the installation sets
-`REACTIVE_PROXY_BODY_INLINE_THRESHOLD_BYTES`) are written to files
+`ALTERNERA_PROXY_BODY_INLINE_THRESHOLD_BYTES`) are written to files
 instead of being truncated at that size. A pipeline's
 [Configuration step](pipelines.md#the-configuration-plugin) can replace
 the list for the exchanges it matches (**Large bodies**), and can turn
@@ -553,7 +553,7 @@ upload below it while the proxy is waiting on the client is answered
 408 "Request timeout - request body arrived below the minimum rate").
 **Inbound Max Concurrent Streams** is rendered disabled with a
 "Planned" note; per-tenant enforcement is set installation-wide by
-`REACTIVE_PROXY_INBOUND_HTTP2_MAX_CONCURRENT_STREAMS`. The legacy
+`ALTERNERA_PROXY_INBOUND_HTTP2_MAX_CONCURRENT_STREAMS`. The legacy
 HTTP/1.1 pool size and the HTTP/2 call and queue timeouts, retries and
 back-off were retired: the columns remain for stored rows, but they are
 no longer shown, exported or read.
@@ -653,10 +653,10 @@ second help icon links here — set it with
 A connection meets two limits of the installation before the tenant's
 quota, and the forward proxy answers both with `503 Service Unavailable
 - Too many connections from your IP`. One source address may hold at
-most 1,000 open connections (`REACTIVE_PROXY_MAX_CONNECTIONS_PER_IP`).
+most 1,000 open connections (`ALTERNERA_PROXY_MAX_CONNECTIONS_PER_IP`).
 And connections that have not authenticated yet may fill at most half of
 the installation's connection limit
-(`REACTIVE_PROXY_MAX_TOTAL_CONNECTIONS`): below that half nothing is
+(`ALTERNERA_PROXY_MAX_TOTAL_CONNECTIONS`): below that half nothing is
 held back, and once it is full each address is admitted only while it
 holds less than its share of it, so a few addresses cannot keep everyone
 else out. An address that is registered for a proxy user is not held to

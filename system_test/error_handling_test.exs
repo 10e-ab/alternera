@@ -1,11 +1,11 @@
 # Bootstrap system test environment
 Code.require_file("system_test/support/system_test_bootstrap.ex")
-ReactiveProxy.SystemTest.Bootstrap.start()
+AlterneraProxy.SystemTest.Bootstrap.start()
 
 # Start ExUnit before loading test modules
 ExUnit.start(autorun: false)
 
-defmodule ReactiveProxy.SystemTest.ErrorHandlingTest do
+defmodule AlterneraProxy.SystemTest.ErrorHandlingTest do
   @moduledoc """
   System tests for proxy error handling.
 
@@ -28,10 +28,10 @@ defmodule ReactiveProxy.SystemTest.ErrorHandlingTest do
 
   @moduletag :system_test
 
-  alias ReactiveProxy.Proxy.Authenticator
-  alias ReactiveProxy.Proxy.HttpExchange
-  alias ReactiveProxy.SystemTest.SystemTestHelper
-  alias ReactiveProxy.SystemTest.TrafficBound
+  alias AlterneraProxy.Proxy.Authenticator
+  alias AlterneraProxy.Proxy.HttpExchange
+  alias AlterneraProxy.SystemTest.SystemTestHelper
+  alias AlterneraProxy.SystemTest.TrafficBound
 
   setup_all do
     # Start the resource tracker

@@ -1,4 +1,4 @@
-// Workbench: the browser side of ReactiveProxyWeb.WorkbenchLive, the tabs
+// Workbench: the browser side of AlterneraProxyWeb.WorkbenchLive, the tabs
 // above every signed-in page (a spike, docs/WORKBENCH_DESIGN.md). On the
 // Workbench's root element, which is on the page only while the feature is
 // on and a user is signed in.
@@ -49,7 +49,7 @@
 //     tab on the server renders it pinned (`data-pinned` here, `pin` on the
 //     modal) until the Workbench is empty. The hook keeps the top the frame
 //     had, centred, just before the render that pinned it (`beforeUpdate`)
-//     on <html> (`--rp-modal-pin-top`), where app.css moves the panel from
+//     on <html> (`--ap-modal-pin-top`), where app.css moves the panel from
 //     `sm` up and no render of this view can drop it, and in sessionStorage
 //     so a reload puts the frame back there. Pinned with no top known (a
 //     reload without one), the frame stays where its first render centred
@@ -154,7 +154,7 @@ function writePin(userId, top) {
   }
 }
 
-const PIN_PROPERTY = "--rp-modal-pin-top";
+const PIN_PROPERTY = "--ap-modal-pin-top";
 
 function setHtmlPin(top) {
   const html = document.documentElement;
@@ -495,7 +495,7 @@ const Workbench = {
 // WorkbenchSplit: one split of the Workbench's panes and the divider
 // between its two children (`[data-workbench-split]`, one hook per split;
 // splits nest, up to four panes). The split's ratio, its first child's
-// share, is the server's (`Tabs.resize/3`): rendered as `--rp-wb-ratio` on
+// share, is the server's (`Tabs.resize/3`): rendered as `--ap-wb-ratio` on
 // the element, which the first child's wrapper reads, and as `data-ratio`.
 // Dragging the divider (the element's own `[data-workbench-divider]`, not
 // a nested split's) moves it here at once and, when let go, pushes
@@ -599,7 +599,7 @@ export const WorkbenchSplit = {
 
   apply() {
     const value = this.current();
-    this.el.style.setProperty("--rp-wb-ratio", String(value));
+    this.el.style.setProperty("--ap-wb-ratio", String(value));
     const divider = this.divider();
     if (divider) divider.setAttribute("aria-valuenow", String(Math.round(value * 100)));
   },

@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.Repo.Migrations.TenantRetentionAttributes do
+defmodule AlterneraProxy.Repo.Migrations.TenantRetentionAttributes do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

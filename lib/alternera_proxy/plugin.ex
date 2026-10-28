@@ -1,0 +1,670 @@
+defmodule AlterneraProxy.Plugin do
+  @moduledoc """
+  The contract every plugin implements. A plugin is a capability a pipeline
+  step can use; the step carries the plugin's id and its settings.
+
+  Two ideas shape it. From Plug: settings are prepared once by `init/1` and
+  the prepared form is what every request sees. From Livebook Smart Cells: a
+  plugin owns its settings, brings the editor for them and registers itself
+  under a display name (`AlterneraProxy.Plugins`).
+
+  ## Declaring a plugin
+
+      defmodule AlterneraProxy.Plugins.Rewrite do
+        use AlterneraProxy.Plugin,
+          id: "rewrite",
+          name: "Rewrite",
+          description: "Changes the head of the request or of the response.",
+          feature: nil
+        ...
+      end
+
+  `id` is stored in every step that uses the plugin and never changes once
+  shipped. `feature` names the licence feature that gates the plugin, or is
+  `nil`. `directional: true` says the plugin's settings take a
+  `"direction"` (`"request"` or `"response"`): a stored step carries none,
+  because the section it sits in is its phase, and the runner injects it
+  from the section before `init/1` and `load/1` (`Pipelines.Runner`).
+
+  ## Callbacks
+
+  `init/1` runs on every write (to validate) and refuses settings with any
+  entry or key it cannot use. It is pure: no database, no licence check, no
+  logging of values. Its result must be plain data — the compiler embeds
+  the prepared settings in the generated module as a literal, so no pids,
+  functions, references or compiled regexes.
+
+  `load/1` prepares settings as stored, when the interpreted pipeline cache
+  fills, in the compiler and in the preview. It is lenient where `init/1`
+  is strict: it skips the entries or keys it cannot use (one stored before
+  a check existed, a value from an older vocabulary) and returns
+  `{:ok, opts, skipped}`, `skipped` naming each with the reason, so the
+  step's other entries still apply. It refuses only settings with nothing
+  usable left. The runner logs every skipped entry and records it on the
+  step's outcome (`skipped_entries`). The default calls `init/1` and skips
+  nothing; a plugin whose settings hold separable entries overrides it.
+
+  The four phases are optional. `request/3` and `response/3` see the message
+  head and return it, changed or not, with optional `directives` (handling
+  instructions for the forwarder) and a `summary` for the execution record,
+  or `{:skip, reason}` to leave it and be recorded as skipped.
+  A phase runs for a step only when the plugin exports it and
+  `requirements/1` names it for the step's settings: a forwarder rebuilds a
+  response head or holds a body only when some step asks it to, and a
+  plugin that works on either side runs on the one its settings pick. The
+  default `requirements/1` names `:request` when the plugin exports
+  `request/3`, and nothing otherwise. Body phases get the decoded body, and
+  only when the forwarder could hold it within the tenant's caps. Their
+  context also carries `content_type`: the `Content-Type` header value of
+  the message the body belongs to, or nil (as an earlier body step left
+  it). A body phase changes no other header, but it may set that one: it
+  returns `{:ok, body, summary, %{content_type: value}}`, and the
+  forwarder sends the message with `Content-Type: value` in place of the
+  one it had (the header's name keeps its case; without one, it is
+  added). The runner checks the value (`check_content_type/1`): one that
+  is not a valid single header value fails the step and leaves the body
+  as it was. Of several steps, the last one to set it wins, and each
+  later step's context sees it. `%{}` or a nil `content_type` changes
+  nothing.
+
+  ## Answers and failures
+
+  A phase may answer the exchange itself: `{:respond, answer, extras}`,
+  `answer` being `%{status, headers, body, content_type}` (headers a list
+  of `{name, value}`). The runner checks it (`Runner.check_answer/1`) and
+  ends the section: the codec serves the answer instead of contacting the
+  upstream (a request phase) or in place of the upstream's response (a
+  response phase). A phase may fail on purpose with `{:error, type,
+  message}` or `{:error, type, message, status}`: `type` is a slug
+  (`Pipelines.Runner.Error`), `status` the status the error asks an
+  answer to have. In place of the status, a map `%{status:, target:,
+  outputs:, header_vars:}` also names what in the request the error is
+  about (`error.target`, a Fail step's `error_target`) and hands the
+  error what the step's To rows selected
+  from the result that failed (`error.outputs`,
+  `Pipelines.Targets.selected/2`) and the marks of those a header row
+  selected; a failed step still writes nothing. `on_purpose: true` marks
+  an error the pipeline's author raised (a Fail step, a script's
+  `fail(...)`): the error answer passes its message and status on to the
+  client (`Pipelines.ErrorAnswer`). `outbound_us` is the time
+  the step waited on calls outside the proxy before it failed, which stays
+  outbound pipeline time (`Pipelines.StepOutcomes.outbound_time/1`). A phase may end the walk
+  with a value, `{:return, value}` (`Plugins.Return`): the result of the
+  call the pipeline runs in, or the end of its side outside one.
+
+  `AlterneraProxy.Pipelines.Runner` is the only caller of the phases. It
+  catches around each call, so a plugin may raise, throw or exit: that is
+  a failure of type `crashed`, and a result outside the contract
+  (`{:halt, …}` included) one of type `invalid_result`. A failure is
+  logged with the pipeline, the step and the exchange and recorded; what
+  happens next is the step's error policy (`fail`, the default, ends the
+  exchange's steps; `continue` goes on with the message as it was). A
+  `load/1` that raises, throws or exits makes its step unavailable: logged,
+  never run, and the pipeline's other steps still run and compile.
+
+  The context of every phase carries `:section` (`:flow` or `:on_error`),
+  `:side` (`:request` above the flow's pivot and in a flow without one,
+  `:response` below it; On error's is the side of the error it handles),
+  `:path` (the step's place in the tree),
+  `:time_left_ms` (the step's timeout or the pipeline's budget left,
+  whichever is less), `:call_depth`, `:body_max_bytes` (the step's
+  pipeline's body limit, 0 for none, nil when it sets none), `:error`
+  (the error a catch or On error handles, else nil) and `:provisional?` (true while the request
+  phase runs on the head only to decide whether the body must be read; a
+  step with effects outside the exchange returns `needs_body: true` in its
+  summary instead of acting, and runs in the pass that decides,
+  `Pipelines.BodyMatch.body_needed?/1`). `:dry_run?` is true in a preview
+  (`Pipelines.Preview`): a step with effects outside the exchange (a call)
+  describes them in its summary and does not act.
+
+  Three optional callbacks describe a plugin to the runner and the editor:
+  `any_phase?/1` (the step answers or fails where the walk reaches it: in
+  a catch or On error it runs in whichever phase the error happened in;
+  Respond and Fail), `neutral?/1` (the step reads no body and writes only
+  the exchange's variables, so it can run in either phase of its side: in
+  a choice that waits for the body it runs in the body phase, in a catch or
+  On error in the phase of the error, in a called pipeline in the phase
+  the Call step first runs in; Script, Transform and Request with such
+  settings), `stoppable?/1` (a timeout interrupts the step rather
+  than discarding a late result; the editor shows the timeout field only
+  then), `calls/1` (the pipelines the step calls, for the editor's
+  cycle note) and `run_in_task?/1` (the step waits on I/O: the runner runs
+  it in a task of its own and kills the task at the step's time left, so
+  the step is stopped, not waited for; the Request step).
+
+  `body_handles?/1` (optional, false when absent) says the step takes the
+  bodies as the runner holds them, `Pipelines.Body` handles in memory or
+  in a file, instead of binaries: its body phase gets the body as a
+  handle, its view's bodies are handles, and `Plugins.Location.read/2`
+  hands back a whole body held in a file as it is (a path reads it, at
+  most 16 MiB). The step may return the handle it got, unchanged. The
+  Request step says it, so a large source is sent from its file and never
+  read into the step's memory. Every other step gets binaries.
+
+  ## Outputs and the To list
+
+  `outputs/0` (default `[]`) registers the values one run of the
+  plugin's steps can produce (`t:output/0`): a name, a label and a
+  description for the editor and the APIs, a kind, whether it takes a
+  key (a set of named values, headers, from which a row picks one) and
+  which output is the default. A step's settings say which of them go
+  where in `"targets"`, its To list (`Pipelines.Targets`); a single
+  `"target"`, the shape every step had before, is one row of the
+  default output. `Pipelines.Catalogue` publishes the registration, so
+  the editor offers only outputs the plugin registered.
+
+  ## Steps that reach outside
+
+  `side_effect?/0` (optional, false when absent) says the plugin's steps
+  act outside the proxy: a call, a query. The editor marks such a plugin,
+  and its step can be **played** in the preview: run for real, once, with
+  the inputs the preview has at that point, its output saved on the
+  pipeline (`pipelines.step_outputs`) and fed back into later previews in
+  place of the dry run's empty answer (`Pipelines.Runner`,
+  `Pipelines.Preview`). Such a plugin follows three conventions the
+  runner reads without knowing what the step does:
+
+    * its summary carries `:fingerprint`, a string naming the resolved
+      call (`"hmac-sha256:" <> hex`, `Pipelines.SavedStepOutputs.fingerprint/1`), in the dry run and in the real run alike
+      and computed from the same values, so a saved output whose call no
+      longer resolves the same is marked stale. A dry run may add `:call`,
+      `%{method, url}`, which the preview compares with the saved call's
+      to say what changed;
+    * its real run's extras carry `:record`, a JSON-ready copy of what it
+      did (for a call: the request as sent and the response as it came),
+      saved with the output and shown in the preview;
+    * the output a later preview reuses is its `writes`, nothing else.
+
+  `replay_recorded/2` (optional) builds the same from what live traffic
+  recorded: given the prepared settings and the exchange the step's real
+  run recorded, `{:ok, writes, summary, record}` or `{:error, reason}`.
+  The editor offers "Use the recorded call" only for a plugin that has it.
+
+  `sides/0` names where a step of the plugin may stand: `:request` (above
+  the flow's pivot, or anywhere in a flow without one), `:response` (below
+  the pivot) and `:on_error`; the default is all three. The two pivot
+  plugins say `[:pivot]`: where they stand is `Pipelines.Flow`'s rule. A write that
+  places a step elsewhere is refused (`Pipelines.FlowCheck`), the editor
+  offers the plugin only there, and `Pipelines.Catalogue` reports it to
+  the APIs.
+
+  `body_required?/1` (optional, false when absent) says a body step cannot
+  be left out: when the codec cannot hold the body (body transformations
+  off, over the cap, a coding it cannot decode) the step still runs, with
+  an empty body and `:unheld` (the reason) in its context, and fails;
+  any other body step is recorded as skipped (`Runner.run_body/6`).
+
+  ## The exchange
+
+  A step that reads or writes other places of the exchange than the
+  message its phase hands it (a source and a target, `Plugins.Location`)
+  says so with `exchange?/1` for its prepared settings; the default is
+  false. Only then does its context carry `:view`, the
+  `t:AlterneraProxy.Plugins.Location.view/0` of the exchange as the earlier
+  steps left it: the request (as forwarded, in the later phases), the
+  response head, the bodies the forwarder holds and the exchange's
+  variables. The step reads its source with `Location.read/2` and returns
+  what it writes as `writes` in its extras, `[{location, value}]`, in
+  order. The runner writes them (`Location.write/3`) after the phase's own
+  result, and refuses a location the phase's direction may not write
+  (`Location.allowed/3`): any refused or failing write fails the step and
+  undoes its whole result. A `nil` value writes nothing. Variables are the
+  exchange's: set in one phase, they are in every later step's view.
+
+  A step also returns what it produced as `values` in its extras, output
+  name to value (`%{"body" => …, "status" => 200, "headers" => %{…}}`), its
+  outputs whether or not a To row takes them. The runner keeps them in the
+  exchange under the step's id (`Pipelines.StepOutputs`), for the later
+  steps of the same pipeline to read: the view's `:steps` (the current
+  pipeline's outputs, by step id), `{"in": "steps"}` locations,
+  `${steps.<id>.<output>}` templates and `step` conditions. It keeps a
+  `body` and `outputs` only when a later step reads them, and fails the
+  step with `step_output_too_large` when one is over the variable cap.
+
+  `follows?/1` (optional, false when absent) says a step reads a step
+  output, never its own body, and writes only exchange-level data
+  (variables) or, in an Implementation of own steps, the response it
+  makes, which is sent only when the request side ends: placed after a
+  body step it runs in the body phase, right after it, so it sees what
+  that step produced (`Pipelines.Runner`'s phase rule). Without it a head
+  step runs in the head phase, before every body step of its side.
+
+  A response step that reads the request body says so with the optional
+  `keeps_request_body?/1`: the forwarder then keeps the request body, as
+  forwarded, until the response (`Pipelines.Runner.keep_request_body?/1`),
+  and the view of the response phases carries it. Without one, the
+  response phases' view has no request body.
+
+  ## Streaming steps
+
+  A body step normally gets the whole body, so the forwarder holds it
+  until the steps ran. `streams?/1` (optional) says a step can work on the
+  body as it passes instead: `true`, or `{:holds, reason}`, a short reason
+  the editor and the validation output show; a plugin that does not
+  export it holds, `"not streamable"` (`streams/2`). A step that answers
+  `true` is a filter of three callbacks, run in the forwarder's own process
+  in the order the steps are walked, each one's output the next one's
+  input:
+
+    * `stream_init(opts, context)`: once, before the first byte, with the
+      context a body step gets (`content_type`, the view for an
+      `exchange?/1` step without its bodies, tenant variables). Returns
+      `{:ok, first, state}`, `first` the iodata to send before the body
+      (`[]` for nothing), `{:ok, first, state, %{content_type: value}}` to
+      send the message with that `Content-Type` (checked as a body phase's
+      is), or `{:skip, reason}` to take no part.
+    * `stream_chunk(chunk, state)`: for each piece of the decoded body, of
+      whatever size the socket or the frame gave; returns `{:ok, out,
+      state}`.
+    * `stream_finish(state)`: after the last piece; returns `{:ok, last,
+      summary}`, `summary` what the step's outcome records.
+
+  `stream_chunk/2` and `stream_finish/1` may also return `{:error, type,
+  message}` when the filter cannot go on: `malformed_body` for a body
+  that turns out to be one it cannot read (JSON that breaks off partway),
+  which the side that sent it is blamed for, any other type for the step's
+  own failure (a Script's `each` that raised). The step fails with that
+  error, as a held step does; what went out cannot be taken back, so the
+  codec ends the body where it is and records the step failed
+  (`Pipelines.Runner.stream_failed/2`). A filter decides what it can
+  before it sends anything (a body that is not the shape it maps goes on
+  as it came). Any other return crashes the forwarder's process.
+
+  A side's body streams only when every step the walk reaches in its body
+  phase streams (`Pipelines.Runner.plan_body/3`); otherwise it is held as
+  before and each step runs its `request_body/3` / `response_body/3`, so a
+  streaming plugin implements those too (the preview always runs them).
+
+  `settings_schema/0` describes the settings `init/1` takes, as plain data
+  (`t:schema_field/0`): the `reference-plugins` page of the user guide is
+  generated from it. Build it from the constants `init/1` checks against,
+  so the two cannot drift; a test per plugin holds them together. A plugin
+  that does not define it describes no settings (`[]`).
+
+  ## Tenant variables
+
+  A setting may reference the tenant's variables
+  (`Pipelines.TenantVars`): `{{NAME}}` for a plain one,
+  `{{secret.NAME}}` for a secret. The optional `templates/1` lists, for
+  the stored settings, every text that takes references, each with the
+  kind the setting allows: `:secret` (both kinds: a value that leaves the
+  proxy toward the upstream) or `:plain` (plain only: a value that goes to
+  the client or into an error). The save checks those texts, the runner
+  loads the tenant's variables for a step only when they reference one,
+  and puts them in the context as `:tenant_vars` (and on the view as
+  `tenant_vars`, for `Plugins.Template.resolve/3`). A step that reads
+  variables by a name it only knows when it runs (a script's
+  `tenant.var/1`) says so with the optional `tenant_vars?/1`.
+
+  A plain reference resolves when the phase runs, never in `init/1` or
+  `load/1`. A secret reference is checked then and left as written: no
+  step ever sees a secret's value, which goes in where the request is
+  written to a socket (`Pipelines.WireSecrets`). A reference that does
+  not resolve raises `Pipelines.UnresolvedVariableError`; the runner
+  fails the step with type `unresolved_variable`.
+
+  ## Reserved
+
+  `{:halt, response, extras}`, a WebSocket-message phase and plugins not
+  compiled into the release are not part of the contract. The runner
+  treats a halt as an invalid result: answering is `{:respond, …}`.
+  """
+
+  @typedoc "A step's settings as stored: string keys, JSON-safe."
+  @type settings :: map()
+
+  @typedoc "Settings prepared by `init/1`. Plain data only."
+  @type opts :: term()
+
+  @type phase :: :request | :response | :request_body | :response_body
+
+  @type context :: %{
+          required(:tenant_id) => String.t() | nil,
+          required(:pipeline_id) => String.t() | nil,
+          required(:pipeline_name) => String.t() | nil,
+          required(:step) => String.t(),
+          required(:phase) => phase(),
+          optional(:path) => String.t(),
+          optional(:section) => :flow | :on_error,
+          optional(:side) => :request | :response,
+          optional(:time_left_ms) => pos_integer(),
+          optional(:call_depth) => non_neg_integer(),
+          optional(:body_max_bytes) => non_neg_integer() | nil,
+          optional(:provisional?) => boolean(),
+          optional(:dry_run?) => boolean(),
+          optional(:error) => AlterneraProxy.Pipelines.Runner.Error.t() | nil,
+          optional(:content_type) => String.t() | nil,
+          optional(:view) => AlterneraProxy.Plugins.Location.view()
+        }
+
+  @typedoc "Handling instructions for the forwarder. Earliest step wins per key."
+  @type directives :: %{
+          optional(:retry_policy) => :disabled | :safe | :idempotent | :all_methods,
+          optional(:timeout_ms) => pos_integer(),
+          optional(:protocol_preference) => :http1 | :http2,
+          optional(:spool_threshold_bytes) => pos_integer(),
+          optional(:large_body_recording) => :spill_to_file | :truncate
+        }
+
+  @typedoc "Locations a step writes besides its phase's message (see \"The exchange\")."
+  @type writes :: [{AlterneraProxy.Plugins.Location.t(), term()}]
+
+  @type extras :: %{
+          optional(:directives) => directives(),
+          optional(:summary) => map(),
+          optional(:writes) => writes(),
+          optional(:values) => %{String.t() => term()}
+        }
+
+  @typedoc "An answer a step gives the exchange (`{:respond, answer, extras}`)."
+  @type answer :: %{
+          required(:status) => 100..599,
+          optional(:headers) => [{String.t(), String.t()}],
+          optional(:body) => binary(),
+          optional(:content_type) => String.t() | nil
+        }
+
+  @type failure ::
+          {:error, atom() | String.t(), String.t()}
+          | {:error, atom() | String.t(), String.t(), 100..599}
+          | {:error, atom() | String.t(), String.t(),
+             %{
+               optional(:status) => 100..599 | nil,
+               optional(:target) => String.t() | nil,
+               optional(:on_purpose) => boolean(),
+               optional(:outputs) => map(),
+               optional(:header_vars) => map(),
+               optional(:request) => map(),
+               optional(:response) => map(),
+               optional(:outbound_us) => non_neg_integer()
+             }}
+
+  @type head_result ::
+          {:cont, map()}
+          | {:cont, map(), extras()}
+          | {:skip, atom() | String.t()}
+          | {:respond, answer(), extras()}
+          | {:return, term()}
+          | failure()
+  @typedoc "What a body phase may change besides the body."
+  @type body_extras :: %{
+          optional(:content_type) => String.t() | nil,
+          optional(:writes) => writes(),
+          optional(:values) => %{String.t() => term()}
+        }
+
+  @type body_result ::
+          {:ok, binary(), map()}
+          | {:ok, binary(), map(), body_extras()}
+          | {:skip, atom() | String.t()}
+          | {:respond, answer(), map()}
+          | {:return, term()}
+          | failure()
+
+  @type metadata :: %{
+          required(:id) => String.t(),
+          required(:name) => String.t(),
+          required(:description) => String.t(),
+          required(:feature) => atom() | nil,
+          optional(:directional) => boolean()
+        }
+
+  @typedoc """
+  One settings key a plugin takes, for the generated reference.
+
+    * `key` — the stored key.
+    * `type` — `:enum` (one of `values`), `:integer` (within `range`,
+      inclusive), `:string`, `:boolean`, `:map` (an object of names to
+      values) or `:list` (of `item`).
+    * `required` — whether `init/1` refuses the settings without it.
+    * `values` — the values an `:enum` takes.
+    * `aliases` — other spellings an `:enum` accepts, each to the value it
+      is read as (an older vocabulary).
+    * `range` — `{min, max}` of an `:integer`.
+    * `item` — what a `:list` holds: `:string`, objects told apart by
+      one key (`t:schema_variants/0`), or objects all of one shape
+      (`%{fields: [schema_field]}`).
+  """
+  @type schema_field :: %{
+          required(:key) => String.t(),
+          required(:type) => :enum | :integer | :string | :boolean | :map | :list,
+          required(:required) => boolean(),
+          required(:description) => String.t(),
+          optional(:values) => [String.t()],
+          optional(:aliases) => %{String.t() => String.t()},
+          optional(:range) => {integer(), integer()},
+          optional(:item) => :string | schema_variants() | %{fields: [schema_field()]}
+        }
+
+  @typedoc """
+  A value the plugin's steps can produce (`outputs/0`). `kind` says what
+  the value is, which bounds where a row may write it
+  (`Pipelines.Targets`): `:body` a body, `:status` a status code,
+  `:headers` a head's headers (lower-cased names to values), `:value`
+  anything else. `keyed?` says a row may pick one named value of it
+  (`"key"`); `default?` marks the output a single `"target"` writes.
+  """
+  @type output :: %{
+          required(:name) => String.t(),
+          required(:label) => String.t(),
+          required(:description) => String.t(),
+          required(:kind) => :body | :status | :headers | :value,
+          required(:keyed?) => boolean(),
+          required(:default?) => boolean()
+        }
+
+  @typedoc """
+  The objects of a list, told apart by the value of their `tag` key
+  (`"type"`, `"action"`). Each variant has its own fields besides the tag;
+  `only` limits it to settings whose other keys hold one of the listed
+  values (`%{"direction" => ["request"]}`), and is absent when the variant
+  is always taken.
+  """
+  @type schema_variants :: %{
+          tag: String.t(),
+          variants: [
+            %{
+              required(:value) => String.t(),
+              required(:description) => String.t(),
+              required(:fields) => [schema_field()],
+              optional(:only) => %{String.t() => [String.t()]}
+            }
+          ]
+        }
+
+  @callback __plugin__() :: metadata()
+  @callback init(settings()) :: {:ok, opts()} | {:error, [String.t()]}
+  @callback load(settings()) :: {:ok, opts(), skipped :: [String.t()]} | {:error, [String.t()]}
+  @callback requirements(opts()) :: [phase()]
+  @callback request(map(), opts(), context()) :: head_result()
+  @callback response(map(), opts(), context()) :: head_result()
+  @callback request_body(binary(), opts(), context()) :: body_result()
+  @callback response_body(binary(), opts(), context()) :: body_result()
+  # The id of the step editor for the plugin's settings; the web layer
+  # maps it to the LiveComponent, so plugins do not reference web modules.
+  @callback editor() :: atom()
+  @callback describe(settings()) :: String.t()
+  @callback settings_schema() :: [schema_field()]
+  @callback exchange?(opts()) :: boolean()
+  @callback keeps_request_body?(opts()) :: boolean()
+  @callback any_phase?(opts()) :: boolean()
+  @callback neutral?(opts()) :: boolean()
+  @callback follows?(opts()) :: boolean()
+  @callback stoppable?(opts()) :: boolean()
+  @callback calls(opts()) :: [String.t()]
+  @callback sides() :: [:request | :response | :on_error | :pivot]
+  @callback body_required?(opts()) :: boolean()
+  @callback run_in_task?(opts()) :: boolean()
+  @callback body_handles?(opts()) :: boolean()
+  @callback streams?(opts()) :: true | {:holds, String.t()}
+  @callback stream_init(opts(), context()) ::
+              {:ok, iodata(), term()}
+              | {:ok, iodata(), term(), %{content_type: String.t()}}
+              | {:skip, atom() | String.t()}
+  @callback stream_chunk(binary(), term()) ::
+              {:ok, iodata(), term()} | {:error, atom() | String.t(), String.t()}
+  @callback stream_finish(term()) ::
+              {:ok, iodata(), map()} | {:error, atom() | String.t(), String.t()}
+  @callback side_effect?() :: boolean()
+  @callback replay_recorded(opts(), exchange :: map()) ::
+              {:ok, [{map(), term()}], map(), map()} | {:error, String.t()}
+  @callback templates(settings()) :: [{String.t(), :plain | :secret}]
+  @callback tenant_vars?(opts()) :: boolean()
+  @callback outputs() :: [output()]
+
+  @optional_callbacks body_required?: 1,
+                      request: 3,
+                      response: 3,
+                      request_body: 3,
+                      response_body: 3,
+                      keeps_request_body?: 1,
+                      any_phase?: 1,
+                      neutral?: 1,
+                      follows?: 1,
+                      stoppable?: 1,
+                      calls: 1,
+                      run_in_task?: 1,
+                      body_handles?: 1,
+                      streams?: 1,
+                      stream_init: 2,
+                      stream_chunk: 2,
+                      stream_finish: 1,
+                      replay_recorded: 2,
+                      templates: 1,
+                      tenant_vars?: 1
+
+  defmacro __using__(opts) do
+    id = Keyword.fetch!(opts, :id)
+    name = Keyword.fetch!(opts, :name)
+    description = Keyword.fetch!(opts, :description)
+    feature = Keyword.get(opts, :feature)
+    directional = Keyword.get(opts, :directional, false)
+
+    quote do
+      @behaviour AlterneraProxy.Plugin
+      @before_compile AlterneraProxy.Plugin
+
+      @impl AlterneraProxy.Plugin
+      def __plugin__ do
+        %{
+          id: unquote(id),
+          name: unquote(name),
+          description: unquote(description),
+          feature: unquote(feature),
+          directional: unquote(directional)
+        }
+      end
+    end
+  end
+
+  @doc """
+  Whether a step of `module` with `opts` streams its body (`streams?/1`):
+  `true`, or `{:holds, reason}`; `{:holds, "not streamable"}` for a plugin
+  that does not say.
+  """
+  @spec streams(module(), map()) :: true | {:holds, String.t()}
+  def streams(module, opts) do
+    if function_exported?(module, :streams?, 1),
+      do: module.streams?(opts),
+      else: {:holds, "not streamable"}
+  end
+
+  @max_content_type_bytes 256
+
+  @doc """
+  Checks a `Content-Type` value a body phase sets: a non-empty string of
+  at most #{@max_content_type_bytes} bytes, one header value, so no CR, LF,
+  NUL or other control character (a tab included), and no leading or
+  trailing space. `:ok`, or `{:error, reason}` naming what is wrong (never
+  the value: it is the plugin's output).
+  """
+  @spec check_content_type(term()) :: :ok | {:error, String.t()}
+  def check_content_type(value) when is_binary(value) do
+    cond do
+      value == "" ->
+        {:error, "the content type is empty"}
+
+      byte_size(value) > @max_content_type_bytes ->
+        {:error, "the content type is #{byte_size(value)} bytes, over #{@max_content_type_bytes}"}
+
+      String.match?(value, ~r/[\x00-\x1F\x7F]/) ->
+        {:error, "the content type holds a control character (CR, LF, NUL or another)"}
+
+      String.trim(value, " ") != value ->
+        {:error, "the content type starts or ends with a space"}
+
+      true ->
+        :ok
+    end
+  end
+
+  def check_content_type(_value), do: {:error, "the content type is not a string"}
+
+  @doc """
+  `load/1`'s default: the result of `init/1` with nothing skipped. The
+  injected default calls `init/1` through `apply/3`, so a plugin whose
+  `init/1` only ever succeeds (or only ever fails or raises) is not flagged
+  by the type checker for a clause that can never match.
+  """
+  @spec load_via_init({:ok, opts()} | {:error, [String.t()]}) ::
+          {:ok, opts(), [String.t()]} | {:error, [String.t()]}
+  def load_via_init({:ok, opts}), do: {:ok, opts, []}
+  def load_via_init({:error, messages}), do: {:error, messages}
+
+  # The defaults for a plugin that does not define its own: `requirements/1`
+  # names the request phase when the plugin has it, `settings_schema/0`
+  # describes no settings, `sides/0` allows both sides and On error,
+  # `load/1` is `init/1` skipping nothing, `side_effect?/0` is false and
+  # `outputs/0` registers none.
+  defmacro __before_compile__(env) do
+    phases = if Module.defines?(env.module, {:request, 3}), do: [:request], else: []
+
+    defaults = [
+      {{:requirements, 1},
+       quote do
+         @impl AlterneraProxy.Plugin
+         def requirements(_opts), do: unquote(phases)
+       end},
+      {{:exchange?, 1},
+       quote do
+         @impl AlterneraProxy.Plugin
+         def exchange?(_opts), do: false
+       end},
+      {{:side_effect?, 0},
+       quote do
+         @impl AlterneraProxy.Plugin
+         def side_effect?, do: false
+       end},
+      {{:outputs, 0},
+       quote do
+         @impl AlterneraProxy.Plugin
+         def outputs, do: []
+       end},
+      {{:settings_schema, 0},
+       quote do
+         @impl AlterneraProxy.Plugin
+         def settings_schema, do: []
+       end},
+      {{:sides, 0},
+       quote do
+         @impl AlterneraProxy.Plugin
+         def sides, do: [:request, :response, :on_error]
+       end},
+      {{:load, 1},
+       quote do
+         @impl AlterneraProxy.Plugin
+         # Called through `apply/3` so the type checker does not judge the
+         # match against what this plugin's `init/1` can return.
+         def load(settings),
+           do: AlterneraProxy.Plugin.load_via_init(apply(__MODULE__, :init, [settings]))
+       end}
+    ]
+
+    definitions =
+      for {function, definition} <- defaults,
+          not Module.defines?(env.module, function),
+          do: definition
+
+    {:__block__, [], definitions}
+  end
+end

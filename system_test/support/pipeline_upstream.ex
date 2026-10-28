@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.SystemTest.PipelineUpstream do
+defmodule AlterneraProxy.SystemTest.PipelineUpstream do
   @moduledoc """
   The upstream the pipeline matrix tests talk to: one plain and one TLS
   Bandit listener for the whole test file, on ports that stay put, because
@@ -48,7 +48,7 @@ defmodule ReactiveProxy.SystemTest.PipelineUpstream do
   `System.monotonic_time(:millisecond)` of this VM, which is the test's.
   """
 
-  alias ReactiveProxy.SystemTest.BodyGen
+  alias AlterneraProxy.SystemTest.BodyGen
   alias X509.Certificate.Extension
 
   @echo_body_limit 65_536
@@ -57,7 +57,7 @@ defmodule ReactiveProxy.SystemTest.PipelineUpstream do
     @moduledoc false
     @behaviour Plug
 
-    alias ReactiveProxy.SystemTest.PipelineUpstream
+    alias AlterneraProxy.SystemTest.PipelineUpstream
 
     @impl true
     def init(opts), do: opts

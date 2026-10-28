@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.Repo.Migrations.CreateTestsTable do
+defmodule AlterneraProxy.Repo.Migrations.CreateTestsTable do
   use Ecto.Migration
 
   def up do

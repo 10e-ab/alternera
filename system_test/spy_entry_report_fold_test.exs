@@ -1,12 +1,12 @@
 # Bootstrap system test environment
 Code.require_file("system_test/support/system_test_bootstrap.ex")
-ReactiveProxy.SystemTest.Bootstrap.start()
+AlterneraProxy.SystemTest.Bootstrap.start()
 
 Code.require_file("system_test/support/protocol_request_helper.ex")
 
 ExUnit.start(autorun: false)
 
-defmodule ReactiveProxy.SystemTest.SpyEntryReportFoldTest do
+defmodule AlterneraProxy.SystemTest.SpyEntryReportFoldTest do
   @moduledoc """
   The entry spy's verdict is folded into the upstream's aggregated
   `Reactive-Proxy-Test-Report` (`SpyInjection.fold_entry_into_report/2`).
@@ -26,8 +26,8 @@ defmodule ReactiveProxy.SystemTest.SpyEntryReportFoldTest do
 
   use ExUnit.Case, async: false
 
-  alias ReactiveProxy.SystemTest.ProtocolRequestHelper
-  alias ReactiveProxy.SystemTest.SystemTestHelper
+  alias AlterneraProxy.SystemTest.ProtocolRequestHelper
+  alias AlterneraProxy.SystemTest.SystemTestHelper
 
   @moduletag :system_test
   @moduletag :streaming
@@ -230,7 +230,7 @@ defmodule ReactiveProxy.SystemTest.SpyEntryReportFoldTest do
 
   defp create_spy(tenant_id, path, assertion) do
     {:ok, spy} =
-      ReactiveProxy.Testing.Test
+      AlterneraProxy.Testing.Test
       |> Ash.Changeset.for_create(:create, %{
         name: "report-fold#{path}",
         tenant_id: tenant_id,
@@ -257,7 +257,7 @@ defmodule ReactiveProxy.SystemTest.SpyEntryReportFoldTest do
 
   defp cleanup_spy(spy) do
     Ash.destroy!(spy, authorize?: false, tenant: spy.tenant_id)
-    ReactiveProxy.Settings.refresh()
+    AlterneraProxy.Settings.refresh()
   end
 
   defp decoded_report(headers) do

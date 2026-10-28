@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.TestHelpers do
+defmodule AlterneraProxy.TestHelpers do
   @moduledoc """
   Helper functions for creating test resources using Ash.
   """
@@ -110,7 +110,7 @@ defmodule ReactiveProxy.TestHelpers do
     attrs = Map.merge(default_attrs, attrs)
 
     # Use Ash.create! directly with the Tenant resource
-    ReactiveProxy.Accounts.Tenant
+    AlterneraProxy.Accounts.Tenant
     |> Ash.Changeset.for_create(:create, attrs)
     |> Ash.create!(authorize?: false)
   end
@@ -130,7 +130,7 @@ defmodule ReactiveProxy.TestHelpers do
     attrs = Map.merge(default_attrs, attrs)
 
     # Use Ash.create! directly with the ProxyUser resource
-    ReactiveProxy.Accounts.ProxyUser
+    AlterneraProxy.Accounts.ProxyUser
     |> Ash.Changeset.for_create(:create, attrs)
     |> Ash.create!(authorize?: false, tenant: tenant.id)
   end
@@ -150,7 +150,7 @@ defmodule ReactiveProxy.TestHelpers do
     attrs = Map.merge(default_attrs, attrs)
 
     # Use Ash.create! directly with the ProxyIpAddress resource
-    ReactiveProxy.Accounts.ProxyIpAddress
+    AlterneraProxy.Accounts.ProxyIpAddress
     |> Ash.Changeset.for_create(:create, attrs)
     |> Ash.create!(authorize?: false, tenant: tenant.id)
   end
@@ -184,7 +184,7 @@ defmodule ReactiveProxy.TestHelpers do
   end
 
   defp register_user(attrs) do
-    ReactiveProxy.Accounts.User
+    AlterneraProxy.Accounts.User
     |> Ash.Changeset.for_create(:register_with_password, %{
       email: get_attr(attrs, :email),
       password: get_attr(attrs, :password),
@@ -268,7 +268,7 @@ defmodule ReactiveProxy.TestHelpers do
   Valid roles: tenant_admin, test_admin, log_viewer
   """
   def create_membership(user, tenant, role \\ "tenant_admin") do
-    ReactiveProxy.Accounts.UserTenantMembership
+    AlterneraProxy.Accounts.UserTenantMembership
     |> Ash.Changeset.for_create(:create, %{
       user_id: user.id,
       tenant_id: tenant.id,
@@ -279,11 +279,11 @@ defmodule ReactiveProxy.TestHelpers do
 
   @doc """
   `user` carrying an API key of `role`, the same shape a real request
-  produces (`ReactiveProxy.Accounts.ApiKey.from_actor/1` reads it off
+  produces (`AlterneraProxy.Accounts.ApiKey.from_actor/1` reads it off
   `__metadata__`, and `AshAuthentication.Strategy.ApiKey` hangs it there for
   a request that authenticated with an actual key).
 
-  Since `ReactiveProxy.Accounts.EffectiveRole` — and the policy checks built
+  Since `AlterneraProxy.Accounts.EffectiveRole` — and the policy checks built
   on it, `ApiKeyRole`/`ApiKeyInsufficientRole` — judge the LOWER of this
   role and `user`'s CURRENT membership role in whatever tenant the action
   names, `role` here is the key's own claim, not automatically the effective
@@ -297,7 +297,7 @@ defmodule ReactiveProxy.TestHelpers do
   CURRENT membership too, a bare map's `EffectiveRole.fetch/2` call falls
   through to "no id, no role" — every check answers `nil`, refusing
   everything regardless of the role passed in. `user` must be a real
-  `ReactiveProxy.Accounts.User` (`create_user/1`) with a membership
+  `AlterneraProxy.Accounts.User` (`create_user/1`) with a membership
   (`create_membership/3`) in the tenant the test cares about.
   """
   def with_api_key(user, role),
@@ -328,7 +328,7 @@ defmodule ReactiveProxy.TestHelpers do
 
     attrs = Map.merge(default_attrs, attrs)
 
-    ReactiveProxy.Accounts.ApiKey
+    AlterneraProxy.Accounts.ApiKey
     |> Ash.Changeset.for_create(:create, attrs)
     |> Ash.create!(authorize?: false, tenant: tenant.id)
   end
@@ -347,7 +347,7 @@ defmodule ReactiveProxy.TestHelpers do
       |> Ash.Changeset.for_update(:update, attrs)
       |> Ash.update!(authorize?: false)
 
-    ReactiveProxy.SettingsCache.update_tenant_settings_sync(updated.id, updated)
+    AlterneraProxy.SettingsCache.update_tenant_settings_sync(updated.id, updated)
     updated
   end
 
@@ -383,7 +383,7 @@ defmodule ReactiveProxy.TestHelpers do
   real proxy connections, and releases them on exit.
 
   For tests that exercise codecs, pools and listeners through plain
-  `ExUnit.Case` rather than `ReactiveProxy.DataCase`. Two repos are involved:
+  `ExUnit.Case` rather than `AlterneraProxy.DataCase`. Two repos are involved:
 
     * `TrafficRepo` takes the recorder's writes. `ConnectionRecorder` writes
       from unlinked processes spawned deep inside the connection handlers —
@@ -416,7 +416,7 @@ defmodule ReactiveProxy.TestHelpers do
   def checkout_proxy_repos!(opts \\ []) do
     shared? = Keyword.get(opts, :shared, true)
 
-    Enum.each([ReactiveProxy.Repo, ReactiveProxy.TrafficRepo], fn repo ->
+    Enum.each([AlterneraProxy.Repo, AlterneraProxy.TrafficRepo], fn repo ->
       owner = Sandbox.start_owner!(repo, shared: shared?)
       ExUnit.Callbacks.on_exit(fn -> Sandbox.stop_owner(owner) end)
     end)
@@ -441,7 +441,7 @@ defmodule ReactiveProxy.TestHelpers do
   end
 
   @doc """
-  Turns a `ReactiveProxy.Features` runtime flag (`:probes_enabled`,
+  Turns a `AlterneraProxy.Features` runtime flag (`:probes_enabled`,
   `:scenarios_enabled`, `:observatory_enabled`, `:workbench_enabled`) on or
   off for the calling test's process tree, on top of whatever feature
   override it already has.
@@ -451,7 +451,7 @@ defmodule ReactiveProxy.TestHelpers do
   @runtime_flags [:probes_enabled, :scenarios_enabled, :observatory_enabled, :workbench_enabled]
 
   def set_feature_flag(flag, enabled?) when flag in @runtime_flags and is_boolean(enabled?) do
-    features = Map.new(ReactiveProxy.Licensing.configured_features())
-    ReactiveProxy.Licensing.put_test_override(:features, Map.put(features, flag, enabled?))
+    features = Map.new(AlterneraProxy.Licensing.configured_features())
+    AlterneraProxy.Licensing.put_test_override(:features, Map.put(features, flag, enabled?))
   end
 end

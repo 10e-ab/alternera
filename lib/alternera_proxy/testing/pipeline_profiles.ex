@@ -1,0 +1,992 @@
+defmodule AlterneraProxy.Testing.PipelineProfiles do
+  @moduledoc """
+  The pipeline profiles of the load harness: named sets of pipelines the
+  load test installs on the load tenant before a run and disables after it,
+  so the same traffic is measured with and without pipeline work and in
+  both evaluation modes (spec 047, FR-062 to FR-068).
+
+  Called over RPC from `load_test/load_test.exs` and `run_load_test.sh`
+  (like `LoadTestProbe`); it lives in `lib/` because a closure from an
+  `.exs` script cannot run on a remote node.
+
+  A profile is a set of pipelines shaped like a real tenant's: one per
+  route of the load traffic (`/fast`, `/json`, `/list`, `/medium`, `/small`,
+  `/payload`, `/upload`),
+  each naming the exact host the run's traffic goes to (`host:` in the
+  options of `install/4`: the mock's host at the forward door, the
+  reverse site's at the reverse door) and its route as a path condition.
+  Each pipeline is named `LOADTEST PROFILE <profile> <part> <route>` and is
+  created with the system actor, at the default priority (100).
+
+  Every profile but `none` also installs neighbours, active pipelines that
+  never match the load traffic, as a real tenant has pipelines for its
+  other APIs: 12 on the run's host under `/api/v1/<resource>`
+  (a path and a method condition the matcher checks) and 12 on
+  other hosts (`svc-<n>.example.com`, which the host lookup rules out),
+  all at priority 50, so they are tried first. `neighbours:` in the
+  options of `install/4` sets how many (24 unless given, half of each
+  kind); they are named `LOADTEST PROFILE neighbour <n>`.
+  `install/4` first disables every such pipeline, then puts the profile's
+  pipelines in place by name: one that exists from an earlier run is
+  updated to the definition and enabled again, keeping its id, and only a
+  name not seen before is created. It then applies the mode and
+  invalidates the tenant's pipeline caches. `remove_all/1` ends a run by
+  disabling them. Nothing is deleted, so a pipeline keeps one id across
+  runs: the pipeline executions every run recorded (which hold only the
+  pipeline id) resolve to a name and an Edit link in the Pipeline
+  Executions modal, and the Metrics tab's per-pipeline table adds up a
+  profile's runs under one row instead of one row per run. The tenant
+  holds at most one pipeline per profile, part and route, plus the
+  neighbours, all of them disabled but the installed profile's. It deletes the `LOADTEST_KEY` variable of the
+  `secrets` profile and the `LOADTEST PROFILE caller` proxy user the
+  `request_step` profile acts as, and leaves the tenant interpreted. A
+  disabled pipeline matches nothing: the interpreted cache lists enabled
+  pipelines only, and the compiler drops disabled ones.
+
+  Both calls change the tenant, so both are refused with
+  `{:error, :test_mode_disabled}` unless `:test_mode_enabled` is on, the
+  switch that guards `/api/test/*`. Errors are logged and returned.
+
+  ## The body profiles
+
+  Every body the load harness sends or its mock answers is a JSON array,
+  so four profiles rewrite it, on the request (a POST, PUT or PATCH; a GET
+  or DELETE has no body there, and the request step is skipped) and on the
+  response (every method). Each pair produces the same body, once streamed
+  and once held, so a run compares only how the body goes through:
+
+    * `transform:stream`: Prepend `[{"lt":"req"},` and Append `]`, so
+      `[r1,r2]` becomes `[{"lt":"req"},[r1,r2]]` (`"res"` on the response).
+      Prepend and Append stream.
+    * `transform:full`: the same body by two Regex replaces, which hold it;
+      no body limit, so a large one is spooled.
+    * `script:stream`: a Script with `each` sets `"lt": "req"` (`"res"`) on
+      every record; it streams.
+    * `script:full`: the same by `json.decode` of the whole body, a loop and
+      `json.encode`; it holds, with no body limit.
+
+  `large_body:request` holds the request body for a Request step and sends
+  it on unchanged.
+
+  ## The response-cache profiles
+
+  A pair that differs only in the cache (spec 062), so a run measures what
+  a response-cache hit costs against going upstream every time:
+
+    * `upstream`: an Implementation of one Upstream step and nothing else;
+    * `response_cache`: the same Upstream inside a cache container with
+      the default key (`${method} ${host} ${path}?${query}`) and a 300 s
+      time to live. The load traffic repeats a few URLs, so after the
+      first request of each, a GET is answered from the cache and the
+      mock is not called; a POST, PUT, PATCH or DELETE bypasses it.
+
+  ## The secret profiles
+
+  Two profiles write the tenant secret `LOADTEST_KEY` (a fresh value per
+  install) into the exchange, so a run measures what a stamped reference
+  costs (`Proxy.ExchangeMetadata`'s `secrets`: the exchange is searched for
+  the token where it is kept or shown, and the value goes in only at the
+  upstream write) against the same traffic without one:
+
+    * `secrets`: a Rewrite sets the request header `X-Loadtest-Key` and
+      adds the query parameter `lkey`;
+    * `secrets:body`: Transforms Prepend `[{"lk":"{{secret.LOADTEST_KEY}}"},`
+      and Append `]` on the request body (a POST, PUT or PATCH) and on the
+      response body, both streamed. The upstream gets the value; the
+      client gets the reference, never the value.
+
+  ## The traffic a profile reacts to
+
+  The load clients send these headers, so the profiles do work on most of
+  the requests but not on all:
+
+    * `x-loadtest-branch: a | b | c`: picks the `branching` profile's
+      branch (anything else takes `otherwise`).
+    * `x-loadtest-fail: 1`: makes the `branching` profile's Fail step fire
+      (the client sets it on 1 request in 10); its catch sets a header and
+      carries on.
+
+  ## The `request_step` profile's service
+
+  A Request step names its host in the settings, so the profile calls
+  `http://localhost:9999/health`, the first port of the load test's
+  cleartext mock server. A run against another mock port passes
+  `service_url:` in the options of `install/4`. `/health` is no route of
+  the profile, so the call, which goes out through the forward side of the
+  same tenant, matches none of its pipelines.
+
+  The `large_body:request` profile (L-7) has a Request step send the held
+  request body, spooled to a file past the spool threshold, to the same
+  mock's `/upload/service`, which hashes it; the step's own call is kept
+  out of the profile's pipeline by a path condition.
+  """
+
+  require Logger
+  require Ash.Query
+
+  alias AlterneraProxy.Accounts.ProxyUser
+  alias AlterneraProxy.Accounts.Tenant
+  alias AlterneraProxy.Pipelines
+  alias AlterneraProxy.Pipelines.CompilationSupervisor
+  alias AlterneraProxy.Pipelines.Flow
+  alias AlterneraProxy.Pipelines.Pipeline
+  alias AlterneraProxy.Pipelines.Runtime
+  alias AlterneraProxy.Pipelines.Storage
+  alias AlterneraProxy.ScopedEnv
+  alias AlterneraProxy.SettingsCache
+  alias AlterneraProxy.SystemActor
+  alias AlterneraProxy.Testing.Variable
+
+  @name_prefix "LOADTEST PROFILE"
+  # The profiles whose steps work on bodies: the tenant's
+  # `body_transformations_enabled` is on for them and off for the others, so
+  # a run measures what its profile says (a body step on a tenant with it
+  # off is skipped, "body transformations are off for this tenant").
+  @body_profiles ~w(transform:stream transform:full script:stream script:full large_body:request
+                   secrets:body)
+  @caller_name "#{@name_prefix} caller"
+
+  # The script profiles' sources, per side (`"req"` or `"res"`): the stream
+  # one is called per record of the root array, the full one reads the whole
+  # body, so it holds it. Both set the same field on every record.
+  @each_source """
+  function each(record)
+    record.lt = "MARK"
+    return record
+  end
+  """
+
+  @full_source """
+  local records = json.decode(BODY)
+
+  for _, record in ipairs(records) do
+    record.lt = "MARK"
+  end
+
+  return json.encode(records)
+  """
+  @default_neighbours 24
+  @profile_priority 100
+  @neighbour_priority 50
+  @neighbour_resources ~w(orders customers invoices products users payments carts shipments
+                          reviews inventory coupons reports)
+
+  # The routes the load clients and the mock use; a profile has a pipeline
+  # for each. `/health` is left out: it is the Request step's service.
+  @routes ~w(/fast /json /list /medium /small /payload /upload)
+  @default_host "localhost"
+  @secret_key "LOADTEST_KEY"
+  @default_service_url "http://localhost:9999/health"
+
+  @profiles ~w(none headers transform:stream transform:full script:stream script:full
+               branching request_step secrets secrets:body large_body:request upstream
+               response_cache)
+
+  @type mode :: :interpreted | :compiled | String.t()
+
+  @doc "The profile names `install/4` takes."
+  @spec profiles() :: [String.t()]
+  def profiles, do: @profiles
+
+  @doc """
+  Installs `profile` on the tenant in `mode` (`"interpreted"` or
+  `"compiled"`, or the atom).
+
+  Disables the tenant's `LOADTEST PROFILE` pipelines first, then updates
+  the profile's pipelines that exist by name and creates the rest, so a
+  pipeline keeps its id from run to run and names never collide.
+
+  Returns the ids of the pipelines it created and the compiled version it
+  activated (nil in interpreted mode). Options: `service_url:` for the
+  `request_step` profile; `record_execution: false` compiles the version
+  with execution recording off (`Pipelines.Compiler.record_execution_option/1`),
+  so the run writes no `pipeline_executions` rows — compiled mode only,
+  since interpreted evaluation always records.
+  """
+  @spec install(String.t(), String.t(), mode(), keyword()) ::
+          {:ok, %{pipeline_ids: [String.t()], compiled_version: integer() | nil}}
+          | {:error, term()}
+  def install(tenant_id, profile, mode, opts \\ []) do
+    with :ok <- test_mode(),
+         {:ok, profile} <- check_profile(profile),
+         {:ok, mode} <- check_mode(mode),
+         # Before anything is created: a refusal later leaves the profile installed.
+         :ok <- check_record_execution(mode, Keyword.get(opts, :record_execution, true)),
+         :ok <- disable_pipelines(tenant_id),
+         :ok <- remove_support(tenant_id),
+         {:ok, ids} <- create_profile_or_undo(tenant_id, profile, opts),
+         :ok <- put_body_transformations(tenant_id, profile in @body_profiles),
+         {:ok, version} <- apply_mode(tenant_id, mode, opts) do
+      {:ok, %{pipeline_ids: ids, compiled_version: version}}
+    else
+      {:error, reason} = error ->
+        Logger.error(
+          "PipelineProfiles: installing #{inspect(profile)} (#{inspect(mode)}) on tenant " <>
+            "#{tenant_id} failed: #{inspect(reason)}"
+        )
+
+        error
+    end
+  end
+
+  @doc """
+  Disables every `LOADTEST PROFILE` pipeline of the tenant (they are kept,
+  so recorded executions still name them), deletes the `LOADTEST_KEY`
+  variable and the `LOADTEST PROFILE caller` proxy user, puts the tenant
+  back into interpreted mode and clears its pipeline caches.
+  """
+  @spec remove_all(String.t()) :: :ok | {:error, term()}
+  def remove_all(tenant_id) do
+    with :ok <- test_mode(),
+         :ok <- disable_pipelines(tenant_id),
+         :ok <- remove_support(tenant_id),
+         {:ok, nil} <- apply_mode(tenant_id, :interpreted, []) do
+      :ok
+    else
+      {:error, reason} = error ->
+        Logger.error(
+          "PipelineProfiles: removing the profiles of tenant #{tenant_id} failed: " <>
+            inspect(reason)
+        )
+
+        error
+    end
+  end
+
+  # A profile whose installing fails partway is not left half installed:
+  # every profile pipeline is disabled again (the failure itself is logged
+  # by `install/4`). The tenant's profile pipelines by name go in `opts`, so
+  # each definition updates its pipeline instead of creating another.
+  defp create_profile_or_undo(tenant_id, profile, opts) do
+    with {:ok, existing} <- profile_pipelines_by_name(tenant_id),
+         opts = Keyword.put(opts, :existing, existing),
+         {:ok, ids} <- create_profile(tenant_id, profile, opts),
+         {:ok, neighbour_ids} <- create_neighbours(tenant_id, profile, opts) do
+      {:ok, ids ++ neighbour_ids}
+    else
+      {:error, _reason} = error ->
+        _ = disable_pipelines(tenant_id)
+        _ = remove_support(tenant_id)
+        error
+    end
+  end
+
+  defp profile_pipelines_by_name(tenant_id) do
+    case Ash.read(Pipeline, actor: SystemActor.new(), tenant: tenant_id) do
+      {:ok, pipelines} ->
+        {:ok,
+         for(
+           pipeline <- pipelines,
+           String.starts_with?(pipeline.name, @name_prefix),
+           into: %{},
+           do: {pipeline.name, pipeline}
+         )}
+
+      {:error, error} ->
+        Logger.error("PipelineProfiles: cannot list pipelines: #{inspect(error)}")
+        {:error, {:list_pipelines, error}}
+    end
+  end
+
+  defp put_body_transformations(tenant_id, enabled?) do
+    with {:ok, tenant} <- Ash.get(Tenant, tenant_id, authorize?: false),
+         {:ok, tenant} <-
+           Tenant.update(tenant, %{body_transformations_enabled: enabled?}, authorize?: false) do
+      SettingsCache.update_tenant_settings_sync(tenant.id, tenant)
+      :ok
+    else
+      {:error, reason} -> {:error, {:body_transformations, reason}}
+    end
+  end
+
+  ## Checks
+
+  defp test_mode do
+    if ScopedEnv.get(:test_mode_enabled, false) == true do
+      :ok
+    else
+      Logger.warning("PipelineProfiles: refused, :test_mode_enabled is off")
+      {:error, :test_mode_disabled}
+    end
+  end
+
+  defp check_profile(profile) when profile in @profiles, do: {:ok, profile}
+  defp check_profile(profile), do: {:error, {:unknown_profile, profile}}
+
+  defp check_mode(mode) when mode in ["interpreted", :interpreted], do: {:ok, :interpreted}
+  defp check_mode(mode) when mode in ["compiled", :compiled], do: {:ok, :compiled}
+  defp check_mode(mode), do: {:error, {:unknown_mode, mode}}
+
+  ## Mode
+
+  # Interpreted: no active compiled version. Compiled: compile
+  # synchronously and activate that version. Both are what
+  # `TestController.deactivate_compiled/2` and `compile_and_activate/2` do.
+  # The caches are cleared FIRST in compiled mode: the clearing unloads the
+  # tenant's compiled module, and it must not undo the activation.
+  # `Storage.set_active_version/2` logs its own failure; a mode it could not
+  # set fails the install or removal, which `install/4` and `remove_all/1`
+  # log with the profile.
+  defp apply_mode(tenant_id, :interpreted, _opts) do
+    with {:ok, _status} <- set_active_version(tenant_id, nil) do
+      invalidate_caches(tenant_id)
+      {:ok, nil}
+    end
+  end
+
+  defp apply_mode(tenant_id, :compiled, opts) do
+    invalidate_caches(tenant_id)
+
+    compiler_options = %{record_execution: Keyword.get(opts, :record_execution, true)}
+
+    with :ok <-
+           CompilationSupervisor.compile_tenant(tenant_id,
+             async: false,
+             compiler_options: compiler_options
+           ),
+         {:ok, %{module_version: version}} when is_integer(version) <-
+           Storage.get_compilation_status(tenant_id),
+         {:ok, _status} <- set_active_version(tenant_id, version) do
+      Pipelines.Evaluator.invalidate_eval_mode_cache(tenant_id)
+      Pipelines.Evaluator.invalidate_host_pipelines_cache(tenant_id)
+      Pipelines.Engine.clear_cache(tenant_id)
+      {:ok, version}
+    else
+      {:ok, status} -> {:error, {:no_compiled_version, status}}
+      {:error, {:active_version, _reason}} = error -> error
+      {:error, reason} -> {:error, {:compile_failed, reason}}
+    end
+  end
+
+  # Interpreted evaluation always records (`Pipelines.Evaluator`); a run that
+  # asks for no execution rows there would silently get them.
+  defp check_record_execution(:interpreted, false), do: {:error, :interpreted_always_records}
+  defp check_record_execution(_mode, _record?), do: :ok
+
+  defp set_active_version(tenant_id, version) do
+    case Storage.set_active_version(tenant_id, version) do
+      {:ok, status} -> {:ok, status}
+      {:error, reason} -> {:error, {:active_version, reason}}
+    end
+  end
+
+  # The same clearing `SystemController.invalidate_pipelines_cache/2` does.
+  defp invalidate_caches(tenant_id) do
+    Pipelines.Engine.clear_cache(tenant_id)
+    Pipelines.Evaluator.invalidate_host_pipelines_cache(tenant_id)
+    Pipelines.Evaluator.invalidate_eval_mode_cache(tenant_id)
+    Runtime.unload_module(tenant_id)
+
+    try do
+      :ets.delete(:pipelines_cache, {tenant_id, :pipelines})
+      :ets.delete(:pipelines_cache, tenant_id)
+
+      :ets.select_delete(:pipelines_cache, [
+        {{{:"$1", :host_has_pipelines, :_}, :_}, [{:==, :"$1", tenant_id}], [true]}
+      ])
+    rescue
+      ArgumentError -> :ok
+    end
+
+    :ok
+  end
+
+  ## Removal
+
+  # Kept, not deleted: the pipeline executions of the run hold only the
+  # pipeline id. The update action clears the pipeline caches; a disabled
+  # pipeline is out of `list_enabled_pipelines_by_tenant` (interpreted) and
+  # the compiler's `enabled != false` filter (compiled).
+  defp disable_pipelines(tenant_id) do
+    each_profile_pipeline(tenant_id, fn
+      %{enabled: false} ->
+        :ok
+
+      pipeline ->
+        case Ash.update(pipeline, %{enabled: false}, actor: SystemActor.new(), tenant: tenant_id) do
+          {:ok, _pipeline} ->
+            :ok
+
+          {:error, error} ->
+            Logger.error(
+              "PipelineProfiles: cannot disable pipeline #{pipeline.name}: #{inspect(error)}"
+            )
+
+            {:error, {:disable_pipeline, pipeline.name, error}}
+        end
+    end)
+  end
+
+  defp each_profile_pipeline(tenant_id, fun) do
+    case Ash.read(Pipeline, actor: SystemActor.new(), tenant: tenant_id) do
+      {:ok, pipelines} ->
+        pipelines
+        |> Enum.filter(&String.starts_with?(&1.name, @name_prefix))
+        |> each_ok(fun)
+
+      {:error, error} ->
+        Logger.error("PipelineProfiles: cannot list pipelines: #{inspect(error)}")
+        {:error, {:list_pipelines, error}}
+    end
+  end
+
+  defp remove_support(tenant_id) do
+    with :ok <- remove_variable(tenant_id) do
+      remove_caller(tenant_id)
+    end
+  end
+
+  defp remove_variable(tenant_id) do
+    query = Ash.Query.filter(Variable, key == ^@secret_key)
+
+    case Ash.read(query, actor: SystemActor.new(), tenant: tenant_id) do
+      {:ok, variables} ->
+        each_ok(variables, fn variable ->
+          case Ash.destroy(variable, actor: SystemActor.new(), tenant: tenant_id) do
+            :ok ->
+              :ok
+
+            {:error, error} ->
+              Logger.error("PipelineProfiles: cannot delete #{@secret_key}: #{inspect(error)}")
+              {:error, {:delete_variable, error}}
+          end
+        end)
+
+      {:error, error} ->
+        Logger.error("PipelineProfiles: cannot look up #{@secret_key}: #{inspect(error)}")
+        {:error, {:read_variable, error}}
+    end
+  end
+
+  # `:destroy_minted_test_identity`, not `:destroy`: the caller served
+  # traffic during the run, which the guarded `:destroy` refuses.
+  defp remove_caller(tenant_id) do
+    query = Ash.Query.filter(ProxyUser, display_name == ^@caller_name)
+
+    case Ash.read(query, authorize?: false, tenant: tenant_id) do
+      {:ok, users} ->
+        each_ok(users, fn user ->
+          case Ash.destroy(user,
+                 action: :destroy_minted_test_identity,
+                 authorize?: false,
+                 tenant: tenant_id
+               ) do
+            :ok ->
+              :ok
+
+            {:error, error} ->
+              Logger.error("PipelineProfiles: cannot delete the caller: #{inspect(error)}")
+              {:error, {:delete_caller, error}}
+          end
+        end)
+
+      {:error, error} ->
+        Logger.error("PipelineProfiles: cannot look up the caller: #{inspect(error)}")
+        {:error, {:read_caller, error}}
+    end
+  end
+
+  defp each_ok(list, fun) do
+    Enum.reduce_while(list, :ok, fn item, :ok ->
+      case fun.(item) do
+        :ok -> {:cont, :ok}
+        {:error, _} = error -> {:halt, error}
+      end
+    end)
+  end
+
+  ## Creation
+
+  defp create_profile(_tenant_id, "none", _opts), do: {:ok, []}
+
+  defp create_profile(tenant_id, profile, opts) when profile in ["secrets", "secrets:body"] do
+    with :ok <- create_secret(tenant_id) do
+      create_all(tenant_id, definitions(profile, nil, opts), opts)
+    end
+  end
+
+  defp create_profile(tenant_id, profile, opts)
+       when profile in ["request_step", "large_body:request"] do
+    with {:ok, caller} <- create_caller(tenant_id) do
+      create_all(tenant_id, definitions(profile, caller, opts), opts)
+    end
+  end
+
+  defp create_profile(tenant_id, profile, opts),
+    do: create_all(tenant_id, definitions(profile, nil, opts), opts)
+
+  # Each definition becomes one pipeline per route, on the run's host.
+  defp create_all(tenant_id, definitions, opts) do
+    host = Keyword.get(opts, :host, @default_host)
+
+    definitions
+    |> Enum.flat_map(fn {name, sections} ->
+      for route <- @routes do
+        conditions = [path_starts_with(route) | Map.get(sections, :conditions, [])]
+        {"#{name} #{route}", Map.merge(sections, %{conditions: conditions, host_pattern: host})}
+      end
+    end)
+    |> Enum.reduce_while({:ok, []}, fn {name, sections}, {:ok, ids} ->
+      case put_pipeline(tenant_id, name, sections, opts) do
+        {:ok, id} -> {:cont, {:ok, [id | ids]}}
+        {:error, _} = error -> {:halt, error}
+      end
+    end)
+    |> case do
+      {:ok, ids} -> {:ok, Enum.reverse(ids)}
+      {:error, _} = error -> error
+    end
+  end
+
+  # The baseline stays without pipelines. Half the neighbours are on the
+  # run's host (the matcher checks their path and method), half on other
+  # hosts (the host lookup passes them by); none ever matches the traffic.
+  defp create_neighbours(_tenant_id, "none", _opts), do: {:ok, []}
+
+  defp create_neighbours(tenant_id, _profile, opts) do
+    host = Keyword.get(opts, :host, @default_host)
+    count = Keyword.get(opts, :neighbours, @default_neighbours)
+
+    1..count//1
+    |> Enum.map(fn n -> {"neighbour #{n}", neighbour(n, host)} end)
+    |> Enum.reduce_while({:ok, []}, fn {name, sections}, {:ok, ids} ->
+      case put_pipeline(tenant_id, name, sections, opts) do
+        {:ok, id} -> {:cont, {:ok, [id | ids]}}
+        {:error, _} = error -> {:halt, error}
+      end
+    end)
+    |> case do
+      {:ok, ids} -> {:ok, Enum.reverse(ids)}
+      {:error, _} = error -> error
+    end
+  end
+
+  defp neighbour(n, host) do
+    resource = Enum.at(@neighbour_resources, rem(n - 1, length(@neighbour_resources)))
+    step = set_header("X-Loadtest-Neighbour", Integer.to_string(n))
+
+    if rem(n, 2) == 1 do
+      %{
+        host_pattern: host,
+        priority: @neighbour_priority,
+        conditions: [
+          path_starts_with("/api/v1/#{resource}"),
+          %{"type" => "method", "value" => ~w(GET POST)}
+        ],
+        on_receive: [step]
+      }
+    else
+      %{
+        host_pattern: "svc-#{n}.example.com",
+        priority: @neighbour_priority,
+        conditions: [path_starts_with("/#{resource}")],
+        on_receive: [step]
+      }
+    end
+  end
+
+  # Every field a definition may set, at the value a fresh pipeline has, so
+  # updating a pipeline an earlier run left behind gives exactly what
+  # creating it would: nothing of an older definition survives.
+  @fresh %{
+    description: nil,
+    conditions: [],
+    on_receive: [],
+    on_send: [],
+    on_error: [],
+    deadline_ms: 10_000,
+    body_max_bytes: nil,
+    over_limit: "refuse",
+    labels: %{}
+  }
+
+  # The pipeline of that name from an earlier run, updated to this
+  # definition and enabled, keeping its id; created when there is none.
+  defp put_pipeline(tenant_id, name, sections, opts) do
+    attrs =
+      @fresh
+      |> Map.merge(%{
+        name: "#{@name_prefix} #{name}",
+        enabled: true,
+        # The default: the neighbours (priority 50) are tried before it.
+        priority: @profile_priority
+      })
+      |> Map.merge(sections)
+
+    case Map.get(Keyword.get(opts, :existing, %{}), attrs.name) do
+      nil -> create_pipeline(tenant_id, Map.put(attrs, :tenant_id, tenant_id))
+      pipeline -> update_pipeline(tenant_id, pipeline, attrs)
+    end
+  end
+
+  # The profiles are written as a request list and a response list around
+  # the upstream (`on_receive`, `on_send`): Before and After around an
+  # Upstream (`Flow.from_legacy/3`), since load tests run against a real
+  # upstream.
+  defp flow_attrs(attrs) do
+    if Flow.legacy?(attrs) do
+      sections = Flow.from_legacy(attrs, true)
+
+      attrs
+      |> Map.drop([:on_receive, :on_send, :continue])
+      |> Map.merge(%{
+        before: sections["before"],
+        implementation: sections["implementation"],
+        after: sections["after"],
+        on_error: sections["on_error"]
+      })
+    else
+      # A definition written in sections leaves the fresh legacy lists out.
+      Map.drop(attrs, [:on_receive, :on_send, :continue])
+    end
+  end
+
+  defp update_pipeline(tenant_id, pipeline, attrs) do
+    attrs = flow_attrs(attrs)
+
+    case Ash.update(pipeline, attrs, actor: SystemActor.new(), tenant: tenant_id) do
+      {:ok, pipeline} ->
+        {:ok, pipeline.id}
+
+      {:error, error} ->
+        Logger.error("PipelineProfiles: cannot update pipeline #{attrs.name}: #{inspect(error)}")
+        {:error, {:update_pipeline, attrs.name, error}}
+    end
+  end
+
+  defp create_pipeline(tenant_id, attrs) do
+    attrs = flow_attrs(attrs)
+
+    case Ash.create(Pipeline, attrs, actor: SystemActor.new(), tenant: tenant_id) do
+      {:ok, pipeline} ->
+        {:ok, pipeline.id}
+
+      {:error, error} ->
+        Logger.error("PipelineProfiles: cannot create pipeline #{attrs.name}: #{inspect(error)}")
+        {:error, {:create_pipeline, attrs.name, error}}
+    end
+  end
+
+  defp create_secret(tenant_id) do
+    attrs = %{
+      key: @secret_key,
+      value: "loadtest-secret-#{System.unique_integer([:positive])}",
+      is_secret: true,
+      is_global: true,
+      tenant_id: tenant_id
+    }
+
+    case Ash.create(Variable, attrs, actor: SystemActor.new(), tenant: tenant_id) do
+      {:ok, _variable} ->
+        :ok
+
+      {:error, error} ->
+        Logger.error("PipelineProfiles: cannot create #{@secret_key}: #{inspect(error)}")
+        {:error, {:create_variable, error}}
+    end
+  end
+
+  defp create_caller(tenant_id) do
+    attrs = %{
+      tenant_id: tenant_id,
+      display_name: @caller_name,
+      auth_methods: [:password],
+      auth_match: :any,
+      active: true,
+      pipelines_may_act_as: true
+    }
+
+    case Ash.create(ProxyUser, attrs, authorize?: false, tenant: tenant_id) do
+      {:ok, caller} ->
+        {:ok, caller}
+
+      {:error, error} ->
+        Logger.error("PipelineProfiles: cannot create the caller: #{inspect(error)}")
+        {:error, {:create_caller, error}}
+    end
+  end
+
+  ## The profiles: `{name, sections}` per pipeline
+
+  defp definitions("headers", _caller, _opts) do
+    [
+      {"headers",
+       %{
+         on_receive: [
+           rewrite([
+             %{
+               "type" => "headers",
+               "set" => %{"X-Loadtest-One" => "1", "X-Loadtest-Two" => "2"}
+             }
+           ])
+         ],
+         on_send: [set_header("X-Loadtest-Resp", "ok")]
+       }}
+    ]
+  end
+
+  defp definitions("transform:stream", _caller, _opts) do
+    wrap = fn mark ->
+      transform([
+        %{"action" => "prepend", "value" => ~s([{"lt":"#{mark}"},)},
+        %{"action" => "append", "value" => "]"}
+      ])
+    end
+
+    [{"transform stream", %{on_receive: [wrap.("req")], on_send: [wrap.("res")]}}]
+  end
+
+  # The same body as `transform:stream`, by actions that hold it: the
+  # anchored patterns match once, at the start and at the end.
+  defp definitions("transform:full", _caller, _opts) do
+    wrap = fn mark ->
+      transform([
+        %{
+          "action" => "regex_replace",
+          "pattern" => "\\A\\[",
+          "replacement" => ~s([{"lt":"#{mark}"},[)
+        },
+        %{"action" => "regex_replace", "pattern" => "\\]\\z", "replacement" => "]]"}
+      ])
+    end
+
+    [
+      {"transform full",
+       %{body_max_bytes: 0, on_receive: [wrap.("req")], on_send: [wrap.("res")]}}
+    ]
+  end
+
+  # The pipeline's step-time budget caps a step at what is left of it, and
+  # the request and the response step share it: room for both at their
+  # timeout.
+  @script_deadline_ms 2 * 60_000
+
+  defp definitions("script:stream", _caller, _opts) do
+    each = fn mark -> script(String.replace(@each_source, "MARK", mark), %{}) end
+
+    [
+      {"script stream",
+       %{
+         deadline_ms: @script_deadline_ms,
+         on_receive: [each.("req")],
+         on_send: [each.("res")]
+       }}
+    ]
+  end
+
+  defp definitions("script:full", _caller, _opts) do
+    full = fn mark, body ->
+      @full_source
+      |> String.replace("MARK", mark)
+      |> String.replace("BODY", body)
+      |> script(%{})
+    end
+
+    [
+      {"script full",
+       %{
+         deadline_ms: @script_deadline_ms,
+         body_max_bytes: 0,
+         on_receive: [full.("req", "req.body")],
+         on_send: [full.("res", "res.body")]
+       }}
+    ]
+  end
+
+  defp definitions("branching", _caller, _opts) do
+    [
+      {"branching",
+       %{
+         on_receive: [
+           choice(
+             [
+               {[header_is("x-loadtest-branch", "a")], [set_header("X-Loadtest-Branch", "a")]},
+               {[header_is("x-loadtest-branch", "b")], [set_header("X-Loadtest-Branch", "b")]},
+               {[header_is("x-loadtest-branch", "c")], [set_header("X-Loadtest-Branch", "c")]}
+             ],
+             [set_header("X-Loadtest-Branch", "other")]
+           ),
+           %{
+             "type" => "try",
+             "steps" => [
+               choice([
+                 {[header_is("x-loadtest-fail", "1")],
+                  [
+                    %{
+                      "plugin" => "fail",
+                      "settings" => %{"type" => "loadtest", "message" => "load test failure"}
+                    }
+                  ]}
+               ])
+             ],
+             "catches" => [
+               %{
+                 "errors" => ["*"],
+                 "steps" => [set_header("X-Loadtest-Caught", "1")],
+                 "then" => "continue"
+               }
+             ]
+           }
+         ]
+       }}
+    ]
+  end
+
+  defp definitions("request_step", caller, opts) do
+    url = Keyword.get(opts, :service_url, @default_service_url)
+
+    [
+      {"request_step",
+       %{
+         # The call goes out through the forward side; its path is no route
+         # of the profile, so it matches none of these pipelines.
+         on_receive: [
+           %{
+             "plugin" => "request",
+             "settings" => %{
+               "method" => "GET",
+               "url" => url,
+               "proxy_user_id" => caller.id,
+               "timeout_ms" => 10_000,
+               "targets" => [
+                 %{
+                   "output" => "status",
+                   "to" => %{"in" => "vars", "name" => "svc_status"}
+                 }
+               ]
+             }
+           },
+           set_header("X-Loadtest-Svc", "${var.svc_status}")
+         ]
+       }}
+    ]
+  end
+
+  defp definitions("secrets", _caller, _opts) do
+    ref = "{{secret.#{@secret_key}}}"
+
+    [
+      {"secrets",
+       %{
+         on_receive: [
+           rewrite([
+             %{"type" => "headers", "set" => %{"X-Loadtest-Key" => ref}},
+             %{"type" => "query", "add" => %{"lkey" => ref}}
+           ])
+         ]
+       }}
+    ]
+  end
+
+  # The same array as `transform:stream`, with the secret in the element
+  # the steps put first: streamed on both sides.
+  defp definitions("secrets:body", _caller, _opts) do
+    ref = "{{secret.#{@secret_key}}}"
+
+    wrap =
+      transform([
+        %{"action" => "prepend", "value" => ~s([{"lk":"#{ref}"},)},
+        %{"action" => "append", "value" => "]"}
+      ])
+
+    [{"secrets body", %{on_receive: [wrap], on_send: [wrap]}}]
+  end
+
+  # L-7: the held body (no limit, so spooled past the threshold) is the
+  # Request step's source; the mock hashes what it gets. The call itself
+  # goes out through the forward side, so its path is kept out.
+  defp definitions("large_body:request", caller, opts) do
+    url =
+      opts
+      |> Keyword.get(:service_url, @default_service_url)
+      |> URI.parse()
+      |> Map.put(:path, "/upload/service")
+      |> Map.put(:query, nil)
+      |> URI.to_string()
+
+    [
+      {"large_body request",
+       %{
+         body_max_bytes: 0,
+         conditions: [
+           %{
+             "type" => "path",
+             "operator" => "starts_with",
+             "pattern" => "/upload/service",
+             "negate" => true
+           }
+         ],
+         on_receive: [
+           %{
+             "plugin" => "request",
+             "settings" => %{
+               "method" => "POST",
+               "url" => url,
+               "proxy_user_id" => caller.id,
+               "timeout_ms" => 60_000,
+               "source" => %{"in" => "request_body"},
+               "targets" => [
+                 %{"output" => "status", "to" => %{"in" => "vars", "name" => "svc_status"}}
+               ]
+             }
+           },
+           set_header("X-Loadtest-Svc", "${var.svc_status}")
+         ]
+       }}
+    ]
+  end
+
+  defp definitions("upstream", _caller, _opts) do
+    [{"upstream", sections([%{"id" => "upstream", "plugin" => "upstream"}])}]
+  end
+
+  defp definitions("response_cache", _caller, _opts) do
+    cache = %{
+      "type" => "cache",
+      "id" => "response-cache",
+      "ttl" => 300,
+      "steps" => [%{"id" => "upstream", "plugin" => "upstream"}]
+    }
+
+    [{"response_cache", sections([cache])}]
+  end
+
+  # A definition written in sections (a cache node has no legacy form).
+  defp sections(implementation),
+    do: %{before: [], implementation: implementation, after: [], on_error: []}
+
+  ## Step builders (the shapes of `system_test/support/pipeline_scenario_helper.ex`)
+
+  defp rewrite(rewrites),
+    do: %{"plugin" => "rewrite", "settings" => %{"rewrites" => rewrites}}
+
+  defp set_header(name, value), do: rewrite([%{"type" => "headers", "set" => %{name => value}}])
+
+  defp transform(actions), do: %{"plugin" => "transform", "settings" => %{"actions" => actions}}
+
+  # A Script step may take 60 s: a 50-100 MB payload mapped whole takes
+  # 1-3 s alone (5 MB in 120 ms, measured), but with 32 of them at once
+  # under load, past 20 s; a profile run measures the step, not its timeout.
+  @script_timeout_ms 60_000
+
+  defp script(source, extra),
+    do: %{
+      "plugin" => "script",
+      "timeout_ms" => @script_timeout_ms,
+      "settings" => Map.merge(%{"language" => "lua", "source" => source}, extra)
+    }
+
+  defp path_starts_with(route),
+    do: %{"type" => "path", "operator" => "starts_with", "pattern" => route}
+
+  defp header_is(name, value),
+    do: %{"type" => "header", "name" => name, "operator" => "equals", "value" => value}
+
+  defp choice(branches, otherwise \\ []),
+    do: %{
+      "type" => "choice",
+      "branches" =>
+        Enum.map(branches, fn {conditions, steps} -> %{"when" => conditions, "steps" => steps} end),
+      "otherwise" => otherwise
+    }
+end

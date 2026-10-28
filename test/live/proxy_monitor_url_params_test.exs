@@ -1,4 +1,4 @@
-defmodule ReactiveProxyWeb.ProxyMonitorUrlParamsTest do
+defmodule AlterneraProxyWeb.ProxyMonitorUrlParamsTest do
   @moduledoc """
   Tests that filter parameters are preserved in the URL and restored on:
   - Page reload (handle_params with URL params)
@@ -8,9 +8,9 @@ defmodule ReactiveProxyWeb.ProxyMonitorUrlParamsTest do
   The key thing being tested: component assigns (not just HTML) reflect URL params.
   """
 
-  use ReactiveProxyWeb.ConnCase, async: true
+  use AlterneraProxyWeb.ConnCase, async: true
   import Phoenix.LiveViewTest
-  import ReactiveProxy.TestHelpers
+  import AlterneraProxy.TestHelpers
 
   setup do
     tenant = create_tenant()

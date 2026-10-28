@@ -1,11 +1,11 @@
 # Bootstrap system test environment
 Code.require_file("system_test/support/system_test_bootstrap.ex")
-ReactiveProxy.SystemTest.Bootstrap.start()
+AlterneraProxy.SystemTest.Bootstrap.start()
 
 # Start ExUnit before loading test modules
 ExUnit.start(autorun: false)
 
-defmodule ReactiveProxy.SystemTest.ConnectionRecordingTest do
+defmodule AlterneraProxy.SystemTest.ConnectionRecordingTest do
   @moduledoc """
   System tests for connection recording (inbound + outbound).
 
@@ -23,10 +23,10 @@ defmodule ReactiveProxy.SystemTest.ConnectionRecordingTest do
 
   @moduletag :system_test
 
-  alias ReactiveProxy.Proxy.Authenticator
-  alias ReactiveProxy.Repo
-  alias ReactiveProxy.SystemTest.SystemTestHelper
-  alias ReactiveProxy.SystemTest.TestIdentity
+  alias AlterneraProxy.Proxy.Authenticator
+  alias AlterneraProxy.Repo
+  alias AlterneraProxy.SystemTest.SystemTestHelper
+  alias AlterneraProxy.SystemTest.TestIdentity
 
   # When the proxy endpoint is fronted (the companion relay terminates the
   # client and dials the proxy over TLS — TestIdentity `:none` mode), the

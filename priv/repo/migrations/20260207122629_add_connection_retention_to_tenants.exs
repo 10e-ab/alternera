@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.Repo.Migrations.AddConnectionRetentionToTenants do
+defmodule AlterneraProxy.Repo.Migrations.AddConnectionRetentionToTenants do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

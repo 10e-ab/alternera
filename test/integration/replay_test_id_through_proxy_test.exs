@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.Integration.ReplayTestIdThroughProxyTest do
+defmodule AlterneraProxy.Integration.ReplayTestIdThroughProxyTest do
   @moduledoc """
   A replay sent through the proxy carries its `REACTIVE-PROXY-TEST-ID`, and
   the proxy answers it with the mock that id names. `ReplayExecutor` used to
@@ -11,14 +11,14 @@ defmodule ReactiveProxy.Integration.ReplayTestIdThroughProxyTest do
 
   # async: false — starts the forward listener (its bound port is a global
   # :persistent_term).
-  use ReactiveProxy.DataCase, async: false
+  use AlterneraProxy.DataCase, async: false
 
-  import ReactiveProxy.SecureIngressTestHelpers
-  import ReactiveProxy.TestHelpers
+  import AlterneraProxy.SecureIngressTestHelpers
+  import AlterneraProxy.TestHelpers
 
-  alias ReactiveProxy.Proxy.ReplayExecutor
-  alias ReactiveProxy.Testing
-  alias ReactiveProxy.Testing.TestMatcher
+  alias AlterneraProxy.Proxy.ReplayExecutor
+  alias AlterneraProxy.Testing
+  alias AlterneraProxy.Testing.TestMatcher
 
   @moduletag :integration
   @moduletag :use_traffic_repo

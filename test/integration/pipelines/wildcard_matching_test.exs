@@ -1,10 +1,10 @@
-defmodule ReactiveProxy.Integration.Pipelines.WildcardMatchingTest do
-  use ReactiveProxy.DataCase, async: true
-  import ReactiveProxy.PipelineFactory
-  import ReactiveProxy.TestHelpers, only: [create_tenant: 0]
+defmodule AlterneraProxy.Integration.Pipelines.WildcardMatchingTest do
+  use AlterneraProxy.DataCase, async: true
+  import AlterneraProxy.PipelineFactory
+  import AlterneraProxy.TestHelpers, only: [create_tenant: 0]
 
-  alias ReactiveProxy.HostPattern
-  alias ReactiveProxy.Pipelines
+  alias AlterneraProxy.HostPattern
+  alias AlterneraProxy.Pipelines
 
   describe "wildcard pattern matching" do
     setup do

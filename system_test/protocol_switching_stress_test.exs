@@ -1,6 +1,6 @@
 # Bootstrap system test environment
 Code.require_file("system_test/support/system_test_bootstrap.ex")
-ReactiveProxy.SystemTest.Bootstrap.start()
+AlterneraProxy.SystemTest.Bootstrap.start()
 
 # Load protocol helpers
 Code.require_file("system_test/support/protocol_assertion.ex")
@@ -8,7 +8,7 @@ Code.require_file("system_test/support/protocol_assertion.ex")
 # Start ExUnit before loading test modules
 ExUnit.start(autorun: false)
 
-defmodule ReactiveProxy.SystemTest.ProtocolSwitchingStressTest do
+defmodule AlterneraProxy.SystemTest.ProtocolSwitchingStressTest do
   @moduledoc """
   Stress tests for rapid protocol preference switching and edge cases.
 
@@ -38,8 +38,8 @@ defmodule ReactiveProxy.SystemTest.ProtocolSwitchingStressTest do
 
   @moduletag :system_test
 
-  alias ReactiveProxy.Proxy.Authenticator
-  alias ReactiveProxy.SystemTest.SystemTestHelper
+  alias AlterneraProxy.Proxy.Authenticator
+  alias AlterneraProxy.SystemTest.SystemTestHelper
   setup_all do
     case SystemTestHelper.ResourceTracker.start_link() do
       {:ok, _pid} -> :ok

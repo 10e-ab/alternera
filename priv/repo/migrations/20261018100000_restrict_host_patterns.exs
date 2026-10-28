@@ -1,7 +1,7 @@
-defmodule ReactiveProxy.Repo.Migrations.RestrictHostPatterns do
+defmodule AlterneraProxy.Repo.Migrations.RestrictHostPatterns do
   @moduledoc """
   Rewrites every pipeline's and test's host into the restricted Host field
-  (`ReactiveProxy.HostPattern.Upgrade`): a `:port` becomes a Port
+  (`AlterneraProxy.HostPattern.Upgrade`): a `:port` becomes a Port
   condition, a regular expression spelling one host becomes that host, and
   a `host` condition moves into the Host field. A row already in that form
   is not touched.
@@ -28,7 +28,7 @@ defmodule ReactiveProxy.Repo.Migrations.RestrictHostPatterns do
 
   require Logger
 
-  alias ReactiveProxy.HostPattern.Upgrade
+  alias AlterneraProxy.HostPattern.Upgrade
 
   @chunk 500
 

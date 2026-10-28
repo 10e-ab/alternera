@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.Integration.PipelinePathTemplateH1Test do
+defmodule AlterneraProxy.Integration.PipelinePathTemplateH1Test do
   @moduledoc """
   Path templates at the HTTP/1.1 reverse door (spec 056 S3,
   `contracts/path-templates.md`, FR-050 and FR-051).
@@ -15,42 +15,42 @@ defmodule ReactiveProxy.Integration.PipelinePathTemplateH1Test do
   # async: false — shared-mode sandbox so listener/recorder processes can reach
   # Repo + TrafficRepo, and the forward-call stub is installed through the
   # application env.
-  use ReactiveProxy.DataCase, async: false
+  use AlterneraProxy.DataCase, async: false
 
   @moduletag :integration
   @moduletag :reverse_proxy
   @moduletag :use_traffic_repo
   @moduletag timeout: 120_000
 
-  import ReactiveProxy.PipelineFactory, only: [insert_pipeline: 1]
-  import ReactiveProxy.ReverseProxyTestHelpers
+  import AlterneraProxy.PipelineFactory, only: [insert_pipeline: 1]
+  import AlterneraProxy.ReverseProxyTestHelpers
 
-  alias ReactiveProxy.Pipelines
+  alias AlterneraProxy.Pipelines
 
   defmodule StubCall do
     @moduledoc false
-    @behaviour ReactiveProxy.Proxy.ForwardCall
+    @behaviour AlterneraProxy.Proxy.ForwardCall
 
     # The step runs in the door's processes, not under the test, so the
     # test's pid comes from the application env.
     @impl true
     def request(call, _opts) do
-      send(Application.fetch_env!(:reactive_proxy, :path_template_test_pid), {:called, call})
+      send(Application.fetch_env!(:alternera_proxy, :path_template_test_pid), {:called, call})
       {:ok, %{status: 200, headers: [], body: "part", exchange_id: "child"}}
     end
   end
 
   setup do
-    previous = Application.get_env(:reactive_proxy, :forward_call)
-    Application.put_env(:reactive_proxy, :forward_call, StubCall)
-    Application.put_env(:reactive_proxy, :path_template_test_pid, self())
+    previous = Application.get_env(:alternera_proxy, :forward_call)
+    Application.put_env(:alternera_proxy, :forward_call, StubCall)
+    Application.put_env(:alternera_proxy, :path_template_test_pid, self())
 
     on_exit(fn ->
-      Application.delete_env(:reactive_proxy, :path_template_test_pid)
+      Application.delete_env(:alternera_proxy, :path_template_test_pid)
 
       if previous,
-        do: Application.put_env(:reactive_proxy, :forward_call, previous),
-        else: Application.delete_env(:reactive_proxy, :forward_call)
+        do: Application.put_env(:alternera_proxy, :forward_call, previous),
+        else: Application.delete_env(:alternera_proxy, :forward_call)
     end)
 
     listeners = start_reverse_listeners!()
@@ -60,7 +60,7 @@ defmodule ReactiveProxy.Integration.PipelinePathTemplateH1Test do
     create_reverse_site!(tenant, hostname: host, upstream_port: upstream.port)
 
     user =
-      ReactiveProxy.TestHelpers.create_proxy_user(tenant, %{
+      AlterneraProxy.TestHelpers.create_proxy_user(tenant, %{
         auth_methods: [:password],
         auth_match: :any,
         pipelines_may_act_as: true

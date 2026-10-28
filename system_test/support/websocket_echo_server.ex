@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.SystemTest.WebSocketEchoServer do
+defmodule AlterneraProxy.SystemTest.WebSocketEchoServer do
   @moduledoc """
   A simple WebSocket echo server for system tests that need concurrent connections.
 
@@ -73,11 +73,11 @@ defmodule ReactiveProxy.SystemTest.WebSocketEchoServer do
             conn
         end
 
-      compress = :persistent_term.get({ReactiveProxy.SystemTest.WebSocketEchoServer, :compress}, false)
+      compress = :persistent_term.get({AlterneraProxy.SystemTest.WebSocketEchoServer, :compress}, false)
       ws_opts = if compress, do: [compress: true], else: []
 
       conn
-      |> WebSockAdapter.upgrade(ReactiveProxy.SystemTest.WebSocketEchoServer.Handler, [], ws_opts)
+      |> WebSockAdapter.upgrade(AlterneraProxy.SystemTest.WebSocketEchoServer.Handler, [], ws_opts)
       |> halt()
     end
 
@@ -95,7 +95,7 @@ defmodule ReactiveProxy.SystemTest.WebSocketEchoServer do
 
       conn
       |> WebSockAdapter.upgrade(
-        ReactiveProxy.SystemTest.WebSocketEchoServer.Handler,
+        AlterneraProxy.SystemTest.WebSocketEchoServer.Handler,
         [],
         compress: true
       )

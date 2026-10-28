@@ -1,4 +1,4 @@
-defmodule :"Elixir.ReactiveProxy.Repo.Migrations.Add HTTP.2 HPAX integration" do
+defmodule :"Elixir.AlterneraProxy.Repo.Migrations.Add HTTP.2 HPAX integration" do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

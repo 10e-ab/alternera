@@ -1,0 +1,180 @@
+defmodule AlterneraProxyWeb.TenantShow.AssistantSectionTest do
+  @moduledoc """
+  The Configuration tab's Assistant card (`TenantShow.AssistantSection`) and
+  the Members tab's per-member Assistant toggle: a tenant admin switches the
+  assistant on, chooses who may use it and adds the tenant's own API
+  backends; a key is never rendered; a refused model-server address keeps
+  the form open; a member who is not a tenant admin only reads the card.
+  """
+
+  use AlterneraProxyWeb.ConnCase, async: true
+
+  import Phoenix.LiveViewTest
+  import AlterneraProxy.TestHelpers
+
+  alias AlterneraProxy.Accounts.UserTenantMembership
+  alias AlterneraProxy.Assistant.TenantConfig
+  alias AlterneraProxy.Licensing
+
+  @form "#tenant-assistant-form"
+
+  defp features(overrides),
+    do:
+      Licensing.put_test_override(
+        :features,
+        Map.merge(Map.new(Licensing.configured_features()), overrides)
+      )
+
+  setup %{conn: conn} do
+    features(%{multi_user: true, multi_tenant: true, assistant: true})
+    tenant = create_tenant()
+    # Setting the current tenant makes the user its tenant admin.
+    owner = create_user(%{current_tenant_id: tenant.id})
+    {:ok, conn: conn, owner: owner, tenant: tenant}
+  end
+
+  defp open(conn, user, tenant, tab \\ "settings") do
+    {:ok, view, _html} =
+      live(log_in_user(conn, user), ~p"/tenants/#{tenant.id}?tenants_tab=#{tab}")
+
+    view
+  end
+
+  defp edit(view) do
+    view |> element("#tenant-assistant-edit") |> render_click()
+    view
+  end
+
+  test "a tenant admin chooses who may use it and adds a key that is never shown", %{
+    conn: conn,
+    owner: owner,
+    tenant: tenant
+  } do
+    view = open(conn, owner, tenant)
+    assert has_element?(view, "#tenant-settings-assistant")
+    assert has_element?(view, "a[data-help-topic=settings_assistant]")
+    assert has_element?(view, "#tenant-assistant-installation-none")
+    assert has_element?(view, "#tenant-assistant-backend-anthropic_api-status", "Switched off")
+
+    edit(view)
+
+    view
+    |> form(@form, %{"tenant_assistant" => %{"users" => "chosen"}})
+    |> render_change()
+
+    assert has_element?(view, "#tenant-assistant-chosen-note")
+    assert has_element?(view, "#tenant-assistant-members-link")
+
+    view
+    |> form(@form, %{
+      "tenant_assistant" => %{
+        "enabled" => "true",
+        "users" => "chosen",
+        "anthropic_api_enabled" => "true",
+        "anthropic_api_key" => "sk-test-123",
+        "anthropic_api_models" => "a, b, a"
+      }
+    })
+    |> render_submit()
+
+    config = TenantConfig.get(tenant.id)
+    assert config.users == :chosen
+    assert config.backends["anthropic_api"]["models"] == ["a", "b"]
+    assert TenantConfig.api_key(tenant.id, "anthropic_api") == "sk-test-123"
+
+    refute has_element?(view, @form)
+    assert has_element?(view, "#tenant-assistant-backend-anthropic_api-status", "Ready")
+    assert has_element?(view, "#tenant-assistant-anthropic_api-key-stored")
+    refute render(view) =~ "sk-test-123"
+  end
+
+  test "a refused model-server address keeps the form open and the key", %{
+    conn: conn,
+    owner: owner,
+    tenant: tenant
+  } do
+    {:ok, _} = TenantConfig.put(tenant.id, %{anthropic_api_key: "sk-kept"}, owner)
+    view = open(conn, owner, tenant) |> edit()
+
+    view
+    |> form(@form, %{
+      "tenant_assistant" => %{
+        "openai_api_enabled" => "true",
+        "openai_api_base_url" => "http://169.254.169.254/v1",
+        "openai_api_model" => "m"
+      }
+    })
+    |> render_submit()
+
+    assert has_element?(view, "#tenant-assistant-openai_api-base-url-wrap", "never allowed")
+    assert TenantConfig.api_key(tenant.id, "anthropic_api") == "sk-kept"
+
+    view
+    |> form(@form, %{
+      "tenant_assistant" => %{"openai_api_base_url" => "", "clear_anthropic_api_key" => "true"}
+    })
+    |> render_submit()
+
+    refute TenantConfig.get(tenant.id).anthropic_api_key_set?
+  end
+
+  test "moving a stored key to another address asks for the key again", %{
+    conn: conn,
+    owner: owner,
+    tenant: tenant
+  } do
+    {:ok, _} =
+      TenantConfig.put(
+        tenant.id,
+        %{
+          backends: %{
+            "openai_api" => %{
+              "enabled" => true,
+              "model" => "m",
+              "base_url" => "https://8.8.8.8/v1"
+            }
+          },
+          openai_api_key: "sk-old"
+        },
+        owner
+      )
+
+    view = open(conn, owner, tenant) |> edit()
+
+    view
+    |> form(@form, %{"tenant_assistant" => %{"openai_api_base_url" => "https://8.8.4.4/v1"}})
+    |> render_submit()
+
+    assert has_element?(view, @form)
+    assert has_element?(view, "#tenant-assistant-openai_api-key-error", "enter the key again")
+    assert TenantConfig.get(tenant.id).backends["openai_api"]["base_url"] == "https://8.8.8.8/v1"
+  end
+
+  test "a member who is not a tenant admin may not change the settings", %{tenant: tenant} do
+    viewer = create_user(%{})
+    create_membership(viewer, tenant, "log_viewer")
+
+    assert {:error, %Ash.Error.Forbidden{}} =
+             TenantConfig.put(tenant.id, %{enabled: false}, viewer)
+
+    assert TenantConfig.get(tenant.id).enabled
+  end
+
+  test "the Members tab ticks the chosen members", %{conn: conn, owner: owner, tenant: tenant} do
+    view = open(conn, owner, tenant, "members")
+    refute has_element?(view, "[id^=member-assistant-allowed-]")
+
+    {:ok, _} = TenantConfig.put(tenant.id, %{users: :chosen}, owner)
+    other = create_user(%{})
+    membership = create_membership(other, tenant, "log_viewer")
+
+    view = open(conn, owner, tenant, "members")
+    toggle = "#member-assistant-allowed-#{membership.id}"
+    assert has_element?(view, "#{toggle}:not([checked])")
+
+    view |> element(toggle) |> render_click()
+
+    assert has_element?(view, "#{toggle}[checked]")
+    assert Ash.get!(UserTenantMembership, membership.id, authorize?: false).assistant_allowed
+  end
+end

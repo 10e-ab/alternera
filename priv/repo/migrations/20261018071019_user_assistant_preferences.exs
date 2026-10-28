@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.Repo.Migrations.UserAssistantPreferences do
+defmodule AlterneraProxy.Repo.Migrations.UserAssistantPreferences do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.Repo.Migrations.SystemMetricsReductions do
+defmodule AlterneraProxy.Repo.Migrations.SystemMetricsReductions do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

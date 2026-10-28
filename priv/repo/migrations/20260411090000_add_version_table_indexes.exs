@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.Repo.Migrations.AddVersionTableIndexes do
+defmodule AlterneraProxy.Repo.Migrations.AddVersionTableIndexes do
   @moduledoc """
   Adds composite indexes on version tables for efficient lookups by source ID
   ordered by insertion time.

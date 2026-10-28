@@ -1,10 +1,10 @@
 Code.require_file("system_test/support/system_test_bootstrap.ex")
 Code.require_file("system_test/support/streaming_raw_upstream_helper.ex")
-ReactiveProxy.SystemTest.Bootstrap.start()
+AlterneraProxy.SystemTest.Bootstrap.start()
 
 ExUnit.start(autorun: false)
 
-defmodule ReactiveProxy.SystemTest.StreamingHttpsKeepAliveTest do
+defmodule AlterneraProxy.SystemTest.StreamingHttpsKeepAliveTest do
   @moduledoc """
   T050 / FR-010 over HTTPS: a client opens an HTTPS-via-CONNECT-MITM tunnel
   and sends multiple HTTP/1.1 requests inside it. Per the 1:1 invariant,
@@ -20,8 +20,8 @@ defmodule ReactiveProxy.SystemTest.StreamingHttpsKeepAliveTest do
   @moduletag :system_test
   @moduletag :streaming
 
-  alias ReactiveProxy.SystemTest.StreamingRawUpstreamHelper, as: BF
-  alias ReactiveProxy.SystemTest.SystemTestHelper
+  alias AlterneraProxy.SystemTest.StreamingRawUpstreamHelper, as: BF
+  alias AlterneraProxy.SystemTest.SystemTestHelper
 
   setup_all do
     {proxy_running, _phoenix_running} = SystemTestHelper.verify_services_running()

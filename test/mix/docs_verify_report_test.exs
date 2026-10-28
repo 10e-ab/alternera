@@ -3,8 +3,8 @@ defmodule Mix.Tasks.Docs.VerifyReportTest do
 
   import ExUnit.CaptureIO
 
+  alias AlterneraProxyWeb.UserDocs
   alias Mix.Tasks.Docs.VerifyReport
-  alias ReactiveProxyWeb.UserDocs
 
   test "--help prints usage" do
     assert capture_io(fn -> VerifyReport.run(["--help"]) end) =~ "mix docs.verify_report"

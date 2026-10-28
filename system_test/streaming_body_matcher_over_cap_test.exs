@@ -1,11 +1,11 @@
 Code.require_file("system_test/support/system_test_bootstrap.ex")
 Code.require_file("system_test/support/streaming_raw_upstream_helper.ex")
 Code.require_file("system_test/support/remote_telemetry.ex")
-ReactiveProxy.SystemTest.Bootstrap.start()
+AlterneraProxy.SystemTest.Bootstrap.start()
 
 ExUnit.start(autorun: false)
 
-defmodule ReactiveProxy.SystemTest.StreamingBodyMatcherOverCapTest do
+defmodule AlterneraProxy.SystemTest.StreamingBodyMatcherOverCapTest do
   @moduledoc """
   T022 — Acceptance Scenario 8b (spec § 023-streaming-proxy).
 
@@ -25,11 +25,11 @@ defmodule ReactiveProxy.SystemTest.StreamingBodyMatcherOverCapTest do
   @moduletag :system_test
   @moduletag :streaming
 
-  alias ReactiveProxy.Proxy.HttpExchange
-  alias ReactiveProxy.SystemTest.RemoteTelemetry
-  alias ReactiveProxy.SystemTest.StreamingRawUpstreamHelper, as: BF
-  alias ReactiveProxy.SystemTest.SystemTestHelper
-  alias ReactiveProxy.SystemTest.TrafficBound
+  alias AlterneraProxy.Proxy.HttpExchange
+  alias AlterneraProxy.SystemTest.RemoteTelemetry
+  alias AlterneraProxy.SystemTest.StreamingRawUpstreamHelper, as: BF
+  alias AlterneraProxy.SystemTest.SystemTestHelper
+  alias AlterneraProxy.SystemTest.TrafficBound
 
   @tenant_id BF.system_test_tenant_id()
   # 5 MB JSON: a single key whose value is a large filler string. JSON-valid
@@ -98,8 +98,8 @@ defmodule ReactiveProxy.SystemTest.StreamingBodyMatcherOverCapTest do
     RemoteTelemetry.attach(
       handler_id,
       [
-        [:reactive_proxy, :streaming, :body_inspection, :skipped],
-        [:reactive_proxy, :streaming, :body_inspection, :buffered]
+        [:alternera_proxy, :streaming, :body_inspection, :skipped],
+        [:alternera_proxy, :streaming, :body_inspection, :buffered]
       ]
     )
 
@@ -156,12 +156,12 @@ defmodule ReactiveProxy.SystemTest.StreamingBodyMatcherOverCapTest do
 
     skipped =
       Enum.filter(events, fn
-        {[:reactive_proxy, :streaming, :body_inspection, :skipped], _, _} -> true
+        {[:alternera_proxy, :streaming, :body_inspection, :skipped], _, _} -> true
         _ -> false
       end)
 
     assert skipped != [],
-           "Expected at least one [:reactive_proxy, :streaming, :body_inspection, :skipped] " <>
+           "Expected at least one [:alternera_proxy, :streaming, :body_inspection, :skipped] " <>
              "event for this exchange, got events: #{inspect(events)}"
 
     {_event, _measurements, metadata} = hd(skipped)
@@ -251,7 +251,7 @@ defmodule ReactiveProxy.SystemTest.StreamingBodyMatcherOverCapTest do
 
     inspection =
       Enum.filter(events, fn
-        {[:reactive_proxy, :streaming, :body_inspection, _], _, _} -> true
+        {[:alternera_proxy, :streaming, :body_inspection, _], _, _} -> true
         _ -> false
       end)
 

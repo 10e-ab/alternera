@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.ContextPipelines do
+defmodule AlterneraProxy.ContextPipelines do
   @moduledoc """
   The pipelines the context door tests share (`PipelineContextH1Test`,
   `PipelineContextH2Test`, spec 063): `outer` (5, a Continue) reads

@@ -1,4 +1,4 @@
-defmodule ReactiveProxyWeb.ConnCase do
+defmodule AlterneraProxyWeb.ConnCase do
   @moduledoc """
   This module defines the test case to be used by
   tests that require setting up a connection.
@@ -11,36 +11,36 @@ defmodule ReactiveProxyWeb.ConnCase do
   we enable the SQL sandbox, so changes done to the database
   are reverted at the end of every test. If you are using
   PostgreSQL, you can even run database tests asynchronously
-  by setting `use ReactiveProxyWeb.ConnCase, async: true`, although
+  by setting `use AlterneraProxyWeb.ConnCase, async: true`, although
   this option is not recommended for other databases.
   """
 
   use ExUnit.CaseTemplate
 
-  alias ReactiveProxy.Proxy.Authenticator
+  alias AlterneraProxy.Proxy.Authenticator
 
-  alias ReactiveProxy.Pipelines
-  alias ReactiveProxy.RateLimiting.RateLimitManager
-  alias ReactiveProxy.SettingsCache
-  alias ReactiveProxy.StreamBuffer
+  alias AlterneraProxy.Pipelines
+  alias AlterneraProxy.RateLimiting.RateLimitManager
+  alias AlterneraProxy.SettingsCache
+  alias AlterneraProxy.StreamBuffer
 
   using do
     quote do
       # The default endpoint for testing
-      @endpoint ReactiveProxyWeb.Endpoint
+      @endpoint AlterneraProxyWeb.Endpoint
 
-      use ReactiveProxyWeb, :verified_routes
+      use AlterneraProxyWeb, :verified_routes
 
       # Import conveniences for testing with connections
       import Plug.Conn
       import Phoenix.ConnTest
-      import ReactiveProxyWeb.ConnCase
-      import ReactiveProxy.Factory
+      import AlterneraProxyWeb.ConnCase
+      import AlterneraProxy.Factory
     end
   end
 
   setup tags do
-    ReactiveProxy.DataCase.setup_sandbox(tags)
+    AlterneraProxy.DataCase.setup_sandbox(tags)
 
     # For async tests, start isolated instances of singletons
     if tags[:async] do

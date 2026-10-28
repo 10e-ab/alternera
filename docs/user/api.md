@@ -114,7 +114,7 @@ by an administrator or from the console) gets `403` with
 `{"error":"Password change required"}` on `/api`, `/mcp` and the export
 and import routes until the owner signs in and changes it.
 Session cookies do not work on `/api`, and authenticated keys are cached
-for a minute (`REACTIVE_PROXY_API_KEY_CACHE_TTL_MS`), though revoking or
+for a minute (`ALTERNERA_PROXY_API_KEY_CACHE_TTL_MS`), though revoking or
 deleting a key takes effect at once.
 
 ## JSON:API

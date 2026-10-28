@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.Repo.Migrations.AddSearchPerformanceIndexes do
+defmodule AlterneraProxy.Repo.Migrations.AddSearchPerformanceIndexes do
   use Ecto.Migration
 
   def change do

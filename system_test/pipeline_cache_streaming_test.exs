@@ -1,11 +1,11 @@
 # Bootstrap system test environment
 Code.require_file("system_test/support/system_test_bootstrap.ex")
-ReactiveProxy.SystemTest.Bootstrap.start()
+AlterneraProxy.SystemTest.Bootstrap.start()
 Code.require_file("system_test/support/pipeline_matrix.ex")
 
 ExUnit.start(autorun: false)
 
-defmodule ReactiveProxy.SystemTest.PipelineCacheStreamingTest do
+defmodule AlterneraProxy.SystemTest.PipelineCacheStreamingTest do
   @moduledoc """
   The response cache with streamed bodies through the live proxy (spec 062
   S4, T067, quickstart §5), in every door × evaluation mode × HTTP/1.1,
@@ -34,16 +34,16 @@ defmodule ReactiveProxy.SystemTest.PipelineCacheStreamingTest do
   Run with: ./system_test/run_system_test.sh system_test/pipeline_cache_streaming_test.exs
   """
 
-  alias ReactiveProxy.SystemTest.BodyGen
-  alias ReactiveProxy.SystemTest.PipelineClient
-  alias ReactiveProxy.SystemTest.PipelineMatrix
-  alias ReactiveProxy.SystemTest.PipelineUpstream
+  alias AlterneraProxy.SystemTest.BodyGen
+  alias AlterneraProxy.SystemTest.PipelineClient
+  alias AlterneraProxy.SystemTest.PipelineMatrix
+  alias AlterneraProxy.SystemTest.PipelineUpstream
 
   use ExUnit.Case,
     async: false,
     parameterize: PipelineMatrix.rows(protocols: [:http1, :h2c, :http2])
 
-  alias ReactiveProxy.SystemTest.PipelineScenarioHelper, as: H
+  alias AlterneraProxy.SystemTest.PipelineScenarioHelper, as: H
 
   @moduletag :system_test
 

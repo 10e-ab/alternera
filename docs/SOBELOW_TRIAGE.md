@@ -86,7 +86,7 @@ rather than reading through. Moving the storage root therefore means moving the
 files with it. The fail-safe direction is deliberate, but it is a behaviour
 change from "read whatever path the row holds". The same coupling is why a test
 that swaps `:storage_paths` globally cannot be `async: true` (see
-`test/reactive_proxy/proxy/body_tee_test.exs`).
+`test/alternera_proxy/proxy/body_tee_test.exs`).
 
 ### 2. MCP `save_to_file` → arbitrary file write
 
@@ -179,13 +179,13 @@ Worth knowing, not a vulnerability: `rules_compiler.ex` (now
 `pipelines/compiler.ex`) and `tests_compiler.ex` mint a module atom per
 `(tenant, version)`. That grows with every pipeline/test recompile for the life
 of the node and is never reclaimed. Purging superseded
-`ReactiveProxy.CompiledPipelines.Tenant*_v*` modules after activation would
+`AlterneraProxy.CompiledPipelines.Tenant*_v*` modules after activation would
 bound it.
 
 ### RCE.CodeModule — 1 finding
 
 `release.ex:42` evaluates `priv/repo/seeds.exs` from the release's own `priv`
-dir, invoked by an operator via `bin/reactive_proxy eval`. The path is fixed and
+dir, invoked by an operator via `bin/alternera_proxy eval`. The path is fixed and
 the file is baked into the image; anyone who can rewrite it already has code
 execution.
 
@@ -359,7 +359,7 @@ printed beside the new ones; 29 were new. All were false positives.
   `:"#{side}_…"` field names; every caller passes the literal `:request`
   or `:response` (`for side <- [:request, :response]`, the component's
   `values: [:request, :response]` attr). `AssistantHook.page/1` makes an
-  atom from a `ReactiveProxyWeb.*` LiveView module name, a finite set.
+  atom from a `AlterneraProxyWeb.*` LiveView module name, a finite set.
 - **Request step bodies (5)** — `ContentCoding` writes the decoded body to
   `"<path>.decoded-<unique integer>"` beside a `{:file, path, size}` handle
   and removes it on failure; `Request.read_prefix/2` reads such a handle's

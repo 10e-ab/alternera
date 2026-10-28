@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.Integration.ReverseProxyH1Test do
+defmodule AlterneraProxy.Integration.ReverseProxyH1Test do
   @moduledoc """
   T008 — Plain-HTTP reverse ingress, per
   `specs/026-reverse-proxy-support/contracts/ingress_behavior.md`.
@@ -13,15 +13,15 @@ defmodule ReactiveProxy.Integration.ReverseProxyH1Test do
   lines and header casing can be asserted byte-for-byte.
   """
 
-  use ReactiveProxy.DataCase, async: false
+  use AlterneraProxy.DataCase, async: false
 
-  import ReactiveProxy.PipelineFactory, only: [insert_pipeline: 1]
-  import ReactiveProxy.ReverseProxyTestHelpers
-  import ReactiveProxy.SecureIngressTestHelpers, only: [without_ssrf_allowlist: 1]
-  import ReactiveProxy.TestHelpers, only: [assert_eventually: 1]
+  import AlterneraProxy.PipelineFactory, only: [insert_pipeline: 1]
+  import AlterneraProxy.ReverseProxyTestHelpers
+  import AlterneraProxy.SecureIngressTestHelpers, only: [without_ssrf_allowlist: 1]
+  import AlterneraProxy.TestHelpers, only: [assert_eventually: 1]
 
-  alias ReactiveProxy.Pipelines
-  alias ReactiveProxy.Proxy.ConnectionTracker
+  alias AlterneraProxy.Pipelines
+  alias AlterneraProxy.Proxy.ConnectionTracker
 
   @moduletag :integration
   @moduletag :reverse_proxy

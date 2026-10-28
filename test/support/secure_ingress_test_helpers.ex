@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.SecureIngressTestHelpers do
+defmodule AlterneraProxy.SecureIngressTestHelpers do
   @moduledoc """
   Shared harness for feature 029 (secure forward-proxy ingress) integration
   tests.
@@ -15,12 +15,12 @@ defmodule ReactiveProxy.SecureIngressTestHelpers do
 
   import ExUnit.Assertions, only: [flunk: 1]
 
-  alias ReactiveProxy.Proxy.AuthRateLimiter
-  alias ReactiveProxy.Proxy.HttpProxyServer
-  alias ReactiveProxy.SettingsCache
-  alias ReactiveProxy.SSL.ProxyClientCertificate
-  alias ReactiveProxy.SSL.ProxyClientCertStore
-  alias ReactiveProxy.Test.MtlsFixtures
+  alias AlterneraProxy.Proxy.AuthRateLimiter
+  alias AlterneraProxy.Proxy.HttpProxyServer
+  alias AlterneraProxy.SettingsCache
+  alias AlterneraProxy.SSL.ProxyClientCertificate
+  alias AlterneraProxy.SSL.ProxyClientCertStore
+  alias AlterneraProxy.Test.MtlsFixtures
 
   @doc """
   Start the forward-proxy listener on an ephemeral port. Returns
@@ -79,27 +79,27 @@ defmodule ReactiveProxy.SecureIngressTestHelpers do
   duration. The previous value is restored even if `fun` raises.
   """
   def without_ssrf_allowlist(fun) when is_function(fun, 0) do
-    previous = Application.get_env(:reactive_proxy, :ssrf_connect_allowlist, [])
-    Application.put_env(:reactive_proxy, :ssrf_connect_allowlist, [])
+    previous = Application.get_env(:alternera_proxy, :ssrf_connect_allowlist, [])
+    Application.put_env(:alternera_proxy, :ssrf_connect_allowlist, [])
 
     try do
       fun.()
     after
-      Application.put_env(:reactive_proxy, :ssrf_connect_allowlist, previous)
+      Application.put_env(:alternera_proxy, :ssrf_connect_allowlist, previous)
     end
   end
 
   @doc """
-  Merge overrides into `config :reactive_proxy, :secure_ingress` for the
+  Merge overrides into `config :alternera_proxy, :secure_ingress` for the
   duration of the test (restored on exit). Keys: `:plaintext`, `:certfile`,
   `:keyfile`.
   """
   def put_secure_ingress_config(overrides) when is_list(overrides) do
-    original = Application.get_env(:reactive_proxy, :secure_ingress, [])
-    Application.put_env(:reactive_proxy, :secure_ingress, Keyword.merge(original, overrides))
+    original = Application.get_env(:alternera_proxy, :secure_ingress, [])
+    Application.put_env(:alternera_proxy, :secure_ingress, Keyword.merge(original, overrides))
 
     ExUnit.Callbacks.on_exit(fn ->
-      Application.put_env(:reactive_proxy, :secure_ingress, original)
+      Application.put_env(:alternera_proxy, :secure_ingress, original)
     end)
 
     :ok
@@ -118,7 +118,7 @@ defmodule ReactiveProxy.SecureIngressTestHelpers do
   only on a clean filesystem.
   """
   def isolate_generated_endpoint_cert! do
-    original = Application.get_env(:reactive_proxy, :storage_paths, [])
+    original = Application.get_env(:alternera_proxy, :storage_paths, [])
 
     dir =
       Path.join(
@@ -129,13 +129,13 @@ defmodule ReactiveProxy.SecureIngressTestHelpers do
     File.mkdir_p!(dir)
 
     Application.put_env(
-      :reactive_proxy,
+      :alternera_proxy,
       :storage_paths,
       Keyword.put(original, :ca_cert_file, Path.join(dir, "ca-cert.pem"))
     )
 
     ExUnit.Callbacks.on_exit(fn ->
-      Application.put_env(:reactive_proxy, :storage_paths, original)
+      Application.put_env(:alternera_proxy, :storage_paths, original)
       File.rm_rf(dir)
     end)
 
@@ -196,7 +196,7 @@ defmodule ReactiveProxy.SecureIngressTestHelpers do
   processes are spawned outside the test's `$callers` chain), hence this.
   """
   def put_boot_feature(feature, enabled?) when is_boolean(enabled?) do
-    key = {ReactiveProxy.Licensing, :boot_features}
+    key = {AlterneraProxy.Licensing, :boot_features}
     original = :persistent_term.get(key, nil)
 
     snapshot =

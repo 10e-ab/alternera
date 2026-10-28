@@ -5,7 +5,7 @@
 Code.require_file(Path.join(__DIR__, "test_request_headers.ex"))
 Code.require_file(Path.join(__DIR__, "test_identity.ex"))
 
-defmodule ReactiveProxy.SystemTest.ProtocolRequestHelper do
+defmodule AlterneraProxy.SystemTest.ProtocolRequestHelper do
   @moduledoc """
   Protocol-agnostic request helper for system tests.
 
@@ -36,8 +36,8 @@ defmodule ReactiveProxy.SystemTest.ProtocolRequestHelper do
     - `:h2c` - HTTP/2 over cleartext (prior knowledge mode)
   """
 
-  alias ReactiveProxy.SystemTest.RequestHeaders
-  alias ReactiveProxy.SystemTest.TestIdentity
+  alias AlterneraProxy.SystemTest.RequestHeaders
+  alias AlterneraProxy.SystemTest.TestIdentity
 
   # Bodies larger than this are sent via streaming to handle HTTP/2 flow control
   @large_body_streaming_threshold 50_000

@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.Repo.Migrations.RenameRetentionWeeksToHttpExchangesRetentionWeeks do
+defmodule AlterneraProxy.Repo.Migrations.RenameRetentionWeeksToHttpExchangesRetentionWeeks do
   use Ecto.Migration
 
   def change do

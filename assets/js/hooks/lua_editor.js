@@ -41,13 +41,13 @@
 let loader = null;
 
 function loadEditor(src) {
-  if (window.ReactiveProxyLuaEditor) return Promise.resolve(window.ReactiveProxyLuaEditor);
+  if (window.AlterneraProxyLuaEditor) return Promise.resolve(window.AlterneraProxyLuaEditor);
   if (loader) return loader;
 
   loader = new Promise((resolve, reject) => {
     const script = document.createElement("script");
     script.src = src;
-    script.onload = () => resolve(window.ReactiveProxyLuaEditor);
+    script.onload = () => resolve(window.AlterneraProxyLuaEditor);
     script.onerror = () => {
       loader = null;
       reject(new Error(`failed to load ${src}`));

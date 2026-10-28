@@ -1,0 +1,230 @@
+defmodule AlterneraProxyWeb.PipelinesLive.CallEditorInputsTest do
+  @moduledoc """
+  The Call step editor's inputs (spec 056 S4,
+  `contracts/call-inputs-return.md` case 11, FR-067): once a callee is
+  chosen, the editor lists the inputs the callee reads (its `input`
+  locations, `${input.<name>}` templates, `input` conditions and Lua
+  `input` reads), one field each, `<card>-input-<name>`; a value typed
+  there is stored in `inputs`, and a change keeps every other setting.
+  """
+
+  use AlterneraProxyWeb.ConnCase, async: true
+  import Phoenix.LiveViewTest
+  import AlterneraProxy.TestHelpers
+
+  alias AlterneraProxy.ListFixtures
+  alias AlterneraProxy.Pipelines.Flow
+  alias AlterneraProxy.Pipelines.Pipeline
+
+  @card "pipeline-step-before-0"
+
+  setup %{conn: conn} do
+    tenant = create_tenant(%{name: "Call Inputs #{System.unique_integer([:positive])}"})
+
+    user =
+      create_user(%{
+        email: "call_inputs_#{System.unique_integer([:positive])}@example.com",
+        password: "Password123!",
+        password_confirmation: "Password123!",
+        current_tenant_id: tenant.id
+      })
+
+    {:ok, conn: log_in_user(conn, user), tenant: tenant}
+  end
+
+  defp create_pipeline(tenant, name, sections) do
+    Pipeline
+    |> Ash.Changeset.for_create(
+      :create,
+      Map.merge(
+        %{
+          tenant_id: tenant.id,
+          name: "#{name} #{System.unique_integer([:positive])}",
+          host_pattern: "#{String.downcase(name)}.example.com",
+          priority: 50,
+          before: [],
+          implementation: [%{"id" => "next", "plugin" => "continue"}],
+          after: []
+        },
+        sections
+      ),
+      authorize?: false,
+      tenant: tenant.id
+    )
+    |> Ash.create!(tenant: tenant.id)
+  end
+
+  defp stored(pipeline, tenant),
+    do: Ash.get!(Pipeline, pipeline.id, authorize?: false, tenant: tenant.id)
+
+  defp request_steps(pipeline, tenant),
+    do: stored(pipeline, tenant) |> Flow.split() |> Map.fetch!(:request)
+
+  defp add_step(view, plugin) do
+    view
+    |> element("#pipeline-add-step-before")
+    |> render_change(%{"_target" => ["add_step", "before"], "add_step" => %{"before" => plugin}})
+  end
+
+  defp type_into(view, name, value) do
+    view
+    |> element("##{name}")
+    |> render_change(%{"_target" => [name], name => value})
+  end
+
+  defp save(view, pipeline) do
+    view
+    |> form("#pipeline-editor-form", %{
+      "pipeline" => %{
+        "name" => pipeline.name,
+        "host_pattern" => pipeline.host_pattern,
+        "priority" => "50"
+      }
+    })
+    |> render_submit()
+  end
+
+  # A callee that reads `item_number` in a template and
+  # `skip_package_parts` in a condition.
+  defp callee(tenant) do
+    stamp = %{
+      "id" => "stamp",
+      "plugin" => "rewrite",
+      "settings" => %{
+        "rewrites" => [%{"type" => "headers", "set" => %{"X-Item" => "${input.item_number}"}}]
+      }
+    }
+
+    choice = %{
+      "id" => "skip-packages",
+      "type" => "choice",
+      "branches" => [
+        %{
+          "when" => [
+            %{
+              "type" => "input",
+              "name" => "skip_package_parts",
+              "operator" => "equals",
+              "value" => "true"
+            }
+          ],
+          "steps" => [stamp]
+        }
+      ],
+      "otherwise" => []
+    }
+
+    create_pipeline(tenant, "Part", %{before: [choice]})
+  end
+
+  test "picking the callee lists the inputs it reads", %{conn: conn, tenant: tenant} do
+    part = callee(tenant)
+    main = create_pipeline(tenant, "Main", %{})
+
+    {:ok, view, _html} = live(conn, "/pipelines/#{main.id}/edit")
+    add_step(view, "call")
+    refute has_element?(view, "##{@card}-input-item_number")
+
+    view |> element("##{@card}-pipeline") |> render_change(%{"#{@card}-pipeline" => part.id})
+
+    assert has_element?(view, "label[for='#{@card}-input-item_number']", "item_number")
+
+    # Edit stacks the callee's editor over this one; its Close comes back.
+    assert has_element?(
+             view,
+             "##{@card}-pipeline-edit[href='/pipelines/#{part.id}/edit'][data-return-to-current]"
+           )
+
+    # The editor is on the modal stack under its pipeline.
+    assert has_element?(
+             view,
+             "#pipeline-editor-modal-stack[data-stack-key='pipeline:#{main.id}']" <>
+               "[data-stack-title$='#{main.name}']"
+           )
+
+    assert has_element?(
+             view,
+             "label[for='#{@card}-input-skip_package_parts']",
+             "skip_package_parts"
+           )
+  end
+
+  test "Edit opens the callee on the exchange this editor previews", %{
+    conn: conn,
+    tenant: tenant
+  } do
+    part = callee(tenant)
+    main = create_pipeline(tenant, "Main", %{})
+    exchange = ListFixtures.create_http_exchange(tenant, %{url: "https://main.example.com/a"})
+
+    {:ok, view, _html} = live(conn, "/pipelines/#{main.id}/edit?exchange=#{exchange.id}")
+    add_step(view, "call")
+    view |> element("##{@card}-pipeline") |> render_change(%{"#{@card}-pipeline" => part.id})
+
+    assert has_element?(
+             view,
+             "##{@card}-pipeline-edit" <>
+               "[href='/pipelines/#{part.id}/edit?exchange=#{exchange.id}']" <>
+               "[data-workbench-open='pipeline:#{part.id}?exchange=#{exchange.id}']"
+           )
+  end
+
+  test "the values typed are stored as inputs, beside the pipeline id", %{
+    conn: conn,
+    tenant: tenant
+  } do
+    part = callee(tenant)
+    main = create_pipeline(tenant, "Main", %{})
+
+    {:ok, view, _html} = live(conn, "/pipelines/#{main.id}/edit")
+    add_step(view, "call")
+    view |> element("##{@card}-pipeline") |> render_change(%{"#{@card}-pipeline" => part.id})
+
+    type_into(view, "#{@card}-input-item_number", "${path}")
+    type_into(view, "#{@card}-input-skip_package_parts", "true")
+    save(view, main)
+
+    assert [%{"plugin" => "call", "settings" => settings}] = request_steps(main, tenant)
+    assert settings["pipeline_id"] == part.id
+
+    assert Enum.sort_by(settings["inputs"], & &1["name"]) == [
+             %{"name" => "item_number", "value" => "${path}"},
+             %{"name" => "skip_package_parts", "value" => "true"}
+           ]
+  end
+
+  test "a change keeps the settings it does not touch", %{conn: conn, tenant: tenant} do
+    part = callee(tenant)
+
+    main =
+      create_pipeline(tenant, "Main", %{
+        before: [
+          %{
+            "id" => "get",
+            "plugin" => "call",
+            "settings" => %{
+              "pipeline_id" => part.id,
+              "inputs" => [%{"name" => "item_number", "value" => "AB-12"}],
+              "targets" => [%{"output" => "body", "to" => %{"in" => "vars", "name" => "part"}}]
+            }
+          }
+        ]
+      })
+
+    {:ok, view, _html} = live(conn, "/pipelines/#{main.id}/edit")
+    assert has_element?(view, "##{@card}-input-item_number[value='AB-12']")
+
+    type_into(view, "#{@card}-input-skip_package_parts", "true")
+    save(view, main)
+
+    assert [%{"settings" => settings}] = request_steps(main, tenant)
+    assert settings["pipeline_id"] == part.id
+
+    assert settings["targets"] == [
+             %{"output" => "body", "to" => %{"in" => "vars", "name" => "part"}}
+           ]
+
+    assert %{"name" => "item_number", "value" => "AB-12"} in settings["inputs"]
+    assert %{"name" => "skip_package_parts", "value" => "true"} in settings["inputs"]
+  end
+end

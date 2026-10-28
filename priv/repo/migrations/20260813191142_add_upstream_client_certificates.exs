@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.Repo.Migrations.AddUpstreamClientCertificates do
+defmodule AlterneraProxy.Repo.Migrations.AddUpstreamClientCertificates do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

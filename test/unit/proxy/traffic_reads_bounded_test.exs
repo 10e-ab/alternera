@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.Proxy.TrafficReadsBoundedTest do
+defmodule AlterneraProxy.Proxy.TrafficReadsBoundedTest do
   @moduledoc """
   Every read action on a guarded traffic table must be usable.
 
@@ -16,18 +16,18 @@ defmodule ReactiveProxy.Proxy.TrafficReadsBoundedTest do
   it returns.
   """
 
-  use ReactiveProxy.DataCase, async: true
+  use AlterneraProxy.DataCase, async: true
 
-  alias ReactiveProxy.Proxy.Errors.TimeRangeRequired
+  alias AlterneraProxy.Proxy.Errors.TimeRangeRequired
 
-  @guard ReactiveProxy.Proxy.Preparations.RequireTimeRange
+  @guard AlterneraProxy.Proxy.Preparations.RequireTimeRange
 
   # ProxyUser is guarded through calculations rather than its own reads, and
   # its actions are not traffic reads.
-  @skip_resources [ReactiveProxy.Accounts.ProxyUser]
+  @skip_resources [AlterneraProxy.Accounts.ProxyUser]
 
   defp guarded_resources do
-    for domain <- Application.fetch_env!(:reactive_proxy, :ash_domains),
+    for domain <- Application.fetch_env!(:alternera_proxy, :ash_domains),
         resource <- Ash.Domain.Info.resources(domain),
         resource not in @skip_resources,
         Enum.any?(Ash.Resource.Info.preparations(resource), &guard?/1),
@@ -85,7 +85,7 @@ defmodule ReactiveProxy.Proxy.TrafficReadsBoundedTest do
              #{Enum.join(refused, "\n  ")}
 
            Give the action a bound. `prepare
-           ReactiveProxy.Proxy.Preparations.DefaultTrafficWindow` supplies the
+           AlterneraProxy.Proxy.Preparations.DefaultTrafficWindow` supplies the
            tenant's default window when the caller named none; pass
            `anchor_argument:` when the rows are written because of another row
            whose id is an argument. A read that genuinely must cross every

@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.Repo.Migrations.RenameProtocolPreferenceFields do
+defmodule AlterneraProxy.Repo.Migrations.RenameProtocolPreferenceFields do
   use Ecto.Migration
 
   def change do

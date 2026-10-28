@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.Repo.Migrations.RenameH2specSuiteToH2specReverse do
+defmodule AlterneraProxy.Repo.Migrations.RenameH2specSuiteToH2specReverse do
   use Ecto.Migration
 
   # The reverse h2spec conformance suite was registered as the bare `h2spec`

@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.Repo.Migrations.AddLabelsToRoutingRules do
+defmodule AlterneraProxy.Repo.Migrations.AddLabelsToRoutingRules do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

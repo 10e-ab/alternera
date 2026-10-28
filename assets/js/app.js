@@ -20,7 +20,7 @@ import "phoenix_html";
 // Establish Phoenix Socket and LiveView configuration.
 import { Socket } from "phoenix";
 import { LiveSocket } from "phoenix_live_view";
-import { hooks as colocatedHooks } from "phoenix-colocated/reactive_proxy";
+import { hooks as colocatedHooks } from "phoenix-colocated/alternera_proxy";
 import TimelineChart from "./hooks/timeline_chart";
 import FitPeriodLabel from "./hooks/fit_period_label";
 import SuggestInput from "./hooks/suggest_input";
@@ -90,8 +90,8 @@ window.addEventListener("error", (event) => {
 // userAgentData is the modern API (Chromium 90+); navigator.platform is the deprecated
 // fallback for Firefox/Safari. Both return "MacIntel" on Apple Silicon, so the broad
 // .includes("MAC") check is intentional.
-window.ReactiveProxy = window.ReactiveProxy || {};
-window.ReactiveProxy.isMac = (navigator.userAgentData?.platform || navigator.platform).toUpperCase().includes("MAC");
+window.AlterneraProxy = window.AlterneraProxy || {};
+window.AlterneraProxy.isMac = (navigator.userAgentData?.platform || navigator.platform).toUpperCase().includes("MAC");
 
 // Register commandPalette as an Alpine component via the alpine:init event,
 // which Alpine fires before starting — immune to loading-order changes.
@@ -1117,7 +1117,7 @@ const RowExpander = {
       if (detailsDiv.style.display === "none" || detailsDiv.style.display === "") {
         detailsDiv.style.display = "block";
         // Only row-expanded, as ServerRowExpander does. Both the expanded and
-        // the hover colours live in .rp-row / .rp-row.row-expanded now, so
+        // the hover colours live in .ap-row / .ap-row.row-expanded now, so
         // adding the old utilities here would put a second, higher-layer copy
         // of them on the row and make the two drift apart.
         row.classList.add("row-expanded");
@@ -1188,7 +1188,7 @@ const NotificationHook = {
     // grows, as live-editing changes do); `persist` keeps it until it is
     // dismissed, by its ✕ or by "notification-dismiss" {id}; `action`
     // {label, selector} adds a button that scrolls to an element of the
-    // page and flashes it (ReactiveProxyWeb.EditingFeedback).
+    // page and flashes it (AlterneraProxyWeb.EditingFeedback).
     this.handleEvent("notification", (payload) => {
       this.showNotification(payload.type, payload.message, payload.persist === true, payload.link, payload.link_text, payload.duration, payload.id, payload.action);
     });
@@ -2230,7 +2230,7 @@ topbar.config({
   },
   shadowColor: "rgba(0, 0, 0, .3)",
 });
-// The "new version" strip's Reload — see ReactiveProxyWeb.StaticVersion.
+// The "new version" strip's Reload — see AlterneraProxyWeb.StaticVersion.
 window.addEventListener("rp:reload", () => window.location.reload());
 window.addEventListener("phx:page-loading-start", (_info) => topbar.show(300));
 window.addEventListener("phx:page-loading-stop", (_info) => topbar.hide());

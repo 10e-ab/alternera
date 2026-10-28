@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.Mcp.PipelineGuideTest do
+defmodule AlterneraProxy.Mcp.PipelineGuideTest do
   @moduledoc """
   The pipeline format a client reads is the description the MCP server
   sends for `create_pipeline` (the tool's, which wins over the action's).
@@ -8,21 +8,21 @@ defmodule ReactiveProxy.Mcp.PipelineGuideTest do
   """
   use ExUnit.Case, async: true
 
-  alias ReactiveProxy.Editing.Document
-  alias ReactiveProxy.Mcp.PipelineGuide
-  alias ReactiveProxy.Pipelines.Runner
-  alias ReactiveProxy.Pipelines.Runner.Error
-  alias ReactiveProxy.Plugins
-  alias ReactiveProxy.Plugins.Location
+  alias AlterneraProxy.Editing.Document
+  alias AlterneraProxy.Mcp.PipelineGuide
+  alias AlterneraProxy.Pipelines.Runner
+  alias AlterneraProxy.Pipelines.Runner.Error
+  alias AlterneraProxy.Plugins
+  alias AlterneraProxy.Plugins.Location
 
   defp sent(name) do
-    tool = ReactiveProxy.Mcp |> AshAi.Info.tools() |> Enum.find(&(&1.name == name))
+    tool = AlterneraProxy.Mcp |> AshAi.Info.tools() |> Enum.find(&(&1.name == name))
     AshAi.Tools.description(tool)
   end
 
   test "get_pipeline_guide returns the whole format; create_pipeline points to it" do
     assert {:ok, guide} =
-             ReactiveProxy.Mcp.PipelinesTools
+             AlterneraProxy.Mcp.PipelinesTools
              |> Ash.ActionInput.for_action(:get_pipeline_guide, %{})
              |> Ash.run_action(authorize?: false)
 

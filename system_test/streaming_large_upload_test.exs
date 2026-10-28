@@ -1,10 +1,10 @@
 Code.require_file("system_test/support/system_test_bootstrap.ex")
 Code.require_file("system_test/support/streaming_raw_upstream_helper.ex")
-ReactiveProxy.SystemTest.Bootstrap.start()
+AlterneraProxy.SystemTest.Bootstrap.start()
 
 ExUnit.start(autorun: false)
 
-defmodule ReactiveProxy.SystemTest.StreamingLargeUploadTest do
+defmodule AlterneraProxy.SystemTest.StreamingLargeUploadTest do
   @moduledoc """
   Acceptance Scenario 8 (spec § 021-implement-a-byte): a client uploads a
   large request body. The proxy streams bytes upstream as they arrive
@@ -20,8 +20,8 @@ defmodule ReactiveProxy.SystemTest.StreamingLargeUploadTest do
   @moduletag :streaming
   @moduletag timeout: 60_000
 
-  alias ReactiveProxy.SystemTest.StreamingRawUpstreamHelper, as: BF
-  alias ReactiveProxy.SystemTest.SystemTestHelper
+  alias AlterneraProxy.SystemTest.StreamingRawUpstreamHelper, as: BF
+  alias AlterneraProxy.SystemTest.SystemTestHelper
 
   setup_all do
     {proxy_running, _phoenix_running} = SystemTestHelper.verify_services_running()

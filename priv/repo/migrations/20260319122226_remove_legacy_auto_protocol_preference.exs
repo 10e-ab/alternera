@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.Repo.Migrations.RemoveLegacyAutoProtocolPreference do
+defmodule AlterneraProxy.Repo.Migrations.RemoveLegacyAutoProtocolPreference do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

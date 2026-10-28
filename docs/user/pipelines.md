@@ -5505,7 +5505,7 @@ version is active, reduced to switching back to interpreted. The rest of
 this section describes what compilation adds.
 
 With compiled pipelines the same pipelines become one Elixir module per
-version, named `ReactiveProxy.CompiledPipelines.Tenant<id>_v<N>` (the
+version, named `AlterneraProxy.CompiledPipelines.Tenant<id>_v<N>` (the
 tenant id without hyphens). Each pipeline is a function clause whose head
 carries what can be proved before any code runs — an exact host, an
 explicit port, a path equality or prefix, a single method, and header or

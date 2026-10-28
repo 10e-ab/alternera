@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.Repo.Migrations.AddObservatoryTestRunFields do
+defmodule AlterneraProxy.Repo.Migrations.AddObservatoryTestRunFields do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

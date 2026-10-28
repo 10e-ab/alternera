@@ -1,0 +1,459 @@
+defmodule AlterneraProxy.Assistant.ToolScope do
+  @moduledoc """
+  Which of the proxy's MCP tools the assistant's conversation key may use
+  (spec 057, D1 and FR-020).
+
+  `AlterneraProxyWeb.Plugs.McpNormalizeInput` calls `narrow/3` for every MCP
+  request after its feature gates. Any other key only loses the assistant's
+  own tools (`own_tools/0`: `assistant_permission` and
+  `propose_form_values`). A conversation key (an `Accounts.ApiKey` with
+  `conversation_id`) gets an allowlist, because the agent's proxy tools run
+  without a permission card:
+
+  * `offered/0` — configuration work at the user's role: pipelines, tests,
+    settings, variables, auth profiles, certificates, reverse sites, drafts,
+    and reading the user guide. Always offered.
+  * `traffic_tools/0` — everything that reads recorded traffic, execution
+    history, connection logs or per-host statistics, or makes a live
+    upstream call and returns its answer. Offered at the tenant's
+    `assistant_data_access` levels `:masked` and `:unmasked`, not at
+    `:config_only`; what they show is decided by `AlterneraProxy.MaskingAccess`.
+  * `needs_card/0` — offered, but the agent asks the user first in the
+    sidebar: every delete, every tenant settings update, the tools that
+    change trust or routing, every pipeline save and test or variable
+    write, and the tools that send a real request from the proxy.
+  * `never_for_assistant/0` — never offered: tools that return a secret or a
+    bundle not checked for secrets, that would widen what the assistant may
+    read, that change who may do what, or that act on the installation
+    rather than the conversation's tenant.
+
+  A tool in none of the lists is not offered to a conversation key at all:
+  a new tool stays with people until someone classifies it, and
+  `test/alternera_proxy/assistant/tool_scope_test.exs` fails until then. A
+  dropped tool is missing from `tools/list` and `tools/call` answers it as
+  an unknown tool.
+  """
+
+  @traffic_tools [
+    :search_http_proxy_logs,
+    # Counts only, but filtered by the same URL, header and body text.
+    :get_http_traffic_timeline,
+    :get_http_exchange_body,
+    :search_websocket_sessions,
+    :search_websocket_messages,
+    :search_inbound_connections,
+    :search_outbound_connections,
+    :search_certificate_errors,
+    # Runs a saved search over recorded traffic.
+    :run_saved_search,
+    # The pipeline store's keys and values hold what pipelines kept of
+    # requests and responses.
+    :get_store_entry,
+    :list_store_keys,
+    :list_pipeline_executions,
+    :search_pipeline_executions,
+    :list_test_executions,
+    :list_scenario_executions,
+    :get_passthrough_stats,
+    :get_pool_stats,
+    :get_partition_stats,
+    :get_test_run_failures,
+    :get_test_run_metrics,
+    :use_recorded_pipeline_call,
+    :create_pipeline_from_exchange,
+    :create_test_from_exchange,
+    # Runs a pipeline against a recorded exchange and returns what it saw.
+    :preview_pipeline,
+    :preview_editing_draft,
+    # A review item's diffs and assertion results: recorded values.
+    :get_review_item,
+    # Calls the real upstream and returns its answer, which may echo a
+    # credential back.
+    :run_pipeline_step,
+    # Sends a scenario's requests and returns what came back.
+    :run_scenario,
+    # Pipeline tests (spec 067): a test's input, stubs and expectations, a
+    # run's failing values and an update's diff are recorded values.
+    :get_pipeline_test,
+    :create_pipeline_test,
+    :update_pipeline_test,
+    :run_pipeline_tests,
+    :run_pipeline_tests_on_draft,
+    :accept_pipeline_test_result,
+    :pipeline_test_ignorable,
+    :ignore_pipeline_test_field,
+    :pipeline_test_updates,
+    :get_pipeline_test_run
+  ]
+
+  @never_for_assistant [
+    :fetch_auth_profile_token,
+    :export_all,
+    :export_settings,
+    :export_pipeline,
+    :export_test,
+    # Return a credential in their answer (update_proxy_user mints a
+    # password when it turns the password method on for a user without one).
+    :create_proxy_user,
+    :regenerate_proxy_user,
+    :update_proxy_user,
+    :generate_proxy_client_cert,
+    # Would widen what the assistant may read: its own tenant's
+    # assistant_data_access and the mask and redaction lists, or a settings
+    # import carrying them (Validations.NotByAssistant refuses those writes
+    # as well, whatever the path).
+    :update_tenant_masking,
+    :import_validate,
+    :import_apply,
+    # Change who may do what: memberships, roles, accounts, tenants. The
+    # agent's tools are pre-approved (no card), so these stay with people.
+    :add_tenant_member,
+    :update_member_role,
+    :remove_tenant_member,
+    :create_user,
+    :update_user_admin_status,
+    :create_tenant,
+    :delete_tenant,
+    # Installation-wide, beyond the conversation's tenant: the user
+    # directory and the tenant list, the Observatory's runs of the proxy's
+    # own system, load and conformance suites.
+    :search_users,
+    :list_tenants,
+    :run_system_tests,
+    :run_load_test,
+    :run_conformance_tests,
+    :run_download_test,
+    # Deletes recorded data at once, past the tenant's own schedule.
+    :trigger_data_cleanup,
+    # The conversation's tenant changes only from the sidebar (the key is
+    # pinned and the server re-mints it).
+    :switch_tenant
+  ]
+
+  # The assistant's own tools: the permission prompt, and the form proposal
+  # (spec 058), which writes nothing and fills a form only on the user's
+  # click. Never offered to any other key.
+  @own_tools [:assistant_permission, :propose_form_values]
+
+  # Configuration work at the user's role, offered at every level.
+  @offered [
+    # Prepares a settings form for the user to check and save (spec 058).
+    :propose_form_values,
+    # Pipelines, drafts and their versions
+    :list_pipelines,
+    :get_pipeline,
+    # Pipeline tests (spec 067) that answer no recorded value.
+    :list_pipeline_tests,
+    :delete_pipeline_test,
+    :pipeline_test_history,
+    :check_pipeline_test_staleness,
+    :update_pipeline_test_answer,
+    :ignore_pipeline_test_update_field,
+    :dismiss_pipeline_test_update,
+    :list_pipeline_test_runs,
+    :list_pipeline_test_schedules,
+    :set_pipeline_test_schedule,
+    :update_pipeline_test_schedule,
+    :delete_pipeline_test_schedule,
+    :create_pipeline,
+    :update_pipeline,
+    :delete_pipeline,
+    :validate_pipeline,
+    :describe_pipelines,
+    :get_pipeline_guide,
+    :match_test_pipelines,
+    :forget_pipeline_step_output,
+    :compile_pipelines,
+    :get_pipelines_compilation_status,
+    :activate_compiled_pipelines,
+    :deactivate_compiled_pipelines,
+    :list_editing_sessions,
+    :join_editing_session,
+    :get_editing_changes,
+    :apply_editing_ops,
+    :focus_editing_session,
+    :commit_editing_session,
+    :leave_editing_session,
+    # A draft's preview without a recorded value: the match, each step's
+    # outcome and error type, how each phase stopped.
+    :preview_editing_draft_outcomes,
+    # The tenant's shared test review. Proposing only leaves a suggestion
+    # for a person to take; applying writes at once, so it asks first.
+    :list_review_items,
+    :join_review_session,
+    :get_review_changes,
+    :focus_review_item,
+    :propose_review_verdict,
+    :apply_review_verdict,
+    :leave_review_session,
+    :list_dismissed_changes,
+    :restore_dismissed_change,
+    :list_pipeline_versions,
+    :list_test_versions,
+    :list_settings_versions,
+    :compare_versions,
+    # Tests and scenarios
+    :list_tests,
+    :get_test,
+    :create_test,
+    :update_test,
+    :delete_test,
+    :list_scenarios,
+    :get_scenario,
+    :create_scenario,
+    :update_scenario,
+    :delete_scenario,
+    # Tenant settings (masking is in the never list)
+    :get_tenant_settings,
+    :update_tenant_basic,
+    :update_tenant_connection_quota,
+    :update_tenant_monitor,
+    :update_tenant_store,
+    :update_tenant_pool,
+    :update_tenant_protocol,
+    :update_tenant_rate_limits,
+    :update_tenant_recording,
+    :update_tenant_retention,
+    :update_tenant_reverse_proxy,
+    :update_tenant_storage,
+    :update_tenant_testing,
+    :update_tenant_tree_views,
+    # The pipeline store (spec 062): settings and housekeeping; reading
+    # keys and values is a traffic tool
+    :list_stores,
+    :delete_store_entry,
+    :clear_store,
+    :update_store_config,
+    # Variables, auth profiles and proxy users (secrets masked in reads)
+    :list_variables,
+    :get_variable,
+    :create_variable,
+    :update_variable,
+    :delete_variable,
+    :list_auth_profiles,
+    :get_auth_profile,
+    :create_auth_profile,
+    :update_auth_profile,
+    :delete_auth_profile,
+    :set_auth_profile_token,
+    :list_proxy_users,
+    :delete_proxy_user,
+    :list_tenant_members,
+    # Certificates and reverse sites (key material is write-only)
+    :list_tenant_certificates,
+    :get_tenant_certificate,
+    :activate_tenant_certificate,
+    :deactivate_tenant_certificate,
+    :delete_tenant_certificate,
+    :list_proxy_client_certs,
+    :create_proxy_client_cert,
+    :activate_proxy_client_cert,
+    :deactivate_proxy_client_cert,
+    :delete_proxy_client_cert,
+    :list_upstream_ca_certs,
+    :create_upstream_ca_cert,
+    :delete_upstream_ca_cert,
+    :list_upstream_client_certs,
+    :create_upstream_client_cert,
+    :activate_upstream_client_cert,
+    :deactivate_upstream_client_cert,
+    :delete_upstream_client_cert,
+    :list_reverse_sites,
+    :get_reverse_site,
+    :create_reverse_site,
+    :update_reverse_site,
+    :delete_reverse_site,
+    :list_server_certificates,
+    :get_server_certificate,
+    :upload_server_certificate,
+    :generate_server_certificate,
+    :delete_server_certificate,
+    # The Search page's saved searches (own and shared; running one is a
+    # traffic tool)
+    :describe_search_fields,
+    :list_saved_searches,
+    :get_saved_search,
+    :create_saved_search,
+    :update_saved_search,
+    :delete_saved_search,
+    # Session, notices, the machine and the Observatory's read side
+    :get_current_tenant,
+    :list_my_tenants,
+    :list_notifications,
+    :acknowledge_notification,
+    :get_stream_budget,
+    :get_system_memory,
+    :list_test_runs,
+    :get_test_run,
+    :list_system_test_files,
+    :list_load_test_options,
+    :list_conformance_suites,
+    :list_observatory_targets,
+    :list_observatory_schedules,
+    # The user guide: the same for everyone, no tenant data
+    :list_user_docs,
+    :get_user_doc,
+    :search_user_docs
+  ]
+
+  # Offered, but asked first through the permission card. An explicit list,
+  # not a name match: tool_scope_test.exs fails for a new delete-like or
+  # settings tool that is not on it.
+  @needs_card [
+    # Deletes
+    :delete_pipeline,
+    :delete_test,
+    :delete_scenario,
+    :delete_variable,
+    :delete_auth_profile,
+    :delete_proxy_user,
+    :delete_tenant_certificate,
+    :delete_proxy_client_cert,
+    :delete_upstream_ca_cert,
+    :delete_upstream_client_cert,
+    :delete_reverse_site,
+    :delete_server_certificate,
+    :delete_saved_search,
+    :delete_store_entry,
+    :clear_store,
+    # Tenant settings
+    :update_store_config,
+    :update_tenant_basic,
+    :update_tenant_connection_quota,
+    :update_tenant_monitor,
+    :update_tenant_store,
+    :update_tenant_pool,
+    :update_tenant_protocol,
+    :update_tenant_rate_limits,
+    :update_tenant_recording,
+    :update_tenant_retention,
+    :update_tenant_reverse_proxy,
+    :update_tenant_storage,
+    :update_tenant_testing,
+    :update_tenant_tree_views,
+    # Trust and routing: which certificates and CAs are trusted or presented,
+    # which hostnames the proxy answers, which compiled version serves
+    # traffic, which token an auth profile sends upstream
+    :create_upstream_ca_cert,
+    :create_upstream_client_cert,
+    # A client certificate that may then authenticate to the proxy
+    :create_proxy_client_cert,
+    :upload_server_certificate,
+    :generate_server_certificate,
+    :activate_tenant_certificate,
+    :deactivate_tenant_certificate,
+    :activate_proxy_client_cert,
+    :deactivate_proxy_client_cert,
+    :activate_upstream_client_cert,
+    :deactivate_upstream_client_cert,
+    :create_reverse_site,
+    :update_reverse_site,
+    :activate_compiled_pipelines,
+    :deactivate_compiled_pipelines,
+    :set_auth_profile_token,
+    # These set the same token, and also the hosts it is sent to and where
+    # it is fetched from: pre-approving them would bypass the card above.
+    :create_auth_profile,
+    :update_auth_profile,
+    # Pipeline saves: while the tenant runs interpreted (the default) a
+    # saved pipeline serves traffic at once. Edits inside a draft
+    # (apply_editing_ops) stay pre-approved; only the save goes live.
+    :create_pipeline,
+    :update_pipeline,
+    :commit_editing_session,
+    # Real outbound calls from the proxy's position on the network, whose
+    # answer goes back to the agent: the agent can set their target without
+    # a card, so these ask before anything is sent.
+    :run_scenario,
+    :run_pipeline_step,
+    # Live at once as well: an enabled mock or spy answers real clients, and
+    # a variable is read by live pipelines and auth profiles.
+    :create_test,
+    :update_test,
+    # A review verdict is the save: no draft, and a dismissal hides the
+    # change from later checks. Restoring one writes at once too.
+    :apply_review_verdict,
+    :restore_dismissed_change,
+    :create_variable,
+    :update_variable,
+    # The same, made from a recorded exchange: both create enabled records.
+    :create_test_from_exchange,
+    :create_pipeline_from_exchange,
+    # Pipeline test writes (spec 067): a test, its verdicts, its saved
+    # answers and its schedules. A run only stores its result: no card.
+    :create_pipeline_test,
+    :update_pipeline_test,
+    :delete_pipeline_test,
+    :accept_pipeline_test_result,
+    :ignore_pipeline_test_field,
+    :update_pipeline_test_answer,
+    :ignore_pipeline_test_update_field,
+    :dismiss_pipeline_test_update,
+    :set_pipeline_test_schedule,
+    :update_pipeline_test_schedule,
+    :delete_pipeline_test_schedule
+  ]
+
+  @pre_approved (@offered ++ @traffic_tools) -- @needs_card
+
+  @doc "Tools that read recorded traffic or make a live upstream call."
+  @spec traffic_tools() :: [atom()]
+  def traffic_tools, do: @traffic_tools
+
+  @doc "Tools never offered to the assistant, whatever the tenant's level."
+  @spec never_for_assistant() :: [atom()]
+  def never_for_assistant, do: @never_for_assistant
+
+  @doc """
+  Offered tools that still ask the user first, through the permission card:
+  every delete, every update of the tenant's settings, the tools that
+  change trust or routing (certificates and CAs, reverse sites, the active
+  compiled pipelines, auth profiles and their tokens), every pipeline,
+  test and variable write that takes effect on live traffic, and the tools
+  that send a real request from the proxy. A delete cannot be
+  taken back; the others change how the tenant's traffic is handled or
+  whom it trusts, or reach other hosts from the proxy's position on the
+  network. Recorded traffic the agent reads could try to talk it into any
+  of them. The launcher pre-approves every other offered or traffic tool
+  (`AlterneraProxy.Assistant.Agent.Claude`).
+  """
+  @spec needs_card() :: [atom()]
+  def needs_card, do: @needs_card
+
+  @doc "The offered and traffic tools that run without a card."
+  @spec pre_approved() :: [atom()]
+  def pre_approved, do: @pre_approved
+
+  @doc "Configuration tools offered to the assistant at every level."
+  @spec offered() :: [atom()]
+  def offered, do: @offered
+
+  @doc "The assistant's own tools, which no other key is offered."
+  @spec own_tools() :: [atom()]
+  def own_tools, do: @own_tools
+
+  @doc """
+  Narrows `tools` for the authenticated `key` at the tenant's assistant
+  data-access `level`. A conversation key keeps only `offered/0`, the
+  traffic tools when the level allows traffic, and `assistant_permission`;
+  any other key only loses the assistant's own tools (`own_tools/0`).
+  """
+  @spec narrow([atom()], struct() | nil, :config_only | :masked | :unmasked) :: [atom()]
+  def narrow(tools, %{conversation_id: id}, level) when is_binary(id) and is_list(tools) do
+    allowed =
+      case level do
+        :config_only -> [:assistant_permission | @offered]
+        _masked_or_unmasked -> [:assistant_permission | @offered ++ @traffic_tools]
+      end
+
+    Enum.filter(tools, &(&1 in allowed))
+  end
+
+  def narrow(tools, _key, _level) when is_list(tools),
+    do: tools -- @own_tools
+
+  @doc "Whether `key` is a conversation key."
+  @spec conversation_key?(struct() | nil) :: boolean()
+  def conversation_key?(%{conversation_id: id}) when is_binary(id), do: true
+  def conversation_key?(_key), do: false
+end

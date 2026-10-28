@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.Repo.Migrations.AddSearchSortRowThreshold do
+defmodule AlterneraProxy.Repo.Migrations.AddSearchSortRowThreshold do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

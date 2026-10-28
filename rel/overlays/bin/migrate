@@ -2,4 +2,4 @@
 set -eu
 
 cd -P -- "$(dirname -- "$0")"
-exec ./reactive_proxy eval ReactiveProxy.Release.migrate
+exec ./alternera_proxy eval AlterneraProxy.Release.migrate

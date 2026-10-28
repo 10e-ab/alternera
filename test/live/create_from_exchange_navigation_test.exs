@@ -1,4 +1,4 @@
-defmodule ReactiveProxyWeb.CreateFromExchangeNavigationTest do
+defmodule AlterneraProxyWeb.CreateFromExchangeNavigationTest do
   @moduledoc """
   "Create Mock/Spy/Probe" on a recorded exchange opens the test editor and
   writes nothing.
@@ -16,13 +16,13 @@ defmodule ReactiveProxyWeb.CreateFromExchangeNavigationTest do
   pre-filled, and that walking away creates nothing.
   """
 
-  use ReactiveProxyWeb.ConnCase, async: true
+  use AlterneraProxyWeb.ConnCase, async: true
 
   import Phoenix.LiveViewTest
-  import ReactiveProxy.TestHelpers
+  import AlterneraProxy.TestHelpers
 
-  alias ReactiveProxy.Testing.Test
-  alias ReactiveProxyWeb.ProxyMonitor.HttpTab
+  alias AlterneraProxy.Testing.Test
+  alias AlterneraProxyWeb.ProxyMonitor.HttpTab
 
   @editor_form "#test-editor-form"
 
@@ -55,7 +55,7 @@ defmodule ReactiveProxyWeb.CreateFromExchangeNavigationTest do
       requested_at: DateTime.utc_now()
     }
 
-    ReactiveProxy.Proxy.HttpExchange
+    AlterneraProxy.Proxy.HttpExchange
     |> Ash.Changeset.for_create(:create, Map.merge(defaults, attrs))
     |> Ash.create!(authorize?: false, tenant: tenant.id)
   end

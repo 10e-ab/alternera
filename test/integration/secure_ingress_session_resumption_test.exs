@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.Integration.SecureIngressSessionResumptionTest do
+defmodule AlterneraProxy.Integration.SecureIngressSessionResumptionTest do
   @moduledoc """
   TLS 1.3 session-ticket resumption on the secure forward-proxy ingress
   (feature 029 rider — `Proxy.SecureIngress.SessionTickets`).
@@ -20,13 +20,13 @@ defmodule ReactiveProxy.Integration.SecureIngressSessionResumptionTest do
   across all listeners the node has ever talked to.
   """
 
-  use ReactiveProxy.DataCase, async: false
+  use AlterneraProxy.DataCase, async: false
 
-  import ReactiveProxy.SecureIngressTestHelpers
-  import ReactiveProxy.TestHelpers
+  import AlterneraProxy.SecureIngressTestHelpers
+  import AlterneraProxy.TestHelpers
 
-  alias ReactiveProxy.Proxy.AuthRateLimiter
-  alias ReactiveProxy.Test.MtlsFixtures
+  alias AlterneraProxy.Proxy.AuthRateLimiter
+  alias AlterneraProxy.Test.MtlsFixtures
 
   @moduletag :integration
   @moduletag :secure_ingress
@@ -161,6 +161,6 @@ defmodule ReactiveProxy.Integration.SecureIngressSessionResumptionTest do
   end
 
   # Registration, raw-HTTP and upstream helpers come from
-  # ReactiveProxy.SecureIngressTestHelpers (shared with the sibling
+  # AlterneraProxy.SecureIngressTestHelpers (shared with the sibling
   # secure-ingress suites).
 end

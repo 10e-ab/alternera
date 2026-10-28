@@ -1,6 +1,6 @@
 # Bootstrap system test environment
 Code.require_file("system_test/support/system_test_bootstrap.ex")
-ReactiveProxy.SystemTest.Bootstrap.start()
+AlterneraProxy.SystemTest.Bootstrap.start()
 
 # Client-identity fixtures (mtls_client/2, stranger_client/0). Not compiled
 # in dev env, so loaded explicitly here (028 precedent).
@@ -9,7 +9,7 @@ Code.require_file("test/support/mtls_fixtures.ex")
 # Start ExUnit before loading test modules
 ExUnit.start(autorun: false)
 
-defmodule ReactiveProxy.SystemTest.SecureForwardProxyTest do
+defmodule AlterneraProxy.SystemTest.SecureForwardProxyTest do
   @moduledoc """
   T030 — end-to-end validation of the secure forward-proxy listener against
   the LIVE proxy (specs/029-secure-forward-proxy/quickstart.md §§1–6, 8–9;
@@ -44,9 +44,9 @@ defmodule ReactiveProxy.SystemTest.SecureForwardProxyTest do
 
   @moduletag :system_test
 
-  alias ReactiveProxy.SystemTest.SystemTestHelper
-  alias ReactiveProxy.Test.MtlsFixtures
-  alias ReactiveProxy.Workers.CertificateExpiryChecker
+  alias AlterneraProxy.SystemTest.SystemTestHelper
+  alias AlterneraProxy.Test.MtlsFixtures
+  alias AlterneraProxy.Workers.CertificateExpiryChecker
 
   @phoenix_port System.get_env("PHOENIX_PORT", "4000")
   @mcp_url "http://localhost:#{@phoenix_port}/mcp"

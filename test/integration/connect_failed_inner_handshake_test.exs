@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.Integration.ConnectFailedInnerHandshakeTest do
+defmodule AlterneraProxy.Integration.ConnectFailedInnerHandshakeTest do
   @moduledoc """
   A `CONNECT` on the plain leg whose inner TLS handshake fails is closed
   (TLS-7 in `docs/PROXY_SECURITY_REVIEW.md`).
@@ -15,12 +15,12 @@ defmodule ReactiveProxy.Integration.ConnectFailedInnerHandshakeTest do
 
   # async: false — the leaf is minted by the node-wide certificate manager,
   # which reads the tenant's CA through the shared sandbox connection.
-  use ReactiveProxy.DataCase, async: false
+  use AlterneraProxy.DataCase, async: false
 
-  import ReactiveProxy.TestHelpers, only: [create_tenant: 0]
+  import AlterneraProxy.TestHelpers, only: [create_tenant: 0]
 
-  alias ReactiveProxy.Proxy.Connect
-  alias ReactiveProxy.SSL.TenantCaProvisioner
+  alias AlterneraProxy.Proxy.Connect
+  alias AlterneraProxy.SSL.TenantCaProvisioner
 
   @moduletag :integration
   @moduletag :use_traffic_repo
@@ -109,7 +109,7 @@ defmodule ReactiveProxy.Integration.ConnectFailedInnerHandshakeTest do
     }
 
     handler =
-      ReactiveProxy.TestHelpers.spawn_link_in_tree(fn ->
+      AlterneraProxy.TestHelpers.spawn_link_in_tree(fn ->
         receive do
           :go -> Connect.handle_connect_request(server, request_data, 0)
         end

@@ -1,11 +1,11 @@
 # Bootstrap system test environment
 Code.require_file("system_test/support/system_test_bootstrap.ex")
-ReactiveProxy.SystemTest.Bootstrap.start()
+AlterneraProxy.SystemTest.Bootstrap.start()
 
 # Start ExUnit before loading test modules
 ExUnit.start(autorun: false)
 
-defmodule ReactiveProxy.SystemTest.ProxyAuthorizationTest do
+defmodule AlterneraProxy.SystemTest.ProxyAuthorizationTest do
   @moduledoc """
   System tests for proxy authorization - verifying tenant isolation via proxy authentication.
 
@@ -31,8 +31,8 @@ defmodule ReactiveProxy.SystemTest.ProxyAuthorizationTest do
   # Subject is IP-based tenant attribution (multi-loopback binds) — ip-auth-only (FR-053)
   @moduletag :requires_ip_auth
 
-  alias ReactiveProxy.Proxy.Authenticator
-  alias ReactiveProxy.SystemTest.SystemTestHelper
+  alias AlterneraProxy.Proxy.Authenticator
+  alias AlterneraProxy.SystemTest.SystemTestHelper
 
   setup_all do
     # Verify services

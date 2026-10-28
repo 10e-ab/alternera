@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.Repo.Migrations.UpdateCertificateValidityDefault do
+defmodule AlterneraProxy.Repo.Migrations.UpdateCertificateValidityDefault do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

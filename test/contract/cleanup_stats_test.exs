@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.Contract.CleanupStatsTest do
+defmodule AlterneraProxy.Contract.CleanupStatsTest do
   @moduledoc """
   Contract test for CleanupStats resource.
 
@@ -10,13 +10,13 @@ defmodule ReactiveProxy.Contract.CleanupStatsTest do
   - Status values are constrained correctly
   """
 
-  use ReactiveProxy.DataCase, async: true
+  use AlterneraProxy.DataCase, async: true
 
   require Ash.Query
   import Ash.Expr
 
-  alias ReactiveProxy.Accounts.Tenant
-  alias ReactiveProxy.Monitoring.CleanupStats
+  alias AlterneraProxy.Accounts.Tenant
+  alias AlterneraProxy.Monitoring.CleanupStats
 
   describe "CleanupStats resource" do
     setup do

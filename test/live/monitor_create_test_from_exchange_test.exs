@@ -1,4 +1,4 @@
-defmodule ReactiveProxyWeb.MonitorCreateTestFromExchangeTest do
+defmodule AlterneraProxyWeb.MonitorCreateTestFromExchangeTest do
   @moduledoc """
   Covers creating mocks and spies from an exchange in the monitor's HTTP tab.
 
@@ -12,14 +12,14 @@ defmodule ReactiveProxyWeb.MonitorCreateTestFromExchangeTest do
   What is pinned here is the test the monitor's click ultimately produces.
   """
 
-  use ReactiveProxyWeb.ConnCase, async: true
+  use AlterneraProxyWeb.ConnCase, async: true
 
-  import ReactiveProxy.TestHelpers
+  import AlterneraProxy.TestHelpers
 
-  alias ReactiveProxy.CreateFromExchangeDriver
-  alias ReactiveProxy.Proxy.HeaderUtils
-  alias ReactiveProxy.Testing.Test
-  alias ReactiveProxyWeb.ProxyMonitor.HttpTab
+  alias AlterneraProxy.CreateFromExchangeDriver
+  alias AlterneraProxy.Proxy.HeaderUtils
+  alias AlterneraProxy.Testing.Test
+  alias AlterneraProxyWeb.ProxyMonitor.HttpTab
 
   @header "REACTIVE-PROXY-TEST-ID"
 
@@ -75,7 +75,7 @@ defmodule ReactiveProxyWeb.MonitorCreateTestFromExchangeTest do
       requested_at: DateTime.utc_now()
     }
 
-    ReactiveProxy.Proxy.HttpExchange
+    AlterneraProxy.Proxy.HttpExchange
     |> Ash.Changeset.for_create(:create, Map.merge(defaults, attrs))
     |> Ash.create!(authorize?: false, tenant: tenant.id)
   end
@@ -127,7 +127,7 @@ defmodule ReactiveProxyWeb.MonitorCreateTestFromExchangeTest do
     refute Map.has_key?(mock.request_headers, @header)
   end
 
-  test "other reactive-proxy headers still become conditions", %{tenant: tenant} = ctx do
+  test "other alternera-proxy headers still become conditions", %{tenant: tenant} = ctx do
     exchange =
       create_exchange(tenant, %{
         request_headers: %{

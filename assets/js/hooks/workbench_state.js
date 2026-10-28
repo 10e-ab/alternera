@@ -2,7 +2,7 @@
 // (`workbench.js`, the Workbench hook, does both). Tested on its own with
 // `node --test assets/js/hooks/workbench_state.test.mjs`.
 //
-// The server holds the tabs (ReactiveProxyWeb.WorkbenchLive). The browser
+// The server holds the tabs (AlterneraProxyWeb.WorkbenchLive). The browser
 // keeps only what a reload needs to ask for them again, in sessionStorage
 // under STORAGE_KEY:
 //
@@ -35,8 +35,8 @@
 
 import { normalizeTop } from "./modal_pin_state.js";
 
-export const STORAGE_KEY = "rp-workbench";
-export const PIN_STORAGE_KEY = "rp-workbench-pin";
+export const STORAGE_KEY = "ap-workbench";
+export const PIN_STORAGE_KEY = "ap-workbench-pin";
 
 // What the server pushes on every change (`Tabs.to_storage/1`), stamped
 // with the user's id, as stored.

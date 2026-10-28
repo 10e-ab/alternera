@@ -1,11 +1,11 @@
 # Bootstrap system test environment
 Code.require_file("system_test/support/system_test_bootstrap.ex")
-ReactiveProxy.SystemTest.Bootstrap.start()
+AlterneraProxy.SystemTest.Bootstrap.start()
 
 # Start ExUnit before loading test modules
 ExUnit.start(autorun: false)
 
-defmodule ReactiveProxy.SystemTest.ReverseEchoUpstream do
+defmodule AlterneraProxy.SystemTest.ReverseEchoUpstream do
   @moduledoc """
   Minimal in-process HTTP/1.1 upstream for the reverse-proxy system tests.
 
@@ -176,14 +176,14 @@ defmodule ReactiveProxy.SystemTest.ReverseEchoUpstream do
   end
 end
 
-defmodule ReactiveProxy.SystemTest.ReverseProxyBasicTest do
+defmodule AlterneraProxy.SystemTest.ReverseProxyBasicTest do
   @moduledoc """
   System tests for the reverse-proxy feature (026-reverse-proxy-support,
   T033). Automates quickstart.md §3–§7 against a LIVE server:
 
   1. Enables `reverse_proxy_enabled` for the System Test tenant via
      JSON:API (`PATCH /api/json/tenants/:id/reverse-proxy`).
-  2. Generates a self-signed cert for `rp-systest.local` in-process (x509
+  2. Generates a self-signed cert for `ap-systest.local` in-process (x509
      library) and uploads it via
      `POST /api/json/tenants/:tid/server-certificates`.
   3. Creates a reverse site via
@@ -220,9 +220,9 @@ defmodule ReactiveProxy.SystemTest.ReverseProxyBasicTest do
 
   use ExUnit.Case, async: false
 
-  alias ReactiveProxy.Proxy.HttpExchange
-  alias ReactiveProxy.SystemTest.ReverseEchoUpstream
-  alias ReactiveProxy.SystemTest.SystemTestHelper
+  alias AlterneraProxy.Proxy.HttpExchange
+  alias AlterneraProxy.SystemTest.ReverseEchoUpstream
+  alias AlterneraProxy.SystemTest.SystemTestHelper
   alias X509.Certificate.Extension
 
   require Ash.Query
@@ -230,8 +230,8 @@ defmodule ReactiveProxy.SystemTest.ReverseProxyBasicTest do
 
   @moduletag :reverse_proxy
 
-  @hostname "rp-systest.local"
-  @unknown_hostname "rp-nope.example"
+  @hostname "ap-systest.local"
+  @unknown_hostname "ap-nope.example"
 
   @reverse_http_port String.to_integer(System.get_env("REVERSE_PROXY_HTTP_PORT", "8080"))
   @reverse_tls_port String.to_integer(System.get_env("REVERSE_PROXY_TLS_PORT", "8443"))
@@ -348,7 +348,7 @@ defmodule ReactiveProxy.SystemTest.ReverseProxyBasicTest do
       "connection: close\r\n\r\n"
   end
 
-  defp new_test_id(label), do: "rp-#{label}-#{System.unique_integer([:positive])}"
+  defp new_test_id(label), do: "ap-#{label}-#{System.unique_integer([:positive])}"
 
   # ── Certificate helpers ───────────────────────────────────────────────
 
@@ -373,7 +373,7 @@ defmodule ReactiveProxy.SystemTest.ReverseProxyBasicTest do
   end
 
   # Same format the server derives: uppercase hex, colon-separated
-  # (ReactiveProxy.SSL.ServerCertificateValidation.fingerprint/1).
+  # (AlterneraProxy.SSL.ServerCertificateValidation.fingerprint/1).
   defp sha256_fingerprint(der) do
     :sha256
     |> :crypto.hash(der)
@@ -441,7 +441,7 @@ defmodule ReactiveProxy.SystemTest.ReverseProxyBasicTest do
     # reverse_proxy_enabled on (that PATCH doubles as the license probe)
     # and stashed the original value for restoration here.
     original_enabled =
-      Application.get_env(:reactive_proxy, :__reverse_proxy_test_original_enabled__, false)
+      Application.get_env(:alternera_proxy, :__reverse_proxy_test_original_enabled__, false)
 
     # Cleanup is registered piecewise, immediately after each resource comes
     # into existence, so a failing assert below can't leak already-created
@@ -474,7 +474,7 @@ defmodule ReactiveProxy.SystemTest.ReverseProxyBasicTest do
           data: %{
             type: "server_certificate",
             attributes: %{
-              name: "rp-systest-cert-#{System.unique_integer([:positive])}",
+              name: "ap-systest-cert-#{System.unique_integer([:positive])}",
               cert_pem: cert_material.cert_pem,
               key_pem: cert_material.key_pem
             }
@@ -515,7 +515,7 @@ defmodule ReactiveProxy.SystemTest.ReverseProxyBasicTest do
           data: %{
             type: "reverse_site",
             attributes: %{
-              name: "rp-systest-site-#{System.unique_integer([:positive])}",
+              name: "ap-systest-site-#{System.unique_integer([:positive])}",
               hostnames: [@hostname],
               upstream_scheme: "http",
               upstream_host: "127.0.0.1",
@@ -564,7 +564,7 @@ defmodule ReactiveProxy.SystemTest.ReverseProxyBasicTest do
       test_id = new_test_id("plain")
 
       {:ok, status, _headers, body} =
-        plain_roundtrip(get_request("/rp-basic/hello?q=1", @hostname, test_id))
+        plain_roundtrip(get_request("/ap-basic/hello?q=1", @hostname, test_id))
 
       assert status == 200, "expected 200 relayed from echo upstream, got #{status}: #{body}"
 
@@ -572,7 +572,7 @@ defmodule ReactiveProxy.SystemTest.ReverseProxyBasicTest do
       assert echo["method"] == "GET"
 
       # Origin-form request target reaches the upstream unchanged.
-      assert echo["target"] == "/rp-basic/hello?q=1"
+      assert echo["target"] == "/ap-basic/hello?q=1"
 
       upstream_headers = echo["headers"]
 
@@ -626,12 +626,12 @@ defmodule ReactiveProxy.SystemTest.ReverseProxyBasicTest do
       test_id = new_test_id("tls")
 
       {:ok, status, _headers, body} =
-        tls_roundtrip(sock, get_request("/rp-basic/tls-hello", @hostname, test_id))
+        tls_roundtrip(sock, get_request("/ap-basic/tls-hello", @hostname, test_id))
 
       assert status == 200, "expected 200 relayed over TLS, got #{status}: #{body}"
 
       echo = Jason.decode!(body)
-      assert echo["target"] == "/rp-basic/tls-hello"
+      assert echo["target"] == "/ap-basic/tls-hello"
 
       upstream_headers = echo["headers"]
       assert upstream_headers["host"] == @hostname
@@ -665,7 +665,7 @@ defmodule ReactiveProxy.SystemTest.ReverseProxyBasicTest do
       test_id = new_test_id("recording")
 
       {:ok, status, _headers, _body} =
-        plain_roundtrip(get_request("/rp-basic/recorded", @hostname, test_id))
+        plain_roundtrip(get_request("/ap-basic/recorded", @hostname, test_id))
 
       assert status == 200
 
@@ -678,7 +678,7 @@ defmodule ReactiveProxy.SystemTest.ReverseProxyBasicTest do
       assert exchange.direction == :reverse
       assert exchange.reverse_site_id == ctx.site_id
       assert exchange.status_code == 200
-      assert exchange.url =~ "/rp-basic/recorded"
+      assert exchange.url =~ "/ap-basic/recorded"
     end
   end
 end
@@ -696,8 +696,8 @@ end
 # runner's count parser tallies zeros) and exit 0 — a disabled feature
 # must not report as a failure.
 
-alias ReactiveProxy.SystemTest.ReverseProxyBasicTest
-alias ReactiveProxy.SystemTest.SystemTestHelper
+alias AlterneraProxy.SystemTest.ReverseProxyBasicTest
+alias AlterneraProxy.SystemTest.SystemTestHelper
 
 reverse_http_port = String.to_integer(System.get_env("REVERSE_PROXY_HTTP_PORT", "8080"))
 reverse_tls_port = String.to_integer(System.get_env("REVERSE_PROXY_TLS_PORT", "8443"))
@@ -740,7 +740,7 @@ tenant = SystemTestHelper.get_system_test_tenant()
 api_key = SystemTestHelper.get_system_test_api_key()
 
 Application.put_env(
-  :reactive_proxy,
+  :alternera_proxy,
   :__reverse_proxy_test_original_enabled__,
   tenant.reverse_proxy_enabled == true
 )
@@ -756,7 +756,7 @@ case enable_resp do
       skip.(
         "reverse proxy ports are open but the :reverse_proxy feature is not licensed on " <>
           "the target server (PATCH /tenants/:id/reverse-proxy -> #{status}). Enable the " <>
-          "license (config :reactive_proxy, :pro, true) and restart the server."
+          "license (config :alternera_proxy, :pro, true) and restart the server."
       )
     else
       raise "Failed to enable reverse_proxy_enabled for the System Test tenant: " <>

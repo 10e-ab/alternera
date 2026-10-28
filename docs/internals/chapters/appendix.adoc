@@ -32,7 +32,7 @@
 |===
 | Port | Listener
 
-| 8888 | Forward proxy: HTTP/1.1, h2c, `CONNECT`, TLS (secure ingress). `REACTIVE_PROXY_PORT`.
+| 8888 | Forward proxy: HTTP/1.1, h2c, `CONNECT`, TLS (secure ingress). `ALTERNERA_PROXY_PORT`.
 | 8443 | Reverse proxy, TLS. `REVERSE_PROXY_TLS_PORT`. Off unless `REVERSE_PROXY_ENABLED=true` and licensed (<<reverse-ingress>>).
 | 8080 | Reverse proxy, plaintext. `REVERSE_PROXY_HTTP_PORT`. Off under the same conditions.
 | 4000 | Web application and every API. `PORT`.
@@ -49,11 +49,11 @@ worth checking against that limit before looking at the application.
 
 Read in `config/runtime.exs`. The table lists the groups; the file is the
 reference for each variable's default. Some are read elsewhere.
-`INSTANCE_ID` (`ReactiveProxy.InstanceIdentity`), `DISABLE_PROXY_SERVER`
+`INSTANCE_ID` (`AlterneraProxy.InstanceIdentity`), `DISABLE_PROXY_SERVER`
 (`Proxy.Supervisor` omits the forward listener entirely; `/up` and
 `Monitoring.HealthCheck` also read it, and report the listener `UP` with
 a "proxy server disabled" note instead of `DOWN`, so a web-only node stays
-in rotation) and `ENABLE_SSL_DEBUG` (`ReactiveProxy.Application`, OTP
+in rotation) and `ENABLE_SSL_DEBUG` (`AlterneraProxy.Application`, OTP
 `:ssl` debug logging) are read at boot or per request.
 The Observatory and conformance runners read their own set when a run starts:
 `OBSERVATORY_PROTOCOLS`, `OBSERVATORY_PAYLOAD`, `OBSERVATORY_METHODS`,
@@ -76,16 +76,16 @@ The Observatory and conformance runners read their own set when a run starts:
 | `PHX_HOST`, `PHX_SERVER`, `PORT`, `WEB_TRUSTED_PROXIES`, `SIGN_IN_THROTTLE_ENABLED`, `LIVE_DASHBOARD_ENABLED`, `OBAN_DASHBOARD_ENABLED`, `TEST_MODE_ENABLED`, `MCP_EXPORT_DIR`.
 
 | Proxy listener
-| `REACTIVE_PROXY_PORT`, `REACTIVE_PROXY_ACCEPT_WORKERS`, `PROXY_PROTOCOL_ENABLED`, `REACTIVE_PROXY_MAX_PENDING_HANDSHAKES`, `REACTIVE_PROXY_MAX_TOTAL_CONNECTIONS`, `REACTIVE_PROXY_MAX_CONNECTIONS_PER_IP`, `REACTIVE_PROXY_MAX_HEADER_COUNT`, `REACTIVE_PROXY_MAX_HEADER_SIZE_BYTES`, the `REACTIVE_PROXY_INBOUND_*_TIMEOUT_MS` family, `REACTIVE_PROXY_INBOUND_BODY_MIN_RATE_BYTES_PER_SEC`, `REACTIVE_PROXY_INBOUND_HTTP2_MAX_CONCURRENT_STREAMS`, `REACTIVE_PROXY_INBOUND_HTTP2_INITIAL_MAX_CONCURRENT_STREAMS`, `REACTIVE_PROXY_CONNECTION_IDLE_TIMEOUT_S`, `REACTIVE_PROXY_SHUTDOWN_DRAIN_SECONDS`, `REACTIVE_PROXY_SHUTDOWN_DRAIN_HOLD_SECONDS`.
+| `ALTERNERA_PROXY_PORT`, `ALTERNERA_PROXY_ACCEPT_WORKERS`, `PROXY_PROTOCOL_ENABLED`, `ALTERNERA_PROXY_MAX_PENDING_HANDSHAKES`, `ALTERNERA_PROXY_MAX_TOTAL_CONNECTIONS`, `ALTERNERA_PROXY_MAX_CONNECTIONS_PER_IP`, `ALTERNERA_PROXY_MAX_HEADER_COUNT`, `ALTERNERA_PROXY_MAX_HEADER_SIZE_BYTES`, the `ALTERNERA_PROXY_INBOUND_*_TIMEOUT_MS` family, `ALTERNERA_PROXY_INBOUND_BODY_MIN_RATE_BYTES_PER_SEC`, `ALTERNERA_PROXY_INBOUND_HTTP2_MAX_CONCURRENT_STREAMS`, `ALTERNERA_PROXY_INBOUND_HTTP2_INITIAL_MAX_CONCURRENT_STREAMS`, `ALTERNERA_PROXY_CONNECTION_IDLE_TIMEOUT_S`, `ALTERNERA_PROXY_SHUTDOWN_DRAIN_SECONDS`, `ALTERNERA_PROXY_SHUTDOWN_DRAIN_HOLD_SECONDS`.
 
 | Authentication limits
-| `REACTIVE_PROXY_FAILED_AUTH_MAX_ATTEMPTS`, `REACTIVE_PROXY_FAILED_AUTH_BLOCK_DURATION_MS`, `REACTIVE_PROXY_FAILED_AUTH_CLEANUP_INTERVAL_MS`, `REACTIVE_PROXY_AUTH_CACHE_TTL_MS`, `REACTIVE_PROXY_API_KEY_CACHE_TTL_MS`.
+| `ALTERNERA_PROXY_FAILED_AUTH_MAX_ATTEMPTS`, `ALTERNERA_PROXY_FAILED_AUTH_BLOCK_DURATION_MS`, `ALTERNERA_PROXY_FAILED_AUTH_CLEANUP_INTERVAL_MS`, `ALTERNERA_PROXY_AUTH_CACHE_TTL_MS`, `ALTERNERA_PROXY_API_KEY_CACHE_TTL_MS`.
 
 | Caches and intervals
-| `REACTIVE_PROXY_SETTINGS_REFRESH_MS`, `REACTIVE_PROXY_STATS_FLUSH_INTERVAL_MS`.
+| `ALTERNERA_PROXY_SETTINGS_REFRESH_MS`, `ALTERNERA_PROXY_STATS_FLUSH_INTERVAL_MS`.
 
 | Upstream
-| `REACTIVE_PROXY_OUTBOUND_HTTP1_POOL_TIMEOUT_MS`, `REACTIVE_PROXY_OUTBOUND_HTTP1_IDLE_TIMEOUT_MS`, `REACTIVE_PROXY_OUTBOUND_HTTP2_MAX_CONNECTIONS_PER_HOST`, `REACTIVE_PROXY_OUTBOUND_HTTP2_BUSY_THRESHOLD`, `REACTIVE_PROXY_OUTBOUND_HTTP2_IDLE_TIMEOUT_MS`, `REACTIVE_PROXY_OUTBOUND_HTTP2_MAX_CONCURRENT_STREAMS_FALLBACK`, `REACTIVE_PROXY_OUTBOUND_READ_TIMEOUT_MS`, `REACTIVE_PROXY_OUTBOUND_RESPONSE_TIMEOUT_MS`, `SSRF_CONNECT_ALLOWLIST`.
+| `ALTERNERA_PROXY_OUTBOUND_HTTP1_POOL_TIMEOUT_MS`, `ALTERNERA_PROXY_OUTBOUND_HTTP1_IDLE_TIMEOUT_MS`, `ALTERNERA_PROXY_OUTBOUND_HTTP2_MAX_CONNECTIONS_PER_HOST`, `ALTERNERA_PROXY_OUTBOUND_HTTP2_BUSY_THRESHOLD`, `ALTERNERA_PROXY_OUTBOUND_HTTP2_IDLE_TIMEOUT_MS`, `ALTERNERA_PROXY_OUTBOUND_HTTP2_MAX_CONCURRENT_STREAMS_FALLBACK`, `ALTERNERA_PROXY_OUTBOUND_READ_TIMEOUT_MS`, `ALTERNERA_PROXY_OUTBOUND_RESPONSE_TIMEOUT_MS`, `SSRF_CONNECT_ALLOWLIST`.
 
 | Secure ingress
 | `SECURE_INGRESS_CERTFILE`, `SECURE_INGRESS_KEYFILE`, `SECURE_INGRESS_HOSTNAMES`, `SECURE_INGRESS_PLAINTEXT`, `SECURE_INGRESS_SESSION_RESUMPTION`.
@@ -94,13 +94,13 @@ The Observatory and conformance runners read their own set when a run starts:
 | `REVERSE_PROXY_ENABLED`, `REVERSE_PROXY_TLS_PORT`, `REVERSE_PROXY_HTTP_PORT`, `REVERSE_PROXY_ACCEPT_WORKERS`.
 
 | Storage and bodies
-| `BODY_STORAGE_DIR`, `SSL_CERTS_DIR`, `CA_CERT_FILE`, `REACTIVE_PROXY_BODY_INLINE_THRESHOLD_BYTES`, `REACTIVE_PROXY_BODY_MAX_SIZE_BYTES`, `REACTIVE_PROXY_WEBSOCKET_MAX_BODY_SIZE_BYTES`, `REACTIVE_PROXY_WEBSOCKET_MAX_IN_MEMORY_SESSIONS`, `EXCHANGE_BUFFER_ENABLED`.
+| `BODY_STORAGE_DIR`, `SSL_CERTS_DIR`, `CA_CERT_FILE`, `ALTERNERA_PROXY_BODY_INLINE_THRESHOLD_BYTES`, `ALTERNERA_PROXY_BODY_MAX_SIZE_BYTES`, `ALTERNERA_PROXY_WEBSOCKET_MAX_BODY_SIZE_BYTES`, `ALTERNERA_PROXY_WEBSOCKET_MAX_IN_MEMORY_SESSIONS`, `EXCHANGE_BUFFER_ENABLED`.
 
 | Retention
 | `RETENTION_{MIN,MAX,DEFAULT}_{DAYS,WEEKS,MONTHS}` and the per-table `*_RETENTION_DEFAULT_WEEKS` variables.
 
 | Features and licensing
-| `REACTIVE_PROXY_PRO` (`true` for the licensable edition; licenses nothing by itself, see <<tenancy-and-auth>>), `OBSERVATORY_ENABLED`, `OBSERVATORY_RUNNER_ROOT`, `PROBES_ENABLED`, `SCENARIOS_ENABLED`, `TEST_STALENESS_CRON`, `REACTIVE_PROXY_SOCKET_MONITOR_NOTIFICATIONS`, `REACTIVE_PROXY_SOCKET_{WARNING,CRITICAL}_THRESHOLD`, `REACTIVE_PROXY_SOCKET_SUSTAINED_SAMPLES`.
+| `ALTERNERA_PROXY_PRO` (`true` for the licensable edition; licenses nothing by itself, see <<tenancy-and-auth>>), `OBSERVATORY_ENABLED`, `OBSERVATORY_RUNNER_ROOT`, `PROBES_ENABLED`, `SCENARIOS_ENABLED`, `TEST_STALENESS_CRON`, `ALTERNERA_PROXY_SOCKET_MONITOR_NOTIFICATIONS`, `ALTERNERA_PROXY_SOCKET_{WARNING,CRITICAL}_THRESHOLD`, `ALTERNERA_PROXY_SOCKET_SUSTAINED_SAMPLES`.
 
 | Cluster and logging
 | `INSTANCE_ID`, `DNS_CLUSTER_QUERY`, `RELEASE_NAME`, `LOG_DIR`, `LOG_ROTATION_ENABLED`, `LOG_{DEBUG,INFO,ERROR}_MAX_{BYTES,FILES}`.
@@ -108,10 +108,10 @@ The Observatory and conformance runners read their own set when a run starts:
 
 Mail is not an environment variable: outbound email (relay, port, credentials, TLS,
 sender identity) is configured in Admin → System and stored in the
-`installation_settings` singleton row (`ReactiveProxy.Accounts.InstallationSettings`,
-behind the `ReactiveProxy.SystemSettings` facade), with no fallback — a fresh
+`installation_settings` singleton row (`AlterneraProxy.Accounts.InstallationSettings`,
+behind the `AlterneraProxy.SystemSettings` facade), with no fallback — a fresh
 install with no saved row has email disabled, and the feature sits behind the
-`:multi_user` licensing gate. `ReactiveProxy.Email` is the only place outbound
+`:multi_user` licensing gate. `AlterneraProxy.Email` is the only place outbound
 mail is actually sent from.
 
 `SSRF_CONNECT_ALLOWLIST` is the one source of the SSRF allowlist that every
@@ -121,7 +121,7 @@ remove one.
 
 === Module map
 
-Where to look under `lib/reactive_proxy/`, by chapter.
+Where to look under `lib/alternera_proxy/`, by chapter.
 
 [cols="1,2,1"]
 |===
@@ -141,35 +141,35 @@ Where to look under `lib/reactive_proxy/`, by chapter.
 | `search/` | Query building, timelines, the searchable types (`Search.Types`) and the scan cap | <<web-application>>
 |===
 
-`lib/reactive_proxy_web/` holds the endpoint, router, plugs, controllers
-and the LiveViews under `live/`. Nothing under `lib/reactive_proxy/`
-references it except `ReactiveProxy.Application`, which starts the
-endpoint, `ReactiveProxyWeb.Telemetry` and the search result cache. The
+`lib/alternera_proxy_web/` holds the endpoint, router, plugs, controllers
+and the LiveViews under `live/`. Nothing under `lib/alternera_proxy/`
+references it except `AlterneraProxy.Application`, which starts the
+endpoint, `AlterneraProxyWeb.Telemetry` and the search result cache. The
 core reaches the two web pieces it needs through modules of its own that
 `config/config.exs` points at the web implementation:
-`ReactiveProxy.EndpointConfig` (`:web_endpoint`: the endpoint's
+`AlterneraProxy.EndpointConfig` (`:web_endpoint`: the endpoint's
 environment, `:http` settings and public URL, which the email senders'
-links are built on) and `ReactiveProxy.UserGuide` (`:user_guide`: the
-behaviour `ReactiveProxyWeb.UserDocs` implements for the user-guide MCP
+links are built on) and `AlterneraProxy.UserGuide` (`:user_guide`: the
+behaviour `AlterneraProxyWeb.UserDocs` implements for the user-guide MCP
 tools). The policy checks under `checks/` use the same device inside the
 core: they ask `Checks.ActorRoles`, which `:actor_roles` points at
 `Accounts.EffectiveRole`, so the resources and MCP tools that name a
 check depend at compile time on nothing beyond it. The SSL notifiers do
 the same through `SSL.Notifiers.Effects` (`:ssl_notifier_effects`), and the
 router names `LiveUserAuth` in `sign_in_route`'s `on_mount` through
-`ReactiveProxyWeb.runtime_aliases/1`, so it is a runtime dependency there
+`AlterneraProxyWeb.runtime_aliases/1`, so it is a runtime dependency there
 as it is in Phoenix's own `live_session`. The Pipelines domain's code
 interfaces are on its resources, since code the resources reach calls
 them. No dependency cycle has a compile-time edge in it; CI and
 `mix precommit` refuse one (`docs/COMPILE_DECOUPLING_INVENTORY.md`).
 
 The `boundary` library's compiler (first in `mix.exs`'s `:compilers`)
-holds the rule: `ReactiveProxy` (`lib/reactive_proxy.ex`) is a boundary
-with no dependencies, `ReactiveProxyWeb` one that depends on it, and
-`ReactiveProxy.Application` a top-level boundary over both. A reference
+holds the rule: `AlterneraProxy` (`lib/alternera_proxy.ex`) is a boundary
+with no dependencies, `AlterneraProxyWeb` one that depends on it, and
+`AlterneraProxy.Application` a top-level boundary over both. A reference
 from the core into the web layer is a compiler warning, so
 `--warnings-as-errors` fails the build on it. The Mix tasks are classified
 into the boundary whose modules they use (`use Boundary, classify_to:`),
-and `ReactiveProxy.MaskingFixtures`, test support that serves both sides,
+and `AlterneraProxy.MaskingFixtures`, test support that serves both sides,
 is an unchecked boundary of its own. Both boundaries export every module
 for now.

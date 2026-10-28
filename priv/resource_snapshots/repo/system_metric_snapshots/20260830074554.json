@@ -542,7 +542,7 @@
     "global": null,
     "strategy": null
   },
-  "repo": "Elixir.ReactiveProxy.Repo",
+  "repo": "Elixir.AlterneraProxy.Repo",
   "schema": null,
   "table": "system_metric_snapshots"
 }

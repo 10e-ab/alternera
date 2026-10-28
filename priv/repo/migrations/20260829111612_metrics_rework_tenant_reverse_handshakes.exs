@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.Repo.Migrations.MetricsReworkTenantReverseHandshakes do
+defmodule AlterneraProxy.Repo.Migrations.MetricsReworkTenantReverseHandshakes do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

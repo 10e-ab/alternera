@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.Repo.Migrations.ConvertSavedSearchResponseTimeToMs do
+defmodule AlterneraProxy.Repo.Migrations.ConvertSavedSearchResponseTimeToMs do
   @moduledoc """
   Rewrites the response-time values stored in saved advanced searches from
   microseconds to milliseconds.

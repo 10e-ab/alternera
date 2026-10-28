@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.Integration.PipelineContextH1Test do
+defmodule AlterneraProxy.Integration.PipelineContextH1Test do
   @moduledoc """
   Context at the HTTP/1.1 reverse door (spec 063 FR-021b, FR-022, C15,
   C16, C19). `request context` (priority 10, a Continue) declares
@@ -12,17 +12,17 @@ defmodule ReactiveProxy.Integration.PipelineContextH1Test do
 
   # async: false — shared-mode sandbox so listener/recorder processes can reach
   # Repo + TrafficRepo.
-  use ReactiveProxy.DataCase, async: false
+  use AlterneraProxy.DataCase, async: false
 
   @moduletag :integration
   @moduletag :reverse_proxy
   @moduletag :use_traffic_repo
   @moduletag timeout: 120_000
 
-  import ReactiveProxy.PipelineFactory, only: [insert_pipeline: 1]
-  import ReactiveProxy.ReverseProxyTestHelpers
+  import AlterneraProxy.PipelineFactory, only: [insert_pipeline: 1]
+  import AlterneraProxy.ReverseProxyTestHelpers
 
-  alias ReactiveProxy.Pipelines
+  alias AlterneraProxy.Pipelines
 
   setup do
     listeners = start_reverse_listeners!()
@@ -32,7 +32,7 @@ defmodule ReactiveProxy.Integration.PipelineContextH1Test do
     create_reverse_site!(tenant, hostname: host, upstream_port: upstream.port)
 
     ctx = %{http_port: listeners.http_port, tenant: tenant, host: host}
-    Enum.each(ReactiveProxy.ContextPipelines.all(), &add(ctx, &1))
+    Enum.each(AlterneraProxy.ContextPipelines.all(), &add(ctx, &1))
     ctx
   end
 

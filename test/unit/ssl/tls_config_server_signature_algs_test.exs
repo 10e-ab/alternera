@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.SSL.TLSConfigServerSignatureAlgsTest do
+defmodule AlterneraProxy.SSL.TLSConfigServerSignatureAlgsTest do
   @moduledoc """
   The signature schemes both front doors pin. With the option unset OTP uses
   its `:all` list, which keeps RFC 8446's SHA-1 legacy schemes (and the
@@ -14,7 +14,7 @@ defmodule ReactiveProxy.SSL.TLSConfigServerSignatureAlgsTest do
   """
   use ExUnit.Case, async: true
 
-  alias ReactiveProxy.SSL.TLSConfig
+  alias AlterneraProxy.SSL.TLSConfig
 
   test "no SHA-1 scheme is accepted" do
     algs = TLSConfig.server_signature_algs()

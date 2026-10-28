@@ -1,11 +1,11 @@
 # Bootstrap system test environment
 Code.require_file("system_test/support/system_test_bootstrap.ex")
-ReactiveProxy.SystemTest.Bootstrap.start()
+AlterneraProxy.SystemTest.Bootstrap.start()
 
 # Start ExUnit before loading test modules
 ExUnit.start(autorun: false)
 
-defmodule ReactiveProxy.SystemTest.McpToolsTest do
+defmodule AlterneraProxy.SystemTest.McpToolsTest do
   @moduledoc """
   System tests for all MCP tools.
 
@@ -21,8 +21,8 @@ defmodule ReactiveProxy.SystemTest.McpToolsTest do
 
   @moduletag :system_test
 
-  alias ReactiveProxy.SystemTest.SystemTestHelper
-  alias ReactiveProxy.Testing.Variable
+  alias AlterneraProxy.SystemTest.SystemTestHelper
+  alias AlterneraProxy.Testing.Variable
 
   @phoenix_port String.to_integer(System.get_env("PHOENIX_PORT", "4000"))
   @base_url "http://localhost:#{@phoenix_port}"

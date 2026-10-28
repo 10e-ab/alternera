@@ -1,10 +1,10 @@
 Code.require_file("system_test/support/system_test_bootstrap.ex")
-ReactiveProxy.SystemTest.Bootstrap.start()
+AlterneraProxy.SystemTest.Bootstrap.start()
 Code.require_file("system_test/support/protocol_request_helper.ex")
 
 ExUnit.start(autorun: false)
 
-defmodule ReactiveProxy.SystemTest.StreamingH2AutoMockDispatchTest do
+defmodule AlterneraProxy.SystemTest.StreamingH2AutoMockDispatchTest do
   @moduledoc """
   Pins the H2-inbound parity of the auto-mock dispatch.
 
@@ -36,9 +36,9 @@ defmodule ReactiveProxy.SystemTest.StreamingH2AutoMockDispatchTest do
   @moduletag :requires_ip_auth
   @moduletag :streaming
 
-  alias ReactiveProxy.SystemTest.ProtocolRequestHelper
-  alias ReactiveProxy.SystemTest.SystemTestHelper
-  alias ReactiveProxy.Testing.Test
+  alias AlterneraProxy.SystemTest.ProtocolRequestHelper
+  alias AlterneraProxy.SystemTest.SystemTestHelper
+  alias AlterneraProxy.Testing.Test
 
   @phoenix_base_url "http://localhost:#{System.get_env("PHOENIX_PORT", "4000")}/api"
 
@@ -202,7 +202,7 @@ defmodule ReactiveProxy.SystemTest.StreamingH2AutoMockDispatchTest do
   defp wait_for_auto_mock, do: Process.sleep(2_000)
 
   defp find_tests_by_test_id_header(tenant_id, test_id) do
-    tests = Ash.read!(Test, actor: ReactiveProxy.SystemActor.new(), tenant: tenant_id)
+    tests = Ash.read!(Test, actor: AlterneraProxy.SystemActor.new(), tenant: tenant_id)
 
     Enum.filter(tests, fn t ->
       conditions = t.conditions || %{}

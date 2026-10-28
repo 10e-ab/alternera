@@ -1,23 +1,23 @@
-defmodule ReactiveProxy.Contract.VariablesApi.DeleteTest do
+defmodule AlterneraProxy.Contract.VariablesApi.DeleteTest do
   @moduledoc """
   Contract tests for DELETE /api/tenants/:tenant_id/variables/:id
 
   Verifies the API contract from specs/015-add-environments-and/contracts/variables-api.yaml
   """
-  use ReactiveProxyWeb.ConnCase, async: true
+  use AlterneraProxyWeb.ConnCase, async: true
 
   describe "DELETE /api/tenants/:tenant_id/variables/:id" do
     setup %{conn: conn} do
-      tenant = ReactiveProxy.TestHelpers.create_tenant()
+      tenant = AlterneraProxy.TestHelpers.create_tenant()
 
       admin_user =
-        ReactiveProxy.TestHelpers.create_user(%{
+        AlterneraProxy.TestHelpers.create_user(%{
           is_super_admin: true,
           current_tenant_id: tenant.id
         })
 
       {:ok, api_key} =
-        ReactiveProxy.Accounts.ApiKey
+        AlterneraProxy.Accounts.ApiKey
         |> Ash.Changeset.for_create(
           :create,
           %{
@@ -41,7 +41,7 @@ defmodule ReactiveProxy.Contract.VariablesApi.DeleteTest do
 
     test "deletes a variable", %{conn: conn, tenant_id: tenant_id} do
       {:ok, var} =
-        ReactiveProxy.Testing.Variable
+        AlterneraProxy.Testing.Variable
         |> Ash.Changeset.for_create(
           :create,
           %{key: "TO_DELETE", value: "delete me", is_global: true},
@@ -60,7 +60,7 @@ defmodule ReactiveProxy.Contract.VariablesApi.DeleteTest do
 
       # Verify it's deleted
       assert {:error, _} =
-               ReactiveProxy.Testing.Variable
+               AlterneraProxy.Testing.Variable
                |> Ash.get(var.id, tenant: tenant_id)
     end
 
@@ -76,10 +76,10 @@ defmodule ReactiveProxy.Contract.VariablesApi.DeleteTest do
     end
 
     test "cannot delete variable from different tenant", %{conn: conn, tenant_id: tenant_id} do
-      other_tenant = ReactiveProxy.TestHelpers.create_tenant()
+      other_tenant = AlterneraProxy.TestHelpers.create_tenant()
 
       {:ok, other_var} =
-        ReactiveProxy.Testing.Variable
+        AlterneraProxy.Testing.Variable
         |> Ash.Changeset.for_create(
           :create,
           %{key: "OTHER", value: "other", is_global: true},
@@ -97,7 +97,7 @@ defmodule ReactiveProxy.Contract.VariablesApi.DeleteTest do
 
     test "deleting secret variable clears encrypted data", %{conn: conn, tenant_id: tenant_id} do
       {:ok, var} =
-        ReactiveProxy.Testing.Variable
+        AlterneraProxy.Testing.Variable
         |> Ash.Changeset.for_create(
           :create,
           %{key: "SECRET", value: "super-secret", is_secret: true, is_global: true},
@@ -116,7 +116,7 @@ defmodule ReactiveProxy.Contract.VariablesApi.DeleteTest do
 
       # Variable should be completely deleted
       assert {:error, _} =
-               ReactiveProxy.Testing.Variable
+               AlterneraProxy.Testing.Variable
                |> Ash.get(var.id, tenant: tenant_id)
     end
   end

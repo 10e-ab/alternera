@@ -16,8 +16,8 @@ path-prefix routing, it carries no client IP allowlist, it has no listener
 port of its own, and its certificate is uploaded or minted from the tenant
 CA ahead of time, never issued by ACME.
 
-Modules; the first four under `lib/reactive_proxy/reverse_proxy/`, the
-resources under `lib/reactive_proxy/proxy/` and `lib/reactive_proxy/ssl/`:
+Modules; the first four under `lib/alternera_proxy/reverse_proxy/`, the
+resources under `lib/alternera_proxy/proxy/` and `lib/alternera_proxy/ssl/`:
 
 [cols="1,2"]
 |===
@@ -51,7 +51,7 @@ A site is served only when every layer below is true. The `SiteCache`
 loader evaluates them and a site failing any layer is simply absent from
 the table, indistinguishable from one that never existed:
 
-. The installation flag, `config :reactive_proxy, :reverse_proxy, enabled:
+. The installation flag, `config :alternera_proxy, :reverse_proxy, enabled:
   true`, set through `REVERSE_PROXY_*` environment variables at boot. With
   it off no reverse process starts and no port is opened.
 . The license, `:reverse_proxy`, checked by the loader and never on the
@@ -200,7 +200,7 @@ The ingress parses the head only far enough to route; the codec re-parses
 the same bytes it was handed and applies the installation's header caps,
 `max_header_count` (100) and `max_header_size_bytes` (8192). Those are
 proxy-wide configuration under `:proxy_defaults`, overridable with
-`REACTIVE_PROXY_MAX_HEADER_COUNT` and `REACTIVE_PROXY_MAX_HEADER_SIZE_BYTES`,
+`ALTERNERA_PROXY_MAX_HEADER_COUNT` and `ALTERNERA_PROXY_MAX_HEADER_SIZE_BYTES`,
 not tenant settings; both doors read them through `Streaming.Http1Head`, so
 they cannot measure a head differently.
 

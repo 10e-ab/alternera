@@ -5,8 +5,8 @@ This chapter describes what happens between `mix phx.server` and the first
 accepted connection, and how the process tree is shaped so that a crash in
 one part of the system restarts as little as possible.
 
-The entry point is `ReactiveProxy.Application` in
-`lib/reactive_proxy/application.ex`. Everything below is read from that file
+The entry point is `AlterneraProxy.Application` in
+`lib/alternera_proxy/application.ex`. Everything below is read from that file
 and from the supervisors it starts.
 
 === Before the tree starts
@@ -48,7 +48,7 @@ Tables and state created here, in order:
   ahead of Oban, reads it (retrying for up to 30 seconds while the
   database is not ready), verifies it and then calls
   `Licensing.snapshot_features_at_boot/0`, which freezes licensing
-  decisions once per node. In the Free edition (`REACTIVE_PROXY_PRO` not
+  decisions once per node. In the Free edition (`ALTERNERA_PROXY_PRO` not
   `true`) the loader reads the store once only to warn about a key it
   will ignore, schedules no reload, and takes the snapshot from the free
   features and the `:features` overrides. Supervisor `init/1` callbacks run again on
@@ -57,7 +57,7 @@ Tables and state created here, in order:
   after the loader; the reverse-proxy supervisor, appended to the list
   whenever its installation flag is on, returns `:ignore` from `init/1`
   when the snapshot says the feature is unlicensed.
-* File logging is configured (`logs/debug.log`, `logs/reactive_proxy.log`,
+* File logging is configured (`logs/debug.log`, `logs/alternera_proxy.log`,
   `logs/error.log`).
 
 === The tree
@@ -74,7 +74,7 @@ ifndef::env-github[]
 [mermaid, target=supervision-tree, format=svg]
 ....
 flowchart LR
-    APP["ReactiveProxy.Supervisor<br/>(Application, one_for_one)<br/>children start in the numbered order"]
+    APP["AlterneraProxy.Supervisor<br/>(Application, one_for_one)<br/>children start in the numbered order"]
 
     subgraph infra["1. Infrastructure"]
         direction LR
@@ -97,7 +97,7 @@ flowchart LR
 
     subgraph web["4. Web"]
         direction LR
-        EP["ReactiveProxyWeb.Endpoint"] ~~~ AUTH["AshAuthentication.Supervisor"]
+        EP["AlterneraProxyWeb.Endpoint"] ~~~ AUTH["AshAuthentication.Supervisor"]
     end
 
     subgraph rev["5. ReverseProxy.Supervisor"]
@@ -174,7 +174,7 @@ before the `Endpoint` can serve a sign-in.
 
 === The proxy tree
 
-`ReactiveProxy.Proxy.Supervisor` is `:rest_for_one`: when a child crashes,
+`AlterneraProxy.Proxy.Supervisor` is `:rest_for_one`: when a child crashes,
 it and every child *after* it are restarted, in order. The children list is
 therefore a dependency order, and the listener is last so that it never runs
 against a dependency that is mid-restart. The rule for membership is stated
@@ -285,7 +285,7 @@ checks.
 
 === The recording island
 
-`ReactiveProxy.Proxy.RecordingAndCleanupSupervisor` is a `:one_for_one`
+`AlterneraProxy.Proxy.RecordingAndCleanupSupervisor` is a `:one_for_one`
 supervisor inside the proxy tree. Nothing on the data plane depends on its
 children being alive, so a crash there restarts one child and never the
 listener. The module documentation records why this exists: before the
@@ -367,9 +367,9 @@ meant to mean "truly broken", never "the database is slow".
 
 === The reverse proxy
 
-`ReactiveProxy.ReverseProxy.Supervisor` is appended to the application
+`AlterneraProxy.ReverseProxy.Supervisor` is appended to the application
 children only when both gates hold: the installation flag
-`config :reactive_proxy, :reverse_proxy, enabled: true` and the boot
+`config :alternera_proxy, :reverse_proxy, enabled: true` and the boot
 licensing snapshot for `:reverse_proxy`. With the flag off no reverse
 process starts and no reverse port is opened, whatever tenants have
 configured. Tenant-level and site-level gating are runtime concerns of the

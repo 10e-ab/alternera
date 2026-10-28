@@ -1,6 +1,6 @@
 # Bootstrap system test environment
 Code.require_file("system_test/support/system_test_bootstrap.ex")
-ReactiveProxy.SystemTest.Bootstrap.start()
+AlterneraProxy.SystemTest.Bootstrap.start()
 
 # Load support modules
 Code.require_file("system_test/support/http2_client.ex")
@@ -10,7 +10,7 @@ Code.require_file("system_test/support/integrity_helpers.ex")
 # Start ExUnit before loading test modules
 ExUnit.start(autorun: false)
 
-defmodule ReactiveProxy.SystemTest.HTTP2LargeFileCorruptionTest do
+defmodule AlterneraProxy.SystemTest.HTTP2LargeFileCorruptionTest do
   @moduledoc """
   System tests for HTTP/2 large file transfer and RST_STREAM corruption prevention.
 
@@ -38,11 +38,11 @@ defmodule ReactiveProxy.SystemTest.HTTP2LargeFileCorruptionTest do
   @moduletag :system_test
   @moduletag :http2_corruption
 
-  alias ReactiveProxy.Proxy.Authenticator
-  alias ReactiveProxy.SystemTest.ControllableMockServer
-  alias ReactiveProxy.SystemTest.Http2Client
-  alias ReactiveProxy.SystemTest.IntegrityHelpers
-  alias ReactiveProxy.SystemTest.SystemTestHelper
+  alias AlterneraProxy.Proxy.Authenticator
+  alias AlterneraProxy.SystemTest.ControllableMockServer
+  alias AlterneraProxy.SystemTest.Http2Client
+  alias AlterneraProxy.SystemTest.IntegrityHelpers
+  alias AlterneraProxy.SystemTest.SystemTestHelper
 
   # Test payload sizes
   @size_1mb 1024 * 1024

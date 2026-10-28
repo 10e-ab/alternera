@@ -1,7 +1,7 @@
 # Streaming Tenant Settings
 
 Settings introduced by feature **023-streaming-proxy** that govern the streaming
-forwarding path. All live on `ReactiveProxy.Accounts.Tenant`.
+forwarding path. All live on `AlterneraProxy.Accounts.Tenant`.
 
 ## `body_inspect_max_bytes` *(operator-tunable)*
 
@@ -30,7 +30,7 @@ size crosses the threshold.
 
 Raise when:
 - Tests assert on request or response bodies larger than 1 MiB and operators
-  observe `[:reactive_proxy, :streaming, :body_inspection, :skipped]` telemetry
+  observe `[:alternera_proxy, :streaming, :body_inspection, :skipped]` telemetry
   with reason `:over_cap` more than they want.
 - Bridged exchanges are recorded with truncated response bodies.
 
@@ -63,7 +63,7 @@ exchanges such a pipeline matches the per-buffer figure above is at most
 `spool_threshold_bytes`, plus the step's result, which is in memory (a step
 returns its rewritten body whole). The disk is then the bound on the body
 itself. The instance-wide `held_bytes_budget_bytes` proxy setting
-(`REACTIVE_PROXY_HELD_BYTES_BUDGET_BYTES`, default a quarter of system
+(`ALTERNERA_PROXY_HELD_BYTES_BUDGET_BYTES`, default a quarter of system
 memory, 0 = off) bounds the sum of the in-memory parts of those held bodies
 across all tenants: a hold that would pass it is not taken and the body goes
 through untouched. A body step over 64 KiB also runs in its own process under
@@ -91,8 +91,8 @@ body: the proxy buffers a request body, up to `body_match_max_bytes`, before
 running the pipelines, for a request whose method, host, path, headers and query
 already satisfy a pipeline or test that has a body condition (`request_body`,
 `request_body_json`, `request_body_xml`) and whose body decides which pipelines
-run (`ReactiveProxy.Pipelines.BodyMatch`) or which test matches
-(`ReactiveProxy.Testing.BodyMatch`). A body read for the pipelines is the one the
+run (`AlterneraProxy.Pipelines.BodyMatch`) or which test matches
+(`AlterneraProxy.Testing.BodyMatch`). A body read for the pipelines is the one the
 tests are matched on. When `false` (the default), no request body is buffered
 for matching and body conditions never match.
 
@@ -103,7 +103,7 @@ either way: an assertion runs
 after its test has already matched, and the codec captures that one
 exchange's body on demand (`capture_request_body_after_match/4`).
 
-A `ReactiveProxy.Testing.Test` create/update is validated
+A `AlterneraProxy.Testing.Test` create/update is validated
 (`Testing.Validations.BodyConditionNeedsOtherCondition`) so a mock or spy
 cannot be body-only: an enabled body condition needs at least one other
 enabled condition (method, host, path, header or query), so buffering only
@@ -131,12 +131,12 @@ recording on bridged exchanges, spy buffering and body assertions.
 **Default:** `false`
 
 When `true`, the body actions of a pipeline's Transform steps
-(`ReactiveProxy.Plugins.Transform`, `Plugins.Transform.Body`) are
+(`AlterneraProxy.Plugins.Transform`, `Plugins.Transform.Body`) are
 applied. The request or
 response a pipeline with one matched is held in memory, up to
 `body_inspect_max_bytes`, decoded (gzip, deflate, br, zstd), rewritten,
 re-compressed with its original coding and sent with a new `Content-Length`
-(`ReactiveProxy.Proxy.Streaming.BodyRewrite`). This is the most expensive
+(`AlterneraProxy.Proxy.Streaming.BodyRewrite`). This is the most expensive
 setting on this page: every such exchange loses streaming, and the upstream
 (for a request) or the client (for a response) sees nothing until the whole
 body has arrived.
@@ -164,12 +164,12 @@ If bridging itself is unwanted, set `streaming_bridge_h1_to_h2: :disabled`;
 protocol-mismatched requests then follow `bridge_refusal_action`.
 ## Telemetry
 
-- `[:reactive_proxy, :path_selector, :decision]` — emitted with `decision:`
+- `[:alternera_proxy, :path_selector, :decision]` — emitted with `decision:`
   `:streaming | :refuse` and a `reason:`; the `:refuse` reasons are
   `:h2c_upgrade_deferred` and `:protocol_mismatch`.
-- `[:reactive_proxy, :streaming, :body_inspection, :buffered]` — fires when an
+- `[:alternera_proxy, :streaming, :body_inspection, :buffered]` — fires when an
   inspection buffer completes (`:complete` outcome).
-- `[:reactive_proxy, :streaming, :body_inspection, :skipped]` — fires when a
+- `[:alternera_proxy, :streaming, :body_inspection, :skipped]` — fires when a
   body is not read, or an inspection buffer is abandoned mid-stream, with a
   reason (`:over_cap | :over_time | :encoding_unsupported`, and
   `:no_content_length` over HTTP/2).

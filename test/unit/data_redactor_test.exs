@@ -1,15 +1,15 @@
-defmodule ReactiveProxy.DataRedactorTest do
+defmodule AlterneraProxy.DataRedactorTest do
   @moduledoc """
   Unit tests for the DataRedactor module.
   Tests permanent data redaction for headers, query params, and body content.
   """
 
-  use ReactiveProxy.DataCase, async: true
-  import ReactiveProxy.TestHelpers
+  use AlterneraProxy.DataCase, async: true
+  import AlterneraProxy.TestHelpers
 
-  alias ReactiveProxy.DataRedactor
+  alias AlterneraProxy.DataRedactor
 
-  doctest ReactiveProxy.DataRedactor, only: [redacted?: 1]
+  doctest AlterneraProxy.DataRedactor, only: [redacted?: 1]
 
   setup do
     # Create a test tenant with default settings embedded
@@ -25,7 +25,7 @@ defmodule ReactiveProxy.DataRedactorTest do
       })
 
     # Synchronously update the cache with the new tenant settings
-    ReactiveProxy.SettingsCache.update_tenant_settings_sync(tenant.id, tenant)
+    AlterneraProxy.SettingsCache.update_tenant_settings_sync(tenant.id, tenant)
 
     {:ok, tenant: tenant}
   end
@@ -286,8 +286,8 @@ defmodule ReactiveProxy.DataRedactorTest do
         })
 
       # Synchronously update the cache with both tenants
-      ReactiveProxy.SettingsCache.update_tenant_settings_sync(tenant1.id, tenant1)
-      ReactiveProxy.SettingsCache.update_tenant_settings_sync(tenant2.id, tenant2)
+      AlterneraProxy.SettingsCache.update_tenant_settings_sync(tenant1.id, tenant1)
+      AlterneraProxy.SettingsCache.update_tenant_settings_sync(tenant2.id, tenant2)
 
       headers = %{
         "authorization" => "Bearer token",

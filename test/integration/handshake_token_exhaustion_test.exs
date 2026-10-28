@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.Integration.HandshakeTokenExhaustionTest do
+defmodule AlterneraProxy.Integration.HandshakeTokenExhaustionTest do
   @moduledoc """
   Handshake-token exhaustion: one source address opens `max_pending_handshakes`
   silent connections to the reverse TLS port, and each holds a
@@ -20,11 +20,11 @@ defmodule ReactiveProxy.Integration.HandshakeTokenExhaustionTest do
   that read rode on the previous test's shared connection and died with it
   ("owner exited") whenever the two overlapped.
   """
-  use ReactiveProxy.DataCase, async: false
+  use AlterneraProxy.DataCase, async: false
 
-  import ReactiveProxy.ReverseProxyTestHelpers, only: [start_reverse_listeners!: 1]
+  import AlterneraProxy.ReverseProxyTestHelpers, only: [start_reverse_listeners!: 1]
 
-  alias ReactiveProxy.Proxy.ConnectionAdmission
+  alias AlterneraProxy.Proxy.ConnectionAdmission
 
   @localhost {127, 0, 0, 1}
   @other_address "198.51.100.7"

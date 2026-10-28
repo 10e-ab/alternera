@@ -1,11 +1,11 @@
 # Bootstrap system test environment
 Code.require_file("system_test/support/system_test_bootstrap.ex")
-ReactiveProxy.SystemTest.Bootstrap.start()
+AlterneraProxy.SystemTest.Bootstrap.start()
 
 # Start ExUnit before loading test modules
 ExUnit.start(autorun: false)
 
-defmodule ReactiveProxy.SystemTest.SettingsConfigTest do
+defmodule AlterneraProxy.SystemTest.SettingsConfigTest do
   @moduledoc """
   System tests for tenant settings and configuration.
 
@@ -23,8 +23,8 @@ defmodule ReactiveProxy.SystemTest.SettingsConfigTest do
 
   @moduletag :system_test
 
-  alias ReactiveProxy.Proxy.Authenticator
-  alias ReactiveProxy.SystemTest.SystemTestHelper
+  alias AlterneraProxy.Proxy.Authenticator
+  alias AlterneraProxy.SystemTest.SystemTestHelper
 
   setup_all do
     # Start the resource tracker
@@ -628,7 +628,7 @@ defmodule ReactiveProxy.SystemTest.SettingsConfigTest do
   @default_outbound_protocols [:http1, :https1, :h2c, :h2]
 
   defp get_all_settings(tenant_id) do
-    alias ReactiveProxy.Accounts.Tenant
+    alias AlterneraProxy.Accounts.Tenant
 
     case Tenant.get_by_id(%{id: tenant_id}, authorize?: false) do
       {:ok, tenant} -> tenant_to_settings(tenant)

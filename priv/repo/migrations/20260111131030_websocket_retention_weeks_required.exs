@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.Repo.Migrations.WebsocketRetentionWeeksRequired do
+defmodule AlterneraProxy.Repo.Migrations.WebsocketRetentionWeeksRequired do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

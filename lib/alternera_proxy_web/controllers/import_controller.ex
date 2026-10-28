@@ -1,0 +1,149 @@
+defmodule AlterneraProxyWeb.ImportController do
+  use AlterneraProxyWeb, :controller
+
+  require Logger
+
+  alias AlterneraProxy.ExportImport.Importer
+
+  # The pipeline authenticates the API key but says nothing about WHICH tenant
+  # it may act in, and the importer reads and writes the path's tenant with
+  # `authorize?: false`. Without this the preview of any tenant was one request
+  # away for any key holder, and apply wrote tests into it.
+  plug AlterneraProxyWeb.Plugs.AuthorizeTenant
+
+  @doc """
+  Validate an import file and return a preview of what `import_mode` would do.
+
+  The preview is mode-specific — `create_only` skips a record the tenant
+  already has, `overwrite_all` resets what the file leaves unstated — so pass
+  the same `import_mode` you intend to apply. It defaults to `create_only`,
+  like `apply_import/2`.
+
+  Answers 200 when the file is valid, 422 with the preview when it is not.
+  """
+  def validate(conn, %{"tenant_id" => tenant_id} = params) do
+    with {:ok, mode} <- parse_mode(Map.get(params, "import_mode", "create_only")),
+         {:ok, data} <- read_upload(params) do
+      opts = [actor: conn.assigns[:current_user], mode: mode]
+
+      case Importer.validate(data, tenant_id, opts) do
+        {:ok, %{valid: true} = preview} ->
+          json(conn, %{data: preview})
+
+        # The preview is still returned so the caller sees what is wrong. Only
+        # its errors are logged: the diffs can be as large as the file.
+        {:ok, preview} ->
+          Logger.warning(
+            "Import refused for tenant #{tenant_id} (#{conn.request_path}): " <>
+              "invalid file: #{inspect(preview.errors)}"
+          )
+
+          conn |> put_status(422) |> json(%{data: preview})
+
+        {:error, errors} ->
+          refuse(conn, tenant_id, 422, %{errors: errors})
+      end
+    else
+      {:error, reason} ->
+        refuse(conn, tenant_id, 400, %{error: reason})
+    end
+  end
+
+  @doc """
+  Apply an import with the specified mode (`create_only` when omitted; an
+  unrecognised `import_mode` is a 400).
+
+  `import_mode` decides what happens to a test or pipeline the file matches (by
+  exported id, then by name); a record the tenant does not have yet is
+  created in every mode:
+
+  - `create_only` — matching records are skipped.
+  - `update_existing` — the file is merged into matching records: only the
+    fields the file states are written, everything else keeps its current
+    value.
+  - `overwrite_all` — matching records are replaced by the file's version: a
+    field the file does not state is reset to its default or cleared, bodies
+    included.
+
+  `include_tests`, `include_pipelines` and `include_settings` (`true`/`false`,
+  each defaulting to `true`) pick which parts of the file are applied. The
+  default applies whatever the file contains — a tests-only archive carries
+  no `settings.yaml`, so it changes no tenant setting either way.
+  """
+  def apply_import(conn, %{"tenant_id" => tenant_id} = params) do
+    with {:ok, mode} <- parse_mode(Map.get(params, "import_mode", "create_only")),
+         {:ok, data} <- read_upload(params),
+         {:ok, includes} <- include_opts(params) do
+      opts = [actor: conn.assigns[:current_user]] ++ includes
+
+      case Importer.apply_import(data, tenant_id, mode, opts) do
+        {:ok, results} ->
+          json(conn, %{data: %{results: results, errors: []}})
+
+        {:error, errors} ->
+          refuse(conn, tenant_id, 422, %{errors: errors})
+      end
+    else
+      {:error, reason} ->
+        refuse(conn, tenant_id, 400, %{error: reason})
+    end
+  end
+
+  # A refused import left no trace at all: neither the controller nor
+  # `Importer.parse_input/1` logged, so an unparsable or unrecognised upload
+  # was invisible to whoever went looking in `logs/error.log` afterwards.
+  defp refuse(conn, tenant_id, status, body) do
+    Logger.warning(
+      "Import refused for tenant #{tenant_id} (#{conn.request_path}): #{inspect(body)}"
+    )
+
+    conn |> put_status(status) |> json(body)
+  end
+
+  defp parse_mode(mode_str) do
+    case Importer.mode_from_string(mode_str) do
+      {:ok, mode} ->
+        {:ok, mode}
+
+      :error ->
+        {:error,
+         "Unknown import_mode #{inspect(mode_str)}: expected create_only, update_existing or overwrite_all"}
+    end
+  end
+
+  @include_params [
+    {"include_tests", :include_tests},
+    {"include_pipelines", :include_pipelines},
+    {"include_settings", :include_settings}
+  ]
+
+  # Absent means yes: the endpoint applies what the file contains, which is
+  # where the import page's Include row starts too. Anything but a boolean
+  # (or its string form, for multipart) is a 400 rather than a guess.
+  defp include_opts(params) do
+    Enum.reduce_while(@include_params, {:ok, []}, fn {param, key}, {:ok, acc} ->
+      case Map.get(params, param, true) do
+        value when value in [true, "true"] ->
+          {:cont, {:ok, [{key, true} | acc]}}
+
+        value when value in [false, "false"] ->
+          {:cont, {:ok, [{key, false} | acc]}}
+
+        other ->
+          {:halt, {:error, "Invalid #{param}: expected true or false, got #{inspect(other)}"}}
+      end
+    end)
+  end
+
+  defp read_upload(%{"file" => %Plug.Upload{} = upload}) do
+    # Use Erlang :file module to read Plug.Upload temp path
+    case :file.read_file(upload.path) do
+      {:ok, data} -> {:ok, data}
+      {:error, reason} -> {:error, "Failed to read uploaded file: #{inspect(reason)}"}
+    end
+  end
+
+  defp read_upload(%{"data" => data}) when is_binary(data), do: {:ok, data}
+
+  defp read_upload(_), do: {:error, "No file provided. Send as multipart 'file' or JSON 'data'."}
+end

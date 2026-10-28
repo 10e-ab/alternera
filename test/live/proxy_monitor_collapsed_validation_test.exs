@@ -1,18 +1,18 @@
-defmodule ReactiveProxyWeb.ProxyMonitorCollapsedValidationTest do
+defmodule AlterneraProxyWeb.ProxyMonitorCollapsedValidationTest do
   @moduledoc """
   Tests for collapsed filter bar date validation across all proxy monitor tabs,
   Test Executions, and Observatory.
 
   Covers in collapsed state:
   - Switching to custom fills default dates (non-empty)
-  - Clearing a date shows a red border on that input (rp-input-error)
+  - Clearing a date shows a red border on that input (ap-input-error)
   - Refresh button is disabled when there are validation errors
   - Dates persist from URL params in collapsed state
   """
 
-  use ReactiveProxyWeb.ConnCase, async: true
+  use AlterneraProxyWeb.ConnCase, async: true
   import Phoenix.LiveViewTest
-  import ReactiveProxy.TestHelpers
+  import AlterneraProxy.TestHelpers
 
   setup do
     tenant = create_tenant()
@@ -73,7 +73,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorCollapsedValidationTest do
       |> render_change()
 
       html = render(view)
-      assert html =~ "rp-input-error"
+      assert html =~ "ap-input-error"
     end
 
     test "refresh button disabled when validation error in collapsed bar", %{
@@ -154,7 +154,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorCollapsedValidationTest do
       |> render_change()
 
       html = render(view)
-      assert html =~ "rp-input-error"
+      assert html =~ "ap-input-error"
     end
   end
 
@@ -202,7 +202,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorCollapsedValidationTest do
       |> render_change()
 
       html = render(view)
-      assert html =~ "rp-input-error"
+      assert html =~ "ap-input-error"
     end
 
     test "refresh button disabled when validation error in collapsed bar", %{
@@ -285,7 +285,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorCollapsedValidationTest do
       |> render_change()
 
       html = render(view)
-      assert html =~ "rp-input-error"
+      assert html =~ "ap-input-error"
     end
 
     test "refresh button disabled when validation error in collapsed bar", %{
@@ -337,7 +337,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorCollapsedValidationTest do
       |> render_change()
 
       html = render(view)
-      assert html =~ "rp-input-error"
+      assert html =~ "ap-input-error"
     end
 
     test "refresh button disabled when validation error in collapsed bar", %{
@@ -411,7 +411,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorCollapsedValidationTest do
       |> render_change()
 
       html = render(view)
-      assert html =~ "rp-input-error"
+      assert html =~ "ap-input-error"
     end
   end
 
@@ -453,7 +453,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorCollapsedValidationTest do
       |> render_change()
 
       html = render(view)
-      assert html =~ "rp-input-error"
+      assert html =~ "ap-input-error"
     end
   end
 end

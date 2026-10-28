@@ -171,7 +171,7 @@ Viewer**. The button is **Add/Invite Member**:
   [**System**](app:/admin?admin_tab=system) tab), an unknown address
   creates the account with a random password and
   sends two emails: the ordinary **Confirm your email address** message
-  that every new account gets, and **You've been invited to Reactive
+  that every new account gets, and **You've been invited to Alternera
   Proxy** with a **Set Up Your Account** link that is valid for three
   days. Following that link sets the password and confirms the address
   in one step. Creating an account is a super-admin action, so a tenant

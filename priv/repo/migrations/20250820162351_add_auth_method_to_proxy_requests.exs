@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.Repo.Migrations.AddAuthMethodToProxyRequests do
+defmodule AlterneraProxy.Repo.Migrations.AddAuthMethodToProxyRequests do
   use Ecto.Migration
 
   def change do

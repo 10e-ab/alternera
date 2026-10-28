@@ -1,0 +1,669 @@
+defmodule AlterneraProxy.Plugins.Script.Sandbox do
+  @moduledoc """
+  Runs one Script call in a process of its own, with limits. Scripts are
+  written by tenant admins and treated as untrusted.
+
+  The call process:
+
+    * gets `max_heap_size` with `kill: true`, so a script that allocates too
+      much is killed by the VM. `include_shared_binaries: true` makes the
+      limit count the reference-counted binaries the process holds: a Lua
+      string over 64 bytes is one, off the process heap, and without the
+      flag a doubling string (`s = s .. s`) grows without the limit ever
+      seeing it. `error_logger: false` keeps a kill out of the crash log;
+      it is logged by the plugin instead, once, without the body.
+    * gets a `min_heap_size` scaled to the body (two words per byte, within
+      a floor and half the maximum). A fresh process otherwise starts small
+      and collects garbage again and again while the decoded JSON and the
+      Lua tables of a `json.decode(req.body)` grow; sized up front, decoding
+      alone takes about 40% less time.
+    * fetches or prepares the script's state (`Script.Cache`), runs it on
+      the exchange it gets (`Script.Lua.run/3`, which never decodes a body;
+      a script that calls `json.decode` does that inside the limits too),
+      and sends back what the script returned, with the content type it
+      set.
+
+  The VM checks `max_heap_size` only when the process collects garbage,
+  and a string that Luerl doubles with `..` can grow in place, without a
+  collection. So the process that asked, which waits for the result
+  anyway, has the call process's heap and binaries read every 10 ms, by a
+  short-lived process that sends back their sum (the list of binaries is
+  copied into whoever reads it, and the process that asked is a
+  long-lived connection), and kills it when they pass the limit, and at
+  the wall-clock deadline too. It monitors rather than links, so a call killed for its memory
+  cannot take the request process with it. When the process that asked
+  goes away first (a closed connection), `Script.Reaper` kills the call
+  process, so no script outlives its request; it also kills one still
+  running 2 s past its deadline, which a request process that is gone, or
+  not scheduled, did not stop. What one library call can
+  allocate at once is capped before it happens (`Script.Limits`, a quarter
+  of the limit).
+
+  The call process sends its result straight to the process that asked.
+  A watchdog process per call did the polling before: its spawn, and the
+  result's hop through it, made every call wait for a scheduler twice
+  more, which on a busy node cost a Script call milliseconds for a few
+  tens of microseconds of work.
+
+  A body is in the call as the `req.body` or `res.body` string; the limits
+  count the bodies the call gets together ("body bytes" below), with its
+  variables, step outputs, `input` and `context` (`input_bytes/1`): a
+  script that decodes a large earlier step's output gets a limit sized to
+  it, not the floor. Each is
+  the binary the request process holds, shared rather than copied, and
+  counts toward
+  the limit through `include_shared_binaries`: one byte per byte against
+  a limit of 128 bytes per byte (16 words), so it never stops a call on
+  its own. The string cap is a quarter of the limit, at least 32 bytes
+  per body byte, so `body` and a result as large as it, or several times
+  larger, are always within it; the body phase's own cap
+  (`body_inspect_max_bytes`) is what bounds the body.
+
+  The limits are module attributes, not tenant settings: 10 s (a Script
+  step passes its own time left, `timeout_ms` or the pipeline's budget,
+  `Plugins.Script.run/4`), and a heap of 16 words per body byte, at least
+  16 Mi words (128 MiB on a 64-bit VM).
+  Measured, a 1.8 MB body of 1,700 objects of 30 fields mapped by a script
+  peaks between 15 and 16 Mi words.
+
+  `pipeline.call(name)` (`run_with_calls/5`) runs a pipeline in the
+  process that asked, never in the call process: the call process sends
+  `{:call_pipeline, ref, pid, name}` and waits; the asking process, blocked
+  in its receive for the result, runs the pipeline with the handler it
+  was given and replies `{ref, :call_reply, reply}`. The deadline holds
+  meanwhile, so a call counts against the step's time, and a call asked
+  for after the deadline is refused.
+  """
+
+  alias AlterneraProxy.Pipelines.Reductions
+  alias AlterneraProxy.Plugins.Script.Cache
+  alias AlterneraProxy.Plugins.Script.Lua
+  alias AlterneraProxy.Plugins.Script.Reaper
+  alias AlterneraProxy.Plugins.Script.ReaperTable
+
+  @timeout_ms 10_000
+  @max_heap_floor_words 16 * 1024 * 1024
+  @max_heap_words_per_byte 16
+  @min_heap_floor_words 4_096
+  @min_heap_words_per_byte 2
+  @poll_ms 10
+
+  @type result ::
+          {:ok, term(), String.t() | nil}
+          | {:skip, :no_result}
+          | {:error, {:lua | :result | :crash, String.t()}}
+          | :timeout
+          | :memory_limit
+
+  @doc "The wall-clock limit of one call, in milliseconds."
+  @spec timeout_ms() :: pos_integer()
+  def timeout_ms, do: @timeout_ms
+
+  @doc "The memory limit of a call on a body of `body_bytes`, in words."
+  @spec max_heap_words(non_neg_integer()) :: pos_integer()
+  def max_heap_words(body_bytes),
+    do: max(@max_heap_floor_words, body_bytes * @max_heap_words_per_byte)
+
+  @doc """
+  Runs the script `source` (hashed `hash`) within `env` (`Script.Lua.env/0`:
+  the request and response it reads, the variables, the kind of result),
+  in a limited process. `limits` overrides `:timeout_ms` and
+  `:max_heap_words` (tests use small ones), `:cache` (the
+  `Script.Cache` to use), `:tenant_id` (whose entries in it keep the
+  state; none for a call outside a tenant), `:reaper` (the
+  `Script.Reaper`) and `:reaper_table` (its `Script.ReaperTable`).
+  """
+  @spec run(String.t(), String.t(), Lua.env(), keyword()) :: result()
+  def run(source, hash, env, limits \\ []) do
+    {result, nil} = run_with_calls(source, hash, env, limits, nil)
+    result
+  end
+
+  @typedoc """
+  What runs `pipeline.call(name)`: `run.(name, state, time_left_ms)`
+  returns `{reply, state}` (the call gets the step's time left), the reply `{:ok, env_update}` (the `req`, `res` and `vars` the
+  script reads from then on) or `{:error, message}`.
+  """
+  @type calls ::
+          %{run: (String.t(), term(), pos_integer() -> {term(), term()}), state: term()} | nil
+
+  @doc """
+  `run/4` with `pipeline.call` served by `calls` (nil: the script has no
+  `pipeline.call`). Returns the result and the calls' final state.
+  """
+  @spec run_with_calls(String.t(), String.t(), Lua.env(), keyword(), calls()) ::
+          {result(), term()}
+  def run_with_calls(source, hash, env, limits, calls) do
+    timeout = Keyword.get(limits, :timeout_ms, @timeout_ms)
+    # The memory limit is sized from what the call gets.
+    body_bytes = input_bytes(env)
+
+    max_heap =
+      Keyword.get_lazy(limits, :max_heap_words, fn -> max_heap_words(body_bytes) end)
+
+    cache = {Keyword.get(limits, :cache, Cache), Keyword.get(limits, :tenant_id)}
+    max_bytes = max_heap * :erlang.system_info(:wordsize)
+
+    spawn_opts = [
+      :monitor,
+      max_heap_size: %{
+        size: max_heap,
+        kill: true,
+        error_logger: false,
+        include_shared_binaries: true
+      },
+      min_heap_size: min_heap_words(body_bytes, max_heap)
+    ]
+
+    caller = self()
+    ref = make_ref()
+    env = if calls, do: Map.put(env, :call, %{pid: caller, ref: ref}), else: env
+    job = fn -> work(source, hash, env, cache, div(max_bytes, 4)) end
+    deadline = System.monotonic_time(:millisecond) + timeout
+
+    reaper = Keyword.get(limits, :reaper, Reaper)
+    reaper_table = Keyword.get(limits, :reaper_table, ReaperTable.table())
+
+    # The call process puts itself under the reaper before it runs anything:
+    # were this process to do it after the spawn, a kill between the two
+    # would leave a call nobody watches. Its result goes with its own
+    # reductions, which count toward the step's (`Pipelines.Reductions`).
+    {worker, monitor} =
+      :erlang.spawn_opt(
+        fn ->
+          :ok = Reaper.watch(caller, self(), deadline, reaper, reaper_table)
+          result = job.()
+          send(caller, {ref, {:done, result, Reductions.own()}})
+        end,
+        spawn_opts
+      )
+
+    # Where the memory readings come back (`measure/1`); closed when the call
+    # is settled, so a reading still on its way is dropped, not left in this
+    # process's mailbox.
+    meter = :erlang.alias()
+
+    call = %{
+      ref: ref,
+      worker: worker,
+      monitor: monitor,
+      deadline: deadline,
+      max_bytes: max_bytes,
+      meter: meter,
+      measuring?: false
+    }
+
+    result = await(call, calls)
+    :erlang.unalias(meter)
+    flush_meter(meter)
+    result
+  end
+
+  # The result, a pipeline call to serve, or the call process's end; every
+  # #{@poll_ms} ms in between, the deadline and the memory limit.
+  defp await(%{ref: ref, worker: worker, monitor: monitor, meter: meter} = call, calls) do
+    remaining = call.deadline - System.monotonic_time(:millisecond)
+
+    receive do
+      {^ref, {:done, result, reductions}} ->
+        Process.demonitor(monitor, [:flush])
+        Reductions.add_elsewhere(reductions)
+        {result, calls && calls.state}
+
+      {:call_pipeline, ^ref, from, name} ->
+        {reply, calls} = serve_call(calls, name, call.deadline)
+        send(from, {ref, :call_reply, reply})
+        await(call, calls)
+
+      {^meter, bytes} when bytes > call.max_bytes ->
+        {stop(call, :memory_limit), calls && calls.state}
+
+      {^meter, _bytes} ->
+        await(%{call | measuring?: false}, calls)
+
+      {:DOWN, ^monitor, :process, ^worker, :killed} ->
+        {killed_verdict(call), calls && calls.state}
+
+      {:DOWN, ^monitor, :process, ^worker, reason} ->
+        {{:error, {:crash, crash_message(reason)}}, calls && calls.state}
+    after
+      min(@poll_ms, max(remaining, 0)) -> tick(call, calls, remaining)
+    end
+  end
+
+  defp tick(call, calls, remaining) when remaining <= 0,
+    do: {stop(call, :timeout), calls && calls.state}
+
+  defp tick(%{measuring?: true} = call, calls, _remaining), do: await(call, calls)
+  defp tick(call, calls, _remaining), do: await(measure(call), calls)
+
+  # Killed by the VM for its heap, or by the reaper's sweep, which waits
+  # `Reaper.grace_ms/0` past the deadline (this process was not scheduled in
+  # time to stop the call itself): before then, only the VM kills.
+  defp killed_verdict(call) do
+    if System.monotonic_time(:millisecond) >= call.deadline + Reaper.grace_ms(),
+      do: :timeout,
+      else: :memory_limit
+  end
+
+  # The call process's memory is read by a process of its own, which sends
+  # back one number: `Process.info/2` copies a tuple per binary the call
+  # holds into whoever asks, and the process that asked is a long-lived
+  # connection. One reading at a time.
+  defp measure(%{worker: worker, meter: meter} = call) do
+    _ = spawn(fn -> send(meter, {meter, memory(worker)}) end)
+    %{call | measuring?: true}
+  end
+
+  defp flush_meter(meter) do
+    receive do
+      {^meter, _bytes} -> flush_meter(meter)
+    after
+      0 -> :ok
+    end
+  end
+
+  # Kills the call process and waits for it to be gone, then drops what it
+  # sent before it went (a result or a pipeline call arrives before its
+  # `:DOWN`): the process that asked is a long-lived connection, and a
+  # stray message would sit in its mailbox for good.
+  defp stop(%{ref: ref, worker: worker, monitor: monitor}, verdict) do
+    Process.exit(worker, :kill)
+
+    receive do
+      {:DOWN, ^monitor, :process, ^worker, _reason} -> :ok
+    end
+
+    flush_call(ref)
+    verdict
+  end
+
+  defp flush_call(ref) do
+    receive do
+      {^ref, _late} -> flush_call(ref)
+      {:call_pipeline, ^ref, _from, _name} -> flush_call(ref)
+    after
+      0 -> :ok
+    end
+  end
+
+  defp serve_call(nil, _name, _deadline),
+    do: {{:error, "pipeline.call is not available in this step"}, nil}
+
+  defp serve_call(calls, name, deadline) do
+    left = deadline - System.monotonic_time(:millisecond)
+
+    if left <= 0 do
+      {{:error, "the step's time is spent: no pipeline call after its deadline"}, calls}
+    else
+      {reply, state} = calls.run.(name, calls.state, left)
+      {reply, %{calls | state: state}}
+    end
+  end
+
+  @doc """
+  The bytes of what a call gets: its bodies, its variables (a variable may
+  hold a body, FR-096), and the step outputs, `input` and `context` it is
+  given (`Script.Lua.run/3` turns every one of them into Lua tables in the
+  call process, read or not, so each counts). A string counts its bytes,
+  any other value its external size.
+  """
+  @spec input_bytes(map()) :: non_neg_integer()
+  def input_bytes(env) do
+    bodies =
+      for message <- [Map.get(env, :req), Map.get(env, :res)],
+          is_map(message),
+          body = Map.get(message, :body),
+          is_binary(body),
+          reduce: 0,
+          do: (sum -> sum + byte_size(body))
+
+    steps =
+      for {_id, outputs} <- Map.get(env, :steps) || %{}, reduce: 0 do
+        sum -> sum + values_bytes(outputs)
+      end
+
+    bodies + values_bytes(Map.get(env, :vars)) + steps +
+      values_bytes(Map.get(env, :input)) + values_bytes(Map.get(env, :context))
+  end
+
+  defp values_bytes(values) when is_map(values) do
+    for {_name, value} <- values, reduce: 0 do
+      sum when is_binary(value) -> sum + byte_size(value)
+      sum -> sum + :erlang.external_size(value)
+    end
+  end
+
+  defp values_bytes(_none), do: 0
+
+  # ── record scripts (046 3c) ───────────────────────────────────────────
+
+  # A record worker resets its state every this many records, and goes when
+  # it has had no batch for this long (a stream its caller dropped).
+  @records_per_reset 1_000
+  @records_idle_ms 120_000
+
+  @typedoc "A running record worker (`start_records/4`)."
+  @type records_worker :: %{
+          worker: pid(),
+          watchdog: pid(),
+          ref: reference(),
+          timeout: pos_integer(),
+          head_out: :drop | term()
+        }
+
+  @doc """
+  Starts a record worker for a record script (`each`): one sandboxed
+  process for a whole streamed body. It runs the script's setup once in
+  `env` (`Script.Lua.setup_records/3`) and keeps the resulting state for
+  `records/2`; the handle's `head_out` is what the script's `head`
+  made of the keys before an array inside the body in that setup
+  (`env.head_object`), `:drop` without one. Limits (`limits`): `:timeout_ms` per batch (and for the
+  setup; default #{@timeout_ms}), `:max_heap_words` (default the floor,
+  #{@max_heap_floor_words} words: a record's size is not known up front),
+  `:idle_ms` (default #{@records_idle_ms}) after which a worker that got
+  no batch exits, `:cache`, `:tenant_id`.
+
+  The process has the same `max_heap_size` as a single call
+  (`run_with_calls/5`) and the same #{@poll_ms} ms polling of its memory,
+  done by a watchdog of its own (one per streamed body, not per call),
+  monitors its caller, and goes back to
+  the state just after setup every #{@records_per_reset} records, at the end of
+  the batch that reaches it, so globals a script grows per record cannot
+  grow without bound.
+  """
+  @spec start_records(String.t(), String.t(), Lua.env(), keyword()) ::
+          {:ok, records_worker()} | {:error, {atom(), String.t()}} | :timeout | :memory_limit
+  def start_records(source, hash, env, limits \\ []) do
+    timeout = Keyword.get(limits, :timeout_ms, @timeout_ms)
+    max_heap = Keyword.get(limits, :max_heap_words, @max_heap_floor_words)
+    idle_ms = Keyword.get(limits, :idle_ms, @records_idle_ms)
+    cache = {Keyword.get(limits, :cache, Cache), Keyword.get(limits, :tenant_id)}
+    max_bytes = max_heap * :erlang.system_info(:wordsize)
+
+    spawn_opts = [
+      :monitor,
+      max_heap_size: %{
+        size: max_heap,
+        kill: true,
+        error_logger: false,
+        include_shared_binaries: true
+      },
+      min_heap_size: min_heap_words(0, max_heap)
+    ]
+
+    caller = self()
+    ref = make_ref()
+
+    job = fn ->
+      records_worker(caller, ref, {source, hash, env, cache}, div(max_bytes, 4), idle_ms)
+    end
+
+    {watchdog, monitor} =
+      spawn_monitor(fn -> records_watch(caller, ref, job, spawn_opts, max_bytes) end)
+
+    receive do
+      {^ref, {:ready, worker, head_out, reductions}} ->
+        Process.demonitor(monitor, [:flush])
+        Reductions.add_elsewhere(reductions)
+
+        {:ok,
+         %{
+           worker: worker,
+           watchdog: watchdog,
+           ref: ref,
+           timeout: timeout,
+           head_out: head_out
+         }}
+
+      {^ref, result} ->
+        Process.demonitor(monitor, [:flush])
+        result
+    after
+      timeout ->
+        stop_setup(watchdog, monitor, ref)
+        :timeout
+    end
+  end
+
+  # A setup past its time: only the watchdog knows the worker, so it is
+  # asked to kill it and go. Killing the watchdog alone would leave the
+  # worker running the script's top level with nothing watching it.
+  defp stop_setup(watchdog, monitor, ref) do
+    send(watchdog, {ref, :stop})
+
+    receive do
+      {:DOWN, ^monitor, :process, ^watchdog, _reason} -> :ok
+    after
+      @poll_ms * 10 -> Process.exit(watchdog, :kill)
+    end
+
+    Process.demonitor(monitor, [:flush])
+    flush_records(ref)
+  end
+
+  @doc """
+  Maps a batch of decoded records with `each`: `{:ok, outputs}` (each the
+  JSON text `each` returned, or `:dropped`), `{:error, reason}` for an error
+  in the script, `:timeout` past the batch's time, `:memory_limit`. The
+  worker is gone after anything but `{:ok, _}`.
+  """
+  @spec records(records_worker(), [term()]) ::
+          {:ok, [binary() | :dropped]} | {:error, {atom(), String.t()}} | :timeout | :memory_limit
+  def records(%{worker: worker, ref: ref, timeout: timeout} = handle, elements) do
+    # A worker gone after `:idle_ms` (or killed) would never answer, and a
+    # send to it is silent: fail at once rather than wait out `timeout`.
+    if Process.alive?(worker) do
+      send(worker, {ref, :batch, elements})
+
+      receive do
+        {^ref, {:batch, result, reductions}} ->
+          Reductions.add_elsewhere(reductions)
+          result
+
+        # The watchdog's own verdicts (`:memory_limit`, a crash) come bare.
+        {^ref, result} ->
+          result
+      after
+        timeout ->
+          stop_records(handle)
+          :timeout
+      end
+    else
+      stop_records(handle)
+      :timeout
+    end
+  end
+
+  @doc """
+  Calls the script's `tail` on the keys after an array inside the body
+  (`Script.Lua.call_tail/3`): `{:ok, out}`, `out` what it returned or
+  `:drop`, or an error as `records/2`'s, the worker gone then.
+  """
+  @spec records_tail(records_worker(), term(), map()) ::
+          {:ok, :drop | term()} | {:error, {atom(), String.t()}} | :timeout | :memory_limit
+  def records_tail(%{worker: worker, ref: ref, timeout: timeout} = handle, object, stats) do
+    if Process.alive?(worker) do
+      send(worker, {ref, :tail, object, stats})
+
+      receive do
+        {^ref, {:tail, result, reductions}} ->
+          Reductions.add_elsewhere(reductions)
+          result
+
+        {^ref, result} ->
+          result
+      after
+        timeout ->
+          stop_records(handle)
+          :timeout
+      end
+    else
+      stop_records(handle)
+      :timeout
+    end
+  end
+
+  @doc "Stops a record worker (and its watchdog); nothing of it is left."
+  @spec stop_records(records_worker()) :: :ok
+  def stop_records(%{watchdog: watchdog, worker: worker, ref: ref}) do
+    # The watchdog first: killed second, it could see the worker's `:killed`
+    # and report a memory limit that never was.
+    Process.exit(watchdog, :kill)
+    Process.exit(worker, :kill)
+    flush_records(ref)
+    :ok
+  end
+
+  defp flush_records(ref) do
+    receive do
+      {^ref, _result} -> flush_records(ref)
+    after
+      0 -> :ok
+    end
+  end
+
+  defp records_watch(caller, ref, job, spawn_opts, max_bytes) do
+    caller_monitor = Process.monitor(caller)
+    {worker, worker_monitor} = :erlang.spawn_opt(job, spawn_opts)
+
+    records_await(%{
+      caller: caller,
+      caller_monitor: caller_monitor,
+      worker: worker,
+      worker_monitor: worker_monitor,
+      ref: ref,
+      max_bytes: max_bytes
+    })
+  end
+
+  defp records_await(
+         %{worker: worker, worker_monitor: worker_monitor, caller_monitor: caller_monitor} = w
+       ) do
+    receive do
+      {:DOWN, ^worker_monitor, :process, ^worker, :killed} ->
+        send(w.caller, {w.ref, :memory_limit})
+
+      {:DOWN, ^worker_monitor, :process, ^worker, reason} when reason in [:normal, :shutdown] ->
+        :ok
+
+      {:DOWN, ^worker_monitor, :process, ^worker, reason} ->
+        send(w.caller, {w.ref, {:error, {:crash, crash_message(reason)}}})
+
+      {:DOWN, ^caller_monitor, :process, _caller, _reason} ->
+        Process.exit(worker, :kill)
+
+      {ref, :stop} when ref == w.ref ->
+        Process.exit(worker, :kill)
+    after
+      @poll_ms ->
+        if memory(worker) > w.max_bytes do
+          Process.exit(worker, :kill)
+          send(w.caller, {w.ref, :memory_limit})
+        else
+          records_await(w)
+        end
+    end
+  end
+
+  defp records_worker(caller, ref, {source, hash, env, cache}, max_string_bytes, idle_ms) do
+    result =
+      case fetch(hash, source, cache) do
+        {:ok, prepared} -> Lua.setup_records(prepared, env, max_string_bytes)
+        {:error, message} -> {:error, {:lua, message}}
+      end
+
+    case result do
+      {:ok, records} ->
+        reported = Reductions.own()
+        send(caller, {ref, {:ready, self(), records.head_out, reported}})
+        records_loop(caller, ref, {records, records, 0, reported}, idle_ms)
+
+      other ->
+        send(caller, {ref, other})
+    end
+  catch
+    kind, reason ->
+      send(
+        caller,
+        {ref, {:error, {:crash, Exception.format_banner(kind, reason, __STACKTRACE__)}}}
+      )
+  end
+
+  # `snapshot` is the state just after setup, put back every
+  # `@records_per_reset` records. Each answer carries the reductions the
+  # worker spent since its last one (`reported` is its count then), which
+  # the caller adds to the step's (`Pipelines.Reductions`).
+  defp records_loop(caller, ref, {records, snapshot, count, reported}, idle_ms) do
+    receive do
+      {^ref, :batch, elements} ->
+        case Lua.call_each(records, elements) do
+          {:ok, outputs, records} ->
+            now = Reductions.own()
+            send(caller, {ref, {:batch, {:ok, outputs}, now - reported}})
+            count = count + length(elements)
+
+            if count >= @records_per_reset,
+              do: records_loop(caller, ref, {snapshot, snapshot, 0, now}, idle_ms),
+              else: records_loop(caller, ref, {records, snapshot, count, now}, idle_ms)
+
+          other ->
+            send(caller, {ref, {:batch, other, Reductions.own() - reported}})
+        end
+
+      {^ref, :tail, object, stats} ->
+        result = Lua.call_tail(records, object, stats)
+        now = Reductions.own()
+        send(caller, {ref, {:tail, result, now - reported}})
+        records_loop(caller, ref, {records, snapshot, count, now}, idle_ms)
+    after
+      idle_ms -> :ok
+    end
+  end
+
+  @doc false
+  # Two words per body byte, at least the floor, at most half the maximum.
+  @spec min_heap_words(non_neg_integer(), pos_integer()) :: pos_integer()
+  def min_heap_words(body_bytes, max_heap) do
+    (body_bytes * @min_heap_words_per_byte)
+    |> max(@min_heap_floor_words)
+    |> min(div(max_heap, 2))
+  end
+
+  # The heap and the reference-counted binaries the worker holds, in
+  # bytes: what `include_shared_binaries` counts, read without waiting for
+  # a garbage collection.
+  defp memory(worker) do
+    case Process.info(worker, [:total_heap_size, :binary]) do
+      [total_heap_size: words, binary: binaries] ->
+        words * :erlang.system_info(:wordsize) +
+          Enum.reduce(binaries, 0, fn {_id, size, _refs}, sum -> sum + size end)
+
+      nil ->
+        0
+    end
+  end
+
+  # The tenant's state from `Script.Cache`: the tenant is the owner whose
+  # limit keeps it.
+  defp fetch(hash, source, {cache, owner}), do: Cache.fetch(hash, source, cache, owner)
+
+  defp work(source, hash, env, cache, max_string_bytes) do
+    case fetch(hash, source, cache) do
+      {:ok, prepared} ->
+        if Map.get(env, :records),
+          do: Lua.run_records(prepared, env, max_string_bytes),
+          else: Lua.run(prepared, env, max_string_bytes)
+
+      {:error, message} ->
+        {:error, {:lua, message}}
+    end
+  catch
+    kind, reason -> {:error, {:crash, Exception.format_banner(kind, reason, __STACKTRACE__)}}
+  end
+
+  defp crash_message({exception, _stacktrace}) when is_exception(exception),
+    do: Exception.message(exception)
+
+  defp crash_message(reason), do: inspect(reason, limit: 5)
+end

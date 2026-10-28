@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.Repo.Migrations.AddInboundStreamRefusalCounters do
+defmodule AlterneraProxy.Repo.Migrations.AddInboundStreamRefusalCounters do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

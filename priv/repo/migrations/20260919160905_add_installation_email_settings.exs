@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.Repo.Migrations.AddInstallationEmailSettings do
+defmodule AlterneraProxy.Repo.Migrations.AddInstallationEmailSettings do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 
@@ -16,7 +16,7 @@ defmodule ReactiveProxy.Repo.Migrations.AddInstallationEmailSettings do
       add :smtp_password_encrypted, :binary
       add :smtp_tls, :text, null: false, default: "always"
       add :smtp_ssl, :boolean, null: false, default: false
-      add :email_sender_name, :text, null: false, default: "Reactive Proxy"
+      add :email_sender_name, :text, null: false, default: "Alternera Proxy"
       add :email_sender_address, :text
     end
   end

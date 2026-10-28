@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.Repo.Migrations.FixPassthroughStatsUniqueConstraint do
+defmodule AlterneraProxy.Repo.Migrations.FixPassthroughStatsUniqueConstraint do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

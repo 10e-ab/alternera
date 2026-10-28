@@ -174,7 +174,7 @@ Test files that use `ProtocolRequestHelper` must explicitly require it:
 ```elixir
 Code.require_file("system_test/support/system_test_bootstrap.ex")
 Code.require_file("system_test/support/protocol_request_helper.ex")  # ← required for make_request
-ReactiveProxy.SystemTest.Bootstrap.start()
+AlterneraProxy.SystemTest.Bootstrap.start()
 ```
 
 Forgetting the `require_file` causes a runtime `UndefinedFunctionError` that

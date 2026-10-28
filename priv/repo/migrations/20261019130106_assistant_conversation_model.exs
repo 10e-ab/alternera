@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.Repo.Migrations.AssistantConversationModel do
+defmodule AlterneraProxy.Repo.Migrations.AssistantConversationModel do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

@@ -1,4 +1,4 @@
-defmodule ReactiveProxyWeb.CreateFromExchangeParityTest do
+defmodule AlterneraProxyWeb.CreateFromExchangeParityTest do
   @moduledoc """
   The same exchange, created through all four surfaces, must produce the same
   test.
@@ -18,15 +18,15 @@ defmodule ReactiveProxyWeb.CreateFromExchangeParityTest do
   JSON:API action and the MCP tool write directly.
   """
 
-  use ReactiveProxyWeb.ConnCase, async: true
+  use AlterneraProxyWeb.ConnCase, async: true
 
   import Phoenix.LiveViewTest
-  import ReactiveProxy.TestHelpers
+  import AlterneraProxy.TestHelpers
 
-  alias ReactiveProxy.CreateFromExchangeDriver
-  alias ReactiveProxy.Mcp.TestingTools
-  alias ReactiveProxy.Testing.Test
-  alias ReactiveProxyWeb.ProxyMonitor.HttpTab
+  alias AlterneraProxy.CreateFromExchangeDriver
+  alias AlterneraProxy.Mcp.TestingTools
+  alias AlterneraProxy.Testing.Test
+  alias AlterneraProxyWeb.ProxyMonitor.HttpTab
 
   # Everything the four surfaces are expected to agree on. `name` and
   # `description` are in here deliberately: Search used to prefix the type and
@@ -73,7 +73,7 @@ defmodule ReactiveProxyWeb.CreateFromExchangeParityTest do
       })
 
     exchange =
-      ReactiveProxy.Proxy.HttpExchange
+      AlterneraProxy.Proxy.HttpExchange
       |> Ash.Changeset.for_create(:create, %{
         tenant_id: tenant.id,
         method: "GET",
@@ -167,7 +167,7 @@ defmodule ReactiveProxyWeb.CreateFromExchangeParityTest do
         |> Ash.ActionInput.for_action(
           :create_test_from_exchange,
           %{exchange_id: ctx.exchange.id, type: Atom.to_string(type)},
-          actor: ReactiveProxy.SystemActor.new(),
+          actor: AlterneraProxy.SystemActor.new(),
           tenant: ctx.tenant.id
         )
         |> Ash.run_action()

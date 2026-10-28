@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.Repo.Migrations.TestHostPattern do
+defmodule AlterneraProxy.Repo.Migrations.TestHostPattern do
   @moduledoc """
   Adds `tests.host_pattern`, the host a mock or spy answers for.
 

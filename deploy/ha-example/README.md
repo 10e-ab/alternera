@@ -2,18 +2,18 @@
 
 A runnable, single-machine demonstration of the round-one production topology
 from `docs/MULTI_INSTANCE_DEPLOYMENT_PLAN.md` ("Production LB rollout"):
-HAProxy load-balancing **two** reactive_proxy instances, with PROXY protocol
+HAProxy load-balancing **two** alternera_proxy instances, with PROXY protocol
 v1 on the proxy port and cookie-sticky HTTP (WebSocket-ready) for the web UI.
 
 The database is deliberately **not** part of this stack: both instances
 connect to the already-running dev Postgres container
-(`reactive_proxy_postgres_18`) via the external `reactive_proxy_default`
-Docker network. Multi-instance safety against a shared DB is exactly what
+(`alternera_proxy_postgres_18`) via the dev compose project's default
+Docker network, which Compose names after the checkout's folder. Multi-instance safety against a shared DB is exactly what
 PR #66 (instance identity + orphan sweeps) made safe.
 
 ```
                  ┌──────────────────────────────┐
-  curl/browser ─▶│ HAProxy (rp_ha_lb)           │
+  curl/browser ─▶│ HAProxy (ap_ha_lb)           │
    :8888 proxy   │  :8888 tcp, send-proxy,      │
    :4000 UI      │        leastconn             │
    :8404 stats   │  :4000 http, cookie sticky   │
@@ -26,7 +26,7 @@ PR #66 (instance identity + orphan sweeps) made safe.
                   └─────┬─────┘  └─────┬─────┘
                         └──────┬───────┘
                                ▼
-              reactive_proxy_postgres_18 (existing dev DB)
+              alternera_proxy_postgres_18 (existing dev DB)
 ```
 
 ## Run it
@@ -61,13 +61,13 @@ dev server first; the two cannot run at the same time.
 **Failover** — kill a node mid-traffic:
 
 ```bash
-docker stop rp_ha_rp1      # SIGTERM → graceful drain (20s budget)
+docker stop ap_ha_rp1      # SIGTERM → graceful drain (20s budget)
 # stats page: rp1 goes DOWN after ~2 failed checks; traffic continues on rp2
-docker start rp_ha_rp1     # rp1 returns after 2 green checks
+docker start ap_ha_rp1     # rp1 returns after 2 green checks
 ```
 
 **Graceful drain** — `docker stop` sends SIGTERM. First the app marks itself
-draining and holds for `REACTIVE_PROXY_SHUTDOWN_DRAIN_HOLD_SECONDS` (6s here)
+draining and holds for `ALTERNERA_PROXY_SHUTDOWN_DRAIN_HOLD_SECONDS` (6s here)
 with everything still serving, so HAProxy's `/up` check (inter 2s, fall 2)
 sees a 503 and stops routing to it; then the multi-phase drain runs (close
 listener → finish in-flight → H2 GOAWAY / WS Close → force-kill stragglers).
@@ -79,11 +79,11 @@ SIGKILL inside the hold would skip the drain entirely, so size this first.
 (watch connections fall, then SIGTERM):
 
 ```bash
-docker exec rp_ha_rp1 bin/reactive_proxy rpc \
-  'ReactiveProxy.Proxy.HttpProxyServer.start_draining()'
+docker exec ap_ha_rp1 bin/alternera_proxy rpc \
+  'AlterneraProxy.Proxy.HttpProxyServer.start_draining()'
 # /up answers 503 reason "draining"; the node keeps serving. Undo:
-docker exec rp_ha_rp1 bin/reactive_proxy rpc \
-  'ReactiveProxy.Proxy.HttpProxyServer.stop_draining()'
+docker exec ap_ha_rp1 bin/alternera_proxy rpc \
+  'AlterneraProxy.Proxy.HttpProxyServer.stop_draining()'
 ```
 
 **Stickiness** — sign in at :4000, note the `SERVERID` cookie; your LiveView
@@ -100,10 +100,10 @@ printf "set server ui_nodes/rp1 state drain\n"    | nc -w 2 localhost 9999
 # stats page now shows rp1 as DRAIN; all new traffic goes to rp2
 
 # 2. Wait for rp1's active sessions to bleed off (stats page / CSV), then:
-docker stop rp_ha_rp1        # SIGTERM → app's graceful drain handles stragglers
+docker stop ap_ha_rp1        # SIGTERM → app's graceful drain handles stragglers
 
 # 3. Bring it back — after restart, clear the drain state:
-docker start rp_ha_rp1
+docker start ap_ha_rp1
 printf "set server proxy_nodes/rp1 state ready\n" | nc -w 2 localhost 9999
 printf "set server ui_nodes/rp1 state ready\n"    | nc -w 2 localhost 9999
 ```
@@ -129,10 +129,10 @@ Two things to know about that check:
   UI-specific check.
 - **A SIGTERM'd node answers 503 only during the pre-stop hold.** The flag
   is set by `Application.prep_stop/1`, which runs before the supervision tree
-  comes down; once the tree starts stopping, `ReactiveProxyWeb.Endpoint` goes
+  comes down; once the tree starts stopping, `AlterneraProxyWeb.Endpoint` goes
   first (children terminate in reverse order) and the node simply stops
   answering. So the hold is what makes the eviction graceful — with
-  `REACTIVE_PROXY_SHUTDOWN_DRAIN_HOLD_SECONDS` unset (the default, 0) HAProxy
+  `ALTERNERA_PROXY_SHUTDOWN_DRAIN_HOLD_SECONDS` unset (the default, 0) HAProxy
   still evicts the node, on refused connections rather than a clean 503.
 
 ## Deliberate limitations (this is a demo, not production)

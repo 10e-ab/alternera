@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.Repo.Migrations.AddMissingForeignKeyIndexes do
+defmodule AlterneraProxy.Repo.Migrations.AddMissingForeignKeyIndexes do
   use Ecto.Migration
 
   @disable_ddl_transaction true

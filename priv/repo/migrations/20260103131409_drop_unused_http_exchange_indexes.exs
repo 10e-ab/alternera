@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.Repo.Migrations.DropUnusedHttpExchangeIndexes do
+defmodule AlterneraProxy.Repo.Migrations.DropUnusedHttpExchangeIndexes do
   @moduledoc """
   Drop unused indexes on http_exchanges table to improve insert performance.
 

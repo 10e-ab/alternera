@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.Integration.TestAutocompleteTest do
+defmodule AlterneraProxy.Integration.TestAutocompleteTest do
   @moduledoc """
   Integration test for test autocomplete after exchange deletion.
 
@@ -8,12 +8,12 @@ defmodule ReactiveProxy.Integration.TestAutocompleteTest do
   - Legacy test without snapshot shows empty gracefully
   """
 
-  use ReactiveProxy.DataCase, async: true
+  use AlterneraProxy.DataCase, async: true
 
-  alias ReactiveProxy.Accounts.Tenant
-  alias ReactiveProxy.Proxy.HttpExchange
-  alias ReactiveProxy.Testing.ExchangeSnapshot
-  alias ReactiveProxy.Testing.Test, as: ProxyTest
+  alias AlterneraProxy.Accounts.Tenant
+  alias AlterneraProxy.Proxy.HttpExchange
+  alias AlterneraProxy.Testing.ExchangeSnapshot
+  alias AlterneraProxy.Testing.Test, as: ProxyTest
 
   setup do
     tenant =

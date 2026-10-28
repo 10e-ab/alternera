@@ -1,16 +1,16 @@
-defmodule ReactiveProxy.Mcp.VariableToolsCreateTest do
+defmodule AlterneraProxy.Mcp.VariableToolsCreateTest do
   @moduledoc """
   The MCP `create_variable` tool documented `is_global` as defaulting to true
   while the attribute defaulted to false, so a call with only a key and a
   value was refused for its missing environment. The default now follows
   whether an environment was given.
   """
-  use ReactiveProxy.DataCase, async: true
+  use AlterneraProxy.DataCase, async: true
 
-  alias ReactiveProxy.Mcp.AdminTools
-  alias ReactiveProxy.TestHelpers
-  alias ReactiveProxy.Testing.Environment
-  alias ReactiveProxy.Testing.Variable
+  alias AlterneraProxy.Mcp.AdminTools
+  alias AlterneraProxy.TestHelpers
+  alias AlterneraProxy.Testing.Environment
+  alias AlterneraProxy.Testing.Variable
 
   defp run(args, tenant), do: run(:create_variable, args, tenant)
 

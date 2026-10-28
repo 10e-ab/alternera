@@ -94,7 +94,7 @@ Instead, use one of these methods:
 
 1. **For specific module changes** - use `r(ModuleName)` via project_eval (~86ms, fast):
    ```
-   mcp__tidewave__project_eval(code: "r(ReactiveProxy.Proxy.HttpProxyServer)")
+   mcp__tidewave__project_eval(code: "r(AlterneraProxy.Proxy.HttpProxyServer)")
    ```
 
 2. **For multiple modules** - use `r/1` with a list:
@@ -116,22 +116,22 @@ Instead, use one of these methods:
 - Phoenix v1.8 moved the `<.flash_group>` component to the `Layouts` module. You are **forbidden** from calling `<.flash_group>` outside of the `layouts.ex` module
 - Out of the box, `core_components.ex` imports an `<.icon name="hero-x-mark" class="w-5 h-5"/>` component for for hero icons. **Always** use the `<.icon>` component for icons, **never** use `Heroicons` modules or similar
   - **One carve-out, inside LiveView streams only.** `<.icon>` builds `class={[@name, @class]}` at runtime, which makes the class a *dynamic*; change tracking is off inside a stream, so that identical string is re-sent for every row of every insert. In a stream row, and only there, write the span out as a literal — `<span class="hero-chevron-right w-3.5 h-3.5 …" />` — so it is a template static shared across the whole diff. Every such site carries a comment saying so (`grep -rnE "(rather than|not) <\.icon>" lib`); if `<.icon>` ever grows markup of its own (an `aria-hidden`, a variant prefix), update those sites with it. Outside streams, always use `<.icon>`.
-- **Always** use `<.callout kind={:warning | :error | :info | :success}>` (`ReactiveProxyWeb.Components.Callout`) for a status box: a warning, error, notice or success message shown as a block. **Never** tint a block's background in a status colour (`bg-amber-50 dark:bg-amber-900/30` and its yellow, orange, red, blue, green siblings): on the dark theme it renders as a muddy brown or olive wash. The callout keeps the card neutral and puts the colour in a left stripe, the icon and the title. Badges and pills are not blocks and keep their tints. Where a callout cannot fit (a stream row, a table header), write the same look by hand: `bg-white dark:bg-gray-900/60 border border-gray-200 dark:border-gray-700 border-l-4 border-l-amber-500`.
-- **Always** draw a card (the white, dark gray-800 box with a border, shadow and rounded corners that holds a section, table or panel) with `rp-card` from `assets/css/app.css`, or `<.reactive_section>` when it has a titled header, adding only padding, margin and layout utilities beside it (`class="rp-card p-6 mb-6"`). **Never** write out `bg-white dark:bg-gray-800 border … shadow rounded-lg` again. The page tab-bar wrappers around `<.reactive_tabs>` are not cards (no border) and keep their own classes
-- **Always** style a plain HTML `<table>` with `rp-table` (plus `rp-table-compact` for the denser px-3 rows, or `rp-table-plain` for a borderless stats table inside a card): it styles its own `thead`, `th`, `tbody` and `td`, so a cell carries only what differs (`text-right`, `font-mono`, a width) and the text size sits on the table. **Never** write out `px-4 py-2 text-left text-xs font-medium text-gray-500 … uppercase` on header cells again. A resizable, sortable list is `<.reactive_simple_table>` instead
+- **Always** use `<.callout kind={:warning | :error | :info | :success}>` (`AlterneraProxyWeb.Components.Callout`) for a status box: a warning, error, notice or success message shown as a block. **Never** tint a block's background in a status colour (`bg-amber-50 dark:bg-amber-900/30` and its yellow, orange, red, blue, green siblings): on the dark theme it renders as a muddy brown or olive wash. The callout keeps the card neutral and puts the colour in a left stripe, the icon and the title. Badges and pills are not blocks and keep their tints. Where a callout cannot fit (a stream row, a table header), write the same look by hand: `bg-white dark:bg-gray-900/60 border border-gray-200 dark:border-gray-700 border-l-4 border-l-amber-500`.
+- **Always** draw a card (the white, dark gray-800 box with a border, shadow and rounded corners that holds a section, table or panel) with `ap-card` from `assets/css/app.css`, or `<.reactive_section>` when it has a titled header, adding only padding, margin and layout utilities beside it (`class="ap-card p-6 mb-6"`). **Never** write out `bg-white dark:bg-gray-800 border … shadow rounded-lg` again. The page tab-bar wrappers around `<.reactive_tabs>` are not cards (no border) and keep their own classes
+- **Always** style a plain HTML `<table>` with `ap-table` (plus `ap-table-compact` for the denser px-3 rows, or `ap-table-plain` for a borderless stats table inside a card): it styles its own `thead`, `th`, `tbody` and `td`, so a cell carries only what differs (`text-right`, `font-mono`, a width) and the text size sits on the table. **Never** write out `px-4 py-2 text-left text-xs font-medium text-gray-500 … uppercase` on header cells again. A resizable, sortable list is `<.reactive_simple_table>` instead
 - **Always** render a key/value list with `<.reactive_detail_list layout="grid" | "rows" | "inline">` (`size="xs"`, `cols`, `label_width`; items as `<:item label=… class=…>`, `:if`/`:for` on items), and a row a helper builds with `<.detail_row>` inside a rows list. **Never** hand-write `<dt class="text-gray-500 dark:text-gray-300">` rows again; a glossary of prose terms is not a key/value list and keeps its own markup
 - **Always** use the imported `<.input>` component for form inputs from `core_components.ex` when available. `<.input>` is imported and using it will will save steps and prevent errors
 - A `class` passed to `<.input>` is the control's layout (width, margins) and replaces only the default `mt-2 block w-full` (plus `sm:text-sm sm:leading-6` at the default size); the look and the error border stay (a checkbox is the exception: its `class` is its whole style). Pick a compact size with `control_size="sm"` or `control_size="xs"`
-- **Always** style a hand-written text input, select or textarea with the `rp-input` classes in `assets/css/app.css` (`rp-input`, `rp-input-sm`, `rp-input-xs`, plus `rp-input-error` for the error state), adding only layout utilities beside them (`class="rp-input-sm w-48 font-mono"`). **Never** write out the border, background, padding and focus utilities again: they are in Tailwind's components layer, so any utility on the element wins over them
-- **Always** style a button, or a link styled as one, with `<.reactive_button>` or the `rp-btn` classes: `rp-btn` plus one of `rp-btn-primary`, `rp-btn-secondary`, `rp-btn-danger`, `rp-btn-success`, `rp-btn-warning`, `rp-btn-outline`, `rp-btn-danger-outline` (a destructive action that is not the row's main one: Discard, Clear, a trash icon), optionally `rp-btn-sm` or `rp-btn-xs`; a button holding only an icon is `rp-icon-btn`. Add only layout utilities beside them. Text links, menu rows (`rp-menu-item`) and one-off buttons whose look follows their state keep their own classes
-- **Always** build a framed row of options with one selected (Any host / Specific hosts, Tree / Table, a mode picker) as a segmented control: `rp-segmented` on the group (with `role="radiogroup"` or `role="group"` and an `aria-label`) and `rp-segment` on each button, the selected one marked by `aria-checked="true"` (`role="radio"`) or `aria-pressed="true"`. The look follows that attribute, so the class list stays static and a `JS.set_attribute` can flip it; add only padding beside them (`rp-segment px-3`). **Never** pick the option colours with an `if(selected, do: "bg-blue-600 text-white", …)` again
-- **Always** draw a filter panel's Pause/Resume, Refresh and Clear buttons with `<.pause_button paused={…}>`, `<.refresh_button disabled={…} loading={…}>` and `<.clear_filters_button disabled={…}>` (`ReactiveProxyWeb.Components.FilterActions`; `compact` for the icon-only ones in a collapsed panel header), putting `id`, `phx-click`, `phx-target` and `:if` on them as on a button. Another button in the same action row (Search, Cancel) takes their box by hand: `rp-btn rp-filter-btn` plus `rp-btn-primary` or `rp-btn-neutral`, or `rp-icon-btn rp-filter-icon-btn rp-icon-btn-primary` when compact. Being paused keeps its icon and its word, never the amber alone. **Never** write out the `min-w-[90px] px-3 py-2 … bg-amber-700` / `p-1.5 rounded transition-colors` buttons or their spinner `<svg>` again
-- **Always** style a badge or pill with `<.reactive_badge>` or the `rp-pill` classes: `rp-pill` (plus `rp-pill-round` for a fully round one) and one `rp-pill-<colour>`; a helper that picks a colour returns just `rp-pill-<colour>`. **Never** write out a `bg-*-100 text-*-800 dark:…` recipe again. The monitor table's filled `.rp-tbadge` is its own look. Pass/fail outcomes must stay readable with red-green colour blindness: the Observatory's come from `ObservatoryLive.StatusColours` (sky for a pass, orange for a failure), and every pill says its outcome in words
-- **Always** copy to the clipboard with `<.copy_button id=… text=… | selector=… | container_id=…>` (`ReactiveProxyWeb.Components.CopyButton`, an `rp-icon-btn` on the `CopyContent` hook; `size={:sm}` in dense rows), and show a command or snippet the user copies with `<.code_block id=… phx-no-format>…</.code_block>`, which copies its own text as shown. **Never** hand-write a `phx-hook="CopyContent"` button or keep a second copy of a block's text in a `data-copy-text`
-- **Always** build a dropdown of actions with `<.actions_menu id=… palette_scope=…>` (`ReactiveProxyWeb.Components.ActionsMenu`, on the `ActionsDropdown` hook): one `<:group>` per block between dividers, each item a `rp-menu-item` (`rp-menu-item rp-menu-item-danger` for Delete), plain `phx-click` events (the hook closes the menu on a pick), `fixed` inside a clipping ancestor, a `<:trigger>` slot and `trigger_class` for a trigger other than the grey "⋮ Actions" button. A popover the server toggles (an assign flipped by a toggle event) opens a `<.popover_panel :if={…} on_close="close_…">`. **Never** hand-write the `data-actions-menu` wrapper or the `absolute right-0 top-full … shadow-lg` panel again
-- **Always** build an underline tab bar with `<.reactive_tabs id=… active=… on_change=…>` (`target={@myself}` in a LiveComponent, `size="sm"` for a compact sub-tab bar inside a panel; the active tab arrives as `phx-value-tab`). Tabs that share a row with other controls style their buttons with `rp-tab` (plus `rp-tab-active` on the active one, `rp-tab-sm` for small text) and add only padding and layout beside them. **Never** write out the `border-b-2 border-blue-500 text-blue-600 …` / `border-transparent text-gray-500 …` pair again
-- **Always** draw an on/off switch with `<.enabled_switch>` (a form field: a checkbox posting `"true"`/`"false"`) or `<.switch_button id=… checked=… phx-click=…>` (an immediate action: a `role="switch"` button), both in `ReactiveProxyWeb.Components.EnabledSwitch`; they share the `rp-switch` / `rp-switch-knob` look. **Never** hand-write a `h-4 w-7 rounded-full` track and translating knob again
-- **Always** draw the rotating chevron of a collapsible header, tree row or section toggle with `<.disclosure_chevron open={…}>` (`ReactiveProxyWeb.Components.Disclosure`; `size={:sm}` for rows, `spin={false}` for a client-side toggle), and a collapsible panel's chevron-and-title button with `<.collapse_toggle collapsed={…} title=… count=… subtitle=…>`. The chevron turns on its `data-open` attribute (`.rp-chevron[data-open]`), not a `rotate-90` class; a `JS` toggle flips it with `JS.toggle_attribute({"data-open", "true"}, to: …)`. In a stream row write it out as `<span class="hero-chevron-right rp-chevron …" data-open={…} aria-hidden="true" />` (the icon carve-out above). **Never** hand-write `hero-chevron-right … transition-transform … rotate-90` again
+- **Always** style a hand-written text input, select or textarea with the `ap-input` classes in `assets/css/app.css` (`ap-input`, `ap-input-sm`, `ap-input-xs`, plus `ap-input-error` for the error state), adding only layout utilities beside them (`class="ap-input-sm w-48 font-mono"`). **Never** write out the border, background, padding and focus utilities again: they are in Tailwind's components layer, so any utility on the element wins over them
+- **Always** style a button, or a link styled as one, with `<.reactive_button>` or the `ap-btn` classes: `ap-btn` plus one of `ap-btn-primary`, `ap-btn-secondary`, `ap-btn-danger`, `ap-btn-success`, `ap-btn-warning`, `ap-btn-outline`, `ap-btn-danger-outline` (a destructive action that is not the row's main one: Discard, Clear, a trash icon), optionally `ap-btn-sm` or `ap-btn-xs`; a button holding only an icon is `ap-icon-btn`. Add only layout utilities beside them. Text links, menu rows (`ap-menu-item`) and one-off buttons whose look follows their state keep their own classes
+- **Always** build a framed row of options with one selected (Any host / Specific hosts, Tree / Table, a mode picker) as a segmented control: `ap-segmented` on the group (with `role="radiogroup"` or `role="group"` and an `aria-label`) and `ap-segment` on each button, the selected one marked by `aria-checked="true"` (`role="radio"`) or `aria-pressed="true"`. The look follows that attribute, so the class list stays static and a `JS.set_attribute` can flip it; add only padding beside them (`ap-segment px-3`). **Never** pick the option colours with an `if(selected, do: "bg-blue-600 text-white", …)` again
+- **Always** draw a filter panel's Pause/Resume, Refresh and Clear buttons with `<.pause_button paused={…}>`, `<.refresh_button disabled={…} loading={…}>` and `<.clear_filters_button disabled={…}>` (`AlterneraProxyWeb.Components.FilterActions`; `compact` for the icon-only ones in a collapsed panel header), putting `id`, `phx-click`, `phx-target` and `:if` on them as on a button. Another button in the same action row (Search, Cancel) takes their box by hand: `ap-btn ap-filter-btn` plus `ap-btn-primary` or `ap-btn-neutral`, or `ap-icon-btn ap-filter-icon-btn ap-icon-btn-primary` when compact. Being paused keeps its icon and its word, never the amber alone. **Never** write out the `min-w-[90px] px-3 py-2 … bg-amber-700` / `p-1.5 rounded transition-colors` buttons or their spinner `<svg>` again
+- **Always** style a badge or pill with `<.reactive_badge>` or the `ap-pill` classes: `ap-pill` (plus `ap-pill-round` for a fully round one) and one `ap-pill-<colour>`; a helper that picks a colour returns just `ap-pill-<colour>`. **Never** write out a `bg-*-100 text-*-800 dark:…` recipe again. The monitor table's filled `.ap-tbadge` is its own look. Pass/fail outcomes must stay readable with red-green colour blindness: the Observatory's come from `ObservatoryLive.StatusColours` (sky for a pass, orange for a failure), and every pill says its outcome in words
+- **Always** copy to the clipboard with `<.copy_button id=… text=… | selector=… | container_id=…>` (`AlterneraProxyWeb.Components.CopyButton`, an `ap-icon-btn` on the `CopyContent` hook; `size={:sm}` in dense rows), and show a command or snippet the user copies with `<.code_block id=… phx-no-format>…</.code_block>`, which copies its own text as shown. **Never** hand-write a `phx-hook="CopyContent"` button or keep a second copy of a block's text in a `data-copy-text`
+- **Always** build a dropdown of actions with `<.actions_menu id=… palette_scope=…>` (`AlterneraProxyWeb.Components.ActionsMenu`, on the `ActionsDropdown` hook): one `<:group>` per block between dividers, each item a `ap-menu-item` (`ap-menu-item ap-menu-item-danger` for Delete), plain `phx-click` events (the hook closes the menu on a pick), `fixed` inside a clipping ancestor, a `<:trigger>` slot and `trigger_class` for a trigger other than the grey "⋮ Actions" button. A popover the server toggles (an assign flipped by a toggle event) opens a `<.popover_panel :if={…} on_close="close_…">`. **Never** hand-write the `data-actions-menu` wrapper or the `absolute right-0 top-full … shadow-lg` panel again
+- **Always** build an underline tab bar with `<.reactive_tabs id=… active=… on_change=…>` (`target={@myself}` in a LiveComponent, `size="sm"` for a compact sub-tab bar inside a panel; the active tab arrives as `phx-value-tab`). Tabs that share a row with other controls style their buttons with `ap-tab` (plus `ap-tab-active` on the active one, `ap-tab-sm` for small text) and add only padding and layout beside them. **Never** write out the `border-b-2 border-blue-500 text-blue-600 …` / `border-transparent text-gray-500 …` pair again
+- **Always** draw an on/off switch with `<.enabled_switch>` (a form field: a checkbox posting `"true"`/`"false"`) or `<.switch_button id=… checked=… phx-click=…>` (an immediate action: a `role="switch"` button), both in `AlterneraProxyWeb.Components.EnabledSwitch`; they share the `ap-switch` / `ap-switch-knob` look. **Never** hand-write a `h-4 w-7 rounded-full` track and translating knob again
+- **Always** draw the rotating chevron of a collapsible header, tree row or section toggle with `<.disclosure_chevron open={…}>` (`AlterneraProxyWeb.Components.Disclosure`; `size={:sm}` for rows, `spin={false}` for a client-side toggle), and a collapsible panel's chevron-and-title button with `<.collapse_toggle collapsed={…} title=… count=… subtitle=…>`. The chevron turns on its `data-open` attribute (`.ap-chevron[data-open]`), not a `rotate-90` class; a `JS` toggle flips it with `JS.toggle_attribute({"data-open", "true"}, to: …)`. In a stream row write it out as `<span class="hero-chevron-right ap-chevron …" data-open={…} aria-hidden="true" />` (the icon carve-out above). **Never** hand-write `hero-chevron-right … transition-transform … rotate-90` again
 
 <!-- usage-rules-start -->
 <!-- usage-rules-header -->
@@ -232,23 +232,23 @@ DO NOT:
 
 ### StreamBuffer for High-Frequency Updates
 
-- **IMPORTANT**: For high-frequency LiveView updates (HTTP exchanges, WebSocket messages, SSL errors, rule executions, passthrough stats), use `ReactiveProxy.StreamBuffer` instead of direct PubSub subscriptions
+- **IMPORTANT**: For high-frequency LiveView updates (HTTP exchanges, WebSocket messages, SSL errors, rule executions, passthrough stats), use `AlterneraProxy.StreamBuffer` instead of direct PubSub subscriptions
 - StreamBuffer batches messages every 100-1000ms (configurable per stream) to prevent LiveView process mailbox overflow
 - This reduces message processing by 98%+ under high load (1000+ msg/sec)
 
 **Producers** (broadcasters) use StreamBuffer:
 ```elixir
 # OLD (direct PubSub - avoid for high-frequency streams):
-Phoenix.PubSub.broadcast(ReactiveProxy.PubSub, topic, {:new_request, request})
+Phoenix.PubSub.broadcast(AlterneraProxy.PubSub, topic, {:new_request, request})
 
 # NEW (via StreamBuffer):
-ReactiveProxy.StreamBuffer.add_message(:http_exchanges, {:new_request, request})
+AlterneraProxy.StreamBuffer.add_message(:http_exchanges, {:new_request, request})
 ```
 
 **Consumers** (LiveViews) subscribe to batched messages:
 ```elixir
 # In mount/3:
-ReactiveProxy.StreamBuffer.subscribe(
+AlterneraProxy.StreamBuffer.subscribe(
   [:http_exchanges, :websocket_messages],
   self(),
   active_tab: socket.assigns.active_tab
@@ -265,7 +265,7 @@ end
 # Cleanup on unmount:
 def terminate(_reason, socket) do
   if connected?(socket) do
-    ReactiveProxy.StreamBuffer.unsubscribe(self())
+    AlterneraProxy.StreamBuffer.unsubscribe(self())
   end
   :ok
 end
@@ -313,7 +313,7 @@ what the spec says; verify against `lib/` and `config/`, never against
 ## User guide (`docs/user/`)
 
 `docs/user/*.md` is the in-app user guide, compiled into
-`ReactiveProxyWeb.UserDocs` at build time and served at `/docs`
+`AlterneraProxyWeb.UserDocs` at build time and served at `/docs`
 (authoring conventions: `docs/user/README.md`). When a change alters a
 documented behaviour, a UI surface, a settings field or a tool, update the
 page in the same change and bump its `verified:` marker to the current
@@ -329,7 +329,7 @@ infrastructure), so do not write user-guide pages for them or link to
 them. The guide has no screenshots: prose links to the screen it
 describes with `[**HTTP**](app:/monitor?monitor_tab=http)` (`{tenant}`
 for the current tenant's id), and
-`test/reactive_proxy_web/user_docs_app_links_test.exs` fails on a link to
+`test/alternera_proxy_web/user_docs_app_links_test.exs` fails on a link to
 a route or tab that does not exist. The five `reference-*` pages are generated from the code: never
 edit their output, fix the attribute description, tool description,
 feature description or plugin description at the source. Prose says "gate" or "licensing"; only
@@ -337,14 +337,14 @@ the badge says "Pro" (a ` [pro]` heading suffix or `licensed:` front
 matter). Never run `.specify/scripts/bash/update-agent-context.sh`.
 
 ## Connecting to Running Instance
-When the Phoenix server is started with `iex --name reactive_proxy@127.0.0.1 --cookie reactive_proxy_secret -S mix phx.server`, you can connect to it remotely and run commands:
+When the Phoenix server is started with `iex --name alternera_proxy@127.0.0.1 --cookie alternera_proxy_secret -S mix phx.server`, you can connect to it remotely and run commands:
 
 ```bash
 # Run a command via RPC
-elixir --name debug@127.0.0.1 --cookie reactive_proxy_secret -e ':rpc.call(:"reactive_proxy@127.0.0.1", ModuleName, :function_name, [args])'
+elixir --name debug@127.0.0.1 --cookie alternera_proxy_secret -e ':rpc.call(:"alternera_proxy@127.0.0.1", ModuleName, :function_name, [args])'
 
 # Example: Clear the certificate cache
-elixir --name debug@127.0.0.1 --cookie reactive_proxy_secret -e ':rpc.call(:"reactive_proxy@127.0.0.1", ReactiveProxy.SSL.CertificateManager, :clear_cache, [])'
+elixir --name debug@127.0.0.1 --cookie alternera_proxy_secret -e ':rpc.call(:"alternera_proxy@127.0.0.1", AlterneraProxy.SSL.CertificateManager, :clear_cache, [])'
 ```
 
 This is useful for running maintenance commands or debugging without restarting the server.
@@ -542,7 +542,7 @@ untouched. See F7 for what that keeps and what it gives up.
 - Fields which are set programatically, such as `user_id`, must not be listed in `cast` calls or similar for security purposes. Instead they must be explicitly set when creating the struct
 
 <!-- phoenix:ecto-end -->
-<!-- phoenix:html and phoenix:liveview usage rules moved to lib/reactive_proxy_web/CLAUDE.md
-     (loads when working under lib/reactive_proxy_web/). Resync them there with:
-     mix usage_rules.sync lib/reactive_proxy_web/CLAUDE.md phoenix:html phoenix:liveview -->
+<!-- phoenix:html and phoenix:liveview usage rules moved to lib/alternera_proxy_web/CLAUDE.md
+     (loads when working under lib/alternera_proxy_web/). Resync them there with:
+     mix usage_rules.sync lib/alternera_proxy_web/CLAUDE.md phoenix:html phoenix:liveview -->
 <!-- usage-rules-end -->

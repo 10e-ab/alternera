@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.Repo.Migrations.AddOban do
+defmodule AlterneraProxy.Repo.Migrations.AddOban do
   use Ecto.Migration
 
   def up do

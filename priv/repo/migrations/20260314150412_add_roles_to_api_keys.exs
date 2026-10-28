@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.Repo.Migrations.AddRolesToApiKeys do
+defmodule AlterneraProxy.Repo.Migrations.AddRolesToApiKeys do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

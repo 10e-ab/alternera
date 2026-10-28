@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.Repo.Migrations.TwinBareHostEntries do
+defmodule AlterneraProxy.Repo.Migrations.TwinBareHostEntries do
   @moduledoc """
   The tenant host lists (`ignored_hosts`, `recorded_hosts`,
   `save_large_payload_to_file_domains`) are matched by `HostPattern` from

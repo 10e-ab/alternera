@@ -1,8 +1,8 @@
-defmodule ReactiveProxy.Proxy.PassthroughStatsTest do
+defmodule AlterneraProxy.Proxy.PassthroughStatsTest do
   use ExUnit.Case, async: true
 
+  alias AlterneraProxy.Proxy.PassthroughStats
   alias Ash.Resource.Info
-  alias ReactiveProxy.Proxy.PassthroughStats
 
   describe "PassthroughStats resource" do
     # The id is the RANGE partition key, so it MUST be a time-ordered UUIDv7:

@@ -1,11 +1,11 @@
 # Bootstrap system test environment
 Code.require_file("system_test/support/system_test_bootstrap.ex")
-ReactiveProxy.SystemTest.Bootstrap.start()
+AlterneraProxy.SystemTest.Bootstrap.start()
 
 # Start ExUnit before loading test modules
 ExUnit.start(autorun: false)
 
-defmodule ReactiveProxy.SystemTest.TLSVerificationTest do
+defmodule AlterneraProxy.SystemTest.TLSVerificationTest do
   @moduledoc """
   System tests for TLS certificate verification across HTTP/1.1 and HTTP/2.
   Tests that per-tenant ssl_verification_mode and skip lists are enforced end-to-end.
@@ -19,7 +19,7 @@ defmodule ReactiveProxy.SystemTest.TLSVerificationTest do
 
   @moduletag :system_test
 
-  alias ReactiveProxy.SystemTest.SystemTestHelper
+  alias AlterneraProxy.SystemTest.SystemTestHelper
 
   setup_all do
     case SystemTestHelper.ResourceTracker.start_link() do

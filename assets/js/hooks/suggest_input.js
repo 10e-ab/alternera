@@ -31,7 +31,7 @@
  * highlighted is left alone, so it still submits free text.
  *
  * Templates render this through `<.suggest_input>`
- * (`ReactiveProxyWeb.Components.SuggestInput`), which owns the markup.
+ * (`AlterneraProxyWeb.Components.SuggestInput`), which owns the markup.
  */
 const MAX_SHOWN = 200;
 

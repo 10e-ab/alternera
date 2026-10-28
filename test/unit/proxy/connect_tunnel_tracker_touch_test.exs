@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.Proxy.ConnectTunnelTrackerTouchTest do
+defmodule AlterneraProxy.Proxy.ConnectTunnelTrackerTouchTest do
   @moduledoc """
   The blind CONNECT tunnel (`Connect.tunnel_data/5`) must refresh its
   ConnectionTracker row as bytes move. Before it did, `cleanup_stale/0`
@@ -14,8 +14,8 @@ defmodule ReactiveProxy.Proxy.ConnectTunnelTrackerTouchTest do
   # async: false — ConnectionTracker is a single named ETS table.
   use ExUnit.Case, async: false
 
-  alias ReactiveProxy.Proxy.Connect
-  alias ReactiveProxy.Proxy.ConnectionTracker
+  alias AlterneraProxy.Proxy.Connect
+  alias AlterneraProxy.Proxy.ConnectionTracker
 
   @table :proxy_connections
 

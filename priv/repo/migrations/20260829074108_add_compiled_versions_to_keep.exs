@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.Repo.Migrations.AddCompiledVersionsToKeep do
+defmodule AlterneraProxy.Repo.Migrations.AddCompiledVersionsToKeep do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

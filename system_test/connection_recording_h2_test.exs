@@ -1,11 +1,11 @@
 # Bootstrap system test environment
 Code.require_file("system_test/support/system_test_bootstrap.ex")
-ReactiveProxy.SystemTest.Bootstrap.start()
+AlterneraProxy.SystemTest.Bootstrap.start()
 
 # Start ExUnit before loading test modules
 ExUnit.start(autorun: false)
 
-defmodule ReactiveProxy.SystemTest.ConnectionRecordingH2Test do
+defmodule AlterneraProxy.SystemTest.ConnectionRecordingH2Test do
   @moduledoc """
   System tests for connection recording on HTTP/2 paths.
 
@@ -28,9 +28,9 @@ defmodule ReactiveProxy.SystemTest.ConnectionRecordingH2Test do
   # Forward-proxy destination — honors PROXY_HOST for non-loopback targets (027)
   @proxy_host System.get_env("PROXY_HOST", "127.0.0.1")
 
-  alias ReactiveProxy.Proxy.Authenticator
-  alias ReactiveProxy.Repo
-  alias ReactiveProxy.SystemTest.SystemTestHelper
+  alias AlterneraProxy.Proxy.Authenticator
+  alias AlterneraProxy.Repo
+  alias AlterneraProxy.SystemTest.SystemTestHelper
 
   setup_all do
     case SystemTestHelper.ResourceTracker.start_link() do

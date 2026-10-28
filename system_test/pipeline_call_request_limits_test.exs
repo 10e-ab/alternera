@@ -1,11 +1,11 @@
 # Bootstrap system test environment
 Code.require_file("system_test/support/system_test_bootstrap.ex")
-ReactiveProxy.SystemTest.Bootstrap.start()
+AlterneraProxy.SystemTest.Bootstrap.start()
 Code.require_file("system_test/support/pipeline_matrix.ex")
 
 ExUnit.start(autorun: false)
 
-defmodule ReactiveProxy.SystemTest.PipelineCallRequestLimitsTest do
+defmodule AlterneraProxy.SystemTest.PipelineCallRequestLimitsTest do
   @moduledoc """
   The limits on Call and Request steps (spec 047, T055: FR-017), in every
   door × evaluation mode over HTTP/1.1:
@@ -23,15 +23,15 @@ defmodule ReactiveProxy.SystemTest.PipelineCallRequestLimitsTest do
   Run with: ./system_test/run_system_test.sh system_test/pipeline_call_request_limits_test.exs
   """
 
-  alias ReactiveProxy.SystemTest.PipelineMatrix
+  alias AlterneraProxy.SystemTest.PipelineMatrix
 
   use ExUnit.Case,
     async: false,
     parameterize: PipelineMatrix.rows(protocols: [:http1])
 
-  alias ReactiveProxy.Accounts.ProxyUser
-  alias ReactiveProxy.SystemTest.PipelineScenarioHelper, as: H
-  alias ReactiveProxy.SystemTest.SystemTestHelper
+  alias AlterneraProxy.Accounts.ProxyUser
+  alias AlterneraProxy.SystemTest.PipelineScenarioHelper, as: H
+  alias AlterneraProxy.SystemTest.SystemTestHelper
 
   @moduletag :system_test
 

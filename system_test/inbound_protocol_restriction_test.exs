@@ -1,11 +1,11 @@
 # Bootstrap system test environment
 Code.require_file("system_test/support/system_test_bootstrap.ex")
-ReactiveProxy.SystemTest.Bootstrap.start()
+AlterneraProxy.SystemTest.Bootstrap.start()
 
 # Start ExUnit before loading test modules
 ExUnit.start(autorun: false)
 
-defmodule ReactiveProxy.SystemTest.InboundProtocolRestrictionTest do
+defmodule AlterneraProxy.SystemTest.InboundProtocolRestrictionTest do
   @moduledoc """
   System tests for inbound protocol restrictions.
 
@@ -26,9 +26,9 @@ defmodule ReactiveProxy.SystemTest.InboundProtocolRestrictionTest do
 
   @moduletag :system_test
 
-  alias ReactiveProxy.Proxy.Authenticator
-  alias ReactiveProxy.SystemTest.SystemTestHelper
-  alias ReactiveProxy.SystemTest.TestIdentity
+  alias AlterneraProxy.Proxy.Authenticator
+  alias AlterneraProxy.SystemTest.SystemTestHelper
+  alias AlterneraProxy.SystemTest.TestIdentity
 
   @all_inbound [:http1, :https1, :h2c, :h2, :ws, :wss]
   @proxy_host System.get_env("PROXY_HOST", "127.0.0.1")
@@ -36,7 +36,7 @@ defmodule ReactiveProxy.SystemTest.InboundProtocolRestrictionTest do
   # Identity-aware (027): binds 127.0.0.3 in ip mode; in basic mode there is
   # no source bind (:any lets the OS pick) and requests carry
   # proxy-authorization (CONNECT heads / upgrade heads / Mint proxy_headers).
-  @system_test_ip ReactiveProxy.SystemTest.TestIdentity.client_ip(:primary) || :any
+  @system_test_ip AlterneraProxy.SystemTest.TestIdentity.client_ip(:primary) || :any
 
   setup_all do
     case SystemTestHelper.ResourceTracker.start_link() do

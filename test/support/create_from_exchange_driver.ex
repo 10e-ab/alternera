@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.CreateFromExchangeDriver do
+defmodule AlterneraProxy.CreateFromExchangeDriver do
   @moduledoc """
   Drives "Create Mock/Spy/Probe" on a recorded exchange the way an operator
   does: the row-menu click navigates to the test editor on a seeded, unsaved
@@ -14,7 +14,7 @@ defmodule ReactiveProxy.CreateFromExchangeDriver do
   import Phoenix.ConnTest
   import Phoenix.LiveViewTest
 
-  @endpoint ReactiveProxyWeb.Endpoint
+  @endpoint AlterneraProxyWeb.Endpoint
 
   @editor_form "#test-editor-form"
 

@@ -1,11 +1,11 @@
 # Bootstrap system test environment
 Code.require_file("system_test/support/system_test_bootstrap.ex")
 Code.require_file("system_test/support/alpn_simulator.ex")
-ReactiveProxy.SystemTest.Bootstrap.start()
+AlterneraProxy.SystemTest.Bootstrap.start()
 
 ExUnit.start(autorun: false)
 
-defmodule ReactiveProxy.SystemTest.BridgeH2ToH1Test do
+defmodule AlterneraProxy.SystemTest.BridgeH2ToH1Test do
   @moduledoc """
   System tests for the H2-inbound → H1-upstream bridge engaged via the
   `H2HolderCodec` ALPN-mismatch fallback. Runs against the live proxy
@@ -44,8 +44,8 @@ defmodule ReactiveProxy.SystemTest.BridgeH2ToH1Test do
   @moduletag :system_test
   @moduletag :bridge_h2_to_h1
 
-  alias ReactiveProxy.Proxy.Authenticator
-  alias ReactiveProxy.SystemTest.{AlpnSimulator, SystemTestHelper}
+  alias AlterneraProxy.Proxy.Authenticator
+  alias AlterneraProxy.SystemTest.{AlpnSimulator, SystemTestHelper}
 
   setup_all do
     case SystemTestHelper.ResourceTracker.start_link() do

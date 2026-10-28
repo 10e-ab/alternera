@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.Contract.PipelinesApi.MatchTestAndDescribeTest do
+defmodule AlterneraProxy.Contract.PipelinesApi.MatchTestAndDescribeTest do
   @moduledoc """
   `POST /api/tenants/:tenant_id/pipelines/match-test` runs a request
   through the tenant's pipelines as the editor's match tester does, and
@@ -6,17 +6,17 @@ defmodule ReactiveProxy.Contract.PipelinesApi.MatchTestAndDescribeTest do
   catalogue and the vocabulary (`Pipelines.Catalogue`). Both are reads any
   member may make.
   """
-  use ReactiveProxyWeb.ConnCase, async: true
+  use AlterneraProxyWeb.ConnCase, async: true
 
-  alias ReactiveProxy.Pipelines.Pipeline
-  alias ReactiveProxy.TestHelpers
+  alias AlterneraProxy.Pipelines.Pipeline
+  alias AlterneraProxy.TestHelpers
 
   defp key(tenant, role) do
     user = TestHelpers.create_user()
     TestHelpers.create_membership(user, tenant, Atom.to_string(role))
 
     {:ok, key} =
-      ReactiveProxy.Accounts.ApiKey
+      AlterneraProxy.Accounts.ApiKey
       |> Ash.Changeset.for_create(
         :create,
         %{
@@ -98,7 +98,7 @@ defmodule ReactiveProxy.Contract.PipelinesApi.MatchTestAndDescribeTest do
     assert %{"plugins" => plugins, "vocabulary" => vocabulary} = json_response(conn, 200)
 
     assert Enum.map(plugins, & &1["id"]) ==
-             Enum.map(ReactiveProxy.Plugins.all(), & &1.__plugin__().id)
+             Enum.map(AlterneraProxy.Plugins.all(), & &1.__plugin__().id)
 
     assert %{"locations" => _, "conditions" => _, "error_types" => _, "limits" => _} = vocabulary
   end

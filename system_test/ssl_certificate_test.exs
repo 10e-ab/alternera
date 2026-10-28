@@ -1,11 +1,11 @@
 # Bootstrap system test environment
 Code.require_file("system_test/support/system_test_bootstrap.ex")
-ReactiveProxy.SystemTest.Bootstrap.start()
+AlterneraProxy.SystemTest.Bootstrap.start()
 
 # Start ExUnit before loading test modules
 ExUnit.start(autorun: false)
 
-defmodule ReactiveProxy.SystemTest.SSLCertificateTest do
+defmodule AlterneraProxy.SystemTest.SSLCertificateTest do
   @moduledoc """
   System tests for SSL/TLS certificate handling and error recording.
   Tests certificate verification, error classification, and error recording.
@@ -25,11 +25,11 @@ defmodule ReactiveProxy.SystemTest.SSLCertificateTest do
 
   @moduletag :system_test
 
+  alias AlterneraProxy.Proxy.Authenticator
+  alias AlterneraProxy.Proxy.CertificateError
+  alias AlterneraProxy.SystemTest.SystemTestHelper
+  alias AlterneraProxy.SystemTest.TrafficBound
   alias Ash.Resource.Info
-  alias ReactiveProxy.Proxy.Authenticator
-  alias ReactiveProxy.Proxy.CertificateError
-  alias ReactiveProxy.SystemTest.SystemTestHelper
-  alias ReactiveProxy.SystemTest.TrafficBound
 
   setup_all do
     # Start the resource tracker

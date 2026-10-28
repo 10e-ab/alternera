@@ -1,7 +1,7 @@
-defmodule ReactiveProxy.SSL.ProxyClientCertificateTest do
+defmodule AlterneraProxy.SSL.ProxyClientCertificateTest do
   @moduledoc """
   T007 — resource/validation contract for
-  `ReactiveProxy.SSL.ProxyClientCertificate`
+  `AlterneraProxy.SSL.ProxyClientCertificate`
   (specs/029-secure-forward-proxy/data-model.md §1, research.md R3).
 
   Inbound mirror of 028's `UpstreamClientCertificate` minus all key
@@ -22,16 +22,16 @@ defmodule ReactiveProxy.SSL.ProxyClientCertificateTest do
   Written TDD-first (RED): fails with UndefinedFunctionError until the
   029 resource, its create-change, and the migration land.
   """
-  use ReactiveProxy.DataCase, async: true
+  use AlterneraProxy.DataCase, async: true
 
+  alias AlterneraProxy.Licensing
+  alias AlterneraProxy.SSL.ProxyClientCertificate
+  alias AlterneraProxy.SSL.X509
+  alias AlterneraProxy.Test.MtlsFixtures
+  alias AlterneraProxy.TestHelpers
   alias Ash.Resource.Info
-  alias ReactiveProxy.Licensing
-  alias ReactiveProxy.SSL.ProxyClientCertificate
-  alias ReactiveProxy.SSL.X509
-  alias ReactiveProxy.Test.MtlsFixtures
-  alias ReactiveProxy.TestHelpers
 
-  alias ReactiveProxy.SSL.Errors.{
+  alias AlterneraProxy.SSL.Errors.{
     CertificateExpired,
     InvalidPem,
     PemRequired,
@@ -41,7 +41,7 @@ defmodule ReactiveProxy.SSL.ProxyClientCertificateTest do
   setup do
     # Writes are gated on the :secure_ingress license feature. The override is
     # scoped to this test process (and anything it spawns), so async stays safe.
-    global = Application.get_env(:reactive_proxy, :features, %{})
+    global = Application.get_env(:alternera_proxy, :features, %{})
     Licensing.put_test_override(:features, Map.put(global, :secure_ingress, true))
 
     fx = MtlsFixtures.fixtures()
@@ -238,7 +238,7 @@ defmodule ReactiveProxy.SSL.ProxyClientCertificateTest do
       # One cert ⇒ exactly one proxy user, globally: a second registration
       # anywhere is rejected. In ANOTHER tenant the refusal is the opaque
       # CertificateNotRegistrable (it must not confirm the certificate exists).
-      assert_error(result, ReactiveProxy.SSL.Errors.CertificateNotRegistrable)
+      assert_error(result, AlterneraProxy.SSL.Errors.CertificateNotRegistrable)
     end
 
     test "duplicate registration in the SAME tenant is also rejected", ctx do

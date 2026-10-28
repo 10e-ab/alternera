@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.Test.MtlsFixtures do
+defmodule AlterneraProxy.Test.MtlsFixtures do
   @moduledoc """
   Certificate fixtures + in-test mTLS upstream for feature 028
   (upstream client certificates).

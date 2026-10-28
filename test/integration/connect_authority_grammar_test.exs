@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.Integration.ConnectAuthorityGrammarTest do
+defmodule AlterneraProxy.Integration.ConnectAuthorityGrammarTest do
   @moduledoc """
   A `CONNECT` names its target in the request line, and both forward legs
   took that host as written: it went to the certificate manager, to the SSRF
@@ -13,12 +13,12 @@ defmodule ReactiveProxy.Integration.ConnectAuthorityGrammarTest do
 
   # async: false — shared-mode sandbox so the listener's handler processes can
   # reach the Repo (secure_ingress_scheme_test.exs precedent).
-  use ReactiveProxy.DataCase, async: false
+  use AlterneraProxy.DataCase, async: false
 
-  import ReactiveProxy.SecureIngressTestHelpers
-  import ReactiveProxy.TestHelpers
+  import AlterneraProxy.SecureIngressTestHelpers
+  import AlterneraProxy.TestHelpers
 
-  alias ReactiveProxy.Test.MtlsFixtures
+  alias AlterneraProxy.Test.MtlsFixtures
 
   @moduletag :integration
   @moduletag :secure_ingress

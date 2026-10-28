@@ -1,13 +1,13 @@
-defmodule ReactiveProxy.Contract.PipelinesApi.PreviewPipelineTest do
+defmodule AlterneraProxy.Contract.PipelinesApi.PreviewPipelineTest do
   @moduledoc """
   `POST /api/tenants/:tenant_id/pipelines/preview` runs a pipeline against
   a recorded exchange as the editor's preview does and answers plain JSON;
   an exchange of another tenant is not found.
   """
-  use ReactiveProxyWeb.ConnCase, async: true
+  use AlterneraProxyWeb.ConnCase, async: true
 
-  alias ReactiveProxy.Proxy.HttpExchange
-  alias ReactiveProxy.TestHelpers
+  alias AlterneraProxy.Proxy.HttpExchange
+  alias AlterneraProxy.TestHelpers
 
   @header %{
     "plugin" => "rewrite",
@@ -19,7 +19,7 @@ defmodule ReactiveProxy.Contract.PipelinesApi.PreviewPipelineTest do
     TestHelpers.create_membership(user, tenant, Atom.to_string(role))
 
     {:ok, key} =
-      ReactiveProxy.Accounts.ApiKey
+      AlterneraProxy.Accounts.ApiKey
       |> Ash.Changeset.for_create(
         :create,
         %{

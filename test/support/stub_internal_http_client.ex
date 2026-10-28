@@ -1,6 +1,6 @@
-defmodule ReactiveProxy.Test.StubInternalHttpClient do
+defmodule AlterneraProxy.Test.StubInternalHttpClient do
   @moduledoc """
-  Test double for `ReactiveProxy.Proxy.InternalHttpClient`.
+  Test double for `AlterneraProxy.Proxy.InternalHttpClient`.
 
   Substitutes the proxy dial so unit tests can assert on the *shape* of an
   outgoing request — method, URL, headers, form params — and hand back a canned
@@ -30,7 +30,7 @@ defmodule ReactiveProxy.Test.StubInternalHttpClient do
   is covered end-to-end by `system_test/probe_host_auth_test.exs`, not here.
   """
 
-  @behaviour ReactiveProxy.Proxy.InternalHttpClient
+  @behaviour AlterneraProxy.Proxy.InternalHttpClient
 
   @store __MODULE__.Store
 
@@ -61,10 +61,10 @@ defmodule ReactiveProxy.Test.StubInternalHttpClient do
       {:error, {:already_started, _pid}} -> Agent.update(@store, fn _ -> nil end)
     end
 
-    Application.put_env(:reactive_proxy, :internal_http_client, __MODULE__)
+    Application.put_env(:alternera_proxy, :internal_http_client, __MODULE__)
 
     ExUnit.Callbacks.on_exit(fn ->
-      Application.delete_env(:reactive_proxy, :internal_http_client)
+      Application.delete_env(:alternera_proxy, :internal_http_client)
     end)
 
     :ok
@@ -80,7 +80,7 @@ defmodule ReactiveProxy.Test.StubInternalHttpClient do
     Agent.update(@store, fn _ -> fun end)
   end
 
-  @impl ReactiveProxy.Proxy.InternalHttpClient
+  @impl AlterneraProxy.Proxy.InternalHttpClient
   def request(method, url, headers, body, opts) do
     case Agent.get(@store, & &1) do
       nil ->

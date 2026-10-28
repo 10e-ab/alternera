@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.Contract.TestSnapshotsTest do
+defmodule AlterneraProxy.Contract.TestSnapshotsTest do
   @moduledoc """
   Contract test for Test exchange snapshots.
 
@@ -10,12 +10,12 @@ defmodule ReactiveProxy.Contract.TestSnapshotsTest do
   - Update test from exchange refreshes snapshot
   """
 
-  use ReactiveProxy.DataCase, async: true
+  use AlterneraProxy.DataCase, async: true
 
-  alias ReactiveProxy.Accounts.Tenant
-  alias ReactiveProxy.Proxy.HttpExchange
-  alias ReactiveProxy.Testing.ExchangeSnapshot
-  alias ReactiveProxy.Testing.Test, as: ProxyTest
+  alias AlterneraProxy.Accounts.Tenant
+  alias AlterneraProxy.Proxy.HttpExchange
+  alias AlterneraProxy.Testing.ExchangeSnapshot
+  alias AlterneraProxy.Testing.Test, as: ProxyTest
 
   # 64KB
   @max_body_size 64 * 1024

@@ -1,4 +1,4 @@
-# Development Dockerfile for ReactiveProxy
+# Development Dockerfile for AlterneraProxy
 # This provides a development environment with hot reload
 
 # Trixie, not bookworm, for OpenSSL 3.5: bookworm's 3.0 has no ML-KEM, so the

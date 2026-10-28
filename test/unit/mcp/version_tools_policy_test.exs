@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.Mcp.VersionToolsPolicyTest do
+defmodule AlterneraProxy.Mcp.VersionToolsPolicyTest do
   @moduledoc """
   `Mcp.VersionTools` used to carry `policy always() do authorize_if always()`
   — every one of its ten actions ran with no role check at all. Nothing is
@@ -6,10 +6,10 @@ defmodule ReactiveProxy.Mcp.VersionToolsPolicyTest do
   pins the policy itself: reads for every tenant role, `import_apply` for
   tenant_admin only, super_admin everywhere, unauthenticated nowhere.
   """
-  use ReactiveProxy.DataCase, async: true
+  use AlterneraProxy.DataCase, async: true
 
-  alias ReactiveProxy.Mcp.VersionTools
-  alias ReactiveProxy.TestHelpers
+  alias AlterneraProxy.Mcp.VersionTools
+  alias AlterneraProxy.TestHelpers
 
   @reads [
     {:list_test_versions, %{test_id: Ecto.UUID.generate()}},
@@ -32,10 +32,10 @@ defmodule ReactiveProxy.Mcp.VersionToolsPolicyTest do
 
   setup do
     # ApiKeyRole/ApiKeyInsufficientRole now judge the actor's EFFECTIVE role
-    # in `tenant` (ReactiveProxy.Accounts.EffectiveRole) — `run/4` passes a
+    # in `tenant` (AlterneraProxy.Accounts.EffectiveRole) — `run/4` passes a
     # real `tenant`, so a `:super_admin` key needs the licensed bypass to
     # pass here, the same way it would against a real tenant.
-    ReactiveProxy.Licensing.put_test_override(:features, %{super_admin_bypass: true})
+    AlterneraProxy.Licensing.put_test_override(:features, %{super_admin_bypass: true})
     %{tenant: TestHelpers.create_tenant()}
   end
 
@@ -102,7 +102,7 @@ defmodule ReactiveProxy.Mcp.VersionToolsPolicyTest do
 
   test "the system actor bypasses the role check", %{tenant: tenant} do
     for {action, args} <- [@write | @reads] do
-      refute forbidden?(run(action, args, tenant, ReactiveProxy.SystemActor.new())),
+      refute forbidden?(run(action, args, tenant, AlterneraProxy.SystemActor.new())),
              "#{action} must not be forbidden for the system actor"
     end
   end

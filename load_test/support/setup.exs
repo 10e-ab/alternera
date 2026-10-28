@@ -193,7 +193,7 @@ defmodule LoadTest.Setup do
 
   @doc """
   How the run's pipeline profile marks the bodies it rewrites
-  (`ReactiveProxy.Testing.PipelineProfiles`): `:one` for the Transform
+  (`AlterneraProxy.Testing.PipelineProfiles`): `:one` for the Transform
   profiles (a `{"lt":"req"}` / `{"lt":"res"}` element ahead of the array),
   `:each` for the Script profiles (`"lt"` on every record), nil for a
   profile that leaves bodies as they are. The large-file client checks
@@ -209,7 +209,7 @@ defmodule LoadTest.Setup do
 
   @doc """
   The headers a request carries for the run's pipeline profile
-  (`ReactiveProxy.Testing.PipelineProfiles`): `branching` picks one of its
+  (`AlterneraProxy.Testing.PipelineProfiles`): `branching` picks one of its
   three branches at random and makes its Fail step fire on about 1 request
   in 10. Other profiles react to no header.
   """

@@ -130,7 +130,7 @@ What is known of the exchange travels with it as one struct,
 the engine's outcome and bookkeeping, the test decision window, what the
 later phases share, and facts its producers set. The struct declares
 every key, its type and its merge rule, and refuses any other
-(`ReactiveProxy.Metadata`). `Streaming.Recording.exchange_fields/1` turns
+(`AlterneraProxy.Metadata`). `Streaming.Recording.exchange_fields/1` turns
 it into the prepared request's fields on every recording path, the
 WebSocket upgrade's too. The facts that have no column of their own go
 into `http_exchanges.metadata` (jsonb, `NOT NULL DEFAULT '{}'`, no index),
@@ -260,7 +260,7 @@ restarts drains whatever it finds in its table.
   violation, or any other SQLSTATE outside the transient classes) or the
   client-side encoder did before they were sent: a header name that is not
   UTF-8 raises `ErlangError` `{:invalid_byte, byte}` in the jsonb
-  extension (Elixir's `JSON`, `ReactiveProxy.PostgrexTypes`), and the
+  extension (Elixir's `JSON`, `AlterneraProxy.PostgrexTypes`), and the
   server never sees the row. An Ash writer's `Invalid` and `Forbidden` verdicts
   count too. After a row-by-row salvage pass that lets the good rows of
   the batch land, the bad row is quarantined with an error log carrying
@@ -268,7 +268,7 @@ restarts drains whatever it finds in its table.
   is never silent.
 * *Unrecognised*: anything else lands on the retriable path but with a
   bounded age, ten minutes from when the row was buffered, one policy for
-  every buffer (`config :reactive_proxy, :recording_retry, max_age_ms`).
+  every buffer (`config :alternera_proxy, :recording_retry, max_age_ms`).
   After the window the row is quarantined loudly instead of pinning its
   batch forever, unless the salvage attempt itself meets a known-transient
   error, in which case the row keeps the exemption it had a moment
@@ -305,13 +305,13 @@ clients slow to the rate the database takes rows at. The row is in the
 table before the wait starts, so nothing is shed. A flusher that is not
 there to answer (it is restarting) is asked again every 100 ms, and the
 exit never reaches the relay. The marks are read from `config
-:reactive_proxy, :websocket_message_buffer` on every use. They come from the load tiers
+:alternera_proxy, :websocket_message_buffer` on every use. They come from the load tiers
 that were measured: the heavy tier peaks at about 120,000 buffered rows
 and drains in seconds, under the high mark, so it is never held; the
 overload tier peaked at about 400,000 rows and 1 GB, and is held at half
 of that. The flusher logs a warning when the first producer is held and
 an info line when none is held any more, each held producer emits
-`[:reactive_proxy, :websocket_message_buffer, :backpressure]` with its
+`[:alternera_proxy, :websocket_message_buffer, :backpressure]` with its
 wait and its reason, and `stats/0` reports `held_producers`.
 
 The marks are node-wide, since the memory is, and the room between them
@@ -355,7 +355,7 @@ The direct writers are the weaker path, and deliberately so. A writer with
 no buffer table behind it holds the only copy of its row in its own
 process, so it retries in place through `RecordingRetry.insert_with_retry/3`
 on a bounded ladder of four sleeps totalling 1.6 seconds (`[50, 150, 400,
-1000]` ms, `config :reactive_proxy, :recording_retry, direct_backoffs_ms`).
+1000]` ms, `config :alternera_proxy, :recording_retry, direct_backoffs_ms`).
 An unbounded ladder there would pin one sleeping process per unrecorded
 row for the length of an outage. `ConnectionRecorder`,
 `CertificateErrorRecorder`, pipeline executions when their buffer is not
@@ -826,7 +826,7 @@ columns, so an ungated search is an oracle — search for the hidden token,
 read it off the row count. The tenant setting
 `allow_filter_on_masked_data` (default `false`, and in force only with
 the `:masking_access` feature) gates that through
-`ReactiveProxy.Search.MaskedSearch`; `MaskedSearch.config/1` is `nil`
+`AlterneraProxy.Search.MaskedSearch`; `MaskedSearch.config/1` is `nil`
 when the setting is on or ignored, when the tenant masks nothing or when
 the viewer may see the recorded values, and every predicate
 below then degrades to the plain one.
@@ -879,7 +879,7 @@ passes each type's resource through `gate_masked_search/2` and hands the
 gated query to the type's `build_simple_query/3` and to
 `QueryBuilder.build_query/3`, and gives the timeline's Ecto copies the
 `MaskedSearch.config/1` through `simple_timeline_ecto/3`. The conditions
-themselves live in the field catalogues (`ReactiveProxy.Search.Fields.*`),
+themselves live in the field catalogues (`AlterneraProxy.Search.Fields.*`),
 which read the gate with `QueryBuilder.masked_config/1`, so a condition
 built on an ungated query raises there too. The builder evaluates an OR
 branch, a nested group, a negation and each `|` alternative on a query of
@@ -1088,7 +1088,7 @@ runs the admitted patterns through both engines over generated bodies and
 asserts that every span `Regex` masks lies inside a span Postgres
 removes.
 
-Both substitutions share one regex engine, `ReactiveProxy.BodyPatterns`:
+Both substitutions share one regex engine, `AlterneraProxy.BodyPatterns`:
 `DataMasker` and `DataRedactor` hand it their pattern list and their token
 (the mask value, `[REDACTED]`, or `""` for search filtering) and it does
 the matching, the shape-preserving replacement and the invalid-pattern
@@ -1548,7 +1548,7 @@ leg separately.
   they happen once per cluster rather than once per node. A tunnel is
   recorded twice: once when it opens, as one connection
   (`Connect.count_passthrough_connection/4`, through the
-  `[:reactive_proxy, :passthrough, :connection]` event), and once when it
+  `[:alternera_proxy, :passthrough, :connection]` event), and once when it
   closes, with its bytes and `connection_count: 0` (`Connect.tunnel_data/5`).
   A host's connections and requests grow by the record's count, as the
   type's do. A tunnel that outlives its minute has its bytes in a later

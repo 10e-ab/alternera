@@ -1,11 +1,11 @@
 # Bootstrap system test environment
 Code.require_file("system_test/support/system_test_bootstrap.ex")
-ReactiveProxy.SystemTest.Bootstrap.start()
+AlterneraProxy.SystemTest.Bootstrap.start()
 
 # Start ExUnit before loading test modules
 ExUnit.start(autorun: false)
 
-defmodule ReactiveProxy.SystemTest.TestingResponseHeadersTest do
+defmodule AlterneraProxy.SystemTest.TestingResponseHeadersTest do
   @moduledoc """
   System tests verifying that mock and spy test metadata headers
   (reactive-proxy-test-*) are returned to the client in the HTTP response.
@@ -22,8 +22,8 @@ defmodule ReactiveProxy.SystemTest.TestingResponseHeadersTest do
 
   @moduletag :system_test
 
-  alias ReactiveProxy.Proxy.Authenticator
-  alias ReactiveProxy.SystemTest.SystemTestHelper
+  alias AlterneraProxy.Proxy.Authenticator
+  alias AlterneraProxy.SystemTest.SystemTestHelper
 
   @phoenix_base_url "http://localhost:#{System.get_env("PHOENIX_PORT", "4000")}/api"
 

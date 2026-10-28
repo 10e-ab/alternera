@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.Contract.WebSocketMessageTenantIdTest do
+defmodule AlterneraProxy.Contract.WebSocketMessageTenantIdTest do
   @moduledoc """
   Contract tests for WebSocket message tenant_id denormalization.
 
@@ -7,16 +7,16 @@ defmodule ReactiveProxy.Contract.WebSocketMessageTenantIdTest do
   - Required for partitioning purposes
   - Consistent with the session's tenant_id
   """
-  use ReactiveProxy.DataCase, async: true
+  use AlterneraProxy.DataCase, async: true
 
   require Ash.Query
   import Ash.Expr
-  import ReactiveProxy.TestHelpers
+  import AlterneraProxy.TestHelpers
 
+  alias AlterneraProxy.Proxy.TrafficQuery
+  alias AlterneraProxy.Proxy.WebSocketMessage
+  alias AlterneraProxy.Proxy.WebSocketSession
   alias Ash.Resource.Info, as: ResourceInfo
-  alias ReactiveProxy.Proxy.TrafficQuery
-  alias ReactiveProxy.Proxy.WebSocketMessage
-  alias ReactiveProxy.Proxy.WebSocketSession
 
   @valid_session_attrs %{
     session_id: "test-session-id-123",

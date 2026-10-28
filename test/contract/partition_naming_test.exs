@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.Contract.PartitionNamingTest do
+defmodule AlterneraProxy.Contract.PartitionNamingTest do
   @moduledoc """
   Contract test for Partition.Naming functions.
 
@@ -12,8 +12,8 @@ defmodule ReactiveProxy.Contract.PartitionNamingTest do
 
   use ExUnit.Case, async: true
 
-  alias ReactiveProxy.Partition.Naming
-  alias ReactiveProxy.Partition.Period
+  alias AlterneraProxy.Partition.Naming
+  alias AlterneraProxy.Partition.Period
 
   @tenant_id "88db662f-f514-439a-b1cc-11c0c67085bb"
 

@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.EditingSessionHelpers do
+defmodule AlterneraProxy.EditingSessionHelpers do
   @moduledoc """
   Shared setup for the editing-session tests: a tenant with two admins and
   a log viewer, a pipeline, its session, and clients that are other
@@ -7,13 +7,13 @@ defmodule ReactiveProxy.EditingSessionHelpers do
 
   import ExUnit.Assertions
   import ExUnit.Callbacks
-  import ReactiveProxy.TestHelpers
+  import AlterneraProxy.TestHelpers
 
-  alias ReactiveProxy.Editing.Draft
-  alias ReactiveProxy.Editing.Session
-  alias ReactiveProxy.Editing.Sessions
-  alias ReactiveProxy.Pipelines.Pipeline
-  alias ReactiveProxy.SystemActor
+  alias AlterneraProxy.Editing.Draft
+  alias AlterneraProxy.Editing.Session
+  alias AlterneraProxy.Editing.Sessions
+  alias AlterneraProxy.Pipelines.Pipeline
+  alias AlterneraProxy.SystemActor
 
   @doc "A rewrite step, a minimal valid one."
   def rewrite(id, value \\ "1") do
@@ -52,7 +52,7 @@ defmodule ReactiveProxy.EditingSessionHelpers do
 
     on_exit(fn ->
       if pid = Sessions.lookup(key),
-        do: DynamicSupervisor.terminate_child(ReactiveProxy.Editing.SessionSupervisor, pid)
+        do: DynamicSupervisor.terminate_child(AlterneraProxy.Editing.SessionSupervisor, pid)
     end)
 
     %{

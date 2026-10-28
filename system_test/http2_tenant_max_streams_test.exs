@@ -1,11 +1,11 @@
 # Bootstrap system test environment
 Code.require_file("system_test/support/system_test_bootstrap.ex")
-ReactiveProxy.SystemTest.Bootstrap.start()
+AlterneraProxy.SystemTest.Bootstrap.start()
 
 # Start ExUnit before loading test modules
 ExUnit.start(autorun: false)
 
-defmodule ReactiveProxy.SystemTest.Http2TenantMaxStreamsTest do
+defmodule AlterneraProxy.SystemTest.Http2TenantMaxStreamsTest do
   @moduledoc """
   System test for per-tenant inbound_http2_max_concurrent_streams enforcement.
 
@@ -24,8 +24,8 @@ defmodule ReactiveProxy.SystemTest.Http2TenantMaxStreamsTest do
   # this module's tests speak h2c to the proxy, so they are ip-auth-only.
   @moduletag :requires_ip_auth
 
-  alias ReactiveProxy.Proxy.Authenticator
-  alias ReactiveProxy.SystemTest.SystemTestHelper
+  alias AlterneraProxy.Proxy.Authenticator
+  alias AlterneraProxy.SystemTest.SystemTestHelper
 
   @proxy_host System.get_env("PROXY_HOST", "127.0.0.1")
   @proxy_port String.to_integer(System.get_env("PROXY_PORT", "8888"))
@@ -227,7 +227,7 @@ defmodule ReactiveProxy.SystemTest.Http2TenantMaxStreamsTest do
     deadline = System.monotonic_time(:millisecond) + timeout_ms
 
     Enum.reduce_while(1..50, :not_ready, fn _, _ ->
-      settings = ReactiveProxy.SettingsCache.get_settings(tenant_id)
+      settings = AlterneraProxy.SettingsCache.get_settings(tenant_id)
       actual = Map.get(settings, key)
 
       if actual == expected_value do

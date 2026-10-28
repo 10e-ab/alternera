@@ -1,8 +1,8 @@
-defmodule ReactiveProxy.Integration.ReverseProxySpyOnAnswerTest do
+defmodule AlterneraProxy.Integration.ReverseProxySpyOnAnswerTest do
   @moduledoc """
   On the HTTP/1.1 reverse door a spy watches the answer a pipeline gives on
   the request (a Respond step), as it does at the forward door
-  (`test/reactive_proxy/proxy/streaming/spy_on_local_answer_test.exs`): the
+  (`test/alternera_proxy/proxy/streaming/spy_on_local_answer_test.exs`): the
   answer carries the spy's `reactive-proxy-test-*` lines and the spy leaves
   a test execution. This door routes by a site in `SiteCache`, so it needs a
   real site and listener.
@@ -10,19 +10,19 @@ defmodule ReactiveProxy.Integration.ReverseProxySpyOnAnswerTest do
 
   # async: false — shared-mode sandbox so listener/recorder processes can reach
   # Repo + TrafficRepo.
-  use ReactiveProxy.DataCase, async: false
+  use AlterneraProxy.DataCase, async: false
 
   @moduletag :integration
   @moduletag :use_traffic_repo
   @moduletag timeout: 120_000
 
-  import ReactiveProxy.TestHelpers
+  import AlterneraProxy.TestHelpers
 
-  alias ReactiveProxy.Pipelines
-  alias ReactiveProxy.Pipelines.Pipeline
-  alias ReactiveProxy.ReverseProxyTestHelpers, as: RP
-  alias ReactiveProxy.Testing.{Test, TestExecutionBuffer, TestMatcher}
-  alias ReactiveProxy.TrafficRepo
+  alias AlterneraProxy.Pipelines
+  alias AlterneraProxy.Pipelines.Pipeline
+  alias AlterneraProxy.ReverseProxyTestHelpers, as: RP
+  alias AlterneraProxy.Testing.{Test, TestExecutionBuffer, TestMatcher}
+  alias AlterneraProxy.TrafficRepo
 
   setup do
     tenant =
@@ -48,7 +48,7 @@ defmodule ReactiveProxy.Integration.ReverseProxySpyOnAnswerTest do
     Pipeline
     |> Ash.Changeset.for_create(
       :create,
-      ReactiveProxy.PipelineFactory.to_flow(%{
+      AlterneraProxy.PipelineFactory.to_flow(%{
         tenant_id: ctx.tenant.id,
         name: "answers",
         host_pattern: ctx.host,

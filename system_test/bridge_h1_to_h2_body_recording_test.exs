@@ -1,10 +1,10 @@
 # Bootstrap system test environment
 Code.require_file("system_test/support/system_test_bootstrap.ex")
-ReactiveProxy.SystemTest.Bootstrap.start()
+AlterneraProxy.SystemTest.Bootstrap.start()
 
 ExUnit.start(autorun: false)
 
-defmodule ReactiveProxy.SystemTest.BridgeH1ToH2BodyRecordingTest do
+defmodule AlterneraProxy.SystemTest.BridgeH1ToH2BodyRecordingTest do
   @moduledoc """
   Post-T095 audit follow-up: close the last H1→H1 parity gap on the
   H1→H2 bridge — response-body content was missing from
@@ -33,8 +33,8 @@ defmodule ReactiveProxy.SystemTest.BridgeH1ToH2BodyRecordingTest do
 
   use ExUnit.Case, async: false
 
-  alias ReactiveProxy.Proxy.Authenticator
-  alias ReactiveProxy.SystemTest.SystemTestHelper
+  alias AlterneraProxy.Proxy.Authenticator
+  alias AlterneraProxy.SystemTest.SystemTestHelper
 
   @moduletag :system_test
   @moduletag :streaming

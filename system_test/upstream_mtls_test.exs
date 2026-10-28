@@ -1,6 +1,6 @@
 # Bootstrap system test environment
 Code.require_file("system_test/support/system_test_bootstrap.ex")
-ReactiveProxy.SystemTest.Bootstrap.start()
+AlterneraProxy.SystemTest.Bootstrap.start()
 
 # Reuse the feature-028 certificate fixture builder (chain generation,
 # encrypted-key variants, in-test mTLS server). Not compiled in dev env,
@@ -10,7 +10,7 @@ Code.require_file("test/support/mtls_fixtures.ex")
 # Start ExUnit before loading test modules
 ExUnit.start(autorun: false)
 
-defmodule ReactiveProxy.SystemTest.UpstreamMtlsTest do
+defmodule AlterneraProxy.SystemTest.UpstreamMtlsTest do
   @moduledoc """
   T025 — end-to-end validation of upstream mTLS client certificates
   against the LIVE proxy (quickstart.md §§2–6):
@@ -44,9 +44,9 @@ defmodule ReactiveProxy.SystemTest.UpstreamMtlsTest do
 
   @moduletag :system_test
 
-  alias ReactiveProxy.Proxy.Authenticator
-  alias ReactiveProxy.SystemTest.SystemTestHelper
-  alias ReactiveProxy.Test.MtlsFixtures
+  alias AlterneraProxy.Proxy.Authenticator
+  alias AlterneraProxy.SystemTest.SystemTestHelper
+  alias AlterneraProxy.Test.MtlsFixtures
 
   @phoenix_port System.get_env("PHOENIX_PORT", "4000")
   @mcp_url "http://localhost:#{@phoenix_port}/mcp"

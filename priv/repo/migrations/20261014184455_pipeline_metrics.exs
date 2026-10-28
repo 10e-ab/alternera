@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.Repo.Migrations.PipelineMetrics do
+defmodule AlterneraProxy.Repo.Migrations.PipelineMetrics do
   @moduledoc """
   Pipeline metrics: what the pipelines cost each tenant per minute (eight
   defaulted columns on the partitioned `performance_metric_snapshots`, which

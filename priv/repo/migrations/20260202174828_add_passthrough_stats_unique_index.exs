@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.Repo.Migrations.AddPassthroughStatsUniqueIndex do
+defmodule AlterneraProxy.Repo.Migrations.AddPassthroughStatsUniqueIndex do
   use Ecto.Migration
 
   def change do

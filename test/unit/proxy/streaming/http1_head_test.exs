@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.Proxy.Streaming.Http1HeadTest do
+defmodule AlterneraProxy.Proxy.Streaming.Http1HeadTest do
   @moduledoc """
   The head grammar is shared so that the auth peek and the serving path can
   never disagree about which bytes are servable. These tests pin the
@@ -6,7 +6,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Http1HeadTest do
   """
   use ExUnit.Case, async: true
 
-  alias ReactiveProxy.Proxy.Streaming.Http1Head
+  alias AlterneraProxy.Proxy.Streaming.Http1Head
 
   describe "malformed_first_line?/1" do
     test "a complete, versioned request line is fine" do

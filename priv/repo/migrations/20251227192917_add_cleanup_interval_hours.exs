@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.Repo.Migrations.AddCleanupIntervalHours do
+defmodule AlterneraProxy.Repo.Migrations.AddCleanupIntervalHours do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

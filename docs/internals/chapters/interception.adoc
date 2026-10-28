@@ -176,7 +176,7 @@ answer, or a pipeline's, is looked up on its own (<<spies-on-local-answers>>).
 === One condition evaluator
 
 A pipeline's match conditions and a mock's or spy's conditions have one
-meaning, `ReactiveProxy.Matching`, which the interpreted engines and the
+meaning, `AlterneraProxy.Matching`, which the interpreted engines and the
 compiled modules both call. `Matching.Conditions` holds one clause per
 condition type, `Matching.Operators` the string comparisons they share
 (`compare/3`, `wildcard?/2`, `glob?/2`, `paths_equal?/2`,
@@ -487,7 +487,7 @@ to the tenant's `body_match_max_bytes` (default 64 KiB, at most 1 MiB), and runs
 `TestExecutor` with the decoded body in place of the placeholder. A body
 that cannot be read is not matched on its content: the request is matched
 on its head with body conditions failing, a
-`[:reactive_proxy, :streaming, :body_inspection, :skipped]` event says
+`[:alternera_proxy, :streaming, :body_inspection, :skipped]` event says
 why, and the request is forwarded whole. That covers a declared length
 over the cap, a chunked or compressed body that passes it, and on H2 a
 body without a `content-length`, which the codec does not hold.
@@ -513,7 +513,7 @@ A `request_body_xml` condition needs xmerl's record tree for
 `:xmerl_xpath`, and `:xmerl_scan` cannot be given a body as it arrives: a
 `DOCTYPE` makes it read the path the document names, and every element
 name, attribute name, namespace URI and processing instruction target
-becomes an atom that is never collected. `ReactiveProxy.SafeXml.scan/2` is
+becomes an atom that is never collected. `AlterneraProxy.SafeXml.scan/2` is
 the only caller of `:xmerl_scan` on traffic. It reads the body first with
 `:xmerl_sax_parser`, which creates no atoms and is told to fetch nothing
 (`external_entities: :none`, `disallow_entities`), and passes it on only
@@ -611,7 +611,7 @@ names it within the pipeline: `before/2/branch:0/1`,
 `implementation/0/try/0`, `after/4/otherwise/0`, `on_error/1/catch:0/0` (`Node.path/2`,
 `Node.child_path/3`). Settings carry no `direction`: the side is the
 phase, and the runner gives a directional plugin (`use
-ReactiveProxy.Plugin, directional: true`: Rewrite, Transform, Script,
+AlterneraProxy.Plugin, directional: true`: Rewrite, Transform, Script,
 Map, Validate, Request) the direction of its side when it prepares it:
 `request` in Before, `response` in After, and `answer` for the
 Implementation's own steps (`Flow.direction/1`,
@@ -761,7 +761,7 @@ the rest of the step's changes apply.
 
 A pattern in a pipeline, a test condition, an assertion or an ignore rule
 is the tenant's, and the value it is matched against is the client's or
-the upstream's. All of them are matched through `ReactiveProxy.RegexCache`
+the upstream's. All of them are matched through `AlterneraProxy.RegexCache`
 (`match?/2`, `match_compiled?/2`, `replace/3`), which runs `:re` with a
 match limit of 100,000 steps and logs a match that ran past it: such a
 match counts as no match, and a `regex_replace` transformation leaves its
@@ -772,18 +772,18 @@ before that keeps calling `Regex.match?/2` until the tenant compiles
 again). The functions of `Regex` are not used for these: they run under
 the VM's default limit of 10,000,000, about 120 ms for one attempt of a
 backtracking pattern, and report a match that ran past it as no match
-without saying so. `test/reactive_proxy/regex_call_sites_test.exs` fails
+without saying so. `test/alternera_proxy/regex_call_sites_test.exs` fails
 on a `Regex` call in `lib/` whose pattern is neither a literal nor a
 module attribute. Body masking is stricter and is described in
 <<recording>>.
 
 ==== Plugins
 
-`ReactiveProxy.Plugin` is the behaviour every plugin implements. Its shape
+`AlterneraProxy.Plugin` is the behaviour every plugin implements. Its shape
 borrows from Plug, settings prepared once and the prepared form used on
 every request, and from Livebook Smart Cells, a plugin that owns its
 settings, brings the editor for them and registers under a display name.
-`use ReactiveProxy.Plugin` takes an `id` (stored in every step, so it
+`use AlterneraProxy.Plugin` takes an `id` (stored in every step, so it
 never changes once shipped), a `name`, a `description` and a `feature`,
 the licence feature that gates the plugin, or `nil`, and defines
 `__plugin__/0` and, for a plugin that does not define its own, a default
@@ -801,7 +801,7 @@ the licence feature that gates the plugin, or `nil`, and defines
   only settings with nothing usable left: no valid direction, a list
   whose every entry is skipped, a Configuration step with no readable
   override but something skipped. The default, injected by `use
-  ReactiveProxy.Plugin` for a plugin that does not define it, is `init/1`
+  AlterneraProxy.Plugin` for a plugin that does not define it, is `init/1`
   skipping nothing. Rewrite and Transform share theirs
   (`Plugins.Transform.Settings.load/3`); Configuration's keeps the readable
   overrides. The options of either must be plain data, because the
@@ -843,7 +843,7 @@ the licence feature that gates the plugin, or `nil`, and defines
   settings whose other keys hold those values, or objects all of one
   shape, `%{fields: [...]}` (a Map step's `fields`). The `reference-plugins`
   page of the user guide is generated from it
-  (`ReactiveProxyWeb.UserDocs.Generated.Plugins`). The built-in plugins
+  (`AlterneraProxyWeb.UserDocs.Generated.Plugins`). The built-in plugins
   build it from the constants their `init/1` checks against
   (`Map.Settings.directions/0`, `outputs/0` and `missing_modes/0`,
   `Script.Settings.directions/0` and `languages/0`, `Rewrite.types/1`, `Transform.Head.protocols/0` and `path_actions/0`,
@@ -851,7 +851,7 @@ the licence feature that gates the plugin, or `nil`, and defines
   `aliases/1` and `timeout_bounds/0`), and a test per plugin feeds every
   listed type, action and value to `init/1` and checks that a value
   outside the schema and a missing required field are refused. `use
-  ReactiveProxy.Plugin` defines it as `[]` for a plugin that does not.
+  AlterneraProxy.Plugin` defines it as `[]` for a plugin that does not.
 * `sides/0` names where a step of the plugin may stand: `:request`
   (Before, or among the Implementation's own steps), `:response`
   (After) and `:on_error`; the default, injected like the others, is
@@ -883,7 +883,7 @@ A `{:halt, response, extras}` result, a WebSocket-message phase and
 plugins outside the release are reserved; the runner treats a halt as an
 invalid result.
 
-`ReactiveProxy.Plugins` is the registry: two compiled-in lists. The
+`AlterneraProxy.Plugins` is the registry: two compiled-in lists. The
 shipped plugins, `shipped/0`, are `Plugins.Rewrite`, `Plugins.Transform`,
 `Plugins.Script`, `Plugins.Configuration`, `Plugins.Authorize`,
 `Plugins.Respond`, `Plugins.Fail`, `Plugins.Call`, `Plugins.Return`,
@@ -891,7 +891,7 @@ shipped plugins, `shipped/0`, are `Plugins.Rewrite`, `Plugins.Transform`,
 `Plugins.Upstream`, in that order. The experimental ones,
 `Plugins.Map` today, are in the code base with their tests but not
 shipped: they are installed only while the application env key
-`:reactive_proxy, :experimental_plugins` is `true`, which no config file
+`:alternera_proxy, :experimental_plugins` is `true`, which no config file
 sets and `test/test_helper.exs` sets with `Application.put_env/3`, so
 they are installed in the test suite and nowhere else. `all/0` returns
 the shipped list, followed by the experimental one when the key is set,
@@ -1222,7 +1222,7 @@ exchange, at the level the pipeline's `failure_log_level` names
 (`failure_level/2`: `debug` by default, nothing for `off`; `crashed`
 always at `error`, a fault of the proxy rather than the pipeline's
 outcome; an On error that fails or does not answer at its pipeline's
-level too), and emitted as the telemetry event `[:reactive_proxy,
+level too), and emitted as the telemetry event `[:alternera_proxy,
 :pipelines, :step, :error]` (no handler in the application attaches to
 it). What follows is the step's policy (<<pipeline-errors>>): under
 `continue` it is recorded as `:failed` and the message goes on as it was
@@ -1635,7 +1635,7 @@ with no budget left fails with `deadline` without running. Script uses
 `time_left_ms` to stop itself (its sandbox's wall clock). A plugin whose
 `run_in_task?/1` answers true (Request) is called in a task of its own
 (`invoke/4`: `Task.Supervisor.async_nolink/4` under
-`ReactiveProxy.TaskSupervisor`, awaited with `Task.yield/2` for
+`AlterneraProxy.TaskSupervisor`, awaited with `Task.yield/2` for
 `time_left_ms`, then `Task.shutdown(task, :brutal_kill)`): a task still
 running then fails the step with `timeout`, one that exits with
 `crashed`, and what the task held, a Request step's socket, closes with
@@ -1929,7 +1929,7 @@ first, so `call_depth/1`, which takes the first, reads the proxy's), and
 the grant
 (`ProxyUser.fetch_granted_proxy_user/2`: of the tenant, active, with
 `pipelines_may_act_as`; otherwise `not_found`). It then opens a listening
-socket on `127.0.0.1:0`, starts a task under `ReactiveProxy.TaskSupervisor`
+socket on `127.0.0.1:0`, starts a task under `AlterneraProxy.TaskSupervisor`
 that accepts the one connection and runs
 `H1PoolForwarder.handle_connection/2` on it, and writes the request to
 the other end in absolute form, with no `Connection` header: the handler
@@ -2427,7 +2427,7 @@ so a pipeline under two nodes runs once), or the tenant. A pair's key
 reads as the tree groups by it: `host` and `name` are the host pattern and
 the name, any other key a label, and a nil value is the tree's "(no key)"
 group, a pipeline without the key. `PipelinesLive.Index` runs a scope in
-`Task.Supervisor.async_nolink/2` under `ReactiveProxy.TaskSupervisor`, so
+`Task.Supervisor.async_nolink/2` under `AlterneraProxy.TaskSupervisor`, so
 neither a long run nor a crash reaches the page, and builds a node's pairs
 from the tree's root down to it, after the page's label filters
 (`PipelinesLive.TestStatus.node_pairs/2`).
@@ -2628,7 +2628,7 @@ the view into Lua tables in the call process, read by the script or not,
 so all of them count, not only those the source names.
 
 A plugin opts in with `exchange?/1` (the default, from `use
-ReactiveProxy.Plugin`, is false): `Runner.prepare_with/5` stores it, and
+AlterneraProxy.Plugin`, is false): `Runner.prepare_with/5` stores it, and
 `keeps_request_body?/1` when the plugin has one, on the prepared step as
 `exchange?` and `keeps_request_body?`, so the compiler embeds both. Only
 a step with `exchange?: true` gets `:view` in its context, built per call.
@@ -3625,7 +3625,7 @@ this host; most requests to most hosts end here without evaluating a
 single condition, and carry the evaluation mode `:no_host_pipelines`
 (exchange rows recorded earlier hold `:no_host_rules`, which the monitor
 reads as the same). The fast path emits the same
-`[:reactive_proxy, :pipelines, :apply, :start]` and `:stop` pair as a full
+`[:alternera_proxy, :pipelines, :apply, :start]` and `:stop` pair as a full
 evaluation, with `evaluation_mode: :no_host_pipelines` in the metadata, so
 the pipelines stage-overhead series that `PerformanceMetrics` builds from
 `:stop` describes every request, not only those with candidate pipelines.
@@ -3641,7 +3641,7 @@ stored it) and that list's row is unchanged once the index is in
 withdrew because a save came while it read, may predate the save, and an index from it would
 skip a pipeline the save added until the tenant's next write. A per-host
 verdict is likewise written only from a kept index, and deleted again if
-the index is gone once it is in. The index has the tiers of `ReactiveProxy.HostPattern`: exact hosts and
+the index is gone once it is in. The index has the tiers of `AlterneraProxy.HostPattern`: exact hosts and
 `*.suffix` patterns are map lookups (a suffix walk that never tries the
 apex), an any-host pipeline (`*`, `.*`, `^.*$`) answers yes at once, and
 only glob and `^regex` patterns are a scan. A per-host verdict
@@ -4495,7 +4495,7 @@ Request step's response), so partition and tenant cleanup take it with
 the recorded bodies and it never collides with the recorder's
 `-rewritten-` copies. It is written as it is fed, without a cipher,
 whatever the tenant's `save_large_payload_to_file_domains` say. The first
-spill emits `[:reactive_proxy, :body_spool, :spilled]` (measurement
+spill emits `[:alternera_proxy, :body_spool, :spilled]` (measurement
 `threshold`; metadata `record_id`, `path`, `tenant_id`). Whoever spooled a
 body releases it (`Body.release/1`) when the exchange is done, and a
 spool given up before that is `discard/1`ed; `TempFileCleanup` sweeps
@@ -4897,7 +4897,7 @@ transformer's lower-cased name. HTTP/2 names are lower-case by spec.
 
 A plugin says per step whether it can work on a body as it passes:
 `streams?/1` answers `true` or `{:holds, reason}`, and
-`ReactiveProxy.Plugin.streams/2` gives `{:holds, "not streamable"}` for a
+`AlterneraProxy.Plugin.streams/2` gives `{:holds, "not streamable"}` for a
 plugin that does not export it. A streaming step is a filter of three
 callbacks: `stream_init/2` (the body step's context without the bodies;
 the piece to send before the body, and optionally a content type),
@@ -4920,7 +4920,7 @@ raised, `script_error`; its time, `timeout`). `Runner.stream_start/1`,
 `stream_chunk/2` and `stream_finish/1` then fail the step: they build its
 `Runner.Error` from the step and pipeline the filter was planned for
 (`plan_filter/5` keeps them on the filter as `step`), log it with
-the pipeline's failure level and the `[:reactive_proxy, :pipelines, :step, :error]`
+the pipeline's failure level and the `[:alternera_proxy, :pipelines, :step, :error]`
 event exactly as a held step's failure is logged (`log_failure/2`), and
 return `{:error, %{key: key, error: error}}`. Neither On error nor the
 step's `continue` policy runs: what went out cannot be taken back.
@@ -5085,8 +5085,8 @@ failed.
 [[map-and-script]]
 === The Map and Script plugins
 
-Map is an experimental plugin: `ReactiveProxy.Plugins` installs it only
-while `:reactive_proxy, :experimental_plugins` is `true`, which only the
+Map is an experimental plugin: `AlterneraProxy.Plugins` installs it only
+while `:alternera_proxy, :experimental_plugins` is `true`, which only the
 test suite sets, so in dev and prod a Map step is an unknown plugin's
 step. Its implementation, described below, stays in the code base with
 its tests until it ships.
@@ -5485,7 +5485,7 @@ and `children` (a list of elements and strings), the shape
 tables the same way. `:xmerl_scan` is not used: it makes every name an
 atom, and atoms are never collected. The SAX parser hands names and
 text over as character lists, which become UTF-8 binaries, so a
-document creates no atom whatever it holds. As in `ReactiveProxy.SafeXml`
+document creates no atom whatever it holds. As in `AlterneraProxy.SafeXml`
 (<<body-matching>>), the parser gets `external_entities: :none` and
 `:disallow_entities`, and the event function throws `{:refused,
 :doctype}` on `startDTD` or `endDTD`, so nothing is fetched and no entity
@@ -6187,7 +6187,7 @@ interpreter is linear in the pipeline count, about 1.3 µs per pipeline;
 the compiled module is not.
 
 A generated pipeline module is named
-`ReactiveProxy.CompiledPipelines.Tenant<id>_v<N>`, the tenant id with its
+`AlterneraProxy.CompiledPipelines.Tenant<id>_v<N>`, the tenant id with its
 dashes removed, and exports `pipelines_metadata/0`, `match_definitions/0`,
 `record_execution?/0`, `has_pipelines_for_host?/1` and
 `evaluate_cascade/1`.
@@ -6211,7 +6211,7 @@ spy only when no mock matches, which is what the interpreted scan does
 too: it tries the mocks in priority order, then the spies.
 
 A generated test module is named per tenant, type and version:
-`ReactiveProxy.CompiledMocks.Tenant<id>_v<n>`, the tenant id with its
+`AlterneraProxy.CompiledMocks.Tenant<id>_v<n>`, the tenant id with its
 dashes removed, or `CompiledSpies` for spies. It exports `match_mock/8`
 (`match_spy/8` for spies), `tests_metadata/0`, `test_type/0`,
 `runtime_toggling?/0` and `has_tests_for_host?/1`. The last files each test
@@ -6391,7 +6391,7 @@ The pipeline around both compilers is the same shape:
 Stored bytecode outlives the code that generated it, so a module built
 before a matching rule changed would keep serving the old answers. Every
 generated module therefore exports `semantics_version/0`, the
-`ReactiveProxy.Matching.semantics_version/0` it was compiled under, and both
+`AlterneraProxy.Matching.semantics_version/0` it was compiled under, and both
 status rows record that number in `semantics_version` on each successful
 compile. The number is 6 since a step that reads a body step's output and
 writes the response of an Implementation of own steps is prepared for the
@@ -6413,7 +6413,7 @@ other unusable reasons. For tests it is a failed load, memoised in
 `failed_loads` until a load or an activation clears it, so mocks and spies
 fall back to interpreted matching. Version pins go through the same check.
 Each refusal logs one warning and emits
-`[:reactive_proxy, :matching, :stale_module]` (`stored`, `current`;
+`[:alternera_proxy, :matching, :stale_module]` (`stored`, `current`;
 `tenant_id`, `kind`, `version`) once per tenant (per type for tests) per
 node; the flag is an ETS entry (`{tenant_id, :stale_semantics_logged}` in
 `:pipelines_cache`, `{tenant_id, {:stale_semantics_logged, type}}` in
@@ -6729,7 +6729,7 @@ left to the size cap. A test without an id or an `updated_at` is
 compressed on every serve. An entry larger than `max_entry_bytes`
 (default 16 MiB) is not stored, and once the stored total passes
 `max_total_bytes` (default 256 MiB) the whole table is cleared; both
-come from `config :reactive_proxy, :mock_compression_cache`. A lookup
+come from `config :alternera_proxy, :mock_compression_cache`. A lookup
 while the table does not exist is a miss, so a crashed cache costs
 compressions and not responses. A file-backed body, which the executor
 otherwise streams from disk, is read whole for its first compression.
@@ -6912,7 +6912,7 @@ mocks like any other (`AutoMockDispatch.mutation?/4`, which both codecs
 ask with their reverse context and the connection's `auth_info`; the
 headers are looked at before the proxy user is). `REACTIVE-PROXY-TEST-ID`
 still selects tests for every client on both doors. The work itself runs in a task under
-`ReactiveProxy.TaskSupervisor`, so the client's response never waits on
+`AlterneraProxy.TaskSupervisor`, so the client's response never waits on
 it, and the codec threads the original request map along, since without
 it the idempotency check has nothing to match against and every CREATE
 inserts a new test.
@@ -7225,7 +7225,7 @@ step fails with `auth_failed`.
 `AuthTokenFetcher.fetch/4` normalises every failure to
 `%{type: :auth_token_fetch_failed, detail: detail}`, where the detail is
 readable and holds no secret or token, and emits
-`[:reactive_proxy, :auth_profile, :token_fetch, :start]` followed by
+`[:alternera_proxy, :auth_profile, :token_fetch, :start]` followed by
 `:stop` or `:failure`, the last two with a `duration` measurement, all
 with the tenant id, profile id and grant type as metadata.
 

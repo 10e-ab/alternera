@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.Repo.Migrations.ExchangeTestMatchingTime do
+defmodule AlterneraProxy.Repo.Migrations.ExchangeTestMatchingTime do
   @moduledoc """
   Adds `http_exchanges.test_matching_time_us` (the request's test decision
   window in microseconds, both body-match passes summed) and

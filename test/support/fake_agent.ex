@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.FakeAgent do
+defmodule AlterneraProxy.FakeAgent do
   @moduledoc """
   The fake coding agent the assistant tests spawn instead of the real CLI
   (`test/support/fake_agent/fake_agent.sh`, fixtures beside it). See the
@@ -65,7 +65,7 @@ defmodule ReactiveProxy.FakeAgent do
   """
   @spec stop_conversations() :: :ok
   def stop_conversations do
-    supervisor = ReactiveProxy.Assistant.ConversationSupervisor
+    supervisor = AlterneraProxy.Assistant.ConversationSupervisor
 
     for {_id, server, _type, _modules} <- DynamicSupervisor.which_children(supervisor),
         is_pid(server) do

@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.Repo.Migrations.AddForwardingModeAndForceParseReserialize do
+defmodule AlterneraProxy.Repo.Migrations.AddForwardingModeAndForceParseReserialize do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

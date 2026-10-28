@@ -1,0 +1,473 @@
+defmodule AlterneraProxy.Pipelines.Changes.ValidateSections do
+  @moduledoc """
+  Checks a pipeline's sections (Before, Implementation, After) and On
+  error on every write that changes one
+  (UI, JSON:API, MCP, import), with `Pipelines.FlowCheck`: every node at
+  every depth, the plugins and their settings, the containers' shapes,
+  branch and catch conditions, ids unique across the pipeline, and where
+  the pivot stands. A refused write carries one error per problem on the
+  section's field, `"<section> step <id>: …"`. What FlowCheck needs from
+  the database it is given here: whether the pipeline's host reaches a
+  site with an upstream (`Pipelines.SiteUpstream`, read only when the
+  Implementation is an Upstream step). The warnings an accepted write
+  carries (an Implementation that cannot produce a response; a Return in
+  a pipeline no other calls; an input no caller passes, read with
+  `Pipelines.Callers`) are logged
+  and put in the changeset's context
+  (`warnings_key/0`) for `validate` to report.
+
+  A step that reads a store nothing in the tenant writes and no
+  `StoreConfig` names is a warning too (`Pipelines.StoreRefs`): most
+  likely a misspelt name.
+
+  Accepted lists are stored normalized, every node with an id
+  (`Pipelines.Step.assign_flow_ids/2`: a stored identical step keeps its
+  id, a new node gets `<plugin>-<n>`, `choice-<n>` or `try-<n>`).
+
+  A call step must name a pipeline of the tenant that exists (enabled or
+  not; a call to a disabled one fails with `not_found` when it runs). The
+  pipeline's own id is allowed: recursion is bounded at run time
+  (`Pipelines.Runner.max_call_depth/0`). When the called pipeline declares
+  parameters (`Pipelines.Declarations`), a name it does not declare is
+  refused and a required one the step does not pass is a warning; the
+  callee's own side of that is `Changes.ValidateDeclarations`.
+
+  A Request step must name a proxy user of the tenant that is active and
+  granted to pipelines (FR-045a); a grant removed later fails the step
+  with `not_found` when it runs.
+
+  A step reading a path parameter (`${path.<name>}`, the location
+  `{"in": "path"}`) must name one the pipeline's template declares
+  (`FlowCheck.path_param_errors/2`), and a step reading a variable must
+  read one a step of the same pipeline writes (`FlowCheck.var_ref_errors/1`,
+  spec 063 S3: a pipeline's variables are its own); both are checked on a
+  write that changes the sections or the conditions.
+
+  Only a write that changes a section or On error is checked, so a pipeline holding a
+  step its plugin no longer accepts stays editable and can be disabled.
+  """
+  use Ash.Resource.Change
+
+  require Logger
+  require Ash.Query
+
+  alias AlterneraProxy.Accounts.ProxyUser
+  alias AlterneraProxy.Pipelines.Callers
+  alias AlterneraProxy.Pipelines.CallInputs
+  alias AlterneraProxy.Pipelines.Declarations
+  alias AlterneraProxy.Pipelines.Flow
+  alias AlterneraProxy.Pipelines.FlowCheck
+  alias AlterneraProxy.Pipelines.Node
+  alias AlterneraProxy.Pipelines.SiteUpstream
+  alias AlterneraProxy.Pipelines.StoreRefs
+
+  @import_key :pipeline_import
+  @warnings_key :flow_warnings
+
+  @doc "The changeset context key the warnings of an accepted write go under."
+  @spec warnings_key() :: atom()
+  def warnings_key, do: @warnings_key
+
+  @doc """
+  The changeset context an import writes a pipeline with
+  (`Ash.Changeset.for_create/4`, `for_update/4` `:context`), so a step
+  naming a plugin that is not installed is kept rather than refused.
+  """
+  @spec import_context() :: map()
+  def import_context, do: %{@import_key => true}
+
+  @doc "The changeset context key `import_context/0` sets."
+  @spec import_key() :: atom()
+  def import_key, do: @import_key
+
+  @impl true
+  def change(changeset, _opts, _context) do
+    changed =
+      Enum.reduce(Flow.keys(), %{}, fn section, acc ->
+        case Ash.Changeset.fetch_change(changeset, section) do
+          {:ok, nodes} -> Map.put(acc, section, nodes || [])
+          :error -> acc
+        end
+      end)
+
+    cond do
+      changed != %{} ->
+        validate(changeset, changed)
+
+      Ash.Changeset.changing_attribute?(changeset, :conditions) ->
+        check_path_params(changeset, %{})
+
+      true ->
+        changeset
+    end
+  end
+
+  # A step reading a path parameter needs the pipeline's template to name
+  # it (`FlowCheck.path_param_errors/2`). Checked when the write changes
+  # the sections or the conditions, against the lists as they will stand.
+  defp check_path_params(changeset, normalized) do
+    lists =
+      changeset
+      |> stored_sections()
+      |> Map.new(fn {section, nodes} -> {to_string(section), nodes} end)
+      |> Map.merge(Map.new(normalized, fn {section, nodes} -> {to_string(section), nodes} end))
+
+    conditions = Ash.Changeset.get_attribute(changeset, :conditions)
+
+    # And a read of a variable no step of the pipeline writes (spec 063
+    # S3): a pipeline's variables are its own.
+    case FlowCheck.path_param_errors(lists, conditions) ++ FlowCheck.var_ref_errors(lists) do
+      [] ->
+        changeset
+
+      errors ->
+        Logger.warning("Pipeline steps refused: #{Enum.map_join(errors, "; ", &elem(&1, 1))}")
+
+        Enum.reduce(errors, changeset, fn {section, message}, acc ->
+          Ash.Changeset.add_error(acc, field: section, message: message)
+        end)
+    end
+  end
+
+  defp validate(changeset, changed) do
+    stored = stored_sections(changeset)
+    unchanged = Map.drop(stored, Map.keys(changed))
+    import? = Map.get(changeset.context, @import_key) == true
+
+    opts = [import?: import?, unchanged: unchanged] ++ upstream_opt(changeset, changed)
+
+    case FlowCheck.check_with_warnings(changed, stored, opts) do
+      {:ok, normalized, warnings} ->
+        lists =
+          stored
+          |> Map.new(fn {key, nodes} -> {to_string(key), nodes} end)
+          |> Map.merge(normalized)
+
+        warnings =
+          warnings ++
+            call_warnings(changeset, lists, import?) ++ store_warnings(changeset, lists, import?)
+
+        Enum.each(
+          warnings,
+          &Logger.warning("Pipeline #{Ash.Changeset.get_attribute(changeset, :name)}: #{&1}")
+        )
+
+        changeset =
+          normalized
+          |> Enum.reduce(changeset, fn {name, nodes}, acc ->
+            Ash.Changeset.force_change_attribute(acc, String.to_existing_atom(name), nodes)
+          end)
+          |> Ash.Changeset.put_context(@warnings_key, warnings)
+
+        changeset
+        |> check_calls(normalized, import?)
+        |> check_request_users(normalized, import?)
+        |> check_path_params(normalized)
+
+      {:error, errors} ->
+        Logger.warning("Pipeline steps refused: #{Enum.map_join(errors, "; ", &elem(&1, 1))}")
+
+        Enum.reduce(errors, changeset, fn {section, message}, acc ->
+          Ash.Changeset.add_error(acc, field: section, message: message)
+        end)
+    end
+  end
+
+  # Whether the pipeline's host reaches a site with an upstream: read only
+  # when the Implementation written is an Upstream step.
+  defp upstream_opt(changeset, changed) do
+    if Flow.pivot_kind(Map.get(changed, :implementation, [])) == :upstream do
+      tenant_id = Ash.Changeset.get_attribute(changeset, :tenant_id)
+
+      [
+        upstream?:
+          SiteUpstream.for_host(tenant_id, Ash.Changeset.get_attribute(changeset, :host_pattern))
+      ]
+    else
+      []
+    end
+  end
+
+  defp stored_sections(%{data: %{} = data}) do
+    Map.new(Flow.keys(), fn section ->
+      {section,
+       case Map.get(data, section) do
+         list when is_list(list) -> list
+         _ -> []
+       end}
+    end)
+  end
+
+  defp stored_sections(_changeset), do: %{}
+
+  # A called pipeline's Return and inputs only mean something when another
+  # pipeline calls it (`Pipelines.Callers`): Return in a pipeline no other
+  # calls only ends the side's steps, and an input no caller passes reads
+  # as missing. An import is not checked: its callers land after it.
+  defp call_warnings(_changeset, _lists, true), do: []
+
+  defp call_warnings(changeset, lists, _import?) do
+    returns? =
+      lists
+      |> Map.values()
+      |> Enum.filter(&is_list/1)
+      |> Enum.concat()
+      |> Node.steps_in()
+      |> Enum.any?(&(&1["plugin"] == "return"))
+
+    # An inner parameter is read as an input too, and the pipelines
+    # inside the wrapper fill it, not a caller (spec 059 Q10).
+    wrapper =
+      changeset
+      |> Ash.Changeset.get_attribute(:parameters)
+      |> Declarations.inner_parameters()
+      |> Declarations.names()
+
+    reads = CallInputs.refs(lists) -- wrapper
+
+    if returns? or reads != [] do
+      pipeline = %{
+        id: Ash.Changeset.get_attribute(changeset, :id),
+        name: Ash.Changeset.get_attribute(changeset, :name),
+        tenant_id: Ash.Changeset.get_attribute(changeset, :tenant_id)
+      }
+
+      case Callers.passed_inputs(pipeline) do
+        {:ok, %{callers: 0}} ->
+          return_warning(returns?) ++ uncalled_input_warning(reads)
+
+        {:ok, %{unknown?: true}} ->
+          []
+
+        # A declaring pipeline's callers are checked against its
+        # declaration instead (`Changes.ValidateDeclarations`).
+        {:ok, %{passed: passed}} ->
+          if declares?(changeset),
+            do: [],
+            else: input_warning(Enum.reject(reads, &MapSet.member?(passed, &1)))
+
+        {:error, _error} ->
+          []
+      end
+    else
+      []
+    end
+  end
+
+  # A store this pipeline reads that nothing in the tenant writes and no
+  # admin configured: most likely a misspelt name (spec 062, Q12). An
+  # import is not checked: the pipelines that write may land after it.
+  defp store_warnings(_changeset, _lists, true), do: []
+
+  defp store_warnings(changeset, lists, _import?) do
+    lists
+    |> StoreRefs.unwritten(
+      Ash.Changeset.get_attribute(changeset, :tenant_id),
+      Ash.Changeset.get_attribute(changeset, :id)
+    )
+    |> Enum.map(
+      &"reads store #{inspect(&1)}, which no pipeline of the tenant writes and no store setting names: is the name right?"
+    )
+  end
+
+  defp declares?(changeset),
+    do: (Ash.Changeset.get_attribute(changeset, :parameters) || []) != []
+
+  defp return_warning(false), do: []
+
+  defp return_warning(true),
+    do: [
+      "Return ends a called pipeline's flow and gives its caller a result, and no pipeline " <>
+        "calls this one: here it only ends the steps of its side (use Respond to answer)"
+    ]
+
+  defp uncalled_input_warning([]), do: []
+
+  defp uncalled_input_warning(names),
+    do: [
+      "the steps read input #{Enum.join(names, ", ")}, and no pipeline calls this one: " <>
+        "an input reads as missing outside a call"
+    ]
+
+  defp input_warning([]), do: []
+
+  defp input_warning(names),
+    do: [
+      "the steps read input #{Enum.join(names, ", ")}, which no Call step that calls this " <>
+        "pipeline passes: it reads as missing"
+    ]
+
+  # Every call names a pipeline of the tenant. A call to a pipeline that
+  # declares parameters (`Pipelines.Declarations`, spec 059 FR-006) passes
+  # only declared names (else refused) and every required one (else a
+  # warning: the call fails at run time). An import writes its pipelines
+  # before every callee has landed and remaps the calls after
+  # (`ExportImport.Importer.remap_calls/2`), so it is not checked there.
+  defp check_calls(changeset, _normalized, true), do: changeset
+
+  defp check_calls(changeset, normalized, _import?) do
+    targets =
+      normalized
+      |> Enum.flat_map(fn {name, nodes} ->
+        nodes
+        |> Node.steps_in()
+        |> Enum.filter(&(&1["plugin"] == "call"))
+        |> Enum.map(&{name, &1})
+      end)
+
+    if targets == [] do
+      changeset
+    else
+      tenant_id = Ash.Changeset.get_attribute(changeset, :tenant_id)
+      own_id = Ash.Changeset.get_attribute(changeset, :id)
+
+      known =
+        tenant_id
+        |> known_pipelines()
+        |> then(fn known ->
+          if own_id,
+            do:
+              Map.put(known, to_string(own_id), %{
+                name: Ash.Changeset.get_attribute(changeset, :name),
+                parameters: Ash.Changeset.get_attribute(changeset, :parameters) || []
+              }),
+            else: known
+        end)
+
+      Enum.reduce(targets, changeset, fn {name, step}, acc ->
+        # Trimmed, as `Plugins.Call.init/1` trims it before the step runs.
+        target =
+          case get_in(step, ["settings", "pipeline_id"]) do
+            id when is_binary(id) -> String.trim(id)
+            other -> other
+          end
+
+        case Map.fetch(known, target) do
+          {:ok, callee} ->
+            check_call_parameters(acc, name, step, target, callee)
+
+          :error ->
+            Ash.Changeset.add_error(acc,
+              field: String.to_existing_atom(name),
+              message: "#{name} step #{step["id"]}: the called pipeline #{target} does not exist"
+            )
+        end
+      end)
+    end
+  end
+
+  defp check_call_parameters(changeset, _section, _step, _target, %{parameters: []}),
+    do: changeset
+
+  defp check_call_parameters(changeset, section, step, target, callee) do
+    calls = Declarations.input_parameters(callee.parameters)
+    declared = Declarations.names(calls)
+    wrapper = Declarations.names(Declarations.inner_parameters(callee.parameters))
+    callee_label = "#{callee.name} (#{target})"
+
+    passes =
+      for %{"name" => name} <- List.wrap(get_in(step, ["settings", "inputs"])),
+          is_binary(name),
+          do: String.trim(name)
+
+    changeset =
+      passes
+      |> Enum.reject(&(&1 in declared))
+      |> Enum.reduce(changeset, fn input, acc ->
+        message =
+          if input in wrapper,
+            do:
+              "#{section} step #{step["id"]}: #{input} is an inner parameter of " <>
+                "#{callee_label}: the pipelines inside it fill it, not a caller",
+            else:
+              "#{section} step #{step["id"]}: #{callee_label} takes no parameter #{input} " <>
+                Declarations.declared_note(declared)
+
+        Ash.Changeset.add_error(acc, field: String.to_existing_atom(section), message: message)
+      end)
+
+    case Enum.reject(Declarations.required(calls), &(&1 in passes)) do
+      [] ->
+        changeset
+
+      missing ->
+        warnings =
+          Enum.map(
+            missing,
+            &("#{section} step #{step["id"]}: #{&1} is required by #{callee_label}, and this " <>
+                "Call does not pass it: the call fails with input_error")
+          )
+
+        Enum.each(warnings, &Logger.warning("Pipeline call: #{&1}"))
+
+        Ash.Changeset.put_context(
+          changeset,
+          @warnings_key,
+          Map.get(changeset.context, @warnings_key, []) ++ warnings
+        )
+    end
+  end
+
+  # Every Request step names a granted proxy user of the tenant. An import
+  # comes from another installation or tenant, whose users are not these:
+  # its steps are kept, and fail `not_found` until edited, unless the export
+  # named a user this tenant has one of (`Importer`, `proxy_user_name`).
+  defp check_request_users(changeset, _normalized, true), do: changeset
+
+  defp check_request_users(changeset, normalized, _import?) do
+    steps =
+      for {name, nodes} <- normalized,
+          step <- Node.steps_in(nodes),
+          step["plugin"] == "request",
+          do: {name, step}
+
+    if steps == [] do
+      changeset
+    else
+      tenant_id = Ash.Changeset.get_attribute(changeset, :tenant_id)
+      granted = MapSet.new(ProxyUser.granted_proxy_users(tenant_id), &to_string(&1.id))
+
+      Enum.reduce(steps, changeset, fn {name, step}, acc ->
+        user =
+          case get_in(step, ["settings", "proxy_user_id"]) do
+            id when is_binary(id) -> String.trim(id)
+            other -> other
+          end
+
+        if MapSet.member?(granted, user) do
+          acc
+        else
+          Ash.Changeset.add_error(acc,
+            field: String.to_existing_atom(name),
+            message:
+              "#{name} step #{step["id"]}: the proxy user #{user} is not one of this tenant's " <>
+                "active users that pipelines may act as"
+          )
+        end
+      end)
+    end
+  end
+
+  # The tenant's pipelines by id, with what a call is checked against.
+  defp known_pipelines(nil), do: %{}
+
+  defp known_pipelines(tenant_id) do
+    AlterneraProxy.Pipelines.Pipeline
+    |> Ash.Query.filter(tenant_id == ^tenant_id)
+    |> Ash.Query.select([:id, :name, :parameters])
+    |> Ash.read(actor: AlterneraProxy.SystemActor.new(), tenant: tenant_id, authorize?: false)
+    |> case do
+      {:ok, pipelines} ->
+        Map.new(pipelines, fn pipeline ->
+          {to_string(pipeline.id), %{name: pipeline.name, parameters: pipeline.parameters || []}}
+        end)
+
+      {:error, error} ->
+        Logger.error(
+          "Could not read the pipelines of tenant #{tenant_id} to check calls: #{inspect(error)}"
+        )
+
+        %{}
+    end
+  end
+end

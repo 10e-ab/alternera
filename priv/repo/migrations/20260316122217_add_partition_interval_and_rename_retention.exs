@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.Repo.Migrations.AddPartitionIntervalAndRenameRetention do
+defmodule AlterneraProxy.Repo.Migrations.AddPartitionIntervalAndRenameRetention do
   @moduledoc """
   Adds partition_interval column and renames *_retention_weeks to *_retention.
 

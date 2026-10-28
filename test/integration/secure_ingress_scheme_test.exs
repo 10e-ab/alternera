@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.Integration.SecureIngressSchemeTest do
+defmodule AlterneraProxy.Integration.SecureIngressSchemeTest do
   @moduledoc """
   T011 — upstream scheme rule + recording invariants for the secure forward
   proxy, per `specs/029-secure-forward-proxy/contracts/listener_behavior.md`
@@ -19,17 +19,17 @@ defmodule ReactiveProxy.Integration.SecureIngressSchemeTest do
 
   # async: false — shared-mode sandbox so listener/recorder processes can reach
   # Repo + TrafficRepo (reverse_proxy_recording_test.exs precedent).
-  use ReactiveProxy.DataCase, async: false
+  use AlterneraProxy.DataCase, async: false
 
   # This file keeps its own start_plain_upstream! — the shared one serves a
   # fixed body, this one additionally captures request heads for the
   # host-header assertions.
-  import ReactiveProxy.SecureIngressTestHelpers, except: [start_plain_upstream!: 1]
-  import ReactiveProxy.TestHelpers
+  import AlterneraProxy.SecureIngressTestHelpers, except: [start_plain_upstream!: 1]
+  import AlterneraProxy.TestHelpers
 
-  alias ReactiveProxy.SSL.ProxyClientCertStore
-  alias ReactiveProxy.Test.MtlsFixtures
-  alias ReactiveProxy.TrafficRepo
+  alias AlterneraProxy.SSL.ProxyClientCertStore
+  alias AlterneraProxy.Test.MtlsFixtures
+  alias AlterneraProxy.TrafficRepo
 
   @moduletag :integration
   @moduletag :secure_ingress
@@ -481,7 +481,7 @@ defmodule ReactiveProxy.Integration.SecureIngressSchemeTest do
   end
 
   # register_cert!/refresh_cert_store! come from
-  # ReactiveProxy.SecureIngressTestHelpers.
+  # AlterneraProxy.SecureIngressTestHelpers.
 
   # ── recording query helpers (reverse_proxy_recording_test.exs technique) ─
 
@@ -506,7 +506,7 @@ defmodule ReactiveProxy.Integration.SecureIngressSchemeTest do
   end
 
   # Raw HTTP-over-TLS client helpers (absolute_get/request!/recv_response/…)
-  # come from ReactiveProxy.SecureIngressTestHelpers.
+  # come from AlterneraProxy.SecureIngressTestHelpers.
 
   defp proxy_plain_request(port, request) do
     sock = tcp_connect!(port)

@@ -1,10 +1,10 @@
 # Bootstrap system test environment
 Code.require_file("system_test/support/system_test_bootstrap.ex")
-ReactiveProxy.SystemTest.Bootstrap.start()
+AlterneraProxy.SystemTest.Bootstrap.start()
 
 ExUnit.start(autorun: false)
 
-defmodule ReactiveProxy.SystemTest.MockResponseScriptTest do
+defmodule AlterneraProxy.SystemTest.MockResponseScriptTest do
   @moduledoc """
   Mocks with a response script (`Testing.MockScript`), end to end through
   the proxy: the answer is built per request, so its body, status and
@@ -31,9 +31,9 @@ defmodule ReactiveProxy.SystemTest.MockResponseScriptTest do
   @moduletag :system_test
   @moduletag :mock_response_script
 
-  alias ReactiveProxy.Proxy.Authenticator
-  alias ReactiveProxy.SystemTest.SystemTestHelper
-  alias ReactiveProxy.SystemTest.TestIdentity
+  alias AlterneraProxy.Proxy.Authenticator
+  alias AlterneraProxy.SystemTest.SystemTestHelper
+  alias AlterneraProxy.SystemTest.TestIdentity
 
   @phoenix_base_url "http://localhost:#{System.get_env("PHOENIX_PORT", "4000")}/api"
   @proxy_host System.get_env("PROXY_HOST", "127.0.0.1")

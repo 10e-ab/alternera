@@ -1,7 +1,7 @@
-defmodule ReactiveProxy.Proxy.Streaming.H2AlpnNegativeCacheTest do
+defmodule AlterneraProxy.Proxy.Streaming.H2AlpnNegativeCacheTest do
   @moduledoc """
   Negative cache for upstream ALPN discovery
-  (`ReactiveProxy.Proxy.Streaming.H2AlpnCache`).
+  (`AlterneraProxy.Proxy.Streaming.H2AlpnCache`).
 
   Problem being pinned: every inbound-H2 request to an upstream that only
   speaks HTTP/1.1 paid a FULL upstream TLS handshake in
@@ -24,14 +24,14 @@ defmodule ReactiveProxy.Proxy.Streaming.H2AlpnNegativeCacheTest do
   http/1.1), so this is an integration test: run with
   `mix test test/integration/h2_alpn_negative_cache_test.exs --include integration`.
   """
-  use ReactiveProxy.DataCase, async: false
+  use AlterneraProxy.DataCase, async: false
   @moduletag :integration
 
-  alias ReactiveProxy.Accounts.Tenant
-  alias ReactiveProxy.Proxy.Streaming.H2AlpnCache
-  alias ReactiveProxy.Proxy.Streaming.H2ConnectionHolder
-  alias ReactiveProxy.Test.MtlsFixtures
-  alias ReactiveProxy.TestHelpers
+  alias AlterneraProxy.Accounts.Tenant
+  alias AlterneraProxy.Proxy.Streaming.H2AlpnCache
+  alias AlterneraProxy.Proxy.Streaming.H2ConnectionHolder
+  alias AlterneraProxy.Test.MtlsFixtures
+  alias AlterneraProxy.TestHelpers
 
   setup do
     fx = MtlsFixtures.fixtures()
@@ -46,7 +46,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2AlpnNegativeCacheTest do
         authorize?: false
       )
 
-    ReactiveProxy.SettingsCache.update_tenant_settings_sync(tenant.id, tenant)
+    AlterneraProxy.SettingsCache.update_tenant_settings_sync(tenant.id, tenant)
 
     H2AlpnCache.clear()
     on_exit(fn -> H2AlpnCache.clear() end)
@@ -109,13 +109,13 @@ defmodule ReactiveProxy.Proxy.Streaming.H2AlpnNegativeCacheTest do
   end
 
   test "after the TTL expires a fresh dial happens", %{tenant: tenant} do
-    prev = Application.fetch_env(:reactive_proxy, :h2_alpn_no_h2_ttl_ms)
-    Application.put_env(:reactive_proxy, :h2_alpn_no_h2_ttl_ms, 150)
+    prev = Application.fetch_env(:alternera_proxy, :h2_alpn_no_h2_ttl_ms)
+    Application.put_env(:alternera_proxy, :h2_alpn_no_h2_ttl_ms, 150)
 
     on_exit(fn ->
       case prev do
-        {:ok, v} -> Application.put_env(:reactive_proxy, :h2_alpn_no_h2_ttl_ms, v)
-        :error -> Application.delete_env(:reactive_proxy, :h2_alpn_no_h2_ttl_ms)
+        {:ok, v} -> Application.put_env(:alternera_proxy, :h2_alpn_no_h2_ttl_ms, v)
+        :error -> Application.delete_env(:alternera_proxy, :h2_alpn_no_h2_ttl_ms)
       end
     end)
 

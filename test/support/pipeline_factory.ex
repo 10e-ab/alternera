@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.PipelineFactory do
+defmodule AlterneraProxy.PipelineFactory do
   @moduledoc """
   Factory functions for creating pipeline test data.
 
@@ -21,9 +21,9 @@ defmodule ReactiveProxy.PipelineFactory do
   directly over steps.
   """
 
-  alias ReactiveProxy.Pipelines.Flow
-  alias ReactiveProxy.Pipelines.Sections
-  alias ReactiveProxy.Pipelines.SiteUpstream
+  alias AlterneraProxy.Pipelines.Flow
+  alias AlterneraProxy.Pipelines.Sections
+  alias AlterneraProxy.Pipelines.SiteUpstream
 
   @override_keys ~w(retry_policy timeout_ms protocol_preference)
   @section_keys [:on_receive, :on_send, :on_error]
@@ -396,7 +396,7 @@ defmodule ReactiveProxy.PipelineFactory do
     |> then(fn create_attrs ->
       tenant_id = create_attrs.tenant_id
 
-      ReactiveProxy.Pipelines.Pipeline
+      AlterneraProxy.Pipelines.Pipeline
       |> Ash.Changeset.for_create(:create, create_attrs, authorize?: false, tenant: tenant_id)
       |> Ash.create!(tenant: tenant_id)
     end)
@@ -411,7 +411,7 @@ defmodule ReactiveProxy.PipelineFactory do
     |> then(fn execution_attrs ->
       tenant_id = execution_attrs.tenant_id
 
-      ReactiveProxy.Pipelines.PipelineExecution
+      AlterneraProxy.Pipelines.PipelineExecution
       |> Ash.Changeset.for_create(:create, execution_attrs, authorize?: false, tenant: tenant_id)
       |> Ash.create!(tenant: tenant_id)
     end)

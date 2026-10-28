@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.Repo.Migrations.AddTlsSessionResumed do
+defmodule AlterneraProxy.Repo.Migrations.AddTlsSessionResumed do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

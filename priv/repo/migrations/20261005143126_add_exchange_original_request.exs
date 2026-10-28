@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.Repo.Migrations.AddExchangeOriginalRequest do
+defmodule AlterneraProxy.Repo.Migrations.AddExchangeOriginalRequest do
   @moduledoc """
   Adds `http_exchanges.original_request`: the request head as the client
   sent it (method, url, headers), kept when a pipeline changed it, so an

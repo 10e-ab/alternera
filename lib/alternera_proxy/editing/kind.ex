@@ -1,0 +1,61 @@
+defmodule AlterneraProxy.Editing.Kind do
+  @moduledoc """
+  What an editing session (`Editing.Session`) needs to know about the kind
+  of document it edits: how to read, check and save the stored one, its
+  document and diff modules, its versions and the PubSub topic that says
+  it changed. One module per kind: `Editing.Kinds.Pipeline`,
+  `Editing.Kinds.Test`. The session itself is the same process for both.
+  """
+
+  @type document :: map()
+
+  @doc "The Ash resource the documents are stored as."
+  @callback resource() :: module()
+
+  @doc "The resource's AshPaperTrail version resource."
+  @callback version_resource() :: module()
+
+  @doc "The document module (`new/1`, `from_stored/1`, `to_stored/1`, `apply/2`)."
+  @callback document() :: module()
+
+  @doc "The draft's changes against `base`, with who made each (`DraftDiff.item/0`)."
+  @callback draft_diff(base :: document(), draft :: document(), log :: [map()]) :: [map()]
+
+  @doc "The live save check: messages by node id (or field)."
+  @callback validate(document(), stored :: struct() | nil, tenant_id :: String.t()) ::
+              %{String.t() => [String.t()]}
+
+  @doc """
+  The attributes an `:update` writes for `document`, saved over the stored
+  document whose own document is `base`.
+  """
+  @callback update_attrs(document(), base :: document()) :: map()
+
+  @doc "Checks a save would make before the action runs; `:ok` or the action-shaped error."
+  @callback refuse_save(document()) :: :ok | {:error, term()}
+
+  @doc "Whether `error` is the action's stale-write refusal."
+  @callback stale?(term()) :: boolean()
+
+  @doc """
+  The topic the kind's change events arrive on
+  (`{changed, tenant_id, id, meta}`, `{deleted, tenant_id, [id], meta}`).
+  """
+  @callback topic(tenant_id :: String.t()) :: String.t()
+
+  @doc """
+  What a message on `topic/1` says about the stored record `record_id`
+  (nil for a document not saved yet): `:changed`, `:deleted`, or `:other`
+  for anything else, another record's write included.
+  """
+  @callback outside(message :: term(), tenant_id :: String.t(), record_id :: String.t() | nil) ::
+              :changed | :deleted | :other
+
+  @doc ~s|The noun the activity log and messages use ("pipeline", "test").|
+  @callback noun() :: String.t()
+
+  @doc "The module of `kind`."
+  @spec module(:pipeline | :test) :: module()
+  def module(:pipeline), do: AlterneraProxy.Editing.Kinds.Pipeline
+  def module(:test), do: AlterneraProxy.Editing.Kinds.Test
+end

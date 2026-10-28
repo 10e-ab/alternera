@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.Integration.TenantDisableLiveConnectionsTest do
+defmodule AlterneraProxy.Integration.TenantDisableLiveConnectionsTest do
   @moduledoc """
   Disabling a tenant must stop traffic on connections that were already
   established when the flag flipped, not only refuse new identities.
@@ -14,9 +14,9 @@ defmodule ReactiveProxy.Integration.TenantDisableLiveConnectionsTest do
 
   # async: false — starts the forward and reverse listeners, which share the
   # VM-wide ConnectionTracker tables and listener app env.
-  use ReactiveProxy.DataCase, async: false
+  use AlterneraProxy.DataCase, async: false
 
-  import ReactiveProxy.SecureIngressTestHelpers,
+  import AlterneraProxy.SecureIngressTestHelpers,
     only: [
       start_forward_proxy!: 0,
       start_plain_upstream!: 1,
@@ -29,13 +29,13 @@ defmodule ReactiveProxy.Integration.TenantDisableLiveConnectionsTest do
       request!: 2
     ]
 
-  import ReactiveProxy.TestHelpers, only: [create_tenant: 0, create_proxy_user: 2]
+  import AlterneraProxy.TestHelpers, only: [create_tenant: 0, create_proxy_user: 2]
 
-  alias ReactiveProxy.Proxy.ConnectionTracker
-  alias ReactiveProxy.Repo
-  alias ReactiveProxy.ReverseProxyTestHelpers, as: RP
-  alias ReactiveProxy.SettingsCache
-  alias ReactiveProxy.Test.MtlsFixtures
+  alias AlterneraProxy.Proxy.ConnectionTracker
+  alias AlterneraProxy.Repo
+  alias AlterneraProxy.ReverseProxyTestHelpers, as: RP
+  alias AlterneraProxy.SettingsCache
+  alias AlterneraProxy.Test.MtlsFixtures
 
   @moduletag :integration
   @moduletag timeout: 60_000

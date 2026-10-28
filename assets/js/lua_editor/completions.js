@@ -6,7 +6,7 @@
 // completion result and skips strings and comments before calling it.
 //
 // The names are what the sandboxed Luerl state has
-// (ReactiveProxy.Plugins.Script.Lua): `io`, `os`, `print`, `load*`,
+// (AlterneraProxy.Plugins.Script.Lua): `io`, `os`, `print`, `load*`,
 // `require`, `debug`, `collectgarbage` and `string.dump` are removed, so
 // they are not offered.
 
@@ -16,7 +16,7 @@ const ns = (label, info) => ({ label, type: "namespace", info });
 const kw = (label) => ({ label, type: "keyword" });
 
 // The fields of the request and the response a step reads
-// (ReactiveProxy.Plugins.Script.Lua).
+// (AlterneraProxy.Plugins.Script.Lua).
 const MESSAGE = [
   val("headers", "table", "Header values by name, names in lower case."),
   val("body", "string|nil", "The body as a string, or nil when it is not held."),
@@ -158,7 +158,7 @@ const GLOBALS = [
   ].map(kw),
 ];
 
-// A mock's response script (ReactiveProxy.Testing.MockScript): `res` is
+// A mock's response script (AlterneraProxy.Testing.MockScript): `res` is
 // the stored response, with its status; a pipeline's `vars`, its
 // `req.allowed_methods` and the Stream script's `stream` line are not there.
 const MOCK_MEMBERS = {
@@ -303,8 +303,8 @@ function fieldNode(tree, chain) {
 }
 
 // The options of `json.encode(v, opts)` and the `stream { … }` line
-// (ReactiveProxy.Plugins.Script.Omit), and the stream line's own keys
-// (ReactiveProxy.Plugins.Script.Settings).
+// (AlterneraProxy.Plugins.Script.Omit), and the stream line's own keys
+// (AlterneraProxy.Plugins.Script.Settings).
 const OMIT_NULLS = [
   val("none", "omit_nulls", "Keeps every null (the default)."),
   val("objects", "omit_nulls", "Leaves out object keys whose value is null."),
@@ -427,7 +427,7 @@ export function luaCompletions(textBefore, fieldTree, inString = false, context 
   return { from: textBefore.length - word.length, options: globals, snippets: true };
 }
 
-// The Stream hooks a script defines (ReactiveProxy.Plugins.Script), shown
+// The Stream hooks a script defines (AlterneraProxy.Plugins.Script), shown
 // on hover over their name after `function`.
 const HOOKS = {
   each: fn("each", "(item)", "Called with every element of the streamed array as it arrives, decoded; returns its replacement, encoded for you. nil leaves the element out."),

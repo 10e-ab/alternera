@@ -1,0 +1,427 @@
+defmodule AlterneraProxy.Plugins.LocationTest do
+  use ExUnit.Case, async: true
+
+  alias AlterneraProxy.Plugins.JsonPath
+  alias AlterneraProxy.Plugins.Location
+  alias AlterneraProxy.Proxy.Response
+
+  defp parse!(settings) do
+    {:ok, location} = Location.parse(settings)
+    location
+  end
+
+  defp view(overrides \\ %{}) do
+    Map.merge(
+      %{
+        Location.empty_view()
+        | request: %{
+            headers: %{"X-User-Id" => "42", "Accept" => "a/b"},
+            query_string: "page=2&tag=x&tag=y&q=a+b",
+            url: "https://api.example.com/items?page=2&tag=x&tag=y&q=a+b"
+          },
+          request_body: ~s({"user":{"id":1},"items":[{"sku":"a"}]})
+      },
+      overrides
+    )
+  end
+
+  describe "parse/1" do
+    test "every kind, with its address" do
+      assert Location.parse(%{"in" => "query", "name" => "page"}) ==
+               {:ok, %{in: :query, name: "page"}}
+
+      assert Location.parse(%{"in" => "request_headers", "name" => " X-User-Id "}) ==
+               {:ok, %{in: :request_headers, name: "X-User-Id"}}
+
+      assert Location.parse(%{"in" => "response_body"}) ==
+               {:ok, %{in: :response_body, path: nil}}
+
+      assert Location.parse(%{"in" => "request_body", "path" => "$.user.id"}) ==
+               {:ok, %{in: :request_body, path: ["user", "id"]}}
+
+      assert Location.parse(%{"in" => "request_body", "path" => "$"}) ==
+               {:ok, %{in: :request_body, path: nil}}
+
+      assert Location.parse(%{"in" => "vars", "name" => "order_id"}) ==
+               {:ok, %{in: :vars, name: "order_id"}}
+    end
+
+    test "refuses what it cannot use" do
+      assert {:error, "unknown location \"cookies\"" <> _} = Location.parse(%{"in" => "cookies"})
+      assert {:error, "no location (in)"} = Location.parse(%{"name" => "x"})
+      assert {:error, _} = Location.parse("request_body")
+      assert {:error, "a variable needs a name"} = Location.parse(%{"in" => "vars"})
+
+      assert {:error, "a variable needs a name"} =
+               Location.parse(%{"in" => "vars", "name" => " "})
+
+      assert {:error, "request_body takes no name"} =
+               Location.parse(%{"in" => "request_body", "name" => "x"})
+
+      assert {:error, "query takes no path"} =
+               Location.parse(%{"in" => "query", "name" => "a", "path" => "b"})
+
+      assert {:error, "\"X Bad\" is not a valid header name"} =
+               Location.parse(%{"in" => "response_headers", "name" => "X Bad"})
+
+      assert {:error, "variable name \"1x\"" <> _} =
+               Location.parse(%{"in" => "vars", "name" => "1x"})
+
+      assert {:error, "the name of query is over 256 bytes"} =
+               Location.parse(%{"in" => "query", "name" => String.duplicate("a", 257)})
+    end
+
+    test "to_settings/1 gives back what parse/1 takes" do
+      for settings <- [
+            %{"in" => "query", "name" => "page"},
+            %{"in" => "response_headers", "name" => "X-A"},
+            %{"in" => "request_body"},
+            %{"in" => "response_body", "path" => "user.id"},
+            %{"in" => "vars", "name" => "v"}
+          ] do
+        assert settings |> parse!() |> Location.to_settings() == settings
+      end
+    end
+  end
+
+  test "the query or the headers without a name are all of them, read only" do
+    all_query = parse!(%{"in" => "query"})
+    all_headers = parse!(%{"in" => "request_headers", "name" => " "})
+    assert all_query == %{in: :query, name: nil}
+    assert Location.to_settings(all_headers) == %{"in" => "request_headers"}
+    assert Location.describe(all_query) == "query parameters"
+
+    assert {:ok, %Jason.OrderedObject{values: [{"page", "2"}, {"q", "a b"}, {"tag", "x, y"}]}} =
+             Location.read(all_query, view())
+
+    assert {:ok, %Jason.OrderedObject{values: [{"accept", "a/b"}, {"x-user-id", "42"}]}} =
+             Location.read(all_headers, view())
+
+    assert {:error, "the request headers cannot be written at once: name one"} =
+             Location.allowed(all_headers, :request, :write)
+
+    assert {:error, _} = Location.write(all_query, "x", view())
+  end
+
+  test "allowed/3: a request step stays on the request; a response step reads all, writes the response" do
+    request_header = parse!(%{"in" => "request_headers", "name" => "A"})
+    response_body = parse!(%{"in" => "response_body"})
+    var = parse!(%{"in" => "vars", "name" => "v"})
+
+    assert :ok = Location.allowed(request_header, :request, :read)
+    assert :ok = Location.allowed(request_header, :request, :write)
+    assert :ok = Location.allowed(var, :request, :write)
+    assert :ok = Location.allowed(var, :response, :write)
+    assert :ok = Location.allowed(request_header, :response, :read)
+    assert :ok = Location.allowed(response_body, :response, :write)
+
+    assert {:error, "a request step cannot read the response body: there is no response yet"} =
+             Location.allowed(response_body, :request, :read)
+
+    assert {:error, "a response step cannot write the request header A: " <> _} =
+             Location.allowed(request_header, :response, :write)
+  end
+
+  test "describe/1" do
+    assert Location.describe(parse!(%{"in" => "query", "name" => "page"})) ==
+             "query parameter page"
+
+    assert Location.describe(parse!(%{"in" => "response_body", "path" => "$.a.0"})) ==
+             "response body at a.0"
+
+    assert Location.describe(parse!(%{"in" => "vars", "name" => "v"})) == "variable v"
+  end
+
+  describe "a path inside a variable" do
+    test "parses, round-trips and describes; an empty path is the variable itself" do
+      location = parse!(%{"in" => "vars", "name" => "order", "path" => "$.items.0"})
+      assert location == %{in: :vars, name: "order", path: ["items", "0"]}
+
+      assert Location.to_settings(location) ==
+               %{"in" => "vars", "name" => "order", "path" => "items.0"}
+
+      assert Location.describe(location) == "variable order at items.0"
+
+      assert parse!(%{"in" => "vars", "name" => "order", "path" => ""}) == %{
+               in: :vars,
+               name: "order"
+             }
+
+      assert {:error, "the path of vars is not text"} =
+               Location.parse(%{"in" => "vars", "name" => "order", "path" => 1})
+    end
+
+    test "reads the value there, missing when the path leads nowhere" do
+      {:ok, order} = JsonPath.decode(~s({"items":[{"sku":"a"}]}))
+      vars = %{"order" => order, "h" => %{"etag" => "v1"}, "text" => ~s({"a":1})}
+      view = view(%{vars: vars})
+
+      read = fn settings -> Location.read(parse!(Map.put(settings, "in", "vars")), view) end
+
+      assert read.(%{"name" => "order", "path" => "items.0.sku"}) == {:ok, "a"}
+      assert read.(%{"name" => "h", "path" => "etag"}) == {:ok, "v1"}
+      assert read.(%{"name" => "text", "path" => "a"}) == {:ok, 1}
+      assert read.(%{"name" => "order", "path" => "items.5"}) == :missing
+      assert read.(%{"name" => "nope", "path" => "a"}) == :missing
+    end
+
+    test "is written into the variable, which is stored back whole" do
+      at = fn name, path -> parse!(%{"in" => "vars", "name" => name, "path" => path}) end
+      assert :ok = Location.allowed(at.("order", "status"), :request, :write)
+
+      {:ok, order} = JsonPath.decode(~s({"items":[{"sku":"a"}]}))
+
+      vars = %{
+        "order" => order,
+        "h" => %{"etag" => "v1"},
+        "text" => ~s({"a":1}),
+        "n" => 5,
+        "words" => "not json"
+      }
+
+      write = fn location, value ->
+        case Location.write(location, value, view(%{vars: vars})) do
+          {:ok, view} -> {:ok, view.vars}
+          error -> error
+        end
+      end
+
+      plain = fn value -> value |> Jason.encode!() |> Jason.decode!() end
+
+      # An unset variable starts as an empty object.
+      assert {:ok, %{"ctx" => ctx}} = write.(at.("ctx", "tenant.id"), "acme")
+      assert plain.(ctx) == %{"tenant" => %{"id" => "acme"}}
+
+      # Key order kept; an array element set inside.
+      assert {:ok, %{"order" => order}} = write.(at.("order", "items.0.qty"), 2)
+      assert Jason.encode!(order) == ~s({"items":[{"sku":"a","qty":2}]})
+
+      # A plain map is set by key; JSON text is decoded and stays decoded.
+      assert {:ok, %{"h" => %{"etag" => "v1", "x" => "y"}}} = write.(at.("h", "x"), "y")
+      assert {:ok, %{"text" => text}} = write.(at.("text", "b"), 2)
+      assert plain.(text) == %{"a" => 1, "b" => 2}
+
+      assert {:error, "variable order at items.5.qty: no array element 5"} =
+               write.(at.("order", "items.5.qty"), 1)
+
+      assert {:error, "variable n at x: x is not inside an object or array"} =
+               write.(at.("n", "x"), 1)
+
+      assert {:error, "variable words holds text that is not JSON"} = write.(at.("words", "a"), 1)
+    end
+  end
+
+  describe "read/2" do
+    test "headers ignore case; repeated values are joined" do
+      assert Location.read(parse!(%{"in" => "request_headers", "name" => "x-user-id"}), view()) ==
+               {:ok, "42"}
+
+      response = %Response{status: 200, headers: %{"Set-Cookie" => ["a=1", "b=2"]}}
+
+      assert Location.read(
+               parse!(%{"in" => "response_headers", "name" => "set-cookie"}),
+               view(%{response: response})
+             ) == {:ok, "a=1, b=2"}
+
+      assert Location.read(parse!(%{"in" => "request_headers", "name" => "Nope"}), view()) ==
+               :missing
+    end
+
+    test "query parameters are decoded and joined" do
+      assert Location.read(parse!(%{"in" => "query", "name" => "tag"}), view()) ==
+               {:ok, "x, y"}
+
+      assert Location.read(parse!(%{"in" => "query", "name" => "q"}), view()) == {:ok, "a b"}
+      assert Location.read(parse!(%{"in" => "query", "name" => "none"}), view()) == :missing
+    end
+
+    test "a query is read from the URL when the head has no query_string" do
+      v = view(%{request: %{headers: %{}, url: "http://h/p?a=1"}})
+      assert Location.read(parse!(%{"in" => "query", "name" => "a"}), v) == {:ok, "1"}
+    end
+
+    test "bodies: whole, by path, absent, not held, not JSON" do
+      assert {:ok, ~s({"user") <> _} = Location.read(parse!(%{"in" => "request_body"}), view())
+
+      assert Location.read(parse!(%{"in" => "request_body", "path" => "user.id"}), view()) ==
+               {:ok, 1}
+
+      assert Location.read(parse!(%{"in" => "request_body", "path" => "items.0.sku"}), view()) ==
+               {:ok, "a"}
+
+      assert Location.read(parse!(%{"in" => "request_body", "path" => "user.name"}), view()) ==
+               :missing
+
+      assert Location.read(parse!(%{"in" => "response_body"}), view()) ==
+               {:error, "the response body is not held"}
+
+      assert Location.read(
+               parse!(%{"in" => "request_body", "path" => "a"}),
+               view(%{request_body: "plain"})
+             ) == {:error, "the body is not JSON"}
+    end
+
+    # A body held in a file reaches only a step that takes handles
+    # (`body_handles?/1`): whole, it is handed back unread; by a path it is
+    # read, at most 16 MiB.
+    test "a body handle: whole as it is, by path read within 16 MiB" do
+      dir = Path.join(System.tmp_dir!(), "location_#{System.unique_integer([:positive])}")
+      File.mkdir_p!(dir)
+      on_exit(fn -> File.rm_rf(dir) end)
+      path = Path.join(dir, "held")
+      File.write!(path, ~s({"a":{"b":2}}))
+      file = {:file, path, 13}
+
+      assert Location.read(parse!(%{"in" => "request_body"}), view(%{request_body: file})) ==
+               {:ok, file}
+
+      assert Location.read(
+               parse!(%{"in" => "request_body"}),
+               view(%{request_body: {:inline, "text"}})
+             ) == {:ok, "text"}
+
+      assert Location.read(
+               parse!(%{"in" => "request_body", "path" => "a.b"}),
+               view(%{request_body: file})
+             ) == {:ok, 2}
+
+      # The size comes from the handle: the file is never opened.
+      huge = {:file, Path.join(dir, "gone"), 17 * 1024 * 1024}
+
+      assert {:error, message} =
+               Location.read(
+                 parse!(%{"in" => "request_body", "path" => "a"}),
+                 view(%{request_body: huge})
+               )
+
+      assert message =~ "17 MiB"
+      assert message =~ "16 MiB"
+
+      # Just over the limit reads as over it.
+      over = {:file, Path.join(dir, "gone"), 16 * 1024 * 1024 + 1}
+
+      assert {:error, "the body is 17 MiB" <> _} =
+               Location.read(
+                 parse!(%{"in" => "request_body", "path" => "a"}),
+                 view(%{request_body: over})
+               )
+    end
+
+    test "variables" do
+      v = view(%{vars: %{"n" => %{"a" => [1]}}})
+      assert Location.read(parse!(%{"in" => "vars", "name" => "n"}), v) == {:ok, %{"a" => [1]}}
+      assert Location.read(parse!(%{"in" => "vars", "name" => "m"}), v) == :missing
+    end
+
+    test "the response is not there in the request phase" do
+      assert Location.read(parse!(%{"in" => "response_headers", "name" => "A"}), view()) ==
+               {:error, "the response is not available"}
+    end
+  end
+
+  describe "write/3" do
+    test "a header keeps the spelling it has, a new one the one typed" do
+      {:ok, v} =
+        Location.write(parse!(%{"in" => "request_headers", "name" => "x-user-id"}), "7", view())
+
+      assert v.request.headers["X-User-Id"] == "7"
+      refute Map.has_key?(v.request.headers, "x-user-id")
+
+      {:ok, v} = Location.write(parse!(%{"in" => "request_headers", "name" => "X-New"}), 5, v)
+      assert v.request.headers["X-New"] == "5"
+    end
+
+    test "a response header stays a list" do
+      response = %Response{status: 200, headers: %{"content-type" => ["text/plain"]}}
+
+      {:ok, v} =
+        Location.write(
+          parse!(%{"in" => "response_headers", "name" => "X-Order"}),
+          %{"id" => 1},
+          view(%{response: response})
+        )
+
+      assert %Response{headers: %{"X-Order" => [~s({"id":1})]}} = v.response
+    end
+
+    test "the framing headers are the proxy's" do
+      assert {:error, "content-length frames the body and is set by the proxy"} =
+               Location.write(
+                 parse!(%{"in" => "request_headers", "name" => "content-length"}),
+                 "3",
+                 view()
+               )
+    end
+
+    test "a header value with a line break is refused" do
+      assert {:error, "a header value cannot hold" <> _} =
+               Location.write(
+                 parse!(%{"in" => "request_headers", "name" => "X-A"}),
+                 "a\r\nB: c",
+                 view()
+               )
+    end
+
+    test "a query parameter is replaced where it stands, the rest kept as sent" do
+      {:ok, v} = Location.write(parse!(%{"in" => "query", "name" => "tag"}), "z w", view())
+      assert v.request.query_string == "page=2&tag=z+w&q=a+b"
+      assert v.request.url == "https://api.example.com/items?page=2&tag=z+w&q=a+b"
+
+      {:ok, v} = Location.write(parse!(%{"in" => "query", "name" => "new"}), "1", v)
+      assert v.request.query_string == "page=2&tag=z+w&q=a+b&new=1"
+    end
+
+    test "bodies: whole, by path, into an empty body, not JSON" do
+      {:ok, v} = Location.write(parse!(%{"in" => "request_body"}), "raw", view())
+      assert v.request_body == "raw"
+
+      {:ok, v} =
+        Location.write(parse!(%{"in" => "request_body", "path" => "user.name"}), "Ann", view())
+
+      assert v.request_body == ~s({"user":{"id":1,"name":"Ann"},"items":[{"sku":"a"}]})
+
+      {:ok, v} =
+        Location.write(
+          parse!(%{"in" => "request_body", "path" => "a.b"}),
+          [1],
+          view(%{request_body: ""})
+        )
+
+      assert v.request_body == ~s({"a":{"b":[1]}})
+
+      assert {:error, "the body is not JSON"} =
+               Location.write(
+                 parse!(%{"in" => "request_body", "path" => "a"}),
+                 1,
+                 view(%{request_body: "plain"})
+               )
+
+      assert {:error, "the response body is not held"} =
+               Location.write(parse!(%{"in" => "response_body"}), "x", view())
+    end
+
+    test "variables take any JSON value, within limits" do
+      var = parse!(%{"in" => "vars", "name" => "v"})
+      {:ok, v} = Location.write(var, %{"a" => [true, 1.5]}, view())
+      assert v.vars == %{"v" => %{"a" => [true, 1.5]}}
+
+      big = String.duplicate("x", Location.max_var_bytes())
+      assert {:error, "variable v would hold" <> _} = Location.write(var, big, view())
+
+      full = Map.new(1..Location.max_vars(), &{"v#{&1}", &1})
+
+      assert {:error, "a pipeline holds at most 64 variables"} =
+               Location.write(var, 1, view(%{vars: full}))
+
+      assert {:ok, _} =
+               Location.write(parse!(%{"in" => "vars", "name" => "v1"}), 2, view(%{vars: full}))
+
+      assert {:error, "the value is not JSON" <> _} = Location.write(var, {:tuple}, view())
+    end
+
+    test "nil is not a value" do
+      assert {:error, "no value to write"} =
+               Location.write(parse!(%{"in" => "vars", "name" => "v"}), nil, view())
+    end
+  end
+end

@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.SystemTest.AlpnSimulator do
+defmodule AlterneraProxy.SystemTest.AlpnSimulator do
   @moduledoc """
   ALPN (Application-Layer Protocol Negotiation) simulator for testing.
 

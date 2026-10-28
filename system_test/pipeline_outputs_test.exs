@@ -1,11 +1,11 @@
 # Bootstrap system test environment
 Code.require_file("system_test/support/system_test_bootstrap.ex")
 Code.require_file("system_test/support/pipeline_scenario_helper.ex")
-ReactiveProxy.SystemTest.Bootstrap.start()
+AlterneraProxy.SystemTest.Bootstrap.start()
 
 ExUnit.start(autorun: false)
 
-defmodule ReactiveProxy.SystemTest.PipelineOutputsTest do
+defmodule AlterneraProxy.SystemTest.PipelineOutputsTest do
   @moduledoc """
   Step outputs through the live proxy (051):
 
@@ -30,8 +30,8 @@ defmodule ReactiveProxy.SystemTest.PipelineOutputsTest do
 
   use ExUnit.Case, async: false
 
-  alias ReactiveProxy.SystemTest.PipelineScenarioHelper, as: H
-  alias ReactiveProxy.SystemTest.SystemTestHelper
+  alias AlterneraProxy.SystemTest.PipelineScenarioHelper, as: H
+  alias AlterneraProxy.SystemTest.SystemTestHelper
 
   @moduletag :system_test
 

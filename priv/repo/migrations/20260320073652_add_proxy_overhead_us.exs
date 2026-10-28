@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.Repo.Migrations.AddProxyOverheadUs do
+defmodule AlterneraProxy.Repo.Migrations.AddProxyOverheadUs do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

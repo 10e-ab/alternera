@@ -131,7 +131,7 @@ session's URL, query parameters, headers and metadata) and the
 **Payload** with its size and the same **Prettify**, **Raw**, **Expand
 nested** and copy controls as an HTTP body. Payloads are stored inline
 up to the installation's inline threshold (64 KiB unless
-`REACTIVE_PROXY_BODY_INLINE_THRESHOLD_BYTES` says otherwise) and the
+`ALTERNERA_PROXY_BODY_INLINE_THRESHOLD_BYTES` says otherwise) and the
 remainder is counted, so a large message shows a truncated prefix with
 its total size. With more than 50 rows expanded, the next live insert
 collapses them.

@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.Suite.SerialModulesTest do
+defmodule AlterneraProxy.Suite.SerialModulesTest do
   @moduledoc """
   Every test module that runs serially says why.
 

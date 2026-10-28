@@ -1,4 +1,4 @@
-defmodule ReactiveProxyWeb.TenantShowRedactionGatingTest do
+defmodule AlterneraProxyWeb.TenantShowRedactionGatingTest do
   @moduledoc """
   Redaction patterns do nothing until `redaction_enabled` is ticked, but the
   form let you type headers and regexes into the fields regardless. A filled-in
@@ -11,12 +11,12 @@ defmodule ReactiveProxyWeb.TenantShowRedactionGatingTest do
   with the flag off would run parse_list_field/1 over a missing param and wipe
   patterns the tenant had already configured.
   """
-  use ReactiveProxyWeb.ConnCase, async: true
+  use AlterneraProxyWeb.ConnCase, async: true
 
   import Phoenix.LiveViewTest
-  import ReactiveProxy.TestHelpers
+  import AlterneraProxy.TestHelpers
 
-  alias ReactiveProxyWeb.TenantShow.SettingsTab
+  alias AlterneraProxyWeb.TenantShow.SettingsTab
 
   describe "redaction_editable?/1" do
     test "false when the enable flag is unticked" do
@@ -115,7 +115,7 @@ defmodule ReactiveProxyWeb.TenantShowRedactionGatingTest do
 
       view |> form("#edit-redaction-form") |> render_submit()
 
-      updated = Ash.get!(ReactiveProxy.Accounts.Tenant, ctx.tenant.id, authorize?: false)
+      updated = Ash.get!(AlterneraProxy.Accounts.Tenant, ctx.tenant.id, authorize?: false)
       assert updated.redact_headers == ["authorization", "cookie"]
       assert updated.redact_query_params == ["token"]
       refute updated.redaction_enabled

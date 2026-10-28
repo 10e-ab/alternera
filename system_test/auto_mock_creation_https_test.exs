@@ -1,11 +1,11 @@
 # Bootstrap system test environment
 Code.require_file("system_test/support/system_test_bootstrap.ex")
-ReactiveProxy.SystemTest.Bootstrap.start()
+AlterneraProxy.SystemTest.Bootstrap.start()
 
 # Start ExUnit before loading test modules
 ExUnit.start(autorun: false)
 
-defmodule ReactiveProxy.SystemTest.AutoMockCreationHttpsTest do
+defmodule AlterneraProxy.SystemTest.AutoMockCreationHttpsTest do
   @moduledoc """
   System tests for auto-mock / spy creation via proxy headers over **HTTPS**
   (CONNECT + TLS-MITM).
@@ -13,7 +13,7 @@ defmodule ReactiveProxy.SystemTest.AutoMockCreationHttpsTest do
   The HTTP/1.1 variant lives in `auto_mock_creation_test.exs` and the h2c
   variant in `streaming_h2_auto_mock_dispatch_test.exs`; this file covers the
   same header-driven creation when the request rides a CONNECT-MITM tunnel —
-  i.e. the path through `ReactiveProxy.Proxy.Connect` (CONNECT parse →
+  i.e. the path through `AlterneraProxy.Proxy.Connect` (CONNECT parse →
   intercept → `perform_ssl_handshake` → `do_handle_ssl_requests` →
   `maybe_dispatch_streaming_ssl`) into the streaming auto-mock dispatch.
 
@@ -34,9 +34,9 @@ defmodule ReactiveProxy.SystemTest.AutoMockCreationHttpsTest do
 
   @moduletag :system_test
 
-  alias ReactiveProxy.Proxy.Authenticator
-  alias ReactiveProxy.SystemTest.SystemTestHelper
-  alias ReactiveProxy.Testing.Test
+  alias AlterneraProxy.Proxy.Authenticator
+  alias AlterneraProxy.SystemTest.SystemTestHelper
+  alias AlterneraProxy.Testing.Test
 
   @phoenix_base_url "http://localhost:#{System.get_env("PHOENIX_PORT", "4000")}/api"
   @proxy_port String.to_integer(System.get_env("PROXY_PORT", "8888"))
@@ -149,7 +149,7 @@ defmodule ReactiveProxy.SystemTest.AutoMockCreationHttpsTest do
   end
 
   defp find_tests_by_test_id_header(tenant_id, test_id) do
-    tests = Ash.read!(Test, actor: ReactiveProxy.SystemActor.new(), tenant: tenant_id)
+    tests = Ash.read!(Test, actor: AlterneraProxy.SystemActor.new(), tenant: tenant_id)
 
     Enum.filter(tests, fn test ->
       conditions = test.conditions || %{}

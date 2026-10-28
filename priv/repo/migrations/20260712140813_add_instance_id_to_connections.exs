@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.Repo.Migrations.AddInstanceIdToConnections do
+defmodule AlterneraProxy.Repo.Migrations.AddInstanceIdToConnections do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

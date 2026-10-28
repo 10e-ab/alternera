@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.Repo.Migrations.AddTestExecutionsRetentionWeeks do
+defmodule AlterneraProxy.Repo.Migrations.AddTestExecutionsRetentionWeeks do
   @moduledoc """
   Adds test_executions_retention_weeks column to tenants table.
 

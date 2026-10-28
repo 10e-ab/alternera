@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.Logging.FileLogFormatTest do
+defmodule AlterneraProxy.Logging.FileLogFormatTest do
   @moduledoc """
   The rotating file handlers must render the same request metadata the
   console does. Their template used to be `time level msg`, so `con_id`,
@@ -15,7 +15,7 @@ defmodule ReactiveProxy.Logging.FileLogFormatTest do
 
   require Logger
 
-  alias ReactiveProxy.Logging.FileLogFormat
+  alias AlterneraProxy.Logging.FileLogFormat
 
   test "the template carries every console metadata key" do
     console_keys = Application.get_env(:logger, :default_formatter)[:metadata]

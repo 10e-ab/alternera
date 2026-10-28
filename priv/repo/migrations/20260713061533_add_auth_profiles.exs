@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.Repo.Migrations.AddAuthProfiles do
+defmodule AlterneraProxy.Repo.Migrations.AddAuthProfiles do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

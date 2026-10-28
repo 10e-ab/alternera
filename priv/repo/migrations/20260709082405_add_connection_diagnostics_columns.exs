@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.Repo.Migrations.AddConnectionDiagnosticsColumns do
+defmodule AlterneraProxy.Repo.Migrations.AddConnectionDiagnosticsColumns do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

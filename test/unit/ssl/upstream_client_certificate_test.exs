@@ -1,22 +1,22 @@
-defmodule ReactiveProxy.SSL.UpstreamClientCertificateTest do
+defmodule AlterneraProxy.SSL.UpstreamClientCertificateTest do
   @moduledoc """
   T002 — resource/validation contract for
-  `ReactiveProxy.SSL.UpstreamClientCertificate`
+  `AlterneraProxy.SSL.UpstreamClientCertificate`
   (specs/028-upstream-mtls-client/contracts/client_certificates_api.md,
   data-model.md validation rules 1–9).
 
   Written TDD-first: fails with UndefinedFunctionError until T007–T010
   land the resource, its create-change, and the migration.
   """
-  use ReactiveProxy.DataCase, async: true
+  use AlterneraProxy.DataCase, async: true
 
+  alias AlterneraProxy.SSL.UpstreamClientCertificate
+  alias AlterneraProxy.Test.MtlsFixtures
+  alias AlterneraProxy.TestHelpers
+  alias AlterneraProxy.Vault
   alias Ash.Resource.Info
-  alias ReactiveProxy.SSL.UpstreamClientCertificate
-  alias ReactiveProxy.Test.MtlsFixtures
-  alias ReactiveProxy.TestHelpers
-  alias ReactiveProxy.Vault
 
-  alias ReactiveProxy.SSL.Errors.{
+  alias AlterneraProxy.SSL.Errors.{
     BrokenChain,
     CertificateExpired,
     CertificateNotYetValid,
@@ -313,7 +313,7 @@ defmodule ReactiveProxy.SSL.UpstreamClientCertificateTest do
     # Feature 044: the patterns are HostPattern exact + suffix tiers, so a
     # one-label suffix, mixed case and IP literals are accepted.
     test "validate_host_patterns/1 accepts exact hosts and *.suffix patterns" do
-      alias ReactiveProxy.SSL.UpstreamClientCertificateValidation, as: Validation
+      alias AlterneraProxy.SSL.UpstreamClientCertificateValidation, as: Validation
 
       for patterns <- [
             ["eu1.ingest.example.com", "*.ingest.example.com"],
@@ -478,7 +478,7 @@ defmodule ReactiveProxy.SSL.UpstreamClientCertificateTest do
 
       assert {:ok, [_]} =
                Ash.read(UpstreamClientCertificate,
-                 actor: ReactiveProxy.SystemActor.new(),
+                 actor: AlterneraProxy.SystemActor.new(),
                  tenant: ctx.tenant.id,
                  authorize?: true
                )

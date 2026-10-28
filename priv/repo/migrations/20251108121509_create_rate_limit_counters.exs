@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.Repo.Migrations.CreateRateLimitCounters do
+defmodule AlterneraProxy.Repo.Migrations.CreateRateLimitCounters do
   use Ecto.Migration
 
   def change do

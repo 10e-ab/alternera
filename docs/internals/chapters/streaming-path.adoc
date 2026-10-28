@@ -2,7 +2,7 @@
 == The streaming forwarding path
 
 Everything that is forwarded, on either door, goes through the modules
-under `lib/reactive_proxy/proxy/streaming/`. The path is called
+under `lib/alternera_proxy/proxy/streaming/`. The path is called
 *streaming* because bodies are relayed as they arrive rather than parsed,
 buffered and re-serialised: the proxy reads a request head, decides where
 it goes, and then copies bytes with bounded buffering in both directions.
@@ -578,7 +578,7 @@ acted on it), and only for a request the door still has whole:
    streamed through steps) make it `:unreplayable`, as do trailers, and a
    final head that is not held drops it. `route_upstream_event/3` holds the
    401's events, and the token is renewed in a task under
-   `ReactiveProxy.TaskSupervisor` that reports
+   `AlterneraProxy.TaskSupervisor` that reports
    `{:auth_renewal, sid, token, result}` to the loop, which serves many
    streams and must not wait on a token endpoint; a task that cannot start
    passes the 401 on.
@@ -609,7 +609,7 @@ call whole and renews it itself.
 
 The exchange is recorded once, as the client's answer, with the fact
 `auth_renewal` (`:renewed`, `:failed` or `:unrenewable`) in its metadata.
-The outcome is reported once, as `[:reactive_proxy, :auth, :renewal]` with
+The outcome is reported once, as `[:alternera_proxy, :auth, :renewal]` with
 `outcome` and a log line: `AuthRenewal.renew/4` reports a renewal that got
 no token, the door `AuthRenewal.resent/2` once the request went out again
 with the new one, `AuthRenewal.not_resent/3` when it could not, or
@@ -1248,10 +1248,10 @@ hold that spools no more than its spool threshold, since the rest of the
 body goes to a file; a claim that would pass the
 limit is refused, the body goes through untouched and the pipelines
 record "held-bytes budget";
-`[:reactive_proxy, :held_bytes_budget, :exhausted]` is emitted for every
+`[:alternera_proxy, :held_bytes_budget, :exhausted]` is emitted for every
 refusal and a warning is logged for at most one a second. The limit
 is the proxy setting `held_bytes_budget_bytes`
-(`REACTIVE_PROXY_HELD_BYTES_BUDGET_BYTES`), by default a quarter of the
+(`ALTERNERA_PROXY_HELD_BYTES_BUDGET_BYTES`), by default a quarter of the
 system's memory read from `:memsup` when the process starts, 1 GiB when
 that reads zero; 0 turns it off. Claims are counted by the claiming
 process, the sum in an `:atomics` counter for the reason the stream

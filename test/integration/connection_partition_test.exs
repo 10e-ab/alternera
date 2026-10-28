@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.Integration.ConnectionPartitionTest do
+defmodule AlterneraProxy.Integration.ConnectionPartitionTest do
   @moduledoc """
   Integration tests for connection table partitioning.
 
@@ -11,11 +11,11 @@ defmodule ReactiveProxy.Integration.ConnectionPartitionTest do
   type in `PartitionManagerTableTypesTest`.
   """
 
-  use ReactiveProxy.DataCase, async: false
+  use AlterneraProxy.DataCase, async: false
 
-  alias ReactiveProxy.Accounts.Tenant
-  alias ReactiveProxy.Partition.{Manager, Naming}
-  alias ReactiveProxy.Repo
+  alias AlterneraProxy.Accounts.Tenant
+  alias AlterneraProxy.Partition.{Manager, Naming}
+  alias AlterneraProxy.Repo
 
   # --- Data Routing ---
 

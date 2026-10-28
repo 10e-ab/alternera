@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.Integration.ReverseProxyGatingTest do
+defmodule AlterneraProxy.Integration.ReverseProxyGatingTest do
   @moduledoc """
   T013 — Gating layers & quota, per
   `specs/026-reverse-proxy-support/contracts/ingress_behavior.md` and
@@ -18,10 +18,10 @@ defmodule ReactiveProxy.Integration.ReverseProxyGatingTest do
   runtime land — the expected failing state.
   """
 
-  use ReactiveProxy.DataCase, async: false
+  use AlterneraProxy.DataCase, async: false
 
-  import ReactiveProxy.ReverseProxyTestHelpers
-  import ReactiveProxy.TestHelpers, only: [assert_eventually: 1]
+  import AlterneraProxy.ReverseProxyTestHelpers
+  import AlterneraProxy.TestHelpers, only: [assert_eventually: 1]
 
   @moduletag :integration
   @moduletag :reverse_proxy

@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.Integration.LocalAnswerHeaderCaseH1Test do
+defmodule AlterneraProxy.Integration.LocalAnswerHeaderCaseH1Test do
   @moduledoc """
   An answer the proxy makes itself on HTTP/1.1, a pipeline's Respond step
   or a mock, sends each header name as its author wrote it and records it
@@ -8,21 +8,21 @@ defmodule ReactiveProxy.Integration.LocalAnswerHeaderCaseH1Test do
 
   # async: false — shared-mode sandbox so listener/recorder processes can reach
   # Repo + TrafficRepo.
-  use ReactiveProxy.DataCase, async: false
+  use AlterneraProxy.DataCase, async: false
 
   @moduletag :integration
   @moduletag :reverse_proxy
   @moduletag :use_traffic_repo
   @moduletag timeout: 120_000
 
-  import ReactiveProxy.PipelineFactory, only: [insert_pipeline: 1]
-  import ReactiveProxy.ReverseProxyTestHelpers
-  import ReactiveProxy.TestHelpers, only: [assert_eventually: 1]
+  import AlterneraProxy.PipelineFactory, only: [insert_pipeline: 1]
+  import AlterneraProxy.ReverseProxyTestHelpers
+  import AlterneraProxy.TestHelpers, only: [assert_eventually: 1]
 
-  alias ReactiveProxy.Pipelines
-  alias ReactiveProxy.Testing.Test, as: MockTest
-  alias ReactiveProxy.Testing.TestMatcher
-  alias ReactiveProxy.TrafficRepo
+  alias AlterneraProxy.Pipelines
+  alias AlterneraProxy.Testing.Test, as: MockTest
+  alias AlterneraProxy.Testing.TestMatcher
+  alias AlterneraProxy.TrafficRepo
 
   setup do
     listeners = start_reverse_listeners!()

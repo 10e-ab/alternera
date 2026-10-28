@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.Repo.Migrations.ApiKeyConversationId do
+defmodule AlterneraProxy.Repo.Migrations.ApiKeyConversationId do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

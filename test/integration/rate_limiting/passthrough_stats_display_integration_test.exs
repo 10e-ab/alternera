@@ -1,11 +1,11 @@
-defmodule ReactiveProxy.Integration.RateLimiting.PassthroughStatsDisplayIntegrationTest do
-  use ReactiveProxyWeb.ConnCase, async: false
+defmodule AlterneraProxy.Integration.RateLimiting.PassthroughStatsDisplayIntegrationTest do
+  use AlterneraProxyWeb.ConnCase, async: false
 
   import Phoenix.LiveViewTest
-  import ReactiveProxy.TestHelpers
+  import AlterneraProxy.TestHelpers
 
-  alias ReactiveProxy.Accounts.UserTenantMembership
-  alias ReactiveProxy.Proxy.PassthroughStatsCollector
+  alias AlterneraProxy.Accounts.UserTenantMembership
+  alias AlterneraProxy.Proxy.PassthroughStatsCollector
 
   setup do
     tenant =

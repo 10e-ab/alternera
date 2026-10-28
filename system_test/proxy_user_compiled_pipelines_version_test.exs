@@ -1,11 +1,11 @@
 # Bootstrap system test environment
 Code.require_file("system_test/support/system_test_bootstrap.ex")
-ReactiveProxy.SystemTest.Bootstrap.start()
+AlterneraProxy.SystemTest.Bootstrap.start()
 
 # Start ExUnit before loading test modules
 ExUnit.start(autorun: false)
 
-defmodule ReactiveProxy.SystemTest.ProxyUserCompiledPipelinesVersionTest do
+defmodule AlterneraProxy.SystemTest.ProxyUserCompiledPipelinesVersionTest do
   @moduledoc """
   System tests for per-proxy-user pipeline version selection.
 
@@ -23,7 +23,7 @@ defmodule ReactiveProxy.SystemTest.ProxyUserCompiledPipelinesVersionTest do
 
   @moduletag :system_test
 
-  alias ReactiveProxy.SystemTest.SystemTestHelper
+  alias AlterneraProxy.SystemTest.SystemTestHelper
 
   @phoenix_base_url "http://localhost:#{System.get_env("PHOENIX_PORT", "4000")}/api"
 
@@ -463,7 +463,7 @@ defmodule ReactiveProxy.SystemTest.ProxyUserCompiledPipelinesVersionTest do
     # Update via direct SQL (works from test process since both share the same DB)
     {:ok, uuid_binary} = Ecto.UUID.dump(proxy_user_id)
 
-    case ReactiveProxy.Repo.query(
+    case AlterneraProxy.Repo.query(
            "UPDATE proxy_users SET compiled_pipelines_version = $1 WHERE id = $2",
            [version, uuid_binary]
          ) do

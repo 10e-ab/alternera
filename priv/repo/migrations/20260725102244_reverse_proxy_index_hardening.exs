@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.Repo.Migrations.ReverseProxyIndexHardening do
+defmodule AlterneraProxy.Repo.Migrations.ReverseProxyIndexHardening do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

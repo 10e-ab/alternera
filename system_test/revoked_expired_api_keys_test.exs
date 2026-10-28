@@ -1,11 +1,11 @@
 # Bootstrap system test environment
 Code.require_file("system_test/support/system_test_bootstrap.ex")
-ReactiveProxy.SystemTest.Bootstrap.start()
+AlterneraProxy.SystemTest.Bootstrap.start()
 
 # Start ExUnit before loading test modules
 ExUnit.start(autorun: false)
 
-defmodule ReactiveProxy.SystemTest.RevokedExpiredApiKeysTest do
+defmodule AlterneraProxy.SystemTest.RevokedExpiredApiKeysTest do
   @moduledoc """
   System tests verifying that revoked (disabled) and expired API keys are rejected.
 
@@ -23,7 +23,7 @@ defmodule ReactiveProxy.SystemTest.RevokedExpiredApiKeysTest do
 
   @moduletag :system_test
 
-  alias ReactiveProxy.SystemTest.SystemTestHelper
+  alias AlterneraProxy.SystemTest.SystemTestHelper
 
   @phoenix_port String.to_integer(System.get_env("PHOENIX_PORT", "4000"))
   @base_url "http://localhost:#{@phoenix_port}"
