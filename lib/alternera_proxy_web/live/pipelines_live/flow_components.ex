@@ -695,12 +695,12 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
               else: "· none passed: run as a pipeline"}
           </span>
         </div>
-        <.reactive_detail_list layout="rows" size="xs">
+        <.alternera_detail_list layout="rows" size="xs">
           <:item :for={field <- @parameters} label={field.name} class="break-all font-mono">
             {field.shown}
             <span class="ml-1 ap-pill ap-pill-gray font-sans">{parameter_source(field.source)}</span>
           </:item>
-        </.reactive_detail_list>
+        </.alternera_detail_list>
       </div>
 
       <div :if={@context != []} id={"#{@id}-inputs-context"}>
@@ -708,16 +708,16 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
           Context
           <span class="font-normal text-gray-500 dark:text-gray-400">· written by the wrappers</span>
         </div>
-        <.reactive_detail_list layout="rows" size="xs">
+        <.alternera_detail_list layout="rows" size="xs">
           <:item :for={{name, text} <- @context} label={name} class="break-all font-mono">
             {text}
           </:item>
-        </.reactive_detail_list>
+        </.alternera_detail_list>
       </div>
 
       <div :if={@variables != []} id={"#{@id}-inputs-variables"}>
         <div class="mb-1 text-xs font-medium text-gray-700 dark:text-gray-200">Variables</div>
-        <.reactive_detail_list layout="rows" size="xs">
+        <.alternera_detail_list layout="rows" size="xs">
           <:item :for={row <- @variables} label={row.name} class="break-all font-mono">
             {row.text}
             <span class="ml-1 font-sans text-[11px] text-gray-500 dark:text-gray-400">
@@ -725,7 +725,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
                 do: " · set by #{row.by}"}
             </span>
           </:item>
-        </.reactive_detail_list>
+        </.alternera_detail_list>
       </div>
     </section>
     """
@@ -760,11 +760,11 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
       <p :if={@written == []} class="text-xs text-gray-500 dark:text-gray-400">
         The dry run wrote no variable.
       </p>
-      <.reactive_detail_list :if={@written != []} layout="rows" size="xs">
+      <.alternera_detail_list :if={@written != []} layout="rows" size="xs">
         <:item :for={{name, text} <- @written} label={name} class="break-all font-mono">
           {text}
         </:item>
-      </.reactive_detail_list>
+      </.alternera_detail_list>
     </section>
     """
   end
@@ -875,7 +875,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
         <p :if={@node.summary} class="text-gray-700 dark:text-gray-200">
           {summary(@node, @called)}
         </p>
-        <.reactive_detail_list :if={@node.calls} layout="rows" size="xs">
+        <.alternera_detail_list :if={@node.calls} layout="rows" size="xs">
           <:item label="Calls">
             <%= if name = @called[@node.calls] do %>
               <.link
@@ -891,7 +891,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
               <span class="font-mono">{@node.calls}</span> (not found)
             <% end %>
           </:item>
-        </.reactive_detail_list>
+        </.alternera_detail_list>
 
         <%!-- The toolbar's Configuration | Preview says which: what the step
              is set to do, or what it did on the preview exchange. --%>
@@ -921,7 +921,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
 
           <section :if={@node.kind == :step}>
             <h3 class="ap-flow-details-heading">Policy</h3>
-            <.reactive_detail_list layout="rows" size="xs">
+            <.alternera_detail_list layout="rows" size="xs">
               <:item label="On error">
                 {if @node.on_error == "continue",
                   do: "Continue: record it and go on",
@@ -930,7 +930,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
               <:item label="Timeout">
                 {if @node.timeout_ms, do: "#{@node.timeout_ms} ms", else: "10000 ms (default)"}
               </:item>
-            </.reactive_detail_list>
+            </.alternera_detail_list>
           </section>
 
           <.live_component
@@ -950,11 +950,11 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
             @node.note in ["not installed", "not licensed"] and (@rows != [] or @blocks != [])
           }>
             <h3 class="ap-flow-details-heading">Settings</h3>
-            <.reactive_detail_list :if={@rows != []} layout="rows" size="xs">
+            <.alternera_detail_list :if={@rows != []} layout="rows" size="xs">
               <:item :for={{label, value} <- @rows} label={label} class="break-all font-mono">
                 {value}
               </:item>
-            </.reactive_detail_list>
+            </.alternera_detail_list>
             <div :for={{{label, text}, index} <- Enum.with_index(@blocks)} class="mt-3">
               <div class="mb-1 text-xs font-medium text-gray-600 dark:text-gray-300">{label}</div>
               <.code_block

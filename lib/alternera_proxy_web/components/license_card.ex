@@ -163,14 +163,14 @@ defmodule AlterneraProxyWeb.Components.LicenseCard do
       <div class="px-6 py-4 border-b border-gray-200 dark:border-gray-700">
         <div class="flex items-center justify-between gap-4">
           <h2 class="text-lg font-semibold text-gray-900 dark:text-white">License</h2>
-          <.reactive_badge
+          <.alternera_badge
             id="license-state"
             variant="pill"
             color={state_color(@status.state)}
             data-state={@status.state}
           >
             {state_label(@status.state)}
-          </.reactive_badge>
+          </.alternera_badge>
         </div>
       </div>
 
@@ -260,13 +260,18 @@ defmodule AlterneraProxyWeb.Components.LicenseCard do
       <.check_result :if={@check} check={@check} />
 
       <div class="flex flex-wrap items-center gap-2">
-        <.reactive_button id="license-verify" variant="secondary" size="sm" phx-click="license_verify">
+        <.alternera_button
+          id="license-verify"
+          variant="secondary"
+          size="sm"
+          phx-click="license_verify"
+        >
           Verify
-        </.reactive_button>
-        <.reactive_button id="license-save" type="submit" variant="primary" size="sm">
+        </.alternera_button>
+        <.alternera_button id="license-save" type="submit" variant="primary" size="sm">
           Save license
-        </.reactive_button>
-        <.reactive_button
+        </.alternera_button>
+        <.alternera_button
           :if={@stored?}
           id="license-remove"
           variant="danger"
@@ -276,7 +281,7 @@ defmodule AlterneraProxyWeb.Components.LicenseCard do
           data-confirm="Remove the stored license key? Licensed features switch off at once on every instance."
         >
           Remove license
-        </.reactive_button>
+        </.alternera_button>
       </div>
     </form>
     """

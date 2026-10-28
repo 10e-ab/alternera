@@ -1,9 +1,9 @@
 <div>
-  <.reactive_section title="Personal Preferences">
+  <.alternera_section title="Personal Preferences">
     <:action><.help_link topic={:settings_user} /></:action>
     <.form for={@user_form} phx-submit="save_user_settings" phx-target={@myself} class="space-y-4">
       <div class="max-w-sm">
-        <.reactive_select
+        <.alternera_select
           label="Display Timezone"
           name="timezone"
           value={@user_form[:timezone].value}
@@ -11,14 +11,14 @@
         />
       </div>
 
-      <.reactive_checkbox
+      <.alternera_checkbox
         label="Auto-pause live updates when expanding rows"
         name="auto_pause_on_expand"
         checked={@user_form[:auto_pause_on_expand].value}
         help="Automatically pause real-time updates when you expand a request for detailed viewing"
       />
 
-      <.reactive_checkbox
+      <.alternera_checkbox
         label="Pause live updates when window loses focus"
         name="pause_on_focus_lost"
         checked={@user_form[:pause_on_focus_lost].value}
@@ -26,9 +26,9 @@
       />
 
       <div class="pt-4" data-palette-section="Actions">
-        <.reactive_button type="submit">
+        <.alternera_button type="submit">
           Save Preferences
-        </.reactive_button>
+        </.alternera_button>
       </div>
     </.form>
 
@@ -43,7 +43,7 @@
         Choose between light, dark, or system theme (follows your OS setting)
       </p>
     </div>
-  </.reactive_section>
+  </.alternera_section>
 
   <div
     :if={@assistant_card?}
@@ -51,7 +51,7 @@
     class="mt-6"
     data-palette-section="Assistant"
   >
-    <.reactive_section title="Assistant">
+    <.alternera_section title="Assistant">
       <:action><.help_link topic={:assistant} /></:action>
       <p class="text-sm text-gray-600 dark:text-gray-300 mb-4">
         The assistant works through the proxy's own tools, with your role in the tenant it works in.
@@ -65,7 +65,7 @@
         class="space-y-4 max-w-2xl"
       >
         <div id="settings-assistant-backend-wrap" class="max-w-md">
-          <.reactive_select
+          <.alternera_select
             id="settings-assistant-backend"
             name={@assistant_form[:backend].name}
             label="Backend"
@@ -78,11 +78,11 @@
           />
         </div>
         <div data-palette-section="Actions">
-          <.reactive_button type="submit" id="settings-assistant-save">
+          <.alternera_button type="submit" id="settings-assistant-save">
             Save
-          </.reactive_button>
+          </.alternera_button>
         </div>
       </.form>
-    </.reactive_section>
+    </.alternera_section>
   </div>
 </div>

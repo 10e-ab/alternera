@@ -1,4 +1,4 @@
-defmodule AlterneraProxyWeb.ReactiveEmptyState do
+defmodule AlterneraProxyWeb.AlterneraEmptyState do
   @moduledoc """
   Reusable empty state component for displaying "no data" messages.
 
@@ -7,23 +7,23 @@ defmodule AlterneraProxyWeb.ReactiveEmptyState do
   ## Examples
 
       # Basic empty state
-      <.reactive_empty_state message="No users found" />
+      <.alternera_empty_state message="No users found" />
 
       # With icon
-      <.reactive_empty_state
+      <.alternera_empty_state
         icon="hero-users"
         message="No users found"
       />
 
       # With description
-      <.reactive_empty_state
+      <.alternera_empty_state
         icon="hero-inbox"
         message="No messages"
         description="Your inbox is empty. New messages will appear here."
       />
 
       # With action button
-      <.reactive_empty_state
+      <.alternera_empty_state
         icon="hero-plus-circle"
         message="No tenants yet"
         description="Get started by creating your first tenant."
@@ -33,17 +33,17 @@ defmodule AlterneraProxyWeb.ReactiveEmptyState do
             Create Tenant
           </button>
         </:action>
-      </.reactive_empty_state>
+      </.alternera_empty_state>
 
       # Compact variant (for inline use)
-      <.reactive_empty_state
+      <.alternera_empty_state
         message="No results found"
         variant="compact"
       />
 
       # Card variant: a bordered card standing in for a whole list (the
       # Pipelines and Tests trees and table, the Search tree)
-      <.reactive_empty_state
+      <.alternera_empty_state
         variant="card"
         icon="hero-tag"
         message="No labeled tests"
@@ -66,7 +66,7 @@ defmodule AlterneraProxyWeb.ReactiveEmptyState do
   attr :description_id, :string, default: nil, doc: "DOM id of the description line"
   slot :action, doc: "Optional action button/link"
 
-  def reactive_empty_state(assigns) do
+  def alternera_empty_state(assigns) do
     ~H"""
     <%= cond do %>
       <% @variant == "card" -> %>

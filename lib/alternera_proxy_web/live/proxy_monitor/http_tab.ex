@@ -11,7 +11,7 @@ defmodule AlterneraProxyWeb.ProxyMonitor.HttpTab do
 
   use AlterneraProxyWeb, :live_component
 
-  import AlterneraProxyWeb.Filters.ReactiveFilterCheckboxGroup
+  import AlterneraProxyWeb.Filters.AlterneraFilterCheckboxGroup
   require Logger
   require Ash.Query
 

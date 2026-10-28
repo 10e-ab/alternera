@@ -26,14 +26,14 @@
     data-palette-section="Navigation"
     class="bg-white dark:bg-gray-800 shadow-sm rounded-lg mb-6 px-6"
   >
-    <.reactive_tabs
+    <.alternera_tabs
       id="settings-tabs"
       active={@active_tab}
       on_change="switch_tab"
       class="border-none mb-0"
     >
       <:tab :for={tab <- @tabs} id={tab.id} label={tab.label} />
-    </.reactive_tabs>
+    </.alternera_tabs>
   </div>
 
   <%!-- Tab Content --%>

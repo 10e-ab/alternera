@@ -18,7 +18,7 @@ defmodule AlterneraProxyWeb.Workbench.Tabs do
     * a second tab, or an editor's tab (`Item.pins_frame?/0`), pins the
       frame (`pinned?`): from then until the Workbench is empty again its
       top-left corner stays where the frame was when that tab opened
-      (`reactive_modal`'s `pin`), through switches, closes down to one
+      (`alternera_modal`'s `pin`), through switches, closes down to one
       tab, minimising and a reload; with an editor's tab open it is the
       top of the window (`at_top?/1`). A lone viewer's frame is centred, as
       any dialog.

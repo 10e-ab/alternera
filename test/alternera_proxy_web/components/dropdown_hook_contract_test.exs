@@ -32,8 +32,8 @@ defmodule AlterneraProxyWeb.Components.DropdownHookContractTest do
 
   import Phoenix.LiveViewTest, only: [render_component: 2]
 
+  alias AlterneraProxyWeb.Components.AlterneraDetailsView
   alias AlterneraProxyWeb.Components.HttpExchangeComponents
-  alias AlterneraProxyWeb.Components.ReactiveDetailsView
 
   # Read once for the whole module: the cross-file tests below slurp every
   # source file in the project, and three of them want the same map. Not a
@@ -154,7 +154,7 @@ defmodule AlterneraProxyWeb.Components.DropdownHookContractTest do
   describe "detail-group toggle markup contract" do
     defp subsection(opts) do
       render_component(
-        &ReactiveDetailsView.details_subsection/1,
+        &AlterneraDetailsView.details_subsection/1,
         Enum.into(opts, %{
           title: "Request Summary",
           id: "req-summary",

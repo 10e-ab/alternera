@@ -29,7 +29,7 @@ defmodule AlterneraProxyWeb.ProxyMonitorCollapsedValidationTest do
   end
 
   # ---------------------------------------------------------------------------
-  # HTTP tab – collapsed bar (custom collapsed bar, not reactive_filter_panel)
+  # HTTP tab – collapsed bar (custom collapsed bar, not alternera_filter_panel)
   # ---------------------------------------------------------------------------
 
   describe "HTTP tab collapsed filter bar" do
@@ -111,7 +111,7 @@ defmodule AlterneraProxyWeb.ProxyMonitorCollapsedValidationTest do
   end
 
   # ---------------------------------------------------------------------------
-  # Connections tab – collapsed bar (custom collapsed bar, not reactive_filter_panel)
+  # Connections tab – collapsed bar (custom collapsed bar, not alternera_filter_panel)
   # ---------------------------------------------------------------------------
 
   describe "Connections tab collapsed filter bar" do
@@ -159,7 +159,7 @@ defmodule AlterneraProxyWeb.ProxyMonitorCollapsedValidationTest do
   end
 
   # ---------------------------------------------------------------------------
-  # SSL Errors tab – collapsed bar (uses reactive_filter_panel)
+  # SSL Errors tab – collapsed bar (uses alternera_filter_panel)
   # ---------------------------------------------------------------------------
 
   describe "SSL Errors tab collapsed filter bar" do
@@ -242,7 +242,7 @@ defmodule AlterneraProxyWeb.ProxyMonitorCollapsedValidationTest do
   end
 
   # ---------------------------------------------------------------------------
-  # WebSocket Sessions tab – collapsed bar (uses reactive_filter_panel)
+  # WebSocket Sessions tab – collapsed bar (uses alternera_filter_panel)
   # ---------------------------------------------------------------------------
 
   describe "WebSocket Sessions tab collapsed filter bar" do
@@ -307,7 +307,7 @@ defmodule AlterneraProxyWeb.ProxyMonitorCollapsedValidationTest do
   end
 
   # ---------------------------------------------------------------------------
-  # WebSocket Messages tab – collapsed bar (uses reactive_filter_panel)
+  # WebSocket Messages tab – collapsed bar (uses alternera_filter_panel)
   # ---------------------------------------------------------------------------
 
   describe "WebSocket Messages tab collapsed filter bar" do
@@ -374,7 +374,7 @@ defmodule AlterneraProxyWeb.ProxyMonitorCollapsedValidationTest do
   end
 
   # ---------------------------------------------------------------------------
-  # Test Executions – collapsed bar (uses reactive_filter_panel)
+  # Test Executions – collapsed bar (uses alternera_filter_panel)
   # URL param: tests_filters_collapsed=true
   # ---------------------------------------------------------------------------
 
@@ -416,7 +416,7 @@ defmodule AlterneraProxyWeb.ProxyMonitorCollapsedValidationTest do
   end
 
   # ---------------------------------------------------------------------------
-  # Observatory – collapsed bar (uses reactive_filter_panel)
+  # Observatory – collapsed bar (uses alternera_filter_panel)
   # URL param: filters_collapsed=true
   # ---------------------------------------------------------------------------
 

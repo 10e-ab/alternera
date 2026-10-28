@@ -3,7 +3,7 @@
     <.help_link topic={:monitor_ssl_errors} />
   </div>
   <%!-- Error Filter Panel --%>
-  <.reactive_filter_panel
+  <.alternera_filter_panel
     id="error-filter-form"
     collapsed={@filters_collapsed}
     active_filter_count={@errors_active_filter_count}
@@ -67,7 +67,7 @@
     </:collapsed_extra>
     <%!-- Host Filter --%>
     <div>
-      <.reactive_filter_text_input
+      <.alternera_filter_text_input
         label="Host"
         name="error_filters[host]"
         value={@error_filters["host"] || ""}
@@ -77,7 +77,7 @@
 
     <%!-- Error Message Filter --%>
     <div>
-      <.reactive_filter_text_input
+      <.alternera_filter_text_input
         label="Error Message"
         name="error_filters[message]"
         value={@error_filters["message"] || ""}
@@ -87,7 +87,7 @@
 
     <%!-- Inbound Connection ID Filter --%>
     <div>
-      <.reactive_filter_text_input
+      <.alternera_filter_text_input
         label="Inbound Conn ID"
         name="error_filters[inbound_connection_id]"
         value={@error_filters["inbound_connection_id"] || ""}
@@ -98,7 +98,7 @@
 
     <%!-- Direction Filter --%>
     <div>
-      <.reactive_filter_select
+      <.alternera_filter_select
         label="Direction"
         name="error_filters[direction]"
         value={@error_filters["direction"] || ""}
@@ -126,7 +126,7 @@
       />
     </div>
 
-    <.reactive_filter_text_input
+    <.alternera_filter_text_input
       :if={@errors_time_range == :custom}
       label="From"
       name="errors_date_from"
@@ -136,7 +136,7 @@
       phx-change="change_errors_date_range"
       phx-target={@myself}
     />
-    <.reactive_filter_text_input
+    <.alternera_filter_text_input
       :if={@errors_time_range == :custom}
       label="To"
       name="errors_date_to"
@@ -166,7 +166,7 @@
         phx-target={@myself}
       />
     </:action>
-  </.reactive_filter_panel>
+  </.alternera_filter_panel>
 
   <%!-- Scan cap indicator --%>
   <div
@@ -227,7 +227,7 @@
           </p>
         </div>
       </div>
-      <.reactive_button
+      <.alternera_button
         variant="outline"
         size="sm"
         phx-click="errors_page_change"
@@ -235,11 +235,11 @@
         phx-value-page="1"
       >
         Go to Page 1
-      </.reactive_button>
+      </.alternera_button>
     </div>
 
     <%!-- Pagination Controls --%>
-    <.reactive_pagination
+    <.alternera_pagination
       current_page={@errors_page}
       has_next_page={@has_next_page}
       displayed_count={@errors_displayed_count}

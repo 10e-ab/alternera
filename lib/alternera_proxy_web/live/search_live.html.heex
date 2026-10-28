@@ -46,7 +46,7 @@
       data-palette-section="Navigation"
       class="bg-white dark:bg-gray-800 shadow-sm rounded-lg mb-4 px-6"
     >
-      <.reactive_tabs
+      <.alternera_tabs
         id="search-type-tabs"
         nav_label="Traffic type"
         active={@search_type}
@@ -59,7 +59,7 @@
         <:tab id="inbound_connections" label="Inbound Connections" />
         <:tab id="outbound_connections" label="Outbound Connections" />
         <:tab id="ssl_errors" label="SSL Errors" />
-      </.reactive_tabs>
+      </.alternera_tabs>
     </div>
 
     <%!-- Timeline Chart --%>
@@ -277,7 +277,7 @@
     >
       <div id="search-tree" phx-hook="TreeRecursiveToggle" class="space-y-1">
         <%= if @tree_nodes == [] do %>
-          <.reactive_empty_state
+          <.alternera_empty_state
             variant="card"
             icon="hero-magnifying-glass"
             message={@error_message || @target.empty_message()}
@@ -313,7 +313,7 @@
       </div>
 
       <%!-- Pagination Controls (tree pages at 1000/page) --%>
-      <.reactive_pagination
+      <.alternera_pagination
         current_page={@current_page}
         has_next_page={@has_more_pages}
         displayed_count={@displayed_count}
@@ -361,7 +361,7 @@
       />
 
       <%!-- Pagination Controls --%>
-      <.reactive_pagination
+      <.alternera_pagination
         current_page={@current_page}
         has_next_page={@has_more_pages}
         displayed_count={@displayed_count}

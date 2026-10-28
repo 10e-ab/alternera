@@ -28,7 +28,7 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionsModal do
   Its home is the Pipelines page (`/pipelines?pipeline_executions=<id>`),
   where it and the pipeline editor are served by one LiveView, so moving
   between them is a live patch. Elsewhere `relocate` is set: the modal's
-  stack entry moves home (`reactive_modal`'s `stack_home`) when Edit opens
+  stack entry moves home (`alternera_modal`'s `stack_home`) when Edit opens
   the editor, and Edit's `return_to` is that home URL, so closing the editor
   patches back to this modal instead of mounting the page it came from.
   `stack_patch` is the route patterns of the page it is on
@@ -55,7 +55,7 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionsModal do
   require Logger
 
   import AlterneraProxyWeb.NotificationHelpers, only: [notify_error: 2]
-  import AlterneraProxyWeb.ReactiveCoreComponents, only: [reactive_modal: 1]
+  import AlterneraProxyWeb.AlterneraCoreComponents, only: [alternera_modal: 1]
 
   import AlterneraProxyWeb.Components.PipelineExecutionComponents,
     only: [pipeline_executions_modal_body: 1]
@@ -207,7 +207,7 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionsModal do
 
     ~H"""
     <div class="contents">
-      <.reactive_modal
+      <.alternera_modal
         :if={@modal}
         id={@id}
         title="Pipeline Executions"
@@ -266,7 +266,7 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionsModal do
             Close
           </button>
         </:actions>
-      </.reactive_modal>
+      </.alternera_modal>
     </div>
     """
   end

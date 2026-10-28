@@ -6,7 +6,7 @@ defmodule AlterneraProxyWeb.TenantShowLive do
 
   use AlterneraProxyWeb, :live_view
 
-  import AlterneraProxyWeb.ReactiveInfoCard
+  import AlterneraProxyWeb.AlterneraInfoCard
   require Logger
   alias AlterneraProxy.Accounts.{ProxyUser, Tenant, TenantRole, UserTenantMembership}
   alias AlterneraProxy.Assistant.ConversationServer

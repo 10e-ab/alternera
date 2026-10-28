@@ -13,7 +13,7 @@ defmodule AlterneraProxyWeb.Search.TableLayouts do
   until the user saves it, into the selected layout or as a new one.
 
   The columns reach the browser as one JSON attribute on the table
-  (`reactive_expandable_table/1`'s `layout`), which the LayoutTable hook
+  (`alternera_expandable_table/1`'s `layout`), which the LayoutTable hook
   turns into CSS. The rows are streamed, so a change that re-rendered them
   would mean running the search again; this way it re-sends one attribute.
 

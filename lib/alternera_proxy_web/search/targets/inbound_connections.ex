@@ -332,13 +332,13 @@ defmodule AlterneraProxyWeb.Search.Targets.InboundConnections do
   @impl true
   def simple_fields(assigns) do
     ~H"""
-    <.reactive_filter_text_input
+    <.alternera_filter_text_input
       label="Target Host"
       name="filters[host]"
       value={@filters["host"] || ""}
       placeholder="api.example.com|cdn"
     />
-    <.reactive_filter_select
+    <.alternera_filter_select
       label="Type"
       name="filters[type]"
       value={@filters["type"] || ""}
@@ -353,20 +353,20 @@ defmodule AlterneraProxyWeb.Search.Targets.InboundConnections do
       ]}
       id="inbound-type-filter"
     />
-    <.reactive_filter_select
+    <.alternera_filter_select
       label="Status"
       name="filters[status]"
       value={@filters["status"] || ""}
       options={[{"All", ""}, {"Open", "open"}, {"Closed", "closed"}]}
       id="inbound-status-filter"
     />
-    <.reactive_filter_text_input
+    <.alternera_filter_text_input
       label="Close Reason"
       name="filters[close_reason]"
       value={@filters["close_reason"] || ""}
       placeholder="normal|idle_timeout"
     />
-    <.reactive_filter_text_input
+    <.alternera_filter_text_input
       label="Connection ID"
       name="filters[id]"
       value={@filters["id"] || ""}

@@ -3,7 +3,7 @@
     <.help_link :if={is_list(@test_type)} topic={:mocks_spies} />
   </div>
   <%!-- Filter Panel (collapsible) --%>
-  <.reactive_filter_panel
+  <.alternera_filter_panel
     id={"tests-filter-form-#{if is_list(@test_type), do: Enum.join(@test_type, "-"), else: @test_type}"}
     collapsed={@filters_collapsed}
     active_filter_count={@active_filter_count}
@@ -18,7 +18,7 @@
   >
     <%!-- Name Filter --%>
     <div>
-      <.reactive_filter_text_input
+      <.alternera_filter_text_input
         label="Search"
         name="filters[name]"
         value={@filters["name"] || ""}
@@ -29,7 +29,7 @@
 
     <%!-- Enabled Filter --%>
     <div>
-      <.reactive_filter_select
+      <.alternera_filter_select
         label="Status"
         name="filters[enabled]"
         value={@filters["enabled"] || "all"}
@@ -44,7 +44,7 @@
 
     <%!-- Priority Filter --%>
     <div>
-      <.reactive_filter_select
+      <.alternera_filter_select
         label="Priority"
         name="filters[priority]"
         value={@filters["priority"] || "all"}
@@ -61,7 +61,7 @@
     <%!-- Type Filter (only for combined mocks & spies view) --%>
     <%= if is_list(@test_type) do %>
       <div>
-        <.reactive_filter_select
+        <.alternera_filter_select
           label="Type"
           name="filters[type]"
           value={@filters["type"] || "all"}
@@ -154,7 +154,7 @@
           </button>
       <% end %>
     </:action>
-  </.reactive_filter_panel>
+  </.alternera_filter_panel>
 
   <%!-- View Mode Toggle & Organize By --%>
   <div class="flex flex-wrap items-center justify-between gap-y-2 mb-3">
@@ -292,7 +292,7 @@
             Loading tests...
           </div>
         <% @labels_tree == [] -> %>
-          <.reactive_empty_state
+          <.alternera_empty_state
             variant="card"
             icon="hero-tag"
             message="No labeled tests"
@@ -319,7 +319,7 @@
 
     <%!-- Tests Table --%>
     <div :if={@view_mode == :table} data-palette-section="Tests">
-      <.reactive_expandable_table
+      <.alternera_expandable_table
         id={"tests-list-#{if is_list(@test_type), do: Enum.join(@test_type, "-"), else: @test_type}"}
         rows={@streams.tests}
         row_id={fn test -> test.id end}
@@ -825,9 +825,9 @@
             </div>
           </div>
         </:expanded>
-      </.reactive_expandable_table>
+      </.alternera_expandable_table>
 
-      <.reactive_pagination
+      <.alternera_pagination
         :if={@total_count > @per_page}
         current_page={@current_page}
         total_pages={@total_pages}
@@ -843,7 +843,7 @@
 
   <%!-- Empty state (shown when total_count is 0, table view only) --%>
   <%= if @view_mode == :table and @total_count == 0 and not @list_loading do %>
-    <.reactive_empty_state
+    <.alternera_empty_state
       variant="card"
       class="mt-4"
       icon="hero-document-magnifying-glass"
@@ -862,11 +862,11 @@
           <.icon name="hero-plus" class="-ml-0.5 mr-1.5 h-5 w-5" /> New Test
         </button>
       </:action>
-    </.reactive_empty_state>
+    </.alternera_empty_state>
   <% end %>
 
   <%!-- Execution Details Modal --%>
-  <.reactive_modal
+  <.alternera_modal
     id="test-execution-details-modal"
     show={@selected_execution != nil or @failure_review_complete}
     title={
@@ -1129,10 +1129,10 @@
         <% end %>
       <% end %>
     </:actions>
-  </.reactive_modal>
+  </.alternera_modal>
 
   <%!-- Diff Modal --%>
-  <.reactive_modal
+  <.alternera_modal
     id="diff-review-modal"
     show={(@show_diff_modal && @diff_candidate != nil && @diff_test != nil) or @review_complete}
     title="Review Changes"
@@ -2250,10 +2250,10 @@
         </button>
       <% end %>
     </:actions>
-  </.reactive_modal>
+  </.alternera_modal>
 
   <%!-- Add to Scenario Modal --%>
-  <.reactive_modal
+  <.alternera_modal
     id="add-to-scenario-modal"
     show={@show_add_to_scenario_modal && @add_to_scenario_test != nil}
     title="Add to Scenario"
@@ -2367,5 +2367,5 @@
         Cancel
       </button>
     </:actions>
-  </.reactive_modal>
+  </.alternera_modal>
 </div>

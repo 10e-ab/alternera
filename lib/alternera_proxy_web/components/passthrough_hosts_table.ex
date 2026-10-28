@@ -182,7 +182,7 @@ defmodule AlterneraProxyWeb.Components.PassthroughHostsTable do
       >
         <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
           <%!-- Host Filter --%>
-          <.reactive_filter_text_input
+          <.alternera_filter_text_input
             label="Host"
             name="host_filter"
             value={Map.get(@hosts_data || %{}, :host_filter, "")}
@@ -191,7 +191,7 @@ defmodule AlterneraProxyWeb.Components.PassthroughHostsTable do
             phx-debounce="300"
           />
           <%!-- Protocol Filter --%>
-          <.reactive_filter_select
+          <.alternera_filter_select
             label="Type"
             name="protocol_filter"
             value={Map.get(@hosts_data || %{}, :protocol_filter, "")}
@@ -204,7 +204,7 @@ defmodule AlterneraProxyWeb.Components.PassthroughHostsTable do
             id="protocol-filter"
           />
           <%!-- Reason Filter --%>
-          <.reactive_filter_select
+          <.alternera_filter_select
             label="Reason"
             name="reason_filter"
             value={Map.get(@hosts_data || %{}, :reason_filter, "")}
@@ -228,7 +228,7 @@ defmodule AlterneraProxyWeb.Components.PassthroughHostsTable do
             phx-target={@target}
           />
           <%!-- Custom Date Range Inputs --%>
-          <.reactive_filter_text_input
+          <.alternera_filter_text_input
             :if={@time_range == :custom or @time_range == "custom"}
             label="From"
             name="date_from"
@@ -239,7 +239,7 @@ defmodule AlterneraProxyWeb.Components.PassthroughHostsTable do
             phx-change="change_passthrough_date_range"
             phx-target={@target}
           />
-          <.reactive_filter_text_input
+          <.alternera_filter_text_input
             :if={@time_range == :custom or @time_range == "custom"}
             label="To"
             name="date_to"
@@ -253,7 +253,7 @@ defmodule AlterneraProxyWeb.Components.PassthroughHostsTable do
         </div>
 
         <%!-- Filter Actions --%>
-        <.reactive_filter_action_bar
+        <.alternera_filter_action_bar
           pending_updates={@pending_updates}
           show_pending={@paused && @pending_updates > 0}
           show_default_buttons={false}
@@ -286,7 +286,7 @@ defmodule AlterneraProxyWeb.Components.PassthroughHostsTable do
               phx-target={@target}
             />
           </:action>
-        </.reactive_filter_action_bar>
+        </.alternera_filter_action_bar>
       </form>
     </div>
 
@@ -303,7 +303,7 @@ defmodule AlterneraProxyWeb.Components.PassthroughHostsTable do
 
     <%!-- Table with Pagination --%>
     <div :if={!@loading || @passthrough_hosts_stream != nil}>
-      <.reactive_simple_table
+      <.alternera_simple_table
         id="passthrough-hosts-table"
         rows={@passthrough_hosts_stream || []}
         empty_message="No passthrough hosts found"
@@ -373,7 +373,7 @@ defmodule AlterneraProxyWeb.Components.PassthroughHostsTable do
             target={@target}
           />
         </:col>
-      </.reactive_simple_table>
+      </.alternera_simple_table>
 
       <%!-- New hosts arrive at the top of page 1 only. --%>
       <.callout
@@ -386,7 +386,7 @@ defmodule AlterneraProxyWeb.Components.PassthroughHostsTable do
         </:title>
         <div class="flex flex-wrap items-center justify-between gap-2">
           <span>New hosts are only shown on page 1</span>
-          <.reactive_button
+          <.alternera_button
             variant="outline"
             size="sm"
             phx-click="change_hosts_page"
@@ -394,11 +394,11 @@ defmodule AlterneraProxyWeb.Components.PassthroughHostsTable do
             phx-value-page="1"
           >
             Go to Page 1
-          </.reactive_button>
+          </.alternera_button>
         </div>
       </.callout>
 
-      <.reactive_pagination
+      <.alternera_pagination
         :if={@hosts_data}
         id="passthrough-hosts-pagination"
         current_page={@hosts_data.page}

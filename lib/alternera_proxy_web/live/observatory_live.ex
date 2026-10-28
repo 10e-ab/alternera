@@ -8,7 +8,7 @@ defmodule AlterneraProxyWeb.ObservatoryLive do
 
   alias AlterneraProxyWeb.ObservatoryLive.StatusColours
 
-  import AlterneraProxyWeb.Components.ReactiveDetailsView
+  import AlterneraProxyWeb.Components.AlterneraDetailsView
   use AlterneraProxyWeb.PaletteAction
   import AlterneraProxyWeb.NotificationHelpers, only: [notify_error: 2]
   require Ash.Query
@@ -2321,7 +2321,7 @@ defmodule AlterneraProxyWeb.ObservatoryLive do
   # Ash error translation for map-backed forms
 
   # Translates a form field's first error into a plain string for the
-  # reactive_input/select components (core <.input> did this internally).
+  # alternera_input/select components (core <.input> did this internally).
   defp field_error(%Phoenix.HTML.FormField{errors: [{msg, vars} | _]}) when is_binary(msg) do
     Enum.reduce(vars, msg, fn {key, value}, acc ->
       String.replace(acc, "%{#{key}}", error_var_to_string(value))
@@ -2623,7 +2623,7 @@ defmodule AlterneraProxyWeb.ObservatoryLive do
           data-palette-section="Navigation"
           class="bg-white dark:bg-gray-800 shadow-sm rounded-lg mb-6 px-6"
         >
-          <.reactive_tabs
+          <.alternera_tabs
             id="observatory-tabs"
             active={@active_tab}
             on_change="switch_tab"
@@ -2634,7 +2634,7 @@ defmodule AlterneraProxyWeb.ObservatoryLive do
             <:tab id="conformance" label="Conformance" />
             <:tab id="download" label="Downloads" />
             <:tab :if={@admin?} id="config" label="Configuration" />
-          </.reactive_tabs>
+          </.alternera_tabs>
         </div>
 
         <%!-- Configuration tab (targets, schedules, runner status) --%>
@@ -3042,7 +3042,7 @@ defmodule AlterneraProxyWeb.ObservatoryLive do
         </.collapsible_section>
 
         <%!-- Filter Panel --%>
-        <.reactive_filter_panel
+        <.alternera_filter_panel
           :if={@active_tab != "config"}
           id="observatory-filters"
           collapsed={@filters_collapsed}
@@ -3100,7 +3100,7 @@ defmodule AlterneraProxyWeb.ObservatoryLive do
               />
             </form>
           </:collapsed_extra>
-          <.reactive_filter_select
+          <.alternera_filter_select
             label="Status"
             name="filters[status]"
             value={@filters["status"]}
@@ -3114,7 +3114,7 @@ defmodule AlterneraProxyWeb.ObservatoryLive do
               {"Cancelled", "cancelled"}
             ]}
           />
-          <.reactive_filter_select
+          <.alternera_filter_select
             label="Target"
             name="filters[target]"
             value={@filters["target"]}
@@ -3123,14 +3123,14 @@ defmodule AlterneraProxyWeb.ObservatoryLive do
           <%!-- Paste an `x-load-test-run-id` header value (or the first block
                of one) to land on the run that produced the request. Debounced
                so typing a uuid is one patch, not thirty-six. --%>
-          <.reactive_filter_text_input
+          <.alternera_filter_text_input
             label="Run ID"
             name="filters[run_id]"
             value={@filters["run_id"]}
             placeholder="Paste a run id"
             phx-debounce="300"
           />
-          <.reactive_filter_select
+          <.alternera_filter_select
             :if={@active_tab == "load"}
             label="Size"
             name="filters[payload]"
@@ -3140,7 +3140,7 @@ defmodule AlterneraProxyWeb.ObservatoryLive do
                 Enum.map(@valid_payloads, &{String.capitalize(&1), &1})
             }
           />
-          <.reactive_filter_select
+          <.alternera_filter_select
             :if={@active_tab == "load"}
             label="Protocol"
             name="filters[protocol]"
@@ -3150,28 +3150,28 @@ defmodule AlterneraProxyWeb.ObservatoryLive do
                 Enum.map(@load_test_protocols, fn p -> {p, p} end)
             }
           />
-          <.reactive_filter_select
+          <.alternera_filter_select
             :if={@active_tab == "load"}
             label="Door"
             name="filters[door]"
             value={@filters["door"]}
             options={[{"Any Door", ""}] ++ Enum.map(@pipeline_doors, &{&1, &1})}
           />
-          <.reactive_filter_select
+          <.alternera_filter_select
             :if={@active_tab == "load"}
             label="Pipeline"
             name="filters[profile]"
             value={@filters["profile"]}
             options={[{"Any Pipeline", ""}] ++ Enum.map(@pipeline_profiles, &{&1, &1})}
           />
-          <.reactive_filter_select
+          <.alternera_filter_select
             :if={@active_tab == "load"}
             label="Mode"
             name="filters[mode]"
             value={@filters["mode"]}
             options={[{"Any Mode", ""}] ++ Enum.map(@pipeline_modes, &{&1, &1})}
           />
-          <.reactive_filter_select
+          <.alternera_filter_select
             :if={@active_tab == "conformance"}
             label="Suite"
             name="filters[suite]"
@@ -3188,7 +3188,7 @@ defmodule AlterneraProxyWeb.ObservatoryLive do
             timezone={@timezone}
             phx-change="change_time_range"
           />
-          <.reactive_filter_text_input
+          <.alternera_filter_text_input
             :if={@time_range == "custom"}
             label="From Date"
             name="date_from"
@@ -3197,7 +3197,7 @@ defmodule AlterneraProxyWeb.ObservatoryLive do
             phx-change="change_date_range"
             error={Map.get(@filter_errors, :date_from)}
           />
-          <.reactive_filter_text_input
+          <.alternera_filter_text_input
             :if={@time_range == "custom"}
             label="To Date"
             name="date_to"
@@ -3855,11 +3855,11 @@ defmodule AlterneraProxyWeb.ObservatoryLive do
               </.popover_panel>
             </div>
           </:action>
-        </.reactive_filter_panel>
+        </.alternera_filter_panel>
 
         <%!-- History Table --%>
         <div :if={@active_tab != "config"} data-palette-section="Test Runs">
-          <.reactive_expandable_table
+          <.alternera_expandable_table
             id="observatory-runs"
             rows={@streams.runs}
             row_id={fn run -> run.id end}
@@ -4159,11 +4159,11 @@ defmodule AlterneraProxyWeb.ObservatoryLive do
                 search_range={search_range(assigns)}
               />
             </:expanded>
-          </.reactive_expandable_table>
+          </.alternera_expandable_table>
         </div>
 
         <%!-- Pagination --%>
-        <.reactive_pagination
+        <.alternera_pagination
           :if={@active_tab != "config" and @total_count > @per_page}
           current_page={@current_page}
           total_pages={@total_pages}
@@ -4771,7 +4771,7 @@ defmodule AlterneraProxyWeb.ObservatoryLive do
           <h3 class="text-xs font-semibold text-gray-500 dark:text-gray-300 uppercase mb-2">
             Pool Lifecycle
           </h3>
-          <.reactive_detail_list layout="rows" size="xs">
+          <.alternera_detail_list layout="rows" size="xs">
             <.telemetry_stat label="Connections created" value={@pool["http2_connections_created"]} />
             <.telemetry_stat
               label="Connections exhausted"
@@ -4782,14 +4782,14 @@ defmodule AlterneraProxyWeb.ObservatoryLive do
             <.telemetry_stat label="GoAway received" value={@pool["http2_goaway_count"]} />
             <.telemetry_stat label="Idle timeouts" value={@pool["idle_timeout_count"]} />
             <.telemetry_stat label="Connections closed" value={@pool["connection_closed_count"]} />
-          </.reactive_detail_list>
+          </.alternera_detail_list>
         </div>
 
         <div class="bg-gray-50 dark:bg-gray-900/50 rounded-lg p-3 border border-gray-200 dark:border-gray-700">
           <h3 class="text-xs font-semibold text-gray-500 dark:text-gray-300 uppercase mb-2">
             HTTP/2 Flow Control
           </h3>
-          <.reactive_detail_list layout="rows" size="xs">
+          <.alternera_detail_list layout="rows" size="xs">
             <.telemetry_stat
               label="Fallback found"
               value={@pool["http2_pool_fallback_found"]}
@@ -4818,15 +4818,15 @@ defmodule AlterneraProxyWeb.ObservatoryLive do
               label="Immediate retry success"
               value={@pool["http2_immediate_retry_success"]}
             />
-          </.reactive_detail_list>
+          </.alternera_detail_list>
           <%= if @pool["http2_fallback_reasons"] && @pool["http2_fallback_reasons"] != %{} do %>
             <div class="mt-2 pt-2 border-t border-gray-200 dark:border-gray-700">
               <span class="text-xs text-gray-500 dark:text-gray-300">Fallback reasons:</span>
-              <.reactive_detail_list layout="rows" size="xs" class="mt-1">
+              <.alternera_detail_list layout="rows" size="xs" class="mt-1">
                 <%= for {reason, count} <- @pool["http2_fallback_reasons"] do %>
                   <.telemetry_stat label={reason} value={count} />
                 <% end %>
-              </.reactive_detail_list>
+              </.alternera_detail_list>
             </div>
           <% end %>
         </div>
@@ -4844,7 +4844,7 @@ defmodule AlterneraProxyWeb.ObservatoryLive do
               HTTP/1.1 Overhead
             </h3>
             <%= if h1_timing do %>
-              <.reactive_detail_list layout="rows" size="xs">
+              <.alternera_detail_list layout="rows" size="xs">
                 <.telemetry_stat label="Requests" value={h1_timing["count"]} />
                 <.detail_row label="Total Avg" class="font-mono text-gray-700 dark:text-gray-300">
                   {format_us_value(h1_timing["avg"])}
@@ -4869,7 +4869,7 @@ defmodule AlterneraProxyWeb.ObservatoryLive do
                     {format_us_value(safe_subtract(h1_timing["p95"], h1_outbound["p95"]))}
                   </.detail_row>
                 <% end %>
-              </.reactive_detail_list>
+              </.alternera_detail_list>
             <% else %>
               <p class="text-xs text-gray-500 dark:text-gray-300">No HTTP/1.1 data</p>
             <% end %>
@@ -4880,7 +4880,7 @@ defmodule AlterneraProxyWeb.ObservatoryLive do
               HTTP/2 Overhead
             </h3>
             <%= if h2_timing do %>
-              <.reactive_detail_list layout="rows" size="xs">
+              <.alternera_detail_list layout="rows" size="xs">
                 <.telemetry_stat label="Requests" value={h2_timing["count"]} />
                 <.detail_row label="Total Avg" class="font-mono text-gray-700 dark:text-gray-300">
                   {format_us_value(h2_timing["avg"])}
@@ -4905,7 +4905,7 @@ defmodule AlterneraProxyWeb.ObservatoryLive do
                     {format_us_value(safe_subtract(h2_timing["p95"], h2_outbound["p95"]))}
                   </.detail_row>
                 <% end %>
-              </.reactive_detail_list>
+              </.alternera_detail_list>
             <% else %>
               <p class="text-xs text-gray-500 dark:text-gray-300">No HTTP/2 data</p>
             <% end %>
@@ -5024,7 +5024,7 @@ defmodule AlterneraProxyWeb.ObservatoryLive do
               </tbody>
             </table>
           </div>
-          <.reactive_detail_list layout="rows" size="xs" class="mt-2">
+          <.alternera_detail_list layout="rows" size="xs" class="mt-2">
             <%= for {label, value} <- db_counters do %>
               <.telemetry_stat label={label} value={value} warn_above={0} />
             <% end %>
@@ -5035,7 +5035,7 @@ defmodule AlterneraProxyWeb.ObservatoryLive do
             >
               {pool_queue}
             </.detail_row>
-          </.reactive_detail_list>
+          </.alternera_detail_list>
         </div>
       <% end %>
     </div>
@@ -5165,7 +5165,7 @@ defmodule AlterneraProxyWeb.ObservatoryLive do
           <span class="text-gray-700 dark:text-gray-300">Runner available</span>
         </div>
         <%= if @runner_manifest do %>
-          <.reactive_detail_list layout="grid" cols={4} size="xs" class="mt-3">
+          <.alternera_detail_list layout="grid" cols={4} size="xs" class="mt-3">
             <:item label="Git SHA" class="text-sm font-mono text-gray-700 dark:text-gray-300">
               {String.slice(@runner_manifest["git_sha"] || "—", 0, 7)}
             </:item>
@@ -5178,7 +5178,7 @@ defmodule AlterneraProxyWeb.ObservatoryLive do
             <:item label="Mix Env" class="text-sm font-mono text-gray-700 dark:text-gray-300">
               {@runner_manifest["mix_env"] || "—"}
             </:item>
-          </.reactive_detail_list>
+          </.alternera_detail_list>
         <% else %>
           <p class="mt-1 text-xs text-gray-500 dark:text-gray-300">
             Dev checkout — running tests from the source tree (no bundled runner manifest).
@@ -5649,7 +5649,7 @@ defmodule AlterneraProxyWeb.ObservatoryLive do
 
   defp target_modal(assigns) do
     ~H"""
-    <.reactive_modal
+    <.alternera_modal
       id="target-modal"
       title={if(@editing, do: "Edit Target", else: "New Target")}
       on_cancel="close_target_modal"
@@ -5657,7 +5657,7 @@ defmodule AlterneraProxyWeb.ObservatoryLive do
     >
       <:body>
         <.form for={@form} id="target-form" phx-submit="save_target" class="space-y-4">
-          <.reactive_input
+          <.alternera_input
             label="Name"
             type="text"
             id={@form[:name].id}
@@ -5667,7 +5667,7 @@ defmodule AlterneraProxyWeb.ObservatoryLive do
             required
           />
           <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <.reactive_input
+            <.alternera_input
               label="Proxy Host"
               type="text"
               id={@form[:proxy_host].id}
@@ -5676,7 +5676,7 @@ defmodule AlterneraProxyWeb.ObservatoryLive do
               error={field_error(@form[:proxy_host])}
               required
             />
-            <.reactive_input
+            <.alternera_input
               label="Proxy Port"
               type="number"
               id={@form[:proxy_port].id}
@@ -5687,7 +5687,7 @@ defmodule AlterneraProxyWeb.ObservatoryLive do
               max="65535"
               required
             />
-            <.reactive_select
+            <.alternera_select
               label="Phoenix Scheme"
               id={@form[:phoenix_scheme].id}
               name={@form[:phoenix_scheme].name}
@@ -5695,7 +5695,7 @@ defmodule AlterneraProxyWeb.ObservatoryLive do
               options={[{"http", "http"}, {"https", "https"}]}
               error={field_error(@form[:phoenix_scheme])}
             />
-            <.reactive_input
+            <.alternera_input
               label="Phoenix Host"
               type="text"
               id={@form[:phoenix_host].id}
@@ -5704,7 +5704,7 @@ defmodule AlterneraProxyWeb.ObservatoryLive do
               error={field_error(@form[:phoenix_host])}
               required
             />
-            <.reactive_input
+            <.alternera_input
               label="Phoenix Port"
               type="number"
               id={@form[:phoenix_port].id}
@@ -5715,7 +5715,7 @@ defmodule AlterneraProxyWeb.ObservatoryLive do
               max="65535"
               required
             />
-            <.reactive_input
+            <.alternera_input
               label="Telemetry Node"
               type="text"
               id={@form[:telemetry_node].id}
@@ -5724,7 +5724,7 @@ defmodule AlterneraProxyWeb.ObservatoryLive do
               error={field_error(@form[:telemetry_node])}
               placeholder="alternera_proxy@127.0.0.1"
             />
-            <.reactive_select
+            <.alternera_select
               label="Test Auth Mode"
               id={@form[:test_auth_mode].id}
               name={@form[:test_auth_mode].name}
@@ -5737,7 +5737,7 @@ defmodule AlterneraProxyWeb.ObservatoryLive do
               ]}
               error={field_error(@form[:test_auth_mode])}
             />
-            <.reactive_input
+            <.alternera_input
               label="System Tenant ID"
               type="text"
               id={@form[:system_tenant_id].id}
@@ -5746,7 +5746,7 @@ defmodule AlterneraProxyWeb.ObservatoryLive do
               error={field_error(@form[:system_tenant_id])}
               placeholder="Tenant UUID on the target instance"
             />
-            <.reactive_input
+            <.alternera_input
               label="System Tenant 2 ID"
               type="text"
               id={@form[:system_tenant_2_id].id}
@@ -5755,7 +5755,7 @@ defmodule AlterneraProxyWeb.ObservatoryLive do
               error={field_error(@form[:system_tenant_2_id])}
               placeholder="Second tenant UUID — needed for isolation tests"
             />
-            <.reactive_input
+            <.alternera_input
               label="Load Tenant ID"
               type="text"
               id={@form[:load_tenant_id].id}
@@ -5764,7 +5764,7 @@ defmodule AlterneraProxyWeb.ObservatoryLive do
               error={field_error(@form[:load_tenant_id])}
               placeholder="Tenant UUID on the target instance"
             />
-            <.reactive_input
+            <.alternera_input
               label="System API Key"
               type="password"
               id={@form[:system_api_key].id}
@@ -5774,7 +5774,7 @@ defmodule AlterneraProxyWeb.ObservatoryLive do
               autocomplete="new-password"
               placeholder={if(@editing, do: "unchanged", else: nil)}
             />
-            <.reactive_input
+            <.alternera_input
               label="System API Key 2"
               type="password"
               id={@form[:system_api_key_2].id}
@@ -5784,7 +5784,7 @@ defmodule AlterneraProxyWeb.ObservatoryLive do
               autocomplete="new-password"
               placeholder={if(@editing, do: "unchanged", else: "Key scoped to System Tenant 2")}
             />
-            <.reactive_input
+            <.alternera_input
               label="Load API Key"
               type="password"
               id={@form[:load_api_key].id}
@@ -5800,7 +5800,7 @@ defmodule AlterneraProxyWeb.ObservatoryLive do
           </p>
           <div>
             <input type="hidden" name={@form[:enabled].name} value="false" />
-            <.reactive_checkbox
+            <.alternera_checkbox
               label="Enabled"
               id={@form[:enabled].id}
               name={@form[:enabled].name}
@@ -5826,7 +5826,7 @@ defmodule AlterneraProxyWeb.ObservatoryLive do
           Cancel
         </button>
       </:actions>
-    </.reactive_modal>
+    </.alternera_modal>
     """
   end
 
@@ -5845,7 +5845,7 @@ defmodule AlterneraProxyWeb.ObservatoryLive do
 
   defp schedule_modal(assigns) do
     ~H"""
-    <.reactive_modal
+    <.alternera_modal
       id="schedule-modal"
       title={if(@editing, do: "Edit Schedule", else: "New Schedule")}
       on_cancel="close_schedule_modal"
@@ -5859,7 +5859,7 @@ defmodule AlterneraProxyWeb.ObservatoryLive do
           phx-submit="save_schedule"
           class="space-y-4"
         >
-          <.reactive_input
+          <.alternera_input
             label="Name"
             type="text"
             id={@form[:name].id}
@@ -5868,7 +5868,7 @@ defmodule AlterneraProxyWeb.ObservatoryLive do
             error={field_error(@form[:name])}
             required
           />
-          <.reactive_input
+          <.alternera_input
             label="Cron Expression"
             type="text"
             id={@form[:cron_schedule].id}
@@ -5880,7 +5880,7 @@ defmodule AlterneraProxyWeb.ObservatoryLive do
             required
           />
           <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <.reactive_select
+            <.alternera_select
               label="Test Type"
               id={@form[:test_type].id}
               name={@form[:test_type].name}
@@ -5893,7 +5893,7 @@ defmodule AlterneraProxyWeb.ObservatoryLive do
               ]}
               error={field_error(@form[:test_type])}
             />
-            <.reactive_select
+            <.alternera_select
               label="Target"
               id={@form[:target_id].id}
               name={@form[:target_id].name}
@@ -5938,7 +5938,7 @@ defmodule AlterneraProxyWeb.ObservatoryLive do
           <% end %>
           <%= if @form[:test_type].value == "download" do %>
             <div>
-              <.reactive_select
+              <.alternera_select
                 label="Protocol"
                 id={@form[:protocol].id}
                 name={@form[:protocol].name}
@@ -5959,7 +5959,7 @@ defmodule AlterneraProxyWeb.ObservatoryLive do
           <%= if @form[:test_type].value == "load" do %>
             <% preset = Map.get(@presets, @form[:preset].value || "") %>
             <div>
-              <.reactive_select
+              <.alternera_select
                 label="Preset"
                 id={@form[:preset].id}
                 name={@form[:preset].name}
@@ -6033,7 +6033,7 @@ defmodule AlterneraProxyWeb.ObservatoryLive do
               </div>
             </div>
             <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <.reactive_select
+              <.alternera_select
                 label="Warmup Rounds"
                 id={@form[:warmup].id}
                 name={@form[:warmup].name}
@@ -6041,7 +6041,7 @@ defmodule AlterneraProxyWeb.ObservatoryLive do
                 options={@warmup_options}
                 error={field_error(@form[:warmup])}
               />
-              <.reactive_input
+              <.alternera_input
                 label="Multiplier"
                 type="number"
                 id={@form[:multiplier].id}
@@ -6090,7 +6090,7 @@ defmodule AlterneraProxyWeb.ObservatoryLive do
           <% end %>
           <div>
             <input type="hidden" name={@form[:enabled].name} value="false" />
-            <.reactive_checkbox
+            <.alternera_checkbox
               label="Enabled"
               id={@form[:enabled].id}
               name={@form[:enabled].name}
@@ -6116,7 +6116,7 @@ defmodule AlterneraProxyWeb.ObservatoryLive do
           Cancel
         </button>
       </:actions>
-    </.reactive_modal>
+    </.alternera_modal>
     """
   end
 

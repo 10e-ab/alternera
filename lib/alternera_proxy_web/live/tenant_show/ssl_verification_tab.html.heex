@@ -321,7 +321,7 @@
       </div>
 
       <%!-- CA Certificates List --%>
-      <.reactive_simple_table
+      <.alternera_simple_table
         id="ca-certificates-table"
         rows={@ca_certificates}
         empty_message="No CA certificates. Upload CA certificates to verify servers with custom certificate authorities."
@@ -375,9 +375,9 @@
             </button>
           </div>
         </:col>
-      </.reactive_simple_table>
+      </.alternera_simple_table>
 
-      <.reactive_pagination
+      <.alternera_pagination
         current_page={@ca_certificates_page}
         total_pages={@ca_certificates_total_pages}
         total_count={@ca_certificates_total_count}
@@ -389,7 +389,7 @@
   </div>
 
   <%!-- CA Certificate Details Modal --%>
-  <.reactive_modal
+  <.alternera_modal
     id="ca-cert-details-modal"
     show={@selected_ca_cert != nil}
     title="CA Certificate Details"
@@ -509,10 +509,10 @@
         Close
       </button>
     </:actions>
-  </.reactive_modal>
+  </.alternera_modal>
 
   <%!-- Extracted Certificate Review Modal --%>
-  <.reactive_modal
+  <.alternera_modal
     id="extracted-cert-review-modal"
     show={@show_extracted_cert_review && @extracted_cert_info != nil}
     title="Review Extracted Certificate"
@@ -667,5 +667,5 @@
         Save Certificate
       </button>
     </:actions>
-  </.reactive_modal>
+  </.alternera_modal>
 </div>

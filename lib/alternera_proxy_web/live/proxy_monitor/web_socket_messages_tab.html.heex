@@ -3,7 +3,7 @@
     <.help_link topic={:monitor_websocket_messages} />
   </div>
   <%!-- Filter Panel --%>
-  <.reactive_filter_panel
+  <.alternera_filter_panel
     id="ws-message-filter-form"
     collapsed={@filters_collapsed}
     active_filter_count={@ws_active_filter_count}
@@ -71,7 +71,7 @@
     </:collapsed_extra>
     <%!-- URL Filter --%>
     <div>
-      <.reactive_filter_text_input
+      <.alternera_filter_text_input
         label="URL"
         name="ws_message_filters[url]"
         value={@ws_message_filters["url"] || ""}
@@ -81,7 +81,7 @@
 
     <%!-- Payload Search Filter --%>
     <div>
-      <.reactive_filter_text_input
+      <.alternera_filter_text_input
         label="Payload"
         name="ws_message_filters[payload]"
         value={@ws_message_filters["payload"] || ""}
@@ -90,7 +90,7 @@
     </div>
 
     <%!-- Size Min Filter --%>
-    <.reactive_filter_text_input
+    <.alternera_filter_text_input
       label="Min Size"
       name="ws_message_filters[size_min]"
       value={@ws_message_filters["size_min"] || ""}
@@ -99,7 +99,7 @@
     />
 
     <%!-- Size Max Filter --%>
-    <.reactive_filter_text_input
+    <.alternera_filter_text_input
       label="Max Size"
       name="ws_message_filters[size_max]"
       value={@ws_message_filters["size_max"] || ""}
@@ -108,7 +108,7 @@
     />
 
     <%!-- Session ID Filter --%>
-    <.reactive_filter_text_input
+    <.alternera_filter_text_input
       label="Session ID"
       name="ws_message_filters[session_id]"
       value={@ws_message_filters["session_id"] || ""}
@@ -118,7 +118,7 @@
 
     <%!-- Direction Filter --%>
     <div>
-      <.reactive_filter_select
+      <.alternera_filter_select
         label="Direction"
         name="ws_message_filters[direction]"
         value={@ws_message_filters["direction"] || "all"}
@@ -133,7 +133,7 @@
 
     <%!-- Message Type Filter --%>
     <div>
-      <.reactive_filter_select
+      <.alternera_filter_select
         label="Type"
         name="ws_message_filters[message_type]"
         value={@ws_message_filters["message_type"] || "all"}
@@ -159,7 +159,7 @@
       />
     </div>
 
-    <.reactive_filter_text_input
+    <.alternera_filter_text_input
       :if={@ws_message_filters["time_range"] == "custom"}
       label="From"
       name="ws_message_filters[date_from]"
@@ -167,7 +167,7 @@
       type="datetime-local"
       error={Map.get(@filter_errors, :date_from)}
     />
-    <.reactive_filter_text_input
+    <.alternera_filter_text_input
       :if={@ws_message_filters["time_range"] == "custom"}
       label="To"
       name="ws_message_filters[date_to]"
@@ -191,7 +191,7 @@
         phx-target={@myself}
       />
     </:action>
-  </.reactive_filter_panel>
+  </.alternera_filter_panel>
 
   <%!-- Scan cap indicator --%>
   <div
@@ -253,7 +253,7 @@
           </p>
         </div>
       </div>
-      <.reactive_button
+      <.alternera_button
         variant="outline"
         size="sm"
         phx-click="ws_messages_page_change"
@@ -261,11 +261,11 @@
         phx-value-page="1"
       >
         Go to Page 1
-      </.reactive_button>
+      </.alternera_button>
     </div>
 
     <%!-- Pagination Controls --%>
-    <.reactive_pagination
+    <.alternera_pagination
       current_page={@ws_messages_page}
       has_next_page={@has_next_page}
       displayed_count={@ws_messages_displayed_count}

@@ -1,7 +1,7 @@
 defmodule AlterneraProxyWeb.PipelinesLive.Index do
   use AlterneraProxyWeb, :live_view
 
-  import AlterneraProxyWeb.Components.ReactiveDetailsView
+  import AlterneraProxyWeb.Components.AlterneraDetailsView
   use AlterneraProxyWeb.PaletteAction
   import AlterneraProxyWeb.NotificationHelpers
   require Logger
@@ -58,7 +58,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
   alias AlterneraProxy.Settings
   alias AlterneraProxy.StreamTypes
   alias AlterneraProxy.Testing.PipelineTests
-  alias AlterneraProxyWeb.Components.ReactiveExpandableTree
+  alias AlterneraProxyWeb.Components.AlterneraExpandableTree
   alias AlterneraProxyWeb.ListChanges
   alias AlterneraProxyWeb.Live.Hooks.VisibilityHook
   alias AlterneraProxyWeb.Live.Shared.CompiledVersions
@@ -79,7 +79,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
   alias AlterneraProxyWeb.Workbench
   alias AlterneraProxyWeb.Workbench.PipelineEditorItem
 
-  import AlterneraProxyWeb.Components.ReactiveExpandableTree
+  import AlterneraProxyWeb.Components.AlterneraExpandableTree
   import AlterneraProxyWeb.Components.ListChangeChip, only: [list_change_chip: 1]
 
   import AlterneraProxyWeb.Components.ListView,
@@ -91,7 +91,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
       group_action_button: 1
     ]
 
-  import AlterneraProxyWeb.ReactiveEmptyState, only: [reactive_empty_state: 1]
+  import AlterneraProxyWeb.AlterneraEmptyState, only: [alternera_empty_state: 1]
 
   @doc """
   What the assistant sidebar is told is selected here (spec 057, FR-014):
@@ -1144,7 +1144,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
     {:noreply, push_view_state_to_url(socket)}
   end
 
-  # Table view: server-side row expansion (reactive_expandable_table)
+  # Table view: server-side row expansion (alternera_expandable_table)
   def handle_event("toggle_expand", %{"id" => id}, socket) do
     expanded = socket.assigns.expanded_ids
 
@@ -2862,9 +2862,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
       )
 
     ~H"""
-    <.reactive_expandable_tree
+    <.alternera_expandable_tree
       entries={
-        ReactiveExpandableTree.entries(
+        AlterneraExpandableTree.entries(
           @nodes,
           @expanded,
           @node_bulk_running,
@@ -5122,14 +5122,14 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
 
     ~H"""
     <div :if={@steps != []} class="flex flex-wrap gap-1 mt-2" data-pipeline-steps>
-      <.reactive_badge
+      <.alternera_badge
         :for={step <- @steps}
         variant="small"
         color={if step.active?, do: "blue", else: "gray"}
         title={badge_title(step)}
       >
         {step.name}{if step.note, do: " (#{step.note})"}
-      </.reactive_badge>
+      </.alternera_badge>
     </div>
     """
   end
@@ -5259,7 +5259,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
   # the licensing note while `scheduled_pipeline_tests` is off.
   def node_schedule_modal(assigns) do
     ~H"""
-    <.reactive_modal
+    <.alternera_modal
       id="node-schedule-modal"
       show={@node != nil}
       title="Schedule tests"
@@ -5301,7 +5301,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
           <TestSchedule.licence_note :if={!TestSchedule.licensed?()} id="node-schedule-licence" />
         </div>
       </:body>
-    </.reactive_modal>
+    </.alternera_modal>
     """
   end
 
@@ -5310,7 +5310,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
 
   def compile_options_modal(assigns) do
     ~H"""
-    <.reactive_modal
+    <.alternera_modal
       id="compile-options-modal"
       show={@show_compile_modal}
       title="Compilation Options"
@@ -5419,7 +5419,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
           Compile Pipelines
         </button>
       </:actions>
-    </.reactive_modal>
+    </.alternera_modal>
     """
   end
 
@@ -5512,7 +5512,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
     end
   end
 
-  # The editor's place in the browser tab's modal stack (`reactive_modal`
+  # The editor's place in the browser tab's modal stack (`alternera_modal`
   # `stack_key`): one entry per pipeline; a new one, not saved yet, is the
   # one new pipeline of the tab.
   defp editor_stack_key(%{id: id}) when is_binary(id), do: "pipeline:" <> id

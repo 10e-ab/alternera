@@ -26,8 +26,8 @@ defmodule AlterneraProxyWeb.Admin.SystemTab do
 
   ## Form state
 
-  The inputs are the project's `reactive_input` / `reactive_select` /
-  `reactive_checkbox`, like the sibling tabs, with field errors passed through
+  The inputs are the project's `alternera_input` / `alternera_select` /
+  `alternera_checkbox`, like the sibling tabs, with field errors passed through
   their `error` attribute from `@errors`.
 
   The form is a plain params map, not a changeset: `SystemSettings` is a
@@ -98,7 +98,7 @@ defmodule AlterneraProxyWeb.Admin.SystemTab do
   alias AlterneraProxy.SystemSettings
   alias AlterneraProxyWeb.UserDocs.Help
 
-  # {value, label}, the shape reactive_select takes
+  # {value, label}, the shape alternera_select takes
   @tls_options [{"always", "Always"}, {"if_available", "If available"}, {"never", "Never"}]
 
   @auth_options [

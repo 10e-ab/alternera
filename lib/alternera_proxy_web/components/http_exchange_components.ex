@@ -44,9 +44,9 @@ defmodule AlterneraProxyWeb.Components.HttpExchangeComponents do
   import AlterneraProxyWeb.Components.CopyButton, only: [copy_button: 1]
   import AlterneraProxyWeb.Components.ActionsMenu, only: [actions_menu: 1]
   # Import details view components
-  import AlterneraProxyWeb.Components.ReactiveDetailsView
+  import AlterneraProxyWeb.Components.AlterneraDetailsView
   # Import expandable table component
-  import AlterneraProxyWeb.Components.ReactiveExpandableTable
+  import AlterneraProxyWeb.Components.AlterneraExpandableTable
   import AlterneraProxyWeb.Components.RewrittenBodyComponents, only: [exchange_body_versions: 1]
 
   # Collapsible field groups in expanded exchange details, as rendered by the
@@ -466,11 +466,11 @@ defmodule AlterneraProxyWeb.Components.HttpExchangeComponents do
 
   attr :table_layout, :string,
     default: nil,
-    doc: "`reactive_expandable_table/1`'s `layout`: the Search page's table layout, as JSON"
+    doc: "`alternera_expandable_table/1`'s `layout`: the Search page's table layout, as JSON"
 
   attr :column_widths_event, :string,
     default: nil,
-    doc: "`reactive_expandable_table/1`'s `widths_event`"
+    doc: "`alternera_expandable_table/1`'s `widths_event`"
 
   attr :extra_columns, :list,
     default: [],
@@ -479,7 +479,7 @@ defmodule AlterneraProxyWeb.Components.HttpExchangeComponents do
 
   def http_exchange_table(assigns) do
     ~H"""
-    <.reactive_expandable_table
+    <.alternera_expandable_table
       id={@id}
       rows={@stream}
       row_id={&get_row_id_for_expand/1}
@@ -691,7 +691,7 @@ defmodule AlterneraProxyWeb.Components.HttpExchangeComponents do
           group_toggle_target={@group_toggle_target}
         />
       </:expanded>
-    </.reactive_expandable_table>
+    </.alternera_expandable_table>
     """
   end
 

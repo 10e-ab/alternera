@@ -1,5 +1,5 @@
 // Names the server-mode collapsible section toggles (see details_section /
-// details_subsection in reactive_details_view.ex) "Collapse X" / "Expand X" on
+// details_subsection in alternera_details_view.ex) "Collapse X" / "Expand X" on
 // aria-label (command palette) and title (tooltip).
 //
 // The collapsed set cannot be rendered into the buttons: they sit inside

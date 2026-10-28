@@ -15,8 +15,8 @@ defmodule AlterneraProxyWeb.ListHelpers do
     * `settle_filters/2` waits out the server-side filter debounce.
 
   Rows are addressed through the `data-row-id` attribute that both table
-  components stamp on every row — `AlterneraProxyWeb.ReactiveExpandableTable`
-  and `reactive_simple_table` — so any list in the app reads the same way and
+  components stamp on every row — `AlterneraProxyWeb.AlterneraExpandableTable`
+  and `alternera_simple_table` — so any list in the app reads the same way and
   no production markup exists purely for the tests.
   """
 
@@ -27,7 +27,7 @@ defmodule AlterneraProxyWeb.ListHelpers do
   Returns the `data-row-id` values rendered inside `container`, in DOM order.
 
   `container` is a CSS selector for the element wrapping the rows — the id
-  given to `reactive_expandable_table`, e.g. `"#http-exchanges-stream"`.
+  given to `alternera_expandable_table`, e.g. `"#http-exchanges-stream"`.
 
   Prefer this over `assert html =~ "some-substring"`. A substring match
   cannot tell a visible row from one mentioned in an expanded panel, a

@@ -2,14 +2,14 @@ defmodule AlterneraProxyWeb.ProxyMonitor.FilterLabelAssociationTest do
   @moduledoc """
   Every filter control must be reachable from its own label.
 
-  `reactive_filter_text_input` rendered a `<label>` beside an `<input>` with
+  `alternera_filter_text_input` rendered a `<label>` beside an `<input>` with
   no `for` and no `id` linking them. The label sits above the field rather
   than wrapping it, so nothing tied the two together: a screen reader
   announced the field as "edit text" with no name, and a test could not
   address the field by the label the user sees — which is why the filter
   tests on these pages assert on `value=` attributes instead of on rows.
 
-  `reactive_filter_select` already wired `for`/`id`; this pins the same
+  `alternera_filter_select` already wired `for`/`id`; this pins the same
   contract for the text inputs and for the checkbox group, whose heading
   names a *set* of controls and so carries `aria-labelledby` rather than a
   `for`.

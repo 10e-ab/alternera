@@ -5,7 +5,7 @@
     </h2>
   </div>
 
-  <.reactive_simple_table
+  <.alternera_simple_table
     id="api-keys-table"
     rows={@api_keys}
     empty_message="No API keys configured for this tenant."
@@ -46,12 +46,12 @@
       <%= if api_key.tenant do %>
         <span class="text-sm text-gray-900 dark:text-gray-100">{api_key.tenant.name}</span>
       <% else %>
-        <.reactive_badge color="red" variant="small">Super Admin</.reactive_badge>
+        <.alternera_badge color="red" variant="small">Super Admin</.alternera_badge>
       <% end %>
     </:col>
     <:col label="Expires" class="w-44 hidden md:block" type="datetime" field={:expires_at}></:col>
     <:col :let={api_key} label="Role" class="w-36 hidden md:block">
-      <.reactive_badge
+      <.alternera_badge
         color={
           case api_key.role do
             :super_admin -> "red"
@@ -63,7 +63,7 @@
         variant="small"
       >
         {Layouts.format_role(api_key.role)}
-      </.reactive_badge>
+      </.alternera_badge>
       <.view_unmasked_mark
         :if={@masking_access}
         id={"api-key-view-unmasked-#{api_key.id}"}
@@ -83,11 +83,11 @@
     <:col :let={api_key} label="Status" class="w-24">
       <%= cond do %>
         <% api_key.disabled -> %>
-          <.reactive_badge color="yellow" variant="small">Disabled</.reactive_badge>
+          <.alternera_badge color="yellow" variant="small">Disabled</.alternera_badge>
         <% DateTime.compare(api_key.expires_at, DateTime.utc_now()) != :gt -> %>
-          <.reactive_badge color="red" variant="small">Expired</.reactive_badge>
+          <.alternera_badge color="red" variant="small">Expired</.alternera_badge>
         <% true -> %>
-          <.reactive_badge color="green" variant="small">Valid</.reactive_badge>
+          <.alternera_badge color="green" variant="small">Valid</.alternera_badge>
       <% end %>
     </:col>
     <:col :let={api_key} label="Actions" class="w-32">
@@ -159,9 +159,9 @@
         <% end %>
       </div>
     </:col>
-  </.reactive_simple_table>
+  </.alternera_simple_table>
 
-  <.reactive_pagination
+  <.alternera_pagination
     current_page={@api_keys_page}
     total_pages={@api_keys_total_pages}
     total_count={@api_keys_total_count}
@@ -202,7 +202,7 @@
   <% end %>
 
   <%!-- Edit API Key Modal --%>
-  <.reactive_modal
+  <.alternera_modal
     id="edit-api-key-modal"
     show={not is_nil(@edit_role_api_key_id)}
     title="Edit API Key"
@@ -281,12 +281,12 @@
         Cancel
       </button>
     </:actions>
-  </.reactive_modal>
+  </.alternera_modal>
 
   <%!-- Regenerate API Key Modal --%>
   <%= if @regenerate_api_key_id do %>
     <% regen_key = Enum.find(@all_api_keys, &(&1.id == @regenerate_api_key_id)) %>
-    <.reactive_modal
+    <.alternera_modal
       id="regenerate-admin-api-key-modal"
       show={true}
       title="Regenerate API Key"
@@ -343,6 +343,6 @@
           Cancel
         </button>
       </:actions>
-    </.reactive_modal>
+    </.alternera_modal>
   <% end %>
 </div>

@@ -342,40 +342,40 @@ defmodule AlterneraProxyWeb.Search.Targets.WebSocketMessages do
   @impl true
   def simple_fields(assigns) do
     ~H"""
-    <.reactive_filter_text_input
+    <.alternera_filter_text_input
       label="URL"
       name="filters[url]"
       value={@filters["url"] || ""}
       placeholder="wss://echo|chat"
     />
-    <.reactive_filter_text_input
+    <.alternera_filter_text_input
       label="Payload"
       name="filters[payload]"
       value={@filters["payload"] || ""}
       placeholder="error|success"
     />
-    <.reactive_filter_text_input
+    <.alternera_filter_text_input
       label="Size"
       name="filters[payload_size]"
       value={@filters["payload_size"] || ""}
       placeholder=">100&<1MB"
       error={Map.get(@filter_errors, :payload_size)}
     />
-    <.reactive_filter_text_input
+    <.alternera_filter_text_input
       label="Session ID"
       name="filters[session_id]"
       value={@filters["session_id"] || ""}
       placeholder="UUID..."
       error={Map.get(@filter_errors, :session_id)}
     />
-    <.reactive_filter_text_input
+    <.alternera_filter_text_input
       label="Message ID"
       name="filters[id]"
       value={@filters["id"] || ""}
       placeholder="UUID..."
       error={Map.get(@filter_errors, :id)}
     />
-    <.reactive_filter_select
+    <.alternera_filter_select
       label="Direction"
       name="filters[direction]"
       value={@filters["direction"] || ""}
@@ -386,7 +386,7 @@ defmodule AlterneraProxyWeb.Search.Targets.WebSocketMessages do
       ]}
       id="ws-direction-filter"
     />
-    <.reactive_filter_select
+    <.alternera_filter_select
       label="Type"
       name="filters[message_type]"
       value={@filters["message_type"] || ""}

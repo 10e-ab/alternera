@@ -60,7 +60,7 @@
           </h2>
         </div>
         <%= if @editing_section != "basic" do %>
-          <.reactive_action_link
+          <.alternera_action_link
             variant="edit"
             phx-click="edit_section"
             phx-target={@myself}
@@ -69,12 +69,12 @@
             aria-label="Edit Basic Information"
           >
             Edit
-          </.reactive_action_link>
+          </.alternera_action_link>
         <% end %>
       </div>
 
       <%= if @editing_section == "basic" do %>
-        <.reactive_inline_form
+        <.alternera_inline_form
           id="edit-basic-form"
           for={%{}}
           phx-submit="save_section"
@@ -121,9 +121,9 @@
               Save
             </button>
           </:actions>
-        </.reactive_inline_form>
+        </.alternera_inline_form>
       <% else %>
-        <.reactive_detail_list>
+        <.alternera_detail_list>
           <:item label="Tenant Name">
             {@tenant.name}
           </:item>
@@ -132,7 +132,7 @@
               {@tenant.id}
             </code>
           </:item>
-        </.reactive_detail_list>
+        </.alternera_detail_list>
       <% end %>
     </div>
   </div>
@@ -154,7 +154,7 @@
           </p>
         </div>
         <%= if @editing_section != "masking" do %>
-          <.reactive_action_link
+          <.alternera_action_link
             variant="edit"
             phx-click="edit_section"
             phx-target={@myself}
@@ -163,12 +163,12 @@
             aria-label="Edit Data Masking Settings"
           >
             Edit
-          </.reactive_action_link>
+          </.alternera_action_link>
         <% end %>
       </div>
 
       <%= if @editing_section == "masking" do %>
-        <.reactive_inline_form
+        <.alternera_inline_form
           id="edit-masking-form"
           for={%{}}
           phx-submit="save_section"
@@ -334,9 +334,9 @@
               </div>
             </div>
           </div>
-        </.reactive_inline_form>
+        </.alternera_inline_form>
       <% else %>
-        <.reactive_detail_list>
+        <.alternera_detail_list>
           <:item label="Masked Headers">
             <%= if @tenant.mask_headers && @tenant.mask_headers != [] do %>
               {Enum.join(@tenant.mask_headers, ", ")}
@@ -398,7 +398,7 @@
               </span>
             <% end %>
           </:item>
-        </.reactive_detail_list>
+        </.alternera_detail_list>
       <% end %>
     </div>
   </div>
@@ -432,7 +432,7 @@
           </p>
         </div>
         <%= if @editing_section != "redaction" do %>
-          <.reactive_action_link
+          <.alternera_action_link
             variant="edit"
             phx-click="edit_section"
             phx-target={@myself}
@@ -441,12 +441,12 @@
             aria-label="Edit Data Redaction Settings"
           >
             Edit
-          </.reactive_action_link>
+          </.alternera_action_link>
         <% end %>
       </div>
 
       <%= if @editing_section == "redaction" do %>
-        <.reactive_inline_form
+        <.alternera_inline_form
           id="edit-redaction-form"
           for={%{}}
           phx-submit="save_section"
@@ -624,9 +624,9 @@
               </div>
             </div>
           </div>
-        </.reactive_inline_form>
+        </.alternera_inline_form>
       <% else %>
-        <.reactive_detail_list>
+        <.alternera_detail_list>
           <:item label="Redaction Enabled">
             {if @tenant.redaction_enabled, do: "Yes", else: "No"}
           </:item>
@@ -663,7 +663,7 @@
               </span>
             <% end %>
           </:item>
-        </.reactive_detail_list>
+        </.alternera_detail_list>
       <% end %>
     </div>
   </div>
@@ -686,7 +686,7 @@
           </p>
         </div>
         <%= if @editing_section != "proxy" do %>
-          <.reactive_action_link
+          <.alternera_action_link
             variant="edit"
             phx-click="edit_section"
             phx-target={@myself}
@@ -695,12 +695,12 @@
             aria-label="Edit Proxy Settings"
           >
             Edit
-          </.reactive_action_link>
+          </.alternera_action_link>
         <% end %>
       </div>
 
       <%= if @editing_section == "proxy" do %>
-        <.reactive_inline_form
+        <.alternera_inline_form
           id="edit-proxy-form"
           for={%{}}
           phx-submit="save_section"
@@ -1556,15 +1556,15 @@
               </button>
             </div>
           </div>
-        </.reactive_inline_form>
+        </.alternera_inline_form>
       <% else %>
-        <.reactive_detail_list>
+        <.alternera_detail_list>
           <:item label="Allowed Inbound Protocols">
             <div class="flex flex-wrap gap-1">
               <%= for proto <- @tenant.allowed_inbound_protocols || [] do %>
-                <.reactive_badge color="blue" variant="small">
+                <.alternera_badge color="blue" variant="small">
                   {to_string(proto)}
-                </.reactive_badge>
+                </.alternera_badge>
               <% end %>
               <%= if (@tenant.allowed_inbound_protocols || []) == [] do %>
                 <span class="text-gray-600 dark:text-gray-300 italic text-sm">None</span>
@@ -1574,9 +1574,9 @@
           <:item label="Allowed Outbound Protocols">
             <div class="flex flex-wrap gap-1">
               <%= for proto <- @tenant.allowed_outbound_protocols || [] do %>
-                <.reactive_badge color="purple" variant="small">
+                <.alternera_badge color="purple" variant="small">
                   {to_string(proto)}
-                </.reactive_badge>
+                </.alternera_badge>
               <% end %>
               <%= if (@tenant.allowed_outbound_protocols || []) == [] do %>
                 <span class="text-gray-600 dark:text-gray-300 italic text-sm">None</span>
@@ -1592,24 +1592,24 @@
           >
             <%= case @tenant.protocol_bridging || :any do %>
               <% :any -> %>
-                <.reactive_badge color="green" variant="small">
+                <.alternera_badge color="green" variant="small">
                   Allow all bridging
-                </.reactive_badge>
+                </.alternera_badge>
               <% :same_only -> %>
-                <.reactive_badge color="yellow" variant="small">
+                <.alternera_badge color="yellow" variant="small">
                   Same version only
-                </.reactive_badge>
+                </.alternera_badge>
               <% :upgrade_only -> %>
-                <.reactive_badge color="blue" variant="small">Upgrades only</.reactive_badge>
+                <.alternera_badge color="blue" variant="small">Upgrades only</.alternera_badge>
               <% :explicit -> %>
-                <.reactive_badge color="purple" variant="small">Explicit list</.reactive_badge>
+                <.alternera_badge color="purple" variant="small">Explicit list</.alternera_badge>
             <% end %>
             <%= if @tenant.protocol_bridging == :explicit do %>
               <div class="flex flex-wrap gap-1 mt-1">
                 <%= for bridge <- @tenant.allowed_protocol_bridges || [] do %>
-                  <.reactive_badge color="gray" variant="small">
+                  <.alternera_badge color="gray" variant="small">
                     {to_string(bridge)}
-                  </.reactive_badge>
+                  </.alternera_badge>
                 <% end %>
                 <%= if (@tenant.allowed_protocol_bridges || []) == [] do %>
                   <span class="text-gray-600 dark:text-gray-300 italic text-sm">
@@ -1647,38 +1647,38 @@
           <:item label="HTTP Retry Policy">
             <%= case @tenant.retry_policy || :safe do %>
               <% :disabled -> %>
-                <.reactive_badge color="gray" variant="small">
+                <.alternera_badge color="gray" variant="small">
                   Disabled
-                </.reactive_badge>
+                </.alternera_badge>
               <% :safe -> %>
-                <.reactive_badge color="blue" variant="small">
+                <.alternera_badge color="blue" variant="small">
                   Safe (GET/HEAD only)
-                </.reactive_badge>
+                </.alternera_badge>
               <% :idempotent -> %>
-                <.reactive_badge color="green" variant="small">
+                <.alternera_badge color="green" variant="small">
                   Idempotent (Standard methods)
-                </.reactive_badge>
+                </.alternera_badge>
               <% :all_methods -> %>
-                <.reactive_badge color="yellow" variant="small">
+                <.alternera_badge color="yellow" variant="small">
                   All Methods (Including POST)
-                </.reactive_badge>
+                </.alternera_badge>
             <% end %>
           </:item>
           <:item label="Response Decompression">
-            <.reactive_badge
+            <.alternera_badge
               color={if @tenant.enable_response_decompression != false, do: "green", else: "gray"}
               variant="small"
             >
               {if @tenant.enable_response_decompression != false, do: "Enabled", else: "Disabled"}
-            </.reactive_badge>
+            </.alternera_badge>
           </:item>
           <:item label="Body matching">
-            <.reactive_badge
+            <.alternera_badge
               color={if @tenant.body_matching_enabled, do: "purple", else: "gray"}
               variant="small"
             >
               {if @tenant.body_matching_enabled, do: "On", else: "Off"}
-            </.reactive_badge>
+            </.alternera_badge>
             <p class="mt-1 text-xs text-gray-500 dark:text-gray-300">
               {if @tenant.body_matching_enabled,
                 do:
@@ -1687,12 +1687,12 @@
             </p>
           </:item>
           <:item label="Body transformations">
-            <.reactive_badge
+            <.alternera_badge
               color={if @tenant.body_transformations_enabled, do: "purple", else: "gray"}
               variant="small"
             >
               {if @tenant.body_transformations_enabled, do: "On", else: "Off"}
-            </.reactive_badge>
+            </.alternera_badge>
             <p class="mt-1 text-xs text-gray-500 dark:text-gray-300">
               {if @tenant.body_transformations_enabled,
                 do:
@@ -1701,31 +1701,31 @@
             </p>
           </:item>
           <:item label="Body matching cap">
-            <.reactive_badge
+            <.alternera_badge
               id="tenant-settings-body-match-cap-value"
               color="blue"
               variant="small"
             >
               {format_bytes(body_match_cap_in_force(@tenant))}
-            </.reactive_badge>
+            </.alternera_badge>
             <p class="mt-1 text-xs text-gray-500 dark:text-gray-300">
               Largest request body read before matching, for body conditions only.
             </p>
           </:item>
           <:item label="Body inspection cap">
-            <.reactive_badge
+            <.alternera_badge
               id="tenant-settings-body-inspect-cap-value"
               color="blue"
               variant="small"
             >
               {format_bytes(body_inspect_cap_in_force(@tenant))}
-            </.reactive_badge>
+            </.alternera_badge>
             <p class="mt-1 text-xs text-gray-500 dark:text-gray-300">
               Bodies read for assertions after a test has matched, and response bodies recorded on bridged exchanges. Not used for body conditions.
             </p>
           </:item>
           <:item label="Pipeline error detail">
-            <.reactive_badge
+            <.alternera_badge
               id="tenant-settings-pipeline-error-detail-value"
               color={
                 if (@tenant.pipeline_error_detail || :none) == :none, do: "gray", else: "yellow"
@@ -1736,48 +1736,48 @@
               |> Kernel.||(:none)
               |> to_string()
               |> String.capitalize()}
-            </.reactive_badge>
+            </.alternera_badge>
           </:item>
           <%!-- T112: Bridge operator controls (FR-013) --%>
           <:item label="H2 → H1 Streaming Bridge">
             <%= case @tenant.streaming_bridge_h2_to_h1 || :auto do %>
               <% :auto -> %>
-                <.reactive_badge color="blue" variant="small">Auto</.reactive_badge>
+                <.alternera_badge color="blue" variant="small">Auto</.alternera_badge>
               <% :force_on -> %>
-                <.reactive_badge color="green" variant="small">Force On</.reactive_badge>
+                <.alternera_badge color="green" variant="small">Force On</.alternera_badge>
               <% :disabled -> %>
-                <.reactive_badge color="yellow" variant="small">Disabled</.reactive_badge>
+                <.alternera_badge color="yellow" variant="small">Disabled</.alternera_badge>
             <% end %>
           </:item>
           <:item label="H1 → H2 Streaming Bridge">
             <%= case @tenant.streaming_bridge_h1_to_h2 || :auto do %>
               <% :auto -> %>
-                <.reactive_badge color="blue" variant="small">Auto</.reactive_badge>
+                <.alternera_badge color="blue" variant="small">Auto</.alternera_badge>
               <% :force_on -> %>
-                <.reactive_badge color="green" variant="small">Force On</.reactive_badge>
+                <.alternera_badge color="green" variant="small">Force On</.alternera_badge>
               <% :disabled -> %>
-                <.reactive_badge color="yellow" variant="small">Disabled</.reactive_badge>
+                <.alternera_badge color="yellow" variant="small">Disabled</.alternera_badge>
             <% end %>
           </:item>
           <:item label="Bridge Refusal Action">
             <%= case @tenant.bridge_refusal_action || :error do %>
               <% :error -> %>
-                <.reactive_badge color="gray" variant="small">Error (502)</.reactive_badge>
+                <.alternera_badge color="gray" variant="small">Error (502)</.alternera_badge>
               <% :retry_on_h1 -> %>
-                <.reactive_badge color="purple" variant="small">
+                <.alternera_badge color="purple" variant="small">
                   Retry on H1 (RST_STREAM)
-                </.reactive_badge>
+                </.alternera_badge>
             <% end %>
           </:item>
           <:item label="Recording Mode">
-            <.reactive_badge
+            <.alternera_badge
               color={if @tenant.recording_mode == :record_selected, do: "purple", else: "blue"}
               variant="small"
             >
               {if @tenant.recording_mode == :record_selected,
                 do: "Record Selected",
                 else: "Record All"}
-            </.reactive_badge>
+            </.alternera_badge>
           </:item>
           <:item label={
             if @tenant.recording_mode == :record_selected,
@@ -1816,24 +1816,24 @@
           </:item>
           <:item label="WebSocket recording stop">
             <span id="tenant-settings-websocket-recording-stop-summary">
-              <.reactive_badge
+              <.alternera_badge
                 color={if @tenant.websocket_close_on_recording_stop, do: "yellow", else: "gray"}
                 variant="small"
               >
                 {if @tenant.websocket_close_on_recording_stop,
                   do: "Session is closed",
                   else: "Session continues unrecorded"}
-              </.reactive_badge>
+              </.alternera_badge>
             </span>
           </:item>
           <:item label="Pipeline call traceparent">
             <span id="tenant-settings-pipeline-calls-traceparent-summary">
-              <.reactive_badge variant="small" color="gray">
+              <.alternera_badge variant="small" color="gray">
                 {if @tenant.pipeline_calls_send_traceparent, do: "Sent", else: "Not sent"}
-              </.reactive_badge>
+              </.alternera_badge>
             </span>
           </:item>
-        </.reactive_detail_list>
+        </.alternera_detail_list>
       <% end %>
     </div>
   </div>
@@ -1855,7 +1855,7 @@
           </p>
         </div>
         <%= if @editing_section != "file_storage" do %>
-          <.reactive_action_link
+          <.alternera_action_link
             variant="edit"
             phx-click="edit_section"
             phx-target={@myself}
@@ -1864,12 +1864,12 @@
             aria-label="Edit Large Payload File Storage Settings"
           >
             Edit
-          </.reactive_action_link>
+          </.alternera_action_link>
         <% end %>
       </div>
 
       <%= if @editing_section == "file_storage" do %>
-        <.reactive_inline_form
+        <.alternera_inline_form
           id="edit-file-storage-form"
           for={%{}}
           phx-submit="save_section"
@@ -1922,9 +1922,9 @@
               </button>
             </div>
           </div>
-        </.reactive_inline_form>
+        </.alternera_inline_form>
       <% else %>
-        <.reactive_detail_list cols={1}>
+        <.alternera_detail_list cols={1}>
           <:item label="File Storage Domains">
             <%= if @tenant.save_large_payload_to_file_domains && @tenant.save_large_payload_to_file_domains != [] do %>
               <div class="space-y-1">
@@ -1940,7 +1940,7 @@
               </span>
             <% end %>
           </:item>
-        </.reactive_detail_list>
+        </.alternera_detail_list>
       <% end %>
     </div>
   </div>
@@ -1967,7 +1967,7 @@
           </p>
         </div>
         <%= if @editing_section != "rate_limits" and :rate_limiting not in @lapsed_gates do %>
-          <.reactive_action_link
+          <.alternera_action_link
             id="edit-rate-limits"
             variant="edit"
             phx-click="edit_section"
@@ -1976,7 +1976,7 @@
             class="text-sm"
           >
             Edit
-          </.reactive_action_link>
+          </.alternera_action_link>
         <% end %>
       </div>
 
@@ -2005,7 +2005,7 @@
       </.callout>
 
       <%= if @editing_section == "rate_limits" do %>
-        <.reactive_inline_form
+        <.alternera_inline_form
           id="edit-rate-limits-form"
           for={%{}}
           phx-submit="save_section"
@@ -2274,9 +2274,9 @@
               </button>
             </div>
           </div>
-        </.reactive_inline_form>
+        </.alternera_inline_form>
       <% else %>
-        <.reactive_detail_list>
+        <.alternera_detail_list>
           <:item label="Rate Limiting">
             {if @tenant.rate_limit_enabled, do: "Enabled", else: "Disabled"}
           </:item>
@@ -2338,7 +2338,7 @@
               {Enum.map_join(persisted_rate_limit_windows(@tenant), ", ", &"Per #{&1}")}
             </span>
           </:item>
-        </.reactive_detail_list>
+        </.alternera_detail_list>
       <% end %>
     </div>
   </div>
@@ -2362,7 +2362,7 @@
           </p>
         </div>
         <%= if @editing_section != "pool_tuning" do %>
-          <.reactive_action_link
+          <.alternera_action_link
             variant="edit"
             phx-click="edit_section"
             phx-target={@myself}
@@ -2371,12 +2371,12 @@
             data-edit-section="pool_tuning"
           >
             Edit
-          </.reactive_action_link>
+          </.alternera_action_link>
         <% end %>
       </div>
 
       <%= if @editing_section == "pool_tuning" do %>
-        <.reactive_inline_form
+        <.alternera_inline_form
           id="edit-pool-tuning-form"
           for={%{}}
           phx-submit="save_section"
@@ -2687,9 +2687,9 @@
               </button>
             </div>
           </div>
-        </.reactive_inline_form>
+        </.alternera_inline_form>
       <% else %>
-        <.reactive_detail_list>
+        <.alternera_detail_list>
           <:item label="Streaming H1 Pool Size">
             <%= if @tenant.streaming_h1_pool_size do %>
               {@tenant.streaming_h1_pool_size}
@@ -2792,7 +2792,7 @@
                 </span>
             <% end %>
           </:item>
-        </.reactive_detail_list>
+        </.alternera_detail_list>
 
         <%!-- Force Apply Button --%>
         <div class="mt-4 pt-4 border-t border-gray-200 dark:border-gray-700">
@@ -2834,7 +2834,7 @@
           </p>
         </div>
         <%= if @editing_section != "storage_tuning" do %>
-          <.reactive_action_link
+          <.alternera_action_link
             variant="edit"
             phx-click="edit_section"
             phx-target={@myself}
@@ -2843,12 +2843,12 @@
             data-edit-section="storage_tuning"
           >
             Edit
-          </.reactive_action_link>
+          </.alternera_action_link>
         <% end %>
       </div>
 
       <%= if @editing_section == "storage_tuning" do %>
-        <.reactive_inline_form
+        <.alternera_inline_form
           id="edit-storage-tuning-form"
           for={%{}}
           phx-submit="save_section"
@@ -2939,9 +2939,9 @@
               </button>
             </div>
           </div>
-        </.reactive_inline_form>
+        </.alternera_inline_form>
       <% else %>
-        <.reactive_detail_list>
+        <.alternera_detail_list>
           <:item label="Max Body Size">
             <%= if not is_nil(@tenant.body_max_size_bytes) do %>
               <%= if @tenant.body_max_size_bytes == 0 do %>
@@ -2968,7 +2968,7 @@
               </span>
             <% end %>
           </:item>
-        </.reactive_detail_list>
+        </.alternera_detail_list>
       <% end %>
     </div>
   </div>
@@ -2996,7 +2996,7 @@
           </p>
         </div>
         <%= if @editing_section != "monitor" do %>
-          <.reactive_action_link
+          <.alternera_action_link
             variant="edit"
             phx-click="edit_section"
             phx-target={@myself}
@@ -3005,12 +3005,12 @@
             data-edit-section="monitor"
           >
             Edit
-          </.reactive_action_link>
+          </.alternera_action_link>
         <% end %>
       </div>
 
       <%= if @editing_section == "monitor" do %>
-        <.reactive_inline_form
+        <.alternera_inline_form
           id="edit-monitor-form"
           for={%{}}
           phx-submit="save_section"
@@ -3086,9 +3086,9 @@
               </button>
             </div>
           </div>
-        </.reactive_inline_form>
+        </.alternera_inline_form>
       <% else %>
-        <.reactive_detail_list>
+        <.alternera_detail_list>
           <:item label="Max Scan Rows">
             <%= if not is_nil(@tenant.monitor_max_scan_rows) do %>
               {format_integer(@tenant.monitor_max_scan_rows)}
@@ -3107,7 +3107,7 @@
               </span>
             <% end %>
           </:item>
-        </.reactive_detail_list>
+        </.alternera_detail_list>
       <% end %>
     </div>
   </div>
@@ -3129,7 +3129,7 @@
           </p>
         </div>
         <%= if @editing_section != "store" do %>
-          <.reactive_action_link
+          <.alternera_action_link
             variant="edit"
             phx-click="edit_section"
             phx-target={@myself}
@@ -3138,12 +3138,12 @@
             data-edit-section="store"
           >
             Edit
-          </.reactive_action_link>
+          </.alternera_action_link>
         <% end %>
       </div>
 
       <%= if @editing_section == "store" do %>
-        <.reactive_inline_form
+        <.alternera_inline_form
           id="edit-store-form"
           for={%{}}
           phx-submit="save_section"
@@ -3201,9 +3201,9 @@
               </button>
             </div>
           </div>
-        </.reactive_inline_form>
+        </.alternera_inline_form>
       <% else %>
-        <.reactive_detail_list>
+        <.alternera_detail_list>
           <:item :for={spec <- store_field_specs()} label={spec.label}>
             <span id={"#{store_input_id(spec.field)}-value"}>
               <%= if not is_nil(Map.get(@tenant, spec.field)) do %>
@@ -3215,7 +3215,7 @@
               <% end %>
             </span>
           </:item>
-        </.reactive_detail_list>
+        </.alternera_detail_list>
       <% end %>
     </div>
   </div>
@@ -3237,7 +3237,7 @@
           </p>
         </div>
         <%= if @editing_section != "tree_views" do %>
-          <.reactive_action_link
+          <.alternera_action_link
             variant="edit"
             phx-click="edit_section"
             phx-target={@myself}
@@ -3246,12 +3246,12 @@
             aria-label="Edit Tree View Settings"
           >
             Edit
-          </.reactive_action_link>
+          </.alternera_action_link>
         <% end %>
       </div>
 
       <%= if @editing_section == "tree_views" do %>
-        <.reactive_inline_form
+        <.alternera_inline_form
           id="edit-tree-views-form"
           for={%{}}
           phx-submit="save_section"
@@ -3309,9 +3309,9 @@
               </button>
             </div>
           </div>
-        </.reactive_inline_form>
+        </.alternera_inline_form>
       <% else %>
-        <.reactive_detail_list>
+        <.alternera_detail_list>
           <:item
             :for={
               {label, keys, fallback} <- [
@@ -3337,7 +3337,7 @@
               </span>
             <% end %>
           </:item>
-        </.reactive_detail_list>
+        </.alternera_detail_list>
       <% end %>
     </div>
   </div>
@@ -3358,7 +3358,7 @@
           </p>
         </div>
         <%= if @editing_section != "testing" do %>
-          <.reactive_action_link
+          <.alternera_action_link
             variant="edit"
             phx-click="edit_section"
             phx-target={@myself}
@@ -3367,12 +3367,12 @@
             aria-label="Edit Testing Settings"
           >
             Edit
-          </.reactive_action_link>
+          </.alternera_action_link>
         <% end %>
       </div>
 
       <%= if @editing_section == "testing" do %>
-        <.reactive_inline_form
+        <.alternera_inline_form
           id="edit-testing-form"
           for={%{}}
           phx-submit="save_section"
@@ -3747,9 +3747,9 @@
               Save
             </button>
           </:actions>
-        </.reactive_inline_form>
+        </.alternera_inline_form>
       <% else %>
-        <.reactive_detail_list>
+        <.alternera_detail_list>
           <:item label="Stripped Mock Response Headers">
             <%= if (@tenant.strip_mock_response_headers || []) != [] do %>
               {Enum.join(@tenant.strip_mock_response_headers, ", ")}
@@ -3915,7 +3915,7 @@
               </span>
             <% end %>
           </:item>
-        </.reactive_detail_list>
+        </.alternera_detail_list>
       <% end %>
 
       <%!-- Supported Headers Reference --%>
@@ -4078,7 +4078,7 @@
     </div>
   </div>
   <%!-- Turning body transformations off: the save waits for this. --%>
-  <.reactive_modal
+  <.alternera_modal
     id="body-transformations-off-confirm"
     show={@body_off_confirm != nil}
     title="Turn body transformations off?"
@@ -4166,5 +4166,5 @@
         Turn off
       </button>
     </:actions>
-  </.reactive_modal>
+  </.alternera_modal>
 </div>

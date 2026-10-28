@@ -39,7 +39,7 @@ defmodule AlterneraProxyWeb.ProxyMonitor.WsMessagesTabExpandNestedJsonTest do
 
   # The params the Expand nested button carries (`phx-value-body-id`,
   # `phx-value-record-id`, `phx-value-record-type` in
-  # `ReactiveDetailsView`), as LiveView delivers them.
+  # `AlterneraDetailsView`), as LiveView delivers them.
   defp expand(view, body_id, record_id) do
     view
     |> with_target(@component)

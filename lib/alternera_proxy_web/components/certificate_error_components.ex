@@ -4,8 +4,8 @@ defmodule AlterneraProxyWeb.CertificateErrorComponents do
   """
   use Phoenix.Component
   import AlterneraProxyWeb.CoreComponents
-  import AlterneraProxyWeb.Components.ReactiveExpandableTable
-  import AlterneraProxyWeb.Components.ReactiveDetailsView
+  import AlterneraProxyWeb.Components.AlterneraExpandableTable
+  import AlterneraProxyWeb.Components.AlterneraDetailsView
   alias AlterneraProxyWeb.ProxyMonitor.Shared.FormatHelpers
   alias Phoenix.LiveView.JS
 
@@ -49,11 +49,11 @@ defmodule AlterneraProxyWeb.CertificateErrorComponents do
 
   attr :table_layout, :string,
     default: nil,
-    doc: "`reactive_expandable_table/1`'s `layout`: the Search page's table layout, as JSON"
+    doc: "`alternera_expandable_table/1`'s `layout`: the Search page's table layout, as JSON"
 
   attr :column_widths_event, :string,
     default: nil,
-    doc: "`reactive_expandable_table/1`'s `widths_event`"
+    doc: "`alternera_expandable_table/1`'s `widths_event`"
 
   attr :extra_columns, :list,
     default: [],
@@ -62,7 +62,7 @@ defmodule AlterneraProxyWeb.CertificateErrorComponents do
 
   def certificate_error_table(assigns) do
     ~H"""
-    <.reactive_expandable_table
+    <.alternera_expandable_table
       layout={@table_layout}
       widths_event={@column_widths_event}
       id={@id}
@@ -139,7 +139,7 @@ defmodule AlterneraProxyWeb.CertificateErrorComponents do
           can_extract={@can_extract}
         />
       </:expanded>
-    </.reactive_expandable_table>
+    </.alternera_expandable_table>
     """
   end
 

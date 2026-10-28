@@ -115,19 +115,19 @@
                 Settings → Security cannot complete — its link never
                 arrives. See the :update action on the User resource. --%>
           <%= if @editing_section != "user_details" do %>
-            <.reactive_action_link
+            <.alternera_action_link
               variant="edit"
               phx-click="edit_section"
               phx-value-section="user_details"
               class="text-sm"
             >
               Edit
-            </.reactive_action_link>
+            </.alternera_action_link>
           <% end %>
         </div>
 
         <%= if @editing_section == "user_details" do %>
-          <.reactive_inline_form
+          <.alternera_inline_form
             id="edit-user-details-form"
             for={%{}}
             phx-submit="save_section"
@@ -244,9 +244,9 @@
                 Save
               </button>
             </:actions>
-          </.reactive_inline_form>
+          </.alternera_inline_form>
         <% else %>
-          <.reactive_detail_list>
+          <.alternera_detail_list>
             <:item label="Name">
               {if @user.name && @user.name != "", do: @user.name, else: "No name set"}
             </:item>
@@ -264,7 +264,7 @@
                 {@user.id}
               </code>
             </:item>
-          </.reactive_detail_list>
+          </.alternera_detail_list>
         <% end %>
       </div>
     </div>
@@ -283,35 +283,35 @@
           </div>
         </div>
 
-        <.reactive_detail_list class="mb-6">
+        <.alternera_detail_list class="mb-6">
           <:item :if={@email_enabled} label="Email Confirmed">
-            <.reactive_badge
+            <.alternera_badge
               color={if @user.confirmed_at, do: "green", else: "yellow"}
               variant="pill"
             >
               {if @user.confirmed_at, do: "Confirmed", else: "Pending"}
-            </.reactive_badge>
+            </.alternera_badge>
           </:item>
           <:item label="Super Admin">
-            <.reactive_badge
+            <.alternera_badge
               color={if @user.is_super_admin, do: "purple", else: "gray"}
               variant="pill"
             >
               {if @user.is_super_admin, do: "Yes", else: "No"}
-            </.reactive_badge>
+            </.alternera_badge>
           </:item>
           <:item label="Account Status">
-            <.reactive_badge
+            <.alternera_badge
               color={if @user.disabled, do: "red", else: "green"}
               variant="pill"
             >
               {if @user.disabled, do: "Disabled", else: "Active"}
-            </.reactive_badge>
+            </.alternera_badge>
           </:item>
           <:item :if={@user.must_change_password} label="Password">
-            <.reactive_badge id="must-change-password-badge" color="yellow" variant="pill">
+            <.alternera_badge id="must-change-password-badge" color="yellow" variant="pill">
               Must change at next sign-in
-            </.reactive_badge>
+            </.alternera_badge>
           </:item>
           <:item label="Last Sign In">
             {if @user.last_signed_in_at,
@@ -321,7 +321,7 @@
           <:item label="Created">
             {Calendar.strftime(@user.inserted_at, "%B %d, %Y at %I:%M %p")}
           </:item>
-        </.reactive_detail_list>
+        </.alternera_detail_list>
 
         <%= if @user.id != @current_user.id do %>
           <div class="border-t border-gray-200 dark:border-gray-700 pt-4">
@@ -430,15 +430,15 @@
                     </.link>
                   </h3>
                   <div class="flex items-center gap-2 mt-1">
-                    <.reactive_badge color="blue" variant="small">
+                    <.alternera_badge color="blue" variant="small">
                       {Layouts.format_role(membership.role)}
-                    </.reactive_badge>
-                    <.reactive_badge
+                    </.alternera_badge>
+                    <.alternera_badge
                       color={if membership.disabled, do: "red", else: "green"}
                       variant="small"
                     >
                       {if membership.disabled, do: "Disabled", else: "Active"}
-                    </.reactive_badge>
+                    </.alternera_badge>
                   </div>
                 </div>
 
@@ -478,7 +478,7 @@
   <%!-- Set Password modal. No phx-change: nothing typed reaches the server before
   submit, and the inputs always render value="" — a failed submit never echoes
   what was typed. --%>
-  <.reactive_modal
+  <.alternera_modal
     :if={@show_set_password_modal}
     id="set-password-modal"
     title="Set Password"
@@ -492,7 +492,7 @@
           signed out everywhere now and must choose a new password at their next sign-in.
         </p>
 
-        <.reactive_input
+        <.alternera_input
           id="set-password-password"
           label="New password"
           type="password"
@@ -505,7 +505,7 @@
           required
         />
 
-        <.reactive_input
+        <.alternera_input
           id="set-password-password-confirmation"
           label="Confirm password"
           type="password"
@@ -523,17 +523,17 @@
       </form>
     </:body>
     <:actions>
-      <.reactive_button
+      <.alternera_button
         id="set-password-submit"
         type="submit"
         variant="primary"
         form="set-password-form"
       >
         Set Password
-      </.reactive_button>
-      <.reactive_button type="button" variant="secondary" phx-click="hide_set_password_modal">
+      </.alternera_button>
+      <.alternera_button type="button" variant="secondary" phx-click="hide_set_password_modal">
         Cancel
-      </.reactive_button>
+      </.alternera_button>
     </:actions>
-  </.reactive_modal>
+  </.alternera_modal>
 </Layouts.app>

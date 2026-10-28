@@ -13,10 +13,10 @@ defmodule AlterneraProxyWeb.StatisticsPanel do
       # Basic statistics panel with stat cards
       <.statistics_panel title="System Statistics">
         <:stat>
-          <.reactive_stat_card label="Total" value="1,234" unit="requests" />
+          <.alternera_stat_card label="Total" value="1,234" unit="requests" />
         </:stat>
         <:stat>
-          <.reactive_stat_card label="Active" value="45" unit="sessions" />
+          <.alternera_stat_card label="Active" value="45" unit="sessions" />
         </:stat>
       </.statistics_panel>
 
@@ -27,17 +27,17 @@ defmodule AlterneraProxyWeb.StatisticsPanel do
         grid_cols="4"
       >
         <:stat>
-          <.reactive_stat_card label="Active Sessions" value={@active} unit="sessions" />
+          <.alternera_stat_card label="Active Sessions" value={@active} unit="sessions" />
         </:stat>
         <:stat>
-          <.reactive_stat_card label="Total Sessions" value={@total} unit="sessions" />
+          <.alternera_stat_card label="Total Sessions" value={@total} unit="sessions" />
         </:stat>
       </.statistics_panel>
 
       # With alerts section
       <.statistics_panel title="System Statistics">
         <:stat>
-          <.reactive_stat_card label="Queue" value={@queue} unit="pending" />
+          <.alternera_stat_card label="Queue" value={@queue} unit="pending" />
         </:stat>
         <:alerts>
           <.callout kind={:warning}>
@@ -65,7 +65,7 @@ defmodule AlterneraProxyWeb.StatisticsPanel do
     default: false,
     doc: "Dims the cards while their figures are being read again"
 
-  slot :stat, required: true, doc: "Individual statistic cards (use reactive_stat_card inside)"
+  slot :stat, required: true, doc: "Individual statistic cards (use alternera_stat_card inside)"
   slot :alerts, doc: "Optional alerts/warnings section displayed below stats"
 
   def statistics_panel(assigns) do

@@ -1,7 +1,7 @@
 <div id="scenarios-tab">
   <div class="flex justify-end"></div>
   <%!-- Filter Panel --%>
-  <.reactive_filter_panel
+  <.alternera_filter_panel
     id="scenarios-filter-form"
     collapsed={@filters_collapsed}
     active_filter_count={
@@ -19,7 +19,7 @@
   >
     <%!-- Search --%>
     <div class="sm:col-span-1">
-      <.reactive_filter_text_input
+      <.alternera_filter_text_input
         label="Search"
         name="search"
         value={@search_term}
@@ -30,7 +30,7 @@
 
     <%!-- Enabled Filter --%>
     <div>
-      <.reactive_filter_select
+      <.alternera_filter_select
         label="Status"
         name="filter_enabled"
         value={@filter_enabled}
@@ -45,7 +45,7 @@
 
     <%!-- Scheduled Filter --%>
     <div>
-      <.reactive_filter_select
+      <.alternera_filter_select
         label="Schedule"
         name="filter_scheduled"
         value={@filter_scheduled}
@@ -68,7 +68,7 @@
         <.icon name="hero-plus" class="w-4 h-4 mr-1" /> New Scenario
       </button>
     </:action>
-  </.reactive_filter_panel>
+  </.alternera_filter_panel>
 
   <%!-- Scenarios Table --%>
   <div
@@ -410,7 +410,7 @@
     </div>
   </div>
 
-  <.reactive_pagination
+  <.alternera_pagination
     id="scenarios-pagination"
     current_page={@current_page}
     total_pages={@total_pages}
@@ -421,7 +421,7 @@
   />
 
   <%!-- Execution Details Modal --%>
-  <.reactive_modal
+  <.alternera_modal
     id="scenario-execution-details-modal"
     show={@selected_execution != nil}
     title="Execution Details"
@@ -689,19 +689,19 @@
       <% end %>
     </:body>
     <:actions>
-      <.reactive_button
+      <.alternera_button
         type="button"
         variant="secondary"
         phx-click="close_execution_details"
         phx-target={@myself}
       >
         Close
-      </.reactive_button>
+      </.alternera_button>
     </:actions>
-  </.reactive_modal>
+  </.alternera_modal>
 
   <%!-- Editor Modal --%>
-  <.reactive_modal
+  <.alternera_modal
     id="scenario-editor-modal"
     show={@show_editor}
     title={
@@ -1117,19 +1117,19 @@
       </.form>
     </:body>
     <:actions>
-      <.reactive_button
+      <.alternera_button
         type="button"
         variant="secondary"
         phx-click="close_editor"
         phx-target={@myself}
       >
         Cancel
-      </.reactive_button>
-      <.reactive_button type="submit" form="scenario-form">
+      </.alternera_button>
+      <.alternera_button type="submit" form="scenario-form">
         {if @selected_scenario && Map.has_key?(@selected_scenario, :id),
           do: "Update",
           else: "Create"}
-      </.reactive_button>
+      </.alternera_button>
     </:actions>
-  </.reactive_modal>
+  </.alternera_modal>
 </div>

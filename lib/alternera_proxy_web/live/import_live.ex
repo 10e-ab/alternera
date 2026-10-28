@@ -498,7 +498,7 @@ defmodule AlterneraProxyWeb.ImportLive do
                   outside one, LiveView's client refuses the event and the
                   server never hears the change. --%>
             <form id="import-mode-form" phx-change="set_import_mode" class="mb-6">
-              <.reactive_filter_select
+              <.alternera_filter_select
                 label="Import Mode"
                 name="mode"
                 value={@import_mode}

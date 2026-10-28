@@ -1,5 +1,5 @@
 <div id="reverse-sites-tab" class="space-y-6">
-  <.reactive_section
+  <.alternera_section
     title="Reverse Proxy"
     description="Tenant-level master switch for serving reverse-proxy sites. Individual sites below are only served while this is enabled."
   >
@@ -15,17 +15,17 @@
 
     <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
       <div class="flex items-center gap-3">
-        <.reactive_badge :if={@rp_enabled} color="green" variant="pill">
+        <.alternera_badge :if={@rp_enabled} color="green" variant="pill">
           Enabled
-        </.reactive_badge>
-        <.reactive_badge :if={!@rp_enabled} color="gray" variant="pill">
+        </.alternera_badge>
+        <.alternera_badge :if={!@rp_enabled} color="gray" variant="pill">
           Disabled
-        </.reactive_badge>
+        </.alternera_badge>
         <span id="reverse-sites-usage" class="text-sm text-gray-600 dark:text-gray-300">
           Using {@site_count} of {@rp_max_sites} sites
         </span>
       </div>
-      <.reactive_button
+      <.alternera_button
         type="button"
         id="toggle-reverse-proxy"
         variant={if @rp_enabled, do: "secondary", else: "primary"}
@@ -33,16 +33,16 @@
         phx-target={@myself}
       >
         {if @rp_enabled, do: "Disable Reverse Proxy", else: "Enable Reverse Proxy"}
-      </.reactive_button>
+      </.alternera_button>
     </div>
-  </.reactive_section>
+  </.alternera_section>
 
-  <.reactive_section
+  <.alternera_section
     title="Reverse Sites"
     description="Map public hostnames to an upstream, or to pipelines that answer every request. Each hostname is claimed globally — no two sites may serve the same hostname."
   >
     <:action>
-      <.reactive_button
+      <.alternera_button
         type="button"
         id="new-reverse-site"
         variant="primary"
@@ -52,12 +52,12 @@
         data-palette-action
       >
         <.icon name="hero-plus" class="w-4 h-4 mr-1" /> New Site
-      </.reactive_button>
+      </.alternera_button>
     </:action>
 
     <.callout :if={@list_error} kind={:error} class="mb-4">{@list_error}</.callout>
 
-    <.reactive_simple_table
+    <.alternera_simple_table
       min_width="min-w-[56rem]"
       id="reverse-sites-list"
       rows={@sites}
@@ -95,12 +95,12 @@
         </div>
       </:col>
       <:col :let={site} label="Enabled" class="w-24 flex-shrink-0">
-        <.reactive_badge :if={site.enabled} color="green" variant="pill">
+        <.alternera_badge :if={site.enabled} color="green" variant="pill">
           Enabled
-        </.reactive_badge>
-        <.reactive_badge :if={!site.enabled} color="gray" variant="pill">
+        </.alternera_badge>
+        <.alternera_badge :if={!site.enabled} color="gray" variant="pill">
           Disabled
-        </.reactive_badge>
+        </.alternera_badge>
       </:col>
       <:col :let={site} label="Actions" class="w-28 flex-shrink-0">
         <div class="flex items-center space-x-2">
@@ -140,9 +140,9 @@
           </button>
         </div>
       </:col>
-    </.reactive_simple_table>
+    </.alternera_simple_table>
 
-    <.reactive_pagination
+    <.alternera_pagination
       id="reverse-sites-pagination"
       current_page={@sites_page}
       total_pages={@sites_total_pages}
@@ -151,10 +151,10 @@
       page_event="sites_page"
       target={@myself}
     />
-  </.reactive_section>
+  </.alternera_section>
 
   <%!-- Site Modal (create/edit) --%>
-  <.reactive_modal
+  <.alternera_modal
     id="reverse-site-modal"
     show={@show_site_modal}
     title={if @editing_site, do: "Edit Reverse Site", else: "New Reverse Site"}
@@ -174,7 +174,7 @@
           {@site_form_error}
         </.callout>
 
-        <.reactive_input
+        <.alternera_input
           label="Name"
           type="text"
           name="site_form[name]"
@@ -183,7 +183,7 @@
           required
         />
 
-        <.reactive_input
+        <.alternera_input
           label="Hostnames"
           type="textarea"
           rows={3}
@@ -195,7 +195,7 @@
           required
         />
 
-        <.reactive_checkbox
+        <.alternera_checkbox
           id="reverse-site-answer-only"
           label="No upstream — pipelines answer every request"
           name="site_form[answer_only]"
@@ -219,7 +219,7 @@
           id="reverse-site-upstream-fields"
           class="grid grid-cols-1 sm:grid-cols-3 gap-4"
         >
-          <.reactive_select
+          <.alternera_select
             label="Upstream Scheme"
             name="site_form[upstream_scheme]"
             value={@site_form["upstream_scheme"]}
@@ -227,7 +227,7 @@
             required
           />
 
-          <.reactive_input
+          <.alternera_input
             label="Upstream Host"
             type="text"
             name="site_form[upstream_host]"
@@ -237,7 +237,7 @@
             required
           />
 
-          <.reactive_input
+          <.alternera_input
             label="Upstream Port"
             type="number"
             name="site_form[upstream_port]"
@@ -249,7 +249,7 @@
           />
         </div>
 
-        <.reactive_select
+        <.alternera_select
           :if={@site_form["answer_only"] != "true"}
           label="Host Header Policy"
           name="site_form[host_header_policy]"
@@ -258,7 +258,7 @@
           help="Whether the inbound Host header is forwarded unchanged or rewritten to the upstream host."
         />
 
-        <.reactive_select
+        <.alternera_select
           label="Server Certificate"
           name="site_form[server_certificate_id]"
           value={@site_form["server_certificate_id"]}
@@ -267,14 +267,14 @@
           help="TLS certificate presented to inbound clients. Upload certificates in the Server Certificates section below."
         />
 
-        <.reactive_checkbox
+        <.alternera_checkbox
           label="Forward headers"
           name="site_form[forward_headers]"
           checked={@site_form["forward_headers"] == "true"}
           help="Inject X-Forwarded-For, X-Forwarded-Proto and X-Forwarded-Host on upstream requests."
         />
 
-        <.reactive_input
+        <.alternera_input
           id="reverse-site-max-connections"
           label="Max connections"
           type="number"
@@ -286,7 +286,7 @@
           help="Most client connections this site holds open at once. Empty means no cap of its own; the tenant's connection quota still applies."
         />
 
-        <.reactive_checkbox
+        <.alternera_checkbox
           label="Enabled"
           name="site_form[enabled]"
           checked={@site_form["enabled"] == "true"}
@@ -294,22 +294,22 @@
       </form>
     </:body>
     <:actions>
-      <.reactive_button
+      <.alternera_button
         type="button"
         variant="secondary"
         phx-click="hide_site_modal"
         phx-target={@myself}
       >
         Cancel
-      </.reactive_button>
-      <.reactive_button
+      </.alternera_button>
+      <.alternera_button
         type="submit"
         variant="primary"
         form="reverse-site-form"
         id="save-reverse-site"
       >
         {if @editing_site, do: "Update", else: "Create"}
-      </.reactive_button>
+      </.alternera_button>
     </:actions>
-  </.reactive_modal>
+  </.alternera_modal>
 </div>

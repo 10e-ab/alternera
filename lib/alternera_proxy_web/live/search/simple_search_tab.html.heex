@@ -183,7 +183,7 @@
               timezone={@timezone}
               phx-change="time_range_changed"
             />
-            <.reactive_filter_text_input
+            <.alternera_filter_text_input
               :if={@filters["time_range"] == "custom"}
               label="From Date"
               name="filters[date_from]"
@@ -191,7 +191,7 @@
               type="datetime-local"
               error={Map.get(@filter_errors, :date_from)}
             />
-            <.reactive_filter_text_input
+            <.alternera_filter_text_input
               :if={@filters["time_range"] == "custom"}
               label="To Date"
               name="filters[date_to]"
@@ -201,7 +201,7 @@
             />
           </div>
 
-          <.reactive_filter_action_bar
+          <.alternera_filter_action_bar
             active_filter_count={@active_filter_count}
             clear_event="clear_filters"
             target={@myself}
@@ -267,7 +267,7 @@
                 </button>
               </div>
             </:action>
-          </.reactive_filter_action_bar>
+          </.alternera_filter_action_bar>
         </form>
       </div>
     <% end %>

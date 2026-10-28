@@ -1,7 +1,7 @@
 // RememberCollapse: remembers per browser whether a client-side toggle is
 // open or closed, and puts it back when the toggle is drawn. On the button
 // of a client-mode details_subsection/1 with `remember`
-// (reactive_details_view.ex; the pipeline editor's preview sections) and of
+// (alternera_details_view.ex; the pipeline editor's preview sections) and of
 // PipelinesLive.Editor.disclosure/1 with `remember` (a step editor's Help).
 //
 // The toggle itself stays the button's own JS command (phx-click: toggles

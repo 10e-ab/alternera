@@ -2,8 +2,8 @@ defmodule AlterneraProxyWeb.Components.SimpleTableRowIdTest do
   @moduledoc """
   Both table components stamp a row's own id as `data-row-id`, so
   `AlterneraProxyWeb.ListHelpers.visible_row_ids/2` reads any list in the app
-  the same way. `reactive_expandable_table` always did;
-  `reactive_simple_table` did not, and a test against one of its eighteen
+  the same way. `alternera_expandable_table` always did;
+  `alternera_simple_table` did not, and a test against one of its eighteen
   call sites had to fall back to reading stream DOM ids and stripping the
   prefix off them.
   """
@@ -12,14 +12,14 @@ defmodule AlterneraProxyWeb.Components.SimpleTableRowIdTest do
 
   import Phoenix.Component
   import Phoenix.LiveViewTest
-  import AlterneraProxyWeb.ReactiveCoreComponents
+  import AlterneraProxyWeb.AlterneraCoreComponents
   import AlterneraProxyWeb.ListHelpers
 
   defp table(assigns) do
     ~H"""
-    <.reactive_simple_table id="rows" rows={@rows} row_id={@row_id}>
+    <.alternera_simple_table id="rows" rows={@rows} row_id={@row_id}>
       <:col :let={row} label="Name">{row.name}</:col>
-    </.reactive_simple_table>
+    </.alternera_simple_table>
     """
   end
 

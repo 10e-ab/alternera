@@ -1,4 +1,4 @@
-defmodule AlterneraProxyWeb.Components.ReactiveModalLayoutTest do
+defmodule AlterneraProxyWeb.Components.AlterneraModalLayoutTest do
   @moduledoc """
   The modal's buttons stay on screen however tall its body is.
 
@@ -13,13 +13,13 @@ defmodule AlterneraProxyWeb.Components.ReactiveModalLayoutTest do
 
   import Phoenix.Component
   import Phoenix.LiveViewTest, only: [rendered_to_string: 1]
-  import AlterneraProxyWeb.ReactiveCoreComponents, only: [reactive_modal: 1]
+  import AlterneraProxyWeb.AlterneraCoreComponents, only: [alternera_modal: 1]
 
   defp render_with_actions do
     assigns = %{}
 
     ~H"""
-    <.reactive_modal id="m" title="Edit thing" on_cancel="close">
+    <.alternera_modal id="m" title="Edit thing" on_cancel="close">
       <:body>
         <form id="m-form" phx-submit="save">
           <input id="m-name" name="name" />
@@ -29,7 +29,7 @@ defmodule AlterneraProxyWeb.Components.ReactiveModalLayoutTest do
         <button id="m-save" type="submit" form="m-form">Save</button>
         <button id="m-cancel" type="button" phx-click="close">Cancel</button>
       </:actions>
-    </.reactive_modal>
+    </.alternera_modal>
     """
     |> rendered_to_string()
     |> LazyHTML.from_fragment()
@@ -39,11 +39,11 @@ defmodule AlterneraProxyWeb.Components.ReactiveModalLayoutTest do
     assigns = %{}
 
     ~H"""
-    <.reactive_modal id="m" title="Read only" on_cancel="close">
+    <.alternera_modal id="m" title="Read only" on_cancel="close">
       <:body>
         <p>Nothing to do here</p>
       </:body>
-    </.reactive_modal>
+    </.alternera_modal>
     """
     |> rendered_to_string()
     |> LazyHTML.from_fragment()
@@ -152,11 +152,11 @@ defmodule AlterneraProxyWeb.Components.ReactiveModalLayoutTest do
 
     doc =
       ~H"""
-      <.reactive_modal id="m" title="Busy">
+      <.alternera_modal id="m" title="Busy">
         <:body>
           <p>Working</p>
         </:body>
-      </.reactive_modal>
+      </.alternera_modal>
       """
       |> rendered_to_string()
       |> LazyHTML.from_fragment()

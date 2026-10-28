@@ -26,7 +26,7 @@
     data-palette-section="Navigation"
     class="bg-white dark:bg-gray-800 shadow-sm rounded-lg mb-6 px-6"
   >
-    <.reactive_tabs
+    <.alternera_tabs
       id="admin-tabs"
       active={@active_tab}
       on_change="switch_tab"
@@ -37,7 +37,7 @@
       <:tab :if={not @system_only?} id="notifications" label="Notifications" />
       <:tab :if={@pro_edition and not @system_only?} id="license" label="License" />
       <:tab :if={@system_tab?} id="system" label="System" />
-    </.reactive_tabs>
+    </.alternera_tabs>
   </div>
 
   <%!-- Users Tab --%>

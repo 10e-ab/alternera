@@ -116,26 +116,26 @@
 
   <%!-- Statistics Summary --%>
   <div class="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4 mb-6">
-    <.reactive_info_card
+    <.alternera_info_card
       icon="hero-user-group"
       label="Members"
       value={to_string(length(@members))}
     />
 
-    <.reactive_info_card
+    <.alternera_info_card
       icon="hero-shield-check"
       label="Proxy Users"
       value={to_string(@stats.proxy_user_count)}
     />
 
-    <.reactive_info_card
+    <.alternera_info_card
       id="stat-card-requests"
       icon="hero-arrow-path"
       label="Requests"
       value={to_string(@stats.exchange_count)}
     />
 
-    <.reactive_info_card
+    <.alternera_info_card
       icon="hero-beaker"
       label="Tests"
       value={to_string(@stats.mock_count)}
@@ -149,7 +149,7 @@
   >
     <%!-- Reverse Sites, Variables and Authorization exist only while their
           licensed feature is on. See `@licensed_tabs` in the LiveView. --%>
-    <.reactive_tabs
+    <.alternera_tabs
       id="tenant-tabs"
       active={@active_tab}
       on_change="switch_tab"
@@ -192,7 +192,7 @@
         id="history"
         label="History"
       />
-    </.reactive_tabs>
+    </.alternera_tabs>
   </div>
 
   <%!-- Shown on every tab: this tenant's HTTPS is passthrough without an active CA --%>

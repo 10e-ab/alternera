@@ -1,8 +1,8 @@
-defmodule AlterneraProxyWeb.Components.ReactiveExpandableTree do
+defmodule AlterneraProxyWeb.Components.AlterneraExpandableTree do
   @moduledoc """
   A tree of label groups whose leaves the caller renders.
 
-  The tree counterpart to `AlterneraProxyWeb.Components.ReactiveExpandableTable`:
+  The tree counterpart to `AlterneraProxyWeb.Components.AlterneraExpandableTable`:
   this owns the branches — grouping, indentation, the expand/collapse toggle,
   the subtree count and the recursion — and nothing about what is being
   grouped. Pipelines and tests share every one of those and agree on nothing about
@@ -43,7 +43,7 @@ defmodule AlterneraProxyWeb.Components.ReactiveExpandableTree do
   are not change-tracked; and a function component rendered inside a changed
   comprehension entry has no previous render to diff against. An entry now
   carries its own state, a renderer is an atom, and each expanded group's
-  children live in a `AlterneraProxyWeb.Components.ReactiveExpandableTreeLevel`
+  children live in a `AlterneraProxyWeb.Components.AlterneraExpandableTreeLevel`
   that keeps its own last render, so a toggle sends the nodes it moved.
 
   One event is fixed, because both callers already named it the same:
@@ -55,7 +55,7 @@ defmodule AlterneraProxyWeb.Components.ReactiveExpandableTree do
 
   import AlterneraProxyWeb.Components.Disclosure, only: [disclosure_chevron: 1]
 
-  alias AlterneraProxyWeb.Components.ReactiveExpandableTreeLevel
+  alias AlterneraProxyWeb.Components.AlterneraExpandableTreeLevel
   alias AlterneraProxyWeb.Live.Shared.TreePaths
   alias Phoenix.LiveView.TagEngine
 
@@ -178,7 +178,7 @@ defmodule AlterneraProxyWeb.Components.ReactiveExpandableTree do
     default: "tree",
     doc: "distinguishes the toggle ids when two trees can appear on one page"
 
-  def reactive_expandable_tree(assigns) do
+  def alternera_expandable_tree(assigns) do
     ~H"""
     <div
       :for={entry <- @entries}
@@ -239,7 +239,7 @@ defmodule AlterneraProxyWeb.Components.ReactiveExpandableTree do
         </div>
         <.live_component
           :if={entry.expanded?}
-          module={ReactiveExpandableTreeLevel}
+          module={AlterneraExpandableTreeLevel}
           id={"#{@id_prefix}-level-#{dom_path(entry.path)}"}
           class={@depth == 0 && "pb-2"}
           entries={entry.children}

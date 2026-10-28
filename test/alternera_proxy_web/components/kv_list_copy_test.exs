@@ -27,11 +27,11 @@ defmodule AlterneraProxyWeb.Components.KvListCopyTest do
 
   import Phoenix.LiveViewTest, only: [render_component: 2]
 
-  alias AlterneraProxyWeb.Components.ReactiveDetailsView
+  alias AlterneraProxyWeb.Components.AlterneraDetailsView
 
   defp kv_list(items, opts \\ []) do
     render_component(
-      &ReactiveDetailsView.details_kv_list/1,
+      &AlterneraDetailsView.details_kv_list/1,
       Enum.into(opts, %{items: items, id: "probe", label: "Headers", show_filter_buttons: false})
     )
   end

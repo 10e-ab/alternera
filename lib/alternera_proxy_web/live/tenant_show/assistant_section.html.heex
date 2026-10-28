@@ -21,7 +21,7 @@
                 "Whether this tenant offers the assistant, and what it may read. Its backends are set on the installation's card below."}
           </p>
         </div>
-        <.reactive_action_link
+        <.alternera_action_link
           :if={@can_edit? and not @editing?}
           id="tenant-assistant-edit"
           variant="edit"
@@ -31,7 +31,7 @@
           aria-label="Edit Assistant"
         >
           Edit
-        </.reactive_action_link>
+        </.alternera_action_link>
       </div>
 
       <.callout
@@ -117,14 +117,14 @@
                   field={@form[:"#{id}_enabled"]}
                   label={Backends.label(id)}
                 />
-                <.reactive_badge
+                <.alternera_badge
                   id={"tenant-assistant-backend-#{id}-status"}
                   variant="pill"
                   color={status_color(@problems[id])}
                   data-problem={@problems[id] || "none"}
                 >
                   {status_text(@problems[id])}
-                </.reactive_badge>
+                </.alternera_badge>
               </div>
 
               <div :if={id == "openai_api"} id="tenant-assistant-openai_api-base-url-wrap">
@@ -166,7 +166,7 @@
                     autocomplete="off"
                   />
                 </div>
-                <.reactive_button
+                <.alternera_button
                   type="button"
                   id={"tenant-assistant-#{id}-fetch-models"}
                   variant="secondary"
@@ -177,7 +177,7 @@
                   title="Fill the list from the provider, with the saved settings"
                 >
                   Fetch models
-                </.reactive_button>
+                </.alternera_button>
               </div>
               <p class="-mt-2 text-xs text-gray-500 dark:text-gray-300">
                 Comma-separated. Each conversation can switch between these and the default in
@@ -268,9 +268,9 @@
           </div>
 
           <%!-- Where the tab's other forms put them: bottom right, Cancel
-               first (reactive_inline_form's actions). --%>
+               first (alternera_inline_form's actions). --%>
           <div class="flex justify-end space-x-3" data-palette-section="Actions">
-            <.reactive_button
+            <.alternera_button
               type="button"
               id="tenant-assistant-cancel"
               variant="secondary"
@@ -278,15 +278,15 @@
               phx-target={@myself}
             >
               Cancel
-            </.reactive_button>
-            <.reactive_button type="submit" id="tenant-assistant-save">
+            </.alternera_button>
+            <.alternera_button type="submit" id="tenant-assistant-save">
               Save
-            </.reactive_button>
+            </.alternera_button>
           </div>
         </.form>
       <% else %>
         <div class="space-y-4">
-          <.reactive_detail_list>
+          <.alternera_detail_list>
             <:item label="Offered in this tenant">
               <span id="tenant-assistant-enabled-value">
                 {if @config.enabled, do: "Yes", else: "No"}
@@ -322,7 +322,7 @@
                 {DataAccess.label(@tenant.assistant_data_access)}
               </span>
             </:item>
-          </.reactive_detail_list>
+          </.alternera_detail_list>
 
           <.installation_backends
             :if={@multi_user?}
@@ -342,14 +342,14 @@
                 <span class="font-medium text-gray-900 dark:text-gray-100">
                   {Backends.label(id)}
                 </span>
-                <.reactive_badge
+                <.alternera_badge
                   id={"tenant-assistant-backend-#{id}-status"}
                   variant="pill"
                   color={status_color(@problems[id])}
                   data-problem={@problems[id] || "none"}
                 >
                   {status_text(@problems[id])}
-                </.reactive_badge>
+                </.alternera_badge>
                 <span
                   :if={(backend_config(@config, id)["model"] || "") != ""}
                   class="text-xs text-gray-500 dark:text-gray-300 font-mono"

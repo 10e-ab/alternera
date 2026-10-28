@@ -1,4 +1,4 @@
-defmodule AlterneraProxyWeb.Components.ReactiveModalStackTest do
+defmodule AlterneraProxyWeb.Components.AlterneraModalStackTest do
   @moduledoc """
   A modal with a `stack_key` joins the browser tab's modal stack: it carries
   the strip the `ModalStack` hook draws (assets/js/hooks/modal_stack.js),
@@ -9,7 +9,7 @@ defmodule AlterneraProxyWeb.Components.ReactiveModalStackTest do
 
   import Phoenix.Component
   import Phoenix.LiveViewTest, only: [rendered_to_string: 1]
-  import AlterneraProxyWeb.ReactiveCoreComponents, only: [reactive_modal: 1]
+  import AlterneraProxyWeb.AlterneraCoreComponents, only: [alternera_modal: 1]
 
   defp attribute(doc, selector, name) do
     doc |> LazyHTML.query(selector) |> LazyHTML.attribute(name) |> List.first()
@@ -22,11 +22,11 @@ defmodule AlterneraProxyWeb.Components.ReactiveModalStackTest do
 
     doc =
       ~H"""
-      <.reactive_modal id="m" title="Plain" on_cancel="close">
+      <.alternera_modal id="m" title="Plain" on_cancel="close">
         <:body>
           <p>Body</p>
         </:body>
-      </.reactive_modal>
+      </.alternera_modal>
       """
       |> rendered_to_string()
       |> LazyHTML.from_fragment()
@@ -40,7 +40,7 @@ defmodule AlterneraProxyWeb.Components.ReactiveModalStackTest do
 
     doc =
       ~H"""
-      <.reactive_modal
+      <.alternera_modal
         id="m"
         title="Edit"
         on_cancel="close_editor"
@@ -51,7 +51,7 @@ defmodule AlterneraProxyWeb.Components.ReactiveModalStackTest do
         <:body>
           <p>Body</p>
         </:body>
-      </.reactive_modal>
+      </.alternera_modal>
       """
       |> rendered_to_string()
       |> LazyHTML.from_fragment()
@@ -71,7 +71,7 @@ defmodule AlterneraProxyWeb.Components.ReactiveModalStackTest do
 
     doc =
       ~H"""
-      <.reactive_modal
+      <.alternera_modal
         id="m"
         title="Trace"
         on_cancel="close"
@@ -81,7 +81,7 @@ defmodule AlterneraProxyWeb.Components.ReactiveModalStackTest do
         <:body>
           <p>Body</p>
         </:body>
-      </.reactive_modal>
+      </.alternera_modal>
       """
       |> rendered_to_string()
       |> LazyHTML.from_fragment()
@@ -108,29 +108,29 @@ defmodule AlterneraProxyWeb.Components.ReactiveModalStackTest do
 
     stacked =
       render.(~H"""
-      <.reactive_modal id="m" title="Stacked" stack_key="pipeline:1">
+      <.alternera_modal id="m" title="Stacked" stack_key="pipeline:1">
         <:body>
           <p>Body</p>
         </:body>
-      </.reactive_modal>
+      </.alternera_modal>
       """)
 
     plain =
       render.(~H"""
-      <.reactive_modal id="m" title="Plain">
+      <.alternera_modal id="m" title="Plain">
         <:body>
           <p>Body</p>
         </:body>
-      </.reactive_modal>
+      </.alternera_modal>
       """)
 
     anchored =
       render.(~H"""
-      <.reactive_modal id="m" title="Top" anchor="top">
+      <.alternera_modal id="m" title="Top" anchor="top">
         <:body>
           <p>Body</p>
         </:body>
-      </.reactive_modal>
+      </.alternera_modal>
       """)
 
     for doc <- [stacked, plain] do
@@ -150,11 +150,11 @@ defmodule AlterneraProxyWeb.Components.ReactiveModalStackTest do
 
     doc =
       ~H"""
-      <.reactive_modal id="m" title="Workbench" pin>
+      <.alternera_modal id="m" title="Workbench" pin>
         <:body>
           <p>Body</p>
         </:body>
-      </.reactive_modal>
+      </.alternera_modal>
       """
       |> rendered_to_string()
       |> LazyHTML.from_fragment()
@@ -175,20 +175,20 @@ defmodule AlterneraProxyWeb.Components.ReactiveModalStackTest do
 
     floating =
       render.(~H"""
-      <.reactive_modal id="m" title="" aria_label="Editor" on_cancel="close" float_header>
+      <.alternera_modal id="m" title="" aria_label="Editor" on_cancel="close" float_header>
         <:body>
           <p>Body</p>
         </:body>
-      </.reactive_modal>
+      </.alternera_modal>
       """)
 
     row =
       render.(~H"""
-      <.reactive_modal id="m" title="" aria_label="Editor" on_cancel="close">
+      <.alternera_modal id="m" title="" aria_label="Editor" on_cancel="close">
         <:body>
           <p>Body</p>
         </:body>
-      </.reactive_modal>
+      </.alternera_modal>
       """)
 
     assert present?(floating, "div.absolute #m-close-x")

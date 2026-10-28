@@ -147,7 +147,7 @@
           <% end %>
 
           <%= if @editing_section == "retention_policies" do %>
-            <.reactive_inline_form
+            <.alternera_inline_form
               id="edit-retention-policies-form"
               for={%{}}
               phx-submit="save_retention_policies"
@@ -165,7 +165,7 @@
                 <% unit = retention_unit(editing_interval) %>
                 <% {ret_min, ret_max} = retention_bounds(editing_interval) %>
                 <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                  <.reactive_input
+                  <.alternera_input
                     label="Cleanup Interval (hours)"
                     type="number"
                     name="cleanup_interval_hours"
@@ -210,7 +210,7 @@
                   </div>
 
                   <%= for {key, label} <- retention_table_configs() do %>
-                    <.reactive_input
+                    <.alternera_input
                       label={"#{label} (#{unit})"}
                       type="number"
                       name={"#{key}_retention"}
@@ -230,7 +230,7 @@
               <% else %>
                 <% {_ret_min, ret_max} = retention_bounds(:week) %>
                 <div class="grid grid-cols-1 gap-4">
-                  <.reactive_input
+                  <.alternera_input
                     label="Retention (weeks, 0 = keep forever)"
                     type="number"
                     name="http_exchanges_retention"
@@ -250,7 +250,7 @@
 
               <%!-- Not gated by :advanced_retention — a storage cap, like the body limits. --%>
               <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                <.reactive_input
+                <.alternera_input
                   label="Compiled versions to keep"
                   type="number"
                   name="compiled_versions_to_keep"
@@ -283,10 +283,10 @@
                   Cancel
                 </button>
               </div>
-            </.reactive_inline_form>
+            </.alternera_inline_form>
           <% else %>
             <%= if @advanced_retention do %>
-              <.reactive_detail_list
+              <.alternera_detail_list
                 cols={2}
                 size="xs"
                 class="p-4 bg-gray-50 dark:bg-gray-700 border border-gray-200 dark:border-gray-700 rounded-md"
@@ -325,9 +325,9 @@
                     <span class="text-gray-400">Not set</span>
                   <% end %>
                 </:item>
-              </.reactive_detail_list>
+              </.alternera_detail_list>
             <% else %>
-              <.reactive_detail_list
+              <.alternera_detail_list
                 cols={1}
                 size="xs"
                 class="p-4 bg-gray-50 dark:bg-gray-700 border border-gray-200 dark:border-gray-700 rounded-md"
@@ -339,11 +339,11 @@
                     {@tenant.http_exchanges_retention} week(s), applied to all data
                   <% end %>
                 </:item>
-              </.reactive_detail_list>
+              </.alternera_detail_list>
             <% end %>
 
             <%!-- Not gated by :advanced_retention — a storage cap, like the body limits. --%>
-            <.reactive_detail_list
+            <.alternera_detail_list
               cols={1}
               size="xs"
               class="mt-4 p-4 bg-gray-50 dark:bg-gray-700 border border-gray-200 dark:border-gray-700 rounded-md"
@@ -355,7 +355,7 @@
                   Newest {@tenant.compiled_versions_to_keep} per kind (pipelines, mocks, spies)
                 <% end %>
               </:item>
-            </.reactive_detail_list>
+            </.alternera_detail_list>
           <% end %>
         </div>
       </div>
@@ -373,7 +373,7 @@
           <h3 class="text-sm font-medium text-gray-700 dark:text-gray-300 mb-3">
             Storage Usage
           </h3>
-          <.reactive_detail_list
+          <.alternera_detail_list
             cols={3}
             size="xs"
             class="p-4 bg-gray-50 dark:bg-gray-700 border border-gray-200 dark:border-gray-700 rounded-md"
@@ -387,7 +387,7 @@
             <:item label="Total Bytes" class="text-2xl font-semibold">
               {format_number(Map.get(@storage_stats, :total_size_bytes, 0))}
             </:item>
-          </.reactive_detail_list>
+          </.alternera_detail_list>
         </div>
 
         <%= if @can_manage_tenant_data do %>
@@ -466,7 +466,7 @@
               acc + (Map.get(stats, :total_bytes, 0) || 0)
             end) %>
 
-          <.reactive_detail_list
+          <.alternera_detail_list
             cols={3}
             size="xs"
             class="p-4 bg-gray-50 dark:bg-gray-700 border border-gray-200 dark:border-gray-700 rounded-md mb-4"
@@ -480,7 +480,7 @@
             <:item label="Tables with Data" class="text-2xl font-semibold">
               {Enum.count(@data_stats, fn {_key, stats} -> Map.get(stats, :total, 0) > 0 end)}
             </:item>
-          </.reactive_detail_list>
+          </.alternera_detail_list>
 
           <% table_config = [
             {:http_exchanges, "HTTP Exchanges"},
@@ -632,7 +632,7 @@
   </div>
 
   <%!-- Delete Stored Body Files confirmation --%>
-  <.reactive_modal
+  <.alternera_modal
     id="storage-cleanup-modal"
     show={@show_cleanup_confirmation}
     title="Delete Stored Body Files?"
@@ -665,5 +665,5 @@
         Cancel
       </button>
     </:actions>
-  </.reactive_modal>
+  </.alternera_modal>
 </div>

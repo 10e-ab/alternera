@@ -128,7 +128,7 @@ defmodule AlterneraProxyWeb.Components.ListView do
 
   @doc """
   The shell of a tree leaf (a `tree_leaf/1` renderer for
-  `ReactiveExpandableTree`): the clickable row with its chevron, enabled dot,
+  `AlterneraExpandableTree`): the clickable row with its chevron, enabled dot,
   name line, description and action buttons, and the expanded details panel
   under it.
 

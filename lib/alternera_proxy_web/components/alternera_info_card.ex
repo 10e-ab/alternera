@@ -1,4 +1,4 @@
-defmodule AlterneraProxyWeb.ReactiveInfoCard do
+defmodule AlterneraProxyWeb.AlterneraInfoCard do
   @moduledoc """
   Reusable info card component displaying an icon, label, and value.
 
@@ -7,14 +7,14 @@ defmodule AlterneraProxyWeb.ReactiveInfoCard do
   ## Examples
 
       # Simple info card
-      <.reactive_info_card
+      <.alternera_info_card
         icon="hero-users"
         label="Total Users"
         value="1,234"
       />
 
       # With color variant
-      <.reactive_info_card
+      <.alternera_info_card
         icon="hero-check-circle"
         label="Active Sessions"
         value="42"
@@ -22,12 +22,12 @@ defmodule AlterneraProxyWeb.ReactiveInfoCard do
       />
 
       # With custom content using slot
-      <.reactive_info_card icon="hero-clock" label="Last Updated">
+      <.alternera_info_card icon="hero-clock" label="Last Updated">
         <%= @last_updated %>
-      </.reactive_info_card>
+      </.alternera_info_card>
 
       # Clickable card
-      <.reactive_info_card
+      <.alternera_info_card
         icon="hero-cog"
         label="Settings"
         value="Configure"
@@ -51,7 +51,7 @@ defmodule AlterneraProxyWeb.ReactiveInfoCard do
   attr :rest, :global, doc: "Additional HTML attributes (phx-click, etc.)"
   slot :inner_block, doc: "Custom value content"
 
-  def reactive_info_card(assigns) do
+  def alternera_info_card(assigns) do
     ~H"""
     <div
       class={[

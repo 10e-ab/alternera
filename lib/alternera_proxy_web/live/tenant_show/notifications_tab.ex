@@ -194,7 +194,7 @@ defmodule AlterneraProxyWeb.TenantShow.NotificationsTab do
             />
           </div>
 
-          <.reactive_pagination
+          <.alternera_pagination
             current_page={@notifications_page}
             total_pages={@notifications_total_pages}
             total_count={@notifications_total_count}

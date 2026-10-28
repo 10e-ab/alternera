@@ -3,17 +3,17 @@
     <h2 class="text-lg font-medium text-gray-900 dark:text-white flex items-center gap-2">
       Tenant Members <.help_link topic={:tenant_members} />
     </h2>
-    <.reactive_button
+    <.alternera_button
       type="button"
       variant="primary"
       phx-click="show_add_member_modal"
       phx-target={@myself}
     >
       <.icon name="hero-plus" class="w-4 h-4 mr-1" /> Add Member
-    </.reactive_button>
+    </.alternera_button>
   </div>
 
-  <.reactive_simple_table
+  <.alternera_simple_table
     id="members-table"
     rows={@members}
     empty_message="No members in this tenant."
@@ -208,9 +208,9 @@
         </span>
       <% end %>
     </:col>
-  </.reactive_simple_table>
+  </.alternera_simple_table>
 
-  <.reactive_pagination
+  <.alternera_pagination
     current_page={@members_page}
     total_pages={@members_total_pages}
     total_count={@members_total_count}
@@ -220,7 +220,7 @@
   />
 
   <%!-- Add Member Modal --%>
-  <.reactive_modal
+  <.alternera_modal
     id="add-member-modal"
     show={@show_add_member_modal}
     title="Add Member"
@@ -326,5 +326,5 @@
         Cancel
       </button>
     </:actions>
-  </.reactive_modal>
+  </.alternera_modal>
 </div>

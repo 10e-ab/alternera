@@ -6,7 +6,7 @@ defmodule AlterneraProxyWeb.UserShowLive do
 
   use AlterneraProxyWeb, :live_view
 
-  import AlterneraProxyWeb.ReactiveActionLink
+  import AlterneraProxyWeb.AlterneraActionLink
   import AlterneraProxyWeb.NotificationHelpers
 
   alias AlterneraProxy.Accounts.User

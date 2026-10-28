@@ -261,7 +261,7 @@ defmodule AlterneraProxyWeb.TenantShow.ServerCertificatesTab do
 
   @doc """
   Expiry presentation for a certificate's `not_after`: `{color, label}` for a
-  `reactive_badge`. Red when already expired, yellow when expiring within
+  `alternera_badge`. Red when already expired, yellow when expiring within
   #{@expiry_warning_days} days, green otherwise.
   """
   def expiry_badge(nil), do: {"gray", "No expiry"}
@@ -283,7 +283,7 @@ defmodule AlterneraProxyWeb.TenantShow.ServerCertificatesTab do
 
   @doc """
   Source presentation for a certificate: `{color, label}` for a
-  `reactive_badge`. Distinguishes tenant-CA-minted certificates from
+  `alternera_badge`. Distinguishes tenant-CA-minted certificates from
   uploaded ones.
   """
   def source_badge(:tenant_ca), do: {"purple", "Tenant CA"}

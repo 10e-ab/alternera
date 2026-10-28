@@ -1,13 +1,13 @@
 <%!-- No license notice here: this section renders inside the Reverse Sites tab,
       which already shows one for the same :reverse_proxy feature. --%>
 <div id="server-certificates-tab" class="space-y-6">
-  <.reactive_section
+  <.alternera_section
     title="Server Certificates"
     description="TLS certificates that reverse sites present to inbound clients. Only derived metadata is shown — the private key is encrypted at rest and never displayed."
   >
     <:action>
       <.help_link topic={:server_certificates} />
-      <.reactive_button
+      <.alternera_button
         type="button"
         id="generate-server-certificate"
         variant="secondary"
@@ -22,8 +22,8 @@
         data-palette-action
       >
         <.icon name="hero-sparkles" class="w-4 h-4 mr-1" /> Generate from tenant CA
-      </.reactive_button>
-      <.reactive_button
+      </.alternera_button>
+      <.alternera_button
         type="button"
         id="new-server-certificate"
         variant="primary"
@@ -33,14 +33,14 @@
         data-palette-action
       >
         <.icon name="hero-plus" class="w-4 h-4 mr-1" /> Upload Certificate
-      </.reactive_button>
+      </.alternera_button>
     </:action>
 
     <div :if={@list_error} id="server-certificates-error">
       <.callout kind={:error} class="mb-4">{@list_error}</.callout>
     </div>
 
-    <.reactive_simple_table
+    <.alternera_simple_table
       min_width="min-w-[52rem]"
       id="server-certificates-list"
       rows={@certificates}
@@ -52,9 +52,9 @@
           <div class="truncate">{cert.name}</div>
           <% {source_color, source_label} = source_badge(cert.source) %>
           <span id={"source-badge-#{cert.id}"} class="inline-block mt-1">
-            <.reactive_badge color={source_color} variant="small">
+            <.alternera_badge color={source_color} variant="small">
               {source_label}
-            </.reactive_badge>
+            </.alternera_badge>
           </span>
         </div>
       </:col>
@@ -70,9 +70,9 @@
             {format_not_after(cert.not_after)}
           </span>
           <span id={"expiry-badge-#{cert.id}"}>
-            <.reactive_badge color={badge_color} variant="pill">
+            <.alternera_badge color={badge_color} variant="pill">
               {badge_label}
-            </.reactive_badge>
+            </.alternera_badge>
           </span>
         </div>
       </:col>
@@ -103,9 +103,9 @@
           <.icon name="hero-trash" class="w-4 h-4" />
         </button>
       </:col>
-    </.reactive_simple_table>
+    </.alternera_simple_table>
 
-    <.reactive_pagination
+    <.alternera_pagination
       id="server-certificates-pagination"
       current_page={@certificates_page}
       total_pages={@certificates_total_pages}
@@ -114,10 +114,10 @@
       page_event="certificates_page"
       target={@myself}
     />
-  </.reactive_section>
+  </.alternera_section>
 
   <%!-- Upload Modal --%>
-  <.reactive_modal
+  <.alternera_modal
     id="server-certificate-modal"
     show={@show_certificate_modal}
     title="Upload Server Certificate"
@@ -135,7 +135,7 @@
       >
         <.callout :if={@certificate_form_error} kind={:error}>{@certificate_form_error}</.callout>
 
-        <.reactive_input
+        <.alternera_input
           label="Name"
           type="text"
           name="certificate_form[name]"
@@ -144,7 +144,7 @@
           required
         />
 
-        <.reactive_input
+        <.alternera_input
           label="Certificate (PEM)"
           type="textarea"
           rows={6}
@@ -156,7 +156,7 @@
           required
         />
 
-        <.reactive_input
+        <.alternera_input
           label="Intermediate Chain (PEM, optional)"
           type="textarea"
           rows={4}
@@ -189,27 +189,27 @@
       </form>
     </:body>
     <:actions>
-      <.reactive_button
+      <.alternera_button
         type="button"
         variant="secondary"
         phx-click="hide_certificate_modal"
         phx-target={@myself}
       >
         Cancel
-      </.reactive_button>
-      <.reactive_button
+      </.alternera_button>
+      <.alternera_button
         type="submit"
         variant="primary"
         form="server-certificate-form"
         id="save-server-certificate"
       >
         Upload
-      </.reactive_button>
+      </.alternera_button>
     </:actions>
-  </.reactive_modal>
+  </.alternera_modal>
 
   <%!-- Generate-from-tenant-CA Modal --%>
-  <.reactive_modal
+  <.alternera_modal
     id="generate-certificate-modal"
     show={@show_generate_modal}
     title="Generate Certificate from Tenant CA"
@@ -239,7 +239,7 @@
 
         <.callout :if={@generate_form_error} kind={:error}>{@generate_form_error}</.callout>
 
-        <.reactive_input
+        <.alternera_input
           label="Name"
           type="text"
           name="generate_form[name]"
@@ -248,7 +248,7 @@
           required
         />
 
-        <.reactive_input
+        <.alternera_input
           label="Subjects (DNS names)"
           type="textarea"
           rows={4}
@@ -260,7 +260,7 @@
           required
         />
 
-        <.reactive_input
+        <.alternera_input
           label="Validity (days)"
           type="number"
           name="generate_form[validity_days]"
@@ -271,22 +271,22 @@
       </form>
     </:body>
     <:actions>
-      <.reactive_button
+      <.alternera_button
         type="button"
         variant="secondary"
         phx-click="hide_generate_modal"
         phx-target={@myself}
       >
         Cancel
-      </.reactive_button>
-      <.reactive_button
+      </.alternera_button>
+      <.alternera_button
         type="submit"
         variant="primary"
         form="generate-certificate-form"
         id="submit-generate-certificate"
       >
         Generate
-      </.reactive_button>
+      </.alternera_button>
     </:actions>
-  </.reactive_modal>
+  </.alternera_modal>
 </div>

@@ -25,7 +25,7 @@
   />
   <%!-- Record Host where a `*.` entry covers the host: removing it records
        every other host below it too, so the removal waits for this. --%>
-  <.reactive_modal
+  <.alternera_modal
     id="passthrough-record-host-confirm"
     show={@record_host_confirm != nil}
     title="Remove a wildcard from the passthrough hosts?"
@@ -77,5 +77,5 @@
         Remove and record
       </button>
     </:actions>
-  </.reactive_modal>
+  </.alternera_modal>
 </div>

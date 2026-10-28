@@ -9,7 +9,7 @@
         Assistant <.help_link topic={:admin_system_assistant} />
       </h2>
       <div class="flex items-center gap-4">
-        <.reactive_badge
+        <.alternera_badge
           id="system-assistant-state"
           variant="pill"
           color={
@@ -22,8 +22,8 @@
           }
         >
           {if @assistant_saved.enabled and @usable_backends != [], do: "Offered", else: "Off"}
-        </.reactive_badge>
-        <.reactive_action_link
+        </.alternera_badge>
+        <.alternera_action_link
           :if={@collapsible? and not @editing?}
           id="system-assistant-edit"
           variant="edit"
@@ -33,7 +33,7 @@
           aria-label="Edit Assistant"
         >
           Edit
-        </.reactive_action_link>
+        </.alternera_action_link>
       </div>
     </div>
   </div>
@@ -41,7 +41,7 @@
   <div class="px-6 py-4 text-sm text-gray-700 dark:text-gray-300 space-y-4">
     <%!-- The tenant page's read view: the saved settings, Edit opens the form. --%>
     <div :if={not @editing?} id="system-assistant-summary" class="space-y-4">
-      <.reactive_detail_list>
+      <.alternera_detail_list>
         <:item label="Turn on the assistant">
           <span id="system-assistant-enabled-value">
             {if @assistant_saved.enabled, do: "Yes", else: "No"}
@@ -62,7 +62,7 @@
             {Backends.label(@assistant_saved.default_backend)}
           </span>
         </:item>
-      </.reactive_detail_list>
+      </.alternera_detail_list>
       <ul id="system-assistant-backends-summary" class="space-y-1">
         <li
           :for={id <- @backend_ids}
@@ -70,9 +70,9 @@
           class="flex items-center gap-2"
         >
           <span class="text-gray-900 dark:text-gray-100">{Backends.label(id)}</span>
-          <.reactive_badge variant="pill" color={backend_status_color(@backend_problems[id])}>
+          <.alternera_badge variant="pill" color={backend_status_color(@backend_problems[id])}>
             {backend_status_text(@backend_problems[id])}
-          </.reactive_badge>
+          </.alternera_badge>
         </li>
       </ul>
     </div>
@@ -92,7 +92,7 @@
           <%!-- The hidden field sends "false" when the box is unticked: a
              missing value would keep the stored switch. --%>
           <input type="hidden" name={@assistant_form[:enabled].name} value="false" />
-          <.reactive_checkbox
+          <.alternera_checkbox
             id="system-assistant-enabled"
             name={@assistant_form[:enabled].name}
             label={
@@ -122,7 +122,7 @@
 
         <div id="system-assistant-retention-days-wrap" class="max-w-xs">
           <%!-- type="text", not "number": a number input swallows phx-change --%>
-          <.reactive_input
+          <.alternera_input
             id="system-assistant-retention-days"
             name={@assistant_form[:retention_days].name}
             label="Keep conversations for"
@@ -157,27 +157,27 @@
             class="border border-gray-200 dark:border-gray-700 rounded-md p-4 space-y-3"
           >
             <div class="flex items-center justify-between gap-4">
-              <.reactive_checkbox
+              <.alternera_checkbox
                 id={"system-assistant-backend-#{id}-enabled"}
                 name={@assistant_form[:"#{id}_enabled"].name}
                 label={Backends.label(id)}
                 checked={@assistant_form[:"#{id}_enabled"].value == "true"}
               />
-              <.reactive_badge
+              <.alternera_badge
                 id={"system-assistant-backend-#{id}-status"}
                 variant="pill"
                 color={if @backend_problems[id] == nil, do: "green", else: "gray"}
                 data-problem={@backend_problems[id] || "none"}
               >
                 {backend_status_text(@backend_problems[id])}
-              </.reactive_badge>
+              </.alternera_badge>
             </div>
 
             <div :if={@multi_user?} id={"system-assistant-backend-#{id}-shared-wrap"}>
               <%!-- The hidden "false" makes the field arrive whenever the box is
                  on the page; without the box a save keeps the stored value. --%>
               <input type="hidden" name={@assistant_form[:"#{id}_shared"].name} value="false" />
-              <.reactive_checkbox
+              <.alternera_checkbox
                 id={"system-assistant-backend-#{id}-shared"}
                 name={@assistant_form[:"#{id}_shared"].name}
                 label="Share with every tenant"
@@ -247,7 +247,7 @@
                       }
                     />
                   </div>
-                  <.reactive_button
+                  <.alternera_button
                     type="button"
                     id="system-assistant-redetect"
                     variant="secondary"
@@ -256,7 +256,7 @@
                     phx-target={@myself}
                   >
                     Detect again
-                  </.reactive_button>
+                  </.alternera_button>
                 </div>
                 <%!-- The folders give the agent file and command tools on this
                    machine (Assistant.Folders): super admins' conversations only. --%>
@@ -269,7 +269,7 @@
                   help="A folder on this machine where the coding agent may read files without asking; every write and command waits for an answer in the sidebar. Used in super admins' conversations only. Empty: the proxy's own tools only."
                 />
                 <div id="system-assistant-claude-extra-dirs-wrap">
-                  <.reactive_input
+                  <.alternera_input
                     id="system-assistant-claude-extra-dirs"
                     name={@assistant_form[:claude_code_extra_dirs].name}
                     label="Extra folders"
@@ -346,7 +346,7 @@
                   help="Comma-separated. Each conversation can switch between these and the default in the sidebar; leave empty for no choice."
                 />
               </div>
-              <.reactive_button
+              <.alternera_button
                 type="button"
                 id={"system-assistant-#{id}-fetch-models"}
                 variant="secondary"
@@ -357,7 +357,7 @@
                 title="Fill the list from the provider, with the saved settings"
               >
                 Fetch models
-              </.reactive_button>
+              </.alternera_button>
             </div>
           </div>
         </div>
@@ -378,9 +378,9 @@
       </div>
 
       <%!-- Where the other settings forms put them: bottom right, Cancel
-           first (reactive_inline_form's actions). --%>
+           first (alternera_inline_form's actions). --%>
       <div class="flex justify-end space-x-3" data-palette-section="Actions">
-        <.reactive_button
+        <.alternera_button
           :if={@collapsible?}
           type="button"
           id="system-assistant-cancel"
@@ -389,10 +389,10 @@
           phx-target={@myself}
         >
           Cancel
-        </.reactive_button>
-        <.reactive_button type="submit" id="system-assistant-save">
+        </.alternera_button>
+        <.alternera_button type="submit" id="system-assistant-save">
           Save
-        </.reactive_button>
+        </.alternera_button>
       </div>
     </.form>
   </div>

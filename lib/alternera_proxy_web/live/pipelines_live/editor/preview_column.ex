@@ -15,7 +15,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.PreviewColumn do
 
   import AlterneraProxyWeb.Components.Icon, only: [icon: 1]
 
-  alias AlterneraProxyWeb.Components.ReactiveDetailsView
+  alias AlterneraProxyWeb.Components.AlterneraDetailsView
   alias AlterneraProxyWeb.PipelinesLive.Editor.Draft
   alias AlterneraProxyWeb.PipelinesLive.Editor.Layout
   alias AlterneraProxyWeb.PipelinesLive.Editor.PreviewFields
@@ -112,7 +112,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.PreviewColumn do
           <.icon name="hero-information-circle" class="w-4 h-4 align-text-bottom" />
           The exchange you opened the editor from is not available: it is not recorded for this tenant, or you cannot read it.
         </p>
-        <ReactiveDetailsView.details_empty
+        <AlterneraDetailsView.details_empty
           :if={is_nil(@preview_exchange_id)}
           id={@dom_prefix <> "pipeline-preview-empty"}
           icon="hero-eye-slash"

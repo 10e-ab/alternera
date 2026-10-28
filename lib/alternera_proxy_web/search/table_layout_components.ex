@@ -91,7 +91,7 @@ defmodule AlterneraProxyWeb.Search.TableLayoutComponents do
       |> assign(:sharing?, TableLayouts.sharing_enabled?())
 
     ~H"""
-    <.reactive_modal
+    <.alternera_modal
       id="search-columns-modal"
       title="Table columns"
       size="2xl"
@@ -378,7 +378,7 @@ defmodule AlterneraProxyWeb.Search.TableLayoutComponents do
           Cancel
         </button>
       </:actions>
-    </.reactive_modal>
+    </.alternera_modal>
     """
   end
 

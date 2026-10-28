@@ -100,7 +100,7 @@
       <%= if @show_install_guide do %>
         <div class="border-t border-gray-200 dark:border-gray-700">
           <%!-- Tab bar --%>
-          <.reactive_tabs
+          <.alternera_tabs
             id="cert-install-tabs"
             size="sm"
             active={@install_tab}
@@ -126,7 +126,7 @@
               id={id}
               label={label}
             />
-          </.reactive_tabs>
+          </.alternera_tabs>
           <%!-- Tab content --%>
           <div class="p-5 bg-gray-50 dark:bg-gray-800/50 space-y-3">
             <p class="text-xs text-gray-500 dark:text-gray-300">
@@ -432,7 +432,7 @@ sudo update-ca-trust</.code_block>
       <%= if @show_proxy_guide do %>
         <div class="border-t border-gray-200 dark:border-gray-700">
           <%!-- Tool tab bar --%>
-          <.reactive_tabs
+          <.alternera_tabs
             id="cert-proxy-tool-tabs"
             size="sm"
             active={@proxy_tool}
@@ -462,7 +462,7 @@ sudo update-ca-trust</.code_block>
               id={id}
               label={label}
             />
-          </.reactive_tabs>
+          </.alternera_tabs>
           <%!-- Tool tab content --%>
           <div class="p-5 bg-gray-50 dark:bg-gray-800/50 space-y-3">
             <div class="flex items-center gap-3 text-xs text-gray-500 dark:text-gray-300">

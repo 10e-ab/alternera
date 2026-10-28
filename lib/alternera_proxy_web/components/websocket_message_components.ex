@@ -11,8 +11,8 @@ defmodule AlterneraProxyWeb.Components.WebSocketMessageComponents do
   use Phoenix.Component
   use Gettext, backend: AlterneraProxyWeb.Gettext
 
-  import AlterneraProxyWeb.Components.ReactiveExpandableTable
-  import AlterneraProxyWeb.Components.ReactiveDetailsView
+  import AlterneraProxyWeb.Components.AlterneraExpandableTable
+  import AlterneraProxyWeb.Components.AlterneraDetailsView
   alias AlterneraProxyWeb.Components.HttpExchangeComponents
   alias AlterneraProxyWeb.Components.MaskedValue
   alias AlterneraProxyWeb.JsonFormatter
@@ -25,7 +25,7 @@ defmodule AlterneraProxyWeb.Components.WebSocketMessageComponents do
   Sorting is opt-in: without a `sort_event` the Timestamp, Direction and
   Size headers render as plain labels, exactly as the monitor shows them.
   With one, they become sortable and the `sort_*` attrs are forwarded to
-  `reactive_expandable_table/1` as `http_exchange_table/1` does.
+  `alternera_expandable_table/1` as `http_exchange_table/1` does.
 
   ## Attributes
   - `stream` - The WebSocket messages stream
@@ -34,7 +34,7 @@ defmodule AlterneraProxyWeb.Components.WebSocketMessageComponents do
   - `id` - Optional table ID
   - `empty_message` - Text shown when the stream is empty
   - `sort_field`, `sort_direction`, `sort_event`, `sort_restricted`,
-    `unrestricted_sort_fields` - see `reactive_expandable_table/1`
+    `unrestricted_sort_fields` - see `alternera_expandable_table/1`
   """
   attr :stream, :any, required: true
   attr :timezone, :string, default: "UTC"
@@ -64,11 +64,11 @@ defmodule AlterneraProxyWeb.Components.WebSocketMessageComponents do
 
   attr :table_layout, :string,
     default: nil,
-    doc: "`reactive_expandable_table/1`'s `layout`: the Search page's table layout, as JSON"
+    doc: "`alternera_expandable_table/1`'s `layout`: the Search page's table layout, as JSON"
 
   attr :column_widths_event, :string,
     default: nil,
-    doc: "`reactive_expandable_table/1`'s `widths_event`"
+    doc: "`alternera_expandable_table/1`'s `widths_event`"
 
   attr :extra_columns, :list,
     default: [],
@@ -77,7 +77,7 @@ defmodule AlterneraProxyWeb.Components.WebSocketMessageComponents do
 
   def websocket_message_table(assigns) do
     ~H"""
-    <.reactive_expandable_table
+    <.alternera_expandable_table
       layout={@table_layout}
       widths_event={@column_widths_event}
       id={@id}
@@ -145,7 +145,7 @@ defmodule AlterneraProxyWeb.Components.WebSocketMessageComponents do
           peek={@peek}
         />
       </:expanded>
-    </.reactive_expandable_table>
+    </.alternera_expandable_table>
     """
   end
 

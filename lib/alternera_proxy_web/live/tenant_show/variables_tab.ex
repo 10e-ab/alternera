@@ -11,7 +11,7 @@ defmodule AlterneraProxyWeb.TenantShow.VariablesTab do
 
   use AlterneraProxyWeb, :live_component
 
-  import AlterneraProxyWeb.ReactiveEmptyState
+  import AlterneraProxyWeb.AlterneraEmptyState
   require Logger
   require Ash.Query
 

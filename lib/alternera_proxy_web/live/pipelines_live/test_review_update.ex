@@ -24,7 +24,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.TestReviewUpdate do
   require Logger
 
   import AlterneraProxyWeb.Components.Callout, only: [callout: 1]
-  import AlterneraProxyWeb.ReactiveCoreComponents, only: [reactive_detail_list: 1]
+  import AlterneraProxyWeb.AlterneraCoreComponents, only: [alternera_detail_list: 1]
 
   alias AlterneraProxy.DataMasker
   alias AlterneraProxy.Proxy.HttpExchange
@@ -114,7 +114,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.TestReviewUpdate do
 
     ~H"""
     <div id="pipeline-test-review-update" class="space-y-4">
-      <.reactive_detail_list layout="inline" size="xs" label_width="w-28">
+      <.alternera_detail_list layout="inline" size="xs" label_width="w-28">
         <:item label="Saved answer">
           <span id="pipeline-test-review-update-stub">{stub_label(@stub)}</span>
         </:item>
@@ -131,7 +131,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.TestReviewUpdate do
             {status_text(@candidate, @stub, @exchange)}
           </span>
         </:item>
-      </.reactive_detail_list>
+      </.alternera_detail_list>
 
       <p
         :if={summary_text(@comparison)}

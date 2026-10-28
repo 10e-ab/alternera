@@ -9,6 +9,14 @@ product has not been released: there is no env-var fallback (item 1 of
 headers of item 4 were renamed to `alternera-proxy-*` like everything
 else, with no old name accepted.
 
+The plan did not list the `reactive_*` UI component library
+(`<.reactive_button>`, `ReactiveCoreComponents`, `reactive_*.ex`). A
+second script, `scripts/rename_reactive_components.sh`, renames it to
+`alternera_*` (`<.alternera_button>`, `AlterneraCoreComponents`); a
+branch cut before both renames runs the two scripts in that order in the
+step 5 rebase:
+`git rebase --exec 'scripts/rename_to_alternera.sh && scripts/rename_reactive_components.sh && git commit -a --amend --no-edit' <pre-rename-main>`.
+
 Everything known about the rename as of 2026-10-28, measured on `main` at
 `cdadc5ae8`. Written so that the whole file can be pasted as the first
 message of a fresh session: it holds the decision, the inventory, the

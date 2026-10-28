@@ -21,7 +21,7 @@ defmodule AlterneraProxyWeb.Components.TestExecutionComponents do
 
   use Phoenix.Component
 
-  import AlterneraProxyWeb.ReactiveCoreComponents, only: [reactive_detail_list: 1]
+  import AlterneraProxyWeb.AlterneraCoreComponents, only: [alternera_detail_list: 1]
 
   alias AlterneraProxyWeb.ProxyMonitor.Shared.FormatHelpers
 
@@ -136,7 +136,7 @@ defmodule AlterneraProxyWeb.Components.TestExecutionComponents do
       |> assign(:total_us, total_duration_us(assigns.execution))
 
     ~H"""
-    <.reactive_detail_list layout="rows" class={@class}>
+    <.alternera_detail_list layout="rows" class={@class}>
       <:item label="Matching:">
         {FormatHelpers.format_duration_us(@matching_us)}
       </:item>
@@ -156,7 +156,7 @@ defmodule AlterneraProxyWeb.Components.TestExecutionComponents do
       >
         {FormatHelpers.format_duration_us(@delay_us)}
       </:item>
-    </.reactive_detail_list>
+    </.alternera_detail_list>
     """
   end
 

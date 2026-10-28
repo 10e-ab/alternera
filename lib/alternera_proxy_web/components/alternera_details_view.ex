@@ -1,4 +1,4 @@
-defmodule AlterneraProxyWeb.Components.ReactiveDetailsView do
+defmodule AlterneraProxyWeb.Components.AlterneraDetailsView do
   @moduledoc """
   Reusable components for rendering expanded detail views.
 

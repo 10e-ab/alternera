@@ -10,14 +10,14 @@
         <h2 class="text-lg font-semibold text-gray-900 dark:text-white flex items-center gap-2">
           Email <.help_link topic={:admin_system} />
         </h2>
-        <.reactive_badge
+        <.alternera_badge
           id="system-email-state"
           variant="pill"
           color={if @saved.enabled, do: "green", else: "gray"}
           data-state={if @saved.enabled, do: "enabled", else: "disabled"}
         >
           {if @saved.enabled, do: "Enabled", else: "Off"}
-        </.reactive_badge>
+        </.alternera_badge>
       </div>
     </div>
 
@@ -32,7 +32,7 @@
       >
         <div>
           <input type="hidden" name="email[enabled]" value="false" />
-          <.reactive_checkbox
+          <.alternera_checkbox
             id="system-email-enabled"
             name="email[enabled]"
             label="Email enabled"
@@ -50,7 +50,7 @@
 
         <div :if={@enabled?} id="system-email-smtp-fields" class="space-y-4">
           <div class="grid grid-cols-1 sm:grid-cols-[1fr_8rem] gap-4">
-            <.reactive_input
+            <.alternera_input
               id="system-email-relay"
               name="email[relay]"
               label="SMTP relay host"
@@ -60,7 +60,7 @@
               autocomplete="off"
             />
             <%!-- type="text", not "number": a number input swallows phx-change --%>
-            <.reactive_input
+            <.alternera_input
               id="system-email-port"
               name="email[port]"
               label="Port"
@@ -72,7 +72,7 @@
             />
           </div>
 
-          <.reactive_select
+          <.alternera_select
             id="system-email-auth"
             name="email[auth]"
             label="Authentication"
@@ -97,7 +97,7 @@
             <p class="text-sm font-medium text-gray-900 dark:text-white">Microsoft 365 preset</p>
             <div class="flex flex-wrap items-end gap-2">
               <div class="flex-1 min-w-[16rem]">
-                <.reactive_input
+                <.alternera_input
                   id="system-email-m365-tenant-id"
                   name="email[m365_tenant_id]"
                   label="Directory (tenant) ID"
@@ -107,7 +107,7 @@
                   autocomplete="off"
                 />
               </div>
-              <.reactive_button
+              <.alternera_button
                 id="system-email-m365-apply"
                 type="button"
                 variant="secondary"
@@ -117,7 +117,7 @@
                 phx-target={@myself}
               >
                 Fill in
-              </.reactive_button>
+              </.alternera_button>
             </div>
             <p class="text-xs text-gray-500 dark:text-gray-300">
               Fills the token URL, scope, relay host, port 587 and TLS Always, and the username
@@ -126,7 +126,7 @@
             </p>
           </div>
 
-          <.reactive_input
+          <.alternera_input
             id="system-email-username"
             name="email[username]"
             label={if @oauth?, do: "Username (mailbox to send as)", else: "Username"}
@@ -146,7 +146,7 @@
             without the server ever echoing it; a save bumps @form_version, and the
             new id gets a fresh, empty input. --%>
             <div id={"system-email-password-wrap-#{@form_version}"} phx-update="ignore">
-              <.reactive_input
+              <.alternera_input
                 id="system-email-password"
                 name="email[password]"
                 label="Password"
@@ -171,7 +171,7 @@
             </p>
             <div :if={@saved.password_set?} class="mt-2">
               <input type="hidden" name="email[clear_password]" value="false" />
-              <.reactive_checkbox
+              <.alternera_checkbox
                 id="system-email-clear-password"
                 name="email[clear_password]"
                 label="Remove stored password"
@@ -181,7 +181,7 @@
           </div>
 
           <div :if={@oauth?} id="system-email-oauth-fields" class="space-y-4">
-            <.reactive_input
+            <.alternera_input
               id="system-email-oauth-token-url"
               name="email[oauth_token_url]"
               label="Token URL"
@@ -192,7 +192,7 @@
               autocomplete="off"
             />
             <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <.reactive_input
+              <.alternera_input
                 id="system-email-oauth-client-id"
                 name="email[oauth_client_id]"
                 label="Client ID"
@@ -200,7 +200,7 @@
                 error={@errors[:oauth_client_id]}
                 autocomplete="off"
               />
-              <.reactive_input
+              <.alternera_input
                 id="system-email-oauth-scope"
                 name="email[oauth_scope]"
                 label="Scope"
@@ -213,7 +213,7 @@
             <div>
               <%!-- Write-only, same technique as the SMTP password above. --%>
               <div id={"system-email-oauth-secret-wrap-#{@form_version}"} phx-update="ignore">
-                <.reactive_input
+                <.alternera_input
                   id="system-email-oauth-client-secret"
                   name="email[oauth_client_secret]"
                   label="Client secret"
@@ -252,7 +252,7 @@
               </.callout>
               <div :if={@saved.oauth_client_secret_set?} class="mt-2">
                 <input type="hidden" name="email[clear_oauth_client_secret]" value="false" />
-                <.reactive_checkbox
+                <.alternera_checkbox
                   id="system-email-clear-oauth-secret"
                   name="email[clear_oauth_client_secret]"
                   label="Remove stored client secret"
@@ -263,7 +263,7 @@
           </div>
 
           <div class="grid grid-cols-1 sm:grid-cols-2 gap-4 items-end">
-            <.reactive_select
+            <.alternera_select
               id="system-email-tls"
               name="email[tls]"
               label="TLS (STARTTLS)"
@@ -273,7 +273,7 @@
             />
             <div class="pb-2">
               <input type="hidden" name="email[ssl]" value="false" />
-              <.reactive_checkbox
+              <.alternera_checkbox
                 id="system-email-ssl"
                 name="email[ssl]"
                 label="Implicit SSL (SMTPS, usually port 465)"
@@ -283,7 +283,7 @@
           </div>
 
           <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <.reactive_input
+            <.alternera_input
               id="system-email-sender-name"
               name="email[sender_name]"
               label="Sender name"
@@ -291,7 +291,7 @@
               error={@errors[:sender_name]}
               autocomplete="off"
             />
-            <.reactive_input
+            <.alternera_input
               id="system-email-sender-address"
               name="email[sender_address]"
               label="Sender address"
@@ -316,10 +316,10 @@
           data-palette-section="Actions"
           class="flex flex-wrap items-center gap-2 border-t border-gray-200 dark:border-gray-700 pt-4"
         >
-          <.reactive_button id="system-email-save" type="submit" variant="primary" size="sm">
+          <.alternera_button id="system-email-save" type="submit" variant="primary" size="sm">
             Save
-          </.reactive_button>
-          <.reactive_button
+          </.alternera_button>
+          <.alternera_button
             :if={@saved.enabled}
             id="system-email-send-test"
             type="button"
@@ -330,7 +330,7 @@
             disabled={@dirty? or @sending_test?}
           >
             {if @sending_test?, do: "Sending…", else: "Send test email"}
-          </.reactive_button>
+          </.alternera_button>
           <span
             :if={@saved.enabled}
             id="system-email-test-note"
@@ -426,7 +426,7 @@
         </.callout>
 
         <%!-- The project's own input, as the Email card's fields are. --%>
-        <.reactive_input
+        <.alternera_input
           id="system-ssrf-allowlist-hosts"
           name={@ssrf_form[:hosts].name}
           label="Hosts"
@@ -472,14 +472,14 @@
           data-palette-section="Actions"
           class="flex flex-wrap items-center gap-2 border-t border-gray-200 dark:border-gray-700 pt-4"
         >
-          <.reactive_button
+          <.alternera_button
             id="system-ssrf-allowlist-save"
             type="submit"
             variant="primary"
             size="sm"
           >
             Save
-          </.reactive_button>
+          </.alternera_button>
           <span class="text-xs text-gray-500 dark:text-gray-400">
             Applies at once on every instance, without a restart.
           </span>

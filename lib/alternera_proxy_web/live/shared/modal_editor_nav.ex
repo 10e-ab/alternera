@@ -14,7 +14,7 @@ defmodule AlterneraProxyWeb.Live.Shared.ModalEditorNav do
   modal shows.
 
     * `live_paths/1` lists the route patterns a LiveView serves
-      (`"/pipelines/:id/edit"`); `reactive_modal`'s `stack_patch` renders
+      (`"/pipelines/:id/edit"`); `alternera_modal`'s `stack_patch` renders
       them for the `ModalStack` hook, which patches a strip switch whose URL
       matches one and navigates otherwise.
     * `push_return/2` is a close or save going back to its `return_to`:

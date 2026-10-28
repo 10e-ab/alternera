@@ -667,7 +667,7 @@ defmodule AlterneraProxyWeb.AccessCertificatesTabTest do
     :public_key.pem_encode([{:Certificate, suite[:cert], :not_encrypted}])
   end
 
-  # Row elements of a `reactive_simple_table` body, which carry
+  # Row elements of a `alternera_simple_table` body, which carry
   # `data-palette-row` and hang directly off the table's id.
   defp row_count(view, table_selector) do
     view

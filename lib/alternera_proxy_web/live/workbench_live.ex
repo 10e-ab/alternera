@@ -67,7 +67,7 @@ defmodule AlterneraProxyWeb.WorkbenchLive do
   pane.
 
   A lone tab's frame is centred; from the second tab on it is pinned
-  (`pinned?`, rendered as `reactive_modal`'s `pin` and as `data-pinned` on
+  (`pinned?`, rendered as `alternera_modal`'s `pin` and as `data-pinned` on
   the hook's element, which is there while minimised too). The hook keeps
   the frame's top-left corner where the lone tab's was, also across a
   reload, until the Workbench is empty again.
@@ -230,7 +230,7 @@ defmodule AlterneraProxyWeb.WorkbenchLive do
 
       <%!-- Split in panes, the frame has no title and no close button of
            its own: each pane has its tab strip and its footer. --%>
-      <.reactive_modal
+      <.alternera_modal
         :if={@selected && !@tabs.minimised?}
         id="workbench-modal"
         title={if(@split? or own_heading?(@selected), do: "", else: heading(@selected))}
@@ -344,7 +344,7 @@ defmodule AlterneraProxyWeb.WorkbenchLive do
             Close
           </button>
         </:actions>
-      </.reactive_modal>
+      </.alternera_modal>
 
       <%!-- After the frame, so the dialog's modal lies over it. --%>
       <.live_component

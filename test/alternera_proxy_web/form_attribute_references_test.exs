@@ -13,7 +13,7 @@ defmodule AlterneraProxyWeb.FormAttributeReferencesTest do
 
   @root Path.expand("../../lib/alternera_proxy_web", __DIR__)
 
-  @reference ~r/<(?:button|\.reactive_button|input)\b[^>]*?\sform="([^"]+)"/s
+  @reference ~r/<(?:button|\.alternera_button|input)\b[^>]*?\sform="([^"]+)"/s
   @form_id ~r/<(?:form|\.form)\b[^>]*?\sid="([^"]+)"/s
 
   test "each form= reference names a form id declared in a template" do

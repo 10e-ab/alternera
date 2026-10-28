@@ -38,7 +38,7 @@ defmodule AlterneraProxyWeb.Search.Target do
   @typedoc """
   A column of the results table a table layout can show, hide, move and
   size. `key` is the column's `data-col-id` (its label, slugified, in
-  `reactive_expandable_table`); `display` is the CSS display the cell has
+  `alternera_expandable_table`); `display` is the CSS display the cell has
   where the table's own responsive classes show it, so a layout can show it
   at any window width. `fill` marks the column that takes the width the
   others leave unless a layout names another (one per type); `extra` marks
@@ -174,7 +174,7 @@ defmodule AlterneraProxyWeb.Search.Target do
 
   @doc "The simple form's field grid (inside SimpleSearchTab's form)."
   @callback simple_fields(map()) :: Phoenix.LiveView.Rendered.t()
-  @doc "The results table (wraps `reactive_expandable_table`)."
+  @doc "The results table (wraps `alternera_expandable_table`)."
   @callback results_table(map()) :: Phoenix.LiveView.Rendered.t()
   @doc "The inner content of a tree leaf button."
   @callback tree_leaf(map()) :: Phoenix.LiveView.Rendered.t()

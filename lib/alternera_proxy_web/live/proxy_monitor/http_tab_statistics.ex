@@ -33,7 +33,7 @@ defmodule AlterneraProxyWeb.ProxyMonitor.HttpTabStatistics do
           bytes: non_neg_integer()
         }
 
-  @typedoc "Attributes spread onto a `reactive_stat_card`."
+  @typedoc "Attributes spread onto a `alternera_stat_card`."
   @type card :: %{
           required(:value) => String.t(),
           required(:unit) => String.t(),

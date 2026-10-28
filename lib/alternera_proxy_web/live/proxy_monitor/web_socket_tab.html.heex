@@ -11,7 +11,7 @@
     grid_cols="4"
   >
     <:stat>
-      <.reactive_stat_card
+      <.alternera_stat_card
         id="ws-stat-active"
         label="Active Sessions"
         value={Map.get(@ws_stats, :active_sessions, 0)}
@@ -19,7 +19,7 @@
       />
     </:stat>
     <:stat>
-      <.reactive_stat_card
+      <.alternera_stat_card
         id="ws-stat-total"
         label="Total Sessions"
         value={Map.get(@ws_stats, :total_sessions, 0)}
@@ -27,7 +27,7 @@
       />
     </:stat>
     <:stat>
-      <.reactive_stat_card
+      <.alternera_stat_card
         id="ws-stat-sent"
         label="Messages Sent"
         value={Map.get(@ws_stats, :messages_sent, 0)}
@@ -35,7 +35,7 @@
       />
     </:stat>
     <:stat>
-      <.reactive_stat_card
+      <.alternera_stat_card
         id="ws-stat-received"
         label="Messages Received"
         value={Map.get(@ws_stats, :messages_received, 0)}
@@ -45,7 +45,7 @@
   </.statistics_panel>
 
   <%!-- Filter Panel --%>
-  <.reactive_filter_panel
+  <.alternera_filter_panel
     id="ws-session-filter-form"
     collapsed={@filters_collapsed}
     active_filter_count={@ws_session_active_filter_count}
@@ -109,7 +109,7 @@
     </:collapsed_extra>
     <%!-- URL Filter --%>
     <div>
-      <.reactive_filter_text_input
+      <.alternera_filter_text_input
         label="URL"
         name="filters[url]"
         value={Map.get(@ws_session_filters, "url", "")}
@@ -119,7 +119,7 @@
     </div>
     <%!-- Upstream Host Filter --%>
     <div>
-      <.reactive_filter_text_input
+      <.alternera_filter_text_input
         label="Upstream Host"
         name="filters[upstream_host]"
         value={Map.get(@ws_session_filters, "upstream_host", "")}
@@ -129,7 +129,7 @@
     </div>
     <%!-- Inbound Connection ID Filter --%>
     <div>
-      <.reactive_filter_text_input
+      <.alternera_filter_text_input
         label="Inbound Conn ID"
         name="filters[inbound_connection_id]"
         value={Map.get(@ws_session_filters, "inbound_connection_id", "")}
@@ -140,7 +140,7 @@
     </div>
     <%!-- Status Filter --%>
     <div>
-      <.reactive_filter_select
+      <.alternera_filter_select
         label="Status"
         name="filters[status]"
         value={Map.get(@ws_session_filters, "status", "all")}
@@ -168,7 +168,7 @@
       />
     </div>
 
-    <.reactive_filter_text_input
+    <.alternera_filter_text_input
       :if={@ws_time_range == :custom}
       label="From Date"
       name="ws_date_from"
@@ -178,7 +178,7 @@
       phx-change="change_ws_date_range"
       phx-target={@myself}
     />
-    <.reactive_filter_text_input
+    <.alternera_filter_text_input
       :if={@ws_time_range == :custom}
       label="To Date"
       name="ws_date_to"
@@ -204,7 +204,7 @@
         phx-target={@myself}
       />
     </:action>
-  </.reactive_filter_panel>
+  </.alternera_filter_panel>
 
   <%!-- Scan cap indicator --%>
   <div
@@ -262,7 +262,7 @@
           </p>
         </div>
       </div>
-      <.reactive_button
+      <.alternera_button
         variant="outline"
         size="sm"
         phx-click="ws_page_change"
@@ -270,11 +270,11 @@
         phx-value-page="1"
       >
         Go to Page 1
-      </.reactive_button>
+      </.alternera_button>
     </div>
 
     <%!-- Pagination Controls --%>
-    <.reactive_pagination
+    <.alternera_pagination
       current_page={@ws_page}
       has_next_page={@has_next_page}
       displayed_count={@ws_displayed_count}

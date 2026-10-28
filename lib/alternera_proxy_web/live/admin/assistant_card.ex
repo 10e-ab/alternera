@@ -52,7 +52,7 @@ defmodule AlterneraProxyWeb.Admin.AssistantCard do
 
   import AlterneraProxyWeb.NotificationHelpers
 
-  import AlterneraProxyWeb.ReactiveActionLink
+  import AlterneraProxyWeb.AlterneraActionLink
 
   require Logger
 
@@ -591,8 +591,8 @@ defmodule AlterneraProxyWeb.Admin.AssistantCard do
     end
   end
 
-  # The project's own fields (`reactive_input`, `reactive_select`,
-  # `reactive_checkbox`), as the Email card uses. Each sits in a
+  # The project's own fields (`alternera_input`, `alternera_select`,
+  # `alternera_checkbox`), as the Email card uses. Each sits in a
   # `<id>-wrap` element, which holds its error line.
   attr :id, :string, required: true
   attr :field, Phoenix.HTML.FormField, required: true
@@ -606,7 +606,7 @@ defmodule AlterneraProxyWeb.Admin.AssistantCard do
   def assistant_text_field(assigns) do
     ~H"""
     <div id={"#{@id}-wrap"}>
-      <.reactive_input
+      <.alternera_input
         id={@id}
         name={@field.name}
         label={@label}
@@ -632,7 +632,7 @@ defmodule AlterneraProxyWeb.Admin.AssistantCard do
   def assistant_select_field(assigns) do
     ~H"""
     <div id={"#{@id}-wrap"}>
-      <.reactive_select
+      <.alternera_select
         id={@id}
         name={@field.name}
         label={@label}
@@ -664,7 +664,7 @@ defmodule AlterneraProxyWeb.Admin.AssistantCard do
     ~H"""
     <div>
       <div id={"#{@id_prefix}-key-wrap-#{@version}"} phx-update="ignore">
-        <.reactive_input
+        <.alternera_input
           id={"#{@id_prefix}-key"}
           name={"assistant[#{@key_field}]"}
           label="API key"
@@ -688,7 +688,7 @@ defmodule AlterneraProxyWeb.Admin.AssistantCard do
       >
         A key is stored. Leave this empty to keep it.
       </p>
-      <.reactive_checkbox
+      <.alternera_checkbox
         :if={@stored? and not @from_env?}
         id={"#{@id_prefix}-clear-key"}
         name={"assistant[#{@clear_field}]"}

@@ -394,40 +394,40 @@ defmodule AlterneraProxyWeb.Search.Targets.WebSocketSessions do
   @impl true
   def simple_fields(assigns) do
     ~H"""
-    <.reactive_filter_text_input
+    <.alternera_filter_text_input
       label="URL"
       name="filters[url]"
       value={@filters["url"] || ""}
       placeholder="wss://echo|/chat"
     />
-    <.reactive_filter_text_input
+    <.alternera_filter_text_input
       label="Upstream Host"
       name="filters[upstream_host]"
       value={@filters["upstream_host"] || ""}
       placeholder="echo.example.com|api"
     />
-    <.reactive_filter_select
+    <.alternera_filter_select
       label="Status"
       name="filters[status]"
       value={@filters["status"] || ""}
       options={[{"All", ""}, {"Open", "open"}, {"Closed", "closed"}]}
       id="ws-session-status-filter"
     />
-    <.reactive_filter_text_input
+    <.alternera_filter_text_input
       label="Close Code"
       name="filters[close_code]"
       value={@filters["close_code"] || ""}
       placeholder="1006 or 1000,1011"
       error={Map.get(@filter_errors, :close_code)}
     />
-    <.reactive_filter_text_input
+    <.alternera_filter_text_input
       label="Inbound Conn ID"
       name="filters[inbound_connection_id]"
       value={@filters["inbound_connection_id"] || ""}
       placeholder="UUID..."
       error={Map.get(@filter_errors, :inbound_connection_id)}
     />
-    <.reactive_filter_text_input
+    <.alternera_filter_text_input
       label="Session ID"
       name="filters[id]"
       value={@filters["id"] || ""}

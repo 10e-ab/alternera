@@ -56,7 +56,7 @@ defmodule AlterneraProxyWeb.SearchLive do
 
   import AlterneraProxyWeb.Components.TimelineChart
   import AlterneraProxyWeb.Components.ListView, only: [view_toggle: 1]
-  import AlterneraProxyWeb.ReactiveEmptyState, only: [reactive_empty_state: 1]
+  import AlterneraProxyWeb.AlterneraEmptyState, only: [alternera_empty_state: 1]
 
   on_mount {AlterneraProxyWeb.LiveUserAuth, :live_user_required}
   on_mount {AlterneraProxyWeb.Search.ResultCache, :drop_replaced_tab}
@@ -6937,7 +6937,7 @@ defmodule AlterneraProxyWeb.SearchLive do
 
   defp tree_dom_path(path), do: String.replace(path, ".", "-")
 
-  # Recursive tree renderer (the Search counterpart of ReactiveExpandableTree). The
+  # Recursive tree renderer (the Search counterpart of AlterneraExpandableTree). The
   # group rendering is generic; a leaf's content and its expanded details
   # come from the target.
   #
@@ -7049,7 +7049,7 @@ defmodule AlterneraProxyWeb.SearchLive do
               phx-value-id={exchange.id}
               phx-value-path={exchange_path}
               data-tree-node="leaf"
-              aria-label={"#{if is_exchange_expanded, do: "Collapse", else: "Expand"}: #{AlterneraProxyWeb.Components.ReactiveExpandableTable.datetime_cell_text(Map.get(exchange, @target.timestamp_field()), @timezone)}"}
+              aria-label={"#{if is_exchange_expanded, do: "Collapse", else: "Expand"}: #{AlterneraProxyWeb.Components.AlterneraExpandableTable.datetime_cell_text(Map.get(exchange, @target.timestamp_field()), @timezone)}"}
               aria-expanded={to_string(is_exchange_expanded)}
               class="w-full flex items-center gap-2 px-3 py-1.5 text-left text-sm hover:bg-gray-50 dark:hover:bg-gray-700/50 rounded-md transition-colors"
               style={"padding-left: #{@depth * 20 + 12}px"}

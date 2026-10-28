@@ -1,13 +1,13 @@
 <div id="variables-tab">
   <div class="space-y-6">
     <%!-- Environments Section --%>
-    <.reactive_section
+    <.alternera_section
       title="Environments"
       description="Organize variables by environment (e.g., Development, Staging, Production)."
     >
       <:action>
         <.help_link topic={:variables} />
-        <.reactive_button
+        <.alternera_button
           id="new-environment"
           type="button"
           variant="primary"
@@ -17,11 +17,11 @@
           data-palette-action
         >
           <.icon name="hero-plus" class="w-4 h-4 mr-1" /> New Environment
-        </.reactive_button>
+        </.alternera_button>
       </:action>
 
       <%= if @environments_empty? do %>
-        <.reactive_empty_state
+        <.alternera_empty_state
           message="No environments"
           description="Create your first environment to organize variables."
           icon="hero-folder"
@@ -75,7 +75,7 @@
           <% end %>
         </div>
 
-        <.reactive_pagination
+        <.alternera_pagination
           id="environments-pagination"
           current_page={@environments_page}
           total_pages={@environments_total_pages}
@@ -85,7 +85,7 @@
           target={@myself}
         />
       <% end %>
-    </.reactive_section>
+    </.alternera_section>
 
     <%!-- Global Variables Section --%>
     <div>
@@ -102,7 +102,7 @@
             syntax in your tests.
           </p>
         </div>
-        <.reactive_button
+        <.alternera_button
           id="new-global-variable"
           type="button"
           variant="primary"
@@ -113,10 +113,10 @@
           phx-target={@myself}
         >
           <.icon name="hero-plus" class="w-4 h-4 mr-1" /> New Variable
-        </.reactive_button>
+        </.alternera_button>
       </div>
 
-      <.reactive_simple_table
+      <.alternera_simple_table
         id="global-variables-table"
         rows={@global_variables}
         empty_message="No global variables. Create global variables that are available in all environments."
@@ -170,9 +170,9 @@
             </button>
           </div>
         </:col>
-      </.reactive_simple_table>
+      </.alternera_simple_table>
 
-      <.reactive_pagination
+      <.alternera_pagination
         current_page={@global_variables_page}
         total_pages={@global_variables_total_pages}
         total_count={@global_variables_total_count}
@@ -221,7 +221,7 @@
             </select>
           </form>
 
-          <.reactive_button
+          <.alternera_button
             id="new-env-variable"
             type="button"
             variant="primary"
@@ -230,11 +230,11 @@
             phx-target={@myself}
           >
             <.icon name="hero-plus" class="w-4 h-4 mr-1" /> Add Variable
-          </.reactive_button>
+          </.alternera_button>
         </div>
 
         <%!-- Variables for selected environment --%>
-        <.reactive_simple_table
+        <.alternera_simple_table
           id="env-variables-table"
           rows={@env_variables}
           empty_message="No variables in this environment. Add environment-specific variables that override global values."
@@ -288,9 +288,9 @@
               </button>
             </div>
           </:col>
-        </.reactive_simple_table>
+        </.alternera_simple_table>
 
-        <.reactive_pagination
+        <.alternera_pagination
           current_page={@env_variables_page}
           total_pages={@env_variables_total_pages}
           total_count={@env_variables_total_count}
@@ -303,7 +303,7 @@
   </div>
 
   <%!-- Environment Modal --%>
-  <.reactive_modal
+  <.alternera_modal
     id="environment-modal"
     show={@show_environment_modal}
     title={if @editing_environment, do: "Edit Environment", else: "New Environment"}
@@ -321,7 +321,7 @@
       >
         <.callout :if={@environment_form_error} kind={:error}>{@environment_form_error}</.callout>
 
-        <.reactive_input
+        <.alternera_input
           label="Name"
           type="text"
           name="environment_form[name]"
@@ -330,7 +330,7 @@
           required
         />
 
-        <.reactive_input
+        <.alternera_input
           label="Description"
           type="textarea"
           name="environment_form[description]"
@@ -362,22 +362,22 @@
       </form>
     </:body>
     <:actions>
-      <.reactive_button
+      <.alternera_button
         type="button"
         variant="secondary"
         phx-click="hide_environment_modal"
         phx-target={@myself}
       >
         Cancel
-      </.reactive_button>
-      <.reactive_button type="submit" variant="primary" form="environment-form">
+      </.alternera_button>
+      <.alternera_button type="submit" variant="primary" form="environment-form">
         {if @editing_environment, do: "Update", else: "Create"}
-      </.reactive_button>
+      </.alternera_button>
     </:actions>
-  </.reactive_modal>
+  </.alternera_modal>
 
   <%!-- Variable Modal --%>
-  <.reactive_modal
+  <.alternera_modal
     id="variable-modal"
     show={@show_variable_modal}
     title={if @editing_variable, do: "Edit Variable", else: "New Variable"}
@@ -396,7 +396,7 @@
         <.callout :if={@variable_form_error} kind={:error}>{@variable_form_error}</.callout>
 
         <div>
-          <.reactive_input
+          <.alternera_input
             label="Key"
             type="text"
             name="variable_form[key]"
@@ -415,7 +415,7 @@
           </p>
         </div>
 
-        <.reactive_input
+        <.alternera_input
           label={
             if @variable_form["is_secret"] == "true" and @editing_variable,
               do: "Value (leave empty to keep current)",
@@ -432,7 +432,7 @@
           required={is_nil(@editing_variable) or @variable_form["is_secret"] != "true"}
         />
 
-        <.reactive_input
+        <.alternera_input
           label="Description"
           type="textarea"
           name="variable_form[description]"
@@ -441,13 +441,13 @@
           rows={2}
         />
 
-        <.reactive_checkbox
+        <.alternera_checkbox
           label="Secret (encrypted)"
           name="variable_form[is_secret]"
           checked={@variable_form["is_secret"] == "true"}
         >
           <.icon name="hero-key" class="w-4 h-4 inline" />
-        </.reactive_checkbox>
+        </.alternera_checkbox>
 
         <%= if @variable_form["is_global"] != "true" do %>
           <input
@@ -460,17 +460,17 @@
       </form>
     </:body>
     <:actions>
-      <.reactive_button
+      <.alternera_button
         type="button"
         variant="secondary"
         phx-click="hide_variable_modal"
         phx-target={@myself}
       >
         Cancel
-      </.reactive_button>
-      <.reactive_button type="submit" variant="primary" form="variable-form">
+      </.alternera_button>
+      <.alternera_button type="submit" variant="primary" form="variable-form">
         {if @editing_variable, do: "Update", else: "Create"}
-      </.reactive_button>
+      </.alternera_button>
     </:actions>
-  </.reactive_modal>
+  </.alternera_modal>
 </div>
