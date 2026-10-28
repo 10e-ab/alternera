@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.Proxy.AuthenticatorUnknownUserCostTest do
+defmodule AlterneraProxy.Proxy.AuthenticatorUnknownUserCostTest do
   @moduledoc """
   A password that cannot match still costs a Bcrypt verification (finding
   FWD-6 of `docs/PROXY_SECURITY_REVIEW.md`).
@@ -11,11 +11,11 @@ defmodule ReactiveProxy.Proxy.AuthenticatorUnknownUserCostTest do
   A process is not sent its own trace, so a second one receives it and
   passes it on.
   """
-  use ReactiveProxy.DataCase, async: true
+  use AlterneraProxy.DataCase, async: true
 
-  import ReactiveProxy.TestHelpers
+  import AlterneraProxy.TestHelpers
 
-  alias ReactiveProxy.Proxy.Authenticator
+  alias AlterneraProxy.Proxy.Authenticator
 
   setup do
     Authenticator.start_test_instance(self())

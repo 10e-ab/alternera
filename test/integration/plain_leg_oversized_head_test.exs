@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.Integration.PlainLegOversizedHeadTest do
+defmodule AlterneraProxy.Integration.PlainLegOversizedHeadTest do
   @moduledoc """
   A request head that outgrows the head cap on the forward door, before it
   is complete: `431` when the header fields are what grew, `400` when the
@@ -15,9 +15,9 @@ defmodule ReactiveProxy.Integration.PlainLegOversizedHeadTest do
 
   # async: false — starts the forward listener under its registered name.
 
-  use ReactiveProxy.DataCase, async: false
+  use AlterneraProxy.DataCase, async: false
 
-  import ReactiveProxy.SecureIngressTestHelpers
+  import AlterneraProxy.SecureIngressTestHelpers
 
   @moduletag :integration
   @moduletag timeout: 60_000

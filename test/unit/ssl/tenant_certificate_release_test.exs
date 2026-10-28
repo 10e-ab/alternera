@@ -1,6 +1,6 @@
-defmodule ReactiveProxy.SSL.TenantCertificateReleaseTest do
+defmodule AlterneraProxy.SSL.TenantCertificateReleaseTest do
   @moduledoc """
-  Pins `ReactiveProxy.SSL.Notifiers.ReleaseTenantCertificate`: the node-local
+  Pins `AlterneraProxy.SSL.Notifiers.ReleaseTenantCertificate`: the node-local
   cleanup that used to live only in the certificates tab now rides the
   `:deactivate` and `:destroy` actions, so every caller gets it.
 
@@ -11,21 +11,21 @@ defmodule ReactiveProxy.SSL.TenantCertificateReleaseTest do
   in the settings cache, its minted leaves in the certificate cache, its key
   material on disk, and the "no active CA" notification unraised.
   """
-  use ReactiveProxy.DataCase, async: true
+  use AlterneraProxy.DataCase, async: true
   # `deactivate_tenant_certificate/1` reloads the settings cache synchronously,
   # which reads the active certificate inside SettingsCache itself.
   @moduletag :settings_cache_db
 
-  import ReactiveProxy.TestHelpers
+  import AlterneraProxy.TestHelpers
 
-  alias ReactiveProxy.Accounts.Notification
-  alias ReactiveProxy.Settings
-  alias ReactiveProxy.SettingsCache
-  alias ReactiveProxy.SSL.CertificateManager
-  alias ReactiveProxy.SSL.Notifiers.ReleaseTenantCertificate
-  alias ReactiveProxy.SSL.TenantCaProvisioner
-  alias ReactiveProxy.SSL.TenantCertificate
-  alias ReactiveProxy.SystemActor
+  alias AlterneraProxy.Accounts.Notification
+  alias AlterneraProxy.Settings
+  alias AlterneraProxy.SettingsCache
+  alias AlterneraProxy.SSL.CertificateManager
+  alias AlterneraProxy.SSL.Notifiers.ReleaseTenantCertificate
+  alias AlterneraProxy.SSL.TenantCaProvisioner
+  alias AlterneraProxy.SSL.TenantCertificate
+  alias AlterneraProxy.SystemActor
 
   @test_ca_root "test/tmp/ssl"
   # The "no active CA — HTTPS is 100% passthrough" warning, as

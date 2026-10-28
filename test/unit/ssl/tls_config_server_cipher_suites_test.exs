@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.SSL.TLSConfigServerCipherSuitesTest do
+defmodule AlterneraProxy.SSL.TLSConfigServerCipherSuitesTest do
   @moduledoc """
   The suite list both TLS listeners offer. Pinned because the defect it
   closes (CONFORMANCE_FINDINGS.md F27) was invisible for as long as the
@@ -8,7 +8,7 @@ defmodule ReactiveProxy.SSL.TLSConfigServerCipherSuitesTest do
   """
   use ExUnit.Case, async: true
 
-  alias ReactiveProxy.SSL.TLSConfig
+  alias AlterneraProxy.SSL.TLSConfig
 
   test "no static ECDH suite is offered" do
     for suite <- TLSConfig.server_cipher_suites() do

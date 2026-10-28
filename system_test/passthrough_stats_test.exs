@@ -1,11 +1,11 @@
 # Bootstrap system test environment
 Code.require_file("system_test/support/system_test_bootstrap.ex")
-ReactiveProxy.SystemTest.Bootstrap.start()
+AlterneraProxy.SystemTest.Bootstrap.start()
 
 # Start ExUnit before loading test modules
 ExUnit.start(autorun: false)
 
-defmodule ReactiveProxy.SystemTest.PassthroughStatsTest do
+defmodule AlterneraProxy.SystemTest.PassthroughStatsTest do
   @moduledoc """
   System tests for passthrough statistics collection and aggregation.
   Tests that stats are correctly recorded for proxy traffic.
@@ -20,10 +20,10 @@ defmodule ReactiveProxy.SystemTest.PassthroughStatsTest do
 
   @moduletag :system_test
 
-  alias ReactiveProxy.Proxy.Authenticator
-  alias ReactiveProxy.Proxy.PassthroughStats
-  alias ReactiveProxy.SystemTest.SystemTestHelper
-  alias ReactiveProxy.SystemTest.TrafficBound
+  alias AlterneraProxy.Proxy.Authenticator
+  alias AlterneraProxy.Proxy.PassthroughStats
+  alias AlterneraProxy.SystemTest.SystemTestHelper
+  alias AlterneraProxy.SystemTest.TrafficBound
 
   setup_all do
     # Start the resource tracker

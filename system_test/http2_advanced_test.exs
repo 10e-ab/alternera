@@ -1,12 +1,12 @@
 # Bootstrap system test environment
 Code.require_file("system_test/support/system_test_bootstrap.ex")
 Code.require_file("system_test/support/http2_test_client.ex")
-ReactiveProxy.SystemTest.Bootstrap.start()
+AlterneraProxy.SystemTest.Bootstrap.start()
 
 # Start ExUnit before loading test modules
 ExUnit.start(autorun: false)
 
-defmodule ReactiveProxy.SystemTest.HTTP2AdvancedTest do
+defmodule AlterneraProxy.SystemTest.HTTP2AdvancedTest do
   @moduledoc """
   Advanced system tests for HTTP/2 protocol features.
 
@@ -30,9 +30,9 @@ defmodule ReactiveProxy.SystemTest.HTTP2AdvancedTest do
   # this module's tests speak h2c to the proxy, so they are ip-auth-only.
   @moduletag :requires_ip_auth
 
-  alias ReactiveProxy.Proxy.Authenticator
-  alias ReactiveProxy.SystemTest.Http2TestClient
-  alias ReactiveProxy.SystemTest.SystemTestHelper
+  alias AlterneraProxy.Proxy.Authenticator
+  alias AlterneraProxy.SystemTest.Http2TestClient
+  alias AlterneraProxy.SystemTest.SystemTestHelper
 
   @proxy_host System.get_env("PROXY_HOST", "127.0.0.1")
   @proxy_port String.to_integer(System.get_env("PROXY_PORT", "8888"))

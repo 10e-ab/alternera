@@ -1,18 +1,18 @@
-defmodule ReactiveProxy.Contract.TenantsApi.DeleteTest do
+defmodule AlterneraProxy.Contract.TenantsApi.DeleteTest do
   @moduledoc "DELETE /api/json/tenants/:id — same rules as the UI and MCP."
-  use ReactiveProxyWeb.ConnCase, async: true
+  use AlterneraProxyWeb.ConnCase, async: true
 
-  import ReactiveProxy.TestHelpers
-  import ReactiveProxy.TenantDeletionFixtures
+  import AlterneraProxy.TestHelpers
+  import AlterneraProxy.TenantDeletionFixtures
 
-  alias ReactiveProxy.Accounts.Tenant
+  alias AlterneraProxy.Accounts.Tenant
 
   setup %{conn: conn} do
     enable_super_admin_bypass!()
     admin = create_user(%{is_super_admin: true})
 
     {:ok, api_key} =
-      ReactiveProxy.Accounts.ApiKey
+      AlterneraProxy.Accounts.ApiKey
       |> Ash.Changeset.for_create(
         :create,
         %{

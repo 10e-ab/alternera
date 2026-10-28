@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.SystemTest.MockUpstream do
+defmodule AlterneraProxy.SystemTest.MockUpstream do
   @moduledoc """
   TestServer-based mock upstream server helpers for system tests.
 

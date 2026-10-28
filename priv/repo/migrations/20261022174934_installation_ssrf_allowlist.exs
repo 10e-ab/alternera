@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.Repo.Migrations.InstallationSsrfAllowlist do
+defmodule AlterneraProxy.Repo.Migrations.InstallationSsrfAllowlist do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

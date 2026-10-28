@@ -1,22 +1,22 @@
-defmodule ReactiveProxy.Contract.PipelinesApi.CreatePipelineTest do
-  use ReactiveProxyWeb.ConnCase, async: true
-  import ReactiveProxy.PipelineFactory
+defmodule AlterneraProxy.Contract.PipelinesApi.CreatePipelineTest do
+  use AlterneraProxyWeb.ConnCase, async: true
+  import AlterneraProxy.PipelineFactory
 
   describe "POST /api/tenants/:tenant_id/pipelines" do
     setup %{conn: conn} do
       # Create tenant first
-      tenant = ReactiveProxy.TestHelpers.create_tenant()
+      tenant = AlterneraProxy.TestHelpers.create_tenant()
 
       # Create admin user to bypass authorization
       admin_user =
-        ReactiveProxy.TestHelpers.create_user(%{
+        AlterneraProxy.TestHelpers.create_user(%{
           is_super_admin: true,
           current_tenant_id: tenant.id
         })
 
       # Create API key for authentication
       {:ok, api_key} =
-        ReactiveProxy.Accounts.ApiKey
+        AlterneraProxy.Accounts.ApiKey
         |> Ash.Changeset.for_create(
           :create,
           %{
@@ -138,7 +138,7 @@ defmodule ReactiveProxy.Contract.PipelinesApi.CreatePipelineTest do
     end
 
     test "allows same name in different tenants", %{conn: conn, tenant_id: tenant_id} do
-      other_tenant = ReactiveProxy.TestHelpers.create_tenant().id
+      other_tenant = AlterneraProxy.TestHelpers.create_tenant().id
       insert_pipeline(%{tenant_id: other_tenant, name: "Shared Name"})
 
       params = %{

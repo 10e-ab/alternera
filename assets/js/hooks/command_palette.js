@@ -26,7 +26,7 @@ export function commandPaletteData() {
     items: null,
     _sectionsCache: null,
     _sectionsCacheQuery: null,
-    isMac: window.ReactiveProxy?.isMac,
+    isMac: window.AlterneraProxy?.isMac,
 
     init() {
       this.$watch("query", (newVal, oldVal) => {
@@ -839,7 +839,7 @@ export function commandPaletteData() {
 // palette). Registered as Alpine.data('paletteButton', paletteButtonData).
 export function paletteButtonData() {
   return {
-    isMac: window.ReactiveProxy?.isMac,
+    isMac: window.AlterneraProxy?.isMac,
 
     requestPalette() {
       this.$dispatch("palette:open");

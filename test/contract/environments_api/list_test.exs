@@ -1,23 +1,23 @@
-defmodule ReactiveProxy.Contract.EnvironmentsApi.ListTest do
+defmodule AlterneraProxy.Contract.EnvironmentsApi.ListTest do
   @moduledoc """
   Contract tests for GET /api/tenants/:tenant_id/environments
 
   Verifies the API contract from specs/015-add-environments-and/contracts/environments-api.yaml
   """
-  use ReactiveProxyWeb.ConnCase, async: true
+  use AlterneraProxyWeb.ConnCase, async: true
 
   describe "GET /api/tenants/:tenant_id/environments" do
     setup %{conn: conn} do
-      tenant = ReactiveProxy.TestHelpers.create_tenant()
+      tenant = AlterneraProxy.TestHelpers.create_tenant()
 
       admin_user =
-        ReactiveProxy.TestHelpers.create_user(%{
+        AlterneraProxy.TestHelpers.create_user(%{
           is_super_admin: true,
           current_tenant_id: tenant.id
         })
 
       {:ok, api_key} =
-        ReactiveProxy.Accounts.ApiKey
+        AlterneraProxy.Accounts.ApiKey
         |> Ash.Changeset.for_create(
           :create,
           %{
@@ -52,7 +52,7 @@ defmodule ReactiveProxy.Contract.EnvironmentsApi.ListTest do
       # Create environments for the tenant
       # First environment is automatically set as active
       {:ok, _env1} =
-        ReactiveProxy.Testing.Environment
+        AlterneraProxy.Testing.Environment
         |> Ash.Changeset.for_create(
           :create,
           %{name: "Development"},
@@ -62,7 +62,7 @@ defmodule ReactiveProxy.Contract.EnvironmentsApi.ListTest do
 
       # Second environment is automatically inactive
       {:ok, _env2} =
-        ReactiveProxy.Testing.Environment
+        AlterneraProxy.Testing.Environment
         |> Ash.Changeset.for_create(
           :create,
           %{name: "Production"},
@@ -86,7 +86,7 @@ defmodule ReactiveProxy.Contract.EnvironmentsApi.ListTest do
     test "includes required fields in response", %{conn: conn, tenant_id: tenant_id} do
       # First environment is automatically set as active
       {:ok, _env} =
-        ReactiveProxy.Testing.Environment
+        AlterneraProxy.Testing.Environment
         |> Ash.Changeset.for_create(
           :create,
           %{name: "Test", description: "Test environment", color: "#FF0000"},
@@ -115,15 +115,15 @@ defmodule ReactiveProxy.Contract.EnvironmentsApi.ListTest do
     end
 
     test "only returns environments for the specified tenant", %{conn: conn, tenant_id: tenant_id} do
-      other_tenant = ReactiveProxy.TestHelpers.create_tenant()
+      other_tenant = AlterneraProxy.TestHelpers.create_tenant()
 
       {:ok, _my_env} =
-        ReactiveProxy.Testing.Environment
+        AlterneraProxy.Testing.Environment
         |> Ash.Changeset.for_create(:create, %{name: "My Env"}, tenant: tenant_id)
         |> Ash.create(authorize?: false, tenant: tenant_id)
 
       {:ok, _other_env} =
-        ReactiveProxy.Testing.Environment
+        AlterneraProxy.Testing.Environment
         |> Ash.Changeset.for_create(:create, %{name: "Other Env"}, tenant: other_tenant.id)
         |> Ash.create(authorize?: false, tenant: other_tenant.id)
 

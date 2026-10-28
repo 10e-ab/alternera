@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.Repo.Migrations.WebsocketMessagesDeletedCleanupStat do
+defmodule AlterneraProxy.Repo.Migrations.WebsocketMessagesDeletedCleanupStat do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

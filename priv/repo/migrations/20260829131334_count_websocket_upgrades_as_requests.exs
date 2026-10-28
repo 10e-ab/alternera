@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.Repo.Migrations.CountWebsocketUpgradesAsRequests do
+defmodule AlterneraProxy.Repo.Migrations.CountWebsocketUpgradesAsRequests do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

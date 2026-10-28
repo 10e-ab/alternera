@@ -1,14 +1,14 @@
-defmodule ReactiveProxyWeb.BannerAcknowledgeTitleTest do
+defmodule AlterneraProxyWeb.BannerAcknowledgeTitleTest do
   @moduledoc """
   The banner's X was titled "Dismiss notification" but acknowledges the row
   for every user. The tooltip now says what it does.
   """
-  use ReactiveProxyWeb.ConnCase, async: true
+  use AlterneraProxyWeb.ConnCase, async: true
 
   import Phoenix.LiveViewTest
-  import ReactiveProxy.TestHelpers
+  import AlterneraProxy.TestHelpers
 
-  alias ReactiveProxy.Accounts.Notification
+  alias AlterneraProxy.Accounts.Notification
 
   test "the banner button is an acknowledge", %{conn: conn} do
     tenant = create_tenant()
@@ -23,7 +23,7 @@ defmodule ReactiveProxyWeb.BannerAcknowledgeTitleTest do
       message: "One pending row.",
       reference_id: "banner_title_test"
     })
-    |> Ash.create!(actor: ReactiveProxy.SystemActor.new(), tenant: tenant.id)
+    |> Ash.create!(actor: AlterneraProxy.SystemActor.new(), tenant: tenant.id)
 
     {:ok, view, _html} = live(log_in_user(conn, member), "/monitor")
 

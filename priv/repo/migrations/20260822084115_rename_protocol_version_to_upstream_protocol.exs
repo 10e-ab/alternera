@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.Repo.Migrations.RenameProtocolVersionToUpstreamProtocol do
+defmodule AlterneraProxy.Repo.Migrations.RenameProtocolVersionToUpstreamProtocol do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

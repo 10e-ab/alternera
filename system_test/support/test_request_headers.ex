@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.SystemTest.RequestHeaders do
+defmodule AlterneraProxy.SystemTest.RequestHeaders do
   @moduledoc """
   Shared HTTP header generation for system-test request helpers.
 

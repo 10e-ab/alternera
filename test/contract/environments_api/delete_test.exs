@@ -1,23 +1,23 @@
-defmodule ReactiveProxy.Contract.EnvironmentsApi.DeleteTest do
+defmodule AlterneraProxy.Contract.EnvironmentsApi.DeleteTest do
   @moduledoc """
   Contract tests for DELETE /api/tenants/:tenant_id/environments/:id
 
   Verifies the API contract from specs/015-add-environments-and/contracts/environments-api.yaml
   """
-  use ReactiveProxyWeb.ConnCase, async: true
+  use AlterneraProxyWeb.ConnCase, async: true
 
   describe "DELETE /api/tenants/:tenant_id/environments/:id" do
     setup %{conn: conn} do
-      tenant = ReactiveProxy.TestHelpers.create_tenant()
+      tenant = AlterneraProxy.TestHelpers.create_tenant()
 
       admin_user =
-        ReactiveProxy.TestHelpers.create_user(%{
+        AlterneraProxy.TestHelpers.create_user(%{
           is_super_admin: true,
           current_tenant_id: tenant.id
         })
 
       {:ok, api_key} =
-        ReactiveProxy.Accounts.ApiKey
+        AlterneraProxy.Accounts.ApiKey
         |> Ash.Changeset.for_create(
           :create,
           %{
@@ -41,7 +41,7 @@ defmodule ReactiveProxy.Contract.EnvironmentsApi.DeleteTest do
 
     test "deletes an environment", %{conn: conn, tenant_id: tenant_id} do
       {:ok, env} =
-        ReactiveProxy.Testing.Environment
+        AlterneraProxy.Testing.Environment
         |> Ash.Changeset.for_create(:create, %{name: "To Delete"}, tenant: tenant_id)
         |> Ash.create(authorize?: false, tenant: tenant_id)
 
@@ -56,7 +56,7 @@ defmodule ReactiveProxy.Contract.EnvironmentsApi.DeleteTest do
 
       # Verify it's deleted
       assert {:error, _} =
-               ReactiveProxy.Testing.Environment
+               AlterneraProxy.Testing.Environment
                |> Ash.get(env.id, tenant: tenant_id)
     end
 
@@ -72,10 +72,10 @@ defmodule ReactiveProxy.Contract.EnvironmentsApi.DeleteTest do
     end
 
     test "cannot delete environment from different tenant", %{conn: conn, tenant_id: tenant_id} do
-      other_tenant = ReactiveProxy.TestHelpers.create_tenant()
+      other_tenant = AlterneraProxy.TestHelpers.create_tenant()
 
       {:ok, other_env} =
-        ReactiveProxy.Testing.Environment
+        AlterneraProxy.Testing.Environment
         |> Ash.Changeset.for_create(:create, %{name: "Other"}, tenant: other_tenant.id)
         |> Ash.create(authorize?: false, tenant: other_tenant.id)
 
@@ -92,12 +92,12 @@ defmodule ReactiveProxy.Contract.EnvironmentsApi.DeleteTest do
       tenant_id: tenant_id
     } do
       {:ok, env} =
-        ReactiveProxy.Testing.Environment
+        AlterneraProxy.Testing.Environment
         |> Ash.Changeset.for_create(:create, %{name: "With Variables"}, tenant: tenant_id)
         |> Ash.create(authorize?: false, tenant: tenant_id)
 
       {:ok, _var} =
-        ReactiveProxy.Testing.Variable
+        AlterneraProxy.Testing.Variable
         |> Ash.Changeset.for_create(
           :create,
           %{key: "TEST_VAR", value: "test", environment_id: env.id},
@@ -119,7 +119,7 @@ defmodule ReactiveProxy.Contract.EnvironmentsApi.DeleteTest do
       env_id = env.id
 
       {:ok, vars} =
-        ReactiveProxy.Testing.Variable
+        AlterneraProxy.Testing.Variable
         |> Ash.Query.for_read(:read)
         |> Ash.Query.filter(environment_id == ^env_id)
         |> Ash.read(tenant: tenant_id, authorize?: false)

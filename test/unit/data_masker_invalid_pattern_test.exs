@@ -1,8 +1,8 @@
-defmodule ReactiveProxy.DataMaskerInvalidPatternTest do
+defmodule AlterneraProxy.DataMaskerInvalidPatternTest do
   @moduledoc """
   Runtime safety net for invalid mask regex patterns: a bad pattern must not
   crash — the body passes through unchanged and a warning is logged by the
-  shared engine, `ReactiveProxy.BodyPatterns`, with DataMasker's own wording.
+  shared engine, `AlterneraProxy.BodyPatterns`, with DataMasker's own wording.
   """
 
   # The test env runs with `config :logger, level: :none`; raise it so the
@@ -12,7 +12,7 @@ defmodule ReactiveProxy.DataMaskerInvalidPatternTest do
 
   import ExUnit.CaptureLog
 
-  alias ReactiveProxy.DataMasker
+  alias AlterneraProxy.DataMasker
 
   @invalid_pattern "[invalid(regex"
   @body ~s({"password": "secret123"})
@@ -20,8 +20,8 @@ defmodule ReactiveProxy.DataMaskerInvalidPatternTest do
   setup do
     # Module-scoped: the primary level is global, so raising it here would
     # unmute every other test and background worker for the duration.
-    Logger.put_module_level(ReactiveProxy.BodyPatterns, :warning)
-    on_exit(fn -> Logger.delete_module_level(ReactiveProxy.BodyPatterns) end)
+    Logger.put_module_level(AlterneraProxy.BodyPatterns, :warning)
+    on_exit(fn -> Logger.delete_module_level(AlterneraProxy.BodyPatterns) end)
     :ok
   end
 

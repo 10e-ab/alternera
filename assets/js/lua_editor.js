@@ -3,7 +3,7 @@
 // body (a Respond step's Body: `language: "json_template"`). CodeMirror is
 // ~120 KB gzipped, so it is not bundled into app.js; the LuaEditor hook
 // (hooks/lua_editor.js) injects this script the first time an editor
-// mounts. It publishes `window.ReactiveProxyLuaEditor.create` for the hook.
+// mounts. It publishes `window.AlterneraProxyLuaEditor.create` for the hook.
 //
 // The editor is a view of the hook's textarea, which stays the source of
 // truth for the form: see hooks/lua_editor.js for the sync model.
@@ -631,4 +631,4 @@ function readOnlyExtension(flag) {
   return [EditorState.readOnly.of(flag), EditorView.editable.of(!flag)];
 }
 
-window.ReactiveProxyLuaEditor = { create };
+window.AlterneraProxyLuaEditor = { create };

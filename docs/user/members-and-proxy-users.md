@@ -171,7 +171,7 @@ Viewer**. The button is **Add/Invite Member**:
   [**System**](app:/admin?admin_tab=system) tab), an unknown address
   creates the account with a random password and
   sends two emails: the ordinary **Confirm your email address** message
-  that every new account gets, and **You've been invited to Reactive
+  that every new account gets, and **You've been invited to Alternera
   Proxy** with a **Set Up Your Account** link that is valid for three
   days. Following that link sets the password and confirms the address
   in one step. Creating an account is a super-admin action, so a tenant
@@ -256,7 +256,7 @@ back.
 
 **Test-control headers**, off by default, lets requests that
 authenticate as this user create, update and delete the tenant's tests
-with the `REACTIVE-PROXY-TEST-CREATE`, `-UPDATE` and `-DELETE` headers
+with the `ALTERNERA-PROXY-TEST-CREATE`, `-UPDATE` and `-DELETE` headers
 ([creating tests with headers](tests.md#creating-tests-with-headers)).
 Without it those headers are ordinary request headers. Switch it on for
 the user a test suite or a recording session runs as, not for the users

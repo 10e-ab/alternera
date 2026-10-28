@@ -1,1 +1,1 @@
-call "%~dp0\reactive_proxy" eval ReactiveProxy.Release.migrate
+call "%~dp0\alternera_proxy" eval AlterneraProxy.Release.migrate

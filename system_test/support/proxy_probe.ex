@@ -1,12 +1,12 @@
-defmodule ReactiveProxy.SystemTest.ProxyProbe do
+defmodule AlterneraProxy.SystemTest.ProxyProbe do
   @moduledoc """
-  Test-side wrapper around `ReactiveProxy.Testing.PipelineProbe` and
+  Test-side wrapper around `AlterneraProxy.Testing.PipelineProbe` and
   `LoadTestProbe` on the running proxy node: memory, the held-bytes budget,
   the spool files a pipeline keeps on disk, and the test-mode-only levers
   (a smaller budget for one test, a forced sweep, killing the one body
   holder).
 
-  Needs the proxy started as a named node (`--name reactive_proxy@127.0.0.1`,
+  Needs the proxy started as a named node (`--name alternera_proxy@127.0.0.1`,
   or `PROXY_NODE`) and, for the levers, `TEST_MODE_ENABLED=true`. When the
   node cannot be reached, `available?/0` says why and the large-body files
   skip the cases that need it.
@@ -16,15 +16,15 @@ defmodule ReactiveProxy.SystemTest.ProxyProbe do
 
   require Logger
 
-  alias ReactiveProxy.SystemTest.Bootstrap
+  alias AlterneraProxy.SystemTest.Bootstrap
 
-  @probe ReactiveProxy.Testing.PipelineProbe
-  @load_probe ReactiveProxy.Testing.LoadTestProbe
+  @probe AlterneraProxy.Testing.PipelineProbe
+  @load_probe AlterneraProxy.Testing.LoadTestProbe
 
   @doc "The proxy node the probe calls."
   def proxy_node do
     case System.get_env("PROXY_NODE") do
-      nil -> :"reactive_proxy@127.0.0.1"
+      nil -> :"alternera_proxy@127.0.0.1"
       value -> String.to_atom(value)
     end
   end
@@ -61,7 +61,7 @@ defmodule ReactiveProxy.SystemTest.ProxyProbe do
   proxy writes.
   """
   def storage_dir(tenant_id) do
-    ReactiveProxy.BodyStorage
+    AlterneraProxy.BodyStorage
     |> rpc!(:date_dir, [tenant_id, proxy_today()])
     |> Path.expand()
   end

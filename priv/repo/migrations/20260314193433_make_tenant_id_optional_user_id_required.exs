@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.Repo.Migrations.MakeTenantIdOptionalUserIdRequired do
+defmodule AlterneraProxy.Repo.Migrations.MakeTenantIdOptionalUserIdRequired do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

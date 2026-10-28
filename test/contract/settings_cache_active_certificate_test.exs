@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.SettingsCacheActiveCertificateTest do
+defmodule AlterneraProxy.SettingsCacheActiveCertificateTest do
   @moduledoc """
   Regression guard for the bug where `SettingsCache` resolved EVERY tenant's
   active certificate to `:no_active_cert` — because
@@ -10,14 +10,14 @@ defmodule ReactiveProxy.SettingsCacheActiveCertificateTest do
   This pins the contract the resolver depends on: the read REQUIRES `tenant:`
   and, given it, returns the tenant's active certificate.
   """
-  use ReactiveProxy.DataCase, async: true
+  use AlterneraProxy.DataCase, async: true
 
-  alias ReactiveProxy.SSL.TenantCertificate
+  alias AlterneraProxy.SSL.TenantCertificate
 
-  defp system, do: ReactiveProxy.SystemActor.new()
+  defp system, do: AlterneraProxy.SystemActor.new()
 
   setup do
-    tenant = ReactiveProxy.Fixtures.create_test_tenant()
+    tenant = AlterneraProxy.Fixtures.create_test_tenant()
 
     {:ok, cert} =
       TenantCertificate.create(
@@ -58,7 +58,7 @@ defmodule ReactiveProxy.SettingsCacheActiveCertificateTest do
   test "a tenant with no active cert reads as {:ok, nil} (not a NotFound error)" do
     # not_found_error?: false keeps the resolver quiet for the common
     # no-active-cert case instead of logging it as an error.
-    certless = ReactiveProxy.Fixtures.create_test_tenant()
+    certless = AlterneraProxy.Fixtures.create_test_tenant()
 
     assert {:ok, nil} =
              TenantCertificate.get_active_for_tenant(%{tenant_id: certless.id},

@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.Repo.Migrations.AddEnvironmentIdsToScenario do
+defmodule AlterneraProxy.Repo.Migrations.AddEnvironmentIdsToScenario do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

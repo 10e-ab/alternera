@@ -1,6 +1,6 @@
 # System Test Directory
 
-This directory contains end-to-end system tests for ReactiveProxy that run against a live, externally running proxy server.
+This directory contains end-to-end system tests for AlterneraProxy that run against a live, externally running proxy server.
 
 ## ⚠️ One Suite at a Time
 
@@ -208,7 +208,7 @@ AlpnSimulator.stop(server_pid)
 ```elixir
 # Bootstrap system test environment
 Code.require_file("system_test/support/system_test_bootstrap.ex")
-ReactiveProxy.SystemTest.Bootstrap.start()
+AlterneraProxy.SystemTest.Bootstrap.start()
 
 # Load protocol helpers (if needed)
 Code.require_file("system_test/support/protocol_assertion.ex")
@@ -216,7 +216,7 @@ Code.require_file("system_test/support/protocol_assertion.ex")
 # Start ExUnit before loading test modules
 ExUnit.start(autorun: false)
 
-defmodule ReactiveProxy.SystemTest.MyTest do
+defmodule AlterneraProxy.SystemTest.MyTest do
   @moduledoc """
   Test description...
 
@@ -229,7 +229,7 @@ defmodule ReactiveProxy.SystemTest.MyTest do
 
   @moduletag :system_test
 
-  alias ReactiveProxy.SystemTest.SystemTestHelper
+  alias AlterneraProxy.SystemTest.SystemTestHelper
 
   setup_all do
     case SystemTestHelper.ResourceTracker.start_link() do
@@ -356,4 +356,4 @@ Ensure `async: false` is set in test modules to prevent port conflicts.
 ---
 
 **Last Updated:** February 2026
-**Maintained By:** ReactiveProxy Team
+**Maintained By:** AlterneraProxy Team

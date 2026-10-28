@@ -1,8 +1,8 @@
-defmodule ReactiveProxy.SSL.CertificateVerifierTest do
-  use ReactiveProxy.DataCase, async: true
+defmodule AlterneraProxy.SSL.CertificateVerifierTest do
+  use AlterneraProxy.DataCase, async: true
 
-  alias ReactiveProxy.Accounts.Tenant
-  alias ReactiveProxy.SSL.CertificateVerifier
+  alias AlterneraProxy.Accounts.Tenant
+  alias AlterneraProxy.SSL.CertificateVerifier
 
   setup do
     # Create a test tenant
@@ -17,7 +17,7 @@ defmodule ReactiveProxy.SSL.CertificateVerifierTest do
       )
 
     # Update SettingsCache with tenant struct (not just settings map)
-    ReactiveProxy.SettingsCache.update_tenant_settings_sync(tenant.id, tenant)
+    AlterneraProxy.SettingsCache.update_tenant_settings_sync(tenant.id, tenant)
 
     {:ok, tenant: tenant}
   end
@@ -41,7 +41,7 @@ defmodule ReactiveProxy.SSL.CertificateVerifierTest do
         Tenant.update(tenant, %{ssl_verification_mode: :verify_none}, authorize?: false)
 
       # Update cache with tenant struct
-      ReactiveProxy.SettingsCache.update_tenant_settings_sync(updated_tenant.id, updated_tenant)
+      AlterneraProxy.SettingsCache.update_tenant_settings_sync(updated_tenant.id, updated_tenant)
 
       assert {:ok, ssl_opts} =
                CertificateVerifier.get_ssl_options(updated_tenant.id, "api.example.com")
@@ -62,7 +62,7 @@ defmodule ReactiveProxy.SSL.CertificateVerifierTest do
         )
 
       # Update cache
-      ReactiveProxy.SettingsCache.update_tenant_settings_sync(updated_tenant.id, updated_tenant)
+      AlterneraProxy.SettingsCache.update_tenant_settings_sync(updated_tenant.id, updated_tenant)
 
       # Hostname in skip list should return verify_none
       assert {:ok, ssl_opts} =
@@ -85,7 +85,7 @@ defmodule ReactiveProxy.SSL.CertificateVerifierTest do
           authorize?: false
         )
 
-      ReactiveProxy.SettingsCache.update_tenant_settings_sync(updated_tenant.id, updated_tenant)
+      AlterneraProxy.SettingsCache.update_tenant_settings_sync(updated_tenant.id, updated_tenant)
 
       assert {:ok, ssl_opts} = CertificateVerifier.get_ssl_options(updated_tenant.id, "localhost")
       assert ssl_opts[:verify] == :verify_none
@@ -99,7 +99,7 @@ defmodule ReactiveProxy.SSL.CertificateVerifierTest do
           authorize?: false
         )
 
-      ReactiveProxy.SettingsCache.update_tenant_settings_sync(updated_tenant.id, updated_tenant)
+      AlterneraProxy.SettingsCache.update_tenant_settings_sync(updated_tenant.id, updated_tenant)
 
       # Wildcard should match subdomain
       assert {:ok, ssl_opts} =
@@ -150,7 +150,7 @@ defmodule ReactiveProxy.SSL.CertificateVerifierTest do
           authorize?: false
         )
 
-      ReactiveProxy.SettingsCache.update_tenant_settings_sync(updated_tenant.id, updated_tenant)
+      AlterneraProxy.SettingsCache.update_tenant_settings_sync(updated_tenant.id, updated_tenant)
 
       assert {:ok, ssl_opts} =
                CertificateVerifier.get_ssl_options(updated_tenant.id, "api.example.com")
@@ -227,7 +227,7 @@ defmodule ReactiveProxy.SSL.CertificateVerifierTest do
           authorize?: false
         )
 
-      ReactiveProxy.SettingsCache.update_tenant_settings_sync(updated_tenant.id, updated_tenant)
+      AlterneraProxy.SettingsCache.update_tenant_settings_sync(updated_tenant.id, updated_tenant)
 
       # Skipped hostname
       assert {:ok, ssl_opts1} =
@@ -250,9 +250,9 @@ defmodule ReactiveProxy.SSL.CertificateVerifierTest do
   end
 
   describe "client identity emission (028, contracts/identity_selection.md §2)" do
-    alias ReactiveProxy.SSL.ClientIdentityStore
-    alias ReactiveProxy.SSL.UpstreamClientCertificate
-    alias ReactiveProxy.Test.MtlsFixtures
+    alias AlterneraProxy.SSL.ClientIdentityStore
+    alias AlterneraProxy.SSL.UpstreamClientCertificate
+    alias AlterneraProxy.Test.MtlsFixtures
 
     defp create_client_cert!(tenant, overrides) do
       fx = MtlsFixtures.fixtures()
@@ -313,7 +313,7 @@ defmodule ReactiveProxy.SSL.CertificateVerifierTest do
           authorize?: false
         )
 
-      ReactiveProxy.SettingsCache.update_tenant_settings_sync(updated_tenant.id, updated_tenant)
+      AlterneraProxy.SettingsCache.update_tenant_settings_sync(updated_tenant.id, updated_tenant)
 
       create_client_cert!(tenant, %{})
 
@@ -332,7 +332,7 @@ defmodule ReactiveProxy.SSL.CertificateVerifierTest do
       cert = create_client_cert!(tenant, %{})
 
       {1, _} =
-        ReactiveProxy.Repo.update_all(
+        AlterneraProxy.Repo.update_all(
           from(c in "upstream_client_certificates",
             where: c.id == type(^cert.id, :binary_id),
             update: [set: [key_pem_encrypted: "corrupt-not-a-vault-blob"]]

@@ -1,4 +1,4 @@
-defmodule :"Elixir.ReactiveProxy.Repo.Migrations.Fields already in correct state - syncing snapshots" do
+defmodule :"Elixir.AlterneraProxy.Repo.Migrations.Fields already in correct state - syncing snapshots" do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

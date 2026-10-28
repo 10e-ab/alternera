@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.Repo.Migrations.MakeCertPemNullable do
+defmodule AlterneraProxy.Repo.Migrations.MakeCertPemNullable do
   use Ecto.Migration
 
   def change do

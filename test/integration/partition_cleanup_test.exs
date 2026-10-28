@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.Integration.PartitionCleanupTest do
+defmodule AlterneraProxy.Integration.PartitionCleanupTest do
   @moduledoc """
   Integration test for partition cleanup workflow.
 
@@ -13,16 +13,16 @@ defmodule ReactiveProxy.Integration.PartitionCleanupTest do
   # parent table and the sandbox transaction holds it for the rest of the test,
   # blocking every other async test's queries against that table. Not async —
   # see `Partition.Manager.create_tenant_partition/2`.
-  use ReactiveProxy.DataCase, async: false
+  use AlterneraProxy.DataCase, async: false
 
-  alias ReactiveProxy.Accounts.Tenant
-  alias ReactiveProxy.BodyStorage
-  alias ReactiveProxy.Partition.FileCleanup
-  alias ReactiveProxy.Partition.Manager
-  alias ReactiveProxy.Partition.Naming
-  alias ReactiveProxy.Partition.Period
-  alias ReactiveProxy.Workers.DataCleanupWorker
-  alias ReactiveProxy.Workers.PartitionCleanupWorker
+  alias AlterneraProxy.Accounts.Tenant
+  alias AlterneraProxy.BodyStorage
+  alias AlterneraProxy.Partition.FileCleanup
+  alias AlterneraProxy.Partition.Manager
+  alias AlterneraProxy.Partition.Naming
+  alias AlterneraProxy.Partition.Period
+  alias AlterneraProxy.Workers.DataCleanupWorker
+  alias AlterneraProxy.Workers.PartitionCleanupWorker
 
   setup do
     # Create test tenant
@@ -100,7 +100,7 @@ defmodule ReactiveProxy.Integration.PartitionCleanupTest do
       expired_name = Naming.week_partition_name(tenant.id, exp_year, exp_week)
 
       Phoenix.PubSub.subscribe(
-        ReactiveProxy.PubSub,
+        AlterneraProxy.PubSub,
         DataCleanupWorker.manual_cleanup_topic(tenant.id)
       )
 
@@ -126,7 +126,7 @@ defmodule ReactiveProxy.Integration.PartitionCleanupTest do
       :ok = Manager.create_week_partition(tenant.id, exp_year, exp_week)
 
       Phoenix.PubSub.subscribe(
-        ReactiveProxy.PubSub,
+        AlterneraProxy.PubSub,
         DataCleanupWorker.manual_cleanup_topic(tenant.id)
       )
 
@@ -383,7 +383,7 @@ defmodule ReactiveProxy.Integration.PartitionCleanupTest do
 
   defp partition_exists?(partition_name) do
     query = "SELECT EXISTS (SELECT 1 FROM pg_class WHERE relname = $1)"
-    {:ok, %{rows: [[exists]]}} = ReactiveProxy.Repo.query(query, [partition_name])
+    {:ok, %{rows: [[exists]]}} = AlterneraProxy.Repo.query(query, [partition_name])
     exists
   end
 

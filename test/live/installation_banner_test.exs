@@ -1,4 +1,4 @@
-defmodule ReactiveProxyWeb.InstallationBannerTest do
+defmodule AlterneraProxyWeb.InstallationBannerTest do
   @moduledoc """
   Coverage for installation-scoped notifications in the global layout banner
   (`specs/034-critical-system-event/contracts/system_notifications.md` §4,
@@ -15,20 +15,20 @@ defmodule ReactiveProxyWeb.InstallationBannerTest do
   must keep behaving exactly as they did.
   """
 
-  use ReactiveProxyWeb.ConnCase, async: false
+  use AlterneraProxyWeb.ConnCase, async: false
 
   import Phoenix.LiveViewTest
-  import ReactiveProxy.TestHelpers
+  import AlterneraProxy.TestHelpers
 
   require Ash.Query
 
-  alias ReactiveProxy.Accounts.Notification
-  alias ReactiveProxy.Monitoring.SystemNotifications
+  alias AlterneraProxy.Accounts.Notification
+  alias AlterneraProxy.Monitoring.SystemNotifications
 
   @path "/monitor"
   @ref "system:banner_test"
 
-  defp system, do: ReactiveProxy.SystemActor.new()
+  defp system, do: AlterneraProxy.SystemActor.new()
 
   defp create_installation_notification(overrides \\ %{}) do
     attrs =
@@ -134,7 +134,7 @@ defmodule ReactiveProxyWeb.InstallationBannerTest do
   # every other installation row stays hidden from them.
   describe "the licence row in Free mode" do
     setup do
-      ReactiveProxy.Licensing.put_test_override(:pro, false)
+      AlterneraProxy.Licensing.put_test_override(:pro, false)
       :ok
     end
 

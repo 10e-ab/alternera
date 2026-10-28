@@ -1,11 +1,11 @@
 # Bootstrap system test environment
 Code.require_file("system_test/support/system_test_bootstrap.ex")
-ReactiveProxy.SystemTest.Bootstrap.start()
+AlterneraProxy.SystemTest.Bootstrap.start()
 Code.require_file("system_test/support/pipeline_matrix.ex")
 
 ExUnit.start(autorun: false)
 
-defmodule ReactiveProxy.SystemTest.PipelineChainingTest do
+defmodule AlterneraProxy.SystemTest.PipelineChainingTest do
   @moduledoc """
   One exchange through several pipelines (a `continue` chain), in every
   door × evaluation mode × HTTP/1.1, h2c and HTTP/2. Priority order,
@@ -35,14 +35,14 @@ defmodule ReactiveProxy.SystemTest.PipelineChainingTest do
   Run with: ./system_test/run_system_test.sh system_test/pipeline_chaining_test.exs
   """
 
-  alias ReactiveProxy.SystemTest.PipelineMatrix
+  alias AlterneraProxy.SystemTest.PipelineMatrix
 
   use ExUnit.Case,
     async: false,
     parameterize: PipelineMatrix.rows(protocols: [:http1, :h2c, :http2])
 
-  alias ReactiveProxy.SystemTest.PipelineClient
-  alias ReactiveProxy.SystemTest.PipelineScenarioHelper, as: H
+  alias AlterneraProxy.SystemTest.PipelineClient
+  alias AlterneraProxy.SystemTest.PipelineScenarioHelper, as: H
 
   @moduletag :system_test
 

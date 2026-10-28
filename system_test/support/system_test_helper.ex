@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.SystemTest.SystemTestHelper do
+defmodule AlterneraProxy.SystemTest.SystemTestHelper do
   @moduledoc """
   Helper functions for system tests. Provides utilities for creating
   test data (tenants, users, proxy users) and cleaning up after tests.
@@ -8,15 +8,15 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
 
   require Logger
   require Ash.Query
-  alias ReactiveProxy.Accounts
-  alias ReactiveProxy.Accounts.{ProxyIpAddress, ProxyUser, Tenant, User, UserTenantMembership}
-  alias ReactiveProxy.Partition.Manager, as: PartitionManager
-  alias ReactiveProxy.Partition.Naming, as: PartitionNaming
-  alias ReactiveProxy.Pipelines.Flow
-  alias ReactiveProxy.Proxy.HttpExchange
-  alias ReactiveProxy.SystemTest.RequestHeaders
-  alias ReactiveProxy.SystemTest.TestIdentity
-  alias ReactiveProxy.SystemTest.TrafficBound
+  alias AlterneraProxy.Accounts
+  alias AlterneraProxy.Accounts.{ProxyIpAddress, ProxyUser, Tenant, User, UserTenantMembership}
+  alias AlterneraProxy.Partition.Manager, as: PartitionManager
+  alias AlterneraProxy.Partition.Naming, as: PartitionNaming
+  alias AlterneraProxy.Pipelines.Flow
+  alias AlterneraProxy.Proxy.HttpExchange
+  alias AlterneraProxy.SystemTest.RequestHeaders
+  alias AlterneraProxy.SystemTest.TestIdentity
+  alias AlterneraProxy.SystemTest.TrafficBound
 
   @test_prefix "test_"
   # @proxy_base_url "http://127.0.0.1:8888" # Unused - kept for reference
@@ -87,9 +87,9 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
   defp struct_from_map(ex) do
     # The termination atoms below go through String.to_existing_atom/1, and
     # they only exist once the module whose constraints name them is loaded.
-    Code.ensure_loaded!(ReactiveProxy.Proxy.HttpExchange)
+    Code.ensure_loaded!(AlterneraProxy.Proxy.HttpExchange)
 
-    struct(ReactiveProxy.Proxy.HttpExchange,
+    struct(AlterneraProxy.Proxy.HttpExchange,
       id: ex["id"],
       tenant_id: ex["tenant_id"],
       proxy_user_id: Map.get(ex, "proxy_user_id"),
@@ -375,7 +375,7 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
     :ok
   end
 
-  # The auto-mock suites send the REACTIVE-PROXY-TEST-* headers as these
+  # The auto-mock suites send the ALTERNERA-PROXY-TEST-* headers as these
   # users, and a proxy user has to be opted in to those. setup_tenants.exs
   # sets the flag; this converges a database that was seeded before it
   # existed, so the suites do not depend on the setup script being re-run.
@@ -738,7 +738,7 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
   end
 
   # The runner's API key may act only in tenants its user holds a role in
-  # (`ReactiveProxyWeb.OperationalApiAccess`), and nobody is a member of a
+  # (`AlterneraProxyWeb.OperationalApiAccess`), and nobody is a member of a
   # tenant this function just made — so every `/api/system` and `/api/test`
   # call against it would be refused, the seeding ones fatally. The new tenant
   # therefore gets the same admins the seeded System Test tenant has, whichever
@@ -958,7 +958,7 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
            inbound_protocol_preference: preference
          }) do
       {:ok, _response} ->
-        alias ReactiveProxy.Accounts.Tenant
+        alias AlterneraProxy.Accounts.Tenant
         {:ok, updated_tenant} = Tenant.get_by_id(%{id: tenant.id}, authorize?: false)
 
         Logger.info(
@@ -1002,7 +1002,7 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
            http2_fallback_to_http1: true
          }) do
       {:ok, _response} ->
-        alias ReactiveProxy.Accounts.Tenant
+        alias AlterneraProxy.Accounts.Tenant
         {:ok, updated_tenant} = Tenant.get_by_id(%{id: tenant.id}, authorize?: false)
 
         Logger.info(
@@ -1040,7 +1040,7 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
     case update_tenant_via_api(tenant.id, %{ssl_skip_verification_hostnames: hostnames}) do
       {:ok, _response} ->
         # Fetch the updated tenant from the database
-        alias ReactiveProxy.Accounts.Tenant
+        alias AlterneraProxy.Accounts.Tenant
         {:ok, updated_tenant} = Tenant.get_by_id(%{id: tenant.id}, authorize?: false)
 
         Logger.info(
@@ -1070,7 +1070,7 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
   def update_tenant_file_storage_domains(tenant, domains) when is_list(domains) do
     case update_tenant_via_api(tenant.id, %{save_large_payload_to_file_domains: domains}) do
       {:ok, _response} ->
-        alias ReactiveProxy.Accounts.Tenant
+        alias AlterneraProxy.Accounts.Tenant
         {:ok, updated_tenant} = Tenant.get_by_id(%{id: tenant.id}, authorize?: false)
 
         Logger.info(
@@ -1101,7 +1101,7 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
 
     case update_tenant_via_api(tenant.id, %{allowed_inbound_protocols: protocols}) do
       {:ok, _response} ->
-        alias ReactiveProxy.Accounts.Tenant
+        alias AlterneraProxy.Accounts.Tenant
         {:ok, updated_tenant} = Tenant.get_by_id(%{id: tenant.id}, authorize?: false)
 
         Logger.info(
@@ -1128,7 +1128,7 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
   def update_tenant_allowed_inbound_protocols(tenant, protocols) when is_list(protocols) do
     case update_tenant_via_api(tenant.id, %{allowed_inbound_protocols: protocols}) do
       {:ok, _response} ->
-        alias ReactiveProxy.Accounts.Tenant
+        alias AlterneraProxy.Accounts.Tenant
         {:ok, updated_tenant} = Tenant.get_by_id(%{id: tenant.id}, authorize?: false)
 
         Logger.info(
@@ -1155,7 +1155,7 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
   def update_tenant_allowed_outbound_protocols(tenant, protocols) when is_list(protocols) do
     case update_tenant_via_api(tenant.id, %{allowed_outbound_protocols: protocols}) do
       {:ok, _response} ->
-        alias ReactiveProxy.Accounts.Tenant
+        alias AlterneraProxy.Accounts.Tenant
         {:ok, updated_tenant} = Tenant.get_by_id(%{id: tenant.id}, authorize?: false)
 
         Logger.info(
@@ -1183,7 +1183,7 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
       when policy in [:any, :same_only, :upgrade_only, :explicit] do
     case update_tenant_via_api(tenant.id, %{protocol_bridging: policy}) do
       {:ok, _response} ->
-        alias ReactiveProxy.Accounts.Tenant
+        alias AlterneraProxy.Accounts.Tenant
         {:ok, updated_tenant} = Tenant.get_by_id(%{id: tenant.id}, authorize?: false)
 
         Logger.info("Updated protocol_bridging to #{inspect(policy)} for tenant #{tenant.id}")
@@ -1207,7 +1207,7 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
       when value in [:auto, :force_on, :disabled] do
     case update_tenant_via_api(tenant.id, %{streaming_bridge_h1_to_h2: value}) do
       {:ok, _response} ->
-        alias ReactiveProxy.Accounts.Tenant
+        alias AlterneraProxy.Accounts.Tenant
         {:ok, updated_tenant} = Tenant.get_by_id(%{id: tenant.id}, authorize?: false)
 
         Logger.info(
@@ -1236,7 +1236,7 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
   def update_tenant_masking_settings(tenant, settings) when is_map(settings) do
     case update_tenant_via_api(tenant.id, settings) do
       {:ok, _response} ->
-        alias ReactiveProxy.Accounts.Tenant
+        alias AlterneraProxy.Accounts.Tenant
         {:ok, updated_tenant} = Tenant.get_by_id(%{id: tenant.id}, authorize?: false)
         Logger.info("Updated masking settings for tenant #{tenant.id}")
         {:ok, updated_tenant}
@@ -1261,7 +1261,7 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
   def update_tenant_redaction_settings(tenant, settings) when is_map(settings) do
     case update_tenant_via_api(tenant.id, settings) do
       {:ok, _response} ->
-        alias ReactiveProxy.Accounts.Tenant
+        alias AlterneraProxy.Accounts.Tenant
         {:ok, updated_tenant} = Tenant.get_by_id(%{id: tenant.id}, authorize?: false)
         Logger.info("Updated redaction settings for tenant #{tenant.id}")
         {:ok, updated_tenant}
@@ -1276,7 +1276,7 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
   Get current tenant settings from the database.
   """
   def get_tenant_settings(tenant_id) do
-    alias ReactiveProxy.Accounts.Tenant
+    alias AlterneraProxy.Accounts.Tenant
 
     case Tenant.get_by_id(%{id: tenant_id}, authorize?: false) do
       {:ok, tenant} ->
@@ -1322,7 +1322,7 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
   def update_tenant_recording_settings(tenant, settings) when is_map(settings) do
     case update_tenant_via_api(tenant.id, settings) do
       {:ok, _response} ->
-        alias ReactiveProxy.Accounts.Tenant
+        alias AlterneraProxy.Accounts.Tenant
         {:ok, updated_tenant} = Tenant.get_by_id(%{id: tenant.id}, authorize?: false)
         Logger.info("Updated recording settings for tenant #{tenant.id}: #{inspect(settings)}")
         {:ok, updated_tenant}
@@ -1349,7 +1349,7 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
       when is_integer(timeout_ms) and timeout_ms >= 1000 and timeout_ms <= 600_000 do
     case update_tenant_via_api(tenant.id, %{read_timeout_ms: timeout_ms}) do
       {:ok, _response} ->
-        alias ReactiveProxy.Accounts.Tenant
+        alias AlterneraProxy.Accounts.Tenant
         {:ok, updated_tenant} = Tenant.get_by_id(%{id: tenant.id}, authorize?: false)
         Logger.info("Updated read_timeout_ms to #{timeout_ms} for tenant #{tenant.id}")
         {:ok, updated_tenant}
@@ -1369,7 +1369,7 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
     # Set to nil to use global default
     case update_tenant_via_api(tenant.id, %{read_timeout_ms: nil}) do
       {:ok, _response} ->
-        alias ReactiveProxy.Accounts.Tenant
+        alias AlterneraProxy.Accounts.Tenant
         {:ok, updated_tenant} = Tenant.get_by_id(%{id: tenant.id}, authorize?: false)
         Logger.info("Reset read_timeout_ms to default for tenant #{tenant.id}")
         {:ok, updated_tenant}
@@ -2212,26 +2212,26 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
   # case that does not cover.
   # Memberships and pipelines are here for a second reason: the Tenant
   # `:destroy` action refuses a tenant that still has EITHER
-  # (`ReactiveProxy.Accounts.TenantDeletion` — see docs/TENANT_DELETION.md), so
+  # (`AlterneraProxy.Accounts.TenantDeletion` — see docs/TENANT_DELETION.md), so
   # a DB-level cascade is no longer enough to get rid of them. Pipelines
   # additionally gained a real FK (ON DELETE RESTRICT) in 20260822112354.
   @tenant_child_resources [
-    ReactiveProxy.Testing.Test,
-    ReactiveProxy.Testing.ScenarioExecution,
-    ReactiveProxy.Testing.Scenario,
-    ReactiveProxy.Testing.AuthProfile,
-    ReactiveProxy.Testing.Variable,
-    ReactiveProxy.Testing.Environment,
-    ReactiveProxy.Pipelines.Pipeline,
-    ReactiveProxy.SSL.ProxyClientCertificate,
-    ReactiveProxy.Proxy.ReverseSite,
-    ReactiveProxy.SSL.ServerCertificate,
-    ReactiveProxy.SSL.UpstreamClientCertificate,
-    ReactiveProxy.SSL.UpstreamCaCertificate,
-    ReactiveProxy.SSL.TenantCertificate,
-    ReactiveProxy.Accounts.ApiKey,
-    ReactiveProxy.Search.SavedSearch,
-    ReactiveProxy.Accounts.UserTenantMembership
+    AlterneraProxy.Testing.Test,
+    AlterneraProxy.Testing.ScenarioExecution,
+    AlterneraProxy.Testing.Scenario,
+    AlterneraProxy.Testing.AuthProfile,
+    AlterneraProxy.Testing.Variable,
+    AlterneraProxy.Testing.Environment,
+    AlterneraProxy.Pipelines.Pipeline,
+    AlterneraProxy.SSL.ProxyClientCertificate,
+    AlterneraProxy.Proxy.ReverseSite,
+    AlterneraProxy.SSL.ServerCertificate,
+    AlterneraProxy.SSL.UpstreamClientCertificate,
+    AlterneraProxy.SSL.UpstreamCaCertificate,
+    AlterneraProxy.SSL.TenantCertificate,
+    AlterneraProxy.Accounts.ApiKey,
+    AlterneraProxy.Search.SavedSearch,
+    AlterneraProxy.Accounts.UserTenantMembership
   ]
 
   # Tenant-scoped tables whose resource has no destroy action at all
@@ -2258,7 +2258,7 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
   in the schema. Returns `:ok`, or `{:error, reason}` without raising so a
   caller sweeping many tenants can continue past a bad one.
 
-  The blocker rules live in `ReactiveProxy.Accounts.TenantDeletion`; a refusal
+  The blocker rules live in `AlterneraProxy.Accounts.TenantDeletion`; a refusal
   here means this sweep is missing whatever the error names.
   """
   def cleanup_test_tenant(tenant) do
@@ -2342,7 +2342,7 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
   # delivers `ReleaseTenantCertificate`'s full cleanup, CA files included.
   defp deactivate_tenant_cas(tenant_id) do
     result =
-      ReactiveProxy.SSL.TenantCertificate
+      AlterneraProxy.SSL.TenantCertificate
       |> Ash.Query.filter(tenant_id == ^tenant_id and active == true)
       |> Ash.bulk_update(:deactivate, %{},
         authorize?: false,
@@ -2364,7 +2364,7 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
   end
 
   defp delete_tenant_table_rows(table, tenant_id) do
-    case ReactiveProxy.Repo.query(~s(DELETE FROM "#{table}" WHERE tenant_id = $1), [
+    case AlterneraProxy.Repo.query(~s(DELETE FROM "#{table}" WHERE tenant_id = $1), [
            Ecto.UUID.dump!(tenant_id)
          ]) do
       {:ok, _result} ->
@@ -2419,7 +2419,7 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
   end
 
   defp tenant_ca_exists?(tenant_id) do
-    ReactiveProxy.SSL.TenantCertificate
+    AlterneraProxy.SSL.TenantCertificate
     |> Ash.Query.filter(tenant_id == ^tenant_id)
     |> Ash.Query.limit(1)
     |> Ash.read!(authorize?: false, tenant: tenant_id)
@@ -2445,7 +2445,7 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
         PartitionManager.parent_table_exists?(table_type) do
       parent = PartitionNaming.parent_table(table_type)
 
-      case ReactiveProxy.Repo.query(~s(DELETE FROM "#{parent}" WHERE tenant_id = $1), [
+      case AlterneraProxy.Repo.query(~s(DELETE FROM "#{parent}" WHERE tenant_id = $1), [
              Ecto.UUID.dump!(tenant_id)
            ]) do
         {:ok, %{num_rows: 0}} ->
@@ -2716,7 +2716,7 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
   Turns pipeline attributes written with `on_receive`, `on_send` and
   `continue` (atom or string keys) into the sections `before`,
   `implementation`, `after` and `on_error`, with the table the stored-data
-  migration applied (`ReactiveProxy.Pipelines.Flow.from_legacy/2`):
+  migration applied (`AlterneraProxy.Pipelines.Flow.from_legacy/2`):
   `continue: true` puts `on_receive` in Before and a Continue step in
   Implementation; `continue: false` or none (the old default) the same with
   an Upstream step. The system tests only run against sites with an

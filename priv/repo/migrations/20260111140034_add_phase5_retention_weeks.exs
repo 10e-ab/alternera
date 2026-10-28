@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.Repo.Migrations.AddPhase5RetentionWeeks do
+defmodule AlterneraProxy.Repo.Migrations.AddPhase5RetentionWeeks do
   @moduledoc """
   Adds retention_weeks columns for passthrough_stats, certificate_errors, and performance_metrics.
   """

@@ -233,7 +233,7 @@
     "global": true,
     "strategy": "attribute"
   },
-  "repo": "Elixir.ReactiveProxy.Repo",
+  "repo": "Elixir.AlterneraProxy.Repo",
   "schema": null,
   "table": "proxy_users"
 }

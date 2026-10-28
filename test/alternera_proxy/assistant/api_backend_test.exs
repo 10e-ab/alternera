@@ -1,0 +1,616 @@
+defmodule AlterneraProxy.Assistant.ApiBackendTest do
+  @moduledoc """
+  Conversations on a model API backend (spec 059): the proxy runs the tool
+  loop (`Assistant.Turn.Api`) against a fake provider
+  (`AlterneraProxy.FakeModelApi`), and calls the proxy's real MCP endpoint,
+  served on a test port, with the conversation key. Covers the Anthropic
+  and the OpenAI-compatible adapter, the transcript rows, the history kept
+  between turns (thinking blocks unchanged), a card for a tool that needs
+  one, and a provider error.
+  """
+
+  # async: false — serves the endpoint on a real port (shared sandbox) and
+  # sets the MCP url and API keys in the application env.
+  use AlterneraProxy.DataCase, async: false
+
+  import AlterneraProxy.TestHelpers
+
+  alias AlterneraProxy.Assistant.Agent.AnthropicApi
+  alias AlterneraProxy.Assistant.Conversation
+  alias AlterneraProxy.Assistant.Conversations
+  alias AlterneraProxy.Assistant.ConversationServer
+  alias AlterneraProxy.Assistant.Message
+  alias AlterneraProxy.Assistant.PageContext
+  alias AlterneraProxy.Assistant.Paths
+  alias AlterneraProxy.Assistant.Permissions
+  alias AlterneraProxy.Assistant.TenantConfig
+  alias AlterneraProxy.Assistant.Turn.Api
+  alias AlterneraProxy.Editing.Session
+  alias AlterneraProxy.Editing.Sessions
+  alias AlterneraProxy.FakeModelApi
+  alias AlterneraProxy.SystemSettings
+
+  setup do
+    {:ok, listener} =
+      start_supervised(
+        {Bandit, plug: AlterneraProxyWeb.Endpoint, port: 0, ip: :loopback, startup_log: false}
+      )
+
+    {:ok, {_ip, port}} = ThousandIsland.listener_info(listener)
+    put_env(:assistant_mcp_url, "http://127.0.0.1:#{port}/mcp")
+    put_env(:assistant_api_keys, anthropic: "test-anthropic-key", openai: "test-openai-key")
+
+    dir = Path.join(System.tmp_dir!(), "assistant_api_#{System.unique_integer([:positive])}")
+
+    put_env(
+      :storage_paths,
+      Keyword.put(Application.get_env(:alternera_proxy, :storage_paths), :assistant_dir, dir)
+    )
+
+    on_exit(fn -> File.rm_rf(dir) end)
+
+    SystemSettings.put_test_override(:assistant, %{
+      backends: %{
+        "anthropic_api" => %{"enabled" => true},
+        "openai_api" => %{"enabled" => true, "model" => "test-model"}
+      },
+      anthropic_api_key_set?: true,
+      openai_api_key_set?: true
+    })
+
+    on_exit(fn -> SystemSettings.delete_test_override(:assistant) end)
+
+    tenant = create_tenant()
+    admin = create_user(%{is_super_admin: true, name: "Ada"})
+    create_membership(admin, tenant, "tenant_admin")
+
+    %{tenant: tenant, admin: admin}
+  end
+
+  defp put_env(key, value) do
+    previous = Application.fetch_env(:alternera_proxy, key)
+    Application.put_env(:alternera_proxy, key, value)
+
+    on_exit(fn ->
+      case previous do
+        {:ok, value} -> Application.put_env(:alternera_proxy, key, value)
+        :error -> Application.delete_env(:alternera_proxy, key)
+      end
+    end)
+  end
+
+  defp open(ctx, backend, script) do
+    fake = FakeModelApi.start(script)
+
+    {:ok, conversation} =
+      Conversation.start(%{tenant_id: ctx.tenant.id, backend: backend}, actor: ctx.admin)
+
+    Phoenix.PubSub.subscribe(AlterneraProxy.PubSub, ConversationServer.topic(conversation.id))
+
+    {:ok, server} =
+      Conversations.open(conversation.id,
+        turn_opts: [batch_ms: 20],
+        api_config: %{base_url: fake.url}
+      )
+
+    on_exit(fn ->
+      if Process.alive?(server),
+        do:
+          DynamicSupervisor.terminate_child(
+            AlterneraProxy.Assistant.ConversationSupervisor,
+            server
+          )
+    end)
+
+    {conversation, server, fake}
+  end
+
+  defp await_turn(timeout \\ 10_000) do
+    receive do
+      {:assistant, _, {:turn_finished, _turn, row}} -> row
+    after
+      timeout -> flunk("the turn did not finish")
+    end
+  end
+
+  defp rows(conversation) do
+    {:ok, rows} = Message.for_conversation(conversation.id, authorize?: false)
+    rows
+  end
+
+  test "Anthropic: a tool call runs on the real endpoint, then the answer", ctx do
+    {conversation, server, fake} =
+      open(ctx, "anthropic_api", [
+        {:tool, "list_pipelines", %{}},
+        {:text, "You have no pipelines yet."}
+      ])
+
+    :ok = ConversationServer.send_message(server, "list my pipelines", ctx.admin)
+    assert %{kind: :result, outcome: :success} = await_turn()
+
+    rows = rows(conversation)
+    assert [tool] = Enum.filter(rows, &(&1.kind == :tool_call))
+    assert tool.tool_name == "mcp__alternera_proxy__list_pipelines"
+    assert tool.is_error == false
+    assert tool.result_preview =~ "pipelines"
+    assert Enum.any?(rows, &(&1.kind == :assistant and &1.text == "You have no pipelines yet."))
+
+    [first, second] = FakeModelApi.requests(fake)
+    assert first["model"] == "claude-opus-5-5"
+
+    # The last call's usage (10 in, 5 out, from the fake) and the model's window.
+    result = Enum.find(rows, &(&1.kind == :result))
+    assert %{"context_tokens" => 15, "context_window" => 1_000_000} = result.stats
+    assert first["stream"] == true
+    assert first["fallbacks"] == "default"
+    assert first["system"] =~ "assistant"
+    names = Enum.map(first["tools"], & &1["name"])
+    assert "list_pipelines" in names
+    refute "assistant_permission" in names
+    assert Enum.all?(first["tools"], &(&1["eager_input_streaming"] == true))
+
+    # The second request carries the call and its result.
+    assert [%{"role" => "user"}, %{"role" => "assistant", "content" => [call]}, results] =
+             second["messages"]
+
+    assert call["type"] == "tool_use"
+    assert [%{"type" => "tool_result", "is_error" => false}] = results["content"]
+  end
+
+  test "Anthropic: the next turn resumes the history, thinking blocks unchanged", ctx do
+    {_conversation, server, fake} =
+      open(ctx, "anthropic_api", [{:text, "Hello."}, {:text, "Still here."}])
+
+    :ok = ConversationServer.send_message(server, "hi", ctx.admin)
+    await_turn()
+    :ok = ConversationServer.send_message(server, "again", ctx.admin)
+    assert %{outcome: :success} = await_turn()
+
+    [_first, second] = FakeModelApi.requests(fake)
+
+    assert [
+             %{"role" => "user", "content" => "[" <> _ = hi},
+             %{"role" => "assistant", "content" => [thinking, text]},
+             %{"role" => "user", "content" => again}
+           ] = second["messages"]
+
+    assert String.ends_with?(hi, "]\n\nhi")
+    assert String.ends_with?(again, "]\n\nagain")
+
+    assert thinking == %{"type" => "thinking", "thinking" => "", "signature" => "sig-1"}
+    assert text == %{"type" => "text", "text" => "Hello."}
+  end
+
+  for backend <- ["anthropic_api", "openai_api"] do
+    test "#{backend}: turns from different pages keep the system prompt and tools identical",
+         ctx do
+      {_conversation, server, fake} =
+        open(ctx, unquote(backend), [{:text, "Hello."}, {:text, "Still here."}])
+
+      on_pipeline =
+        PageContext.new(tenant_id: ctx.tenant.id, page: :pipelines, pipeline_id: "p-1")
+
+      on_monitor = PageContext.new(tenant_id: ctx.tenant.id, page: :monitor, tab: "http")
+
+      :ok = ConversationServer.send_message(server, "hi", ctx.admin, on_pipeline)
+      await_turn()
+      :ok = ConversationServer.send_message(server, "again", ctx.admin, on_monitor)
+      assert %{outcome: :success} = await_turn()
+
+      [first, second] = FakeModelApi.requests(fake)
+      assert system(first) == system(second)
+      refute system(first) =~ "pipeline p-1"
+      assert first["tools"] == second["tools"]
+
+      # Where the user was rides on each message, and the history keeps it.
+      [hi, again] = second |> user_messages() |> Enum.map(& &1["content"])
+      assert hi =~ ~r/\A\[Where the user is in the proxy's web UI: .*pipeline p-1.*\]\n\nhi\z/
+      assert again =~ ~r/\A\[.*page monitor, tab http.*\]\n\nagain\z/
+      assert [hi] == first |> user_messages() |> Enum.map(& &1["content"])
+    end
+  end
+
+  defp system(%{"system" => system}), do: system
+  defp system(%{"messages" => [%{"role" => "system", "content" => system} | _]}), do: system
+
+  defp user_messages(request), do: Enum.filter(request["messages"], &(&1["role"] == "user"))
+
+  test "a tool that needs a card waits for it; a deny keeps it from running", ctx do
+    id = Ecto.UUID.generate()
+
+    {conversation, server, _fake} =
+      open(ctx, "anthropic_api", [
+        {:tool, "delete_pipeline", %{"input" => %{"id" => id}}},
+        {:text, "Not deleted."}
+      ])
+
+    :ok = ConversationServer.send_message(server, "delete it", ctx.admin)
+
+    assert_receive {:assistant, _, {:permission_requested, card}}, 10_000
+    assert card.tool == "mcp__alternera_proxy__delete_pipeline"
+    :ok = Permissions.answer(conversation.id, card.req_id, :deny, ctx.admin)
+    await_turn()
+
+    assert [tool] = Enum.filter(rows(conversation), &(&1.kind == :tool_call))
+    assert tool.is_error
+    assert tool.result_preview =~ "Denied"
+  end
+
+  test "a tool is offered without its input wrapper, and a flat call runs as before", ctx do
+    {conversation, server, fake} =
+      open(ctx, "openai_api", [
+        {:tool, "list_pipelines", %{"limit" => 1}},
+        {:text, "None yet."}
+      ])
+
+    :ok = ConversationServer.send_message(server, "list one pipeline", ctx.admin)
+    assert %{outcome: :success} = await_turn()
+
+    [first, second] = FakeModelApi.requests(fake)
+
+    params =
+      Enum.find_value(first["tools"], fn tool ->
+        tool["function"]["name"] == "list_pipelines" && tool["function"]["parameters"]
+      end)
+
+    assert %{"type" => "object", "properties" => %{"limit" => _}} = params
+    refute Map.has_key?(params["properties"], "input")
+
+    # The history keeps the call as the model made it.
+    assert [_system, _user, %{"tool_calls" => [call]}, _result] = second["messages"]
+    assert Jason.decode!(call["function"]["arguments"]) == %{"limit" => 1}
+
+    assert [tool] = Enum.filter(rows(conversation), &(&1.kind == :tool_call))
+    refute tool.is_error
+    assert tool.result_preview =~ "pipelines"
+  end
+
+  test "OpenAI-compatible: reasoning_effort only when the backend sets it", ctx do
+    {_conversation, server, fake} = open(ctx, "openai_api", [{:text, "Hi."}])
+    :ok = ConversationServer.send_message(server, "hi", ctx.admin)
+    await_turn()
+    assert [first] = FakeModelApi.requests(fake)
+    refute Map.has_key?(first, "reasoning_effort")
+
+    SystemSettings.put_test_override(:assistant, %{
+      backends: %{
+        "openai_api" => %{"enabled" => true, "model" => "test-model", "effort" => "none"}
+      },
+      openai_api_key_set?: true
+    })
+
+    {_conversation, server, fake} = open(ctx, "openai_api", [{:text, "Hi."}])
+    :ok = ConversationServer.send_message(server, "hi", ctx.admin)
+    await_turn()
+    assert [%{"reasoning_effort" => "none"}] = FakeModelApi.requests(fake)
+  end
+
+  test "a conversation's reasoning level overrides the installation's default", ctx do
+    SystemSettings.put_test_override(:assistant, %{
+      backends: %{
+        "openai_api" => %{"enabled" => true, "model" => "test-model", "effort" => "none"}
+      },
+      openai_api_key_set?: true
+    })
+
+    {_conversation, server, fake} = open(ctx, "openai_api", [{:text, "Hi."}])
+
+    assert {:error, :effort_not_offered} = ConversationServer.set_effort(server, ctx.admin, "max")
+    assert :ok = ConversationServer.set_effort(server, ctx.admin, "high")
+    :ok = ConversationServer.send_message(server, "hi", ctx.admin)
+    await_turn()
+    assert [%{"reasoning_effort" => "high"}] = FakeModelApi.requests(fake)
+  end
+
+  describe "drafts the agent joined" do
+    setup ctx do
+      pipeline =
+        AlterneraProxy.Pipelines.Pipeline
+        |> Ash.Changeset.for_create(:create, %{
+          tenant_id: ctx.tenant.id,
+          name: "Forecast",
+          host_pattern: "api.example.com"
+        })
+        |> Ash.create!(actor: ctx.admin)
+
+      {_conversation, server, _fake} =
+        open(ctx, "openai_api", [
+          {:tool, "join_editing_session", %{"document_id" => pipeline.id}},
+          {:text, "Joined."}
+        ])
+
+      :ok = ConversationServer.send_message(server, "join it", ctx.admin)
+      assert %{outcome: :success} = await_turn()
+
+      key = Sessions.key(ctx.tenant.id, :pipeline, pipeline.id)
+      assert [_agent] = agent_clients(key)
+      %{server: server, key: key}
+    end
+
+    test "are left when the context is cleared", ctx do
+      assert :ok = ConversationServer.clear_context(ctx.server, ctx.admin)
+      assert agent_clients(ctx.key) == []
+    end
+
+    test "are left on New conversation", ctx do
+      :ok = ConversationServer.leave_drafts(ctx.server)
+      # The cast is handled before this call returns.
+      _ = :sys.get_state(ctx.server)
+      assert agent_clients(ctx.key) == []
+    end
+  end
+
+  # The session's lease clients: an agent's joins, never a person's editor.
+  defp agent_clients(key) do
+    case Sessions.lookup(key) do
+      nil ->
+        []
+
+      pid ->
+        pid
+        |> Session.snapshot()
+        |> Map.fetch!(:clients)
+        |> Enum.filter(&String.starts_with?(&1.id, "mcp:"))
+    end
+  end
+
+  test "flatten_tools/1: the input wrapper, a tool with its own input argument, and no wrapper" do
+    obj = fn props -> %{"type" => "object", "properties" => props} end
+    tool = fn name, schema -> %{name: name, description: "", input_schema: schema} end
+
+    tools = [
+      tool.("plain", obj.(%{"input" => obj.(%{"id" => %{"type" => "string"}})})),
+      tool.("own", obj.(%{"input" => obj.(%{"input" => %{"type" => "string"}})})),
+      tool.("bare", obj.(%{"limit" => %{"type" => "integer"}}))
+    ]
+
+    {flat, wrapped} = Api.flatten_tools(tools)
+
+    assert wrapped == %{"plain" => :plain, "own" => :own_input}
+    assert [plain, own, bare] = flat
+    assert plain.input_schema == obj.(%{"id" => %{"type" => "string"}})
+    assert own.input_schema == obj.(%{"input" => %{"type" => "string"}})
+    assert bare.input_schema == obj.(%{"limit" => %{"type" => "integer"}})
+  end
+
+  test "a flat call that needs a card shows its arguments on the card", ctx do
+    id = Ecto.UUID.generate()
+
+    {conversation, server, _fake} =
+      open(ctx, "openai_api", [
+        {:tool, "delete_pipeline", %{"id" => id}},
+        {:text, "Not deleted."}
+      ])
+
+    :ok = ConversationServer.send_message(server, "delete it", ctx.admin)
+
+    assert_receive {:assistant, _, {:permission_requested, card}}, 10_000
+    assert card.target =~ id
+    :ok = Permissions.answer(conversation.id, card.req_id, :deny, ctx.admin)
+    await_turn()
+  end
+
+  test "OpenAI-compatible: the same loop, with its own message format", ctx do
+    {conversation, server, fake} =
+      open(ctx, "openai_api", [
+        {:tool, "list_pipelines", %{}},
+        {:text, "None yet."}
+      ])
+
+    :ok = ConversationServer.send_message(server, "list my pipelines", ctx.admin)
+    assert %{outcome: :success} = await_turn()
+
+    assert [tool] = Enum.filter(rows(conversation), &(&1.kind == :tool_call))
+    assert tool.tool_name == "mcp__alternera_proxy__list_pipelines"
+    refute tool.is_error
+
+    [first, second] = FakeModelApi.requests(fake)
+    assert first["model"] == "test-model"
+    assert [%{"role" => "system"}, %{"role" => "user"}] = first["messages"]
+    assert Enum.any?(first["tools"], &(&1["function"]["name"] == "list_pipelines"))
+
+    assert [_system, _user, %{"role" => "assistant", "tool_calls" => [call]}, result] =
+             second["messages"]
+
+    assert result["role"] == "tool"
+    assert result["tool_call_id"] == call["id"]
+  end
+
+  test "a member runs on the tenant's own OpenAI-compatible server and model", ctx do
+    fake = FakeModelApi.start([{:text, "Hello from the tenant's model."}])
+    member = create_user(%{name: "Mia"})
+    create_membership(member, ctx.tenant, "test_admin")
+
+    # The installation's backends are not shared, so only the tenant's own
+    # runs for a member; 127.0.0.1 is on the test configuration's allowlist.
+    {:ok, _} =
+      TenantConfig.put(
+        ctx.tenant.id,
+        %{
+          backends: %{
+            "openai_api" => %{
+              "enabled" => true,
+              "base_url" => fake.url,
+              "model" => "tenant-model"
+            }
+          },
+          openai_api_key: "tenant-key"
+        },
+        ctx.admin
+      )
+
+    {:ok, conversation} = Conversations.start(member, ctx.tenant.id)
+    assert conversation.backend == "openai_api"
+
+    Phoenix.PubSub.subscribe(AlterneraProxy.PubSub, ConversationServer.topic(conversation.id))
+    {:ok, server} = Conversations.open(conversation.id, turn_opts: [batch_ms: 20])
+
+    on_exit(fn ->
+      if Process.alive?(server),
+        do:
+          DynamicSupervisor.terminate_child(
+            AlterneraProxy.Assistant.ConversationSupervisor,
+            server
+          )
+    end)
+
+    :ok = ConversationServer.send_message(server, "hi", member)
+    assert %{outcome: :success} = await_turn()
+
+    assert [request] = FakeModelApi.requests(fake)
+    assert request["model"] == "tenant-model"
+  end
+
+  test "deleting the conversation removes its history files", ctx do
+    {conversation, server, _fake} = open(ctx, "anthropic_api", [{:text, "Hello."}])
+    :ok = ConversationServer.send_message(server, "hi", ctx.admin)
+    await_turn()
+
+    dir = Paths.history_dir(conversation.id)
+    assert [_file] = File.ls!(dir)
+
+    :ok = Conversations.delete(conversation.id, ctx.admin)
+    refute File.exists?(dir)
+  end
+
+  test "OpenAI-compatible: a call sent without an id still pairs with its result", ctx do
+    {_conversation, server, fake} =
+      open(ctx, "openai_api", [
+        {:tool_without_id, "list_pipelines", %{}},
+        {:text, "None yet."}
+      ])
+
+    :ok = ConversationServer.send_message(server, "list my pipelines", ctx.admin)
+    assert %{outcome: :success} = await_turn()
+
+    [_first, second] = FakeModelApi.requests(fake)
+
+    assert [_system, _user, %{"tool_calls" => [%{"id" => "call_0"}]}, result] =
+             second["messages"]
+
+    assert result["tool_call_id"] == "call_0"
+  end
+
+  test "OpenAI-compatible: a call cut off at the length limit is not run", ctx do
+    {conversation, server, fake} =
+      open(ctx, "openai_api", [
+        {:tool_cut_off, "list_pipelines", ~s({"input": {"filter)},
+        {:text, "Sorry."}
+      ])
+
+    :ok = ConversationServer.send_message(server, "list my pipelines", ctx.admin)
+    row = await_turn()
+    assert row.kind == :result
+    assert row.text =~ "cut off"
+
+    assert [tool] = Enum.filter(rows(conversation), &(&1.kind == :tool_call))
+    assert tool.is_error
+    assert tool.result_preview =~ "Not run"
+
+    # The stored call carries arguments a strict server accepts.
+    :ok = ConversationServer.send_message(server, "again", ctx.admin)
+    await_turn()
+    [_first, second] = FakeModelApi.requests(fake)
+
+    assert [_system, _user, %{"tool_calls" => [call]}, %{"role" => "tool"}, _again] =
+             second["messages"]
+
+    assert call["function"]["arguments"] == "{}"
+  end
+
+  for backend <- ["anthropic_api", "openai_api"] do
+    test "#{backend}: a stream cut off before its finish is an error, not an answer", ctx do
+      {_conversation, server, _fake} = open(ctx, unquote(backend), [{:truncated, "Half an"}])
+
+      :ok = ConversationServer.send_message(server, "hi", ctx.admin)
+      row = await_turn()
+      assert row.kind == :error
+      assert row.text =~ "ended before it was complete"
+    end
+  end
+
+  test "the Anthropic adapter refuses a call without a key instead of sending it" do
+    assert {:error, :no_key} =
+             AnthropicApi.answer(
+               %{api_key: nil, model: nil, base_url: "http://127.0.0.1:1"},
+               %{system: "", messages: [], tools: []},
+               fn _ -> :ok end
+             )
+  end
+
+  test "a large tool result is cut before it goes to the model", ctx do
+    put_env(:assistant_max_result_bytes, 20)
+
+    {conversation, server, fake} =
+      open(ctx, "anthropic_api", [{:tool, "list_pipelines", %{}}, {:text, "Done."}])
+
+    :ok = ConversationServer.send_message(server, "list my pipelines", ctx.admin)
+    assert %{outcome: :success} = await_turn()
+
+    [_first, second] = FakeModelApi.requests(fake)
+    [%{"content" => [result]}] = Enum.take(second["messages"], -1)
+    assert result["content"] =~ ~r/^.{1,20}\n\[Result cut at 20 of \d+ bytes/s
+
+    assert [tool] = Enum.filter(rows(conversation), &(&1.kind == :tool_call))
+    assert tool.result_preview =~ "Result cut at 20"
+  end
+
+  test "a history that cannot be written ends the turn with an error that says so", ctx do
+    blocker =
+      Path.join(System.tmp_dir!(), "assistant_blocker_#{System.unique_integer([:positive])}")
+
+    File.write!(blocker, "a file where the assistant folder should be")
+    on_exit(fn -> File.rm(blocker) end)
+
+    put_env(
+      :storage_paths,
+      Keyword.put(Application.get_env(:alternera_proxy, :storage_paths), :assistant_dir, blocker)
+    )
+
+    {_conversation, server, _fake} = open(ctx, "anthropic_api", [{:text, "Hello."}])
+
+    :ok = ConversationServer.send_message(server, "hi", ctx.admin)
+    row = await_turn()
+    assert row.kind == :error
+    assert row.text =~ "history could not be written"
+  end
+
+  test "a model picked for the conversation is the one the request names", ctx do
+    SystemSettings.put_test_override(:assistant, %{
+      backends: %{"anthropic_api" => %{"enabled" => true, "models" => ["claude-sonnet-5-5"]}},
+      anthropic_api_key_set?: true
+    })
+
+    {_conversation, server, fake} = open(ctx, "anthropic_api", [{:text, "Hi."}])
+    :ok = ConversationServer.set_model(server, ctx.admin, "claude-sonnet-5-5")
+    :ok = ConversationServer.send_message(server, "hi", ctx.admin)
+    await_turn()
+
+    assert [%{"model" => "claude-sonnet-5-5"}] = FakeModelApi.requests(fake)
+  end
+
+  test "a provider error ends the turn with its message", ctx do
+    {_conversation, server, _fake} =
+      open(ctx, "anthropic_api", [
+        {:http, 401,
+         ~s({"type":"error","error":{"type":"authentication_error","message":"invalid x-api-key"}})}
+      ])
+
+    :ok = ConversationServer.send_message(server, "hi", ctx.admin)
+    row = await_turn()
+    assert row.kind == :error
+    assert row.text =~ "invalid x-api-key"
+  end
+
+  test "a backend switched off since the conversation started refuses the turn", ctx do
+    {_conversation, server, _fake} = open(ctx, "anthropic_api", [])
+
+    SystemSettings.put_test_override(:assistant, %{
+      backends: %{"anthropic_api" => %{"enabled" => false}}
+    })
+
+    assert {:error, _reason} = ConversationServer.send_message(server, "hi", ctx.admin)
+    row = await_turn()
+    assert row.text =~ "Anthropic API"
+  end
+end

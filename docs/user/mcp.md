@@ -25,7 +25,7 @@ For Claude Code, one command registers the server for every project:
 claude mcp add --transport http \
   --header 'Authorization: Bearer apikey_...' \
   -s user \
-  reactive_proxy http://localhost:4000/mcp
+  alternera_proxy http://localhost:4000/mcp
 ```
 
 Claude Code also expands `${MCP_API_KEY}` in that header, but it does so
@@ -41,7 +41,7 @@ the header:
 ```json
 {
   "mcpServers": {
-    "reactive_proxy": {
+    "alternera_proxy": {
       "type": "http",
       "url": "http://localhost:4000/mcp",
       "headers": {"Authorization": "Bearer apikey_..."}

@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.Repo.Migrations.ExchangeMetadata do
+defmodule AlterneraProxy.Repo.Migrations.ExchangeMetadata do
   @moduledoc """
   Adds `http_exchanges.metadata`.
 

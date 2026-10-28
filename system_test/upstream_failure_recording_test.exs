@@ -1,11 +1,11 @@
 # Bootstrap system test environment
 Code.require_file("system_test/support/system_test_bootstrap.ex")
-ReactiveProxy.SystemTest.Bootstrap.start()
+AlterneraProxy.SystemTest.Bootstrap.start()
 
 # Start ExUnit before loading test modules
 ExUnit.start(autorun: false)
 
-defmodule ReactiveProxy.SystemTest.UpstreamFailureRecordingTest do
+defmodule AlterneraProxy.SystemTest.UpstreamFailureRecordingTest do
   @moduledoc """
   System tests for recording exchanges on connection-level upstream failures.
 
@@ -26,10 +26,10 @@ defmodule ReactiveProxy.SystemTest.UpstreamFailureRecordingTest do
 
   @moduletag :system_test
 
-  alias ReactiveProxy.Proxy.Authenticator
-  alias ReactiveProxy.Proxy.HttpExchange
-  alias ReactiveProxy.SystemTest.SystemTestHelper
-  alias ReactiveProxy.SystemTest.TrafficBound
+  alias AlterneraProxy.Proxy.Authenticator
+  alias AlterneraProxy.Proxy.HttpExchange
+  alias AlterneraProxy.SystemTest.SystemTestHelper
+  alias AlterneraProxy.SystemTest.TrafficBound
 
   @proxy_port String.to_integer(System.get_env("PROXY_PORT", "8888"))
 

@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.Repo.Migrations.TableLayoutFit do
+defmodule AlterneraProxy.Repo.Migrations.TableLayoutFit do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.SSL.CertificateManagerTest do
+defmodule AlterneraProxy.SSL.CertificateManagerTest do
   @moduledoc """
   Unit tests for the SSL Certificate Manager.
 
@@ -15,17 +15,17 @@ defmodule ReactiveProxy.SSL.CertificateManagerTest do
   # `CertificateManager.start_test_instance/1` — so nothing here touches the
   # global singleton, the global `:ssl_cert_path_cache` table, or the
   # `:storage_paths` application env, and the file can run async.
-  use ReactiveProxy.DataCase, async: true
+  use AlterneraProxy.DataCase, async: true
   # The active-CA lookup is a DB read performed inside SettingsCache itself, so
   # this module's isolated cache needs a sandbox connection.
   @moduletag :settings_cache_db
-  import ReactiveProxy.TestHelpers
-  alias ReactiveProxy.Settings
-  alias ReactiveProxy.SettingsCache
-  alias ReactiveProxy.SSL.CertificateManager
-  alias ReactiveProxy.SSL.TenantCaProvisioner
-  alias ReactiveProxy.SSL.TenantCertificate
-  alias ReactiveProxy.SystemActor
+  import AlterneraProxy.TestHelpers
+  alias AlterneraProxy.Settings
+  alias AlterneraProxy.SettingsCache
+  alias AlterneraProxy.SSL.CertificateManager
+  alias AlterneraProxy.SSL.TenantCaProvisioner
+  alias AlterneraProxy.SSL.TenantCertificate
+  alias AlterneraProxy.SystemActor
 
   @test_ca_root "test/tmp/ssl"
 

@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.Mcp.ClientCertificateToolsTest do
+defmodule AlterneraProxy.Mcp.ClientCertificateToolsTest do
   @moduledoc """
   T017 — MCP contract test for the five upstream client certificate tools
   (specs/028-upstream-mtls-client/contracts/client_certificates_api.md):
@@ -11,21 +11,21 @@ defmodule ReactiveProxy.Mcp.ClientCertificateToolsTest do
       → updated metadata
 
   MCP tools are plain Ash generic actions authorized by
-  `ReactiveProxy.Checks.ApiKeyRole` (actor-metadata role check), so a
+  `AlterneraProxy.Checks.ApiKeyRole` (actor-metadata role check), so a
   lightweight plain-map actor is sufficient — same approach as
-  `ReactiveProxy.Mcp.ReverseProxyToolsTest`. Reads allow
+  `AlterneraProxy.Mcp.ReverseProxyToolsTest`. Reads allow
   tenant_admin/test_admin/log_viewer; writes are tenant_admin only
   (mirrors the upstream-CA tool policies).
 
   Written TDD-first: fails until T019 adds the actions to
-  `ReactiveProxy.Mcp.CertificateTools`.
+  `AlterneraProxy.Mcp.CertificateTools`.
   """
-  use ReactiveProxy.DataCase, async: true
+  use AlterneraProxy.DataCase, async: true
 
-  alias ReactiveProxy.Mcp.CertificateTools
-  alias ReactiveProxy.SSL.UpstreamClientCertificate
-  alias ReactiveProxy.Test.MtlsFixtures
-  alias ReactiveProxy.TestHelpers
+  alias AlterneraProxy.Mcp.CertificateTools
+  alias AlterneraProxy.SSL.UpstreamClientCertificate
+  alias AlterneraProxy.Test.MtlsFixtures
+  alias AlterneraProxy.TestHelpers
 
   @metadata_fields [
     :id,

@@ -1,11 +1,11 @@
 # Bootstrap system test environment
 Code.require_file("system_test/support/system_test_bootstrap.ex")
-ReactiveProxy.SystemTest.Bootstrap.start()
+AlterneraProxy.SystemTest.Bootstrap.start()
 Code.require_file("system_test/support/pipeline_matrix.ex")
 
 ExUnit.start(autorun: false)
 
-defmodule ReactiveProxy.SystemTest.PipelineMatrixSmokeTest do
+defmodule AlterneraProxy.SystemTest.PipelineMatrixSmokeTest do
   @moduledoc """
   The spec-047 matrix itself, end to end: in every door × evaluation mode ×
   client protocol row, a pipeline sets a request header and a response
@@ -18,15 +18,15 @@ defmodule ReactiveProxy.SystemTest.PipelineMatrixSmokeTest do
   Run with: ./system_test/run_system_test.sh system_test/pipeline_matrix_smoke_test.exs
   """
 
-  alias ReactiveProxy.SystemTest.PipelineMatrix
+  alias AlterneraProxy.SystemTest.PipelineMatrix
 
   use ExUnit.Case,
     async: false,
     parameterize: PipelineMatrix.rows(protocols: [:http1, :h2c, :http2, :https1])
 
-  alias ReactiveProxy.Proxy.HttpExchange
-  alias ReactiveProxy.SystemTest.PipelineClient
-  alias ReactiveProxy.SystemTest.PipelineScenarioHelper, as: H
+  alias AlterneraProxy.Proxy.HttpExchange
+  alias AlterneraProxy.SystemTest.PipelineClient
+  alias AlterneraProxy.SystemTest.PipelineScenarioHelper, as: H
 
   require Ash.Query
 

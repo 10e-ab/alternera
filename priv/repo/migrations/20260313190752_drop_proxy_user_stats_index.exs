@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.Repo.Migrations.DropProxyUserStatsIndex do
+defmodule AlterneraProxy.Repo.Migrations.DropProxyUserStatsIndex do
   use Ecto.Migration
 
   @disable_ddl_transaction true

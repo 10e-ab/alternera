@@ -1,12 +1,12 @@
-defmodule ReactiveProxyWeb.ObservatoryUrlParamsTest do
+defmodule AlterneraProxyWeb.ObservatoryUrlParamsTest do
   @moduledoc """
   Tests that URL parameters for the Observatory page are preserved and
   restored correctly, and that date validation works for custom ranges.
   """
 
-  use ReactiveProxyWeb.ConnCase, async: true
+  use AlterneraProxyWeb.ConnCase, async: true
   import Phoenix.LiveViewTest
-  import ReactiveProxy.TestHelpers
+  import AlterneraProxy.TestHelpers
 
   setup do
     tenant = create_tenant()

@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.Integration.SecureIngressCertAuthTest do
+defmodule AlterneraProxy.Integration.SecureIngressCertAuthTest do
   @moduledoc """
   T010 — cert-authenticated connections on the shared forward-proxy port, per
   `specs/029-secure-forward-proxy/contracts/listener_behavior.md` §2 rows 5–6,
@@ -19,17 +19,17 @@ defmodule ReactiveProxy.Integration.SecureIngressCertAuthTest do
   refused dial can never be satisfied by a dead or cert-less listener.
   """
 
-  use ReactiveProxy.DataCase, async: false
+  use AlterneraProxy.DataCase, async: false
 
   import ExUnit.CaptureLog
-  import ReactiveProxy.SecureIngressTestHelpers
-  import ReactiveProxy.TestHelpers
+  import AlterneraProxy.SecureIngressTestHelpers
+  import AlterneraProxy.TestHelpers
 
-  alias ReactiveProxy.Proxy.AuthRateLimiter
-  alias ReactiveProxy.Proxy.SecureIngress
-  alias ReactiveProxy.SSL.ProxyClientCertificate
-  alias ReactiveProxy.SSL.X509
-  alias ReactiveProxy.Test.MtlsFixtures
+  alias AlterneraProxy.Proxy.AuthRateLimiter
+  alias AlterneraProxy.Proxy.SecureIngress
+  alias AlterneraProxy.SSL.ProxyClientCertificate
+  alias AlterneraProxy.SSL.X509
+  alias AlterneraProxy.Test.MtlsFixtures
 
   @moduletag :integration
   @moduletag :secure_ingress
@@ -457,7 +457,7 @@ defmodule ReactiveProxy.Integration.SecureIngressCertAuthTest do
 
   # ── registration / store helpers ──────────────────────────────────────────
   # register_cert!/refresh_cert_store!/deactivate_registration! come from
-  # ReactiveProxy.SecureIngressTestHelpers (shared with the sibling suites).
+  # AlterneraProxy.SecureIngressTestHelpers (shared with the sibling suites).
 
   defp deactivate_proxy_user!(proxy_user, tenant) do
     proxy_user
@@ -516,5 +516,5 @@ defmodule ReactiveProxy.Integration.SecureIngressCertAuthTest do
 
   # Raw HTTP-over-TLS client helpers (absolute_get/request!/try_request/…)
   # and the hit-counting plain upstream come from
-  # ReactiveProxy.SecureIngressTestHelpers.
+  # AlterneraProxy.SecureIngressTestHelpers.
 end

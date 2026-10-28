@@ -2,20 +2,20 @@
    https://tailwindcss.com/docs/configuration */
 
 @import "tailwindcss" source(none);
-/* Component rules colocated in <style :type={ReactiveProxyWeb.ColocatedCSS}>
+/* Component rules colocated in <style :type={AlterneraProxyWeb.ColocatedCSS}>
    blocks. Generated into _build by the LiveView compiler; see
-   ReactiveProxyWeb.ColocatedCSS. */
-@import "phoenix-colocated/reactive_proxy/colocated.css";
+   AlterneraProxyWeb.ColocatedCSS. */
+@import "phoenix-colocated/alternera_proxy/colocated.css";
 @source "../../deps/ash_authentication_phoenix";
 @source "../css";
 @source "../js";
-@source "../../lib/reactive_proxy_web";
+@source "../../lib/alternera_proxy_web";
 /* Required for Tailwind to pick up changes in colocated CSS files. The env
    segment is a glob: pinning it to dev made a prod build in a tree that also
    holds a dev build (the CI image builds both) scan dev's output instead of
    its own. The generated files are identical across envs, so matching them
    all is safe. */
-@source "../../_build/*/phoenix-colocated/reactive_proxy/*/";
+@source "../../_build/*/phoenix-colocated/alternera_proxy/*/";
 
 /* A Tailwind plugin that makes "hero-#{ICON}" classes available.
    The heroicons installation itself is managed by your mix.exs */
@@ -122,19 +122,19 @@
  * child empty state cost a full page one row and was eventually removed by the
  * limit. Shown while the container holds no element, which is the same test
  * `:only-child` made from the inside. */
-.rp-stream-empty {
+.ap-stream-empty {
   display: none;
 }
 
-[phx-update="stream"]:not(:has(> *)) + .rp-stream-empty {
+[phx-update="stream"]:not(:has(> *)) + .ap-stream-empty {
   display: block;
 }
 
 /* Expandable-table row state. Deliberately NOT colocated into
  * reactive_expandable_table.ex: .row-expanded is a contract between that
  * template and ServerRowExpander in assets/js/app.js, which toggles it from a
- * dozen places, and .rp-row's own rules interlock with it
- * (`.rp-row:not(.row-expanded):hover`). app.css is the neutral ground both
+ * dozen places, and .ap-row's own rules interlock with it
+ * (`.ap-row:not(.row-expanded):hover`). app.css is the neutral ground both
  * sides can find; colocating would hide half the contract from the file that
  * drives it. The chevron rules further down stay for the same reason. */
 @layer components {
@@ -147,16 +147,16 @@
    * utilities do, including the `@media (hover: hover)` guard on the hover
    * colours and this project's [data-theme=dark] variant.
    *
-   * Not colocated into a component file, unlike .rp-badge and .rp-tbadge:
+   * Not colocated into a component file, unlike .ap-badge and .ap-tbadge:
    * four modules emit this class and none of them owns it, so parking it in
    * one would silently break the other three if that component were removed. */
-  .rp-menu-item {
+  .ap-menu-item {
     @apply w-full text-left px-4 py-2 text-sm text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 flex items-center;
   }
 
-  /* A destructive item (Delete): red text on the same row. After .rp-menu-item
+  /* A destructive item (Delete): red text on the same row. After .ap-menu-item
    * so its colour wins, both being in this layer. */
-  .rp-menu-item-danger {
+  .ap-menu-item-danger {
     @apply text-red-600 dark:text-red-400;
   }
 
@@ -167,13 +167,13 @@
    * it wins and the hook sets top/left. The copies this replaced also said
    * `ring-opacity-5`, which Tailwind 4 no longer has; it did nothing there,
    * so the ring was always solid black and still is. */
-  .rp-menu-panel {
+  .ap-menu-panel {
     @apply absolute right-0 mt-2 z-50 rounded-md shadow-lg bg-white dark:bg-gray-800 ring-1 ring-black divide-y divide-gray-100 dark:divide-gray-700;
   }
 
   /* The panel a server-toggled popover opens under its button
    * (<.popover_panel>, the Observatory's Run selectors). */
-  .rp-popover {
+  .ap-popover {
     @apply absolute right-0 top-full mt-1 z-50 bg-white dark:bg-[#18181B] border border-gray-200 dark:border-gray-700 rounded-lg shadow-lg;
   }
 
@@ -185,235 +185,235 @@
    * is how a passed `w-48` used to lose to a component's `w-full`.
    *
    * The classes carry no width and no margin: those belong to the layout the
-   * control sits in. `rp-input` is the form size and keeps the inherited font
-   * size; `rp-input-sm` and `rp-input-xs` are the compact sizes of editor rows
-   * and filter bars. `rp-input-error` goes beside any of them. */
-  .rp-input,
-  .rp-input-sm,
-  .rp-input-xs {
+   * control sits in. `ap-input` is the form size and keeps the inherited font
+   * size; `ap-input-sm` and `ap-input-xs` are the compact sizes of editor rows
+   * and filter bars. `ap-input-error` goes beside any of them. */
+  .ap-input,
+  .ap-input-sm,
+  .ap-input-xs {
     @apply border border-gray-300 bg-white text-gray-900 placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500 disabled:opacity-60 disabled:cursor-not-allowed dark:bg-gray-700 dark:border-gray-600 dark:text-white dark:placeholder-gray-400;
   }
 
-  .rp-input {
+  .ap-input {
     @apply px-3 py-2 rounded-md;
   }
 
-  .rp-input-sm {
+  .ap-input-sm {
     @apply px-2 py-1 text-sm rounded;
   }
 
-  .rp-input-xs {
+  .ap-input-xs {
     @apply px-2 py-1 text-xs rounded;
   }
 
-  .rp-input-error {
+  .ap-input-error {
     @apply border-red-500 focus:ring-red-500 focus:border-red-500 dark:border-red-500;
   }
 
-  /* Buttons: `rp-btn` plus one variant, at the form size or `rp-btn-sm` /
-   * `rp-btn-xs`. About 340 buttons wrote out their own copy, in 27 padding
+  /* Buttons: `ap-btn` plus one variant, at the form size or `ap-btn-sm` /
+   * `ap-btn-xs`. About 340 buttons wrote out their own copy, in 27 padding
    * and font combinations and two primary colours. The base carries a
    * transparent border so every variant has the same height; a link styled
-   * as a button takes the same classes. As with `rp-input`, the layout
+   * as a button takes the same classes. As with `ap-input`, the layout
    * (margins, width, `whitespace-nowrap`) stays a utility on the element and
    * always wins. Text links, menu rows and toggle groups whose look follows
    * their state are not buttons in this sense and keep their own classes. */
-  .rp-btn {
+  .ap-btn {
     @apply inline-flex items-center justify-center whitespace-nowrap rounded-md border border-transparent px-4 py-2 text-sm font-medium transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-blue-500 disabled:opacity-50 disabled:cursor-not-allowed dark:focus-visible:ring-offset-gray-900;
   }
 
-  .rp-btn-sm {
+  .ap-btn-sm {
     @apply px-3 py-1.5 text-xs;
   }
 
-  .rp-btn-xs {
+  .ap-btn-xs {
     @apply px-2 py-0.5 text-xs;
   }
 
-  .rp-btn-primary {
+  .ap-btn-primary {
     @apply bg-blue-600 text-white shadow-sm hover:bg-blue-700;
   }
 
-  .rp-btn-secondary {
+  .ap-btn-secondary {
     @apply border-gray-300 bg-white text-gray-700 hover:bg-gray-50 dark:border-gray-600 dark:bg-gray-800 dark:text-gray-300 dark:hover:bg-gray-700;
   }
 
-  .rp-btn-danger {
+  .ap-btn-danger {
     @apply bg-red-600 text-white shadow-sm hover:bg-red-700 focus-visible:ring-red-500;
   }
 
-  .rp-btn-success {
+  .ap-btn-success {
     @apply bg-green-600 text-white shadow-sm hover:bg-green-700 focus-visible:ring-green-500;
   }
 
-  .rp-btn-warning {
+  .ap-btn-warning {
     @apply bg-amber-600 text-white shadow-sm hover:bg-amber-700 focus-visible:ring-amber-500;
   }
 
-  .rp-btn-outline {
+  .ap-btn-outline {
     @apply border-blue-300 bg-white text-blue-700 hover:bg-blue-50 dark:border-blue-700 dark:bg-gray-800 dark:text-blue-300 dark:hover:bg-blue-900/30;
   }
 
   /* A destructive action that is not the main one in its row (Discard and
    * close beside Save, Clear store, a trash icon among version buttons):
    * red outline, not a red fill. */
-  .rp-btn-danger-outline {
+  .ap-btn-danger-outline {
     @apply border-red-300 bg-white text-red-700 hover:bg-red-50 focus-visible:ring-red-500 dark:border-red-700 dark:bg-gray-800 dark:text-red-300 dark:hover:bg-red-900/30;
   }
 
   /* A segmented control: one framed row of options, one of them selected
-   * (Any host / Specific hosts, Tree / Table). `rp-segmented` is the frame,
-   * `rp-segment` each option. The selected option carries
+   * (Any host / Specific hosts, Tree / Table). `ap-segmented` is the frame,
+   * `ap-segment` each option. The selected option carries
    * aria-pressed="true" (a toggle button) or aria-checked="true" (a radio),
    * so the class list stays static, a `JS.set_attribute` can flip it, and
    * the state reaches a screen reader; it is a solid fill with white text,
    * a lightness contrast that does not depend on telling hues apart.
    * Padding is the default compact size; a utility beside it wins. */
-  .rp-segmented {
+  .ap-segmented {
     @apply inline-flex overflow-hidden rounded-md border border-gray-300 text-xs dark:border-gray-600;
   }
 
-  .rp-segment {
+  .ap-segment {
     @apply bg-white px-2 py-1 font-medium text-gray-700 transition-colors hover:bg-gray-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-500 dark:bg-gray-800 dark:text-gray-200 dark:hover:bg-gray-700;
   }
 
-  .rp-segment + .rp-segment {
+  .ap-segment + .ap-segment {
     @apply border-l border-gray-300 dark:border-gray-600;
   }
 
-  .rp-segment[aria-pressed="true"],
-  .rp-segment[aria-checked="true"] {
+  .ap-segment[aria-pressed="true"],
+  .ap-segment[aria-checked="true"] {
     @apply bg-blue-600 text-white hover:bg-blue-600 dark:bg-blue-600 dark:text-white dark:hover:bg-blue-600;
   }
 
-  .rp-segment:disabled {
+  .ap-segment:disabled {
     @apply cursor-not-allowed bg-gray-50 text-gray-400 hover:bg-gray-50 dark:bg-gray-800/60 dark:text-gray-500 dark:hover:bg-gray-800/60;
   }
 
   /* The Pause/Resume, Refresh and Clear buttons of a filter panel's action
-   * row (`ReactiveProxyWeb.Components.FilterActions`): `rp-btn` at a fixed
+   * row (`AlterneraProxyWeb.Components.FilterActions`): `ap-btn` at a fixed
    * minimum width so Pause and Resume take the same room, solid gray
-   * (`rp-btn-neutral`) for Pause and Clear, amber-700 while paused (5:1 with
-   * white text, where `rp-btn-warning`'s amber-600 is 3.2:1). A disabled one
-   * turns gray rather than fading, the rule after `rp-btn`'s opacity. */
-  .rp-btn-neutral {
+   * (`ap-btn-neutral`) for Pause and Clear, amber-700 while paused (5:1 with
+   * white text, where `ap-btn-warning`'s amber-600 is 3.2:1). A disabled one
+   * turns gray rather than fading, the rule after `ap-btn`'s opacity. */
+  .ap-btn-neutral {
     @apply bg-gray-600 text-white shadow-sm hover:bg-gray-700 focus-visible:ring-gray-500;
   }
 
-  .rp-btn-paused {
+  .ap-btn-paused {
     @apply bg-amber-700 text-white shadow-sm hover:bg-amber-800 focus-visible:ring-amber-500;
   }
 
-  .rp-filter-btn {
+  .ap-filter-btn {
     @apply min-w-[90px] px-3 phx-click-loading:opacity-75;
   }
 
-  .rp-filter-btn:disabled {
+  .ap-filter-btn:disabled {
     @apply bg-gray-300 text-gray-500 opacity-100 shadow-none dark:bg-gray-700 dark:text-gray-300;
   }
 
   /* Disclosure chevrons and collapsible panel toggles
-   * (`ReactiveProxyWeb.Components.Disclosure`). The chevron points right and
+   * (`AlterneraProxyWeb.Components.Disclosure`). The chevron points right and
    * turns down while it carries `data-open`, so a toggle changes one short
    * attribute and the class list stays static (a stream row writes the span
-   * out as a literal). `rp-collapse-toggle` is the panel header button;
+   * out as a literal). `ap-collapse-toggle` is the panel header button;
    * `-rail` is its open state at the top of a filter sidebar, a bare
    * chevron. */
-  .rp-chevron {
+  .ap-chevron {
     @apply shrink-0 transition-transform duration-150;
   }
 
-  .rp-chevron[data-open] {
+  .ap-chevron[data-open] {
     @apply rotate-90;
   }
 
-  /* Underline tabs: `rp-tab` is the look of a tab (a bottom border that
-   * turns blue on the active one), `rp-tab-active` the active one,
-   * `rp-tab-sm` the compact text of a sub-tab bar inside a panel. Padding is
+  /* Underline tabs: `ap-tab` is the look of a tab (a bottom border that
+   * turns blue on the active one), `ap-tab-active` the active one,
+   * `ap-tab-sm` the compact text of a sub-tab bar inside a panel. Padding is
    * the bar's layout and stays beside them. `<.reactive_tabs>` renders them;
    * a tab bar that sits in a row with other controls (the monitor's
    * Inbound/Outbound, Search's Simple/Advanced) uses them by hand. The
    * active rule repeats under :hover, which would otherwise win over it. */
-  .rp-tab {
+  .ap-tab {
     @apply whitespace-nowrap border-b-2 border-transparent text-sm font-medium text-gray-500 transition-colors hover:border-gray-300 hover:text-gray-700 dark:text-gray-300 dark:hover:border-gray-600 dark:hover:text-gray-300;
   }
 
-  .rp-tab-sm {
+  .ap-tab-sm {
     @apply text-xs;
   }
 
-  .rp-tab-active,
-  .rp-tab-active:hover {
+  .ap-tab-active,
+  .ap-tab-active:hover {
     @apply border-blue-500 text-blue-600 dark:border-blue-500 dark:text-blue-400;
   }
 
-  /* An on/off switch: `rp-switch` is the track, `rp-switch-knob` the knob,
+  /* An on/off switch: `ap-switch` is the track, `ap-switch-knob` the knob,
    * its sibling, laid over the track's left end by a `relative` parent. On
    * is a checked checkbox before them (`<.enabled_switch>`, a form field)
    * or a parent with aria-checked="true" (`<.switch_button>`, an immediate
    * action). */
-  .rp-switch {
+  .ap-switch {
     @apply inline-flex h-4 w-7 shrink-0 rounded-full bg-gray-300 transition-colors dark:bg-gray-600;
   }
 
-  .rp-switch-knob {
+  .ap-switch-knob {
     @apply pointer-events-none absolute left-0.5 top-1/2 h-3 w-3 -translate-y-1/2 rounded-full bg-white shadow transition-transform;
   }
 
-  :checked ~ .rp-switch,
-  [aria-checked="true"] > .rp-switch {
+  :checked ~ .ap-switch,
+  [aria-checked="true"] > .ap-switch {
     @apply bg-blue-600 dark:bg-blue-600;
   }
 
-  :checked ~ .rp-switch-knob,
-  [aria-checked="true"] > .rp-switch-knob {
+  :checked ~ .ap-switch-knob,
+  [aria-checked="true"] > .ap-switch-knob {
     @apply translate-x-3;
   }
 
-  :focus-visible ~ .rp-switch,
-  [role="switch"]:focus-visible > .rp-switch {
+  :focus-visible ~ .ap-switch,
+  [role="switch"]:focus-visible > .ap-switch {
     @apply ring-2 ring-blue-500 ring-offset-1;
   }
 
-  .rp-collapse-toggle {
+  .ap-collapse-toggle {
     @apply -m-1 flex items-center gap-1.5 rounded p-1 text-left transition-colors hover:bg-gray-50 dark:hover:bg-gray-700;
   }
 
-  .rp-collapse-toggle-rail {
+  .ap-collapse-toggle-rail {
     @apply m-0 px-2 py-3 text-gray-500 hover:bg-transparent hover:text-gray-900 dark:text-gray-300 dark:hover:bg-transparent dark:hover:text-gray-300;
   }
 
-  /* Badges and pills: `rp-pill` is the shape (small text in a tight box,
-   * rounded; add `rp-pill-round` for a fully round one), `rp-pill-<colour>`
+  /* Badges and pills: `ap-pill` is the shape (small text in a tight box,
+   * rounded; add `ap-pill-round` for a fully round one), `ap-pill-<colour>`
    * the colour, light and dark. The colour classes stand alone, so a helper
-   * that picks a colour for a status returns just `rp-pill-green`. About 300
+   * that picks a colour for a status returns just `ap-pill-green`. About 300
    * pills and helpers wrote out their own recipe, in four dark-mode styles;
    * the dark one now is a translucent tint with a light text, which keeps a
-   * pill quiet on a gray-800 card. The monitor table's filled `.rp-tbadge`
+   * pill quiet on a gray-800 card. The monitor table's filled `.ap-tbadge`
    * is a different, deliberately loud look and stays its own. */
-  .rp-pill {
+  .ap-pill {
     @apply inline-flex items-center whitespace-nowrap rounded px-2 py-0.5 text-xs font-medium;
   }
 
-  .rp-pill-round {
+  .ap-pill-round {
     @apply rounded-full;
   }
 
-  .rp-pill-gray { @apply bg-gray-100 text-gray-800 dark:bg-gray-700/50 dark:text-gray-300; }
-  .rp-pill-blue { @apply bg-blue-100 text-blue-800 dark:bg-blue-900/30 dark:text-blue-400; }
-  .rp-pill-sky { @apply bg-sky-100 text-sky-800 dark:bg-sky-900/30 dark:text-sky-400; }
-  .rp-pill-indigo { @apply bg-indigo-100 text-indigo-800 dark:bg-indigo-900/30 dark:text-indigo-400; }
-  .rp-pill-purple { @apply bg-purple-100 text-purple-800 dark:bg-purple-900/30 dark:text-purple-400; }
-  .rp-pill-fuchsia { @apply bg-fuchsia-100 text-fuchsia-800 dark:bg-fuchsia-900/30 dark:text-fuchsia-400; }
-  .rp-pill-pink { @apply bg-pink-100 text-pink-800 dark:bg-pink-900/30 dark:text-pink-400; }
-  .rp-pill-red { @apply bg-red-100 text-red-800 dark:bg-red-900/30 dark:text-red-400; }
-  .rp-pill-orange { @apply bg-orange-100 text-orange-800 dark:bg-orange-900/30 dark:text-orange-400; }
-  .rp-pill-amber { @apply bg-amber-100 text-amber-800 dark:bg-amber-900/30 dark:text-amber-400; }
-  .rp-pill-yellow { @apply bg-yellow-100 text-yellow-800 dark:bg-yellow-900/30 dark:text-yellow-400; }
-  .rp-pill-green { @apply bg-green-100 text-green-800 dark:bg-green-900/30 dark:text-green-400; }
-  .rp-pill-emerald { @apply bg-emerald-100 text-emerald-800 dark:bg-emerald-900/30 dark:text-emerald-400; }
-  .rp-pill-cyan { @apply bg-cyan-100 text-cyan-800 dark:bg-cyan-900/30 dark:text-cyan-400; }
-  .rp-pill-teal { @apply bg-teal-100 text-teal-800 dark:bg-teal-900/30 dark:text-teal-400; }
+  .ap-pill-gray { @apply bg-gray-100 text-gray-800 dark:bg-gray-700/50 dark:text-gray-300; }
+  .ap-pill-blue { @apply bg-blue-100 text-blue-800 dark:bg-blue-900/30 dark:text-blue-400; }
+  .ap-pill-sky { @apply bg-sky-100 text-sky-800 dark:bg-sky-900/30 dark:text-sky-400; }
+  .ap-pill-indigo { @apply bg-indigo-100 text-indigo-800 dark:bg-indigo-900/30 dark:text-indigo-400; }
+  .ap-pill-purple { @apply bg-purple-100 text-purple-800 dark:bg-purple-900/30 dark:text-purple-400; }
+  .ap-pill-fuchsia { @apply bg-fuchsia-100 text-fuchsia-800 dark:bg-fuchsia-900/30 dark:text-fuchsia-400; }
+  .ap-pill-pink { @apply bg-pink-100 text-pink-800 dark:bg-pink-900/30 dark:text-pink-400; }
+  .ap-pill-red { @apply bg-red-100 text-red-800 dark:bg-red-900/30 dark:text-red-400; }
+  .ap-pill-orange { @apply bg-orange-100 text-orange-800 dark:bg-orange-900/30 dark:text-orange-400; }
+  .ap-pill-amber { @apply bg-amber-100 text-amber-800 dark:bg-amber-900/30 dark:text-amber-400; }
+  .ap-pill-yellow { @apply bg-yellow-100 text-yellow-800 dark:bg-yellow-900/30 dark:text-yellow-400; }
+  .ap-pill-green { @apply bg-green-100 text-green-800 dark:bg-green-900/30 dark:text-green-400; }
+  .ap-pill-emerald { @apply bg-emerald-100 text-emerald-800 dark:bg-emerald-900/30 dark:text-emerald-400; }
+  .ap-pill-cyan { @apply bg-cyan-100 text-cyan-800 dark:bg-cyan-900/30 dark:text-cyan-400; }
+  .ap-pill-teal { @apply bg-teal-100 text-teal-800 dark:bg-teal-900/30 dark:text-teal-400; }
 
   /* A card: the white (dark: gray-800) box with a border, a light shadow and
    * rounded corners that holds a section, a table or a panel. About a hundred
@@ -421,251 +421,251 @@
    * or `shadow-sm`); this is the one look they share now. Padding, margins
    * and overflow stay utilities beside it, since they differ per card. A
    * status box is a `<.callout>`, not a tinted card. */
-  .rp-card {
+  .ap-card {
     @apply rounded-lg border border-gray-300 bg-white shadow-sm dark:border-gray-700 dark:bg-gray-800;
   }
 
   /* The pipeline flow view (PipelinesLive.Flow, hook FlowCanvas). Nested
-   * flexbox lays the steps out; `data-orientation="vertical"` on `.rp-flow`
+   * flexbox lays the steps out; `data-orientation="vertical"` on `.ap-flow`
    * turns every sequence into a column and every container's lanes into a
    * row, so the orientation is one attribute. The hook pans and zooms
-   * `.rp-flow-world` with a transform. */
-  .rp-flow-viewport {
+   * `.ap-flow-world` with a transform. */
+  .ap-flow-viewport {
     @apply relative h-[70vh] min-h-[24rem] cursor-grab overflow-hidden bg-gray-50 outline-none dark:bg-gray-900;
     background-image: radial-gradient(circle, rgb(156 163 175 / 0.35) 1px, transparent 1px);
     background-size: 20px 20px;
     touch-action: none;
   }
-  .rp-flow-viewport[data-dragging] {
+  .ap-flow-viewport[data-dragging] {
     @apply cursor-grabbing select-none;
   }
-  .rp-flow:fullscreen {
+  .ap-flow:fullscreen {
     @apply flex flex-col rounded-none;
   }
-  .rp-flow:fullscreen .rp-flow-body {
+  .ap-flow:fullscreen .ap-flow-body {
     @apply min-h-0 flex-1;
   }
-  .rp-flow:fullscreen .rp-flow-viewport {
+  .ap-flow:fullscreen .ap-flow-viewport {
     @apply h-auto;
   }
   /* The canvas and, beside it, the details of the step picked (below it
    * on a phone). */
-  .rp-flow-body {
+  .ap-flow-body {
     @apply flex flex-col sm:flex-row;
   }
-  .rp-flow-body > .rp-flow-viewport {
+  .ap-flow-body > .ap-flow-viewport {
     @apply min-w-0 flex-1;
   }
-  .rp-flow-details {
+  .ap-flow-details {
     @apply flex max-h-[70vh] flex-none flex-col border-t border-gray-200 bg-white sm:w-[30rem] sm:border-l sm:border-t-0 dark:border-gray-700 dark:bg-gray-800;
   }
   /* Edit inline hides while the step's form is unlocked (Save and Cancel
    * are on it). */
-  .rp-flow-details:has([data-locked="false"]) [data-edit-inline] {
+  .ap-flow-details:has([data-locked="false"]) [data-edit-inline] {
     display: none;
   }
-  .rp-flow:fullscreen .rp-flow-details {
+  .ap-flow:fullscreen .ap-flow-details {
     @apply max-h-none;
   }
-  .rp-flow-details-heading {
+  .ap-flow-details-heading {
     @apply mb-1.5 text-xs font-semibold uppercase tracking-wide text-gray-500 dark:text-gray-400;
   }
   /* A pipeline drawn among its wrappers: a wrapper's frame holds the next
    * pipeline after its Continue step; the pipeline itself is outlined. */
-  .rp-flow-frame {
+  .ap-flow-frame {
     @apply flex flex-none flex-col items-start gap-3 rounded-xl border border-gray-400 bg-white/40 p-3 dark:border-gray-500 dark:bg-gray-800/30;
   }
-  .rp-flow-frame-self {
+  .ap-flow-frame-self {
     @apply border-2 border-blue-500 dark:border-blue-400;
   }
-  .rp-flow-frame-head {
+  .ap-flow-frame-head {
     @apply flex items-center gap-2 whitespace-nowrap;
   }
-  .rp-flow-world {
+  .ap-flow-world {
     @apply absolute left-0 top-0 inline-flex flex-col items-start gap-6 p-8;
     transform-origin: 0 0;
   }
-  .rp-flow-seq {
+  .ap-flow-seq {
     @apply flex flex-row items-center;
   }
-  .rp-flow[data-orientation="vertical"] .rp-flow-seq {
+  .ap-flow[data-orientation="vertical"] .ap-flow-seq {
     @apply flex-col;
   }
-  .rp-flow-arrow {
+  .ap-flow-arrow {
     @apply relative h-px w-6 flex-none bg-gray-400 dark:bg-gray-500;
   }
-  .rp-flow-arrow::after {
+  .ap-flow-arrow::after {
     content: "";
     @apply absolute -right-px -top-[4px] border-y-[4.5px] border-l-[6px] border-y-transparent border-l-gray-400 dark:border-l-gray-500;
   }
-  .rp-flow[data-orientation="vertical"] .rp-flow-arrow {
+  .ap-flow[data-orientation="vertical"] .ap-flow-arrow {
     @apply h-5 w-px;
   }
-  .rp-flow[data-orientation="vertical"] .rp-flow-arrow::after {
+  .ap-flow[data-orientation="vertical"] .ap-flow-arrow::after {
     @apply -bottom-px -left-[4px] right-auto top-auto border-x-[4.5px] border-y-0 border-t-[6px] border-x-transparent border-t-gray-400 dark:border-t-gray-500;
   }
-  .rp-flow-terminal {
+  .ap-flow-terminal {
     @apply flex-none cursor-pointer rounded-full border border-gray-400 bg-white px-3 py-1 text-xs font-medium text-gray-600 hover:border-blue-400 dark:border-gray-500 dark:bg-gray-800 dark:text-gray-300 dark:hover:border-blue-500;
   }
-  .rp-flow-terminal[data-selected] {
+  .ap-flow-terminal[data-selected] {
     @apply ring-2 ring-blue-500 ring-offset-2 ring-offset-gray-50 dark:ring-offset-gray-900;
   }
-  .rp-flow-section {
+  .ap-flow-section {
     @apply relative flex-none rounded-xl border border-dashed border-gray-300 px-3 pb-3 pt-7 dark:border-gray-600;
   }
-  .rp-flow-section-error {
+  .ap-flow-section-error {
     @apply border-orange-300 dark:border-orange-700;
   }
-  .rp-flow-section-label {
+  .ap-flow-section-label {
     @apply absolute left-3 top-1.5 whitespace-nowrap text-xs font-semibold text-gray-600 dark:text-gray-300;
   }
-  .rp-flow-node {
+  .ap-flow-node {
     @apply flex w-44 flex-none cursor-pointer flex-col items-start gap-0.5 rounded-md border border-gray-300 bg-white px-2.5 py-1.5 text-left shadow-sm transition-colors hover:border-blue-400 dark:border-gray-600 dark:bg-gray-800 dark:hover:border-blue-500;
   }
-  .rp-flow-node[data-selected],
-  .rp-flow-container-head[data-selected] {
+  .ap-flow-node[data-selected],
+  .ap-flow-container-head[data-selected] {
     @apply ring-2 ring-blue-500 ring-offset-2 ring-offset-gray-50 dark:ring-offset-gray-900;
   }
-  .rp-flow-node-pivot {
+  .ap-flow-node-pivot {
     @apply border-2 border-blue-500 dark:border-blue-400;
   }
-  .rp-flow-node-inactive {
+  .ap-flow-node-inactive {
     @apply border-dashed opacity-60;
   }
   /* The Preview's overlay: a node that did not run on the exchange while
    * its pipeline did. */
-  .rp-flow-node-idle {
+  .ap-flow-node-idle {
     @apply opacity-40;
   }
-  .rp-flow-node-name {
+  .ap-flow-node-name {
     @apply text-xs font-semibold text-gray-900 dark:text-white;
   }
-  .rp-flow-node-id {
+  .ap-flow-node-id {
     @apply max-w-full truncate font-mono text-[11px] text-gray-500 dark:text-gray-400;
   }
-  .rp-flow-node-summary {
+  .ap-flow-node-summary {
     @apply line-clamp-2 max-w-full text-[11px] leading-snug text-gray-600 dark:text-gray-300;
   }
-  .rp-flow-container {
+  .ap-flow-container {
     @apply flex flex-none flex-col rounded-lg border border-gray-300 bg-white/70 dark:border-gray-600 dark:bg-gray-800/60;
   }
   /* A Call step holding its callee's flow (the Called pipelines switch). */
-  .rp-flow-call {
+  .ap-flow-call {
     @apply border-indigo-300 dark:border-indigo-700;
   }
-  .rp-flow-container.rp-flow-node-pivot {
+  .ap-flow-container.ap-flow-node-pivot {
     @apply border-2 border-blue-500 dark:border-blue-400;
   }
-  .rp-flow-container-head {
+  .ap-flow-container-head {
     @apply flex cursor-pointer items-baseline gap-2 rounded-t-lg border-b border-gray-200 px-2.5 py-1 text-left hover:bg-gray-100 dark:border-gray-700 dark:hover:bg-gray-700/60;
   }
-  .rp-flow-lanes {
+  .ap-flow-lanes {
     @apply flex flex-col gap-2 p-2;
   }
-  .rp-flow[data-orientation="vertical"] .rp-flow-lanes {
+  .ap-flow[data-orientation="vertical"] .ap-flow-lanes {
     @apply flex-row items-start;
   }
-  .rp-flow-lane {
+  .ap-flow-lane {
     @apply flex flex-col items-start gap-1 border-l-2 border-gray-300 pl-2 dark:border-gray-600;
   }
-  .rp-flow[data-orientation="vertical"] .rp-flow-lane {
+  .ap-flow[data-orientation="vertical"] .ap-flow-lane {
     @apply items-center border-l-0 border-t-2 pl-0 pt-1;
   }
-  .rp-flow-lane-label {
+  .ap-flow-lane-label {
     @apply max-w-[14rem] truncate text-[11px] italic text-gray-500 dark:text-gray-400;
   }
-  .rp-flow-empty {
+  .ap-flow-empty {
     @apply px-2 py-1 text-xs italic text-gray-400 dark:text-gray-500;
   }
 
   /* A plain HTML table: the Observatory's results and metrics, the pipeline
-   * stores. `rp-table` styles its own header and body cells from here, so a
+   * stores. `ap-table` styles its own header and body cells from here, so a
    * cell carries only what differs (`text-right`, `font-mono`, a width); the
    * text size is the table's (`text-sm`, or a `text-xs` beside the class).
-   * `rp-table-compact` is the denser one-row-per-case look, `rp-table-plain`
+   * `ap-table-compact` is the denser one-row-per-case look, `ap-table-plain`
    * the borderless stats table inside a card (no header band, a rule under
    * the header, flush outer columns). The selectors go through `>` so a
    * table nested in a cell keeps its own look. The resizable, sortable lists
    * are `<.reactive_simple_table>`, a different component. */
-  .rp-table {
+  .ap-table {
     @apply min-w-full divide-y divide-gray-200 text-sm dark:divide-gray-700;
   }
 
-  .rp-table > thead {
+  .ap-table > thead {
     @apply bg-gray-50 dark:bg-gray-900;
   }
 
-  .rp-table > thead > tr > th {
+  .ap-table > thead > tr > th {
     @apply px-4 py-2 text-left text-xs font-medium uppercase text-gray-500 dark:text-gray-300;
   }
 
-  .rp-table > tbody {
+  .ap-table > tbody {
     @apply divide-y divide-gray-200 dark:divide-gray-700;
   }
 
-  .rp-table > tbody > tr > td {
+  .ap-table > tbody > tr > td {
     @apply px-4 py-2;
   }
 
-  .rp-table-compact > thead > tr > th,
-  .rp-table-compact > tbody > tr > td {
+  .ap-table-compact > thead > tr > th,
+  .ap-table-compact > tbody > tr > td {
     @apply px-3 py-1.5;
   }
 
-  .rp-table-plain {
+  .ap-table-plain {
     @apply w-full divide-y-0;
   }
 
-  .rp-table-plain > thead {
+  .ap-table-plain > thead {
     @apply bg-transparent dark:bg-transparent;
   }
 
-  .rp-table-plain > thead > tr {
+  .ap-table-plain > thead > tr {
     @apply border-b border-gray-200 dark:border-gray-700;
   }
 
-  .rp-table-plain > thead > tr > th,
-  .rp-table-plain > tbody > tr > td {
+  .ap-table-plain > thead > tr > th,
+  .ap-table-plain > tbody > tr > td {
     @apply px-2 py-1 normal-case first:pl-0 last:pr-0;
   }
 
-  .rp-table-plain > tbody {
+  .ap-table-plain > tbody {
     @apply divide-gray-100 dark:divide-gray-800;
   }
 
   /* Key/value lists (`<.reactive_detail_list>`): the label and value colours.
    * In the components layer so a colour utility on one item (an amber
    * warning, a blue overhead row) wins. */
-  .rp-detail-label {
+  .ap-detail-label {
     @apply text-gray-500 dark:text-gray-300;
   }
 
-  .rp-detail-value {
+  .ap-detail-value {
     @apply text-gray-900 dark:text-gray-100;
   }
 
   /* A small square button holding only an icon. A coloured one (a red bin)
    * keeps its colour utilities beside this. */
-  .rp-icon-btn {
+  .ap-icon-btn {
     @apply inline-flex items-center justify-center rounded p-1 text-gray-500 transition-colors hover:bg-gray-100 hover:text-gray-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 disabled:opacity-50 disabled:cursor-not-allowed dark:text-gray-300 dark:hover:bg-gray-700 dark:hover:text-gray-200;
   }
 
   /* The icon-only Pause, Refresh and Clear of a collapsed filter panel
    * header: blue for Refresh, amber while paused; a disabled one turns
    * pale gray rather than fading. */
-  .rp-icon-btn-primary {
+  .ap-icon-btn-primary {
     @apply text-blue-600 hover:bg-blue-100 hover:text-blue-700 dark:text-blue-400 dark:hover:bg-blue-900/30 dark:hover:text-blue-300;
   }
 
-  .rp-icon-btn-paused {
+  .ap-icon-btn-paused {
     @apply text-amber-600 hover:bg-amber-100 hover:text-amber-700 dark:text-amber-400 dark:hover:bg-amber-900/30 dark:hover:text-amber-300;
   }
 
-  .rp-filter-icon-btn {
+  .ap-filter-icon-btn {
     @apply p-1.5;
   }
 
-  .rp-filter-icon-btn:disabled {
+  .ap-filter-icon-btn:disabled {
     @apply bg-transparent text-gray-300 opacity-100 dark:bg-transparent dark:text-gray-600;
   }
 
@@ -685,17 +685,17 @@
    * the window scrolls (assets/js/hooks/layout_table.js writes the sticky
    * rule; these are the opaque backgrounds it needs, the table's own and the
    * header's). */
-  .rp-layout-table {
-    --rp-sticky-row-bg: var(--color-white);
-    --rp-sticky-head-bg: var(--color-gray-100);
+  .ap-layout-table {
+    --ap-sticky-row-bg: var(--color-white);
+    --ap-sticky-head-bg: var(--color-gray-100);
   }
 
-  [data-theme="dark"] .rp-layout-table {
-    --rp-sticky-row-bg: var(--color-gray-800);
-    --rp-sticky-head-bg: var(--color-gray-700);
+  [data-theme="dark"] .ap-layout-table {
+    --ap-sticky-row-bg: var(--color-gray-800);
+    --ap-sticky-head-bg: var(--color-gray-700);
   }
 
-  .rp-row {
+  .ap-row {
     transition-property: all;
     transition-timing-function: var(--default-transition-timing-function);
     transition-duration: 150ms;
@@ -704,29 +704,29 @@
   }
 
   @media (hover: hover) {
-    .rp-row:not(.row-expanded):hover {
+    .ap-row:not(.row-expanded):hover {
       background-color: var(--color-gray-50);
       border-color: var(--color-gray-300);
     }
 
-    [data-theme="dark"] .rp-row:not(.row-expanded):hover {
+    [data-theme="dark"] .ap-row:not(.row-expanded):hover {
       background-color: color-mix(in srgb, oklch(37.3% 0.034 259.733) 50%, transparent);
       border-color: var(--color-gray-600);
     }
 
     @supports (color: color-mix(in lab, red, red)) {
-      [data-theme="dark"] .rp-row:not(.row-expanded):hover {
+      [data-theme="dark"] .ap-row:not(.row-expanded):hover {
         background-color: color-mix(in oklab, var(--color-gray-700) 50%, transparent);
       }
     }
   }
 
-  .rp-row.row-expanded {
+  .ap-row.row-expanded {
     background-color: var(--color-gray-50);
     border-color: var(--color-gray-300);
   }
 
-  [data-theme="dark"] .rp-row.row-expanded {
+  [data-theme="dark"] .ap-row.row-expanded {
     background-color: var(--color-gray-700);
     border-color: var(--color-gray-600);
   }
@@ -1039,7 +1039,7 @@
 
 /* Spin a small icon (section chevrons etc.) while its phx-click round-trip
    is in flight, with the same 200ms anti-flicker delay. */
-@keyframes rp-spin {
+@keyframes ap-spin {
   to {
     transform: rotate(360deg);
   }
@@ -1047,14 +1047,14 @@
 
 .phx-click-loading.delayed-spin,
 .phx-click-loading .delayed-spin {
-  animation: rp-spin 1s linear 200ms infinite;
+  animation: ap-spin 1s linear 200ms infinite;
 }
 
 /* A delayed-spin chevron that currently carries data-open is rotated OPEN,
    so the in-flight click is a collapse — spin it the other way. The
    attribute only flips when the server re-renders, i.e. after the
    round-trip, so it reliably reflects the pre-click state while loading. */
-@keyframes rp-spin-reverse {
+@keyframes ap-spin-reverse {
   to {
     transform: rotate(-360deg);
   }
@@ -1062,7 +1062,7 @@
 
 .phx-click-loading.delayed-spin[data-open],
 .phx-click-loading .delayed-spin[data-open] {
-  animation-name: rp-spin-reverse;
+  animation-name: ap-spin-reverse;
 }
 
 /* Tailwind v4 preflight leaves buttons with the browser default cursor.
@@ -1080,7 +1080,7 @@
 }
 
 
-/* ── User guide (/docs, ReactiveProxyWeb.UserDocs) ─────────────────────
+/* ── User guide (/docs, AlterneraProxyWeb.UserDocs) ─────────────────────
    The Markdown is rendered without Tailwind classes, so the typography
    lives here. The article sits in a card like the monitor's panels, so fills
    and borders use the same gray scale as the cards (DaisyUI's base-200 is
@@ -1252,7 +1252,7 @@
 }
 
 /* The agent's answers in the assistant sidebar, rendered from markdown
-   (ReactiveProxyWeb.Assistant.Markdown): the user guide's prose, tightened
+   (AlterneraProxyWeb.Assistant.Markdown): the user guide's prose, tightened
    for a narrow column. */
 .assistant-markdown { @apply leading-relaxed break-words; }
 .assistant-markdown > :first-child { @apply mt-0; }
@@ -1343,10 +1343,10 @@
    one column whatever the window's width, the side the end asked for
    first. Outside the layers, so it wins over the details grid's
    `lg:grid-cols-2` utility. */
-.rp-flow-exchange .grid.gap-6 {
+.ap-flow-exchange .grid.gap-6 {
   grid-template-columns: minmax(0, 1fr);
 }
-.rp-flow-exchange[data-side="response"] .grid.gap-6 > :last-child {
+.ap-flow-exchange[data-side="response"] .grid.gap-6 > :last-child {
   order: -1;
 }
 
@@ -1389,8 +1389,8 @@ body:has(#assistant-sidebar[data-state="open"]) .modal-assistant-toggle {
 
 /* A move within the modal stack swaps one modal for another (`ModalStack`):
    no fade out and fade in, which would show the page between them. */
-html.rp-modal-stack-quiet [role="dialog"][aria-modal="true"],
-html.rp-modal-stack-quiet [role="dialog"][aria-modal="true"] * {
+html.ap-modal-stack-quiet [role="dialog"][aria-modal="true"],
+html.ap-modal-stack-quiet [role="dialog"][aria-modal="true"] * {
   transition-duration: 0s !important;
   animation-duration: 0s !important;
 }
@@ -1437,21 +1437,21 @@ html[data-modal-stack-frame] { scrollbar-gutter: stable; }
     align-items: flex-start;
   }
   html[data-modal-stack-top] [data-stack-row] [data-stack-panel] {
-    --rp-modal-top: clamp(2rem, var(--rp-modal-stack-top), calc(100dvh - 22rem));
+    --ap-modal-top: clamp(2rem, var(--ap-modal-stack-top), calc(100dvh - 22rem));
   }
   html[data-modal-pin-top] [data-modal-pinned] [data-modal-panel] {
-    --rp-modal-top: clamp(2rem, var(--rp-modal-pin-top), calc(100dvh - 22rem));
+    --ap-modal-top: clamp(2rem, var(--ap-modal-pin-top), calc(100dvh - 22rem));
   }
   html[data-modal-stack-top] [data-stack-row] [data-stack-panel],
   html[data-modal-pin-top] [data-modal-pinned] [data-modal-panel] {
-    margin-top: var(--rp-modal-top);
-    max-height: calc(100dvh - var(--rp-modal-top) - 2rem);
+    margin-top: var(--ap-modal-top);
+    max-height: calc(100dvh - var(--ap-modal-top) - 2rem);
     /* The move from centred to pinned lands on the same top: it must not
        be seen to slide there from `sm:my-8`'s. */
     transition-property: opacity, transform;
   }
   html[data-modal-stack-frame][data-modal-stack-top] [data-stack-row] [data-stack-panel] {
-    height: calc(100dvh - var(--rp-modal-top) - 2rem);
+    height: calc(100dvh - var(--ap-modal-top) - 2rem);
   }
 }
 
@@ -1466,7 +1466,7 @@ html[data-modal-stack-frame] { scrollbar-gutter: stable; }
     height: calc(100dvh - 4rem);
   }
   html[data-modal-pin-top] #workbench[data-split] [data-modal-pinned] [data-modal-panel] {
-    height: calc(100dvh - var(--rp-modal-top) - 2rem);
+    height: calc(100dvh - var(--ap-modal-top) - 2rem);
   }
 }
 

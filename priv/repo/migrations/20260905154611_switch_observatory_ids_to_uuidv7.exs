@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.Repo.Migrations.SwitchObservatoryIdsToUuidv7 do
+defmodule AlterneraProxy.Repo.Migrations.SwitchObservatoryIdsToUuidv7 do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

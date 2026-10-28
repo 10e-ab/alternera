@@ -1,10 +1,10 @@
 Code.require_file("system_test/support/system_test_bootstrap.ex")
 Code.require_file("system_test/support/streaming_raw_upstream_helper.ex")
-ReactiveProxy.SystemTest.Bootstrap.start()
+AlterneraProxy.SystemTest.Bootstrap.start()
 
 ExUnit.start(autorun: false)
 
-defmodule ReactiveProxy.SystemTest.StreamingByteEqualityTest do
+defmodule AlterneraProxy.SystemTest.StreamingByteEqualityTest do
   @moduledoc """
   Acceptance Scenario 9 (spec § 021-implement-a-byte): operator can verify
   byte equality. We use a synthetic upstream that records exact bytes
@@ -17,8 +17,8 @@ defmodule ReactiveProxy.SystemTest.StreamingByteEqualityTest do
   @moduletag :system_test
   @moduletag :streaming
 
-  alias ReactiveProxy.SystemTest.StreamingRawUpstreamHelper, as: BF
-  alias ReactiveProxy.SystemTest.SystemTestHelper
+  alias AlterneraProxy.SystemTest.StreamingRawUpstreamHelper, as: BF
+  alias AlterneraProxy.SystemTest.SystemTestHelper
 
   setup_all do
     {proxy_running, _phoenix_running} = SystemTestHelper.verify_services_running()

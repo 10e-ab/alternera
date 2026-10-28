@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.Repo.Migrations.RemoveTenantStorageCaps do
+defmodule AlterneraProxy.Repo.Migrations.RemoveTenantStorageCaps do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

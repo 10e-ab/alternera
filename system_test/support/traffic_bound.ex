@@ -1,8 +1,8 @@
-defmodule ReactiveProxy.SystemTest.TrafficBound do
+defmodule AlterneraProxy.SystemTest.TrafficBound do
   @moduledoc """
   Time bounds for system-test reads of the partitioned traffic tables.
 
-  `ReactiveProxy.Proxy.Preparations.RequireTimeRange` refuses any read of
+  `AlterneraProxy.Proxy.Preparations.RequireTimeRange` refuses any read of
   those tables that cannot prune partitions, so a verification query filtered
   only on `tenant_id` (or on `session_id`, or on `http_exchange_id`) comes
   back as an error — which every call site here turns into `nil`/`[]`, i.e.
@@ -19,8 +19,8 @@ defmodule ReactiveProxy.SystemTest.TrafficBound do
   assertions that reach back to an earlier phase of the same test.
   """
 
-  alias ReactiveProxy.Partition.UUIDv7
-  alias ReactiveProxy.Proxy.TrafficQuery
+  alias AlterneraProxy.Partition.UUIDv7
+  alias AlterneraProxy.Proxy.TrafficQuery
 
   @default_minutes 60
 

@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.Repo.Migrations.CreateCompilationTablesWithUuids do
+defmodule AlterneraProxy.Repo.Migrations.CreateCompilationTablesWithUuids do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

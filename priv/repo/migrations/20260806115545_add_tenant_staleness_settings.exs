@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.Repo.Migrations.AddTenantStalenessSettings do
+defmodule AlterneraProxy.Repo.Migrations.AddTenantStalenessSettings do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

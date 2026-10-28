@@ -326,35 +326,35 @@ defmodule LoadTest.ConnectionTracker.WebSocket do
   end
 
   # The streaming WebSocket events (feature 033). These replaced the legacy
-  # `[:reactive_proxy, :websocket, :*]` events, whose emitters went away with
+  # `[:alternera_proxy, :websocket, :*]` events, whose emitters went away with
   # the legacy WebSocket handler in feature 024 — every proxy-side column here
   # had been reporting zero since. `websocket.rejected` has no successor;
   # refusals arrive as `upgrade.failed`.
   def attach_telemetry do
     :telemetry.attach(
       "ws-load-test-upgrade",
-      [:reactive_proxy, :streaming, :websocket, :upgrade, :stop],
+      [:alternera_proxy, :streaming, :websocket, :upgrade, :stop],
       &__MODULE__.handle_upgrade/4,
       nil
     )
 
     :telemetry.attach(
       "ws-load-test-upgrade-failed",
-      [:reactive_proxy, :streaming, :websocket, :upgrade, :failed],
+      [:alternera_proxy, :streaming, :websocket, :upgrade, :failed],
       &__MODULE__.handle_upgrade_failed/4,
       nil
     )
 
     :telemetry.attach(
       "ws-load-test-message",
-      [:reactive_proxy, :streaming, :websocket, :message],
+      [:alternera_proxy, :streaming, :websocket, :message],
       &__MODULE__.handle_message/4,
       nil
     )
 
     :telemetry.attach(
       "ws-load-test-session-stop",
-      [:reactive_proxy, :streaming, :websocket, :session, :stop],
+      [:alternera_proxy, :streaming, :websocket, :session, :stop],
       &__MODULE__.handle_session_stop/4,
       nil
     )

@@ -1,6 +1,6 @@
 import Config
 
-config :reactive_proxy,
+config :alternera_proxy,
   token_signing_secret: "5mMEiUTkroU3kTSCk01pTfQ7YLRdXIoR",
   # Fixed token for /health controller tests (fail closed when unset)
   health_check_token: "test-health-token",
@@ -29,16 +29,16 @@ config :reactive_proxy,
 
 # The assistant's coding agent is the test double in test/support/fake_agent
 # (spec 057), never a real install found on the developer's PATH.
-config :reactive_proxy,
+config :alternera_proxy,
   assistant_executable: Path.expand("../test/support/fake_agent/fake_agent.sh", __DIR__)
 
 # Boot-time local-target seeding (027) would commit OUTSIDE the ExUnit
 # sandbox and leak a row into the test DB — seeder tests call seed/1 directly.
-config :reactive_proxy, observatory_seed_local_target: false
+config :alternera_proxy, observatory_seed_local_target: false
 
 # The flow view draws a draft's burst of changes once it settles; tests
 # wait this out (`FlowStepEditorTest.settle/1`).
-config :reactive_proxy, flow_follow_draft_ms: 10
+config :alternera_proxy, flow_follow_draft_ms: 10
 
 # Same rationale for the exchange buffer (on everywhere else): its flusher is a
 # long-lived GenServer, so buffered rows would be inserted from a process that
@@ -46,40 +46,40 @@ config :reactive_proxy, flow_follow_draft_ms: 10
 # record an exchange and read it back would see nothing. Off, HttpExchangeRecorder
 # inserts inline on the caller's connection; the buffered path is covered by
 # tests that start the buffer themselves.
-config :reactive_proxy, exchange_buffer_enabled: false
+config :alternera_proxy, exchange_buffer_enabled: false
 
 # The execution buffer likewise: off, Pipelines.Engine writes each exchange's
 # executions from a task on the test's sandbox allowance.
-config :reactive_proxy, pipeline_execution_buffer_enabled: false
+config :alternera_proxy, pipeline_execution_buffer_enabled: false
 
 # A real ladder for direct recording writers, zeroed: the retries actually run,
 # so the suite exercises the production shape, but no test pays wall-clock for
 # them. The failure that used to make this expensive — DBConnection.Ownership-
 # Error from a process that owns no sandbox connection — is now skipped by
 # RecordingRetry.insert_with_retry/3 itself rather than papered over here.
-config :reactive_proxy, :recording_retry, direct_backoffs_ms: [0, 0, 0]
+config :alternera_proxy, :recording_retry, direct_backoffs_ms: [0, 0, 0]
 
 # ClientIdentityStore's periodic reload (028) would query the DB from the
 # store's own process — outside every test's sandbox connection. Tests rely
 # on the write-hook refresh, which runs in the writing (= test) process.
-config :reactive_proxy, ReactiveProxy.SSL.ClientIdentityStore, refresh_interval_ms: :disabled
+config :alternera_proxy, AlterneraProxy.SSL.ClientIdentityStore, refresh_interval_ms: :disabled
 
 # Same rationale for the 029 inbound-cert store: periodic reload and the boot
 # initial load would query outside the test sandbox; tests use the write-hook
 # refresh, which runs in the writing (= test) process.
-config :reactive_proxy, ReactiveProxy.SSL.ProxyClientCertStore, refresh_interval_ms: :disabled
+config :alternera_proxy, AlterneraProxy.SSL.ProxyClientCertStore, refresh_interval_ms: :disabled
 
 # The WebSocket session-stats sweeper's periodic tick would bulk-UPDATE from
 # its own process — outside every test's sandbox connection. Tests drive it
 # with WebSocketSessionStatsSweeper.sweep_now/0 instead.
-config :reactive_proxy, ReactiveProxy.Proxy.WebSocketSessionStatsSweeper,
+config :alternera_proxy, AlterneraProxy.Proxy.WebSocketSessionStatsSweeper,
   sweep_interval_ms: :disabled
 
 # Same rationale again for the 029 endpoint-certificate boot provisioner: a
 # boot-time Task calling EndpointCertificateProvisioner.ensure_provisioned/1
 # would commit OUTSIDE the ExUnit sandbox and leak a row into the test DB —
 # EndpointCertificateProvisioner tests call it directly instead.
-config :reactive_proxy, :secure_ingress, provision_endpoint_cert: false
+config :alternera_proxy, :secure_ingress, provision_endpoint_cert: false
 
 # `Licensing.Loader`'s periodic reload re-reads a store that is empty in a
 # test, and nothing tests it through the timer. Left at a minute it fired
@@ -89,26 +89,26 @@ config :reactive_proxy, :secure_ingress, provision_endpoint_cert: false
 # checkout, where `:sys.suspend/1` cannot reach it - so
 # `LicenseFixtures.pause_loader/1` raised "could not be suspended" on CI.
 # A day is longer than any test run.
-config :reactive_proxy, :license_reload_interval_ms, :timer.hours(24)
+config :alternera_proxy, :license_reload_interval_ms, :timer.hours(24)
 
 # Lets tests scope :features / :pro overrides to their own process tree
 # (`Licensing.put_test_override/2`) instead of mutating the global app env,
 # so feature-gate tests can run `async: true`. Compiled out in every other env.
-config :reactive_proxy, :licensing_test_overrides, true
+config :alternera_proxy, :licensing_test_overrides, true
 
-# The same, for keys read through `ReactiveProxy.ScopedEnv.get/2`
+# The same, for keys read through `AlterneraProxy.ScopedEnv.get/2`
 # (`ScopedEnv.put_test_override/2`). Compiled out in every other env.
-config :reactive_proxy, :scoped_env_test_overrides, true
+config :alternera_proxy, :scoped_env_test_overrides, true
 
 # The sign-in throttle's counters are node-wide, and async tests fail
 # sign-ins for the same Free-mode `admin` in parallel; they would throttle
 # each other. Tests of the throttle switch it on for their own process tree
 # with `ScopedEnv.put_test_override(:sign_in_throttle, enabled: true)`.
-config :reactive_proxy, :sign_in_throttle, enabled: false
+config :alternera_proxy, :sign_in_throttle, enabled: false
 
 # The token fetch retries a transport error after 1s and then 2s; the retry
 # tests would sleep through all of it.
-config :reactive_proxy, ReactiveProxy.Email.OAuthToken, backoff_ms: [10, 20]
+config :alternera_proxy, AlterneraProxy.Email.OAuthToken, backoff_ms: [10, 20]
 
 config :bcrypt_elixir, log_rounds: 1
 config :ash, policies: [show_policy_breakdowns?: true], disable_async?: true
@@ -154,32 +154,32 @@ config :ex_unit, max_cases: max_cases
 # `Holder.checkout` rather than anything that names the real cause.
 db_pool_size = max_cases + 4
 
-config :reactive_proxy, ReactiveProxy.Repo,
+config :alternera_proxy, AlterneraProxy.Repo,
   username: "postgres",
   password: "postgres",
   hostname: System.get_env("DATABASE_HOST") || System.get_env("DB_HOST") || "localhost",
-  database: "reactive_proxy_test#{System.get_env("MIX_TEST_PARTITION")}",
+  database: "alternera_proxy_test#{System.get_env("MIX_TEST_PARTITION")}",
   pool: Ecto.Adapters.SQL.Sandbox,
   pool_size: db_pool_size
 
 # TrafficRepo for high-throughput traffic inserts (synchronous_commit=off).
 # Opt-in via `@moduletag :use_traffic_repo` — ~38 files, 33 of them async: false.
-config :reactive_proxy, ReactiveProxy.TrafficRepo,
+config :alternera_proxy, AlterneraProxy.TrafficRepo,
   username: "postgres",
   password: "postgres",
   hostname: System.get_env("DATABASE_HOST") || System.get_env("DB_HOST") || "localhost",
-  database: "reactive_proxy_test#{System.get_env("MIX_TEST_PARTITION")}",
+  database: "alternera_proxy_test#{System.get_env("MIX_TEST_PARTITION")}",
   pool: Ecto.Adapters.SQL.Sandbox,
   pool_size: 6
 
 # SearchRepo for search queries (separate pool, higher statement_timeout).
 # Opt-in via `@moduletag :use_search_repo`, and application code should never
 # need it here — see the `:search_repo` override below.
-config :reactive_proxy, ReactiveProxy.SearchRepo,
+config :alternera_proxy, AlterneraProxy.SearchRepo,
   username: "postgres",
   password: "postgres",
   hostname: System.get_env("DATABASE_HOST") || System.get_env("DB_HOST") || "localhost",
-  database: "reactive_proxy_test#{System.get_env("MIX_TEST_PARTITION")}",
+  database: "alternera_proxy_test#{System.get_env("MIX_TEST_PARTITION")}",
   pool: Ecto.Adapters.SQL.Sandbox,
   pool_size: 2
 
@@ -189,51 +189,51 @@ config :reactive_proxy, ReactiveProxy.SearchRepo,
 # `SearchLive.search_repo/0` and `Timeline.repo/0`, which is what lets the
 # LiveView process and its spawned timeline tasks honour it — a process
 # dictionary override could not reach either.
-config :reactive_proxy, :search_repo, ReactiveProxy.Repo
+config :alternera_proxy, :search_repo, AlterneraProxy.Repo
 
 # Same escape hatch for pipeline-execution writes, which `Pipelines.Engine` sends
 # to TrafficRepo from a `Task` — the assertions that read them back run on the
 # main Repo's sandbox connection and cannot see TrafficRepo's transaction.
-config :reactive_proxy, :traffic_repo, ReactiveProxy.Repo
+config :alternera_proxy, :traffic_repo, AlterneraProxy.Repo
 
 # ObanRepo for background jobs (keeps Oban queries out of app metrics).
 # Opt-in via `@moduletag :use_oban_repo` — 6 files, 5 of them async: false.
 # Oban itself issues no queries in this env: `testing: :inline` selects
 # `Oban.Engines.Inline`, which runs jobs in-process and never touches the DB.
-config :reactive_proxy, ReactiveProxy.ObanRepo,
+config :alternera_proxy, AlterneraProxy.ObanRepo,
   username: "postgres",
   password: "postgres",
   hostname: System.get_env("DATABASE_HOST") || System.get_env("DB_HOST") || "localhost",
-  database: "reactive_proxy_test#{System.get_env("MIX_TEST_PARTITION")}",
+  database: "alternera_proxy_test#{System.get_env("MIX_TEST_PARTITION")}",
   pool: Ecto.Adapters.SQL.Sandbox,
   pool_size: 4
 
 # We don't run a server during test. If one is required,
 # you can enable the server option below.
-config :reactive_proxy, ReactiveProxyWeb.Endpoint,
+config :alternera_proxy, AlterneraProxyWeb.Endpoint,
   http: [ip: {127, 0, 0, 1}, port: 4002],
   secret_key_base: "naCExgXH3fUD99JpZ8qPfcViexEtEPwViSRTnH6UFNuIYG3ghQG1M9AZ3RNxWCDW",
   server: false
 
 # In test we don't send emails
-config :reactive_proxy, ReactiveProxy.Mailer, adapter: Swoosh.Adapters.Test
+config :alternera_proxy, AlterneraProxy.Mailer, adapter: Swoosh.Adapters.Test
 
-# ReactiveProxy.Email normally builds a per-call SMTP config from
-# ReactiveProxy.SystemSettings.email/0 and calls Mailer.deliver(email, config) —
+# AlterneraProxy.Email normally builds a per-call SMTP config from
+# AlterneraProxy.SystemSettings.email/0 and calls Mailer.deliver(email, config) —
 # in test that would bypass the Swoosh.Adapters.Test adapter configured just
 # above. This tells it to call Mailer.deliver(email) with no override instead,
 # so mail keeps landing in the Test adapter's mailbox.
-config :reactive_proxy, :email_delivery, :configured_mailer
+config :alternera_proxy, :email_delivery, :configured_mailer
 
-# ReactiveProxy.SystemSettings.email/0's test-environment fallback (see its
+# AlterneraProxy.SystemSettings.email/0's test-environment fallback (see its
 # moduledoc): when no installation_settings row exists and no test has called
 # SystemSettings.put_test_override(:email, ...), email reads as enabled with
 # this sender identity — so the wider suite's confirmation/reset/change-email
 # mail tests (Swoosh.Adapters.Test) keep passing without every one of them
 # configuring email explicitly.
-config :reactive_proxy, :system_settings_test_email_default, %{
+config :alternera_proxy, :system_settings_test_email_default, %{
   enabled: true,
-  sender_name: "Reactive Proxy",
+  sender_name: "Alternera Proxy",
   sender_address: "noreply@example.com"
 }
 
@@ -252,7 +252,7 @@ config :phoenix_live_view,
   enable_expensive_runtime_checks: true
 
 # Configure Oban for test environment
-config :reactive_proxy, Oban,
+config :alternera_proxy, Oban,
   testing: :inline,
   queues: false,
   plugins: false
@@ -260,10 +260,10 @@ config :reactive_proxy, Oban,
 # SocketMonitor keeps ticking for the whole suite. Its notification writes
 # would come from a process the ExUnit sandbox never checked out, so the
 # notification side is off here; the unit test turns it back on per-test.
-config :reactive_proxy, :monitoring, socket_monitor_notifications: false
+config :alternera_proxy, :monitoring, socket_monitor_notifications: false
 
 # An editing session (feature 055) waits this long after its last client
 # left before it stops. Every LiveView test that opens the pipeline editor
 # starts one; at the production ten minutes they would fill
 # `Editing.SessionSupervisor`'s 200 children within a run.
-config :reactive_proxy, :editing_idle_ms, 100
+config :alternera_proxy, :editing_idle_ms, 100

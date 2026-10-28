@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.Repo.Migrations.AddLabelsToTests do
+defmodule AlterneraProxy.Repo.Migrations.AddLabelsToTests do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

@@ -1,6 +1,6 @@
 # System Notifications
 
-ReactiveProxy watches itself. When it finds something wrong with the node —
+AlterneraProxy watches itself. When it finds something wrong with the node —
 not with a tenant's traffic, but with the process, the host, or a dependency
 it needs — it records a persistent **system notification** an operator can see
 in the UI, instead of only writing a line to `logs/error.log` that nobody is
@@ -78,9 +78,9 @@ that never drains is a leak.
 
 ## The health self-check
 
-`ReactiveProxy.Workers.HealthCheckWorker` runs every 5 minutes on the
+`AlterneraProxy.Workers.HealthCheckWorker` runs every 5 minutes on the
 `maintenance` queue and evaluates exactly the same checks as `GET /health` —
-they share one implementation (`ReactiveProxy.Monitoring.HealthCheck`), so the
+they share one implementation (`AlterneraProxy.Monitoring.HealthCheck`), so the
 endpoint and the notifications can never disagree.
 
 The worker calls that module directly rather than requesting its own endpoint:
@@ -126,21 +126,21 @@ leaving rows that no later tick ever clears.
 
 ## Tuning
 
-Port monitor (`:reactive_proxy, :monitoring` config):
+Port monitor (`:alternera_proxy, :monitoring` config):
 
 | Setting | Default | Environment variable |
 |---|---|---|
 | `socket_check_interval_ms` | 30 000 | — |
-| `socket_warning_threshold` | 500 | `REACTIVE_PROXY_SOCKET_WARNING_THRESHOLD` |
-| `socket_critical_threshold` | 1 000 | `REACTIVE_PROXY_SOCKET_CRITICAL_THRESHOLD` |
-| `socket_sustained_samples` | 20 | `REACTIVE_PROXY_SOCKET_SUSTAINED_SAMPLES` |
-| `socket_monitor_notifications` | `true` | `REACTIVE_PROXY_SOCKET_MONITOR_NOTIFICATIONS` |
+| `socket_warning_threshold` | 500 | `ALTERNERA_PROXY_SOCKET_WARNING_THRESHOLD` |
+| `socket_critical_threshold` | 1 000 | `ALTERNERA_PROXY_SOCKET_CRITICAL_THRESHOLD` |
+| `socket_sustained_samples` | 20 | `ALTERNERA_PROXY_SOCKET_SUSTAINED_SAMPLES` |
+| `socket_monitor_notifications` | `true` | `ALTERNERA_PROXY_SOCKET_MONITOR_NOTIFICATIONS` |
 
-Setting `REACTIVE_PROXY_SOCKET_MONITOR_NOTIFICATIONS=false` keeps the log
+Setting `ALTERNERA_PROXY_SOCKET_MONITOR_NOTIFICATIONS=false` keeps the log
 lines but stops the notification. (It is off in the test environment, where
 the monitor runs for the whole suite.)
 
-Health-check thresholds are the existing `:reactive_proxy,
+Health-check thresholds are the existing `:alternera_proxy,
 :health_check_*` keys — CPU load per core, available-memory percent, free-swap
 percent, disk used percent, BEAM limit percentages, binary MB, Oban oldest
 waiting seconds, recording-buffer depth. They apply to `/health` and to the

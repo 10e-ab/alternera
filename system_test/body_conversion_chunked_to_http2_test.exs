@@ -1,6 +1,6 @@
 # Bootstrap system test environment
 Code.require_file("system_test/support/system_test_bootstrap.ex")
-ReactiveProxy.SystemTest.Bootstrap.start()
+AlterneraProxy.SystemTest.Bootstrap.start()
 
 # Load protocol helpers
 Code.require_file("system_test/support/protocol_assertion.ex")
@@ -8,7 +8,7 @@ Code.require_file("system_test/support/protocol_assertion.ex")
 # Start ExUnit before loading test modules
 ExUnit.start(autorun: false)
 
-defmodule ReactiveProxy.SystemTest.BodyConversionChunkedToHttp2Test do
+defmodule AlterneraProxy.SystemTest.BodyConversionChunkedToHttp2Test do
   @moduledoc """
   System tests for HTTP/1.1 chunked encoding to HTTP/2 data frame conversion.
 
@@ -29,8 +29,8 @@ defmodule ReactiveProxy.SystemTest.BodyConversionChunkedToHttp2Test do
   @moduletag :system_test
   @moduletag :requires_loopback_aliases
 
-  alias ReactiveProxy.Proxy.Authenticator
-  alias ReactiveProxy.SystemTest.{ProtocolAssertion, SystemTestHelper, TestIdentity}
+  alias AlterneraProxy.Proxy.Authenticator
+  alias AlterneraProxy.SystemTest.{ProtocolAssertion, SystemTestHelper, TestIdentity}
   @proxy_host String.to_charlist(System.get_env("PROXY_HOST", "127.0.0.1"))
   @proxy_port String.to_integer(System.get_env("PROXY_PORT", "8888"))
 

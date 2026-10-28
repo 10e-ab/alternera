@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.SystemTest.SecretVars do
+defmodule AlterneraProxy.SystemTest.SecretVars do
   @moduledoc """
   Tenant variables for the spec-047 secrets and variables files: create
   them through the JSON:API, sweep them by key prefix, and the assertions
@@ -14,7 +14,7 @@ defmodule ReactiveProxy.SystemTest.SecretVars do
 
   require Logger
 
-  alias ReactiveProxy.SystemTest.PipelineScenarioHelper
+  alias AlterneraProxy.SystemTest.PipelineScenarioHelper
 
   @doc """
   Creates the variable `name` (global, `secret?` or plain) and registers its

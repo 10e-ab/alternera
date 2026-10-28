@@ -1,11 +1,11 @@
 # Bootstrap system test environment
 Code.require_file("system_test/support/system_test_bootstrap.ex")
 Code.require_file("system_test/support/streaming_raw_upstream_helper.ex")
-ReactiveProxy.SystemTest.Bootstrap.start()
+AlterneraProxy.SystemTest.Bootstrap.start()
 
 ExUnit.start(autorun: false)
 
-defmodule ReactiveProxy.SystemTest.StreamingHttpsByteEqualityTest do
+defmodule AlterneraProxy.SystemTest.StreamingHttpsByteEqualityTest do
   @moduledoc """
   T048 / FR-019 over HTTPS: byte-equality of the application-layer stream
   inside a CONNECT-MITM tunnel.
@@ -22,8 +22,8 @@ defmodule ReactiveProxy.SystemTest.StreamingHttpsByteEqualityTest do
   @moduletag :system_test
   @moduletag :streaming
 
-  alias ReactiveProxy.SystemTest.StreamingRawUpstreamHelper, as: BF
-  alias ReactiveProxy.SystemTest.SystemTestHelper
+  alias AlterneraProxy.SystemTest.StreamingRawUpstreamHelper, as: BF
+  alias AlterneraProxy.SystemTest.SystemTestHelper
 
   setup_all do
     {proxy_running, _phoenix_running} = SystemTestHelper.verify_services_running()

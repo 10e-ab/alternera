@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.Repo.Migrations.CreatePassthroughStats do
+defmodule AlterneraProxy.Repo.Migrations.CreatePassthroughStats do
   use Ecto.Migration
 
   def change do

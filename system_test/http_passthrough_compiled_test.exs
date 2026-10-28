@@ -1,11 +1,11 @@
 # Bootstrap system test environment
 Code.require_file("system_test/support/system_test_bootstrap.ex")
-ReactiveProxy.SystemTest.Bootstrap.start()
+AlterneraProxy.SystemTest.Bootstrap.start()
 
 # Start ExUnit before loading test modules
 ExUnit.start(autorun: false)
 
-defmodule ReactiveProxy.SystemTest.HttpPassthroughCompiledTest do
+defmodule AlterneraProxy.SystemTest.HttpPassthroughCompiledTest do
   @moduledoc """
   System tests for HTTP passthrough behavior when tenant is in COMPILED mode.
 
@@ -22,8 +22,8 @@ defmodule ReactiveProxy.SystemTest.HttpPassthroughCompiledTest do
 
   @moduletag :system_test
 
-  alias ReactiveProxy.Proxy.Authenticator
-  alias ReactiveProxy.SystemTest.SystemTestHelper
+  alias AlterneraProxy.Proxy.Authenticator
+  alias AlterneraProxy.SystemTest.SystemTestHelper
 
   setup_all do
     # Start the resource tracker

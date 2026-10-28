@@ -1,11 +1,11 @@
 # Bootstrap system test environment
 Code.require_file("system_test/support/system_test_bootstrap.ex")
-ReactiveProxy.SystemTest.Bootstrap.start()
+AlterneraProxy.SystemTest.Bootstrap.start()
 Code.require_file("system_test/support/pipeline_matrix.ex")
 
 ExUnit.start(autorun: false)
 
-defmodule ReactiveProxy.SystemTest.PipelineConfigurationRecordingTest do
+defmodule AlterneraProxy.SystemTest.PipelineConfigurationRecordingTest do
   @moduledoc """
   The Configuration plugin's recording and redaction keys against a live
   proxy (spec 053), at both doors in both evaluation modes, over HTTP/1.1,
@@ -27,16 +27,16 @@ defmodule ReactiveProxy.SystemTest.PipelineConfigurationRecordingTest do
   Run with: ./system_test/run_system_test.sh system_test/pipeline_configuration_recording_test.exs
   """
 
-  alias ReactiveProxy.SystemTest.PipelineMatrix
+  alias AlterneraProxy.SystemTest.PipelineMatrix
 
   use ExUnit.Case,
     async: false,
     parameterize: PipelineMatrix.rows(protocols: [:http1, :h2c, :http2])
 
-  alias ReactiveProxy.SystemTest.PipelineClient
-  alias ReactiveProxy.SystemTest.PipelineScenarioHelper, as: H
-  alias ReactiveProxy.SystemTest.ReverseSite
-  alias ReactiveProxy.SystemTest.SystemTestHelper
+  alias AlterneraProxy.SystemTest.PipelineClient
+  alias AlterneraProxy.SystemTest.PipelineScenarioHelper, as: H
+  alias AlterneraProxy.SystemTest.ReverseSite
+  alias AlterneraProxy.SystemTest.SystemTestHelper
 
   @moduletag :system_test
 

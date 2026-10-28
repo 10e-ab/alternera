@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.Repo.Migrations.AddWebsocketPayloadFields do
+defmodule AlterneraProxy.Repo.Migrations.AddWebsocketPayloadFields do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

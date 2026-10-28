@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.Repo.Migrations.MoveAssistantFoldersToInstallation do
+defmodule AlterneraProxy.Repo.Migrations.MoveAssistantFoldersToInstallation do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

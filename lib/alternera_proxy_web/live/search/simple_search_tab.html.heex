@@ -1,0 +1,275 @@
+<div data-palette-section="Filters">
+  <%!-- Filter Panel --%>
+  <div class={[
+    "mb-6 bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-700 shadow-sm rounded-lg transition-all",
+    if(@search_filters_collapsed, do: "px-3 py-1.5", else: "")
+  ]}>
+    <%!-- Header row: the toggle, then (collapsed) the compact controls. --%>
+    <div class={[
+      "flex items-center",
+      @search_filters_collapsed && "flex-wrap gap-x-2 gap-y-2",
+      !@search_filters_collapsed && "border-b border-gray-200 dark:border-gray-700 px-3"
+    ]}>
+      <.collapse_toggle
+        collapsed={@search_filters_collapsed}
+        title="Filters"
+        count={@active_filter_count}
+        rail
+        phx-click="toggle_simple_search"
+        phx-target={@myself}
+        data-palette-section="Actions"
+        data-palette-expand-filters={@search_filters_collapsed}
+        class={@search_filters_collapsed && "flex-1 shrink-0"}
+      />
+      <.help_link topic={:search_simple} />
+      <%= if @search_filters_collapsed do %>
+        <%!-- Time range, status and timing: their own line below `sm`, so the
+             toggle and the actions keep the first; one line from `sm` up. --%>
+        <div class="max-sm:order-last basis-full sm:basis-auto flex flex-wrap items-center gap-2 min-w-0">
+          <form
+            id="simple-search-time-range-form"
+            phx-change="time_range_changed"
+            phx-target={@myself}
+          >
+            <.range_select
+              compact
+              id="simple-search-time-range-compact"
+              name="filters[time_range]"
+              range={@filters["time_range"] || ""}
+              anchor={@filters["time_at"]}
+              date_from={@filters["date_from"]}
+              date_to={@filters["date_to"]}
+              timezone={@timezone}
+            />
+          </form>
+          <form
+            :if={@filters["time_range"] == "custom"}
+            id="simple-search-date-range-form"
+            phx-change="update_filters"
+            phx-target={@myself}
+            class="flex items-center gap-2"
+          >
+            <label class="text-xs text-gray-500 dark:text-gray-300 whitespace-nowrap">From</label>
+            <input
+              aria-label="From"
+              type="datetime-local"
+              name="filters[date_from]"
+              value={@filters["date_from"] || ""}
+              class={[
+                "ap-input-xs",
+                Map.get(@filter_errors, :date_from) && "ap-input-error"
+              ]}
+            />
+            <label class="text-xs text-gray-500 dark:text-gray-300 whitespace-nowrap">To</label>
+            <input
+              aria-label="To"
+              type="datetime-local"
+              name="filters[date_to]"
+              value={@filters["date_to"] || ""}
+              class={[
+                "ap-input-xs",
+                Map.get(@filter_errors, :date_to) && "ap-input-error"
+              ]}
+            />
+          </form>
+          <span class="text-sm text-gray-500 dark:text-gray-300 whitespace-nowrap">
+            <.search_status
+              chunked_search_active={@chunked_search_active}
+              search_loading={@search_loading}
+              scan_complete={@scan_complete}
+              rows_scanned={@rows_scanned}
+              accumulated_count={@accumulated_count}
+              total_count={@total_count}
+              displayed_count={@displayed_count}
+            />
+          </span>
+          <.search_timing
+            id="simple-search-timing-collapsed"
+            class="ml-3"
+            search_elapsed_ms={@search_elapsed_ms}
+            search_loading={@search_loading}
+            timeline_elapsed_ms={@timeline_elapsed_ms}
+            timeline_loading={@timeline_loading}
+            timeline_pending={@timeline_pending}
+          />
+        </div>
+        <div data-palette-section="Actions" class="flex items-center gap-2">
+          <.clear_filters_button
+            disabled={@active_filter_count == 0}
+            compact
+            phx-click="clear_filters"
+            phx-target={@myself}
+          />
+          <button
+            type="button"
+            phx-click="search"
+            phx-target={@myself}
+            disabled={map_size(@filter_errors) > 0}
+            class={[
+              "ap-icon-btn ap-filter-icon-btn ap-icon-btn-primary",
+              @search_loading && "opacity-75"
+            ]}
+            title={
+              if(map_size(@filter_errors) > 0, do: "Fix validation errors first", else: "Search")
+            }
+            aria-label="Search"
+          >
+            <.icon
+              name="hero-arrow-path"
+              class={["animate-spin h-4 w-4", not @search_loading && "hidden"]}
+            />
+            <.icon name="hero-magnifying-glass" class={["w-4 h-4", @search_loading && "hidden"]} />
+          </button>
+        </div>
+      <% else %>
+        <button
+          type="button"
+          aria-label="Search: Simple"
+          aria-current="true"
+          class="ap-tab ap-tab-active px-4 py-3 -mb-px cursor-default"
+        >
+          Search
+        </button>
+        <button
+          type="button"
+          phx-click="toggle_search_mode"
+          phx-target={@myself}
+          aria-label="Search: Advanced"
+          class="ap-tab px-4 py-3 -mb-px"
+        >
+          Advanced Search
+        </button>
+        <div
+          data-palette-section="Actions"
+          class="flex-1 self-stretch cursor-pointer"
+          phx-click="toggle_simple_search"
+          phx-target={@myself}
+        >
+        </div>
+      <% end %>
+    </div>
+
+    <%!-- Content --%>
+    <%= unless @search_filters_collapsed do %>
+      <div class="p-4">
+        <%!-- A plain <form>, not <.form>: without an action `form/1` renders
+              only its attributes, fused into one dynamic that is re-sent
+              whenever anything inside the form changes. The results line
+              lives in here, and a timeline load updates it once per chunk,
+              so every chunk re-sent the form's id, events and target. --%>
+        <form
+          phx-change="update_filters"
+          phx-submit="search"
+          phx-target={@myself}
+          id="filter-form"
+        >
+          <div class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 xl:grid-cols-8 gap-4 items-end">
+            <%!-- The type's own fields; the time range below is shared by
+                  every type. --%>
+            <.target_component
+              target={@target}
+              fun={:simple_fields}
+              filters={@filters}
+              filter_errors={@filter_errors}
+            />
+            <%!-- Time Range --%>
+            <.range_select
+              id="simple-search-time-range"
+              name="filters[time_range]"
+              range={@filters["time_range"] || ""}
+              anchor={@filters["time_at"]}
+              date_from={@filters["date_from"]}
+              date_to={@filters["date_to"]}
+              timezone={@timezone}
+              phx-change="time_range_changed"
+            />
+            <.reactive_filter_text_input
+              :if={@filters["time_range"] == "custom"}
+              label="From Date"
+              name="filters[date_from]"
+              value={@filters["date_from"] || ""}
+              type="datetime-local"
+              error={Map.get(@filter_errors, :date_from)}
+            />
+            <.reactive_filter_text_input
+              :if={@filters["time_range"] == "custom"}
+              label="To Date"
+              name="filters[date_to]"
+              value={@filters["date_to"] || ""}
+              type="datetime-local"
+              error={Map.get(@filter_errors, :date_to)}
+            />
+          </div>
+
+          <.reactive_filter_action_bar
+            active_filter_count={@active_filter_count}
+            clear_event="clear_filters"
+            target={@myself}
+          >
+            <:left_content>
+              <.search_status
+                chunked_search_active={@chunked_search_active}
+                search_loading={@search_loading}
+                scan_complete={@scan_complete}
+                rows_scanned={@rows_scanned}
+                accumulated_count={@accumulated_count}
+                total_count={@total_count}
+                displayed_count={@displayed_count}
+                verbose
+              />
+              <.search_timing
+                id="simple-search-timing"
+                class="ml-3"
+                search_elapsed_ms={@search_elapsed_ms}
+                search_loading={@search_loading}
+                timeline_elapsed_ms={@timeline_elapsed_ms}
+                timeline_loading={@timeline_loading}
+                timeline_pending={@timeline_pending}
+              />
+              <span class="ml-3 text-xs text-gray-600 dark:text-gray-300">
+                <.icon name="hero-clock" class="w-3 h-3 inline-block mr-0.5" />{@timezone}
+              </span>
+            </:left_content>
+            <:action>
+              <div data-palette-section="Actions" class="flex items-center gap-2">
+                <button
+                  type="button"
+                  phx-click={(@timeline_loading or @search_loading) && "cancel_search"}
+                  disabled={not (@timeline_loading or @search_loading)}
+                  aria-label="Cancel Search"
+                  title="Cancel Search"
+                  class="ap-btn ap-filter-btn ap-btn-neutral"
+                >
+                  <.icon name="hero-stop-circle" class="w-4 h-4 sm:mr-1" />
+                  <span class="hidden sm:inline">Cancel</span>
+                </button>
+                <button
+                  type="submit"
+                  aria-label="Run Search"
+                  disabled={map_size(@filter_errors) > 0}
+                  title={
+                    if(map_size(@filter_errors) > 0, do: "Fix validation errors first", else: nil)
+                  }
+                  class={[
+                    "ap-btn ap-filter-btn ap-btn-primary",
+                    @search_loading && "opacity-75"
+                  ]}
+                >
+                  <.icon
+                    name="hero-arrow-path"
+                    class={["animate-spin h-4 w-4 sm:mr-1", not @search_loading && "hidden"]}
+                  />
+                  <.icon
+                    name="hero-magnifying-glass"
+                    class={["w-4 h-4 sm:mr-1", @search_loading && "hidden"]}
+                  />
+                  <span class="hidden sm:inline">Search</span>
+                </button>
+              </div>
+            </:action>
+          </.reactive_filter_action_bar>
+        </form>
+      </div>
+    <% end %>
+  </div>
+</div>

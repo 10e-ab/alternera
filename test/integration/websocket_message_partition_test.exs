@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.Integration.WebSocketMessagePartitionTest do
+defmodule AlterneraProxy.Integration.WebSocketMessagePartitionTest do
   @moduledoc """
   websocket_messages rows created through the resource land in their tenant's week
   partition, a drop removes them, and a tenant-filtered query is pruned to
@@ -10,14 +10,14 @@ defmodule ReactiveProxy.Integration.WebSocketMessagePartitionTest do
   # parent table and the sandbox transaction holds it for the rest of the test,
   # blocking every other async test's queries against that table. Not async —
   # see `Partition.Manager.create_tenant_partition/2`.
-  use ReactiveProxy.DataCase, async: false
+  use AlterneraProxy.DataCase, async: false
 
-  import ReactiveProxy.TestHelpers
+  import AlterneraProxy.TestHelpers
 
-  alias ReactiveProxy.Partition.Manager
-  alias ReactiveProxy.Partition.Naming
-  alias ReactiveProxy.Proxy.WebSocketMessage
-  alias ReactiveProxy.Proxy.WebSocketSession
+  alias AlterneraProxy.Partition.Manager
+  alias AlterneraProxy.Partition.Naming
+  alias AlterneraProxy.Proxy.WebSocketMessage
+  alias AlterneraProxy.Proxy.WebSocketSession
 
   @table_type :websocket_messages
 
@@ -126,7 +126,7 @@ defmodule ReactiveProxy.Integration.WebSocketMessagePartitionTest do
       {:ok, _} = create_message(session)
 
       # Force stats update
-      ReactiveProxy.Repo.query("ANALYZE websocket_messages")
+      AlterneraProxy.Repo.query("ANALYZE websocket_messages")
 
       {:ok, partitions} = Manager.list_partitions(@table_type, tenant.id)
 
@@ -157,7 +157,7 @@ defmodule ReactiveProxy.Integration.WebSocketMessagePartitionTest do
       :ok = Manager.create_week_partition(@table_type, tenant2.id, year, week)
 
       {:ok, %{rows: [[plan]]}} =
-        ReactiveProxy.Repo.query(
+        AlterneraProxy.Repo.query(
           "EXPLAIN (FORMAT JSON) SELECT * FROM websocket_messages WHERE tenant_id = $1",
           [Ecto.UUID.dump!(tenant.id)]
         )
@@ -222,7 +222,7 @@ defmodule ReactiveProxy.Integration.WebSocketMessagePartitionTest do
     # Convert UUID to binary for raw SQL query
     message_id_binary = Ecto.UUID.dump!(message_id)
 
-    case ReactiveProxy.Repo.query(query, [message_id_binary]) do
+    case AlterneraProxy.Repo.query(query, [message_id_binary]) do
       {:ok, %{rows: [[partition]]}} -> partition
       _ -> nil
     end

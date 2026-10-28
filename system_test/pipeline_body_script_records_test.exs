@@ -1,11 +1,11 @@
 # Bootstrap system test environment
 Code.require_file("system_test/support/system_test_bootstrap.ex")
-ReactiveProxy.SystemTest.Bootstrap.start()
+AlterneraProxy.SystemTest.Bootstrap.start()
 Code.require_file("system_test/support/pipeline_matrix.ex")
 
 ExUnit.start(autorun: false)
 
-defmodule ReactiveProxy.SystemTest.PipelineBodyScriptRecordsTest do
+defmodule AlterneraProxy.SystemTest.PipelineBodyScriptRecordsTest do
   @moduledoc """
   A record script (`function each(r)`, 046 phase 3c) over large JSON
   arrays (spec 047, T069: B-30), in every door × evaluation mode ×
@@ -25,14 +25,14 @@ defmodule ReactiveProxy.SystemTest.PipelineBodyScriptRecordsTest do
   Run with: ./system_test/run_system_test.sh system_test/pipeline_body_script_records_test.exs
   """
 
-  alias ReactiveProxy.SystemTest.PipelineMatrix
+  alias AlterneraProxy.SystemTest.PipelineMatrix
 
   use ExUnit.Case,
     async: false,
     parameterize: PipelineMatrix.rows(protocols: [:http1, :h2c])
 
-  alias ReactiveProxy.SystemTest.PipelineScenarioHelper, as: H
-  alias ReactiveProxy.SystemTest.ProxyProbe
+  alias AlterneraProxy.SystemTest.PipelineScenarioHelper, as: H
+  alias AlterneraProxy.SystemTest.ProxyProbe
 
   @moduletag :system_test
 

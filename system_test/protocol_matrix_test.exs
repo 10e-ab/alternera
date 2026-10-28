@@ -1,6 +1,6 @@
 # Bootstrap system test environment
 Code.require_file("system_test/support/system_test_bootstrap.ex")
-ReactiveProxy.SystemTest.Bootstrap.start()
+AlterneraProxy.SystemTest.Bootstrap.start()
 
 # Load protocol helper
 Code.require_file("system_test/support/protocol_request_helper.ex")
@@ -8,7 +8,7 @@ Code.require_file("system_test/support/protocol_request_helper.ex")
 # Start ExUnit before loading test modules
 ExUnit.start(autorun: false)
 
-defmodule ReactiveProxy.SystemTest.ProtocolMatrixTest do
+defmodule AlterneraProxy.SystemTest.ProtocolMatrixTest do
   @moduledoc """
   Comprehensive protocol matrix tests using Elixir 1.18+ parameterized tests.
 
@@ -24,10 +24,10 @@ defmodule ReactiveProxy.SystemTest.ProtocolMatrixTest do
   Requires: Proxy server running on port 8888
   """
 
+  alias AlterneraProxy.Proxy.Authenticator
+  alias AlterneraProxy.SystemTest.ProtocolRequestHelper
+  alias AlterneraProxy.SystemTest.SystemTestHelper
   alias Plug.Conn.Query
-  alias ReactiveProxy.Proxy.Authenticator
-  alias ReactiveProxy.SystemTest.ProtocolRequestHelper
-  alias ReactiveProxy.SystemTest.SystemTestHelper
 
   use ExUnit.Case,
     async: false,

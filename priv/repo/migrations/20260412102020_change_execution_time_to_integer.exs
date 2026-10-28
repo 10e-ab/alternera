@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.Repo.Migrations.ChangeExecutionTimeToInteger do
+defmodule AlterneraProxy.Repo.Migrations.ChangeExecutionTimeToInteger do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

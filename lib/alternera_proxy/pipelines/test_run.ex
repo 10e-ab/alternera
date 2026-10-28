@@ -1,0 +1,805 @@
+defmodule AlterneraProxy.Pipelines.TestRun do
+  @moduledoc """
+  Runs one pipeline test (spec 067): a saved request through the tenant's
+  pipelines as live traffic takes it, with everything outside the
+  pipelines answered from the test's stubs, in-process.
+
+  The request side is the live cascade (`Evaluator.run_cascade/3`): the
+  pipelines' priority order, `Pipelines.Matcher`, the continue rules, On
+  error and the response cache's lookup. The body phases and the response
+  side are `Runner.run_body/6` and `Runner.run_response/3` over the
+  pipelines the cascade applied, as the codecs run them. Where the cascade
+  would reach the upstream, the test's upstream stub answers; where a
+  Request step would call, its call stub answers (`Runner`'s
+  `recorded_output/3`, one stub per call in order, `no_stub` when none is
+  left). The run is a dry run on a private store (`Store.Scope`): it
+  opens no connection, fetches no token (Authorize names its profile),
+  records no exchange or execution and never reads or writes the
+  tenant's stores. Every secret reference stays a reference
+  (`WireSecrets.unstamp_term/1`).
+
+  `run/3` takes the test as a map:
+
+    * `owner_id` — the pipeline the test belongs to;
+    * `input` — `%{method, url, headers, body}`, the request as the client
+      sent it (`headers` a map, `body` a binary or nil);
+    * `upstream` — the upstream's answer as it sent it, nil when the
+      exchange never reached it: a map with a recorded exchange's fields
+      (`status_code`, `response_headers`, the response body columns);
+    * `calls` — the call stubs, each such a map with `pipeline_id`,
+      `step_id` and `ordinal` (0 for the step's first call);
+    * `seed` — `[%{store, key, value, age_ms, ttl_ms}]`, the private store
+      before the run;
+    * `expectations` — compared by `TestRun.Compare` (nil: none);
+    * `ignore_fields` — body paths left out of every body comparison (the
+      test's and the tenant's ignore rules).
+
+  and the tenant's pipelines in stored form, disabled ones included (the
+  editor passes the owner's draft in place of its saved version). The
+  result is contracts/run-result.md's.
+  """
+
+  require Logger
+
+  alias AlterneraProxy.Pipelines.ApiActions
+  alias AlterneraProxy.Pipelines.Body
+  alias AlterneraProxy.Pipelines.Evaluator
+  alias AlterneraProxy.Pipelines.Runner
+  alias AlterneraProxy.Pipelines.Store
+  alias AlterneraProxy.Pipelines.Store.Scope
+  alias AlterneraProxy.Pipelines.Store.Sweeper
+  alias AlterneraProxy.Pipelines.TestRun.Compare
+  alias AlterneraProxy.Pipelines.WireSecrets
+  alias AlterneraProxy.Proxy.HeaderUtils
+  alias AlterneraProxy.Proxy.RecordedBody
+  alias AlterneraProxy.Proxy.Streaming.BodyRewrite
+  alias AlterneraProxy.Proxy.Streaming.BodyRewrite.Unheld
+  alias AlterneraProxy.Proxy.Streaming.LocalAnswer
+  alias AlterneraProxy.Settings
+
+  @default_timeout_ms 30_000
+
+  @type outcome ::
+          :passed | :failed | :stopped_matching | :answered_by_another | :disabled | :error
+
+  @type result :: %{
+          outcome: outcome(),
+          detail: map(),
+          assertion_results: map() | nil,
+          observed: map() | nil,
+          duration_us: non_neg_integer(),
+          pipeline_version_id: String.t() | nil
+        }
+
+  @doc """
+  Runs `test` against `pipelines` (stored form) of `opts[:tenant_id]`.
+  Options: `:tenant_id` (required), `:timeout_ms` (default
+  #{@default_timeout_ms}, at most half of `Store.Sweeper.stale_scope_ms/0`,
+  so the sweeper never drops a running test's store), `:pipeline_version_id` (recorded on the
+  result), `:body_transformations_enabled` and `:body_cap` (default the
+  tenant's settings).
+  """
+  @spec run(map(), [map()], keyword()) :: result()
+  def run(test, pipelines, opts) do
+    started = System.monotonic_time(:microsecond)
+
+    timeout_ms =
+      opts
+      |> Keyword.get(:timeout_ms, @default_timeout_ms)
+      |> min(div(Sweeper.stale_scope_ms(), 2))
+
+    result =
+      case owner(pipelines, test.owner_id) do
+        nil ->
+          error(%{reason: :crash, message: "the test's pipeline does not exist"})
+
+        %{enabled: false} = owner ->
+          %{outcome: :disabled, detail: %{pipeline_id: id_of(owner)}, observed: nil}
+
+        owner ->
+          test = Map.put(test, :owner, owner)
+          scoped = Scope.new(Keyword.fetch!(opts, :tenant_id))
+
+          # The private store is dropped here, after the run ended or was
+          # stopped at its cap: a killed run has no `after` of its own.
+          try do
+            guarded(fn -> run_enabled(test, pipelines, scoped, opts) end, timeout_ms)
+          after
+            drop_scope(scoped)
+          end
+      end
+
+    result
+    |> Map.put_new(:assertion_results, nil)
+    |> Map.put(:duration_us, System.monotonic_time(:microsecond) - started)
+    |> Map.put(:pipeline_version_id, Keyword.get(opts, :pipeline_version_id))
+    |> WireSecrets.unstamp_term()
+  end
+
+  defp drop_scope(scoped) do
+    case Store.drop_tenant(scoped) do
+      :ok ->
+        :ok
+
+      {:error, reason} ->
+        Logger.error(
+          "Pipeline test run: could not drop its private store #{scoped} " <>
+            "(Store.Sweeper drops it within 10 minutes): #{inspect(reason)}"
+        )
+    end
+  end
+
+  # A run never outlives its cap, nor takes its caller down with it: it
+  # runs unlinked, and an exception, a throw or an exit in it is its
+  # error result.
+  defp guarded(fun, timeout_ms) do
+    task = Task.Supervisor.async_nolink(AlterneraProxy.TaskSupervisor, fn -> safe(fun) end)
+
+    case Task.yield(task, timeout_ms) || Task.shutdown(task, :brutal_kill) do
+      {:ok, result} -> result
+      {:exit, reason} -> error(%{reason: :crash, message: "the run exited: #{inspect(reason)}"})
+      nil -> error(%{reason: :timeout, limit_ms: timeout_ms})
+    end
+  end
+
+  defp safe(fun) do
+    fun.()
+  rescue
+    exception ->
+      Logger.debug(
+        "Pipeline test run crashed: " <> Exception.format(:error, exception, __STACKTRACE__)
+      )
+
+      error(%{reason: :crash, message: Exception.message(exception)})
+  catch
+    kind, reason ->
+      Logger.debug("Pipeline test run stopped: #{inspect(kind)} #{inspect(reason)}")
+      error(%{reason: :crash, message: "the run #{kind}: #{inspect(reason)}"})
+  end
+
+  defp run_enabled(test, pipelines, scoped, opts) do
+    tenant_id = Keyword.fetch!(opts, :tenant_id)
+
+    with :ok <- seed(scoped, Map.get(test, :seed) || []),
+         {:ok, outputs} <- call_outputs(Map.get(test, :calls) || [], pipelines, tenant_id) do
+      enabled = Enum.filter(pipelines, &(Map.get(&1, :enabled) != false))
+      request = request(test.input, tenant_id, scoped, outputs, enabled)
+      {request, applied} = Evaluator.run_cascade(request, tenant_id, enabled)
+
+      test
+      |> through(request, applied, body_options(tenant_id, opts))
+      |> with_store_writes(scoped, Map.get(test, :seed) || [])
+      |> judged(test, applied)
+    else
+      {:error, detail} -> error(detail)
+    end
+  end
+
+  # -- before the run ----------------------------------------------------
+
+  defp seed(scoped, entries) do
+    Enum.reduce_while(entries, :ok, fn entry, :ok ->
+      opts =
+        [age_ms: Map.get(entry, :age_ms) || 0]
+        |> then(&if(ttl = Map.get(entry, :ttl_ms), do: [{:ttl_ms, ttl} | &1], else: &1))
+
+      case Store.put(scoped, {:named, entry.store}, entry.key, entry.value, opts) do
+        :ok ->
+          {:cont, :ok}
+
+        {:error, reason} ->
+          {:halt,
+           {:error,
+            %{
+              reason: :crash,
+              message: "the seed #{entry.store}/#{entry.key} was refused: #{reason}"
+            }}}
+      end
+    end)
+  end
+
+  # Each call stub as the output its step takes for that call (`ApiActions.
+  # output_from_call/5`), in the shape the runner reads a test run's:
+  # pipeline id => step id => outputs in call order.
+  # A step's stubs are served by position, so their ordinals must be 0, 1,
+  # 2, …: a gap or a duplicate is the first call left without its own stub.
+  defp call_outputs(calls, pipelines, tenant_id) do
+    sorted = Enum.sort_by(calls, &{&1.pipeline_id, &1.step_id, &1.ordinal})
+
+    case ordinal_gap(sorted) do
+      nil -> outputs_of(sorted, pipelines, tenant_id)
+      gap -> {:error, Map.put(gap, :reason, :no_stub_for_call)}
+    end
+  end
+
+  defp ordinal_gap(sorted) do
+    sorted
+    |> Enum.group_by(&{&1.pipeline_id, &1.step_id})
+    |> Enum.find_value(fn {{pipeline_id, step_id}, stubs} ->
+      stubs
+      |> Enum.map(& &1.ordinal)
+      |> Enum.with_index()
+      |> Enum.find_value(fn {ordinal, expected} ->
+        if ordinal != expected,
+          do: %{pipeline_id: pipeline_id, step_id: step_id, ordinal: expected}
+      end)
+    end)
+  end
+
+  defp outputs_of(sorted, pipelines, tenant_id) do
+    sorted
+    |> Enum.reduce_while({:ok, %{}}, fn call, {:ok, acc} ->
+      meta = %{tenant_id: tenant_id, source: "pipeline_test"}
+
+      with %{} = pipeline <- owner(pipelines, call.pipeline_id),
+           {:ok, output} <- ApiActions.output_from_call(pipeline, call.step_id, call, nil, meta) do
+        by_step = Map.get(acc, call.pipeline_id, %{})
+        outputs = Map.get(by_step, call.step_id, []) ++ [output]
+        {:cont, {:ok, Map.put(acc, call.pipeline_id, Map.put(by_step, call.step_id, outputs))}}
+      else
+        _unusable ->
+          {:halt,
+           {:error,
+            %{
+              reason: :no_stub_for_call,
+              pipeline_id: call.pipeline_id,
+              step_id: call.step_id,
+              ordinal: call.ordinal
+            }}}
+      end
+    end)
+  end
+
+  # The request as a door hands it to the cascade, with the run's own
+  # token, as a dry run on the run's private store whose outside steps the
+  # stubs answer. The pipelines it may call are the ones given.
+  defp request(input, tenant_id, scoped, outputs, enabled) do
+    url = input.url || ""
+    uri = URI.parse(url)
+    query_string = uri.query || ""
+    body = Map.get(input, :body) || ""
+
+    %{
+      method: input.method |> to_string() |> String.upcase(),
+      url: url,
+      headers: Map.new(input.headers || %{}),
+      host: uri.host || "",
+      path: if(uri.path in [nil, ""], do: "/", else: uri.path),
+      query_string: query_string,
+      query_params: decode_query(query_string),
+      scheme: uri.scheme || "http",
+      port: uri.port,
+      tenant_id: tenant_id,
+      body: body,
+      has_body: body != "",
+      secret_token: WireSecrets.new_token(),
+      pipeline_dry_run: true,
+      pipeline_test_run: true,
+      pipeline_store_scope: scoped,
+      pipeline_recorded_outputs: outputs,
+      pipeline_call_targets: call_targets(enabled, tenant_id)
+    }
+  end
+
+  defp decode_query(""), do: %{}
+
+  defp decode_query(query) do
+    URI.decode_query(query)
+  rescue
+    error ->
+      Logger.debug("Pipeline test run: malformed query #{inspect(query)}: #{inspect(error)}")
+      %{}
+  end
+
+  defp call_targets(pipelines, tenant_id) do
+    Enum.reduce(pipelines, %{}, fn pipeline, acc ->
+      prepared =
+        Runner.prepare_pipeline(Map.put_new(pipeline, :tenant_id, tenant_id), %{
+          tenant_id: tenant_id,
+          pipeline_id: id_of(pipeline),
+          pipeline_name: Map.get(pipeline, :name)
+        })
+
+      acc
+      |> Map.put(to_string(id_of(pipeline)), prepared)
+      |> then(&if(name = Map.get(pipeline, :name), do: Map.put(&1, name, prepared), else: &1))
+    end)
+  end
+
+  # -- the run -------------------------------------------------------------
+
+  # What the cascade led to: an answer or a failure on the request side, or
+  # the request forwarded to the upstream, whose stub answers.
+  defp through(test, request, applied, body_opts) do
+    stop = request_stop(request)
+
+    case LocalAnswer.for_stop(stop) do
+      {:fail_closed, answer} ->
+        %{forwarded: nil, response: plain_answer(answer), stop: stop, applied: applied}
+
+      {:respond, answer} ->
+        answered(request, applied, answer, stop, body_opts)
+
+      nil ->
+        forwarded(test, request, applied, body_opts)
+    end
+  end
+
+  defp request_stop(request) do
+    case Map.get(request, :pipeline_result) do
+      %{status: status} = stop when status in [:respond, :error] -> stop
+      _none -> nil
+    end
+  end
+
+  # A request-side answer: the response side of the pipelines outside the
+  # one that answered runs on it (`answered_at`), as on traffic.
+  defp answered(request, applied, answer, stop, body_opts) do
+    shared = Runner.exchange(request)
+    head = %{status: answer.status, headers: Map.new(answer.headers)}
+    body = read_body(answer.body)
+
+    {response, shared} = response_head(applied, head, shared)
+    response = response_body(applied, response, body, shared, body_opts)
+    %{forwarded: nil, response: response, stop: stop, applied: applied}
+  end
+
+  defp forwarded(test, request, applied, body_opts) do
+    shared = Runner.exchange(request)
+    sent = Map.get(request, :body) || ""
+    type = header(request.headers, "content-type")
+    {body, shared, body_stop} = request_body(applied, sent, type, shared, body_opts)
+    headers = if body == sent, do: request.headers, else: reframed(request.headers, body)
+
+    case LocalAnswer.for_stop(body_stop) do
+      {:fail_closed, answer} ->
+        %{forwarded: nil, response: plain_answer(answer), stop: body_stop, applied: applied}
+
+      {:respond, answer} ->
+        answered(
+          Map.put(request, :pipeline_result, body_stop),
+          applied,
+          answer,
+          body_stop,
+          body_opts
+        )
+
+      nil ->
+        forwarded = %{
+          method: request.method,
+          url: forwarded_url(request),
+          headers: headers,
+          body: body
+        }
+
+        case Map.get(test, :upstream) do
+          nil ->
+            %{error: %{reason: :no_stub_for_upstream}, forwarded: forwarded, applied: applied}
+
+          stub ->
+            head = %{
+              status: stub.status_code,
+              headers: Map.new(Map.get(stub, :response_headers) || %{})
+            }
+
+            {response, shared} = response_head(applied, head, shared)
+            response = response_body(applied, response, stub_body(stub), shared, body_opts)
+            %{forwarded: forwarded, response: response, stop: nil, applied: applied}
+        end
+    end
+  end
+
+  defp forwarded_url(request) do
+    query = if request.query_string in [nil, ""], do: "", else: "?" <> request.query_string
+    port = if request.port in [nil, 80, 443], do: "", else: ":#{request.port}"
+    "#{request.scheme}://#{request.host}#{port}#{request.path}#{query}"
+  end
+
+  defp stub_body(stub) do
+    case RecordedBody.read(stub, :response) do
+      {:ok, body} -> body
+      {:error, _none} -> ""
+    end
+  end
+
+  # The request body phase as the codecs run it (`body_phase/6`), keeping
+  # the request body for the response side when a step reads it.
+  defp request_body(applied, body, type, shared, body_opts) do
+    case body_phase(applied, :request_body, body, type, shared, body_opts) do
+      {nil, shared} ->
+        {body, shared, nil}
+
+      {result, shared} ->
+        {result.body, shared, Runner.stop(result.exchange)}
+    end
+  end
+
+  defp response_head(applied, head, shared) do
+    result = Runner.run_response(applied, Map.put(head, :body, <<>>), shared)
+    response = Map.take(result.message, [:status, :headers])
+
+    case LocalAnswer.for_stop(Runner.stop(result.exchange)) do
+      nil -> {%{head: response, answer: nil}, result.exchange}
+      {_kind, answer} -> {%{head: response, answer: plain_answer(answer)}, result.exchange}
+    end
+  end
+
+  # A response step that answered or failed ends the exchange: its answer
+  # goes out and no body step runs.
+  defp response_body(_applied, %{answer: %{} = answer}, _body, _shared, _body_opts), do: answer
+
+  defp response_body(applied, %{head: head}, body, shared, body_opts) do
+    type = header(head.headers, "content-type")
+
+    case body_phase(applied, :response_body, body, type, shared, body_opts) do
+      {nil, _shared} ->
+        Map.put(head, :body, body)
+
+      {result, _shared} ->
+        case LocalAnswer.for_stop(Runner.stop(result.exchange)) do
+          nil ->
+            headers =
+              if result.content_type && result.content_type != type,
+                do: put_header(head.headers, "content-type", result.content_type),
+                else: head.headers
+
+            body = read_body(result.body)
+            %{status: head.status, headers: reframed(headers, body), body: body}
+
+          {_kind, answer} ->
+            plain_answer(answer)
+        end
+    end
+  end
+
+  # A body a step rewrote goes on framed by its own length, as the codecs
+  # re-frame it: the upstream's (or the client's) `content-length` and
+  # `transfer-encoding` no longer describe it.
+  defp reframed(headers, body) do
+    headers
+    |> Enum.reject(fn {name, _value} ->
+      String.downcase(to_string(name)) in ["content-length", "transfer-encoding"]
+    end)
+    |> Map.new()
+    |> Map.put("content-length", Integer.to_string(byte_size(body)))
+  end
+
+  # One body phase as the codecs run it: not at all when no step runs in
+  # it; without the body when traffic would not hold it (no body, body
+  # transformations off, over the cap: `BodyRewrite.unheld/5`, a refusing
+  # pipeline's `refused/5`); else on the body. nil when nothing ran.
+  defp body_phase(applied, phase, body, type, shared, opts) do
+    side = if phase == :request_body, do: :request, else: :response
+    hold = BodyRewrite.hold_cap(applied, side, opts.cap)
+
+    cond do
+      not Runner.needs_phase?(applied, phase) ->
+        {nil, shared}
+
+      body == "" ->
+        unheld(applied, side, Unheld.no_body(side), type, shared)
+
+      not opts.enabled? ->
+        unheld(applied, side, Unheld.transformations_off(), type, shared)
+
+      byte_size(body) <= BodyRewrite.cap_bytes(hold) ->
+        cap = BodyRewrite.cap_bytes(hold)
+        result = Runner.run_body(applied, phase, body, type, shared, cap: cap)
+        {result, result.exchange}
+
+      hold.over_limit == :refuse ->
+        {:unchanged, _outcomes, new_shared} =
+          BodyRewrite.refused(applied, side, hold, type, shared)
+
+        {%{body: body, content_type: type, exchange: new_shared}, new_shared}
+
+      true ->
+        unheld(applied, side, Unheld.over_hold(hold, side), type, shared)
+    end
+  end
+
+  defp unheld(applied, side, unheld, type, shared) do
+    case BodyRewrite.unheld(applied, side, unheld, type, shared) do
+      {:skip, _reason} ->
+        {nil, shared}
+
+      {:unchanged, _outcomes, new_shared} ->
+        {%{body: "", content_type: type, exchange: new_shared}, new_shared}
+    end
+  end
+
+  defp body_options(tenant_id, opts) do
+    %{
+      enabled?:
+        Keyword.get_lazy(opts, :body_transformations_enabled, fn ->
+          Settings.body_transformations_enabled?(tenant_id)
+        end),
+      cap:
+        Keyword.get_lazy(opts, :body_cap, fn ->
+          case Settings.get_body_inspect_max_bytes(tenant_id) do
+            n when is_integer(n) and n > 0 -> n
+            _none -> nil
+          end
+        end)
+    }
+  end
+
+  # -- after the run ---------------------------------------------------------
+
+  # What the run left in its private store against the seed: every entry
+  # written, changed or removed.
+  defp with_store_writes(run, scoped, seed) do
+    seeded = Map.new(seed, &{{&1.store, &1.key}, &1.value})
+
+    listed =
+      for %{ref: {:named, store}} <- Store.list_stores(scoped),
+          listing = list_store(scoped, store),
+          listing != nil,
+          do: listing
+
+    final =
+      for {store, entries, _truncated} <- listed,
+          entry <- entries,
+          into: %{},
+          do: {{store, entry.key}, entry.value}
+
+    cut = for {store, _entries, true} <- listed, do: store
+
+    if cut != [],
+      do:
+        Logger.warning(
+          "Pipeline test run: more than 1000 entries in store(s) #{Enum.join(cut, ", ")}; " <>
+            "the store writes list only the first 1000 of each"
+        )
+
+    written =
+      for {{store, key} = id, value} <- final, Map.get(seeded, id, :absent) != value do
+        %{
+          op: :put,
+          store: store,
+          key: key,
+          value: value,
+          ttl_ms: lifetime(scoped, store, key),
+          deleted: false
+        }
+      end
+
+    # A seeded entry beyond a cut store's first 1000 is not known gone.
+    deleted =
+      for {{store, key} = id, _value} <- seeded,
+          store not in cut,
+          not Map.has_key?(final, id) do
+        %{op: :delete, store: store, key: key, value: nil, ttl_ms: nil, deleted: true}
+      end
+
+    run
+    |> Map.put(:store_writes, Enum.sort_by(written ++ deleted, &{&1.store, &1.key}))
+    |> Map.put(:store_writes_cut, cut)
+  end
+
+  defp list_store(scoped, store) do
+    case Store.entries(scoped, {:named, store}, limit: 1000) do
+      {:ok, entries, meta} ->
+        {store, entries, meta.truncated}
+
+      {:error, reason} ->
+        Logger.error(
+          "Pipeline test run: could not list store #{store} of #{scoped}: #{inspect(reason)}"
+        )
+
+        nil
+    end
+  end
+
+  defp lifetime(scoped, store, key) do
+    case Store.lifetime_ms(scoped, {:named, store}, key) do
+      {:ok, ms} -> ms
+      _gone -> nil
+    end
+  end
+
+  # The outcome: an error the run met, the owner not among the pipelines
+  # that ran, another pipeline's answer before the owner's turn, else the
+  # comparison with the expectations.
+  defp judged(%{error: detail} = run, _test, _applied),
+    do: Map.merge(error(detail), %{observed: observed(run)})
+
+  defp judged(run, test, applied) do
+    owner_id = to_string(test.owner_id)
+    ids = Enum.map(applied, &to_string(Runner.pipeline_id(&1)))
+    observed = observed(run)
+
+    cond do
+      no_stub = no_stub(applied) ->
+        %{error(no_stub) | observed: observed}
+
+      owner_id not in ids ->
+        not_reached(run, test, owner_id, observed)
+
+      true ->
+        compared(test, observed)
+    end
+  end
+
+  defp not_reached(run, test, owner_id, observed) do
+    case run.stop do
+      %{status: :respond} = stop ->
+        by = Map.get(stop, :handled_by) || Map.get(stop, :pipeline_id)
+
+        %{
+          outcome: :answered_by_another,
+          detail: %{
+            pipeline_id: by,
+            pipeline_name: name_of(run.applied, by),
+            step_id: Map.get(stop, :step_id)
+          },
+          observed: observed
+        }
+
+      _forwarded_or_failed ->
+        %{
+          outcome: :stopped_matching,
+          detail: %{pipeline_id: owner_id, condition: failing_condition(test, owner_id)},
+          observed: observed
+        }
+    end
+  end
+
+  defp compared(test, observed) do
+    case Map.get(test, :expectations) do
+      nil ->
+        %{outcome: :passed, detail: %{}, observed: observed}
+
+      expectations ->
+        case Compare.compare(expectations, observed, Map.get(test, :ignore_fields) || []) do
+          {:passed, results} ->
+            %{outcome: :passed, detail: %{}, assertion_results: results, observed: observed}
+
+          {:failed, results, failed} ->
+            %{
+              outcome: :failed,
+              detail: %{failed: failed},
+              assertion_results: results,
+              observed: observed
+            }
+        end
+    end
+  end
+
+  defp no_stub(applied) do
+    applied
+    |> Enum.flat_map(&(Map.get(&1, :step_outcomes) || []))
+    |> Enum.find_value(fn outcome ->
+      if Map.get(outcome, :error_type) == "no_stub" do
+        %{
+          reason: :no_stub_for_call,
+          pipeline_id: Map.get(outcome, :pipeline_id),
+          step_id: Map.get(outcome, :id),
+          message: Map.get(outcome, :error)
+        }
+      end
+    end)
+  end
+
+  # The owner's first condition that does not hold for the request as the
+  # client sent it; the host pattern when that is what fails.
+  defp failing_condition(test, owner_id) do
+    case Map.get(test, :owner) do
+      %{} = owner ->
+        request = %{
+          host: URI.parse(test.input.url || "").host || "",
+          url: test.input.url,
+          path: URI.parse(test.input.url || "").path || "/",
+          method: test.input.method |> to_string() |> String.upcase(),
+          headers: Map.new(test.input.headers || %{})
+        }
+
+        failing_condition_of(owner, request)
+
+      _none ->
+        %{pipeline_id: owner_id}
+    end
+  end
+
+  defp failing_condition_of(owner, request) do
+    alias AlterneraProxy.Pipelines.Matcher
+
+    if Matcher.host_matches?(owner, request) do
+      owner
+      |> Map.get(:conditions, [])
+      |> List.wrap()
+      |> Enum.find(&(not Matcher.conditions_match?(%{conditions: [&1]}, request)))
+    else
+      %{kind: "host", host_pattern: Map.get(owner, :host_pattern)}
+    end
+  end
+
+  # Unstamped before it is compared: a saved expectation holds the
+  # reference as the setting writes it, `{{secret.NAME}}`, never this run's
+  # token.
+  defp observed(run) do
+    stop = Map.get(run, :stop)
+    applied = Map.get(run, :applied) || []
+
+    WireSecrets.unstamp_term(%{
+      upstream_request: Map.get(run, :forwarded),
+      response: Map.get(run, :response),
+      answered_by: answered_by(stop, applied, Map.get(run, :forwarded)),
+      store_writes: Map.get(run, :store_writes, []),
+      # The stores whose writes went past what a run lists (1000 each).
+      store_writes_cut: Map.get(run, :store_writes_cut, []),
+      calls: calls(applied),
+      steps: Enum.flat_map(applied, &(Map.get(&1, :step_outcomes) || []))
+    })
+  end
+
+  defp answered_by(%{status: :respond} = stop, applied, _forwarded) do
+    by = Map.get(stop, :handled_by) || Map.get(stop, :pipeline_id)
+
+    %{
+      pipeline_id: by,
+      pipeline_name: name_of(applied, by),
+      step_id: Map.get(stop, :step_id),
+      kind: :answer
+    }
+  end
+
+  defp answered_by(_stop, applied, %{}) do
+    last = List.last(applied)
+    id = last && Runner.pipeline_id(last)
+    %{pipeline_id: id, pipeline_name: name_of(applied, id), step_id: nil, kind: :forward}
+  end
+
+  defp answered_by(_stop, _applied, _forwarded), do: nil
+
+  # The calls the run's Request steps would have made, as their dry runs
+  # describe them (P2): shown, not expected.
+  defp calls(applied) do
+    for pipeline <- applied,
+        outcome <- Map.get(pipeline, :step_outcomes) || [],
+        %{call: %{} = call} <- [Map.get(outcome, :summary) || %{}] do
+      Map.merge(
+        %{pipeline_id: Runner.pipeline_id(pipeline), step_id: Map.get(outcome, :id)},
+        call
+      )
+    end
+  end
+
+  # -- helpers ---------------------------------------------------------------
+
+  defp owner(pipelines, id),
+    do: Enum.find(pipelines, &(to_string(id_of(&1)) == to_string(id)))
+
+  defp id_of(pipeline), do: Map.get(pipeline, :id) || Map.get(pipeline, :pipeline_id)
+
+  defp name_of(applied, id) do
+    Enum.find_value(applied, fn pipeline ->
+      if to_string(Runner.pipeline_id(pipeline)) == to_string(id), do: Map.get(pipeline, :name)
+    end)
+  end
+
+  defp plain_answer(answer) do
+    %{
+      status: answer.status,
+      headers: Map.new(answer.headers || []),
+      body: read_body(Map.get(answer, :body))
+    }
+  end
+
+  defp read_body(nil), do: ""
+  defp read_body(body) when is_binary(body), do: body
+  defp read_body(body), do: body |> Body.wrap() |> Body.read()
+
+  defp error(detail), do: %{outcome: :error, detail: detail, observed: nil}
+
+  defp header(headers, name), do: HeaderUtils.get_header_case_insensitive(headers || %{}, name)
+
+  defp put_header(headers, name, value) do
+    key =
+      Enum.find_value(Map.keys(headers), name, fn key ->
+        if String.downcase(to_string(key)) == name, do: key
+      end)
+
+    Map.put(headers, key, value)
+  end
+end

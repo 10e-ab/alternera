@@ -1,11 +1,11 @@
 # Bootstrap system test environment
 Code.require_file("system_test/support/system_test_bootstrap.ex")
-ReactiveProxy.SystemTest.Bootstrap.start()
+AlterneraProxy.SystemTest.Bootstrap.start()
 
 # Start ExUnit before loading test modules
 ExUnit.start(autorun: false)
 
-defmodule ReactiveProxy.SystemTest.SSLCertificatesAdvancedTest do
+defmodule AlterneraProxy.SystemTest.SSLCertificatesAdvancedTest do
   @moduledoc """
   Advanced system tests for SSL/TLS certificate functionality.
 
@@ -32,12 +32,12 @@ defmodule ReactiveProxy.SystemTest.SSLCertificatesAdvancedTest do
 
   @moduletag :system_test
 
-  alias ReactiveProxy.Proxy.Authenticator
-  alias ReactiveProxy.Settings
-  alias ReactiveProxy.SSL.CertificateManager
-  alias ReactiveProxy.SSL.HostnameMatcher
-  alias ReactiveProxy.SSL.TLSConfig
-  alias ReactiveProxy.SystemTest.SystemTestHelper
+  alias AlterneraProxy.Proxy.Authenticator
+  alias AlterneraProxy.Settings
+  alias AlterneraProxy.SSL.CertificateManager
+  alias AlterneraProxy.SSL.HostnameMatcher
+  alias AlterneraProxy.SSL.TLSConfig
+  alias AlterneraProxy.SystemTest.SystemTestHelper
 
   setup_all do
     # Start the resource tracker
@@ -319,7 +319,7 @@ defmodule ReactiveProxy.SystemTest.SSLCertificatesAdvancedTest do
         {"api.example.com", "*.example.com", true},
         {"example.com", "*.example.com", false},
         # A *.suffix wildcard matches every host below it at any depth
-        # (ReactiveProxy.HostPattern), never the suffix itself.
+        # (AlterneraProxy.HostPattern), never the suffix itself.
         {"sub.www.example.com", "*.example.com", true},
         {"example.com", "example.com", true},
         {"www.google.com", "*.example.com", false}

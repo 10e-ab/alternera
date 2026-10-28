@@ -1,8 +1,8 @@
-defmodule ReactiveProxy.Integration.RateLimiting.WebsocketRateLimitIntegrationTest do
-  use ReactiveProxy.DataCase, async: true
+defmodule AlterneraProxy.Integration.RateLimiting.WebsocketRateLimitIntegrationTest do
+  use AlterneraProxy.DataCase, async: true
 
-  alias ReactiveProxy.Accounts.Tenant
-  alias ReactiveProxy.RateLimiting.RateLimitManager
+  alias AlterneraProxy.Accounts.Tenant
+  alias AlterneraProxy.RateLimiting.RateLimitManager
 
   describe "Scenario 4: WebSocket vs HTTP separate limits" do
     test "HTTP limited but WebSocket continues" do

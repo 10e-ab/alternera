@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.Integration.ForwardProxyConnectionQuotaTest do
+defmodule AlterneraProxy.Integration.ForwardProxyConnectionQuotaTest do
   @moduledoc """
   The per-tenant connection quota (`max_concurrent_connections`, enforced by
   `ConnectionAdmission.claim_tenant_slot/1`) on the PLAIN forward-proxy port.
@@ -16,15 +16,15 @@ defmodule ReactiveProxy.Integration.ForwardProxyConnectionQuotaTest do
 
   # async: false — starts the forward listener (its bound port is a global
   # :persistent_term) and asserts on the global ConnectionAdmission and IP-cache ETS.
-  use ReactiveProxy.DataCase, async: false
+  use AlterneraProxy.DataCase, async: false
 
   import Bitwise
-  import ReactiveProxy.SecureIngressTestHelpers
-  import ReactiveProxy.TestHelpers
+  import AlterneraProxy.SecureIngressTestHelpers
+  import AlterneraProxy.TestHelpers
 
-  alias ReactiveProxy.Proxy.Authenticator
-  alias ReactiveProxy.Proxy.ConnectionAdmission
-  alias ReactiveProxy.Proxy.Streaming.H2HpackCodecPair
+  alias AlterneraProxy.Proxy.Authenticator
+  alias AlterneraProxy.Proxy.ConnectionAdmission
+  alias AlterneraProxy.Proxy.Streaming.H2HpackCodecPair
 
   @moduletag :integration
   @moduletag :use_traffic_repo

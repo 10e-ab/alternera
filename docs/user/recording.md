@@ -274,7 +274,7 @@ short, a notice under the panel says from when, and links to
 
 A body is recorded as the bytes pass through, without slowing the
 forwarding. Up to the installation's inline threshold (64 KiB unless
-`REACTIVE_PROXY_BODY_INLINE_THRESHOLD_BYTES` says otherwise) it is
+`ALTERNERA_PROXY_BODY_INLINE_THRESHOLD_BYTES` says otherwise) it is
 stored in the database with the exchange. Beyond that the default is to
 keep the first 64 KiB and count the rest: the record is marked
 **truncated** with the true total size, and the client still receives the
@@ -298,7 +298,7 @@ A body larger than the tenant's **Max Body Size** (100 MiB by default)
 keeps only its first **Max Body Size** bytes, in a file or within the
 inline 64 KiB as above; the record is marked **truncated** with the true
 total size, and the client still receives the whole body. A request that
-creates or updates a mock (the `REACTIVE-PROXY-TEST-*` headers, see
+creates or updates a mock (the `ALTERNERA-PROXY-TEST-*` headers, see
 [mocks](mocks.md)) keeps its whole response body whatever the limit,
 because the mock is built from it. A
 compressed body is decompressed before storage so that it can be searched,

@@ -2,7 +2,7 @@
 == The web application
 
 The UI is Phoenix LiveView. Every page is a LiveView under
-`lib/reactive_proxy_web/live/`, and most pages are split into tab
+`lib/alternera_proxy_web/live/`, and most pages are split into tab
 LiveComponents. The client side is thinner than the server side but is
 not three files: `app.js` registers around thirty-five hooks, of which the
 ones worth knowing are the chart hooks, `PageVisibility`, `CopyContent`,
@@ -16,12 +16,12 @@ about the patterns the pages share, not a tour of each page.
 | Page | Module
 
 | Monitor (`/`, `/monitor`) | `ProxyMonitorLive` with tab components for HTTP, WebSocket sessions and messages, connections, certificate errors, passthrough and metrics.
-| Search (`/search`) | `SearchLive`, generic over a traffic type: one `Search.Target` module per type, its id, label, resource, table and catalogue taken from the core's `ReactiveProxy.Search.Types` (`Search.Targets.HttpExchanges`, `Search.Targets.WebSocketSessions`, `Search.Targets.WebSocketMessages`, `Search.Targets.InboundConnections`, `Search.Targets.OutboundConnections`, `Search.Targets.SslErrors`) supplies the resource, the simple filters, the advanced field catalogue (`ReactiveProxy.Search.Fields.*`), the row loaders, the sort, tree and timeline choices and the row components; `Search.QueryBuilder` walks the condition tree and the timeline modules aggregate.
+| Search (`/search`) | `SearchLive`, generic over a traffic type: one `Search.Target` module per type, its id, label, resource, table and catalogue taken from the core's `AlterneraProxy.Search.Types` (`Search.Targets.HttpExchanges`, `Search.Targets.WebSocketSessions`, `Search.Targets.WebSocketMessages`, `Search.Targets.InboundConnections`, `Search.Targets.OutboundConnections`, `Search.Targets.SslErrors`) supplies the resource, the simple filters, the advanced field catalogue (`AlterneraProxy.Search.Fields.*`), the row loaders, the sort, tree and timeline choices and the row components; `Search.QueryBuilder` walks the condition tree and the timeline modules aggregate.
 | Tests (`/tests`) | `TestsLive`, with the editor under `tests_live/` and the list, executions and scenarios tabs under `tests/`.
 | Pipelines (`/pipelines`) | `PipelinesLive.Index`, with one step editor per plugin under `PipelinesLive.Plugins` (`TransformEditor`, `ConfigurationEditor`), each picked by the id its plugin's `editor/0` returns (`PipelinesLive.Editor.StepBodies` maps id to module).
 | Settings (`/settings`) | `SettingsLive`, the signed-in user's own settings: tabs for personal settings, security, API keys and SSL certificates.
 | Tenant (`/tenants/:id`) | `TenantShowLive`, tabs for members, proxy users, certificates of every kind, reverse sites.
-| Admin (`/admin`) | `AdminLive`, super-admin only: users, tenants, notifications, the licence key (the License tab, in the licensable edition only) and the System tab (`Admin.SystemTab` over `ReactiveProxy.SystemSettings`), shown with the `multi_user` feature (the Email and Allowed upstream addresses cards) or while the `:assistant` gate is on, which it is on every installation unless the configuration turns it off (the installation's Assistant card, `Admin.AssistantCard`, <<assistant>>). A super admin without `super_admin_bypass` is admitted to that tab alone when `:multi_user` is on (`AdminLive.system_only_offered?/1`); the top bar's Admin link takes them to their tenant's page, whose header carries the System settings link to it. Without `:multi_user` the one user is the super admin, and the tenant page's Assistant section (`TenantShow.AssistantSection`) renders `Admin.AssistantCard` in place of its own card, passing the tenant: that card is then the one Assistant card and saves the tenant's `assistant_data_access` too (`ReactiveProxyWeb.Assistant.DataAccess`). `Assistant.Access` ignores a tenant's own switch, backends and default without `:multi_user`.
+| Admin (`/admin`) | `AdminLive`, super-admin only: users, tenants, notifications, the licence key (the License tab, in the licensable edition only) and the System tab (`Admin.SystemTab` over `AlterneraProxy.SystemSettings`), shown with the `multi_user` feature (the Email and Allowed upstream addresses cards) or while the `:assistant` gate is on, which it is on every installation unless the configuration turns it off (the installation's Assistant card, `Admin.AssistantCard`, <<assistant>>). A super admin without `super_admin_bypass` is admitted to that tab alone when `:multi_user` is on (`AdminLive.system_only_offered?/1`); the top bar's Admin link takes them to their tenant's page, whose header carries the System settings link to it. Without `:multi_user` the one user is the super admin, and the tenant page's Assistant section (`TenantShow.AssistantSection`) renders `Admin.AssistantCard` in place of its own card, passing the tenant: that card is then the one Assistant card and saves the tenant's `assistant_data_access` too (`AlterneraProxyWeb.Assistant.DataAccess`). `Assistant.Access` ignores a tenant's own switch, backends and default without `:multi_user`.
 | Observatory (`/observatory`) | `ObservatoryLive` and its run and compare views.
 | Import, setup, sign-in, password | `ImportLive`, `SetupLive`, `SignInLive`, `ChangePasswordLive`.
 |===
@@ -30,7 +30,7 @@ about the patterns the pages share, not a tour of each page.
 
 Live routes are not gated by an authentication plug. They sit in
 `live_session :authenticated_routes` under the plain `:browser` pipeline,
-with the options `ReactiveProxyWeb.LiveSessionAuth.opts/1` builds:
+with the options `AlterneraProxyWeb.LiveSessionAuth.opts/1` builds:
 AshAuthentication's own, with its `on_mount` hook swapped for
 `LiveSessionAuth`. That hook runs AshAuthentication's token check on the
 connected mount only. On the dead render the pipeline's
@@ -42,7 +42,7 @@ loads the session and runs one gate of its own, `require_password_changed`, whic
 `/change-password`, exempting only `/change-password`, `/auth`, `/sign-in`
 and `/sign-out` by exact path or true sub-path so a future
 `/sign-in-history` cannot slip through a prefix match. The live session
-itself declares one `on_mount`, `ReactiveProxyWeb.StaticVersion` (see
+itself declares one `on_mount`, `AlterneraProxyWeb.StaticVersion` (see
 <<web-new-deploys>>), which runs ahead of every page's own and never
 halts a mount. Authentication itself is the `on_mount` each LiveView
 declares for itself. `LiveUserAuth` offers
@@ -159,7 +159,7 @@ page's pid, review verdicts through `Testing.Review`'s `context:` option,
 client's pid, so a save from the editor over the list is the list's own.
 A failed broadcast is logged and never fails the write.
 
-*Gathering.* `ReactiveProxyWeb.ListChanges` holds the page's state in its
+*Gathering.* `AlterneraProxyWeb.ListChanges` holds the page's state in its
 assigns. `enqueue/3` folds each event into a pending batch, one entry per
 record (`fold/3`): created then changed stays created, created then
 deleted drops out, a delete wins, and the page's own write does not
@@ -352,7 +352,7 @@ tab (`Workbench.PipelineEditorItem`, behind `WORKBENCH_ENABLED`) shares.
 A page that could not reach a session edits without one and saves through
 the action directly, as before.
 
-*Seeing another client's change.* `ReactiveProxyWeb.EditingFeedback`, in
+*Seeing another client's change.* `AlterneraProxyWeb.EditingFeedback`, in
 both editors: after another client's operations (`{:ops, rev, entries}`
 carries each entry's `client_id` and `client_kind`) the page pushes
 `editing:flash` `{targets, name, color}`, and `EditingFocus` rings each
@@ -399,7 +399,7 @@ anywhere in the form. Both editors therefore take from a change event
 only the field its `_target` names, and from a Save every posted field
 but those another client set after this page last changed them
 (`editing_stale`), unless this page's user is in that field now
-(`ReactiveProxyWeb.EditingPostedFields`). And they push the values
+(`AlterneraProxyWeb.EditingPostedFields`). And they push the values
 another client changed in text and number fields as
 `editing:field-value` (`{node, field, input, from, to}`, `from` and `to`
 as this viewer sees them; `EditorSync.field_values/3` in either editor,
@@ -860,7 +860,7 @@ parameters.
 
 A viewer modal, one that shows a thing that already exists, keeps that
 thing's id in the URL too, so a reload or a remount opens it again and
-Back closes it. `ReactiveProxyWeb.ViewerModals` lists them by LiveView and
+Back closes it. `AlterneraProxyWeb.ViewerModals` lists them by LiveView and
 live action:
 
 [cols="2,2,3"]
@@ -958,10 +958,10 @@ up to a thousand rows.
 
 === The Workbench
 
-The Workbench (`ReactiveProxyWeb.WorkbenchLive`) is a LiveView of its own
+The Workbench (`AlterneraProxyWeb.WorkbenchLive`) is a LiveView of its own
 next to the page's, rendered from the root layout by `Layouts.workbench/1`
 for a signed-in user on a page of the `:authenticated_routes`
-live_session, while `ReactiveProxy.Features.workbench_enabled?/0` holds (on
+live_session, while `AlterneraProxy.Features.workbench_enabled?/0` holds (on
 by default, `WORKBENCH_ENABLED=false` turns it off, the test config keeps
 it off). `live_render/3` with a conn ignores `:sticky`, and none is needed:
 a live navigation replaces only the page's LiveView, so the Workbench
@@ -1071,9 +1071,9 @@ root, `#workbench-panes-<path>` below it, the path being the children
 taken from the root, `1` or `0-1`), its first child's wrapper, its
 divider (`#workbench-divider`, `#workbench-divider-<path>`) and its
 second child's wrapper. The server keeps each ratio (`Tabs.resize/3`,
-clamped to 0.15..0.85) and renders it as `--rp-wb-ratio` and
+clamped to 0.15..0.85) and renders it as `--ap-wb-ratio` and
 `data-ratio` on the split's element; the first child's wrapper reads the
-nearest `--rp-wb-ratio`, which is its own split's, since a nested split
+nearest `--ap-wb-ratio`, which is its own split's, since a nested split
 sets its own. While a divider is dragged the hook sets the property
 itself, again after every patch, and pushes `resize_split` {path, ratio}
 when it is let go (a double-click, Home or End push 0.5, an arrow key a
@@ -1140,7 +1140,7 @@ document listener before LiveView's own handling and pushed as `open`, so
 a stream row frozen at insert time works and no page needs server wiring;
 without the Workbench the element does what it did before. From the
 server, `Workbench.open/2` finds the Workbench of the same websocket in
-`ReactiveProxyWeb.WorkbenchRegistry` by `transport_pid/1`, and
+`AlterneraProxyWeb.WorkbenchRegistry` by `transport_pid/1`, and
 `open_or_queue/2` falls back to a pushed event the hook holds until the
 Workbench mounts. The viewer parameters (`trace`, `execution_id`,
 `pipeline_executions`) and the editor routes open their tab and leave the
@@ -1163,7 +1163,7 @@ Workbench so the page it lands on shows. A tab closed
 since stays closed: the reply says `closed: true` and the hook goes on
 the way the steps say it went (`history.back()` or `forward()`), so the
 entry is stepped over. The hook mirrors the tab
-keys, each with its pane, to sessionStorage (`rp-workbench`, stamped with
+keys, each with its pane, to sessionStorage (`ap-workbench`, stamped with
 the user id) with the layout (`Tabs.to_storage/1`: a pane's index, or
 `%{split, ratio, children}`), the root's orientation, the focused pane
 and each pane's selected key, and hands them back on mount, so a reload
@@ -1177,9 +1177,9 @@ the page's tenant (`?tenant_id=`) and clears itself on a change. The
 sign-in page drops the stored copy. A lone viewer's frame is centred; from
 the second tab, or an editor's first (`Item.pins_frame?/0`), the frame is
 pinned at the top it had then (`reactive_modal`'s `pin`): the hook writes
-that top to `--rp-modal-pin-top` on `<html>`, which no patch touches, and
+that top to `--ap-modal-pin-top` on `<html>`, which no patch touches, and
 `app.css` moves the panel from it. The page-owned modal stack does the
-same with `--rp-modal-stack-top`.
+same with `--ap-modal-stack-top`.
 
 Only the drawn tabs render, so a tab drawn again is built anew and its
 scroll areas start at the top. The hook keeps each tab's areas instead: a
@@ -1333,13 +1333,13 @@ on the Search page) turns it into CSS on the cells' `data-col-id`: an
 none` for the others, the registered `display` forced on the shown ones
 so they stay on screen at any width, and the widths. A layout change
 re-sends that attribute only. The header of every expandable table
-carries a spacer of the chevron's size (`.rp-head-chevron-spacer`), so
+carries a spacer of the chevron's size (`.ap-head-chevron-spacer`), so
 header and row cells line up. The Pipelines cell hides with `max-xl:hidden` rather than `hidden
 xl:flex`, so a forced `display: flex` keeps its column direction.
 
 The built-in columns are not edited in place, and the browser keeps no
 widths for this table: the hook reads none from localStorage, and the
-root layout's pre-render width script leaves out `.rp-layout-table`
+root layout's pre-render width script leaves out `.ap-layout-table`
 tables (the Monitor's HTTP table has the same id and still keeps its
 widths there). The hook pushes `table_column_widths` with the stored
 widths (capped at 4000 pixels, the most a layout stores) after a drag,
@@ -1386,9 +1386,9 @@ column is at its floor does the table overflow, and a stored width is
 then kept (shrinking buys nothing, and a drag would otherwise fall back
 to the floor). Under `scroll` every column keeps its width and a drop
 stores only the dragged one's. When the widths do not fit, the inner box
-(`.rp-table-inner`) gets a `min-width`, so the header and rows extend and
+(`.ap-table-inner`) gets a `min-width`, so the header and rows extend and
 the wrapper scrolls, and the first column turns `position: sticky` over
-the backgrounds `.rp-layout-table` sets in `app.css`. A `ResizeObserver`
+the backgrounds `.ap-layout-table` sets in `app.css`. A `ResizeObserver`
 re-renders when the table's width changes.
 
 === Timeline charts
@@ -1470,7 +1470,7 @@ does not carry it. The `LuaEditor` hook in `app.js`
 on its first mount in a page, appends a `<script>` with the URL from
 `data-editor-src` (a `~p` static path, so a deploy gets the digested
 name); the CSP's `script-src 'self'` lets a same-origin script in
-without a nonce. The bundle publishes `window.ReactiveProxyLuaEditor`,
+without a nonce. The bundle publishes `window.AlterneraProxyLuaEditor`,
 and the hook then draws the editor into the sibling element named by
 `data-editor-parent`, which is `phx-update="ignore"` so patches leave
 CodeMirror's DOM alone, and hides the textarea (`hidden`, kept out of
@@ -1555,7 +1555,7 @@ attribute and keeps that attribute out of patches with
 form; the set is stored in `localStorage` under
 `pipelineEditor.collapsedColumns`. What it applies never collapses every
 column (Pipeline stays open then). The rest is the editor's colocated
-CSS (`ReactiveProxyWeb.ColocatedCSS`): per breakpoint it shows the
+CSS (`AlterneraProxyWeb.ColocatedCSS`): per breakpoint it shows the
 collapse control or the strip, sets the content to `display: none` and
 rewrites the two grids' `grid-template-columns`, only where the column
 sits beside another one; stacked, everything shows. Hidden content stays
@@ -1587,7 +1587,7 @@ component the step card's Id & description toggle uses too.
 The step cards' folds are remembered apart, per pipeline, by the
 `PipelineFolds` hook (`assets/js/hooks/pipeline_folds.js`, its logic in
 `pipeline_folds_state.js`) on `#pipeline-steps`: one `localStorage`
-entry per pipeline, `rp-pipeline-folds:<pipeline id>`, keyed by step id.
+entry per pipeline, `ap-pipeline-folds:<pipeline id>`, keyed by step id.
 A card, branch, catch or Otherwise folds on the server, which pushes each
 change as `pipeline_folds`; on mount the hook sends the folded ones back
 as `restore_folds` (`PipelinesLive.Editor.Folds.restore/4`). A card's
@@ -1792,7 +1792,7 @@ A deploy restarts the app, and every open tab's socket reconnects to a
 server that renders with the new code while the tab still runs the old
 `app.js` and `app.css`. The root layout marks both `phx-track-static`, so
 each join reports the digested paths the tab loaded, and
-`ReactiveProxyWeb.StaticVersion`, the `:authenticated_routes` live
+`AlterneraProxyWeb.StaticVersion`, the `:authenticated_routes` live
 session's `on_mount`, compares them with the endpoint's cache manifest
 through `Phoenix.LiveView.static_changed?/1`. `StaticVersion.action/3`
 decides from that result and two connect params the client sends,
@@ -1821,7 +1821,7 @@ always false there.
 === The user guide
 
 `/docs` and `/docs/:slug` are `DocsLive`, and the pages it shows are
-literals in `ReactiveProxyWeb.UserDocs`: every `docs/user/*.md` file is an
+literals in `AlterneraProxyWeb.UserDocs`: every `docs/user/*.md` file is an
 `@external_resource` of `UserDocs.Written`, parsed by EarmarkParser,
 highlighted by Makeup and written out as HTML by `UserDocs.Html` while
 `mix compile` runs (`UserDocs.Builder`, a separate module because a module
@@ -1840,7 +1840,7 @@ the compiled one and asks for a recompile when a page was added or removed. A
 release carries the rendered HTML and needs neither the Markdown nor the
 renderers. The builder enforces the page format: the eight section names,
 a `verified:` release marker on every written page, `licensed:` naming a
-`ReactiveProxy.Licensing` feature, a ` [pro]` heading suffix that renders
+`AlterneraProxy.Licensing` feature, a ` [pro]` heading suffix that renders
 the badge and is dropped from the heading id (an `h3` under a marked `h2`
 is gated with it), GitHub's `-1`, `-2` suffix on a repeated heading id, a
 mermaid block limited to
@@ -1898,7 +1898,7 @@ offset returns the rest. `list_user_docs` calls a page's front-matter
 heading. The builder
 knows nothing about the router (calling it from a module compiled this
 early would risk a compile cycle);
-`test/reactive_proxy_web/user_docs_app_links_test.exs` resolves every app
+`test/alternera_proxy_web/user_docs_app_links_test.exs` resolves every app
 link in every compiled page with `Phoenix.Router.route_info/4`, checks
 the tab parameter against the target template's `<:tab id="…">` literals
 (or `SettingsLive.tabs/0`) and refuses a surface in

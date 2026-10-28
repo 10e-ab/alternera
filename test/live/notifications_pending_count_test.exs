@@ -1,20 +1,20 @@
-defmodule ReactiveProxyWeb.NotificationsPendingCountTest do
+defmodule AlterneraProxyWeb.NotificationsPendingCountTest do
   @moduledoc """
   The count pill on both Notifications tabs counted every row, acknowledged
   and recovered ones included, while the banner shows only pending rows. The
   pill now counts pending rows and says so.
   """
-  use ReactiveProxyWeb.ConnCase, async: false
+  use AlterneraProxyWeb.ConnCase, async: false
 
   import Phoenix.LiveViewTest
-  import ReactiveProxy.TestHelpers
-  import ReactiveProxy.TenantDeletionFixtures, only: [enable_super_admin_bypass!: 0]
+  import AlterneraProxy.TestHelpers
+  import AlterneraProxy.TenantDeletionFixtures, only: [enable_super_admin_bypass!: 0]
 
   require Ash.Query
 
-  alias ReactiveProxy.Accounts.Notification
+  alias AlterneraProxy.Accounts.Notification
 
-  defp system, do: ReactiveProxy.SystemActor.new()
+  defp system, do: AlterneraProxy.SystemActor.new()
 
   defp create_notification(tenant_id, ref, overrides \\ %{}) do
     attrs =

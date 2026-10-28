@@ -1421,13 +1421,13 @@ defmodule LoadTest.Runner do
   # with a bare `:undef`; say which node it was and how to pick another
   # before the tenant is touched.
   defp ensure_pipeline_profiles!(node) do
-    case :rpc.call(node, Code, :ensure_loaded?, [ReactiveProxy.Testing.PipelineProfiles]) do
+    case :rpc.call(node, Code, :ensure_loaded?, [AlterneraProxy.Testing.PipelineProfiles]) do
       true ->
         :ok
 
       false ->
         abort!(
-          "the proxy on #{node} has no pipeline profiles (ReactiveProxy.Testing.PipelineProfiles " <>
+          "the proxy on #{node} has no pipeline profiles (AlterneraProxy.Testing.PipelineProfiles " <>
             "is not in its code); it runs a build without them, or PROXY_NODE names the wrong " <>
             "proxy (set PROXY_NODE, PROXY_PORT and PHOENIX_PORT to the one you mean)"
         )
@@ -1466,7 +1466,7 @@ defmodule LoadTest.Runner do
     site = if cfg.door == :reverse, do: put_up_reverse_site(node, mock)
 
     tenant_id =
-      case :rpc.call(node, ReactiveProxy.Testing.LoadTestSetup, :get_tenant, []) do
+      case :rpc.call(node, AlterneraProxy.Testing.LoadTestSetup, :get_tenant, []) do
         {:ok, %{id: id}} -> id
         other -> abort!("no Load Test tenant: #{inspect(other)}")
       end
@@ -1478,7 +1478,7 @@ defmodule LoadTest.Runner do
 
     case :rpc.call(
            node,
-           ReactiveProxy.Testing.PipelineProfiles,
+           AlterneraProxy.Testing.PipelineProfiles,
            :install,
            [
              tenant_id,
@@ -1503,7 +1503,7 @@ defmodule LoadTest.Runner do
       other ->
         if site,
           do:
-            :rpc.call(node, ReactiveProxy.Testing.LoadTestSetup, :restore_reverse, [site], 60_000)
+            :rpc.call(node, AlterneraProxy.Testing.LoadTestSetup, :restore_reverse, [site], 60_000)
 
         abort!("could not install pipeline profile #{cfg.pipeline_profile}: #{inspect(other)}")
     end
@@ -1512,7 +1512,7 @@ defmodule LoadTest.Runner do
   defp put_up_reverse_site(node, mock) do
     case :rpc.call(
            node,
-           ReactiveProxy.Testing.LoadTestSetup,
+           AlterneraProxy.Testing.LoadTestSetup,
            :enable_reverse_for_run,
            [mock, self()],
            60_000
@@ -1533,14 +1533,14 @@ defmodule LoadTest.Runner do
     if site = pipeline[:site] do
       LoadTest.Setup.configure_reverse_site(nil)
 
-      case :rpc.call(node, ReactiveProxy.Testing.LoadTestSetup, :restore_reverse, [site], 60_000) do
+      case :rpc.call(node, AlterneraProxy.Testing.LoadTestSetup, :restore_reverse, [site], 60_000) do
         :ok -> IO.puts("✅ Reverse site removed")
         other -> IO.puts("⚠️  Reverse site teardown: #{inspect(other)} — the next run reclaims it")
       end
     end
 
     if before = pipeline[:budget] do
-      :rpc.call(node, ReactiveProxy.Testing.PipelineProbe, :set_budget_limit, [before])
+      :rpc.call(node, AlterneraProxy.Testing.PipelineProbe, :set_budget_limit, [before])
       IO.puts("✅ Held-bytes budget put back to #{div(before, 1_048_576)} MiB")
     end
   end
@@ -1551,7 +1551,7 @@ defmodule LoadTest.Runner do
   defp put_held_budget(_node, nil), do: nil
 
   defp put_held_budget(node, mb) do
-    case :rpc.call(node, ReactiveProxy.Testing.PipelineProbe, :set_budget_limit, [mb * 1_048_576]) do
+    case :rpc.call(node, AlterneraProxy.Testing.PipelineProbe, :set_budget_limit, [mb * 1_048_576]) do
       {:ok, before} ->
         IO.puts("✅ Held-bytes budget cut to #{mb} MiB for the run")
         before
@@ -1595,7 +1595,7 @@ defmodule LoadTest.Runner do
       end
 
     methods_str = Enum.map_join(cfg.http_methods, ", ", &String.upcase(to_string(&1)))
-    IO.puts("\n🚀 ReactiveProxy #{cfg.title} Load Test#{mode_suffix}")
+    IO.puts("\n🚀 AlterneraProxy #{cfg.title} Load Test#{mode_suffix}")
     IO.puts(String.duplicate("=", 60))
     IO.puts("HTTP Methods: #{methods_str}")
 
@@ -1810,7 +1810,7 @@ defmodule LoadTest.Runner do
           result =
             :rpc.call(
               server_node,
-              ReactiveProxy.Testing.LoadTestSetup,
+              AlterneraProxy.Testing.LoadTestSetup,
               :configure_for_protocol,
               [protocol]
             )
@@ -1845,7 +1845,7 @@ defmodule LoadTest.Runner do
         true ->
           case :rpc.call(
                  server_node,
-                 ReactiveProxy.Testing.LoadTestSetup,
+                 AlterneraProxy.Testing.LoadTestSetup,
                  :get_tenant,
                  []
                ) do
@@ -1872,7 +1872,7 @@ defmodule LoadTest.Runner do
   # tenant) made the client advertise 6x the bridge's real per-origin capacity
   # from the first request.
   defp fetch_streaming_h1_pool_size(server_node, tenant_id) do
-    case :rpc.call(server_node, ReactiveProxy.SettingsCache, :get_settings, [tenant_id]) do
+    case :rpc.call(server_node, AlterneraProxy.SettingsCache, :get_settings, [tenant_id]) do
       {:badrpc, _} -> nil
       %{streaming_h1_pool_size: size} when is_integer(size) and size > 0 -> size
       %{} -> 16
@@ -1889,7 +1889,7 @@ defmodule LoadTest.Runner do
           result =
             :rpc.call(
               server_node,
-              ReactiveProxy.Testing.LoadTestSetup,
+              AlterneraProxy.Testing.LoadTestSetup,
               :configure_http2_initial_max_streams,
               [max_streams]
             )
@@ -1920,7 +1920,7 @@ defmodule LoadTest.Runner do
           result =
             :rpc.call(
               server_node,
-              ReactiveProxy.Testing.LoadTestSetup,
+              AlterneraProxy.Testing.LoadTestSetup,
               :reset_tenant_settings,
               []
             )
@@ -2079,15 +2079,15 @@ defmodule LoadTest.Runner do
           # Configure protocol settings (including HTTP/2 max_concurrent_streams)
           :rpc.call(
             server_node,
-            ReactiveProxy.Testing.LoadTestSetup,
+            AlterneraProxy.Testing.LoadTestSetup,
             :configure_for_protocol,
             [protocol]
           )
 
-          :rpc.call(server_node, ReactiveProxy.Telemetry.PerformanceMetrics, :disable, [])
-          :rpc.call(server_node, ReactiveProxy.Telemetry.PerformanceMetrics, :enable, [])
+          :rpc.call(server_node, AlterneraProxy.Telemetry.PerformanceMetrics, :disable, [])
+          :rpc.call(server_node, AlterneraProxy.Telemetry.PerformanceMetrics, :enable, [])
           # Hold metrics to accumulate across periodic flushes (load tests can take > 60s)
-          :rpc.call(server_node, ReactiveProxy.Telemetry.PerformanceMetrics, :hold_metrics, [])
+          :rpc.call(server_node, AlterneraProxy.Telemetry.PerformanceMetrics, :hold_metrics, [])
           IO.puts("   └─ Server metrics reset (holding across flushes)")
 
         _ ->
@@ -2271,7 +2271,7 @@ defmodule LoadTest.Runner do
   # The key names become `x-load-test-<key>` request headers, and the Search
   # page matches four of them as first-class fields (`load_test_run_id`,
   # `load_test_protocol`, `load_test_size`, `load_test_scenario` in
-  # `ReactiveProxy.Search.QueryBuilder`). `size` is spelled the way the
+  # `AlterneraProxy.Search.QueryBuilder`). `size` is spelled the way the
   # Observatory labels the column; it was `payload` until 2026-09-20, and the
   # search field still matches the old key so older runs stay findable.
   defp set_scenario_context(name, concurrency, ctx) do
@@ -3393,16 +3393,16 @@ defmodule LoadTest.ServerReport do
       case LoadTest.Common.connect_proxy(server_node) do
         true ->
           # Release held metrics and call report on the server
-          :rpc.call(server_node, ReactiveProxy.Telemetry.PerformanceMetrics, :release_metrics, [])
-          :rpc.call(server_node, ReactiveProxy.Telemetry.PerformanceMetrics, :report, [])
+          :rpc.call(server_node, AlterneraProxy.Telemetry.PerformanceMetrics, :release_metrics, [])
+          :rpc.call(server_node, AlterneraProxy.Telemetry.PerformanceMetrics, :report, [])
 
         _ ->
           IO.puts("Could not connect to server")
-          IO.puts("Run manually: ReactiveProxy.Telemetry.PerformanceMetrics.report()")
+          IO.puts("Run manually: AlterneraProxy.Telemetry.PerformanceMetrics.report()")
       end
     else
       IO.puts("Distribution not started - run with --name flag")
-      IO.puts("Run manually: ReactiveProxy.Telemetry.PerformanceMetrics.report()")
+      IO.puts("Run manually: AlterneraProxy.Telemetry.PerformanceMetrics.report()")
     end
   rescue
     e ->

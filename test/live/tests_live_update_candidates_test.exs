@@ -1,4 +1,4 @@
-defmodule ReactiveProxyWeb.TestsLiveUpdateCandidatesTest do
+defmodule AlterneraProxyWeb.TestsLiveUpdateCandidatesTest do
   @moduledoc """
   Regression tests for TestUpdateCandidate rendering in TestsLive.
 
@@ -7,12 +7,12 @@ defmodule ReactiveProxyWeb.TestsLiveUpdateCandidatesTest do
   reference non-existent fields (body_changed, headers_changed, body_diff).
   """
 
-  use ReactiveProxyWeb.ConnCase, async: true
+  use AlterneraProxyWeb.ConnCase, async: true
   import Phoenix.LiveViewTest
-  import ReactiveProxy.TestHelpers
+  import AlterneraProxy.TestHelpers
 
-  alias ReactiveProxy.Testing.Test
-  alias ReactiveProxy.Testing.TestUpdateCandidate
+  alias AlterneraProxy.Testing.Test
+  alias AlterneraProxy.Testing.TestUpdateCandidate
 
   setup do
     unique_id = System.unique_integer([:positive])
@@ -49,7 +49,7 @@ defmodule ReactiveProxyWeb.TestsLiveUpdateCandidatesTest do
   end
 
   defp create_exchange(tenant) do
-    ReactiveProxy.Proxy.HttpExchange
+    AlterneraProxy.Proxy.HttpExchange
     |> Ash.Changeset.for_create(
       :create,
       %{

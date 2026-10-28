@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.H2TestClient do
+defmodule AlterneraProxy.H2TestClient do
   @moduledoc """
   Hand-rolled HTTP/2 client for driving `H2HolderCodec` (and friends) over a
   loopback socket pair in tests.
@@ -26,7 +26,7 @@ defmodule ReactiveProxy.H2TestClient do
   import Bitwise, only: [|||: 2]
   import ExUnit.Callbacks, only: [on_exit: 1]
 
-  alias ReactiveProxy.Proxy.Streaming.{H2FrameRouter, H2HolderCodec, H2HpackCodecPair}
+  alias AlterneraProxy.Proxy.Streaming.{H2FrameRouter, H2HolderCodec, H2HpackCodecPair}
 
   @type conn :: %{
           sock: port(),
@@ -238,12 +238,12 @@ defmodule ReactiveProxy.H2TestClient do
 
     # The codec reads tenant settings in its own process, which would resolve
     # to the global cache: point it at the test's isolated instance.
-    settings_cache = ReactiveProxy.SettingsCache.instance_pdict_entries()
+    settings_cache = AlterneraProxy.SettingsCache.instance_pdict_entries()
 
     # With the test's `$callers`, so an async test's private sandbox
     # connection reaches the codec (and what it starts).
     codec_pid =
-      ReactiveProxy.TestHelpers.spawn_link_in_tree(fn ->
+      AlterneraProxy.TestHelpers.spawn_link_in_tree(fn ->
         Enum.each(settings_cache, fn {key, value} -> Process.put(key, value) end)
 
         receive do

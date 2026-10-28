@@ -1,5 +1,5 @@
-defmodule ReactiveProxy.SystemTest.IntegrityHelpers do
-  @compile {:no_warn_undefined, ReactiveProxy.SystemTest.Http2Client}
+defmodule AlterneraProxy.SystemTest.IntegrityHelpers do
+  @compile {:no_warn_undefined, AlterneraProxy.SystemTest.Http2Client}
   @moduledoc """
   Helper functions for verifying data integrity in system tests.
 
@@ -15,7 +15,7 @@ defmodule ReactiveProxy.SystemTest.IntegrityHelpers do
 
   require Logger
 
-  alias ReactiveProxy.SystemTest.Http2Client
+  alias AlterneraProxy.SystemTest.Http2Client
 
   @doc """
   Calculate SHA256 hash of binary data.

@@ -1,0 +1,561 @@
+<div class="space-y-6">
+  <%!-- Host for the app-wide "Download" hook: the reveal pushes base64
+        payloads to it, so the generated key is never written server-side. --%>
+  <div phx-hook="Download" id="access-certificate-download-handler" style="display: none;"></div>
+  <.reactive_section
+    title="Access Certificates"
+    description="Public client certificates that authenticate inbound clients to the proxy's secure listener. Register or generate them here first, then assign each to a proxy user when you create it — an unassigned certificate authenticates as nobody. Only derived metadata is shown; no private key is ever uploaded or stored."
+  >
+    <:action>
+      <div class="flex items-center gap-2">
+        <.help_link topic={:access_certificates} />
+        <.reactive_button
+          :if={@licensed}
+          type="button"
+          id="generate-access-certificate"
+          variant="secondary"
+          phx-click="show_generate_certificate_modal"
+          phx-target={@myself}
+          data-palette-section="Actions"
+          data-palette-action
+        >
+          <.icon name="hero-key" class="w-4 h-4 mr-1" /> Generate Certificate
+        </.reactive_button>
+        <.reactive_button
+          :if={@licensed}
+          type="button"
+          id="new-access-certificate"
+          variant="primary"
+          phx-click="show_register_certificate_modal"
+          phx-target={@myself}
+          data-palette-section="Actions"
+          data-palette-action
+        >
+          <.icon name="hero-plus" class="w-4 h-4 mr-1" /> Register Certificate
+        </.reactive_button>
+      </div>
+    </:action>
+
+    <div :if={!@licensed} class="mb-4">
+      <.callout kind={:warning}>
+        The secure proxy ingress feature is not licensed for this installation. Registered certificates are listed read-only.
+      </.callout>
+    </div>
+
+    <div :if={@list_error} id="access-certificates-error">
+      <.callout kind={:error} class="mb-4">{@list_error}</.callout>
+    </div>
+
+    <.reactive_simple_table
+      min_width="min-w-[64rem]"
+      id="access-certificates-list"
+      rows={@certificates}
+      empty_message="No access certificates yet. Register a client's public certificate (or generate one here) — you assign it to a proxy user when you create that user below."
+      resizable={false}
+    >
+      <:col :let={cert} label="Name / Status" class="w-44 flex-shrink-0">
+        <div class="font-medium text-gray-900 dark:text-white">
+          <div class="truncate" title={cert.name}>{cert.name}</div>
+          <div
+            :if={cert.description}
+            class="truncate text-xs font-normal text-gray-500 dark:text-gray-300"
+            title={cert.description}
+          >
+            {cert.description}
+          </div>
+          <% {active_color, active_label} = active_badge(cert.active) %>
+          <span id={"access-cert-active-badge-#{cert.id}"} class="inline-block mt-1">
+            <.reactive_badge color={active_color} variant="small">
+              {active_label}
+            </.reactive_badge>
+          </span>
+        </div>
+      </:col>
+      <:col :let={cert} label="Proxy User" class="w-44 flex-shrink-0">
+        <%= if cert.proxy_user_id do %>
+          <div class="truncate text-gray-700 dark:text-gray-300" title={proxy_user_name(cert)}>
+            {proxy_user_name(cert)}
+          </div>
+        <% else %>
+          <span
+            id={"access-certificate-unassigned-#{cert.id}"}
+            class="text-xs text-amber-600 dark:text-amber-400"
+            title="Not bound to a proxy user, so it authenticates as nobody. Assign it when creating or editing a proxy user."
+          >
+            Unassigned
+          </span>
+        <% end %>
+      </:col>
+      <:col :let={cert} label="Subject" class="flex-1 min-w-0">
+        <code
+          class="text-xs font-mono text-gray-600 dark:text-gray-300 break-all"
+          title={cert.subject}
+        >
+          {cert.subject}
+        </code>
+      </:col>
+      <:col :let={cert} label="Validity" class="w-56 flex-shrink-0">
+        <% {badge_color, badge_label} = expiry_badge(cert.valid_until) %>
+        <div class="flex items-center gap-2">
+          <span id={"access-cert-validity-#{cert.id}"} class="text-gray-700 dark:text-gray-300">
+            {format_date(cert.valid_from)} – {format_date(cert.valid_until)}
+          </span>
+          <span id={"access-cert-expiry-badge-#{cert.id}"}>
+            <.reactive_badge color={badge_color} variant="pill">
+              {badge_label}
+            </.reactive_badge>
+          </span>
+        </div>
+      </:col>
+      <:col :let={cert} label="Fingerprint (SHA-256)" class="w-52 flex-shrink-0">
+        <div class="flex items-center gap-1">
+          <code class="text-xs font-mono text-gray-600 dark:text-gray-300">
+            {truncated_fingerprint(cert.fingerprint_sha256)}
+          </code>
+          <.copy_button
+            :if={cert.fingerprint_sha256}
+            id={"copy-access-fingerprint-#{cert.id}"}
+            text={cert.fingerprint_sha256}
+            title="Copy full fingerprint"
+          />
+        </div>
+      </:col>
+      <:col :let={cert} label="Actions" class="w-28 flex-shrink-0">
+        <div :if={@licensed} class="flex items-center gap-2">
+          <button
+            :if={cert.active}
+            type="button"
+            id={"deactivate-access-certificate-#{cert.id}"}
+            phx-click="deactivate_certificate"
+            phx-value-id={cert.id}
+            phx-target={@myself}
+            class="text-yellow-600 hover:text-yellow-800 dark:text-yellow-400 dark:hover:text-yellow-300"
+            title="Deactivate — clients presenting this certificate stop authenticating"
+          >
+            <.icon name="hero-pause-circle" class="w-4 h-4" />
+          </button>
+          <button
+            :if={!cert.active}
+            type="button"
+            id={"activate-access-certificate-#{cert.id}"}
+            phx-click="activate_certificate"
+            phx-value-id={cert.id}
+            phx-target={@myself}
+            class="text-green-600 hover:text-green-800 dark:text-green-400 dark:hover:text-green-300"
+            title="Activate — let clients presenting this certificate authenticate"
+          >
+            <.icon name="hero-play-circle" class="w-4 h-4" />
+          </button>
+          <button
+            type="button"
+            id={"delete-access-certificate-#{cert.id}"}
+            phx-click="delete_certificate"
+            phx-value-id={cert.id}
+            phx-target={@myself}
+            data-confirm={"Are you sure you want to delete the access certificate \"#{cert.name}\"? Clients presenting it will no longer authenticate."}
+            class="text-red-600 hover:text-red-800 dark:text-red-400 dark:hover:text-red-300"
+            title="Delete"
+          >
+            <.icon name="hero-trash" class="w-4 h-4" />
+          </button>
+        </div>
+      </:col>
+    </.reactive_simple_table>
+
+    <.reactive_pagination
+      id="access-certificates-pagination"
+      current_page={@certificates_page}
+      total_pages={@certificates_total_pages}
+      total_count={@certificates_total_count}
+      per_page={Pagination.per_page()}
+      page_event="certificates_page"
+      target={@myself}
+    />
+  </.reactive_section>
+
+  <%!-- Register Modal --%>
+  <.reactive_modal
+    id="access-certificate-modal"
+    show={@show_certificate_modal}
+    title="Register Access Certificate"
+    on_cancel="hide_certificate_modal"
+    on_cancel_target={@myself}
+    size="lg"
+  >
+    <:body>
+      <form
+        id="access-certificate-form"
+        phx-submit="save_certificate"
+        phx-change="update_certificate_form"
+        phx-target={@myself}
+        class="space-y-4"
+      >
+        <div :if={@certificate_form_error} id="access-certificate-form-error">
+          <.callout kind={:error}>{@certificate_form_error}</.callout>
+        </div>
+
+        <.reactive_input
+          label="Name"
+          type="text"
+          name="access_certificate_form[name]"
+          value={@certificate_form["name"]}
+          placeholder="e.g., partner-gateway 2026"
+          required
+        />
+
+        <.reactive_input
+          label="Description (optional)"
+          type="text"
+          name="access_certificate_form[description]"
+          value={@certificate_form["description"]}
+          placeholder="Which client presents this certificate"
+        />
+
+        <div>
+          <label
+            for="access-certificate-proxy-user"
+            class="block text-sm font-medium mb-1 text-gray-700 dark:text-gray-300"
+          >
+            Proxy User
+            <span class="font-normal text-gray-500 dark:text-gray-300">(optional)</span>
+          </label>
+          <select
+            id="access-certificate-proxy-user"
+            name="access_certificate_form[proxy_user_id]"
+            class="ap-input w-full"
+          >
+            <option value="" selected={@certificate_form["proxy_user_id"] in [nil, ""]}>
+              Leave unassigned for now
+            </option>
+            <option
+              :for={user <- @proxy_users}
+              value={user.id}
+              selected={@certificate_form["proxy_user_id"] == user.id}
+            >
+              {user.display_name}
+            </option>
+          </select>
+          <p class="mt-1 text-xs text-gray-500 dark:text-gray-300">
+            Clients presenting this certificate authenticate as this proxy user. You can
+            leave it unassigned and pick the certificate when you create the user — an
+            unassigned certificate simply does not authenticate until it is bound.
+          </p>
+        </div>
+
+        <.reactive_input
+          label="Certificate (PEM)"
+          type="textarea"
+          rows={8}
+          name="access_certificate_form[cert_pem]"
+          value={@certificate_form["cert_pem"]}
+          placeholder="-----BEGIN CERTIFICATE-----"
+          class="font-mono text-xs"
+          help="PEM-encoded public leaf certificate the client will present. No private key — the client keeps it."
+          required
+        />
+      </form>
+    </:body>
+    <:actions>
+      <.reactive_button
+        type="button"
+        variant="secondary"
+        phx-click="hide_certificate_modal"
+        phx-target={@myself}
+      >
+        Cancel
+      </.reactive_button>
+      <.reactive_button
+        type="submit"
+        variant="primary"
+        form="access-certificate-form"
+        id="save-access-certificate"
+      >
+        Register
+      </.reactive_button>
+    </:actions>
+  </.reactive_modal>
+
+  <%!-- Generate Modal --%>
+  <.reactive_modal
+    id="generate-access-certificate-modal"
+    show={@show_generate_modal}
+    title="Generate Access Certificate"
+    on_cancel="hide_generate_certificate_modal"
+    on_cancel_target={@myself}
+    size="lg"
+  >
+    <:body>
+      <form
+        id="generate-access-certificate-form"
+        phx-submit="generate_certificate"
+        phx-change="update_generate_certificate_form"
+        phx-target={@myself}
+        class="space-y-4"
+      >
+        <div :if={@generate_form_error} id="generate-access-certificate-form-error">
+          <.callout kind={:error}>{@generate_form_error}</.callout>
+        </div>
+
+        <p class="text-sm text-gray-600 dark:text-gray-300">
+          Generates a self-signed RSA-2048 certificate and private key server-side.
+          The private key is shown exactly once after generation — it is never stored.
+        </p>
+
+        <.reactive_input
+          label="Name"
+          type="text"
+          name="generate_access_certificate_form[name]"
+          value={@generate_form["name"]}
+          placeholder="e.g., partner-gateway 2026"
+          help="Also used as the generated certificate's CN."
+          required
+        />
+
+        <.reactive_input
+          label="Description (optional)"
+          type="text"
+          name="generate_access_certificate_form[description]"
+          value={@generate_form["description"]}
+          placeholder="Which client will present this certificate"
+        />
+
+        <div>
+          <label
+            for="generate-access-certificate-proxy-user"
+            class="block text-sm font-medium mb-1 text-gray-700 dark:text-gray-300"
+          >
+            Proxy User
+            <span class="font-normal text-gray-500 dark:text-gray-300">(optional)</span>
+          </label>
+          <select
+            id="generate-access-certificate-proxy-user"
+            name="generate_access_certificate_form[proxy_user_id]"
+            class="ap-input w-full"
+          >
+            <option value="" selected={@generate_form["proxy_user_id"] in [nil, ""]}>
+              Leave unassigned for now
+            </option>
+            <option
+              :for={user <- @proxy_users}
+              value={user.id}
+              selected={@generate_form["proxy_user_id"] == user.id}
+            >
+              {user.display_name}
+            </option>
+          </select>
+          <p class="mt-1 text-xs text-gray-500 dark:text-gray-300">
+            Clients presenting this certificate authenticate as this proxy user. You can
+            leave it unassigned and pick the certificate when you create the user — an
+            unassigned certificate simply does not authenticate until it is bound.
+          </p>
+        </div>
+
+        <.reactive_input
+          label="Validity (days)"
+          type="number"
+          name="generate_access_certificate_form[validity_days]"
+          value={@generate_form["validity_days"]}
+          min={1}
+          max={1095}
+          help="1–1095 days"
+        />
+
+        <.reactive_input
+          label="PKCS#12 passphrase"
+          type="text"
+          name="generate_access_certificate_form[p12_passphrase]"
+          value={@generate_form["p12_passphrase"]}
+          help="Protects the .p12 download. Leave blank and one is generated and shown with the certificate."
+        />
+      </form>
+    </:body>
+    <:actions>
+      <.reactive_button
+        type="button"
+        variant="secondary"
+        phx-click="hide_generate_certificate_modal"
+        phx-target={@myself}
+      >
+        Cancel
+      </.reactive_button>
+      <.reactive_button
+        type="submit"
+        variant="primary"
+        form="generate-access-certificate-form"
+        id="save-generated-access-certificate"
+      >
+        Generate
+      </.reactive_button>
+    </:actions>
+  </.reactive_modal>
+
+  <%!-- One-time reveal of a just-generated certificate + private key.
+       @generated_certificate is nil'ed on close: the key leaves the
+       socket and the modal cannot be reopened. --%>
+  <.reactive_modal
+    :if={@generated_certificate}
+    id="generated-access-certificate-reveal"
+    title="Access Certificate Generated"
+    on_cancel="close_generated_certificate"
+    on_cancel_target={@myself}
+    size="xl"
+  >
+    <:body>
+      <div class="space-y-4">
+        <.callout kind={:warning}>
+          This is your
+          <span class="font-bold uppercase tracking-wide text-red-700 dark:text-red-300">
+            only chance
+          </span>
+          to obtain the private key, whether you copy it or download it. The private key PEM
+          and the PKCS#12 bundle below both contain it, so store those files as secrets.
+          Nothing here can be retrieved later: if the key is lost, delete this certificate and
+          generate a new one.
+        </.callout>
+
+        <div>
+          <div class="flex items-center justify-between mb-1">
+            <label
+              for="generated-cert-pem"
+              class="block text-sm font-medium text-gray-700 dark:text-gray-300"
+            >
+              Certificate (PEM)
+            </label>
+            <.copy_button
+              id="copy-generated-cert-pem"
+              text={@generated_certificate.cert_pem}
+              title="Copy certificate PEM"
+            />
+          </div>
+          <textarea
+            id="generated-cert-pem"
+            readonly
+            rows="8"
+            class="ap-input w-full font-mono text-xs"
+          >{@generated_certificate.cert_pem}</textarea>
+        </div>
+
+        <div>
+          <div class="flex items-center justify-between mb-1">
+            <label
+              for="generated-key-pem"
+              class="block text-sm font-medium text-gray-700 dark:text-gray-300"
+            >
+              Private Key (PEM) —
+              <span class="font-bold uppercase tracking-wide text-red-600 dark:text-red-400">
+                shown once
+              </span>
+            </label>
+            <.copy_button
+              id="copy-generated-key-pem"
+              text={@generated_certificate.private_key_pem}
+              title="Copy private key PEM"
+            />
+          </div>
+          <textarea
+            id="generated-key-pem"
+            readonly
+            rows="8"
+            class="ap-input w-full font-mono text-xs"
+          >{@generated_certificate.private_key_pem}</textarea>
+        </div>
+
+        <div class="rounded-md border border-gray-200 dark:border-gray-700 p-3">
+          <p class="text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
+            Download
+            <span class="font-normal text-gray-500 dark:text-gray-300">— the key PEM and the .p12 contain the private key</span>
+          </p>
+          <div class="flex flex-wrap items-center gap-2">
+            <.reactive_button
+              type="button"
+              variant="secondary"
+              id="download-generated-cert-pem"
+              phx-click="download_generated"
+              phx-value-format="cert_pem"
+              phx-target={@myself}
+            >
+              <.icon name="hero-arrow-down-tray" class="w-4 h-4" /> Certificate .pem
+            </.reactive_button>
+            <.reactive_button
+              type="button"
+              variant="secondary"
+              id="download-generated-key-pem"
+              phx-click="download_generated"
+              phx-value-format="key_pem"
+              phx-target={@myself}
+            >
+              <.icon name="hero-arrow-down-tray" class="w-4 h-4" /> Private key .pem
+            </.reactive_button>
+            <.reactive_button
+              :if={@generated_certificate.p12}
+              type="button"
+              variant="secondary"
+              id="download-generated-p12"
+              phx-click="download_generated"
+              phx-value-format="p12"
+              phx-target={@myself}
+            >
+              <.icon name="hero-arrow-down-tray" class="w-4 h-4" />
+              PKCS#12 .p12 (certificate + key)
+            </.reactive_button>
+          </div>
+
+          <div :if={@generated_certificate.p12} class="mt-3">
+            <div class="flex items-center justify-between mb-1">
+              <span class="text-xs font-medium text-gray-700 dark:text-gray-300">
+                PKCS#12 passphrase<span
+                  :if={@generated_certificate.p12_passphrase_generated?}
+                  id="generated-p12-passphrase-once"
+                >
+                  — generated,
+                  <span class="font-bold uppercase tracking-wide text-red-600 dark:text-red-400">
+                    shown once
+                  </span>
+                </span>
+              </span>
+              <.copy_button
+                id="copy-generated-p12-passphrase"
+                text={@generated_certificate.p12_passphrase}
+                title="Copy PKCS#12 passphrase"
+              />
+            </div>
+            <code
+              id="generated-p12-passphrase"
+              class="block w-full px-3 py-2 border rounded-md font-mono text-xs break-all dark:bg-gray-700 dark:border-gray-600 dark:text-white border-gray-300"
+            >{@generated_certificate.p12_passphrase}</code>
+            <p class="mt-1 text-xs text-gray-500 dark:text-gray-300">
+              <%= if @generated_certificate.p12_passphrase_generated? do %>
+                No passphrase was given, so this one was generated. It is not stored
+                anywhere — save it with the .p12, because without it the file cannot be
+                imported into a keystore (Java, .NET, Windows, macOS).
+              <% else %>
+                The passphrase you chose. It is not stored anywhere — without it the .p12
+                cannot be imported into a keystore (Java, .NET, Windows, macOS).
+              <% end %>
+            </p>
+          </div>
+
+          <p
+            :if={is_nil(@generated_certificate.p12)}
+            id="p12-unavailable-note"
+            class="mt-2 text-xs text-amber-600 dark:text-amber-400"
+          >
+            PKCS#12 export is unavailable on this server (the openssl binary was not found),
+            so only PEM is offered.
+          </p>
+        </div>
+      </div>
+    </:body>
+    <:actions>
+      <.reactive_button
+        type="button"
+        variant="primary"
+        id="close-generated-access-certificate"
+        phx-click="close_generated_certificate"
+        phx-target={@myself}
+      >
+        I have saved the private key — Close
+      </.reactive_button>
+    </:actions>
+  </.reactive_modal>
+</div>

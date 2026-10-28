@@ -1,0 +1,2245 @@
+defmodule AlterneraProxy.ExportImport.Importer do
+  @moduledoc """
+  Validates and applies imports of Tests, Pipelines, and Tenant Settings from YAML/ZIP.
+  """
+
+  require Ash.Query
+  require Logger
+
+  alias AlterneraProxy.Accounts.ProxyUser
+  alias AlterneraProxy.Accounts.Tenant
+  alias AlterneraProxy.ErrorMessage
+  alias AlterneraProxy.ExportImport.{Archive, Exporter, Format}
+  alias AlterneraProxy.HostPattern.Upgrade
+  alias AlterneraProxy.MaskingAccess
+  alias AlterneraProxy.Pipelines.Changes.ValidateSections
+  alias AlterneraProxy.Pipelines.ContextDeclarations
+  alias AlterneraProxy.Pipelines.ContextRefs
+  alias AlterneraProxy.Pipelines.Flow
+  alias AlterneraProxy.Pipelines.Node
+  alias AlterneraProxy.Pipelines.Pipeline
+  alias AlterneraProxy.Pipelines.SiteUpstream
+  alias AlterneraProxy.Pipelines.Step
+  alias AlterneraProxy.Pipelines.TenantVars
+  alias AlterneraProxy.Plugins
+  alias AlterneraProxy.Settings.Defaults
+  alias AlterneraProxy.Testing.PipelineTests
+  alias AlterneraProxy.Testing.Test, as: TestResource
+  alias AlterneraProxy.Testing.TestMasking
+  alias AlterneraProxy.Testing.Validations.StatusCode
+
+  @type import_mode :: :create_only | :update_existing | :overwrite_all
+
+  # Largest YAML file that is parsed. The YAML parser holds some forty times a
+  # document's size in memory, and a single-file export inlines bodies of any
+  # size; a larger one has to travel as an archive, whose bodies are files of
+  # their own.
+  @max_yaml_bytes 10 * 1024 * 1024
+
+  @routing_rules_refusal "Routing rules were replaced by pipelines; this export predates that change and cannot be imported."
+
+  @modes %{
+    "create_only" => :create_only,
+    "update_existing" => :update_existing,
+    "overwrite_all" => :overwrite_all
+  }
+
+  @doc """
+  The import mode a wire name stands for, `:error` for anything else.
+
+  The API and the import page both receive the mode as a string from the
+  client. Neither may turn it into an atom any other way: an unknown name
+  either raised or became an atom no import clause handles.
+  """
+  @spec mode_from_string(term()) :: {:ok, import_mode()} | :error
+  def mode_from_string(name), do: Map.fetch(@modes, name)
+
+  @doc """
+  Validates an import file (YAML string or ZIP binary) and returns a preview.
+
+  Returns `{:ok, preview}` or `{:error, errors}` where preview contains:
+  - `:format_version` - the format version of the import
+  - `:valid` - boolean
+  - `:errors` - list of validation errors
+  - `:warnings` - list of warnings
+  - `:mode` - the mode the preview was computed for
+  - `:summary` - counts of creates/updates/skips per resource type
+  - `:changes` - list of change details with diffs for updates
+
+  Pass `:mode` (an `t:import_mode/0`, default `:create_only`) — the preview
+  answers for THAT mode. A preview computed for one mode does not describe
+  another: `:create_only` skips every record the tenant already has, and
+  `:overwrite_all` resets what the document leaves unstated, so the same file
+  produces three different sets of changes.
+
+  Pass `:actor`. The diff of a test shows the values the tenant has stored,
+  and they are masked under the actor's scope (`MaskingAccess.scope/2`)
+  first, like any other read of a test: a caller who may not see the
+  tenant's data unmasked gets the mask token where a stored value is
+  masked. No actor reads masked.
+  """
+  def validate(data, tenant_id, opts \\ []) do
+    with {:ok, parsed} <- parse_input(data),
+         {:ok, version} <- validate_format_version(parsed),
+         {:ok, parsed} <- migrate_format(parsed, version) do
+      parsed |> to_flow(tenant_id) |> build_preview(tenant_id, opts)
+    end
+  end
+
+  @doc """
+  Applies an import with the specified mode.
+
+  Returns `{:ok, results}` or `{:error, reason}`. `results` counts what
+  happened per group (`:tests`, `:pipelines`, `:settings`), and each group's
+  `:errors` lists one `"<name>: <reason>"` line per failed entry, in the
+  order the file has them.
+  """
+  def apply_import(data, tenant_id, mode, opts \\ []) do
+    actor = opts[:actor]
+
+    with {:ok, parsed} <- parse_input(data),
+         {:ok, version} <- validate_format_version(parsed),
+         {:ok, parsed} <- migrate_format(parsed, version),
+         parsed = to_flow(parsed, tenant_id),
+         :ok <- refuse_unrecognised(parsed) do
+      results = %{
+        tests: %{created: 0, updated: 0, skipped: 0, failed: 0, errors: []},
+        pipelines: %{created: 0, updated: 0, skipped: 0, failed: 0, errors: []},
+        settings: %{updated: 0, failed: 0, errors: []}
+      }
+
+      include_tests = Keyword.get(opts, :include_tests, true)
+      include_pipelines = Keyword.get(opts, :include_pipelines, true)
+      include_settings = Keyword.get(opts, :include_settings, true)
+
+      results =
+        if include_tests, do: import_tests(parsed, tenant_id, mode, actor, results), else: results
+
+      results =
+        if include_pipelines,
+          do: import_pipelines(parsed, tenant_id, mode, actor, results),
+          else: results
+
+      results =
+        if include_settings, do: import_settings(parsed, tenant_id, actor, results), else: results
+
+      Logger.info("Import completed for tenant #{tenant_id}: #{inspect(results)}")
+
+      {:ok, results}
+    end
+  end
+
+  # The sections
+
+  # A document pipeline in the shape before the sections (`on_receive`,
+  # `on_send`, `continue`: an export older than format 5, or one written by
+  # hand) is converted with the migration's rule (`Flow.from_legacy/3`),
+  # its host matched against this tenant's reverse sites
+  # (`Pipelines.SiteUpstream`). The row it took is kept beside it for the
+  # preview's warning (`flow_warnings/1`) and never written.
+  @conversion_key "__flow_conversion"
+
+  # The ids of a document pipeline's steps that carried both `settings` and
+  # `configuration`, for the preview's warning; never written either.
+  @both_keys_key "__settings_and_configuration"
+
+  defp to_flow(%{pipelines: pipelines} = parsed, tenant_id) when is_list(pipelines) do
+    pipelines = Enum.map(pipelines, &read_configuration/1)
+
+    # The tenant's sites are read once for the document, and only when a
+    # pipeline needs converting.
+    sites =
+      if Enum.any?(pipelines, &(is_map(&1) and Flow.legacy?(&1))),
+        do: tenant_sites(tenant_id),
+        else: []
+
+    users = proxy_users_by_name(pipelines, tenant_id)
+
+    %{
+      parsed
+      | pipelines:
+          Enum.map(pipelines, &(&1 |> pipeline_to_flow(sites) |> remap_proxy_users(users)))
+    }
+  end
+
+  defp to_flow(parsed, _tenant_id), do: parsed
+
+  # As `SiteUpstream.for_host/3` reads them: none for no tenant, and none
+  # when they cannot be read (logged there), which counts as an upstream.
+  defp tenant_sites(nil), do: []
+
+  defp tenant_sites(tenant_id) do
+    case SiteUpstream.hostnames(tenant_id) do
+      {:ok, rows} -> rows
+      :error -> []
+    end
+  end
+
+  defp pipeline_to_flow(%{} = pipeline, sites) do
+    if Flow.legacy?(pipeline) do
+      upstream? = SiteUpstream.decide(sites, pipeline["host_pattern"])
+      converted = Flow.from_legacy(pipeline, upstream?)
+
+      pipeline
+      |> Map.drop(["on_receive", "on_send", "continue"])
+      |> Map.merge(converted)
+      |> Map.put(@conversion_key, conversion_row(converted["implementation"]))
+    else
+      pipeline
+    end
+  end
+
+  defp pipeline_to_flow(other, _sites), do: other
+
+  # A step's `configuration` (format version 6) read as the `settings` it is
+  # stored as; a document may carry either, whatever version it claims. A
+  # step that carries both keeps `configuration`, the current word, and
+  # the preview says so (`both_keys_warnings/1`).
+  defp read_configuration(%{} = pipeline) do
+    both =
+      for %{"configuration" => _, "settings" => _} = step <- document_steps(pipeline),
+          do: step["id"]
+
+    pipeline
+    |> each_flow(fn
+      %{"configuration" => configuration} = node ->
+        if Node.type(node) == :step,
+          do: node |> Map.delete("configuration") |> Map.put("settings", configuration),
+          else: node
+
+      node ->
+        node
+    end)
+    |> then(fn pipeline ->
+      if both == [], do: pipeline, else: Map.put(pipeline, @both_keys_key, both)
+    end)
+  end
+
+  defp read_configuration(other), do: other
+
+  defp each_flow(pipeline, fun) do
+    Enum.reduce(Flow.names(), pipeline, fn name, acc ->
+      case Map.get(acc, name) do
+        nodes when is_list(nodes) ->
+          Map.put(acc, name, Node.map_tree(nodes, name, fn node, _path -> fun.(node) end))
+
+        _ ->
+          acc
+      end
+    end)
+  end
+
+  # What a Request step's `proxy_user_name` is looked up in: the ids of all
+  # the tenant's proxy users, and its users that pipelines may act as by
+  # display name. Read only when a step names a user.
+  defp proxy_users_by_name(pipelines, tenant_id) do
+    if is_binary(tenant_id) and Enum.any?(pipelines, &names_proxy_user?/1) do
+      %{
+        ids: tenant_proxy_user_ids(tenant_id),
+        granted:
+          tenant_id
+          |> ProxyUser.granted_proxy_users()
+          |> Enum.group_by(& &1.display_name, &to_string(&1.id))
+      }
+    else
+      nil
+    end
+  end
+
+  defp tenant_proxy_user_ids(tenant_id) do
+    ProxyUser
+    |> Ash.Query.filter(tenant_id == ^tenant_id)
+    |> Ash.Query.select([:id])
+    |> Ash.read(authorize?: false)
+    |> case do
+      {:ok, users} ->
+        MapSet.new(users, &to_string(&1.id))
+
+      {:error, error} ->
+        Logger.error(
+          "Import: could not read the proxy users of tenant #{tenant_id}: #{inspect(error)}"
+        )
+
+        MapSet.new()
+    end
+  end
+
+  defp names_proxy_user?(%{} = pipeline) do
+    pipeline
+    |> document_steps()
+    |> Enum.any?(&match?(%{"settings" => %{"proxy_user_name" => _}}, &1))
+  end
+
+  defp names_proxy_user?(_other), do: false
+
+  # A Request step's `proxy_user_id` that is none of this tenant's proxy
+  # users re-pointed at its one user that pipelines may act as with the
+  # name the export gave (`proxy_user_name`), so a pipeline moved between
+  # tenants acts as the user of the same name. An id the tenant has, granted
+  # or not, is kept, as is one no single user's name finds: the step fails
+  # `not_found` until it is edited (`ValidateSections` lets an import's
+  # users through).
+  defp remap_proxy_users(%{} = pipeline, %{ids: ids, granted: granted}) do
+    each_flow(pipeline, fn
+      %{"plugin" => "request", "settings" => %{"proxy_user_name" => name} = settings} = step ->
+        case {MapSet.member?(ids, trimmed(settings["proxy_user_id"])), Map.get(granted, name)} do
+          {false, [id]} -> %{step | "settings" => Map.put(settings, "proxy_user_id", id)}
+          _ -> step
+        end
+
+      node ->
+        node
+    end)
+  end
+
+  defp remap_proxy_users(pipeline, nil), do: pipeline
+
+  defp trimmed(id) when is_binary(id), do: String.trim(id)
+  defp trimmed(other), do: other
+
+  # The preview's words for the row `Flow.from_legacy/3` took, read from
+  # what it produced, so the two cannot drift apart.
+  defp conversion_row([%{"plugin" => "continue"}]),
+    do: "on_receive in Before, a Continue as Implementation, on_send in After"
+
+  defp conversion_row([%{"plugin" => "upstream"}]),
+    do: "on_receive in Before, an Upstream as Implementation, on_send in After"
+
+  defp conversion_row(_own_steps),
+    do:
+      "on_receive as Implementation (its host reaches a site with no upstream), on_send in After"
+
+  defp flow_warnings(pipelines) do
+    for %{@conversion_key => row} = pipeline <- pipelines do
+      "Pipeline #{inspect(pipeline["name"])} was exported before pipelines had sections: " <>
+        "it imports with #{row}, as the upgrade converts stored pipelines"
+    end
+  end
+
+  defp both_keys_warnings(pipelines) do
+    for %{@both_keys_key => ids} = pipeline <- pipelines, id <- ids do
+      "Pipeline #{inspect(pipeline["name"])}: step #{inspect(id)} has both configuration " <>
+        "and settings; it imports with its configuration"
+    end
+  end
+
+  # Parsing
+
+  # A ZIP starts with a local file header, or with the end-of-directory record
+  # when it holds no entries. Either signature carries control bytes no YAML
+  # document has, so input that starts with one is an archive and nothing
+  # else: a refused archive is reported as such and never handed, megabytes
+  # of it, to the YAML parser.
+  defp parse_input(<<"PK", 3, 4, _::binary>> = data), do: parse_archive(data)
+  defp parse_input(<<"PK", 5, 6, _::binary>> = data), do: parse_archive(data)
+
+  defp parse_input(data) when is_binary(data) and byte_size(data) > @max_yaml_bytes do
+    Logger.warning("Import: YAML file refused, #{byte_size(data)} bytes (max #{@max_yaml_bytes})")
+
+    {:error,
+     [
+       "YAML file too large: at most #{div(@max_yaml_bytes, 1024 * 1024)} MB. " <>
+         "Export as a ZIP archive instead, which carries large bodies as separate files."
+     ]}
+  end
+
+  defp parse_input(data) when is_binary(data) do
+    case YamlElixir.read_from_string(data) do
+      {:ok, parsed} ->
+        {:ok, parsed |> normalize_single() |> check_documents()}
+
+      {:error, reason} ->
+        Logger.warning("Import: could not parse the uploaded file: #{inspect(reason)}")
+        {:error, ["Failed to parse input: #{inspect(reason)}"]}
+    end
+  end
+
+  defp parse_input(_), do: {:error, ["Invalid input: expected binary data"]}
+
+  # `Archive.extract_archive/1` logs its own refusals.
+  defp parse_archive(data) do
+    case Archive.extract_archive(data) do
+      {:ok, contents} -> {:ok, contents |> normalize_archive() |> check_documents()}
+      {:error, reason} -> {:error, [reason]}
+    end
+  end
+
+  defp normalize_archive(
+         %{meta: meta, settings: settings, pipelines: pipelines, tests: tests} = archive
+       ) do
+    bodies = Map.get(archive, :bodies, %{})
+
+    {tests, test_errors} = documents(tests, "test")
+    {pipelines, pipeline_errors} = documents(pipelines, "pipeline")
+
+    old_rule_errors =
+      if Map.get(archive, :routing_rules?, false), do: [@routing_rules_refusal], else: []
+
+    {settings, settings_errors} = settings_document(settings)
+
+    # Resolve body_ref references in tests using the bodies map from the archive
+    resolved_tests =
+      Enum.map(tests, fn test -> test |> resolve_body_refs(bodies) |> decode_inline_bodies() end)
+
+    %{
+      format_version: format_version(meta),
+      settings: settings,
+      pipelines: pipelines,
+      tests: resolved_tests,
+      errors: old_rule_errors ++ test_errors ++ pipeline_errors ++ settings_errors
+    }
+  end
+
+  # YAML carries whatever the author wrote. An archive entry that parses to a
+  # scalar or a list is not a document, and indexing it with a string key
+  # raised straight out of the preview — a 500 on the API, a dead LiveView on
+  # the page, for a file the user could have been told about. The same goes
+  # for a `meta.yaml` or `settings.yaml` that is not an object.
+  defp documents(nil, _kind), do: {[], []}
+
+  defp documents(entries, kind) when is_list(entries) do
+    {kept, errors} =
+      Enum.reduce(entries, {[], []}, fn entry, {kept, errors} ->
+        if is_map(entry) do
+          {[entry | kept], errors}
+        else
+          {kept, [malformed_error(kind, entry) | errors]}
+        end
+      end)
+
+    {Enum.reverse(kept), Enum.reverse(errors)}
+  end
+
+  defp documents(entries, kind), do: {[], [malformed_error("#{kind} list", entries)]}
+
+  defp settings_document(nil), do: {nil, []}
+  defp settings_document(settings) when is_map(settings), do: {settings, []}
+  defp settings_document(other), do: {nil, [malformed_error("tenant settings", other)]}
+
+  defp format_version(meta) when is_map(meta), do: meta["format_version"] || 1
+  defp format_version(_meta), do: 1
+
+  defp malformed_error(kind, entry),
+    do: "Malformed #{kind} entry: expected an object, got #{describe(entry)}"
+
+  defp describe(value), do: inspect(value, limit: 3, printable_limit: 60)
+
+  # A field the resource reads as an atom must arrive as a string:
+  # `type: 1` reached `String.to_existing_atom/1`, which has no clause for it,
+  # and raised rather than answering. Both parse paths end here.
+  defp check_documents(%{tests: tests} = parsed) do
+    %{parsed | errors: parsed.errors ++ Enum.flat_map(tests, &test_document_errors/1)}
+  end
+
+  defp test_document_errors(%{"type" => type} = data)
+       when not is_nil(type) and not is_binary(type) do
+    ["Test #{inspect(data["name"])}: type must be a string, got #{describe(type)}"]
+  end
+
+  defp test_document_errors(_data), do: []
+
+  defp resolve_body_refs(test, bodies) when is_map(test) and map_size(bodies) > 0 do
+    test
+    |> resolve_body_ref("response", bodies)
+    |> resolve_body_ref("request", bodies)
+  end
+
+  defp resolve_body_refs(test, _bodies), do: test
+
+  defp resolve_body_ref(test, section, bodies) do
+    case test do
+      %{^section => %{"body" => %{"body_ref" => "sha256:" <> hash}} = section_map} ->
+        case Map.get(bodies, hash) do
+          nil ->
+            Logger.warning(
+              "Body reference sha256:#{hash} not found in archive for test #{inspect(test["name"])} (#{section})"
+            )
+
+            test
+
+          body_data ->
+            Map.put(test, section, Map.put(section_map, "body", body_data))
+        end
+
+      _ ->
+        test
+    end
+  end
+
+  # A single-file export inlines a binary body base64-encoded (there is no
+  # sidecar to reference). Decode it here so every later step — the preview's
+  # body comparison, the param builders — sees the same raw bytes an archive
+  # delivers, marked "binary". A body that is not valid base64 is replaced by
+  # an unresolved marker: the preview reports it and the import leaves the
+  # record's body alone, like an archive whose bodies/ entry is missing.
+  defp decode_inline_bodies(test) when is_map(test) do
+    Enum.reduce(["response", "request"], test, fn section, acc ->
+      case acc do
+        %{^section => %{"body_encoding" => "base64", "body" => encoded} = section_map}
+        when is_binary(encoded) ->
+          case Base.decode64(encoded, ignore: :whitespace) do
+            {:ok, body} ->
+              Map.put(acc, section, %{section_map | "body" => body, "body_encoding" => "binary"})
+
+            :error ->
+              Logger.warning(
+                "Invalid base64 #{section} body for test #{inspect(test["name"])} — importing without it"
+              )
+
+              Map.put(acc, section, %{section_map | "body" => %{"body_ref" => "invalid base64"}})
+          end
+
+        _ ->
+          acc
+      end
+    end)
+  end
+
+  defp decode_inline_bodies(test), do: test
+
+  defp normalize_single(%{"resource_type" => "test"} = data) do
+    %{
+      format_version: data["format_version"] || 1,
+      settings: nil,
+      pipelines: [],
+      tests: [decode_inline_bodies(data)],
+      errors: []
+    }
+  end
+
+  defp normalize_single(%{"resource_type" => "pipeline"} = data) do
+    %{
+      format_version: data["format_version"] || 1,
+      settings: nil,
+      pipelines: [data],
+      tests: [],
+      errors: []
+    }
+  end
+
+  # Routing rules were replaced by pipelines without a compatibility layer.
+  # An export written before that is named as such rather than reported as
+  # an unknown document.
+  defp normalize_single(%{"resource_type" => "routing_rule"} = data) do
+    Logger.warning("Import: refused a routing_rule document written before pipelines")
+
+    %{
+      format_version: data["format_version"] || 1,
+      settings: nil,
+      pipelines: [],
+      tests: [],
+      errors: [@routing_rules_refusal]
+    }
+  end
+
+  defp normalize_single(%{"resource_type" => "tenant_settings"} = data) do
+    %{
+      format_version: data["format_version"] || 1,
+      settings: data,
+      pipelines: [],
+      tests: [],
+      errors: []
+    }
+  end
+
+  # A single-file import with no recognised resource_type used to import as
+  # nothing at all and preview as "everything is up to date"; it is an error
+  # the preview shows and apply refuses.
+  defp normalize_single(data) when is_map(data) do
+    %{
+      format_version: data["format_version"] || 1,
+      settings: nil,
+      pipelines: [],
+      tests: [],
+      errors: [unrecognised_error(data["resource_type"])]
+    }
+  end
+
+  defp normalize_single(_data) do
+    %{
+      format_version: 1,
+      settings: nil,
+      pipelines: [],
+      tests: [],
+      errors: [unrecognised_error(nil)]
+    }
+  end
+
+  defp unrecognised_error(nil),
+    do: "Unrecognised file: expected a test, pipeline or tenant_settings export"
+
+  defp unrecognised_error(type),
+    do: "Unknown resource_type #{inspect(type)}: expected test, pipeline or tenant_settings"
+
+  defp refuse_unrecognised(%{errors: []}), do: :ok
+  defp refuse_unrecognised(%{errors: errors}), do: {:error, errors}
+
+  # Validation
+
+  # An older document upgraded to the current format (`Format.migrate/2`).
+  defp migrate_format(parsed, version) do
+    case Format.migrate(parsed, version) do
+      {:ok, migrated} -> {:ok, migrated}
+      {:error, message} -> {:error, [message]}
+    end
+  end
+
+  defp validate_format_version(%{format_version: version}) do
+    case Format.validate_version(%{"format_version" => version}) do
+      {:ok, v} -> {:ok, v}
+      {:error, msg} -> {:error, [msg]}
+    end
+  end
+
+  defp build_preview(parsed, tenant_id, opts) do
+    mode = Keyword.get(opts, :mode, :create_only)
+    errors = []
+    warnings = []
+
+    # Check tests
+    scope = MaskingAccess.scope(opts[:actor], tenant_id)
+
+    {test_summary, test_changes, test_errors} =
+      preview_tests(parsed.tests, tenant_id, mode, scope)
+
+    refused = context_refusals(parsed.pipelines, tenant_id)
+
+    {pipeline_summary, pipeline_changes, pipeline_errors} =
+      preview_pipelines(parsed.pipelines, tenant_id, mode, opts[:actor], refused)
+
+    settings_summary =
+      if parsed.settings, do: %{update: 1}, else: %{update: 0}
+
+    errors =
+      errors ++
+        parsed.errors ++
+        test_errors ++ pipeline_errors ++ context_read_errors(refused)
+
+    changes = test_changes ++ pipeline_changes
+
+    warnings =
+      warnings ++
+        probe_skip_warnings(parsed.tests) ++
+        flow_warnings(parsed.pipelines) ++
+        both_keys_warnings(parsed.pipelines) ++
+        unlicensed_step_warnings(parsed.pipelines) ++
+        unknown_plugin_warnings(parsed.pipelines) ++
+        undefined_variable_warnings(parsed.pipelines, tenant_id)
+
+    preview = %{
+      format_version: parsed.format_version,
+      valid: errors == [],
+      errors: errors,
+      warnings: warnings,
+      mode: mode,
+      summary: %{
+        tests: test_summary,
+        pipelines: pipeline_summary,
+        settings: settings_summary
+      },
+      changes: changes
+    }
+
+    {:ok, preview}
+  end
+
+  defp preview_tests(tests, tenant_id, mode, scope) do
+    summary = %{create: 0, update: 0, skip: 0}
+    changes = []
+    errors = []
+
+    existing_tests =
+      case Ash.read(TestResource, authorize?: false, tenant: tenant_id) do
+        {:ok, results} ->
+          results
+
+        {:error, error} ->
+          Logger.error("Failed to read existing tests for preview: #{inspect(error)}")
+          []
+      end
+
+    existing_by_id = Map.new(existing_tests, fn t -> {t.id, t} end)
+
+    existing_by_name =
+      Map.new(existing_tests, fn t -> {t.name, t} end)
+
+    {summary, changes, errors} =
+      Enum.reduce(tests, {summary, changes, errors}, fn test_data, {sum, ch, errs} ->
+        name = test_data["name"]
+        existing = find_existing(test_data, existing_by_id, existing_by_name)
+
+        errs = unresolved_body_errors(test_data, errs)
+        errs = masked_create_errors(test_data, existing, errs)
+        errs = status_code_errors(test_data, existing, mode, errs)
+
+        cond do
+          name == nil ->
+            {sum, ch, ["Test missing required field: name" | errs]}
+
+          # Probes are unfinished and flagged off: the import skips them.
+          probe_refused?(test_data) ->
+            {%{sum | skip: sum.skip + 1}, ch, errs}
+
+          # `:create_only` leaves a record the tenant already has exactly as
+          # it is, so there is nothing to show a diff of.
+          existing != nil and mode == :create_only ->
+            {%{sum | skip: sum.skip + 1}, ch, errs}
+
+          existing != nil ->
+            # The diff shows what is stored, so it is taken against the test
+            # as this caller may read it. A file exported masked then
+            # compares equal where its mask tokens stand for stored values.
+            diff = compute_test_diff(test_data, TestMasking.mask(existing, scope), mode, scope)
+
+            if map_size(diff) == 0 do
+              # No actual changes — skip
+              {%{sum | skip: sum.skip + 1}, ch, errs}
+            else
+              change = %{
+                resource_type: "test",
+                name: name,
+                action: :update,
+                diff: diff
+              }
+
+              {%{sum | update: sum.update + 1}, [change | ch], errs}
+            end
+
+          true ->
+            change = %{resource_type: "test", name: name, action: :create, diff: %{}}
+            {%{sum | create: sum.create + 1}, [change | ch], errs}
+        end
+      end)
+
+    {summary, Enum.reverse(changes), Enum.reverse(errors)}
+  end
+
+  # A body that is still a reference map after resolution cannot be imported:
+  # the archive's bodies/ entry is missing, a single-file export carries a
+  # body_ref it has no sidecar for, or the base64 did not decode. Say so in
+  # the preview instead of landing the test without its body.
+  defp unresolved_body_errors(test_data, errs) do
+    Enum.reduce(["response", "request"], errs, fn section, acc ->
+      case get_in(test_data, [section, "body"]) do
+        %{"body_ref" => ref} ->
+          [
+            "Test #{inspect(test_data["name"])}: #{section} body #{inspect(ref)} cannot be resolved " <>
+              "(use the ZIP export for bodies stored outside the file)"
+            | acc
+          ]
+
+        _ ->
+          acc
+      end
+    end)
+  end
+
+  @mask_value Defaults.mask_value()
+
+  # A masked document (`"masked" => true`, see `AlterneraProxy.ExportImport.Exporter`)
+  # creating a brand new test — no existing test to restore a mask token's
+  # stored value from — is refused at apply time by
+  # `AlterneraProxy.Testing.TestMasking.restore/5`, the same way it is for any
+  # other caller writing a masked value with nothing stored. Say so in the
+  # preview too, before the user applies the import and finds out from a
+  # `failed` count.
+  #
+  # An update (`existing != nil`) is not checked here: whether a mask token
+  # would be refused there depends on whether it matches the CURRENT stored
+  # value's masked form, which needs the tenant's real mask lists to answer —
+  # exactly what `TestMasking.restore/5` already computes at apply time. This
+  # only catches the unconditional case: creating from a masked document
+  # never has a stored value to fall back on, whatever the tenant's lists say.
+  defp masked_create_errors(%{"masked" => true} = test_data, nil, errs) do
+    case masked_field_names(test_data) do
+      [] ->
+        errs
+
+      fields ->
+        [
+          "Test #{inspect(test_data["name"])}: masked and there is no existing test to " <>
+            "restore its stored value from (#{Enum.join(fields, ", ")}) — creating it will fail"
+          | errs
+        ]
+    end
+  end
+
+  defp masked_create_errors(_test_data, _existing, errs), do: errs
+
+  @masked_scan_sections [
+    {["response", "headers"], "response headers"},
+    {["response", "body"], "response body"},
+    {["request", "headers"], "request headers"},
+    {["request", "body"], "request body"},
+    {["request", "query_params"], "query params"},
+    {["probe", "target_url"], "target URL"}
+  ]
+
+  defp masked_field_names(test_data) do
+    section_hits =
+      for {path, label} <- @masked_scan_sections,
+          contains_mask_token?(get_in(test_data, path)),
+          do: label
+
+    extra_hits =
+      for key <- ["conditions", "assertions"],
+          contains_mask_token?(Map.get(test_data, key)),
+          do: key
+
+    section_hits ++ extra_hits
+  end
+
+  defp contains_mask_token?(text) when is_binary(text), do: String.contains?(text, @mask_value)
+
+  defp contains_mask_token?(%{} = map) when not is_struct(map),
+    do: Enum.any?(map, fn {_key, value} -> contains_mask_token?(value) end)
+
+  defp contains_mask_token?(list) when is_list(list), do: Enum.any?(list, &contains_mask_token?/1)
+  defp contains_mask_token?(_other), do: false
+
+  defp preview_pipelines(pipelines, tenant_id, mode, actor, refused) do
+    summary = %{create: 0, update: 0, skip: 0}
+    changes = []
+    errors = []
+
+    existing_pipelines =
+      case Ash.read(Pipeline, authorize?: false, tenant: tenant_id) do
+        {:ok, results} ->
+          results
+
+        {:error, error} ->
+          Logger.error("Failed to read existing pipelines for preview: #{inspect(error)}")
+          []
+      end
+
+    existing_by_id = Map.new(existing_pipelines, fn r -> {r.id, r} end)
+
+    existing_by_name =
+      Map.new(existing_pipelines, fn r -> {r.name, r} end)
+
+    {summary, changes, errors} =
+      Enum.reduce(pipelines, {summary, changes, errors}, fn pipeline_data, {sum, ch, errs} ->
+        name = pipeline_data["name"]
+        existing = find_existing(pipeline_data, existing_by_id, existing_by_name)
+
+        cond do
+          name == nil ->
+            {sum, ch, ["Pipeline missing required field: name" | errs]}
+
+          existing != nil and mode == :create_only ->
+            {%{sum | skip: sum.skip + 1}, ch, errs}
+
+          # Refused for its context reads: `context_read_errors/1` says why.
+          is_map_key(refused, name) ->
+            {sum, ch, errs}
+
+          true ->
+            case save_check_errors(existing, pipeline_data, tenant_id, mode, actor) do
+              [] -> preview_pipeline_change(existing, pipeline_data, mode, {sum, ch, errs})
+              messages -> {sum, ch, Enum.reverse(messages, errs)}
+            end
+        end
+      end)
+
+    {summary, Enum.reverse(changes), Enum.reverse(errors)}
+  end
+
+  defp preview_pipeline_change(nil, pipeline_data, _mode, {sum, ch, errs}) do
+    change = %{resource_type: "pipeline", name: pipeline_data["name"], action: :create, diff: %{}}
+    {%{sum | create: sum.create + 1}, [change | ch], errs}
+  end
+
+  defp preview_pipeline_change(existing, pipeline_data, mode, {sum, ch, errs}) do
+    diff = compute_pipeline_diff(pipeline_data, existing, mode)
+
+    if map_size(diff) == 0 do
+      {%{sum | skip: sum.skip + 1}, ch, errs}
+    else
+      change = %{
+        resource_type: "pipeline",
+        name: pipeline_data["name"],
+        action: :update,
+        diff: diff
+      }
+
+      {%{sum | update: sum.update + 1}, [change | ch], errs}
+    end
+  end
+
+  # The save check runs while the changeset is built (`ValidateSections`
+  # and its siblings are changes, not hooks). The preview builds the
+  # changeset Apply would write and reads its errors without submitting
+  # it, so it learns whether Apply would refuse the pipeline and writes
+  # nothing. Calls are not remapped here: under the import context the
+  # save check does not read the callee (`pipeline_import_opts/1`).
+  defp save_check_errors(existing, pipeline_data, tenant_id, mode, actor) do
+    case pipeline_changeset(existing, pipeline_data, tenant_id, actor, mode) do
+      %Ash.Changeset{valid?: true} ->
+        []
+
+      changeset ->
+        Logger.warning(
+          "Import preview: pipeline #{inspect(pipeline_data["name"])} would be refused: " <>
+            inspect(changeset.errors)
+        )
+
+        ["Pipeline #{inspect(pipeline_data["name"])}: #{one_line(changeset)}"]
+    end
+  end
+
+  # `test_params/1` and `pipeline_params/1` read the document as stated: nil for
+  # every field it does not mention. What happens to those nils is the mode's
+  # decision. A create and an overwrite (`:overwrite_all`) fill them from the
+  # defaults below, so the record becomes the document; a merge
+  # (`:update_existing`) drops them, so the record keeps its own value for
+  # anything the document is silent about. The defaults mirror the resource's
+  # attribute defaults (which Ash applies on create only) plus the importer's
+  # own 200 for a missing status code.
+  #
+  # The preview reads the same two maps, so that what it shows and what Apply
+  # writes come from one place.
+
+  @test_defaults %{
+    type: :mock,
+    priority: 100,
+    enabled: true,
+    conditions: %{},
+    assertions: %{},
+    labels: %{},
+    similarity_config: %{},
+    url_pattern_config: %{},
+    ignored_diff_patterns: %{},
+    status_code: 200,
+    response_delay_ms: 0,
+    answer_over_pipeline: false,
+    response_headers: %{},
+    request_headers: %{},
+    query_params: %{},
+    target_method: "GET",
+    timeout_ms: 30_000,
+    schedule_enabled: false,
+    use_host_auth: true
+  }
+
+  # A mock answering a 1xx or an out-of-range status is refused at apply time
+  # (`Testing.Validations.StatusCode`), which checks a create, a write that
+  # changes the status or the type, and a write that enables the row. Said in
+  # the preview for the same writes, read as the mode writes them: a merge
+  # keeps what the document leaves out, an overwrite fills it from
+  # `@test_defaults`, and Create only skips an existing test. An existing
+  # mock that already carries one can still be imported over unchanged.
+  defp status_code_errors(_test_data, existing, :create_only, errs) when existing != nil,
+    do: errs
+
+  defp status_code_errors(test_data, existing, mode, errs) do
+    {type, status, enabled} = written_status_fields(test_data, existing, mode)
+
+    if type == :mock and is_integer(status) and not StatusCode.final?(status) and
+         status_write_checked?(existing, type, status, enabled) do
+      [
+        "Test #{inspect(test_data["name"])}: status #{status} is not a final status " <>
+          "(200..599); a mock cannot answer with it"
+        | errs
+      ]
+    else
+      errs
+    end
+  end
+
+  defp written_status_fields(test_data, existing, mode) do
+    stated = %{
+      type: test_data["type"],
+      status: get_in(test_data, ["response", "status_code"]),
+      enabled: test_data["enabled"]
+    }
+
+    fallback =
+      if existing != nil and mode == :update_existing,
+        do: %{type: existing.type, status: existing.status_code, enabled: existing.enabled},
+        else:
+          Map.take(@test_defaults, [:type, :enabled])
+          |> Map.put(:status, @test_defaults.status_code)
+
+    type =
+      case stated.type do
+        nil -> fallback.type
+        name when is_binary(name) -> if name == "mock", do: :mock, else: :other
+        _ -> :other
+      end
+
+    {type, stated.status || fallback.status,
+     if(is_nil(stated.enabled), do: fallback.enabled, else: stated.enabled)}
+  end
+
+  defp status_write_checked?(nil, _type, _status, _enabled), do: true
+
+  defp status_write_checked?(existing, type, status, enabled) do
+    existing.status_code != status or existing.type != type or
+      (enabled == true and existing.enabled != true)
+  end
+
+  @pipeline_defaults %{
+    host_pattern: "*",
+    priority: 100,
+    enabled: true,
+    conditions: [],
+    before: [],
+    implementation: [],
+    after: [],
+    on_error: [],
+    parameters: [],
+    context: [],
+    deadline_ms: 10_000,
+    body_max_bytes: nil,
+    over_limit: "refuse",
+    failure_log_level: "debug",
+    labels: %{}
+  }
+
+  defp compute_test_diff(imported_data, existing, mode, scope) do
+    # "name" matters for id-matched records: they can carry a rename,
+    # which update mode will apply — the preview must show it
+    field_mappings = [
+      {"name", :name},
+      {"priority", :priority},
+      {"host_pattern", :host_pattern},
+      {"enabled", :enabled},
+      {"description", :description},
+      {"conditions", :conditions},
+      {"assertions", :assertions},
+      {"labels", :labels},
+      {"similarity_config", :similarity_config},
+      {"url_pattern_config", :url_pattern_config},
+      {"ignored_diff_patterns", :ignored_diff_patterns}
+    ]
+
+    probe_mappings = [
+      {["probe", "target_url"], :target_url},
+      {["probe", "target_method"], :target_method},
+      {["probe", "timeout_ms"], :timeout_ms},
+      {["probe", "cron_schedule"], :cron_schedule},
+      {["probe", "schedule_enabled"], :schedule_enabled},
+      {["probe", "use_host_auth"], :use_host_auth}
+    ]
+
+    response_mappings = [
+      {["response", "status_code"], :status_code},
+      {["response", "delay_ms"], :response_delay_ms},
+      {["response", "answer_over_pipeline"], :answer_over_pipeline},
+      {["response", "content_type"], :response_content_type},
+      {["response", "content_encoding"], :response_content_encoding},
+      {["response", "script"], :response_script},
+      {["response", "headers"], :response_headers}
+    ]
+
+    unstated = unstated_for(mode, @test_defaults)
+
+    diff =
+      Enum.reduce(field_mappings, %{}, fn {import_key, existing_key}, acc ->
+        compare_field(
+          acc,
+          import_key,
+          imported_data[import_key],
+          Map.get(existing, existing_key),
+          unstated.(existing_key)
+        )
+      end)
+
+    # Distinct keys from the response side ("content_type" vs "request_content_type")
+    request_mappings = [
+      {"request_content_type", ["request", "content_type"], :request_content_type},
+      {"request_headers", ["request", "headers"], :request_headers},
+      {"query_params", ["request", "query_params"], :query_params}
+    ]
+
+    diff =
+      Enum.reduce(response_mappings ++ probe_mappings, diff, fn {import_path, existing_key},
+                                                                acc ->
+        imported_val = get_in(imported_data, import_path)
+
+        compare_field(
+          acc,
+          List.last(import_path),
+          imported_val,
+          Map.get(existing, existing_key),
+          unstated.(existing_key)
+        )
+      end)
+
+    diff =
+      Enum.reduce(request_mappings, diff, fn {key, import_path, existing_key}, acc ->
+        compare_field(
+          acc,
+          key,
+          get_in(imported_data, import_path),
+          Map.get(existing, existing_key),
+          unstated.(existing_key)
+        )
+      end)
+
+    diff
+    |> compare_body_field(imported_data, existing, "response", mode, scope)
+    |> compare_body_field(imported_data, existing, "request", mode, scope)
+  end
+
+  # Bodies need the storage-aware read (file-stored content lives on disk, not
+  # in the *_text_body attribute). Text bodies get a content diff; binary
+  # bodies are only compared for equality and summarized (size + hash) —
+  # rendering raw bytes as a diff is useless.
+  defp compare_body_field(diff, imported_data, existing, section, mode, scope) do
+    key = if section == "response", do: "body", else: "request_body"
+    side = if section == "response", do: :response, else: :request
+
+    case get_in(imported_data, [section, "body"]) do
+      # An overwrite clears a body the document does not carry, and deletes
+      # the file behind it. Saying "unchanged" here was the preview's worst
+      # lie: the row it marked green was the one about to lose its body.
+      nil ->
+        compare_field(diff, key, nil, existing_body(existing, side, scope), unstated_body(mode))
+
+      imported_body ->
+        existing_body = existing_body(existing, side, scope)
+
+        if binary_body?(imported_data, section, imported_body, existing_body) do
+          if imported_body == existing_body do
+            diff
+          else
+            Map.put(diff, key, %{
+              from: describe_binary(existing_body),
+              to: describe_binary(imported_body)
+            })
+          end
+        else
+          compare_field(diff, key, imported_body, existing_body, :keep)
+        end
+    end
+  end
+
+  # `scope` reaches a body stored in a file, which `TestMasking.mask/2`
+  # cannot: it is masked as a body download is.
+  defp existing_body(existing, side, scope) do
+    case Exporter.effective_body(existing, side, scope) do
+      {_kind, body} -> body
+      nil -> nil
+    end
+  end
+
+  # What an unstated field means, per mode: kept as it is, or reset to the
+  # value `with_defaults/2` will write when Apply runs. Bodies have no entry
+  # in the defaults maps — an overwrite clears them outright.
+  defp unstated_for(:overwrite_all, defaults),
+    do: fn existing_key -> {:reset_to, Map.get(defaults, existing_key)} end
+
+  defp unstated_for(_mode, _defaults), do: fn _existing_key -> :keep end
+
+  defp unstated_body(:overwrite_all), do: {:reset_to, nil}
+  defp unstated_body(_mode), do: :keep
+
+  defp binary_body?(imported_data, section, imported_body, existing_body) do
+    get_in(imported_data, [section, "body_encoding"]) == "binary" or
+      (is_binary(imported_body) and not String.valid?(imported_body)) or
+      (is_binary(existing_body) and not String.valid?(existing_body))
+  end
+
+  defp describe_binary(nil), do: "(no body)"
+  defp describe_binary(body) when is_map(body), do: "(unresolved body reference)"
+
+  defp describe_binary(body) do
+    hash = body |> Exporter.body_hash() |> binary_part(0, 12)
+    "binary body (#{byte_size(body)} bytes, sha256:#{hash}…)"
+  end
+
+  defp compute_pipeline_diff(imported_data, existing, mode) do
+    field_mappings = [
+      {"name", :name},
+      {"host_pattern", :host_pattern},
+      {"priority", :priority},
+      {"enabled", :enabled},
+      {"description", :description},
+      {"conditions", :conditions},
+      {"before", :before},
+      {"implementation", :implementation},
+      {"after", :after},
+      {"on_error", :on_error},
+      {"parameters", :parameters},
+      {"context", :context},
+      {"deadline_ms", :deadline_ms},
+      {"body_max_bytes", :body_max_bytes},
+      {"over_limit", :over_limit},
+      {"failure_log_level", :failure_log_level},
+      {"labels", :labels}
+    ]
+
+    unstated = unstated_for(mode, pipeline_defaults(imported_data, Map.get(existing, :tenant_id)))
+    imported_data = with_step_ids(imported_data, existing)
+
+    Enum.reduce(field_mappings, %{}, fn {import_key, existing_key}, acc ->
+      compare_field(
+        acc,
+        import_key,
+        imported_data[import_key],
+        Map.get(existing, existing_key),
+        unstated.(existing_key)
+      )
+    end)
+  end
+
+  # The imported flow and On error with the ids the write would give their
+  # nodes (`Pipelines.Step.assign_flow_ids/2`): an export made before steps
+  # had ids does not read as a change to steps that are otherwise the same.
+  defp with_step_ids(data, existing) do
+    given = Map.take(data, Flow.names())
+
+    if given != %{} and Enum.all?(given, fn {_name, nodes} -> is_list(nodes) end) do
+      previous =
+        Map.new(Flow.keys(), &{Atom.to_string(&1), Flow.get(existing || %{}, &1)})
+
+      Map.merge(data, Step.assign_flow_ids(given, previous))
+    else
+      data
+    end
+  end
+
+  # Match an imported entry to an existing record: by exported id when present
+  # (names are not unique — auto-created mocks/probes are named by URL), falling
+  # back to name for exports that predate the id field.
+  defp find_existing(data, existing_by_id, existing_by_name) do
+    case Map.fetch(existing_by_id, data["id"]) do
+      {:ok, existing} -> existing
+      :error -> Map.get(existing_by_name, data["name"])
+    end
+  end
+
+  defp compare_field(acc, _key, nil, _existing, :keep), do: acc
+
+  defp compare_field(acc, key, nil, existing, {:reset_to, value}),
+    do: put_change(acc, key, value, existing)
+
+  defp compare_field(acc, key, imported, existing, _unstated),
+    do: put_change(acc, key, imported, existing)
+
+  defp put_change(acc, key, imported, existing) do
+    if normalize_value(imported) == normalize_value(existing) do
+      acc
+    else
+      Map.put(acc, key, %{from: existing, to: imported})
+    end
+  end
+
+  defp normalize_value(val) when is_atom(val), do: to_string(val)
+  defp normalize_value(val), do: val
+
+  # Import execution
+
+  defp import_tests(%{tests: tests}, tenant_id, mode, actor, results) do
+    existing_tests =
+      case Ash.read(TestResource, authorize?: false, tenant: tenant_id) do
+        {:ok, tests} ->
+          tests
+
+        {:error, error} ->
+          Logger.error("Failed to read existing tests for import: #{inspect(error)}")
+          []
+      end
+
+    existing_by_id = Map.new(existing_tests, fn t -> {t.id, t} end)
+    existing_by_name = Map.new(existing_tests, fn t -> {t.name, t} end)
+
+    Enum.reduce(tests, results, fn test_data, acc ->
+      if probe_refused?(test_data) do
+        Logger.warning(
+          "Import: skipping probe test #{inspect(test_data["name"])} — probes are not enabled"
+        )
+
+        update_in(acc, [:tests, :skipped], &(&1 + 1))
+      else
+        existing = find_existing(test_data, existing_by_id, existing_by_name)
+        import_test(existing, mode, test_data, tenant_id, actor, acc)
+      end
+    end)
+  end
+
+  # Probes are an unfinished feature behind `Features.probes_enabled?/0`. With
+  # the flag off an imported probe is skipped (and counted as skipped), never
+  # created or written over an existing test: the import runs with
+  # `authorize?: false` when there is no actor, so the Test resource's probe
+  # policy cannot be relied on here.
+  defp probe_refused?(%{"type" => "probe"}), do: not AlterneraProxy.Features.probes_enabled?()
+  defp probe_refused?(_test_data), do: false
+
+  defp probe_skip_warnings(tests) do
+    case Enum.count(tests, &probe_refused?/1) do
+      0 -> []
+      n -> ["#{n} probe test(s) will be skipped: probes are not enabled"]
+    end
+  end
+
+  defp import_test(existing, mode, test_data, tenant_id, actor, acc) do
+    name = test_data["name"]
+
+    case {existing, mode} do
+      {nil, _} ->
+        case create_test_from_import(test_data, tenant_id, actor) do
+          {:ok, _} ->
+            update_in(acc, [:tests, :created], &(&1 + 1))
+
+          {:error, error} ->
+            Logger.error("Failed to import test '#{name}': #{inspect(error)}")
+            count_failure(acc, :tests, name, one_line(error))
+        end
+
+      {_existing, :create_only} ->
+        update_in(acc, [:tests, :skipped], &(&1 + 1))
+
+      {existing, :update_existing} ->
+        existing
+        |> update_test_from_import(test_data, tenant_id, actor)
+        |> count_write(acc, :tests, name)
+
+      {existing, :overwrite_all} ->
+        existing
+        |> overwrite_test_from_import(test_data, tenant_id, actor)
+        |> count_write(acc, :tests, name)
+    end
+  end
+
+  defp import_pipelines(%{pipelines: pipelines}, tenant_id, mode, actor, results) do
+    existing_pipelines =
+      case Ash.read(Pipeline, authorize?: false, tenant: tenant_id) do
+        {:ok, existing} ->
+          existing
+
+        {:error, error} ->
+          Logger.error("Failed to read existing pipelines for import: #{inspect(error)}")
+          []
+      end
+
+    existing_by_id = Map.new(existing_pipelines, fn r -> {r.id, r} end)
+    existing_by_name = Map.new(existing_pipelines, fn r -> {r.name, r} end)
+
+    # Where each document pipeline lands (exported id or name → the id it
+    # has here), filled as the pipelines are written; call steps are
+    # remapped with it.
+    targets = %{
+      ids:
+        Map.new(pipelines, &{&1["id"], find_existing(&1, existing_by_id, existing_by_name)})
+        |> landed_ids(),
+      names: Map.new(existing_pipelines, &{&1.name, to_string(&1.id)})
+    }
+
+    refused = context_refusals(pipelines, tenant_id)
+
+    {results, written, targets} =
+      Enum.reduce(pipelines, {results, [], targets}, fn pipeline_data, {acc, written, targets} ->
+        name = pipeline_data["name"]
+        existing = find_existing(pipeline_data, existing_by_id, existing_by_name)
+        data = remap_calls(pipeline_data, targets)
+
+        case {existing, mode} do
+          _refused when is_map_key(refused, name) ->
+            message = Enum.join(refused[name], "; ")
+            Logger.error("Failed to import pipeline '#{name}': #{message}")
+            {count_failure(acc, :pipelines, name, message), written, targets}
+
+          {nil, _} ->
+            case create_pipeline_from_import(data, tenant_id, actor) do
+              {:ok, created} ->
+                {update_in(acc, [:pipelines, :created], &(&1 + 1)),
+                 [{created, pipeline_data} | written], landed(targets, pipeline_data, created)}
+
+              {:error, error} ->
+                Logger.error("Failed to import pipeline '#{name}': #{inspect(error)}")
+                {count_failure(acc, :pipelines, name, one_line(error)), written, targets}
+            end
+
+          {_existing, :create_only} ->
+            {update_in(acc, [:pipelines, :skipped], &(&1 + 1)), written, targets}
+
+          {existing, mode} ->
+            result = import_pipeline(existing, data, tenant_id, actor, mode)
+
+            {count_write(result, acc, :pipelines, name),
+             written_after(written, result, pipeline_data), targets}
+        end
+      end)
+
+    fix_late_calls(Enum.reverse(written), targets, tenant_id, actor)
+    fix_earlier_imports(existing_pipelines, written, targets, tenant_id, actor)
+    import_tests(written, targets, tenant_id, actor)
+    results
+  end
+
+  # A written pipeline whose document carries `tests` (format 7, spec 067)
+  # gets those tests in place of the ones it had; a document without the
+  # key leaves its tests alone. A stub of a call to another pipeline of the
+  # document is re-pointed where that pipeline landed, as its Call steps are.
+  defp import_tests(written, targets, tenant_id, actor) do
+    for {pipeline, %{"tests" => tests}} when is_list(tests) <- written do
+      PipelineTests.import_tests(pipeline, tests, actor, tenant_id, targets.ids)
+    end
+
+    :ok
+  end
+
+  defp landed_ids(by_exported_id) do
+    by_exported_id
+    |> Enum.reject(fn {exported, existing} -> is_nil(exported) or is_nil(existing) end)
+    |> Map.new(fn {exported, existing} -> {exported, to_string(existing.id)} end)
+  end
+
+  defp landed(targets, data, record) do
+    targets
+    |> put_in([:ids, data["id"]], to_string(record.id))
+    |> put_in([:names, record.name], to_string(record.id))
+  end
+
+  defp written_after(written, {:ok, record}, data), do: [{record, data} | written]
+  defp written_after(written, _error, _data), do: written
+
+  @doc false
+  # A call step's `pipeline_id` remapped to the pipeline it means here: the
+  # one the document pipeline with that id landed as (matched or created),
+  # else the tenant's pipeline named as the export named it
+  # (`pipeline_name`). An id neither finds is kept: the call fails with
+  # `not_found` when it runs, until a later import brings the pipeline it
+  # means (`fix_earlier_imports/5`). A pipeline made by hand under that
+  # name does not fix it; the call is re-pointed in the editor.
+  def remap_calls(data, targets), do: each_flow(data, &remap_call(&1, targets))
+
+  defp remap_call(
+         %{"plugin" => "call", "settings" => %{"pipeline_id" => id} = settings} = step,
+         targets
+       ) do
+    target =
+      Map.get(targets.ids, id) ||
+        (settings["pipeline_name"] && Map.get(targets.names, settings["pipeline_name"])) || id
+
+    %{step | "settings" => Map.put(settings, "pipeline_id", target)}
+  end
+
+  defp remap_call(node, _targets), do: node
+
+  # A pipeline written before the pipeline it calls landed holds the
+  # exported id: written again, remapped, now that every pipeline has.
+  defp fix_late_calls(written, targets, tenant_id, actor) do
+    Enum.each(written, fn {record, data} ->
+      remapped = data |> remap_calls(targets) |> Map.take(Flow.names()) |> clean_sections()
+      stored = Map.new(Flow.names(), &{&1, Map.get(record, String.to_existing_atom(&1))})
+
+      if call_ids(remapped) != call_ids(stored) do
+        params = Map.new(remapped, fn {name, nodes} -> {String.to_existing_atom(name), nodes} end)
+
+        case write_pipeline(record, params, tenant_id, actor) do
+          {:ok, _} ->
+            :ok
+
+          {:error, error} ->
+            Logger.error(
+              "Failed to remap the calls of imported pipeline '#{record.name}': #{inspect(error)}"
+            )
+        end
+      end
+    end)
+  end
+
+  # A pipeline an earlier import wrote holds the exported id of a callee
+  # that file did not bring: the id of a pipeline in another tenant. When a
+  # later import lands that callee under an id of its own, those calls are
+  # remapped to it. An exported id that differs from the id it landed as is
+  # not a pipeline of this tenant (a match by id keeps the id), so a call
+  # naming it can mean nothing else.
+  defp fix_earlier_imports(existing_pipelines, written, targets, tenant_id, actor) do
+    arrived = Map.reject(targets.ids, fn {exported, landed} -> exported == landed end)
+    written_ids = MapSet.new(written, fn {record, _data} -> record.id end)
+
+    if map_size(arrived) > 0 do
+      existing_pipelines
+      |> Enum.reject(&MapSet.member?(written_ids, &1.id))
+      |> Enum.each(&remap_earlier_import(&1, arrived, tenant_id, actor))
+    end
+  end
+
+  defp remap_earlier_import(record, arrived, tenant_id, actor) do
+    stored = Map.new(Flow.names(), &{&1, Map.get(record, String.to_existing_atom(&1)) || []})
+
+    if Enum.any?(call_ids(stored), &Map.has_key?(arrived, &1)) do
+      remapped = remap_calls(stored, %{ids: arrived, names: %{}})
+      params = Map.new(remapped, fn {name, nodes} -> {String.to_existing_atom(name), nodes} end)
+
+      case write_pipeline(record, params, tenant_id, actor) do
+        {:ok, _} ->
+          :ok
+
+        {:error, error} ->
+          Logger.error(
+            "Failed to remap the calls of pipeline '#{record.name}' to an imported pipeline: " <>
+              inspect(error)
+          )
+      end
+    end
+  end
+
+  defp clean_sections(sections),
+    do:
+      Map.new(sections, fn {name, nodes} ->
+        {name, Node.map_tree(nodes || [], name, fn node, _ -> clean_step(node) end)}
+      end)
+
+  defp call_ids(sections) do
+    sections
+    |> Map.values()
+    |> Enum.flat_map(&Node.steps_in(List.wrap(&1)))
+    |> Enum.flat_map(fn
+      %{"plugin" => "call", "settings" => %{"pipeline_id" => id}} -> [id]
+      _ -> []
+    end)
+  end
+
+  defp count_write({:ok, _}, acc, group, _name),
+    do: update_in(acc, [group, :updated], &(&1 + 1))
+
+  defp count_write({:error, error}, acc, group, name) do
+    Logger.error("Failed to update #{group} entry '#{name}': #{inspect(error)}")
+    count_failure(acc, group, name, one_line(error))
+  end
+
+  # Results lists each failed entry by name with its reason, as it lists a
+  # refused settings group.
+  defp count_failure(acc, group, name, message) do
+    acc
+    |> update_in([group, :failed], &(&1 + 1))
+    |> update_in([group, :errors], &(&1 ++ ["#{name || "(unnamed)"}: #{message}"]))
+  end
+
+  defp import_settings(%{settings: nil}, _tenant_id, _actor, results), do: results
+
+  defp import_settings(%{settings: settings}, tenant_id, actor, results) do
+    case Ash.get(AlterneraProxy.Accounts.Tenant, tenant_id, authorize?: false) do
+      {:ok, tenant} ->
+        do_import_settings(settings, tenant, actor, results)
+
+      {:error, error} ->
+        Logger.error("Failed to load tenant #{tenant_id} for settings import: #{inspect(error)}")
+
+        # Returning the accumulator untouched reported `updated: 0, failed: 0,
+        # errors: []` — "there was nothing to do" — for a settings block the
+        # import never even attempted. Every other failure here is counted.
+        results
+        |> put_in([:settings, :failed], 1)
+        |> put_in([:settings, :errors], ["settings: #{one_line(error)}"])
+    end
+  end
+
+  # Every group goes through the action the tenant page uses. A group the
+  # action refuses (a value out of range, a licensed field on a free
+  # installation, an importer without the role) is reported by name in the
+  # results instead of being logged and counted as updated; the other groups
+  # still land.
+  defp do_import_settings(settings, tenant, actor, results) do
+    # The export's "storage" section mixes the cleanup settings
+    # (cleanup_interval_hours, compiled_versions_to_keep — accepted only by
+    # :update_retention) with the body-buffer tuning that
+    # :update_storage_settings accepts. Sent as one block, Ash rejects the
+    # whole thing with NoSuchInput and every storage setting is lost on
+    # import; split it by the action that owns each key.
+    {storage_caps, storage_tuning} = split_storage_settings(settings["storage"])
+
+    groups = [
+      {:update_recording, settings["recording"]},
+      # The export splits the protocol action's fields into "protocol" and
+      # "ssl" blocks for readability; both are owned by :update_protocol.
+      {:update_protocol, merge_settings(settings["protocol"], settings["ssl"] || %{})},
+      {:update_rate_limits, settings["rate_limits"]},
+      {:update_pool_settings, settings["pool"]},
+      # Same split for masking: the "redaction" block carries the permanent
+      # redaction rules, which the resource keeps in the masking group. An
+      # export written before the block existed has no "redaction" key and
+      # imports the mask lists alone, exactly as before.
+      {:update_masking, merge_settings(settings["masking"], settings["redaction"] || %{})},
+      {:update_retention, merge_settings(settings["retention"], storage_caps)},
+      {:update_storage_settings, storage_tuning},
+      {:update_connection_quota, settings["connection_quota"]},
+      {:update_monitor, settings["monitor"]},
+      {:update_store, settings["store"]},
+      {:update_testing, settings["testing"]},
+      {:update_tree_views, settings["tree_views"]},
+      {:update_reverse_proxy, settings["reverse_proxy"]}
+    ]
+
+    {_tenant, updated, errors} =
+      Enum.reduce(groups, {tenant, 0, []}, fn
+        {_action, nil}, acc ->
+          acc
+
+        {action, params}, {tenant, updated, errors} when not is_map(params) ->
+          {tenant, updated,
+           ["#{group_name(action)}: expected an object, got #{describe(params)}" | errors]}
+
+        {action, params}, {tenant, updated, errors} ->
+          case apply_settings_update(tenant, action, params, actor) do
+            {:ok, tenant} ->
+              {tenant, updated + 1, errors}
+
+            {:error, error} ->
+              Logger.error("Failed to apply #{action} settings: #{inspect(error)}")
+              {tenant, updated, ["#{group_name(action)}: #{one_line(error)}" | errors]}
+          end
+      end)
+
+    errors = Enum.reverse(errors)
+
+    results
+    |> put_in([:settings, :updated], updated)
+    |> put_in([:settings, :failed], length(errors))
+    |> put_in([:settings, :errors], errors)
+  end
+
+  # The human rendering of an Ash error spans several lines ("Value: 0" on
+  # its own); the results list one line per group.
+  defp one_line(error) do
+    error |> ErrorMessage.human() |> String.replace(~r/\s+/, " ") |> String.trim()
+  end
+
+  defp group_name(action) do
+    action
+    |> Atom.to_string()
+    |> String.replace_prefix("update_", "")
+    |> String.replace("_", " ")
+  end
+
+  defp apply_settings_update(tenant, action, params, actor) when is_map(params) do
+    # Convert string keys to atoms for Ash, skipping unknown keys. A key that
+    # is an atom but no longer a settings field — an export from a build that
+    # still carried the retired pool knobs — is skipped the same way rather
+    # than failing the whole section as an unaccepted argument.
+    settings_fields = Tenant.settings_fields()
+
+    atom_params =
+      Enum.reduce(params, %{}, fn {k, v}, acc ->
+        try do
+          key = String.to_existing_atom(k)
+
+          if key in settings_fields do
+            Map.put(acc, key, v)
+          else
+            Logger.warning("Skipping retired settings key #{inspect(k)} for #{action}")
+            acc
+          end
+        rescue
+          ArgumentError ->
+            Logger.warning("Skipping unknown settings key #{inspect(k)} for #{action}")
+            acc
+        end
+      end)
+
+    # An export always carries the licensed knobs (staleness tuning, per-table
+    # retention, bridging, rate limits) at whatever the source had them. The
+    # resource policies refuse a WHOLE update when any of them moves to a
+    # non-default value unlicensed — which used to drop every free-tier field
+    # in the same block on import — and do not run at all without an actor,
+    # which used to write the licensed knobs onto a Free tenant. Strip them
+    # first, from the same table the policies use; the rest of the block lands.
+    {atom_params, stripped} = Tenant.strip_unlicensed_settings(atom_params)
+
+    Enum.each(stripped, fn {feature, fields} ->
+      Logger.warning(
+        "Import: skipping #{inspect(fields)} for #{action} — #{inspect(feature)} is not enabled"
+      )
+    end)
+
+    opts = if actor, do: [actor: actor], else: [authorize?: false]
+
+    tenant
+    |> Ash.Changeset.for_update(action, atom_params, opts)
+    |> Ash.update()
+  end
+
+  defp split_storage_settings(storage) when is_map(storage) do
+    retention_keys = Enum.map(Tenant.retention_fields(), &Atom.to_string/1)
+    Map.split(storage, retention_keys)
+  end
+
+  defp split_storage_settings(nil), do: {%{}, nil}
+
+  # Anything else is handed on whole as the storage group's params, so the
+  # group loop names it ("storage settings: expected an object") like every
+  # other malformed section. Returning `nil` for it reported nothing at all.
+  defp split_storage_settings(storage), do: {%{}, storage}
+
+  # A section the file states as something other than an object (`ssl: foo`)
+  # used to reach `Map.merge/2` and raise. A malformed base is passed through
+  # unchanged, so the group loop above names it in the results; a malformed
+  # merge partner has no group of its own to be named under, so it is logged
+  # and dropped rather than taking the section it belongs to down with it.
+  defp merge_settings(base, extra) when is_map(base) and is_map(extra),
+    do: Map.merge(base, extra)
+
+  defp merge_settings(nil, extra) when is_map(extra) and map_size(extra) > 0, do: extra
+  defp merge_settings(nil, nil), do: nil
+
+  defp merge_settings(base, extra) do
+    unless is_map(extra) or is_nil(extra) do
+      Logger.warning(
+        "Import: ignoring a settings block that is not an object: #{describe(extra)}"
+      )
+    end
+
+    base
+  end
+
+  # Resource creation from import data
+
+  defp create_test_from_import(data, tenant_id, actor) do
+    params =
+      data
+      |> test_params()
+      |> with_defaults(@test_defaults)
+      |> Map.merge(test_body_params(data, :replace))
+      |> Map.put(:tenant_id, tenant_id)
+
+    opts = masked_ash_opts(data, tenant_id, actor)
+
+    TestResource
+    |> Ash.Changeset.for_create(:create, params, opts)
+    |> Ash.create(Keyword.take(opts, [:tenant]))
+  end
+
+  # Merge: only the fields the document states are written. A missing
+  # "request" section, a missing body, a missing priority all leave the
+  # record's current value in place.
+  defp update_test_from_import(existing, data, tenant_id, actor) do
+    params =
+      data
+      |> test_params()
+      |> Map.merge(test_body_params(data, :merge))
+      |> Map.reject(fn {_k, v} -> is_nil(v) end)
+
+    write_test(existing, params, data, tenant_id, actor)
+  end
+
+  # Replace: the record becomes the document. A field the document does not
+  # state goes back to its default (or nil), and a body the document does not
+  # carry is cleared on both sides — the file-backed one included, whose file
+  # the resource's after-transaction hook then reclaims.
+  defp overwrite_test_from_import(existing, data, tenant_id, actor) do
+    params =
+      data
+      |> test_params()
+      |> with_defaults(@test_defaults)
+      |> Map.merge(test_body_params(data, :replace))
+
+    write_test(existing, params, data, tenant_id, actor)
+  end
+
+  defp write_test(existing, params, data, tenant_id, actor) do
+    opts = masked_ash_opts(data, tenant_id, actor)
+
+    existing
+    |> Ash.Changeset.for_update(:update, params, opts)
+    |> Ash.update(Keyword.take(opts, [:tenant]))
+  end
+
+  # `build_ash_opts/2` plus, for a test document the exporter marked
+  # `"masked" => true`, a changeset context no API input can set
+  # (`AlterneraProxy.Testing.Changes.RestoreMaskedWrites` reads it) that makes
+  # a mask token in the document mean "keep the stored value" for THIS write,
+  # whatever the importer's own masking scope is — the file never held the
+  # values in the first place, so nobody importing it may write its tokens
+  # back as literals.
+  defp masked_ash_opts(data, tenant_id, actor) do
+    opts = build_ash_opts(tenant_id, actor)
+
+    if data["masked"] == true do
+      Keyword.put(opts, :context, %{import_masked_source: true})
+    else
+      opts
+    end
+  end
+
+  defp create_pipeline_from_import(data, tenant_id, actor) do
+    nil
+    |> pipeline_changeset(data, tenant_id, actor, :create_only)
+    |> Ash.create(tenant: tenant_id)
+  end
+
+  defp import_pipeline(existing, data, tenant_id, actor, mode) do
+    existing
+    |> pipeline_changeset(data, tenant_id, actor, mode)
+    |> Ash.update(tenant: tenant_id)
+  end
+
+  defp write_pipeline(existing, params, tenant_id, actor) do
+    opts = build_ash_opts(tenant_id, actor)
+
+    existing
+    |> Ash.Changeset.for_update(:update, params, pipeline_import_opts(opts))
+    |> Ash.update(Keyword.take(opts, [:tenant]))
+  end
+
+  # The one changeset Apply writes and the preview checks
+  # (`save_check_errors/5`): a create for a pipeline the tenant does not
+  # have, else a merge (`:update_existing`) or an overwrite.
+  defp pipeline_changeset(nil, data, tenant_id, actor, _mode) do
+    params =
+      data
+      |> pipeline_params()
+      |> with_defaults(pipeline_defaults(data, tenant_id))
+      |> Map.put(:tenant_id, tenant_id)
+
+    opts = build_ash_opts(tenant_id, actor)
+    Ash.Changeset.for_create(Pipeline, :create, params, pipeline_import_opts(opts))
+  end
+
+  defp pipeline_changeset(existing, data, tenant_id, actor, mode) do
+    params =
+      case mode do
+        :update_existing ->
+          data |> pipeline_params() |> Map.reject(fn {_k, v} -> is_nil(v) end)
+
+        :overwrite_all ->
+          data |> pipeline_params() |> with_defaults(pipeline_defaults(data, tenant_id))
+      end
+
+    opts = build_ash_opts(tenant_id, actor)
+    Ash.Changeset.for_update(existing, :update, params, pipeline_import_opts(opts))
+  end
+
+  # An imported step naming a plugin this installation does not have is
+  # kept, not refused (`ValidateSections.import_context/0`): the pipeline
+  # lands whole, the step is shown unavailable and never runs. The preview
+  # warns about each one (`unknown_plugin_warnings/1`). Calls are not
+  # checked for a callee there either: the importer remaps them once every
+  # pipeline of the document has landed (`remap_calls/2`).
+  defp pipeline_import_opts(opts),
+    do: Keyword.put(opts, :context, ValidateSections.import_context())
+
+  # nil means "the document does not say"; a default fills it where there is
+  # one, and a stated value (false and %{} included) wins over the default.
+  # A nil with no default stays nil — that is what clears the field.
+  # A document pipeline that states no steps means what a pipeline without
+  # steps and without Continue Processing meant: it forwards. Its
+  # Implementation is the migration's rule for that (`Flow.from_legacy/3`):
+  # an Upstream where its host reaches a site with an upstream, nothing on
+  # a site with none.
+  defp pipeline_defaults(data, tenant_id) do
+    # A stated Implementation wins over the default (`with_defaults/2`), so
+    # the sites are read only for a document that states none.
+    upstream? =
+      is_list(data["implementation"]) or SiteUpstream.for_host(tenant_id, data["host_pattern"])
+
+    Map.put(
+      @pipeline_defaults,
+      :implementation,
+      Flow.from_legacy(%{}, upstream?)["implementation"]
+    )
+  end
+
+  defp with_defaults(params, defaults) do
+    Map.merge(params, defaults, fn _key, stated, default ->
+      if is_nil(stated), do: default, else: stated
+    end)
+  end
+
+  # Param builders
+
+  defp test_params(data) do
+    data
+    |> test_fields()
+    |> upgrade_host(nil, %{})
+  end
+
+  # A document from before the Host field was restricted can carry a port, a
+  # regex spelling one host or a `host` condition: `HostPattern.Upgrade`
+  # rewrites them as the migration rewrote the stored rows. One it cannot
+  # rewrite goes in as written, and the resource refuses it, saying why.
+  # A field the document does not state stays nil (the default fills it).
+  defp upgrade_host(%{host_pattern: nil, conditions: nil} = params, _any, _empty), do: params
+
+  defp upgrade_host(params, any_host, empty_conditions) do
+    case Upgrade.upgrade(params.host_pattern, params.conditions || empty_conditions) do
+      {:ok, host, conditions} ->
+        %{
+          params
+          | host_pattern: upgraded_host(host, params.host_pattern, any_host),
+            conditions:
+              if(params.conditions == nil and conditions == empty_conditions,
+                do: nil,
+                else: conditions
+              )
+        }
+
+      {:unconvertible, reason} ->
+        Logger.warning("Imported host #{inspect(params.host_pattern)} kept as written: #{reason}")
+        params
+    end
+  end
+
+  defp upgraded_host(:any, nil, _any_host), do: nil
+  defp upgraded_host(:any, _stated, any_host), do: any_host
+  defp upgraded_host(host, _stated, _any_host), do: host
+
+  defp test_fields(data) do
+    %{
+      name: data["name"],
+      type: test_type(data["type"]),
+      description: data["description"],
+      priority: data["priority"],
+      # Absent from exports made before tests had a host: nil, any host.
+      host_pattern: data["host_pattern"],
+      enabled: data["enabled"],
+      conditions: data["conditions"],
+      assertions: data["assertions"],
+      labels: data["labels"],
+      similarity_config: data["similarity_config"],
+      url_pattern_config: data["url_pattern_config"],
+      ignored_diff_patterns: data["ignored_diff_patterns"],
+      status_code: get_in(data, ["response", "status_code"]),
+      response_delay_ms: get_in(data, ["response", "delay_ms"]),
+      answer_over_pipeline: get_in(data, ["response", "answer_over_pipeline"]),
+      response_content_type: get_in(data, ["response", "content_type"]),
+      response_content_encoding: get_in(data, ["response", "content_encoding"]),
+      response_script: get_in(data, ["response", "script"]),
+      response_headers: get_in(data, ["response", "headers"]),
+      request_content_type: get_in(data, ["request", "content_type"]),
+      request_headers: get_in(data, ["request", "headers"]),
+      query_params: get_in(data, ["request", "query_params"]),
+      # The probe block: what a probe runs against and when. Without these a
+      # probe imports as a record the resource refuses to run (no target).
+      target_url: get_in(data, ["probe", "target_url"]),
+      target_method: get_in(data, ["probe", "target_method"]),
+      timeout_ms: get_in(data, ["probe", "timeout_ms"]),
+      cron_schedule: get_in(data, ["probe", "cron_schedule"]),
+      schedule_enabled: get_in(data, ["probe", "schedule_enabled"]),
+      use_host_auth: get_in(data, ["probe", "use_host_auth"])
+    }
+  end
+
+  defp test_type(nil), do: nil
+  defp test_type(type), do: safe_to_existing_atom(type, :mock)
+
+  # The resource's create/update hooks derive response_storage_type from
+  # whichever response body attribute changes, so a present response body
+  # carries no storage type. No hook does that for the request side, so it
+  # is stamped explicitly — otherwise an update onto a previously file-stored
+  # request body would leave readers pointed at the stale file.
+  @response_body_keys %{
+    text: :response_text_body,
+    binary: :response_binary_body,
+    file: :response_body_file_path,
+    storage: :response_storage_type,
+    stamp: false
+  }
+
+  @request_body_keys %{
+    text: :request_text_body,
+    binary: :request_binary_body,
+    file: :request_body_file_path,
+    storage: :request_storage_type,
+    stamp: true
+  }
+
+  defp test_body_params(data, mode) do
+    Map.merge(
+      body_params(data, "response", mode, @response_body_keys),
+      body_params(data, "request", mode, @request_body_keys)
+    )
+  end
+
+  # A merge states only the body the document carries; a replace also clears
+  # the body it does not (all three storage attributes and the storage type),
+  # so an overwrite drops a body the document lost. An unresolved body_ref map
+  # — the archive's bodies/ entry was missing — is never cast into a body
+  # attribute and never clears one either: the document claims a body it
+  # cannot deliver, so the record keeps whatever it has. Bodies marked
+  # "body_encoding": "binary" target the binary attribute; everything else is
+  # text.
+  defp body_params(data, section, mode, keys) do
+    case get_in(data, [section, "body"]) do
+      nil ->
+        absent_body_params(mode, keys)
+
+      %{"body_ref" => ref} ->
+        Logger.warning(
+          "Unresolved body reference #{inspect(ref)} for test #{inspect(data["name"])} — importing without #{section} body"
+        )
+
+        %{}
+
+      body ->
+        {attribute, storage} =
+          if get_in(data, [section, "body_encoding"]) == "binary",
+            do: {keys.binary, :inline_binary},
+            else: {keys.text, :inline_text}
+
+        present = %{attribute => body}
+
+        case mode do
+          # The response hook derives the storage type from the changing body
+          # attribute and drops a stale file path with it; the request side
+          # has no hook, so it is stamped here.
+          :merge ->
+            if keys.stamp, do: Map.put(present, keys.storage, storage), else: present
+
+          # Every storage attribute is stated, the type included — the hook
+          # sees the type being set and skips its derivation, so an unstamped
+          # replace would land the body with a nil type. Stamp both sides; a
+          # response body over the inline threshold still spills to a file,
+          # which re-stamps :file.
+          :replace ->
+            absent_body_params(:replace, keys)
+            |> Map.merge(present)
+            |> Map.put(keys.storage, storage)
+        end
+    end
+  end
+
+  defp absent_body_params(:merge, _keys), do: %{}
+
+  defp absent_body_params(:replace, keys),
+    do: %{keys.text => nil, keys.binary => nil, keys.file => nil, keys.storage => nil}
+
+  defp pipeline_params(data) do
+    data
+    |> pipeline_fields()
+    |> upgrade_host("*", [])
+  end
+
+  defp pipeline_fields(data) do
+    %{
+      name: data["name"],
+      description: data["description"],
+      host_pattern: data["host_pattern"],
+      priority: data["priority"],
+      enabled: data["enabled"],
+      conditions: data["conditions"],
+      before: import_section(data, "before"),
+      implementation: import_section(data, "implementation"),
+      after: import_section(data, "after"),
+      on_error: import_section(data, "on_error"),
+      parameters: data["parameters"],
+      context: data["context"],
+      deadline_ms: data["deadline_ms"],
+      body_max_bytes: data["body_max_bytes"],
+      over_limit: data["over_limit"],
+      failure_log_level: data["failure_log_level"],
+      labels: data["labels"]
+    }
+  end
+
+  # A step whose plugin is licence-gated is dropped on an installation
+  # without the feature, so the rest of the pipeline still lands: the
+  # resource would refuse the WHOLE pipeline otherwise. The same treatment
+  # `Tenant.strip_unlicensed_settings/1` gives the licensed tenant settings.
+  # The preview warns about each dropped step (`unlicensed_step_warnings/1`).
+  # Steps are dropped at any depth of the tree; a step's settings lose a
+  # `direction` an older or hand-written document gave it (the section is
+  # its phase), and a call step its `pipeline_name` (`remap_calls/2` has
+  # used it by then).
+  defp import_section(data, name) do
+    case Map.get(data, name) do
+      nodes when is_list(nodes) ->
+        {kept, dropped} = drop_unlicensed(nodes)
+
+        if dropped > 0 do
+          Logger.warning(
+            "Import: dropping #{dropped} unlicensed step(s) of pipeline #{inspect(data["name"])}"
+          )
+        end
+
+        Node.map_tree(kept, name, fn node, _path -> clean_step(node) end)
+
+      # No key: the document makes no statement about the section.
+      _ ->
+        nil
+    end
+  end
+
+  defp drop_unlicensed(nodes) do
+    Enum.reduce(nodes, {[], 0}, fn node, {kept, dropped} ->
+      cond do
+        not is_map(node) ->
+          {kept ++ [node], dropped}
+
+        Node.type(node) == :step ->
+          if licensed_step?(node), do: {kept ++ [node], dropped}, else: {kept, dropped + 1}
+
+        true ->
+          {node, inner} = drop_in_container(node)
+          {kept ++ [node], dropped + inner}
+      end
+    end)
+  end
+
+  defp drop_in_container(node) do
+    Enum.reduce(["steps", "otherwise", "branches", "catches"], {node, 0}, fn key,
+                                                                             {node, dropped} ->
+      case Map.get(node, key) do
+        list when is_list(list) and key in ["branches", "catches"] ->
+          {list, count} =
+            Enum.map_reduce(list, dropped, fn
+              %{"steps" => steps} = entry, acc when is_list(steps) ->
+                {steps, inner} = drop_unlicensed(steps)
+                {%{entry | "steps" => steps}, acc + inner}
+
+              entry, acc ->
+                {entry, acc}
+            end)
+
+          {Map.put(node, key, list), count}
+
+        list when is_list(list) ->
+          {list, inner} = drop_unlicensed(list)
+          {Map.put(node, key, list), dropped + inner}
+
+        _ ->
+          {node, dropped}
+      end
+    end)
+  end
+
+  defp clean_step(%{"plugin" => _, "settings" => %{} = settings} = step) do
+    %{step | "settings" => Map.drop(settings, ["direction", "pipeline_name", "proxy_user_name"])}
+  end
+
+  defp clean_step(node), do: node
+
+  # Every plugin step of a document pipeline, at any depth of its sections or On error.
+  defp document_steps(pipeline) do
+    Flow.names()
+    |> Enum.flat_map(fn name ->
+      case Map.get(pipeline, name) do
+        list when is_list(list) -> list
+        _ -> []
+      end
+    end)
+    |> Node.steps_in()
+  end
+
+  # A step is kept when licensing covers its plugin and, when it references
+  # tenant variables (`Pipelines.TenantVars`), the `variables` feature.
+  defp licensed_step?(%{"plugin" => id} = step) do
+    case Plugins.fetch(id) do
+      {:ok, plugin} -> Plugins.licensed?(plugin) and variables_licensed?(step)
+      # An unknown plugin is kept (`pipeline_import_opts/1`).
+      :error -> true
+    end
+  end
+
+  defp licensed_step?(_step), do: true
+
+  defp variables_licensed?(step), do: not references_variables?(step) or TenantVars.licensed?()
+
+  defp references_variables?(step) do
+    step
+    |> TenantVars.step_templates("request")
+    |> Enum.map(&elem(&1, 0))
+    |> TenantVars.refs_in()
+    |> TenantVars.none?()
+    |> Kernel.not()
+  end
+
+  defp unlicensed_step_warnings(pipelines) do
+    for pipeline <- pipelines,
+        step <- document_steps(pipeline),
+        not licensed_step?(step) do
+      what =
+        if variables_licensed?(step),
+          do: "it",
+          else: "the tenant variables it references"
+
+      "Pipeline #{inspect(pipeline["name"])}: its #{step["plugin"]} step will not be imported " <>
+        "because this installation is not licensed for #{what}"
+    end
+  end
+
+  # The variables an imported pipeline references that the tenant does not
+  # define: imported all the same (variables are not exported), each step
+  # fails with `unresolved_variable` until the variable exists.
+  defp undefined_variable_warnings(pipelines, tenant_id) do
+    for %{} = pipeline <- pipelines,
+        warning <-
+          TenantVars.warnings(
+            Map.new(Flow.names(), &{&1, List.wrap(Map.get(pipeline, &1))}),
+            Map.get(pipeline, "conditions"),
+            tenant_id
+          ) do
+      "Pipeline #{inspect(pipeline["name"])}: #{warning}"
+    end
+  end
+
+  # A context read of a name no pipeline declares, of the import or of the
+  # tenant's (spec 063 C30): the save skips its checks against the tenant on
+  # an import, the pipelines landing together, so the import checks them
+  # all at once.
+  defp context_read_errors(refused) do
+    for {name, messages} <- refused,
+        message <- messages,
+        do: "Pipeline #{inspect(name)}: #{message}"
+  end
+
+  # The pipelines refused for it, by name, with their messages.
+  defp context_refusals(pipelines, tenant_id) do
+    pipelines = Enum.filter(pipelines, &is_map/1)
+
+    case Enum.flat_map(pipelines, &ContextRefs.reads/1) do
+      [] ->
+        %{}
+
+      _reads ->
+        declared =
+          Enum.flat_map(pipelines, &ContextDeclarations.names(&1["context"])) ++
+            stored_context_names(tenant_id)
+
+        for pipeline <- pipelines,
+            name <- ContextRefs.reads(pipeline),
+            name not in declared,
+            reduce: %{} do
+          acc ->
+            message =
+              "reads context #{name}, which no pipeline of the import or of this tenant declares"
+
+            Map.update(acc, pipeline["name"], [message], &(&1 ++ [message]))
+        end
+    end
+  end
+
+  defp stored_context_names(tenant_id) do
+    Pipeline
+    |> Ash.Query.select([:id, :context])
+    |> Ash.read(authorize?: false, tenant: tenant_id)
+    |> case do
+      {:ok, stored} ->
+        Enum.flat_map(stored, &ContextDeclarations.names(&1.context))
+
+      {:error, error} ->
+        Logger.error(
+          "Failed to read the tenant's context for the import check: #{inspect(error)}"
+        )
+
+        []
+    end
+  end
+
+  defp unknown_plugin_warnings(pipelines) do
+    for pipeline <- pipelines,
+        %{"plugin" => id} <- document_steps(pipeline),
+        Plugins.fetch(id) == :error do
+      "Pipeline #{inspect(pipeline["name"])}: its #{id} step names a plugin that is not " <>
+        "installed here; the step will be imported but will not run"
+    end
+  end
+
+  defp build_ash_opts(tenant_id, actor) do
+    if actor,
+      do: [tenant: tenant_id, actor: actor],
+      else: [tenant: tenant_id, authorize?: false]
+  end
+
+  defp safe_to_existing_atom(value, fallback) when is_binary(value) do
+    String.to_existing_atom(value)
+  rescue
+    ArgumentError ->
+      Logger.warning("Unknown type #{inspect(value)}, falling back to #{inspect(fallback)}")
+      fallback
+  end
+end

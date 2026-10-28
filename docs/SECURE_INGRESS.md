@@ -31,7 +31,7 @@ TLS is served when both hold:
 
 1. The `secure_ingress` feature is on. It is by default; an operator can
    force it off with
-   `config :reactive_proxy, :features, %{secure_ingress: false}`.
+   `config :alternera_proxy, :features, %{secure_ingress: false}`.
 2. An **endpoint certificate** exists. Two sources, in priority order.
 
 Without a usable certificate the plain path still comes up; TLS connection
@@ -61,12 +61,12 @@ generated certificate's database row.
 
 ```bash
 openssl req -x509 -newkey rsa:2048 -nodes -days 365 \
-  -keyout /tmp/rp_endpoint.key.pem -out /tmp/rp_endpoint.cert.pem \
+  -keyout /tmp/ap_endpoint.key.pem -out /tmp/ap_endpoint.cert.pem \
   -subj "/CN=localhost"
 
-SECURE_INGRESS_CERTFILE=/tmp/rp_endpoint.cert.pem \
-SECURE_INGRESS_KEYFILE=/tmp/rp_endpoint.key.pem \
-iex --name reactive_proxy@127.0.0.1 --cookie reactive_proxy_secret -S mix phx.server
+SECURE_INGRESS_CERTFILE=/tmp/ap_endpoint.cert.pem \
+SECURE_INGRESS_KEYFILE=/tmp/ap_endpoint.key.pem \
+iex --name alternera_proxy@127.0.0.1 --cookie alternera_proxy_secret -S mix phx.server
 ```
 
 ### In-app generated certificate
@@ -82,7 +82,7 @@ is up, so on a first boot TLS turns on by itself moments after the listener
 logs that it has no endpoint certificate yet.
 
 ```bash
-iex --name reactive_proxy@127.0.0.1 --cookie reactive_proxy_secret -S mix phx.server
+iex --name alternera_proxy@127.0.0.1 --cookie alternera_proxy_secret -S mix phx.server
 # then, signed in, download the generated certificate for pinning:
 #   GET http://localhost:4000/api/certificates/endpoint/download
 ```
@@ -120,7 +120,7 @@ one. To recover, do one of:
 There is no UI or MCP surface for this; use a remote console.
 
 ```elixir
-ReactiveProxy.SSL.EndpointCertificateProvisioner.regenerate()
+AlterneraProxy.SSL.EndpointCertificateProvisioner.regenerate()
 ```
 
 `regenerate/1` mints a certificate with a **new keypair** and the currently
@@ -234,7 +234,7 @@ Things to know:
 `SECURE_INGRESS_PLAINTEXT` is `allow` (the default) or `deny`; any other
 value stops the boot. Under `deny` every non-TLS connection on the proxy
 port is refused, logged at warning level and counted
-(`[:reactive_proxy, :secure_ingress, :plaintext_refused]`):
+(`[:alternera_proxy, :secure_ingress, :plaintext_refused]`):
 
 - a plain HTTP/1.1 connection is answered `400 Bad Request` with the body
   "Plaintext proxy connections are disabled on this endpoint. Use TLS.", so
@@ -320,7 +320,7 @@ mechanism. Operationally:
 
 Admission control holds one pending-handshake token per accepted
 connection, capped by `max_pending_handshakes` (default 1000, override
-with `REACTIVE_PROXY_MAX_PENDING_HANDSHAKES`). A connection that arrives
+with `ALTERNERA_PROXY_MAX_PENDING_HANDSHAKES`). A connection that arrives
 while the cap is reached is closed immediately, unless the fair share
 described below lets it reclaim a token.
 
@@ -359,12 +359,12 @@ and the proxy logs one line per refusal:
 [ConnectionAdmission] Rejecting: handshake limit reached (1000/1000) client=...
 ```
 
-That line is a warning, so it is in `logs/reactive_proxy.log` and
+That line is a warning, so it is in `logs/alternera_proxy.log` and
 `logs/debug.log`, not `logs/error.log`. The live ceiling and current usage
 are readable at any time:
 
 ```elixir
-ReactiveProxy.Proxy.ConnectionAdmission.stats()
+AlterneraProxy.Proxy.ConnectionAdmission.stats()
 #=> %{max_pending_handshakes: 1000, pending_handshakes: 0, total_rejected: 0,
 #     total_reclaimed: 0, ...}
 ```

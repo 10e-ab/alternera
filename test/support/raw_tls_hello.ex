@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.RawTlsHello do
+defmodule AlterneraProxy.RawTlsHello do
   @moduledoc """
   A hand-rolled TLS 1.2 ClientHello, so a test can control exactly which
   `signature_algorithms` a client offers and read back the signature scheme

@@ -70,7 +70,7 @@ keys with the same values, and for `POST`, `PUT` and `PATCH` the request
 body must be the same request — byte-equal, JSON-equal or at least the
 same JSON key structure. A body-carrying request whose body was not
 stored can never become an update; for other methods the body is not
-looked at. The `REACTIVE-PROXY-TEST-ID` condition is read with one nuance:
+looked at. The `ALTERNERA-PROXY-TEST-ID` condition is read with one nuance:
 traffic that carries no test id at all satisfies it. The id says which
 mock answers a request, and a request that sends it is answered by the
 mock, so the traffic that shows what the upstream returns today is the

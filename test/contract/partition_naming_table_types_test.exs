@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.Contract.PartitionNamingTableTypesTest do
+defmodule AlterneraProxy.Contract.PartitionNamingTableTypesTest do
   @moduledoc """
   Contract for the table-agnostic `Partition.Naming` functions, over every
   partitioned table type.
@@ -10,7 +10,7 @@ defmodule ReactiveProxy.Contract.PartitionNamingTableTypesTest do
   """
   use ExUnit.Case, async: true
 
-  alias ReactiveProxy.Partition.Naming
+  alias AlterneraProxy.Partition.Naming
 
   @tenant_id "88db662f-f514-439a-b1cc-11c0c67085bb"
 

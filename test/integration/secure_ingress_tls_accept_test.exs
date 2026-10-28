@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.Integration.SecureIngressTlsAcceptTest do
+defmodule AlterneraProxy.Integration.SecureIngressTlsAcceptTest do
   @moduledoc """
   T009 — TLS accept path on the shared forward-proxy port, per
   `specs/029-secure-forward-proxy/contracts/listener_behavior.md` §2
@@ -12,14 +12,14 @@ defmodule ReactiveProxy.Integration.SecureIngressTlsAcceptTest do
   the TLS path simply not existing.
   """
 
-  use ReactiveProxy.DataCase, async: false
+  use AlterneraProxy.DataCase, async: false
 
-  import ReactiveProxy.SecureIngressTestHelpers
+  import AlterneraProxy.SecureIngressTestHelpers
 
-  alias ReactiveProxy.Proxy.Authenticator
-  alias ReactiveProxy.RawTlsHello
-  alias ReactiveProxy.Test.MtlsFixtures
-  alias ReactiveProxy.TestHelpers
+  alias AlterneraProxy.Proxy.Authenticator
+  alias AlterneraProxy.RawTlsHello
+  alias AlterneraProxy.Test.MtlsFixtures
+  alias AlterneraProxy.TestHelpers
 
   @moduletag :integration
   @moduletag :secure_ingress

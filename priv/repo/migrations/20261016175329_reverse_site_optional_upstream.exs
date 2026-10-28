@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.Repo.Migrations.ReverseSiteOptionalUpstream do
+defmodule AlterneraProxy.Repo.Migrations.ReverseSiteOptionalUpstream do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

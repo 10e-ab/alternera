@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.Repo.Migrations.PipelineRevisions do
+defmodule AlterneraProxy.Repo.Migrations.PipelineRevisions do
   @moduledoc """
   Adds the pipeline revision and what records it, and rewrites the
   pipelines' versions as snapshots.

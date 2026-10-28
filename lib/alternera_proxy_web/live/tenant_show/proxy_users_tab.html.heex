@@ -1,0 +1,836 @@
+<div id={@id}>
+  <%!-- Loading indicator --%>
+  <%= if @loading do %>
+    <div class="bg-white dark:bg-gray-900/60 border border-gray-200 dark:border-gray-700 border-l-4 border-l-blue-500 rounded-lg p-4 mb-6 -ml-1">
+      <div class="flex items-center">
+        <svg
+          class="animate-spin h-5 w-5 text-blue-500 mr-3"
+          xmlns="http://www.w3.org/2000/svg"
+          fill="none"
+          viewBox="0 0 24 24"
+        >
+          <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4">
+          </circle>
+          <path
+            class="opacity-75"
+            fill="currentColor"
+            d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"
+          >
+          </path>
+        </svg>
+        <span class="text-sm text-gray-700 dark:text-gray-300">
+          Loading proxy users...
+        </span>
+      </div>
+    </div>
+  <% end %>
+
+  <.reactive_section title="Proxy Users">
+    <:action>
+      <.help_link topic={:proxy_users} />
+      <.reactive_button
+        id="new-proxy-user"
+        type="button"
+        variant="primary"
+        phx-click="show_create_proxy_user_modal"
+        phx-target={@myself}
+      >
+        New Proxy User
+      </.reactive_button>
+    </:action>
+
+    <%!-- New proxy user credentials display --%>
+    <%= if @new_proxy_user do %>
+      <div
+        id="new-proxy-user-credentials"
+        class="mb-6 p-4 bg-white dark:bg-gray-900/60 border border-gray-200 dark:border-gray-700 border-l-4 border-l-emerald-500 rounded-lg"
+      >
+        <div class="flex items-start justify-between">
+          <div class="flex-1">
+            <p class="text-sm font-semibold text-emerald-700 dark:text-emerald-400 mb-2">
+              {@new_proxy_user.message}
+            </p>
+            <div class="space-y-2">
+              <div>
+                <span class="text-sm text-gray-600 dark:text-gray-300">Display Name:</span>
+                <code class="ml-2 px-2 py-1 bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-600 rounded text-sm">
+                  {@new_proxy_user.display_name}
+                </code>
+              </div>
+              <div>
+                <span class="text-sm text-gray-600 dark:text-gray-300">Authentication:</span>
+                <code class="ml-2 px-2 py-1 bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-600 rounded text-sm">
+                  {format_auth_summary(@new_proxy_user.auth_methods, @new_proxy_user.auth_match)}
+                </code>
+              </div>
+              <%= if @new_proxy_user.password do %>
+                <div>
+                  <span class="text-sm text-gray-600 dark:text-gray-300">Username:</span>
+                  <code class="ml-2 px-2 py-1 bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-600 rounded text-sm font-mono">
+                    {@new_proxy_user.username}
+                  </code>
+                </div>
+                <div>
+                  <span class="text-sm text-gray-600 dark:text-gray-300">Password:</span>
+                  <code class="ml-2 px-2 py-1 bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-600 rounded text-sm font-mono">
+                    <%= if @show_proxy_password do %>
+                      {@new_proxy_user.password}
+                    <% else %>
+                      ••••••••••••••••
+                    <% end %>
+                  </code>
+                  <button
+                    aria-label={
+                      if @show_proxy_password, do: "Hide password", else: "Show password"
+                    }
+                    id="toggle-proxy-password"
+                    phx-click="toggle_proxy_password"
+                    phx-target={@myself}
+                    class="ml-2 text-blue-600 hover:text-blue-800 dark:text-blue-400"
+                  >
+                    <.icon
+                      name={if @show_proxy_password, do: "hero-eye-slash", else: "hero-eye"}
+                      class="w-4 h-4"
+                    />
+                  </button>
+                  <.copy_button
+                    id="copy-new-proxy-password"
+                    text={@new_proxy_user.password}
+                    title="Copy password"
+                    class="ml-2"
+                  />
+                </div>
+              <% end %>
+            </div>
+          </div>
+          <button
+            aria-label="Close"
+            id="close-new-proxy-user"
+            phx-click="close_new_proxy_user"
+            phx-target={@myself}
+            class="ml-4 text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200"
+          >
+            <.icon name="hero-x-mark" class="w-5 h-5" />
+          </button>
+        </div>
+      </div>
+    <% end %>
+
+    <.callout
+      :if={any_lapsed_version_pins?(@all_proxy_users, @compiled_versions_licensed?)}
+      id="proxy-users-lapsed-pins-notice"
+      kind={:warning}
+      class="mb-4"
+    >
+      Licensing no longer covers per-user version pins. A pin that is already set keeps
+      applying to that user's traffic until it is cleared: choose "Tenant Default" in the
+      user's row to clear it. New pins cannot be set.
+    </.callout>
+
+    <%!-- Existing proxy users --%>
+    <.reactive_simple_table
+      min_width="min-w-[64rem]"
+      id="proxy-users-list"
+      rows={@proxy_users}
+      empty_message="No proxy users created yet."
+      resizable={false}
+    >
+      <:col :let={user} label="Name" class="flex-1 min-w-0">
+        <div class="min-w-0">
+          <div class="flex flex-wrap items-center gap-x-2 gap-y-1">
+            <span class="font-medium text-gray-900 dark:text-white">
+              {user.display_name}
+            </span>
+            <code class="text-xs text-gray-600 dark:text-gray-300 font-mono break-all">
+              {user.username}
+            </code>
+            <%= if user.active do %>
+              <.reactive_badge color="green">Active</.reactive_badge>
+            <% else %>
+              <.reactive_badge color="gray">Inactive</.reactive_badge>
+            <% end %>
+          </div>
+          <%!-- Version selectors (only show when compiled versions exist). Each is
+               a form, not a bare select: LiveView's client refuses a phx-change
+               from an input outside a form, and reads phx-value-* off the form. --%>
+          <%= if has_any_versions?(@compiled_versions_licensed?, @available_versions, @pipeline_available_versions) do %>
+            <div class="flex flex-wrap items-center gap-3 gap-y-1.5 mt-1.5 ml-1">
+              <%= if Map.get(@available_versions, "mock", []) != [] do %>
+                <form
+                  id={"proxy-user-version-mock-#{user.id}"}
+                  phx-change="update_user_version"
+                  phx-target={@myself}
+                  class="flex items-center gap-1"
+                >
+                  <input type="hidden" name="user-id" value={user.id} />
+                  <input type="hidden" name="type" value="mock" />
+                  <label
+                    for={"proxy-user-version-mock-#{user.id}-select"}
+                    class="text-xs text-gray-500 dark:text-gray-300"
+                  >
+                    Mock:
+                  </label>
+                  <select
+                    id={"proxy-user-version-mock-#{user.id}-select"}
+                    name="version"
+                    class="ap-input-xs"
+                  >
+                    <option value="" selected={user.mock_version == nil}>
+                      Tenant Default {if(active_v = Map.get(@active_versions, "mock"),
+                        do: " (v#{active_v})",
+                        else: ""
+                      )}
+                    </option>
+                    <option value="0" selected={user.mock_version == 0}>
+                      Interpreted
+                    </option>
+                    <%= for v <- version_options(Map.get(@available_versions, "mock", []), user.mock_version) do %>
+                      <option value={v} selected={user.mock_version == v}>
+                        v{v}
+                      </option>
+                    <% end %>
+                  </select>
+                </form>
+              <% end %>
+              <%= if Map.get(@available_versions, "spy", []) != [] do %>
+                <form
+                  id={"proxy-user-version-spy-#{user.id}"}
+                  phx-change="update_user_version"
+                  phx-target={@myself}
+                  class="flex items-center gap-1"
+                >
+                  <input type="hidden" name="user-id" value={user.id} />
+                  <input type="hidden" name="type" value="spy" />
+                  <label
+                    for={"proxy-user-version-spy-#{user.id}-select"}
+                    class="text-xs text-gray-500 dark:text-gray-300"
+                  >
+                    Spy:
+                  </label>
+                  <select
+                    id={"proxy-user-version-spy-#{user.id}-select"}
+                    name="version"
+                    class="ap-input-xs"
+                  >
+                    <option value="" selected={user.spy_version == nil}>
+                      Tenant Default {if(active_v = Map.get(@active_versions, "spy"),
+                        do: " (v#{active_v})",
+                        else: ""
+                      )}
+                    </option>
+                    <option value="0" selected={user.spy_version == 0}>
+                      Interpreted
+                    </option>
+                    <%= for v <- version_options(Map.get(@available_versions, "spy", []), user.spy_version) do %>
+                      <option value={v} selected={user.spy_version == v}>
+                        v{v}
+                      </option>
+                    <% end %>
+                  </select>
+                </form>
+              <% end %>
+              <%= if @pipeline_available_versions != [] do %>
+                <form
+                  id={"proxy-user-version-pipeline-#{user.id}"}
+                  phx-change="update_user_version"
+                  phx-target={@myself}
+                  class="flex items-center gap-1"
+                >
+                  <input type="hidden" name="user-id" value={user.id} />
+                  <input type="hidden" name="type" value="pipeline" />
+                  <label
+                    for={"proxy-user-version-pipeline-#{user.id}-select"}
+                    class="text-xs text-gray-500 dark:text-gray-300"
+                  >
+                    Pipeline:
+                  </label>
+                  <select
+                    id={"proxy-user-version-pipeline-#{user.id}-select"}
+                    name="version"
+                    class="ap-input-xs"
+                  >
+                    <option value="" selected={user.compiled_pipelines_version == nil}>
+                      Tenant Default {if(@pipeline_active_version,
+                        do: " (v#{@pipeline_active_version})",
+                        else: ""
+                      )}
+                    </option>
+                    <option value="0" selected={user.compiled_pipelines_version == 0}>
+                      Interpreted
+                    </option>
+                    <%= for v <- version_options(@pipeline_available_versions, user.compiled_pipelines_version) do %>
+                      <option value={v} selected={user.compiled_pipelines_version == v}>
+                        v{v}
+                      </option>
+                    <% end %>
+                  </select>
+                </form>
+              <% end %>
+            </div>
+          <% end %>
+          <%!-- Licensing lapsed: a stored pin still applies on the data plane, so a
+               row that HOLDS one keeps a reduced selector that can only clear it. --%>
+          <div
+            :if={lapsed_version_pins(user, @compiled_versions_licensed?) != []}
+            id={"proxy-user-lapsed-pins-#{user.id}"}
+            class="flex flex-wrap items-center gap-3 gap-y-1.5 mt-1.5 ml-1"
+          >
+            <%!-- A form, not a bare select: LiveView's client refuses a phx-change
+                 from an input outside a form, and reads phx-value-* off the form. --%>
+            <form
+              :for={
+                {type, label, version} <- lapsed_version_pins(user, @compiled_versions_licensed?)
+              }
+              id={"proxy-user-lapsed-pin-#{type}-#{user.id}"}
+              phx-change="update_user_version"
+              phx-target={@myself}
+              class="flex items-center gap-1"
+            >
+              <input type="hidden" name="user-id" value={user.id} />
+              <input type="hidden" name="type" value={type} />
+              <label
+                for={"proxy-user-lapsed-pin-#{type}-#{user.id}-select"}
+                class="text-xs text-gray-500 dark:text-gray-300"
+              >
+                {label}:
+              </label>
+              <select
+                id={"proxy-user-lapsed-pin-#{type}-#{user.id}-select"}
+                name="version"
+                title="Not covered by the current licence. The pin keeps applying until it is cleared."
+                class="ap-input-xs border-amber-300 dark:border-amber-700"
+              >
+                <option value="">Tenant Default (clear pin)</option>
+                <option value={version} selected disabled>
+                  {pinned_version_label(version)}
+                </option>
+              </select>
+            </form>
+          </div>
+        </div>
+      </:col>
+
+      <:col :let={user} label="Authentication" class="w-64">
+        <div class="min-w-0">
+          <div class="flex flex-wrap items-center gap-x-2 gap-y-1">
+            <%= if length(user.auth_methods) > 1 do %>
+              <.reactive_badge
+                id={"proxy-user-auth-operator-#{user.id}"}
+                color="indigo"
+                variant="small"
+                title={
+                  if user.auth_match == :all,
+                    do: "All selected methods must pass (AND)",
+                    else: "Any selected method authenticates (OR)"
+                }
+              >
+                {format_auth_match(user.auth_match)}
+              </.reactive_badge>
+            <% end %>
+            <%= for method <- user.auth_methods do %>
+              <.reactive_badge
+                id={"proxy-user-auth-method-#{method}-#{user.id}"}
+                color="blue"
+                variant="small"
+              >
+                {format_auth_method(method)}
+              </.reactive_badge>
+            <% end %>
+            <%= if (user.client_certificate_count || 0) > 0 do %>
+              <.reactive_badge
+                id={"proxy-user-cert-indicator-#{user.id}"}
+                color="purple"
+                variant="small"
+                class="gap-1"
+                title={"#{user.client_certificate_count} registered access certificate(s)"}
+              >
+                <.icon name="hero-shield-check" class="w-3 h-3" />
+                {user.client_certificate_count} cert{if user.client_certificate_count > 1,
+                  do: "s"}
+              </.reactive_badge>
+            <% end %>
+            <%= if user.test_control_headers do %>
+              <.reactive_badge
+                id={"proxy-user-test-control-#{user.id}"}
+                color="amber"
+                variant="small"
+                title="This user's requests may create, update and delete tests with the ALTERNERA-PROXY-TEST-* headers"
+              >
+                Test control
+              </.reactive_badge>
+            <% end %>
+            <%= if user.pipelines_may_act_as do %>
+              <.reactive_badge
+                id={"proxy-user-pipelines-grant-#{user.id}"}
+                color="amber"
+                variant="small"
+                title="A pipeline's Request step may call the forward side as this user"
+              >
+                Pipelines may act as
+              </.reactive_badge>
+            <% end %>
+            <%= if user.relay_client_address do %>
+              <.reactive_badge
+                id={"proxy-user-relay-client-address-#{user.id}"}
+                color="amber"
+                variant="small"
+                title="A connection that authenticates as this user over the companion relay's channel may say which client it is carrying"
+              >
+                Relay client address
+              </.reactive_badge>
+            <% end %>
+          </div>
+          <%= if :ip in user.auth_methods do %>
+            <p class="text-xs text-blue-600 dark:text-blue-400 mt-1">
+              IP Addresses:
+              <%= if user.ip_addresses && length(user.ip_addresses) > 0 do %>
+                {Enum.map_join(user.ip_addresses, ", ", & &1.ip_address)}
+              <% else %>
+                None configured - proxy access disabled
+              <% end %>
+            </p>
+          <% end %>
+          <%= if :client_cert in user.auth_methods and (user.client_certificate_count || 0) == 0 do %>
+            <p
+              id={"proxy-user-no-cert-warning-#{user.id}"}
+              class="text-xs text-amber-600 dark:text-amber-400 mt-1"
+            >
+              No registered certificate — this user cannot authenticate this way yet
+            </p>
+          <% end %>
+          <%= if :client_cert in user.auth_methods and user.auth_match == :all do %>
+            <p
+              id={"proxy-user-tls-only-note-#{user.id}"}
+              class="text-xs text-gray-500 dark:text-gray-300 mt-1"
+            >
+              Can only connect over TLS to the proxy port
+            </p>
+          <% end %>
+        </div>
+      </:col>
+
+      <:col :let={user} label="Usage" class="w-48">
+        <div class="text-xs text-gray-500 dark:text-gray-300">
+          <p>Requests (24h): {user.total_requests || 0}</p>
+          <p :if={user.last_used_at} class="mt-1">
+            Last used: {Calendar.strftime(user.last_used_at, "%Y-%m-%d %H:%M")}
+          </p>
+        </div>
+      </:col>
+
+      <:col :let={user} label="Actions" class="w-32">
+        <div class="flex items-center gap-3 sm:gap-2">
+          <button
+            id={"edit-proxy-user-#{user.id}"}
+            phx-click="show_edit_proxy_user_modal"
+            phx-target={@myself}
+            phx-value-id={user.id}
+            title="Edit proxy user"
+            class="text-indigo-600 hover:text-indigo-800 dark:text-indigo-400"
+          >
+            <.icon name="hero-pencil-square" class="w-4 h-4" />
+          </button>
+          <%= if :ip in user.auth_methods do %>
+            <button
+              phx-click="manage_ip_addresses"
+              phx-target={@myself}
+              phx-value-id={user.id}
+              title="Manage IP addresses"
+              class="text-green-600 hover:text-green-800 dark:text-green-400"
+            >
+              <.icon name="hero-globe-alt" class="w-4 h-4" />
+            </button>
+          <% end %>
+          <%= if :password in user.auth_methods do %>
+            <button
+              id={"regenerate-proxy-user-#{user.id}"}
+              phx-click="regenerate_proxy_password"
+              phx-target={@myself}
+              phx-value-id={user.id}
+              title="Regenerate password"
+              class="text-blue-600 hover:text-blue-800 dark:text-blue-400"
+            >
+              <.icon name="hero-key" class="w-4 h-4" />
+            </button>
+          <% end %>
+          <button
+            phx-click="toggle_proxy_user"
+            phx-target={@myself}
+            phx-value-id={user.id}
+            title={if user.active, do: "Deactivate", else: "Activate"}
+            class="text-gray-600 hover:text-gray-800 dark:text-gray-300"
+          >
+            <.icon
+              name={if user.active, do: "hero-pause", else: "hero-play"}
+              class="w-4 h-4"
+            />
+          </button>
+          <button
+            phx-click="delete_proxy_user"
+            phx-target={@myself}
+            phx-value-id={user.id}
+            data-confirm="Are you sure you want to delete this proxy user?"
+            title="Delete"
+            class="text-red-600 hover:text-red-900 dark:text-red-400 dark:hover:text-red-300"
+          >
+            <.icon name="hero-trash" class="w-4 h-4" />
+          </button>
+        </div>
+      </:col>
+    </.reactive_simple_table>
+
+    <.reactive_pagination
+      current_page={@proxy_users_page}
+      total_pages={@proxy_users_total_pages}
+      total_count={@proxy_users_total_count}
+      per_page={Pagination.per_page()}
+      page_event="proxy_users_page"
+      target={@myself}
+    />
+  </.reactive_section>
+
+  <%!-- Create Proxy User Modal --%>
+  <.reactive_modal
+    id="create-proxy-user-modal"
+    show={@show_create_proxy_user_modal}
+    title="New Proxy User"
+    on_cancel="hide_create_proxy_user_modal"
+    on_cancel_target={@myself}
+    size="md"
+  >
+    <:body>
+      <form
+        id="create-proxy-user-form"
+        phx-submit="create_proxy_user"
+        phx-change="update_create_proxy_user_form"
+        phx-target={@myself}
+      >
+        <div class="space-y-4">
+          <%= if @create_proxy_user_error do %>
+            <.callout id="create-proxy-user-error" kind={:error} size={:sm}>
+              {@create_proxy_user_error}
+            </.callout>
+          <% end %>
+
+          <div>
+            <label
+              for="create_proxy_user_display_name"
+              class="block text-sm font-medium text-gray-700 dark:text-gray-300"
+            >
+              Display Name <span class="text-red-600 dark:text-red-300">*</span>
+            </label>
+            <input
+              type="text"
+              id="create_proxy_user_display_name"
+              name="create_proxy_user_form[display_name]"
+              value={@create_proxy_user_form["display_name"]}
+              required
+              class="ap-input mt-1 block w-full"
+              placeholder="e.g., Mobile App, CI/CD Pipeline"
+            />
+            <p class="mt-1 text-xs text-gray-500 dark:text-gray-300">
+              Name shown in logs to identify this proxy user
+            </p>
+          </div>
+
+          <.auth_methods_fields
+            form={@create_proxy_user_form}
+            name="create_proxy_user_form"
+            id_prefix="create_proxy_user"
+            cert_count={0}
+            assignable_certificates={@assignable_certificates}
+            selected_cert_ids={@create_proxy_user_form["cert_ids"] || []}
+          />
+
+          <.test_control_headers_field
+            form={@create_proxy_user_form}
+            name="create_proxy_user_form"
+            id_prefix="create_proxy_user"
+          />
+
+          <.relay_client_address_field
+            :if={relay_client_address_offered?(@secure_relay_licensed?, nil)}
+            form={@create_proxy_user_form}
+            name="create_proxy_user_form"
+            id_prefix="create_proxy_user"
+          />
+
+          <.pipelines_may_act_as_field
+            :if={@can_grant_pipelines?}
+            form={@create_proxy_user_form}
+            name="create_proxy_user_form"
+            id_prefix="create_proxy_user"
+          />
+        </div>
+      </form>
+    </:body>
+    <:actions>
+      <button
+        type="submit"
+        form="create-proxy-user-form"
+        class="ap-btn ap-btn-primary"
+      >
+        Create Proxy User
+      </button>
+      <button
+        type="button"
+        phx-click="hide_create_proxy_user_modal"
+        phx-target={@myself}
+        class="ap-btn ap-btn-secondary"
+      >
+        Cancel
+      </button>
+    </:actions>
+  </.reactive_modal>
+
+  <%!-- Edit Proxy User Modal --%>
+  <.reactive_modal
+    id="edit-proxy-user-modal"
+    show={@editing_proxy_user != nil}
+    title="Edit Proxy User"
+    on_cancel="hide_edit_proxy_user_modal"
+    on_cancel_target={@myself}
+    size="md"
+  >
+    <:body>
+      <%= if @editing_proxy_user do %>
+        <form
+          id="edit-proxy-user-form"
+          phx-submit="update_proxy_user_auth"
+          phx-change="update_edit_proxy_user_form"
+          phx-target={@myself}
+        >
+          <div class="space-y-4">
+            <%= if @edit_proxy_user_error do %>
+              <.callout id="edit-proxy-user-error" kind={:error} size={:sm}>
+                {@edit_proxy_user_error}
+              </.callout>
+            <% end %>
+
+            <div>
+              <label
+                for="edit_proxy_user_display_name"
+                class="block text-sm font-medium text-gray-700 dark:text-gray-300"
+              >
+                Display Name <span class="text-red-600 dark:text-red-300">*</span>
+              </label>
+              <input
+                type="text"
+                id="edit_proxy_user_display_name"
+                name="edit_proxy_user_form[display_name]"
+                value={@edit_proxy_user_form["display_name"]}
+                required
+                class="ap-input mt-1 block w-full"
+              />
+            </div>
+
+            <.auth_methods_fields
+              form={@edit_proxy_user_form}
+              name="edit_proxy_user_form"
+              id_prefix="edit_proxy_user"
+              cert_count={@editing_cert_count}
+              assignable_certificates={@assignable_certificates}
+              selected_cert_ids={@edit_proxy_user_form["cert_ids"] || []}
+            />
+
+            <p class="text-xs text-gray-500 dark:text-gray-300">
+              Enabling Password for a user that had no password generates new
+              credentials, shown once after saving.
+            </p>
+
+            <.test_control_headers_field
+              form={@edit_proxy_user_form}
+              name="edit_proxy_user_form"
+              id_prefix="edit_proxy_user"
+            />
+
+            <.relay_client_address_field
+              :if={relay_client_address_offered?(@secure_relay_licensed?, @editing_proxy_user)}
+              form={@edit_proxy_user_form}
+              name="edit_proxy_user_form"
+              id_prefix="edit_proxy_user"
+              lapsed={not @secure_relay_licensed?}
+            />
+
+            <.pipelines_may_act_as_field
+              :if={@can_grant_pipelines?}
+              form={@edit_proxy_user_form}
+              name="edit_proxy_user_form"
+              id_prefix="edit_proxy_user"
+            />
+          </div>
+        </form>
+      <% end %>
+    </:body>
+    <:actions>
+      <button
+        :if={@editing_proxy_user}
+        type="submit"
+        form="edit-proxy-user-form"
+        class="ap-btn ap-btn-primary"
+      >
+        Save Changes
+      </button>
+      <button
+        :if={@editing_proxy_user}
+        type="button"
+        phx-click="hide_edit_proxy_user_modal"
+        phx-target={@myself}
+        class="ap-btn ap-btn-secondary"
+      >
+        Cancel
+      </button>
+    </:actions>
+  </.reactive_modal>
+
+  <%!-- IP Address Management Modal --%>
+  <.reactive_modal
+    id="ip-management-modal"
+    show={@managing_ip_user != nil}
+    title={"Manage IP Addresses for #{if @managing_ip_user, do: @managing_ip_user.display_name, else: ""}"}
+    on_cancel="close_ip_management"
+    on_cancel_target={@myself}
+    size="xl"
+  >
+    <:body>
+      <%= if @managing_ip_user do %>
+        <%!-- Add new IP address. Adding one claims the address for the whole
+              installation, so the inputs are only offered to a user the
+              create policy lets through (@can_claim_ip, read when the modal
+              opens). The list below is the same for everyone. --%>
+        <div class="mb-4">
+          <%!-- A form, so the two inputs travel with the submit; the button
+                used to copy them into phx-value-* with an inline onclick,
+                which the CSP refuses. --%>
+          <form
+            :if={@can_claim_ip}
+            id="add-ip-form"
+            phx-submit="add_ip_address"
+            phx-target={@myself}
+            class="flex flex-wrap sm:flex-nowrap gap-2"
+          >
+            <input type="hidden" name="proxy-user-id" value={@managing_ip_user.id} />
+            <input
+              type="text"
+              id="new_ip_address"
+              name="ip"
+              placeholder="Enter IP address (e.g., 192.168.1.100)"
+              phx-keyup="clear_ip_error"
+              phx-target={@myself}
+              phx-debounce="500"
+              class={["ap-input flex-1", @ip_error && "ap-input-error"]}
+            />
+            <input
+              type="text"
+              id="new_ip_description"
+              name="description"
+              placeholder="Description (optional)"
+              class="ap-input flex-1"
+            />
+            <button
+              type="submit"
+              data-palette-section="Actions"
+              data-palette-action
+              class="ap-btn ap-btn-primary"
+            >
+              Add IP
+            </button>
+          </form>
+          <p
+            :if={!@can_claim_ip}
+            id="ip-claim-restricted"
+            class="text-sm text-gray-600 dark:text-gray-300"
+          >
+            {ip_claim_refused_message()}
+          </p>
+          <%= if @ip_error do %>
+            <.callout id="ip-error" kind={:error} size={:sm} class="mt-2">
+              {@ip_error}
+            </.callout>
+          <% else %>
+            <p :if={@can_claim_ip} class="text-xs text-gray-500 dark:text-gray-300 mt-1">
+              Maximum 10 IP addresses per proxy user. Each IP can only be assigned once across all users.
+            </p>
+          <% end %>
+        </div>
+
+        <%!-- Existing IP addresses --%>
+        <div class="space-y-2">
+          <h3 class="text-sm font-medium text-gray-700 dark:text-gray-300">
+            Configured IP Addresses
+          </h3>
+          <%= if @managing_ip_addresses == [] do %>
+            <p class="text-gray-500 dark:text-gray-300 text-sm">
+              No IP addresses configured. Add at least one IP address to enable proxy access.
+            </p>
+          <% else %>
+            <div class="space-y-2">
+              <%= for ip_addr <- @managing_ip_addresses do %>
+                <div class="flex flex-wrap sm:flex-nowrap items-center justify-between gap-y-1 p-3 bg-gray-50 dark:bg-gray-700 border border-gray-200 dark:border-gray-700 rounded-lg">
+                  <div class="min-w-0 grow shrink basis-full sm:basis-0">
+                    <div class="flex flex-wrap items-center gap-x-2 gap-y-1">
+                      <code class="font-mono text-sm text-gray-900 dark:text-white break-all">
+                        {ip_addr.ip_address}
+                      </code>
+                      <%= if ip_addr.active do %>
+                        <.reactive_badge color="green" variant="small">Active</.reactive_badge>
+                      <% else %>
+                        <.reactive_badge color="gray" variant="small">Inactive</.reactive_badge>
+                      <% end %>
+                    </div>
+                    <%= if ip_addr.description do %>
+                      <p class="text-xs text-gray-500 dark:text-gray-300 mt-1">
+                        {ip_addr.description}
+                      </p>
+                    <% end %>
+                    <p class="text-xs text-gray-500 dark:text-gray-300 mt-1">
+                      Requests (24h): {ip_addr.total_requests || 0}
+                      <%= if ip_addr.last_used_at do %>
+                        • Last used: {Calendar.strftime(ip_addr.last_used_at, "%Y-%m-%d %H:%M")}
+                      <% end %>
+                    </p>
+                  </div>
+                  <div class="flex items-center gap-3 sm:gap-2 basis-full justify-end sm:basis-auto sm:justify-start">
+                    <button
+                      phx-click="toggle_ip_address"
+                      phx-target={@myself}
+                      phx-value-id={ip_addr.id}
+                      title={if ip_addr.active, do: "Deactivate", else: "Activate"}
+                      class="text-gray-600 hover:text-gray-800 dark:text-gray-300"
+                    >
+                      <.icon
+                        name={if ip_addr.active, do: "hero-pause", else: "hero-play"}
+                        class="w-4 h-4"
+                      />
+                    </button>
+                    <button
+                      phx-click="delete_ip_address"
+                      phx-target={@myself}
+                      phx-value-id={ip_addr.id}
+                      data-confirm="Are you sure you want to delete this IP address?"
+                      title="Delete"
+                      class="text-red-600 hover:text-red-900 dark:text-red-400 dark:hover:text-red-300"
+                    >
+                      <.icon name="hero-trash" class="w-4 h-4" />
+                    </button>
+                  </div>
+                </div>
+              <% end %>
+            </div>
+          <% end %>
+        </div>
+      <% end %>
+    </:body>
+    <:actions>
+      <button
+        id="ip-management-close"
+        type="button"
+        phx-click="close_ip_management"
+        phx-target={@myself}
+        class="ap-btn ap-btn-secondary"
+      >
+        Close
+      </button>
+    </:actions>
+  </.reactive_modal>
+</div>

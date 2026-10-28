@@ -1,19 +1,19 @@
-defmodule ReactiveProxy.Mcp.ServerCertificateToolsGateTest do
+defmodule AlterneraProxy.Mcp.ServerCertificateToolsGateTest do
   @moduledoc """
   The MCP server-certificate write tools refused calls without the
   `reverse_proxy` licensed feature, but `list_server_certificates` and
   `get_server_certificate` answered regardless. All five tools now share the
   gate — except `delete_server_certificate`, which is deliberately exempt
-  (see `ReactiveProxy.Mcp.ReverseProxyTools.delete_server_certificate` and
-  `ReactiveProxy.SSL.ServerCertificate`'s policy block): deleting a
+  (see `AlterneraProxy.Mcp.ReverseProxyTools.delete_server_certificate` and
+  `AlterneraProxy.SSL.ServerCertificate`'s policy block): deleting a
   certificate moves the tenant toward the free-tier default and must stay
   possible after a licence lapse.
   """
-  use ReactiveProxy.DataCase, async: true
+  use AlterneraProxy.DataCase, async: true
 
-  alias ReactiveProxy.Mcp.ReverseProxyTools
-  alias ReactiveProxy.SSL.ServerCertificate
-  alias ReactiveProxy.TestHelpers
+  alias AlterneraProxy.Mcp.ReverseProxyTools
+  alias AlterneraProxy.SSL.ServerCertificate
+  alias AlterneraProxy.TestHelpers
 
   defp actor(tenant, role), do: TestHelpers.member_with_key(tenant, role)
 
@@ -24,9 +24,9 @@ defmodule ReactiveProxy.Mcp.ServerCertificateToolsGateTest do
   end
 
   defp put_reverse_proxy_feature(enabled) do
-    global = Application.get_env(:reactive_proxy, :features, %{})
+    global = Application.get_env(:alternera_proxy, :features, %{})
 
-    ReactiveProxy.Licensing.put_test_override(
+    AlterneraProxy.Licensing.put_test_override(
       :features,
       Map.put(global, :reverse_proxy, enabled)
     )

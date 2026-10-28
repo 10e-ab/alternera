@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.Integration.SecureIngressH2cTest do
+defmodule AlterneraProxy.Integration.SecureIngressH2cTest do
   @moduledoc """
   HTTP/2 prior-knowledge INSIDE the TLS leg (feature 029, amending
   `contracts/listener_behavior.md` §6's "no HTTP/2 on the proxy leg").
@@ -26,17 +26,17 @@ defmodule ReactiveProxy.Integration.SecureIngressH2cTest do
   (`:scheme` = "http") whose bytes happen to arrive inside TLS.
   """
 
-  use ReactiveProxy.DataCase, async: false
+  use AlterneraProxy.DataCase, async: false
 
   import Bitwise
-  import ReactiveProxy.SecureIngressTestHelpers
-  import ReactiveProxy.TestHelpers
+  import AlterneraProxy.SecureIngressTestHelpers
+  import AlterneraProxy.TestHelpers
 
-  alias ReactiveProxy.Proxy.AuthRateLimiter
-  alias ReactiveProxy.Proxy.Streaming.H2HpackCodecPair
-  alias ReactiveProxy.SSL.ProxyClientCertStore
-  alias ReactiveProxy.Test.MtlsFixtures
-  alias ReactiveProxy.TrafficRepo
+  alias AlterneraProxy.Proxy.AuthRateLimiter
+  alias AlterneraProxy.Proxy.Streaming.H2HpackCodecPair
+  alias AlterneraProxy.SSL.ProxyClientCertStore
+  alias AlterneraProxy.Test.MtlsFixtures
+  alias AlterneraProxy.TrafficRepo
 
   @moduletag :integration
   @moduletag :secure_ingress

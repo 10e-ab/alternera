@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.Repo.Migrations.WebsocketTables do
+defmodule AlterneraProxy.Repo.Migrations.WebsocketTables do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

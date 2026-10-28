@@ -1,7 +1,7 @@
-defmodule ReactiveProxy.LicensingFeaturesTest do
+defmodule AlterneraProxy.LicensingFeaturesTest do
   use ExUnit.Case, async: true
 
-  alias ReactiveProxy.Licensing
+  alias AlterneraProxy.Licensing
 
   # Calls go through apply/3 where a literal call would let the compiler
   # infer the answer and flag the assertion as always true.

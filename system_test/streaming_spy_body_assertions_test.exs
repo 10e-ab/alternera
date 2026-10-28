@@ -1,24 +1,24 @@
 # Bootstrap system test environment
 Code.require_file("system_test/support/system_test_bootstrap.ex")
-ReactiveProxy.SystemTest.Bootstrap.start()
+AlterneraProxy.SystemTest.Bootstrap.start()
 
 Code.require_file("system_test/support/protocol_request_helper.ex")
 Code.require_file("system_test/support/remote_telemetry.ex")
 
 ExUnit.start(autorun: false)
 
-defmodule ReactiveProxy.SystemTest.StreamingSpyBodyAssertionsTest do
+defmodule AlterneraProxy.SystemTest.StreamingSpyBodyAssertionsTest do
   @moduledoc """
   Pins the spy-buffer overflow path in `H2HolderCodec`. When an h2c
   spy with a `response_body` assertion sees the upstream response
   exceed `BodyStorage.inline_threshold/0`, the codec must:
 
     1. Stop accumulating into the buffer,
-    2. Emit `[:reactive_proxy, :streaming, :spy, :body_truncated]`
+    2. Emit `[:alternera_proxy, :streaming, :spy, :body_truncated]`
        with `tenant_id`, `inbound_stream_id`, `cap_bytes`, and
        `buffered_bytes` ≥ cap,
     3. Downgrade evaluation to the partial-eval (`<<>>` body) path
-       so the request still completes with `reactive-proxy-test-*`
+       so the request still completes with `alternera-proxy-test-*`
        headers,
     4. Pass the full upstream body through to the client (no bytes
        dropped just because the buffer overflowed).
@@ -31,9 +31,9 @@ defmodule ReactiveProxy.SystemTest.StreamingSpyBodyAssertionsTest do
 
   use ExUnit.Case, async: false
 
-  alias ReactiveProxy.SystemTest.ProtocolRequestHelper
-  alias ReactiveProxy.SystemTest.RemoteTelemetry
-  alias ReactiveProxy.SystemTest.SystemTestHelper
+  alias AlterneraProxy.SystemTest.ProtocolRequestHelper
+  alias AlterneraProxy.SystemTest.RemoteTelemetry
+  alias AlterneraProxy.SystemTest.SystemTestHelper
 
   @moduletag :system_test
   @moduletag :streaming
@@ -79,7 +79,7 @@ defmodule ReactiveProxy.SystemTest.StreamingSpyBodyAssertionsTest do
 
     RemoteTelemetry.attach(
       handler_id,
-      [[:reactive_proxy, :streaming, :spy, :body_truncated]]
+      [[:alternera_proxy, :streaming, :spy, :body_truncated]]
     )
 
     on_exit(fn -> RemoteTelemetry.detach(handler_id) end)
@@ -146,7 +146,7 @@ defmodule ReactiveProxy.SystemTest.StreamingSpyBodyAssertionsTest do
     assert response.body == big_body,
            "full upstream body must pass through to client; overflow path must not drop bytes"
 
-    assert find_header(response.headers, "reactive-proxy-test-executed") == "true",
+    assert find_header(response.headers, "alternera-proxy-test-executed") == "true",
            "spy result headers must still inject after downgrade"
 
     # With the buffer overflowed, the eval runs against `<<>>` —
@@ -155,19 +155,19 @@ defmodule ReactiveProxy.SystemTest.StreamingSpyBodyAssertionsTest do
     # observable consequence of the downgrade; if T097's overflow
     # path silently kept buffering past the cap we'd get a
     # `result=success` instead.
-    assert find_header(response.headers, "reactive-proxy-test-result") == "failure",
+    assert find_header(response.headers, "alternera-proxy-test-result") == "failure",
            "overflow downgrade evaluates against <<>>; assertion that wanted the needle must fail"
 
     events = drain_until_truncated(2_000)
 
     truncated =
       Enum.find(events, fn
-        {[:reactive_proxy, :streaming, :spy, :body_truncated], _, _} -> true
+        {[:alternera_proxy, :streaming, :spy, :body_truncated], _, _} -> true
         _ -> false
       end)
 
     assert truncated != nil,
-           "expected [:reactive_proxy, :streaming, :spy, :body_truncated] event in: " <>
+           "expected [:alternera_proxy, :streaming, :spy, :body_truncated] event in: " <>
              inspect(events)
 
     {_event, measurements, metadata} = truncated
@@ -255,20 +255,20 @@ defmodule ReactiveProxy.SystemTest.StreamingSpyBodyAssertionsTest do
     assert response.status == 200
     assert response.body == big_body
 
-    assert find_header(response.headers, "reactive-proxy-test-executed") == "true"
+    assert find_header(response.headers, "alternera-proxy-test-executed") == "true"
 
     # The body fits under the raised cap → the needle assertion runs
     # against the real bytes → success. If `spy_buffer_cap/1` were
     # still wired to the global inline_threshold (65_536), the body
     # would overflow → eval against <<>> → failure (same as test 1).
-    assert find_header(response.headers, "reactive-proxy-test-result") == "success",
+    assert find_header(response.headers, "alternera-proxy-test-result") == "success",
            "with body_inspect_max_bytes raised, the assertion must see the real body and pass"
 
     # And: no body_truncated telemetry this time.
     events = RemoteTelemetry.drain(300)
 
     refute Enum.any?(events, fn
-             {[:reactive_proxy, :streaming, :spy, :body_truncated], _, _} -> true
+             {[:alternera_proxy, :streaming, :spy, :body_truncated], _, _} -> true
              _ -> false
            end),
            "no body_truncated event expected when body fits under raised cap; got: #{inspect(events)}"
@@ -293,7 +293,7 @@ defmodule ReactiveProxy.SystemTest.StreamingSpyBodyAssertionsTest do
         acc = Enum.reverse(events) ++ acc
 
         if Enum.any?(events, fn
-             {[:reactive_proxy, :streaming, :spy, :body_truncated], _, _} -> true
+             {[:alternera_proxy, :streaming, :spy, :body_truncated], _, _} -> true
              _ -> false
            end) do
           Enum.reverse(acc)
@@ -305,7 +305,7 @@ defmodule ReactiveProxy.SystemTest.StreamingSpyBodyAssertionsTest do
 
   defp create_spy(tenant_id, attrs) do
     {:ok, spy} =
-      ReactiveProxy.Testing.Test
+      AlterneraProxy.Testing.Test
       |> Ash.Changeset.for_create(
         :create,
         Map.merge(attrs, %{
@@ -325,7 +325,7 @@ defmodule ReactiveProxy.SystemTest.StreamingSpyBodyAssertionsTest do
 
   defp cleanup_spy(spy) do
     Ash.destroy!(spy, authorize?: false, tenant: spy.tenant_id)
-    ReactiveProxy.Settings.refresh()
+    AlterneraProxy.Settings.refresh()
   end
 
   defp find_header(headers, name) do

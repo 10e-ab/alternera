@@ -1,8 +1,8 @@
-defmodule ReactiveProxy.Integration.ReplayTestIdThroughProxyTest do
+defmodule AlterneraProxy.Integration.ReplayTestIdThroughProxyTest do
   @moduledoc """
-  A replay sent through the proxy carries its `REACTIVE-PROXY-TEST-ID`, and
+  A replay sent through the proxy carries its `ALTERNERA-PROXY-TEST-ID`, and
   the proxy answers it with the mock that id names. `ReplayExecutor` used to
-  drop every `reactive-proxy-*` header, so the replay reached the upstream
+  drop every `alternera-proxy-*` header, so the replay reached the upstream
   and no mock ever saw it.
 
   The target is a port nothing listens on: if the proxy dials it instead of
@@ -11,14 +11,14 @@ defmodule ReactiveProxy.Integration.ReplayTestIdThroughProxyTest do
 
   # async: false — starts the forward listener (its bound port is a global
   # :persistent_term).
-  use ReactiveProxy.DataCase, async: false
+  use AlterneraProxy.DataCase, async: false
 
-  import ReactiveProxy.SecureIngressTestHelpers
-  import ReactiveProxy.TestHelpers
+  import AlterneraProxy.SecureIngressTestHelpers
+  import AlterneraProxy.TestHelpers
 
-  alias ReactiveProxy.Proxy.ReplayExecutor
-  alias ReactiveProxy.Testing
-  alias ReactiveProxy.Testing.TestMatcher
+  alias AlterneraProxy.Proxy.ReplayExecutor
+  alias AlterneraProxy.Testing
+  alias AlterneraProxy.Testing.TestMatcher
 
   @moduletag :integration
   @moduletag :use_traffic_repo
@@ -51,7 +51,7 @@ defmodule ReactiveProxy.Integration.ReplayTestIdThroughProxyTest do
           conditions: %{
             "item_0" => %{
               "type" => "header",
-              "field" => "REACTIVE-PROXY-TEST-ID",
+              "field" => "ALTERNERA-PROXY-TEST-ID",
               "operator" => "equals",
               "value" => "cart-42"
             }
@@ -71,7 +71,7 @@ defmodule ReactiveProxy.Integration.ReplayTestIdThroughProxyTest do
                %{
                  method: "GET",
                  url: "http://127.0.0.1:#{ctx.dead_port}/replayed",
-                 headers: [{"REACTIVE-PROXY-TEST-ID", "cart-42"}],
+                 headers: [{"ALTERNERA-PROXY-TEST-ID", "cart-42"}],
                  body: nil,
                  client_protocol: "HTTP/1.1",
                  mode: :proxy,

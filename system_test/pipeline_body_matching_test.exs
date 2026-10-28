@@ -2,11 +2,11 @@ Code.require_file("system_test/support/system_test_bootstrap.ex")
 Code.require_file("system_test/support/streaming_raw_upstream_helper.ex")
 Code.require_file("system_test/support/protocol_request_helper.ex")
 Code.require_file("system_test/support/remote_telemetry.ex")
-ReactiveProxy.SystemTest.Bootstrap.start()
+AlterneraProxy.SystemTest.Bootstrap.start()
 
 ExUnit.start(autorun: false)
 
-defmodule ReactiveProxy.SystemTest.PipelineBodyMatchingTest do
+defmodule AlterneraProxy.SystemTest.PipelineBodyMatchingTest do
   @moduledoc """
   Pipelines that match on the request body, against a live proxy, over
   HTTP/1.1 and h2c.
@@ -24,9 +24,9 @@ defmodule ReactiveProxy.SystemTest.PipelineBodyMatchingTest do
 
   require Logger
 
-  alias ReactiveProxy.SystemTest.{ProtocolRequestHelper, RemoteTelemetry, SystemTestHelper}
+  alias AlterneraProxy.SystemTest.{ProtocolRequestHelper, RemoteTelemetry, SystemTestHelper}
 
-  @tenant_id ReactiveProxy.SystemTest.StreamingRawUpstreamHelper.system_test_tenant_id()
+  @tenant_id AlterneraProxy.SystemTest.StreamingRawUpstreamHelper.system_test_tenant_id()
   @phoenix_base_url "http://localhost:#{System.get_env("PHOENIX_PORT", "4000")}/api"
 
   @pipeline_path "/pipeline-body-match"
@@ -90,7 +90,7 @@ defmodule ReactiveProxy.SystemTest.PipelineBodyMatchingTest do
     {:ok, _pid} = TestServer.start(scheme: :http)
 
     handler_id = "pipeline-body-match-#{:erlang.unique_integer([:positive])}"
-    RemoteTelemetry.attach(handler_id, [[:reactive_proxy, :streaming, :body_inspection, :buffered]])
+    RemoteTelemetry.attach(handler_id, [[:alternera_proxy, :streaming, :body_inspection, :buffered]])
     on_exit(fn -> RemoteTelemetry.detach(handler_id) end)
     _ = RemoteTelemetry.drain(0)
 
@@ -144,7 +144,7 @@ defmodule ReactiveProxy.SystemTest.PipelineBodyMatchingTest do
   defp buffered_events do
     RemoteTelemetry.drain(300)
     |> Enum.filter(fn {event, _m, md} ->
-      event == [:reactive_proxy, :streaming, :body_inspection, :buffered] and
+      event == [:alternera_proxy, :streaming, :body_inspection, :buffered] and
         md[:tenant_id] == @tenant_id
     end)
   end

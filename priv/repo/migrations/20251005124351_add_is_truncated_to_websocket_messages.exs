@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.Repo.Migrations.AddIsTruncatedToWebsocketMessages do
+defmodule AlterneraProxy.Repo.Migrations.AddIsTruncatedToWebsocketMessages do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

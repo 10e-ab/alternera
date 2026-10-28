@@ -4,13 +4,13 @@
 # idempotent, so the bootstrap's own require of the same path is a no-op).
 Code.require_file(Path.join(__DIR__, "test_identity.ex"))
 
-defmodule ReactiveProxy.SystemTest.WebSocketClient do
+defmodule AlterneraProxy.SystemTest.WebSocketClient do
   @moduledoc """
   Simple WebSocket client helper for system tests.
   Handles WebSocket connections through the HTTP proxy using raw socket and manual frame encoding.
   """
 
-  alias ReactiveProxy.SystemTest.TestIdentity
+  alias AlterneraProxy.SystemTest.TestIdentity
 
   # Environment variable support for remote testing
   @proxy_host System.get_env("PROXY_HOST", "127.0.0.1")

@@ -1,4 +1,4 @@
-defmodule ReactiveProxyWeb.MonitorCreateTestFromExchangeTest do
+defmodule AlterneraProxyWeb.MonitorCreateTestFromExchangeTest do
   @moduledoc """
   Covers creating mocks and spies from an exchange in the monitor's HTTP tab.
 
@@ -12,16 +12,16 @@ defmodule ReactiveProxyWeb.MonitorCreateTestFromExchangeTest do
   What is pinned here is the test the monitor's click ultimately produces.
   """
 
-  use ReactiveProxyWeb.ConnCase, async: true
+  use AlterneraProxyWeb.ConnCase, async: true
 
-  import ReactiveProxy.TestHelpers
+  import AlterneraProxy.TestHelpers
 
-  alias ReactiveProxy.CreateFromExchangeDriver
-  alias ReactiveProxy.Proxy.HeaderUtils
-  alias ReactiveProxy.Testing.Test
-  alias ReactiveProxyWeb.ProxyMonitor.HttpTab
+  alias AlterneraProxy.CreateFromExchangeDriver
+  alias AlterneraProxy.Proxy.HeaderUtils
+  alias AlterneraProxy.Testing.Test
+  alias AlterneraProxyWeb.ProxyMonitor.HttpTab
 
-  @header "REACTIVE-PROXY-TEST-ID"
+  @header "ALTERNERA-PROXY-TEST-ID"
 
   setup %{conn: conn} do
     tenant = create_tenant()
@@ -75,7 +75,7 @@ defmodule ReactiveProxyWeb.MonitorCreateTestFromExchangeTest do
       requested_at: DateTime.utc_now()
     }
 
-    ReactiveProxy.Proxy.HttpExchange
+    AlterneraProxy.Proxy.HttpExchange
     |> Ash.Changeset.for_create(:create, Map.merge(defaults, attrs))
     |> Ash.create!(authorize?: false, tenant: tenant.id)
   end
@@ -93,7 +93,7 @@ defmodule ReactiveProxyWeb.MonitorCreateTestFromExchangeTest do
     test_record.conditions
     |> Map.values()
     |> Enum.filter(fn c ->
-      c["type"] == "header" and String.downcase(c["field"] || "") == "reactive-proxy-test-id"
+      c["type"] == "header" and String.downcase(c["field"] || "") == "alternera-proxy-test-id"
     end)
   end
 
@@ -113,26 +113,26 @@ defmodule ReactiveProxyWeb.MonitorCreateTestFromExchangeTest do
   test "the id the request sent is adopted, case-insensitively", %{tenant: tenant} = ctx do
     exchange =
       create_exchange(tenant, %{
-        request_headers: %{"host" => "api.example.com", "reactive-proxy-test-id" => "order-9"}
+        request_headers: %{"host" => "api.example.com", "alternera-proxy-test-id" => "order-9"}
       })
 
     create_from_monitor(ctx, "create_mock", exchange)
 
     mock = created_test(tenant)
 
-    # One condition, not two: the exchange's own reactive-proxy-* header must not
+    # One condition, not two: the exchange's own alternera-proxy-* header must not
     # be restated with a freshly generated id — that pair can never both match.
     assert [%{"value" => "order-9"}] = test_id_conditions(mock)
     assert HeaderUtils.get_header_case_insensitive(mock.request_headers, @header) == "order-9"
     refute Map.has_key?(mock.request_headers, @header)
   end
 
-  test "other reactive-proxy headers still become conditions", %{tenant: tenant} = ctx do
+  test "other alternera-proxy headers still become conditions", %{tenant: tenant} = ctx do
     exchange =
       create_exchange(tenant, %{
         request_headers: %{
           "host" => "api.example.com",
-          "REACTIVE-PROXY-TEST-SEQ" => "4"
+          "ALTERNERA-PROXY-TEST-SEQ" => "4"
         }
       })
 
@@ -143,7 +143,7 @@ defmodule ReactiveProxyWeb.MonitorCreateTestFromExchangeTest do
     conditions = Map.values(spy.conditions)
 
     assert Enum.any?(conditions, fn c ->
-             c["field"] == "REACTIVE-PROXY-TEST-SEQ" and c["value"] == "4"
+             c["field"] == "ALTERNERA-PROXY-TEST-SEQ" and c["value"] == "4"
            end)
 
     # Sequentially indexed, so nothing overwrites anything.
@@ -159,11 +159,11 @@ defmodule ReactiveProxyWeb.MonitorCreateTestFromExchangeTest do
       create_exchange(tenant, %{
         request_headers: %{
           "host" => "api.example.com",
-          "REACTIVE-PROXY-TEST-SEQ" => "4",
-          "reactive-proxy-test-flow" => "checkout",
-          "REACTIVE-PROXY-TEST-CREATE" => "true",
-          "REACTIVE-PROXY-TEST-LABELS" => "smoke",
-          "REACTIVE-PROXY-TEST-COUNT-EXCLUDE-PATH" => "/health"
+          "ALTERNERA-PROXY-TEST-SEQ" => "4",
+          "alternera-proxy-test-flow" => "checkout",
+          "ALTERNERA-PROXY-TEST-CREATE" => "true",
+          "ALTERNERA-PROXY-TEST-LABELS" => "smoke",
+          "ALTERNERA-PROXY-TEST-COUNT-EXCLUDE-PATH" => "/health"
         }
       })
 
@@ -177,22 +177,22 @@ defmodule ReactiveProxyWeb.MonitorCreateTestFromExchangeTest do
       |> Enum.sort()
 
     assert fields == [
-             "reactive-proxy-test-flow",
-             "reactive-proxy-test-id",
-             "reactive-proxy-test-seq"
+             "alternera-proxy-test-flow",
+             "alternera-proxy-test-id",
+             "alternera-proxy-test-seq"
            ]
   end
 
-  describe "REACTIVE-PROXY-TEST-SEQ on a mock" do
+  describe "ALTERNERA-PROXY-TEST-SEQ on a mock" do
     test "is copied into request_headers when present", %{tenant: tenant} = ctx do
       exchange =
         create_exchange(tenant, %{
-          request_headers: %{"host" => "api.example.com", "REACTIVE-PROXY-TEST-SEQ" => "5"}
+          request_headers: %{"host" => "api.example.com", "ALTERNERA-PROXY-TEST-SEQ" => "5"}
         })
 
       create_from_monitor(ctx, "create_mock", exchange)
 
-      assert created_test(tenant).request_headers["REACTIVE-PROXY-TEST-SEQ"] == "5"
+      assert created_test(tenant).request_headers["ALTERNERA-PROXY-TEST-SEQ"] == "5"
     end
 
     test "is not added to request_headers when absent", %{tenant: tenant} = ctx do
@@ -201,20 +201,20 @@ defmodule ReactiveProxyWeb.MonitorCreateTestFromExchangeTest do
       create_from_monitor(ctx, "create_mock", exchange)
 
       mock = created_test(tenant)
-      refute Map.has_key?(mock.request_headers || %{}, "REACTIVE-PROXY-TEST-SEQ")
+      refute Map.has_key?(mock.request_headers || %{}, "ALTERNERA-PROXY-TEST-SEQ")
     end
 
     test "becomes an equals condition when present", %{tenant: tenant} = ctx do
       exchange =
         create_exchange(tenant, %{
-          request_headers: %{"host" => "api.example.com", "REACTIVE-PROXY-TEST-SEQ" => "3"}
+          request_headers: %{"host" => "api.example.com", "ALTERNERA-PROXY-TEST-SEQ" => "3"}
         })
 
       create_from_monitor(ctx, "create_mock", exchange)
 
       assert Enum.any?(Map.values(created_test(tenant).conditions), fn c ->
                c["type"] == "header" and
-                 c["field"] == "REACTIVE-PROXY-TEST-SEQ" and
+                 c["field"] == "ALTERNERA-PROXY-TEST-SEQ" and
                  c["operator"] == "equals" and
                  c["value"] == "3"
              end)
@@ -226,7 +226,7 @@ defmodule ReactiveProxyWeb.MonitorCreateTestFromExchangeTest do
       create_from_monitor(ctx, "create_mock", exchange)
 
       refute Enum.any?(Map.values(created_test(tenant).conditions), fn c ->
-               c["type"] == "header" and c["field"] == "REACTIVE-PROXY-TEST-SEQ"
+               c["type"] == "header" and c["field"] == "ALTERNERA-PROXY-TEST-SEQ"
              end)
     end
   end
@@ -252,8 +252,8 @@ defmodule ReactiveProxyWeb.MonitorCreateTestFromExchangeTest do
       create_exchange(tenant, %{
         request_headers: %{
           "host" => "api.example.com",
-          "REACTIVE-PROXY-TEST-ID" => "order-9",
-          "REACTIVE-PROXY-TEST-SEQ" => "2"
+          "ALTERNERA-PROXY-TEST-ID" => "order-9",
+          "ALTERNERA-PROXY-TEST-SEQ" => "2"
         }
       })
 
@@ -273,7 +273,7 @@ defmodule ReactiveProxyWeb.MonitorCreateTestFromExchangeTest do
   test "an adopted id leaves the recorded request headers untouched", %{tenant: tenant} = ctx do
     # Padded on purpose: the condition value and the stored header must stay
     # identical, so the test can still match the request it was built from.
-    recorded = %{"host" => "api.example.com", "Reactive-Proxy-Test-Id" => "  order-9  "}
+    recorded = %{"host" => "api.example.com", "Alternera-Proxy-Test-Id" => "  order-9  "}
     exchange = create_exchange(tenant, %{request_headers: recorded})
 
     create_from_monitor(ctx, "create_mock", exchange)

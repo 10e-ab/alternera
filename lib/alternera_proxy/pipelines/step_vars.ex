@@ -1,0 +1,381 @@
+defmodule AlterneraProxy.Pipelines.StepVars do
+  @moduledoc """
+  The variables a step leaves (`vars` on its outcome, `Pipelines.Runner`)
+  as they are recorded and as they are shown, and its outputs (`outputs`,
+  `Pipelines.StepOutputs`), cut like variables (`cut/1`) and recorded with
+  their `headers` output redacted as headers.
+
+  A variable is named like a header and treated like one: the tenant's
+  header redaction (`AlterneraProxy.DataRedactor`) applies to its name when
+  the pipeline execution is recorded (`redact_summary/3`), and its header
+  masking when it is shown (`shown/4`), the whole value either way, not
+  fields inside it.
+
+  A variable a step wrote from a response header (a Request step's To row
+  `headers · etag`, or all its headers) is a header as well: the step's
+  summary marks it (`header_vars`, variable name to the header's
+  lower-case name, `"*"` for all of them), and the header's own rules
+  apply to its value too, key by key for all of them
+  (`header_marks/1`). The marks are collected across everything a record
+  or a view holds, since a variable outlives the step and the pipeline
+  that wrote it.
+
+  A variable a Store step wrote from a store marked secret (spec 062,
+  `Pipelines.StoreConfig`) carries the mark `"$secret"` instead of a
+  header name: its value is recorded and shown as `#{"[secret store value]"}`
+  whatever the tenant's rules, and so is the `value` output of a step
+  whose summary says `secret_outputs: true`.
+
+  `redact_summary/3` also redacts the query of every URL a step's summary
+  names (a Request step's `calls`, `DataRedactor.redact_url_queries/2`),
+  as the recording redacts the exchange's own URL.
+  """
+
+  alias AlterneraProxy.DataMasker
+  alias AlterneraProxy.DataRedactor
+
+  @phases [:response, :request_body, :response_body]
+  @secret_mark "$secret"
+  @secret_value "[secret store value]"
+
+  @doc "The mark a Store step puts on a variable it wrote from a secret store."
+  @spec secret_mark() :: String.t()
+  def secret_mark, do: @secret_mark
+
+  @doc "What a value from a secret store is recorded and shown as."
+  @spec secret_placeholder() :: String.t()
+  def secret_placeholder, do: @secret_value
+
+  @doc """
+  The header marks in `term` (summaries, outcomes, lists of them): every
+  `header_vars` map found at any depth, merged.
+  """
+  @spec header_marks(term()) :: %{String.t() => String.t()}
+  def header_marks(term), do: collect_marks(term, %{})
+
+  defp collect_marks(%_{} = _struct, acc), do: acc
+
+  defp collect_marks(%{} = map, acc) do
+    acc =
+      case Map.get(map, :header_vars) || Map.get(map, "header_vars") do
+        %{} = marks ->
+          Map.merge(acc, Map.new(marks, fn {k, v} -> {to_string(k), to_string(v)} end))
+
+        _none ->
+          acc
+      end
+
+    Enum.reduce(map, acc, fn {_key, value}, acc -> collect_marks(value, acc) end)
+  end
+
+  defp collect_marks(list, acc) when is_list(list), do: Enum.reduce(list, acc, &collect_marks/2)
+  defp collect_marks(_other, acc), do: acc
+
+  @doc """
+  An execution summary with the variables of every step entry, and of each
+  later phase's entry under it, redacted for `tenant_id`, and the query of
+  every URL in a step's summary. `marks` are the header marks to apply
+  (`header_marks/1`); by default the summary's own.
+  """
+  @spec redact_summary(map(), AlterneraProxy.DataRedactor.scope(), map() | nil) :: map()
+  def redact_summary(summary, tenant_id, marks \\ nil)
+
+  def redact_summary(%{steps: steps} = summary, tenant_id, marks) when is_list(steps) do
+    marks = marks || header_marks(summary)
+
+    %{summary | steps: Enum.map(steps, &redact_entry(&1, tenant_id, marks))}
+    |> redact_error(tenant_id, marks)
+  end
+
+  def redact_summary(summary, _tenant_id, _marks), do: summary
+
+  # A call step's entry holds the called pipeline's entries (`calls`), and a
+  # later phase's entry may too: their variables are redacted alike.
+  defp redact_entry(%{} = entry, tenant_id, marks) do
+    entry =
+      entry
+      |> redact_vars(tenant_id, marks)
+      |> redact_inputs(tenant_id, marks)
+      |> redact_context(tenant_id, marks)
+      |> redact_outputs(tenant_id)
+      |> redact_error(tenant_id, marks)
+      |> redact_calls(tenant_id, marks)
+      |> redact_summary_urls(tenant_id)
+
+    Enum.reduce(@phases, entry, fn phase, acc ->
+      case Map.get(acc, phase) do
+        %{} = phase_entry ->
+          Map.put(
+            acc,
+            phase,
+            phase_entry
+            |> redact_vars(tenant_id, marks)
+            |> redact_outputs(tenant_id)
+            |> redact_calls(tenant_id, marks)
+          )
+
+        _ ->
+          acc
+      end
+    end)
+  end
+
+  defp redact_entry(entry, _tenant_id, _marks), do: entry
+
+  defp redact_calls(%{calls: calls} = entry, tenant_id, marks) when is_list(calls),
+    do: %{entry | calls: Enum.map(calls, &redact_entry(&1, tenant_id, marks))}
+
+  defp redact_calls(entry, _tenant_id, _marks), do: entry
+
+  defp redact_vars(%{vars: %{} = vars} = entry, tenant_id, marks),
+    do: %{entry | vars: redact_vars_map(vars, tenant_id, marks)}
+
+  defp redact_vars(entry, _tenant_id, _marks), do: entry
+
+  # The inputs a Call step gave the pipeline it called (spec 059): values
+  # like variables, redacted alike.
+  defp redact_inputs(%{inputs: %{} = inputs} = entry, tenant_id, marks),
+    do: %{entry | inputs: redact_vars_map(inputs, tenant_id, marks)}
+
+  defp redact_inputs(entry, _tenant_id, _marks), do: entry
+
+  # The context a step wrote (spec 063 C13): values like variables,
+  # redacted alike.
+  defp redact_context(%{context: %{} = context} = entry, tenant_id, marks),
+    do: %{entry | context: redact_vars_map(context, tenant_id, marks)}
+
+  defp redact_context(entry, _tenant_id, _marks), do: entry
+
+  # A step's outputs (`Pipelines.StepOutputs`): its `headers` are headers,
+  # each redacted by its own name, and its `body` is a body, redacted by the
+  # tenant's body patterns as the exchange's own is (a cut one in its head);
+  # the other outputs are values, not headers, whatever they are called.
+  defp redact_outputs(%{outputs: %{} = outputs} = entry, tenant_id) do
+    outputs =
+      outputs
+      |> secret_outputs(entry)
+      |> update_present_value("headers", &redact_output_headers(&1, tenant_id))
+      |> update_present_value("body", &redact_output_body(&1, tenant_id))
+
+    %{entry | outputs: outputs}
+  end
+
+  defp redact_outputs(entry, _tenant_id), do: entry
+
+  defp secret_outputs(outputs, %{summary: %{secret_outputs: true}}),
+    do: update_present_value(outputs, "value", fn _value -> @secret_value end)
+
+  defp secret_outputs(outputs, _entry), do: outputs
+
+  defp update_present_value(map, key, fun) do
+    case Map.fetch(map, key) do
+      {:ok, value} when not is_nil(value) -> Map.put(map, key, fun.(value))
+      _absent -> map
+    end
+  end
+
+  defp redact_output_headers(%{} = headers, tenant_id),
+    do: DataRedactor.redact_headers(headers, tenant_id)
+
+  defp redact_output_headers(headers, _tenant_id), do: headers
+
+  defp redact_output_body(body, tenant_id) do
+    if cut?(body),
+      do: Map.put(body, "head", DataRedactor.redact_body(body["head"], tenant_id)),
+      else: redact_error_body(body, tenant_id)
+  end
+
+  # What a failed step's To rows selected (`Runner.Error`'s `outputs`) is
+  # keyed like the variables they would have written, and redacted alike.
+  # The call and the response a Request step's error carries are redacted
+  # as the exchange's own would be: the query by the tenant's query
+  # parameters, the headers as headers, the body by its body patterns, and
+  # a body over `recorded_bytes/0` cut like a variable.
+  defp redact_error(%{error: %{} = error} = entry, tenant_id, marks) do
+    error =
+      error
+      |> update_present(:outputs, &redact_vars_map(&1, tenant_id, marks))
+      |> update_present(:request, &redact_error_request(&1, tenant_id))
+      |> update_present(:response, &redact_error_response(&1, tenant_id))
+
+    %{entry | error: error}
+  end
+
+  defp redact_error(entry, _tenant_id, _marks), do: entry
+
+  defp update_present(map, key, fun) do
+    case Map.get(map, key) do
+      %{} = value -> Map.put(map, key, fun.(value))
+      _ -> map
+    end
+  end
+
+  defp redact_error_request(request, tenant_id) do
+    case Map.get(request, "query") do
+      %{} = query -> Map.put(request, "query", DataRedactor.redact_query_params(query, tenant_id))
+      _ -> request
+    end
+  end
+
+  defp redact_error_response(response, tenant_id) do
+    response =
+      case Map.get(response, "headers") do
+        %{} = headers ->
+          Map.put(response, "headers", DataRedactor.redact_headers(headers, tenant_id))
+
+        _ ->
+          response
+      end
+
+    case Map.get(response, "body") do
+      nil -> response
+      body -> Map.put(response, "body", body |> redact_error_body(tenant_id) |> cut_value())
+    end
+  end
+
+  # A decoded body is redacted as the text it came as; a redaction that
+  # changed it leaves that text.
+  defp redact_error_body(body, tenant_id) do
+    text = text(body)
+    redacted = DataRedactor.redact_body(text, tenant_id)
+    if redacted == text, do: body, else: redacted
+  end
+
+  @doc """
+  Variables redacted for `tenant_id` as a record keeps them: each by its
+  name as a header, and a marked one (`header_marks/1`) also by the
+  header it came from.
+  """
+  @spec redact_vars_map(map(), AlterneraProxy.DataRedactor.scope(), map()) :: map()
+  def redact_vars_map(vars, tenant_id, marks \\ %{}) do
+    vars
+    |> Map.new(fn {name, value} ->
+      {name, redact_marked(value, Map.get(marks, to_string(name)), tenant_id)}
+    end)
+    |> DataRedactor.redact_headers(tenant_id)
+  end
+
+  defp redact_marked(value, nil, _tenant_id), do: value
+  defp redact_marked(_value, @secret_mark, _tenant_id), do: @secret_value
+
+  defp redact_marked(%{} = value, "*", tenant_id),
+    do: DataRedactor.redact_headers(value, tenant_id)
+
+  defp redact_marked(value, header, tenant_id) when is_binary(header) and header != "*",
+    do: Map.fetch!(DataRedactor.redact_headers(%{header => value}, tenant_id), header)
+
+  defp redact_marked(value, _mark, _tenant_id), do: value
+
+  # The whole entry is walked: its own summary and those of its later
+  # phases and called pipelines (a URL appears under `url` only there).
+  defp redact_summary_urls(entry, tenant_id),
+    do: DataRedactor.redact_url_queries(entry, tenant_id)
+
+  @doc """
+  Variables as a viewer is shown them: each value as text (a string as it
+  is, any other value as JSON), redacted by `tenant_id` and masked under
+  `scope` (`DataMasker.shown_headers/3`), by its name and, for a marked
+  one (`marks`, `header_marks/1`), by the header it came from.
+  """
+  @spec shown(map() | nil, String.t() | nil, :unmasked | String.t(), map()) :: %{
+          String.t() => String.t()
+        }
+  def shown(vars, tenant_id, scope, marks \\ %{})
+
+  def shown(nil, _tenant_id, _scope, _marks), do: %{}
+
+  def shown(vars, tenant_id, scope, marks) when is_map(vars) do
+    vars
+    |> Map.new(fn {name, value} ->
+      name = to_string(name)
+      {name, shown_marked(value, Map.get(marks, name), tenant_id, scope)}
+    end)
+    |> DataMasker.shown_headers(tenant_id, scope)
+  end
+
+  defp shown_marked(value, nil, _tenant_id, _scope), do: text(value)
+  defp shown_marked(_value, @secret_mark, _tenant_id, _scope), do: @secret_value
+
+  defp shown_marked(%{} = value, "*", tenant_id, scope) do
+    value
+    |> Map.new(fn {name, header} -> {to_string(name), text(header)} end)
+    |> DataMasker.shown_headers(tenant_id, scope)
+    |> text()
+  end
+
+  defp shown_marked(value, header, tenant_id, scope) when is_binary(header) and header != "*",
+    do: Map.fetch!(DataMasker.shown_headers(%{header => text(value)}, tenant_id, scope), header)
+
+  defp shown_marked(value, _mark, _tenant_id, _scope), do: text(value)
+
+  # The variable floor (`Location.max_var_bytes/0`): a value any tenant may
+  # hold is recorded whole; only a body-sized one is cut. Decided 2026-10-09.
+  @recorded_bytes 65_536
+
+  @doc "The most bytes of a variable's text an execution record keeps."
+  @spec recorded_bytes() :: pos_integer()
+  def recorded_bytes, do: @recorded_bytes
+
+  @doc """
+  The variables as an execution record keeps them: a value whose text (a
+  string as it is, any other value as JSON) is over `recorded_bytes/0` is
+  replaced by `%{"$cut" => true, "bytes" => size, "head" => first bytes}`,
+  the head cut on a character boundary. A variable may hold a body
+  (as large as the tenant's `body_inspect_max_bytes`), and the summary
+  copies the variables after every step that wrote, so the record would
+  otherwise hold the body once per step. String keys, so the stored and
+  the in-memory copy read alike.
+  """
+  @spec cut(map()) :: map()
+  def cut(vars) when is_map(vars),
+    do: Map.new(vars, fn {name, value} -> {name, cut_value(value)} end)
+
+  # A value cut by an earlier step's record passes as it is. Only the exact
+  # shape counts: a script or a body can hold a map that says `"$cut"`, and
+  # anything else is measured like any value.
+  defp cut_value(value) do
+    cond do
+      cut?(value) -> value
+      is_binary(value) -> cut_text(value, value)
+      is_map(value) or is_list(value) -> cut_text(text(value), value)
+      # A number, a boolean or nil is never near the limit.
+      true -> value
+    end
+  end
+
+  defp cut_text(text, value) do
+    if byte_size(text) > @recorded_bytes,
+      do: %{"$cut" => true, "bytes" => byte_size(text), "head" => head(text, @recorded_bytes)},
+      else: value
+  end
+
+  defp cut?(%{"$cut" => true, "bytes" => bytes, "head" => head} = marker)
+       when map_size(marker) == 3 and is_integer(bytes) and is_binary(head),
+       do: byte_size(head) <= @recorded_bytes
+
+  defp cut?(_value), do: false
+
+  # The longest prefix of at most `bytes` bytes that is valid UTF-8.
+  defp head(text, bytes) do
+    prefix = binary_part(text, 0, bytes)
+
+    if String.valid?(prefix) or bytes == 0,
+      do: prefix,
+      else: head(text, bytes - 1)
+  end
+
+  defp text(value) when is_binary(value), do: value
+
+  defp text(%{"bytes" => bytes, "head" => head} = value) do
+    if cut?(value), do: head <> "… (cut, #{bytes} bytes)", else: json(value)
+  end
+
+  defp text(value), do: json(value)
+
+  defp json(value) do
+    case Jason.encode(value) do
+      {:ok, json} -> json
+      {:error, _reason} -> inspect(value)
+    end
+  end
+end

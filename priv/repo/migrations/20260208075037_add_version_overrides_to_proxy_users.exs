@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.Repo.Migrations.AddVersionOverridesToProxyUsers do
+defmodule AlterneraProxy.Repo.Migrations.AddVersionOverridesToProxyUsers do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

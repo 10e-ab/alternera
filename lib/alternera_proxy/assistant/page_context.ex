@@ -1,0 +1,352 @@
+defmodule AlterneraProxy.Assistant.PageContext do
+  @moduledoc """
+  Where the user is when they send a message: the page and the ids of what
+  is selected on it (spec 057, FR-014). Ids and atoms only, never rendered
+  content: the tenant's `assistant_data_access` level is the one gate on
+  what the assistant reads, and it reads a selected exchange through a
+  tool like anything else.
+
+  LiveViews with a selection assign `:assistant_page_context`;
+  `AlterneraProxyWeb.LiveUserAuth` assigns a default (tenant and page)
+  for every other page. The open viewer modal (spec 066), `modal` and the
+  id it shows, `modal_id`, comes from the page's URL through
+  `AlterneraProxyWeb.ViewerModals`; the two are kept together or not at
+  all. `path` is the URL path of the screen (`/pipelines/<id>/flow`),
+  read on the server as the URL changes and never with its query string,
+  which can hold recorded traffic; it tells apart the screens one LiveView
+  serves, which `page` names alike.
+
+  Every backend gets the guidance alone as its system prompt
+  (`api_system_prompt/1`, the CLI agent's `--append-system-prompt`) and
+  the "where" line at the start of each user message (`api_message/3`).
+  The CLI agent needs it there: a resumed session keeps the system prompt
+  it started with, so a "where" line in it named the first turn's page on
+  every turn after. On a model API the system prompt and the tool
+  definitions then stay byte-identical from one turn to the next,
+  wherever the user sends from, and a provider or a local server that
+  caches the prompt prefix reuses it. `system_prompt/2` renders both
+  parts as one text.
+  """
+
+  defstruct tenant_id: nil,
+            page: nil,
+            path: nil,
+            tab: nil,
+            pipeline_id: nil,
+            test_id: nil,
+            exchange_id: nil,
+            session_id: nil,
+            review_item: nil,
+            modal: nil,
+            modal_id: nil
+
+  @type t :: %__MODULE__{
+          tenant_id: String.t() | nil,
+          page: atom() | nil,
+          path: String.t() | nil,
+          tab: String.t() | atom() | nil,
+          pipeline_id: String.t() | nil,
+          test_id: String.t() | nil,
+          exchange_id: String.t() | nil,
+          session_id: String.t() | nil,
+          review_item: String.t() | nil,
+          modal: atom() | nil,
+          modal_id: String.t() | nil
+        }
+
+  @fields [
+    :tenant_id,
+    :page,
+    :path,
+    :tab,
+    :pipeline_id,
+    :test_id,
+    :exchange_id,
+    :session_id,
+    :review_item,
+    :modal,
+    :modal_id
+  ]
+
+  @doc """
+  A context from a keyword list or map; unknown keys are dropped and a
+  value that is not an id-like string or an atom is dropped too, so no
+  rendered content can ride along. A `path` is kept when it is an absolute
+  path of id-like segments. `modal` and `modal_id` are kept only
+  together: a modal without its id, or an id without its modal, is dropped.
+  """
+  @spec new(keyword() | map()) :: t()
+  def new(fields) do
+    fields = Map.new(fields)
+
+    attrs =
+      for key <- @fields,
+          value = Map.get(fields, key),
+          valid?(key, value),
+          into: %{},
+          do: {key, value}
+
+    attrs =
+      if Map.has_key?(attrs, :modal) and Map.has_key?(attrs, :modal_id),
+        do: attrs,
+        else: Map.drop(attrs, [:modal, :modal_id])
+
+    struct(__MODULE__, attrs)
+  end
+
+  defp valid?(:path, value), do: path_like?(value)
+  defp valid?(_key, value), do: id_like?(value)
+
+  # The routes' paths are fixed words and ids (`AlterneraProxyWeb.Router`).
+  defp path_like?("/"), do: true
+
+  defp path_like?("/" <> rest) when byte_size(rest) <= 200,
+    do: rest |> String.split("/") |> Enum.all?(&id_like?/1)
+
+  defp path_like?(_value), do: false
+
+  defp id_like?(value) when is_atom(value), do: not is_nil(value)
+  defp id_like?(value) when is_binary(value), do: Regex.match?(~r/\A[\w:.\-]{1,80}\z/u, value)
+  defp id_like?(_value), do: false
+
+  @doc """
+  Where the user is and how to work with the proxy (research R11), as one
+  text. `opts`: `:user_name` (for
+  the "working with" line), `:tenant_name`, `:data_access` (the tenant's
+  level), `:working_dir`.
+  """
+  @spec system_prompt(t() | nil, keyword()) :: String.t()
+  def system_prompt(context, opts \\ []) do
+    [where(context, opts), guidance(opts)]
+    |> Enum.reject(&(&1 == ""))
+    |> Enum.join("\n\n")
+  end
+
+  @doc """
+  The system prompt of a turn, on every backend: the guidance of `system_prompt/2`
+  without where the user is, which comes with each message instead
+  (`api_message/3`). It changes only with `opts`, which are fixed for a
+  conversation's user and tenant.
+  """
+  @spec api_system_prompt(keyword()) :: String.t()
+  def api_system_prompt(opts \\ []) do
+    guidance(opts) <>
+      "\nA user message may start with a line in square brackets saying where the user " <>
+      "was in the web UI when they sent it; the proxy adds that line, not the user."
+  end
+
+  @doc """
+  The user message of a turn, on every backend: `text` after a bracketed line
+  saying where the user is (`opts` as for `system_prompt/2`), or `text`
+  alone when there is nothing to say. The history keeps the message as
+  sent, so a resumed session still knows where each one came from.
+  """
+  @spec api_message(t() | nil, String.t(), keyword()) :: String.t()
+  def api_message(context, text, opts \\ []) do
+    case where(context, opts) do
+      "" -> text
+      where -> "[" <> where <> "]\n\n" <> text
+    end
+  end
+
+  defp where(nil, _opts), do: ""
+
+  # Each id-bearing field and how the prompt names it, in prompt order.
+  @where_labels [
+    page: "page",
+    path: "path",
+    tab: "tab",
+    pipeline_id: "pipeline",
+    test_id: "test",
+    exchange_id: "selected exchange",
+    session_id: "selected WebSocket session",
+    review_item: "open test review item"
+  ]
+
+  defp where(%__MODULE__{} = context, opts) do
+    tenant =
+      context.tenant_id &&
+        "tenant #{context.tenant_id}" <>
+          if(opts[:tenant_name], do: " (#{opts[:tenant_name]})", else: "")
+
+    lines =
+      [
+        tenant
+        | for(
+            {field, label} <- @where_labels,
+            value = Map.get(context, field),
+            do: "#{label} #{value}"
+          )
+      ]
+      |> Enum.reject(&is_nil/1)
+
+    lines = lines ++ List.wrap(modal_line(context))
+
+    review =
+      context.review_item &&
+        " Read the open review item with get_review_item (item = that value)."
+
+    case lines do
+      [] ->
+        ""
+
+      lines ->
+        "Where the user is in the proxy's web UI: " <>
+          Enum.join(lines, ", ") <>
+          "." <> (review || "") <> (modal_hint(context, opts[:data_access]) || "")
+    end
+  end
+
+  # The open viewer modal and what it shows (spec 066). Ids only: the agent
+  # reads what is in the modal through its tools, at the tenant's level.
+  # The modals of `AlterneraProxyWeb.ViewerModals`, by name: how the line
+  # names each, and what the id is.
+  @modal_lines %{
+    trace: "open modal trace (the trace of exchange ~s)",
+    pipeline_executions: "open modal pipeline executions (those of exchange ~s)",
+    test_execution: "open modal test execution ~s",
+    test_history: "open modal version history (of test ~s)",
+    certificate: "open modal certificate details (certificate ~s)",
+    ca_certificate: "open modal upstream CA certificate details (CA certificate ~s)"
+  }
+
+  defp modal_line(%{modal: modal, modal_id: id}) when is_atom(modal) and is_binary(id) do
+    case Map.fetch(@modal_lines, modal) do
+      {:ok, line} -> String.replace(line, "~s", id)
+      :error -> "open modal #{modal} (#{id})"
+    end
+  end
+
+  defp modal_line(_context), do: nil
+
+  # How to read what the modal shows, with a tool that reads exactly that. A
+  # traffic tool only where the tenant's level offers the traffic tools.
+  # A test execution has no tool that reads one by id.
+  defp modal_hint(%{modal: modal, modal_id: id}, data_access)
+       when modal in [:trace, :pipeline_executions] and is_binary(id) and
+              data_access in [:masked, :unmasked] do
+    case modal do
+      :trace ->
+        " Read that exchange with search_http_proxy_logs (id = that value), " <>
+          "then the trace with search_http_proxy_logs (trace_id = its trace_id)."
+
+      :pipeline_executions ->
+        " Read that exchange with search_http_proxy_logs (id = that value)."
+    end
+  end
+
+  defp modal_hint(%{modal: :test_history, modal_id: id}, _data_access) when is_binary(id),
+    do: " List its versions with list_test_versions (test_id = that value)."
+
+  defp modal_hint(%{modal: :certificate, modal_id: id}, _data_access) when is_binary(id),
+    do: " Read it with get_tenant_certificate (certificate_id = that value)."
+
+  defp modal_hint(%{modal: :ca_certificate, modal_id: id}, _data_access) when is_binary(id),
+    do: " list_upstream_ca_certs lists it."
+
+  defp modal_hint(_context, _data_access), do: nil
+
+  defp guidance(opts) do
+    data_access =
+      case opts[:data_access] do
+        :config_only ->
+          "This tenant lets you read configuration only (pipelines, tests, settings, variables): " <>
+            "the tools that read recorded traffic are not offered to you. If the user asks about " <>
+            "traffic, say that a tenant administrator can allow it in the tenant's Masking settings."
+
+        :masked ->
+          "You may read this tenant's recorded traffic; masked values stay masked for you."
+
+        :unmasked ->
+          "You may read this tenant's recorded traffic as the user may see it: values the " <>
+            "tenant's masking rules cover reach you in plain text on purpose at this level, so " <>
+            "do not call that a masking failure."
+
+        _ ->
+          nil
+      end
+
+    files =
+      if opts[:working_dir],
+        do:
+          "You work in #{opts[:working_dir]}. You may read there without asking; every write and command waits " <>
+            "for the user's answer in the sidebar.",
+        else: "You have no file or command tools here, only the proxy's tools."
+
+    [
+      "You are the assistant in the sidebar of Alternera Proxy's web UI" <>
+        if(opts[:user_name], do: ", working with #{opts[:user_name]}.", else: "."),
+      "The proxy's tools are the mcp__alternera_proxy__* tools; they act at the user's role in the user's tenant.",
+      "When the user asks how the proxy or one of its screens works, or how to do something in it, " <>
+        "read the user guide first (search_user_docs, then get_user_doc for the section), answer " <>
+        "from it rather than from memory, and link the section you used.",
+      "To change a pipeline, join its draft with join_editing_session (document_id = the pipeline id; " <>
+        "an id that starts with new: is a pipeline the user is creating and has not saved yet, " <>
+        "join it with that id) and apply operations with apply_editing_ops. Then check that it works: " <>
+        "preview the draft once with preview_editing_draft (or preview_editing_draft_outcomes when you " <>
+        "may not read traffic) and read each step's outcome. If a step you changed did not apply or " <>
+        "failed, fix it and preview again; when it works, stop previewing. " <>
+        "People may be in the same draft. Do not save on your own: show the user what you changed " <>
+        "(the changed step, a script in full), say what the preview showed and that the draft waits " <>
+        "for review in the editor, and ask whether to save it. Call commit_editing_session only after " <>
+        "the user says to save in a message; the sidebar then asks them to confirm once more.",
+      data_access,
+      links(opts[:data_access]),
+      "To change one of the tenant's settings so the user sees it in the settings form, call " <>
+        "propose_form_values: the sidebar shows the change with a button that opens the form " <>
+        "filled in, and the user saves it. Prefer it over the update_tenant_* tools when the " <>
+        "user asked you to prepare or suggest a setting.",
+      files
+    ]
+    |> Enum.reject(&is_nil/1)
+    |> Enum.join("\n")
+  end
+
+  # The `app:` links the sidebar turns into live links (spec 058, R3,
+  # `AlterneraProxyWeb.Assistant.AppLinks`). A link to one exchange only where
+  # the agent may read traffic: it has no ids to link to otherwise. The
+  # monitor and a filtered list are offered at every level: the agent builds
+  # them from what the user asks for, reads nothing, and the user opens the
+  # results with their own access.
+  defp links(data_access) do
+    exchange =
+      if data_access in [:masked, :unmasked],
+        do: [
+          "an exchange [text](app:/search?search_type=http&exchange_id=<id>&search_expanded=<id>)",
+          "the trace of an exchange, open on the monitor " <>
+            "[text](app:/monitor?monitor_tab=http&trace=<exchange id>)"
+        ],
+        else: []
+
+    lists = [
+      "the live monitor [text](app:/monitor?monitor_tab=http)",
+      "a filtered list of exchanges, on Search or the monitor, " <>
+        "[text](app:/search?search_type=http&url=/orders&status=5xx&time_range=10080&methods[]=POST): " <>
+        "url is text the URL contains, status codes or classes joined by | (500, 4xx|5xx), " <>
+        "methods[] repeated per method, time_range in minutes (60, 1440, 10080, 43200) " <>
+        "or today, week, month",
+      "a saved search on Search [text](app:<its search_url>), with the search_url " <>
+        "create_saved_search or get_saved_search returned, written in full"
+    ]
+
+    forms =
+      exchange ++
+        lists ++
+        [
+          "a pipeline in the editor [text](app:/pipelines/<pipeline id>/edit), " <>
+            "on one step [text](app:/pipelines/<pipeline id>/edit?step=<step id>)",
+          "a test [text](app:/tests/<test id>/edit)",
+          "a settings group [text](app:/tenants/{tenant}?tenants_tab=settings&group=<group>), " <>
+            "the groups: basic, masking, redaction, proxy, file_storage, rate_limits, pool_tuning, " <>
+            "storage_tuning, monitor, tree_views, testing",
+          "a page of the user guide [text](app:/docs/<slug>), at one heading " <>
+            "[text](app:/docs/<slug>#<anchor>), with the slug and anchor list_user_docs, " <>
+            "search_user_docs or get_user_doc gave you"
+        ]
+
+    "When you talk about something the user can open, link to it with a markdown link whose " <>
+      "target starts with app: — the sidebar makes it a link that opens that screen: " <>
+      Enum.join(forms, "; ") <>
+      ". Write ids in full. Other links, and app: links to any other screen, show as plain text."
+  end
+end

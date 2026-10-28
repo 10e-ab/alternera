@@ -136,11 +136,11 @@ console, whether or not the web reset works:
 
 ```bash
 # source checkout — safe while the server runs
-mix reactive_proxy.reset_admin_password
-mix reactive_proxy.reset_admin_password --email admin@example.com
+mix alternera_proxy.reset_admin_password
+mix alternera_proxy.reset_admin_password --email admin@example.com
 
 # compiled release
-bin/reactive_proxy rpc "ReactiveProxy.Admin.reset_admin_password()"
+bin/alternera_proxy rpc "AlterneraProxy.Admin.reset_admin_password()"
 ```
 
 The command prints a fresh random password once, revokes every existing
@@ -289,7 +289,7 @@ with a membership in a tenant:
   (`multi_tenant`). Use this when you hand the password over yourself.
 - **Invite by email** (only while [email is enabled](#system)). A super admin opens the tenant's **Tenant
   Members** tab, enters the unknown address under **Add Member** and
-  picks the role. The person gets **You've been invited to Reactive
+  picks the role. The person gets **You've been invited to Alternera
   Proxy**, follows **Set Up Your Account** within three days and
   chooses a password
   ([adding or inviting a member](members-and-proxy-users.md#adding-or-inviting-a-member)).
@@ -397,7 +397,7 @@ keys are likewise per tenant, under the tenant's
 ## The licence key
 
 Whether an installation can hold a licence key at all is decided when
-it is started. Started with `REACTIVE_PROXY_PRO=true` it is licensable:
+it is started. Started with `ALTERNERA_PROXY_PRO=true` it is licensable:
 the Admin Panel has a **License** tab, the tenant's Configuration tab
 carries a licence card, and this guide describes the gated features.
 Started without the variable it is the Free edition: there is nowhere to
@@ -446,7 +446,7 @@ saved until you click Save license." with the details below — or **Save
 license** to install it. A key that does not verify is refused before
 anything is stored, with one of "This key does not start with RPL1-",
 "is not valid base64url", "is too short to hold a signature", "signature
-does not match the ReactiveProxy signing key" or "payload is
+does not match the AlterneraProxy signing key" or "payload is
 malformed: …", so a stored key is always one that verified when it was
 saved. **Remove license** appears once a key is stored; it asks "Remove
 the stored license key? Licensed features switch off at once on every
@@ -533,7 +533,7 @@ relay settings:
 | **Password** | Password method only. Write-only: stored encrypted and never shown again. Leave it empty to keep the stored one ("A password is stored"); tick **Remove stored password** to delete it |
 | **TLS (STARTTLS)** | **Always**, **If available** or **Never** |
 | **Implicit SSL (SMTPS, usually port 465)** | Connect over TLS from the first byte instead of upgrading with STARTTLS |
-| **Sender name** | Display name of the From header, "Reactive Proxy" by default |
+| **Sender name** | Display name of the From header, "Alternera Proxy" by default |
 | **Sender address** | From address, required while email is enabled |
 
 **Save** validates and stores the card; a rejected field is marked in

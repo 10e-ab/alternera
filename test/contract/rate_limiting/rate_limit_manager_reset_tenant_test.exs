@@ -1,8 +1,8 @@
-defmodule ReactiveProxy.RateLimiting.RateLimitManagerResetTenantTest do
-  use ReactiveProxy.DataCase, async: true
+defmodule AlterneraProxy.RateLimiting.RateLimitManagerResetTenantTest do
+  use AlterneraProxy.DataCase, async: true
 
-  alias ReactiveProxy.Accounts.Tenant
-  alias ReactiveProxy.RateLimiting.RateLimitManager
+  alias AlterneraProxy.Accounts.Tenant
+  alias AlterneraProxy.RateLimiting.RateLimitManager
 
   setup do
     server = RateLimitManager.server_name()
@@ -18,7 +18,7 @@ defmodule ReactiveProxy.RateLimiting.RateLimitManagerResetTenantTest do
         authorize?: false
       )
 
-    ReactiveProxy.SettingsCache.update_tenant_settings_sync(tenant.id, tenant)
+    AlterneraProxy.SettingsCache.update_tenant_settings_sync(tenant.id, tenant)
 
     %{tenant: tenant, server: server}
   end
@@ -70,7 +70,7 @@ defmodule ReactiveProxy.RateLimiting.RateLimitManagerResetTenantTest do
           authorize?: false
         )
 
-      ReactiveProxy.SettingsCache.update_tenant_settings_sync(other_tenant.id, other_tenant)
+      AlterneraProxy.SettingsCache.update_tenant_settings_sync(other_tenant.id, other_tenant)
 
       # Increment counters for both
       # Use :minute window (not :second) to avoid flaky expiration on slow CI runners

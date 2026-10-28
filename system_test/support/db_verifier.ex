@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.SystemTest.DbVerifier do
+defmodule AlterneraProxy.SystemTest.DbVerifier do
   @moduledoc """
   Database verification helpers for system tests.
 
@@ -8,8 +8,8 @@ defmodule ReactiveProxy.SystemTest.DbVerifier do
 
   require Ash.Query
 
-  alias ReactiveProxy.Proxy.HttpExchange
-  alias ReactiveProxy.SystemTest.TrafficBound
+  alias AlterneraProxy.Proxy.HttpExchange
+  alias AlterneraProxy.SystemTest.TrafficBound
 
   @default_timeout 2000
   @default_interval 100

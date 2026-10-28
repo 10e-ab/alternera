@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.Repo.Migrations.PartitionCertificateErrors do
+defmodule AlterneraProxy.Repo.Migrations.PartitionCertificateErrors do
   @moduledoc """
   Converts certificate_errors to a partitioned table using composite (tenant_id, week) strategy.
 

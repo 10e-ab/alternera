@@ -1,11 +1,11 @@
 # Bootstrap system test environment
 Code.require_file("system_test/support/system_test_bootstrap.ex")
-ReactiveProxy.SystemTest.Bootstrap.start()
+AlterneraProxy.SystemTest.Bootstrap.start()
 
 # Start ExUnit before loading test modules
 ExUnit.start(autorun: false)
 
-defmodule ReactiveProxy.SystemTest.ExchangeDispositionTest do
+defmodule AlterneraProxy.SystemTest.ExchangeDispositionTest do
   @moduledoc """
   Feature 038 — exchange termination — against the LIVE proxy on :8888.
 
@@ -13,7 +13,7 @@ defmodule ReactiveProxy.SystemTest.ExchangeDispositionTest do
   and asserts the recorded row says WHO ended the exchange, WHERE, WHY, and
   how many of the advertised bytes reached the client (quickstart scenarios
   1–4 and 6; the HTTP/2 RST_STREAM scenario is covered at the codec level in
-  `test/reactive_proxy/proxy/streaming/h2_holder_codec_termination_test.exs`).
+  `test/alternera_proxy/proxy/streaming/h2_holder_codec_termination_test.exs`).
 
   Run with: ./system_test/run_system_test.sh system_test/exchange_termination_test.exs
   Requires: proxy server running on port 8888
@@ -23,8 +23,8 @@ defmodule ReactiveProxy.SystemTest.ExchangeDispositionTest do
 
   @moduletag :system_test
 
-  alias ReactiveProxy.SystemTest.SystemTestHelper
-  alias ReactiveProxy.SystemTest.TestIdentity
+  alias AlterneraProxy.SystemTest.SystemTestHelper
+  alias AlterneraProxy.SystemTest.TestIdentity
 
   @proxy_host String.to_charlist(System.get_env("PROXY_HOST", "127.0.0.1"))
   @proxy_port String.to_integer(System.get_env("PROXY_PORT", "8888"))

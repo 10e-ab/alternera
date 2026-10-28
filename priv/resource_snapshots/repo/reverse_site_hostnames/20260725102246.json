@@ -155,7 +155,7 @@
     "global": null,
     "strategy": null
   },
-  "repo": "Elixir.ReactiveProxy.Repo",
+  "repo": "Elixir.AlterneraProxy.Repo",
   "schema": null,
   "table": "reverse_site_hostnames"
 }

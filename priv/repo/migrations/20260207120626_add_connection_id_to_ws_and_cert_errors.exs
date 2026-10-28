@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.Repo.Migrations.AddConnectionIdToWsAndCertErrors do
+defmodule AlterneraProxy.Repo.Migrations.AddConnectionIdToWsAndCertErrors do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

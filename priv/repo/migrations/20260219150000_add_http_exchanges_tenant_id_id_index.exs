@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.Repo.Migrations.AddHttpExchangesTenantIdIdIndex do
+defmodule AlterneraProxy.Repo.Migrations.AddHttpExchangesTenantIdIdIndex do
   @moduledoc """
   Adds index on (tenant_id, id) to http_exchanges for fast ID-based lookups.
 

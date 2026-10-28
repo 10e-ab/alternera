@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.Repo.Migrations.AddUpstreamConnectTimeoutMs do
+defmodule AlterneraProxy.Repo.Migrations.AddUpstreamConnectTimeoutMs do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

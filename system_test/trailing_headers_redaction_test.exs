@@ -1,11 +1,11 @@
 # Bootstrap system test environment
 Code.require_file("system_test/support/system_test_bootstrap.ex")
-ReactiveProxy.SystemTest.Bootstrap.start()
+AlterneraProxy.SystemTest.Bootstrap.start()
 
 # Start ExUnit before loading test modules
 ExUnit.start(autorun: false)
 
-defmodule ReactiveProxy.SystemTest.TrailingHeadersRedactionTest do
+defmodule AlterneraProxy.SystemTest.TrailingHeadersRedactionTest do
   @moduledoc """
   System tests for trailing header redaction.
 
@@ -25,8 +25,8 @@ defmodule ReactiveProxy.SystemTest.TrailingHeadersRedactionTest do
 
   @moduletag :system_test
 
-  alias ReactiveProxy.Proxy.Authenticator
-  alias ReactiveProxy.SystemTest.SystemTestHelper
+  alias AlterneraProxy.Proxy.Authenticator
+  alias AlterneraProxy.SystemTest.SystemTestHelper
 
   @original_settings_key :original_trailer_redaction_settings
 

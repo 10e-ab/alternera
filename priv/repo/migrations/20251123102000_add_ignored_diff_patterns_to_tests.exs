@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.Repo.Migrations.AddIgnoredDiffPatternsToTests do
+defmodule AlterneraProxy.Repo.Migrations.AddIgnoredDiffPatternsToTests do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

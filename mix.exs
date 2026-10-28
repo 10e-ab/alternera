@@ -1,9 +1,9 @@
-defmodule ReactiveProxy.MixProject do
+defmodule AlterneraProxy.MixProject do
   use Mix.Project
 
   def project do
     [
-      app: :reactive_proxy,
+      app: :alternera_proxy,
       version: "0.1.0",
       elixir: "~> 1.19",
       elixirc_paths: elixirc_paths(Mix.env()),
@@ -36,7 +36,7 @@ defmodule ReactiveProxy.MixProject do
   # Type `mix help compile.app` for more information.
   def application do
     [
-      mod: {ReactiveProxy.Application, []},
+      mod: {AlterneraProxy.Application, []},
       extra_applications: [:logger, :runtime_tools, :observer, :wx, :os_mon]
     ]
   end
@@ -57,8 +57,8 @@ defmodule ReactiveProxy.MixProject do
   defp deps do
     [
       {:usage_rules, "~> 1.2", only: :dev, runtime: false},
-      # Compile-time check that the core (`ReactiveProxy`) does not reach the
-      # web layer (`ReactiveProxyWeb`); see `ReactiveProxy`'s boundary.
+      # Compile-time check that the core (`AlterneraProxy`) does not reach the
+      # web layer (`AlterneraProxyWeb`); see `AlterneraProxy`'s boundary.
       {:boundary, "~> 0.11.0", runtime: false},
       # Direct dependency: used by prod code (SSL cert generation/validation,
       # secure ingress endpoint provisioning). Previously only transitive via
@@ -117,9 +117,9 @@ defmodule ReactiveProxy.MixProject do
       {:gen_smtp, "~> 1.2"},
       {:req, "~> 0.6"},
 
-      # User documentation (docs/user/*.md) is compiled into ReactiveProxyWeb.UserDocs
+      # User documentation (docs/user/*.md) is compiled into AlterneraProxyWeb.UserDocs
       # at build time: EarmarkParser parses the Markdown, Makeup highlights code blocks,
-      # ReactiveProxyWeb.UserDocs.Html writes the HTML.
+      # AlterneraProxyWeb.UserDocs.Html writes the HTML.
       {:earmark_parser, "~> 1.4.46"},
       {:makeup, "~> 1.2"},
       {:makeup_elixir, "~> 1.0"},
@@ -128,7 +128,7 @@ defmodule ReactiveProxy.MixProject do
       # The Script pipeline plugin runs tenant-authored Lua in Luerl, a Lua 5.3
       # implementation in pure Erlang: no NIF, so a script cannot take the VM
       # down, and every call runs in a process with heap and time limits
-      # (`ReactiveProxy.Plugins.Script.Sandbox`).
+      # (`AlterneraProxy.Plugins.Script.Sandbox`).
       {:luerl, "~> 1.5"},
 
       # Mint is used directly by ReplayExecutor, which needs
@@ -203,14 +203,14 @@ defmodule ReactiveProxy.MixProject do
       "test.parallel": ["cmd ./scripts/run_parallel_tests.sh"],
       "assets.setup": ["tailwind.install --if-missing", "esbuild.install --if-missing"],
       "assets.build": [
-        "tailwind reactive_proxy",
-        "esbuild reactive_proxy",
+        "tailwind alternera_proxy",
+        "esbuild alternera_proxy",
         "esbuild docs",
         "esbuild lua_editor"
       ],
       "assets.deploy": [
-        "tailwind reactive_proxy --minify",
-        "esbuild reactive_proxy --minify",
+        "tailwind alternera_proxy --minify",
+        "esbuild alternera_proxy --minify",
         "esbuild docs --minify",
         "esbuild lua_editor --minify",
         "cmd scripts/check_docs_bundle_size.sh",

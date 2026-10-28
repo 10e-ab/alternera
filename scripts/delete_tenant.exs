@@ -42,7 +42,7 @@
 #
 # ==============================================================================
 
-alias ReactiveProxy.Repo
+alias AlterneraProxy.Repo
 import Ecto.Query
 require Logger
 

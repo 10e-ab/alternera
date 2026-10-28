@@ -1,11 +1,11 @@
 # Bootstrap system test environment
 Code.require_file("system_test/support/system_test_bootstrap.ex")
-ReactiveProxy.SystemTest.Bootstrap.start()
+AlterneraProxy.SystemTest.Bootstrap.start()
 Code.require_file("system_test/support/pipeline_matrix.ex")
 
 ExUnit.start(autorun: false)
 
-defmodule ReactiveProxy.SystemTest.PipelineBodyLimitsTest do
+defmodule AlterneraProxy.SystemTest.PipelineBodyLimitsTest do
   @moduledoc """
   A pipeline's body limit (`body_max_bytes`, `over_limit`) against the
   tenant's cap through the live proxy (spec 047, T060: B-1…B-6), in every
@@ -39,17 +39,17 @@ defmodule ReactiveProxy.SystemTest.PipelineBodyLimitsTest do
   Run with: ./system_test/run_system_test.sh system_test/pipeline_body_limits_test.exs
   """
 
-  alias ReactiveProxy.SystemTest.PipelineMatrix
+  alias AlterneraProxy.SystemTest.PipelineMatrix
 
   use ExUnit.Case,
     async: false,
     parameterize: PipelineMatrix.rows(protocols: [:http1, :h2c, :http2])
 
-  alias ReactiveProxy.SystemTest.BodyGen
-  alias ReactiveProxy.SystemTest.PipelineClient
-  alias ReactiveProxy.SystemTest.PipelineScenarioHelper, as: H
-  alias ReactiveProxy.SystemTest.PipelineUpstream
-  alias ReactiveProxy.SystemTest.ProxyProbe
+  alias AlterneraProxy.SystemTest.BodyGen
+  alias AlterneraProxy.SystemTest.PipelineClient
+  alias AlterneraProxy.SystemTest.PipelineScenarioHelper, as: H
+  alias AlterneraProxy.SystemTest.PipelineUpstream
+  alias AlterneraProxy.SystemTest.ProxyProbe
 
   @moduletag :system_test
 
@@ -335,7 +335,7 @@ defmodule ReactiveProxy.SystemTest.PipelineBodyLimitsTest do
   end
 end
 
-defmodule ReactiveProxy.SystemTest.PipelineBodyLimitsSaveTest do
+defmodule AlterneraProxy.SystemTest.PipelineBodyLimitsSaveTest do
   @moduledoc """
   B-8: a pipeline that bypasses bodies over its limit cannot set a limit
   over 16 MiB (the bypass prefix is held in memory). Refused at save by the
@@ -344,7 +344,7 @@ defmodule ReactiveProxy.SystemTest.PipelineBodyLimitsSaveTest do
 
   use ExUnit.Case, async: false
 
-  alias ReactiveProxy.SystemTest.PipelineScenarioHelper, as: H
+  alias AlterneraProxy.SystemTest.PipelineScenarioHelper, as: H
 
   @moduletag :system_test
 

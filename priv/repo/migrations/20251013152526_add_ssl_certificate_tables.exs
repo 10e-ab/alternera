@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.Repo.Migrations.AddSslCertificateTables do
+defmodule AlterneraProxy.Repo.Migrations.AddSslCertificateTables do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

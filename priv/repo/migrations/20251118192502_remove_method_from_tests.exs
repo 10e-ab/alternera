@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.Repo.Migrations.RemoveMethodFromTests do
+defmodule AlterneraProxy.Repo.Migrations.RemoveMethodFromTests do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

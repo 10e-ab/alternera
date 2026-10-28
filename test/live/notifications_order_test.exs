@@ -1,17 +1,17 @@
-defmodule ReactiveProxyWeb.NotificationsOrderTest do
+defmodule AlterneraProxyWeb.NotificationsOrderTest do
   @moduledoc """
   The tenant Notifications tab listed rows newest first while the banner
   sorts worst first, so an error could sit under a newer info. Both tabs now
   list pending rows first, worst severity first, newest first.
   """
-  use ReactiveProxyWeb.ConnCase, async: false
+  use AlterneraProxyWeb.ConnCase, async: false
 
   import Phoenix.LiveViewTest
-  import ReactiveProxy.TestHelpers
+  import AlterneraProxy.TestHelpers
 
-  alias ReactiveProxy.Accounts.Notification
+  alias AlterneraProxy.Accounts.Notification
 
-  defp system, do: ReactiveProxy.SystemActor.new()
+  defp system, do: AlterneraProxy.SystemActor.new()
 
   defp create_notification(tenant, ref, severity) do
     # inserted_at is microsecond-resolution; make the order unambiguous.

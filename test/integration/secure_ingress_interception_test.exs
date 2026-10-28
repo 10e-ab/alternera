@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.Integration.SecureIngressInterceptionTest do
+defmodule AlterneraProxy.Integration.SecureIngressInterceptionTest do
   @moduledoc """
   T047 (RED) — inner-TLS interception on the TLS leg, per feature 029
   AMENDMENT 5: `specs/029-secure-forward-proxy/contracts/listener_behavior.md`
@@ -43,19 +43,19 @@ defmodule ReactiveProxy.Integration.SecureIngressInterceptionTest do
 
   # async: false — shared-mode sandbox so listener/recorder processes can reach
   # Repo + TrafficRepo, plus a shared listener and global app env.
-  use ReactiveProxy.DataCase, async: false
+  use AlterneraProxy.DataCase, async: false
 
-  import ReactiveProxy.SecureIngressTestHelpers
-  import ReactiveProxy.TestHelpers
+  import AlterneraProxy.SecureIngressTestHelpers
+  import AlterneraProxy.TestHelpers
 
-  alias ReactiveProxy.Proxy.AuthRateLimiter
-  alias ReactiveProxy.SSL.ProxyClientCertStore
-  alias ReactiveProxy.SSL.TenantCaProvisioner
-  alias ReactiveProxy.StreamBuffer
-  alias ReactiveProxy.StreamTypes
-  alias ReactiveProxy.Test.MtlsFixtures
-  alias ReactiveProxy.Testing
-  alias ReactiveProxy.TrafficRepo
+  alias AlterneraProxy.Proxy.AuthRateLimiter
+  alias AlterneraProxy.SSL.ProxyClientCertStore
+  alias AlterneraProxy.SSL.TenantCaProvisioner
+  alias AlterneraProxy.StreamBuffer
+  alias AlterneraProxy.StreamTypes
+  alias AlterneraProxy.Test.MtlsFixtures
+  alias AlterneraProxy.Testing
+  alias AlterneraProxy.TrafficRepo
 
   @moduletag :integration
   @moduletag :secure_ingress
@@ -252,7 +252,7 @@ defmodule ReactiveProxy.Integration.SecureIngressInterceptionTest do
                MtlsFixtures.mtls_client(ctx.port, identity: :client, alpn: ["http/1.1"])
 
       response =
-        connect_with_headers!(sock, dead_port, "REACTIVE-PROXY-TEST-ID: #{mock.id}\r\n")
+        connect_with_headers!(sock, dead_port, "ALTERNERA-PROXY-TEST-ID: #{mock.id}\r\n")
 
       assert response =~ "HTTP/1.1 200",
              "the island CONNECT must be granted without dialing, got: #{inspect(response)}"
@@ -697,7 +697,7 @@ defmodule ReactiveProxy.Integration.SecureIngressInterceptionTest do
 
   ## ── fixtures / recording queries ────────────────────────────────────────
 
-  # register_cert! comes from ReactiveProxy.SecureIngressTestHelpers.
+  # register_cert! comes from AlterneraProxy.SecureIngressTestHelpers.
 
   defp subscribe_inbound_events(tenant_id) do
     stream = StreamTypes.inbound_connections(tenant_id)

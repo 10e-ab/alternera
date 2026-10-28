@@ -125,7 +125,7 @@ A third scope holds what each pipeline costs: the accumulator keys it by
 the tenants', flushing each to `pipeline_metric_snapshots`, one row per
 pipeline that applied or had an execution written in the minute, per
 node. Two events feed the pipeline figures. `Streaming.Recording` emits
-`[:reactive_proxy, :pipelines, :exchange]` next to the request event, so
+`[:alternera_proxy, :pipelines, :exchange]` next to the request event, so
 before the recording gate and only for an exchange a pipeline applied
 to, with the exchange's `pipeline_time` (<<recording>>) as measurements
 and each pipeline's own share in the metadata
@@ -146,7 +146,7 @@ pipeline's share, which leaves out
 the phase work around the steps: decoding a held body is the
 exchange's, shared by every pipeline that applied, and cannot be split
 between them. `Pipelines.Engine.execution_written/1` emits
-`[:reactive_proxy, :pipelines, :execution, :written]` wherever an
+`[:alternera_proxy, :pipelines, :execution, :written]` wherever an
 execution row becomes durable, from `Pipelines.ExecutionBuffer` or from
 the direct insert, so a row counts once it is in the table:
 `pipeline_executions_written` on the tenant row, `executions_written` on
@@ -246,7 +246,7 @@ million-process limit next to nine hundred processes flattens every line.
 
 `total_requests`, the per-second rate, the status-class counters and the
 latency samples all come from one event,
-`[:reactive_proxy, :hot_path, :total_request]`. `Streaming.Recording`
+`[:alternera_proxy, :hot_path, :total_request]`. `Streaming.Recording`
 emits it once per HTTP exchange, tagged with the *inbound* protocol, so
 `http1_requests` and `http2_requests` split by what the client spoke, not
 by what the upstream did. A WebSocket upgrade is a request as well.
@@ -275,7 +275,7 @@ in the live pool tables, which are bounded by the pools that exist, and
 the persisted pool columns are per tenant.
 
 The `overhead_test_matching` series samples the `duration` of every
-`[:reactive_proxy, :hot_path, :test_matching]` event, and a request can
+`[:alternera_proxy, :hot_path, :test_matching]` event, and a request can
 emit more than one. `TestExecutor` emits it once per answered match: from
 `execute/2` and `execute_matched/5`, or from `find_match_timed/2` on a
 miss. When `Testing.BodyMatch.decide/3` matches a request with a body on
@@ -296,22 +296,22 @@ event and its own columns, and they are never summed.
 | Handshake | Event | Columns | Table
 
 | Interception, with the client inside a CONNECT tunnel
-| `[:reactive_proxy, :ssl, :client_handshake]`
+| `[:alternera_proxy, :ssl, :client_handshake]`
 | `ssl_handshake_avg`, `_p95`, `_max`, `_samples`
 | tenant
 
 | Secure ingress
-| `[:reactive_proxy, :secure_ingress, :handshake]`
+| `[:alternera_proxy, :secure_ingress, :handshake]`
 | `secure_handshakes`, `secure_handshake_avg`, `_p95`
 | system
 
 | Reverse-proxy listener
-| `[:reactive_proxy, :reverse_proxy, :handshake]`
+| `[:alternera_proxy, :reverse_proxy, :handshake]`
 | `reverse_handshakes`, `reverse_handshake_avg`, `_p95`
 | tenant
 
 | Outbound, proxy to upstream
-| `[:reactive_proxy, :ssl, :upstream_handshake]`
+| `[:alternera_proxy, :ssl, :upstream_handshake]`
 | `upstream_handshake_avg`, `_p95`, `_samples`
 | tenant
 |===
@@ -529,8 +529,8 @@ it can be run by hand against a named node:
 
 [source,bash]
 ----
-elixir --name debug@127.0.0.1 --cookie reactive_proxy_secret \
-  -e ':rpc.call(:"reactive_proxy@127.0.0.1", ReactiveProxy.Telemetry.PerformanceMetrics, :report, [])'
+elixir --name debug@127.0.0.1 --cookie alternera_proxy_secret \
+  -e ':rpc.call(:"alternera_proxy@127.0.0.1", AlterneraProxy.Telemetry.PerformanceMetrics, :report, [])'
 ----
 
 `get_metrics_summary/0` returns the same figures as a JSON-safe map,
@@ -609,7 +609,7 @@ that belongs in `/health`, which an operator reads.
 === Logs
 
 `Application.start/2` installs three rotating OTP `:logger_std_h` handlers
-under `logs/`: `debug.log` (everything, 50 MB by 3), `reactive_proxy.log`
+under `logs/`: `debug.log` (everything, 50 MB by 3), `alternera_proxy.log`
 (info and above, 50 MB by 5) and `error.log` (errors only, 10 MB by 10,
 kept longest because they are what an incident is reconstructed from).
 Rotation and compression are the handlers' own; the directory, the sizes

@@ -1,9 +1,9 @@
-defmodule ReactiveProxy.Compression.ZstdFramesTest do
+defmodule AlterneraProxy.Compression.ZstdFramesTest do
   use ExUnit.Case, async: true
 
   import Bitwise
 
-  alias ReactiveProxy.Compression.ZstdFrames
+  alias AlterneraProxy.Compression.ZstdFrames
 
   @magic <<0x28, 0xB5, 0x2F, 0xFD>>
 

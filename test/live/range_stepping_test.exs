@@ -1,16 +1,16 @@
-defmodule ReactiveProxyWeb.RangeSteppingTest do
+defmodule AlterneraProxyWeb.RangeSteppingTest do
   @moduledoc """
   The time range's ‹ › on every page that has one — see
-  `ReactiveProxyWeb.Periods`. Each steps This week back to the week before,
+  `AlterneraProxyWeb.Periods`. Each steps This week back to the week before,
   carries it in the URL as `time_at`, and steps forward to the current week
   again. Search has its own test (`SearchPeriodRangeTest`).
   """
-  use ReactiveProxyWeb.ConnCase, async: true
+  use AlterneraProxyWeb.ConnCase, async: true
 
   import Phoenix.LiveViewTest
-  import ReactiveProxy.TestHelpers
+  import AlterneraProxy.TestHelpers
 
-  alias ReactiveProxyWeb.Periods
+  alias AlterneraProxyWeb.Periods
 
   @tz "UTC"
 

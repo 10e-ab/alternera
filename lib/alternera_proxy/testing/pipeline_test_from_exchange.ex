@@ -1,0 +1,368 @@
+defmodule AlterneraProxy.Testing.PipelineTestFromExchange do
+  @moduledoc """
+  What a pipeline test (spec 067) is made of when it is saved from a
+  recorded exchange: its input, its stubs and the pipelines it may belong
+  to (FR-003 to FR-005, FR-013, FR-017).
+
+    * **Input** — the request as the client sent it: `Proxy.OriginalRequest`
+      when a pipeline changed the recorded head, else the recorded method,
+      URL and headers; the body as the client sent it. The headers that
+      instruct the proxy to create a test (`TestFromExchange`'s creation
+      set) are dropped: a run must not carry them (P7). So is
+      `ALTERNERA-PROXY-TEST-ID`, which a captured test keeps as its
+      `capture_test_id`.
+    * **Upstream stub** — the answer before any response step: the status
+      and headers as the upstream sent them (`Proxy.OriginalResponse`),
+      the body from the response body columns, never `rewritten_bodies`;
+      and the request as it was sent (`forwarded_url`, `forwarded_host`).
+      None when the exchange never reached the upstream.
+    * **Call stubs** — every call the applied pipelines' Request steps
+      made, read from their executions (`summary.calls`, a Call step's
+      callee under its own pipeline id) and the child exchanges, one per
+      run of the step in recorded order (`ordinal`).
+
+  Bodies are copied into the stub, not referenced: an exchange's body
+  file goes with the exchange's retention, a test's does not.
+
+  Saving is refused, saying why, for an exchange that did not complete,
+  answered with a status that is not final, or whose upstream or call
+  answer was cut off by the recording.
+  """
+
+  require Logger
+
+  alias AlterneraProxy.Pipelines.ApiActions
+  alias AlterneraProxy.Pipelines.Preview
+  alias AlterneraProxy.Proxy.OriginalRequest
+  alias AlterneraProxy.Proxy.RecordedBody
+  alias AlterneraProxy.Testing.TestFromExchange
+
+  @doc """
+  The pipelines `exchange` executed, innermost (the endpoint) first: the
+  owners a test saved from it may have. Empty when no pipeline applied.
+  """
+  @spec owner_choices(map()) :: [String.t()]
+  def owner_choices(exchange) do
+    exchange
+    |> Map.get(:applied_pipeline_ids)
+    |> List.wrap()
+    |> Enum.map(&to_string/1)
+    |> Enum.reverse()
+  end
+
+  @doc """
+  `{:ok, params}` for a test owned by `owner_id`: `input`, `input_digest`,
+  `stubs` (maps of `PipelineTestStub`'s attributes), `name`,
+  `source_exchange_id`; or `{:error, message}`.
+  """
+  @spec build(map(), String.t(), term(), String.t()) :: {:ok, map()} | {:error, String.t()}
+  def build(exchange, owner_id, actor, tenant_id) do
+    with :ok <- owned(exchange, owner_id),
+         :ok <- completed(exchange),
+         {:ok, input} <- input(exchange),
+         {:ok, upstream} <- upstream_stub(exchange),
+         {:ok, calls} <- call_stubs(exchange, actor, tenant_id) do
+      {:ok,
+       %{
+         name: "#{input["method"]} #{path_of(input["url"])}",
+         input: input,
+         input_digest: digest(input),
+         stubs: List.wrap(upstream) ++ calls,
+         source_exchange_id: Map.get(exchange, :id)
+       }}
+    end
+  end
+
+  @doc """
+  A digest of an input: method, URL, headers (lower-cased, sorted) and the
+  body's hash. Capture's already-saved check compares it (FR-049).
+  """
+  @spec digest(map()) :: String.t()
+  def digest(input) do
+    headers =
+      input["headers"]
+      |> Kernel.||(%{})
+      |> Enum.map(fn {name, value} -> [String.downcase(to_string(name)), to_string(value)] end)
+      |> Enum.sort()
+
+    body = :crypto.hash(:sha256, input["body"] || "")
+
+    :sha256
+    |> :crypto.hash(:erlang.term_to_binary([input["method"], input["url"], headers, body]))
+    |> Base.encode16(case: :lower)
+  end
+
+  # -- checks ----------------------------------------------------------------
+
+  defp owned(exchange, owner_id) do
+    if to_string(owner_id) in owner_choices(exchange),
+      do: :ok,
+      else: {:error, "no pipeline with id #{owner_id} applied to this exchange"}
+  end
+
+  defp completed(exchange) do
+    cond do
+      is_nil(Map.get(exchange, :status_code)) ->
+        {:error, "the exchange did not complete, so it has no answer to test against"}
+
+      not TestFromExchange.mockable_status?(exchange) ->
+        {:error, TestFromExchange.not_mockable_status_message(exchange)}
+
+      true ->
+        :ok
+    end
+  end
+
+  # -- input -------------------------------------------------------------------
+
+  defp input(exchange) do
+    head =
+      OriginalRequest.of_exchange(exchange) ||
+        %{
+          method: Map.get(exchange, :method),
+          url: Map.get(exchange, :url),
+          headers: Map.get(exchange, :request_headers)
+        }
+
+    with {:ok, body} <- body(exchange, :request, "the request body") do
+      {:ok,
+       %{
+         "method" => head.method |> to_string() |> String.upcase(),
+         "url" => head.url,
+         "headers" => head.headers |> Kernel.||(%{}) |> Map.new() |> without_instructions(),
+         "body" => body
+       }}
+    end
+  end
+
+  # `ALTERNERA-PROXY-TEST-ID` goes too: a captured test keeps it as its
+  # `capture_test_id`, not as a header of its input (P7).
+  defp without_instructions(headers) do
+    Map.reject(headers, fn {name, _value} ->
+      TestFromExchange.creation_instruction_header?(name) or
+        String.downcase(to_string(name)) == "alternera-proxy-test-id"
+    end)
+  end
+
+  # -- stubs ---------------------------------------------------------------------
+
+  # The upstream answered when it was called (and possibly replaced); a
+  # pipeline's own answer, a refusal or a failed dial leaves no stub.
+  defp upstream_stub(exchange) do
+    if reached_upstream?(exchange) do
+      with {:ok, stub} <- stub_of(exchange, "the upstream's answer") do
+        {:ok, Map.merge(stub, %{kind: :upstream, ordinal: 0})}
+      end
+    else
+      {:ok, nil}
+    end
+  end
+
+  defp reached_upstream?(exchange) do
+    case Map.get(exchange, :upstream) do
+      upstream when upstream in ["called", "replaced"] -> true
+      nil -> Map.get(exchange, :answered_by) not in ["pipeline", "cache"]
+      _not_called_or_failed -> false
+    end
+  end
+
+  defp call_stubs(exchange, actor, tenant_id) do
+    exchange
+    |> Map.get(:applied_pipeline_ids)
+    |> List.wrap()
+    |> Enum.flat_map(&recorded_calls(to_string(&1), exchange, actor, tenant_id))
+    |> number_calls()
+    |> Enum.reduce_while({:ok, []}, fn {pipeline_id, step_id, ordinal, call_id}, {:ok, acc} ->
+      case call_stub(call_id, actor, tenant_id) do
+        {:ok, stub} ->
+          stub =
+            Map.merge(stub, %{
+              kind: :call,
+              pipeline_id: pipeline_id,
+              step_id: step_id,
+              ordinal: ordinal
+            })
+
+          {:cont, {:ok, [stub | acc]}}
+
+        {:error, message} ->
+          {:halt, {:error, "step #{step_id}'s call #{ordinal + 1}: #{message}"}}
+      end
+    end)
+    |> case do
+      {:ok, stubs} -> {:ok, Enum.reverse(stubs)}
+      error -> error
+    end
+  end
+
+  # `{pipeline_id, step_id, call_id}` for every run of a step that made a
+  # call, in recorded order, a Call step's callee under its own id.
+  defp recorded_calls(pipeline_id, exchange, actor, tenant_id) do
+    case ApiActions.execution(pipeline_id, to_string(exchange.id), actor, tenant_id) do
+      {:ok, %{summary: summary}} -> summary |> get(:steps) |> List.wrap() |> calls_in(pipeline_id)
+      _none -> []
+    end
+  end
+
+  defp calls_in(entries, pipeline_id) do
+    Enum.flat_map(entries, fn entry ->
+      cond do
+        get(entry, :plugin) == "call" ->
+          callee = entry |> get(:summary) |> get(:pipeline_id)
+          entry |> get(:calls) |> List.wrap() |> calls_in(to_string(callee || pipeline_id))
+
+        is_binary(call_id = ApiActions.last_call_id(entry)) ->
+          [{pipeline_id, get(entry, :id), call_id}]
+
+        true ->
+          []
+      end
+    end)
+  end
+
+  defp number_calls(calls) do
+    {numbered, _counts} =
+      Enum.map_reduce(calls, %{}, fn {pipeline_id, step_id, call_id}, counts ->
+        n = Map.get(counts, {pipeline_id, step_id}, 0)
+        {{pipeline_id, step_id, n, call_id}, Map.put(counts, {pipeline_id, step_id}, n + 1)}
+      end)
+
+    numbered
+  end
+
+  defp call_stub(call_id, actor, tenant_id) do
+    case Preview.load_exchange(call_id, actor, tenant_id) do
+      {:ok, call} -> stub_of(call, "the call's answer")
+      :gone -> {:error, "the recorded call (exchange #{call_id}) is no longer stored"}
+      :error -> {:error, "the recorded call (exchange #{call_id}) could not be read"}
+    end
+  end
+
+  # A stub of `exchange`: the request as it was sent, the answer as the
+  # upstream sent it.
+  defp stub_of(exchange, what) do
+    with {:ok, request_body} <- body(exchange, :request, "the request body"),
+         {:ok, response_body} <- body(exchange, :response, what) do
+      headers = Map.new(Map.get(exchange, :request_headers) || %{})
+
+      headers =
+        case Map.get(exchange, :forwarded_host) do
+          host when is_binary(host) -> put_host(headers, host)
+          _client_host -> headers
+        end
+
+      {:ok,
+       %{
+         method: exchange |> Map.get(:method) |> to_string() |> String.upcase(),
+         url: Map.get(exchange, :forwarded_url) || Map.get(exchange, :url),
+         request_headers: headers,
+         query_params: Map.get(exchange, :query_params),
+         status_code: upstream_status(exchange),
+         response_headers: TestFromExchange.pre_pipeline_response_headers(exchange),
+         response_content_type: Map.get(exchange, :response_content_type),
+         response_content_encoding: nil,
+         response_time_us: Map.get(exchange, :response_time_us),
+         source_exchange_id: Map.get(exchange, :id)
+       }
+       |> Map.merge(
+         body_columns(:request, request_body, Map.get(exchange, :request_content_type))
+       )
+       |> Map.merge(
+         body_columns(:response, response_body, Map.get(exchange, :response_content_type))
+       )}
+    end
+  end
+
+  @doc """
+  The answer `exchange` recorded, as a stub's response columns: the status
+  and headers the upstream sent (`OriginalResponse`), the body in full, and
+  `last_updated_from_exchange_id`. **Update the saved answer** writes it to
+  a stub (spec 067 S7). A body the recording kept only in part is refused.
+  """
+  @spec answer(map()) :: {:ok, map()} | {:error, String.t()}
+  def answer(exchange) do
+    with {:ok, body} <- body(exchange, :response, "the answer") do
+      {:ok,
+       %{
+         status_code: upstream_status(exchange),
+         response_headers: TestFromExchange.pre_pipeline_response_headers(exchange),
+         response_content_type: Map.get(exchange, :response_content_type),
+         response_content_encoding: nil,
+         response_time_us: Map.get(exchange, :response_time_us),
+         response_text_body: nil,
+         response_binary_body: nil,
+         response_body_file_path: nil,
+         last_updated_from_exchange_id: Map.get(exchange, :id)
+       }
+       |> Map.merge(body_columns(:response, body, Map.get(exchange, :response_content_type)))}
+    end
+  end
+
+  defp upstream_status(exchange) do
+    case Map.get(exchange, :original_response) do
+      %{} = stored -> stored["status"] || stored[:status] || Map.get(exchange, :status_code)
+      _none -> Map.get(exchange, :status_code)
+    end
+    |> then(fn status -> if is_binary(status), do: String.to_integer(status), else: status end)
+  end
+
+  defp put_host(headers, host) do
+    key =
+      Enum.find_value(Map.keys(headers), "host", fn key ->
+        if String.downcase(to_string(key)) == "host", do: key
+      end)
+
+    Map.put(headers, key, host)
+  end
+
+  # -- bodies ------------------------------------------------------------------
+
+  # The body in full (decoded) or nil when there is none; a body the
+  # recording kept only in part refuses the save (FR-017).
+  defp body(exchange, side, what) do
+    case RecordedBody.read(exchange, side) do
+      {:ok, body} ->
+        {:ok, body}
+
+      {:error, :none} ->
+        {:ok, nil}
+
+      {:error, reason} ->
+        Logger.info(
+          "Pipeline test from exchange #{inspect(Map.get(exchange, :id))}: #{what} " <>
+            RecordedBody.describe(reason)
+        )
+
+        {:error, "#{what} " <> RecordedBody.describe(reason)}
+    end
+  end
+
+  defp body_columns(side, nil, _content_type),
+    do: %{column(side, "storage_type") => nil, column(side, "body_size") => 0}
+
+  defp body_columns(side, body, content_type) do
+    {storage, column} =
+      if String.valid?(body),
+        do: {:inline_text, "text_body"},
+        else: {:inline_binary, "binary_body"}
+
+    %{
+      column(side, column) => body,
+      column(side, "storage_type") => storage,
+      column(side, "body_size") => byte_size(body),
+      column(side, "content_type") => content_type
+    }
+  end
+
+  defp column(side, name), do: String.to_existing_atom("#{side}_#{name}")
+
+  # -- helpers -------------------------------------------------------------------
+
+  defp path_of(url) do
+    uri = URI.parse(url || "")
+    (uri.path || "/") <> if(uri.query, do: "?" <> uri.query, else: "")
+  end
+
+  defp get(%{} = map, key), do: Map.get(map, key, Map.get(map, Atom.to_string(key)))
+  defp get(_other, _key), do: nil
+end

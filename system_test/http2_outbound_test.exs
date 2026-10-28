@@ -1,6 +1,6 @@
 # Bootstrap system test environment
 Code.require_file("system_test/support/system_test_bootstrap.ex")
-ReactiveProxy.SystemTest.Bootstrap.start()
+AlterneraProxy.SystemTest.Bootstrap.start()
 
 # Load HTTP/2 client helper (for making requests through proxy)
 Code.require_file("system_test/support/http2_client.ex")
@@ -8,7 +8,7 @@ Code.require_file("system_test/support/http2_client.ex")
 # Start ExUnit before loading test modules
 ExUnit.start(autorun: false)
 
-defmodule ReactiveProxy.SystemTest.HTTP2OutboundTest do
+defmodule AlterneraProxy.SystemTest.HTTP2OutboundTest do
   @moduledoc """
   System tests for outbound HTTP/2 protocol support.
   Tests HTTP/2 connections from proxy to upstream servers (proxy -> upstream).
@@ -24,9 +24,9 @@ defmodule ReactiveProxy.SystemTest.HTTP2OutboundTest do
 
   @moduletag :system_test
 
-  alias ReactiveProxy.Proxy.Authenticator
-  alias ReactiveProxy.SystemTest.Http2Client
-  alias ReactiveProxy.SystemTest.SystemTestHelper
+  alias AlterneraProxy.Proxy.Authenticator
+  alias AlterneraProxy.SystemTest.Http2Client
+  alias AlterneraProxy.SystemTest.SystemTestHelper
 
   setup_all do
     # Start the resource tracker

@@ -1,20 +1,20 @@
-defmodule ReactiveProxy.Mcp.VersionToolsMaskingTest do
+defmodule AlterneraProxy.Mcp.VersionToolsMaskingTest do
   @moduledoc """
   `Mcp.VersionTools`' `export_test` and `export_all` mask a test for an actor
   who may not see this tenant's recorded data unmasked
-  (`ReactiveProxy.MaskingAccess`), the same way the browser/API export
+  (`AlterneraProxy.MaskingAccess`), the same way the browser/API export
   controllers do.
   """
 
   # async: false — writes the tenant's settings into SettingsCache, which is global state.
-  use ReactiveProxy.DataCase, async: false
+  use AlterneraProxy.DataCase, async: false
 
-  alias ReactiveProxy.DataMasker
-  alias ReactiveProxy.ExportImport.Archive
-  alias ReactiveProxy.Mcp.VersionTools
-  alias ReactiveProxy.SettingsCache
-  alias ReactiveProxy.TestHelpers
-  alias ReactiveProxy.Testing.Test, as: TestResource
+  alias AlterneraProxy.DataMasker
+  alias AlterneraProxy.ExportImport.Archive
+  alias AlterneraProxy.Mcp.VersionTools
+  alias AlterneraProxy.SettingsCache
+  alias AlterneraProxy.TestHelpers
+  alias AlterneraProxy.Testing.Test, as: TestResource
 
   @mask DataMasker.mask_value()
   @bearer "Bearer abc123"

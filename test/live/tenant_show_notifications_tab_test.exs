@@ -1,4 +1,4 @@
-defmodule ReactiveProxyWeb.TenantShowNotificationsTabTest do
+defmodule AlterneraProxyWeb.TenantShowNotificationsTabTest do
   @moduledoc """
   Coverage for the per-tenant Notifications tab at
   `/tenants/:id?tenants_tab=notifications`.
@@ -9,14 +9,14 @@ defmodule ReactiveProxyWeb.TenantShowNotificationsTabTest do
   the whole list rather than the visible page.
   """
 
-  use ReactiveProxyWeb.ConnCase, async: true
+  use AlterneraProxyWeb.ConnCase, async: true
 
   import Phoenix.LiveViewTest
-  import ReactiveProxy.TestHelpers
+  import AlterneraProxy.TestHelpers
 
-  alias ReactiveProxy.Accounts.Notification
+  alias AlterneraProxy.Accounts.Notification
 
-  defp system, do: ReactiveProxy.SystemActor.new()
+  defp system, do: AlterneraProxy.SystemActor.new()
 
   defp create_notification(tenant, overrides) do
     attrs =

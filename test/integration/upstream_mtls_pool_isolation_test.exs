@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.Integration.UpstreamMtlsPoolIsolationTest do
+defmodule AlterneraProxy.Integration.UpstreamMtlsPoolIsolationTest do
   @moduledoc """
   T006 — pool-key identity isolation
   (specs/028-upstream-mtls-client/contracts/identity_selection.md §4,
@@ -25,13 +25,13 @@ defmodule ReactiveProxy.Integration.UpstreamMtlsPoolIsolationTest do
 
   Written TDD-first: RED until T013/T014 (pool key + plumb).
   """
-  use ReactiveProxy.DataCase, async: false
+  use AlterneraProxy.DataCase, async: false
 
   @moduletag :integration
 
-  alias ReactiveProxy.Proxy.Streaming.H1ConnectionPool
-  alias ReactiveProxy.Test.MtlsFixtures
-  alias ReactiveProxy.TestHelpers
+  alias AlterneraProxy.Proxy.Streaming.H1ConnectionPool
+  alias AlterneraProxy.Test.MtlsFixtures
+  alias AlterneraProxy.TestHelpers
 
   # Fingerprints for two DISTINCT identities (leaf material differs).
   defp fingerprints do

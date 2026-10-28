@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.Contract.NotificationsApiTest do
+defmodule AlterneraProxy.Contract.NotificationsApiTest do
   @moduledoc """
   The JSON:API acknowledge route, `PATCH /api/tenants/:tenant_id/notifications/:id`.
 
@@ -9,22 +9,22 @@ defmodule ReactiveProxy.Contract.NotificationsApiTest do
   cost: an acknowledgement made this way records no person. These tests pin
   both halves of it so the audit-trail behavior cannot change silently.
   """
-  use ReactiveProxyWeb.ConnCase, async: true
+  use AlterneraProxyWeb.ConnCase, async: true
 
-  alias ReactiveProxy.Accounts.Notification
-  alias ReactiveProxy.SystemActor
+  alias AlterneraProxy.Accounts.Notification
+  alias AlterneraProxy.SystemActor
 
   setup %{conn: conn} do
-    tenant = ReactiveProxy.TestHelpers.create_tenant()
+    tenant = AlterneraProxy.TestHelpers.create_tenant()
 
     admin_user =
-      ReactiveProxy.TestHelpers.create_user(%{
+      AlterneraProxy.TestHelpers.create_user(%{
         role: :tenant_admin,
         current_tenant_id: tenant.id
       })
 
     {:ok, api_key} =
-      ReactiveProxy.Accounts.ApiKey
+      AlterneraProxy.Accounts.ApiKey
       |> Ash.Changeset.for_create(
         :create,
         %{

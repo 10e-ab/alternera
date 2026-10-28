@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.Repo.Migrations.AddPerformanceMetricSnapshots do
+defmodule AlterneraProxy.Repo.Migrations.AddPerformanceMetricSnapshots do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

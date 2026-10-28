@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.Repo.Migrations.AddRateLimitFieldsToTenants do
+defmodule AlterneraProxy.Repo.Migrations.AddRateLimitFieldsToTenants do
   use Ecto.Migration
 
   def change do

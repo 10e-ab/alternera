@@ -1,11 +1,11 @@
 Code.require_file("system_test/support/system_test_bootstrap.ex")
 Code.require_file("system_test/support/streaming_raw_upstream_helper.ex")
 Code.require_file("system_test/support/remote_telemetry.ex")
-ReactiveProxy.SystemTest.Bootstrap.start()
+AlterneraProxy.SystemTest.Bootstrap.start()
 
 ExUnit.start(autorun: false)
 
-defmodule ReactiveProxy.SystemTest.StreamingH2BodyMatcherUnderCapTest do
+defmodule AlterneraProxy.SystemTest.StreamingH2BodyMatcherUnderCapTest do
   @moduledoc """
   Phase B (H2) — body matcher dispatch on the streaming HTTP/2 codec.
 
@@ -29,9 +29,9 @@ defmodule ReactiveProxy.SystemTest.StreamingH2BodyMatcherUnderCapTest do
   @moduletag :system_test
   @moduletag :streaming
 
-  alias ReactiveProxy.SystemTest.RemoteTelemetry
-  alias ReactiveProxy.SystemTest.StreamingRawUpstreamHelper, as: BF
-  alias ReactiveProxy.SystemTest.SystemTestHelper
+  alias AlterneraProxy.SystemTest.RemoteTelemetry
+  alias AlterneraProxy.SystemTest.StreamingRawUpstreamHelper, as: BF
+  alias AlterneraProxy.SystemTest.SystemTestHelper
 
   @phoenix_base_url "http://localhost:#{System.get_env("PHOENIX_PORT", "4000")}/api"
   @tenant_id BF.system_test_tenant_id()
@@ -74,7 +74,7 @@ defmodule ReactiveProxy.SystemTest.StreamingH2BodyMatcherUnderCapTest do
 
     RemoteTelemetry.attach(
       handler_id,
-      [[:reactive_proxy, :streaming, :body_inspection, :buffered]]
+      [[:alternera_proxy, :streaming, :body_inspection, :buffered]]
     )
 
     on_exit(fn -> RemoteTelemetry.detach(handler_id) end)
@@ -187,7 +187,7 @@ defmodule ReactiveProxy.SystemTest.StreamingH2BodyMatcherUnderCapTest do
 
     assert events != [],
            """
-           Expected `[:reactive_proxy, :streaming, :body_inspection,
+           Expected `[:alternera_proxy, :streaming, :body_inspection,
            :buffered]` to fire once for the under-cap H2 body. Got: #{inspect(events)}
            """
   end

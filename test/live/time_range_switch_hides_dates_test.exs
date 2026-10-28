@@ -1,13 +1,13 @@
-defmodule ReactiveProxyWeb.TimeRangeSwitchHidesDatesTest do
+defmodule AlterneraProxyWeb.TimeRangeSwitchHidesDatesTest do
   @moduledoc """
   Tests that switching from custom time range to a preset (e.g. 7 days) hides the
   From/To date fields and clears any validation errors — in both collapsed and expanded mode,
   across all views that use the time range filter.
   """
 
-  use ReactiveProxyWeb.ConnCase, async: true
+  use AlterneraProxyWeb.ConnCase, async: true
   import Phoenix.LiveViewTest
-  import ReactiveProxy.TestHelpers
+  import AlterneraProxy.TestHelpers
 
   setup do
     tenant = create_tenant()

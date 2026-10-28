@@ -1,12 +1,12 @@
-defmodule ReactiveProxy.Factory do
+defmodule AlterneraProxy.Factory do
   @moduledoc """
   Factory module for generating test data using ExMachina.
   """
-  use ExMachina.Ecto, repo: ReactiveProxy.Repo
+  use ExMachina.Ecto, repo: AlterneraProxy.Repo
 
-  alias ReactiveProxy.Accounts.{ApiKey, ProxyUser, Tenant, User}
-  alias ReactiveProxy.Proxy.HttpExchange
-  alias ReactiveProxy.SSL.TenantCertificate
+  alias AlterneraProxy.Accounts.{ApiKey, ProxyUser, Tenant, User}
+  alias AlterneraProxy.Proxy.HttpExchange
+  alias AlterneraProxy.SSL.TenantCertificate
 
   def user_factory do
     %User{

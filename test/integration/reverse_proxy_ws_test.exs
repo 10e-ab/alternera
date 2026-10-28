@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.Integration.ReverseProxyWsTest do
+defmodule AlterneraProxy.Integration.ReverseProxyWsTest do
   @moduledoc """
   T011 — Reverse-proxy WebSocket integration tests.
 
@@ -13,22 +13,22 @@ defmodule ReactiveProxy.Integration.ReverseProxyWsTest do
   handshake, greets with a server-initiated frame, echoes client text frames).
 
   TDD (Phase 3.2): written BEFORE the reverse ingress exists. Fixture helpers
-  live in `ReactiveProxy.ReverseProxyTestHelpers` (authored concurrently in
+  live in `AlterneraProxy.ReverseProxyTestHelpers` (authored concurrently in
   test/support/). Runtime failures are the expected state until Phase 3.3.
   """
 
   # async: false — shared-mode sandbox so the relay/recorder processes can
   # reach Repo + TrafficRepo.
-  use ReactiveProxy.DataCase, async: false
+  use AlterneraProxy.DataCase, async: false
 
   @moduletag :integration
   @moduletag :use_traffic_repo
   @moduletag timeout: 120_000
 
-  import ReactiveProxy.TestHelpers
+  import AlterneraProxy.TestHelpers
 
-  alias ReactiveProxy.ReverseProxyTestHelpers, as: RP
-  alias ReactiveProxy.TrafficRepo
+  alias AlterneraProxy.ReverseProxyTestHelpers, as: RP
+  alias AlterneraProxy.TrafficRepo
 
   @ws_guid "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
   # RFC 6455 §1.3 sample nonce.
@@ -122,7 +122,7 @@ defmodule ReactiveProxy.Integration.ReverseProxyWsTest do
     # the guard call: a loopback upstream is for the allowlist to admit there
     # too.
     test "on loopback is not dialed without the SSRF allowlist", ctx do
-      ReactiveProxy.SecureIngressTestHelpers.without_ssrf_allowlist(fn ->
+      AlterneraProxy.SecureIngressTestHelpers.without_ssrf_allowlist(fn ->
         {:ok, sock} =
           :gen_tcp.connect({127, 0, 0, 1}, ctx.http_port, [:binary, active: false], 5_000)
 
@@ -165,7 +165,7 @@ defmodule ReactiveProxy.Integration.ReverseProxyWsTest do
     test "has its established WebSocket closed", ctx do
       # The tracker tables belong to the forward listener's init; production
       # runs both listeners.
-      ReactiveProxy.SecureIngressTestHelpers.start_forward_proxy!()
+      AlterneraProxy.SecureIngressTestHelpers.start_forward_proxy!()
 
       {:ok, sock} =
         :gen_tcp.connect({127, 0, 0, 1}, ctx.http_port, [:binary, active: false], 5_000)

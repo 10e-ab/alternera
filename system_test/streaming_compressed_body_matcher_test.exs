@@ -1,11 +1,11 @@
 Code.require_file("system_test/support/system_test_bootstrap.ex")
 Code.require_file("system_test/support/streaming_raw_upstream_helper.ex")
 Code.require_file("system_test/support/remote_telemetry.ex")
-ReactiveProxy.SystemTest.Bootstrap.start()
+AlterneraProxy.SystemTest.Bootstrap.start()
 
 ExUnit.start(autorun: false)
 
-defmodule ReactiveProxy.SystemTest.StreamingCompressedBodyMatcherTest do
+defmodule AlterneraProxy.SystemTest.StreamingCompressedBodyMatcherTest do
   @moduledoc """
   T028 — Spec edge cases (§ 023-streaming-proxy lines 94-95):
 
@@ -27,9 +27,9 @@ defmodule ReactiveProxy.SystemTest.StreamingCompressedBodyMatcherTest do
   @moduletag :system_test
   @moduletag :streaming
 
-  alias ReactiveProxy.SystemTest.RemoteTelemetry
-  alias ReactiveProxy.SystemTest.StreamingRawUpstreamHelper, as: BF
-  alias ReactiveProxy.SystemTest.SystemTestHelper
+  alias AlterneraProxy.SystemTest.RemoteTelemetry
+  alias AlterneraProxy.SystemTest.StreamingRawUpstreamHelper, as: BF
+  alias AlterneraProxy.SystemTest.SystemTestHelper
 
   @tenant_id BF.system_test_tenant_id()
   @phoenix_base_url "http://localhost:#{System.get_env("PHOENIX_PORT", "4000")}/api"
@@ -97,8 +97,8 @@ defmodule ReactiveProxy.SystemTest.StreamingCompressedBodyMatcherTest do
     RemoteTelemetry.attach(
       handler_id,
       [
-        [:reactive_proxy, :streaming, :body_inspection, :buffered],
-        [:reactive_proxy, :streaming, :body_inspection, :skipped]
+        [:alternera_proxy, :streaming, :body_inspection, :buffered],
+        [:alternera_proxy, :streaming, :body_inspection, :skipped]
       ]
     )
 
@@ -145,13 +145,13 @@ defmodule ReactiveProxy.SystemTest.StreamingCompressedBodyMatcherTest do
     events = RemoteTelemetry.drain(500)
 
     assert Enum.any?(events, fn {event, _meas, _md} ->
-             event == [:reactive_proxy, :streaming, :body_inspection, :buffered]
+             event == [:alternera_proxy, :streaming, :body_inspection, :buffered]
            end),
            "Expected a :buffered telemetry event for the under-cap gzip body, got: " <>
              inspect(events)
 
     refute Enum.any?(events, fn {event, _meas, md} ->
-             event == [:reactive_proxy, :streaming, :body_inspection, :skipped] and
+             event == [:alternera_proxy, :streaming, :body_inspection, :skipped] and
                md[:reason] == :over_cap
            end),
            "Did not expect :skipped/:over_cap for under-cap body"
@@ -210,7 +210,7 @@ defmodule ReactiveProxy.SystemTest.StreamingCompressedBodyMatcherTest do
     events = RemoteTelemetry.drain(500)
 
     assert Enum.any?(events, fn {event, _meas, md} ->
-             event == [:reactive_proxy, :streaming, :body_inspection, :skipped] and
+             event == [:alternera_proxy, :streaming, :body_inspection, :skipped] and
                md[:reason] == :over_cap
            end),
            "Expected :skipped/:over_cap for decompressed-over-cap gzip body, got: " <>

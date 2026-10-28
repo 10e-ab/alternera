@@ -1,25 +1,25 @@
-defmodule ReactiveProxy.Integration.PipelineScopedVarsH1Test do
+defmodule AlterneraProxy.Integration.PipelineScopedVarsH1Test do
   @moduledoc """
   Each pipeline's own variables at the HTTP/1.1 reverse door (spec 063
   S3, V8): two nested pipelines write `x` in Before and copy `${var.x}`
-  into a response header in After (`ReactiveProxy.ScopedVarsPipelines`);
+  into a response header in After (`AlterneraProxy.ScopedVarsPipelines`);
   each header carries its own pipeline's value across the request and
   response phases.
   """
 
   # async: false — shared-mode sandbox so listener/recorder processes can reach
   # Repo + TrafficRepo.
-  use ReactiveProxy.DataCase, async: false
+  use AlterneraProxy.DataCase, async: false
 
   @moduletag :integration
   @moduletag :reverse_proxy
   @moduletag :use_traffic_repo
   @moduletag timeout: 120_000
 
-  import ReactiveProxy.PipelineFactory, only: [insert_pipeline: 1]
-  import ReactiveProxy.ReverseProxyTestHelpers
+  import AlterneraProxy.PipelineFactory, only: [insert_pipeline: 1]
+  import AlterneraProxy.ReverseProxyTestHelpers
 
-  alias ReactiveProxy.Pipelines
+  alias AlterneraProxy.Pipelines
 
   setup do
     listeners = start_reverse_listeners!()
@@ -28,7 +28,7 @@ defmodule ReactiveProxy.Integration.PipelineScopedVarsH1Test do
     upstream = start_upstream!(body: "upstream-ok")
     create_reverse_site!(tenant, hostname: host, upstream_port: upstream.port)
 
-    for attrs <- ReactiveProxy.ScopedVarsPipelines.all() do
+    for attrs <- AlterneraProxy.ScopedVarsPipelines.all() do
       insert_pipeline(Map.merge(%{tenant_id: tenant.id, host_pattern: host}, attrs))
     end
 

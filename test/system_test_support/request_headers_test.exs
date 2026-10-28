@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.SystemTest.RequestHeadersTest do
+defmodule AlterneraProxy.SystemTest.RequestHeadersTest do
   @moduledoc """
   Unit tests for the shared system-test request-header helper. The module
   itself lives under `system_test/support/` and is normally loaded at
@@ -15,9 +15,9 @@ defmodule ReactiveProxy.SystemTest.RequestHeadersTest do
 
   # The module under test is loaded dynamically in setup_all via
   # Code.require_file, so the compiler won't find it at compile time.
-  @compile {:no_warn_undefined, ReactiveProxy.SystemTest.RequestHeaders}
+  @compile {:no_warn_undefined, AlterneraProxy.SystemTest.RequestHeaders}
 
-  alias ReactiveProxy.SystemTest.RequestHeaders
+  alias AlterneraProxy.SystemTest.RequestHeaders
 
   @headers_file "system_test/support/test_request_headers.ex"
 
@@ -41,7 +41,7 @@ defmodule ReactiveProxy.SystemTest.RequestHeadersTest do
 
       # Module is the inspected form of the test module.
       assert headers["x-test-module"] ==
-               "ReactiveProxy.SystemTest.RequestHeadersTest"
+               "AlterneraProxy.SystemTest.RequestHeadersTest"
 
       # File is resolved from module_info(:compile)[:source].
       assert is_binary(headers["x-test-file"])

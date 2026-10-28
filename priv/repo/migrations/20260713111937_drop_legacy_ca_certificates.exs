@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.Repo.Migrations.DropLegacyCaCertificates do
+defmodule AlterneraProxy.Repo.Migrations.DropLegacyCaCertificates do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.Repo.Migrations.AddCompiledVersionsDeletedToCleanupStats do
+defmodule AlterneraProxy.Repo.Migrations.AddCompiledVersionsDeletedToCleanupStats do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

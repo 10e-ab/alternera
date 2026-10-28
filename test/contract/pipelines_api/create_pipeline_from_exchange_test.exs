@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.Contract.PipelinesApi.CreatePipelineFromExchangeTest do
+defmodule AlterneraProxy.Contract.PipelinesApi.CreatePipelineFromExchangeTest do
   @moduledoc """
   `POST /api/tenants/:tenant_id/pipelines/from-exchange` through the real
   router with a real API key: it creates the pipeline the editor's **Create
@@ -6,10 +6,10 @@ defmodule ReactiveProxy.Contract.PipelinesApi.CreatePipelineFromExchangeTest do
   `tenant_admin` like every pipeline write, and finds exchanges only in the
   route's tenant.
   """
-  use ReactiveProxyWeb.ConnCase, async: true
+  use AlterneraProxyWeb.ConnCase, async: true
 
-  alias ReactiveProxy.Accounts.ApiKey
-  alias ReactiveProxy.TestHelpers
+  alias AlterneraProxy.Accounts.ApiKey
+  alias AlterneraProxy.TestHelpers
 
   setup %{conn: conn} do
     {:ok, conn: conn, tenant: TestHelpers.create_tenant()}
@@ -38,7 +38,7 @@ defmodule ReactiveProxy.Contract.PipelinesApi.CreatePipelineFromExchangeTest do
   end
 
   defp exchange!(tenant, attrs \\ %{}) do
-    ReactiveProxy.Proxy.HttpExchange
+    AlterneraProxy.Proxy.HttpExchange
     |> Ash.Changeset.for_create(
       :create,
       Map.merge(

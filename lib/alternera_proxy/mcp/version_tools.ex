@@ -1,0 +1,443 @@
+defmodule AlterneraProxy.Mcp.VersionTools do
+  @moduledoc """
+  MCP tools for version history, export, and import operations.
+  """
+
+  use Ash.Resource, domain: AlterneraProxy.Mcp, authorizers: [Ash.Policy.Authorizer]
+
+  alias AlterneraProxy.ExportImport.{Archive, Exporter, Importer, VersionCompare}
+  alias AlterneraProxy.MaskingAccess
+  alias AlterneraProxy.Pipelines.Pipeline
+  alias AlterneraProxy.Testing.Test
+  alias AlterneraProxy.Testing.TestMasking
+  require Ash.Query
+  require Logger
+
+  actions do
+    action :list_test_versions, :map do
+      description "List version history for a specific test."
+
+      argument :test_id, :uuid do
+        allow_nil? false
+        description "UUID of the test"
+      end
+
+      argument :limit, :integer do
+        default 20
+        constraints max: 100, min: 1
+      end
+
+      run fn input, context ->
+        if version_history_licensed?() do
+          list_versions(
+            AlterneraProxy.Testing.Test.Version,
+            input.arguments.test_id,
+            context.tenant,
+            input.arguments.limit
+          )
+        else
+          version_history_unlicensed()
+        end
+      end
+    end
+
+    action :list_pipeline_versions, :map do
+      description "List version history for a specific pipeline."
+
+      argument :pipeline_id, :uuid do
+        allow_nil? false
+        description "UUID of the pipeline"
+      end
+
+      argument :limit, :integer do
+        default 20
+        constraints max: 100, min: 1
+      end
+
+      run fn input, context ->
+        if version_history_licensed?() do
+          list_versions(
+            AlterneraProxy.Pipelines.Pipeline.Version,
+            input.arguments.pipeline_id,
+            context.tenant,
+            input.arguments.limit
+          )
+        else
+          version_history_unlicensed()
+        end
+      end
+    end
+
+    action :list_settings_versions, :map do
+      description "List version history for the current tenant's settings."
+
+      argument :limit, :integer do
+        default 20
+        constraints max: 100, min: 1
+      end
+
+      run fn input, context ->
+        if version_history_licensed?() do
+          list_versions(
+            AlterneraProxy.Accounts.Tenant.Version,
+            context.tenant,
+            nil,
+            input.arguments.limit
+          )
+        else
+          version_history_unlicensed()
+        end
+      end
+    end
+
+    action :compare_versions, :map do
+      description "Compare two version records and return their diff."
+
+      argument :version_a_id, :uuid do
+        allow_nil? false
+        description "UUID of the first version (older)"
+      end
+
+      argument :version_b_id, :uuid do
+        allow_nil? false
+        description "UUID of the second version (newer)"
+      end
+
+      argument :resource_type, :string do
+        allow_nil? false
+        description "Resource type: 'test', 'pipeline', or 'settings'"
+      end
+
+      run fn input, context ->
+        if version_history_licensed?() do
+          version_module =
+            case input.arguments.resource_type do
+              "test" -> AlterneraProxy.Testing.Test.Version
+              "pipeline" -> AlterneraProxy.Pipelines.Pipeline.Version
+              "settings" -> AlterneraProxy.Accounts.Tenant.Version
+              _ -> nil
+            end
+
+          if version_module do
+            compare_versions(
+              version_module,
+              input.arguments.version_a_id,
+              input.arguments.version_b_id,
+              context.tenant
+            )
+          else
+            {:error, "Invalid resource_type. Use 'test', 'pipeline', or 'settings'."}
+          end
+        else
+          version_history_unlicensed()
+        end
+      end
+    end
+
+    action :export_test, :map do
+      description "Export a single test as YAML."
+
+      argument :test_id, :uuid do
+        allow_nil? false
+      end
+
+      run fn input, context ->
+        tenant_id = context.tenant
+
+        case Ash.get(Test, input.arguments.test_id,
+               authorize?: false,
+               tenant: tenant_id
+             ) do
+          {:ok, test} ->
+            # Masked for an actor who may not see this tenant's recorded data
+            # unmasked (AlterneraProxy.MaskingAccess); a permitted actor's
+            # export is unchanged.
+            scope = MaskingAccess.scope(Map.get(context, :actor), tenant_id)
+            masked_test = mask_test(test, scope)
+            yaml = masked_test |> Exporter.export_test(scope: scope) |> Exporter.to_yaml()
+            {:ok, %{yaml: yaml, name: test.name}}
+
+          {:error, error} ->
+            Logger.error("MCP export_test failed: #{inspect(error)}")
+            {:error, "Test not found"}
+        end
+      end
+    end
+
+    action :export_pipeline, :map do
+      description "Export a single pipeline as YAML."
+
+      argument :pipeline_id, :uuid do
+        allow_nil? false
+      end
+
+      run fn input, context ->
+        tenant_id = context.tenant
+
+        case Ash.get(Pipeline, input.arguments.pipeline_id,
+               authorize?: false,
+               tenant: tenant_id
+             ) do
+          {:ok, rule} ->
+            # Its tests hold recorded values: masked as a test's export is.
+            scope = MaskingAccess.scope(Map.get(context, :actor), tenant_id)
+            yaml = rule |> Exporter.export_pipeline(nil, scope: scope) |> Exporter.to_yaml()
+            {:ok, %{yaml: yaml, name: rule.name}}
+
+          {:error, error} ->
+            Logger.error("MCP export_pipeline failed: #{inspect(error)}")
+            {:error, "Pipeline not found"}
+        end
+      end
+    end
+
+    action :export_settings, :map do
+      description "Export the current tenant's settings as YAML."
+
+      run fn _input, context ->
+        tenant_id = context.tenant
+
+        case Ash.get(AlterneraProxy.Accounts.Tenant, tenant_id, authorize?: false) do
+          {:ok, tenant} ->
+            yaml = tenant |> Exporter.export_settings() |> Exporter.to_yaml()
+            {:ok, %{yaml: yaml}}
+
+          {:error, error} ->
+            Logger.error("MCP export_settings failed: #{inspect(error)}")
+            {:error, "Tenant not found"}
+        end
+      end
+    end
+
+    action :export_all, :map do
+      description "Export all tests, pipelines, and settings as a ZIP archive. Returns base64-encoded content."
+
+      run fn _input, context ->
+        tenant_id = context.tenant
+
+        with {:ok, tenant} <-
+               Ash.get(AlterneraProxy.Accounts.Tenant, tenant_id, authorize?: false),
+             {:ok, tests} <- Ash.read(Test, authorize?: false, tenant: tenant_id),
+             {:ok, rules} <- Ash.read(Pipeline, authorize?: false, tenant: tenant_id) do
+          scope = MaskingAccess.scope(Map.get(context, :actor), tenant_id)
+
+          case Archive.create_archive(tests, rules, tenant, scope: scope) do
+            {:ok, zip_binary} ->
+              {:ok,
+               %{data: Base.encode64(zip_binary), tests: length(tests), pipelines: length(rules)}}
+
+            {:error, reason} ->
+              {:error, "Export failed: #{reason}"}
+          end
+        else
+          {:error, error} ->
+            Logger.error("MCP export_all failed: #{inspect(error)}")
+            {:error, "Failed to load data for export"}
+        end
+      end
+    end
+
+    action :import_validate, :map do
+      description "Validate an import and return a preview of the changes that mode would make. The same file previews differently per mode (create_only skips a record the tenant already has, overwrite_all resets what the file leaves unstated), so pass the mode you intend to apply."
+
+      argument :data, :string do
+        allow_nil? false
+        description "Base64-encoded YAML or ZIP content to import"
+      end
+
+      argument :mode, :string do
+        allow_nil? false
+
+        description "What to do with a test or pipeline the file matches (new records are created in every mode): 'create_only' skips it, 'update_existing' merges only the fields the file states into it, 'overwrite_all' replaces it with the file's version (a field the file does not state is reset to its default or cleared, bodies included)"
+
+        default "create_only"
+      end
+
+      run fn input, context ->
+        tenant_id = context.tenant
+
+        case Base.decode64(input.arguments.data) do
+          {:ok, data} ->
+            Importer.validate(data, tenant_id,
+              mode: import_mode(input.arguments.mode),
+              actor: Map.get(context, :actor)
+            )
+
+          :error ->
+            {:error, "Invalid base64-encoded data"}
+        end
+      end
+    end
+
+    action :import_apply, :map do
+      description "Apply an import with the specified mode."
+
+      argument :data, :string do
+        allow_nil? false
+        description "Base64-encoded YAML or ZIP content to import"
+      end
+
+      argument :mode, :string do
+        allow_nil? false
+
+        description "What to do with a test or pipeline the file matches (new records are created in every mode): 'create_only' skips it, 'update_existing' merges only the fields the file states into it, 'overwrite_all' replaces it with the file's version (a field the file does not state is reset to its default or cleared, bodies included)"
+
+        default "create_only"
+      end
+
+      # Absent means yes: apply whatever the file contains.
+      argument :include_tests, :boolean do
+        default true
+        description "Apply the tests the file contains (default true)"
+      end
+
+      argument :include_pipelines, :boolean do
+        default true
+        description "Apply the pipelines the file contains (default true)"
+      end
+
+      argument :include_settings, :boolean do
+        default true
+        description "Apply the tenant settings the file contains (default true)"
+      end
+
+      run fn input, context ->
+        tenant_id = context.tenant
+
+        mode = import_mode(input.arguments.mode)
+        actor = Map.get(context, :actor)
+
+        case Base.decode64(input.arguments.data) do
+          {:ok, data} ->
+            Importer.apply_import(data, tenant_id, mode,
+              actor: actor,
+              include_tests: input.arguments.include_tests,
+              include_pipelines: input.arguments.include_pipelines,
+              include_settings: input.arguments.include_settings
+            )
+
+          :error ->
+            {:error, "Invalid base64-encoded data"}
+        end
+      end
+    end
+  end
+
+  policies do
+    # Same shape as every sibling `Mcp.*Tools` resource. None of these tools is
+    # in the router's MCP allowlist today; this is what keeps allowlisting one
+    # from handing export/import and version history to every authenticated
+    # key regardless of role. `ApiKeyRole` lets super_admin through everything.
+    bypass actor_attribute_equals(:system, true) do
+      authorize_if always()
+    end
+
+    # Reads (history, diffs, exports, archive validation): any tenant role.
+    policy action([
+             :list_test_versions,
+             :list_pipeline_versions,
+             :list_settings_versions,
+             :compare_versions,
+             :export_test,
+             :export_pipeline,
+             :export_settings,
+             :export_all,
+             :import_validate
+           ]) do
+      authorize_if {AlterneraProxy.Checks.ApiKeyRole,
+                    roles: [:tenant_admin, :test_admin, :log_viewer]}
+    end
+
+    # The only write: applying an import.
+    policy action([:import_apply]) do
+      authorize_if {AlterneraProxy.Checks.ApiKeyRole, roles: [:tenant_admin]}
+    end
+  end
+
+  # Helpers
+
+  defp mask_test(test, :unmasked), do: test
+  defp mask_test(test, scope), do: TestMasking.mask(test, scope)
+
+  defp version_history_licensed? do
+    AlterneraProxy.Licensing.feature_enabled?(:version_history)
+  end
+
+  defp version_history_unlicensed do
+    {:error, "feature_not_licensed: version history requires a PRO license"}
+  end
+
+  defp list_versions(version_module, source_id, tenant_id, limit) do
+    query =
+      version_module
+      |> Ash.Query.filter(version_source_id == ^source_id)
+      |> Ash.Query.sort(version_inserted_at: :desc)
+      |> Ash.Query.limit(limit)
+
+    read_opts =
+      if tenant_id,
+        do: [authorize?: false, tenant: tenant_id],
+        else: [authorize?: false]
+
+    case Ash.read(query, read_opts) do
+      {:ok, versions} ->
+        formatted =
+          Enum.map(versions, fn v ->
+            %{
+              id: v.id,
+              action_type: v.version_action_type,
+              action_name: v.version_action_name,
+              changes: v.changes,
+              user_id: v.user_id,
+              timestamp: v.version_inserted_at
+            }
+          end)
+
+        {:ok, %{versions: formatted, count: length(formatted)}}
+
+      {:error, error} ->
+        Logger.error("Failed to list versions: #{inspect(error)}")
+        {:error, "Failed to list versions"}
+    end
+  end
+
+  defp compare_versions(version_module, id_a, id_b, tenant_id) do
+    read_opts =
+      if tenant_id,
+        do: [authorize?: false, tenant: tenant_id],
+        else: [authorize?: false]
+
+    with {:ok, version_a} <- Ash.get(version_module, id_a, read_opts),
+         {:ok, version_b} <- Ash.get(version_module, id_b, read_opts),
+         :ok <- validate_same_source(version_a, version_b) do
+      diff = VersionCompare.compare(version_a, version_b)
+
+      {:ok,
+       %{
+         version_a: %{id: version_a.id, timestamp: version_a.version_inserted_at},
+         version_b: %{id: version_b.id, timestamp: version_b.version_inserted_at},
+         changed: diff.changed,
+         unchanged: diff.unchanged
+       }}
+    else
+      {:error, error} ->
+        Logger.error("MCP compare_versions failed: #{inspect(error)}")
+        {:error, "Version not found"}
+    end
+  end
+
+  # Unknown text falls back to the safest mode rather than refusing: the
+  # argument carries a default, so this only sees a caller that invented a
+  # name, and create_only never overwrites anything.
+  defp import_mode("update_existing"), do: :update_existing
+  defp import_mode("overwrite_all"), do: :overwrite_all
+  defp import_mode(_mode), do: :create_only
+
+  defp validate_same_source(version_a, version_b) do
+    if version_a.version_source_id == version_b.version_source_id do
+      :ok
+    else
+      {:error, "Cannot compare versions from different resources"}
+    end
+  end
+end

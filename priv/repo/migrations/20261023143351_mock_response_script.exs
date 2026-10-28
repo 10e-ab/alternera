@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.Repo.Migrations.MockResponseScript do
+defmodule AlterneraProxy.Repo.Migrations.MockResponseScript do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

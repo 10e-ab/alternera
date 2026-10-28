@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.Integration.ReverseProxyH2Test do
+defmodule AlterneraProxy.Integration.ReverseProxyH2Test do
   @moduledoc """
   T010 — Reverse-proxy HTTP/2 ingress + bridging integration tests.
 
@@ -13,30 +13,30 @@ defmodule ReactiveProxy.Integration.ReverseProxyH2Test do
     - Every proxied request → recorded `http_exchange` (FR-024).
 
   TDD (Phase 3.2): written BEFORE the reverse ingress exists. Fixture helpers
-  live in `ReactiveProxy.ReverseProxyTestHelpers` (authored concurrently in
+  live in `AlterneraProxy.ReverseProxyTestHelpers` (authored concurrently in
   test/support/). Until Phase 3.3 lands these tests are expected to FAIL at
   runtime — they must compile standalone and assert the final contract.
   """
 
   # async: false — the DataCase sandbox must run in SHARED mode so the reverse
   # listener's handler/recorder processes can reach Repo + TrafficRepo.
-  use ReactiveProxy.DataCase, async: false
+  use AlterneraProxy.DataCase, async: false
 
   @moduletag :integration
   @moduletag :use_traffic_repo
   @moduletag timeout: 120_000
 
   import Bitwise
-  import ReactiveProxy.PipelineFactory, only: [insert_pipeline: 1]
-  import ReactiveProxy.SecureIngressTestHelpers, only: [without_ssrf_allowlist: 1]
-  import ReactiveProxy.TestHelpers
+  import AlterneraProxy.PipelineFactory, only: [insert_pipeline: 1]
+  import AlterneraProxy.SecureIngressTestHelpers, only: [without_ssrf_allowlist: 1]
+  import AlterneraProxy.TestHelpers
 
-  alias ReactiveProxy.Pipelines
-  alias ReactiveProxy.Proxy.ConnectionTracker
-  alias ReactiveProxy.Proxy.Streaming.H2FrameRouter
-  alias ReactiveProxy.Proxy.Streaming.H2HpackCodecPair
-  alias ReactiveProxy.ReverseProxyTestHelpers, as: RP
-  alias ReactiveProxy.TrafficRepo
+  alias AlterneraProxy.Pipelines
+  alias AlterneraProxy.Proxy.ConnectionTracker
+  alias AlterneraProxy.Proxy.Streaming.H2FrameRouter
+  alias AlterneraProxy.Proxy.Streaming.H2HpackCodecPair
+  alias AlterneraProxy.ReverseProxyTestHelpers, as: RP
+  alias AlterneraProxy.TrafficRepo
 
   @h2_preface "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n"
 
@@ -184,8 +184,8 @@ defmodule ReactiveProxy.Integration.ReverseProxyH2Test do
           {":scheme", "https"},
           {":authority", ctx.host_a},
           {":path", "/h2-ctl-create"},
-          {"reactive-proxy-test-id", "rev-client"},
-          {"reactive-proxy-test-create", "true"}
+          {"alternera-proxy-test-id", "rev-client"},
+          {"alternera-proxy-test-create", "true"}
         ])
 
       {status, _body, _ps, _pair} = read_response(sock, ps, pair, 1)
@@ -196,7 +196,8 @@ defmodule ReactiveProxy.Integration.ReverseProxyH2Test do
       # have written follows within moments.
       Process.sleep(1_500)
 
-      assert Ash.read!(ReactiveProxy.Testing.Test, authorize?: false, tenant: ctx.tenant.id) == []
+      assert Ash.read!(AlterneraProxy.Testing.Test, authorize?: false, tenant: ctx.tenant.id) ==
+               []
     end
   end
 

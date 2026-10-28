@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.Repo.Migrations.AddNotificationsDeletedToCleanupStats do
+defmodule AlterneraProxy.Repo.Migrations.AddNotificationsDeletedToCleanupStats do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

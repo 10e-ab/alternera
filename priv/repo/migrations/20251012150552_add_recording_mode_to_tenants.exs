@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.Repo.Migrations.AddRecordingModeToTenants do
+defmodule AlterneraProxy.Repo.Migrations.AddRecordingModeToTenants do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

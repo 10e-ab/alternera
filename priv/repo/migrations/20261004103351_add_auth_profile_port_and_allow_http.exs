@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.Repo.Migrations.AddAuthProfilePortAndAllowHttp do
+defmodule AlterneraProxy.Repo.Migrations.AddAuthProfilePortAndAllowHttp do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

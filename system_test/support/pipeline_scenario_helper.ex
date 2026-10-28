@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.SystemTest.PipelineScenarioHelper do
+defmodule AlterneraProxy.SystemTest.PipelineScenarioHelper do
   @moduledoc """
   Shared plumbing for the pipeline system tests of feature 043
   (`pipeline_respond_test.exs`, `pipeline_on_error_test.exs`,
@@ -13,9 +13,9 @@ defmodule ReactiveProxy.SystemTest.PipelineScenarioHelper do
 
   require Logger
 
-  alias ReactiveProxy.Accounts.ProxyUser
-  alias ReactiveProxy.Proxy.Authenticator
-  alias ReactiveProxy.SystemTest.SystemTestHelper
+  alias AlterneraProxy.Accounts.ProxyUser
+  alias AlterneraProxy.Proxy.Authenticator
+  alias AlterneraProxy.SystemTest.SystemTestHelper
 
   @restored_settings [
     :allowed_inbound_protocols,

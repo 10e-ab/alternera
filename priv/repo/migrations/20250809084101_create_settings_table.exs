@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.Repo.Migrations.CreateSettingsTable do
+defmodule AlterneraProxy.Repo.Migrations.CreateSettingsTable do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

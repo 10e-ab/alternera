@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.Repo.Migrations.AddH2AcquireLatency do
+defmodule AlterneraProxy.Repo.Migrations.AddH2AcquireLatency do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

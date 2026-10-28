@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.Integration.PipelineFlowH1Test do
+defmodule AlterneraProxy.Integration.PipelineFlowH1Test do
   @moduledoc """
   The flow at the HTTP/1.1 reverse door (spec 056 S1, `contracts/the-flow.md`
   cases 1, 2, 3, 4, 8, 13, 14 and 15).
@@ -11,7 +11,7 @@ defmodule ReactiveProxy.Integration.PipelineFlowH1Test do
 
   # async: false — shared-mode sandbox so listener/recorder processes can reach
   # Repo + TrafficRepo.
-  use ReactiveProxy.DataCase, async: false
+  use AlterneraProxy.DataCase, async: false
 
   @moduletag :integration
   @moduletag :reverse_proxy
@@ -19,12 +19,12 @@ defmodule ReactiveProxy.Integration.PipelineFlowH1Test do
   @moduletag timeout: 120_000
 
   import ExUnit.CaptureLog
-  import ReactiveProxy.PipelineFactory, only: [insert_pipeline: 1]
-  import ReactiveProxy.ReverseProxyTestHelpers
-  import ReactiveProxy.TestHelpers, only: [assert_eventually: 1]
+  import AlterneraProxy.PipelineFactory, only: [insert_pipeline: 1]
+  import AlterneraProxy.ReverseProxyTestHelpers
+  import AlterneraProxy.TestHelpers, only: [assert_eventually: 1]
 
-  alias ReactiveProxy.Pipelines
-  alias ReactiveProxy.TrafficRepo
+  alias AlterneraProxy.Pipelines
+  alias AlterneraProxy.TrafficRepo
 
   defp append_request(letter),
     do: %{
@@ -225,7 +225,7 @@ defmodule ReactiveProxy.Integration.PipelineFlowH1Test do
       )
       |> Ash.update!(authorize?: false)
 
-    ReactiveProxy.SettingsCache.update_tenant_settings_sync(tenant.id, tenant)
+    AlterneraProxy.SettingsCache.update_tenant_settings_sync(tenant.id, tenant)
 
     add(ctx, "C", 100, "/thirteen", [
       %{
@@ -319,8 +319,8 @@ defmodule ReactiveProxy.Integration.PipelineFlowH1Test do
 
     # The test env logs nothing (`level: :none`); the runner logs the
     # failure, so raise only its level while the request runs.
-    Logger.put_module_level(ReactiveProxy.Pipelines.Runner, :error)
-    on_exit(fn -> Logger.delete_module_level(ReactiveProxy.Pipelines.Runner) end)
+    Logger.put_module_level(AlterneraProxy.Pipelines.Runner, :error)
+    on_exit(fn -> Logger.delete_module_level(AlterneraProxy.Pipelines.Runner) end)
 
     log =
       capture_log(fn ->

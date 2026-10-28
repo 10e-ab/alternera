@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.LogLevelHelpers do
+defmodule AlterneraProxy.LogLevelHelpers do
   @moduledoc """
   Raises one module's log level for the length of a test, safely from async
   files.

@@ -110,7 +110,7 @@
     },
     {
       "allow_nil?": false,
-      "default": "\"Reactive Proxy\"",
+      "default": "\"Alternera Proxy\"",
       "generated?": false,
       "precision": null,
       "primary_key?": false,
@@ -185,7 +185,7 @@
     "global": null,
     "strategy": null
   },
-  "repo": "Elixir.ReactiveProxy.Repo",
+  "repo": "Elixir.AlterneraProxy.Repo",
   "schema": null,
   "table": "installation_settings"
 }

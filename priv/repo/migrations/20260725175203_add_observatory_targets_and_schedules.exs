@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.Repo.Migrations.AddObservatoryTargetsAndSchedules do
+defmodule AlterneraProxy.Repo.Migrations.AddObservatoryTargetsAndSchedules do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

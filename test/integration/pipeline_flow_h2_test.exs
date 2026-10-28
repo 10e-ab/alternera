@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.Integration.PipelineFlowH2Test do
+defmodule AlterneraProxy.Integration.PipelineFlowH2Test do
   @moduledoc """
   The flow at the HTTP/2 reverse door (spec 056 S1, `contracts/the-flow.md`
   cases 1, 2 and 14). The twin of `PipelineFlowH1Test`: pipelines A (10),
@@ -11,19 +11,19 @@ defmodule ReactiveProxy.Integration.PipelineFlowH2Test do
 
   # async: false — shared-mode sandbox so the listener's processes can reach
   # Repo + TrafficRepo.
-  use ReactiveProxy.DataCase, async: false
+  use AlterneraProxy.DataCase, async: false
 
   @moduletag :integration
   @moduletag :use_traffic_repo
   @moduletag timeout: 120_000
 
   import Bitwise
-  import ReactiveProxy.PipelineFactory, only: [insert_pipeline: 1]
+  import AlterneraProxy.PipelineFactory, only: [insert_pipeline: 1]
 
-  alias ReactiveProxy.Pipelines
-  alias ReactiveProxy.Proxy.Streaming.H2FrameRouter
-  alias ReactiveProxy.Proxy.Streaming.H2HpackCodecPair
-  alias ReactiveProxy.ReverseProxyTestHelpers, as: RP
+  alias AlterneraProxy.Pipelines
+  alias AlterneraProxy.Proxy.Streaming.H2FrameRouter
+  alias AlterneraProxy.Proxy.Streaming.H2HpackCodecPair
+  alias AlterneraProxy.ReverseProxyTestHelpers, as: RP
 
   @h2_preface "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n"
 

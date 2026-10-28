@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.ItemMappingFixture do
+defmodule AlterneraProxy.ItemMappingFixture do
   @moduledoc """
   The acceptance fixture of the Map and Script plugins: a 30-field item
   mapping (`test/support/fixtures/item_mapping/fields.txt`, one

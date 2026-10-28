@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.Repo.Migrations.AddPauseOnFocusLost do
+defmodule AlterneraProxy.Repo.Migrations.AddPauseOnFocusLost do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

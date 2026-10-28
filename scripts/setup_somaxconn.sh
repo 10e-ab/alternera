@@ -21,9 +21,9 @@
 set -euo pipefail
 
 SOMAXCONN_TARGET=1024
-LAUNCHD_LABEL=se.10e.reactive-proxy.somaxconn
+LAUNCHD_LABEL=se.10e.alternera-proxy.somaxconn
 LAUNCHD_PLIST=/Library/LaunchDaemons/$LAUNCHD_LABEL.plist
-SYSCTL_CONF=/etc/sysctl.d/90-reactive-proxy-somaxconn.conf
+SYSCTL_CONF=/etc/sysctl.d/90-alternera-proxy-somaxconn.conf
 
 case "$(uname -s)" in
     Darwin)

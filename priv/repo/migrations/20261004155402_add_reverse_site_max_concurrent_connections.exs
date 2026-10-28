@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.Repo.Migrations.AddReverseSiteMaxConcurrentConnections do
+defmodule AlterneraProxy.Repo.Migrations.AddReverseSiteMaxConcurrentConnections do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

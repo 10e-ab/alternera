@@ -7,7 +7,7 @@ Code.require_file("system_test/support/pipeline_upstream.ex")
 Code.require_file("system_test/support/pipeline_client.ex")
 Code.require_file("system_test/support/secret_vars.ex")
 
-defmodule ReactiveProxy.SystemTest.PipelineMatrix do
+defmodule AlterneraProxy.SystemTest.PipelineMatrix do
   @moduledoc """
   The rows a pipeline system test runs in (spec 047): every door
   (`:forward`, `:reverse`) × evaluation mode (`:interpreted`, `:compiled`)
@@ -36,11 +36,11 @@ defmodule ReactiveProxy.SystemTest.PipelineMatrix do
   does not answer — each drop is printed with its reason, never silent.
   """
 
-  alias ReactiveProxy.SystemTest.PipelineClient
-  alias ReactiveProxy.SystemTest.PipelineScenarioHelper
-  alias ReactiveProxy.SystemTest.PipelineUpstream
-  alias ReactiveProxy.SystemTest.ReverseSite
-  alias ReactiveProxy.SystemTest.SystemTestHelper
+  alias AlterneraProxy.SystemTest.PipelineClient
+  alias AlterneraProxy.SystemTest.PipelineScenarioHelper
+  alias AlterneraProxy.SystemTest.PipelineUpstream
+  alias AlterneraProxy.SystemTest.ReverseSite
+  alias AlterneraProxy.SystemTest.SystemTestHelper
 
   require Logger
 

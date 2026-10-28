@@ -1,0 +1,885 @@
+defmodule AlterneraProxyWeb.ImportLive do
+  use AlterneraProxyWeb, :live_view
+
+  require Logger
+
+  alias AlterneraProxy.ExportImport.Importer
+  alias AlterneraProxyWeb.Components.VersionDiff
+  alias AlterneraProxyWeb.LiveUserAuth
+  alias AlterneraProxyWeb.PipelineWriteAccess
+  alias AlterneraProxyWeb.TestWriteAccess
+
+  on_mount {AlterneraProxyWeb.LiveUserAuth, :live_user_required}
+
+  @accepted_extensions ~w(.yaml .yml .zip)
+
+  @impl true
+  def mount(_params, _session, socket) do
+    current_user = socket.assigns[:current_user]
+
+    socket =
+      socket
+      |> assign(:page_title, "Import")
+      |> assign(:current_scope, current_user)
+      |> assign(:step, :upload)
+      |> assign(:preview, nil)
+      |> assign(:import_mode, "create_only")
+      |> assign(:include_tests, true)
+      |> assign(:can_import_tests, true)
+      |> assign(:include_pipelines, true)
+      |> assign(:can_import_pipelines, true)
+      |> assign(:include_settings, true)
+      |> assign(:results, nil)
+      |> assign(:error, nil)
+
+    socket =
+      if connected?(socket) do
+        allow_upload(socket, :import_file,
+          accept: :any,
+          max_entries: 1,
+          max_file_size: 50_000_000
+        )
+      else
+        socket
+      end
+
+    {:ok, socket}
+  end
+
+  @impl true
+  def handle_params(params, _url, socket) do
+    # Allow overriding tenant via URL param (from tenant show page)
+    tenant_id = params["tenant_id"] || socket.assigns.current_user.current_tenant_id
+    user = socket.assigns.current_user
+
+    # Access is the tenant page's rule (its Import button links here): an
+    # enabled membership, or a super admin with the super_admin_bypass gate.
+    # The bypass admits any id, so the tenant must also exist and be enabled,
+    # as the import API demands through `Plugs.AuthorizeTenant`; the bypass
+    # alone let a super admin preview and apply into a nil, malformed,
+    # deleted or disabled tenant.
+    #
+    # The first call after mount asks about the tenant `LiveUserAuth` has just
+    # resolved from these same params, so it takes that answer and the
+    # mount's memberships rather than asking again; see `mount_tenant/2`.
+    {resolution, memberships} =
+      case mount_tenant(socket, tenant_id) do
+        {:ok, _tenant} = mounted ->
+          {mounted, socket.assigns[:mount_memberships]}
+
+        :none ->
+          {LiveUserAuth.resolve_tenant_from_params(%{"tenant_id" => tenant_id}, user), nil}
+      end
+
+    case resolution do
+      {:ok, tenant} ->
+        {:noreply,
+         socket
+         |> assign(:import_tenant_id, tenant.id)
+         |> assign(:import_tenant_name, tenant.name)
+         |> assign_pipeline_import_access(user, tenant.id, memberships)
+         |> assign_test_import_access(user, tenant.id, memberships)}
+
+      {:error, reason} ->
+        {:noreply, refuse_tenant(socket, user, tenant_id, reason)}
+    end
+  end
+
+  # Importing a pipeline is a pipeline write, which needs the tenant admin role. For
+  # anyone else the pipelines in a file are left out: the Include row shows them
+  # unticked and disabled, and Apply never hands them to the importer. The
+  # file's tests are gated the same way (`assign_test_import_access/4`); its
+  # settings are governed by their own policies.
+  defp assign_pipeline_import_access(socket, user, tenant_id, memberships) do
+    can_import_pipelines =
+      PipelineWriteAccess.granted?(PipelineWriteAccess.check(user, tenant_id, memberships))
+
+    socket
+    |> assign(:can_import_pipelines, can_import_pipelines)
+    |> assign(:include_pipelines, can_import_pipelines and socket.assigns.include_pipelines)
+  end
+
+  defp refuse_pipeline_import(socket, event, access) do
+    %{current_user: user, import_tenant_id: tenant_id} = socket.assigns
+    PipelineWriteAccess.log_refusal("ImportLive #{event}", user, tenant_id, access)
+
+    socket
+    |> assign(:can_import_pipelines, false)
+    |> assign(:include_pipelines, false)
+    |> assign(:error, PipelineWriteAccess.refusal_message(access, "import pipelines"))
+  end
+
+  # Importing a test is a test write, which needs the tenant admin or test
+  # admin role. For anyone else the tests in a file are left out, as its
+  # pipelines are for anyone but a tenant admin.
+  defp assign_test_import_access(socket, user, tenant_id, memberships) do
+    can_import_tests =
+      TestWriteAccess.granted?(TestWriteAccess.check(user, tenant_id, memberships))
+
+    socket
+    |> assign(:can_import_tests, can_import_tests)
+    |> assign(:include_tests, can_import_tests and socket.assigns.include_tests)
+  end
+
+  defp refuse_test_import(socket, event, access) do
+    %{current_user: user, import_tenant_id: tenant_id} = socket.assigns
+    TestWriteAccess.log_refusal("ImportLive #{event}", user, tenant_id, access)
+
+    socket
+    |> assign(:can_import_tests, false)
+    |> assign(:include_tests, false)
+    |> assign(:error, TestWriteAccess.refusal_message(access, "import tests"))
+  end
+
+  # `LiveUserAuth` admits a mount only into a tenant the user may use: an
+  # enabled membership or the licensed bypass, an existing row, not disabled.
+  # When that tenant is the one asked for, it is `resolve_tenant_from_params/2`'s
+  # answer already. Only before the first resolution (no `:import_tenant_id`
+  # yet): later calls ask again, as every tenant switch does.
+  defp mount_tenant(socket, tenant_id) do
+    case socket.assigns do
+      %{import_tenant_id: _} ->
+        :none
+
+      %{current_tenant: %{id: id, disabled: false} = tenant} when id == tenant_id ->
+        {:ok, tenant}
+
+      _ ->
+        :none
+    end
+  end
+
+  defp refuse_tenant(socket, user, tenant_id, reason) do
+    message =
+      case {reason, tenant_id} do
+        {:no_access, _} -> "You do not have access to this tenant"
+        {:disabled, _} -> "This tenant is disabled"
+        {:not_found, nil} -> "No tenant selected"
+        {:not_found, _} -> "Tenant not found"
+      end
+
+    Logger.warning("User #{user.id} refused import to tenant #{inspect(tenant_id)}: #{message}")
+
+    socket
+    |> put_flash(:error, message)
+    |> push_navigate(to: ~p"/tests")
+  end
+
+  @impl true
+  def render(assigns) do
+    ~H"""
+    <Layouts.app
+      flash={@flash}
+      current_scope={@current_scope}
+      current_user={@current_user}
+      user_tenants={@user_tenants}
+      default_tenant_id={@default_tenant_id}
+      static_changed?={@static_changed?}
+      current_uri="/import"
+    >
+      <div class="w-full">
+        <div class="mb-6">
+          <h1 class="text-2xl font-bold text-gray-900 dark:text-white">
+            Import <.help_link topic={:import_export} />
+          </h1>
+          <p :if={@import_tenant_name} class="mt-1 text-sm text-gray-600 dark:text-gray-300">
+            Importing to
+            <span class="font-medium text-gray-900 dark:text-white">{@import_tenant_name}</span>
+          </p>
+        </div>
+
+        <%!-- Step indicator --%>
+        <div class="flex items-center gap-2 mb-6 text-sm">
+          <span class={step_class(@step, :upload)}>1. Upload</span>
+          <span class="text-gray-300 dark:text-gray-600">&rarr;</span>
+          <span class={step_class(@step, :preview)}>2. Preview</span>
+          <span class="text-gray-300 dark:text-gray-600">&rarr;</span>
+          <span class={step_class(@step, :results)}>3. Results</span>
+        </div>
+
+        <%!-- Error display --%>
+        <%= if @error do %>
+          <.callout kind={:error} class="mb-6">{@error}</.callout>
+        <% end %>
+
+        <%!-- Step 1: Upload --%>
+        <%= if @step == :upload and assigns[:uploads] do %>
+          <div class="ap-card p-6">
+            <h2 class="text-lg font-semibold text-gray-900 dark:text-white mb-4">
+              Upload YAML or ZIP file
+            </h2>
+            <form id="import-upload-form" phx-submit="validate_import" phx-change="validate_upload">
+              <div
+                class="border-2 border-dashed border-gray-300 dark:border-gray-600 rounded-lg p-8 text-center hover:border-indigo-400 dark:hover:border-indigo-500 transition-colors"
+                phx-drop-target={@uploads.import_file.ref}
+              >
+                <.live_file_input upload={@uploads.import_file} class="hidden" />
+                <div class="space-y-2">
+                  <span class="hero-arrow-up-tray w-10 h-10 mx-auto text-gray-400" />
+                  <p class="text-sm text-gray-600 dark:text-gray-300">
+                    Drop a .yaml or .zip file here, or
+                    <label
+                      for={@uploads.import_file.ref}
+                      class="text-indigo-600 hover:text-indigo-500 dark:text-indigo-400 dark:hover:text-indigo-300 cursor-pointer font-medium"
+                    >
+                      browse
+                    </label>
+                  </p>
+                  <p class="text-xs text-gray-500 dark:text-gray-400">Max 50MB</p>
+                </div>
+              </div>
+
+              <%!-- Selected file --%>
+              <%= for entry <- @uploads.import_file.entries do %>
+                <div class="mt-4 flex items-center justify-between bg-gray-50 dark:bg-gray-700 border border-gray-200 dark:border-gray-700 rounded-lg px-4 py-3">
+                  <div class="flex items-center gap-2">
+                    <span class="hero-document w-5 h-5 text-gray-400" />
+                    <span class="text-sm text-gray-700 dark:text-gray-300">{entry.client_name}</span>
+                    <span class="text-xs text-gray-400">
+                      ({Float.round(entry.client_size / 1024, 1)} KB)
+                    </span>
+                  </div>
+                  <button
+                    aria-label="Cancel upload"
+                    type="button"
+                    phx-click="cancel_upload"
+                    phx-value-ref={entry.ref}
+                    class="text-red-500 hover:text-red-700"
+                  >
+                    <span class="hero-x-mark w-4 h-4" />
+                  </button>
+                </div>
+
+                <%!-- Upload errors --%>
+                <p
+                  :for={err <- upload_errors(@uploads.import_file, entry)}
+                  class="mt-2 text-sm text-red-600"
+                >
+                  {upload_error_to_string(err)}
+                </p>
+              <% end %>
+
+              <div class="mt-6 flex justify-end">
+                <button
+                  type="submit"
+                  disabled={@uploads.import_file.entries == []}
+                  class={[
+                    "inline-flex items-center px-4 py-2 text-sm font-medium rounded-md",
+                    @uploads.import_file.entries == [] &&
+                      "bg-gray-100 text-gray-400 cursor-not-allowed dark:bg-gray-700",
+                    @uploads.import_file.entries != [] &&
+                      "bg-indigo-600 text-white hover:bg-indigo-700"
+                  ]}
+                >
+                  Validate & Preview
+                </button>
+              </div>
+            </form>
+          </div>
+        <% end %>
+
+        <%!-- Step 2: Preview --%>
+        <%= if @step == :preview && @preview do %>
+          <div class="ap-card p-6">
+            <h2 class="text-lg font-semibold text-gray-900 dark:text-white mb-4">
+              Import Preview
+            </h2>
+
+            <%!-- Summary --%>
+            <% total_create =
+              Map.get(@preview.summary.tests, :create, 0) +
+                Map.get(@preview.summary.pipelines, :create, 0) %>
+            <% total_update =
+              Map.get(@preview.summary.tests, :update, 0) +
+                Map.get(@preview.summary.pipelines, :update, 0) %>
+            <% total_unchanged =
+              Map.get(@preview.summary.tests, :skip, 0) +
+                Map.get(@preview.summary.pipelines, :skip, 0) %>
+            <%!-- A settings block is applied whole, never diffed, so it is its
+                  own tile rather than a line in Changed. --%>
+            <% total_settings = Map.get(@preview.summary[:settings] || %{}, :update, 0) %>
+            <div class="grid grid-cols-4 gap-4 mb-6">
+              <div class="bg-gray-50 dark:bg-gray-700 border border-gray-200 dark:border-gray-700 rounded-lg p-4 text-center">
+                <p class="text-2xl font-bold text-green-600 dark:text-green-400">
+                  {total_create}
+                </p>
+                <p class="text-xs text-gray-500 dark:text-gray-300">New</p>
+              </div>
+              <div class="bg-gray-50 dark:bg-gray-700 border border-gray-200 dark:border-gray-700 rounded-lg p-4 text-center">
+                <p class="text-2xl font-bold text-blue-600 dark:text-blue-400">
+                  {total_update}
+                </p>
+                <p class="text-xs text-gray-500 dark:text-gray-300">Changed</p>
+              </div>
+              <div class="bg-gray-50 dark:bg-gray-700 border border-gray-200 dark:border-gray-700 rounded-lg p-4 text-center">
+                <p class="text-2xl font-bold text-gray-600 dark:text-gray-300">
+                  {total_unchanged}
+                </p>
+                <%!-- Create only never writes a test or pipeline the tenant
+                     has, so there every match is skipped, changed or not. --%>
+                <p
+                  id="import-preview-unchanged-label"
+                  class="text-xs text-gray-500 dark:text-gray-300"
+                >
+                  {if @import_mode == "create_only", do: "Skipped", else: "Unchanged"}
+                </p>
+              </div>
+              <div class="bg-gray-50 dark:bg-gray-700 border border-gray-200 dark:border-gray-700 rounded-lg p-4 text-center">
+                <p
+                  id="import-preview-settings"
+                  class="text-2xl font-bold text-purple-600 dark:text-purple-400"
+                >
+                  {total_settings}
+                </p>
+                <p class="text-xs text-gray-500 dark:text-gray-300">Settings</p>
+              </div>
+            </div>
+
+            <%= if @preview.errors != [] do %>
+              <.callout id="import-preview-errors" kind={:error} class="mb-6">
+                <:title>This file cannot be imported</:title>
+                <ul class="list-disc pl-5 space-y-1">
+                  <li :for={error <- @preview.errors}>{error}</li>
+                </ul>
+              </.callout>
+            <% end %>
+
+            <%= if @preview.warnings != [] do %>
+              <.callout id="import-preview-warnings" kind={:warning} class="mb-6">
+                <ul class="list-disc pl-5 space-y-1">
+                  <li :for={warning <- @preview.warnings}>{warning}</li>
+                </ul>
+              </.callout>
+            <% end %>
+
+            <%= if @preview.valid and total_create == 0 and total_update == 0 and
+                     total_settings == 0 do %>
+              <div id="import-preview-nothing-to-do" class="text-center py-6 mb-6">
+                <span class="hero-check-circle w-10 h-10 mx-auto text-green-400 mb-2" />
+                <p class="text-sm text-gray-600 dark:text-gray-300">
+                  {nothing_to_do_text(@import_mode)}
+                </p>
+              </div>
+            <% end %>
+
+            <%!-- Include toggles --%>
+            <% has_tests =
+              Enum.any?(@preview.changes, &(&1.resource_type == "test")) or
+                Map.get(@preview.summary.tests, :skip, 0) > 0 or
+                Map.get(@preview.summary.tests, :create, 0) > 0 %>
+            <% has_pipelines =
+              Enum.any?(@preview.changes, &(&1.resource_type == "pipeline")) or
+                Map.get(@preview.summary.pipelines, :skip, 0) > 0 or
+                Map.get(@preview.summary.pipelines, :create, 0) > 0 %>
+            <% has_settings = total_settings > 0 %>
+            <%= if Enum.any?([has_tests, has_pipelines, has_settings]) do %>
+              <div class="flex items-center gap-4 mb-6 p-3 bg-gray-50 dark:bg-gray-700/50 rounded-lg">
+                <span class="text-xs font-medium text-gray-600 dark:text-gray-300">Include:</span>
+                <label
+                  :if={has_tests}
+                  class={[
+                    "inline-flex items-center gap-1.5",
+                    if(@can_import_tests, do: "cursor-pointer", else: "cursor-not-allowed opacity-60")
+                  ]}
+                  title={
+                    if(@can_import_tests,
+                      do: nil,
+                      else: "Importing tests needs the test admin role"
+                    )
+                  }
+                >
+                  <input
+                    id="import-include-tests"
+                    type="checkbox"
+                    checked={@include_tests}
+                    disabled={not @can_import_tests}
+                    phx-click="toggle_include"
+                    phx-value-group="tests"
+                    class="rounded border-gray-300 text-blue-600 focus:ring-blue-500 dark:border-gray-600 dark:bg-gray-800"
+                  />
+                  <span class="text-sm text-gray-700 dark:text-gray-300">Tests</span>
+                  <span
+                    :if={not @can_import_tests}
+                    id="import-tests-read-only-note"
+                    class="text-xs text-gray-600 dark:text-gray-300"
+                  >
+                    (needs the test admin role)
+                  </span>
+                </label>
+                <label
+                  :if={has_pipelines}
+                  class={[
+                    "inline-flex items-center gap-1.5",
+                    if(@can_import_pipelines,
+                      do: "cursor-pointer",
+                      else: "cursor-not-allowed opacity-60"
+                    )
+                  ]}
+                  title={
+                    if(@can_import_pipelines,
+                      do: nil,
+                      else: "Importing pipelines needs the tenant admin role"
+                    )
+                  }
+                >
+                  <input
+                    id="import-include-pipelines"
+                    type="checkbox"
+                    checked={@include_pipelines}
+                    disabled={not @can_import_pipelines}
+                    phx-click="toggle_include"
+                    phx-value-group="pipelines"
+                    class="rounded border-gray-300 text-blue-600 focus:ring-blue-500 dark:border-gray-600 dark:bg-gray-800"
+                  />
+                  <span class="text-sm text-gray-700 dark:text-gray-300">Pipelines</span>
+                  <span
+                    :if={not @can_import_pipelines}
+                    id="import-pipelines-read-only-note"
+                    class="text-xs text-gray-600 dark:text-gray-300"
+                  >
+                    (needs the tenant admin role)
+                  </span>
+                </label>
+                <label :if={has_settings} class="inline-flex items-center gap-1.5 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={@include_settings}
+                    phx-click="toggle_include"
+                    phx-value-group="settings"
+                    class="rounded border-gray-300 text-blue-600 focus:ring-blue-500 dark:border-gray-600 dark:bg-gray-800"
+                  />
+                  <span class="text-sm text-gray-700 dark:text-gray-300">Settings</span>
+                </label>
+              </div>
+            <% end %>
+
+            <%!-- Changes list with diffs --%>
+            <% visible_changes =
+              Enum.filter(@preview.changes, fn change ->
+                case change.resource_type do
+                  "test" -> @include_tests
+                  "pipeline" -> @include_pipelines
+                  "tenant_settings" -> @include_settings
+                  _ -> true
+                end
+              end) %>
+            <%= if visible_changes != [] do %>
+              <div class="space-y-3 mb-6">
+                <h3 class="text-sm font-semibold text-gray-700 dark:text-gray-300">Changes</h3>
+                <div
+                  :for={change <- visible_changes}
+                  class="border border-gray-200 dark:border-gray-700 rounded-lg p-3"
+                >
+                  <div class="flex items-center gap-2 mb-2">
+                    <span class={[
+                      "inline-flex items-center px-1.5 py-0.5 text-[10px] font-semibold rounded",
+                      change.action == :create &&
+                        "ap-pill-green",
+                      change.action == :update &&
+                        "ap-pill-blue"
+                    ]}>
+                      {change.action}
+                    </span>
+                    <span class="text-xs text-gray-500 dark:text-gray-300">
+                      {change.resource_type}
+                    </span>
+                    <span class="text-sm font-medium text-gray-900 dark:text-white">
+                      {change.name}
+                    </span>
+                  </div>
+                  <%= if change.diff && map_size(change.diff) > 0 do %>
+                    <VersionDiff.version_changes changes={change.diff} />
+                  <% end %>
+                </div>
+              </div>
+            <% end %>
+
+            <%!-- Import mode selector. A phx-change select must sit in a form:
+                  outside one, LiveView's client refuses the event and the
+                  server never hears the change. --%>
+            <form id="import-mode-form" phx-change="set_import_mode" class="mb-6">
+              <.reactive_filter_select
+                label="Import Mode"
+                name="mode"
+                value={@import_mode}
+                options={[
+                  {"Create only (skip existing)", "create_only"},
+                  {"Update existing", "update_existing"},
+                  {"Overwrite all", "overwrite_all"}
+                ]}
+              />
+              <p id="import-mode-help" class="mt-2 text-xs text-gray-500 dark:text-gray-400">
+                {import_mode_help(@import_mode)}
+              </p>
+            </form>
+
+            <%!-- Actions --%>
+            <div class="flex justify-between">
+              <button
+                type="button"
+                phx-click="back_to_upload"
+                class="text-sm text-gray-600 hover:text-gray-800 dark:text-gray-300 dark:hover:text-gray-200"
+              >
+                &larr; Back
+              </button>
+              <button
+                type="button"
+                phx-click="apply_import"
+                disabled={!@preview.valid}
+                title={if @preview.valid, do: nil, else: "Fix the errors above first"}
+                class="ap-btn ap-btn-primary"
+              >
+                Apply Import
+              </button>
+            </div>
+          </div>
+        <% end %>
+
+        <%!-- Step 3: Results --%>
+        <%= if @step == :results && @results do %>
+          <div
+            id="import-results"
+            class="ap-card p-6"
+          >
+            <h2 class="text-lg font-semibold text-gray-900 dark:text-white mb-4">
+              Import Complete
+            </h2>
+
+            <div class="grid grid-cols-2 gap-4">
+              <div class="bg-white dark:bg-gray-900/60 border border-gray-200 dark:border-gray-700 border-l-4 border-l-emerald-500 rounded-lg p-4">
+                <h3 class="text-sm font-semibold text-emerald-700 dark:text-emerald-400 mb-2">
+                  Tests
+                </h3>
+                <div class="text-xs text-gray-700 dark:text-gray-300 space-y-1">
+                  <p>Created: {Map.get(@results.tests, :created, 0)}</p>
+                  <p>Updated: {Map.get(@results.tests, :updated, 0)}</p>
+                  <p>Skipped: {Map.get(@results.tests, :skipped, 0)}</p>
+                  <p>Failed: {Map.get(@results.tests, :failed, 0)}</p>
+                </div>
+                <ul
+                  :if={Map.get(@results.tests, :errors, []) != []}
+                  id="import-results-tests-errors"
+                  class="mt-2 list-disc pl-5 text-xs text-red-700 dark:text-red-300 space-y-1"
+                >
+                  <li :for={error <- Map.get(@results.tests, :errors, [])}>{error}</li>
+                </ul>
+              </div>
+              <div class="bg-white dark:bg-gray-900/60 border border-gray-200 dark:border-gray-700 border-l-4 border-l-emerald-500 rounded-lg p-4">
+                <h3 class="text-sm font-semibold text-emerald-700 dark:text-emerald-400 mb-2">
+                  Pipelines
+                </h3>
+                <div class="text-xs text-gray-700 dark:text-gray-300 space-y-1">
+                  <p>Created: {Map.get(@results.pipelines, :created, 0)}</p>
+                  <p>Updated: {Map.get(@results.pipelines, :updated, 0)}</p>
+                  <p>Skipped: {Map.get(@results.pipelines, :skipped, 0)}</p>
+                  <p>Failed: {Map.get(@results.pipelines, :failed, 0)}</p>
+                </div>
+                <ul
+                  :if={Map.get(@results.pipelines, :errors, []) != []}
+                  id="import-results-pipelines-errors"
+                  class="mt-2 list-disc pl-5 text-xs text-red-700 dark:text-red-300 space-y-1"
+                >
+                  <li :for={error <- Map.get(@results.pipelines, :errors, [])}>{error}</li>
+                </ul>
+              </div>
+              <div class="bg-white dark:bg-gray-900/60 border border-gray-200 dark:border-gray-700 border-l-4 border-l-emerald-500 rounded-lg p-4">
+                <h3 class="text-sm font-semibold text-emerald-700 dark:text-emerald-400 mb-2">
+                  Settings
+                </h3>
+                <div class="text-xs text-gray-700 dark:text-gray-300 space-y-1">
+                  <p id="import-results-settings">
+                    Updated: {Map.get(@results[:settings] || %{}, :updated, 0)}
+                  </p>
+                  <p>Failed: {Map.get(@results[:settings] || %{}, :failed, 0)}</p>
+                </div>
+                <ul
+                  :if={Map.get(@results[:settings] || %{}, :errors, []) != []}
+                  id="import-results-settings-errors"
+                  class="mt-2 list-disc pl-5 text-xs text-red-700 dark:text-red-300 space-y-1"
+                >
+                  <li :for={error <- @results.settings.errors}>{error}</li>
+                </ul>
+              </div>
+            </div>
+
+            <%!-- A link per kind the import actually wrote: a pipelines-only
+                 import must not end on "Go to Tests". --%>
+            <div
+              :if={written?(@results.tests) || written?(@results.pipelines)}
+              class="flex justify-end gap-2 mt-6"
+            >
+              <.link
+                :if={written?(@results.tests)}
+                id="import-results-go-to-tests"
+                navigate={~p"/tests"}
+                class="ap-btn ap-btn-primary"
+              >
+                Go to Tests
+              </.link>
+              <.link
+                :if={written?(@results.pipelines)}
+                id="import-results-go-to-pipelines"
+                navigate={~p"/pipelines"}
+                class="ap-btn ap-btn-primary"
+              >
+                Go to Pipelines
+              </.link>
+            </div>
+          </div>
+        <% end %>
+      </div>
+    </Layouts.app>
+    """
+  end
+
+  @impl true
+  def handle_event("validate_upload", _params, socket) do
+    {:noreply, socket}
+  end
+
+  @impl true
+  def handle_event("cancel_upload", %{"ref" => ref}, socket) do
+    {:noreply, cancel_upload(socket, :import_file, ref)}
+  end
+
+  @impl true
+  def handle_event("validate_import", _params, socket) do
+    tenant_id = socket.assigns.import_tenant_id
+    actor = socket.assigns.current_user
+
+    # `allow_upload` cannot filter on .yaml/.yml (MIME does not know them),
+    # so the type is checked here, by extension, once the file is read.
+    consume_uploaded_entries(socket, :import_file, fn %{path: path}, entry ->
+      case File.read(path) do
+        {:ok, data} -> {:ok, {entry.client_name, data}}
+        {:error, reason} -> {:postpone, {:file_error, reason}}
+      end
+    end)
+    |> case do
+      [{client_name, data} | _] ->
+        if accepted_file?(client_name) do
+          validate_data(socket, data, tenant_id, actor)
+        else
+          {:noreply, assign(socket, :error, upload_error_to_string(:not_accepted))}
+        end
+
+      [] ->
+        {:noreply, assign(socket, :error, "No file uploaded")}
+    end
+  end
+
+  # The preview answers for one mode. Changing the selector below it changes
+  # what Apply will do — a record that is skipped under Create only is
+  # rewritten under Overwrite all — so the preview is recomputed rather than
+  # left describing the mode the page happened to start in.
+  #
+  # The mode arrives from the client, so only the three the importer knows
+  # are kept. Anything else used to be assigned as it came: a name with no
+  # atom crashed the page, and one with an atom (`"ok"`) previewed, then
+  # failed Apply halfway through with some records already created.
+  @impl true
+  def handle_event("set_import_mode", %{"mode" => mode}, socket) do
+    case Importer.mode_from_string(mode) do
+      {:ok, _mode} ->
+        socket = assign(socket, :import_mode, mode)
+
+        case socket.assigns[:import_data] do
+          nil ->
+            {:noreply, socket}
+
+          data ->
+            validate_data(
+              socket,
+              data,
+              socket.assigns.import_tenant_id,
+              socket.assigns.current_user
+            )
+        end
+
+      :error ->
+        Logger.warning(
+          "User #{socket.assigns.current_user.id} sent an unknown import mode: #{inspect(mode)}"
+        )
+
+        {:noreply, socket}
+    end
+  end
+
+  @impl true
+  def handle_event("toggle_include", %{"group" => "pipelines"}, socket) do
+    %{current_user: user, import_tenant_id: tenant_id} = socket.assigns
+
+    case PipelineWriteAccess.check(user, tenant_id) do
+      :granted ->
+        {:noreply, assign(socket, :include_pipelines, !socket.assigns.include_pipelines)}
+
+      access ->
+        {:noreply, refuse_pipeline_import(socket, "toggle_include", access)}
+    end
+  end
+
+  def handle_event("toggle_include", %{"group" => "tests"}, socket) do
+    %{current_user: user, import_tenant_id: tenant_id} = socket.assigns
+
+    case TestWriteAccess.check(user, tenant_id) do
+      :granted ->
+        {:noreply, assign(socket, :include_tests, !socket.assigns.include_tests)}
+
+      access ->
+        {:noreply, refuse_test_import(socket, "toggle_include", access)}
+    end
+  end
+
+  def handle_event("toggle_include", %{"group" => "settings"}, socket) do
+    {:noreply, assign(socket, :include_settings, !socket.assigns.include_settings)}
+  end
+
+  @impl true
+  def handle_event("back_to_upload", _params, socket) do
+    socket =
+      socket
+      |> assign(:step, :upload)
+      |> assign(:preview, nil)
+      |> assign(:error, nil)
+      |> allow_upload(:import_file,
+        accept: :any,
+        max_entries: 1,
+        max_file_size: 50_000_000
+      )
+
+    {:noreply, socket}
+  end
+
+  @impl true
+  def handle_event("apply_import", _params, %{assigns: %{preview: %{valid: false}}} = socket) do
+    {:noreply, assign(socket, :error, "Fix the errors in the preview before applying")}
+  end
+
+  def handle_event("apply_import", _params, socket) do
+    %{current_user: user, import_tenant_id: tenant_id} = socket.assigns
+
+    # Read again: the roles can have changed since the page resolved them. A
+    # refusal unticks Pipelines or Tests, so applying once more imports the rest.
+    pipeline_access =
+      if socket.assigns.include_pipelines, do: PipelineWriteAccess.check(user, tenant_id)
+
+    test_access = if socket.assigns.include_tests, do: TestWriteAccess.check(user, tenant_id)
+
+    pipelines_refused? = pipeline_access in [:denied, :unknown]
+    tests_refused? = test_access in [:denied, :unknown]
+
+    cond do
+      pipelines_refused? and tests_refused? ->
+        # Both are unticked in one pass, and both refusals are shown.
+        socket = refuse_pipeline_import(socket, "apply_import", pipeline_access)
+        pipelines_message = socket.assigns.error
+        socket = refuse_test_import(socket, "apply_import", test_access)
+        messages = Enum.uniq([pipelines_message, socket.assigns.error])
+        {:noreply, assign(socket, :error, Enum.join(messages, ". "))}
+
+      pipelines_refused? ->
+        {:noreply, refuse_pipeline_import(socket, "apply_import", pipeline_access)}
+
+      tests_refused? ->
+        {:noreply, refuse_test_import(socket, "apply_import", test_access)}
+
+      true ->
+        apply_import(socket)
+    end
+  end
+
+  defp apply_import(socket) do
+    tenant_id = socket.assigns.import_tenant_id
+    data = socket.assigns[:import_data]
+    {:ok, mode} = Importer.mode_from_string(socket.assigns.import_mode)
+
+    opts = [
+      include_tests: socket.assigns.include_tests,
+      include_pipelines: socket.assigns.include_pipelines,
+      include_settings: socket.assigns.include_settings
+    ]
+
+    opts = Keyword.put(opts, :actor, socket.assigns.current_user)
+
+    case Importer.apply_import(data, tenant_id, mode, opts) do
+      {:ok, results} ->
+        {:noreply,
+         socket
+         |> assign(:step, :results)
+         |> assign(:results, results)
+         |> assign(:error, nil)}
+
+      {:error, errors} ->
+        Logger.error("Import apply failed for tenant #{tenant_id}: #{inspect(errors)}")
+        {:noreply, assign(socket, :error, Enum.join(List.wrap(errors), ", "))}
+    end
+  end
+
+  defp accepted_file?(client_name) do
+    (client_name |> Path.extname() |> String.downcase()) in @accepted_extensions
+  end
+
+  defp validate_data(socket, data, tenant_id, actor) do
+    {:ok, mode} = Importer.mode_from_string(socket.assigns.import_mode)
+    opts = [actor: actor, mode: mode]
+
+    case Importer.validate(data, tenant_id, opts) do
+      {:ok, preview} ->
+        # Store the data for apply step
+        {:noreply,
+         socket
+         |> assign(:step, :preview)
+         |> assign(:preview, preview)
+         |> assign(:import_data, data)
+         |> assign(:error, nil)}
+
+      {:error, errors} ->
+        Logger.error("Import validation failed for tenant #{tenant_id}: #{inspect(errors)}")
+        {:noreply, assign(socket, :error, Enum.join(List.wrap(errors), ", "))}
+    end
+  end
+
+  # The three modes differ only for a test or pipeline the file matches (by id,
+  # then by name); a record the tenant does not have yet is created in all
+  # of them. Keep this wording in step with `Importer` and the API docs.
+  defp import_mode_help("create_only"),
+    do: "Adds tests and pipelines the tenant does not have yet. Matching ones are left untouched."
+
+  defp import_mode_help("update_existing"),
+    do:
+      "Adds new tests and pipelines and merges the file into matching ones: " <>
+        "only the fields the file states are written, everything else keeps its current value."
+
+  defp import_mode_help("overwrite_all"),
+    do:
+      "Adds new tests and pipelines and replaces matching ones with the file's version: " <>
+        "a field the file does not state is reset to its default or cleared, bodies included."
+
+  defp import_mode_help(_mode), do: ""
+
+  # The preview has nothing to write. Under Create only that does not mean
+  # the file matches the tenant: the tests and pipelines it already has are
+  # skipped whatever the file says about them.
+  defp nothing_to_do_text("create_only"),
+    do:
+      "Nothing to add: the tenant already has every test and pipeline in the file, " <>
+        "and Create only leaves them as they are. Update existing or Overwrite all writes them."
+
+  defp nothing_to_do_text(_mode), do: "Everything is up to date. No changes needed."
+
+  defp step_class(current, step) do
+    if current == step do
+      "font-semibold text-indigo-600 dark:text-indigo-400"
+    else
+      "text-gray-600 dark:text-gray-300"
+    end
+  end
+
+  defp upload_error_to_string(:too_large), do: "File is too large (max 50MB)"
+  defp upload_error_to_string(:not_accepted), do: "Invalid file type. Use .yaml, .yml, or .zip"
+  defp upload_error_to_string(:too_many_files), do: "Only one file at a time"
+  defp upload_error_to_string(err), do: inspect(err)
+
+  # Whether an import wrote records of a kind, so the Results step links there.
+  defp written?(counts), do: Map.get(counts, :created, 0) + Map.get(counts, :updated, 0) > 0
+end

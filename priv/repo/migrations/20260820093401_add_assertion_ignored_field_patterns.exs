@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.Repo.Migrations.AddAssertionIgnoredFieldPatterns do
+defmodule AlterneraProxy.Repo.Migrations.AddAssertionIgnoredFieldPatterns do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

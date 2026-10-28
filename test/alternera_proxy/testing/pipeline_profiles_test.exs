@@ -1,0 +1,486 @@
+defmodule AlterneraProxy.Testing.PipelineProfilesTest do
+  @moduledoc """
+  `Testing.PipelineProfiles`: every load-harness profile installs and
+  removes cleanly in both evaluation modes, the body profiles rewrite a JSON
+  array as the load harness expects (the stream ones streaming, the full
+  ones holding), the install and removal are refused with test mode off,
+  and an unknown profile is an error.
+  """
+  # async: false — compiling a tenant runs off the test process (the sandbox
+  # must be shared) and loads a module into the one global code server.
+  use AlterneraProxy.DataCase, async: false
+
+  import AlterneraProxy.TestHelpers
+
+  alias AlterneraProxy.Accounts.ProxyUser
+  alias AlterneraProxy.Pipelines.Engine
+  alias AlterneraProxy.Pipelines.Evaluator
+  alias AlterneraProxy.Pipelines.Flow
+  alias AlterneraProxy.Pipelines.Pipeline
+  alias AlterneraProxy.Pipelines.Storage
+  alias AlterneraProxy.ScopedEnv
+  alias AlterneraProxy.SystemActor
+  alias AlterneraProxy.Testing.PipelineProfiles
+  alias AlterneraProxy.Testing.Variable
+
+  setup do
+    ScopedEnv.put_test_override(:test_mode_enabled, true)
+    %{tenant_id: create_tenant().id}
+  end
+
+  defp pipelines(tenant_id) do
+    Pipeline |> Ash.read!(actor: SystemActor.new(), tenant: tenant_id) |> Enum.map(& &1.name)
+  end
+
+  @routes ~w(/fast /json /list /medium /small /payload /upload)
+  @neighbours 24
+
+  defp all_pipelines(tenant_id),
+    do: Ash.read!(Pipeline, actor: SystemActor.new(), tenant: tenant_id)
+
+  defp pipeline(tenant_id, name) do
+    Pipeline
+    |> Ash.read!(actor: SystemActor.new(), tenant: tenant_id)
+    |> Enum.find(&(&1.name == name)) || flunk("no pipeline #{name}")
+  end
+
+  # The names of the pipelines a request matches, in the order they ran.
+  defp matched(tenant_id, method, host, path) do
+    request = %{
+      method: method,
+      url: "http://#{host}:9999#{path}",
+      path: path,
+      query_string: "",
+      host: host,
+      headers: %{},
+      tenant_id: tenant_id
+    }
+
+    {:ok, _request, applied} =
+      Evaluator.evaluate(request, tenant_id, nil, evaluation_mode: :interpreted)
+
+    Enum.map(applied, & &1.name)
+  end
+
+  defp pipeline_states(tenant_id) do
+    Pipeline
+    |> Ash.read!(actor: SystemActor.new(), tenant: tenant_id)
+    |> Map.new(&{&1.name, &1.enabled})
+  end
+
+  defp active_version(tenant_id) do
+    case Storage.get_compilation_status(tenant_id) do
+      {:ok, %{active_version: version}} -> version
+      _none -> nil
+    end
+  end
+
+  defp variable_keys(tenant_id) do
+    Variable |> Ash.read!(actor: SystemActor.new(), tenant: tenant_id) |> Enum.map(& &1.key)
+  end
+
+  defp caller_names(tenant_id) do
+    ProxyUser |> Ash.read!(authorize?: false, tenant: tenant_id) |> Enum.map(& &1.display_name)
+  end
+
+  test "profiles/0 lists the thirteen profiles" do
+    assert PipelineProfiles.profiles() ==
+             ~w(none headers transform:stream transform:full script:stream script:full
+                branching request_step secrets secrets:body large_body:request upstream
+                response_cache)
+  end
+
+  for profile <- ~w(none headers transform:stream transform:full script:stream script:full
+                    branching request_step secrets secrets:body large_body:request upstream
+                    response_cache),
+      mode <- ["interpreted", "compiled"] do
+    test "#{profile} installs and removes cleanly #{mode}", %{tenant_id: tenant_id} do
+      profile = unquote(profile)
+      mode = unquote(mode)
+
+      assert {:ok, %{pipeline_ids: ids, compiled_version: version}} =
+               PipelineProfiles.install(tenant_id, profile, mode)
+
+      names = pipelines(tenant_id)
+      assert length(ids) == length(names)
+      {neighbours, own} = Enum.split_with(names, &(&1 =~ ~r/^LOADTEST PROFILE neighbour \d+$/))
+
+      assert Enum.all?(
+               own,
+               &String.starts_with?(&1, "LOADTEST PROFILE #{String.replace(profile, ":", " ")}")
+             )
+
+      # One pipeline per route, and the neighbours, but none for the baseline.
+      if profile == "none" do
+        assert ids == []
+      else
+        assert length(own) == length(@routes)
+        assert length(neighbours) == @neighbours
+      end
+
+      assert profile in ["secrets", "secrets:body"] == "LOADTEST_KEY" in variable_keys(tenant_id)
+
+      assert profile in ["request_step", "large_body:request"] ==
+               "LOADTEST PROFILE caller" in caller_names(tenant_id)
+
+      # Body steps run only with the tenant's body transformations on.
+      assert Ash.get!(AlterneraProxy.Accounts.Tenant, tenant_id, authorize?: false).body_transformations_enabled ==
+               profile in ~w(transform:stream transform:full script:stream script:full
+                             large_body:request secrets:body)
+
+      if mode == "compiled" do
+        assert is_integer(version)
+        assert active_version(tenant_id) == version
+      else
+        assert version == nil
+      end
+
+      assert :ok = PipelineProfiles.remove_all(tenant_id)
+
+      # Kept, disabled: recorded executions still resolve the pipeline.
+      assert length(pipelines(tenant_id)) == length(ids)
+      assert Enum.all?(Map.values(pipeline_states(tenant_id)), &(&1 == false))
+
+      assert Engine.tenant_pipelines(tenant_id) == []
+      assert variable_keys(tenant_id) == []
+      assert caller_names(tenant_id) == []
+      assert active_version(tenant_id) == nil
+    end
+  end
+
+  test "installing another profile disables the previous one and accepts atoms",
+       %{tenant_id: tenant_id} do
+    assert {:ok, %{pipeline_ids: headers_ids}} =
+             PipelineProfiles.install(tenant_id, "headers", :interpreted)
+
+    assert length(headers_ids) == length(@routes) + @neighbours
+
+    assert {:ok, %{pipeline_ids: ids}} =
+             PipelineProfiles.install(tenant_id, "script:stream", :compiled)
+
+    # The neighbours are the same pipelines; the headers ones are kept, off.
+    neighbour_ids = Enum.take(ids, -@neighbours)
+    assert neighbour_ids == Enum.take(headers_ids, -@neighbours)
+
+    states = pipeline_states(tenant_id)
+    assert map_size(states) == 2 * length(@routes) + @neighbours
+
+    for {name, enabled} <- states do
+      assert enabled == not String.contains?(name, "headers"), name
+    end
+
+    assert :ok = PipelineProfiles.remove_all(tenant_id)
+  end
+
+  # One id per pipeline across runs: the executions and the per-pipeline
+  # metrics of every run of a profile land on the same pipelines.
+  test "installing a profile again reuses its pipelines, as they were defined",
+       %{tenant_id: tenant_id} do
+    assert {:ok, %{pipeline_ids: first}} =
+             PipelineProfiles.install(tenant_id, "script:full", :interpreted)
+
+    assert :ok = PipelineProfiles.remove_all(tenant_id)
+
+    # A pipeline an earlier run changed by hand is put back to its definition.
+    [changed | _] =
+      Ash.read!(AlterneraProxy.Pipelines.Pipeline, authorize?: false, tenant: tenant_id)
+
+    Ash.update!(
+      changed,
+      %{
+        on_error: [],
+        before: [],
+        implementation: [%{"id" => "continue", "plugin" => "continue"}],
+        after: [],
+        deadline_ms: 5
+      },
+      authorize?: false,
+      tenant: tenant_id
+    )
+
+    assert {:ok, %{pipeline_ids: second}} =
+             PipelineProfiles.install(tenant_id, "script:full", :interpreted)
+
+    assert Enum.sort(second) == Enum.sort(first)
+    assert Enum.all?(Map.values(pipeline_states(tenant_id)), & &1)
+
+    restored =
+      Ash.get!(AlterneraProxy.Pipelines.Pipeline, changed.id,
+        authorize?: false,
+        tenant: tenant_id
+      )
+
+    # Its sections again: the profile's steps around an Upstream pivot.
+    assert Flow.pivot_kind(restored) == :upstream
+    assert restored.before != []
+    # The definition's budget: a script pipeline's 120 s, a neighbour's 10 s.
+    assert restored.deadline_ms ==
+             if(String.contains?(restored.name, "neighbour"), do: 10_000, else: 120_000)
+
+    assert :ok = PipelineProfiles.remove_all(tenant_id)
+  end
+
+  @step_context %{
+    tenant_id: "00000000-0000-0000-0000-000000000000",
+    pipeline_id: "00000000-0000-0000-0000-000000000001",
+    pipeline_name: "profile",
+    step: 0,
+    content_type: "application/json"
+  }
+
+  # A step as stored, run on `body` the way the body phase runs it: whole
+  # (held), and when it streams also in pieces, which must give the same
+  # bytes. Returns the output and whether the step streams.
+  defp run_step(step, direction, body) do
+    step = Map.new(step, fn {key, value} -> {to_string(key), value} end)
+    {:ok, module} = AlterneraProxy.Plugins.fetch(step["plugin"])
+    {:ok, opts} = module.init(Map.put(step["settings"], "direction", direction))
+    context = Map.put(@step_context, :phase, :"#{direction}_body")
+
+    held =
+      case apply(module, :"#{direction}_body", [body, opts, context]) do
+        {:ok, out, _summary} -> out
+        {:ok, out, _summary, _extra} -> out
+      end
+
+    streams? = module.streams?(opts) == true
+
+    if streams? do
+      {:ok, first, state} = module.stream_init(opts, context)
+      half = div(byte_size(body), 2)
+      <<a::binary-size(^half), b::binary>> = body
+
+      {out, state} =
+        Enum.reduce([a, b], {[first], state}, fn piece, {out, state} ->
+          {:ok, more, state} = module.stream_chunk(piece, state)
+          {[out, more], state}
+        end)
+
+      {:ok, last, _summary} = module.stream_finish(state)
+      assert IO.iodata_to_binary([out, last]) == held
+    end
+
+    {held, streams?}
+  end
+
+  @records ~s([{"id":1,"name":"a"},{"id":2,"name":"b"}])
+
+  for {profile, streams?} <- [
+        {"transform:stream", true},
+        {"transform:full", false},
+        {"script:stream", true},
+        {"script:full", false}
+      ] do
+    test "#{profile} rewrites a JSON array on both sides, streams? #{streams?}",
+         %{tenant_id: tenant_id} do
+      assert {:ok, _ids} = PipelineProfiles.install(tenant_id, unquote(profile), "interpreted")
+
+      pipeline =
+        pipeline(
+          tenant_id,
+          "LOADTEST PROFILE #{String.replace(unquote(profile), ":", " ")} /small"
+        )
+
+      # The full ones hold the body with no limit, so a large one is spooled.
+      assert pipeline.body_max_bytes == if(unquote(streams?), do: nil, else: 0)
+
+      %{request: request, response: response} = Flow.split(pipeline)
+
+      for {[step], direction, mark} <- [
+            {request, "request", "req"},
+            {response, "response", "res"}
+          ] do
+        {out, streams?} = run_step(step, direction, @records)
+        assert streams? == unquote(streams?)
+
+        expected =
+          case unquote(profile) do
+            "transform:" <> _ ->
+              [%{"lt" => mark}, [%{"id" => 1, "name" => "a"}, %{"id" => 2, "name" => "b"}]]
+
+            "script:" <> _ ->
+              [
+                %{"id" => 1, "name" => "a", "lt" => mark},
+                %{"id" => 2, "name" => "b", "lt" => mark}
+              ]
+          end
+
+        assert Jason.decode!(out) == expected
+        # The large-file client and the mock count this, not the JSON.
+        assert out =~ ~s("lt":"#{mark}")
+      end
+
+      assert :ok = PipelineProfiles.remove_all(tenant_id)
+    end
+  end
+
+  test "remove_all disables the profile pipelines and the next install keeps them, off",
+       %{tenant_id: tenant_id} do
+    assert {:ok, _} = PipelineProfiles.install(tenant_id, "script:full", "interpreted")
+    assert :ok = PipelineProfiles.remove_all(tenant_id)
+    assert :ok = PipelineProfiles.remove_all(tenant_id)
+
+    states = pipeline_states(tenant_id)
+    assert map_size(states) == length(@routes) + @neighbours
+    assert Enum.all?(states, fn {_name, enabled} -> enabled == false end)
+    assert states["LOADTEST PROFILE script full /small"] == false
+
+    assert {:ok, _} = PipelineProfiles.install(tenant_id, "headers", "interpreted")
+
+    states = pipeline_states(tenant_id)
+    assert map_size(states) == 2 * length(@routes) + @neighbours
+    assert states["LOADTEST PROFILE headers /small"]
+    assert states["LOADTEST PROFILE neighbour 1"]
+    assert states["LOADTEST PROFILE script full /small"] == false
+  end
+
+  # A large payload mapped whole takes more than the default 10 s under load:
+  # a Script step may take 60 s, and its pipeline's budget holds both sides.
+  for profile <- ~w(script:stream script:full) do
+    test "#{profile}'s Script steps may take 60 s, within a 120 s budget",
+         %{tenant_id: tenant_id} do
+      assert {:ok, %{pipeline_ids: ids}} =
+               PipelineProfiles.install(tenant_id, unquote(profile), "interpreted")
+
+      own =
+        for id <- ids,
+            pipeline =
+              Ash.get!(AlterneraProxy.Pipelines.Pipeline, id,
+                authorize?: false,
+                tenant: tenant_id
+              ),
+            not String.contains?(pipeline.name, "neighbour"),
+            do: pipeline
+
+      assert own != []
+
+      for pipeline <- own do
+        assert pipeline.deadline_ms == 120_000
+        %{request: request, response: response} = Flow.split(pipeline)
+        steps = request ++ response
+        assert Enum.all?(steps, &(&1["plugin"] == "script" and &1["timeout_ms"] == 60_000))
+      end
+
+      assert :ok = PipelineProfiles.remove_all(tenant_id)
+    end
+  end
+
+  test "an unknown profile and an unknown mode are errors", %{tenant_id: tenant_id} do
+    assert {:error, {:unknown_profile, "nope"}} =
+             PipelineProfiles.install(tenant_id, "nope", "interpreted")
+
+    assert {:error, {:unknown_mode, "turbo"}} =
+             PipelineProfiles.install(tenant_id, "headers", "turbo")
+
+    assert pipelines(tenant_id) == []
+  end
+
+  # Interpreted evaluation always records, so the run would get rows it
+  # asked not to; refused before any pipeline is created.
+  test "execution recording off is refused in interpreted mode, installing nothing",
+       %{tenant_id: tenant_id} do
+    assert {:error, :interpreted_always_records} =
+             PipelineProfiles.install(tenant_id, "headers", "interpreted",
+               record_execution: false
+             )
+
+    assert pipelines(tenant_id) == []
+  end
+
+  test "both calls are refused with test mode off", %{tenant_id: tenant_id} do
+    ScopedEnv.put_test_override(:test_mode_enabled, false)
+
+    assert {:error, :test_mode_disabled} =
+             PipelineProfiles.install(tenant_id, "headers", "interpreted")
+
+    assert {:error, :test_mode_disabled} = PipelineProfiles.remove_all(tenant_id)
+    assert pipelines(tenant_id) == []
+  end
+
+  # The pair differs only in the cache, also when one pipeline from an
+  # earlier run is updated to the other's definition.
+  test "upstream and response_cache differ only in the cache around the Upstream",
+       %{tenant_id: tenant_id} do
+    implementation = fn profile ->
+      tenant_id
+      |> all_pipelines()
+      |> Enum.find(&(&1.name == "LOADTEST PROFILE #{profile} /fast"))
+      |> then(&{&1.before, &1.implementation, &1.after})
+    end
+
+    assert {:ok, _} = PipelineProfiles.install(tenant_id, "response_cache", "interpreted")
+    assert {:ok, _} = PipelineProfiles.install(tenant_id, "upstream", "interpreted")
+    assert {:ok, _} = PipelineProfiles.install(tenant_id, "response_cache", "interpreted")
+
+    assert {[], [%{"id" => "upstream", "plugin" => "upstream"}], []} =
+             implementation.("upstream")
+
+    assert {[],
+            [
+              %{
+                "type" => "cache",
+                "ttl" => 300,
+                "steps" => [%{"id" => "upstream", "plugin" => "upstream"}]
+              }
+            ], []} = implementation.("response_cache")
+
+    assert :ok = PipelineProfiles.remove_all(tenant_id)
+  end
+
+  # A profile is shaped like a real tenant's: each load request matches the
+  # pipeline of its route on the run's host, after the neighbours were
+  # tried; other hosts and other paths match nothing.
+  test "a request matches its route's pipeline on the run's host, never a neighbour",
+       %{tenant_id: tenant_id} do
+    assert {:ok, _ids} =
+             PipelineProfiles.install(tenant_id, "headers", "interpreted", host: "load.test")
+
+    assert matched(tenant_id, "GET", "load.test", "/fast") == ["LOADTEST PROFILE headers /fast"]
+
+    assert matched(tenant_id, "PUT", "load.test", "/small/7") == [
+             "LOADTEST PROFILE headers /small"
+           ]
+
+    assert matched(tenant_id, "GET", "load.test", "/payload/10") == [
+             "LOADTEST PROFILE headers /payload"
+           ]
+
+    # The neighbours sort first, so the matcher checks them on every request.
+    priorities = tenant_id |> all_pipelines() |> Map.new(&{&1.name, &1.priority})
+    assert priorities["LOADTEST PROFILE headers /fast"] == 100
+    assert priorities["LOADTEST PROFILE neighbour 1"] == 50
+    assert priorities["LOADTEST PROFILE neighbour 2"] == 50
+
+    assert matched(tenant_id, "GET", "localhost", "/fast") == []
+    assert matched(tenant_id, "GET", "load.test", "/other") == []
+
+    # The neighbours match their own traffic, which the load never sends.
+    assert matched(tenant_id, "GET", "load.test", "/api/v1/orders/1") == [
+             "LOADTEST PROFILE neighbour 1"
+           ]
+
+    assert matched(tenant_id, "GET", "svc-2.example.com", "/customers") == [
+             "LOADTEST PROFILE neighbour 2"
+           ]
+
+    assert :ok = PipelineProfiles.remove_all(tenant_id)
+  end
+
+  # The call goes out through the forward side of the same tenant: matched
+  # by the profile it would call again until the depth limit. `/health` is
+  # no route of the profile.
+  test "request_step does not match its own service call", %{tenant_id: tenant_id} do
+    assert {:ok, _ids} =
+             PipelineProfiles.install(tenant_id, "request_step", "interpreted",
+               service_url: "http://localhost:9999/health"
+             )
+
+    assert matched(tenant_id, "GET", "localhost", "/health") == []
+
+    assert matched(tenant_id, "GET", "localhost", "/json") == [
+             "LOADTEST PROFILE request_step /json"
+           ]
+
+    assert :ok = PipelineProfiles.remove_all(tenant_id)
+  end
+end

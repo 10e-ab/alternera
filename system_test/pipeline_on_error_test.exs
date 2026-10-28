@@ -1,11 +1,11 @@
 # Bootstrap system test environment
 Code.require_file("system_test/support/system_test_bootstrap.ex")
-ReactiveProxy.SystemTest.Bootstrap.start()
+AlterneraProxy.SystemTest.Bootstrap.start()
 Code.require_file("system_test/support/pipeline_matrix.ex")
 
 ExUnit.start(autorun: false)
 
-defmodule ReactiveProxy.SystemTest.PipelineOnErrorTest do
+defmodule AlterneraProxy.SystemTest.PipelineOnErrorTest do
   @moduledoc """
   Error policy, failing closed and On error through the live proxy, in every
   door × evaluation mode × HTTP/1.1, h2c and HTTP/2 (spec 047, T042;
@@ -25,14 +25,14 @@ defmodule ReactiveProxy.SystemTest.PipelineOnErrorTest do
   Run with: ./system_test/run_system_test.sh system_test/pipeline_on_error_test.exs
   """
 
-  alias ReactiveProxy.SystemTest.PipelineMatrix
+  alias AlterneraProxy.SystemTest.PipelineMatrix
 
   use ExUnit.Case,
     async: false,
     parameterize: PipelineMatrix.rows(protocols: [:http1, :h2c, :http2])
 
-  alias ReactiveProxy.SystemTest.PipelineClient
-  alias ReactiveProxy.SystemTest.PipelineScenarioHelper, as: H
+  alias AlterneraProxy.SystemTest.PipelineClient
+  alias AlterneraProxy.SystemTest.PipelineScenarioHelper, as: H
 
   @moduletag :system_test
 

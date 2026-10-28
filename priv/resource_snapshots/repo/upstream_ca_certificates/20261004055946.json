@@ -227,7 +227,7 @@
     "global": false,
     "strategy": "attribute"
   },
-  "repo": "Elixir.ReactiveProxy.Repo",
+  "repo": "Elixir.AlterneraProxy.Repo",
   "schema": null,
   "table": "upstream_ca_certificates"
 }

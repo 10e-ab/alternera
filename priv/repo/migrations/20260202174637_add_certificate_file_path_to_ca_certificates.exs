@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.Repo.Migrations.AddCertificateFilePathToCaCertificates do
+defmodule AlterneraProxy.Repo.Migrations.AddCertificateFilePathToCaCertificates do
   use Ecto.Migration
 
   def change do

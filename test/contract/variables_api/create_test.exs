@@ -1,23 +1,23 @@
-defmodule ReactiveProxy.Contract.VariablesApi.CreateTest do
+defmodule AlterneraProxy.Contract.VariablesApi.CreateTest do
   @moduledoc """
   Contract tests for POST /api/tenants/:tenant_id/variables
 
   Verifies the API contract from specs/015-add-environments-and/contracts/variables-api.yaml
   """
-  use ReactiveProxyWeb.ConnCase, async: true
+  use AlterneraProxyWeb.ConnCase, async: true
 
   describe "POST /api/tenants/:tenant_id/variables" do
     setup %{conn: conn} do
-      tenant = ReactiveProxy.TestHelpers.create_tenant()
+      tenant = AlterneraProxy.TestHelpers.create_tenant()
 
       admin_user =
-        ReactiveProxy.TestHelpers.create_user(%{
+        AlterneraProxy.TestHelpers.create_user(%{
           is_super_admin: true,
           current_tenant_id: tenant.id
         })
 
       {:ok, api_key} =
-        ReactiveProxy.Accounts.ApiKey
+        AlterneraProxy.Accounts.ApiKey
         |> Ash.Changeset.for_create(
           :create,
           %{
@@ -94,7 +94,7 @@ defmodule ReactiveProxy.Contract.VariablesApi.CreateTest do
 
     test "creates an environment variable", %{conn: conn, tenant_id: tenant_id} do
       {:ok, env} =
-        ReactiveProxy.Testing.Environment
+        AlterneraProxy.Testing.Environment
         |> Ash.Changeset.for_create(:create, %{name: "Production"}, tenant: tenant_id)
         |> Ash.create(tenant: tenant_id, authorize?: false)
 
@@ -167,7 +167,7 @@ defmodule ReactiveProxy.Contract.VariablesApi.CreateTest do
 
     test "validates unique key per tenant (global)", %{conn: conn, tenant_id: tenant_id} do
       {:ok, _var} =
-        ReactiveProxy.Testing.Variable
+        AlterneraProxy.Testing.Variable
         |> Ash.Changeset.for_create(
           :create,
           %{key: "DUPLICATE", value: "original", is_global: true},
@@ -198,17 +198,17 @@ defmodule ReactiveProxy.Contract.VariablesApi.CreateTest do
 
     test "allows same key in different environments", %{conn: conn, tenant_id: tenant_id} do
       {:ok, env1} =
-        ReactiveProxy.Testing.Environment
+        AlterneraProxy.Testing.Environment
         |> Ash.Changeset.for_create(:create, %{name: "Dev"}, tenant: tenant_id)
         |> Ash.create(tenant: tenant_id, authorize?: false)
 
       {:ok, env2} =
-        ReactiveProxy.Testing.Environment
+        AlterneraProxy.Testing.Environment
         |> Ash.Changeset.for_create(:create, %{name: "Prod"}, tenant: tenant_id)
         |> Ash.create(tenant: tenant_id, authorize?: false)
 
       {:ok, _var} =
-        ReactiveProxy.Testing.Variable
+        AlterneraProxy.Testing.Variable
         |> Ash.Changeset.for_create(
           :create,
           %{key: "URL", value: "dev.example.com", environment_id: env1.id},

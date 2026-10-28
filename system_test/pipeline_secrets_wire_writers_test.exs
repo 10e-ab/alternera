@@ -1,12 +1,12 @@
 # Bootstrap system test environment
 Code.require_file("system_test/support/system_test_bootstrap.ex")
 Code.require_file("system_test/support/streaming_raw_upstream_helper.ex")
-ReactiveProxy.SystemTest.Bootstrap.start()
+AlterneraProxy.SystemTest.Bootstrap.start()
 Code.require_file("system_test/support/pipeline_matrix.ex")
 
 ExUnit.start(autorun: false)
 
-defmodule ReactiveProxy.SystemTest.PipelineSecretsWireWritersTest do
+defmodule AlterneraProxy.SystemTest.PipelineSecretsWireWritersTest do
   @moduledoc """
   A step's secret reference resolved by each writer that sends bytes to the
   upstream (spec 047, T032: FR-022, FR-025, V-3, V-12, V-14, V-16), in
@@ -29,15 +29,15 @@ defmodule ReactiveProxy.SystemTest.PipelineSecretsWireWritersTest do
   Run with: ./system_test/run_system_test.sh system_test/pipeline_secrets_wire_writers_test.exs
   """
 
-  alias ReactiveProxy.SystemTest.PipelineMatrix
+  alias AlterneraProxy.SystemTest.PipelineMatrix
 
   use ExUnit.Case,
     async: false,
     parameterize: PipelineMatrix.rows(protocols: [:http1, :h2c, :http2])
 
-  alias ReactiveProxy.SystemTest.PipelineScenarioHelper, as: H
-  alias ReactiveProxy.SystemTest.PipelineUpstream
-  alias ReactiveProxy.SystemTest.SecretVars
+  alias AlterneraProxy.SystemTest.PipelineScenarioHelper, as: H
+  alias AlterneraProxy.SystemTest.PipelineUpstream
+  alias AlterneraProxy.SystemTest.SecretVars
 
   @moduletag :system_test
 
@@ -181,7 +181,7 @@ defmodule ReactiveProxy.SystemTest.PipelineSecretsWireWritersTest do
   end
 end
 
-defmodule ReactiveProxy.SystemTest.PipelineSecretsRetryTest do
+defmodule AlterneraProxy.SystemTest.PipelineSecretsRetryTest do
   @moduledoc """
   The forward door's pool retry resends a step's secret (spec 047, V-17),
   in both evaluation modes: the upstream closes the first connection after
@@ -190,15 +190,15 @@ defmodule ReactiveProxy.SystemTest.PipelineSecretsRetryTest do
   the reference.
   """
 
-  alias ReactiveProxy.SystemTest.PipelineMatrix
+  alias AlterneraProxy.SystemTest.PipelineMatrix
 
   use ExUnit.Case,
     async: false,
     parameterize: PipelineMatrix.rows(doors: [:forward], protocols: [:http1])
 
-  alias ReactiveProxy.SystemTest.PipelineScenarioHelper, as: H
-  alias ReactiveProxy.SystemTest.SecretVars
-  alias ReactiveProxy.SystemTest.SystemTestHelper
+  alias AlterneraProxy.SystemTest.PipelineScenarioHelper, as: H
+  alias AlterneraProxy.SystemTest.SecretVars
+  alias AlterneraProxy.SystemTest.SystemTestHelper
 
   @moduletag :system_test
 
@@ -290,7 +290,7 @@ defmodule ReactiveProxy.SystemTest.PipelineSecretsRetryTest do
   end
 end
 
-defmodule ReactiveProxy.SystemTest.PipelineSecretsReverseWritersTest do
+defmodule AlterneraProxy.SystemTest.PipelineSecretsReverseWritersTest do
   @moduledoc """
   The reverse door's other wire writers with a secret (spec 047, V-15), in
   both evaluation modes — each with a reverse site of its own whose fixed
@@ -305,18 +305,18 @@ defmodule ReactiveProxy.SystemTest.PipelineSecretsReverseWritersTest do
   went as text, and the recording holds the reference.
   """
 
-  alias ReactiveProxy.SystemTest.PipelineMatrix
+  alias AlterneraProxy.SystemTest.PipelineMatrix
 
   use ExUnit.Case,
     async: false,
     parameterize: PipelineMatrix.rows(doors: [:reverse], protocols: [:http1])
 
-  alias ReactiveProxy.SystemTest.PipelineClient
-  alias ReactiveProxy.SystemTest.PipelineScenarioHelper, as: H
-  alias ReactiveProxy.SystemTest.ReverseSite
-  alias ReactiveProxy.SystemTest.SecretVars
-  alias ReactiveProxy.SystemTest.StreamingRawUpstreamHelper, as: RawUpstream
-  alias ReactiveProxy.SystemTest.SystemTestHelper
+  alias AlterneraProxy.SystemTest.PipelineClient
+  alias AlterneraProxy.SystemTest.PipelineScenarioHelper, as: H
+  alias AlterneraProxy.SystemTest.ReverseSite
+  alias AlterneraProxy.SystemTest.SecretVars
+  alias AlterneraProxy.SystemTest.StreamingRawUpstreamHelper, as: RawUpstream
+  alias AlterneraProxy.SystemTest.SystemTestHelper
 
   @moduletag :system_test
 

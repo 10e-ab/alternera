@@ -1,0 +1,669 @@
+<div>
+  <div class="space-y-6">
+    <%!-- Loading indicator for data stats --%>
+    <%= if @data_stats_loading do %>
+      <div class="bg-white dark:bg-gray-900/60 border border-gray-200 dark:border-gray-700 border-l-4 border-l-blue-500 rounded-lg p-4">
+        <div class="flex items-center">
+          <svg
+            class="animate-spin h-5 w-5 text-blue-500 mr-3"
+            xmlns="http://www.w3.org/2000/svg"
+            fill="none"
+            viewBox="0 0 24 24"
+          >
+            <circle
+              class="opacity-25"
+              cx="12"
+              cy="12"
+              r="10"
+              stroke="currentColor"
+              stroke-width="4"
+            >
+            </circle>
+            <path
+              class="opacity-75"
+              fill="currentColor"
+              d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"
+            >
+            </path>
+          </svg>
+          <span class="text-sm text-gray-700 dark:text-gray-300">
+            Loading storage statistics...
+          </span>
+        </div>
+      </div>
+    <% end %>
+
+    <%!-- Default Partition Warning Banner --%>
+    <%= if @default_partition_rows && Enum.any?(@default_partition_rows, fn {_k, v} -> v > 0 end) do %>
+      <.callout kind={:warning}>
+        <:title>Rows in default partitions</:title>
+        <p class="text-sm">
+          Some rows landed in default (catch-all) partitions instead of their time partitions.
+          This usually means a partition was missing at insert time. These rows are safe but
+          won't be cleaned up by retention policies until moved to the correct partitions.
+        </p>
+        <ul class="mt-2 text-sm list-disc list-inside">
+          <%= for {table_type, count} <- @default_partition_rows, count > 0 do %>
+            <li>
+              <strong>{table_type |> Atom.to_string() |> String.replace("_", " ") |> String.capitalize()}</strong>: {count} {if count ==
+                                                                                                                                  1,
+                                                                                                                                do:
+                                                                                                                                  "row",
+                                                                                                                                else:
+                                                                                                                                  "rows"}
+            </li>
+          <% end %>
+        </ul>
+      </.callout>
+    <% end %>
+
+    <%!-- Manual Cleanup Trigger (super admin, or tenant admin of this tenant) --%>
+    <%= if @can_manage_tenant_data do %>
+      <div class="ap-card">
+        <div class="px-4 py-5 sm:p-6">
+          <h2 class="text-lg font-medium text-gray-900 dark:text-white mb-4">
+            Manual Cleanup
+          </h2>
+          <p class="text-sm text-gray-500 dark:text-gray-300 mb-4">
+            Apply the retention policies now instead of at the next scheduled run: drops the partitions they have expired, with their stored bodies, and removes old notifications and compiled versions. The job runs in the background and reports what it removed when it finishes.
+          </p>
+          <div class="flex gap-3">
+            <button
+              type="button"
+              phx-click="trigger_cleanup_job"
+              phx-target={@myself}
+              data-palette-section="Actions"
+              data-palette-action
+              class="ap-btn ap-btn-primary"
+            >
+              <.icon name="hero-play" class="w-4 h-4 inline mr-1.5" /> Run Cleanup Now
+            </button>
+            <button
+              type="button"
+              phx-click="refresh_data_stats"
+              phx-target={@myself}
+              data-palette-section="Actions"
+              data-palette-action
+              class="ap-btn ap-btn-secondary"
+            >
+              <.icon name="hero-arrow-path" class="w-4 h-4 inline mr-1.5" /> Refresh Stats
+            </button>
+          </div>
+        </div>
+      </div>
+    <% end %>
+
+    <%!-- Retention Policies Section (super admin, or tenant admin of this tenant) --%>
+    <%= if @can_manage_tenant_data do %>
+      <div class="ap-card">
+        <div class="px-4 py-5 sm:p-6">
+          <div class="flex items-center justify-between mb-4">
+            <h2 class="text-lg font-medium text-gray-900 dark:text-white flex items-center gap-2">
+              Retention Policies <.help_link topic={:settings_retention} />
+            </h2>
+            <%= if @editing_section == "retention_policies" do %>
+              <button
+                type="button"
+                phx-click="cancel_edit"
+                phx-target={@myself}
+                class="text-sm text-gray-600 hover:text-gray-800 dark:text-gray-300 dark:hover:text-gray-200"
+              >
+                Cancel
+              </button>
+            <% else %>
+              <button
+                type="button"
+                phx-click="edit_section"
+                phx-value-section="retention_policies"
+                phx-target={@myself}
+                data-palette-section="Actions"
+                data-palette-action
+                class="text-sm text-blue-600 hover:text-blue-800 dark:text-blue-400 dark:hover:text-blue-200"
+              >
+                <.icon name="hero-pencil" class="w-4 h-4 inline mr-1" /> Edit Retention Policies
+              </button>
+            <% end %>
+          </div>
+
+          <p class="text-sm text-gray-500 dark:text-gray-300 mb-4">
+            Configure automatic data retention policies. The cleanup worker checks all tenants every
+            three hours, but each tenant can control how frequently their data is actually cleaned up.
+            Set retention to 0 to keep that data type forever (no automatic cleanup).
+          </p>
+
+          <%!-- Pending partition-interval transition banner --%>
+          <%= if @interval_transition_banner do %>
+            <.callout id="partition-interval-transition-banner" kind={:info} class="mb-4">
+              <:title>Partition interval change not yet in effect</:title>
+              <p>
+                This tenant is configured for {@interval_transition_banner.configured_label} partitions,
+                but {@interval_transition_banner.old_label} partitions were already created ahead of
+                time and cover dates through {@interval_transition_banner.covers_through}. Partitions
+                are non-overlapping time ranges, so existing ones can't be re-split — {@interval_transition_banner.configured_label} partitions will begin automatically
+                on {@interval_transition_banner.begins_on}. Until then, new data continues to be
+                stored in the existing {@interval_transition_banner.old_label} partitions.
+              </p>
+            </.callout>
+          <% end %>
+
+          <%= if @editing_section == "retention_policies" do %>
+            <.reactive_inline_form
+              id="edit-retention-policies-form"
+              for={%{}}
+              phx-submit="save_retention_policies"
+              phx-change="update_retention_form"
+              phx-target={@myself}
+              on_cancel="cancel_edit"
+              on_cancel_target={@myself}
+              class="space-y-4"
+            >
+              <.callout :if={@error} id="retention-policies-error" kind={:error} size={:sm}>
+                {@error}
+              </.callout>
+              <%= if @advanced_retention do %>
+                <% editing_interval = @editing_partition_interval || @tenant.partition_interval %>
+                <% unit = retention_unit(editing_interval) %>
+                <% {ret_min, ret_max} = retention_bounds(editing_interval) %>
+                <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                  <.reactive_input
+                    label="Cleanup Interval (hours)"
+                    type="number"
+                    name="cleanup_interval_hours"
+                    min="1"
+                    max="168"
+                    placeholder="1"
+                    help="1-168 hours. Leave empty for default (1 hour)."
+                    value={
+                      Map.get(
+                        @form_data,
+                        "cleanup_interval_hours",
+                        @tenant.cleanup_interval_hours
+                      )
+                    }
+                  />
+
+                  <div>
+                    <label
+                      for="partition_interval"
+                      class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
+                    >
+                      Partition Interval
+                    </label>
+                    <select
+                      id="partition_interval"
+                      name="partition_interval"
+                      class="ap-input w-full"
+                    >
+                      <option value="day" selected={editing_interval == :day}>
+                        Daily (retention in days)
+                      </option>
+                      <option value="week" selected={editing_interval == :week}>
+                        Weekly (retention in weeks)
+                      </option>
+                      <option value="month" selected={editing_interval == :month}>
+                        Monthly (retention in months)
+                      </option>
+                    </select>
+                    <p class="mt-1 text-xs text-gray-500 dark:text-gray-300">
+                      Changing interval affects new partitions going forward. When the interval changes, retention values are automatically converted (approximated). Review them before saving.
+                    </p>
+                  </div>
+
+                  <%= for {key, label} <- retention_table_configs() do %>
+                    <.reactive_input
+                      label={"#{label} (#{unit})"}
+                      type="number"
+                      name={"#{key}_retention"}
+                      min={ret_min}
+                      max={ret_max}
+                      help={"#{ret_min}-#{ret_max} #{unit}. Partitions older than this are dropped."}
+                      value={
+                        Map.get(
+                          @form_data,
+                          "#{key}_retention",
+                          Map.get(@tenant, :"#{key}_retention")
+                        )
+                      }
+                    />
+                  <% end %>
+                </div>
+              <% else %>
+                <% {_ret_min, ret_max} = retention_bounds(:week) %>
+                <div class="grid grid-cols-1 gap-4">
+                  <.reactive_input
+                    label="Retention (weeks, 0 = keep forever)"
+                    type="number"
+                    name="http_exchanges_retention"
+                    min="0"
+                    max={ret_max}
+                    help={"0-#{ret_max} weeks, applied to all data. 0 keeps data forever. Per-table retention, other intervals, and cleanup tuning are available on Pro."}
+                    value={
+                      Map.get(
+                        @form_data,
+                        "http_exchanges_retention",
+                        @tenant.http_exchanges_retention
+                      )
+                    }
+                  />
+                </div>
+              <% end %>
+
+              <%!-- Not gated by :advanced_retention — a storage cap, like the body limits. --%>
+              <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                <.reactive_input
+                  label="Compiled versions to keep"
+                  type="number"
+                  name="compiled_versions_to_keep"
+                  min="0"
+                  help="Compiled pipeline/mock/spy versions kept per kind; older ones are pruned by data cleanup. The active and any proxy-user-pinned versions are always kept. 0 keeps every version. This is also how many versions the version dropdowns offer — on the Pipelines and Tests pages and on each proxy user — so nothing kept is hidden; with 0 they list every version, which on a busy tenant can be thousands of options per dropdown."
+                  value={
+                    Map.get(
+                      @form_data,
+                      "compiled_versions_to_keep",
+                      @tenant.compiled_versions_to_keep
+                    )
+                  }
+                />
+              </div>
+
+              <div class="flex items-center gap-3 pt-4">
+                <button
+                  type="submit"
+                  class="ap-btn ap-btn-primary"
+                >
+                  <.icon name="hero-check" class="w-4 h-4 inline mr-1.5" />
+                  Save Retention Policies
+                </button>
+                <button
+                  type="button"
+                  phx-click="cancel_edit"
+                  phx-target={@myself}
+                  class="ap-btn ap-btn-secondary"
+                >
+                  Cancel
+                </button>
+              </div>
+            </.reactive_inline_form>
+          <% else %>
+            <%= if @advanced_retention do %>
+              <.reactive_detail_list
+                cols={2}
+                size="xs"
+                class="p-4 bg-gray-50 dark:bg-gray-700 border border-gray-200 dark:border-gray-700 rounded-md"
+              >
+                <:item label="Cleanup Interval" class="text-sm">
+                  <%= if @tenant.cleanup_interval_hours do %>
+                    Every {@tenant.cleanup_interval_hours} hour(s)
+                  <% else %>
+                    Every hour (default)
+                  <% end %>
+                </:item>
+                <:item label="Partition Interval" class="text-sm">
+                  <span class={[
+                    "inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium",
+                    (effective_interval(@tenant) == :day &&
+                       "ap-pill-blue") ||
+                      (effective_interval(@tenant) == :month &&
+                         "ap-pill-purple") ||
+                      "ap-pill-gray"
+                  ]}>
+                    {format_partition_interval(effective_interval(@tenant))}
+                  </span>
+                  <span class="ml-1 text-xs text-gray-600 dark:text-gray-300">
+                    (affects new partitions only)
+                  </span>
+                </:item>
+                <:item
+                  :for={{key, label} <- retention_table_configs()}
+                  label={label}
+                  class="text-sm"
+                >
+                  <%= if Map.get(@tenant, :"#{key}_retention") do %>
+                    {Map.get(@tenant, :"#{key}_retention")}
+                    {retention_unit(effective_interval(@tenant))}
+                  <% else %>
+                    <span class="text-gray-400">Not set</span>
+                  <% end %>
+                </:item>
+              </.reactive_detail_list>
+            <% else %>
+              <.reactive_detail_list
+                cols={1}
+                size="xs"
+                class="p-4 bg-gray-50 dark:bg-gray-700 border border-gray-200 dark:border-gray-700 rounded-md"
+              >
+                <:item label="Retention" class="text-sm">
+                  <%= if @tenant.http_exchanges_retention in [0, nil] do %>
+                    Keep forever
+                  <% else %>
+                    {@tenant.http_exchanges_retention} week(s), applied to all data
+                  <% end %>
+                </:item>
+              </.reactive_detail_list>
+            <% end %>
+
+            <%!-- Not gated by :advanced_retention — a storage cap, like the body limits. --%>
+            <.reactive_detail_list
+              cols={1}
+              size="xs"
+              class="mt-4 p-4 bg-gray-50 dark:bg-gray-700 border border-gray-200 dark:border-gray-700 rounded-md"
+            >
+              <:item label="Compiled Versions to Keep" class="text-sm">
+                <%= if @tenant.compiled_versions_to_keep == 0 do %>
+                  Keep every version
+                <% else %>
+                  Newest {@tenant.compiled_versions_to_keep} per kind (pipelines, mocks, spies)
+                <% end %>
+              </:item>
+            </.reactive_detail_list>
+          <% end %>
+        </div>
+      </div>
+    <% end %>
+
+    <%!-- Storage Section --%>
+    <div class="ap-card">
+      <div class="px-4 py-5 sm:p-6">
+        <h2 class="text-lg font-medium text-gray-900 dark:text-white mb-4 flex items-center gap-2">
+          Stored Body Files <.help_link topic={:storage} />
+        </h2>
+
+        <%!-- Storage Statistics --%>
+        <div class="mb-6">
+          <h3 class="text-sm font-medium text-gray-700 dark:text-gray-300 mb-3">
+            Storage Usage
+          </h3>
+          <.reactive_detail_list
+            cols={3}
+            size="xs"
+            class="p-4 bg-gray-50 dark:bg-gray-700 border border-gray-200 dark:border-gray-700 rounded-md"
+          >
+            <:item label="Total Files" class="text-2xl font-semibold">
+              {Map.get(@storage_stats, :file_count, 0)}
+            </:item>
+            <:item label="Storage Used" class="text-2xl font-semibold">
+              {Map.get(@storage_stats, :total_size_mb, 0)} MB
+            </:item>
+            <:item label="Total Bytes" class="text-2xl font-semibold">
+              {format_number(Map.get(@storage_stats, :total_size_bytes, 0))}
+            </:item>
+          </.reactive_detail_list>
+        </div>
+
+        <%= if @can_manage_tenant_data do %>
+          <p class="text-sm text-gray-500 dark:text-gray-300 mb-4">
+            Delete every body file stored on disk for this tenant, whatever its age.
+            The recorded exchanges stay, but their bodies can no longer be opened. This cannot be undone.
+          </p>
+        <% end %>
+
+        <div class="flex items-center gap-3">
+          <%!-- Destructive and irreversible, so gated like the other data
+                operations. Refresh below is read-only and stays available. --%>
+          <%= if @can_manage_tenant_data do %>
+            <button
+              type="button"
+              phx-click="show_cleanup_confirmation"
+              phx-target={@myself}
+              data-palette-section="Actions"
+              data-palette-action
+              class="ap-btn ap-btn-danger"
+            >
+              <.icon name="hero-trash" class="w-4 h-4 inline mr-1.5" /> Delete Body Files…
+            </button>
+          <% end %>
+
+          <button
+            type="button"
+            phx-click="refresh_storage_stats"
+            phx-target={@myself}
+            data-palette-section="Actions"
+            data-palette-action
+            class="ap-btn ap-btn-secondary"
+          >
+            <.icon name="hero-arrow-path" class="w-4 h-4 inline mr-1.5" /> Refresh Stats
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <%!-- Database Storage --%>
+    <%= if @data_stats && @data_stats != %{} do %>
+      <div
+        data-palette-section="Database Storage"
+        class="ap-card"
+      >
+        <div class="px-4 py-5 sm:p-6">
+          <div class="flex items-center justify-between mb-4">
+            <div class="flex items-center gap-3">
+              <h2 class="text-lg font-medium text-gray-900 dark:text-white">
+                Database Storage
+              </h2>
+              <span class={[
+                "inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium",
+                (effective_interval(@tenant) == :day &&
+                   "ap-pill-blue") ||
+                  (effective_interval(@tenant) == :month &&
+                     "ap-pill-purple") ||
+                  "ap-pill-gray"
+              ]}>
+                {format_partition_interval(effective_interval(@tenant))} partitions
+              </span>
+            </div>
+            <span class="text-xs text-gray-600 dark:text-gray-300">
+              Estimated counts from PostgreSQL catalog
+            </span>
+          </div>
+
+          <% db_total_rows =
+            @data_stats
+            |> Enum.reduce(0, fn {_key, stats}, acc ->
+              acc + (Map.get(stats, :total, 0) || 0)
+            end) %>
+          <% db_total_bytes =
+            @data_stats
+            |> Enum.reduce(0, fn {_key, stats}, acc ->
+              acc + (Map.get(stats, :total_bytes, 0) || 0)
+            end) %>
+
+          <.reactive_detail_list
+            cols={3}
+            size="xs"
+            class="p-4 bg-gray-50 dark:bg-gray-700 border border-gray-200 dark:border-gray-700 rounded-md mb-4"
+          >
+            <:item label="Total Rows (est.)" class="text-2xl font-semibold">
+              ~{format_number(db_total_rows)}
+            </:item>
+            <:item label="Database Size" class="text-2xl font-semibold">
+              {FormatHelpers.format_bytes(db_total_bytes, "—")}
+            </:item>
+            <:item label="Tables with Data" class="text-2xl font-semibold">
+              {Enum.count(@data_stats, fn {_key, stats} -> Map.get(stats, :total, 0) > 0 end)}
+            </:item>
+          </.reactive_detail_list>
+
+          <% table_config = [
+            {:http_exchanges, "HTTP Exchanges"},
+            {:websocket_sessions, "WebSocket Sessions"},
+            {:websocket_messages, "WebSocket Messages"},
+            {:pipeline_executions, "Pipeline Executions"},
+            {:passthrough_stats, "Passthrough Stats"},
+            {:certificate_errors, "Certificate Errors"},
+            {:performance_metrics, "Performance Metrics"},
+            {:test_executions, "Test Executions"},
+            {:inbound_connections, "Inbound Connections"},
+            {:outbound_connections, "Outbound Connections"}
+          ] %>
+
+          <div class="overflow-x-auto">
+            <table class="min-w-full text-sm">
+              <thead>
+                <tr class="border-b border-gray-200 dark:border-gray-600">
+                  <th class="text-left py-2 px-2 sm:px-3 text-xs font-medium text-gray-500 dark:text-gray-300">
+                    Table
+                  </th>
+                  <th class="text-right py-2 px-2 sm:px-3 text-xs font-medium text-gray-500 dark:text-gray-300">
+                    Rows (est.)
+                  </th>
+                  <th class="text-right py-2 px-2 sm:px-3 text-xs font-medium text-gray-500 dark:text-gray-300">
+                    Disk Size
+                  </th>
+                  <th class="hidden sm:table-cell text-right py-2 px-3 text-xs font-medium text-gray-500 dark:text-gray-300">
+                    Retention
+                  </th>
+                  <th class="w-8 py-2 px-2 sm:px-3"><span class="sr-only">Actions</span></th>
+                </tr>
+              </thead>
+              <tbody class="divide-y divide-gray-100 dark:divide-gray-700">
+                <%= for {key, label} <- table_config do %>
+                  <% stats = Map.get(@data_stats, key, %{total: 0, total_bytes: 0}) %>
+                  <% partitions = Map.get(stats, :partitions, []) %>
+                  <% has_partitions = length(partitions) > 0 %>
+                  <% expanded = MapSet.member?(@expanded_tables, key) %>
+                  <tr
+                    class={[
+                      has_partitions &&
+                        "cursor-pointer hover:bg-gray-50 dark:hover:bg-gray-700/50"
+                    ]}
+                    phx-click={has_partitions && "toggle_partitions"}
+                    phx-value-table={has_partitions && key}
+                    phx-target={has_partitions && @myself}
+                  >
+                    <td class="py-2 px-2 sm:px-3 text-gray-900 dark:text-white">
+                      <div class="flex items-center gap-1.5">
+                        <%= if has_partitions do %>
+                          <span class="text-gray-400">
+                            <.disclosure_chevron open={expanded} size={:sm} />
+                          </span>
+                        <% else %>
+                          <span class="w-3.5"></span>
+                        <% end %>
+                        {label}
+                      </div>
+                    </td>
+                    <td class="py-2 px-2 sm:px-3 text-right text-gray-700 dark:text-gray-300 tabular-nums whitespace-nowrap">
+                      ~{format_number(stats.total)}
+                    </td>
+                    <td class="py-2 px-2 sm:px-3 text-right text-gray-700 dark:text-gray-300 tabular-nums whitespace-nowrap">
+                      {FormatHelpers.format_bytes(Map.get(stats, :total_bytes, 0), "—")}
+                    </td>
+                    <td class="hidden sm:table-cell py-2 px-3 text-right text-gray-700 dark:text-gray-300">
+                      <%= if stats[:retention] && stats.retention > 0 do %>
+                        {stats.retention} {retention_unit(effective_interval(@tenant))}
+                      <% else %>
+                        <span class="text-gray-400">—</span>
+                      <% end %>
+                    </td>
+                    <td class="py-2 px-2 sm:px-3"></td>
+                  </tr>
+                  <%!-- Expanded partition rows --%>
+                  <%= if expanded do %>
+                    <%= for part <- partitions do %>
+                      <tr class="bg-gray-50 dark:bg-gray-700/50">
+                        <td class="py-1.5 px-2 sm:px-3 pl-6 sm:pl-10 text-gray-500 dark:text-gray-300 text-xs font-mono">
+                          {format_partition_label(part.name)}
+                        </td>
+                        <td class="py-1.5 px-2 sm:px-3 text-right text-gray-500 dark:text-gray-300 tabular-nums text-xs whitespace-nowrap">
+                          ~{format_number(part.rows)}
+                        </td>
+                        <td class="py-1.5 px-2 sm:px-3 text-right text-gray-500 dark:text-gray-300 tabular-nums text-xs whitespace-nowrap">
+                          {FormatHelpers.format_bytes(part.bytes, "—")}
+                        </td>
+                        <td class="hidden sm:table-cell py-1.5 px-3"></td>
+                        <td class="hidden sm:table-cell py-1.5 px-3"></td>
+                        <td class="py-1.5 px-1 sm:px-3 text-right">
+                          <%= if @can_manage_tenant_data do %>
+                            <%= cond do %>
+                              <% partition_droppable?(part.name, @current_week) -> %>
+                                <button
+                                  type="button"
+                                  phx-click="drop_partition"
+                                  phx-value-partition={part.name}
+                                  phx-target={@myself}
+                                  data-confirm={"Drop partition #{part.name}? This permanently deletes all data in this partition."}
+                                  class="inline-flex items-center justify-center p-1.5 sm:p-0 text-xs text-red-500 hover:text-red-700 dark:text-red-400 dark:hover:text-red-300"
+                                  title={"Drop partition #{part.name}"}
+                                >
+                                  <.icon name="hero-trash" class="w-4 h-4 sm:w-3 sm:h-3" />
+                                </button>
+                              <% partition_truncatable?(part.name, @current_week) -> %>
+                                <button
+                                  type="button"
+                                  phx-click="truncate_partition"
+                                  phx-value-partition={part.name}
+                                  phx-target={@myself}
+                                  data-confirm={"Truncate partition #{part.name}? This deletes all rows but keeps the partition."}
+                                  class="inline-flex items-center justify-center p-1.5 sm:p-0 text-xs text-amber-500 hover:text-amber-700 dark:text-amber-400 dark:hover:text-amber-300"
+                                  title={"Truncate partition #{part.name} (keeps partition structure)"}
+                                >
+                                  <.icon
+                                    name="hero-archive-box-x-mark"
+                                    class="w-4 h-4 sm:w-3 sm:h-3"
+                                  />
+                                </button>
+                              <% true -> %>
+                            <% end %>
+                          <% end %>
+                        </td>
+                      </tr>
+                    <% end %>
+                  <% end %>
+                <% end %>
+              </tbody>
+              <tfoot>
+                <tr class="border-t border-gray-300 dark:border-gray-500 font-semibold">
+                  <td class="py-2 px-2 sm:px-3 text-gray-900 dark:text-white">Total</td>
+                  <td class="py-2 px-2 sm:px-3 text-right text-gray-900 dark:text-white tabular-nums whitespace-nowrap">
+                    ~{format_number(db_total_rows)}
+                  </td>
+                  <td class="py-2 px-2 sm:px-3 text-right text-gray-900 dark:text-white tabular-nums whitespace-nowrap">
+                    {FormatHelpers.format_bytes(db_total_bytes, "—")}
+                  </td>
+                  <td class="hidden sm:table-cell py-2 px-3"></td>
+                  <td class="hidden sm:table-cell py-2 px-3"></td>
+                  <td class="py-2 px-2 sm:px-3"></td>
+                </tr>
+              </tfoot>
+            </table>
+          </div>
+        </div>
+      </div>
+    <% end %>
+  </div>
+
+  <%!-- Delete Stored Body Files confirmation --%>
+  <.reactive_modal
+    id="storage-cleanup-modal"
+    show={@show_cleanup_confirmation}
+    title="Delete Stored Body Files?"
+    on_cancel="cancel_cleanup"
+    on_cancel_target={@myself}
+    size="sm"
+  >
+    <:body>
+      <p class="text-sm text-gray-600 dark:text-gray-300 mb-6">
+        Permanently deletes every HTTP and WebSocket body file stored on disk for this tenant,
+        whatever its age. The recorded exchanges stay, but their bodies can no longer be opened.
+        Mock bodies are not affected. This cannot be undone.
+      </p>
+    </:body>
+    <:actions>
+      <button
+        type="button"
+        phx-click="confirm_cleanup"
+        phx-target={@myself}
+        class="ap-btn ap-btn-danger"
+      >
+        Delete All Body Files
+      </button>
+      <button
+        type="button"
+        phx-click="cancel_cleanup"
+        phx-target={@myself}
+        class="ap-btn ap-btn-secondary"
+      >
+        Cancel
+      </button>
+    </:actions>
+  </.reactive_modal>
+</div>

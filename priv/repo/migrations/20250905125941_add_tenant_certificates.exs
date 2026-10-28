@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.Repo.Migrations.AddTenantCertificates do
+defmodule AlterneraProxy.Repo.Migrations.AddTenantCertificates do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

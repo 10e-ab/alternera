@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.Repo.Migrations.PipelineContext do
+defmodule AlterneraProxy.Repo.Migrations.PipelineContext do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

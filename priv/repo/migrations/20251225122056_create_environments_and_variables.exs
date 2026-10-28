@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.Repo.Migrations.CreateEnvironmentsAndVariables do
+defmodule AlterneraProxy.Repo.Migrations.CreateEnvironmentsAndVariables do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

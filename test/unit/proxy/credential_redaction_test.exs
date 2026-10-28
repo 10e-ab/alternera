@@ -1,8 +1,8 @@
-defmodule ReactiveProxy.Proxy.CredentialRedactionTest do
+defmodule AlterneraProxy.Proxy.CredentialRedactionTest do
   use ExUnit.Case, async: true
 
-  alias ReactiveProxy.DataRedactor
-  alias ReactiveProxy.Proxy.CredentialRedaction
+  alias AlterneraProxy.DataRedactor
+  alias AlterneraProxy.Proxy.CredentialRedaction
 
   @marker DataRedactor.redacted_value()
   @form "application/x-www-form-urlencoded"

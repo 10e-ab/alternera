@@ -50,7 +50,7 @@ user clicking a link.
 
 === JSON:API
 
-`ReactiveProxyWeb.AshJsonApiRouter` lists the domains; each resource
+`AlterneraProxyWeb.AshJsonApiRouter` lists the domains; each resource
 declares its own routes in a `json_api` block. Two conventions recur and
 both were learned the hard way:
 
@@ -173,9 +173,9 @@ per-tenant filter of its own to avoid cross-tenant reads.
 
 === MCP
 
-`ReactiveProxy.Mcp` is an Ash domain whose actions are exposed as tools
+`AlterneraProxy.Mcp` is an Ash domain whose actions are exposed as tools
 through `ash_ai`; the tool implementations are grouped by area under
-`lib/reactive_proxy/mcp/`:
+`lib/alternera_proxy/mcp/`:
 
 [cols="1,2"]
 |===
@@ -361,7 +361,7 @@ session must stick to one node.
   maintenance scripts: pool statistics, cache invalidation, rate-limit and
   connection-count resets, and `PATCH /api/system/tenants/:id`, which
   writes tenant settings with `authorize?: false`. No policy stands behind
-  these actions, so `ReactiveProxyWeb.OperationalApiAccess`, shared with
+  these actions, so `AlterneraProxyWeb.OperationalApiAccess`, shared with
   `TestController`, is the whole check. The tenant's licence policies do
   not run either, so the `PATCH` gates itself: it passes its parameters
   through `Tenant.strip_unlicensed_settings/1`, which reads the same table
@@ -452,7 +452,7 @@ session must stick to one node.
   must still carry an API key or a bearer token, and a caller with the
   token alone gets 401, not a run. The token then resolves its scenario's
   tenant in one lookup, and the caller must be allowed to act in that
-  tenant — `ReactiveProxyWeb.TenantAccess`, the same rule the JSON:API
+  tenant — `AlterneraProxyWeb.TenantAccess`, the same rule the JSON:API
   router enforces: a tenant-bound key reaches its own tenant only, a
   personal key or session user needs an enabled membership, a super admin
   reaches every tenant under the licensed bypass. A disabled tenant is then

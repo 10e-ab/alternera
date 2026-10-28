@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.Integration.MetricsEndToEndTest do
+defmodule AlterneraProxy.Integration.MetricsEndToEndTest do
   @moduledoc """
   Feature 033 (T026) — the whole chain, once, with real traffic.
 
@@ -15,16 +15,16 @@ defmodule ReactiveProxy.Integration.MetricsEndToEndTest do
 
   Automates quickstart.md §§1–2.
   """
-  use ReactiveProxy.DataCase, async: false
+  use AlterneraProxy.DataCase, async: false
 
-  import ReactiveProxy.TestHelpers
+  import AlterneraProxy.TestHelpers
 
-  alias ReactiveProxy.H2TestClient
-  alias ReactiveProxy.Proxy.Streaming.H1PoolForwarder
-  alias ReactiveProxy.Proxy.Streaming.WebSocketUpgrade
-  alias ReactiveProxy.Telemetry.PerformanceMetrics
-  alias ReactiveProxy.Telemetry.PerformanceMetricSnapshot
-  alias ReactiveProxy.Telemetry.SystemMetricSnapshot
+  alias AlterneraProxy.H2TestClient
+  alias AlterneraProxy.Proxy.Streaming.H1PoolForwarder
+  alias AlterneraProxy.Proxy.Streaming.WebSocketUpgrade
+  alias AlterneraProxy.Telemetry.PerformanceMetrics
+  alias AlterneraProxy.Telemetry.PerformanceMetricSnapshot
+  alias AlterneraProxy.Telemetry.SystemMetricSnapshot
 
   require Ash.Query
 

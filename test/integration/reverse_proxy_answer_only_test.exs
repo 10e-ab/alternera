@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.Integration.ReverseProxyAnswerOnlyTest do
+defmodule AlterneraProxy.Integration.ReverseProxyAnswerOnlyTest do
   @moduledoc """
   A reverse site with no upstream (answer-only) at the plain HTTP/1.1 door
   and for a WebSocket handshake: its pipelines answer, a request no pipeline
@@ -10,20 +10,20 @@ defmodule ReactiveProxy.Integration.ReverseProxyAnswerOnlyTest do
 
   # async: false — shared-mode sandbox so listener/recorder processes can reach
   # Repo + TrafficRepo.
-  use ReactiveProxy.DataCase, async: false
+  use AlterneraProxy.DataCase, async: false
 
   @moduletag :integration
   @moduletag :reverse_proxy
   @moduletag :use_traffic_repo
   @moduletag timeout: 120_000
 
-  import ReactiveProxy.PipelineFactory, only: [insert_pipeline: 1]
-  import ReactiveProxy.ReverseProxyTestHelpers
-  import ReactiveProxy.TestHelpers, only: [assert_eventually: 1]
+  import AlterneraProxy.PipelineFactory, only: [insert_pipeline: 1]
+  import AlterneraProxy.ReverseProxyTestHelpers
+  import AlterneraProxy.TestHelpers, only: [assert_eventually: 1]
 
-  alias ReactiveProxy.Pipelines
-  alias ReactiveProxy.ReverseProxy.SiteCache
-  alias ReactiveProxy.TrafficRepo
+  alias AlterneraProxy.Pipelines
+  alias AlterneraProxy.ReverseProxy.SiteCache
+  alias AlterneraProxy.TrafficRepo
 
   setup do
     listeners = start_reverse_listeners!()

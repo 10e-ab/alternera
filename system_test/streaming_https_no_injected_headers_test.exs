@@ -1,10 +1,10 @@
 Code.require_file("system_test/support/system_test_bootstrap.ex")
 Code.require_file("system_test/support/streaming_raw_upstream_helper.ex")
-ReactiveProxy.SystemTest.Bootstrap.start()
+AlterneraProxy.SystemTest.Bootstrap.start()
 
 ExUnit.start(autorun: false)
 
-defmodule ReactiveProxy.SystemTest.StreamingHttpsNoInjectedHeadersTest do
+defmodule AlterneraProxy.SystemTest.StreamingHttpsNoInjectedHeadersTest do
   @moduledoc """
   T049 / FR-005 over HTTPS: the proxy MUST NOT inject `X-Forwarded-For`,
   `Via`, `X-Real-IP`, `X-Forwarded-Proto`, or `Forwarded` on the HTTPS
@@ -18,8 +18,8 @@ defmodule ReactiveProxy.SystemTest.StreamingHttpsNoInjectedHeadersTest do
   @moduletag :system_test
   @moduletag :streaming
 
-  alias ReactiveProxy.SystemTest.StreamingRawUpstreamHelper, as: BF
-  alias ReactiveProxy.SystemTest.SystemTestHelper
+  alias AlterneraProxy.SystemTest.StreamingRawUpstreamHelper, as: BF
+  alias AlterneraProxy.SystemTest.SystemTestHelper
 
   setup_all do
     {proxy_running, _phoenix_running} = SystemTestHelper.verify_services_running()

@@ -1,7 +1,7 @@
 #!/bin/sh
 # Run the NATIVE HAProxy for the HA example (see haproxy-native.cfg for why
 # native). Foreground by default; pass -D to daemonize (then stop with:
-# kill $(cat /tmp/rp-ha-haproxy.pid)).
+# kill $(cat /tmp/ap-ha-haproxy.pid)).
 set -eu
 
 cd -P -- "$(dirname -- "$0")"
@@ -11,4 +11,4 @@ if ! command -v haproxy >/dev/null 2>&1; then
   exit 1
 fi
 
-exec haproxy -f haproxy-native.cfg -p /tmp/rp-ha-haproxy.pid "$@"
+exec haproxy -f haproxy-native.cfg -p /tmp/ap-ha-haproxy.pid "$@"

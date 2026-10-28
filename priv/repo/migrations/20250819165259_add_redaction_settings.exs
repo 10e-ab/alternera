@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.Repo.Migrations.AddRedactionSettings do
+defmodule AlterneraProxy.Repo.Migrations.AddRedactionSettings do
   use Ecto.Migration
 
   def change do

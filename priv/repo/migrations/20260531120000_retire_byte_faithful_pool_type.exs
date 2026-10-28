@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.Repo.Migrations.RetireByteFaithfulPoolType do
+defmodule AlterneraProxy.Repo.Migrations.RetireByteFaithfulPoolType do
   @moduledoc """
   Backfills the retired `byte_faithful` value of `outbound_connections.pool_type`
   to its successor `streaming_h1_pool`.

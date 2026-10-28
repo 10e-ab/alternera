@@ -1,11 +1,11 @@
 # Bootstrap system test environment
 Code.require_file("system_test/support/system_test_bootstrap.ex")
-ReactiveProxy.SystemTest.Bootstrap.start()
+AlterneraProxy.SystemTest.Bootstrap.start()
 Code.require_file("system_test/support/pipeline_matrix.ex")
 
 ExUnit.start(autorun: false)
 
-defmodule ReactiveProxy.SystemTest.PipelineRequestTraceTest do
+defmodule AlterneraProxy.SystemTest.PipelineRequestTraceTest do
   @moduledoc """
   The trace of a pipeline's Request step call through the live proxy, in
   every door × evaluation mode × HTTP/1.1 and HTTP/2 (spec 054).
@@ -21,15 +21,15 @@ defmodule ReactiveProxy.SystemTest.PipelineRequestTraceTest do
   Run with: ./system_test/run_system_test.sh system_test/pipeline_request_trace_test.exs
   """
 
-  alias ReactiveProxy.SystemTest.PipelineMatrix
+  alias AlterneraProxy.SystemTest.PipelineMatrix
 
   use ExUnit.Case,
     async: false,
     parameterize: PipelineMatrix.rows(protocols: [:http1, :http2])
 
-  alias ReactiveProxy.Accounts.ProxyUser
-  alias ReactiveProxy.SystemTest.PipelineScenarioHelper, as: H
-  alias ReactiveProxy.SystemTest.SystemTestHelper
+  alias AlterneraProxy.Accounts.ProxyUser
+  alias AlterneraProxy.SystemTest.PipelineScenarioHelper, as: H
+  alias AlterneraProxy.SystemTest.SystemTestHelper
 
   @moduletag :system_test
 

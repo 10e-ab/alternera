@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.Repo.Migrations.AddEnvironmentToTestExecution do
+defmodule AlterneraProxy.Repo.Migrations.AddEnvironmentToTestExecution do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

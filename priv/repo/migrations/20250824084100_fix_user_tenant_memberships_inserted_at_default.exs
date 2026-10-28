@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.Repo.Migrations.FixUserTenantMembershipsInsertedAtDefault do
+defmodule AlterneraProxy.Repo.Migrations.FixUserTenantMembershipsInsertedAtDefault do
   use Ecto.Migration
 
   def change do

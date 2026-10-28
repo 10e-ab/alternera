@@ -1,23 +1,23 @@
-defmodule ReactiveProxy.Contract.VariablesApi.GetTest do
+defmodule AlterneraProxy.Contract.VariablesApi.GetTest do
   @moduledoc """
   Contract tests for GET /api/tenants/:tenant_id/variables/:id
 
   Verifies the API contract from specs/015-add-environments-and/contracts/variables-api.yaml
   """
-  use ReactiveProxyWeb.ConnCase, async: true
+  use AlterneraProxyWeb.ConnCase, async: true
 
   describe "GET /api/tenants/:tenant_id/variables/:id" do
     setup %{conn: conn} do
-      tenant = ReactiveProxy.TestHelpers.create_tenant()
+      tenant = AlterneraProxy.TestHelpers.create_tenant()
 
       admin_user =
-        ReactiveProxy.TestHelpers.create_user(%{
+        AlterneraProxy.TestHelpers.create_user(%{
           is_super_admin: true,
           current_tenant_id: tenant.id
         })
 
       {:ok, api_key} =
-        ReactiveProxy.Accounts.ApiKey
+        AlterneraProxy.Accounts.ApiKey
         |> Ash.Changeset.for_create(
           :create,
           %{
@@ -40,7 +40,7 @@ defmodule ReactiveProxy.Contract.VariablesApi.GetTest do
 
     test "returns variable by id", %{conn: conn, tenant_id: tenant_id} do
       {:ok, var} =
-        ReactiveProxy.Testing.Variable
+        AlterneraProxy.Testing.Variable
         |> Ash.Changeset.for_create(
           :create,
           %{
@@ -69,7 +69,7 @@ defmodule ReactiveProxy.Contract.VariablesApi.GetTest do
 
     test "masks secret value in response", %{conn: conn, tenant_id: tenant_id} do
       {:ok, var} =
-        ReactiveProxy.Testing.Variable
+        AlterneraProxy.Testing.Variable
         |> Ash.Changeset.for_create(
           :create,
           %{key: "API_KEY", value: "super-secret", is_secret: true, is_global: true},
@@ -99,10 +99,10 @@ defmodule ReactiveProxy.Contract.VariablesApi.GetTest do
     end
 
     test "returns 404 for variable from different tenant", %{conn: conn, tenant_id: tenant_id} do
-      other_tenant = ReactiveProxy.TestHelpers.create_tenant()
+      other_tenant = AlterneraProxy.TestHelpers.create_tenant()
 
       {:ok, other_var} =
-        ReactiveProxy.Testing.Variable
+        AlterneraProxy.Testing.Variable
         |> Ash.Changeset.for_create(
           :create,
           %{key: "OTHER", value: "other", is_global: true},
@@ -123,12 +123,12 @@ defmodule ReactiveProxy.Contract.VariablesApi.GetTest do
       tenant_id: tenant_id
     } do
       {:ok, env} =
-        ReactiveProxy.Testing.Environment
+        AlterneraProxy.Testing.Environment
         |> Ash.Changeset.for_create(:create, %{name: "Production"}, tenant: tenant_id)
         |> Ash.create(tenant: tenant_id, authorize?: false)
 
       {:ok, var} =
-        ReactiveProxy.Testing.Variable
+        AlterneraProxy.Testing.Variable
         |> Ash.Changeset.for_create(
           :create,
           %{key: "PROD_URL", value: "https://prod.com", environment_id: env.id},

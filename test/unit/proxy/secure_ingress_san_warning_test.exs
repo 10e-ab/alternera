@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.Proxy.SecureIngressSanWarningTest do
+defmodule AlterneraProxy.Proxy.SecureIngressSanWarningTest do
   @moduledoc """
   Boot-time SAN-coverage advisory for the IN-APP GENERATED endpoint
   certificate (`SecureIngress.log_boot_status/0`).
@@ -15,13 +15,13 @@ defmodule ReactiveProxy.Proxy.SecureIngressSanWarningTest do
   configured host are global application env.
   """
 
-  use ReactiveProxy.DataCase, async: false
+  use AlterneraProxy.DataCase, async: false
 
   import ExUnit.CaptureLog
-  import ReactiveProxy.SecureIngressTestHelpers, only: [put_secure_ingress_config: 1]
+  import AlterneraProxy.SecureIngressTestHelpers, only: [put_secure_ingress_config: 1]
 
-  alias ReactiveProxy.Proxy.SecureIngress
-  alias ReactiveProxy.SSL.EndpointCertificateProvisioner, as: Provisioner
+  alias AlterneraProxy.Proxy.SecureIngress
+  alias AlterneraProxy.SSL.EndpointCertificateProvisioner, as: Provisioner
 
   setup do
     # The test env runs at `level: :none`, so nothing would reach capture_log.
@@ -53,32 +53,32 @@ defmodule ReactiveProxy.Proxy.SecureIngressSanWarningTest do
   # Replace the endpoint's `:url` wholesale, including with shapes Phoenix
   # would never produce.
   defp put_raw_endpoint_url(url) do
-    original = Application.get_env(:reactive_proxy, ReactiveProxyWeb.Endpoint, [])
+    original = Application.get_env(:alternera_proxy, AlterneraProxyWeb.Endpoint, [])
 
     Application.put_env(
-      :reactive_proxy,
-      ReactiveProxyWeb.Endpoint,
+      :alternera_proxy,
+      AlterneraProxyWeb.Endpoint,
       Keyword.put(original, :url, url)
     )
 
     on_exit(fn ->
-      Application.put_env(:reactive_proxy, ReactiveProxyWeb.Endpoint, original)
+      Application.put_env(:alternera_proxy, AlterneraProxyWeb.Endpoint, original)
     end)
 
     :ok
   end
 
   defp put_web_host(host) do
-    original = Application.get_env(:reactive_proxy, ReactiveProxyWeb.Endpoint, [])
+    original = Application.get_env(:alternera_proxy, AlterneraProxyWeb.Endpoint, [])
 
     Application.put_env(
-      :reactive_proxy,
-      ReactiveProxyWeb.Endpoint,
+      :alternera_proxy,
+      AlterneraProxyWeb.Endpoint,
       Keyword.put(original, :url, Keyword.put(Keyword.get(original, :url, []), :host, host))
     )
 
     on_exit(fn ->
-      Application.put_env(:reactive_proxy, ReactiveProxyWeb.Endpoint, original)
+      Application.put_env(:alternera_proxy, AlterneraProxyWeb.Endpoint, original)
     end)
 
     :ok

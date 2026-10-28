@@ -1,15 +1,15 @@
 # Bootstrap system test environment
 Code.require_file("system_test/support/system_test_bootstrap.ex")
-ReactiveProxy.SystemTest.Bootstrap.start()
+AlterneraProxy.SystemTest.Bootstrap.start()
 
 Code.require_file("system_test/support/protocol_request_helper.ex")
 
 ExUnit.start(autorun: false)
 
-defmodule ReactiveProxy.SystemTest.SpyEntryReportFoldTest do
+defmodule AlterneraProxy.SystemTest.SpyEntryReportFoldTest do
   @moduledoc """
   The entry spy's verdict is folded into the upstream's aggregated
-  `Reactive-Proxy-Test-Report` (`SpyInjection.fold_entry_into_report/2`).
+  `Alternera-Proxy-Test-Report` (`SpyInjection.fold_entry_into_report/2`).
 
   The report is written by the app under test (the instrumenting policy) from its OWN
   outbound calls — before the proxy has evaluated the spy on the entry
@@ -26,8 +26,8 @@ defmodule ReactiveProxy.SystemTest.SpyEntryReportFoldTest do
 
   use ExUnit.Case, async: false
 
-  alias ReactiveProxy.SystemTest.ProtocolRequestHelper
-  alias ReactiveProxy.SystemTest.SystemTestHelper
+  alias AlterneraProxy.SystemTest.ProtocolRequestHelper
+  alias AlterneraProxy.SystemTest.SystemTestHelper
 
   @moduletag :system_test
   @moduletag :streaming
@@ -65,7 +65,7 @@ defmodule ReactiveProxy.SystemTest.SpyEntryReportFoldTest do
 
       {:ok, response, _} = request(:http1, path)
 
-      assert find_header(response.headers, "reactive-proxy-test-result") == "failure"
+      assert find_header(response.headers, "alternera-proxy-test-result") == "failure"
       report = decoded_report(response.headers)
       assert report["calls"] == %{"0" => "spy:failure", "1" => "mock:success"}
 
@@ -81,7 +81,7 @@ defmodule ReactiveProxy.SystemTest.SpyEntryReportFoldTest do
 
       {:ok, response, _} = request(:http1, path)
 
-      assert find_header(response.headers, "reactive-proxy-test-result") == "success"
+      assert find_header(response.headers, "alternera-proxy-test-result") == "success"
       report = decoded_report(response.headers)
       assert report["calls"]["0"] == "spy:success"
       assert %{"count" => 2, "matched" => 2, "success" => 2, "failure" => 0} = report["summary"]
@@ -96,7 +96,7 @@ defmodule ReactiveProxy.SystemTest.SpyEntryReportFoldTest do
       {:ok, response, _} = request(:http1, path)
 
       assert response.body == ~s({"ok":true})
-      assert find_header(response.headers, "reactive-proxy-test-result") == "failure"
+      assert find_header(response.headers, "alternera-proxy-test-result") == "failure"
       report = decoded_report(response.headers)
       assert report["calls"]["0"] == "spy:failure"
       assert %{"count" => 2, "failure" => 1} = report["summary"]
@@ -110,7 +110,7 @@ defmodule ReactiveProxy.SystemTest.SpyEntryReportFoldTest do
 
       {:ok, response, _} = request(:http2, path)
 
-      assert find_header(response.headers, "reactive-proxy-test-result") == "failure"
+      assert find_header(response.headers, "alternera-proxy-test-result") == "failure"
       report = decoded_report(response.headers)
       assert report["calls"]["0"] == "spy:failure"
       assert %{"count" => 2, "failure" => 1} = report["summary"]
@@ -128,8 +128,8 @@ defmodule ReactiveProxy.SystemTest.SpyEntryReportFoldTest do
 
       {:ok, response, _} = request(:http1, path)
 
-      assert find_header(response.headers, "reactive-proxy-test-result") == "failure"
-      assert find_header(response.headers, "reactive-proxy-test-report") == nil
+      assert find_header(response.headers, "alternera-proxy-test-result") == "failure"
+      assert find_header(response.headers, "alternera-proxy-test-report") == nil
     end
   end
 
@@ -160,7 +160,7 @@ defmodule ReactiveProxy.SystemTest.SpyEntryReportFoldTest do
 
       {:ok, response, _} = request(:http1, path)
 
-      assert find_header(response.headers, "reactive-proxy-test-result") == "failure"
+      assert find_header(response.headers, "alternera-proxy-test-result") == "failure"
       report = decoded_report(response.headers)
       assert report["calls"]["0"] == "spy:failure"
       assert %{"count" => 2, "failure" => 1} = report["summary"]
@@ -175,7 +175,7 @@ defmodule ReactiveProxy.SystemTest.SpyEntryReportFoldTest do
       {:ok, response, _} = request(:http1, path)
 
       assert response.body == ~s({"ok":true})
-      assert find_header(response.headers, "reactive-proxy-test-result") == "failure"
+      assert find_header(response.headers, "alternera-proxy-test-result") == "failure"
       report = decoded_report(response.headers)
       assert report["calls"]["0"] == "spy:failure"
       assert %{"count" => 2, "failure" => 1} = report["summary"]
@@ -201,7 +201,7 @@ defmodule ReactiveProxy.SystemTest.SpyEntryReportFoldTest do
       via: :get,
       to: fn conn ->
         conn
-        |> Plug.Conn.put_resp_header("reactive-proxy-test-report", @report)
+        |> Plug.Conn.put_resp_header("alternera-proxy-test-report", @report)
         |> Plug.Conn.put_resp_content_type("application/json")
         |> Plug.Conn.send_resp(200, ~s({"ok":true}))
       end
@@ -230,7 +230,7 @@ defmodule ReactiveProxy.SystemTest.SpyEntryReportFoldTest do
 
   defp create_spy(tenant_id, path, assertion) do
     {:ok, spy} =
-      ReactiveProxy.Testing.Test
+      AlterneraProxy.Testing.Test
       |> Ash.Changeset.for_create(:create, %{
         name: "report-fold#{path}",
         tenant_id: tenant_id,
@@ -257,14 +257,14 @@ defmodule ReactiveProxy.SystemTest.SpyEntryReportFoldTest do
 
   defp cleanup_spy(spy) do
     Ash.destroy!(spy, authorize?: false, tenant: spy.tenant_id)
-    ReactiveProxy.Settings.refresh()
+    AlterneraProxy.Settings.refresh()
   end
 
   defp decoded_report(headers) do
-    raw = find_header(headers, "reactive-proxy-test-report")
+    raw = find_header(headers, "alternera-proxy-test-report")
 
     assert is_binary(raw),
-           "expected a reactive-proxy-test-report header, got: #{inspect(headers)}"
+           "expected a alternera-proxy-test-report header, got: #{inspect(headers)}"
 
     Jason.decode!(raw)
   end

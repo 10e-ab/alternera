@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.Repo.Migrations.AddRulesAppliedToHttpExchanges do
+defmodule AlterneraProxy.Repo.Migrations.AddRulesAppliedToHttpExchanges do
   use Ecto.Migration
 
   def change do

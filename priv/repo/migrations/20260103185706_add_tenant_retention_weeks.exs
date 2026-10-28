@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.Repo.Migrations.AddTenantRetentionWeeks do
+defmodule AlterneraProxy.Repo.Migrations.AddTenantRetentionWeeks do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.Integration.PassthroughStatsAggregationTest do
+defmodule AlterneraProxy.Integration.PassthroughStatsAggregationTest do
   @moduledoc """
   `passthrough_stats` is a partitioned table, so the rollup's reads need a
   bound `RequireTimeRange` accepts. `period_start` is not one (the table is
@@ -10,13 +10,13 @@ defmodule ReactiveProxy.Integration.PassthroughStatsAggregationTest do
   # parent table and the sandbox transaction holds it for the rest of the test,
   # blocking every other async test's queries against that table. Not async —
   # see `Partition.Manager.create_tenant_partition/2`.
-  use ReactiveProxy.DataCase, async: false
+  use AlterneraProxy.DataCase, async: false
 
-  import ReactiveProxy.TestHelpers
+  import AlterneraProxy.TestHelpers
 
-  alias ReactiveProxy.Partition.Manager
-  alias ReactiveProxy.Proxy.PassthroughStats
-  alias ReactiveProxy.Proxy.PassthroughStatsAggregator
+  alias AlterneraProxy.Partition.Manager
+  alias AlterneraProxy.Proxy.PassthroughStats
+  alias AlterneraProxy.Proxy.PassthroughStatsAggregator
 
   setup do
     tenant = create_tenant(%{name: "Passthrough Stats Rollup Test"})
@@ -78,7 +78,7 @@ defmodule ReactiveProxy.Integration.PassthroughStatsAggregationTest do
         total_response_time_us: 7000
       },
       tenant: tenant.id,
-      actor: ReactiveProxy.SystemActor.new()
+      actor: AlterneraProxy.SystemActor.new()
     )
   end
 
@@ -88,6 +88,6 @@ defmodule ReactiveProxy.Integration.PassthroughStatsAggregationTest do
     PassthroughStats
     |> Ash.Query.filter(aggregation_level == ^level)
     |> Ash.Query.filter(inserted_at >= ^DateTime.add(DateTime.utc_now(), -1, :hour))
-    |> Ash.read!(tenant: tenant.id, actor: ReactiveProxy.SystemActor.new())
+    |> Ash.read!(tenant: tenant.id, actor: AlterneraProxy.SystemActor.new())
   end
 end

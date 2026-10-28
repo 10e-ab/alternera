@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.Repo.Migrations.ExchangeTraceId do
+defmodule AlterneraProxy.Repo.Migrations.ExchangeTraceId do
   @moduledoc """
   `http_exchanges.trace_id` (nullable uuid, no default, no backfill): the
   trace an exchange belongs to when it is not its own id. NULL reads as "the

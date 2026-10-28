@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.Repo.Migrations.AddSweepOpenByInstanceIndexes do
+defmodule AlterneraProxy.Repo.Migrations.AddSweepOpenByInstanceIndexes do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

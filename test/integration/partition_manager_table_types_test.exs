@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.Integration.PartitionManagerTableTypesTest do
+defmodule AlterneraProxy.Integration.PartitionManagerTableTypesTest do
   @moduledoc """
   `Partition.Manager`'s week-partition lifecycle, once per partitioned table
   type: create the tenant partition and a week under it (both idempotent),
@@ -17,11 +17,11 @@ defmodule ReactiveProxy.Integration.PartitionManagerTableTypesTest do
   """
   # async: false — create_tenant_partition/2 takes ACCESS EXCLUSIVE on the
   # shared parent table for the rest of the sandbox transaction.
-  use ReactiveProxy.DataCase, async: false
+  use AlterneraProxy.DataCase, async: false
 
-  import ReactiveProxy.TestHelpers, only: [create_tenant: 0]
+  import AlterneraProxy.TestHelpers, only: [create_tenant: 0]
 
-  alias ReactiveProxy.Partition.{Manager, Naming}
+  alias AlterneraProxy.Partition.{Manager, Naming}
 
   for type <- Naming.table_types() do
     test "#{type}: create, list, extend and drop a tenant's week partitions" do
@@ -57,7 +57,7 @@ defmodule ReactiveProxy.Integration.PartitionManagerTableTypesTest do
   end
 
   defp relation_exists?(name) do
-    %{rows: [[oid]]} = ReactiveProxy.Repo.query!("SELECT to_regclass($1)", [name])
+    %{rows: [[oid]]} = AlterneraProxy.Repo.query!("SELECT to_regclass($1)", [name])
     oid != nil
   end
 end

@@ -1,9 +1,9 @@
-defmodule ReactiveProxy.SSL.Pkcs12Test do
+defmodule AlterneraProxy.SSL.Pkcs12Test do
   use ExUnit.Case, async: true
 
   import ExUnit.CaptureLog
 
-  alias ReactiveProxy.SSL.Pkcs12
+  alias AlterneraProxy.SSL.Pkcs12
 
   @passphrase "correct-horse battery stapleü"
   @wrong_passphrase "not-the-passphrase"
@@ -117,11 +117,11 @@ defmodule ReactiveProxy.SSL.Pkcs12Test do
       assert {:ok, der} =
                Pkcs12.bundle(cert_pem, key_pem,
                  passphrase: @passphrase,
-                 friendly_name: "ReactiveProxy Access"
+                 friendly_name: "AlterneraProxy Access"
                )
 
       assert {output, 0} = read_back(der, @passphrase, ["-nokeys", "-clcerts"])
-      assert output =~ "ReactiveProxy Access"
+      assert output =~ "AlterneraProxy Access"
     end
 
     test "a bundle without a friendly name still opens", %{cert_pem: cert_pem, key_pem: key_pem} do
@@ -166,15 +166,15 @@ defmodule ReactiveProxy.SSL.Pkcs12Test do
   # the no-disk rule applies to Pkcs12.bundle/3, which is what is under test.
   defp read_back(der, passphrase, args) do
     path =
-      Path.join(System.tmp_dir!(), "rp-pkcs12-test-#{System.unique_integer([:positive])}.p12")
+      Path.join(System.tmp_dir!(), "ap-pkcs12-test-#{System.unique_integer([:positive])}.p12")
 
     File.write!(path, der)
     on_exit(fn -> File.rm(path) end)
 
     System.cmd(
       "openssl",
-      ["pkcs12", "-in", path, "-passin", "env:RP_P12_TEST_PASS"] ++ args,
-      env: [{"RP_P12_TEST_PASS", passphrase}],
+      ["pkcs12", "-in", path, "-passin", "env:AP_P12_TEST_PASS"] ++ args,
+      env: [{"AP_P12_TEST_PASS", passphrase}],
       stderr_to_stdout: true
     )
   end

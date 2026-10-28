@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.Repo.Migrations.AddUpstreamHandshakeMetrics do
+defmodule AlterneraProxy.Repo.Migrations.AddUpstreamHandshakeMetrics do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

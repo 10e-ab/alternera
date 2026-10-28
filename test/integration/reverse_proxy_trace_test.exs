@@ -1,25 +1,25 @@
-defmodule ReactiveProxy.Integration.ReverseProxyTraceTest do
+defmodule AlterneraProxy.Integration.ReverseProxyTraceTest do
   @moduledoc """
   The HTTP/1.1 reverse door adopts a valid `traceparent`'s trace-id as the
   exchange's trace (`Proxy.TraceContext`, spec 054 FR-003) and forwards the
   client's head as it came. The forward door's cases are in
-  `test/reactive_proxy/proxy/streaming/h1_pool_forwarder_trace_test.exs`;
+  `test/alternera_proxy/proxy/streaming/h1_pool_forwarder_trace_test.exs`;
   this door routes by a site in `SiteCache`, so it needs a real site and
   listener.
   """
 
   # async: false — shared-mode sandbox so listener/recorder processes can reach
   # Repo + TrafficRepo.
-  use ReactiveProxy.DataCase, async: false
+  use AlterneraProxy.DataCase, async: false
 
   @moduletag :integration
   @moduletag :use_traffic_repo
   @moduletag timeout: 120_000
 
-  import ReactiveProxy.TestHelpers
+  import AlterneraProxy.TestHelpers
 
-  alias ReactiveProxy.ReverseProxyTestHelpers, as: RP
-  alias ReactiveProxy.TrafficRepo
+  alias AlterneraProxy.ReverseProxyTestHelpers, as: RP
+  alias AlterneraProxy.TrafficRepo
 
   @traceparent "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"
   @trace_uuid "4bf92f35-77b3-4da6-a3ce-929d0e0e4736"

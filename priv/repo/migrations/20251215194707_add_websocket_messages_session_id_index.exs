@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.Repo.Migrations.AddWebsocketMessagesSessionIdIndex do
+defmodule AlterneraProxy.Repo.Migrations.AddWebsocketMessagesSessionIdIndex do
   use Ecto.Migration
 
   @disable_ddl_transaction true

@@ -1,10 +1,10 @@
-defmodule ReactiveProxy.RateLimiting.RateLimitManagerContractTest do
-  use ReactiveProxy.DataCase, async: true
+defmodule AlterneraProxy.RateLimiting.RateLimitManagerContractTest do
+  use AlterneraProxy.DataCase, async: true
 
-  alias ReactiveProxy.Accounts.Tenant
-  alias ReactiveProxy.Proxy.Connect
-  alias ReactiveProxy.RateLimiting.RateLimitChecker
-  alias ReactiveProxy.RateLimiting.RateLimitManager
+  alias AlterneraProxy.Accounts.Tenant
+  alias AlterneraProxy.Proxy.Connect
+  alias AlterneraProxy.RateLimiting.RateLimitChecker
+  alias AlterneraProxy.RateLimiting.RateLimitManager
 
   setup do
     # DataCase starts an isolated RateLimitManager for async tests via start_test_instance/1
@@ -22,7 +22,7 @@ defmodule ReactiveProxy.RateLimiting.RateLimitManagerContractTest do
       )
 
     # Update settings cache with new tenant (synchronously)
-    ReactiveProxy.SettingsCache.update_tenant_settings_sync(tenant.id, tenant)
+    AlterneraProxy.SettingsCache.update_tenant_settings_sync(tenant.id, tenant)
 
     %{tenant: tenant, server: server}
   end

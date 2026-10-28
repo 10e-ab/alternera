@@ -202,7 +202,7 @@ const LayoutTable = {
   },
 
   measure() {
-    const headers = Array.from(this.el.querySelectorAll('.rp-table-head > [data-col-id]'));
+    const headers = Array.from(this.el.querySelectorAll('.ap-table-head > [data-col-id]'));
     this.shown = [];
 
     headers.forEach(header => {
@@ -231,7 +231,7 @@ const LayoutTable = {
     // pr-6 for the reset button.
     // Its width counts with its negative margin; the header carries a spacer
     // of the same size, so header and row cells line up.
-    const chevron = this.el.querySelector('.rp-head-chevron-spacer');
+    const chevron = this.el.querySelector('.ap-head-chevron-spacer');
     let chevronWidth = 0;
     if (chevron) {
       const style = getComputedStyle(chevron);
@@ -378,10 +378,10 @@ const LayoutTable = {
 
     if (total > avail + 1 && this.shown.length > 0) {
       const first = esc(this.shown[0].key);
-      css += `${t} .rp-table-inner { min-width: ${total + this.chrome}px; }\n` +
+      css += `${t} .ap-table-inner { min-width: ${total + this.chrome}px; }\n` +
         `${t} [data-col-id="${first}"] { position: sticky; left: 0; z-index: 2; ` +
-        `background-color: var(--rp-sticky-row-bg); }\n` +
-        `${t} .rp-table-head > [data-col-id="${first}"] { background-color: var(--rp-sticky-head-bg); }\n`;
+        `background-color: var(--ap-sticky-row-bg); }\n` +
+        `${t} .ap-table-head > [data-col-id="${first}"] { background-color: var(--ap-sticky-head-bg); }\n`;
     }
 
     return css;

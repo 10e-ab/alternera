@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.Repo.Migrations.AddTestTypeToCompiledModules do
+defmodule AlterneraProxy.Repo.Migrations.AddTestTypeToCompiledModules do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

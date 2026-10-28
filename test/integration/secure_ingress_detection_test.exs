@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.Integration.SecureIngressDetectionTest do
+defmodule AlterneraProxy.Integration.SecureIngressDetectionTest do
   @moduledoc """
   T008 — protocol detection matrix on the shared forward-proxy port, per
   `specs/029-secure-forward-proxy/contracts/listener_behavior.md` §1.
@@ -15,11 +15,11 @@ defmodule ReactiveProxy.Integration.SecureIngressDetectionTest do
   satisfied by a dead listener.
   """
 
-  use ReactiveProxy.DataCase, async: false
+  use AlterneraProxy.DataCase, async: false
 
-  import ReactiveProxy.SecureIngressTestHelpers
+  import AlterneraProxy.SecureIngressTestHelpers
 
-  alias ReactiveProxy.Test.MtlsFixtures
+  alias AlterneraProxy.Test.MtlsFixtures
 
   @moduletag :integration
   @moduletag :secure_ingress

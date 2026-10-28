@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.Repo.Migrations.PipelineOutboundMetrics do
+defmodule AlterneraProxy.Repo.Migrations.PipelineOutboundMetrics do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

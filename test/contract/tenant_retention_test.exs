@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.Contract.TenantRetentionTest do
+defmodule AlterneraProxy.Contract.TenantRetentionTest do
   @moduledoc """
   Contract test for Tenant retention policy attributes.
 
@@ -8,9 +8,9 @@ defmodule ReactiveProxy.Contract.TenantRetentionTest do
   - Validation rules are enforced (min: 1 week for retention fields)
   """
 
-  use ReactiveProxy.DataCase, async: true
+  use AlterneraProxy.DataCase, async: true
 
-  alias ReactiveProxy.Accounts.Tenant
+  alias AlterneraProxy.Accounts.Tenant
 
   describe "Tenant retention attributes" do
     setup do

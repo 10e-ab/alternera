@@ -1,11 +1,11 @@
 # Bootstrap system test environment
 Code.require_file("system_test/support/system_test_bootstrap.ex")
-ReactiveProxy.SystemTest.Bootstrap.start()
+AlterneraProxy.SystemTest.Bootstrap.start()
 Code.require_file("system_test/support/pipeline_matrix.ex")
 
 ExUnit.start(autorun: false)
 
-defmodule ReactiveProxy.SystemTest.PipelineBodySpoolTest do
+defmodule AlterneraProxy.SystemTest.PipelineBodySpoolTest do
   @moduledoc """
   Held bodies on disk (spec 047, T062: B-7, B-11…B-14), in every door ×
   evaluation mode × HTTP/1.1 and h2c (h2c at the forward door only):
@@ -30,16 +30,16 @@ defmodule ReactiveProxy.SystemTest.PipelineBodySpoolTest do
   Run with: ./system_test/run_system_test.sh system_test/pipeline_body_spool_test.exs
   """
 
-  alias ReactiveProxy.SystemTest.PipelineMatrix
+  alias AlterneraProxy.SystemTest.PipelineMatrix
 
   use ExUnit.Case,
     async: false,
     parameterize: PipelineMatrix.rows(protocols: [:http1, :h2c])
 
-  alias ReactiveProxy.SystemTest.BodyGen
-  alias ReactiveProxy.SystemTest.PipelineClient
-  alias ReactiveProxy.SystemTest.PipelineScenarioHelper, as: H
-  alias ReactiveProxy.SystemTest.ProxyProbe
+  alias AlterneraProxy.SystemTest.BodyGen
+  alias AlterneraProxy.SystemTest.PipelineClient
+  alias AlterneraProxy.SystemTest.PipelineScenarioHelper, as: H
+  alias AlterneraProxy.SystemTest.ProxyProbe
 
   require Logger
 

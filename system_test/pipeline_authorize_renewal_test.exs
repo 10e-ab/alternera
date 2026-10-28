@@ -1,11 +1,11 @@
 # Bootstrap system test environment
 Code.require_file("system_test/support/system_test_bootstrap.ex")
-ReactiveProxy.SystemTest.Bootstrap.start()
+AlterneraProxy.SystemTest.Bootstrap.start()
 Code.require_file("system_test/support/pipeline_matrix.ex")
 
 ExUnit.start(autorun: false)
 
-defmodule ReactiveProxy.SystemTest.PipelineAuthorizeRenewalTest do
+defmodule AlterneraProxy.SystemTest.PipelineAuthorizeRenewalTest do
   @moduledoc """
   An Authorize step's token renewed on a 401, through the live proxy, in
   every door × evaluation mode × client protocol the matrix has: HTTP/1.1,
@@ -38,29 +38,29 @@ defmodule ReactiveProxy.SystemTest.PipelineAuthorizeRenewalTest do
 
   Run with: ./system_test/run_system_test.sh system_test/pipeline_authorize_renewal_test.exs
   Requires: the proxy as a named node (`PROXY_NODE`, default
-  reactive_proxy@127.0.0.1): the test clears the live node's auth caches.
+  alternera_proxy@127.0.0.1): the test clears the live node's auth caches.
   """
 
-  alias ReactiveProxy.SystemTest.PipelineMatrix
+  alias AlterneraProxy.SystemTest.PipelineMatrix
 
   use ExUnit.Case,
     async: false,
     parameterize:
       PipelineMatrix.rows(protocols: [:http1, :h2c, :http2, :https1, :bridge_h1_h2, :bridge_h2_h1])
 
-  alias ReactiveProxy.SystemTest.Bootstrap
-  alias ReactiveProxy.SystemTest.PipelineScenarioHelper, as: H
-  alias ReactiveProxy.SystemTest.PipelineUpstream
-  alias ReactiveProxy.SystemTest.TestIdentity
-  alias ReactiveProxy.Testing.AuthHostMatcher
-  alias ReactiveProxy.Testing.AuthProfile
-  alias ReactiveProxy.Testing.AuthTokenCache
+  alias AlterneraProxy.SystemTest.Bootstrap
+  alias AlterneraProxy.SystemTest.PipelineScenarioHelper, as: H
+  alias AlterneraProxy.SystemTest.PipelineUpstream
+  alias AlterneraProxy.SystemTest.TestIdentity
+  alias AlterneraProxy.Testing.AuthHostMatcher
+  alias AlterneraProxy.Testing.AuthProfile
+  alias AlterneraProxy.Testing.AuthTokenCache
 
   @moduletag :system_test
 
   defp proxy_node do
     case System.get_env("PROXY_NODE") do
-      nil -> :"reactive_proxy@127.0.0.1"
+      nil -> :"alternera_proxy@127.0.0.1"
       node -> String.to_atom(node)
     end
   end
@@ -84,7 +84,7 @@ defmodule ReactiveProxy.SystemTest.PipelineAuthorizeRenewalTest do
     # AuthProfile's write hooks encrypt with the local Vault and invalidate
     # the local token cache; this BEAM runs neither, so both start here. The
     # caches under test are the live node's, cleared by RPC.
-    for start <- [&ReactiveProxy.Vault.start_link/1, &AuthTokenCache.start_link/1] do
+    for start <- [&AlterneraProxy.Vault.start_link/1, &AuthTokenCache.start_link/1] do
       case start.([]) do
         {:ok, _pid} -> :ok
         {:error, {:already_started, _pid}} -> :ok

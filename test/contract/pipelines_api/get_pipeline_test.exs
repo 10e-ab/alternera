@@ -1,13 +1,13 @@
-defmodule ReactiveProxy.Contract.PipelinesApi.GetPipelineTest do
+defmodule AlterneraProxy.Contract.PipelinesApi.GetPipelineTest do
   @moduledoc """
   `GET /api/tenants/:tenant_id/pipelines/:id` returns one pipeline as a
   JSON:API `pipeline` resource, with its sections and labels as stored, and
   404s for an unknown id or a pipeline of another tenant.
   """
-  use ReactiveProxyWeb.ConnCase, async: true
-  import ReactiveProxy.PipelineFactory
+  use AlterneraProxyWeb.ConnCase, async: true
+  import AlterneraProxy.PipelineFactory
 
-  alias ReactiveProxy.Pipelines.Pipeline
+  alias AlterneraProxy.Pipelines.Pipeline
 
   @step %{
     "plugin" => "rewrite",
@@ -16,16 +16,16 @@ defmodule ReactiveProxy.Contract.PipelinesApi.GetPipelineTest do
 
   describe "GET /api/tenants/:tenant_id/pipelines/:pipeline_id" do
     setup %{conn: conn} do
-      tenant = ReactiveProxy.TestHelpers.create_tenant()
+      tenant = AlterneraProxy.TestHelpers.create_tenant()
 
       admin_user =
-        ReactiveProxy.TestHelpers.create_user(%{
+        AlterneraProxy.TestHelpers.create_user(%{
           is_super_admin: true,
           current_tenant_id: tenant.id
         })
 
       {:ok, api_key} =
-        ReactiveProxy.Accounts.ApiKey
+        AlterneraProxy.Accounts.ApiKey
         |> Ash.Changeset.for_create(
           :create,
           %{
@@ -145,7 +145,7 @@ defmodule ReactiveProxy.Contract.PipelinesApi.GetPipelineTest do
     end
 
     test "returns 404 for a pipeline of another tenant", %{conn: conn, tenant_id: tenant_id} do
-      other_tenant_id = ReactiveProxy.TestHelpers.create_tenant().id
+      other_tenant_id = AlterneraProxy.TestHelpers.create_tenant().id
       other = insert_pipeline(%{tenant_id: other_tenant_id, name: "Other Tenant Pipeline"})
 
       conn = get(conn, "/api/tenants/#{tenant_id}/pipelines/#{other.id}")

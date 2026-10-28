@@ -1,11 +1,11 @@
 # Bootstrap system test environment
 Code.require_file("system_test/support/system_test_bootstrap.ex")
-ReactiveProxy.SystemTest.Bootstrap.start()
+AlterneraProxy.SystemTest.Bootstrap.start()
 Code.require_file("system_test/support/pipeline_matrix.ex")
 
 ExUnit.start(autorun: false)
 
-defmodule ReactiveProxy.SystemTest.PipelineRequestTest do
+defmodule AlterneraProxy.SystemTest.PipelineRequestTest do
   @moduledoc """
   A pipeline's Request step through the live proxy, in every door ×
   evaluation mode × HTTP/1.1 and HTTP/2 (spec 047, T046; quickstart
@@ -33,15 +33,15 @@ defmodule ReactiveProxy.SystemTest.PipelineRequestTest do
   Run with: ./system_test/run_system_test.sh system_test/pipeline_request_test.exs
   """
 
-  alias ReactiveProxy.SystemTest.PipelineMatrix
+  alias AlterneraProxy.SystemTest.PipelineMatrix
 
   use ExUnit.Case,
     async: false,
     parameterize: PipelineMatrix.rows(protocols: [:http1, :http2])
 
-  alias ReactiveProxy.Accounts.ProxyUser
-  alias ReactiveProxy.SystemTest.PipelineScenarioHelper, as: H
-  alias ReactiveProxy.SystemTest.SystemTestHelper
+  alias AlterneraProxy.Accounts.ProxyUser
+  alias AlterneraProxy.SystemTest.PipelineScenarioHelper, as: H
+  alias AlterneraProxy.SystemTest.SystemTestHelper
 
   @moduletag :system_test
 

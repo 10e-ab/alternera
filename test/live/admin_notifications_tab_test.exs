@@ -1,12 +1,12 @@
-defmodule ReactiveProxyWeb.AdminNotificationsTabTest do
+defmodule AlterneraProxyWeb.AdminNotificationsTabTest do
   @moduledoc """
   Coverage for the Admin Panel's installation notifications tab
   (`Notification` rows with `tenant_id: nil`, e.g. secure-ingress endpoint
   certificate expiry), reached at `/admin?admin_tab=notifications`.
 
-  The authorization boundary is `ReactiveProxyWeb.AdminLive.mount/3`, shared
+  The authorization boundary is `AlterneraProxyWeb.AdminLive.mount/3`, shared
   with every other admin tab, so its refusals are covered once in
-  `ReactiveProxyWeb.AdminLiveTest`. Two things are worth pinning here beyond
+  `AlterneraProxyWeb.AdminLiveTest`. Two things are worth pinning here beyond
   "the tab renders":
 
     * the `admin_tab` round trip: the tab must be reachable by deep link and
@@ -17,20 +17,20 @@ defmodule ReactiveProxyWeb.AdminNotificationsTabTest do
       be reachable by a forged event carrying its id.
   """
 
-  use ReactiveProxyWeb.ConnCase, async: true
+  use AlterneraProxyWeb.ConnCase, async: true
 
   import Phoenix.LiveViewTest
-  import ReactiveProxy.TestHelpers
+  import AlterneraProxy.TestHelpers
 
   require Ash.Query
 
-  alias ReactiveProxy.Accounts.Notification
-  alias ReactiveProxy.Monitoring.SystemNotifications
+  alias AlterneraProxy.Accounts.Notification
+  alias AlterneraProxy.Monitoring.SystemNotifications
 
   @path "/admin?admin_tab=notifications"
   @tab_button "#admin-tabs [data-tab-item][phx-value-tab='notifications']"
 
-  defp system, do: ReactiveProxy.SystemActor.new()
+  defp system, do: AlterneraProxy.SystemActor.new()
 
   defp create_notification(overrides) do
     attrs =

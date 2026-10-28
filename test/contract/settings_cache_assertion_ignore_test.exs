@@ -1,9 +1,9 @@
-defmodule ReactiveProxy.SettingsCacheAssertionIgnoreTest do
-  use ReactiveProxy.DataCase, async: true
+defmodule AlterneraProxy.SettingsCacheAssertionIgnoreTest do
+  use AlterneraProxy.DataCase, async: true
 
-  alias ReactiveProxy.Accounts.Tenant
-  alias ReactiveProxy.SettingsCache
-  alias ReactiveProxy.Testing.TestExecutor
+  alias AlterneraProxy.Accounts.Tenant
+  alias AlterneraProxy.SettingsCache
+  alias AlterneraProxy.Testing.TestExecutor
 
   # The assertion hot path reads the tenant's global ignore paths from this
   # cache rather than loading the tenant per evaluated request. If they stop

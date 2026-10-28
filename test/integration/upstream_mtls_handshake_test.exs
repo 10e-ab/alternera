@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.Integration.UpstreamMtlsHandshakeTest do
+defmodule AlterneraProxy.Integration.UpstreamMtlsHandshakeTest do
   @moduledoc """
   T005 — end-to-end handshake + TLS 1.3 late-rejection behavior through
   the real H1 dial path
@@ -19,16 +19,16 @@ defmodule ReactiveProxy.Integration.UpstreamMtlsHandshakeTest do
 
   Written TDD-first: RED until T007–T013.
   """
-  use ReactiveProxy.DataCase, async: false
+  use AlterneraProxy.DataCase, async: false
 
   @moduletag :integration
 
-  alias ReactiveProxy.Accounts.Tenant
-  alias ReactiveProxy.Proxy.Streaming.{H1Connection, H1ConnectionPool}
-  alias ReactiveProxy.Proxy.Streaming.H2ConnectionHolder
-  alias ReactiveProxy.SSL.UpstreamClientCertificate
-  alias ReactiveProxy.Test.MtlsFixtures
-  alias ReactiveProxy.TestHelpers
+  alias AlterneraProxy.Accounts.Tenant
+  alias AlterneraProxy.Proxy.Streaming.{H1Connection, H1ConnectionPool}
+  alias AlterneraProxy.Proxy.Streaming.H2ConnectionHolder
+  alias AlterneraProxy.SSL.UpstreamClientCertificate
+  alias AlterneraProxy.Test.MtlsFixtures
+  alias AlterneraProxy.TestHelpers
 
   setup do
     fx = MtlsFixtures.fixtures()
@@ -45,7 +45,7 @@ defmodule ReactiveProxy.Integration.UpstreamMtlsHandshakeTest do
         authorize?: false
       )
 
-    ReactiveProxy.SettingsCache.update_tenant_settings_sync(tenant.id, tenant)
+    AlterneraProxy.SettingsCache.update_tenant_settings_sync(tenant.id, tenant)
 
     on_exit(fn ->
       H1ConnectionPool.stop_tenant(tenant.id)

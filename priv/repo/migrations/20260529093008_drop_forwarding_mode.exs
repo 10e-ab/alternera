@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.Repo.Migrations.DropForwardingMode do
+defmodule AlterneraProxy.Repo.Migrations.DropForwardingMode do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

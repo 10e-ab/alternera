@@ -11,7 +11,7 @@
 #   - "System Test 2" tenant (127.0.0.5) - Secondary tenant for multitenancy tests
 
 require Ash.Query
-alias ReactiveProxy.Accounts.{ProxyIpAddress, ProxyUser, Tenant, User, UserTenantMembership}
+alias AlterneraProxy.Accounts.{ProxyIpAddress, ProxyUser, Tenant, User, UserTenantMembership}
 # Fixed UUIDs for reproducibility (system tests reference these IDs)
 system_test_user_id = "d4734fc2-6ea1-43ae-9b3d-14b47e4b9285"
 system_test_tenant_id = "b2512db0-3bef-42ec-a13f-02925c297063"
@@ -106,7 +106,7 @@ defmodule SetupHelper do
     end
   end
 
-  # The system tests drive auto-mock creation with the REACTIVE-PROXY-TEST-*
+  # The system tests drive auto-mock creation with the ALTERNERA-PROXY-TEST-*
   # headers, which a proxy user has to be opted in to. A user left over from an
   # earlier setup run is converged, not skipped.
   defp ensure_test_control_headers(%{test_control_headers: true} = user), do: user
@@ -204,7 +204,7 @@ defmodule SetupHelper do
   end
 
   def get_or_create_role_api_key(tenant_id, user_id, role, key_name, file_path) do
-    alias ReactiveProxy.Accounts.ApiKey
+    alias AlterneraProxy.Accounts.ApiKey
 
     # Check if file already exists and key is still valid
     case File.read(file_path) do
@@ -228,7 +228,7 @@ defmodule SetupHelper do
   end
 
   defp create_role_api_key(tenant_id, user_id, role, key_name, file_path) do
-    alias ReactiveProxy.Accounts.ApiKey
+    alias AlterneraProxy.Accounts.ApiKey
 
     IO.puts("  Creating API key '#{key_name}' with role #{role}")
 
@@ -258,7 +258,7 @@ defmodule SetupHelper do
   end
 
   def create_revoked_api_key(tenant_id, user_id, file_path) do
-    alias ReactiveProxy.Accounts.ApiKey
+    alias AlterneraProxy.Accounts.ApiKey
 
     IO.puts("  Creating revoked (disabled) API key...")
 
@@ -290,7 +290,7 @@ defmodule SetupHelper do
   end
 
   def create_expired_api_key(tenant_id, user_id, file_path) do
-    alias ReactiveProxy.Accounts.ApiKey
+    alias AlterneraProxy.Accounts.ApiKey
     import Ecto.Query
 
     IO.puts("  Creating expired API key...")
@@ -313,8 +313,8 @@ defmodule SetupHelper do
 
     past_expires_at = DateTime.add(DateTime.utc_now(), -1, :day)
 
-    ReactiveProxy.Repo.update_all(
-      from(k in ReactiveProxy.Accounts.ApiKey, where: k.id == ^api_key.id),
+    AlterneraProxy.Repo.update_all(
+      from(k in AlterneraProxy.Accounts.ApiKey, where: k.id == ^api_key.id),
       set: [expires_at: past_expires_at]
     )
 

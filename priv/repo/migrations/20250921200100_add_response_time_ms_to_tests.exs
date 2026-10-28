@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.Repo.Migrations.AddResponseTimeMsToTests do
+defmodule AlterneraProxy.Repo.Migrations.AddResponseTimeMsToTests do
   use Ecto.Migration
 
   def change do

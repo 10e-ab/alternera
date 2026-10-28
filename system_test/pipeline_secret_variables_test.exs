@@ -1,12 +1,12 @@
 # Bootstrap system test environment
 Code.require_file("system_test/support/system_test_bootstrap.ex")
 Code.require_file("system_test/support/streaming_raw_upstream_helper.ex")
-ReactiveProxy.SystemTest.Bootstrap.start()
+AlterneraProxy.SystemTest.Bootstrap.start()
 Code.require_file("system_test/support/pipeline_matrix.ex")
 
 ExUnit.start(autorun: false)
 
-defmodule ReactiveProxy.SystemTest.PipelineSecretVariablesTest do
+defmodule AlterneraProxy.SystemTest.PipelineSecretVariablesTest do
   @moduledoc """
   Tenant variables in pipeline steps through the live proxy, in every door
   (forward, reverse) × evaluation mode × HTTP/1.1 and HTTP/2 (spec 047,
@@ -36,15 +36,15 @@ defmodule ReactiveProxy.SystemTest.PipelineSecretVariablesTest do
   Run with: ./system_test/run_system_test.sh system_test/pipeline_secret_variables_test.exs
   """
 
-  alias ReactiveProxy.SystemTest.PipelineMatrix
+  alias AlterneraProxy.SystemTest.PipelineMatrix
 
   use ExUnit.Case,
     async: false,
     parameterize: PipelineMatrix.rows(protocols: [:http1, :http2])
 
-  alias ReactiveProxy.SystemTest.PipelineScenarioHelper, as: H
-  alias ReactiveProxy.SystemTest.PipelineUpstream
-  alias ReactiveProxy.SystemTest.SecretVars
+  alias AlterneraProxy.SystemTest.PipelineScenarioHelper, as: H
+  alias AlterneraProxy.SystemTest.PipelineUpstream
+  alias AlterneraProxy.SystemTest.SecretVars
 
   @moduletag :system_test
 
@@ -142,7 +142,7 @@ defmodule ReactiveProxy.SystemTest.PipelineSecretVariablesTest do
   end
 end
 
-defmodule ReactiveProxy.SystemTest.PipelineSecretVariablesBridgeTest do
+defmodule AlterneraProxy.SystemTest.PipelineSecretVariablesBridgeTest do
   @moduledoc """
   The forward door's protocol bridges and WebSocket upgrade with a secret
   (spec 047, T030), in both evaluation modes:
@@ -160,16 +160,16 @@ defmodule ReactiveProxy.SystemTest.PipelineSecretVariablesBridgeTest do
   The cases change the tenant's protocol settings and put them back.
   """
 
-  alias ReactiveProxy.SystemTest.PipelineMatrix
+  alias AlterneraProxy.SystemTest.PipelineMatrix
 
   use ExUnit.Case,
     async: false,
     parameterize: PipelineMatrix.rows(doors: [:forward], protocols: [:http1])
 
-  alias ReactiveProxy.SystemTest.PipelineScenarioHelper, as: H
-  alias ReactiveProxy.SystemTest.SecretVars
-  alias ReactiveProxy.SystemTest.StreamingRawUpstreamHelper, as: RawUpstream
-  alias ReactiveProxy.SystemTest.SystemTestHelper
+  alias AlterneraProxy.SystemTest.PipelineScenarioHelper, as: H
+  alias AlterneraProxy.SystemTest.SecretVars
+  alias AlterneraProxy.SystemTest.StreamingRawUpstreamHelper, as: RawUpstream
+  alias AlterneraProxy.SystemTest.SystemTestHelper
 
   @moduletag :system_test
 

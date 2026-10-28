@@ -1,0 +1,500 @@
+defmodule AlterneraProxy.Assistant.Turn.Api do
+  @moduledoc """
+  One turn on a model API backend (`Agent.AnthropicApi`, `Agent.OpenaiApi`):
+  the proxy runs the agent's tool loop itself. It tells its owner (the
+  conversation's server) what happened with the same messages
+  `AlterneraProxy.Assistant.Turn` sends for a CLI agent, so the server, the
+  transcript and the sidebar do not know which kind ran:
+  `{:turn_event, turn, event}` with `{:init, %{session_id}}`,
+  `{:text, chunk}` (batched every `:batch_ms`, 150 ms), `{:assistant,
+  %{text, tool_uses}}` and `{:tool_results, results}`, then one
+  `{:turn_done, turn, info}` or `{:turn_error, turn, reason}`. `stop/1` is
+  `Turn.stop/1`: the same cast.
+
+  ## The loop
+
+  A worker process does the work, so the turn stays free to batch text,
+  answer a stop and enforce the ceiling (30 min):
+
+  1. It opens an MCP session on the proxy's own endpoint with the
+     conversation key (`Assistant.McpClient`) and lists the tools the key
+     may use: the same `Assistant.ToolScope` narrowing, policies and
+     masking a CLI agent gets. `assistant_permission` is not offered; the
+     turn asks for cards itself. A tool whose arguments all sit in one
+     `input` object (how AshAi shapes every action tool) is offered with
+     that object's schema as its own (`flatten_tools/1`), and a call's
+     arguments are put back under `input` before anything else reads them
+     (`wrap_input/2`), so cards, the sidebar and the MCP call see the
+     shape they always do. A model then reads one level less, and a
+     server that writes nested schema keys in no fixed order (Ollama)
+     gets the same prompt prefix at every step and can reuse its cache.
+  2. It loads the conversation's history for this agent session
+     (`Paths.history_path/2`), appends the user's message and asks the
+     model (`Agent.Api.answer/3`). The server sends where the user is at
+     the start of that message, not in `:system_prompt`
+     (`PageContext.api_message/3`), so the system prompt and the tools,
+     which open every request, stay the same from turn to turn.
+  3. For each tool call: a tool in `ToolScope.pre_approved/0` runs at once;
+     any other waits for the user's card in the sidebar
+     (`Assistant.Permissions.ask/2`), exactly as a CLI agent's
+     `assistant_permission` call does, so no agent mode can skip a card.
+     A call whose input did not parse is answered with an error, not run.
+  4. The results go back to the model, until it answers without a call, or
+     `@max_steps` (100) answers, or it stops for length or declines.
+
+  The history file is rewritten after every step and only ever appended
+  to; a write that fails ends the turn with `{:history_not_written,
+  reason}`, logged. A call the turn was stopped before answering is answered "stopped"
+  when the history is next loaded, so the provider never sees a call
+  without its result. A resumed session whose file is gone is
+  `:unknown_session`, as for a CLI agent: the server clears it and the next
+  turn starts a fresh one.
+  """
+
+  use GenServer, restart: :temporary
+
+  require Logger
+
+  alias AlterneraProxy.Assistant.ContextWindow
+  alias AlterneraProxy.Assistant.McpClient
+  alias AlterneraProxy.Assistant.Permissions
+  alias AlterneraProxy.Assistant.ToolScope
+
+  @batch_ms 150
+  @ceiling_ms 30 * 60_000
+  @max_steps 100
+  # A tool result goes into the history and every later request; past this
+  # it is cut, with a note saying so, so one large body cannot fill the
+  # model's context. `config :alternera_proxy, :assistant_max_result_bytes`
+  # replaces it (tests).
+  @max_result_bytes 100_000
+  @prefix "mcp__alternera_proxy__"
+
+  @doc """
+  Starts a turn for `owner`. `spec` has `:adapter` (an `Agent.Api`
+  module), `:config`, `:mcp_url`, `:key`, `:conversation_id`, `:user_id`,
+  `:session_id`, `:resume?`, `:history_path`, `:system_prompt` and
+  `:message`. Options: `:batch_ms`, `:ceiling_ms`, `:label`.
+  """
+  @spec start(pid(), map(), keyword()) :: GenServer.on_start()
+  def start(owner, spec, opts \\ []), do: GenServer.start(__MODULE__, {owner, spec, opts})
+
+  @impl true
+  def init({owner, spec, opts}) do
+    Process.flag(:trap_exit, true)
+    turn = self()
+    callers = [turn | Process.get(:"$callers", [])]
+
+    state = %{
+      owner: owner,
+      owner_ref: Process.monitor(owner),
+      label: Keyword.get(opts, :label, "turn"),
+      batch_ms: Keyword.get(opts, :batch_ms, @batch_ms),
+      text: [],
+      batch_timer: nil,
+      worker:
+        spawn_link(fn ->
+          Process.put(:"$callers", callers)
+          run(turn, spec)
+        end),
+      started_at: System.monotonic_time(:millisecond),
+      session_id: spec.session_id
+    }
+
+    Process.send_after(self(), :ceiling, Keyword.get(opts, :ceiling_ms, @ceiling_ms))
+    {:ok, state}
+  end
+
+  @impl true
+  def handle_cast(:stop, state) do
+    Logger.info("[Assistant] #{state.label}: stopped by the user")
+    state = kill_worker(state)
+
+    finish(
+      state,
+      {:turn_done, %{exit_status: 0, result: result(state, "stopped", true, []), stopped?: true}}
+    )
+  end
+
+  @impl true
+  def handle_info({:worker, {:text, chunk}}, state) do
+    state = %{state | text: [state.text | chunk]}
+
+    if state.batch_timer,
+      do: {:noreply, state},
+      else: {:noreply, %{state | batch_timer: Process.send_after(self(), :flush, state.batch_ms)}}
+  end
+
+  def handle_info({:worker, event}, state) do
+    state = flush_text(state)
+    send(state.owner, {:turn_event, self(), event})
+    {:noreply, state}
+  end
+
+  def handle_info({:worker_done, outcome}, state) do
+    state = flush_text(state)
+
+    message =
+      case outcome do
+        {:ok, subtype, errors, steps} ->
+          {:turn_done,
+           %{
+             exit_status: 0,
+             result: %{result(state, subtype, subtype != "success", errors) | num_turns: steps},
+             stopped?: false
+           }}
+
+        {:error, reason} ->
+          {:turn_error, reason}
+      end
+
+    finish(state, message)
+  end
+
+  def handle_info(:flush, state), do: {:noreply, flush_text(%{state | batch_timer: nil})}
+
+  def handle_info(:ceiling, state) do
+    Logger.warning("[Assistant] #{state.label}: the turn ran past its ceiling and was stopped")
+    finish(kill_worker(state), {:turn_error, :ceiling})
+  end
+
+  def handle_info({:EXIT, pid, reason}, %{worker: pid} = state) when reason != :normal do
+    Logger.error("[Assistant] #{state.label}: the turn's worker crashed: #{inspect(reason)}")
+    finish(state, {:turn_error, {:api_failed, "the assistant's turn failed"}})
+  end
+
+  def handle_info({:EXIT, _pid, _reason}, state), do: {:noreply, state}
+
+  def handle_info({:DOWN, ref, :process, _pid, _reason}, %{owner_ref: ref} = state) do
+    {:stop, :normal, kill_worker(state)}
+  end
+
+  def handle_info(_message, state), do: {:noreply, state}
+
+  defp flush_text(%{text: []} = state), do: state
+
+  defp flush_text(state) do
+    if state.batch_timer, do: Process.cancel_timer(state.batch_timer)
+    send(state.owner, {:turn_event, self(), {:text, IO.iodata_to_binary(state.text)}})
+    %{state | text: [], batch_timer: nil}
+  end
+
+  defp finish(state, {kind, payload}) do
+    send(state.owner, {kind, self(), payload})
+    {:stop, :normal, state}
+  end
+
+  defp kill_worker(%{worker: nil} = state), do: state
+
+  defp kill_worker(state) do
+    Process.unlink(state.worker)
+    Process.exit(state.worker, :kill)
+    %{state | worker: nil}
+  end
+
+  defp result(state, subtype, error?, errors) do
+    %{
+      subtype: subtype,
+      is_error: error?,
+      terminal_reason: nil,
+      errors: errors,
+      text: nil,
+      session_id: state.session_id,
+      num_turns: nil,
+      duration_ms: System.monotonic_time(:millisecond) - state.started_at,
+      total_cost_usd: nil,
+      permission_denials: []
+    }
+  end
+
+  # ── the worker ──────────────────────────────────────────────────────────
+
+  defp run(turn, spec) do
+    outcome =
+      with {:ok, client} <- connect(spec),
+           {:ok, tools} <- McpClient.list_tools(client),
+           {:ok, history} <- load(spec),
+           messages = history ++ [spec.adapter.user_message(spec.message)],
+           :ok <- save(spec, messages, []) do
+        {tools, wrapped} =
+          tools |> Enum.reject(&(&1.name == "assistant_permission")) |> flatten_tools()
+
+        spec = Map.put(spec, :wrapped_tools, wrapped)
+        send(turn, {:worker, {:init, %{session_id: spec.session_id, model: spec.config[:model]}}})
+        loop(turn, spec, client, tools, messages, 1)
+      end
+
+    send(turn, {:worker_done, outcome})
+  end
+
+  defp connect(spec) do
+    case McpClient.connect(spec.mcp_url, spec.key) do
+      {:ok, client} -> {:ok, client}
+      {:error, reason} -> {:error, {:mcp_failed, "alternera_proxy", inspect(reason)}}
+    end
+  end
+
+  defp loop(_turn, _spec, _client, _tools, _messages, step) when step > @max_steps,
+    do: {:ok, "error_max_turns", ["The assistant stopped after #{@max_steps} steps."], @max_steps}
+
+  defp loop(turn, spec, client, tools, messages, step) do
+    request = %{system: spec.system_prompt, messages: messages, tools: tools}
+    on_text = fn text -> send(turn, {:worker, {:text, text}}) end
+
+    case spec.adapter.answer(spec.config, request, on_text) do
+      {:ok, answer} ->
+        # The history keeps the call as the model made it; everything past
+        # this point gets the tool's own `input` shape back.
+        messages = messages ++ answer.messages
+        answer = %{answer | tool_uses: Enum.map(answer.tool_uses, &wrap_input(&1, spec))}
+
+        with :ok <- save(spec, messages, Enum.map(answer.tool_uses, & &1.id)) do
+          uses =
+            Enum.map(answer.tool_uses, fn use ->
+              %{id: use.id, name: @prefix <> use.name, input: use.input || %{}}
+            end)
+
+          send(
+            turn,
+            {:worker,
+             {:assistant,
+              %{text: answer.text, tool_uses: uses, usage: ContextWindow.tokens(answer.usage)}}}
+          )
+
+          after_answer(turn, spec, client, tools, messages, answer, step)
+        end
+
+      {:error, reason} ->
+        {:error, {:api_failed, describe(reason)}}
+    end
+  end
+
+  defp after_answer(turn, spec, client, tools, messages, %{stop: :tool_use} = answer, step) do
+    names = MapSet.new(tools, & &1.name)
+    results = Enum.map(answer.tool_uses, &run_tool(spec, client, names, &1))
+    send(turn, {:worker, {:tool_results, results}})
+    messages = messages ++ spec.adapter.tool_results_messages(results)
+
+    with :ok <- save(spec, messages, []) do
+      loop(turn, spec, client, tools, messages, step + 1)
+    end
+  end
+
+  defp after_answer(_turn, _spec, _client, _tools, _messages, %{stop: :end_turn}, step),
+    do: {:ok, "success", [], step}
+
+  # Calls in a cut-off answer are not run (their arguments may be
+  # incomplete); answering them keeps the history whole.
+  defp after_answer(turn, spec, _client, _tools, messages, %{stop: :max_tokens} = answer, step) do
+    with :ok <- answer_unrun(turn, spec, messages, answer.tool_uses) do
+      {:ok, "error_during_execution", ["The answer was cut off at the model's length limit."],
+       step}
+    end
+  end
+
+  defp after_answer(_turn, _spec, _client, _tools, _messages, %{stop: :refusal}, step),
+    do: {:ok, "error_during_execution", ["The model declined to answer."], step}
+
+  defp after_answer(_turn, _spec, _client, _tools, _messages, %{stop: :other}, step),
+    do: {:ok, "error_during_execution", ["The model stopped without finishing its answer."], step}
+
+  defp answer_unrun(_turn, _spec, _messages, []), do: :ok
+
+  defp answer_unrun(turn, spec, messages, uses) do
+    results =
+      Enum.map(
+        uses,
+        &tool_result(&1, "Not run: the answer was cut off at the length limit.", true)
+      )
+
+    send(turn, {:worker, {:tool_results, results}})
+    save(spec, messages ++ spec.adapter.tool_results_messages(results), [])
+  end
+
+  defp run_tool(_spec, _client, _names, %{input: nil} = use),
+    do: tool_result(use, "The tool input was not a valid JSON object; call the tool again.", true)
+
+  defp run_tool(_spec, _client, _names, %{name: ""} = use),
+    do: tool_result(use, "The tool call had no tool name; call the tool again by its name.", true)
+
+  defp run_tool(spec, client, names, use) do
+    cond do
+      not MapSet.member?(names, use.name) ->
+        Logger.warning(
+          "[Assistant] the model called #{inspect(use.name)}, which it was not offered"
+        )
+
+        tool_result(use, "There is no tool named #{use.name}.", true)
+
+      pre_approved?(use.name) ->
+        call(client, use)
+
+      true ->
+        request = %{
+          tool_name: @prefix <> use.name,
+          input: use.input,
+          tool_use_id: use.id,
+          user_id: spec.user_id
+        }
+
+        case Permissions.ask(spec.conversation_id, request) do
+          {:ok, :allowed} ->
+            call(client, use)
+
+          {:ok, :denied} ->
+            tool_result(use, "Denied in the assistant sidebar", true)
+
+          {:ok, :timed_out} ->
+            tool_result(
+              use,
+              "No answer in the assistant sidebar within #{Permissions.timeout_minutes()} minutes",
+              true
+            )
+
+          {:error, reason} ->
+            Logger.error(
+              "[Assistant] conversation #{spec.conversation_id}: the card for #{use.name} failed: #{inspect(reason)}"
+            )
+
+            tool_result(
+              use,
+              "The assistant sidebar could not ask the user, so the tool was not run",
+              true
+            )
+        end
+    end
+  end
+
+  defp call(client, use) do
+    {text, error?} = McpClient.call_tool(client, use.name, use.input)
+    tool_result(use, cap_result(text), error?)
+  end
+
+  defp cap_result(text) do
+    max = Application.get_env(:alternera_proxy, :assistant_max_result_bytes, @max_result_bytes)
+
+    if byte_size(text) <= max do
+      text
+    else
+      kept = text |> binary_part(0, max) |> String.replace_invalid()
+
+      kept <>
+        "\n[Result cut at #{max} of #{byte_size(text)} bytes. Ask for less, " <>
+        "such as a narrower search or one body at a time.]"
+    end
+  end
+
+  @doc false
+  # `{tools, wrapped}`: each tool whose schema has exactly one property,
+  # an object named `input` (required or not), gets that object's schema
+  # as its own. `wrapped` maps its name to `:own_input` when that object
+  # itself has an `input` property, else to `:plain`. Other tools are
+  # offered as listed.
+  @spec flatten_tools([map()]) :: {[map()], %{String.t() => :plain | :own_input}}
+  def flatten_tools(tools) do
+    Enum.map_reduce(tools, %{}, fn tool, wrapped ->
+      case tool.input_schema do
+        %{"type" => "object", "properties" => %{"input" => %{"type" => "object"} = inner} = props}
+        when map_size(props) == 1 ->
+          kind =
+            if Map.has_key?(inner["properties"] || %{}, "input"), do: :own_input, else: :plain
+
+          {%{tool | input_schema: inner}, Map.put(wrapped, tool.name, kind)}
+
+        _ ->
+          {tool, wrapped}
+      end
+    end)
+  end
+
+  # A call to a flattened tool, its arguments back under `input`. An input
+  # that did not parse (nil) stays nil, so it is answered as one. A call
+  # that arrives already wrapped is left alone (a history from before the
+  # flattening shows the model calls in that shape), unless the tool takes
+  # an argument named `input` of its own: then that is its argument, and
+  # the call is wrapped like any other.
+  defp wrap_input(%{input: input} = use, spec) when is_map(input) do
+    case {Map.get(spec.wrapped_tools, use.name), input} do
+      {nil, _input} -> use
+      {:plain, %{"input" => inner}} when is_map(inner) and map_size(input) == 1 -> use
+      {_kind, _input} -> %{use | input: %{"input" => input}}
+    end
+  end
+
+  defp wrap_input(use, _spec), do: use
+
+  defp tool_result(use, content, error?),
+    do: %{tool_use_id: use.id, content: content, is_error: error?}
+
+  defp pre_approved?(name), do: Enum.any?(ToolScope.pre_approved(), &(Atom.to_string(&1) == name))
+
+  defp describe({:http, status, body}),
+    do: "the model API answered HTTP #{status}: #{api_message(body)}"
+
+  defp describe({:unreachable, %Req.TransportError{reason: :timeout}}),
+    do: "the model API sent nothing for 10 minutes, so the turn was ended"
+
+  defp describe({:unreachable, _error}), do: "the model API could not be reached"
+  defp describe({:stream, error}), do: "the model API reported an error: #{api_message(error)}"
+  defp describe(:no_key), do: "no API key is set for this backend"
+  defp describe(other), do: inspect(other)
+
+  defp api_message(%{"message" => message}) when is_binary(message), do: message
+
+  defp api_message(body) when is_binary(body) do
+    case Jason.decode(body) do
+      {:ok, %{"error" => %{"message" => message}}} -> message
+      {:ok, %{"error" => message}} when is_binary(message) -> message
+      _ -> String.slice(body, 0, 300)
+    end
+  end
+
+  defp api_message(other), do: inspect(other)
+
+  # ── history ─────────────────────────────────────────────────────────────
+
+  defp load(%{resume?: false}), do: {:ok, []}
+
+  defp load(spec) do
+    with {:ok, raw} <- File.read(spec.history_path),
+         {:ok, %{"messages" => messages} = stored} <- Jason.decode(raw) do
+      {:ok, messages ++ answer_pending(spec, Map.get(stored, "pending", []))}
+    else
+      {:error, :enoent} ->
+        Logger.warning("[Assistant] history #{spec.history_path} is gone; the session is unknown")
+        {:error, :unknown_session}
+
+      other ->
+        Logger.error(
+          "[Assistant] history #{spec.history_path} could not be read: #{inspect(other)}"
+        )
+
+        {:error, :unknown_session}
+    end
+  end
+
+  # Calls a stopped turn never answered: the provider refuses a history
+  # with a call and no result.
+  defp answer_pending(_spec, []), do: []
+
+  defp answer_pending(spec, ids) do
+    spec.adapter.tool_results_messages(
+      Enum.map(ids, &%{tool_use_id: &1, content: "Stopped before it ran.", is_error: true})
+    )
+  end
+
+  defp save(spec, messages, pending) do
+    path = spec.history_path
+    tmp = path <> ".tmp"
+
+    with :ok <- File.mkdir_p(Path.dirname(path)),
+         :ok <- File.write(tmp, Jason.encode!(%{"messages" => messages, "pending" => pending})),
+         :ok <- File.rename(tmp, path) do
+      :ok
+    else
+      {:error, reason} ->
+        Logger.error("[Assistant] history #{path} could not be written: #{inspect(reason)}")
+        {:error, {:history_not_written, reason}}
+    end
+  end
+end

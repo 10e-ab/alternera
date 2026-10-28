@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.Repo.Migrations.AddStripMockResponseHeaders do
+defmodule AlterneraProxy.Repo.Migrations.AddStripMockResponseHeaders do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

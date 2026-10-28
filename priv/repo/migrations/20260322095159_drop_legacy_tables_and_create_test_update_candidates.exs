@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.Repo.Migrations.DropLegacyTablesAndCreateTestUpdateCandidates do
+defmodule AlterneraProxy.Repo.Migrations.DropLegacyTablesAndCreateTestUpdateCandidates do
   @moduledoc """
   Drops all legacy tables left over from the original partitioning cutover,
   orphaned partition staging tables, and creates the test_update_candidates

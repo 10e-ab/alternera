@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.Repo.Migrations.AddInstanceIdToErrorEvents do
+defmodule AlterneraProxy.Repo.Migrations.AddInstanceIdToErrorEvents do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

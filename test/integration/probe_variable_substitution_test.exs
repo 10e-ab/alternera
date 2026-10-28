@@ -1,24 +1,24 @@
-defmodule ReactiveProxy.Integration.ProbeVariableSubstitutionTest do
+defmodule AlterneraProxy.Integration.ProbeVariableSubstitutionTest do
   @moduledoc """
   Integration tests for probe execution with variable substitution.
 
   These tests verify the complete flow from variable storage to probe execution
   with substituted values and secret masking.
   """
-  use ReactiveProxy.DataCase, async: true
+  use AlterneraProxy.DataCase, async: true
 
   require Ash.Query
 
-  alias ReactiveProxy.Testing.Environment
-  alias ReactiveProxy.Testing.ProbeExecutor
-  alias ReactiveProxy.Testing.Test
-  alias ReactiveProxy.Testing.TestExecution
-  alias ReactiveProxy.Testing.Variable
-  alias ReactiveProxy.Testing.VariableSubstitutor
+  alias AlterneraProxy.Testing.Environment
+  alias AlterneraProxy.Testing.ProbeExecutor
+  alias AlterneraProxy.Testing.Test
+  alias AlterneraProxy.Testing.TestExecution
+  alias AlterneraProxy.Testing.Variable
+  alias AlterneraProxy.Testing.VariableSubstitutor
 
   describe "probe execution with variable substitution" do
     setup do
-      tenant = ReactiveProxy.TestHelpers.create_tenant()
+      tenant = AlterneraProxy.TestHelpers.create_tenant()
 
       # First environment created is automatically set as active
       {:ok, env} =
@@ -95,7 +95,7 @@ defmodule ReactiveProxy.Integration.ProbeVariableSubstitutionTest do
 
   describe "variables_used on a probe execution" do
     setup do
-      tenant = ReactiveProxy.TestHelpers.create_tenant()
+      tenant = AlterneraProxy.TestHelpers.create_tenant()
 
       for {key, value, secret?} <- [
             {"PROBE_HOST", "127.0.0.1:9", false},
@@ -154,7 +154,7 @@ defmodule ReactiveProxy.Integration.ProbeVariableSubstitutionTest do
 
   describe "environment variable overrides global variable" do
     setup do
-      tenant = ReactiveProxy.TestHelpers.create_tenant()
+      tenant = AlterneraProxy.TestHelpers.create_tenant()
 
       # First environment is automatically active
       {:ok, dev_env} =

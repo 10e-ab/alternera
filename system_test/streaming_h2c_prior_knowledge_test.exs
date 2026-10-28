@@ -1,9 +1,9 @@
 Code.require_file("system_test/support/system_test_bootstrap.ex")
-ReactiveProxy.SystemTest.Bootstrap.start()
+AlterneraProxy.SystemTest.Bootstrap.start()
 
 ExUnit.start(autorun: false)
 
-defmodule ReactiveProxy.SystemTest.StreamingH2cPriorKnowledgeTest do
+defmodule AlterneraProxy.SystemTest.StreamingH2cPriorKnowledgeTest do
   @moduledoc """
   Spec § 023-streaming-proxy Acceptance Scenario 4 (T017).
 
@@ -29,7 +29,7 @@ defmodule ReactiveProxy.SystemTest.StreamingH2cPriorKnowledgeTest do
   @moduletag :requires_ip_auth
   @moduletag :streaming
 
-  alias ReactiveProxy.SystemTest.SystemTestHelper
+  alias AlterneraProxy.SystemTest.SystemTestHelper
 
   @client_ip {127, 0, 0, 3}
   @h2_preface "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n"

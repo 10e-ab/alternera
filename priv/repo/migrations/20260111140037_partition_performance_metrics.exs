@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.Repo.Migrations.PartitionPerformanceMetrics do
+defmodule AlterneraProxy.Repo.Migrations.PartitionPerformanceMetrics do
   @moduledoc """
   Converts performance_metric_snapshots to a partitioned table using composite (tenant_id, week) strategy.
 

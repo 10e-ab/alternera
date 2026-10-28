@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.Repo.Migrations.RenameSensitiveFieldsToMaskFields do
+defmodule AlterneraProxy.Repo.Migrations.RenameSensitiveFieldsToMaskFields do
   use Ecto.Migration
 
   def change do

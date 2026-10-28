@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.Monitoring.SystemNotificationsTest do
+defmodule AlterneraProxy.Monitoring.SystemNotificationsTest do
   @moduledoc """
   Contract for the installation-scoped system-notification producer
   (`specs/034-critical-system-event/contracts/system_notifications.md` §1–2,
@@ -9,22 +9,22 @@ defmodule ReactiveProxy.Monitoring.SystemNotificationsTest do
   the edges: what a repeat call does, what an *acknowledged* row does, and
   what recovery must undo.
   """
-  use ReactiveProxy.DataCase, async: false
+  use AlterneraProxy.DataCase, async: false
 
   import ExUnit.CaptureLog
-  import ReactiveProxy.TestHelpers
+  import AlterneraProxy.TestHelpers
 
   require Ash.Query
 
+  alias AlterneraProxy.Accounts.Notification
+  alias AlterneraProxy.Monitoring.SystemNotifications
+  alias AlterneraProxy.Workers.DataCleanupWorker
   alias Ecto.Adapters.SQL
-  alias ReactiveProxy.Accounts.Notification
-  alias ReactiveProxy.Monitoring.SystemNotifications
-  alias ReactiveProxy.Workers.DataCleanupWorker
 
   @ref "system:test_condition"
   @topic "notifications:installation"
 
-  defp system, do: ReactiveProxy.SystemActor.new()
+  defp system, do: AlterneraProxy.SystemActor.new()
 
   defp fetch(ref \\ @ref) do
     Notification
@@ -54,7 +54,7 @@ defmodule ReactiveProxy.Monitoring.SystemNotificationsTest do
   end
 
   setup do
-    Phoenix.PubSub.subscribe(ReactiveProxy.PubSub, @topic)
+    Phoenix.PubSub.subscribe(AlterneraProxy.PubSub, @topic)
     :ok
   end
 
@@ -328,8 +328,8 @@ defmodule ReactiveProxy.Monitoring.SystemNotificationsTest do
     test "the certificate and API-key stale sweeps leave :system rows alone" do
       assert :created = raise_condition()
 
-      Oban.Testing.perform_job(ReactiveProxy.Workers.CertificateExpiryChecker, %{}, repo: Repo)
-      Oban.Testing.perform_job(ReactiveProxy.Workers.ApiKeyExpiryChecker, %{}, repo: Repo)
+      Oban.Testing.perform_job(AlterneraProxy.Workers.CertificateExpiryChecker, %{}, repo: Repo)
+      Oban.Testing.perform_job(AlterneraProxy.Workers.ApiKeyExpiryChecker, %{}, repo: Repo)
 
       assert fetch() != nil
     end

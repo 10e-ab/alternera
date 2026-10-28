@@ -1,18 +1,18 @@
-defmodule ReactiveProxy.SSL.TenantCertificateActivateKeylessTest do
+defmodule AlterneraProxy.SSL.TenantCertificateActivateKeylessTest do
   @moduledoc """
   A CA uploaded without its private key cannot sign leaf certificates, yet it
   could be activated: the banner and notification cleared while every CONNECT
   fell back to passthrough. `:activate` now refuses it.
   """
-  use ReactiveProxy.DataCase, async: true
+  use AlterneraProxy.DataCase, async: true
 
-  alias ReactiveProxy.ErrorMessage
-  alias ReactiveProxy.Fixtures
-  alias ReactiveProxy.SSL.CertificateHelper
-  alias ReactiveProxy.SSL.TenantCertificate
-  alias ReactiveProxy.TestHelpers
+  alias AlterneraProxy.ErrorMessage
+  alias AlterneraProxy.Fixtures
+  alias AlterneraProxy.SSL.CertificateHelper
+  alias AlterneraProxy.SSL.TenantCertificate
+  alias AlterneraProxy.TestHelpers
 
-  defp system, do: ReactiveProxy.SystemActor.new()
+  defp system, do: AlterneraProxy.SystemActor.new()
 
   defp create!(tenant, attrs) do
     {:ok, cert} =

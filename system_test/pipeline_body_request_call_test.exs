@@ -1,11 +1,11 @@
 # Bootstrap system test environment
 Code.require_file("system_test/support/system_test_bootstrap.ex")
-ReactiveProxy.SystemTest.Bootstrap.start()
+AlterneraProxy.SystemTest.Bootstrap.start()
 Code.require_file("system_test/support/pipeline_matrix.ex")
 
 ExUnit.start(autorun: false)
 
-defmodule ReactiveProxy.SystemTest.PipelineBodyRequestCallTest do
+defmodule AlterneraProxy.SystemTest.PipelineBodyRequestCallTest do
   @moduledoc """
   Large held bodies handed to the steps that call out (spec 047, T065:
   B-28, B-29), at the forward door in both evaluation modes, over HTTP/1.1
@@ -26,15 +26,15 @@ defmodule ReactiveProxy.SystemTest.PipelineBodyRequestCallTest do
   Run with: ./system_test/run_system_test.sh system_test/pipeline_body_request_call_test.exs
   """
 
-  alias ReactiveProxy.SystemTest.PipelineMatrix
+  alias AlterneraProxy.SystemTest.PipelineMatrix
 
   use ExUnit.Case,
     async: false,
     parameterize: PipelineMatrix.rows(protocols: [:http1, :h2c], doors: [:forward])
 
-  alias ReactiveProxy.SystemTest.BodyGen
-  alias ReactiveProxy.SystemTest.PipelineScenarioHelper, as: H
-  alias ReactiveProxy.SystemTest.ProxyProbe
+  alias AlterneraProxy.SystemTest.BodyGen
+  alias AlterneraProxy.SystemTest.PipelineScenarioHelper, as: H
+  alias AlterneraProxy.SystemTest.ProxyProbe
 
   @moduletag :system_test
 

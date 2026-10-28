@@ -1,0 +1,183 @@
+defmodule AlterneraProxy.Pipelines.StepVarsTest do
+  @moduledoc """
+  A step's variables are treated like headers named after them: the
+  tenant's header redaction applies when the execution is recorded, its
+  header masking when they are shown, and `step_outcomes/1` lists them
+  after the step's last phase that wrote them.
+  """
+  # async: false — the settings are read from the application-wide cache.
+  use AlterneraProxy.DataCase, async: false
+
+  import Phoenix.LiveViewTest
+  import AlterneraProxy.TestHelpers
+
+  alias AlterneraProxy.DataRedactor
+  alias AlterneraProxy.Pipelines.StepVars
+  alias AlterneraProxy.SettingsCache
+  alias AlterneraProxyWeb.Components.PipelineExecutionComponents
+
+  setup do
+    tenant =
+      create_tenant()
+      |> Ash.Changeset.for_update(
+        :update,
+        %{mask_headers: ["token"], redaction_enabled: true, redact_headers: ["secret"]},
+        authorize?: false
+      )
+      |> Ash.update!(authorize?: false)
+
+    SettingsCache.update_tenant_settings_sync(tenant.id, tenant)
+    {:ok, tenant: tenant}
+  end
+
+  test "recorded: a variable named like a redacted header is redacted, in every phase", ctx do
+    summary = %{
+      steps: [
+        %{vars: %{"secret" => "s3cr3t", "user" => "ann"}},
+        %{response_body: %{vars: %{"Secret" => %{"a" => 1}}}}
+      ]
+    }
+
+    %{steps: [first, second]} = StepVars.redact_summary(summary, ctx.tenant.id)
+    assert first.vars == %{"secret" => DataRedactor.redacted_value(), "user" => "ann"}
+    assert second.response_body.vars["Secret"] == DataRedactor.redacted_value()
+  end
+
+  test "shown: a masked name's value is masked, a JSON value is JSON text", ctx do
+    shown = StepVars.shown(%{"token" => "t", "ids" => [1, 2]}, ctx.tenant.id, ctx.tenant.id)
+    assert shown["ids"] == "[1,2]"
+    refute shown["token"] == "t"
+    assert StepVars.shown(%{"token" => "t"}, ctx.tenant.id, :unmasked)["token"] == "t"
+  end
+
+  test "step_outcomes/1 lists the variables after the step's last phase, masked", ctx do
+    steps = [
+      %{
+        "plugin" => "transform",
+        "outcome" => "applied",
+        "vars" => %{"token" => "t-1"},
+        "response" => %{"outcome" => "applied", "vars" => %{"token" => "t-2", "n" => 3}}
+      }
+    ]
+
+    html =
+      render_component(&PipelineExecutionComponents.step_outcomes/1,
+        id: "s",
+        steps: steps,
+        vars_scope: ctx.tenant.id
+      )
+
+    doc = LazyHTML.from_fragment(html)
+    assert doc |> LazyHTML.query("#s-1-vars [data-var='n']") |> LazyHTML.text() =~ "n = 3"
+    token = doc |> LazyHTML.query("#s-1-vars [data-var='token']") |> LazyHTML.text()
+    refute token =~ "t-2"
+    refute token =~ "t-1"
+  end
+
+  test "step_outcomes/1 masks a JSON variable before folding: the marker stays inline", ctx do
+    steps = [
+      %{
+        "plugin" => "transform",
+        "outcome" => "applied",
+        "vars" => %{"token" => %{"access" => "s3cret"}, "body" => %{"id" => 1}}
+      }
+    ]
+
+    doc =
+      render_component(&PipelineExecutionComponents.step_outcomes/1,
+        id: "s",
+        steps: steps,
+        vars_scope: ctx.tenant.id
+      )
+      |> LazyHTML.from_fragment()
+
+    token = LazyHTML.query(doc, "#s-1-vars [data-var='token']")
+    assert Enum.count(LazyHTML.query(doc, "#s-1-vars span[data-var='token']")) == 1
+    refute LazyHTML.text(token) =~ "s3cret"
+    assert Enum.count(LazyHTML.query(doc, "#s-1-vars details[data-var='body']")) == 1
+  end
+
+  describe "variables from response headers" do
+    test "recorded: a marked variable is redacted as its header, all headers key by key", ctx do
+      summary = %{
+        steps: [
+          %{
+            summary: %{header_vars: %{"cookie_var" => "secret", "all" => "*"}},
+            vars: %{
+              "cookie_var" => "c=1",
+              "all" => %{"secret" => "x", "etag" => "v1"},
+              "plain" => %{"secret" => "kept: a plain variable is redacted by its name only"}
+            }
+          },
+          # A later step's snapshot of the same variables is redacted alike.
+          %{response: %{vars: %{"cookie_var" => "c=1"}}}
+        ]
+      }
+
+      %{steps: [first, second]} = StepVars.redact_summary(summary, ctx.tenant.id)
+      redacted = DataRedactor.redacted_value()
+      assert first.vars["cookie_var"] == redacted
+      assert first.vars["all"] == %{"secret" => redacted, "etag" => "v1"}
+      assert first.vars["plain"]["secret"] =~ "kept"
+      assert second.response.vars["cookie_var"] == redacted
+    end
+
+    test "recorded: marks from another pipeline's summary apply", ctx do
+      summary = %{steps: [%{vars: %{"cookie_var" => "c=1"}}]}
+
+      marks =
+        StepVars.header_marks([
+          %{steps: [%{summary: %{"header_vars" => %{"cookie_var" => "secret"}}}]}
+        ])
+
+      assert marks == %{"cookie_var" => "secret"}
+
+      %{steps: [entry]} = StepVars.redact_summary(summary, ctx.tenant.id, marks)
+      assert entry.vars["cookie_var"] == DataRedactor.redacted_value()
+    end
+
+    test "recorded: a failed step's selected values on its error are redacted alike", ctx do
+      error = %{
+        type: "http_status",
+        outputs: %{"cookie_var" => "c=1", "st" => 500},
+        header_vars: %{"cookie_var" => "secret"}
+      }
+
+      %{steps: [entry], error: top} =
+        StepVars.redact_summary(%{steps: [%{error: error}], error: error}, ctx.tenant.id)
+
+      redacted = DataRedactor.redacted_value()
+      assert entry.error.outputs == %{"cookie_var" => redacted, "st" => 500}
+      assert top.outputs["cookie_var"] == redacted
+    end
+
+    test "recorded: a failed call's response on its error: headers redacted, a big body cut",
+         ctx do
+      body = String.duplicate("x", StepVars.recorded_bytes() + 10)
+
+      error = %{
+        type: "http_status",
+        request: %{"method" => "GET", "url" => "https://s:443/", "query" => %{"a" => "1"}},
+        response: %{"status" => 500, "headers" => %{"secret" => "s3cr3t"}, "body" => body}
+      }
+
+      %{error: recorded} = StepVars.redact_summary(%{steps: [], error: error}, ctx.tenant.id)
+
+      assert recorded.response["headers"]["secret"] == DataRedactor.redacted_value()
+      assert %{"$cut" => true, "bytes" => bytes} = recorded.response["body"]
+      assert bytes == byte_size(body)
+      assert recorded.request["query"] == %{"a" => "1"}
+    end
+
+    test "shown: a marked variable is masked as its header", ctx do
+      marks = %{"t" => "token", "all" => "*"}
+      vars = %{"t" => "abc", "all" => %{"token" => "abc", "etag" => "v1"}}
+      shown = StepVars.shown(vars, ctx.tenant.id, ctx.tenant.id, marks)
+
+      refute shown["t"] == "abc"
+      refute shown["all"] =~ "abc"
+      assert shown["all"] =~ "v1"
+      assert StepVars.shown(vars, ctx.tenant.id, :unmasked, marks)["t"] == "abc"
+    end
+  end
+end

@@ -1,11 +1,11 @@
 # Bootstrap system test environment
 Code.require_file("system_test/support/system_test_bootstrap.ex")
-ReactiveProxy.SystemTest.Bootstrap.start()
+AlterneraProxy.SystemTest.Bootstrap.start()
 
 # Start ExUnit before loading test modules
 ExUnit.start(autorun: false)
 
-defmodule ReactiveProxy.SystemTest.BodyRedactionTest do
+defmodule AlterneraProxy.SystemTest.BodyRedactionTest do
   @moduledoc """
   System tests for body redaction functionality.
 
@@ -18,7 +18,7 @@ defmodule ReactiveProxy.SystemTest.BodyRedactionTest do
 
   use ExUnit.Case, async: false
 
-  alias ReactiveProxy.SystemTest.SystemTestHelper
+  alias AlterneraProxy.SystemTest.SystemTestHelper
 
   require Logger
 

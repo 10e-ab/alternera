@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.Integration.ForwardProxyH2cAuthTest do
+defmodule AlterneraProxy.Integration.ForwardProxyH2cAuthTest do
   @moduledoc """
   Authentication of h2c prior-knowledge connections on the PLAIN forward
   port.
@@ -18,18 +18,18 @@ defmodule ReactiveProxy.Integration.ForwardProxyH2cAuthTest do
 
   # async: false — starts the forward listener (its bound port is a global
   # :persistent_term) and drives the global AuthRateLimiter and ConnectionAdmission ETS.
-  use ReactiveProxy.DataCase, async: false
+  use AlterneraProxy.DataCase, async: false
 
   import Bitwise
-  import ReactiveProxy.SecureIngressTestHelpers
-  import ReactiveProxy.TestHelpers
+  import AlterneraProxy.SecureIngressTestHelpers
+  import AlterneraProxy.TestHelpers
 
-  alias ReactiveProxy.Proxy.Authenticator
-  alias ReactiveProxy.Proxy.AuthRateLimiter
-  alias ReactiveProxy.Proxy.ConnectionAdmission
-  alias ReactiveProxy.Proxy.Streaming.H2HpackCodecPair
-  alias ReactiveProxy.Testing.Test
-  alias ReactiveProxy.Testing.TestMatcher
+  alias AlterneraProxy.Proxy.Authenticator
+  alias AlterneraProxy.Proxy.AuthRateLimiter
+  alias AlterneraProxy.Proxy.ConnectionAdmission
+  alias AlterneraProxy.Proxy.Streaming.H2HpackCodecPair
+  alias AlterneraProxy.Testing.Test
+  alias AlterneraProxy.Testing.TestMatcher
 
   @moduletag :integration
   @moduletag :use_traffic_repo
@@ -128,7 +128,7 @@ defmodule ReactiveProxy.Integration.ForwardProxyH2cAuthTest do
 
     send_h2_request!(sock, ctx.origin.port, nil,
       path: "/mocked",
-      extra: [{"reactive-proxy-test-id", "update-me"}, {"reactive-proxy-test-update", "mock"}]
+      extra: [{"alternera-proxy-test-id", "update-me"}, {"alternera-proxy-test-update", "mock"}]
     )
 
     assert recv_h2_status(sock) == {:ok, "200"}
@@ -224,7 +224,7 @@ defmodule ReactiveProxy.Integration.ForwardProxyH2cAuthTest do
 
   defp exchange_auth_rows(tenant_id) do
     {:ok, %{rows: rows}} =
-      ReactiveProxy.TrafficRepo.query(
+      AlterneraProxy.TrafficRepo.query(
         "SELECT proxy_user_id, auth_method FROM http_exchanges WHERE tenant_id = $1",
         [Ecto.UUID.dump!(tenant_id)]
       )

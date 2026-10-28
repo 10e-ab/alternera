@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.Repo.Migrations.AddConnectionTracking do
+defmodule AlterneraProxy.Repo.Migrations.AddConnectionTracking do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

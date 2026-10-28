@@ -15,7 +15,7 @@ defmodule Mix.Tasks.Test.Changed.Refs do
   file is no newer than that manifest.
   """
 
-  use Boundary, classify_to: ReactiveProxyWeb
+  use Boundary, classify_to: AlterneraProxyWeb
 
   @store "compile.test_changed"
   @vsn 1

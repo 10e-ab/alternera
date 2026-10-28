@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.Repo.Migrations.AddMetricsHistoryColumns do
+defmodule AlterneraProxy.Repo.Migrations.AddMetricsHistoryColumns do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

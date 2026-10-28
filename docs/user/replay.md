@@ -40,8 +40,8 @@ direct to the upstream sends every reference as text.
 - Query parameters, headers and the body, on three tabs. Each parameter
   and header row can be disabled or removed, and **Add query param** and
   **Add header** append a new row. A header's name field suggests common
-  request headers and the proxy's own `reactive-proxy-test-*` headers, such
-  as `reactive-proxy-test-id` to address a mock or spy.
+  request headers and the proxy's own `alternera-proxy-test-*` headers, such
+  as `alternera-proxy-test-id` to address a mock or spy.
 - When an [auth profile](variables-and-auth-profiles.md#auth-profiles)
   matches the host (gated by `auth_profiles`), the modal names it and offers **Re-authorize before
   sending (replaces recorded Authorization header)**, on by default; it
@@ -96,11 +96,11 @@ follows it (with the port, when it is not the scheme's default), so the
 request goes where the URL says; a `Host` you changed to something else
 on the **Headers** tab stays as you set it. `Content-Length` is recomputed for the body you send;
 `Transfer-Encoding`, `Connection`, `Proxy-Authorization` and the other
-hop-by-hop headers are dropped. `REACTIVE-PROXY-*` headers are sent like
-any other, recorded or added, so a `REACTIVE-PROXY-TEST-ID` reaches the
+hop-by-hop headers are dropped. `ALTERNERA-PROXY-*` headers are sent like
+any other, recorded or added, so a `ALTERNERA-PROXY-TEST-ID` reaches the
 mock or spy it names. The recorded headers that make the proxy act —
-`REACTIVE-PROXY-TEST-CREATE`, `-TEST-UPDATE` and `-TEST-DELETE`, and the
-scenario run id `REACTIVE-PROXY-SCENARIO-EXECUTION-ID` — start
+`ALTERNERA-PROXY-TEST-CREATE`, `-TEST-UPDATE` and `-TEST-DELETE`, and the
+scenario run id `ALTERNERA-PROXY-SCENARIO-EXECUTION-ID` — start
 unchecked: tick one to send it.
 
 **Direct to upstream** sends straight to the origin: no pipelines, mocks,

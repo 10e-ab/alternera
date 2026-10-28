@@ -1,11 +1,11 @@
 # Bootstrap system test environment
 Code.require_file("system_test/support/system_test_bootstrap.ex")
-ReactiveProxy.SystemTest.Bootstrap.start()
+AlterneraProxy.SystemTest.Bootstrap.start()
 Code.require_file("system_test/support/pipeline_matrix.ex")
 
 ExUnit.start(autorun: false)
 
-defmodule ReactiveProxy.SystemTest.PipelineBodyBridgesTest do
+defmodule AlterneraProxy.SystemTest.PipelineBodyBridgesTest do
   @moduledoc """
   Body limits across a protocol bridge (spec 047, T061: B-9 and B-10): an
   HTTP/1.1 client with the upstream dialled over h2c (`:bridge_h1_h2`), and
@@ -31,17 +31,17 @@ defmodule ReactiveProxy.SystemTest.PipelineBodyBridgesTest do
   Run with: ./system_test/run_system_test.sh system_test/pipeline_body_bridges_test.exs
   """
 
-  alias ReactiveProxy.SystemTest.PipelineMatrix
+  alias AlterneraProxy.SystemTest.PipelineMatrix
 
   use ExUnit.Case,
     async: false,
     parameterize:
       PipelineMatrix.rows(protocols: [:bridge_h1_h2, :bridge_h2_h1], doors: [:forward])
 
-  alias ReactiveProxy.SystemTest.BodyGen
-  alias ReactiveProxy.SystemTest.PipelineScenarioHelper, as: H
-  alias ReactiveProxy.SystemTest.PipelineUpstream
-  alias ReactiveProxy.SystemTest.ProxyProbe
+  alias AlterneraProxy.SystemTest.BodyGen
+  alias AlterneraProxy.SystemTest.PipelineScenarioHelper, as: H
+  alias AlterneraProxy.SystemTest.PipelineUpstream
+  alias AlterneraProxy.SystemTest.ProxyProbe
 
   @moduletag :system_test
 

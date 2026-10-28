@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.Integration.SecureIngressConnectGuardsTest do
+defmodule AlterneraProxy.Integration.SecureIngressConnectGuardsTest do
   @moduledoc """
   Regression cover for the guards CONNECT-over-TLS must share with the plain
   CONNECT front door. The TLS leg was originally written as a parallel path
@@ -14,17 +14,17 @@ defmodule ReactiveProxy.Integration.SecureIngressConnectGuardsTest do
   all) that would otherwise look equally "closed".
   """
 
-  use ReactiveProxy.DataCase, async: false
+  use AlterneraProxy.DataCase, async: false
 
-  import ReactiveProxy.SecureIngressTestHelpers
-  import ReactiveProxy.TestHelpers
+  import AlterneraProxy.SecureIngressTestHelpers
+  import AlterneraProxy.TestHelpers
 
-  alias ReactiveProxy.Proxy.AuthRateLimiter
-  alias ReactiveProxy.Proxy.ConnectionAdmission
-  alias ReactiveProxy.SSL.ProxyClientCertStore
-  alias ReactiveProxy.Test.MtlsFixtures
+  alias AlterneraProxy.Proxy.AuthRateLimiter
+  alias AlterneraProxy.Proxy.ConnectionAdmission
+  alias AlterneraProxy.SSL.ProxyClientCertStore
+  alias AlterneraProxy.Test.MtlsFixtures
 
-  alias ReactiveProxy.TrafficRepo
+  alias AlterneraProxy.TrafficRepo
 
   @moduletag :integration
   @moduletag :secure_ingress
@@ -349,7 +349,7 @@ defmodule ReactiveProxy.Integration.SecureIngressConnectGuardsTest do
     port
   end
 
-  # register_cert! comes from ReactiveProxy.SecureIngressTestHelpers.
+  # register_cert! comes from AlterneraProxy.SecureIngressTestHelpers.
 
   # The insert (at handshake) and the close are both written by spawned
   # writers, so poll rather than read once. Returns the newest row's

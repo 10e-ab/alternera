@@ -1,6 +1,6 @@
 # Bootstrap system test environment
 Code.require_file("system_test/support/system_test_bootstrap.ex")
-ReactiveProxy.SystemTest.Bootstrap.start()
+AlterneraProxy.SystemTest.Bootstrap.start()
 
 # Load protocol helper
 Code.require_file("system_test/support/protocol_request_helper.ex")
@@ -8,7 +8,7 @@ Code.require_file("system_test/support/protocol_request_helper.ex")
 # Start ExUnit before loading test modules
 ExUnit.start(autorun: false)
 
-defmodule ReactiveProxy.SystemTest.ProtocolCommonFeaturesTest do
+defmodule AlterneraProxy.SystemTest.ProtocolCommonFeaturesTest do
   @moduledoc """
   Parameterized system tests for common HTTP features across protocols.
 
@@ -38,16 +38,16 @@ defmodule ReactiveProxy.SystemTest.ProtocolCommonFeaturesTest do
           # Fully qualified: the `alias` below is not in scope yet inside
           # this `use` expression.
           # credo:disable-for-next-line Credo.Check.Design.AliasUsage
-          config.protocol == :h2c and ReactiveProxy.SystemTest.TestIdentity.mode() == :basic
+          config.protocol == :h2c and AlterneraProxy.SystemTest.TestIdentity.mode() == :basic
         end
       )
 
   require Logger
 
+  alias AlterneraProxy.Proxy.Authenticator
+  alias AlterneraProxy.SystemTest.ProtocolRequestHelper
+  alias AlterneraProxy.SystemTest.SystemTestHelper
   alias Plug.Conn.Query
-  alias ReactiveProxy.Proxy.Authenticator
-  alias ReactiveProxy.SystemTest.ProtocolRequestHelper
-  alias ReactiveProxy.SystemTest.SystemTestHelper
 
   @moduletag :system_test
   @moduletag :parameterized

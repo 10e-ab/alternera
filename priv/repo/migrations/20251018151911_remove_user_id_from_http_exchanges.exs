@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.Repo.Migrations.RemoveUserIdFromHttpExchanges do
+defmodule AlterneraProxy.Repo.Migrations.RemoveUserIdFromHttpExchanges do
   use Ecto.Migration
 
   def up do

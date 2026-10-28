@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.Repo.Migrations.AddPassthroughFieldsToInboundConnections do
+defmodule AlterneraProxy.Repo.Migrations.AddPassthroughFieldsToInboundConnections do
   @moduledoc """
   Adds server certificate fields to inbound_connections for passthrough TLS connections.
 

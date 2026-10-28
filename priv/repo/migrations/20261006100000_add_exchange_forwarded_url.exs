@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.Repo.Migrations.AddExchangeForwardedUrl do
+defmodule AlterneraProxy.Repo.Migrations.AddExchangeForwardedUrl do
   @moduledoc """
   Adds `http_exchanges.forwarded_url` and `http_exchanges.forwarded_host`:
   where a request was sent and the Host it was sent with, when a pipeline's

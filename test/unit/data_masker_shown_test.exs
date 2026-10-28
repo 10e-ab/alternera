@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.DataMaskerShownTest do
+defmodule AlterneraProxy.DataMaskerShownTest do
   @moduledoc """
   The shared display path the pipeline preview, its name hints and the
   Changes panel go through (`DataMasker.shown_headers/3`, `shown_url/3`,
@@ -6,14 +6,14 @@ defmodule ReactiveProxy.DataMaskerShownTest do
   the scope, then masked under the scope. `changed_keys/2` keeps a change
   visible once both sides read as the mask token.
   """
-  use ReactiveProxy.DataCase, async: true
-  import ReactiveProxy.TestHelpers
+  use AlterneraProxy.DataCase, async: true
+  import AlterneraProxy.TestHelpers
 
-  alias ReactiveProxy.DataMasker
-  alias ReactiveProxy.DataRedactor
+  alias AlterneraProxy.DataMasker
+  alias AlterneraProxy.DataRedactor
 
-  doctest ReactiveProxy.DataMasker, only: [changed_keys: 2]
-  doctest ReactiveProxy.DataRedactor, only: [redact_url_query: 2]
+  doctest AlterneraProxy.DataMasker, only: [changed_keys: 2]
+  doctest AlterneraProxy.DataRedactor, only: [redact_url_query: 2]
 
   @mask DataMasker.mask_value()
   @redacted DataRedactor.redacted_value()
@@ -30,7 +30,7 @@ defmodule ReactiveProxy.DataMaskerShownTest do
         mask_body_patterns: [~S("password":\s*"[^"]*")]
       })
 
-    ReactiveProxy.SettingsCache.update_tenant_settings_sync(tenant.id, tenant)
+    AlterneraProxy.SettingsCache.update_tenant_settings_sync(tenant.id, tenant)
     {:ok, tenant: tenant}
   end
 

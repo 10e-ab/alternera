@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.Repo.Migrations.AssistantShowTools do
+defmodule AlterneraProxy.Repo.Migrations.AssistantShowTools do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

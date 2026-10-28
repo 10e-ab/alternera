@@ -41,7 +41,7 @@
 //
 // What another client changed arrives as "editing:flash" {targets: [{node,
 // field}], name, color}: each target rings for a moment and is labelled
-// "<name> changed this" (ReactiveProxyWeb.EditingFeedback).
+// "<name> changed this" (AlterneraProxyWeb.EditingFeedback).
 //
 // The others' arrive as the push event "editing:cursor" {client_id, name,
 // kind, position, color} (color: a background class of the client's) and
@@ -152,7 +152,7 @@ function sameText(a, b) {
 // The agent-change marks this browser's user has seen ("editing_mark_seen"),
 // kept across visits; a per-viewer convenience, so lost storage only shows
 // a mark again.
-const SEEN_MARKS_KEY = "rp-editing-seen-marks";
+const SEEN_MARKS_KEY = "ap-editing-seen-marks";
 
 function loadSeenMarks() {
   try {

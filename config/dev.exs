@@ -9,9 +9,9 @@ config :test_server,
 
 # Development-specific configuration
 # Proxy defaults are in config.exs under :proxy_defaults
-config :reactive_proxy,
+config :alternera_proxy,
   # Development runs the Free edition, like a release (config.exs). Start
-  # the server with REACTIVE_PROXY_PRO=true (config/runtime.exs) for the
+  # the server with ALTERNERA_PROXY_PRO=true (config/runtime.exs) for the
   # licensable edition, which `pro` below then licenses without a key. Only
   # dev.exs and test.exs set `pro`; a release is licensed by a key entered
   # in the UI instead. Config is evaluated per start, so no recompile is
@@ -34,11 +34,11 @@ config :reactive_proxy,
     workbench_enabled: System.get_env("WORKBENCH_ENABLED") != "false"
   },
   # Observatory runner-script targets — follow whichever ports this
-  # BEAM was started with (PORT for Phoenix, REACTIVE_PROXY_PORT for
+  # BEAM was started with (PORT for Phoenix, ALTERNERA_PROXY_PORT for
   # the proxy) so a 024-worktree Observatory hits its own proxy
   # instead of the main repo's defaults at 8888/4000.
   observatory_proxy_host: System.get_env("OBSERVATORY_PROXY_HOST", "127.0.0.1"),
-  observatory_proxy_port: String.to_integer(System.get_env("REACTIVE_PROXY_PORT") || "8888"),
+  observatory_proxy_port: String.to_integer(System.get_env("ALTERNERA_PROXY_PORT") || "8888"),
   observatory_phoenix_host: System.get_env("OBSERVATORY_PHOENIX_HOST", "127.0.0.1"),
   observatory_phoenix_port: String.to_integer(System.get_env("PORT") || "4000"),
   # Enable TLS debug logging in development
@@ -48,11 +48,11 @@ config :reactive_proxy,
   ]
 
 # Configure your database
-config :reactive_proxy, ReactiveProxy.Repo,
+config :alternera_proxy, AlterneraProxy.Repo,
   username: System.get_env("DB_USER") || "postgres",
   password: System.get_env("DB_PASSWORD") || "postgres",
   hostname: System.get_env("DB_HOST") || "localhost",
-  database: System.get_env("DB_NAME") || "reactive_proxy_dev",
+  database: System.get_env("DB_NAME") || "alternera_proxy_dev",
   port: String.to_integer(System.get_env("DB_PORT") || "5432"),
   stacktrace: true,
   show_sensitive_data_on_connection_error: true,
@@ -62,11 +62,11 @@ config :reactive_proxy, ReactiveProxy.Repo,
   queue_interval: 5_000
 
 # TrafficRepo for high-throughput traffic inserts (synchronous_commit=off)
-config :reactive_proxy, ReactiveProxy.TrafficRepo,
+config :alternera_proxy, AlterneraProxy.TrafficRepo,
   username: System.get_env("DB_USER") || "postgres",
   password: System.get_env("DB_PASSWORD") || "postgres",
   hostname: System.get_env("DB_HOST") || "localhost",
-  database: System.get_env("DB_NAME") || "reactive_proxy_dev",
+  database: System.get_env("DB_NAME") || "alternera_proxy_dev",
   port: String.to_integer(System.get_env("DB_PORT") || "5432"),
   stacktrace: true,
   show_sensitive_data_on_connection_error: true,
@@ -77,11 +77,11 @@ config :reactive_proxy, ReactiveProxy.TrafficRepo,
 # SearchRepo for search queries (separate pool, higher statement_timeout)
 # Higher queue_target/interval so checkout waits for a free connection
 # instead of failing immediately when all 3 are busy with long queries.
-config :reactive_proxy, ReactiveProxy.SearchRepo,
+config :alternera_proxy, AlterneraProxy.SearchRepo,
   username: System.get_env("DB_USER") || "postgres",
   password: System.get_env("DB_PASSWORD") || "postgres",
   hostname: System.get_env("DB_HOST") || "localhost",
-  database: System.get_env("DB_NAME") || "reactive_proxy_dev",
+  database: System.get_env("DB_NAME") || "alternera_proxy_dev",
   port: String.to_integer(System.get_env("DB_PORT") || "5432"),
   stacktrace: true,
   show_sensitive_data_on_connection_error: true,
@@ -104,11 +104,11 @@ config :reactive_proxy, ReactiveProxy.SearchRepo,
 # Note the notifier does NOT come out of this pool — Oban.Notifiers.Postgres
 # opens its own connection and parks it on LISTEN forever, so what is
 # configured here is what Oban actually gets.
-config :reactive_proxy, ReactiveProxy.ObanRepo,
+config :alternera_proxy, AlterneraProxy.ObanRepo,
   username: System.get_env("DB_USER") || "postgres",
   password: System.get_env("DB_PASSWORD") || "postgres",
   hostname: System.get_env("DB_HOST") || "localhost",
-  database: System.get_env("DB_NAME") || "reactive_proxy_dev",
+  database: System.get_env("DB_NAME") || "alternera_proxy_dev",
   port: String.to_integer(System.get_env("DB_PORT") || "5432"),
   log: false,
   pool_size: 10,
@@ -123,7 +123,7 @@ config :reactive_proxy, ReactiveProxy.ObanRepo,
 # The watchers configuration can be used to run external
 # watchers to your application. For example, we can use it
 # to bundle .js and .css sources.
-config :reactive_proxy, ReactiveProxyWeb.Endpoint,
+config :alternera_proxy, AlterneraProxyWeb.Endpoint,
   # Binding to all interfaces to allow Docker access
   http: [
     ip: {0, 0, 0, 0},
@@ -137,8 +137,8 @@ config :reactive_proxy, ReactiveProxyWeb.Endpoint,
   ],
   check_origin: false,
   # CODE_RELOADER=false turns off code reloading, the live-reload socket and
-  # the other dev-only plugs in ReactiveProxyWeb.Endpoint. The demo
-  # environment (reactive-proxy-launch/demo-env) sets it: it mounts this
+  # the other dev-only plugs in AlterneraProxyWeb.Endpoint. The demo
+  # environment (alternera-proxy-launch/demo-env) sets it: it mounts this
   # checkout, and a recompile under the running demo shuts the app down.
   code_reloader: System.get_env("CODE_RELOADER") != "false",
   debug_errors: true,
@@ -146,10 +146,10 @@ config :reactive_proxy, ReactiveProxyWeb.Endpoint,
   # otherwise generated per checkout into .dev_secrets/. A literal here
   # would be a signing key shared by every clone of a public repository.
   watchers: [
-    esbuild: {Esbuild, :install_and_run, [:reactive_proxy, ~w(--sourcemap=inline --watch)]},
+    esbuild: {Esbuild, :install_and_run, [:alternera_proxy, ~w(--sourcemap=inline --watch)]},
     docs_esbuild: {Esbuild, :install_and_run, [:docs, ~w(--watch)]},
     lua_editor_esbuild: {Esbuild, :install_and_run, [:lua_editor, ~w(--watch)]},
-    tailwind: {Tailwind, :install_and_run, [:reactive_proxy, ~w(--watch)]}
+    tailwind: {Tailwind, :install_and_run, [:alternera_proxy, ~w(--watch)]}
   ]
 
 # ## SSL Support
@@ -182,33 +182,33 @@ config :reactive_proxy, ReactiveProxyWeb.Endpoint,
 # checkout's root keeps the other checkouts out.
 live_reload_root = Regex.escape(Path.expand("..", __DIR__))
 
-config :reactive_proxy, ReactiveProxyWeb.Endpoint,
+config :alternera_proxy, AlterneraProxyWeb.Endpoint,
   live_reload: [
     web_console_logger: false,
     patterns: [
       ~r"^#{live_reload_root}/priv/static/(?!uploads/).*(js|css|png|jpeg|jpg|gif|svg)$",
       ~r"^#{live_reload_root}/priv/gettext/.*(po)$",
-      ~r"^#{live_reload_root}/lib/reactive_proxy_web/(?:controllers|live|components|router)/?.*\.(ex|heex)$"
+      ~r"^#{live_reload_root}/lib/alternera_proxy_web/(?:controllers|live|components|router)/?.*\.(ex|heex)$"
     ]
   ]
 
 # Enable dev routes for dashboard and mailbox. token_signing_secret is set in
 # config/runtime.exs alongside secret_key_base, for the same reason.
-config :reactive_proxy, dev_routes: true
+config :alternera_proxy, dev_routes: true
 
 # Cookies are scoped by host, not port: two dev instances on localhost
 # sharing one session cookie sign each other out. An instance on a port
 # other than 4000 (a worktree's server, a preview) therefore names its
 # cookie after its port; SESSION_COOKIE_KEY names it outright. Read at
-# runtime (`ReactiveProxyWeb.Endpoint.session_options/0`), so no rebuild.
+# runtime (`AlterneraProxyWeb.Endpoint.session_options/0`), so no rebuild.
 session_cookie_key =
   case {System.get_env("SESSION_COOKIE_KEY", ""), System.get_env("PORT", "4000")} do
-    {"", "4000"} -> "_reactive_proxy_key"
-    {"", port} -> "_reactive_proxy_key_#{port}"
+    {"", "4000"} -> "_alternera_proxy_key"
+    {"", port} -> "_alternera_proxy_key_#{port}"
     {key, _port} -> key
   end
 
-config :reactive_proxy, :session_cookie_key, session_cookie_key
+config :alternera_proxy, :session_cookie_key, session_cookie_key
 
 # Configure logger
 # File handlers with rotation are configured in application.ex using Erlang's :logger_std_h
@@ -216,7 +216,7 @@ config :logger,
   level: :info
 
 # Disable debug.log file handler for performance testing
-config :reactive_proxy, :log_rotation, debug: [enabled: true]
+config :alternera_proxy, :log_rotation, debug: [enabled: true]
 
 # Console configuration
 config :logger, :console,

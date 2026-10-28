@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.Repo.Migrations.PartitionWebsocketMessages do
+defmodule AlterneraProxy.Repo.Migrations.PartitionWebsocketMessages do
   @moduledoc """
   Converts websocket_messages to a partitioned table using composite (tenant_id, week) strategy.
 

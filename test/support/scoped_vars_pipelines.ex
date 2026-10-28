@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.ScopedVarsPipelines do
+defmodule AlterneraProxy.ScopedVarsPipelines do
   @moduledoc """
   The pipelines the scoped variables door tests share
   (`PipelineScopedVarsH1Test`, `PipelineScopedVarsH2Test`, spec 063 S3):

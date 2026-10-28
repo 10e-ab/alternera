@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.Contract.WebSocketFileStorageTest do
+defmodule AlterneraProxy.Contract.WebSocketFileStorageTest do
   @moduledoc """
   Contract tests for WebSocket file storage cleanup.
 
@@ -6,9 +6,9 @@ defmodule ReactiveProxy.Contract.WebSocketFileStorageTest do
   """
 
   # async: false because the delete_week_files tests override global Application config
-  use ReactiveProxy.DataCase, async: false
+  use AlterneraProxy.DataCase, async: false
 
-  alias ReactiveProxy.Partition.FileCleanup
+  alias AlterneraProxy.Partition.FileCleanup
 
   @tenant_id "88db662f-f514-439a-b1cc-11c0c67085bb"
 
@@ -21,10 +21,10 @@ defmodule ReactiveProxy.Contract.WebSocketFileStorageTest do
       File.mkdir_p!(tmp_dir)
 
       # Override the storage dir config for this test
-      original_config = Application.get_env(:reactive_proxy, :storage_paths, [])
+      original_config = Application.get_env(:alternera_proxy, :storage_paths, [])
 
       Application.put_env(
-        :reactive_proxy,
+        :alternera_proxy,
         :storage_paths,
         Keyword.put(original_config, :body_storage_dir, tmp_dir)
       )
@@ -42,7 +42,7 @@ defmodule ReactiveProxy.Contract.WebSocketFileStorageTest do
 
       on_exit(fn ->
         # Restore original config
-        Application.put_env(:reactive_proxy, :storage_paths, original_config)
+        Application.put_env(:alternera_proxy, :storage_paths, original_config)
         # Cleanup temp directory
         File.rm_rf(tmp_dir)
       end)

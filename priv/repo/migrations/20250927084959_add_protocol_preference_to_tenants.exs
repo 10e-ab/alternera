@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.Repo.Migrations.AddProtocolPreferenceToTenants do
+defmodule AlterneraProxy.Repo.Migrations.AddProtocolPreferenceToTenants do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

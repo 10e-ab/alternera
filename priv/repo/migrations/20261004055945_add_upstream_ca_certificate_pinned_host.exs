@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.Repo.Migrations.AddUpstreamCaCertificatePinnedHost do
+defmodule AlterneraProxy.Repo.Migrations.AddUpstreamCaCertificatePinnedHost do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 
@@ -14,7 +14,7 @@ defmodule ReactiveProxy.Repo.Migrations.AddUpstreamCaCertificatePinnedHost do
 
     # Rows the UI saved before the column existed carry their host in their
     # name or description; the statements are shared with their test.
-    Enum.each(ReactiveProxy.SSL.UpstreamCaPinnedHostBackfill.statements(), &execute/1)
+    Enum.each(AlterneraProxy.SSL.UpstreamCaPinnedHostBackfill.statements(), &execute/1)
   end
 
   def down do

@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.Repo.Migrations.RenameOutboundSchemeToConnectionType do
+defmodule AlterneraProxy.Repo.Migrations.RenameOutboundSchemeToConnectionType do
   use Ecto.Migration
 
   def up do

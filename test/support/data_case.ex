@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.DataCase do
+defmodule AlterneraProxy.DataCase do
   @moduledoc """
   This module defines the setup for tests requiring
   access to the application's data layer.
@@ -10,33 +10,33 @@ defmodule ReactiveProxy.DataCase do
   we enable the SQL sandbox, so changes done to the database
   are reverted at the end of every test. If you are using
   PostgreSQL, you can even run database tests asynchronously
-  by setting `use ReactiveProxy.DataCase, async: true`, although
+  by setting `use AlterneraProxy.DataCase, async: true`, although
   this option is not recommended for other databases.
   """
 
   use ExUnit.CaseTemplate
 
+  alias AlterneraProxy.Pipelines
+  alias AlterneraProxy.Proxy.Authenticator
+  alias AlterneraProxy.RateLimiting.RateLimitManager
+  alias AlterneraProxy.SettingsCache
+  alias AlterneraProxy.StreamBuffer
   alias Ecto.Adapters.SQL.Sandbox
-  alias ReactiveProxy.Pipelines
-  alias ReactiveProxy.Proxy.Authenticator
-  alias ReactiveProxy.RateLimiting.RateLimitManager
-  alias ReactiveProxy.SettingsCache
-  alias ReactiveProxy.StreamBuffer
 
   using do
     quote do
-      alias ReactiveProxy.Repo
+      alias AlterneraProxy.Repo
 
       import Ecto
       import Ecto.Changeset
       import Ecto.Query
-      import ReactiveProxy.DataCase
-      import ReactiveProxy.Factory
+      import AlterneraProxy.DataCase
+      import AlterneraProxy.Factory
     end
   end
 
   setup tags do
-    ReactiveProxy.DataCase.setup_sandbox(tags)
+    AlterneraProxy.DataCase.setup_sandbox(tags)
 
     # For async tests, start isolated instances of singletons
     if tags[:async] do
@@ -102,7 +102,7 @@ defmodule ReactiveProxy.DataCase do
   #   :use_traffic_repo — writes that go through `TrafficRepo` from a process
   #     the test does not own (e.g. ConnectionRecorder's `Task.start`).
   #   :use_oban_repo    — reads or writes against `oban_jobs`, including
-  #     `use Oban.Testing, repo: ReactiveProxy.ObanRepo`. Oban itself needs
+  #     `use Oban.Testing, repo: AlterneraProxy.ObanRepo`. Oban itself needs
   #     nothing here: test env runs `testing: :inline`, whose engine executes
   #     jobs in-process and never touches the database.
   #   :use_search_repo  — code that reaches `SearchRepo` directly. Application
@@ -111,13 +111,13 @@ defmodule ReactiveProxy.DataCase do
   #     `Timeline.repo/0` read them from application env, which every process
   #     sees.
   def setup_sandbox(tags) do
-    pid = Sandbox.start_owner!(ReactiveProxy.Repo, shared: not tags[:async])
+    pid = Sandbox.start_owner!(AlterneraProxy.Repo, shared: not tags[:async])
 
     optional =
       for {tag, repo} <- [
-            use_traffic_repo: ReactiveProxy.TrafficRepo,
-            use_oban_repo: ReactiveProxy.ObanRepo,
-            use_search_repo: ReactiveProxy.SearchRepo
+            use_traffic_repo: AlterneraProxy.TrafficRepo,
+            use_oban_repo: AlterneraProxy.ObanRepo,
+            use_search_repo: AlterneraProxy.SearchRepo
           ],
           tags[tag],
           do: Sandbox.start_owner!(repo, shared: not tags[:async])

@@ -1,10 +1,10 @@
-defmodule ReactiveProxy.Integration.RateLimiting.AutoResumeIntegrationTest do
+defmodule AlterneraProxy.Integration.RateLimiting.AutoResumeIntegrationTest do
   # RateLimitManager resolves its server + ETS tables from the caller's process
   # dictionary, which DataCase's async setup isolates per test — so async is safe.
-  use ReactiveProxy.DataCase, async: true
+  use AlterneraProxy.DataCase, async: true
 
-  alias ReactiveProxy.Accounts.Tenant
-  alias ReactiveProxy.RateLimiting.RateLimitManager
+  alias AlterneraProxy.Accounts.Tenant
+  alias AlterneraProxy.RateLimiting.RateLimitManager
 
   describe "Scenario 5: Auto-resuming recording" do
     test "system automatically resumes when window resets" do

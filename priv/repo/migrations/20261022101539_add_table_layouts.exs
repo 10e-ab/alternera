@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.Repo.Migrations.AddTableLayouts do
+defmodule AlterneraProxy.Repo.Migrations.AddTableLayouts do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

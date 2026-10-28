@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.Repo.Migrations.PipelineTestSchedules do
+defmodule AlterneraProxy.Repo.Migrations.PipelineTestSchedules do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

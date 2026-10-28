@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.Repo.Migrations.AddScriptCacheMaxEntries do
+defmodule AlterneraProxy.Repo.Migrations.AddScriptCacheMaxEntries do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.Repo.Migrations.MigrateExistingDataToMultitenancy do
+defmodule AlterneraProxy.Repo.Migrations.MigrateExistingDataToMultitenancy do
   use Ecto.Migration
   import Ecto.Query
 

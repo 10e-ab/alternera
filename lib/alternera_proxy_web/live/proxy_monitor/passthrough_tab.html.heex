@@ -1,0 +1,81 @@
+<div id="passthrough-tab" class="space-y-6">
+  <div class="flex justify-end -mb-4">
+    <.help_link topic={:monitor_passthrough} />
+  </div>
+  <.passthrough_stats_component
+    stats={@passthrough_stats}
+    tenant_id={@tenant_id}
+    recording_mode={@recording_mode}
+    hosts_data={@hosts_data}
+    hosts_loading={@hosts_loading}
+    time_range={@time_range}
+    time_anchor={@time_anchor}
+    date_from={@date_from}
+    date_to={@date_to}
+    streams={%{passthrough_hosts: @streams.passthrough_hosts}}
+    passthrough_hosts_stream={@streams.passthrough_hosts}
+    paused={@paused}
+    pending_updates={@pending_updates}
+    new_hosts_count={@new_hosts_count}
+    timezone={@timezone}
+    stats_collapsed={@stats_collapsed}
+    filters_collapsed={@filters_collapsed}
+    filter_errors={@filter_errors}
+    target={@myself}
+  />
+  <%!-- Record Host where a `*.` entry covers the host: removing it records
+       every other host below it too, so the removal waits for this. --%>
+  <.reactive_modal
+    id="passthrough-record-host-confirm"
+    show={@record_host_confirm != nil}
+    title="Remove a wildcard from the passthrough hosts?"
+    on_cancel="cancel_stop_ignoring_host"
+    on_cancel_target={@myself}
+    size="lg"
+  >
+    <:body>
+      <div :if={@record_host_confirm} class="space-y-4 text-sm text-gray-700 dark:text-gray-300">
+        <p>
+          Recording <code class="font-mono">{@record_host_confirm.host}</code>
+          removes these entries from the passthrough hosts:
+        </p>
+        <ul id="passthrough-record-host-confirm-entries" class="list-disc ml-5 space-y-1">
+          <li
+            :for={entry <- @record_host_confirm.entries}
+            id={"passthrough-record-host-confirm-entry-#{entry}"}
+            class="font-mono"
+          >
+            {entry}
+          </li>
+        </ul>
+        <p
+          :for={wildcard <- @record_host_confirm.wildcards}
+          id={"passthrough-record-host-confirm-wildcard-#{wildcard}"}
+        >
+          <code class="font-mono">{wildcard}</code>
+          also covers other hosts: they will be recorded too.
+        </p>
+      </div>
+    </:body>
+    <:actions>
+      <button
+        type="button"
+        id="passthrough-record-host-cancel-button"
+        phx-click="cancel_stop_ignoring_host"
+        phx-target={@myself}
+        class="ap-btn ap-btn-secondary"
+      >
+        Cancel
+      </button>
+      <button
+        type="button"
+        id="passthrough-record-host-confirm-button"
+        phx-click="confirm_stop_ignoring_host"
+        phx-target={@myself}
+        class="ap-btn ap-btn-danger"
+      >
+        Remove and record
+      </button>
+    </:actions>
+  </.reactive_modal>
+</div>

@@ -5,7 +5,7 @@ defmodule LoadTest.NestedTls do
   @moduledoc """
   Runs a CLIENT TLS handshake *inside* an already-established outer
   `:sslsocket` — the load-test mirror of the proxy's
-  `ReactiveProxy.Proxy.SecureIngress.TlsInTls`.
+  `AlterneraProxy.Proxy.SecureIngress.TlsInTls`.
 
   ## Why this exists
 

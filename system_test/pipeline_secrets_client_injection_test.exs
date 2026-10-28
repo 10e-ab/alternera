@@ -1,11 +1,11 @@
 # Bootstrap system test environment
 Code.require_file("system_test/support/system_test_bootstrap.ex")
-ReactiveProxy.SystemTest.Bootstrap.start()
+AlterneraProxy.SystemTest.Bootstrap.start()
 Code.require_file("system_test/support/pipeline_matrix.ex")
 
 ExUnit.start(autorun: false)
 
-defmodule ReactiveProxy.SystemTest.PipelineSecretsClientInjectionTest do
+defmodule AlterneraProxy.SystemTest.PipelineSecretsClientInjectionTest do
   @moduledoc """
   A client cannot reach a tenant secret by writing a reference itself
   (spec 047, T031: FR-020, FR-021, FR-027, V-4, V-5), in every door ×
@@ -33,14 +33,14 @@ defmodule ReactiveProxy.SystemTest.PipelineSecretsClientInjectionTest do
   Run with: ./system_test/run_system_test.sh system_test/pipeline_secrets_client_injection_test.exs
   """
 
-  alias ReactiveProxy.SystemTest.PipelineMatrix
+  alias AlterneraProxy.SystemTest.PipelineMatrix
 
   use ExUnit.Case,
     async: false,
     parameterize: PipelineMatrix.rows(protocols: [:http1, :h2c, :http2])
 
-  alias ReactiveProxy.SystemTest.PipelineScenarioHelper, as: H
-  alias ReactiveProxy.SystemTest.SecretVars
+  alias AlterneraProxy.SystemTest.PipelineScenarioHelper, as: H
+  alias AlterneraProxy.SystemTest.SecretVars
 
   @moduletag :system_test
 

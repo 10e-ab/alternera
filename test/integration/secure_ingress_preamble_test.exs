@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.Integration.SecureIngressPreambleTest do
+defmodule AlterneraProxy.Integration.SecureIngressPreambleTest do
   @moduledoc """
   T005/T006 (feature 030) — `rpsr/1` channel auth on the secure ingress, per
   `specs/030-relay-channel-auth/contracts/preamble_protocol.md` and research
@@ -16,17 +16,17 @@ defmodule ReactiveProxy.Integration.SecureIngressPreambleTest do
   must pass BEFORE and AFTER.
   """
 
-  use ReactiveProxy.DataCase, async: false
+  use AlterneraProxy.DataCase, async: false
 
   import Bitwise
-  import ReactiveProxy.SecureIngressTestHelpers, except: [start_plain_upstream!: 1]
-  import ReactiveProxy.TestHelpers
+  import AlterneraProxy.SecureIngressTestHelpers, except: [start_plain_upstream!: 1]
+  import AlterneraProxy.TestHelpers
 
-  alias ReactiveProxy.Proxy.Authenticator
-  alias ReactiveProxy.Proxy.AuthRateLimiter
-  alias ReactiveProxy.Proxy.Streaming.H2HpackCodecPair
-  alias ReactiveProxy.Test.MtlsFixtures
-  alias ReactiveProxy.TrafficRepo
+  alias AlterneraProxy.Proxy.Authenticator
+  alias AlterneraProxy.Proxy.AuthRateLimiter
+  alias AlterneraProxy.Proxy.Streaming.H2HpackCodecPair
+  alias AlterneraProxy.Test.MtlsFixtures
+  alias AlterneraProxy.TrafficRepo
 
   @moduletag :integration
   @moduletag :secure_ingress

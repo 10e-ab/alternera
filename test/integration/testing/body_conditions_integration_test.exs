@@ -1,11 +1,11 @@
-defmodule ReactiveProxy.Integration.Testing.BodyConditionsIntegrationTest do
-  use ReactiveProxy.DataCase, async: true
+defmodule AlterneraProxy.Integration.Testing.BodyConditionsIntegrationTest do
+  use AlterneraProxy.DataCase, async: true
 
-  import ReactiveProxy.TestHelpers
+  import AlterneraProxy.TestHelpers
 
-  alias ReactiveProxy.Accounts.UserTenantMembership
-  alias ReactiveProxy.Testing
-  alias ReactiveProxy.Testing.TestMatcher
+  alias AlterneraProxy.Accounts.UserTenantMembership
+  alias AlterneraProxy.Testing
+  alias AlterneraProxy.Testing.TestMatcher
 
   setup do
     # Create test tenant and user using helpers

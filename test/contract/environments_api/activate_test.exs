@@ -1,23 +1,23 @@
-defmodule ReactiveProxy.Contract.EnvironmentsApi.ActivateTest do
+defmodule AlterneraProxy.Contract.EnvironmentsApi.ActivateTest do
   @moduledoc """
   Contract tests for POST /api/tenants/:tenant_id/environments/:id/activate
 
   Verifies the API contract from specs/015-add-environments-and/contracts/environments-api.yaml
   """
-  use ReactiveProxyWeb.ConnCase, async: true
+  use AlterneraProxyWeb.ConnCase, async: true
 
   describe "POST /api/tenants/:tenant_id/environments/:id/activate" do
     setup %{conn: conn} do
-      tenant = ReactiveProxy.TestHelpers.create_tenant()
+      tenant = AlterneraProxy.TestHelpers.create_tenant()
 
       admin_user =
-        ReactiveProxy.TestHelpers.create_user(%{
+        AlterneraProxy.TestHelpers.create_user(%{
           is_super_admin: true,
           current_tenant_id: tenant.id
         })
 
       {:ok, api_key} =
-        ReactiveProxy.Accounts.ApiKey
+        AlterneraProxy.Accounts.ApiKey
         |> Ash.Changeset.for_create(
           :create,
           %{
@@ -42,7 +42,7 @@ defmodule ReactiveProxy.Contract.EnvironmentsApi.ActivateTest do
     test "activates an environment", %{conn: conn, tenant_id: tenant_id} do
       # First environment is automatically set as active
       {:ok, env} =
-        ReactiveProxy.Testing.Environment
+        AlterneraProxy.Testing.Environment
         |> Ash.Changeset.for_create(:create, %{name: "Production"}, tenant: tenant_id)
         |> Ash.create(authorize?: false, tenant: tenant_id)
 
@@ -63,13 +63,13 @@ defmodule ReactiveProxy.Contract.EnvironmentsApi.ActivateTest do
     } do
       # First environment is automatically set as active
       {:ok, env1} =
-        ReactiveProxy.Testing.Environment
+        AlterneraProxy.Testing.Environment
         |> Ash.Changeset.for_create(:create, %{name: "Development"}, tenant: tenant_id)
         |> Ash.create(authorize?: false, tenant: tenant_id)
 
       # Second environment is automatically inactive
       {:ok, env2} =
-        ReactiveProxy.Testing.Environment
+        AlterneraProxy.Testing.Environment
         |> Ash.Changeset.for_create(:create, %{name: "Production"}, tenant: tenant_id)
         |> Ash.create(authorize?: false, tenant: tenant_id)
 
@@ -84,7 +84,7 @@ defmodule ReactiveProxy.Contract.EnvironmentsApi.ActivateTest do
 
       # env1 should now be inactive
       {:ok, updated_env1} =
-        ReactiveProxy.Testing.Environment
+        AlterneraProxy.Testing.Environment
         |> Ash.get(env1.id, tenant: tenant_id, authorize?: false)
 
       assert updated_env1.is_active == false
@@ -102,10 +102,10 @@ defmodule ReactiveProxy.Contract.EnvironmentsApi.ActivateTest do
     end
 
     test "cannot activate environment from different tenant", %{conn: conn, tenant_id: tenant_id} do
-      other_tenant = ReactiveProxy.TestHelpers.create_tenant()
+      other_tenant = AlterneraProxy.TestHelpers.create_tenant()
 
       {:ok, other_env} =
-        ReactiveProxy.Testing.Environment
+        AlterneraProxy.Testing.Environment
         |> Ash.Changeset.for_create(:create, %{name: "Other"}, tenant: other_tenant.id)
         |> Ash.create(authorize?: false, tenant: other_tenant.id)
 
@@ -120,7 +120,7 @@ defmodule ReactiveProxy.Contract.EnvironmentsApi.ActivateTest do
     test "already active environment remains active", %{conn: conn, tenant_id: tenant_id} do
       # First environment is automatically set as active
       {:ok, env} =
-        ReactiveProxy.Testing.Environment
+        AlterneraProxy.Testing.Environment
         |> Ash.Changeset.for_create(:create, %{name: "Active"}, tenant: tenant_id)
         |> Ash.create(authorize?: false, tenant: tenant_id)
 

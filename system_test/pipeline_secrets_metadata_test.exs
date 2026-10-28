@@ -1,11 +1,11 @@
 # Bootstrap system test environment
 Code.require_file("system_test/support/system_test_bootstrap.ex")
-ReactiveProxy.SystemTest.Bootstrap.start()
+AlterneraProxy.SystemTest.Bootstrap.start()
 Code.require_file("system_test/support/pipeline_matrix.ex")
 
 ExUnit.start(autorun: false)
 
-defmodule ReactiveProxy.SystemTest.PipelineSecretsMetadataTest do
+defmodule AlterneraProxy.SystemTest.PipelineSecretsMetadataTest do
   @moduledoc """
   What the recorded exchange says about the secrets its pipelines wrote
   (`http_exchanges.metadata`, `Proxy.ExchangeMetadata`), and that nothing
@@ -33,14 +33,14 @@ defmodule ReactiveProxy.SystemTest.PipelineSecretsMetadataTest do
   Run with: ./system_test/run_system_test.sh system_test/pipeline_secrets_metadata_test.exs
   """
 
-  alias ReactiveProxy.SystemTest.PipelineMatrix
+  alias AlterneraProxy.SystemTest.PipelineMatrix
 
   use ExUnit.Case,
     async: false,
     parameterize: PipelineMatrix.rows(protocols: [:http1, :h2c, :http2])
 
-  alias ReactiveProxy.SystemTest.PipelineScenarioHelper, as: H
-  alias ReactiveProxy.SystemTest.SecretVars
+  alias AlterneraProxy.SystemTest.PipelineScenarioHelper, as: H
+  alias AlterneraProxy.SystemTest.SecretVars
 
   @moduletag :system_test
 
