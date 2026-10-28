@@ -274,6 +274,9 @@ defmodule ReactiveProxy.Pipelines.Compiler do
 
     Map.merge(sections, %{
       id: pipeline["id"],
+      # The saved state compiled, which its executions record; nil when
+      # the map has none (a caller that compiles maps of its own).
+      revision: pipeline["revision"],
       name: pipeline["name"] || "",
       tenant_id: pipeline["tenant_id"],
       priority: pipeline["priority"] || 100,
@@ -387,6 +390,7 @@ defmodule ReactiveProxy.Pipelines.Compiler do
     Enum.map(pipelines, fn pipeline ->
       %{
         "id" => pipeline["id"],
+        "revision" => pipeline["revision"],
         "name" => pipeline["name"],
         "host_pattern" => pipeline["host_pattern"],
         "priority" => pipeline["priority"] || 100,

@@ -34,6 +34,7 @@ defmodule ReactiveProxy.Pipelines.CompiledPayloadShapeTest do
     :over_limit,
     :priority,
     :result,
+    :revision,
     :step_outcomes,
     :tenant_id
   ]

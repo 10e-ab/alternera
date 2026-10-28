@@ -1273,9 +1273,15 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
           :if={loaded?(@execution.pipeline)}
           id={"#{@dom}-flow"}
           data-workbench-open={
-            FlowComponents.workbench_key(@execution.pipeline.id, @execution.exchange_id)
+            FlowComponents.workbench_key(@execution.pipeline.id, @execution.exchange_id,
+              revision: execution_revision(@execution)
+            )
           }
-          navigate={FlowComponents.flow_path(@execution.pipeline.id, @execution.exchange_id)}
+          navigate={
+            FlowComponents.flow_path(@execution.pipeline.id, @execution.exchange_id,
+              revision: execution_revision(@execution)
+            )
+          }
           title="The pipeline as a flow diagram"
           aria-label={"Flow of #{@execution.pipeline.name}"}
           class="ml-auto inline-flex items-center gap-1 px-2 py-1 text-xs font-medium text-blue-600 hover:text-blue-800 dark:text-blue-400 dark:hover:text-blue-300 rounded hover:bg-gray-100 dark:hover:bg-gray-800"
@@ -1951,8 +1957,16 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
           <.link
             :if={row.called && called_exists?(row.called, @call_links)}
             id={"#{@id}-#{row.position}-called-flow"}
-            data-workbench-open={FlowComponents.workbench_key(row.called.id, @call_links.exchange_id)}
-            navigate={FlowComponents.flow_path(row.called.id, @call_links.exchange_id)}
+            data-workbench-open={
+              FlowComponents.workbench_key(row.called.id, @call_links.exchange_id,
+                revision: row.called.revision
+              )
+            }
+            navigate={
+              FlowComponents.flow_path(row.called.id, @call_links.exchange_id,
+                revision: row.called.revision
+              )
+            }
             data-no-expand
             title="The called pipeline as a flow diagram"
             aria-label={"Flow of #{called_name(row.called, @call_links)}"}
@@ -2260,8 +2274,16 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
   # The pipeline a Call step called, as its summary records it.
   defp called_pipeline(plugin, %{} = summary) when plugin in [:call, "call"] do
     case detail(summary, :pipeline_id) do
-      id when is_binary(id) -> %{id: id, name: detail(summary, :pipeline_name)}
-      _no_pipeline -> nil
+      id when is_binary(id) ->
+        %{
+          id: id,
+          name: detail(summary, :pipeline_name),
+          # The revision it ran at, on a call recorded since revisions.
+          revision: detail(summary, :pipeline_revision)
+        }
+
+      _no_pipeline ->
+        nil
     end
   end
 
@@ -2271,9 +2293,26 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
   defp without_called(summary, nil), do: summary
 
   defp without_called(%{} = summary, _called),
-    do: Map.drop(summary, [:pipeline_id, :pipeline_name, "pipeline_id", "pipeline_name"])
+    do:
+      Map.drop(summary, [
+        :pipeline_id,
+        :pipeline_name,
+        :pipeline_revision,
+        "pipeline_id",
+        "pipeline_name",
+        "pipeline_revision"
+      ])
 
   defp without_called(summary, _called), do: summary
+
+  # The revision the execution's pipeline ran at: its Flow draws that one.
+  # Nil on an execution recorded before revisions, or a live map without it.
+  defp execution_revision(execution) do
+    case Map.get(execution, :pipeline_revision) do
+      revision when is_integer(revision) -> revision
+      _none -> nil
+    end
+  end
 
   defp called_exists?(called, %{called: %{} = existing}), do: Map.has_key?(existing, called.id)
   defp called_exists?(_called, _links), do: false

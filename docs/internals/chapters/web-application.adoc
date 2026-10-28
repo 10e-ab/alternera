@@ -536,7 +536,12 @@ on the idle stop) and is dropped when it goes down or calls
 stops: the first message sets a timer (`FlowState.schedule_follow/1`,
 `flow_follow_draft_ms`, 300 ms by default) and the draft is read and
 dry-run again when it fires; the callees inside the Call steps are
-found again only when the draft's Call steps moved or changed.
+found again only when the draft's Call steps moved or changed. A flow
+opened at an earlier revision (`?revision=` on the page,
+`"pipeline-flow:<id>?revision=<n>"` in the Workbench, a tab of its own;
+`FlowState.read_revision/5`) draws the version that holds it and
+neither reads nor observes a draft (`observe_draft/2` answers `:none`,
+`follow_draft/2` keeps the state).
 `Sessions.list/1` finds the drafts people are in from the
 live `editing_clients` rows (any instance) and the local sessions, and
 `Sessions.participants/3` is what makes `update_pipeline` (and

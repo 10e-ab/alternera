@@ -3773,9 +3773,12 @@ With the `version_history` feature licensed, the editor shows a
 History** as a Workbench tab after the editor (with the Workbench
 switched off, as a panel below the editor); the tab's **Edit** goes back
 to the editor. The history lists one row per version with its action, the number of fields it
-changed and its time; expanding a row shows those fields. **Restore this
-version** re-applies only the fields that version changed and records the restore as a new
-version. Each of the three sections counts as one field. Tick two rows to **Compare Selected**; **Load more...** fetches
+changed since the version before it and its time; expanding a row
+shows those fields with their new values. Every version holds the whole
+pipeline as that save left it, with its revision (see
+[A pipeline as it ran](#a-pipeline-as-it-ran)), so **Restore this
+version** puts the pipeline back as it was then and records the restore
+as a new version, with a revision of its own. Each of the three sections counts as one field. Tick two rows to **Compare Selected**; **Load more...** fetches
 twenty more. Compiled versions are versioned separately — see
 [Compilation status](#compilation-status).
 
@@ -4873,6 +4876,34 @@ already open on the pipeline): the step and everything around it
 unfold, and it scrolls into view and flashes. A step saved before step
 ids existed has no **Open in editor**. The close button closes the
 details.
+
+### A pipeline as it ran
+
+A pipeline has a **revision**: 1 when it is created, and one more with
+every save that changes it (the editor's Update, the Enabled/Disabled
+toggle, an import, a version restore, a save through the MCP tools or
+the JSON:API). Every exchange records the revision of each pipeline that
+ran on it, the ones its Call steps ran included, and every execution the
+revision of its pipeline, so an old exchange's pipeline is shown as it
+ran, not as it has been saved since.
+
+**Show** beside a pipeline of an [expanded exchange](recording.md), and
+**Flow** on an execution and on a Call step's called pipeline in the
+Pipeline Executions window, open the flow at that revision. A note above
+the diagram says which revision it is and when it was saved, and links
+to the pipeline as it is now. The flow at an earlier revision is read
+only: the step details offer no changes, no draft is drawn, and a save
+does not redraw it. The pipelines wrapped around it and those its Call
+steps run are drawn at the revisions the exchange recorded for them
+when it ran them, the others as they are now. **Preview** runs that
+revision on the exchange. At the pipeline's current revision the flow
+is the ordinary one. A pipeline deleted since is drawn from its
+versions, marked as deleted.
+
+Exchanges and executions recorded before revisions existed have none,
+and open the pipeline as it is now. A pipeline's versions are kept for
+as long as the tenant exists, deleted pipelines' too; a revision no
+version holds draws the pipeline as it is now, with a note saying so.
 
 ### Configuration and Preview
 

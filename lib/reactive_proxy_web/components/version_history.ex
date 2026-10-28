@@ -19,6 +19,11 @@ defmodule ReactiveProxyWeb.Components.VersionHistory do
   once per id given: the pipeline editor's Tests panel links a test
   history's version this way. Only a version on a loaded page opens.
 
+  A resource tracked as snapshots (`Pipeline`: every version holds the
+  whole definition) lists, per version, what changed since the version
+  before it, as one tracked as changes only does; restoring a version
+  writes the whole state it holds.
+
   `can_restore` (default `true`) is whether the viewer may write the resource.
   With `false` the Restore button is not rendered and a `restore_version`
   event is refused: the parent gets `{:version_restore_refused, resource_id}`
@@ -30,6 +35,7 @@ defmodule ReactiveProxyWeb.Components.VersionHistory do
   require Ash.Query
   require Logger
 
+  alias AshPaperTrail.Resource.Info, as: PaperTrailInfo
   alias ReactiveProxy.ExportImport.VersionCompare
   alias ReactiveProxy.Testing.TestDisplayMasking
   alias ReactiveProxyWeb.Components.VersionDiff
@@ -40,6 +46,7 @@ defmodule ReactiveProxyWeb.Components.VersionHistory do
     {:ok,
      socket
      |> assign(:versions, [])
+     |> assign(:changed, %{})
      |> assign(:loading, true)
      |> assign(:page, 1)
      |> assign(:has_more, false)
@@ -194,7 +201,7 @@ defmodule ReactiveProxyWeb.Components.VersionHistory do
 
               <%!-- Changed fields summary --%>
               <span class="text-xs text-gray-600 dark:text-gray-300">
-                {map_size(version.changes || %{})} fields
+                {map_size(Map.get(@changed, version.id, %{}))} fields
               </span>
 
               <%!-- Spacer --%>
@@ -240,7 +247,10 @@ defmodule ReactiveProxyWeb.Components.VersionHistory do
                   <%!-- What a test's version holds is shown as the viewer may
                        see it; restoring the version writes what it holds. --%>
                   <div
-                    :for={{field, value} <- Enum.sort(shown_changes(version, @masking_scope))}
+                    :for={
+                      {field, value} <-
+                        Enum.sort(shown_changed(version, @changed, @masking_scope))
+                    }
                     class="flex items-start gap-2 text-xs"
                   >
                     <span class="font-mono font-semibold text-gray-600 dark:text-gray-300 min-w-[120px]">
@@ -443,6 +453,10 @@ defmodule ReactiveProxyWeb.Components.VersionHistory do
   defp shown_changes(version, scope),
     do: TestDisplayMasking.version_changes(version.changes || %{}, scope)
 
+  # What the version changed (`changed_fields/3`), as the viewer may see it.
+  defp shown_changed(version, changed, scope),
+    do: TestDisplayMasking.version_changes(Map.get(changed, version.id, %{}), scope)
+
   # Restore logic
 
   # A tenant's `disabled` is a super admin's switch, not a setting a version
@@ -450,6 +464,9 @@ defmodule ReactiveProxyWeb.Components.VersionHistory do
   # a super admin had disabled, and the `Tenant` policy now refuses the whole
   # restore for anyone else if it is in the changes.
   defp restore_skips?(ReactiveProxy.Accounts.Tenant, "disabled"), do: true
+  # A pipeline's revision names a save; the restore is a save of its own
+  # and takes the next one (`Pipelines.Changes.BumpRevision`).
+  defp restore_skips?(ReactiveProxy.Pipelines.Pipeline, "revision"), do: true
   defp restore_skips?(_resource_module, _key), do: false
 
   defp apply_restore(socket, changes) do
@@ -541,9 +558,15 @@ defmodule ReactiveProxyWeb.Components.VersionHistory do
         versions = Enum.take(results, @versions_per_page)
 
         existing = if page > 1, do: socket.assigns.versions, else: []
+        changed = if page > 1, do: socket.assigns.changed, else: %{}
+
+        # The row after the page, when there is one, is the version before
+        # the page's oldest.
+        before_page = Enum.at(results, @versions_per_page)
 
         socket
         |> assign(:versions, existing ++ versions)
+        |> assign(:changed, Map.merge(changed, changed_fields(socket, versions, before_page)))
         |> assign(:has_more, has_more)
         |> assign(:loading, false)
 
@@ -552,6 +575,29 @@ defmodule ReactiveProxyWeb.Components.VersionHistory do
         assign(socket, :loading, false)
     end
   end
+
+  # What each version changed, by version id. A changes-only version holds
+  # just that; a snapshot holds every field, so it is compared with the
+  # version before it (the next one in the newest-first list, or
+  # `before_page` for the page's oldest; the first version changed all).
+  defp changed_fields(socket, versions, before_page) do
+    resource = version_to_resource_module(socket.assigns.version_module)
+
+    if PaperTrailInfo.change_tracking_mode(resource) == :snapshot do
+      versions
+      |> Enum.zip(Enum.drop(versions, 1) ++ [before_page])
+      |> Map.new(fn {version, previous} ->
+        {version.id, snapshot_diff(version.changes || %{}, previous && previous.changes)}
+      end)
+    else
+      Map.new(versions, &{&1.id, &1.changes || %{}})
+    end
+  end
+
+  defp snapshot_diff(changes, nil), do: changes
+
+  defp snapshot_diff(changes, previous),
+    do: Map.reject(changes, fn {field, value} -> Map.get(previous, field) == value end)
 
   # Helpers
 

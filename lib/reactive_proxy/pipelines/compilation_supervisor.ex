@@ -346,6 +346,8 @@ defmodule ReactiveProxy.Pipelines.CompilationSupervisor do
   defp pipeline_to_map(pipeline) do
     %{
       "id" => pipeline.id,
+      # The saved state compiled: each execution of it records this.
+      "revision" => pipeline.revision,
       "name" => pipeline.name,
       "host_pattern" => pipeline.host_pattern,
       "priority" => pipeline.priority,
@@ -438,9 +440,15 @@ defmodule ReactiveProxy.Pipelines.CompilationSupervisor do
     end
   end
 
-  defp store_compiled_module(tenant_id, version, compiled, _pipelines, compiler_options) do
-    # Add compiler options to metadata
-    metadata_with_options = Map.put(compiled.metadata, :compiler_options, compiler_options)
+  defp store_compiled_module(tenant_id, version, compiled, pipelines, compiler_options) do
+    # Add compiler options to metadata, and the revision of every pipeline
+    # compiled (id => revision): which saved states the version runs, kept
+    # with the version row (the pruner deletes old ones), read by none of
+    # the request path.
+    metadata_with_options =
+      compiled.metadata
+      |> Map.put(:compiler_options, compiler_options)
+      |> Map.put(:pipeline_revisions, Map.new(pipelines, &{&1["id"], &1["revision"]}))
 
     Logger.debug(
       "[store_compiled_module] tenant=#{tenant_id} version=#{version} compiler_options=#{inspect(compiler_options)} metadata_with_options=#{inspect(metadata_with_options)}"

@@ -8,7 +8,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.TestsPanel do
   **Run all** and a test's **Run** run against the DRAFT: the tenant's
   pipelines in stored form (`PipelineTests.tenant_pipelines/1`) with the
   edited pipeline's entry replaced by the editor's current state
-  (`draft_pipelines/1`, `Editor.preview_pipeline/1` plus the priority and
+  (`draft_pipelines/1`, `Editor.Save.preview_pipeline/2` plus the priority and
   the enabled switch). A run goes off the LiveView process
   (`start_async(:tests, …)`); each carries the generation it started
   under, and a result from an older one is dropped, as the preview's
@@ -106,7 +106,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.TestsPanel do
   alias ReactiveProxyWeb.Components.SavePipelineTest
   alias ReactiveProxyWeb.NotificationHelpers
   alias ReactiveProxyWeb.ObservatoryLive.StatusColours
-  alias ReactiveProxyWeb.PipelinesLive.Editor
+  alias ReactiveProxyWeb.PipelinesLive.Editor.Save
   alias ReactiveProxyWeb.PipelinesLive.TestSchedule
   alias ReactiveProxyWeb.PipelinesLive.TestStatus
   alias ReactiveProxyWeb.TestWriteAccess
@@ -869,7 +869,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.TestsPanel do
     |> Enum.map(&{&1, Ecto.Changeset.get_field(form, &1)})
     |> Enum.reject(fn {_key, value} -> is_nil(value) end)
     |> Map.new()
-    |> then(&Map.merge(Editor.preview_pipeline(socket), &1))
+    |> then(&Map.merge(Save.preview_pipeline(socket), &1))
   end
 
   @doc """

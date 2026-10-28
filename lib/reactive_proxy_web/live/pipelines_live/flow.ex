@@ -13,12 +13,20 @@ defmodule ReactiveProxyWeb.PipelinesLive.Flow do
   Reading is open to every member of the pipeline's tenant, as in the
   editor; the page offers no write. A save of the pipeline or of one of
   its wrappers redraws it (the tenant's `pipelines:<id>` topic).
+
+  `?revision=<n>` draws the pipeline as it was at that revision
+  (`FlowState.read_revision/5`): what an exchange's pipeline ran as, the
+  link an exchange's or an execution's Show and Flow open. It says so in
+  a callout and links to the pipeline as it is now; a deleted pipeline is
+  drawn from its versions (`?tenant_id=` names its tenant).
   """
 
   use ReactiveProxyWeb, :live_view
 
   import ReactiveProxyWeb.Components.HelpLink, only: [help_link: 1]
-  import ReactiveProxyWeb.PipelinesLive.FlowComponents, only: [flow_view: 1, edit_link: 1]
+
+  import ReactiveProxyWeb.PipelinesLive.FlowComponents,
+    only: [flow_view: 1, edit_link: 1, revision_callout: 1]
 
   require Logger
 
@@ -31,21 +39,20 @@ defmodule ReactiveProxyWeb.PipelinesLive.Flow do
   def mount(%{"id" => id} = params, _session, socket) do
     user = socket.assigns.current_user
 
-    case load(id, user) do
-      {:ok, pipeline} ->
+    opts = [exchange: exchange_param(params), view: view_param(params)]
+
+    case load(id, revision_param(params), opts, socket) do
+      {:ok, flow} ->
+        pipeline = flow.pipeline
+
         # Saves come on the tenant's topic; the draft's changes from its
         # editing session, which this page observes while it runs: before
-        # the draft is read, so no change falls between the two.
+        # the draft is read, so no change falls between the two. A flow at
+        # an earlier revision observes none (`FlowState.observe_draft/2`).
         if connected?(socket) do
           Phoenix.PubSub.subscribe(ReactiveProxy.PubSub, "pipelines:#{pipeline.tenant_id}")
-          FlowState.observe_draft(pipeline)
+          FlowState.observe_draft(flow)
         end
-
-        flow =
-          FlowState.build(pipeline, user,
-            exchange: exchange_param(params),
-            view: view_param(params)
-          )
 
         {:ok,
          socket
@@ -77,7 +84,62 @@ defmodule ReactiveProxyWeb.PipelinesLive.Flow do
   defp view_param(%{"view" => "preview"}), do: :preview
   defp view_param(_params), do: :configuration
 
-  defp load(id, user) do
+  # `?revision=`: the saved state to draw. Anything but a positive integer
+  # is none: the pipeline as it is now.
+  defp revision_param(%{"revision" => value}) when is_binary(value) do
+    case Integer.parse(value) do
+      {revision, ""} when revision > 0 -> revision
+      _other -> nil
+    end
+  end
+
+  defp revision_param(_params), do: nil
+
+  defp load(id, nil, opts, socket) do
+    user = socket.assigns.current_user
+
+    with {:ok, pipeline} <- load_pipeline(id, user) do
+      {:ok, FlowState.build(pipeline, user, opts)}
+    end
+  end
+
+  # The tab's tenant (`?tenant_id=` when the link names one) is where a
+  # deleted pipeline's versions are read; a pipeline that exists is read
+  # in its own.
+  defp load(id, revision, opts, socket) do
+    user = socket.assigns.current_user
+    tenant_id = socket.assigns[:current_tenant_id]
+
+    case Ecto.UUID.cast(id) do
+      {:ok, uuid} ->
+        case FlowState.read_revision(uuid, revision, user, tenant_id, opts) do
+          {:ok, flow} ->
+            {:ok, flow}
+
+          {:error, :not_found} ->
+            Logger.warning(
+              "Pipeline flow: revision #{revision} of pipeline #{id} not found for " <>
+                "#{user && user.id}"
+            )
+
+            {:error, "Pipeline not found"}
+
+          {:error, error} ->
+            Logger.error(
+              "Pipeline flow: failed to load revision #{revision} of pipeline #{id}: " <>
+                inspect(error)
+            )
+
+            {:error, "Could not load that pipeline"}
+        end
+
+      :error ->
+        Logger.warning("Pipeline flow: #{inspect(id)} is not a pipeline id")
+        {:error, "Pipeline not found"}
+    end
+  end
+
+  defp load_pipeline(id, user) do
     case Pipeline.get_pipeline(id, actor: user) do
       {:ok, pipeline} ->
         {:ok, pipeline}
@@ -224,6 +286,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Flow do
         </div>
         <span :if={not @flow.pipeline.enabled} class="rp-pill rp-pill-gray">Disabled</span>
         <.edit_link
+          :if={not @flow.deleted?}
           id="pipeline-flow-open-editor"
           pipeline_id={@flow.pipeline.id}
           can_write?={@flow.can_write?}
@@ -234,6 +297,12 @@ defmodule ReactiveProxyWeb.PipelinesLive.Flow do
       <.callout :if={@flow.deleted?} kind={:warning} class="mb-4">
         This pipeline was deleted. The flow shows it as it was.
       </.callout>
+
+      <.revision_callout
+        id="pipeline-flow-revision"
+        revision={@flow.revision}
+        pipeline_id={@flow.pipeline.id}
+      />
 
       <.flow_view id="pipeline-flow" state={@flow} current_user={@current_user} />
     </Layouts.app>

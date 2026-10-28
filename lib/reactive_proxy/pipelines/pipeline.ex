@@ -71,8 +71,13 @@ defmodule ReactiveProxy.Pipelines.Pipeline do
     end
   end
 
+  # Every version holds the whole definition as that save left it, with
+  # its `revision`: an exchange names the revision its pipelines ran at,
+  # and `Pipelines.Revisions` reads it back from one row. Versions written
+  # before tracking took snapshots were rewritten as snapshots by the
+  # migration that added `revision`.
   paper_trail do
-    change_tracking_mode(:changes_only)
+    change_tracking_mode(:snapshot)
     store_action_name?(true)
     reference_source?(false)
     attributes_as_attributes([:tenant_id])
@@ -335,6 +340,12 @@ defmodule ReactiveProxy.Pipelines.Pipeline do
 
       # Outputs of steps this write removed go with them.
       change ReactiveProxy.Pipelines.Changes.PruneStepOutputs do
+        only_when_valid? true
+      end
+
+      # Last, so its hook sees every attribute the others changed: a write
+      # that changes one takes the next revision (and paper_trail a version).
+      change ReactiveProxy.Pipelines.Changes.BumpRevision do
         only_when_valid? true
       end
     end
@@ -628,6 +639,10 @@ defmodule ReactiveProxy.Pipelines.Pipeline do
 
   changes do
     change ReactiveProxy.PaperTrail.ApiKeyMetadata, on: [:create, :update, :destroy]
+
+    # Snapshot versions dump every attribute of the result: a record read
+    # with a narrower select must still come back whole.
+    change ReactiveProxy.Pipelines.Changes.SelectVersionedAttributes, on: [:update, :destroy]
   end
 
   validations do
@@ -772,6 +787,19 @@ defmodule ReactiveProxy.Pipelines.Pipeline do
       public? true
 
       description "The level at which the proxy's log records a failure of one of this pipeline's steps: off, debug (default), info, warning or error. A failure is the pipeline's outcome, recorded in its execution either way: a Fail step, a status outside a Request step's success statuses, an input that does not convert, a script error, a deadline. A step that crashed is a fault of the proxy and is logged as an error whatever this says."
+    end
+
+    # Which saved state of the pipeline this is: 1 when created, one more
+    # with every update that changes it (`Changes.BumpRevision`). What the
+    # proxy records of a run names it, and the version of each save holds
+    # it, so an old exchange's pipeline is shown as it ran
+    # (`Pipelines.Revisions`). Not accepted by any action.
+    attribute :revision, :integer do
+      allow_nil? false
+      default 1
+      public? true
+
+      description "Which saved state of the pipeline this is: 1 when it is created, one more with every save that changes it. An execution records the revision its pipeline ran at (pipeline_revision), an exchange the revisions of the pipelines that applied to it (applied_pipeline_revisions); the pipeline's version of that save holds the definition."
     end
 
     # Key-value labels for organizing and filtering pipelines

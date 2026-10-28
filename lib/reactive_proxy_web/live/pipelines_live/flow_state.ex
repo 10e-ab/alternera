@@ -18,6 +18,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.FlowState do
   require Ash.Query
   require Logger
 
+  alias ReactiveProxy.Accounts.EffectiveRole
   alias ReactiveProxy.Editing.Document
   alias ReactiveProxy.Editing.Session
   alias ReactiveProxy.Editing.Sessions
@@ -27,6 +28,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.FlowState do
   alias ReactiveProxy.Pipelines.Nesting
   alias ReactiveProxy.Pipelines.Node
   alias ReactiveProxy.Pipelines.Pipeline
+  alias ReactiveProxy.Pipelines.Revisions
+  alias ReactiveProxy.Proxy.HttpExchange
   alias ReactiveProxyWeb.Components.ExchangeChanges
   alias ReactiveProxyWeb.PipelinesLive.FlowGraph
   alias ReactiveProxyWeb.PipelinesLive.LastMatch
@@ -63,6 +66,23 @@ defmodule ReactiveProxyWeb.PipelinesLive.FlowState do
   """
   @type call_frame :: %{pipeline: map(), scope: String.t(), flow: FlowGraph.t(), index: integer()}
 
+  @typedoc """
+  The saved state a flow opened at a revision draws (`read_revision/5`):
+  the revision asked for (`number`), the pipeline's revision now
+  (`current`, nil when it was deleted), when that save happened
+  (`saved_at`), and `missing?` when no version holds the revision and the
+  flow shows the pipeline as it is now instead. While `number` is
+  `current` the flow is the ordinary one; once a save moves the pipeline
+  on, it stays at `number` (`refresh/2`) and is read only
+  (`historical?/1`).
+  """
+  @type revision :: %{
+          number: pos_integer(),
+          current: pos_integer() | nil,
+          saved_at: DateTime.t() | nil,
+          missing?: boolean()
+        }
+
   @type t :: %{
           pipeline: map(),
           tenant_id: String.t(),
@@ -82,7 +102,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.FlowState do
           preview: preview() | :none | nil,
           selected: FlowGraph.view_node() | nil,
           deleted?: boolean(),
-          follow_timer: reference() | nil
+          follow_timer: reference() | nil,
+          revision: revision() | nil
         }
 
   @doc """
@@ -105,15 +126,113 @@ defmodule ReactiveProxyWeb.PipelinesLive.FlowState do
     end
   end
 
+  @doc """
+  Pipeline `id` as it was at `revision` (`Pipelines.Revisions`), read as
+  `user` in `tenant_id`: what an exchange's pipeline ran as, so its flow is
+  the one that ran and not the one saved since. At the pipeline's current
+  revision this is `read/4`. Otherwise the flow is read only: no draft, no
+  step edits, and a save of the pipeline does not redraw it. With
+  `exchange:` the wrappers and callees are drawn at the revisions that
+  exchange recorded for them too (`applied_pipeline_revisions`), the
+  others as they are now.
+
+  A deleted pipeline is drawn from its versions when `user` may read the
+  tenant (`deleted?`). A revision no version holds (a pipeline saved before
+  its versions were kept) draws the pipeline as it is now, with `missing?`.
+  `{:error, :not_found}` when there is neither.
+  """
+  @spec read_revision(String.t(), pos_integer(), term(), String.t() | nil, keyword()) ::
+          {:ok, t()} | {:error, term()}
+  def read_revision(id, revision, user, tenant_id, opts \\ []) do
+    case Ash.get(Pipeline, id, actor: user, tenant: tenant_id) do
+      {:ok, %{revision: ^revision} = pipeline} ->
+        marker = %{number: revision, current: revision, saved_at: nil, missing?: false}
+        revisions = exchange_revisions(Keyword.get(opts, :exchange), user, pipeline.tenant_id)
+        {:ok, build(pipeline, user, Keyword.merge(opts, revision: marker, revisions: revisions))}
+
+      {:ok, pipeline} ->
+        at_revision(id, revision, pipeline, user, pipeline.tenant_id, opts)
+
+      {:error, error} ->
+        cond do
+          not not_found?(error) ->
+            Logger.error("Pipeline flow: failed to read pipeline #{id}: #{inspect(error)}")
+            {:error, error}
+
+          is_binary(tenant_id) and EffectiveRole.at_least?(user, tenant_id, :log_viewer) ->
+            at_revision(id, revision, nil, user, tenant_id, opts)
+
+          true ->
+            {:error, :not_found}
+        end
+    end
+  end
+
+  # The pipeline at `revision` drawn from its version; `live` is the
+  # pipeline as it is now, nil when it was deleted.
+  defp at_revision(id, revision, live, user, tenant_id, opts) do
+    case Revisions.fetch(tenant_id, id, revision) do
+      {:ok, pipeline, saved_at} ->
+        marker = %{
+          number: revision,
+          current: live && live.revision,
+          saved_at: saved_at,
+          missing?: false
+        }
+
+        revisions = exchange_revisions(Keyword.get(opts, :exchange), user, tenant_id)
+
+        state =
+          build(pipeline, user, Keyword.merge(opts, revision: marker, revisions: revisions))
+
+        {:ok, %{state | deleted?: is_nil(live)}}
+
+      {:error, :not_found} when not is_nil(live) ->
+        marker = %{number: revision, current: live.revision, saved_at: nil, missing?: true}
+        {:ok, build(live, user, Keyword.put(opts, :revision, marker))}
+
+      {:error, :not_found} ->
+        {:error, :not_found}
+
+      {:error, error} ->
+        {:error, error}
+    end
+  end
+
+  # The revisions exchange `id` recorded for the pipelines that ran on it,
+  # `%{}` without one (or when it cannot be read, which is logged).
+  defp exchange_revisions(id, user, tenant_id) when is_binary(id) do
+    case Ash.get(HttpExchange, id, actor: user, tenant: tenant_id) do
+      {:ok, exchange} ->
+        Map.get(exchange, :applied_pipeline_revisions) || %{}
+
+      {:error, error} ->
+        Logger.warning(
+          "Pipeline flow: the pipeline revisions of exchange #{id} not read, its wrappers " <>
+            "and callees are drawn as they are now: #{inspect(error)}"
+        )
+
+        %{}
+    end
+  end
+
+  defp exchange_revisions(_id, _user, _tenant_id), do: %{}
+
   @doc "The state of a pipeline already read, as `user` sees it."
   @spec build(map(), term(), keyword()) :: t()
   def build(pipeline, user, opts \\ []) do
     tenant_id = pipeline.tenant_id
-    draft = open_draft(pipeline, user)
+    revision = Keyword.get(opts, :revision)
+    # A revision that is not the saved one is read only: nobody edits it.
+    historical? = historical?(revision)
+    draft = if historical?, do: nil, else: open_draft(pipeline, user)
     drawn_from = if draft, do: draft.document, else: pipeline
     flow = FlowGraph.build(drawn_from)
 
-    others = tenant_pipelines(pipeline, user)
+    others =
+      pipeline
+      |> tenant_pipelines(user)
+      |> at_revisions(Keyword.get(opts, :revisions, %{}), tenant_id)
 
     wrappers =
       pipeline
@@ -138,7 +257,9 @@ defmodule ReactiveProxyWeb.PipelinesLive.FlowState do
       flow: flow,
       wrappers: wrappers,
       called: called,
-      can_write?: PipelineWriteAccess.granted?(PipelineWriteAccess.check(user, tenant_id)),
+      can_write?:
+        not historical? and
+          PipelineWriteAccess.granted?(PipelineWriteAccess.check(user, tenant_id)),
       show_wrappers?: false,
       selected: nil,
       deleted?: false,
@@ -151,7 +272,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.FlowState do
       last_match: nil,
       preview_choice: nil,
       drawn_from: drawn_from,
-      follow_timer: nil
+      follow_timer: nil,
+      revision: revision
     }
 
     # The Preview's exchange, read now: the toolbar's Preview is offered
@@ -258,16 +380,54 @@ defmodule ReactiveProxyWeb.PipelinesLive.FlowState do
   end
 
   @doc """
+  Whether a flow's `revision` (`t:revision/0`) is an earlier saved state
+  than the pipeline's: drawn from its version, read only, no draft.
+  """
+  @spec historical?(revision() | t() | nil) :: boolean()
+  def historical?(%{revision: revision}), do: historical?(revision)
+  def historical?(%{missing?: true}), do: false
+  def historical?(%{number: number, current: current}), do: number != current
+  def historical?(_none), do: false
+
+  # The other pipelines at the revisions an exchange recorded for them
+  # (`read_revision/5`), each read from its version; one whose revision is
+  # its current one, or whose version is not kept, stays as it is now.
+  defp at_revisions(others, revisions, _tenant_id) when map_size(revisions) == 0, do: others
+
+  defp at_revisions(others, revisions, tenant_id) do
+    Enum.map(others, fn other ->
+      case Map.get(revisions, to_string(other.id)) do
+        revision when is_integer(revision) and revision != other.revision ->
+          case Revisions.fetch(tenant_id, to_string(other.id), revision) do
+            {:ok, earlier, _saved_at} -> earlier
+            {:error, _not_kept_or_logged} -> other
+          end
+
+        _same_or_none ->
+          other
+      end
+    end)
+  end
+
+  @doc """
   The state read again for the same pipeline, keeping what the viewer
   picked: the wrappers drawn or not, and the open step while it is still
-  there.
+  there. A flow at a revision reads that revision again.
   """
   @spec refresh(t(), term()) :: t()
   def refresh(state, user) do
-    case read(state.pipeline.id, user, state.tenant_id,
-           exchange: state.opened_exchange_id,
-           preview: state.preview
-         ) do
+    opts = [exchange: state.opened_exchange_id, preview: state.preview]
+
+    reread =
+      case state.revision do
+        %{number: number} ->
+          read_revision(to_string(state.pipeline.id), number, user, state.tenant_id, opts)
+
+        nil ->
+          read(state.pipeline.id, user, state.tenant_id, opts)
+      end
+
+    case reread do
       {:ok, fresh} ->
         fresh =
           %{
@@ -881,6 +1041,11 @@ defmodule ReactiveProxyWeb.PipelinesLive.FlowState do
   """
   @spec observe_draft(t() | map(), pid()) :: :ok | :none
   def observe_draft(state, pid \\ self()) do
+    # A flow at an earlier revision draws no draft.
+    if historical?(state), do: :none, else: observe_session(state, pid)
+  end
+
+  defp observe_session(state, pid) do
     case Sessions.lookup(draft_key(state)) do
       nil -> :none
       session -> Session.observe(session, pid)
@@ -905,6 +1070,10 @@ defmodule ReactiveProxyWeb.PipelinesLive.FlowState do
   """
   @spec follow_draft(t(), term()) :: t()
   def follow_draft(state, user) do
+    if historical?(state), do: state, else: draw_draft(state, user)
+  end
+
+  defp draw_draft(state, user) do
     draft = open_draft(state.pipeline, user)
 
     drawn_from = if draft, do: draft.document, else: state.pipeline
@@ -1070,6 +1239,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.FlowState do
         :id,
         :name,
         :tenant_id,
+        :revision,
         :host_pattern,
         :priority,
         :enabled,

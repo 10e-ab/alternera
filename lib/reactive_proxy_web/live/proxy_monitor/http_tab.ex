@@ -1918,6 +1918,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
       status_code: nil,
       pipelines_applied: Map.get(request, :pipelines_applied, false),
       applied_pipeline_ids: Map.get(request, :applied_pipeline_ids, []),
+      applied_pipeline_revisions: Map.get(request, :applied_pipeline_revisions, %{}),
       client_protocol: Map.get(request, :client_protocol, "HTTP/1.1"),
       # Include headers and query_params from broadcast for pending row expansion
       request_headers: Map.get(request, :request_headers, %{}),
@@ -3425,6 +3426,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
       :proxy_user_id,
       :pipelines_applied,
       :applied_pipeline_ids,
+      :applied_pipeline_revisions,
       :pipeline_evaluation_mode,
       :pipeline_evaluation_time_us,
       :compiled_pipelines_version,

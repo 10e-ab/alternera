@@ -95,6 +95,7 @@ defmodule ReactiveProxy.Proxy.HttpExchange do
       :retry_count,
       :pipelines_applied,
       :applied_pipeline_ids,
+      :applied_pipeline_revisions,
       :request_storage_type,
       :response_storage_type,
       :request_is_truncated,
@@ -180,6 +181,7 @@ defmodule ReactiveProxy.Proxy.HttpExchange do
         :responded_at,
         # Pipelines tracking
         :applied_pipeline_ids,
+        :applied_pipeline_revisions,
         :compiled_pipelines_version,
         :pipeline_evaluation_time_us,
         :pipeline_evaluation_mode,
@@ -1123,6 +1125,17 @@ defmodule ReactiveProxy.Proxy.HttpExchange do
     attribute :applied_pipeline_ids, {:array, :uuid} do
       default []
       description "IDs of pipelines that were applied to this exchange"
+    end
+
+    # The saved state each of them ran at (`Pipeline.revision`), so the
+    # exchange's pipelines are shown as they ran (`Pipelines.Revisions`)
+    # whether or not their executions were recorded. Includes the pipelines
+    # their Call steps ran. `{}` on rows recorded before revisions.
+    attribute :applied_pipeline_revisions, :map do
+      allow_nil? false
+      default %{}
+
+      description "The revision each pipeline that ran on this exchange was at, by pipeline id (a pipeline a Call step ran among them); empty on exchanges recorded before revisions existed, or when no pipeline applied"
     end
 
     attribute :compiled_pipelines_version, :integer do

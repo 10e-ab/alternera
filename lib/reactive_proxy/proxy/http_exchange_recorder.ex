@@ -1455,6 +1455,9 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
       pipelines_applied: Map.get(prepared_request, :pipelines_applied, false),
       applied_pipeline_ids:
         extract_pipeline_ids(Map.get(prepared_request, :matching_pipelines, [])),
+      # The revision each of them ran at, the ones Call steps ran included.
+      applied_pipeline_revisions:
+        Pipelines.Revisions.applied(Map.get(prepared_request, :matching_pipelines, [])),
       # Compiled pipelines tracking
       compiled_pipelines_version: Map.get(prepared_request, :compiled_pipelines_version),
       pipeline_evaluation_time_us: Map.get(prepared_request, :pipeline_evaluation_time_us),
@@ -1535,6 +1538,9 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
       pipelines_applied: Map.get(prepared_request, :pipelines_applied, false),
       applied_pipeline_ids:
         extract_pipeline_ids(Map.get(prepared_request, :matching_pipelines, [])),
+      # The revision each of them ran at, the ones Call steps ran included.
+      applied_pipeline_revisions:
+        Pipelines.Revisions.applied(Map.get(prepared_request, :matching_pipelines, [])),
       # Compiled pipelines tracking
       compiled_pipelines_version: Map.get(prepared_request, :compiled_pipelines_version),
       pipeline_evaluation_time_us: Map.get(prepared_request, :pipeline_evaluation_time_us),
@@ -2073,8 +2079,9 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
   # migrations). A nil for one of them is sent as the NULL it is; a nil for
   # any other column is left out of the row, and the insert writes the
   # column's DEFAULT, which for those is NULL.
-  @columns_with_default ~w(applied_pipeline_ids client_protocol created_at direction
-                           http2_multiplexed id metadata protocol_negotiated query_params
+  @columns_with_default ~w(applied_pipeline_ids applied_pipeline_revisions client_protocol
+                           created_at direction http2_multiplexed id metadata
+                           protocol_negotiated query_params
                            request_body_decompressed request_body_size request_headers
                            request_is_truncated request_trailing_headers requested_at
                            response_body_decompressed response_body_size response_headers
@@ -2082,8 +2089,9 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
                            test_assertion_failed upstream_protocol)a
 
   # The jsonb columns whose default is `'{}'`: an empty map is left out too.
-  @empty_object_columns ~w(metadata query_params request_headers response_headers
-                           request_trailing_headers response_trailing_headers)a
+  @empty_object_columns ~w(applied_pipeline_revisions metadata query_params request_headers
+                           response_headers request_trailing_headers
+                           response_trailing_headers)a
 
   # Keys the attrs (and so the live exchange maps the monitor renders before
   # any database read) carry, but that have no column: `HttpExchange`

@@ -15,6 +15,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
   alias ReactiveProxy.DataMasker
   alias ReactiveProxy.Pipelines.DeletedNames
   alias ReactiveProxy.Pipelines.Pipeline
+  alias ReactiveProxy.Pipelines.Revisions
   alias ReactiveProxy.Proxy.ExchangeMetadata
   alias ReactiveProxy.Proxy.Streaming.Termination
   alias ReactiveProxy.Proxy.TraceContext
@@ -35,6 +36,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
   alias ReactiveProxyWeb.Components.MaskedValue
   alias ReactiveProxyWeb.Components.PipelineExecutionComponents
   alias ReactiveProxyWeb.Components.TestExecutionComponents
+  alias ReactiveProxyWeb.PipelinesLive.FlowComponents
   alias ReactiveProxyWeb.ProxyMonitor.Shared.FormatHelpers
   import ReactiveProxyWeb.Components.Icon, only: [icon: 1]
   import ReactiveProxyWeb.Components.Disclosure, only: [disclosure_chevron: 1]
@@ -1535,7 +1537,19 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
   # the row's `:pipeline_changes`; nil draws no Changes panel.
   defp applied_pipelines(assigns) do
     exchange = assigns.exchange
-    info = get_applied_pipelines_info(exchange, assigns.tenant_id)
+
+    # Each with the revision it ran at (`Pipelines.Revisions`): Show draws
+    # that one, the pipeline as this exchange ran it.
+    info =
+      exchange
+      |> get_applied_pipelines_info(assigns.tenant_id)
+      |> Enum.map(fn pipeline_info ->
+        Map.put(
+          pipeline_info,
+          :revision,
+          Revisions.of_exchange(exchange, applied_pipeline_id(pipeline_info))
+        )
+      end)
 
     assigns =
       assigns
@@ -1684,7 +1698,8 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
                 {pipeline_info.name}
               </span>
               <%!-- A pipeline deleted after the exchange: its name comes
-                    from its versions and there is nothing to open. --%>
+                    from its versions, and only Show (from them too, at the
+                    revision the exchange recorded) opens anything. --%>
               <span
                 :if={Map.get(pipeline_info, :deleted_id)}
                 class="px-1.5 py-0.5 rounded text-[10px] font-medium bg-gray-100 text-gray-600 dark:bg-gray-700 dark:text-gray-300"
@@ -1709,8 +1724,33 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
                   title="Copy pipeline ID to clipboard"
                   size={:sm}
                 />
+                <%!-- With the revision the exchange recorded, the pipeline
+                      as it ran here (a deleted one too, from its
+                      versions); without one (an exchange recorded before
+                      revisions), the pipeline as it is now. --%>
                 <.link
-                  :if={pipeline_info.id}
+                  :if={pipeline_info.revision}
+                  id={"#{@dom_id_prefix}show-pipeline-#{applied_pipeline_id(pipeline_info)}-#{@exchange.id}"}
+                  data-workbench-open={
+                    FlowComponents.workbench_key(
+                      applied_pipeline_id(pipeline_info),
+                      @exchange.id,
+                      revision: pipeline_info.revision
+                    )
+                  }
+                  navigate={
+                    FlowComponents.flow_path(applied_pipeline_id(pipeline_info), @exchange.id,
+                      revision: pipeline_info.revision,
+                      tenant_id: Map.get(@exchange, :tenant_id)
+                    )
+                  }
+                  title={"The pipeline as it ran on this exchange (revision #{pipeline_info.revision})"}
+                  class="inline-flex items-center text-xs text-purple-600 hover:text-purple-800 dark:text-purple-400 dark:hover:text-purple-300"
+                >
+                  <.icon name="hero-eye" class="w-3 h-3 mr-0.5" /> Show
+                </.link>
+                <.link
+                  :if={pipeline_info.id && !pipeline_info.revision}
                   id={"#{@dom_id_prefix}show-pipeline-#{pipeline_info.id}-#{@exchange.id}"}
                   navigate={
                     PipelineExecutionComponents.pipeline_show_path(

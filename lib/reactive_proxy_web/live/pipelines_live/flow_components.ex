@@ -36,27 +36,55 @@ defmodule ReactiveProxyWeb.PipelinesLive.FlowComponents do
   @doc """
   The Workbench key of a pipeline's flow tab, previewing `exchange_id`
   (the editor's preview exchange, an exchange's executions) when given,
-  and opening on its Preview when `view` is `:preview` (a flow linked
-  from another flow's Preview).
+  opening on its Preview with `view: :preview` (a flow linked from another
+  flow's Preview), and at `revision:` when given (`flow_path/3`). The
+  third argument may be the view alone, as `:configuration` or `:preview`.
   """
-  @spec workbench_key(String.t(), String.t() | nil, :configuration | :preview) :: String.t()
-  def workbench_key(pipeline_id, exchange_id \\ nil, view \\ :configuration),
-    do: "pipeline-flow:#{pipeline_id}" <> flow_query(exchange_id, view)
+  @spec workbench_key(String.t(), String.t() | nil, keyword() | :configuration | :preview) ::
+          String.t()
+  def workbench_key(pipeline_id, exchange_id \\ nil, opts \\ []) do
+    opts = flow_options(opts)
 
-  @doc "The flow page of a pipeline: the link's `href` when the Workbench is off."
-  @spec flow_path(String.t(), String.t() | nil, :configuration | :preview) :: String.t()
-  def flow_path(pipeline_id, exchange_id \\ nil, view \\ :configuration),
-    do: "/pipelines/#{pipeline_id}/flow" <> flow_query(exchange_id, view)
+    "pipeline-flow:#{pipeline_id}" <>
+      flow_query(exchange_id, Keyword.take(opts, [:view, :revision]))
+  end
 
-  defp flow_query(exchange_id, view) do
+  @doc """
+  The flow page of a pipeline: the link's `href` when the Workbench is off.
+
+  `view: :preview` opens it on its Preview; `revision:` draws the pipeline
+  as it was at that revision (what an exchange recorded it ran at,
+  `Pipelines.Revisions`), and `tenant_id:` is the tab's tenant, where a
+  deleted pipeline's versions are read. The third argument may be the view
+  alone, as `workbench_key/3` takes it.
+  """
+  @spec flow_path(String.t(), String.t() | nil, keyword() | :configuration | :preview) ::
+          String.t()
+  def flow_path(pipeline_id, exchange_id \\ nil, opts \\ []),
+    do: "/pipelines/#{pipeline_id}/flow" <> flow_query(exchange_id, flow_options(opts))
+
+  defp flow_options(view) when view in [:configuration, :preview], do: [view: view]
+  defp flow_options(opts) when is_list(opts), do: opts
+
+  defp flow_query(exchange_id, opts) do
     query =
       Enum.filter(
-        [{"exchange", exchange_id}, {"view", if(view == :preview, do: "preview")}],
+        [
+          {"exchange", exchange_id},
+          {"view", if(Keyword.get(opts, :view) == :preview, do: "preview")},
+          {"revision", revision_string(Keyword.get(opts, :revision))},
+          {"tenant_id", Keyword.get(opts, :tenant_id)}
+        ],
         fn {_key, value} -> is_binary(value) and value != "" end
       )
 
     if query == [], do: "", else: "?" <> URI.encode_query(query)
   end
+
+  defp revision_string(revision) when is_integer(revision) and revision > 0,
+    do: Integer.to_string(revision)
+
+  defp revision_string(_none), do: nil
 
   attr :id, :string, required: true, doc: "the DOM id of the hook element, and every id's prefix"
   attr :state, :map, required: true
@@ -1168,6 +1196,53 @@ defmodule ReactiveProxyWeb.PipelinesLive.FlowComponents do
   end
 
   defp summary(node, _called), do: node.summary
+
+  @doc """
+  What a flow at an earlier revision says it draws (`FlowState.revision()`,
+  `FlowState.read_revision/5`): the revision that ran and when it was
+  saved, with a link to the pipeline as it is now while it exists; or, when
+  no version holds the revision, that the flow shows the pipeline as it is
+  now. Nothing for a flow of the saved pipeline.
+  """
+  attr :id, :string, required: true
+  attr :revision, :map, default: nil
+  attr :pipeline_id, :any, required: true
+  attr :size, :atom, default: :md
+  attr :class, :any, default: "mb-4"
+
+  def revision_callout(
+        %{revision: %{missing?: false, number: number, current: current}} = assigns
+      )
+      when current != number do
+    ~H"""
+    <.callout id={@id} kind={:info} size={@size} class={@class}>
+      This is revision {@revision.number} of the pipeline, as it ran<span :if={@revision.saved_at}>
+        (saved {Calendar.strftime(@revision.saved_at, "%Y-%m-%d %H:%M:%S")} UTC)</span>.
+      <%= if @revision.current do %>
+        It is at revision {@revision.current} now: <.link
+          id={@id <> "-current"}
+          navigate={flow_path(to_string(@pipeline_id))}
+          data-workbench-open={workbench_key(to_string(@pipeline_id))}
+          class="font-medium underline"
+        >
+          show the current pipeline
+        </.link>.
+      <% end %>
+      Nothing can be changed here.
+    </.callout>
+    """
+  end
+
+  def revision_callout(%{revision: %{missing?: true}} = assigns) do
+    ~H"""
+    <.callout id={@id} kind={:warning} size={@size} class={@class}>
+      Revision {@revision.number}, the one that ran, is not kept: no version of the pipeline
+      holds it. The flow shows the pipeline as it is now (revision {@revision.current}).
+    </.callout>
+    """
+  end
+
+  def revision_callout(assigns), do: ~H""
 
   @doc """
   The Edit (or Open in editor) link to a pipeline's editor: a Workbench
