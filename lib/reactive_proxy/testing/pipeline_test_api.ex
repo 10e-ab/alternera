@@ -21,7 +21,8 @@ defmodule ReactiveProxy.Testing.PipelineTestApi do
       export shows them. Redacted values stay `[REDACTED]` and secrets stay
       references, since the stored test holds nothing else.
     * **Runs.** A run on the saved pipelines is stored, with `trigger:
-      :api` and the caller (FR-066); a run of a draft is not (FR-037).
+      :api` and the caller (FR-066); a run of a draft is not (FR-037). A
+      run answers when it is done, so it takes at most #{100} tests.
   """
 
   require Ash.Query
@@ -257,10 +258,18 @@ defmodule ReactiveProxy.Testing.PipelineTestApi do
 
   # -- running (FR-066) ----------------------------------------------------
 
+  # The answer waits for the run, each test up to `TestRun`'s timeout:
+  # a larger scope would outlast an HTTP or MCP client's patience.
+  @max_run_tests 100
+
   @doc """
   Runs `scope` on the saved pipelines and stores the run: one of
   `%{"test_id" => id}`, `%{"pipeline_id" => id}`, `%{"labels" => [[k, v]]}`
-  or `%{"all" => true}`.
+  or `%{"all" => true}`. The run is synchronous, the answer waits for it, so
+  a scope of more than #{@max_run_tests} enabled tests is refused before
+  anything runs (`:scope`, naming the count); run a pipeline or a label at
+  a time instead.
+  The results come in the order the tests ran.
   """
   @spec run(map(), map()) :: result()
   def run(%{scope: scope}, context) do
@@ -270,17 +279,24 @@ defmodule ReactiveProxy.Testing.PipelineTestApi do
       case PipelineTests.run_scope(scope, tenant_id,
              trigger: :api,
              actor: user_of(context.actor),
-             api_key_name: key_name(context.actor)
+             api_key_name: key_name(context.actor),
+             max_tests: @max_run_tests
            ) do
         {:ok, run, stored} ->
-          tests = Map.new(stored, &{&1.pipeline_test_id, &1})
-
           {:ok,
            %{
              run_id: run.id,
              counts: run.counts,
-             results: Enum.map(tests, fn {_id, row} -> stored_view(row, context, tenant_id) end)
+             results: Enum.map(stored, &stored_view(&1, context, tenant_id))
            }}
+
+        {:error, {:too_many_tests, count, max}} ->
+          # Logged by `PipelineTests.run_scope/3` with the scope.
+          refused(
+            :scope,
+            "the scope has #{count} enabled tests, above the #{max} one synchronous run takes; " <>
+              "run a pipeline or a label at a time"
+          )
 
         {:error, error} ->
           failed("run pipeline tests", error)

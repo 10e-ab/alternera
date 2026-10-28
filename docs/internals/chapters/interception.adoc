@@ -2469,7 +2469,12 @@ key's role is capped as everywhere. A run on the saved pipelines is
 stored with `trigger: :api`, the user and the key's name; a draft run
 (`ApiActions.given_fields/1`, the preview's fields, over the tenant's
 pipelines) is not. A single test runs as the scope `{:test, test}`,
-stored as `%{"kind" => "test"}`. Schedules are plain resource routes
+stored as `%{"kind" => "test"}`. The answer waits for the run, so
+`PipelineTestApi.run/2` passes `run_scope/3` `max_tests: 100`: a scope of
+more enabled tests stores nothing, is logged and answers an
+invalid-argument error on `scope` naming the count. The results come in
+the order the tests ran (`store_results` bulk-creates with `sorted?:
+true`). Schedules are plain resource routes
 (they hold no recorded value) with a `licensed` calculation. The
 assistant's `ToolScope` offers the tools that answer no recorded value,
 counts the others as traffic tools, and asks before every write.

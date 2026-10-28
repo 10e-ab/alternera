@@ -5339,8 +5339,9 @@ Everything above works from a program as well, under
 `/tenants/:tenant_id/pipeline-tests` on the [API](api.md) and as MCP
 tools ([Using MCP](mcp.md)): list and read tests, save one from an
 exchange, change or delete one, run tests on the saved pipelines (the run
-is stored, started by the API) or on a draft given in the request (not
-stored), read the stored runs under `…/pipeline-test-runs` and a test's
+is stored, started by the API; the answer waits for it, so a run takes at
+most 100 tests: run a pipeline or a label at a time) or on a draft given
+in the request (not stored), read the stored runs under `…/pipeline-test-runs` and a test's
 history, and take the review's actions: accept a new result, ignore a
 field, check for stale answers and update, ignore or dismiss what that
 finds. Schedules are under `…/pipeline-test-schedules`. The roles are the
