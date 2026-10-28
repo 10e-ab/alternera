@@ -270,9 +270,11 @@ defmodule ReactiveProxyWeb.PipelinesLive.TestReviewUpdatesTest do
       view = open_review(ctx)
       [candidate] = candidates(ctx)
 
+      # Unannounced: a broadcast verdict would reload the review first.
       Review.dismiss_candidate(candidate.id, "elsewhere",
         actor: ctx.admin,
-        tenant: ctx.tenant.id
+        tenant: ctx.tenant.id,
+        notify: false
       )
 
       view |> element("#pipeline-test-review-dismiss") |> render_click()

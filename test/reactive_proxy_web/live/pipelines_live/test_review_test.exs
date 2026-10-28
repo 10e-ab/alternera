@@ -22,6 +22,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.TestReviewTest do
   alias ReactiveProxy.MaskingFixtures
   alias ReactiveProxy.Pipelines.Pipeline
   alias ReactiveProxy.Review.Sessions
+  alias ReactiveProxy.Testing.IgnoreRuleMatcher
   alias ReactiveProxy.Testing.PipelineTest
   alias ReactiveProxy.Testing.PipelineTests
   alias ReactiveProxy.Testing.Review
@@ -206,12 +207,16 @@ defmodule ReactiveProxyWeb.PipelinesLive.TestReviewTest do
       assert outcome(view) == "failed"
       before = fresh(ctx, ctx.saved)
 
-      # Somebody ignores the header meanwhile.
+      # Somebody ignores the header meanwhile, through a write that tells
+      # nobody (a verdict's broadcast would reload the review first).
       {:ok, _} =
-        Review.ignore_pipeline_field(
+        PipelineTest.update(
           before,
-          {:header, "response_header", "x-part"},
-          :test,
+          %{
+            ignored_diff_patterns:
+              IgnoreRuleMatcher.add_ignore_rule(before, "headers", %{"name" => "x-part"}),
+            expected_updated_at: before.updated_at
+          },
           actor: ctx.admin,
           tenant: ctx.tenant.id
         )
@@ -344,5 +349,34 @@ defmodule ReactiveProxyWeb.PipelinesLive.TestReviewTest do
 
     render_async(ada_view, 10_000)
     render_async(bob_view, 10_000)
+  end
+
+  test "one person in two tabs: a verdict in one reloads the item in the other", ctx do
+    gate(true)
+    {pipeline, _test} = pipeline_with_test(ctx, "parts.example")
+    break_header(ctx, pipeline)
+
+    first = open_page(log_in_user(build_conn(), ctx.admin))
+    second = open_page(log_in_user(build_conn(), ctx.admin))
+    first |> element("#pipelines-review-failures") |> render_click()
+    second |> element("#pipelines-review-failures") |> render_click()
+
+    # One item: both tabs are on it.
+    assert outcome(first) == "failed"
+    assert outcome(second) == "failed"
+
+    first |> element("#pipeline-test-review-accept") |> render_click()
+    assert outcome(first) == "passed"
+
+    # The verdict reaches the other tab through the page's `send_update`.
+    render(second)
+    render(second)
+    assert outcome(second) == "passed"
+
+    assert_push_event(second, "notification", %{type: "info", message: "Ada decided on this test"})
+
+    # The tab that decided does not hear its own verdict as somebody else's.
+    render(first)
+    refute_push_event(first, "notification", %{type: "info"})
   end
 end

@@ -6,7 +6,9 @@ defmodule ReactiveProxy.Testing.Review do
   module, so the guards exist once and nothing here needs a socket.
 
   Every function takes `opts` with `actor:` and `tenant:` (the tenant id), and
-  optionally `context:` for the writes (a page's `:change_origin`).
+  optionally `context:` for the writes (a page's `:change_origin`) and
+  `origin:`, a term naming the view that decided (the review session's client
+  id), copied into the `{:review_decided, event}` it broadcasts.
 
   ## The guards
 
@@ -84,9 +86,11 @@ defmodule ReactiveProxy.Testing.Review do
   @doc """
   Tells everybody on the tenant's tests topic that a verdict was made:
   `{:review_decided, event}` on `"tenant:<tenant_id>:tests"`. `event` is
-  `%{test_id, item, verdict, by, at}`; `item` is `"candidate:<id>"`,
+  `%{test_id, item, verdict, by, origin, at}`; `item` is `"candidate:<id>"`,
   `"failure:<test_id>"` for a mock's failure or `"pipeline_failure:<id>"`
-  for a pipeline test's.
+  for a pipeline test's. `origin` is the caller's `origin:` option, `nil`
+  without one: a view tells its own verdicts from those of the same person in
+  another tab by it, since `by` is only a name.
   """
   @spec notify(String.t() | nil, map()) :: :ok
   def notify(nil, event) do
@@ -121,6 +125,7 @@ defmodule ReactiveProxy.Testing.Review do
         item: item,
         verdict: verdict,
         by: actor_name(opts[:actor]),
+        origin: opts[:origin],
         at: DateTime.utc_now()
       })
     end
@@ -1304,6 +1309,7 @@ defmodule ReactiveProxy.Testing.Review do
       item: "pipeline_failure:#{base.id}",
       verdict: verdict,
       by: actor_name(opts[:actor]),
+      origin: opts[:origin],
       at: DateTime.utc_now()
     })
 

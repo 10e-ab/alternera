@@ -470,11 +470,11 @@ defmodule ReactiveProxyWeb.PipelinesLive.TestReview do
   def handle_event("review_accept", _params, socket) do
     with {:ok, test, result} <- decidable(socket, "review_accept"),
          true <- is_map(result[:observed]) || {:refused, "This run has no result to accept"} do
-      %{current_user: user, tenant_id: tenant_id} = socket.assigns
+      opts = verdict_opts(socket)
 
       {:noreply,
        decide(socket, test, "Accepted the new result", fn ->
-         Review.accept_pipeline_result(test, result, actor: user, tenant: tenant_id)
+         Review.accept_pipeline_result(test, result, opts)
        end)}
     else
       {:refused, message} -> {:noreply, NotificationHelpers.notify_error(socket, message)}
@@ -486,12 +486,12 @@ defmodule ReactiveProxyWeb.PipelinesLive.TestReview do
     with {:ok, test, _result} <- decidable(socket, "review_ignore"),
          {:ok, field} <- option_field(socket, option),
          :ok <- ignorable_for(field, scope) do
-      %{current_user: user, tenant_id: tenant_id} = socket.assigns
+      opts = verdict_opts(socket)
       scope = String.to_existing_atom(scope)
 
       {:noreply,
        decide(socket, test, ignored_text(field, scope), fn ->
-         Review.ignore_pipeline_field(test, field, scope, actor: user, tenant: tenant_id)
+         Review.ignore_pipeline_field(test, field, scope, opts)
        end)}
     else
       {:refused, message} -> {:noreply, NotificationHelpers.notify_error(socket, message)}
@@ -506,12 +506,12 @@ defmodule ReactiveProxyWeb.PipelinesLive.TestReview do
   def handle_event("review_update_answer", _params, socket) do
     case update_decidable(socket, "review_update_answer") do
       {:ok, entry} ->
-        %{current_user: user, tenant_id: tenant_id} = socket.assigns
+        opts = verdict_opts(socket)
         id = entry.candidate.id
 
         {:noreply,
          decide_update(socket, id, "Saved answer updated; the test ran again", fn ->
-           Review.update_stub_answer(id, actor: user, tenant: tenant_id)
+           Review.update_stub_answer(id, opts)
          end)}
 
       {:refused, message} ->
@@ -524,13 +524,13 @@ defmodule ReactiveProxyWeb.PipelinesLive.TestReview do
     with {:ok, entry} <- update_decidable(socket, "review_update_ignore"),
          {:ok, field} <- update_option_field(socket, option),
          :ok <- ignorable_for(field, scope) do
-      %{current_user: user, tenant_id: tenant_id} = socket.assigns
+      opts = verdict_opts(socket)
       scope = String.to_existing_atom(scope)
       id = entry.candidate.id
 
       {:noreply,
        decide_update(socket, id, ignored_text(field, scope), fn ->
-         Review.ignore_stub_change(id, field, scope, actor: user, tenant: tenant_id)
+         Review.ignore_stub_change(id, field, scope, opts)
        end)}
     else
       {:refused, message} -> {:noreply, NotificationHelpers.notify_error(socket, message)}
@@ -545,15 +545,12 @@ defmodule ReactiveProxyWeb.PipelinesLive.TestReview do
   def handle_event("review_dismiss", _params, socket) do
     case update_decidable(socket, "review_dismiss") do
       {:ok, entry} ->
-        %{current_user: user, tenant_id: tenant_id} = socket.assigns
+        opts = verdict_opts(socket)
         id = entry.candidate.id
 
         {:noreply,
          decide_update(socket, id, "Update dismissed", fn ->
-           Review.dismiss_candidate(id, "Dismissed from the pipeline test review",
-             actor: user,
-             tenant: tenant_id
-           )
+           Review.dismiss_candidate(id, "Dismissed from the pipeline test review", opts)
          end)}
 
       {:refused, message} ->
@@ -638,6 +635,17 @@ defmodule ReactiveProxyWeb.PipelinesLive.TestReview do
     do: {:refused, "A header can be ignored in this test only"}
 
   defp ignorable_for(_field, _scope), do: :ok
+
+  # `origin:` names this view in the verdict's broadcast, so the event can be
+  # told from one the same person made in another tab (`by` is a name).
+  defp verdict_opts(socket) do
+    %{current_user: user, tenant_id: tenant_id} = socket.assigns
+    [actor: user, tenant: tenant_id, origin: origin(socket)]
+  end
+
+  # The review session's client id; a view reviewing alone (no session)
+  # has none and is named by its LiveView process instead.
+  defp origin(socket), do: socket.assigns.review_client_id || self()
 
   defp decide(socket, test, what, fun) do
     test_id = test.id
@@ -740,14 +748,14 @@ defmodule ReactiveProxyWeb.PipelinesLive.TestReview do
 
   defp tests_topic(socket), do: "tenant:#{socket.assigns.tenant_id}:tests"
 
-  # Somebody else decided the item on screen: it is read and run again.
-  # This view's own verdicts are rerun where they finish.
+  # Another view decided the item on screen (somebody else, or the same
+  # person in another tab): it is read and run again. This view's own
+  # verdicts, told by their `origin`, are rerun where they finish.
   defp handle_review_decided(%{assigns: %{open?: true}} = socket, %{item: item_key} = event) do
     shown = current(socket.assigns)
-    me = Review.actor_name(socket.assigns.current_user)
 
     cond do
-      is_nil(shown) or item(shown) != item_key or Map.get(event, :by) == me ->
+      is_nil(shown) or item(shown) != item_key or Map.get(event, :origin) == origin(socket) ->
         socket
 
       socket.assigns.mode == :updates ->
