@@ -13,6 +13,127 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.Sections do
 
   Function components only: the editor's events go to the editor, whose
   `myself` comes in as `myself` and travels in `ctx`.
+
+  ## The sections
+
+  Before runs on the request (request targets only), After on the
+  response, whichever made it (response targets). Implementation says
+  where the response comes from and is a list like the others: while it
+  is empty its picker offers **Continue** and **Upstream** first (their
+  own optgroup, "Where the response comes from"; Upstream left out while
+  the host reaches only an answer-only site, `SiteUpstream.site/3`, held
+  in `site`), then the other plugins and the containers. Own steps there
+  make the response (`answer` direction: response targets offered), and
+  the picker then offers the other plugins only. A pivot (a Continue or
+  Upstream step, or a Try whose only step is one) stands alone: the
+  section has no picker then (`Events`' `add_container/3` refuses a
+  container there too). Inside a Try that is Implementation's only node, the Try's
+  picker offers Continue and Upstream while its steps are empty.
+
+  The response cache (a cache whose only step is the Upstream, alone in
+  Implementation or in its Try) is made from the Upstream card: its
+  "Cache its response" (`#pipeline-upstream-add-cache`, event
+  `cache_upstream`, shown on the pivot Upstream when no cache is around
+  it and the editor is writable) wraps the Upstream as it is (key, id,
+  settings, enabled state) in a new cache with every default
+  (`EditorTree.cache_pivot_upstream/1`), where it stands. The cache card
+  then shows the response rules and "Remove the cache"
+  (`#pipeline-cache-unwrap-<path>`, event `uncache_upstream`), which puts
+  the bare Upstream back (`EditorTree.uncache_pivot_upstream/2`). Both
+  are ordinary draft changes. Continue is never cached, so its card has
+  no such button. Switching kind is delete and add. `#pipeline-section-implementation`
+  carries `data-state`: the pivot's kind, else `none` when an own step can
+  make the response (`Pipelines.Runner.produces_response?/1`), else
+  `empty`, with a warning (`#pipeline-implementation-empty`): nothing
+  makes the response yet, or requests fail `no_response`.
+
+  The pivot is an ordinary step card (no drag handle, no move up or
+  down): Id & description, then in place of a plugin form the call
+  (`PreviewPanel.upstream_node/1`, with Call upstream now and Use the
+  recording again, without its own Upstream title on an Upstream card),
+  then Advanced. The
+  pivot plugins are offered in no other picker, and the pivot never
+  leaves Implementation (`EditorTree.move/4`).
+
+  A new pipeline starts with `Flow.default_sections/1` for where its
+  requests come in: the page gives `[Upstream]` (no host yet: the forward
+  proxy's) or the exchange's door's, and while its sections are a
+  default left as it was (`Flow.default?/1`) it follows the host pattern
+  typed (`Events`' `follow_host_default/3`).
+
+  ## The tree
+
+  The editor holds the sections and On error as trees of node maps
+  (`PipelinesLive.EditorTree`), every node with a key that stays with it
+  when it moves; every event names a node by its key. DOM ids derive from
+  the node's path (`pipeline-step-<path>`, the path's `/` and `:` as `-`:
+  `pipeline-step-before-0`, `pipeline-step-after-2-branch-0-1`),
+  so they follow the node where it sits; a step's plugin editor keeps its
+  LiveComponent id (`pipeline-step-editor-<key>`) and gets the path-based
+  prefix as `prefix`.
+
+  Each list (a section, On error, a branch's steps, a choice's
+  **Otherwise**, a try's **Try**, a catch's steps) has an **Add step...**
+  picker (`ReactiveProxy.Plugins.available/0`, each plugin only on the
+  sides its `sides/0` names: Configuration on the request only)
+  whose last entries, **Choice**, **Try** and **Cache**, add a container: a
+  section's in its header, which stays in view while the section scrolls,
+  a nested list's under it. A section folds to its header
+  (`toggle_section_collapsed` from the chevron or a click on the
+  header's title block, the editor's own state in `collapsed_sections`);
+  a section with no steps opens folded, and adding a node to a folded
+  section unfolds it. A node moves one place up or
+  down within its list, and by drag and drop (the `SortableNodes` hook,
+  `drop_node`) to any place of any list, a container's own lists apart.
+
+  A branch or catch folds to its header row on its chevron or title
+  (`toggle_part_collapsed`, `:collapsed` on the part, never saved), the
+  row then summing up its conditions and steps.
+
+  A section's header has a ⋮ menu (`Sections.fold_menu`, `Editor.Folds`)
+  with Collapse and Expand for each kind of fold its cards have, at any
+  depth: the cards and the branches, catches and Otherwise lists on the
+  server (`fold_section` with `section`, `what` "steps" or "parts" and
+  `collapsed`, which also opens the section), and the Id & description,
+  Configuration and Advanced disclosures inside the cards on the client
+  (a `rp:pipeline-fold` event on the section's body, which the
+  `PipelineFolds` hook answers by running each toggle's own command). The
+  hook remembers every fold but a section's in `localStorage`, one entry
+  per pipeline (`rp-pipeline-folds:<pipeline id>`), keyed by step id: the
+  server pushes each card and part fold as `pipeline_folds`, the hook
+  records the disclosures itself, and on mount it sends the folded cards
+  and parts back as `restore_folds` (a read-only editor answers it too;
+  an id the tree does not hold is logged at debug and left out) and
+  replays the disclosures it remembers.
+
+  `reveal_step` (`{id, ref}`, from the page's `?step=<step id>` param;
+  the editor's node key is taken too) unfolds that node, every container and branch or catch around
+  it and its section, and pushes `pipeline_scroll_to_node` with
+  `flash: true`, once per ref and for this user only: the editing focus
+  does not move. An id the tree does not hold is logged and changes
+  nothing.
+
+  A choice holds branches, each with an optional Id and Description of
+  its own behind an "Id & description" toggle (`set_branch_id`,
+  `set_branch_description`; the id is a slug, unique within the choice,
+  shown after "Branch N"), its **When** conditions (the condition
+  editor, `Components.ConditionEditor`, as for the match: head conditions,
+  variables, the response status in After and On error, the error) and its
+  steps; **Add otherwise** adds the **Otherwise** list, which can be
+  removed again. A try holds its **Try** list and catches, each with
+  **Errors** (error types, comma separated; empty: any), **When**
+  conditions, its steps and **Then** (**Continue** or **Propagate**).
+  A cache holds its steps and its settings (`set_cache_field`, one field
+  per input: **Key**, **TTL**, **Store**, **Wait** and the three
+  **Limits**, each blank at its default) and two condition lists edited
+  like a branch's When, **Skip the lookup when** and **Keep the result
+  only when**; in an editing session each setting travels as a
+  `set_cache` operation (`Editing.Diff`). A cache whose only step is the
+  Upstream step, alone in Implementation or alone in a Try there, is the
+  response cache: its empty steps offer Upstream (never Continue) as an
+  empty Try's do, it stays pinned with the pivot, and its panel adds the
+  **Response rules** (`response`: **Statuses** through
+  `set_cache_field`, three checkboxes through `set_cache_rule`).
   """
 
   use Phoenix.Component

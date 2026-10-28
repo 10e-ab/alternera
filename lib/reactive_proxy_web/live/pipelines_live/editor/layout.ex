@@ -10,6 +10,15 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.Layout do
 
   Function components only: the editor's events go to the editor, whose
   `myself` the box takes as `myself`.
+
+  ## The Linked Exchange box
+
+  The Linked Exchange box sets the pipeline's `source_exchange_id`: a
+  pasted id (Update) that names an exchange the user can read in the
+  tenant, the pipeline's last match (Link to last match), or none (Clear).
+  Enter in the id box links it as Update does. It changes the editor's
+  state at once and is written on save (`Changes.ValidateSourceExchange`,
+  `Changes.SnapshotLinkedExchange`).
   """
 
   use Phoenix.Component
