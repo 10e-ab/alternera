@@ -770,6 +770,10 @@
     </:actions>
   </.reactive_modal>
 
+  <%!-- Save as pipeline test: the owner dialog, when several pipelines
+        ran on the exchange (SavePipelineTest). --%>
+  <SavePipelineTest.owner_choice_modal choice={@pipeline_test_owner_choice} target={@myself} />
+
   <%!-- Replay modal --%>
   <.live_component
     module={ReactiveProxyWeb.Components.ReplayModal}

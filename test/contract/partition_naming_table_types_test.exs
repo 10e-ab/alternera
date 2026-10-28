@@ -21,6 +21,8 @@ defmodule ReactiveProxy.Contract.PartitionNamingTableTypesTest do
     websocket_messages: {"websocket_messages", "ws_messages", "websocket"},
     pipeline_executions: {"pipeline_executions", "pipeline_exec", nil},
     test_executions: {"test_executions", "test_exec", nil},
+    pipeline_test_runs: {"pipeline_test_runs", "pt_runs", nil},
+    pipeline_test_results: {"pipeline_test_results", "pt_results", nil},
     passthrough_stats: {"passthrough_stats", "pass_stats", nil},
     certificate_errors: {"certificate_errors", "cert_errors", nil},
     performance_metrics: {"performance_metric_snapshots", "perf_metrics", nil},

@@ -108,6 +108,14 @@ defmodule ReactiveProxy.Testing.TestFromExchange do
                                   "reactive-proxy-test-assert-request-body-skip"
                                 ])
 
+  @doc """
+  Whether `name` is one of the headers that instruct the proxy to create,
+  update or delete a test (any case): what a test's own request leaves out.
+  """
+  @spec creation_instruction_header?(String.t() | atom()) :: boolean()
+  def creation_instruction_header?(name),
+    do: MapSet.member?(@creation_instruction_headers, String.downcase(to_string(name)))
+
   @default_priority 100
 
   # The call's position within a scripted sequence. Carried as a label rather

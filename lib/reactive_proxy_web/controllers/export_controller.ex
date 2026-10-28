@@ -62,7 +62,9 @@ defmodule ReactiveProxyWeb.ExportController do
 
     case Ash.get(Pipeline, pipeline_id, actor: actor, tenant: tenant_id) do
       {:ok, pipeline} ->
-        yaml = pipeline |> Exporter.export_pipeline() |> Exporter.to_yaml()
+        # Its tests hold recorded values: masked as a test's export is.
+        scope = MaskingAccess.scope(actor, tenant_id)
+        yaml = pipeline |> Exporter.export_pipeline(nil, nil, scope: scope) |> Exporter.to_yaml()
         send_yaml(conn, yaml, "pipeline-#{sanitize(pipeline.name)}.yaml")
 
       {:error, error} ->

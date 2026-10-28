@@ -23,6 +23,7 @@ defmodule ReactiveProxy.Pipelines.Store.Limits do
 
   require Logger
 
+  alias ReactiveProxy.Pipelines.Store.Scope
   alias ReactiveProxy.Pipelines.StoreConfig
   alias ReactiveProxy.Settings
   alias ReactiveProxy.Settings.Defaults
@@ -100,6 +101,8 @@ defmodule ReactiveProxy.Pipelines.Store.Limits do
   """
   @spec resolve(binary(), term(), map()) :: t()
   def resolve(tenant_id, store_ref, overrides \\ %{}) do
+    # A pipeline test run's scoped tenant obeys its tenant's limits.
+    tenant_id = Scope.config_tenant(tenant_id)
     settings = Settings.store_settings(tenant_id)
     config = config_for(tenant_id, store_ref)
 
@@ -122,7 +125,8 @@ defmodule ReactiveProxy.Pipelines.Store.Limits do
 
   @doc "Whether the named store is marked secret (R14)."
   @spec secret?(binary(), term()) :: boolean()
-  def secret?(tenant_id, store_ref), do: secret_config?(config_for(tenant_id, store_ref))
+  def secret?(tenant_id, store_ref),
+    do: secret_config?(config_for(Scope.config_tenant(tenant_id), store_ref))
 
   # A store whose configs could not be read counts as secret: the flag
   # fails closed, so a value an admin marked secret is never shown or

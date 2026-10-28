@@ -12,6 +12,10 @@ gone through the proxy since, and puts what it finds in the mock's
 **Updates Available** list on the [tests list](tests.md#the-tests-list),
 where the **Update** badge and **Review N updates** point at it.
 
+Pipeline tests' recorded answers are checked the same way, from the
+pipeline editor's **Tests** panel; see [Stale
+answers](pipelines.md#stale-answers).
+
 ## In practice
 
 1. On the [**Mocks & Spies**](app:/tests?tests_tab=mocks_spies) tab

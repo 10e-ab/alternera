@@ -825,6 +825,37 @@ defmodule ReactiveProxy.Mcp.PipelineGuide do
     a request without a body is forwarded as it is, its body steps
     skipped. Tests and the recording see the body as the client or
     upstream sent it.
+
+    #### Pipeline tests
+    A pipeline test is one recorded request with what the pipelines should
+    make of it, owned by one pipeline: the request (input), the upstream's
+    answer and each Request step's call answers as recorded (stubs), and
+    expectations: what went upstream, what the client got, which pipeline
+    answered or forwarded, and the store writes. A run replays the request
+    through the tenant's pipelines in the proxy, the stubs standing in for
+    the upstream and the calls, and sends nothing, records nothing and
+    leaves the stores alone. Outcomes: passed, failed, stopped_matching
+    (the owner no longer applies), answered_by_another, disabled, error.
+    - create_pipeline_test (exchange_id, pipeline_id optional) saves an
+      exchange as a test; the expectations come from a run on the saved
+      pipelines.
+    - run_pipeline_tests (scope: {"test_id"}, {"pipeline_id"},
+      {"labels": [[key, value]]} or {"all": true}) runs on the saved
+      pipelines and stores the run; run_pipeline_tests_on_draft
+      (pipeline_id plus the fields preview_pipeline takes) tries a change
+      before saving it, and stores nothing.
+    - A failure lists each expectation with its expected and actual value.
+      If the change was meant, accept_pipeline_test_result takes the run's
+      result; if a value changes on every run, pipeline_test_ignorable
+      names what ignore_pipeline_test_field can leave out (a header, or a
+      JSON body path, the latter tenant-wide for a tenant admin).
+    - check_pipeline_test_staleness compares the stubs with newer traffic;
+      pipeline_test_updates lists what changed, and
+      update_pipeline_test_answer, ignore_pipeline_test_update_field or
+      dismiss_pipeline_test_update settles it.
+    - pipeline_test_history and get_pipeline_test_run read the stored
+      results; set_pipeline_test_schedule runs a pipeline's or a tree
+      node's tests on a cron, where scheduled_pipeline_tests is licensed.
     """
   end
 

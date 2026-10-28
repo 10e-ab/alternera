@@ -71,7 +71,19 @@ defmodule ReactiveProxy.Assistant.ToolScope do
     # credential back.
     :run_pipeline_step,
     # Sends a scenario's requests and returns what came back.
-    :run_scenario
+    :run_scenario,
+    # Pipeline tests (spec 067): a test's input, stubs and expectations, a
+    # run's failing values and an update's diff are recorded values.
+    :get_pipeline_test,
+    :create_pipeline_test,
+    :update_pipeline_test,
+    :run_pipeline_tests,
+    :run_pipeline_tests_on_draft,
+    :accept_pipeline_test_result,
+    :pipeline_test_ignorable,
+    :ignore_pipeline_test_field,
+    :pipeline_test_updates,
+    :get_pipeline_test_run
   ]
 
   @never_for_assistant [
@@ -130,6 +142,19 @@ defmodule ReactiveProxy.Assistant.ToolScope do
     # Pipelines, drafts and their versions
     :list_pipelines,
     :get_pipeline,
+    # Pipeline tests (spec 067) that answer no recorded value.
+    :list_pipeline_tests,
+    :delete_pipeline_test,
+    :pipeline_test_history,
+    :check_pipeline_test_staleness,
+    :update_pipeline_test_answer,
+    :ignore_pipeline_test_update_field,
+    :dismiss_pipeline_test_update,
+    :list_pipeline_test_runs,
+    :list_pipeline_test_schedules,
+    :set_pipeline_test_schedule,
+    :update_pipeline_test_schedule,
+    :delete_pipeline_test_schedule,
     :create_pipeline,
     :update_pipeline,
     :delete_pipeline,
@@ -353,7 +378,20 @@ defmodule ReactiveProxy.Assistant.ToolScope do
     :update_variable,
     # The same, made from a recorded exchange: both create enabled records.
     :create_test_from_exchange,
-    :create_pipeline_from_exchange
+    :create_pipeline_from_exchange,
+    # Pipeline test writes (spec 067): a test, its verdicts, its saved
+    # answers and its schedules. A run only stores its result: no card.
+    :create_pipeline_test,
+    :update_pipeline_test,
+    :delete_pipeline_test,
+    :accept_pipeline_test_result,
+    :ignore_pipeline_test_field,
+    :update_pipeline_test_answer,
+    :ignore_pipeline_test_update_field,
+    :dismiss_pipeline_test_update,
+    :set_pipeline_test_schedule,
+    :update_pipeline_test_schedule,
+    :delete_pipeline_test_schedule
   ]
 
   @pre_approved (@offered ++ @traffic_tools) -- @needs_card

@@ -1,0 +1,384 @@
+defmodule ReactiveProxy.Testing.PipelineTestsTest do
+  @moduledoc """
+  Spec 067 S3 (T025–T031): a pipeline test saved from a recorded exchange
+  (input as the client sent it, stubs as the upstream and the calls
+  answered), its snapshot taken from a run on the saved pipelines, the
+  refusals, the redaction flags, the role a save needs, and the test going
+  with its pipeline.
+  """
+  use ReactiveProxy.DataCase, async: true
+
+  import ReactiveProxy.ListFixtures, only: [create_http_exchange: 2]
+
+  alias ReactiveProxy.ExportImport.Exporter
+  alias ReactiveProxy.Pipelines.Pipeline
+  alias ReactiveProxy.Pipelines.PipelineExecution
+  alias ReactiveProxy.TestHelpers
+  alias ReactiveProxy.Testing.PipelineTest
+  alias ReactiveProxy.Testing.PipelineTests
+
+  setup do
+    tenant = TestHelpers.create_tenant()
+    %{tenant: tenant, admin: member(tenant, "tenant_admin")}
+  end
+
+  defp member(tenant, role) do
+    user = TestHelpers.create_user()
+    TestHelpers.create_membership(user, tenant, role)
+    user
+  end
+
+  defp add_pipeline(tenant, attrs) do
+    Pipeline
+    |> Ash.Changeset.for_create(
+      :create,
+      Map.merge(
+        %{
+          tenant_id: tenant.id,
+          name: "p#{System.unique_integer([:positive])}",
+          host_pattern: "parts.example",
+          priority: 100,
+          implementation: [%{"id" => "up", "plugin" => "upstream"}]
+        },
+        attrs
+      )
+    )
+    |> Ash.create!(authorize?: false, tenant: tenant.id)
+  end
+
+  defp set_header(id, name, value),
+    do: %{
+      "id" => id,
+      "plugin" => "rewrite",
+      "settings" => %{"rewrites" => [%{"type" => "headers", "set" => %{name => value}}]}
+    }
+
+  defp exchange(tenant, pipeline, attrs \\ %{}) do
+    create_http_exchange(
+      tenant,
+      Map.merge(
+        %{
+          url: "http://parts.example/parts/1",
+          direction: :reverse,
+          request_headers: %{
+            "accept" => "application/json",
+            "reactive-proxy-test-create" => "pipeline"
+          },
+          status_code: 200,
+          upstream: "called",
+          applied_pipeline_ids: [pipeline.id],
+          response_headers: %{"content-type" => "application/json", "x-part" => "1"},
+          original_response: %{"headers" => %{"content-type" => "application/json"}},
+          response_storage_type: :inline_text,
+          response_text_body: ~s({"partNo":"100000001D"}),
+          response_body_size: 23
+        },
+        attrs
+      )
+    )
+  end
+
+  defp save(exchange, pipeline, user, tenant),
+    do: PipelineTests.save_from_exchange(exchange.id, pipeline.id, user, tenant.id)
+
+  describe "saving from an exchange" do
+    test "keeps the client's request, the upstream's answer and a snapshot that passes",
+         %{tenant: tenant, admin: admin} do
+      pipeline = add_pipeline(tenant, %{after: [set_header("tag", "X-Part", "1")]})
+      ex = exchange(tenant, pipeline)
+
+      assert {:ok, test} = save(ex, pipeline, admin, tenant)
+
+      assert test.input["url"] == "http://parts.example/parts/1"
+      refute Map.has_key?(test.input["headers"], "reactive-proxy-test-create")
+      assert test.input["headers"]["accept"] == "application/json"
+
+      # The answer as the upstream sent it: before the After step's header.
+      assert [%{kind: :upstream} = stub] = test.stubs
+      assert stub.response_headers == %{"content-type" => "application/json"}
+      assert stub.response_text_body == ~s({"partNo":"100000001D"})
+
+      assert %{"assertions" => [_ | _]} = test.expectations
+      assert %{outcome: :passed} = PipelineTests.run(test, tenant.id)
+    end
+
+    test "a later change to the pipeline fails the saved test", %{tenant: tenant, admin: admin} do
+      pipeline = add_pipeline(tenant, %{after: [set_header("tag", "X-Part", "1")]})
+      {:ok, test} = save(exchange(tenant, pipeline), pipeline, admin, tenant)
+
+      changed =
+        PipelineTests.tenant_pipelines(tenant.id)
+        |> Enum.map(&Map.put(&1, :after, [set_header("tag", "X-Part", "2")]))
+
+      assert %{outcome: :failed} = PipelineTests.run(test, tenant.id, pipelines: changed)
+    end
+
+    test "takes every call a Request step made, from the execution and the child exchanges",
+         %{tenant: tenant, admin: admin} do
+      proxy_user =
+        TestHelpers.create_proxy_user(tenant, %{
+          auth_methods: [:password],
+          auth_match: :any,
+          pipelines_may_act_as: true
+        })
+
+      token = %{
+        "id" => "token",
+        "plugin" => "request",
+        "settings" => %{
+          "url" => "https://auth.example/token",
+          "method" => "POST",
+          "target" => %{"in" => "vars", "name" => "token"},
+          "proxy_user_id" => proxy_user.id
+        }
+      }
+
+      pipeline =
+        add_pipeline(tenant, %{
+          before: [token, set_header("auth", "Authorization", "Bearer ${var.token.access_token}")]
+        })
+
+      ex = exchange(tenant, pipeline)
+
+      call =
+        create_http_exchange(tenant, %{
+          method: "POST",
+          url: "https://auth.example/token",
+          parent_exchange_id: ex.id,
+          status_code: 200,
+          response_headers: %{"content-type" => "application/json"},
+          response_storage_type: :inline_text,
+          response_text_body: ~s({"access_token":"t1"}),
+          response_body_size: 20
+        })
+
+      PipelineExecution
+      |> Ash.Changeset.for_create(:create, %{
+        tenant_id: tenant.id,
+        pipeline_id: pipeline.id,
+        exchange_id: ex.id,
+        summary: %{
+          "steps" => [
+            %{
+              "id" => "token",
+              "plugin" => "request",
+              "summary" => %{"calls" => [%{"exchange_id" => call.id, "attempt" => 1}]}
+            }
+          ]
+        }
+      })
+      |> Ash.create!(authorize?: false, tenant: tenant.id)
+
+      assert {:ok, test} = save(ex, pipeline, admin, tenant)
+
+      assert [%{kind: :call, step_id: "token", ordinal: 0}] =
+               Enum.filter(test.stubs, &(&1.kind == :call))
+
+      result = PipelineTests.run(test, tenant.id)
+      assert result.outcome == :passed
+      assert result.observed.upstream_request.headers["Authorization"] == "Bearer t1"
+    end
+  end
+
+  describe "refusals" do
+    test "an exchange the pipeline did not apply to", %{tenant: tenant, admin: admin} do
+      pipeline = add_pipeline(tenant, %{})
+      other = add_pipeline(tenant, %{host_pattern: "other.example"})
+      assert {:error, message} = save(exchange(tenant, pipeline), other, admin, tenant)
+      assert message =~ "applied"
+    end
+
+    test "an answer the recording cut off", %{tenant: tenant, admin: admin} do
+      pipeline = add_pipeline(tenant, %{})
+      ex = exchange(tenant, pipeline, %{response_is_truncated: true})
+      assert {:error, message} = save(ex, pipeline, admin, tenant)
+      assert message =~ "only in part"
+    end
+
+    test "a request the saved pipeline no longer applies to", %{tenant: tenant, admin: admin} do
+      pipeline = add_pipeline(tenant, %{})
+      ex = exchange(tenant, pipeline, %{url: "http://elsewhere.example/parts/1"})
+      assert {:error, message} = save(ex, pipeline, admin, tenant)
+      assert message =~ "no longer applies"
+    end
+  end
+
+  test "a [REDACTED] value a step reads is flagged; one nothing reads is not",
+       %{tenant: tenant, admin: admin} do
+    # A choice on the Authorization header: the value the recording redacted
+    # decides which branch runs.
+    choice = %{
+      "type" => "choice",
+      "id" => "auth",
+      "branches" => [
+        %{
+          "when" => [
+            %{
+              "type" => "header",
+              "name" => "authorization",
+              "operator" => "equals",
+              "value" => "[REDACTED]"
+            }
+          ],
+          "steps" => [set_header("mark", "X-Branch", "redacted")]
+        }
+      ]
+    }
+
+    pipeline = add_pipeline(tenant, %{before: [choice]})
+
+    ex =
+      exchange(tenant, pipeline, %{
+        request_headers: %{"authorization" => "[REDACTED]", "cookie" => "[REDACTED]"}
+      })
+
+    assert {:ok, test} = save(ex, pipeline, admin, tenant)
+    assert [%{"location" => "header", "name" => "authorization"}] = test.redaction_flags
+  end
+
+  test "a log viewer cannot save a test", %{tenant: tenant} do
+    viewer = member(tenant, "log_viewer")
+    pipeline = add_pipeline(tenant, %{})
+
+    assert {:error, _message} = save(exchange(tenant, pipeline), pipeline, viewer, tenant)
+    assert Ash.read!(PipelineTest, tenant: tenant.id, authorize?: false) == []
+  end
+
+  test "a pipeline's export carries its tests, and an import recreates them (format 7)",
+       %{tenant: tenant, admin: admin} do
+    pipeline = add_pipeline(tenant, %{after: [set_header("tag", "X-Part", "1")]})
+    {:ok, saved} = save(exchange(tenant, pipeline), pipeline, admin, tenant)
+
+    exported = Exporter.export_pipeline(pipeline)
+    assert exported["format_version"] == 7
+    assert [%{"name" => name, "stubs" => [%{"kind" => "upstream"}]}] = exported["tests"]
+    assert name == saved.name
+
+    copy = add_pipeline(tenant, %{priority: 200, after: [set_header("tag", "X-Part", "1")]})
+    :ok = PipelineTests.import_tests(copy, exported["tests"], admin, tenant.id)
+
+    assert {:ok, [imported]} =
+             PipelineTest.list_for_pipeline(copy.id, tenant: tenant.id, authorize?: false)
+
+    assert imported.expectations == saved.expectations
+  end
+
+  test "an export masks a test's recorded values for a viewer who sees them masked", %{
+    admin: admin
+  } do
+    tenant = TestHelpers.create_tenant(%{mask_headers: ["x-api-key"]})
+    TestHelpers.create_membership(admin, tenant, "tenant_admin")
+    pipeline = add_pipeline(tenant, %{})
+
+    ex =
+      exchange(tenant, pipeline, %{request_headers: %{"x-api-key" => "k-123", "accept" => "*/*"}})
+
+    {:ok, _test} = save(ex, pipeline, admin, tenant)
+
+    [masked] = Exporter.export_pipeline(pipeline, nil, nil, scope: tenant.id)["tests"]
+    assert masked["masked"] == true
+    assert masked["input"]["headers"]["x-api-key"] == "**********"
+    assert [%{"request_headers" => %{"x-api-key" => "**********"}}] = masked["stubs"]
+
+    sent =
+      Enum.find(masked["expectations"]["assertions"], &(&1["header_name"] == "x-api-key"))
+
+    assert sent["value"] == "**********"
+
+    [plain] = Exporter.export_pipeline(pipeline)["tests"]
+    refute Map.has_key?(plain, "masked")
+    assert plain["input"]["headers"]["x-api-key"] == "k-123"
+  end
+
+  test "an import with a malformed test keeps the pipeline's tests", %{
+    tenant: tenant,
+    admin: admin
+  } do
+    pipeline = add_pipeline(tenant, %{})
+    {:ok, kept} = save(exchange(tenant, pipeline), pipeline, admin, tenant)
+
+    [good] = Exporter.export_pipeline(pipeline)["tests"]
+    bad = [good, %{"name" => "bad", "input" => %{}, "stubs" => [%{"kind" => "nonsense"}]}]
+
+    ExUnit.CaptureLog.capture_log(fn ->
+      assert :ok = PipelineTests.import_tests(pipeline, bad, admin, tenant.id)
+    end)
+
+    assert {:ok, [%{id: id}]} =
+             PipelineTest.list_for_pipeline(pipeline.id, tenant: tenant.id, authorize?: false)
+
+    assert id == kept.id
+  end
+
+  test "an import with a stub body that is not base64 keeps the pipeline's tests", %{
+    tenant: tenant,
+    admin: admin
+  } do
+    pipeline = add_pipeline(tenant, %{})
+    {:ok, kept} = save(exchange(tenant, pipeline), pipeline, admin, tenant)
+
+    [good] = Exporter.export_pipeline(pipeline)["tests"]
+
+    bad =
+      update_in(good, ["stubs"], fn [stub | rest] ->
+        [Map.put(stub, "response_binary_body_base64", "not base64!") | rest]
+      end)
+
+    ExUnit.CaptureLog.capture_log(fn ->
+      assert :ok = PipelineTests.import_tests(pipeline, [good, bad], admin, tenant.id)
+    end)
+
+    assert {:ok, [%{id: id}]} =
+             PipelineTest.list_for_pipeline(pipeline.id, tenant: tenant.id, authorize?: false)
+
+    assert id == kept.id
+  end
+
+  test "a callee's stub is re-pointed where the callee landed in the same import", %{
+    tenant: tenant,
+    admin: admin
+  } do
+    pipeline = add_pipeline(tenant, %{})
+    callee = add_pipeline(tenant, %{priority: 300})
+    {:ok, _saved} = save(exchange(tenant, pipeline), pipeline, admin, tenant)
+
+    [test] = Exporter.export_pipeline(pipeline)["tests"]
+    exported_callee = Ecto.UUID.generate()
+
+    call_stub =
+      test["stubs"]
+      |> hd()
+      |> Map.merge(%{
+        "kind" => "call",
+        "pipeline_id" => exported_callee,
+        "step_id" => "token",
+        "ordinal" => 0
+      })
+
+    test = Map.update!(test, "stubs", &(&1 ++ [call_stub]))
+
+    :ok =
+      PipelineTests.import_tests(pipeline, [test], admin, tenant.id, %{
+        exported_callee => callee.id
+      })
+
+    assert {:ok, [imported]} =
+             PipelineTest.list_for_pipeline(pipeline.id,
+               tenant: tenant.id,
+               authorize?: false,
+               load: [:stubs]
+             )
+
+    assert [%{pipeline_id: callee_id}] = Enum.filter(imported.stubs, &(&1.kind == :call))
+    assert callee_id == callee.id
+  end
+
+  test "a test goes with its pipeline", %{tenant: tenant, admin: admin} do
+    pipeline = add_pipeline(tenant, %{})
+    {:ok, _test} = save(exchange(tenant, pipeline), pipeline, admin, tenant)
+
+    Ash.destroy!(pipeline, authorize?: false, tenant: tenant.id)
+
+    assert Ash.read!(PipelineTest, tenant: tenant.id, authorize?: false) == []
+  end
+end

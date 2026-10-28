@@ -3793,6 +3793,10 @@ active, narrows the list by **Name/Description** (a substring of either),
 **Continue**. **Clear** resets those four; label chips have their own
 **Clear all**.
 
+**Run all tests** runs every pipeline's tests and stores the run; each
+pipeline then shows how its tests fared. See
+[Stored runs](#stored-runs).
+
 ### Grouping and filtering the list
 
 **Tree** is the default view. It groups pipelines by a key you pick: the
@@ -4981,6 +4985,333 @@ or a pipeline it calls while it is open. With the pipeline open in your
 editor, the flow follows your draft as you work: a step you add, remove
 or change there shows at once, on the page and in a Workbench flow tab
 while it is shown (a tab shown again reads everything afresh).
+
+## Pipeline tests
+
+A **pipeline test** keeps one recorded request with everything the
+pipelines needed to answer it: the request as the client sent it, the
+upstream's answer as the upstream sent it, and the answer of every call a
+Request step made. It also keeps what the pipelines did with them: what
+went upstream, what the client got, which pipeline answered or forwarded,
+and the store writes. Those are its expectations. Running the test replays
+the request through the pipelines in the proxy itself, with the recorded
+answers standing in for the upstream and the calls, and compares what
+happens with the expectations. Nothing is sent and nothing is recorded,
+and the tenant's stores are left as they were.
+
+### Saving a test
+
+Open an exchange a pipeline ran on, on the monitor's
+[**HTTP**](app:/monitor?monitor_tab=http) tab or on
+[**Search**](app:/search?search_type=http), and pick **Save as pipeline
+test** in its **Actions** menu. The item is offered to tenant admins and
+test admins, and only on an exchange at least one pipeline applied to.
+The test belongs to a pipeline. When one pipeline ran on the exchange it
+is saved at once; when several did (a wrapper and the endpoint inside it,
+say), a dialog lists them and the innermost, the one that made the
+response, is preselected. A notice names the pipeline and links to its
+editor.
+
+The editor's preview offers the same button in its header, beside
+**View Exchange**: the test then belongs to the pipeline being edited.
+
+Saving runs the test once, on the saved pipelines, and takes that run as
+the expectations rather than the live recording. Saving is refused, with
+the reason, for an exchange that did not complete, one without a final
+status, one whose upstream or call body was cut short, or one the saved
+pipelines no longer apply to.
+
+A header the recording stored as `[REDACTED]` stays that way in the
+test. When a step reads it (a condition, a Script, any step whose outcome
+changes with its value), the test shows a warning naming the header: the
+test runs on the placeholder, not on the value the client sent.
+
+### From live traffic
+
+A client can save pipeline tests as it runs, with the test control
+headers a mock is captured with ([Creating tests with
+headers](tests.md#creating-tests-with-headers)):
+`REACTIVE-PROXY-TEST-CREATE: pipeline` beside a `REACTIVE-PROXY-TEST-ID`,
+alone or in a list with `mock` and `spy`. The
+same proxy-user opt-in and tenant switches apply, and so do the
+`-INCLUDE-URL`, `-EXCLUDE-URL` and `-MAX-DEPTH` filters.
+
+The test is saved as **Save as pipeline test** saves one, with the
+innermost pipeline that applied as its owner, the test id as its capture
+id (not as a header of its input) and any other `REACTIVE-PROXY-*` header
+as a label. Only the request
+that enters the pipelines needs the header: the calls its Request steps
+make become the test's stubs. A request no pipeline applied to saves
+nothing, and one that already has a test with the same owner, capture id
+and input is not saved twice, so a run can be repeated.
+
+When a pipeline answered the request itself, without the upstream, only
+the pipeline test is saved: a `mock` or `spy` in the same header is left
+alone, since no upstream answer was recorded to build one from.
+
+`REACTIVE-PROXY-TEST-UPDATE: pipeline` refreshes the tests saved with
+that test id for the same request (the same owner, and the same method,
+URL, headers and body): their recorded answers become the new
+exchange's, and the new outcome becomes their expectations, at once. A
+request that has changed matches none of them and updates nothing; send
+it with CREATE to save it as a new test. `REACTIVE-PROXY-TEST-DELETE: pipeline` removes
+every pipeline test saved with that test id.
+
+### Running tests in the editor
+
+The **Tests** button in the editor's heading, beside **History**, opens
+the **Tests** panel under the editor. It lists the pipeline's tests by
+name, with the method and path of the request. **Run all** runs every
+enabled test, and a test's **Run** runs that one. Both test the pipeline
+as it stands in the editor, saved or not, among the tenant's other
+pipelines as saved; a run of the draft is not stored.
+
+Each test shows its outcome in words:
+
+- **Passed**: every expectation held.
+- **Failed**: at least one did not. A table lists each one that failed,
+  with what the test expected, what the run produced and why they differ.
+  For a JSON body it also names the paths at which the two differ.
+- **Stopped matching**: the request no longer matches the pipeline, so it
+  never ran. The panel names the condition that does not hold, or the
+  host pattern.
+- **Answered by another pipeline**: a pipeline earlier in the cascade
+  answered before this one ran. The panel names it and the step.
+- **Pipeline disabled**: the test did not run. This counts as neither a
+  pass nor a failure.
+- **Error**: the run could not complete, for instance because a step
+  made a call the test has no recorded answer for.
+
+A pass is blue and a failure orange, and each pill also says its outcome.
+
+### Auto-test
+
+The **Auto-test** switch in the panel's heading runs every enabled test
+on the draft again after each change, half a second after the last one,
+so a run waits while you type. Turning it on runs them at once. While it
+is on, the **Tests** button in the editor's heading carries a badge, even
+with the panel closed: the number of passing tests with a tick, the
+number failing, or **running…**. Like **Run all**, auto-test tests the
+draft and stores nothing. The switch is off whenever the editor opens.
+
+### Accept new result
+
+When a test fails because the pipeline was changed on purpose, **Accept
+new result** makes the run's result the test's expectations, and the
+test runs again. The result is that of the pipeline as it stands in the
+editor, saved or not: accept it from a draft you then discard, and the
+test fails against the saved pipeline. A test the panel has not run yet
+has no result to accept. Tenant admins and test admins can accept a result and
+delete a test (the trash button); every member who can open the editor
+can run them.
+
+### Editing and writing tests
+
+With the [Workbench](getting-started.md#the-workbench) on, a test's
+fields can be edited, and a test written by hand, in a Workbench tab of
+their own. In the **Tests** panel, the pencil on a test's row opens it,
+and **New test** beside **Run all** opens a new test of the pipeline: a
+GET of the pipeline's host, an upstream answer of 200 and an answer for
+each call its Request steps make. Both are offered to tenant admins and
+test admins.
+
+The tab's heading holds the test's name, the pipeline it belongs to
+(which opens that pipeline's editor as a tab), the **Enabled** switch
+and the labels, each a chip with its × and **+ label** to add one. The
+tabs below hold the rest of the test:
+
+- **Request**: the method, URL, headers and body the test sends.
+- **Answers**: the upstream's answer and each call's: status, headers and
+  body. A call answer names its step, which call of that step it answers,
+  and the method and URL the step calls. **+ Add call answer** adds one
+  for a Request step of the pipeline, as its next call; an answer
+  recorded as binary or into a file is kept as recorded and cannot be
+  edited here.
+- **Store seed**: the store entries the run starts with: the store, the
+  key, the value as JSON, how long ago it was written and its TTL.
+- **Expectations**: the assertions, as the Tests page's editor builds
+  them.
+- **Ignore**: the header names and the JSON body paths every comparison
+  leaves out.
+
+**Run** runs the test as it stands in the tab, unsaved, against the
+saved pipelines; when the pipeline's own editor is open beside it in the
+Workbench with unsaved changes, against that draft instead. The **Last
+run** panel says which, gives the outcome in words with how many
+assertions held, and lists each one that failed with what was expected
+and what came. On a failing header, **Ignore this header** adds it to the
+**Ignore** tab; on a failing JSON body, **Ignore** adds the path at which
+the two differ. **Take result as expectations** makes what the last run
+did the test's expectations.
+
+**Save** stores the test. A test needs expectations to be saved: run it,
+then take its result. When someone else saved the test after the tab
+read it, Save is refused, and the tab keeps your changes. **Discard**
+goes back to the test as it was read, and closing a tab with unsaved
+changes asks first.
+
+A member who may not change tests, or who sees recorded values masked,
+sees the test read-only, its recorded values masked, without **Run** or
+**Save**. Changes in the tab are not kept across a reload of the page.
+
+### Reviewing failures
+
+**Review failures** walks the failing tests one by one, as the Tests
+page's failure review does. It starts from the **Tests** panel (this
+pipeline's tests), from beside **Run all tests** on the Pipelines page
+(every test), or from a tree node's actions (the tests under that node).
+It takes the tests whose latest stored run failed, and it is offered to
+tenant admins and test admins.
+
+Each test is run again on the saved pipelines as it opens, and the
+review shows that run: its outcome and each expectation that failed, with
+the expected and the actual value. A test that passes now says so. For a
+test that still fails:
+
+- **Accept new result** makes this run's result the test's expectations.
+- **Ignore this field** leaves one field out of the comparison from now
+  on: a header, or a field of a JSON body. A header or a body field can
+  be ignored in this test; a tenant admin can also ignore a body field in
+  every test of the tenant, mocks included, as the Tests page's failure
+  review does.
+- **Next** leaves it failing.
+
+After a verdict the pipeline's tests run again and the run is stored, so
+the badges on the Pipelines page follow. A field ignored in every test
+changes other pipelines' tests too; their badges follow at their next
+run. When someone else changed the
+test after it opened, the verdict is refused with their name, and the
+test opens again as it now stands. Others in the same review show as
+chips in its heading, with the test each one is on.
+
+### Stale answers
+
+A test's recorded answers, the upstream's and those of the calls its
+Request steps made, age as the upstream changes. **Check staleness** on a
+test in the **Tests** panel compares them with the traffic recorded
+since, the way a mock is checked ([Test staleness](staleness.md)): the
+same request (method, host, path, query and, for POST, PUT and PATCH, the
+body), from the last day by default. The upstream's answer is compared as
+the upstream sent it, before the pipelines' response steps changed it.
+Where staleness scanning is licensed, the scheduled scan checks the tests
+on its own as well.
+
+A test with a changed answer gets an **Update** badge in the panel, and
+its pipeline and tree group show how many tests have one. **Review N
+updates** (in the panel, beside **Review failures** on the Pipelines page,
+or in a tree node's actions) walks them one by one, with the change in
+the status, the headers and the body:
+
+- **Update the saved answer** makes the new answer the test's recorded
+  one, and the test runs again. When its outcome changed, it shows in
+  **Review failures**, where **Accept new result** takes it.
+- **Ignore this field** leaves a header or a field of a JSON body out
+  from now on, in this test or (a body field) in every test of the
+  tenant; the update goes away when the rule covers all of it.
+- **Dismiss** leaves the answer as it is.
+
+### Stored runs
+
+A run of the saved pipelines is stored: when it ran, who started it, what
+it covered, and per test the outcome and the version of the owning
+pipeline it ran against. Three buttons start one, and every member who
+can open the editor can press them, since a run changes nothing but its
+own record:
+
+- **Run all tests**, at the top of the [Pipelines page](app:/pipelines),
+  runs the enabled tests of every pipeline.
+- **Run tests**, the badge-shaped button among a group's buttons in the
+  list's [tree](#grouping-and-filtering-the-list), runs the tests of the
+  pipelines in that group: every pipeline carrying the group's key and
+  value, and those of the groups above it, and of the page's label chips.
+  A group gathered under **(no key)** stands for the pipelines without
+  that key. A pipeline under several groups runs once per run.
+- **Run and save**, in the editor's **Tests** panel, runs the tests of
+  the pipeline being edited.
+
+All three test the pipelines as saved, never the editor's draft. A toast
+reports the outcome when the run is done. Stored runs are removed after
+the tenant's retention for test executions.
+
+Each pipeline in the list, in the tree and the table, shows how its
+enabled tests fared in their latest stored run: **3 passed** in blue,
+**1 failed** in orange (a test that stopped matching or was answered by
+another pipeline counts as failed), **1 error**, and **2 not run** for
+tests no stored run has covered yet. A pipeline without enabled tests
+shows nothing. A disabled pipeline's tests show as **pipeline disabled**
+and count as neither a pass nor a failure. A tree group shows how many
+tests fail in the pipelines under it, as **2 failing**; errors count
+among them. The list follows every stored run as it finishes, wherever it
+was started.
+
+In the editor's **Tests** panel each test shows its latest stored result
+under **saved**, beside the draft's result under **draft**, and a line
+above the tests sums both up: **Saved: 3 passing · Draft: 1 failing**.
+
+### A test's history
+
+A test's **History** in the **Tests** panel lists its last 20 stored
+results, newest first: when the run happened, its outcome, and the
+version of the pipeline it ran against, as **version 13, saved** with
+the time that version was saved. Reading down the list shows where a test
+went from passing to failing, and with which saved change. A run of a
+pipeline that had no saved version yet reads **unsaved version**. Runs
+of the draft are not in the history.
+
+Where version history is licensed, a row also names who saved that
+version, and **Changes** opens it in the editor's **History** panel with
+its changes unfolded. Only a version among the panel's loaded pages
+unfolds; the panel shows the 20 latest, and **Load more...** reaches
+older ones.
+
+### Schedules [pro]
+
+A schedule runs a pipeline's tests, or those of a tree group, unattended,
+as a stored run. It is a cron expression read in UTC (minute, hour, day
+of month, month, day of week): `0 * * * *` runs hourly, `*/15 * * * *`
+every 15 minutes, `0 6 * * 1-5` at 06:00 on weekdays. The proxy checks
+the schedules once a minute and starts each one whose expression matches
+that minute. A scheduled run is stored like any other, with the schedule
+as what started it, and the list and the editor follow it as they follow
+a run started by hand.
+
+- In the editor's **Tests** panel, **Set schedule** gives the pipeline
+  being edited a schedule; the panel then shows its expression, whether
+  it is enabled or paused, and when it last ran, with **Edit schedule**
+  and **Remove**. A pipeline must be saved before it can take one.
+- On the [Pipelines page](app:/pipelines), **Schedule tests…**, the clock
+  among a group's buttons in the list's
+  [tree](#grouping-and-filtering-the-list), opens the group's schedule. It
+  runs what that group's **Run tests** runs, without the page's label
+  chips: the schedule belongs to the group, whatever the page filters
+  on. A group with a schedule shows a clock beside its count, grey while
+  the schedule is paused; pointing at it shows the expression.
+
+The **Enabled** switch in the form pauses a schedule without removing
+it. An expression the proxy cannot read is refused with the reason, and
+nothing is saved. Tenant admins and test admins set, change and remove
+schedules; every other member sees them read-only.
+
+Scheduled runs are gated by licensing. Without it a schedule can still be
+set and is kept, and the form says so, but the proxy does not run it
+until licensing covers scheduled pipeline tests. Running tests by hand
+stays free.
+
+### Over the API and MCP
+
+Everything above works from a program as well, under
+`/tenants/:tenant_id/pipeline-tests` on the [API](api.md) and as MCP
+tools ([Using MCP](mcp.md)): list and read tests, save one from an
+exchange, change or delete one, run tests on the saved pipelines (the run
+is stored, started by the API) or on a draft given in the request (not
+stored), read the stored runs under `…/pipeline-test-runs` and a test's
+history, and take the review's actions: accept a new result, ignore a
+field, check for stale answers and update, ignore or dismiss what that
+finds. Schedules are under `…/pipeline-test-schedules`. The roles are the
+editor's, and recorded values come back masked as the monitor shows them
+to you. Each MCP tool's description names the route it equals; both are
+listed in the [MCP tools](reference-mcp-tools.md) and [JSON:API
+routes](reference-json-api.md) reference.
 
 ## Executions
 

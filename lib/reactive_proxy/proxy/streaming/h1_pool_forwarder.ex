@@ -1273,6 +1273,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
         acc
         |> Recording.capture_response_trailers(trailers)
         |> emit_answer_recording(state, parsed)
+        |> capture_pipeline_answer(state, parsed, stop)
 
         sent
       after
@@ -1339,6 +1340,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
           mock_sent_headers(parsed, body, parsed.keep_alive?)
         )
         |> emit_answer_recording(state, parsed, conn)
+        |> capture_pipeline_answer(state, parsed, stop)
 
         :telemetry.execute(
           [:reactive_proxy, :streaming, :h1_pool_forwarder, :pipeline_answer, :served],
@@ -1527,7 +1529,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   defp fail_closed_message(_stop), do: "a forward-side pipeline failed"
 
   # The recording of an exchange a pipeline answered: without a test, and
-  # no auto-mock capture (the answer is not an upstream's). With no `conn`
+  # no mock or spy capture (the answer is not an upstream's); a pipeline
+  # test is captured by `capture_pipeline_answer/4` after it. With no `conn`
   # the request never went upstream (as a mock's); with one, a response
   # step replaced the upstream's response. With `termination` (an On error
   # answer to an upstream failure) the row also keeps the failure, and
@@ -7251,8 +7254,13 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
       emit_passthrough_stats(state, parsed, rec_acc, status || 0)
     end
 
-    # A pipeline's answer is not the upstream's: no auto-mock capture.
-    if is_nil(Map.get(summary, :pipeline_stop)), do: dispatch_auto_mock(result, state, parsed)
+    # A pipeline's answer is not the upstream's: no mock or spy capture, but
+    # a pipeline test may be captured from it (spec 067).
+    case Map.get(summary, :pipeline_stop) do
+      nil -> dispatch_auto_mock(result, state, parsed)
+      stop -> capture_pipeline_answer(result, state, parsed, stop)
+    end
+
     result
   end
 
@@ -10981,6 +10989,32 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   end
 
   defp dispatch_auto_mock(_other, _state, _parsed), do: :ok
+
+  # A pipeline's own answer (a Respond, an Implementation of its own, an On
+  # error that answered) is captured as a pipeline test when the request
+  # asked for one, never as a mock or spy: `only: [:pipeline]` (spec 067
+  # FR-050). A failure the proxy answered is no answer to test against.
+  # An On error answer to an upstream failure is not captured: a stub
+  # cannot hold the failure the test would replay.
+  defp capture_pipeline_answer(result, _state, _parsed, %{upstream_failure: true}), do: result
+
+  defp capture_pipeline_answer({:ok, exchange_view} = result, state, parsed, %{status: :respond}) do
+    request_data = with_original_identity(build_pipeline_request(state, parsed), parsed)
+
+    AutoMockDispatch.dispatch(
+      exchange_view,
+      parsed.headers,
+      state.tenant_id,
+      request_data,
+      state.reverse,
+      state.auth_info,
+      only: [:pipeline]
+    )
+
+    result
+  end
+
+  defp capture_pipeline_answer(result, _state, _parsed, _stop), do: result
 
   # Override a pipeline_request's identity (scheme/host/port/path/query/url + Host
   # header) with the original client-facing target captured at parse time.

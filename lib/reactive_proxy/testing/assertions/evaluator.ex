@@ -54,7 +54,11 @@ defmodule ReactiveProxy.Testing.Assertions.Evaluator do
     "request_query" => Assertions.RequestQueryAssertion,
     "request_body" => Assertions.RequestBodyAssertion,
     "request_header" => Assertions.RequestHeaderAssertion,
-    "request_method" => Assertions.RequestMethodAssertion
+    "request_method" => Assertions.RequestMethodAssertion,
+    "request_url" => Assertions.RequestUrlAssertion,
+    # Pipeline test assertions (spec 067)
+    "answered_by" => Assertions.AnsweredByAssertion,
+    "store_writes" => Assertions.StoreWritesAssertion
   }
 
   @doc """

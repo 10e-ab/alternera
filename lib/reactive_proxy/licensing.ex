@@ -70,6 +70,7 @@ defmodule ReactiveProxy.Licensing do
     rate_limiting
     scheduled_probes
     scheduled_scenarios
+    scheduled_pipeline_tests
     advanced_staleness
     test_staleness
     metrics
@@ -166,6 +167,8 @@ defmodule ReactiveProxy.Licensing do
       "Per-tenant recording rate limits: at a ceiling traffic is still proxied but no longer recorded.",
     scheduled_probes: "Runs a test on a schedule and records each execution as a probe.",
     scheduled_scenarios: "Runs a scenario on a schedule and records each execution.",
+    scheduled_pipeline_tests:
+      "Runs a pipeline's tests, or those of a group of pipelines, on a schedule and stores each run.",
     advanced_staleness:
       "The automated staleness scan and tuning of the five staleness settings; on-demand checks need no licence.",
     test_staleness: "Flags tests whose recorded upstream behaviour has changed.",

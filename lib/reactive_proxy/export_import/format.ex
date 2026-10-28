@@ -43,11 +43,15 @@ defmodule ReactiveProxy.ExportImport.Format do
       `proxy_user_name` next to `proxy_user_id`. The importer reads a
       step's `settings` or `configuration` whatever version a document
       claims, so a version 5 document needs nothing here.
+    * 7 — a pipeline may carry its pipeline tests (spec 067) under
+      `tests`: each test's input, stubs, expectations, ignore rules and
+      store seed (`Testing.PipelineTests.export_tests/2`). An older
+      document has none, and imports without touching a pipeline's tests.
   """
 
   alias ReactiveProxy.Pipelines.Sections
 
-  @current_version 6
+  @current_version 7
 
   # A name `body` or `content_type` not preceded by a dot nor part of a
   # longer name: what the old globals were read as.
@@ -80,6 +84,9 @@ defmodule ReactiveProxy.ExportImport.Format do
 
   # So is reading `configuration` (see version 6 above).
   def migrate(data, 5), do: migrate(data, 6)
+
+  # A version 6 document has no tests: nothing to convert.
+  def migrate(data, 6), do: migrate(data, 7)
 
   def migrate(_data, version) when not is_integer(version) or version < 1 do
     {:error, "Invalid format version: #{inspect(version)}"}

@@ -628,8 +628,9 @@ defmodule ReactiveProxy.Testing.TestMatcher do
       |> String.downcase()
       |> String.split(",", trim: true)
       |> Enum.map(&String.trim/1)
-      # Safety: filter above ensures only "mock"/"spy" reach to_existing_atom
-      |> Enum.filter(&(&1 in ["mock", "spy"]))
+      # Safety: filter above ensures only "mock"/"spy"/"pipeline" reach
+      # to_existing_atom. `pipeline` captures a pipeline test (spec 067).
+      |> Enum.filter(&(&1 in ["mock", "spy", "pipeline"]))
       |> Enum.map(&String.to_existing_atom/1)
 
     if types == [], do: nil, else: types

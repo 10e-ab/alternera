@@ -380,6 +380,7 @@ defmodule ReactiveProxy.Assistant.Turn do
   # a child that outlived the agent (it holds stdout open) is in that group
   # but no longer below the agent.
   defp kill_tree(%{os_pid: os_pid, group: group}, sig) when is_integer(os_pid) do
+    group = group || agent_group(os_pid)
     signal(ProcessTree.kill_targets(os_pid) ++ List.wrap(group && -group), sig)
   end
 
@@ -407,14 +408,19 @@ defmodule ReactiveProxy.Assistant.Turn do
       :ok
   end
 
-  # The agent's process group, unless it is the BEAM's own (never signalled).
+  # The agent's process group: only one the agent leads (its id is the
+  # agent's pid), and never the BEAM's own. A port's program moves into a
+  # group of its own just after erl_child_setup forks it; read before that,
+  # its group is still erl_child_setup's, and `kill -KILL -<that group>`
+  # kills the port helper and with it the VM ("erl_child_setup closed").
+  # Read too early, the group is nil here and `kill_tree/2` asks again.
   defp agent_group(os_pid) do
     own = ProcessTree.pgid_of(:os.getpid() |> List.to_integer())
 
     case ProcessTree.pgid_of(os_pid) do
-      nil -> nil
       ^own -> nil
-      group -> group
+      ^os_pid -> os_pid
+      _not_its_own -> nil
     end
   end
 

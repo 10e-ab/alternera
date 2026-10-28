@@ -52,7 +52,6 @@ defmodule ReactiveProxy.Pipelines.Store.ResponseFill do
   alias ReactiveProxy.Pipelines.Store.Flight
   alias ReactiveProxy.Proxy.BodyTee
   alias ReactiveProxy.Proxy.HeldBytesBudget
-  alias ReactiveProxy.Settings
 
   require Body
 
@@ -400,7 +399,7 @@ defmodule ReactiveProxy.Pipelines.Store.ResponseFill do
   # -- limits ---------------------------------------------------------------
 
   defp max_body_bytes(fill) do
-    tenant_cap = Settings.store_settings(fill.tenant).cache_max_body_bytes
+    tenant_cap = Store.settings(fill.tenant).cache_max_body_bytes
 
     case Map.get(fill.limits || %{}, "max_body_bytes") do
       limit when is_integer(limit) -> min(limit, tenant_cap)
@@ -411,7 +410,7 @@ defmodule ReactiveProxy.Pipelines.Store.ResponseFill do
   defp spill_threshold(fill) do
     case Map.get(fill.limits || %{}, "spill_threshold_bytes") do
       limit when is_integer(limit) -> limit
-      _none -> Settings.store_settings(fill.tenant).cache_spill_threshold_bytes
+      _none -> Store.settings(fill.tenant).cache_spill_threshold_bytes
     end
   end
 

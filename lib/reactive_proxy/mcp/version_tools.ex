@@ -179,7 +179,9 @@ defmodule ReactiveProxy.Mcp.VersionTools do
                tenant: tenant_id
              ) do
           {:ok, rule} ->
-            yaml = rule |> Exporter.export_pipeline() |> Exporter.to_yaml()
+            # Its tests hold recorded values: masked as a test's export is.
+            scope = MaskingAccess.scope(Map.get(context, :actor), tenant_id)
+            yaml = rule |> Exporter.export_pipeline(nil, scope: scope) |> Exporter.to_yaml()
             {:ok, %{yaml: yaml, name: rule.name}}
 
           {:error, error} ->

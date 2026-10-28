@@ -516,6 +516,28 @@ defmodule ReactiveProxyWeb.Components.AssertionBuilder do
               value_state={@value_state}
               dom_prefix={@dom_prefix}
             />
+            <%!-- A pipeline test's (spec 067): the URL sent upstream, who
+                  answered, the store writes. The last two hold structured
+                  values a run's result gives; they are shown, not typed. --%>
+          <% "request_url" -> %>
+            <input
+              type="text"
+              name="value"
+              id={"#{@dom_prefix}assertion-value-#{@path}-#{@index}"}
+              value={if is_binary(@value), do: @value, else: ""}
+              placeholder="https://api.example.com/v1/parts"
+              phx-blur="update_assertion_value"
+              phx-value-path={@path}
+              phx-value-index={@index}
+              phx-target={@target}
+              class="rp-input-sm w-full h-9 font-mono"
+            />
+          <% "answered_by" -> %>
+            <span class="text-sm text-gray-700 dark:text-gray-200">
+              {answered_by_text(@assertion)}
+            </span>
+          <% "store_writes" -> %>
+            <pre class="w-full text-xs font-mono whitespace-pre-wrap break-all text-gray-700 dark:text-gray-200">{structured_text(@value)}</pre>
           <% _ -> %>
             <span class="text-sm text-gray-500">Unknown assertion type</span>
         <% end %>
@@ -537,6 +559,29 @@ defmodule ReactiveProxyWeb.Components.AssertionBuilder do
       </div>
     </div>
     """
+  end
+
+  # Who a pipeline test expects to answer or forward (`Compare.snapshot/1`'s
+  # `answered_by`): the pipeline's name, else its id, and how.
+  defp answered_by_text(assertion) do
+    name = assertion["pipeline_name"] || assertion["pipeline_id"] || "a pipeline"
+
+    case assertion["kind"] do
+      kind when is_binary(kind) and kind != "" ->
+        "Pipeline #{name} (#{String.replace(kind, "_", " ")})"
+
+      _none ->
+        "Pipeline #{name}"
+    end
+  end
+
+  defp structured_text(value) when is_binary(value), do: value
+
+  defp structured_text(value) do
+    case Jason.encode(value, pretty: true) do
+      {:ok, text} -> text
+      {:error, _not_json} -> inspect(value, pretty: true)
+    end
   end
 
   # How the row's value is shown (`MaskedValue.state/5`): the value of an
@@ -733,7 +778,12 @@ defmodule ReactiveProxyWeb.Components.AssertionBuilder do
   attr :dom_prefix, :string, default: "", doc: "put before every DOM id here"
 
   defp response_header_inputs(assigns) do
-    assigns = assign(assigns, :name_id, "assertion-#{assigns.path}-#{assigns.index}-header-name")
+    assigns =
+      assign(
+        assigns,
+        :name_id,
+        "#{assigns.dom_prefix}assertion-#{assigns.path}-#{assigns.index}-header-name"
+      )
 
     ~H"""
     <div class="w-full">
@@ -999,7 +1049,12 @@ defmodule ReactiveProxyWeb.Components.AssertionBuilder do
   attr :dom_prefix, :string, default: "", doc: "put before every DOM id here"
 
   defp request_query_inputs(assigns) do
-    assigns = assign(assigns, :name_id, "assertion-#{assigns.path}-#{assigns.index}-param-name")
+    assigns =
+      assign(
+        assigns,
+        :name_id,
+        "#{assigns.dom_prefix}assertion-#{assigns.path}-#{assigns.index}-param-name"
+      )
 
     ~H"""
     <div>
@@ -1081,6 +1136,12 @@ defmodule ReactiveProxyWeb.Components.AssertionBuilder do
   def get_operators_for_type("request_query"),
     do: ["exists", "not_exists", "equals", "contains"]
 
+  def get_operators_for_type("request_url"), do: ["equals", "contains", "matches_regex"]
+
+  # Pipeline test assertion types (spec 067)
+  def get_operators_for_type("answered_by"), do: ["equals"]
+  def get_operators_for_type("store_writes"), do: ["equals", "includes"]
+
   def get_operators_for_type(_), do: []
 
   defp format_operator_label("less_than"), do: "Less Than (<)"
@@ -1097,6 +1158,7 @@ defmodule ReactiveProxyWeb.Components.AssertionBuilder do
   defp format_operator_label("not_empty"), do: "Is Not Empty"
   defp format_operator_label("json_path_equals"), do: "JSONPath Equals"
   defp format_operator_label("json_schema"), do: "JSON Schema"
+  defp format_operator_label("includes"), do: "Includes"
   defp format_operator_label(op), do: op
 
   defp get_header_value_placeholder("equals"), do: "application/json"

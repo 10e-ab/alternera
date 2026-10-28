@@ -89,9 +89,14 @@ defmodule ReactiveProxy.Workers.TestStalenessChecker do
     CandidateSweeper,
     DismissedChanges,
     IgnoreRuleMatcher,
+    PipelineTest,
+    PipelineTestStub,
     ResponseDiffer,
     SimilarityMatcher,
+    StalenessOwner,
+    StubView,
     Test,
+    TestFromExchange,
     TestUpdateCandidate
   }
 
@@ -124,6 +129,9 @@ defmodule ReactiveProxy.Workers.TestStalenessChecker do
 
   - Empty map or no tenant_id: Queues staleness check for all tenants (triggered by cron)
   - %{"tenant_id" => uuid}: Processes staleness check for specific tenant
+  - %{"tenant_id" => uuid, "test_id" => uuid}: one mock, on demand
+  - %{"tenant_id" => uuid, "pipeline_test_id" => uuid}: one pipeline test's
+    stubs, on demand (spec 067 S7, `check_pipeline_test/2`)
   """
   @impl Oban.Worker
   def perform(%Oban.Job{} = job) do
@@ -135,6 +143,13 @@ defmodule ReactiveProxy.Workers.TestStalenessChecker do
     else
       {:ok, %{skipped: true, reason: :feature_not_enabled}}
     end
+  end
+
+  defp do_perform(%Oban.Job{
+         args: %{"tenant_id" => tenant_id, "pipeline_test_id" => pipeline_test_id}
+       })
+       when is_binary(tenant_id) and is_binary(pipeline_test_id) do
+    {:ok, check_pipeline_test(pipeline_test_id, tenant_id)}
   end
 
   defp do_perform(%Oban.Job{args: %{"tenant_id" => tenant_id, "test_id" => test_id}})
@@ -210,8 +225,9 @@ defmodule ReactiveProxy.Workers.TestStalenessChecker do
     duration_ms = System.monotonic_time(:millisecond) - start_time
 
     Logger.info(
-      "Completed mock staleness check for tenant #{tenant_id} in #{duration_ms}ms: " <>
-        "#{result.tests_checked} tests checked, #{result.candidates_created} update candidates created, " <>
+      "Completed staleness check for tenant #{tenant_id} in #{duration_ms}ms: " <>
+        "#{result.tests_checked} mocks and #{Map.get(result, :stubs_checked, 0)} pipeline test " <>
+        "stubs checked, #{result.candidates_created} update candidates created, " <>
         "#{result.hidden_by_dismissal} hidden by earlier dismissals, #{result.errors} not checked"
     )
 
@@ -302,6 +318,134 @@ defmodule ReactiveProxy.Workers.TestStalenessChecker do
     end
   end
 
+  @doc """
+  Checks one pipeline test's stubs for staleness, now (spec 067 S7,
+  FR-042 to FR-046): its upstream stub and its call stubs, each read as a
+  mock (`Testing.StubView`). Free, as a mock's on-demand check is; the
+  caller checks `test_staleness`. Broadcasts
+  `{:pipeline_test_staleness_complete, pipeline_test_id, result}` on
+  `"pipeline_tests:<tenant_id>"` and returns the result:
+  `%{candidates_created, hidden_by_dismissal, stubs_checked, test_found}`.
+  """
+  @spec check_pipeline_test(String.t(), String.t()) :: map()
+  def check_pipeline_test(pipeline_test_id, tenant_id) do
+    tenant =
+      case get_tenant(tenant_id) do
+        {:ok, tenant} ->
+          tenant
+
+        {:error, reason} ->
+          Logger.warning(
+            "[StalenessChecker] Failed to load tenant #{tenant_id}: #{inspect(reason)}"
+          )
+
+          nil
+      end
+
+    result =
+      case Ash.get(PipelineTest, pipeline_test_id,
+             tenant: tenant_id,
+             actor: ReactiveProxy.SystemActor.new(),
+             load: :stubs
+           ) do
+        {:ok, test} ->
+          test |> stub_views() |> check_stubs(tenant_id, tenant) |> Map.put(:test_found, true)
+
+        {:error, error} ->
+          Logger.error("Failed to load pipeline test #{pipeline_test_id}: #{inspect(error)}")
+
+          %{
+            candidates_created: 0,
+            hidden_by_dismissal: 0,
+            stubs_checked: 0,
+            errors: 0,
+            test_found: false
+          }
+      end
+
+    Phoenix.PubSub.broadcast(
+      ReactiveProxy.PubSub,
+      "pipeline_tests:#{tenant_id}",
+      {:pipeline_test_staleness_complete, pipeline_test_id, result}
+    )
+
+    result
+  end
+
+  defp stub_views(%PipelineTest{} = test) do
+    for stub <- List.wrap(test.stubs), StubView.checkable?(stub), do: StubView.new(stub, test)
+  end
+
+  defp check_stubs(views, tenant_id, tenant) do
+    results = Enum.map(views, &check_test_for_staleness(&1, tenant_id, tenant))
+
+    %{
+      stubs_checked: Enum.count(results, &match?({:ok, _}, &1)),
+      candidates_created: Enum.sum(for {:ok, %{created: count}} <- results, do: count),
+      hidden_by_dismissal: Enum.sum(for {:ok, %{hidden: count}} <- results, do: count),
+      errors: Enum.count(results, &match?({:error, _}, &1))
+    }
+  end
+
+  # The scheduled scan's stubs (`advanced_staleness`, as for mocks): those of
+  # enabled pipeline tests not checked within the check interval. Listed by
+  # id, then loaded and checked in batches, as the mocks are.
+  defp check_tenant_stubs(tenant, settings) do
+    cutoff_time = DateTime.utc_now() |> DateTime.add(-settings.check_interval_hours, :hour)
+
+    query =
+      PipelineTestStub
+      |> Ash.Query.filter(
+        is_nil(last_staleness_check_at) or last_staleness_check_at < ^cutoff_time
+      )
+      |> Ash.Query.filter(pipeline_test.enabled == true)
+      |> Ash.Query.select([:id])
+
+    case Ash.read(query, tenant: tenant.id, actor: ReactiveProxy.SystemActor.new()) do
+      {:ok, stubs} ->
+        stubs
+        |> Enum.map(& &1.id)
+        |> Enum.chunk_every(@batch_size)
+        |> Enum.map(&check_stub_batch(&1, tenant))
+        |> Enum.reduce(
+          %{stubs_checked: 0, candidates_created: 0, hidden_by_dismissal: 0, errors: 0},
+          &Map.merge(&2, &1, fn _key, a, b -> a + b end)
+        )
+
+      {:error, error} ->
+        Logger.error(
+          "Failed to query pipeline test stubs for staleness check for tenant #{tenant.id}: " <>
+            "#{inspect(error)}"
+        )
+
+        %{stubs_checked: 0, candidates_created: 0, hidden_by_dismissal: 0, errors: 1}
+    end
+  end
+
+  # The id list is a snapshot, so the batch asserts again that the test is
+  # enabled, as `load_test_batch/2` does for mocks.
+  defp check_stub_batch(ids, tenant) do
+    query =
+      PipelineTestStub
+      |> Ash.Query.filter(id in ^ids and pipeline_test.enabled == true)
+      |> Ash.Query.load(:pipeline_test)
+
+    case Ash.read(query, tenant: tenant.id, actor: ReactiveProxy.SystemActor.new()) do
+      {:ok, stubs} ->
+        stubs
+        |> Enum.filter(&StubView.checkable?/1)
+        |> Enum.map(&StubView.new(&1, &1.pipeline_test))
+        |> check_stubs(tenant.id, tenant)
+
+      {:error, error} ->
+        Logger.error(
+          "Failed to load a staleness batch of #{length(ids)} stubs: #{inspect(error)}"
+        )
+
+        %{stubs_checked: 0, candidates_created: 0, hidden_by_dismissal: 0, errors: length(ids)}
+    end
+  end
+
   defp check_single_test(test_id, tenant_id, tenant) do
     # Load the specific test using Ash.get (more reliable than query filters)
     case Ash.get(Test, test_id, tenant: tenant_id, actor: ReactiveProxy.SystemActor.new()) do
@@ -339,9 +483,24 @@ defmodule ReactiveProxy.Workers.TestStalenessChecker do
   # `[]` is what let this scan report clean runs for months while checking
   # nothing, so the failure is returned and the Oban job fails with it.
   defp check_tenant_mocks(tenant) do
-    case get_test_ids_to_check(tenant.id, effective_staleness_settings(tenant)) do
-      {:ok, test_ids} -> {:ok, check_listed_tests(test_ids, tenant)}
-      {:error, reason} -> {:error, reason}
+    settings = effective_staleness_settings(tenant)
+
+    case get_test_ids_to_check(tenant.id, settings) do
+      {:ok, test_ids} ->
+        mocks = check_listed_tests(test_ids, tenant)
+        stubs = check_tenant_stubs(tenant, settings)
+
+        {:ok,
+         %{
+           mocks
+           | candidates_created: mocks.candidates_created + stubs.candidates_created,
+             hidden_by_dismissal: mocks.hidden_by_dismissal + stubs.hidden_by_dismissal,
+             errors: mocks.errors + stubs.errors
+         }
+         |> Map.put(:stubs_checked, stubs.stubs_checked)}
+
+      {:error, reason} ->
+        {:error, reason}
     end
   end
 
@@ -493,7 +652,7 @@ defmodule ReactiveProxy.Workers.TestStalenessChecker do
     CandidateSweeper.sweep_test(test, tenant_id, tenant)
 
     # Skip if we already have enough pending candidates for this test
-    pending_count = count_pending_candidates(test.id, tenant_id)
+    pending_count = count_pending_candidates(test, tenant_id)
 
     if pending_count >= settings.max_pending do
       Logger.debug(
@@ -531,12 +690,14 @@ defmodule ReactiveProxy.Workers.TestStalenessChecker do
     # exchanges - too few to call a timestamp volatile, so every dismissed
     # change carrying one would come straight back.
     analysis =
-      SimilarityMatcher.analyze(test,
+      test
+      |> SimilarityMatcher.analyze(
         tenant_id: tenant_id,
         threshold: settings.threshold,
         limit: settings.sample_size,
         newer_than: newer_than
       )
+      |> upstream_answers(test)
 
     # Update last_staleness_check_at timestamp
     update_check_timestamp(test)
@@ -549,7 +710,7 @@ defmodule ReactiveProxy.Workers.TestStalenessChecker do
     # What the operator already said no to, against this exact mock. A change
     # it covers is not offered again from the next exchange that carries it.
     digest = DismissedChanges.mock_digest(test)
-    memory = %{digest: digest, dismissed: DismissedChanges.load(test.id, tenant_id, digest)}
+    memory = %{digest: digest, dismissed: DismissedChanges.load(test, tenant_id, digest)}
 
     # The status question comes first and stands on its own. Until it is
     # answered, the exchanges carrying the other status contribute no body or
@@ -670,7 +831,7 @@ defmodule ReactiveProxy.Workers.TestStalenessChecker do
       |> status_finding_summary(analysis, settings)
       |> Map.put("fingerprint", fingerprint)
 
-    case pending_finding(test.id, tenant_id, "status_only") do
+    case pending_finding(test, tenant_id, "status_only") do
       nil ->
         if DismissedChanges.covered?(fingerprint, memory.dismissed) do
           Logger.debug(
@@ -708,7 +869,8 @@ defmodule ReactiveProxy.Workers.TestStalenessChecker do
       exchange ->
         params = %{
           tenant_id: tenant_id,
-          test_id: test.id,
+          test_id: StalenessOwner.test_id(test),
+          pipeline_test_stub_id: StalenessOwner.stub_id(test),
           exchange_id: exchange.id,
           similarity_score: 1.0,
           diff_summary: summary,
@@ -765,13 +927,15 @@ defmodule ReactiveProxy.Workers.TestStalenessChecker do
     end
   end
 
-  defp pending_finding(test_id, tenant_id, comparison) do
+  defp pending_finding(owner, tenant_id, comparison) do
     import Ecto.Query
+
+    {field, owner_id} = owned_by(owner)
 
     ReactiveProxy.Repo.one(
       from(c in ReactiveProxy.Testing.TestUpdateCandidate,
         where:
-          c.test_id == ^test_id and c.tenant_id == ^tenant_id and
+          field(c, ^field) == ^owner_id and c.tenant_id == ^tenant_id and
             is_nil(c.applied_at) and is_nil(c.dismissed_at) and
             fragment("? ->> 'comparison' = ?", c.diff_summary, ^comparison),
         order_by: [desc: c.detected_at],
@@ -900,7 +1064,7 @@ defmodule ReactiveProxy.Workers.TestStalenessChecker do
         "fingerprint" => fingerprint
       }
 
-      case pending_finding(test.id, tenant_id, "body_drift") do
+      case pending_finding(test, tenant_id, "body_drift") do
         nil ->
           if DismissedChanges.covered?(fingerprint, memory.dismissed) do
             Logger.debug(
@@ -943,7 +1107,8 @@ defmodule ReactiveProxy.Workers.TestStalenessChecker do
 
     params = %{
       tenant_id: tenant_id,
-      test_id: test.id,
+      test_id: StalenessOwner.test_id(test),
+      pipeline_test_stub_id: StalenessOwner.stub_id(test),
       exchange_id: exchange.id,
       similarity_score: 1.0,
       diff_summary: summary,
@@ -1081,7 +1246,7 @@ defmodule ReactiveProxy.Workers.TestStalenessChecker do
          tenant,
          rules
        ) do
-    if candidate_exists?(test.id, exchange.id, tenant_id) do
+    if candidate_exists?(test, exchange.id, tenant_id) do
       Logger.debug(
         "Skipping update candidate for test #{test.id}, exchange #{exchange.id} - candidate already exists"
       )
@@ -1168,7 +1333,7 @@ defmodule ReactiveProxy.Workers.TestStalenessChecker do
 
         {:skipped, :volatile_only}
 
-      identical_diff_exists?(test.id, tenant_id, diff_result) ->
+      identical_diff_exists?(test, tenant_id, diff_result) ->
         Logger.debug(
           "Skipping update candidate for test #{test.id}, exchange #{exchange.id} - identical diff already pending"
         )
@@ -1187,7 +1352,8 @@ defmodule ReactiveProxy.Workers.TestStalenessChecker do
         TestUpdateCandidate.create(
           %{
             tenant_id: tenant_id,
-            test_id: test.id,
+            test_id: StalenessOwner.test_id(test),
+            pipeline_test_stub_id: StalenessOwner.stub_id(test),
             exchange_id: exchange.id,
             similarity_score: similarity_score,
             diff_summary: diff_result.diff_summary,
@@ -1321,13 +1487,15 @@ defmodule ReactiveProxy.Workers.TestStalenessChecker do
 
   # Check if a candidate already exists for this test+exchange pair
   # (either pending, applied, or dismissed - we don't want to suggest the same exchange twice)
-  defp candidate_exists?(test_id, exchange_id, tenant_id) do
+  defp candidate_exists?(owner, exchange_id, tenant_id) do
     import Ecto.Query
+
+    {field, owner_id} = owned_by(owner)
 
     ReactiveProxy.Repo.exists?(
       from(c in ReactiveProxy.Testing.TestUpdateCandidate,
         where:
-          c.test_id == ^test_id and
+          field(c, ^field) == ^owner_id and
             c.exchange_id == ^exchange_id and
             c.tenant_id == ^tenant_id
       )
@@ -1338,8 +1506,10 @@ defmodule ReactiveProxy.Workers.TestStalenessChecker do
   # This prevents duplicate "Changes: Body" entries when multiple exchanges produce the same diff.
   # We compare diff_summary (a stable JSON map) rather than response_diff (text that may be
   # normalized differently when stored in the database).
-  defp identical_diff_exists?(test_id, tenant_id, diff_result) do
+  defp identical_diff_exists?(owner, tenant_id, diff_result) do
     import Ecto.Query
+
+    {field, owner_id} = owned_by(owner)
 
     diff_summary = diff_result.diff_summary
     status_changed = diff_result.status_code_changed == true
@@ -1366,7 +1536,7 @@ defmodule ReactiveProxy.Workers.TestStalenessChecker do
       ReactiveProxy.Repo.exists?(
         from(c in ReactiveProxy.Testing.TestUpdateCandidate,
           where:
-            c.test_id == ^test_id and
+            field(c, ^field) == ^owner_id and
               c.tenant_id == ^tenant_id and
               is_nil(c.applied_at) and
               is_nil(c.dismissed_at) and
@@ -1381,13 +1551,15 @@ defmodule ReactiveProxy.Workers.TestStalenessChecker do
     end
   end
 
-  defp count_pending_candidates(test_id, tenant_id) do
+  defp count_pending_candidates(owner, tenant_id) do
     import Ecto.Query
+
+    {field, owner_id} = owned_by(owner)
 
     ReactiveProxy.Repo.aggregate(
       from(c in ReactiveProxy.Testing.TestUpdateCandidate,
         where:
-          c.test_id == ^test_id and
+          field(c, ^field) == ^owner_id and
             c.tenant_id == ^tenant_id and
             is_nil(c.applied_at) and
             is_nil(c.dismissed_at)
@@ -1396,10 +1568,38 @@ defmodule ReactiveProxy.Workers.TestStalenessChecker do
     )
   end
 
+  # A stub holds the upstream's answer before any response step (FR-043),
+  # so the exchanges it is compared with show theirs: the headers the
+  # upstream sent (`OriginalResponse`), not the ones the client got. The
+  # response body columns are the upstream's already.
+  defp upstream_answers(analysis, %StubView{}) do
+    as_sent = fn exchange ->
+      Map.put(
+        exchange,
+        :response_headers,
+        TestFromExchange.pre_pipeline_response_headers(exchange)
+      )
+    end
+
+    %{
+      analysis
+      | matches: Enum.map(analysis.matches, &Map.update!(&1, :exchange, as_sent)),
+        status_examples:
+          Map.new(analysis.status_examples, fn {status, ex} -> {status, as_sent.(ex)} end)
+    }
+  end
+
+  defp upstream_answers(analysis, _mock), do: analysis
+
+  # The candidate column naming `owner` (a mock, or a pipeline test's stub)
+  # and its id.
+  defp owned_by(owner), do: {StalenessOwner.field(owner), owner.id}
+
   defp update_check_timestamp(test) do
-    case Test.record_staleness_state(test, %{last_staleness_check_at: DateTime.utc_now()},
-           tenant: test.tenant_id,
-           actor: ReactiveProxy.SystemActor.new()
+    case StalenessOwner.record_state(
+           test,
+           %{last_staleness_check_at: DateTime.utc_now()},
+           test.tenant_id
          ) do
       {:ok, _} ->
         :ok

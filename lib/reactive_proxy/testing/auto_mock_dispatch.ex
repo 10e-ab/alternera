@@ -37,7 +37,13 @@ defmodule ReactiveProxy.Testing.AutoMockDispatch do
   require Logger
 
   alias ReactiveProxy.Settings
-  alias ReactiveProxy.Testing.{AutoMockCreator, TestControlAccess, TestMatcher}
+
+  alias ReactiveProxy.Testing.{
+    AutoMockCreator,
+    PipelineTestCreator,
+    TestControlAccess,
+    TestMatcher
+  }
 
   @doc """
   Whether the client of a connection may write tests with the control
@@ -78,6 +84,12 @@ defmodule ReactiveProxy.Testing.AutoMockDispatch do
 
   `headers` accepts either a list of `{k, v}` pairs (as carried on
   `parsed.headers` in the streaming pool) or a pre-built map.
+
+  The header's types split: `mock` and `spy` go to `AutoMockCreator`,
+  `pipeline` to `PipelineTestCreator` (spec 067). `opts[:only]` limits the
+  types acted on: a pipeline's own answer is no upstream's, so the doors
+  pass `only: [:pipeline]` for it, and a mock or spy named in the same
+  header is left alone.
   """
   @spec dispatch(
           map(),
@@ -85,13 +97,15 @@ defmodule ReactiveProxy.Testing.AutoMockDispatch do
           String.t() | nil,
           map() | nil,
           map() | nil,
-          map() | nil
+          map() | nil,
+          keyword()
         ) :: :ok
-  def dispatch(exchange_view, headers, tenant_id, request_data, reverse, auth_info)
+  def dispatch(exchange_view, headers, tenant_id, request_data, reverse, auth_info, opts \\ [])
 
-  def dispatch(_exchange_view, _headers, nil, _request_data, _reverse, _auth_info), do: :ok
+  def dispatch(_exchange_view, _headers, nil, _request_data, _reverse, _auth_info, _opts),
+    do: :ok
 
-  def dispatch(exchange_view, headers, tenant_id, request_data, reverse, auth_info)
+  def dispatch(exchange_view, headers, tenant_id, request_data, reverse, auth_info, opts)
       when is_binary(tenant_id) do
     headers_map = TestMatcher.control_headers(headers)
 
@@ -100,7 +114,7 @@ defmodule ReactiveProxy.Testing.AutoMockDispatch do
         :ok
 
       client_may_mutate?(reverse, auth_info, tenant_id) ->
-        dispatch_mutation(exchange_view, headers_map, tenant_id, request_data)
+        dispatch_mutation(exchange_view, headers_map, tenant_id, request_data, opts[:only])
 
       true ->
         Logger.info(
@@ -130,26 +144,71 @@ defmodule ReactiveProxy.Testing.AutoMockDispatch do
 
   defp describe_client(nil, _auth_info), do: "no proxy user"
 
-  defp dispatch_mutation(exchange_view, headers_map, tenant_id, request_data) do
+  defp dispatch_mutation(exchange_view, headers_map, tenant_id, request_data, only) do
     case TestMatcher.check_test_header(headers_map) do
       {:auto_create, test_id, opts} ->
-        if Settings.get_auto_mock_create_enabled(tenant_id) do
-          schedule_create(exchange_view, tenant_id, test_id, opts, request_data)
-        end
+        if Settings.get_auto_mock_create_enabled(tenant_id),
+          do: create(exchange_view, tenant_id, test_id, opts, request_data, only)
 
       {:auto_update, test_id, update_info} ->
-        if Settings.get_auto_mock_update_enabled(tenant_id) do
-          schedule_update(exchange_view, tenant_id, test_id, update_info, request_data)
-        end
+        if Settings.get_auto_mock_update_enabled(tenant_id),
+          do: update(exchange_view, tenant_id, test_id, update_info, request_data, only)
 
       {:auto_delete, test_id, types} ->
-        if Settings.get_auto_mock_delete_enabled(tenant_id) do
-          schedule_delete(tenant_id, test_id, types)
-        end
+        if Settings.get_auto_mock_delete_enabled(tenant_id),
+          do: delete(tenant_id, test_id, types, only)
 
       _ ->
         :ok
     end
+
+    :ok
+  end
+
+  defp create(exchange_view, tenant_id, test_id, opts, request_data, only) do
+    {tests, pipeline?} = split_types(opts.types, only)
+
+    if tests != [],
+      do: schedule_create(exchange_view, tenant_id, test_id, %{opts | types: tests}, request_data)
+
+    if pipeline?,
+      do:
+        start_task(fn ->
+          PipelineTestCreator.create_from_view(exchange_view, test_id, tenant_id, opts)
+        end)
+  end
+
+  defp update(exchange_view, tenant_id, test_id, update_info, request_data, only) do
+    {tests, pipeline?} = split_types(update_info.types, only)
+
+    if tests != [],
+      do:
+        schedule_update(
+          exchange_view,
+          tenant_id,
+          test_id,
+          %{update_info | types: tests},
+          request_data
+        )
+
+    if pipeline?,
+      do:
+        start_task(fn ->
+          PipelineTestCreator.update_from_view(exchange_view, test_id, tenant_id)
+        end)
+  end
+
+  defp delete(tenant_id, test_id, types, only) do
+    {tests, pipeline?} = split_types(types, only)
+    if tests != [], do: schedule_delete(tenant_id, test_id, tests)
+    if pipeline?, do: start_task(fn -> PipelineTestCreator.delete(test_id, tenant_id) end)
+  end
+
+  # The mock and spy types `AutoMockCreator` acts on, and whether a pipeline
+  # test is asked for; `only` narrows both.
+  defp split_types(types, only) do
+    types = if only, do: Enum.filter(types, &(&1 in only)), else: types
+    {Enum.reject(types, &(&1 == :pipeline)), :pipeline in types}
   end
 
   defp schedule_create(exchange_view, tenant_id, test_id, opts, request_data) do

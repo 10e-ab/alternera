@@ -43,8 +43,11 @@ defmodule ReactiveProxy.Testing.CandidateSweeper do
 
   alias ReactiveProxy.Testing.{
     IgnoreRuleMatcher,
+    PipelineTestStub,
     ResponseDiffer,
     Review,
+    StalenessOwner,
+    StubView,
     Test,
     TestUpdateCandidate
   }
@@ -103,8 +106,7 @@ defmodule ReactiveProxy.Testing.CandidateSweeper do
       tenant = load_tenant(tenant_id)
 
       dismissed =
-        tenant_id
-        |> tests_with_updates()
+        (tests_with_updates(tenant_id) ++ stubs_with_updates(tenant_id))
         |> Enum.reduce(0, fn test, acc ->
           {:ok, count} = do_sweep_test(test, tenant_id, tenant)
           acc + count
@@ -127,7 +129,7 @@ defmodule ReactiveProxy.Testing.CandidateSweeper do
     rules = IgnoreRuleMatcher.merge_ignore_rules(test, tenant)
 
     dismissed =
-      test.id
+      test
       |> pending_candidates(tenant_id)
       |> Enum.count(&maybe_retire(&1, test, tenant, rules, tenant_id))
 
@@ -275,11 +277,13 @@ defmodule ReactiveProxy.Testing.CandidateSweeper do
     end
   end
 
-  defp pending_candidates(test_id, tenant_id) do
+  defp pending_candidates(owner, tenant_id) do
+    field = StalenessOwner.field(owner)
+
     Repo.all(
       from(c in TestUpdateCandidate,
         where:
-          c.test_id == ^test_id and c.tenant_id == ^tenant_id and
+          field(c, ^field) == ^owner.id and c.tenant_id == ^tenant_id and
             is_nil(c.applied_at) and is_nil(c.dismissed_at),
         order_by: [asc: c.detected_at]
       )
@@ -306,6 +310,28 @@ defmodule ReactiveProxy.Testing.CandidateSweeper do
     end
   end
 
+  # A pipeline test's stubs with a pending update (spec 067 S7), as the
+  # mock the sweep reads.
+  defp stubs_with_updates(tenant_id) do
+    query =
+      PipelineTestStub
+      |> Ash.Query.filter(update_available == true)
+      |> Ash.Query.load(:pipeline_test)
+
+    case Ash.read(query, tenant: tenant_id, actor: SystemActor.new()) do
+      {:ok, stubs} ->
+        Enum.map(stubs, &StubView.new(&1, &1.pipeline_test))
+
+      {:error, error} ->
+        Logger.error(
+          "[CandidateSweeper] Failed to list stubs with updates for tenant #{tenant_id}: " <>
+            "#{inspect(error)}"
+        )
+
+        []
+    end
+  end
+
   @doc """
   Recomputes a test's `update_available` badge from the pending candidates in
   the database and writes it against a freshly read row.
@@ -317,11 +343,13 @@ defmodule ReactiveProxy.Testing.CandidateSweeper do
   dropped precisely when the two disagree.
   """
   def refresh_update_available(test, tenant_id) do
+    field = StalenessOwner.field(test)
+
     has_pending =
       Repo.exists?(
         from(c in TestUpdateCandidate,
           where:
-            c.test_id == ^test.id and c.tenant_id == ^tenant_id and
+            field(c, ^field) == ^test.id and c.tenant_id == ^tenant_id and
               is_nil(c.applied_at) and is_nil(c.dismissed_at)
         )
       )
@@ -330,7 +358,7 @@ defmodule ReactiveProxy.Testing.CandidateSweeper do
     # (the staleness checker holds one from the top of its run), and Ash skips
     # an attribute whose new value already matches the struct — which would
     # leave a stale `true` standing in the database.
-    case Ash.get(Test, test.id, tenant: tenant_id, actor: SystemActor.new()) do
+    case StalenessOwner.reload(test, tenant_id) do
       {:ok, fresh} ->
         write_update_available(fresh, tenant_id, has_pending)
 
@@ -345,10 +373,7 @@ defmodule ReactiveProxy.Testing.CandidateSweeper do
   end
 
   defp write_update_available(test, tenant_id, has_pending) do
-    case Test.record_staleness_state(test, %{update_available: has_pending},
-           tenant: tenant_id,
-           actor: SystemActor.new()
-         ) do
+    case StalenessOwner.record_state(test, %{update_available: has_pending}, tenant_id) do
       {:ok, _} ->
         :ok
 

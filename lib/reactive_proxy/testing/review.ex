@@ -23,26 +23,46 @@ defmodule ReactiveProxy.Testing.Review do
       `updated_at`, retrying from a new read when somebody wrote in between.
 
   Every successful write calls `notify/2`.
+
+  ## Pipeline tests (spec 067)
+
+  `accept_pipeline_result/3` and `ignore_pipeline_field/4` are the failure
+  review's verdicts on a `PipelineTest`. There is no execution to accept
+  from: the reviewer is shown a run on the saved pipelines, and its result
+  is what is accepted. Both write with the `expected_updated_at` of the test
+  the reviewer looked at, broadcast `"pipeline_failure:<id>"`, and then run
+  and store the owner's tests, so the Pipelines page's badges follow.
   """
 
   require Logger
   require Ash.Query
 
   alias Ash.Resource.Info, as: ResourceInfo
+  alias ReactiveProxy.Accounts.Tenant
   alias ReactiveProxy.Changes.Meta
   alias ReactiveProxy.Licensing
+  alias ReactiveProxy.Pipelines.TestRun.Compare
   alias ReactiveProxy.Proxy.HttpExchange
   alias ReactiveProxy.Proxy.TrafficQuery
+  alias ReactiveProxy.SettingsCache
+  alias ReactiveProxy.Testing.Assertions.IgnoreFields
   alias ReactiveProxy.Testing.CandidateSweeper
   alias ReactiveProxy.Testing.DismissedChanges
   alias ReactiveProxy.Testing.Errors.StaleTest
   alias ReactiveProxy.Testing.IgnoreRuleMatcher
+  alias ReactiveProxy.Testing.PipelineTest
+  alias ReactiveProxy.Testing.PipelineTestFromExchange
+  alias ReactiveProxy.Testing.PipelineTests
+  alias ReactiveProxy.Testing.PipelineTestStub
   alias ReactiveProxy.Testing.Review.Assertions
+  alias ReactiveProxy.Testing.StalenessOwner
+  alias ReactiveProxy.Testing.StubView
   alias ReactiveProxy.Testing.Test
   alias ReactiveProxy.Testing.TestExecution
   alias ReactiveProxy.Testing.TestUpdateCandidate
 
   @max_attempts 3
+  @reviewed "Ignored from pipeline test review"
   @drift_comparisons ["body_drift", "status_only"]
 
   @type opts :: keyword()
@@ -64,8 +84,9 @@ defmodule ReactiveProxy.Testing.Review do
   @doc """
   Tells everybody on the tenant's tests topic that a verdict was made:
   `{:review_decided, event}` on `"tenant:<tenant_id>:tests"`. `event` is
-  `%{test_id, item, verdict, by, at}`; `item` is `"candidate:<id>"` or
-  `"failure:<test_id>"`.
+  `%{test_id, item, verdict, by, at}`; `item` is `"candidate:<id>"`,
+  `"failure:<test_id>"` for a mock's failure or `"pipeline_failure:<id>"`
+  for a pipeline test's.
   """
   @spec notify(String.t() | nil, map()) :: :ok
   def notify(nil, event) do
@@ -170,10 +191,10 @@ defmodule ReactiveProxy.Testing.Review do
 
     case result do
       {:ok, settled} ->
-        refresh_update_available(settled.test_id, opts)
+        refresh_owner_flag(settled, opts)
 
         decided(
-          settled.test_id,
+          candidate_test_id(settled, opts),
           "candidate:#{settled.id}",
           if(verdict == :applied, do: :applied, else: :dismissed),
           opts
@@ -226,6 +247,31 @@ defmodule ReactiveProxy.Testing.Review do
   @spec pending?(struct() | nil) :: boolean()
   def pending?(nil), do: false
   def pending?(candidate), do: is_nil(candidate.applied_at) and is_nil(candidate.dismissed_at)
+
+  # A candidate's owner is a mock or, for a pipeline test (spec 067 S7), a
+  # stub: its flag is the stub's.
+  defp refresh_owner_flag(%{test_id: test_id}, opts) when is_binary(test_id),
+    do: refresh_update_available(test_id, opts)
+
+  defp refresh_owner_flag(%{pipeline_test_stub_id: stub_id}, opts) when is_binary(stub_id) do
+    with {:ok, view} <- stub_view(stub_id, opts),
+         do: CandidateSweeper.refresh_update_available(view, tenant(opts))
+  end
+
+  # The test a decision on `candidate` is about: the mock, or the pipeline
+  # test that owns the stub.
+  defp candidate_test_id(%{test_id: test_id}, _opts) when is_binary(test_id), do: test_id
+
+  defp candidate_test_id(%{pipeline_test_stub_id: stub_id}, opts) do
+    case stub_view(stub_id, opts) do
+      {:ok, view} -> view.pipeline_test_id
+      {:error, _logged} -> nil
+    end
+  end
+
+  defp stub_view(stub_id, opts) do
+    StalenessOwner.reload(%StubView{id: stub_id}, tenant(opts))
+  end
 
   @doc """
   Sets the test's `update_available` flag from whether it still has a pending
@@ -686,8 +732,8 @@ defmodule ReactiveProxy.Testing.Review do
          {:ok, candidate} <- fetch_candidate(candidate_id, opts),
          :ok <- not_covered_by_rules(candidate),
          {:ok, restored} <- restore_dismissed(candidate, opts) do
-      refresh_update_available(restored.test_id, opts)
-      decided(restored.test_id, "candidate:#{restored.id}", :restored, opts)
+      refresh_owner_flag(restored, opts)
+      decided(candidate_test_id(restored, opts), "candidate:#{restored.id}", :restored, opts)
       {:ok, restored}
     end
   end
@@ -1097,4 +1143,315 @@ defmodule ReactiveProxy.Testing.Review do
   end
 
   defp text_content_type?(_), do: false
+
+  # ---------------------------------------------------------------------------
+  # Pipeline tests (spec 067)
+  # ---------------------------------------------------------------------------
+
+  @doc """
+  Accept new result: `result`'s snapshot (a `TestRun` result of `base`, the
+  test as the reviewer read it) becomes the test's expectations. A test
+  that moved since answers `{:error, {:stale, by}}`. Returns `{:ok, test}`.
+  """
+  @spec accept_pipeline_result(PipelineTest.t(), map(), opts()) ::
+          {:ok, PipelineTest.t()} | {:error, term()}
+  def accept_pipeline_result(%PipelineTest{} = base, %{observed: %{} = observed}, opts) do
+    base
+    |> PipelineTest.accept_result(
+      Compare.snapshot(observed),
+      %{expected_updated_at: base.updated_at},
+      ash_opts(opts)
+    )
+    |> pipeline_written(base, :accepted_result, opts)
+  end
+
+  def accept_pipeline_result(%PipelineTest{} = base, _result, _opts) do
+    Logger.warning("[Testing.Review] Pipeline test #{base.id}: the result observed nothing")
+    {:error, :nothing_observed}
+  end
+
+  @doc """
+  Ignore this field on a pipeline test. `field` is what
+  `PipelineTests.ignorable/2` offers: `{:header, type, name}` or
+  `{:body, type, path}`. `scope` is `:test` (the test's ignore rules) or
+  `:tenant` (a body path in the tenant's assertion ignore list, left out of
+  every test's body comparison, mocks' too; a tenant admin's, else
+  `{:error, :tenant_admin_only}`). Returns `{:ok, test}`. When the rule is
+  written but the settings cache could not be refreshed, the answer is
+  `{:error, :settings_not_refreshed}` and the tests are not run again: they
+  would run on the old list.
+  """
+  @spec ignore_pipeline_field(PipelineTest.t(), tuple(), :test | :tenant, opts()) ::
+          {:ok, PipelineTest.t()} | {:error, term()}
+  def ignore_pipeline_field(%PipelineTest{} = base, {:header, _type, name}, :test, opts) do
+    rules =
+      IgnoreRuleMatcher.add_ignore_rule(base, "headers", %{"name" => name, "reason" => @reviewed})
+
+    write_pipeline_rules(base, rules, opts)
+  end
+
+  def ignore_pipeline_field(%PipelineTest{} = base, {:body, _type, path}, :test, opts) do
+    rules =
+      IgnoreRuleMatcher.add_ignore_rule(base, "body", %{"path" => path, "reason" => @reviewed})
+
+    write_pipeline_rules(base, rules, opts)
+  end
+
+  def ignore_pipeline_field(%PipelineTest{} = base, {:body, _type, path}, :tenant, opts) do
+    with :ok <- tenant_wide_allowed(opts),
+         :ok <- add_tenant_ignore_path(path, base, opts) do
+      pipeline_written({:ok, base}, base, :ignored_field, opts)
+    end
+  end
+
+  def ignore_pipeline_field(%PipelineTest{} = base, field, scope, _opts) do
+    Logger.warning(
+      "[Testing.Review] Pipeline test #{base.id}: cannot ignore #{inspect(field)} for #{scope}"
+    )
+
+    {:error, :not_ignorable}
+  end
+
+  @doc """
+  Whether `actor` may ignore a body path tenant-wide: write the tenant's
+  testing settings (`Tenant` `:update_testing`, a tenant admin's).
+  """
+  @spec may_ignore_tenant_wide?(term(), String.t()) :: boolean()
+  def may_ignore_tenant_wide?(actor, tenant_id) do
+    case Ash.get(Tenant, tenant_id, actor: actor, tenant: tenant_id) do
+      {:ok, tenant} ->
+        Ash.can?({tenant, :update_testing}, actor)
+
+      {:error, error} ->
+        Logger.warning(
+          "[Testing.Review] Could not read tenant #{tenant_id} for a tenant-wide ignore: " <>
+            inspect(error)
+        )
+
+        false
+    end
+  end
+
+  defp tenant_wide_allowed(opts) do
+    if may_ignore_tenant_wide?(opts[:actor], tenant(opts)) do
+      :ok
+    else
+      Logger.warning(
+        "[Testing.Review] #{actor_name(opts[:actor])} may not ignore a field tenant-wide in " <>
+          "#{tenant(opts)}"
+      )
+
+      {:error, :tenant_admin_only}
+    end
+  end
+
+  defp write_pipeline_rules(base, rules, opts) do
+    base
+    |> PipelineTest.update(
+      %{ignored_diff_patterns: rules, expected_updated_at: base.updated_at},
+      ash_opts(opts)
+    )
+    |> pipeline_written(base, :ignored_field, opts)
+  end
+
+  # The reason names the test whose review added it: the tenant's list is
+  # read in the settings, away from any test.
+  defp add_tenant_ignore_path(path, base, opts) do
+    reason = "Ignored from the review of pipeline test #{base.name}"
+    # A read-modify-write without a guard: a settings edit made between the
+    # read and the write is lost. The window is one request long, and the
+    # settings page writes the list the same way.
+    with {:ok, tenant} <- Ash.get(Tenant, tenant(opts), ash_opts(opts)),
+         existing = tenant.assertion_ignored_field_patterns || [],
+         merged =
+           if(path in IgnoreFields.paths(existing),
+             do: existing,
+             else: existing ++ [%{"path" => path, "reason" => reason}]
+           ),
+         {:ok, _tenant} <-
+           tenant
+           |> Ash.Changeset.for_update(:update_testing, %{
+             assertion_ignored_field_patterns: merged
+           })
+           |> Ash.update(ash_opts(opts)) do
+      # The runs read the tenant's paths from the settings cache; the rerun
+      # that follows must see this one, so without a refresh there is none.
+      case SettingsCache.refresh_sync() do
+        :ok ->
+          :ok
+
+        {:error, reason} ->
+          Logger.error(
+            "[Testing.Review] Ignored #{path} tenant-wide, but the settings cache did not " <>
+              "refresh: #{inspect(reason)}"
+          )
+
+          {:error, :settings_not_refreshed}
+      end
+    else
+      {:error, error} = failed ->
+        Logger.error(
+          "[Testing.Review] Could not add tenant ignore path #{path}: #{inspect(error)}"
+        )
+
+        failed
+    end
+  end
+
+  defp pipeline_written({:ok, test}, base, verdict, opts) do
+    notify(tenant(opts), %{
+      test_id: to_string(base.id),
+      item: "pipeline_failure:#{base.id}",
+      verdict: verdict,
+      by: actor_name(opts[:actor]),
+      at: DateTime.utc_now()
+    })
+
+    rerun_owner(base, opts)
+    {:ok, test}
+  end
+
+  defp pipeline_written({:error, error}, base, _verdict, _opts) do
+    case stale_test_error(error) do
+      %StaleTest{by: by} ->
+        Logger.warning(
+          "[Testing.Review] Pipeline test #{base.id} changed (by #{by}) after it was read, " <>
+            "write refused"
+        )
+
+        {:error, {:stale, by}}
+
+      nil ->
+        Logger.error(
+          "[Testing.Review] Failed to write pipeline test #{base.id}: #{inspect(error)}"
+        )
+
+        {:error, error}
+    end
+  end
+
+  # A stored run of the owner's tests, so the badges show the verdict.
+  defp rerun_owner(base, opts) do
+    case PipelineTests.run_scope({:pipeline, base.pipeline_id}, tenant(opts),
+           trigger: :manual,
+           actor: opts[:actor]
+         ) do
+      {:ok, _run, _results} ->
+        :ok
+
+      {:error, error} ->
+        Logger.error(
+          "[Testing.Review] Could not rerun the tests of #{base.pipeline_id}: #{inspect(error)}"
+        )
+    end
+  end
+
+  @doc """
+  Update the saved answer (spec 067 S7, FR-045): the stub a pending
+  candidate belongs to takes the answer of the candidate's exchange, as the
+  upstream gave it (`PipelineTestFromExchange.answer/1`); the candidate is
+  settled as applied, and the owner's tests run again and are stored, so a
+  test whose result changed shows in **Review failures**. Refused like
+  `accept_candidate/3`, and with `{:error, :not_a_stub}` for a mock's
+  candidate. Returns `{:ok, %{stub: stub, candidate: candidate}}`.
+  """
+  @spec update_stub_answer(String.t(), opts()) ::
+          {:ok, %{stub: struct(), candidate: struct()}} | {:error, term()}
+  def update_stub_answer(candidate_id, opts) do
+    with :ok <- licensed(opts, "update_stub_answer #{candidate_id}"),
+         {:ok, candidate} <- pending_candidate(candidate_id, opts),
+         {:ok, view} <- candidate_stub(candidate, opts),
+         {:ok, exchange} <- get_exchange(candidate, opts),
+         {:ok, answer} <- stub_answer(exchange),
+         {:ok, {stub, settled}} <- answer_and_settle(view, answer, candidate, opts) do
+      rerun_owner(%{pipeline_id: view.pipeline_id}, opts)
+      {:ok, %{stub: stub, candidate: settled}}
+    end
+  end
+
+  # The stub takes the answer and the candidate is settled together, or
+  # neither: a stub with the new answer under a pending candidate would be
+  # offered the same update again.
+  defp answer_and_settle(view, answer, candidate, opts) do
+    ReactiveProxy.Repo.transaction(fn ->
+      with {:ok, stub} <- write_stub_answer(view, answer, opts),
+           {:ok, settled} <- settle_candidate(candidate, :applied, opts) do
+        {stub, settled}
+      else
+        {:error, error} -> ReactiveProxy.Repo.rollback(error)
+      end
+    end)
+  end
+
+  @doc """
+  Ignore this field on a stub's candidate: the pipeline test that owns the
+  stub takes the rule (`ignore_pipeline_field/4`, its `field` and `scope`),
+  and the stub's pending candidates the rule now covers are dismissed
+  (`CandidateSweeper`). Refused with `{:error, :not_licensed}` without the
+  staleness feature, as every verdict on a candidate is. Returns
+  `{:ok, test}`.
+  """
+  @spec ignore_stub_change(String.t(), tuple(), :test | :tenant, opts()) ::
+          {:ok, PipelineTest.t()} | {:error, term()}
+  def ignore_stub_change(candidate_id, field, scope, opts) do
+    with :ok <- licensed(opts, "ignore_stub_change #{candidate_id}"),
+         {:ok, candidate} <- pending_candidate(candidate_id, opts),
+         {:ok, view} <- candidate_stub(candidate, opts),
+         {:ok, test} <- get_pipeline_test(view.pipeline_test_id, opts),
+         {:ok, updated} <- ignore_pipeline_field(test, field, scope, opts) do
+      # The rule is saved; a sweep that cannot run now runs at the next check.
+      case StalenessOwner.reload(view, tenant(opts)) do
+        {:ok, fresh} -> CandidateSweeper.sweep_test(fresh, tenant(opts))
+        {:error, _logged} -> :ok
+      end
+
+      {:ok, updated}
+    end
+  end
+
+  defp candidate_stub(%{pipeline_test_stub_id: stub_id}, opts) when is_binary(stub_id),
+    do: stub_view(stub_id, opts)
+
+  defp candidate_stub(candidate, _opts) do
+    Logger.warning("[Testing.Review] Candidate #{candidate.id} belongs to a mock, not a stub")
+    {:error, :not_a_stub}
+  end
+
+  defp stub_answer(exchange) do
+    case PipelineTestFromExchange.answer(exchange) do
+      {:ok, answer} ->
+        {:ok, answer}
+
+      {:error, message} ->
+        Logger.warning(
+          "[Testing.Review] Exchange #{exchange.id} cannot be a stub's answer: #{message}"
+        )
+
+        {:error, {:not_allowed, message}}
+    end
+  end
+
+  defp write_stub_answer(view, answer, opts) do
+    with {:ok, stub} <- Ash.get(PipelineTestStub, view.id, ash_opts(opts)) do
+      case PipelineTestStub.update_answer(stub, answer, ash_opts(opts)) do
+        {:ok, updated} ->
+          {:ok, updated}
+
+        {:error, error} = failed ->
+          Logger.error("[Testing.Review] Could not update stub #{view.id}: #{inspect(error)}")
+          failed
+      end
+    end
+  end
+
+  defp get_pipeline_test(id, opts) do
+    case Ash.get(PipelineTest, id, ash_opts(opts)) do
+      {:ok, test} ->
+        {:ok, test}
+
+      {:error, error} = failed ->
+        Logger.error("[Testing.Review] Could not read pipeline test #{id}: #{inspect(error)}")
+        failed
+    end
+  end
 end

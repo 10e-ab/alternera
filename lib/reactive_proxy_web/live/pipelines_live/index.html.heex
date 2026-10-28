@@ -32,6 +32,58 @@
           </p>
         </div>
         <div class="flex items-center gap-2">
+          <%!-- Runs every saved pipeline's enabled tests and stores the run
+                (spec 067 FR-033); not gated on the write role, as opening
+                the editor is not. --%>
+          <button
+            type="button"
+            id="pipelines-run-all-tests"
+            phx-click="run_all_pipeline_tests"
+            disabled={MapSet.member?(@pipeline_tests_running, "all")}
+            title="Run the tests of every pipeline as saved, and store the results"
+            class="rp-btn rp-btn-secondary rp-btn-sm"
+          >
+            <.icon
+              name={
+                if MapSet.member?(@pipeline_tests_running, "all"),
+                  do: "hero-arrow-path",
+                  else: "hero-check-badge"
+              }
+              class={[
+                "w-3.5 h-3.5 mr-1",
+                MapSet.member?(@pipeline_tests_running, "all") && "animate-spin"
+              ]}
+            />
+            {if MapSet.member?(@pipeline_tests_running, "all"),
+              do: "Running tests…",
+              else: "Run all tests"}
+          </button>
+          <%!-- The failure review of every pipeline's tests whose latest
+                stored run failed (spec 067 S5), for whoever may write tests. --%>
+          <button
+            :if={@pipelines_tree_ctx[:can_write_tests?]}
+            type="button"
+            id="pipelines-review-failures"
+            phx-click="review_pipeline_test_failures"
+            title="Review the tests whose latest stored run failed, one by one"
+            class="rp-btn rp-btn-secondary rp-btn-sm"
+          >
+            <.icon name="hero-clipboard-document-check" class="w-3.5 h-3.5 mr-1" />
+            Review failures
+          </button>
+          <%!-- The review of the pending staleness updates on every
+                pipeline test's saved answers (spec 067 S7). --%>
+          <button
+            :if={@pipelines_tree_ctx[:can_write_tests?] and @pipeline_tests_with_updates > 0}
+            type="button"
+            id="pipelines-review-updates"
+            phx-click="review_pipeline_test_updates"
+            title="Review the changes newer traffic shows in the tests' saved answers, one by one"
+            class="rp-btn rp-btn-secondary rp-btn-sm"
+          >
+            <.icon name="hero-arrow-path-rounded-square" class="w-3.5 h-3.5 mr-1" />
+            Review updates
+          </button>
           <%!-- The tenant is named explicitly: without it the controller falls
                 back to the user's stored default, so a tab switched to another
                 tenant would silently download the wrong tenant's pipelines. --%>
@@ -284,6 +336,9 @@
                   node_bulk_running={@node_bulk_running}
                   ctx={@pipelines_tree_ctx}
                   change_marks={@change_marks}
+                  test_status={@pipeline_test_status}
+                  tests_running={@pipeline_tests_running}
+                  schedules={@node_schedules}
                 />
             <% end %>
           </div>
@@ -330,6 +385,12 @@
                     title={mark.text}
                     aria-label={mark.text}
                   ></span>
+                  <%!-- The latest stored run of its tests (spec 067). --%>
+                  <TestStatus.pipeline_status
+                    id={"pipeline-tests-#{pipeline.id}"}
+                    class="ml-2 align-middle"
+                    status={@pipeline_test_status[to_string(pipeline.id)]}
+                  />
                   <%!-- Unsaved edits (feature 055). A literal span: a stream row. --%>
                   <span
                     :if={draft = @pipeline_drafts[to_string(pipeline.id)]}
@@ -762,6 +823,24 @@
       timezone={@timezone}
       return_to={@current_uri}
       stack_patch={ModalEditorNav.live_paths(ReactiveProxyWeb.PipelinesLive.Index)}
+    />
+
+    <.node_schedule_modal
+      node={@schedule_node}
+      form={@schedule_node_form}
+      schedule={@schedule_node && @node_schedules[TestSchedule.labels_key(@schedule_node.pairs)]}
+      timezone={@timezone}
+    />
+
+    <%!-- The failure review of pipeline tests (spec 067 S5), opened by the
+          Review failures button, a tree node and the editor's Tests panel;
+          after the editor so its modal stacks above it. --%>
+    <.live_component
+      :if={@tenant_id}
+      module={ReactiveProxyWeb.PipelinesLive.TestReview}
+      id={ReactiveProxyWeb.PipelinesLive.TestReview.component_id()}
+      tenant_id={@tenant_id}
+      current_user={@current_user}
     />
 
     <.compile_options_modal

@@ -396,8 +396,10 @@ defmodule ReactiveProxy.Plugins.Store do
     end
   end
 
+  # A pipeline test run's steps use its private store (spec 067,
+  # `Store.Scope`): the scoped tenant the runner puts in the context.
   defp tenant(context) do
-    case Map.get(context, :tenant_id) do
+    case Map.get(context, :store_tenant) || Map.get(context, :tenant_id) do
       tenant when is_binary(tenant) ->
         {:ok, tenant}
 
@@ -640,7 +642,10 @@ defmodule ReactiveProxy.Plugins.Store do
   defp skipped(summary, context),
     do: if(dry_run?(context), do: Map.put(summary, :skipped, "dry_run"), else: summary)
 
-  defp dry_run?(context), do: Map.get(context, :dry_run?) == true
+  # A dry run skips its writes, unless it has a private store to write to
+  # (a pipeline test run, spec 067).
+  defp dry_run?(context),
+    do: Map.get(context, :dry_run?) == true and is_nil(Map.get(context, :store_tenant))
 
   defp mode_value(%{mode: :increment, by: by}, _view), do: {:ok, {:increment, by}}
 

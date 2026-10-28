@@ -27,6 +27,7 @@ defmodule ReactiveProxy.Workers.CronUniquenessTest do
     {ReactiveProxy.Workers.PartitionCleanupWorker, 3 * @hourly},
     {ReactiveProxy.Workers.ProbeScheduler, 60},
     {ReactiveProxy.Workers.ScenarioScheduler, 60},
+    {ReactiveProxy.Workers.PipelineTestScheduler, 60},
     {ReactiveProxy.Workers.OrphanSweepWorker, 60},
     {ReactiveProxy.Workers.PassthroughStatsWorker, @hourly},
     {ReactiveProxy.Workers.CertificateExpiryChecker, 4 * @hourly},

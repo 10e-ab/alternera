@@ -103,7 +103,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
   attr :can_create_test, :boolean,
     default: false,
     doc:
-      "Whether the viewer may create tests (ReactiveProxyWeb.TestWriteAccess); the Replay, Create Mock, Create Spy and Create Probe items render only when true"
+      "Whether the viewer may create tests (ReactiveProxyWeb.TestWriteAccess); the Replay, Create Mock, Create Spy, Save as pipeline test and Create Probe items render only when true"
 
   attr :can_create_pipeline, :boolean,
     default: false,
@@ -179,6 +179,23 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
             class="w-4 h-4 mr-2 text-blue-600 dark:text-blue-400"
           />
           <span>Create Spy</span>
+        </button>
+
+        <%!-- A pipeline test belongs to a pipeline the exchange executed
+                (spec 067 FR-012): none applied, nothing to test. --%>
+        <button
+          :if={@can_create_test && Map.get(@exchange, :applied_pipeline_ids) not in [nil, []]}
+          type="button"
+          phx-click="create_pipeline_test"
+          phx-value-request_id={@exchange.id}
+          phx-target={@target}
+          class="rp-menu-item"
+        >
+          <.icon
+            name="hero-check-badge"
+            class="w-4 h-4 mr-2 text-purple-600 dark:text-purple-400"
+          />
+          <span>Save as pipeline test</span>
         </button>
 
         <button

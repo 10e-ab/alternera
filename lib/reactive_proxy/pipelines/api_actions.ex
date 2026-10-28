@@ -198,6 +198,16 @@ defmodule ReactiveProxy.Pipelines.ApiActions do
   # The pipeline a preview runs: the stored one's fields, those given
   # replacing them, and the stored outputs of its played steps (never
   # given: they are made by playing).
+  @doc """
+  The pipeline fields of `arguments` a preview takes as a draft (the
+  given, non-nil ones): what `POST /pipelines/preview` replaces a stored
+  pipeline's fields with. Pipeline tests run a draft from the same fields
+  (spec 067, `PipelineTestApi.run_draft/2`).
+  """
+  @spec given_fields(map()) :: map()
+  def given_fields(arguments),
+    do: arguments |> Map.take(@preview_fields) |> Map.reject(fn {_k, v} -> is_nil(v) end)
+
   defp preview_pipeline(stored, arguments, tenant_id) do
     base =
       case stored do
@@ -217,8 +227,7 @@ defmodule ReactiveProxy.Pipelines.ApiActions do
           |> Map.put(:step_outputs, loaded_map(Map.get(pipeline, :step_outputs)))
       end
 
-    given = arguments |> Map.take(@preview_fields) |> Map.reject(fn {_k, v} -> is_nil(v) end)
-    base |> Map.merge(given) |> Map.put(:tenant_id, tenant_id)
+    base |> Map.merge(given_fields(arguments)) |> Map.put(:tenant_id, tenant_id)
   end
 
   defp loaded_map(%{} = map) when not is_struct(map), do: map
@@ -619,24 +628,13 @@ defmodule ReactiveProxy.Pipelines.ApiActions do
   end
 
   defp put_recorded(acc, pipeline, step_id, call_id, entry, {exchange_id, actor, tenant_id}) do
-    with {:ok, module} <- outside_step(pipeline, step_id),
-         {:ok, call} <- read_call(call_id, actor, tenant_id),
-         {:ok, opts} <- step_opts(module, pipeline, step_id),
-         {:ok, writes, summary, record} <- replay(module, opts, call, step_id) do
-      output =
-        SavedStepOutputs.entry(
-          %{
-            plugin: module.__plugin__().id,
-            # The recorded call's own, so the preview reads it as current
-            # while the step resolves the same call.
-            fingerprint: entry |> detail(:summary) |> detail(:fingerprint),
-            writes: writes,
-            summary: summary,
-            record: record
-          },
-          %{tenant_id: tenant_id, source: "recorded", preview_exchange_id: exchange_id}
-        )
+    meta = %{tenant_id: tenant_id, source: "recorded", preview_exchange_id: exchange_id}
+    # The recorded call's own fingerprint, so the preview reads it as
+    # current while the step resolves the same call.
+    fingerprint = entry |> detail(:summary) |> detail(:fingerprint)
 
+    with {:ok, call} <- read_call(call_id, actor, tenant_id),
+         {:ok, output} <- output_from_call(pipeline, step_id, call, fingerprint, meta) do
       Map.update(acc, pipeline.id, %{step_id => output}, &Map.put(&1, step_id, output))
     else
       other ->
@@ -646,6 +644,35 @@ defmodule ReactiveProxy.Pipelines.ApiActions do
         )
 
         acc
+    end
+  end
+
+  @doc """
+  The output a step that reaches outside takes from one call it made, as
+  "Use the recorded call" builds it (`Pipelines.SavedStepOutputs.entry/2`):
+  the step's plugin replays `call` with the step's settings in `pipeline`
+  (stored form). `call` holds a recorded exchange's fields (`status_code`,
+  `response_headers`, the response body columns, `method`, `url`,
+  `request_headers`): a recorded exchange, or a pipeline test's call stub
+  (spec 067). `meta` is `SavedStepOutputs.entry/2`'s.
+  """
+  @spec output_from_call(map(), String.t(), map(), String.t() | nil, map()) ::
+          {:ok, map()} | {:error, term()}
+  def output_from_call(pipeline, step_id, call, fingerprint, meta) do
+    with {:ok, module} <- outside_step(pipeline, step_id),
+         {:ok, opts} <- step_opts(module, pipeline, step_id),
+         {:ok, writes, summary, record} <- replay(module, opts, call, step_id) do
+      {:ok,
+       SavedStepOutputs.entry(
+         %{
+           plugin: module.__plugin__().id,
+           fingerprint: fingerprint,
+           writes: writes,
+           summary: summary,
+           record: record
+         },
+         meta
+       )}
     end
   end
 
@@ -1010,7 +1037,10 @@ defmodule ReactiveProxy.Pipelines.ApiActions do
     end
   end
 
-  defp execution(pipeline_id, exchange_id, actor, tenant_id) do
+  @doc false
+  # The execution `pipeline_id` recorded for `exchange_id`: `{:ok, execution}`,
+  # `:none` or `:error` (logged). Also read by `Testing.PipelineTestFromExchange`.
+  def execution(pipeline_id, exchange_id, actor, tenant_id) do
     # `pipeline_executions` is partitioned: `RequireTimeRange` refuses a read
     # it cannot prune. An execution is written at or after its exchange, so
     # the exchange's own id is the floor.
@@ -1040,7 +1070,8 @@ defmodule ReactiveProxy.Pipelines.ApiActions do
   # The exchange id of the last call a recorded step entry made: its own
   # summary's, else a phase entry's (`response`, `request_body`,
   # `response_body`, `body.request`, `body.response`).
-  defp last_call_id(step) do
+  @doc false
+  def last_call_id(step) do
     [
       step,
       detail(step, :response),

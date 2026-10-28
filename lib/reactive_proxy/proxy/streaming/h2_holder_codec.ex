@@ -11624,8 +11624,23 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
     ctx = build_h2_recording_ctx(state, sid, stream, opts)
 
     case Recording.emit(rec, ctx) do
-      # A pipeline's answer is not the upstream's: no auto-mock capture.
-      {:ok, _view} = result when is_map_key(stream, :pipeline_stop) ->
+      # A pipeline's answer is not the upstream's: no mock or spy capture,
+      # but a pipeline test may be captured from it (spec 067 FR-050).
+      {:ok, view} = result when is_map_key(stream, :pipeline_stop) ->
+        # Not an On error answer to an upstream failure: a stub cannot hold it.
+        if match?(%{status: :respond}, stream.pipeline_stop) and
+             not match?(%{upstream_failure: true}, stream.pipeline_stop) do
+          AutoMockDispatch.dispatch(
+            view,
+            rec.request_headers,
+            state.tenant_id,
+            auto_mock_request_data(state, stream),
+            state.reverse,
+            state.auth_info,
+            only: [:pipeline]
+          )
+        end
+
         result
 
       {:ok, view} = result ->

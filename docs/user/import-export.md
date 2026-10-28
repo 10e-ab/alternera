@@ -7,9 +7,9 @@ verified: "0.1.0"
 ---
 
 Tests, pipelines and tenant settings can leave a tenant as YAML and be
-loaded into another. The format is versioned (`format_version: 6`); a
+loaded into another. The format is versioned (`format_version: 7`); a
 file without the field is read as version 1, a newer one is refused with
-"Unsupported format version N. This system supports up to version 6."
+"Unsupported format version N. This system supports up to version 7."
 An older file is brought up to date as it is read, one version at a
 time. From version 1, a [Script](pipelines.md#the-script-plugin)
 step written when scripts read the body as `body` and `content_type` gets
@@ -33,7 +33,10 @@ import's check names each pipeline it converted and the row it took.
 Version 6 writes a pipeline step's settings as `configuration`, the
 editor's word for them; a file that writes `settings`, as version 5 did,
 still imports. A step that carries both imports its `configuration`, and
-the import's check says so. A test exported before tests had a [**Host**](tests.md#the-test-editor)
+the import's check says so. Version 7 adds a pipeline's
+[pipeline tests](pipelines.md#pipeline-tests) under `tests`; a pipeline
+exported before has none, and its import leaves the pipeline's tests as
+they are. A test exported before tests had a [**Host**](tests.md#the-test-editor)
 carries no `host_pattern` and imports as any host.
 
 A pipeline or test whose host was saved when the Host field took more is

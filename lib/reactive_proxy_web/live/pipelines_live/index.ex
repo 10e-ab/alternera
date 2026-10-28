@@ -57,6 +57,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
   alias ReactiveProxy.Plugins.Configuration.Overrides
   alias ReactiveProxy.Settings
   alias ReactiveProxy.StreamTypes
+  alias ReactiveProxy.Testing.PipelineTests
   alias ReactiveProxyWeb.Components.ReactiveExpandableTree
   alias ReactiveProxyWeb.ListChanges
   alias ReactiveProxyWeb.Live.Hooks.VisibilityHook
@@ -69,8 +70,12 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
   alias ReactiveProxyWeb.Live.Shared.ViewerModalParam
   alias ReactiveProxyWeb.Periods
   alias ReactiveProxyWeb.PipelinesLive.ExecutionsTab
+  alias ReactiveProxyWeb.PipelinesLive.TestReview
+  alias ReactiveProxyWeb.PipelinesLive.TestSchedule
+  alias ReactiveProxyWeb.PipelinesLive.TestStatus
   alias ReactiveProxyWeb.PipelineWriteAccess
   alias ReactiveProxyWeb.ProxyMonitor.Shared.DatetimeHelpers
+  alias ReactiveProxyWeb.TestWriteAccess
   alias ReactiveProxyWeb.Workbench
   alias ReactiveProxyWeb.Workbench.PipelineEditorItem
 
@@ -118,6 +123,9 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
         # honest, see handle_info below. A tenant switch resubscribes.
         if tenant_id do
           Phoenix.PubSub.subscribe(ReactiveProxy.PubSub, "pipelines:#{tenant_id}")
+          # Stored pipeline test runs (spec 067 FR-033): the badges follow
+          # every run, from this page or any other.
+          Phoenix.PubSub.subscribe(ReactiveProxy.PubSub, "pipeline_tests:#{tenant_id}")
 
           # Live pipeline-execution updates for the Executions tab (batched via
           # StreamBuffer). handle_params activates/deactivates the stream
@@ -229,6 +237,18 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
       # Table row expansion + tree node bulk-action state
       |> assign(:expanded_ids, MapSet.new())
       |> assign(:node_bulk_running, MapSet.new())
+      # Stored pipeline test runs (spec 067 FR-033): each pipeline's status,
+      # the scopes running ("all" or a tree path) and their tasks by ref.
+      |> assign(:pipeline_test_status, %{})
+      # Spec 067 S7: how many of the tenant's tests have pending updates.
+      |> assign(:pipeline_tests_with_updates, 0)
+      |> assign(:pipeline_tests_running, MapSet.new())
+      |> assign(:pipeline_test_tasks, %{})
+      # Test schedules on tree nodes (spec 067 S8): the tenant's node
+      # schedules by their labels, and the node whose schedule is open.
+      |> assign(:node_schedules, %{})
+      |> assign(:schedule_node, nil)
+      |> assign(:schedule_node_form, nil)
       # Other people's writes, live (spec 061, `ListChanges`)
       |> assign(:page_pipeline_ids, MapSet.new())
       |> ListChanges.init()
@@ -1198,6 +1218,161 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
     start_node_bulk_update(socket, path, :delete)
   end
 
+  # Stored pipeline test runs (spec 067 FR-033, FR-038). Anyone who may
+  # open the editor may run them: a run stores its results and changes
+  # nothing else.
+  def handle_event("run_all_pipeline_tests", _params, socket),
+    do: {:noreply, start_pipeline_tests(socket, "all", :all, "all pipelines")}
+
+  def handle_event("node_run_pipeline_tests", %{"path" => path}, socket) do
+    case TestStatus.node_pairs(socket.assigns.labels_tree, path) do
+      nil ->
+        Logger.warning("[PipelinesLive] node_run_pipeline_tests: no tree group at #{path}")
+        {:noreply, notify_error(socket, "That group is no longer in the tree")}
+
+      pairs ->
+        scope = {:labels, Enum.sort(socket.assigns.label_filters) ++ pairs}
+        what = pairs_label(pairs)
+        {:noreply, start_pipeline_tests(socket, path, scope, what)}
+    end
+  end
+
+  # The failure review of pipeline tests (spec 067 S5, FR-035): every
+  # pipeline's, a tree node's (the page's label filters and the node's
+  # pairs, as its Run tests takes them) or, from the editor's Tests panel,
+  # one pipeline's. `TestReview` reads the queue and checks the role again.
+  def handle_event("review_pipeline_test_failures", _params, socket),
+    do: {:noreply, open_test_review(socket, :all, "review_pipeline_test_failures")}
+
+  def handle_event("node_review_test_failures", %{"path" => path}, socket) do
+    case TestStatus.node_pairs(socket.assigns.labels_tree, path) do
+      nil ->
+        Logger.warning("[PipelinesLive] node_review_test_failures: no tree group at #{path}")
+        {:noreply, notify_error(socket, "That group is no longer in the tree")}
+
+      pairs ->
+        scope = {:labels, Enum.sort(socket.assigns.label_filters) ++ pairs}
+        {:noreply, open_test_review(socket, scope, "node_review_test_failures")}
+    end
+  end
+
+  # The update review of pipeline tests (spec 067 S7, FR-045): the pending
+  # staleness updates on the stubs of every pipeline's tests, a tree
+  # node's or, from the editor's Tests panel, one pipeline's.
+  def handle_event("review_pipeline_test_updates", _params, socket),
+    do: {:noreply, open_test_review(socket, :all, "review_pipeline_test_updates", :updates)}
+
+  def handle_event("node_review_test_updates", %{"path" => path}, socket) do
+    case TestStatus.node_pairs(socket.assigns.labels_tree, path) do
+      nil ->
+        Logger.warning("[PipelinesLive] node_review_test_updates: no tree group at #{path}")
+        {:noreply, notify_error(socket, "That group is no longer in the tree")}
+
+      pairs ->
+        scope = {:labels, Enum.sort(socket.assigns.label_filters) ++ pairs}
+        {:noreply, open_test_review(socket, scope, "node_review_test_updates", :updates)}
+    end
+  end
+
+  # A tree node's test schedule (spec 067 S8, FR-034): set, edited or
+  # removed in a modal by whoever may write tests. The node is kept by its
+  # pairs, not its path: a path is the group's position in the tree, which
+  # a reload can give to another group.
+  def handle_event("node_schedule_open", %{"path" => path}, socket) do
+    with :granted <- test_write(socket, "node_schedule_open"),
+         pairs when is_list(pairs) <- TestStatus.node_pairs(socket.assigns.labels_tree, path) do
+      schedule = socket.assigns.node_schedules[TestSchedule.labels_key(pairs)]
+
+      {:noreply,
+       socket
+       |> assign(:schedule_node, %{pairs: pairs, label: pairs_label(pairs)})
+       |> assign(:schedule_node_form, TestSchedule.new_form(schedule))}
+    else
+      {:refused, message} ->
+        {:noreply, notify_error(socket, message)}
+
+      nil ->
+        Logger.warning("[PipelinesLive] node_schedule_open: no tree group at #{path}")
+        {:noreply, notify_error(socket, "That group is no longer in the tree")}
+    end
+  end
+
+  def handle_event("node_schedule_change", %{"schedule" => params}, socket) do
+    if socket.assigns.schedule_node do
+      {:noreply, assign(socket, :schedule_node_form, TestSchedule.validate(params))}
+    else
+      {:noreply, socket}
+    end
+  end
+
+  def handle_event("node_schedule_toggle", _params, socket) do
+    case socket.assigns.schedule_node_form do
+      nil -> {:noreply, socket}
+      form -> {:noreply, assign(socket, :schedule_node_form, TestSchedule.toggle_enabled(form))}
+    end
+  end
+
+  def handle_event("node_schedule_close", _params, socket),
+    do: {:noreply, assign(socket, schedule_node: nil, schedule_node_form: nil)}
+
+  def handle_event("node_schedule_save", %{"schedule" => params}, socket) do
+    %{current_user: user, tenant_id: tenant_id} = socket.assigns
+
+    with :granted <- test_write(socket, "node_schedule_save"),
+         %{pairs: pairs, label: label} <- socket.assigns.schedule_node do
+      existing = socket.assigns.node_schedules[TestSchedule.labels_key(pairs)]
+
+      case TestSchedule.save(existing, {:labels, pairs}, params, user, tenant_id) do
+        {:ok, _schedule} ->
+          {:noreply,
+           socket
+           |> assign(schedule_node: nil, schedule_node_form: nil)
+           |> load_node_schedules()
+           |> notify_success("Saved the test schedule of #{label}")}
+
+        {:error, form} ->
+          # Logged by `TestSchedule.save/5`.
+          {:noreply, assign(socket, :schedule_node_form, form)}
+      end
+    else
+      {:refused, message} ->
+        {:noreply, notify_error(socket, message)}
+
+      nil ->
+        Logger.warning("[PipelinesLive] node_schedule_save without an open node")
+        {:noreply, socket}
+    end
+  end
+
+  def handle_event("node_schedule_remove", _params, socket) do
+    %{current_user: user, tenant_id: tenant_id} = socket.assigns
+
+    with :granted <- test_write(socket, "node_schedule_remove"),
+         %{pairs: pairs, label: label} <- socket.assigns.schedule_node,
+         %{} = schedule <- socket.assigns.node_schedules[TestSchedule.labels_key(pairs)] do
+      case TestSchedule.remove(schedule, user, tenant_id) do
+        :ok ->
+          {:noreply,
+           socket
+           |> assign(schedule_node: nil, schedule_node_form: nil)
+           |> load_node_schedules()
+           |> notify_success("Removed the test schedule of #{label}")}
+
+        {:error, error} ->
+          # Logged by `TestSchedule.remove/3`.
+          {:noreply,
+           notify_error(socket, "The schedule could not be removed: #{format_ash_error(error)}")}
+      end
+    else
+      {:refused, message} ->
+        {:noreply, notify_error(socket, message)}
+
+      nil ->
+        Logger.warning("[PipelinesLive] node_schedule_remove: no schedule on the open node")
+        {:noreply, notify_error(socket, "That schedule is no longer there")}
+    end
+  end
+
   # The value travels as `label`, not `value`: on a phx-click LiveView sends
   # the clicked button's own (empty) value under that key, which replaced the
   # label's value and filtered on "key=".
@@ -1685,6 +1860,12 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
   end
 
   @impl true
+  def handle_info({ref, result}, %{assigns: %{pipeline_test_tasks: tasks}} = socket)
+      when is_reference(ref) and is_map_key(tasks, ref) do
+    Process.demonitor(ref, [:flush])
+    {:noreply, finish_pipeline_tests(socket, ref, result)}
+  end
+
   def handle_info({ref, result}, socket) when is_reference(ref) do
     # Check if this is our compilation task
     if socket.assigns[:compilation_task] && socket.assigns.compilation_task.ref == ref do
@@ -1724,6 +1905,14 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
   end
 
   @impl true
+  def handle_info(
+        {:DOWN, ref, :process, _pid, reason},
+        %{assigns: %{pipeline_test_tasks: tasks}} = socket
+      )
+      when is_map_key(tasks, ref) do
+    {:noreply, finish_pipeline_tests(socket, ref, {:crashed, reason})}
+  end
+
   def handle_info({:DOWN, ref, :process, _pid, _reason}, socket) do
     # Handle task crash
     if socket.assigns[:compilation_task] && socket.assigns.compilation_task.ref == ref do
@@ -1832,6 +2021,41 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
 
     {:noreply, socket}
   end
+
+  # The editor's Tests panel asks for the review of its pipeline's failures.
+  def handle_info({:pipeline_test_review, scope}, socket),
+    do: {:noreply, open_test_review(socket, scope, "pipeline_test_review")}
+
+  # ... and for the review of its tests' staleness updates (spec 067 S7).
+  def handle_info({:pipeline_test_review_updates, scope}, socket),
+    do: {:noreply, open_test_review(socket, scope, "pipeline_test_review_updates", :updates)}
+
+  # A staleness check of a pipeline test finished, here or anywhere else
+  # (`TestStalenessChecker.check_pipeline_test/2`), or the update review
+  # settled an update: the Update badges read their counts again.
+  def handle_info({:pipeline_test_staleness_complete, _test_id, _result}, socket),
+    do: {:noreply, updates_changed(socket)}
+
+  def handle_info({:pipeline_test_updates_changed}, socket),
+    do: {:noreply, updates_changed(socket)}
+
+  # The pipeline test review's shared session (`Review.Session`, joined
+  # with this process) and verdicts (`"tenant:<id>:tests"`, followed while
+  # the review is open), for `TestReview`.
+  def handle_info({:review, tenant_id, message}, socket) when is_binary(tenant_id) do
+    TestReview.review_message(message)
+    {:noreply, socket}
+  end
+
+  def handle_info({:review_decided, event}, socket) do
+    TestReview.review_decided(event)
+    {:noreply, socket}
+  end
+
+  # A stored pipeline test run finished, started here or anywhere else
+  # (`PipelineTests.run_scope/3`): the badges read the latest results again.
+  def handle_info({:pipeline_test_run, _run_id, _counts}, socket),
+    do: {:noreply, refresh_test_status(socket)}
 
   # Batched pipeline executions from StreamBuffer - forward to the Executions tab
   def handle_info({:stream_batch, stream_type, batch}, socket) do
@@ -2101,6 +2325,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
         |> maybe_set_default_group_keys()
         |> load_labels_view_pipelines()
         |> then(&load_body_steps(&1, &1.assigns.labels_view_pipelines))
+        |> then(&load_test_status(&1, &1.assigns.labels_view_pipelines))
+        |> load_node_schedules()
         |> build_labels_tree()
 
       _ ->
@@ -2311,6 +2537,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
          %{
            key: key,
            value: "(no #{key})",
+           missing?: true,
            path: path_string,
            count: length(without_key),
            children: children
@@ -2613,10 +2840,27 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
     default: %{},
     doc: "the live list's marks (spec 061), handed to each leaf as its own state"
 
+  attr :test_status, :map,
+    default: %{},
+    doc: "each pipeline's stored test status (`TestStatus.load/3`), by id"
+
+  attr :tests_running, :any,
+    default: MapSet.new(),
+    doc: "the tree paths whose tests run now"
+
+  attr :schedules, :map,
+    default: %{},
+    doc: "the tenant's node test schedules by their labels (`TestSchedule.by_labels/2`)"
+
   # The marks go into each leaf's state, not into `ctx`: every renderer reads
   # the context, so a mark there would re-send the whole tree; a leaf's state
   # changes only for the leaf it marks.
   def labels_tree_nodes(assigns) do
+    assigns =
+      assign(assigns,
+        schedule_paths: TestSchedule.by_path(assigns.nodes, assigns.schedules)
+      )
+
     ~H"""
     <.reactive_expandable_tree
       entries={
@@ -2624,8 +2868,20 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
           @nodes,
           @expanded,
           @node_bulk_running,
-          fn _group -> %{} end,
-          fn item, _expanded? -> %{change_mark: @change_marks[to_string(item.id)]} end
+          fn group ->
+            %{
+              tests_failing: TestStatus.failing_under(group.children, @test_status),
+              tests_updates: TestStatus.updates_under(group.children, @test_status),
+              tests_running?: MapSet.member?(@tests_running, group.path),
+              schedule: @schedule_paths[group.path]
+            }
+          end,
+          fn item, _expanded? ->
+            %{
+              change_mark: @change_marks[to_string(item.id)],
+              tests: @test_status[to_string(item.id)]
+            }
+          end
         )
       }
       renderer={__MODULE__}
@@ -2685,11 +2941,96 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
       title="Delete all pipelines in this group"
       class="text-red-600 hover:text-red-900 dark:text-red-400 dark:hover:text-red-300"
     />
+    <%!-- Not gated on the write role: whoever may open the editor may run
+         the tests, which stores results and changes nothing else. --%>
+    <.group_action_button
+      event="node_run_pipeline_tests"
+      path={@node.group.path}
+      icon="hero-check-badge"
+      running={@node.tests_running?}
+      disabled={@node.tests_running?}
+      dimmed={@node.tests_running?}
+      id={"pipelines-tree-node-run-tests-#{@node.group.path}"}
+      aria_label={"Run the tests of the pipelines in group #{@node.group.key}: #{@node.group.value}"}
+      title="Run tests: the tests of the pipelines in this group, stored"
+      class="text-sky-600 hover:text-sky-800 dark:text-sky-400 dark:hover:text-sky-300"
+    />
+    <.group_action_button
+      :if={@ctx[:can_write_tests?]}
+      event="node_schedule_open"
+      path={@node.group.path}
+      icon="hero-clock"
+      running={false}
+      disabled={false}
+      dimmed={false}
+      id={"pipelines-tree-node-schedule-#{@node.group.path}"}
+      aria_label={"Schedule the tests of the pipelines in group #{@node.group.key}: #{@node.group.value}"}
+      title="Schedule tests…"
+      class="text-sky-600 hover:text-sky-800 dark:text-sky-400 dark:hover:text-sky-300"
+    />
+    <.group_action_button
+      :if={@ctx[:can_write_tests?] and @node.tests_failing > 0}
+      event="node_review_test_failures"
+      path={@node.group.path}
+      icon="hero-clipboard-document-check"
+      running={false}
+      disabled={false}
+      dimmed={false}
+      id={"pipelines-tree-node-review-#{@node.group.path}"}
+      aria_label={"Review the failing tests of the pipelines in group #{@node.group.key}: #{@node.group.value}"}
+      title="Review failures"
+      class="text-orange-600 hover:text-orange-800 dark:text-orange-400 dark:hover:text-orange-300"
+    />
+    <.group_action_button
+      :if={@ctx[:can_write_tests?] and @node.tests_updates > 0}
+      event="node_review_test_updates"
+      path={@node.group.path}
+      icon="hero-arrow-path-rounded-square"
+      running={false}
+      disabled={false}
+      dimmed={false}
+      id={"pipelines-tree-node-review-updates-#{@node.group.path}"}
+      aria_label={"Review the updates to the saved answers of the tests in group #{@node.group.key}: #{@node.group.value}"}
+      title="Review updates"
+      class="text-amber-600 hover:text-amber-800 dark:text-amber-400 dark:hover:text-amber-300"
+    />
     """
   end
 
   @doc false
-  def tree_node_badges(assigns), do: ~H""
+  def tree_node_badges(assigns) do
+    ~H"""
+    <TestStatus.node_badge
+      path={@node.group.path}
+      failing={@node.tests_failing}
+      updates={@node.tests_updates}
+      running={@node.tests_running?}
+    />
+    <span
+      :if={@node[:schedule]}
+      id={"pipelines-tree-node-scheduled-#{@node.group.path}"}
+      data-cron={@node.schedule.cron}
+      data-enabled={to_string(@node.schedule.enabled)}
+      title={
+        if @node.schedule.enabled,
+          do: "Tests scheduled: #{@node.schedule.cron} (UTC)",
+          else: "Tests scheduled, paused: #{@node.schedule.cron} (UTC)"
+      }
+      class={[
+        "inline-flex items-center",
+        if(@node.schedule.enabled,
+          do: "text-sky-600 dark:text-sky-400",
+          else: "text-gray-400 dark:text-gray-500"
+        )
+      ]}
+    >
+      <.icon name="hero-clock" class="w-4 h-4" />
+      <span class="sr-only">
+        {if @node.schedule.enabled, do: "Tests scheduled", else: "Tests scheduled, paused"}: {@node.schedule.cron}
+      </span>
+    </span>
+    """
+  end
 
   @doc false
   def tree_leaf(assigns) do
@@ -2712,6 +3053,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
         </span>
       </:tag>
       <:badges>
+        <TestStatus.pipeline_status id={"pipeline-tree-tests-#{@item.id}"} status={@state[:tests]} />
         <span
           :if={draft = @ctx[:drafts][to_string(@item.id)]}
           id={"pipeline-tree-draft-#{@item.id}"}
@@ -3507,6 +3849,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
     # Before the stream: its rows read the badges when they render.
     |> load_drafts()
     |> load_body_steps(paginated_pipelines)
+    |> load_test_status(paginated_pipelines)
     |> stream(:pipelines, expand_rows_for_stream(socket, paginated_pipelines), reset: true)
     |> assign(:page_pipeline_ids, MapSet.new(paginated_pipelines, &to_string(&1.id)))
     |> assign(:current_page, page)
@@ -3832,6 +4175,15 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
               end
 
               Phoenix.PubSub.subscribe(ReactiveProxy.PubSub, "pipelines:#{tenant.id}")
+
+              if current_tenant_id do
+                Phoenix.PubSub.unsubscribe(
+                  ReactiveProxy.PubSub,
+                  "pipeline_tests:#{current_tenant_id}"
+                )
+              end
+
+              Phoenix.PubSub.subscribe(ReactiveProxy.PubSub, "pipeline_tests:#{tenant.id}")
             end
 
             socket
@@ -4063,6 +4415,127 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
   # not mark its own change as someone else's (`Changes.Meta`).
   defp change_origin, do: %{change_origin: self()}
 
+  # Stored pipeline tests (spec 067 FR-033). The table's rows read
+  # `@pipeline_test_status`; the tree's leaves get their own entry as their
+  # state, and its nodes their failure count (`labels_tree_nodes/1`).
+  defp load_test_status(socket, pipelines) do
+    %{tenant_id: tenant_id, current_user: user} = socket.assigns
+
+    assign(socket,
+      pipeline_test_status: TestStatus.load(pipelines, tenant_id, user),
+      pipeline_tests_with_updates: TestStatus.tenant_updates(tenant_id, user)
+    )
+  end
+
+  # The pending staleness updates changed (spec 067 S7): the page's badges
+  # and, when the editor is open, its Tests panel's.
+  defp updates_changed(socket) do
+    if socket.assigns.show_editor and socket.assigns.selected_pipeline do
+      send_update(ReactiveProxyWeb.PipelinesLive.Editor,
+        id: socket.assigns.selected_pipeline.id || :new,
+        tests_updates_changed: true
+      )
+    end
+
+    refresh_test_status(socket)
+  end
+
+  # A run finished: the tree's status is read again in place; the table's
+  # rows are a stream, so its page is read again.
+  defp refresh_test_status(%{assigns: %{view_mode: :labels}} = socket),
+    do: load_test_status(socket, socket.assigns.labels_view_pipelines)
+
+  defp refresh_test_status(socket), do: load_pipelines(socket)
+
+  # Runs off the LiveView process, under the task supervisor and unlinked,
+  # so neither a long run nor a crash reaches the page. `key` is what shows
+  # it running: "all", or the tree group's path.
+  defp start_pipeline_tests(socket, key, scope, what) do
+    %{tenant_id: tenant_id, current_user: user} = socket.assigns
+
+    cond do
+      is_nil(tenant_id) ->
+        Logger.warning("[PipelinesLive] Pipeline tests not run: no tenant")
+        notify_error(socket, "Select a tenant first")
+
+      MapSet.member?(socket.assigns.pipeline_tests_running, key) ->
+        notify_info(socket, "These tests are already running")
+
+      true ->
+        task =
+          Task.Supervisor.async_nolink(ReactiveProxy.TaskSupervisor, fn ->
+            PipelineTests.run_scope(scope, tenant_id, trigger: :manual, actor: user)
+          end)
+
+        socket
+        |> update(:pipeline_tests_running, &MapSet.put(&1, key))
+        |> update(:pipeline_test_tasks, &Map.put(&1, task.ref, {key, what}))
+    end
+  end
+
+  defp pairs_label(pairs),
+    do: Enum.map_join(pairs, " › ", fn {key, value} -> "#{key}: #{value || "none"}" end)
+
+  # The tenant's tree-node test schedules, by their labels.
+  defp load_node_schedules(socket) do
+    %{tenant_id: tenant_id, current_user: user} = socket.assigns
+    assign(socket, :node_schedules, TestSchedule.by_labels(tenant_id, user))
+  end
+
+  defp open_test_review(socket, scope, event, mode \\ :failures) do
+    action = if mode == :updates, do: "review test updates", else: "review test failures"
+
+    case test_write(socket, event, action) do
+      :granted ->
+        if mode == :updates, do: TestReview.open_updates(scope), else: TestReview.open(scope)
+        socket
+
+      {:refused, message} ->
+        notify_error(socket, message)
+    end
+  end
+
+  # The test-writing role, read again for every event (as
+  # `with_pipeline_write/4` does for pipelines).
+  defp test_write(socket, event, action \\ "change test schedules") do
+    %{current_user: user, tenant_id: tenant_id} = socket.assigns
+
+    case TestWriteAccess.check(user, tenant_id) do
+      :granted ->
+        :granted
+
+      access ->
+        TestWriteAccess.log_refusal("PipelinesLive #{event}", user, tenant_id, access)
+        {:refused, TestWriteAccess.refusal_message(access, action)}
+    end
+  end
+
+  defp finish_pipeline_tests(socket, ref, result) do
+    {{key, what}, tasks} = Map.pop(socket.assigns.pipeline_test_tasks, ref)
+
+    socket =
+      socket
+      |> assign(:pipeline_test_tasks, tasks)
+      |> update(:pipeline_tests_running, &MapSet.delete(&1, key))
+
+    case result do
+      {:ok, _run, []} ->
+        notify_info(socket, "No enabled tests in #{what}")
+
+      {:ok, _run, results} ->
+        notify_success(socket, "Ran the tests of #{what}: #{TestStatus.summary(results)}")
+
+      {:error, error} ->
+        # Logged by `run_scope/3` too, with the step that failed.
+        Logger.error("[PipelinesLive] The tests of #{what} could not run: #{inspect(error)}")
+        notify_error(socket, "The tests of #{what} could not be run or stored")
+
+      {:crashed, reason} ->
+        Logger.error("[PipelinesLive] The test run of #{what} crashed: #{inspect(reason)}")
+        notify_error(socket, "The tests of #{what} could not run")
+    end
+  end
+
   # The pipelines with unsaved edits (feature 055): the table's rows read
   # `@pipeline_drafts`, the tree's leaves the same map in their context.
   defp load_drafts(socket) do
@@ -4150,6 +4623,14 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
     |> assign(:can_write_pipelines, can_write?)
     |> assign(:pipelines_tree_ctx, %{
       can_write?: can_write?,
+      can_write_tests?:
+        TestWriteAccess.granted?(
+          TestWriteAccess.check(
+            socket.assigns[:current_user],
+            socket.assigns[:tenant_id],
+            memberships
+          )
+        ),
       tenant_id: socket.assigns[:tenant_id],
       current_user: socket.assigns[:current_user],
       drafts: socket.assigns[:pipeline_drafts] || %{},
@@ -4767,6 +5248,61 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
   defp badge_title(step) do
     title = if step.note, do: "#{step.title} (#{step.note}, not applied)", else: step.title
     if step.description, do: "#{title}\n#{step.description}", else: title
+  end
+
+  attr :node, :map, default: nil, doc: "the tree node whose schedule is open: its pairs and label"
+  attr :form, :any, default: nil
+  attr :schedule, :any, default: nil, doc: "the node's schedule, nil before one is set"
+  attr :timezone, :string, default: "UTC"
+
+  # A tree node's test schedule (spec 067 S8): what it runs, its form, and
+  # the licensing note while `scheduled_pipeline_tests` is off.
+  def node_schedule_modal(assigns) do
+    ~H"""
+    <.reactive_modal
+      id="node-schedule-modal"
+      show={@node != nil}
+      title="Schedule tests"
+      on_cancel="node_schedule_close"
+      size="md"
+    >
+      <:body>
+        <div :if={@node} class="space-y-3">
+          <p class="text-sm text-gray-700 dark:text-gray-300">
+            Runs the tests of every pipeline in
+            <strong id="node-schedule-label">{@node.label}</strong>
+            on the saved pipelines and stores the results, as <strong>Run tests</strong>
+            does. The page's label filters are not part of it.
+          </p>
+          <TestSchedule.summary
+            :if={@schedule}
+            id="node-schedule-summary"
+            schedule={@schedule}
+            timezone={@timezone}
+          />
+          <TestSchedule.schedule_form
+            id="node-schedule-form"
+            form={@form}
+            on_change="node_schedule_change"
+            on_submit="node_schedule_save"
+            on_toggle="node_schedule_toggle"
+            on_cancel="node_schedule_close"
+          />
+          <button
+            :if={@schedule}
+            type="button"
+            id="node-schedule-remove"
+            phx-click="node_schedule_remove"
+            data-confirm={"Remove the test schedule of #{@node.label}?"}
+            class="rp-btn rp-btn-danger-outline rp-btn-xs"
+          >
+            Remove schedule
+          </button>
+          <TestSchedule.licence_note :if={!TestSchedule.licensed?()} id="node-schedule-licence" />
+        </div>
+      </:body>
+    </.reactive_modal>
+    """
   end
 
   attr :show_compile_modal, :boolean, required: true

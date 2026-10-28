@@ -128,6 +128,28 @@ defmodule ReactiveProxy.Testing.AutoMockDispatchTest do
       Process.sleep(200)
       assert test_exists?(ctx)
     end
+
+    test "`only: [:pipeline]` (a pipeline's own answer) leaves a mock named beside it alone",
+         ctx do
+      headers =
+        List.keyreplace(@delete_headers, "REACTIVE-PROXY-TEST-DELETE", 0, {
+          "REACTIVE-PROXY-TEST-DELETE",
+          "mock,pipeline"
+        })
+
+      assert :ok =
+               AutoMockDispatch.dispatch(%{}, headers, ctx.tenant.id, nil, nil, ctx.opted_in,
+                 only: [:pipeline]
+               )
+
+      Process.sleep(200)
+      assert test_exists?(ctx)
+
+      assert :ok =
+               AutoMockDispatch.dispatch(%{}, headers, ctx.tenant.id, nil, nil, ctx.opted_in)
+
+      assert_eventually(fn -> not test_exists?(ctx) end)
+    end
   end
 
   defp test_exists?(ctx) do

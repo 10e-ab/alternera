@@ -1150,8 +1150,9 @@ not enforcement; scheduled probes gate the cron worker, not manual runs.
   then renders read-only with a reset to the defaults, as the protocol
   card does for a stored bridging policy.
 
-| `scheduled_probes`, `scheduled_scenarios`
-| The cron workers. Manual, webhook and API runs are free.
+| `scheduled_probes`, `scheduled_scenarios`, `scheduled_pipeline_tests`
+| The cron workers. Manual, webhook and API runs are free, and so are a
+  pipeline test's runs from the editor and the Pipelines page.
 
 | `test_staleness`
 | Free by default: the kill switch for all staleness detection.

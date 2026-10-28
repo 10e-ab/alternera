@@ -1223,10 +1223,14 @@ defmodule ReactiveProxy.Plugins.Script do
     |> Map.merge(exchange_tables(view))
   end
 
+  # A pipeline test run's script uses the run's private store, and writes
+  # to it (spec 067, `Store.Scope`).
   defp store_access(context) do
-    case Map.get(context, :tenant_id) do
+    scoped = Map.get(context, :store_tenant)
+
+    case scoped || Map.get(context, :tenant_id) do
       tenant when is_binary(tenant) ->
-        %{tenant_id: tenant, dry_run?: Map.get(context, :dry_run?) == true}
+        %{tenant_id: tenant, dry_run?: Map.get(context, :dry_run?) == true and is_nil(scoped)}
 
       _none ->
         nil

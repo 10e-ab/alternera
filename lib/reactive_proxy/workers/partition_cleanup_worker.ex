@@ -14,6 +14,7 @@ defmodule ReactiveProxy.Workers.PartitionCleanupWorker do
   - :websocket_messages - uses websocket_sessions_retention (linked to sessions)
   - :pipeline_executions - uses pipeline_executions_retention
   - :test_executions - uses test_executions_retention
+  - :pipeline_test_runs, :pipeline_test_results - use test_executions_retention (spec 067)
   - :passthrough_stats - uses passthrough_stats_retention
   - :certificate_errors - uses certificate_errors_retention
   - :performance_metrics - uses performance_metrics_retention
@@ -171,6 +172,9 @@ defmodule ReactiveProxy.Workers.PartitionCleanupWorker do
     websocket_messages: :websocket_sessions,
     pipeline_executions: :pipeline_executions,
     test_executions: :test_executions,
+    # Spec 067: pipeline test runs go with test executions' retention.
+    pipeline_test_runs: :test_executions,
+    pipeline_test_results: :test_executions,
     passthrough_stats: :passthrough_stats,
     certificate_errors: :certificate_errors,
     performance_metrics: :performance_metrics,

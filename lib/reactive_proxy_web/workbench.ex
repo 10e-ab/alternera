@@ -24,7 +24,10 @@ defmodule ReactiveProxyWeb.Workbench do
   exchange as a query, `"pipeline:<id>?exchange=<exchange id>"`, which the
   tab keeps without making it part of its key) or `"pipeline:new"` with the
   seed as a query (`"pipeline:new?from_exchange=<id>"`), which opens as
-  `"pipeline:new:<uuid>"` (`Workbench.PipelineEditorItem`).
+  `"pipeline:new:<uuid>"` (`Workbench.PipelineEditorItem`),
+  and the pipeline test editor, `"pipeline-test:<test id>"` or, for a test
+  not saved yet, `"pipeline-test:new?pipeline=<pipeline id>"`, which opens
+  as `"pipeline-test:new:<uuid>"` (`Workbench.PipelineTestEditorItem`).
   Two ways in:
 
     * **a link** marked `data-workbench-open="trace:<id>"`: the `Workbench`
@@ -49,6 +52,7 @@ defmodule ReactiveProxyWeb.Workbench do
   alias ReactiveProxyWeb.Workbench.PipelineExecutionsItem
   alias ReactiveProxyWeb.Workbench.PipelineFlowItem
   alias ReactiveProxyWeb.Workbench.PipelineHistoryItem
+  alias ReactiveProxyWeb.Workbench.PipelineTestEditorItem
   alias ReactiveProxyWeb.Workbench.TestEditorItem
   alias ReactiveProxyWeb.Workbench.TestExecutionItem
   alias ReactiveProxyWeb.Workbench.TraceItem
@@ -195,7 +199,8 @@ defmodule ReactiveProxyWeb.Workbench do
           PipelineHistoryItem,
           ExchangeItem,
           TestEditorItem,
-          PipelineEditorItem
+          PipelineEditorItem,
+          PipelineTestEditorItem
         ],
         &{&1.type(), &1}
       )

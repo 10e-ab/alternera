@@ -970,9 +970,18 @@ pipeline's flow diagram (`PipelineFlowItem`, which draws the flow page's
 `PipelinesLive.FlowState` with `PipelinesLive.FlowComponents`), a
 pipeline's version history (`PipelineHistoryItem`, hosting
 `Components.VersionHistory`; it answers the restore messages the
-component sends its process), the test editor (`TestEditorItem`) and the pipeline editor
-(`PipelineEditorItem`), named by keys `"<type>:<id>"`
-(`Workbench.parse_key/1`). The trace's open members and the exchange
+component sends its process), the test editor (`TestEditorItem`), the
+pipeline editor (`PipelineEditorItem`) and the pipeline test editor
+(`PipelineTestEditorItem`), named by keys `"<type>:<id>"`
+(`Workbench.parse_key/1`). The pipeline test editor has no editing
+session: its component holds the draft (`Testing.PipelineTestDraft`) and
+reports each change to its tab (`{:pte_put, changes}`); a save the tab
+applies bumps the state's `rev`, and the component takes the tab's state
+whole when `rev` moved. A new test's tab
+(`"pipeline-test:new?pipeline=<id>"`, opened as
+`"pipeline-test:new:<uuid>"`) keeps its draft only in the Workbench's
+process: a reload opens a fresh one (`storage_key/1`). Save is guarded by
+the test's `updated_at`, not by a session. The trace's open members and the exchange
 viewer draw `http_exchange_details/1` with the same context and event
 handling (`Workbench.ExchangeDetails`: masking lists, peek through
 `MaskingReveal`, the write roles, a body's controls, the create items).
@@ -1101,6 +1110,11 @@ set changed gets an update and runs its preview again, passing them as
 `Preview.run/3`'s `:called_drafts`; the panel names them by role
 (`pipeline-preview-called-drafts`, `pipeline-preview-wrapper-drafts`). On the Pipelines page the editor has
 no `host_tag`, sends nothing and is given none.
+The same pause settles the pipeline test tabs: `PipelineTestEditorItem.sync_owner_drafts/2`
+gives each the draft of a drawn pipeline tab of its tenant whose
+pipeline is the test's owner (`owner_draft`), and its Run swaps that
+draft in for the saved owner (`TestsPanel.draft_pipelines/2`). The timer
+runs while a pipeline tab or a pipeline test tab is open (`@draft_types`).
 Closing an editor with unsaved changes asks first (`Item.request_close/1`).
 The exchange viewer's Replay opens `Components.ReplayModal`, which
 `WorkbenchLive` renders after its frame while `@replay` holds the tab's

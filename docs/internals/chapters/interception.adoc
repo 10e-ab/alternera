@@ -2285,6 +2285,260 @@ recorded whole, a Configuration step's `large_body_recording` where the
 `configuration_plugin` feature is enabled and the tenant's
 `save_large_payload_to_file_domains` in every case.
 
+[[pipeline-test-runs]]
+==== Pipeline test runs
+
+A pipeline test (spec 067) is a saved request with frozen stubs and
+expectations. `Pipelines.TestRun.run/3` takes:
+
+* the test: its input, the upstream's answer, the answers to the calls
+  its Request steps made, a store seed and its expectations;
+* the tenant's pipelines in stored form. The editor passes the owner's
+  draft in place of its saved version.
+
+The run is in-process, and the preview's single pipeline is not enough
+for it: it runs the cascade, as traffic does.
+
+*The request side* is `Evaluator.run_cascade/3`: the pipelines' priority
+order, `Pipelines.Matcher`, the continue rules and `Runner.finish_cascade/2`,
+with On error and the response cache's lookup. It has no evaluation
+mode, timing or telemetry. The request carries:
+
+* `:pipeline_dry_run`, so a step that reaches outside describes its
+  effect and Authorize fetches no token;
+* `:pipeline_store_scope`, the run's private store (<<pipeline-store>>);
+* `:pipeline_test_run`;
+* `:pipeline_recorded_outputs`, the call stubs;
+* `:pipeline_call_targets`, the given pipelines by id and by name. A
+  Call step runs those (`Runner`'s `callee/3`) before the engine's cache,
+  so a run never depends on what this instance has loaded, and a draft
+  is called too.
+
+*Call stubs.* Each stub is turned into the output its step takes, as
+"Use the recorded call" does (`ApiActions.output_from_call/5`,
+`replay_recorded/2`). A test run holds them as a list per step, one per
+call in order. Each run of the step takes the next (`call_ordinals`,
+which ride the runner's state across phases). A step with none left
+fails with the type `no_stub`, and the run reports it as an error rather
+than calling.
+
+*After the cascade*, the run goes as the codecs go:
+
+* a fail-closed stop is the answer as it stands;
+* a request-side answer runs the response side of the pipelines outside
+  the one that answered (`answered_at`);
+* otherwise the request body phase runs, then the upstream stub
+  answers, then `Runner.run_response/3` and the response body phase run
+  over the applied pipelines.
+
+The body phases are held, refused or left unheld as `BodyRewrite` decides
+(`hold_cap/3`, `unheld/5`, `refused/5`). A body a step rewrote goes on
+with its own `content-length` and no `transfer-encoding`, as the codecs
+re-frame it (`reframed/2`).
+
+*The result* (`contracts/run-result.md` in the spec) observes:
+
+* the request as sent upstream;
+* the client's answer;
+* the pipeline that answered or forwarded;
+* the store writes, the scope against the seed, each with its lifetime
+  as written (`Store.lifetime_ms/3`). At most 1000 entries per store
+  are listed; `store_writes_cut` names a store past that, and a warning
+  is logged;
+* the calls the Request steps' dry runs describe.
+
+The outcome is one of these:
+
+* `:disabled` for a disabled owner, which does not run;
+* `:error` for a missing stub, a crash or a timeout (30 s by default).
+  The run is an unlinked task (`Task.Supervisor.async_nolink`), killed at
+  the cap, so an exception, a throw or an exit in it is its error result,
+  never its caller's. `run/3` drops the private store itself afterwards,
+  whether the run ended or was killed;
+* `:stopped_matching` when the owner is not among the applied pipelines,
+  naming the host pattern or the first condition that fails;
+* `:answered_by_another` when another pipeline's answer came before the
+  owner's;
+* otherwise `:passed` or `:failed` from `TestRun.Compare`.
+
+`TestRun.Compare` evaluates the expectations, an `Assertions.Evaluator`
+tree. The request sent upstream is the evaluator's `request`, so the
+`request_*` assertions check it, including the new `request_url`. The
+answer is the `response`. Two types read the run's own observations:
+`answered_by` and `store_writes`. `snapshot/1` builds the tree that holds
+exactly for a run. Ignored body paths go in as `global_ignore_fields`.
+A failed body assertion carries `paths`, the JSON paths on which the two
+bodies disagree, the ignored ones left out (`IgnoreFields.suggest/2`).
+The observations are unstamped before they are compared, and so is
+everything the result holds: a secret a step set compares as the
+reference the test saved, never as the run's stamped value.
+`Runner` logs a test run's step failures at debug, whatever the
+pipeline's `failure_log_level`, and its step-error telemetry carries
+`test_run: true`.
+
+*The records.* A saved test is a `Testing.PipelineTest`:
+
+* name, labels, enabled;
+* the input, as `%{"method", "url", "headers", "body"}`;
+* the expectations, the ignore rules, the store seed and the redaction
+  flags.
+
+Its stubs are `Testing.PipelineTestStub` rows, one for the upstream
+(`kind: :upstream`) and one per call (`kind: :call`, with the pipeline,
+step and `ordinal`). They are kept out of `Testing.Test` on purpose:
+`TestMatcher` reads every Test type except probes into live matching,
+and no live read path touches the stubs' table. A stub keeps a recorded
+exchange's request and response column names, so
+`ApiActions.output_from_call/5` replays it, and the staleness code can
+diff it as it diffs a mock. Bodies are copied into the stub, never
+referenced, since an exchange's body file follows the exchange's
+retention. Foreign keys delete a pipeline's tests, and a test's stubs,
+with it. Writing one takes `tenant_admin` or `test_admin`, as for a mock.
+
+*Saving from an exchange.* `Testing.PipelineTestFromExchange.build/4`
+reads three things:
+
+* the input, from `OriginalRequest` or the recorded head, without the
+  headers that instruct the proxy to create a test;
+* the upstream stub, made only when the exchange reached the upstream.
+  It holds the request as sent (`forwarded_url`, `forwarded_host`) and
+  the answer before any response step (`OriginalResponse`, its `status`
+  included, and the response body columns);
+* the call stubs, from each applied pipeline's execution
+  (`summary.steps`, each run's last call, a Call step's callee under its
+  own id) and the child exchanges.
+
+It refuses an exchange that did not complete, a status that is not
+final, a body recorded only in part, and an owner that is not among
+`applied_pipeline_ids`. `Testing.PipelineTests.save/5` runs the test once
+on the saved pipelines and stores `Compare.snapshot/1` of that run as the
+expectations; a run that does not pass refuses the save, saying why.
+Each request header recorded as `[REDACTED]` is run once more with
+another value in its place. When anything but that header itself
+changes, the header goes in `redaction_flags`, for the author to replace
+with a test value or a secret reference. Only headers are probed: a value
+redacted in the URL's query or in the body is not flagged.
+
+*Stored runs.* A run of a draft (the editor's Run, Run all) is shown
+and dropped. `PipelineTests.run_scope/3` runs the saved pipelines' enabled
+tests of a scope and stores them. The scope is one pipeline, a node of the
+Pipelines tree (`{:labels, pairs}`: every pipeline carrying all of them,
+so a pipeline under two nodes runs once), or the tenant. A pair's key
+reads as the tree groups by it: `host` and `name` are the host pattern and
+the name, any other key a label, and a nil value is the tree's "(no key)"
+group, a pipeline without the key. `PipelinesLive.Index` runs a scope in
+`Task.Supervisor.async_nolink/2` under `ReactiveProxy.TaskSupervisor`, so
+neither a long run nor a crash reaches the page, and builds a node's pairs
+from the tree's root down to it, after the page's label filters
+(`PipelinesLive.TestStatus.node_pairs/2`).
+
+* A `Testing.PipelineTestRun` row keeps the trigger (`:manual`,
+  `:schedule`, `:api`), who or what started it, the scope and the counts
+  per outcome.
+* A `Testing.PipelineTestResult` row per test keeps the owner's latest
+  `Pipeline.Version` id at the start of the run, the outcome, the detail,
+  the assertion results and what was observed, without the per-step
+  outcomes.
+
+Both tables are partitioned like `test_executions`: by list on
+`tenant_id`, then by range on the UUIDv7 id. They are registered in
+`Partition.Naming` as `pt_runs` and `pt_results`, so
+`PartitionMaintenanceWorker` creates each tenant's partitions. They map to
+the `:test_executions` retention key in `PartitionCleanupWorker`, so
+`test_executions_retention` drops them. Rows are written as the system
+actor and read by the tenant's members. When a run finishes,
+`{:pipeline_test_run, run_id, counts}` goes out on
+`"pipeline_tests:<tenant_id>"`. `latest_results/2` reads the newest
+result per test (`DISTINCT ON`, through the `(tenant_id, pipeline_id, id
+DESC)` index) for the badges. `history/3` reads a test's results, each
+with the ordinal of its version among the owner's versions ("version 13")
+and when that version was saved.
+
+*The API and MCP.* `Testing.PipelineTestApi` answers the pipeline-test
+routes (`/tenants/:tenant_id/pipeline-tests`, `…/pipeline-test-runs`)
+and the MCP tools in `Mcp.PipelinesTools`, one tool per route, so both
+answer the same. The routes are generic actions on `PipelineTest` and
+`PipelineTestRun` returning a map: a resource route would serialise the
+stored input, stubs and expectations, which must reach a masked caller
+masked. Recorded values go out under `MaskingAccess.scope/2`
+(`PipelineTests.shown_test/3`, the export's view; a failure's expected
+and actual value become the mask). Reads need membership, as reading
+tests does; a write, a run or a verdict asks `PipelineTest`'s create
+policy first (`Ash.can?/2` on a changeset carrying the tenant), so a
+key's role is capped as everywhere. A run on the saved pipelines is
+stored with `trigger: :api`, the user and the key's name; a draft run
+(`ApiActions.given_fields/1`, the preview's fields, over the tenant's
+pipelines) is not. A single test runs as the scope `{:test, test}`,
+stored as `%{"kind" => "test"}`. Schedules are plain resource routes
+(they hold no recorded value) with a `licensed` calculation. The
+assistant's `ToolScope` offers the tools that answer no recorded value,
+counts the others as traffic tools, and asks before every write.
+
+*Schedules.* A `Testing.PipelineTestSchedule` holds a cron expression
+(validated with `Crontab`), whether it is enabled, and when it last ran.
+Its target is one pipeline, deleted with it, or a tree node's grouping
+pairs (`labels`); exactly one of the two is set. Every minute, Oban cron
+runs `Workers.PipelineTestScheduler` on the `pipeline_tests` queue
+(concurrency 2):
+
+* a tick reads every tenant's enabled schedules (the resource is
+  `global?` for that read) and enqueues an `execute` job for each one
+  whose cron matches the minute, unique per schedule for 50 s;
+* the job runs the schedule's scope with `run_scope/3` and
+  `trigger: :schedule`, then sets `last_run_at`.
+
+The worker does nothing without `scheduled_pipeline_tests`. Setting a
+schedule and every manual run stay free.
+
+*The failure review.* `PipelineTests.failing_tests/2` is the queue of a
+scope: the enabled tests whose latest stored result is `:failed`,
+`:stopped_matching`, `:answered_by_another` or `:error`.
+`PipelinesLive.TestReview` walks it in the shared `Review.Session`, whose
+items include `"pipeline_failure:<test_id>"`, with the presence chips of
+`EditingPresence.header/1`. A stored result is JSON and cannot be
+accepted, so each item is run again on the saved pipelines when it opens,
+and the verdicts are taken on that run:
+
+* `Testing.Review.accept_pipeline_result/3` writes `Compare.snapshot/1` of
+  the run through `PipelineTest`'s `:accept_result`;
+* `Testing.Review.ignore_pipeline_field/4` adds what
+  `PipelineTests.ignorable/2` offers for one failing expectation: a header
+  name to the test's `ignored_diff_patterns["headers"]["ignored"]`, which
+  `PipelineTests.test_input/2` drops from the expectations before a run,
+  or a body path (`IgnoreFields.suggest/2`) to the test's body rules or,
+  tenant-wide, to the tenant's `assertion_ignored_field_patterns`, which
+  mocks read too. A header cannot be ignored tenant-wide.
+
+Both write with `expected_updated_at`, the `updated_at` of the test the
+reviewer read (`Testing.Validations.ExpectedUpdatedAt` reads the
+resource's own version table for who wrote since), so a test that moved
+answers `{:error, {:stale, by}}`. Both broadcast `{:review_decided, …}`
+with the item on `"tenant:<id>:tests"`, then run and store the owner's
+tests with `run_scope/3`, so the badges follow the verdict; a tenant-wide
+path reaches other pipelines' tests too, and their badges follow at their
+next stored run. A tenant-wide
+path is a tenant admin's (`Review.may_ignore_tenant_wide?/2`, the
+tenant's `:update_testing` policy; the review offers it to no one else)
+and refreshes `SettingsCache` synchronously first, since the runs read
+the tenant's paths from it. When that refresh fails the rule stays
+written, the answer is `{:error, :settings_not_refreshed}` and nothing
+runs: a run would read the old list.
+
+An export (format 7) carries a pipeline's tests under `tests`, with a
+binary body as base64 and the owner's own call stubs pointed at
+`"owner"`. Every recorded value in them (the input, the stubs, the values
+the expectations check, the seed's text values) is redacted and masked
+under the exporting viewer's scope (`MaskingAccess.scope/2`, from the
+controller, the archive and the MCP `export_pipeline` tool), and a masked
+test says `masked: true`. Imported, a masked test checks for the mask
+token where a value was masked, until its owner replaces those values or
+saves it again. An import replaces the written pipeline's tests with the
+document's, and a document without the key leaves them alone
+(`PipelineTests.export_tests/2`, `import_tests/5`). A callee's call stub
+is re-pointed where that callee landed in the same import, as Call steps
+are; a stub body that is not valid base64 fails its test, and so the
+whole import of that pipeline's tests.
+
 [[the-exchange]]
 ==== The exchange
 
@@ -2914,9 +3168,42 @@ with the previous run. Tenant deletion runs `Store.drop_tenant/1`
 (`Accounts.TenantDeletion.invalidate_caches/2`), and the database
 cascade removes the tenant's StoreConfig rows.
 
+*A pipeline test run's private store (spec 067).* A test run must not
+depend on what this instance happens to hold, nor change it, so it uses
+the same store under a scoped tenant key, `"<tenant_id>#run-<created
+ms>-<n>"` (`Store.Scope.new/2`). Every table, counter, index, eviction
+and writer above keys on the tenant string, so the scope's rows are its
+own:
+
+* the tenant's rows are never read, counted or evicted by the run;
+* live traffic never evicts the run's rows;
+* `list_stores/1` and `tenant_stats/1` of the tenant never show the
+  scope.
+
+What a store may hold stays the tenant's. `Limits.resolve/3`,
+`Limits.secret?/2` and `Store.settings/1` read the tenant the scope was
+made for (`Scope.config_tenant/1`); tenant ids are UUIDs, so the `#run-`
+marker cannot occur in one. The run's request carries the scope as
+`:pipeline_store_scope`, and `Runner.exchange/1` keeps it as
+`store_scope`. A callee shares its caller's exchange, so it reaches every
+pipeline the run calls. Under a scope, a dry run writes into it instead of
+skipping its writes:
+
+* Store steps and Lua `store.*` get the scoped tenant as
+  `context.store_tenant`;
+* cache containers and the response cache use it as their target's
+  tenant, and fill on a miss.
+
+A seed is written with `put/5`'s `:age_ms`, which back-dates
+`written_at` and counts the lifetime from then. The run ends with
+`Store.drop_tenant/1` on its scope. The sweeper's pass also drops any
+scope made more than 10 minutes ago (`Sweeper.drop_stale_scopes/1`,
+logged as a warning): only a crashed run leaves one behind.
+
 *Store steps and Lua.* The Store step resolves its key and value as
-templates. In a dry run (`context.dry_run?`) it computes what a write
-would return without writing: `Store.preview_update/5` for an update. It
+templates. In a dry run (`context.dry_run?`) without a private store it
+computes what a write would return without writing:
+`Store.preview_update/5` for an update. It
 is not a `side_effect?` plugin, because a played saved output would
 replace a get's real read. Its errors are the store's types
 (`store_key_not_found`, `store_key_exists`, `store_value_too_large`,
@@ -6574,6 +6861,37 @@ it, and the codec threads the original request map along, since without
 it the idempotency check has nothing to match against and every CREATE
 inserts a new test.
 
+`pipeline` among the header's types (spec 067) is split off in
+`AutoMockDispatch.dispatch_mutation/5`: `mock` and `spy` go to
+`AutoMockCreator` as before, `pipeline` to `PipelineTestCreator` in a task
+of its own, after the same client and tenant gates. CREATE applies the
+mock's URL and depth filters (`AutoMockCreator.capture_skip_reason/3`),
+reads the exchange and builds the test with
+`PipelineTestFromExchange.build/4` for the innermost pipeline that
+applied (the head of `owner_choices/1`), and saves it with
+`PipelineTests.save/5`, carrying the test id as `capture_test_id`. The
+exchange and its pipeline executions are written asynchronously, so the
+read and the build retry, up to 10 times 500 ms: a build retries while a
+trial run on the saved pipelines still fails `no_stub_for_call` (an
+execution naming a call is not stored yet), and a refusal is final. A
+test with the same owner, `capture_test_id` and `input_digest` makes
+CREATE a skip. UPDATE refreshes the matching tests with
+`PipelineTests.refresh/4`: stubs, input and expectations in one
+transaction. DELETE destroys the tests with that `capture_test_id`.
+
+A pipeline's own answer (a Respond step) reached no
+upstream, so the doors do not run the mock dispatch for it; they call
+`AutoMockDispatch.dispatch/7` with `only: [:pipeline]` instead, which
+leaves a `mock` or `spy` in the same header alone. On H1 that is
+`H1PoolForwarder.capture_pipeline_answer/4`, after the answer's recording
+on both the request-side and the response-side answer and at the bridge's
+emit site when the summary carries a `:pipeline_stop`; on H2 it is
+`H2HolderCodec.emit_recording`, for a stream stopped by a pipeline with
+status `:respond`. An On error answer to an upstream failure (a stop
+marked `upstream_failure`) is not captured at either door: a stub cannot
+hold the failure. A Request step's calls carry no test header, so they
+create nothing of their own: they become the test's stubs.
+
 `REACTIVE-PROXY-*` headers ride through to the upstream unchanged (the
 streaming path strips only `proxy-authorization`, `proxy-connection` and
 the hop-by-hop fields `Connection` names),
@@ -6618,8 +6936,10 @@ assertion is added to a spy.
   matching condition of the created test.
 
 | `REACTIVE-PROXY-TEST-CREATE`, `-UPDATE`, `-DELETE`
-| `true`, `mock`, `spy` or `mock,spy`. Forward normally and create or
-  update the test from the real response, or delete the test with that id.
+| `true`, `mock`, `spy`, `pipeline`, or a comma list of them. Forward
+  normally and create or update the test from the real response, or
+  delete the test with that id. `pipeline` acts on pipeline tests
+  (`PipelineTestCreator`).
 
 | `REACTIVE-PROXY-TEST-SEQ`
 | Step number for multi-call scenarios, added as a condition so one id can
@@ -6951,3 +7271,42 @@ enforced an adopted id as written, which left tests created with
 `REACTIVE-PROXY-TEST-CREATE` without live samples; conditions stored or
 exported before then may still carry the key, and `Matching`,
 the compiler and the gate all ignore it.
+
+*A pipeline test's stubs* (spec 067) are checked the same way. Each
+stub is read as a mock by `Testing.StubView`, which takes the host
+pattern and the method and path conditions from
+`TestFromExchange.params/4`, the answer from the stub's response columns
+and the ignore rules from the pipeline test. A call stub's request is the
+call as the Request step sent it, which is how the call's exchange is
+recorded. The upstream stub's request is the test's input, the client's
+request: recorded traffic keeps the client's URL in `url` and has a target
+a pipeline moved only in `forwarded_url`, which the matcher does not read,
+so traffic through the same pipelines is found by the client's request.
+The stub holds the upstream's answer before any response step, so before
+the comparison `TestStalenessChecker` gives each sampled exchange the
+headers the upstream sent (`TestFromExchange.pre_pipeline_response_headers/1`).
+
+A finding is a `TestUpdateCandidate` with `pipeline_test_stub_id` set and
+`test_id` nil; the `one_owner` check constraint requires exactly one of
+the two, and the foreign key removes the candidates with their stub.
+`Testing.StalenessOwner` names the owner column and writes the owner's
+`last_staleness_check_at` and `update_available` (both on the stub), so
+the checker's queries, `CandidateSweeper` (a tenant sweep includes the
+stubs flagged `update_available`) and `DismissedChanges.load/3` work for
+both kinds. `TestStalenessChecker.check_pipeline_test/2` checks one
+test's stubs on demand, free like a mock's check, and broadcasts
+`{:pipeline_test_staleness_complete, id, result}` on
+`"pipeline_tests:<tenant_id>"`. The scheduled tenant scan, behind
+`advanced_staleness`, also checks the stubs of enabled tests not checked
+within the interval.
+
+`Testing.Review.update_stub_answer/2` (**Update the saved answer**)
+writes the candidate exchange's answer to the stub through
+`PipelineTestFromExchange.answer/1` (the upstream's status and headers,
+the body in full), settles the candidate as applied, and runs and stores
+the owner's tests, so a test whose result changed shows in the failure
+review. `ignore_stub_change/4` writes the rule to the pipeline test, as
+`ignore_pipeline_field/4` does, and sweeps the stub's candidates.
+`PipelineTests.pending_updates/2`, `update_counts/2` and
+`update_ignorable/4` are the review's queue, the **Update** badge and
+what **Ignore this field** offers.

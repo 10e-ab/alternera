@@ -25,6 +25,7 @@ defmodule ReactiveProxy.Mcp.PipelinesTools do
   alias ReactiveProxy.Pipelines.Callers
   alias ReactiveProxy.Pipelines.Catalogue
   alias ReactiveProxy.Proxy.TrafficQuery
+  alias ReactiveProxy.Testing.PipelineTestApi
 
   actions do
     action :list_pipelines, :map do
@@ -1184,6 +1185,257 @@ defmodule ReactiveProxy.Mcp.PipelinesTools do
         end
       end
     end
+
+    # -- pipeline tests (spec 067 S11): one tool per JSON:API route ----------
+
+    action :list_pipeline_tests, :map do
+      description """
+      List the tenant's pipeline tests: name, labels, enabled, owning pipeline, latest stored outcome and when, and pending staleness updates. No recorded value. The same as GET /tenants/:tenant_id/pipeline-tests.
+      """
+
+      argument :pipeline_id, :uuid, description: "Only this pipeline's tests"
+
+      argument :label, :string,
+        description: "Only tests with this label: \"key:value\" or \"key\""
+
+      run fn input, context -> PipelineTestApi.list(input.arguments, context) end
+    end
+
+    action :get_pipeline_test, :map do
+      description """
+      One pipeline test: its input (the request), stubs (the upstream's and each call's recorded answer), expectations, ignore rules and store seed, masked as the monitor masks them for you. The same as GET /tenants/:tenant_id/pipeline-tests/:id.
+      """
+
+      argument :id, :uuid, allow_nil?: false, description: "The pipeline test"
+      run fn input, context -> PipelineTestApi.get(input.arguments, context) end
+    end
+
+    action :create_pipeline_test, :map do
+      description """
+      Save a recorded exchange as a pipeline test. Its expectations come from a run on the saved pipelines; refused, saying why, for an exchange that did not complete, has no final status, was cut short, or that the saved pipelines no longer apply to. The same as POST /tenants/:tenant_id/pipeline-tests/from-exchange.
+      """
+
+      argument :exchange_id, :uuid, allow_nil?: false, description: "The recorded exchange"
+
+      argument :pipeline_id, :uuid,
+        description: "The owning pipeline; default: the innermost pipeline that applied"
+
+      run fn input, context -> PipelineTestApi.create_from_exchange(input.arguments, context) end
+    end
+
+    action :update_pipeline_test, :map do
+      description """
+      Change a pipeline test's name, labels, enabled flag, input, expectations, ignore rules or store seed. With expected_updated_at, refused as stale when the test changed after you read it. The same as PATCH /tenants/:tenant_id/pipeline-tests/:id.
+      """
+
+      argument :id, :uuid, allow_nil?: false, description: "The pipeline test"
+      argument :name, :string
+      argument :labels, :map
+      argument :enabled, :boolean
+      argument :input, :map, description: "{\"method\", \"url\", \"headers\", \"body\"}"
+      argument :expectations, :map, description: "An assertion tree"
+      argument :ignored_diff_patterns, :map, description: "Ignore rules"
+
+      argument :store_seed, {:array, :map},
+        description: "[{\"store\", \"key\", \"value\", \"age_ms\", \"ttl_ms\"}]"
+
+      argument :expected_updated_at, :utc_datetime_usec, description: "The updated_at you read"
+      run fn input, context -> PipelineTestApi.update(input.arguments, context) end
+    end
+
+    action :delete_pipeline_test, :map do
+      description """
+      Delete a pipeline test with its stubs. The same as DELETE /tenants/:tenant_id/pipeline-tests/:id.
+      """
+
+      argument :id, :uuid, allow_nil?: false, description: "The pipeline test"
+      run fn input, context -> PipelineTestApi.delete(input.arguments, context) end
+    end
+
+    action :pipeline_test_history, :map do
+      description """
+      A pipeline test's last 20 stored results: when, the outcome, and the owner's version it ran against (version N, saved at); who saved that version where version history is licensed. The same as GET /tenants/:tenant_id/pipeline-tests/:id/history.
+      """
+
+      argument :id, :uuid, allow_nil?: false, description: "The pipeline test"
+      run fn input, context -> PipelineTestApi.history(input.arguments, context) end
+    end
+
+    action :run_pipeline_tests, :map do
+      description """
+      Run pipeline tests on the saved pipelines, in the proxy, sending nothing, and store the run (trigger api). scope: {\"test_id\": id}, {\"pipeline_id\": id}, {\"labels\": [[key, value], ...]} or {\"all\": true}. Returns the run id, the counts and each result with its failing expectations, masked. The same as POST /tenants/:tenant_id/pipeline-tests/run.
+      """
+
+      argument :scope, :map, allow_nil?: false, description: "Which tests to run"
+      run fn input, context -> PipelineTestApi.run(input.arguments, context) end
+    end
+
+    action :run_pipeline_tests_on_draft, :map do
+      description """
+      Run a pipeline's enabled tests against a draft of it, given as preview_pipeline takes one (the fields given replace the stored ones). Nothing is stored. Returns each result with its failing expectations, masked. The same as POST /tenants/:tenant_id/pipeline-tests/run-draft.
+      """
+
+      argument :pipeline_id, :uuid, allow_nil?: false, description: "The pipeline whose tests run"
+      argument :name, :string
+      argument :host_pattern, :string
+      argument :conditions, {:array, :map}
+      argument :before, {:array, :map}
+      argument :implementation, {:array, :map}
+      argument :after, {:array, :map}
+      argument :on_error, {:array, :map}
+      argument :parameters, {:array, :map}
+      argument :context, {:array, :map}
+      argument :deadline_ms, :integer
+      argument :body_max_bytes, :integer
+      argument :over_limit, :string
+      run fn input, context -> PipelineTestApi.run_draft(input.arguments, context) end
+    end
+
+    action :accept_pipeline_test_result, :map do
+      description """
+      Accept new result: the test runs on the saved pipelines and that run becomes its expectations. With expected_updated_at, refused as stale when the test changed after you read it. The same as POST /tenants/:tenant_id/pipeline-tests/:id/accept.
+      """
+
+      argument :id, :uuid, allow_nil?: false, description: "The pipeline test"
+      argument :expected_updated_at, :utc_datetime_usec, description: "The updated_at you read"
+      run fn input, context -> PipelineTestApi.accept(input.arguments, context) end
+    end
+
+    action :pipeline_test_ignorable, :map do
+      description """
+      Run a pipeline test on the saved pipelines and list each failing expectation (masked) with the fields ignore_pipeline_test_field takes for it: a header, or JSON body paths. The same as GET /tenants/:tenant_id/pipeline-tests/:id/ignorable.
+      """
+
+      argument :id, :uuid, allow_nil?: false, description: "The pipeline test"
+      run fn input, context -> PipelineTestApi.ignorable(input.arguments, context) end
+    end
+
+    action :ignore_pipeline_test_field, :map do
+      description """
+      Ignore this field: field is {\"header\": name} (this test only) or {\"body_path\": \"$.path\"}; scope \"test\" (default) or \"tenant\" (a body path, left out of every test of the tenant, mocks included; tenant admins only). The owner's tests then run again and are stored. The same as POST /tenants/:tenant_id/pipeline-tests/:id/ignore.
+      """
+
+      argument :id, :uuid, allow_nil?: false, description: "The pipeline test"
+      argument :field, :map, allow_nil?: false, description: "The field"
+      argument :scope, :string, description: "\"test\" or \"tenant\""
+      argument :expected_updated_at, :utc_datetime_usec, description: "The updated_at you read"
+      run fn input, context -> PipelineTestApi.ignore(input.arguments, context) end
+    end
+
+    action :pipeline_test_updates, :map do
+      description """
+      A pipeline test's pending staleness updates: which stub, when found, the status, header and body changes (masked), and what each may ignore. The same as GET /tenants/:tenant_id/pipeline-tests/:id/updates.
+      """
+
+      argument :id, :uuid, allow_nil?: false, description: "The pipeline test"
+      run fn input, context -> PipelineTestApi.updates(input.arguments, context) end
+    end
+
+    action :check_pipeline_test_staleness, :map do
+      description """
+      Check a pipeline test's recorded answers against the traffic recorded since, as for mocks. Needs the test_staleness feature. Returns how many stubs were checked and the pending updates. The same as POST /tenants/:tenant_id/pipeline-tests/:id/check-staleness.
+      """
+
+      argument :id, :uuid, allow_nil?: false, description: "The pipeline test"
+      run fn input, context -> PipelineTestApi.check_staleness(input.arguments, context) end
+    end
+
+    action :update_pipeline_test_answer, :map do
+      description """
+      Update the saved answer: the stub takes the answer of the update's exchange, and the owner's tests run again and are stored. The same as POST /tenants/:tenant_id/pipeline-tests/updates/:candidate_id/update-answer.
+      """
+
+      argument :candidate_id, :uuid, allow_nil?: false, description: "The staleness update"
+      run fn input, context -> PipelineTestApi.update_answer(input.arguments, context) end
+    end
+
+    action :ignore_pipeline_test_update_field, :map do
+      description """
+      Ignore a field of a staleness update in the pipeline test's rules (field and scope as ignore_pipeline_test_field); the update goes when the rule covers all of it. The same as POST /tenants/:tenant_id/pipeline-tests/updates/:candidate_id/ignore.
+      """
+
+      argument :candidate_id, :uuid, allow_nil?: false, description: "The staleness update"
+      argument :field, :map, allow_nil?: false, description: "The field"
+      argument :scope, :string, description: "\"test\" or \"tenant\""
+      run fn input, context -> PipelineTestApi.ignore_update(input.arguments, context) end
+    end
+
+    action :dismiss_pipeline_test_update, :map do
+      description """
+      Dismiss a staleness update: the saved answer stays as it is. The same as POST /tenants/:tenant_id/pipeline-tests/updates/:candidate_id/dismiss.
+      """
+
+      argument :candidate_id, :uuid, allow_nil?: false, description: "The staleness update"
+      run fn input, context -> PipelineTestApi.dismiss_update(input.arguments, context) end
+    end
+
+    action :list_pipeline_test_runs, :map do
+      description """
+      The tenant's stored pipeline test runs of the last hours (default 24), newest first: trigger, who or which schedule, scope, counts. The same as GET /tenants/:tenant_id/pipeline-test-runs.
+      """
+
+      argument :hours, :integer,
+        description: "How far back, 1 to 2160 (90 days)",
+        constraints: [min: 1, max: 24 * 90]
+
+      argument :trigger, :string, description: "manual, schedule or api"
+      argument :schedule_id, :uuid
+
+      argument :limit, :integer,
+        description: "Default 100, at most 1000",
+        constraints: [min: 1, max: 1000]
+
+      run fn input, context -> PipelineTestApi.list_runs(input.arguments, context) end
+    end
+
+    action :get_pipeline_test_run, :map do
+      description """
+      One stored pipeline test run with each result and its failing expectations, masked. The same as GET /tenants/:tenant_id/pipeline-test-runs/:id.
+      """
+
+      argument :id, :uuid, allow_nil?: false, description: "The run"
+      run fn input, context -> PipelineTestApi.get_run(input.arguments, context) end
+    end
+
+    action :list_pipeline_test_schedules, :map do
+      description """
+      The tenant's pipeline test schedules, each with licensed: whether it runs. The same as GET /tenants/:tenant_id/pipeline-test-schedules.
+      """
+
+      run fn input, context -> PipelineTestApi.list_schedules(input.arguments, context) end
+    end
+
+    action :set_pipeline_test_schedule, :map do
+      description """
+      Schedule the tests of a pipeline (pipeline_id) or of a Pipelines tree node (labels, [[key, value], ...]) with a cron expression. Free to set; it runs only where scheduled_pipeline_tests is licensed, which licensed says. The same as POST /tenants/:tenant_id/pipeline-test-schedules.
+      """
+
+      argument :pipeline_id, :uuid
+      argument :labels, {:array, {:array, :string}}
+      argument :cron_schedule, :string, allow_nil?: false, description: "A cron expression"
+      argument :enabled, :boolean
+      run fn input, context -> PipelineTestApi.set_schedule(input.arguments, context) end
+    end
+
+    action :update_pipeline_test_schedule, :map do
+      description """
+      Change a pipeline test schedule's cron expression or enabled flag. The same as PATCH /tenants/:tenant_id/pipeline-test-schedules/:id.
+      """
+
+      argument :id, :uuid, allow_nil?: false, description: "The schedule"
+      argument :cron_schedule, :string
+      argument :enabled, :boolean
+      run fn input, context -> PipelineTestApi.update_schedule(input.arguments, context) end
+    end
+
+    action :delete_pipeline_test_schedule, :map do
+      description """
+      Remove a pipeline test schedule. The same as DELETE /tenants/:tenant_id/pipeline-test-schedules/:id.
+      """
+
+      argument :id, :uuid, allow_nil?: false, description: "The schedule"
+      run fn input, context -> PipelineTestApi.delete_schedule(input.arguments, context) end
+    end
   end
 
   policies do
@@ -1221,6 +1473,42 @@ defmodule ReactiveProxy.Mcp.PipelinesTools do
              :use_recorded_pipeline_call
            ]) do
       authorize_if {ReactiveProxy.Checks.ApiKeyRole, roles: [:tenant_admin]}
+    end
+
+    # Pipeline tests (spec 067 S11): reading takes any role; writing, running
+    # and the review's verdicts a test writer's, which `PipelineTestApi`
+    # asks of the test policies again.
+    policy action([
+             :list_pipeline_tests,
+             :get_pipeline_test,
+             :pipeline_test_history,
+             :pipeline_test_ignorable,
+             :pipeline_test_updates,
+             :list_pipeline_test_runs,
+             :get_pipeline_test_run,
+             :list_pipeline_test_schedules
+           ]) do
+      authorize_if {ReactiveProxy.Checks.ApiKeyRole,
+                    roles: [:tenant_admin, :test_admin, :log_viewer]}
+    end
+
+    policy action([
+             :create_pipeline_test,
+             :update_pipeline_test,
+             :delete_pipeline_test,
+             :run_pipeline_tests,
+             :run_pipeline_tests_on_draft,
+             :accept_pipeline_test_result,
+             :ignore_pipeline_test_field,
+             :check_pipeline_test_staleness,
+             :update_pipeline_test_answer,
+             :ignore_pipeline_test_update_field,
+             :dismiss_pipeline_test_update,
+             :set_pipeline_test_schedule,
+             :update_pipeline_test_schedule,
+             :delete_pipeline_test_schedule
+           ]) do
+      authorize_if {ReactiveProxy.Checks.ApiKeyRole, roles: [:tenant_admin, :test_admin]}
     end
   end
 
