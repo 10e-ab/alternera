@@ -20,11 +20,11 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor.Save do
 
   ## What a save writes
 
-  Save writes `before`, `implementation`, `after`, `on_error`, `parameters` and `deadline_ms`,
-  building the update from the pipeline as the page handed it in
-  (`given_pipeline`), not from `@pipeline`: label and condition edits are
-  made on `@pipeline` in place, and a changeset whose data already holds
-  the new values sees no change to write.
+  Save writes `before`, `implementation`, `after`, `on_error`,
+  `parameters` and `deadline_ms`, building the update from the pipeline
+  as the page handed it in (`given_pipeline`), not from `@pipeline`: label
+  and condition edits are made on `@pipeline` in place, and a changeset
+  whose data already holds the new values sees no change to write.
   """
 
   import Phoenix.Component, only: [assign: 3]
