@@ -325,7 +325,8 @@ the stored pipeline) or *Overwrite* (commit with the base check skipped).
 
 *The editor as a client.* `PipelinesLive.Editor` keeps its own state for
 the page and edits it as before; every event goes through one
-`handle_event/3` that runs the handler and then `sync_session/1`.
+`handle_event/3` that runs the handler and then
+`Editor.SessionBridge.sync_session/1`.
 `EditorSync.assign_ids/3` gives everything new in the editor the id the
 session will know it by (a typed step id when it is a free slug, else
 `Step.default_id/2`; a branch, catch or condition its editor key), so the
@@ -1097,8 +1098,9 @@ moving it out of sight, closing or minimising leaves it
 A preview runs the unsaved drafts of the pipelines it calls, and of the
 pipelines it runs on the way out, that are drawn beside it. A drawn
 pipeline editor with a `host_tag` sends `{:pipeline_editor_draft, draft,
-outer_ids}` whenever either changes (`tell_draft/1`, after each
-`refresh_preview/1` and from `put_dirty/2`, compared with `draft_told`):
+outer_ids}` whenever either changes (`Editor.SessionBridge.tell_draft/1`,
+after each `Editor.PreviewRuntime.refresh_preview/1` and from
+`SessionBridge`'s `put_dirty/2`, compared with `draft_told`):
 `%{name, pipeline}` with `Editor.Save.preview_pipeline/2`, nil while
 nothing is unsaved or for a pipeline not stored yet, and the ids of
 `PreviewInputs`' `outer`.
@@ -1488,7 +1490,8 @@ computes (`Pipelines.JsonPaths`, key names and array positions, never
 values), every array position folded into one `[n]` child. It is the
 exchange's body as recorded, not the step input after the earlier
 steps, except that the response's paths come from the body of a call
-from the preview when the pipeline keeps one (`assign_json_paths/1`,
+from the preview when the pipeline keeps one
+(`Editor.PreviewRuntime.assign_json_paths/1`,
 run when the exchange loads and whenever `step_outputs` is read again).
 On a `stream {` line and in `json.encode(v, {` it offers the option keys
 not yet written after `{` or `,`, and their values: the `omit_nulls`
@@ -1610,7 +1613,8 @@ carries the controls: under its header, shown while it is folded, the
 same badge, **Run** (**Run again** once an output exists), **Use the
 recorded call** as a text link, the same output line with **Forget**,
 and the stale reason; the card's outputs come from the last preview run
-(`card_outputs/2`), so its badge agrees with the row's.
+(`Editor.PreviewRuntime.card_outputs/2`), so its badge agrees with the
+row's.
 
 The upstream call is a node of its own, not a step of the tree: the
 editor renders it in the Implementation section while that holds a
@@ -1637,14 +1641,16 @@ not stored yet, Call upstream now goes to `ApiActions.call_upstream/2`
 under `start_async(:call_upstream, …)` instead: refused unless the actor
 may create pipelines in the tenant, it plays and answers the kept copy
 without saving it. The editor holds it in `unsaved_outputs`, which
-`read_step_outputs/3` answers for a pipeline without an id, so every
+`Editor.PreviewRuntime.read_step_outputs/3` answers for a pipeline
+without an id, so every
 later preview runs on it; Use the recording again drops it there, and a
 successful create saves it onto the new pipeline with
 `ApiActions.keep_upstream_output/3` (`keep_body/3`, then
 `:save_step_output`), logging a failure without undoing the create. A
 step's Run still needs a stored pipeline.
 
-The editor re-runs the preview after every change (`refresh_preview/1`).
+The editor re-runs the preview after every change
+(`Editor.PreviewRuntime.refresh_preview/1`).
 Against a body over 256 KB (`@background_preview_bytes`: the exchange's
 `request_body_size` or `response_body_size`, or the size of a call kept
 from the preview) it runs it in the background, `start_async(:preview,
@@ -1683,7 +1689,8 @@ drawn at the top of the Response body section
 (`preview_sampling`), which shows only while `preview_large` holds (the
 recorded response's `response_body_size`, or a kept call's size, over
 64 KB, a recording with `response_is_truncated` counting as 0 since the
-preview runs no body step on it; `large_response?/1`, set on every
+preview runs no body step on it; `PreviewRuntime`'s `large_response?/1`,
+set on every
 refresh), and passed to every
 run. `Preview` samples only the response, and only a body it
 holds: the hold cap is judged on the whole body first, and the request
@@ -1695,16 +1702,19 @@ what was kept (`BodySample.describe/1`) with "Run on the full body"
 (`preview_full_body`, `refresh_preview(socket, true)`: one run with
 `sample: nil`, `preview_full` showing `#pipeline-preview-full-body`), and
 the collapsed body section's status adds "on a sample". The next change
-runs `refresh_preview/1` again, which clears `preview_full`; a full run
+runs `PreviewRuntime.refresh_preview/1` again, which clears
+`preview_full`; a full run
 asked for while a background one runs replaces the run that follows
 (`preview_stale_full`). Both events are in `@read_only_events`: they
 write nothing. A response body no step runs on is shown as its sample
 (`Preview`'s `passed.response.sampled`), and the panes show a sampled
 body whole up to 64 KB (`BeforeAfterComponents.display_max/1`) with
 "(sample)" in their caption, rather than cut at 16 KB. The step editors
-take the sample too: `step_input_starter/3` passes `sample:` to
+take the sample too: `PreviewRuntime.step_input_starter/3` passes
+`sample:` to
 `Preview.step_input/4`, which samples the response input when no
-earlier body step ran, and `assign_json_paths/1` lists the response's
+earlier body step ran, and `PreviewRuntime.assign_json_paths/1` lists
+the response's
 paths from the sample (`sampled_for_steps/2`), kept under the key they
 were computed for (`response_paths_cache`: the exchange, the kept call's
 `ran_at` and the sampling in force) so a kept body's file is read and
@@ -1738,7 +1748,8 @@ Configuration step's Large bodies only while
 the tenant's settings for the large-payload domains in every case.
 The Pipeline column's upstream node repeats the response side's warning
 while it shows the recorded response: the editor passes `recorded.cut`
-(`recorded_cut/2`: the bytes the exchange's `response_text_body` holds
+(`PreviewRuntime.recorded_cut/2`: the bytes the exchange's
+`response_text_body` holds
 and `recorded_response_size/1`) to `PreviewPanel.upstream_node/1`, which
 renders `pipeline-upstream-cut`, a warning callout, with the editor's
 the `cut_action` slot (for an editor, where the call is possible, a

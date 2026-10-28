@@ -6054,7 +6054,8 @@ offered twice: when it is the linked exchange the linked option stands
 for it. "Link it" under the Linked Exchange box (`link_opened_exchange`)
 links it through the same path as Update, an ordinary draft change. A
 saved pipeline with no link still lists the linked option, disabled
-("Linked exchange · none"), and `chosen_option/2` never picks it. The
+("Linked exchange · none"), and `Editor.PreviewRuntime`'s
+`chosen_option/2` never picks it. The
 last match is `PipelinesLive.LastMatch.fetch/3`: the newest
 `pipeline_executions` row of the pipeline whose UUIDv7 `id` is at most an
 hour old, read as the viewer in the tenant. The editor reads it once,

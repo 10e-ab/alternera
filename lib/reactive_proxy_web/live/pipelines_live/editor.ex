@@ -25,163 +25,40 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
     * the Linked Exchange box: `Editor.Layout`;
     * steps that reach outside the proxy, Run and the upstream call:
       `Editor.Events`;
-    * what Save writes: `Editor.Save`.
+    * what Save writes: `Editor.Save`;
+    * the preview's exchange and its runs, the steps' saved outputs:
+      `Editor.PreviewRuntime`;
+    * editing together, the editor as a client of the editing session:
+      `Editor.SessionBridge`.
 
-  ## The preview's exchange
-
-  The preview (`PreviewPanel`) runs against the exchange the editor was
-  opened from, the linked exchange or the pipeline's last match
-  (`PipelinesLive.LastMatch`), whichever the selector names
-  (`preview_choice`: "opened", "source" or "last"); without a choice, the
-  opened exchange when there is one, else the linked exchange, else the
-  last match.
-
-  The opened exchange (`opened_from_exchange_id`, the page's `exchange=`
-  param, which every Edit Pipeline link on an execution or an exchange
-  carries through `PipelineExecutionComponents.pipeline_edit_path/4`) is
-  checked once the editor connects, as Update checks a pasted id: an
-  exchange the user can read in the tenant. It is preview-only: choosing it
-  changes neither the link nor the draft. One the user cannot read is not
-  offered; the Preview column says so in a line
-  (`pipeline-preview-opened-unavailable`). One that is the linked exchange
-  is not offered twice. While it differs from the linked exchange, the
-  Linked Exchange box offers it under the box ("Opened from exchange …
-  Link it", `link_opened_exchange`), which links it as Update does. The last match
-  is read once, when the editor connects, and kept until Refresh with
-  "Last match" selected. The preview runs when the editor opens and after
-  every change; the exchange is read on the first run and kept, and
-  Refresh reads it again. Once the saved linked exchange is no longer
-  stored, the preview runs against the pipeline's copy of it
-  (`linked_exchange_snapshot`). The exchange also gives the step editors
-  their `json_paths` and `name_hints`, and Script steps their starter. A
-  choice in the selector is sent to the page as
-  `{:pipeline_editor_preview, choice}`.
-
-  In the Workbench the editor tells its tab its draft
-  (`{:pipeline_editor_draft, draft}`: `%{name, pipeline}` with
-  `Save.preview_pipeline/2`, nil while the draft has no unsaved changes or the
-  pipeline is not stored yet) and the ids of the pipelines its preview runs
-  on the way out, once per change, and takes `called_drafts` (pipeline id
-  => draft) from it: the drafts of the pipeline editors open beside it
-  that its pipeline calls, at any depth, or that it runs inside
-  (`Workbench.PipelineEditorItem.sync_called_drafts/2`). The preview runs
-  those in place of the saved pipelines (`Preview`'s `:called_drafts`)
-  and names them in a note (`pipeline-preview-called-drafts`,
-  `pipeline-preview-wrapper-drafts`). On the
-  Pipelines page it is given none, and calls run the saved pipelines.
-
-  Under the header, a saved pipeline shows its linked exchange and its
-  last match in the last hour (`PipelinesLive.ActivityLinks`). The header
-  shows the editor's own `last_match` (`editor_last_match`), the one the
-  selector and Link to last match use, so the three agree. The refresh
-  button after it (`pipeline-last-match-refresh`, `refresh_last_match`)
-  reads the last match again; a preview on the last match runs again
-  against it, any other stays where it is.
-
-  A saved pipeline with no link still lists the linked exchange in the
-  selector, disabled ("Linked exchange · none"); it is never chosen, and
-  `preview=source` without a link falls back to the first offered option.
-
-  ## Editing together
-
-  The editor is a client of the pipeline's editing session
-  (`ReactiveProxy.Editing.Session`). The header (`#editing-presence`,
-  `PipelinesLive.EditingPresence`) shows everyone in it. The
-  `EditingFocus` hook on the form reports where this client is
-  (`editing_focus` with a node and a field or none, `editing_blur`): a
-  click or focus anywhere in a node's card puts it in that node, and a
-  field marked `data-editing-node` and `data-editing-field` puts it in
-  that field. A node card shows the others in it, a solid chip each in
-  their colour, with a left border and ring in the first one's colour
-  (`<dom>-editing-clients`); a field shows the others in it and who is
-  typing in it (`editing-in-<node>-<field>`). Nothing is held: every field
-  stays enabled for everyone and the last change wins. A step's plugin
-  settings are one field, a fieldset around the plugin's editor
-  (`<dom>-step-settings`). An operation the session refuses (a node
-  removed meanwhile) does not stop the others of the same change; the
-  refused field shows the session's value again with the reason on its
-  node. The session's save
-  check shows on the cards as it changes. Under the editor
-  (`PipelinesLive.EditingPanels`), *Changes in this draft*
-  (`#editing-draft-changes`) lists what the draft changes against the
-  stored pipeline (the session's `{:changes, items}`), with the values and
-  who changed each, and the Activity panel (`#editing-activity`) the
-  session's log, back-to-back repeats as one line, the newest eight until
-  *Show all*.
-
-  A folded section or container card shows on its header who else is
-  inside it (`<dom>-editing-inside`, `PipelinesLive.EditingInside`), and
-  a folded section or card another client's operation lands in says so
-  for a few seconds (`<dom>-editing-note`, cleared by `send_update_after`).
-  A branch or catch does the same on its header line, its chips open or
-  folded. A card's subsections show who is in one of their fields on
-  their heading line, open or closed (`<disclosure id>-editing`): Id &
-  description (`step_id`, `description`), Advanced (`on_error`,
-  `timeout_ms`), a plugin's Configuration (`settings`), a branch's Id &
-  description. Header chips are the first client and "+N" for the rest,
-  names cut short, and give way to the title when the header is narrow.
-
-  Presence never moves the page: field chips are drawn over it, a card's
-  accent is a box shadow, header chips sit in one row of a fixed height,
-  the draft note's line is kept from the start, and a step another client
-  renames keeps its key (and so its card, step editor and folding).
-
-  The same hook draws the others' mouse pointers and text carets
-  (`#editing-cursors`, an overlay over the form): it pushes
-  `editing_cursor` `{kind, position}` (`"pointer"` with `node`, `field`,
-  `rx`, `ry`: fractions of the box of the field, or else the node, under
-  the mouse; `"caret"` with `node`, `field`, `offset` and `input`, the
-  index of the text input among the field's; nil for none), which goes
-  to the session as it is (`Session.cursor/4`), and gets the others' as
-  the push event `"editing:cursor"`, with `"editing:clients"` (the ids
-  still in the session) on every presence change. Nothing of it is kept
-  in the assigns.
-
-  Without the `:collaborative_editing` gate the session takes one editing
-  user: a second one watches (`#editing-watching`, read-only), and gets
-  *Start editing* once nobody else edits. The page's `read_only` (a member
-  who may not write pipelines) is kept as `read_only_access`; `read_only`
-  is that or watching.
+  The editor itself keeps the LiveComponent's callbacks (`update/2`,
+  `handle_event/3`, which hands the events to `Editor.Events`,
+  `handle_async/3`) and `render/1`, whose parts are function components
+  (`Editor.Heading`, `Editor.DetailsColumn`, `Editor.PreviewColumn`).
   """
   use ReactiveProxyWeb, :live_component
-  require Ash.Query
   require Logger
 
   alias ReactiveProxy.Accounts.ProxyUser
-  alias ReactiveProxy.Editing.Diff
-  alias ReactiveProxy.Editing.Document
-  alias ReactiveProxy.Editing.Session
-  alias ReactiveProxy.Editing.Sessions
-  alias ReactiveProxy.Partition.UUIDv7
   alias ReactiveProxy.Pipelines
-  alias ReactiveProxy.Pipelines.ApiActions
-  alias ReactiveProxy.Pipelines.BodySample
   alias ReactiveProxy.Pipelines.CallInputs
   alias ReactiveProxy.Pipelines.ContextRefs
   alias ReactiveProxy.Pipelines.Flow
-  alias ReactiveProxy.Pipelines.JsonPaths
   alias ReactiveProxy.Pipelines.Nesting
   alias ReactiveProxy.Pipelines.Node
   alias ReactiveProxy.Pipelines.PathLabel
   alias ReactiveProxy.Pipelines.PathParams
   alias ReactiveProxy.Pipelines.PreviewInputs
   alias ReactiveProxy.Pipelines.PreviewUpstream
-  alias ReactiveProxy.Pipelines.SavedStepOutputs
   alias ReactiveProxy.Pipelines.SiteUpstream
   alias ReactiveProxy.Pipelines.TenantVars
   alias ReactiveProxy.Pipelines.VarRefs
-  alias ReactiveProxy.Plugins.Script.Starter
-  alias ReactiveProxy.Proxy.HttpExchange
   alias ReactiveProxy.Settings
-  alias ReactiveProxy.Testing.ExchangeSnapshot
   alias ReactiveProxyWeb.Components.ConditionEditor
   alias ReactiveProxyWeb.Components.ProxyUserCondition
   alias ReactiveProxyWeb.EditingFeedback
-  alias ReactiveProxyWeb.EditingPostedFields
   alias ReactiveProxyWeb.NotificationHelpers
-  alias ReactiveProxyWeb.PipelinesLive.EditingInside
   alias ReactiveProxyWeb.PipelinesLive.EditingPanels
-  alias ReactiveProxyWeb.PipelinesLive.EditingPresence
   alias ReactiveProxyWeb.PipelinesLive.Editor.DetailsColumn
   alias ReactiveProxyWeb.PipelinesLive.Editor.Draft
   alias ReactiveProxyWeb.PipelinesLive.Editor.Events
@@ -189,14 +66,12 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   alias ReactiveProxyWeb.PipelinesLive.Editor.Layout
   alias ReactiveProxyWeb.PipelinesLive.Editor.PreviewColumn
   alias ReactiveProxyWeb.PipelinesLive.Editor.PreviewFields
+  alias ReactiveProxyWeb.PipelinesLive.Editor.PreviewRuntime
   alias ReactiveProxyWeb.PipelinesLive.Editor.Save
   alias ReactiveProxyWeb.PipelinesLive.Editor.Sections
-  alias ReactiveProxyWeb.PipelinesLive.EditorSync
+  alias ReactiveProxyWeb.PipelinesLive.Editor.SessionBridge
   alias ReactiveProxyWeb.PipelinesLive.EditorTree
-  alias ReactiveProxyWeb.PipelinesLive.LastMatch
-  alias ReactiveProxyWeb.PipelinesLive.NameHints
   alias ReactiveProxyWeb.PipelinesLive.PreviewPanel
-  alias ReactiveProxyWeb.PipelinesLive.PreviewSetup
   alias ReactiveProxyWeb.PipelinesLive.TestSchedule
   alias ReactiveProxyWeb.PipelinesLive.TestsPanel
   alias ReactiveProxyWeb.PipelineWriteAccess
@@ -233,8 +108,6 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
                         editing_discard_ask editing_discard_cancel editing_discard
                         editing_discard_close)
 
-  @no_json_paths %{request: [], response: []}
-
   # No value typed over a recorded input (`Pipelines.PreviewInputs`).
   @no_input_edits %{start: %{}, inner: %{}}
 
@@ -243,23 +116,13 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
 
   @doc """
   Logs `message` at `level` from this module (`Logger.log/2`). The
-  editor's events (`Editor.Events`) and its save (`Editor.Save`) log
-  through here, so a level set for the editor, as its tests set one,
-  covers them as it did when they were the editor's own clauses.
+  editor's events (`Editor.Events`), its save (`Editor.Save`), its
+  session client (`Editor.SessionBridge`) and its preview
+  (`Editor.PreviewRuntime`) log through here, so a level set for the
+  editor, as its tests set one, covers them as it did when they were the
+  editor's own clauses.
   """
   def log(level, message), do: Logger.log(level, message)
-
-  # The Activity panel keeps as many entries as the session's snapshot
-  # carries.
-  @activity_kept 50
-
-  # How long a folded section's or card's header shows what another
-  # client just did inside it.
-  @note_ms 5_000
-
-  # Above this body size the preview runs in the background
-  # (`background_preview?/2`).
-  @background_preview_bytes 262_144
 
   @doc """
   Called by a step editor (a plugin's LiveComponent) with the step's new
@@ -324,10 +187,10 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   # the session sends to the host's process.
   @impl true
   def update(%{editing_message: message}, socket),
-    do: {:ok, on_session_message(socket, message)}
+    do: {:ok, SessionBridge.on_session_message(socket, message)}
 
-  # A folded header's note has been shown long enough (`@note_ms`); a
-  # newer note in its place stays.
+  # A folded header's note has been shown long enough (`SessionBridge`'s
+  # `@note_ms`); a newer note in its place stays.
   def update(%{editing_note_expired: {region, id}}, socket) do
     notes =
       case socket.assigns.editing_notes do
@@ -367,7 +230,11 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
             Map.put(step, :settings, Draft.strip_direction(step.plugin, settings))
           end)
 
-        {:ok, socket |> put_sections(sections) |> sync_session() |> draft_changed()}
+        {:ok,
+         socket
+         |> put_sections(sections)
+         |> SessionBridge.sync_session()
+         |> PreviewRuntime.draft_changed()}
 
       true ->
         Logger.warning("PipelinesLive.Editor ignored a change to step #{key}: no such step")
@@ -389,7 +256,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
         {:ok, socket}
 
       {:ok, %{kind: :step, plugin: "script", settings: settings}, _list, _index} ->
-        case step_input_starter(socket, sections, key, mode) do
+        case PreviewRuntime.step_input_starter(socket, sections, key, mode) do
           {:ok, starter} ->
             send_update(step_editor, %{generate_note: nil})
 
@@ -400,7 +267,11 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
                 |> Map.put(:generated, starter.source)
               end)
 
-            {:ok, socket |> put_sections(sections) |> sync_session() |> draft_changed()}
+            {:ok,
+             socket
+             |> put_sections(sections)
+             |> SessionBridge.sync_session()
+             |> PreviewRuntime.draft_changed()}
 
           {:none, why} ->
             Logger.info("PipelinesLive.Editor: no Script starter for step #{key}: #{why}")
@@ -426,10 +297,10 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
      |> assign(Map.delete(assigns, :pipeline))
      |> assign(:read_only_access, Map.get(assigns, :read_only, socket.assigns.read_only_access))
      |> assign_dom_prefix()
-     |> put_read_only()
-     |> assign_opened_exchange()
-     |> assign_preview_target()
-     |> refresh_preview()
+     |> SessionBridge.put_read_only()
+     |> PreviewRuntime.assign_opened_exchange()
+     |> PreviewRuntime.assign_preview_target()
+     |> PreviewRuntime.refresh_preview()
      |> maybe_reveal_step()}
   end
 
@@ -502,7 +373,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
       |> assign_new(:preview_parameter_edits, fn -> %{} end)
       |> assign_new(:preview_as_call, fn -> nil end)
       # The drafts of the pipelines it calls open beside it in the
-      # Workbench (`tell_draft/1`); none on the Pipelines page.
+      # Workbench (`SessionBridge.tell_draft/1`); none on the Pipelines page.
       |> assign_new(:called_drafts, fn -> %{} end)
       # The preview's Context group (spec 063): nil until the user edits
       # it (the rows are then worked out from the wrappers), else the rows.
@@ -511,19 +382,19 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
       # Sampling a large response body while editing, for this editor
       # session only (`Pipelines.BodySample`); `preview_full` while the
       # result shown is a run on the full body.
-      |> assign_new(:preview_sampling, fn -> default_sampling() end)
+      |> assign_new(:preview_sampling, fn -> PreviewRuntime.default_sampling() end)
       |> assign_new(:preview_full, fn -> false end)
       |> assign_new(:preview_large, fn -> false end)
       |> assign_new(:run_error, fn -> nil end)
       # An upstream call made before the pipeline is stored, held here
       # until Create saves it (`ApiActions.call_upstream/2`).
       |> assign_new(:unsaved_outputs, fn -> %{} end)
-      |> assign(:step_outputs, read_step_outputs(pipeline, assigns, socket))
+      |> assign(:step_outputs, PreviewRuntime.read_step_outputs(pipeline, assigns, socket))
       |> assign_call_targets()
       |> assign_new(:nesting_pipelines, fn -> [] end)
-      |> assign_last_match()
-      |> assign_opened_exchange()
-      |> assign_preview_target()
+      |> PreviewRuntime.assign_last_match()
+      |> PreviewRuntime.assign_opened_exchange()
+      |> PreviewRuntime.assign_preview_target()
       |> assign(:new_label_key, "")
       |> assign(:new_label_value, "")
       # Read on every update: the note under the conditions follows the
@@ -549,9 +420,9 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
       |> assign_new(:editing_can_start, fn -> false end)
       |> assign_new(:session_errors, fn -> %{} end)
       |> assign_new(:session_form_errors, fn -> [] end)
-      |> join_session()
-      |> put_read_only()
-      |> refresh_preview()
+      |> SessionBridge.join_session()
+      |> SessionBridge.put_read_only()
+      |> PreviewRuntime.refresh_preview()
       |> maybe_reveal_step()
 
     {:ok, socket}
@@ -663,113 +534,9 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   # while the editor is open: its working copy is written to a draft row on
   # every change, survives a reload, and is what Save stores. The editor
   # keeps its own state for the page and changes it as before; after each
-  # change `sync_session/1` sends the difference (`EditorSync`,
+  # change `SessionBridge.sync_session/1` sends the difference (`EditorSync`,
   # `Editing.Diff`). A page that is not connected yet, or a session that
   # could not be reached, edits without one and saves as before.
-
-  defp join_session(socket) do
-    cond do
-      socket.assigns[:editing] -> socket
-      not connected?(socket) -> socket
-      is_nil(socket.assigns[:tenant_id]) -> socket
-      true -> do_join_session(socket)
-    end
-  end
-
-  defp do_join_session(socket) do
-    %{tenant_id: tenant_id, current_user: user, given_pipeline: given} = socket.assigns
-
-    # A new pipeline's draft is a session of its own under a random id; a
-    # host that shows the editor again later (the Workbench's tab, after a
-    # switch) names the one it started with (`new_document_id`).
-    key =
-      cond do
-        given.id -> Sessions.key(tenant_id, :pipeline, given.id)
-        doc_id = socket.assigns[:new_document_id] -> Sessions.key(tenant_id, :pipeline, doc_id)
-        true -> Sessions.new_key(tenant_id, :pipeline)
-      end
-
-    mode = if socket.assigns.read_only_access, do: :watch, else: :edit
-
-    with {:ok, pid} <- Sessions.open(key, seed: seed(given)),
-         {:ok, client_id, snapshot, watching} <- join_as(pid, user, mode) do
-      socket
-      |> assign(:editing, %{
-        pid: pid,
-        client_id: client_id,
-        key: key,
-        doc: snapshot.document,
-        rev: snapshot.rev
-      })
-      |> assign(:editing_watching, watching)
-      |> put_read_only()
-      |> assign_snapshot_state(snapshot)
-      |> show_document(snapshot.document)
-      |> tell_new_draft(key)
-      |> tell_session()
-    else
-      error ->
-        Logger.error(
-          "PipelinesLive.Editor: no editing session for #{inspect(key)}, editing without one: " <>
-            inspect(error)
-        )
-
-        assign(socket, :editing, nil)
-    end
-  catch
-    :exit, reason ->
-      Logger.error("PipelinesLive.Editor: the editing session did not answer: #{inspect(reason)}")
-      assign(socket, :editing, nil)
-  end
-
-  # Joins in `mode`. Without the `:collaborative_editing` gate a session
-  # takes one editing user: refused, the editor watches instead and names
-  # who edits (`watching`, nil when editing).
-  defp join_as(pid, user, mode) do
-    case Session.join(pid, user, mode: mode) do
-      {:ok, client_id, snapshot} ->
-        {:ok, client_id, snapshot, nil}
-
-      {:error, {:editor_cap, names}} ->
-        Logger.warning(
-          "PipelinesLive.Editor: #{Enum.join(names, ", ")} edits this pipeline and the licence allows one editor, watching"
-        )
-
-        case Session.join(pid, user, mode: :watch) do
-          {:ok, client_id, snapshot} -> {:ok, client_id, snapshot, names}
-          other -> other
-        end
-
-      other ->
-        other
-    end
-  end
-
-  @doc """
-  The editor is read-only for a member who may not write pipelines (the
-  page's `read_only`, kept as `read_only_access`) and while it watches
-  someone else edit. The page, whose Update buttons sit outside the
-  component, hears when watching starts or ends.
-  """
-  def put_read_only(socket) do
-    watching? = not is_nil(socket.assigns[:editing_watching])
-
-    if socket.assigns[:editing_watching_told] != watching?,
-      do: notify_host(socket, {:pipeline_editor_watching, watching?})
-
-    socket
-    |> assign(:read_only, socket.assigns.read_only_access or watching?)
-    |> assign(:editing_watching_told, watching?)
-  end
-
-  # A new pipeline has no id until it is saved; its draft's "new:<uuid>" is
-  # what the page tells the assistant, so the agent can join the same draft.
-  defp tell_new_draft(socket, {_tenant_id, :pipeline, "new:" <> _ = document_id}) do
-    notify_host(socket, {:pipeline_editor_new_draft, document_id})
-    socket
-  end
-
-  defp tell_new_draft(socket, _key), do: socket
 
   @doc """
   Sends `message` (`Live.Shared.PipelineEditorHost.message/2`) to the
@@ -783,681 +550,6 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
     case socket.assigns[:host_tag] do
       nil -> send(self(), message)
       tag -> send(self(), {:workbench_item, tag, message})
-    end
-  end
-
-  @doc """
-  The session this editor is in, for the page: a live component has no
-  unmount, so the page leaves it once it shows another editor or none
-  (`Live.Shared.ModalEditorNav.release_session/2`).
-  """
-  def tell_session(%{assigns: %{editing: %{pid: pid, client_id: client_id}}} = socket) do
-    notify_host(socket, {:pipeline_editor_session, socket.assigns.id, pid, client_id})
-    socket
-  end
-
-  def tell_session(socket), do: socket
-
-  # Whether the draft has unsaved changes. The page, whose Close sits
-  # outside the component and asks first while it has, hears when it
-  # changes.
-  defp put_dirty(socket, dirty?) do
-    if socket.assigns[:editing_dirty_told] != dirty?,
-      do: notify_host(socket, {:pipeline_editor_dirty, dirty?})
-
-    socket
-    |> assign(:editing_dirty, dirty?)
-    |> assign(:editing_dirty_told, dirty?)
-    |> tell_draft()
-  end
-
-  # The Workbench's tab hears the draft when it changes (`draft_told`), so
-  # the editors open beside this one whose pipelines call it, or run inside
-  # it, preview on it (`Workbench.PipelineEditorItem`): the pipeline as the
-  # preview runs it and its name, nil while nothing is unsaved or it is not
-  # stored yet (nothing can name it). With it go the ids of the pipelines
-  # this one's preview runs on the way out (`PreviewInputs`' `outer`), so
-  # the tab knows whose drafts this preview takes. The Pipelines page hosts
-  # one editor and hears none.
-  defp tell_draft(%{assigns: %{host_tag: tag}} = socket) when not is_nil(tag) do
-    draft =
-      if socket.assigns[:editing_dirty] == true and is_binary(socket.assigns.pipeline.id) and
-           Map.has_key?(socket.assigns, :sections) do
-        pipeline = Save.preview_pipeline(socket)
-        %{name: pipeline.name, pipeline: pipeline}
-      end
-
-    told = {draft, outer_ids(socket.assigns)}
-
-    case socket.assigns do
-      %{draft_told: ^told} ->
-        socket
-
-      _changed ->
-        notify_host(socket, {:pipeline_editor_draft, draft, elem(told, 1)})
-        assign(socket, :draft_told, told)
-    end
-  end
-
-  defp tell_draft(socket), do: socket
-
-  defp outer_ids(assigns) do
-    case assigns[:preview_inputs] do
-      %{outer: [_ | _] = outer} -> Enum.map(outer, &to_string(Map.get(&1, :id)))
-      _none -> []
-    end
-  end
-
-  # What a pipeline not saved yet starts with: the fields the page gave the
-  # editor (a seed from an exchange), the session's defaults for the rest.
-  defp seed(%{id: nil} = given) do
-    given
-    |> Map.take(
-      Enum.map(Document.meta_fields(), &String.to_existing_atom/1) ++
-        [:conditions, :labels, :parameters, :context, :source_exchange_id | Flow.keys()]
-    )
-    |> Map.reject(fn {_field, value} -> is_nil(value) end)
-  end
-
-  defp seed(_given), do: %{}
-
-  @doc "An editing session's snapshot on the socket: whether the draft diverged, whether it is dirty, its clients and activity, any open confirmation cleared."
-  def assign_snapshot_state(socket, snapshot) do
-    socket
-    |> assign(:editing_diverged, snapshot.diverged)
-    |> assign(:editing_confirm, nil)
-    |> assign(:editing_discard_confirm, false)
-    |> put_dirty(snapshot.dirty)
-    |> assign(:editing_clients, snapshot.clients)
-    |> assign(:editing_activity, Map.get(snapshot, :activity, []))
-    |> assign_changes(Map.get(snapshot, :changes, []))
-    |> assign_can_start()
-  end
-
-  # A watcher may start editing once nobody else edits, here or on another
-  # instance, unless it may not write pipelines at all.
-  defp assign_can_start(socket) do
-    me = socket.assigns.editing && socket.assigns.editing.client_id
-
-    can? =
-      not is_nil(socket.assigns.editing_watching) and not socket.assigns.read_only_access and
-        not Enum.any?(socket.assigns.editing_clients, fn client ->
-          client.id != me and to_string(client.mode) == "edit"
-        end)
-
-    assign(socket, :editing_can_start, can?)
-  end
-
-  @doc """
-  The editor's state from the session's document: the tree (keeping the
-  keys and folding of what it already showed), the match conditions,
-  labels, form fields and linked exchange.
-  """
-  def show_document(socket, doc) do
-    current = socket.assigns.pipeline
-
-    meta =
-      Map.new(Document.meta_fields(), fn field -> {String.to_existing_atom(field), doc[field]} end)
-
-    pipeline =
-      current
-      |> Map.merge(meta)
-      |> Map.put(:conditions, match_conditions(doc["conditions"], current.conditions))
-      |> Map.put(:labels, doc["labels"] || %{})
-      |> Map.put(:parameters, Draft.parameter_rows(doc["parameters"]))
-      |> Map.put(:context, Draft.context_rows(doc["context"]))
-
-    socket
-    |> assign(:pipeline, pipeline)
-    |> assign(
-      :sections,
-      EditorTree.from_document(doc, socket.assigns.sections, &Draft.stored_skipped/3)
-    )
-    |> assign(:linked_exchange_id, doc["source_exchange_id"])
-    |> assign(:form, to_form(Save.build_changeset(pipeline)))
-    |> assign(:form_params, %{})
-    |> assign_variable_warnings()
-  end
-
-  # The match conditions as the condition editor holds them, each under the
-  # key it had when the editor already showed it.
-  defp match_conditions(conditions, shown) do
-    shown = if is_map(shown), do: shown, else: %{}
-
-    by_eid =
-      for {key, %{"_eid" => eid}} <- shown, into: %{}, do: {eid, key}
-
-    # Shown before the session named them (the editor's first render): the
-    # keys they had, in their order.
-    unnamed =
-      shown
-      |> Enum.reject(fn {_key, condition} ->
-        is_map(condition) and Map.has_key?(condition, "_eid")
-      end)
-      |> Enum.sort_by(fn {key, _condition} -> EditorTree.key_order(key) end)
-      |> Enum.map(&elem(&1, 0))
-
-    {pairs, _unnamed} =
-      conditions
-      |> List.wrap()
-      |> Enum.with_index()
-      |> Enum.map_reduce(unnamed, fn {condition, index}, unnamed ->
-        case {Map.fetch(by_eid, condition["_eid"]), unnamed} do
-          {{:ok, key}, unnamed} -> {{key, condition}, unnamed}
-          {:error, [key | rest]} -> {{key, condition}, rest}
-          {:error, []} -> {{free_key(shown, index), condition}, []}
-        end
-      end)
-
-    Map.new(pairs)
-  end
-
-  defp free_key(shown, index) do
-    key = "item_#{index}"
-    if Map.has_key?(shown, key), do: EditorTree.new_key("cond_"), else: key
-  end
-
-  @doc """
-  Sends the editor's changes to the session.
-  """
-  def sync_session(%{assigns: %{editing: %{} = editing, read_only: false}} = socket) do
-    {sections, conditions} =
-      EditorSync.assign_ids(
-        socket.assigns.sections,
-        socket.assigns.pipeline.conditions,
-        editing.doc
-      )
-
-    wanted =
-      EditorSync.wanted(%{
-        sections: sections,
-        match_conditions: conditions,
-        labels: socket.assigns.pipeline.labels,
-        parameters: Draft.stored_parameters(Map.get(socket.assigns.pipeline, :parameters)),
-        context: Map.get(socket.assigns.pipeline, :context) || [],
-        meta: form_meta(socket),
-        linked_exchange_id: socket.assigns.linked_exchange_id,
-        strip: &Draft.strip_direction/2
-      })
-
-    %{ops: ops, refused: refused, doc: doc} = Diff.diff(editing.doc, wanted)
-
-    socket =
-      socket
-      |> forget_stale(ops)
-      |> assign(:sections, sections)
-      |> assign(:pipeline, %{socket.assigns.pipeline | conditions: conditions})
-
-    case send_ops(editing, ops) do
-      {:ok, rev, []} ->
-        socket
-        |> assign(:editing, %{editing | doc: doc, rev: rev})
-        |> put_dirty(socket.assigns.editing_dirty or ops != [])
-        |> apply_renames(ops)
-        |> assign(:editing_refused, refused)
-        |> show_refusals(refused)
-
-      # Some operations were refused (a node removed in the meantime), the
-      # others landed: the copy is the
-      # session's document with those, and the refused fields show the
-      # session's values again, with the reason on their node.
-      {:ok, rev, session_refused} ->
-        refused_ops = Enum.map(session_refused, &elem(&1, 0))
-        applied = Enum.reject(ops, &(&1 in refused_ops))
-
-        socket
-        |> assign(:editing, %{editing | doc: doc_with(editing.doc, applied), rev: rev})
-        |> put_dirty(socket.assigns.editing_dirty or applied != [])
-        |> apply_renames(applied)
-        |> then(&show_document(&1, &1.assigns.editing.doc))
-        |> assign(:editing_refused, [])
-        |> show_refusals(session_refused)
-
-      {:error, reason} ->
-        Logger.warning(
-          "PipelinesLive.Editor: the editing session refused a change (#{inspect(reason)}), reloading its copy"
-        )
-
-        resync(socket)
-    end
-  end
-
-  def sync_session(socket), do: socket
-
-  # Sends the operations in order. A refusal of one operation (a node
-  # already gone) does not stop the others; any other refusal does, and
-  # the editor then takes the session's copy.
-  defp send_ops(editing, ops) do
-    ops
-    |> Enum.reduce_while({:ok, editing.rev, []}, fn op, {:ok, last, refused} ->
-      case Session.apply(editing.pid, editing.client_id, op) do
-        {:ok, rev} ->
-          {:cont, {:ok, rev, refused}}
-
-        {:error, :gone = reason} ->
-          Logger.warning(
-            "PipelinesLive.Editor: the editing session refused #{inspect(op["type"])}: #{inspect(reason)}"
-          )
-
-          {:cont, {:ok, last, [{op, reason} | refused]}}
-
-        {:error, reason} ->
-          {:halt, {:error, reason}}
-      end
-    end)
-    |> case do
-      {:ok, rev, refused} -> {:ok, rev, Enum.reverse(refused)}
-      error -> error
-    end
-  catch
-    :exit, reason -> {:error, {:session_down, reason}}
-  end
-
-  defp doc_with(doc, ops) do
-    Enum.reduce(ops, doc, fn op, doc ->
-      case Document.apply(doc, op) do
-        {:ok, doc, _applied} ->
-          doc
-
-        {:error, reason} ->
-          Logger.warning(
-            "PipelinesLive.Editor: an operation the session took does not apply to the copy: #{inspect(reason)}"
-          )
-
-          doc
-      end
-    end)
-  end
-
-  # The form's fields as the document holds them (string keys); a value the
-  # form could not cast keeps the one before.
-  defp form_meta(socket) do
-    changeset = socket.assigns.form.source
-
-    Map.new(Document.meta_fields(), fn field ->
-      {field, Ecto.Changeset.get_field(changeset, String.to_existing_atom(field))}
-    end)
-  end
-
-  # A node the session renamed is known by its new id from now on.
-  defp apply_renames(socket, ops) do
-    renames =
-      for %{"type" => "set_node", "field" => "step_id", "id" => old, "value" => new} <- ops,
-          into: %{},
-          do: {old, new}
-
-    if renames == %{} do
-      socket
-    else
-      sections =
-        socket.assigns.sections
-        |> EditorTree.walk()
-        |> Enum.reduce(socket.assigns.sections, fn {node, _list, _index}, sections ->
-          case Map.fetch(renames, Map.get(node, :doc_id)) do
-            {:ok, new} -> EditorTree.update_node(sections, node.key, &Map.put(&1, :doc_id, new))
-            :error -> sections
-          end
-        end)
-
-      socket
-      |> assign(:sections, sections)
-      |> follow_rename(renames)
-    end
-  end
-
-  # Where this client is goes by the node's id: typing in its Id field
-  # renames it, so the editor tells the session it is in the new id.
-  defp follow_rename(%{assigns: %{editing_focus: {old, field}}} = socket, renames)
-       when is_map_key(renames, old) do
-    socket
-    |> assign(:editing_focus, nil)
-    |> move_focus(Map.fetch!(renames, old), field)
-  end
-
-  defp follow_rename(socket, _renames), do: socket
-
-  @doc """
-  A change the session would refuse (a taken or malformed step id, a
-  plugin moved where it may not run) stays on the page, with the reason
-  on its node, until it is put right.
-  """
-  def show_refusals(socket, []), do: socket
-
-  def show_refusals(socket, refused) do
-    keys =
-      socket.assigns.sections
-      |> EditorTree.walk()
-      |> Map.new(fn {node, _list, _index} -> {Map.get(node, :doc_id), node.key} end)
-
-    {by_node, other} =
-      Enum.reduce(refused, {%{}, []}, fn {op, reason}, {by_node, other} ->
-        message = refusal_text(reason)
-
-        case Map.fetch(keys, op["id"]) do
-          {:ok, key} -> {Map.update(by_node, key, [message], &(&1 ++ [message])), other}
-          :error -> {by_node, other ++ [message]}
-        end
-      end)
-
-    socket
-    |> assign(:step_errors, Map.merge(socket.assigns.step_errors, by_node))
-    |> then(&if(other == [], do: &1, else: assign(&1, :form_error, Enum.join(other, " "))))
-  end
-
-  defp refusal_text({:invalid, message}), do: message
-  defp refusal_text(:gone), do: "This was removed in the meantime."
-  defp refusal_text(other), do: inspect(other)
-
-  # Throws the editor's copy away for the session's.
-  defp resync(%{assigns: %{editing: %{} = editing}} = socket) do
-    snapshot = Session.snapshot(editing.pid)
-
-    socket
-    |> assign(:editing, %{editing | doc: snapshot.document, rev: snapshot.rev})
-    |> assign_snapshot_state(snapshot)
-    |> show_document(snapshot.document)
-  catch
-    :exit, reason ->
-      Logger.error(
-        "PipelinesLive.Editor: the editing session is gone (#{inspect(reason)}), joining again"
-      )
-
-      socket |> assign(:editing, nil) |> join_session()
-  end
-
-  defp resync(socket), do: socket
-
-  # The pipeline fields another client set: a Save does not take them from
-  # the submitted form until this page changes them again
-  # (`EditingPostedFields`).
-  defp mark_stale(socket, ops) do
-    set = MapSet.new(EditorSync.fields_set(ops))
-
-    assign(
-      socket,
-      :editing_stale,
-      MapSet.union(socket.assigns[:editing_stale] || MapSet.new(), set)
-    )
-  end
-
-  defp forget_stale(socket, ops) do
-    set = MapSet.new(EditorSync.fields_set(ops))
-
-    assign(
-      socket,
-      :editing_stale,
-      MapSet.difference(socket.assigns[:editing_stale] || MapSet.new(), set)
-    )
-  end
-
-  # Another client's values into the fields this page shows: LiveView leaves
-  # a focused input's value alone, so `EditingFocus` sets it while the user
-  # has not typed there (`EditorSync.field_values/3`).
-  # A condition's inputs by their DOM ids (`pipeline-condition-<key>-<field>`,
-  # match, branch and catch conditions alike), by the keys they had here.
-  defp condition_values(socket, before, after_ops, ops) do
-    key_of =
-      EditingPostedFields.keys_by_eid([
-        socket.assigns.pipeline.conditions,
-        socket.assigns.sections
-      ])
-
-    EditingPostedFields.condition_values(before, after_ops, ops, key_of, "pipeline-condition-")
-  end
-
-  defp push_field_values(socket, []), do: socket
-
-  defp push_field_values(socket, values) do
-    values = EditingPostedFields.prefix_ids(values, socket.assigns.dom_prefix)
-    EditingFeedback.push(socket, "editing:field-value", %{values: values})
-  end
-
-  defp on_session_message(%{assigns: %{editing: nil}} = socket, _message), do: socket
-
-  defp on_session_message(socket, {:ops, rev, entries}) do
-    editing = socket.assigns.editing
-
-    cond do
-      # Our own, already applied when they were sent.
-      rev <= editing.rev ->
-        socket
-
-      rev - length(entries) == editing.rev ->
-        doc =
-          Enum.reduce(entries, editing.doc, fn %{op: op}, doc ->
-            case Document.apply(doc, op) do
-              {:ok, doc, _applied} ->
-                doc
-
-              {:error, reason} ->
-                Logger.warning(
-                  "PipelinesLive.Editor: another client's #{inspect(op["type"])} does not apply to the copy: #{inspect(reason)}"
-                )
-
-                doc
-            end
-          end)
-
-        before = EditingInside.places(socket.assigns.sections)
-        ops = Enum.map(entries, & &1.op)
-
-        socket
-        |> assign(:editing, %{editing | doc: doc, rev: rev})
-        |> mark_stale(ops)
-        |> put_dirty(true)
-        # A step another client renamed keeps its key (its card, its step
-        # editor and its folding) under the new id: without this the tree
-        # took it for a new node and remounted its card on every keystroke
-        # in the other's Id field.
-        |> apply_renames(Enum.map(entries, & &1.op))
-        |> show_document(doc)
-        |> push_field_values(
-          EditorSync.field_values(editing.doc, doc, ops) ++
-            condition_values(socket, editing.doc, doc, ops)
-        )
-        |> EditingFeedback.after_ops(entries, doc, editing.doc)
-        |> note_inside(entries, before)
-        |> draft_changed()
-
-      true ->
-        socket |> resync() |> draft_changed()
-    end
-  end
-
-  defp on_session_message(socket, {:resync, snapshot}) do
-    before = socket.assigns.editing.doc
-    # What changed against this copy, as the operations that would have
-    # done it: the same marks and pushes as another client's operations.
-    %{ops: changed} = Diff.diff(before, snapshot.document)
-
-    socket
-    |> assign(:editing, %{socket.assigns.editing | doc: snapshot.document, rev: snapshot.rev})
-    |> mark_stale(changed)
-    |> assign_snapshot_state(snapshot)
-    |> show_document(snapshot.document)
-    |> push_field_values(
-      EditorSync.field_values(before, snapshot.document, changed) ++
-        condition_values(socket, before, snapshot.document, changed)
-    )
-    |> draft_changed()
-  end
-
-  defp on_session_message(socket, {:diverged, info}),
-    do: socket |> assign(:editing_diverged, info) |> assign(:editing_confirm, nil)
-
-  defp on_session_message(socket, {:presence, clients}) do
-    socket
-    |> assign(:editing_clients, clients)
-    |> assign_can_start()
-    |> EditingFeedback.push("editing:clients", %{
-      ids: Enum.map(clients, & &1.id),
-      typing: for(client <- clients, client[:typing], do: client.id)
-    })
-    |> EditingFeedback.after_presence(clients, socket.assigns.editing.doc)
-  end
-
-  # Another client's pointer or caret: straight on to the EditingFocus
-  # hook, which draws it. No assign, no render.
-  defp on_session_message(socket, {:cursor, info}) do
-    EditingFeedback.push(socket, "editing:cursor", %{
-      client_id: info.client_id,
-      name: info.name,
-      kind: info.kind,
-      position: info.position,
-      color: EditingPresence.solid_color(info.client_id)
-    })
-  end
-
-  defp on_session_message(socket, {:activity, entries}),
-    do: update(socket, :editing_activity, &Enum.take(&1 ++ entries, -@activity_kept))
-
-  defp on_session_message(socket, {:changes, items}), do: assign_changes(socket, items)
-
-  defp on_session_message(socket, {:errors, errors}), do: assign_session_errors(socket, errors)
-
-  # A new pipeline saved by another member of its draft (the assistant, a
-  # colleague): the session ended with the create, so the editor follows
-  # it to the stored pipeline as after its own Save. Its own save has
-  # already let go of `editing` by the time this arrives.
-  defp on_session_message(
-         %{assigns: %{editing: %{key: {_tenant_id, :pipeline, "new:" <> _}}}} = socket,
-         {:committed, %{created: true, pipeline_id: id}}
-       ) do
-    # Someone else's save: its warnings were theirs to see.
-    Save.created(socket, id, false, [])
-
-    socket
-    |> put_dirty(false)
-    |> assign(:editing, nil)
-  end
-
-  defp on_session_message(socket, {:committed, _info}) do
-    socket
-    |> put_dirty(false)
-    |> assign(:editing_confirm, nil)
-    |> assign(:editing_discard_confirm, false)
-  end
-
-  defp on_session_message(socket, :discarded) do
-    socket
-    |> assign(:editing, nil)
-    |> assign(:form_error, "This pipeline was deleted, or its draft discarded, elsewhere.")
-  end
-
-  defp on_session_message(socket, _message), do: socket
-
-  # The session's save check, live: messages about a node go on its card
-  # (by its key), the others above the steps. They replace the previous
-  # check's, never the refusals the editor itself shows.
-  defp assign_session_errors(socket, errors) do
-    keys =
-      socket.assigns.sections
-      |> EditorTree.walk()
-      |> Map.new(fn {node, _list, _index} -> {Map.get(node, :doc_id), node.key} end)
-
-    {by_node, other} =
-      Enum.reduce(errors, {%{}, []}, fn {where, messages}, {by_node, other} ->
-        case Map.fetch(keys, where) do
-          {:ok, key} -> {Map.put(by_node, key, messages), other}
-          :error -> {by_node, other ++ messages}
-        end
-      end)
-
-    socket
-    |> assign(:session_errors, by_node)
-    |> assign(:session_form_errors, other)
-  end
-
-  # The draft's changes (`Editing.DraftDiff`); a diff left open stays open
-  # while its item is still there.
-  defp assign_changes(socket, items) when is_list(items) do
-    keys = MapSet.new(items, & &1.key)
-
-    socket
-    |> assign(:editing_changes, items)
-    |> update(:editing_change_open, &MapSet.intersection(&1, keys))
-  end
-
-  # Another client's operations that land inside a folded section or card:
-  # its header says so, in that client's colour, for `@note_ms`. An
-  # unfolded part shows the change itself.
-  defp note_inside(socket, entries, before) do
-    now = EditingInside.places(socket.assigns.sections)
-    folded = folded_regions(socket.assigns)
-
-    entries
-    |> Enum.flat_map(fn %{op: op} = entry ->
-      op
-      |> EditingInside.touched(before, now)
-      |> Enum.filter(&MapSet.member?(folded, &1))
-      |> Enum.map(&{&1, entry})
-    end)
-    |> Enum.reduce(socket, fn {region, entry}, socket ->
-      {text, code} = EditingInside.note(entry[:by], entry.op)
-      id = System.unique_integer([:positive])
-
-      note = %{
-        id: id,
-        text: text,
-        code: code,
-        color: EditingPresence.name_solid_color(entry[:by], socket.assigns.editing_clients)
-      }
-
-      Phoenix.LiveView.send_update_after(
-        socket.assigns.myself,
-        %{editing_note_expired: {region, id}},
-        @note_ms
-      )
-
-      update(socket, :editing_notes, &Map.put(&1, region, note))
-    end)
-  end
-
-  # The folded sections, cards and branches or catches
-  # (`toggle_section_collapsed`, `toggle_step_collapsed`,
-  # `toggle_part_collapsed`), as regions (`EditingInside`).
-  defp folded_regions(assigns) do
-    sections = Enum.map(assigns.collapsed_sections, &{:section, &1})
-    walked = EditorTree.walk(assigns.sections)
-
-    cards =
-      for {node, _list, _index} <- walked,
-          Map.get(node, :collapsed, false),
-          do: {:card, node.key}
-
-    parts =
-      for {node, _list, _index} <- walked,
-          part <- node_parts(node),
-          Map.get(part, :collapsed, false),
-          do: {:part, part.key}
-
-    MapSet.new(sections ++ cards ++ parts)
-  end
-
-  defp node_parts(%{kind: :choice, branches: branches}), do: branches
-  defp node_parts(%{kind: :try, catches: catches}), do: catches
-  defp node_parts(_step), do: []
-
-  @doc """
-  ── where this client is ────────────────────────────────────────────────
-
-  The `EditingFocus` hook reports the node this client is in, and the
-  field in it (or none); the session shows it to the others. Nothing is
-  held: the others' fields stay enabled and the last change wins.
-  """
-
-  def move_focus(%{assigns: %{editing: nil}} = socket, _node, _field),
-    do: assign(socket, :editing_focus, nil)
-
-  def move_focus(socket, node, field) do
-    %{editing: editing, editing_focus: old} = socket.assigns
-    new = if node, do: {node, field}
-
-    if new == old do
-      socket
-    else
-      Session.focus(editing.pid, editing.client_id, node, field)
-      assign(socket, :editing_focus, new)
     end
   end
 
@@ -1592,376 +684,6 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
     end)
   end
 
-  # The pipeline's last match, read once when the editor connects (a saved
-  # pipeline only) and kept until Refresh re-reads it.
-  defp assign_last_match(socket) do
-    pipeline_id = socket.assigns.pipeline.id
-
-    cond do
-      Map.has_key?(socket.assigns, :last_match) -> socket
-      is_nil(pipeline_id) or not connected?(socket) -> assign(socket, :last_match, nil)
-      true -> assign(socket, :last_match, fetch_last_match(socket))
-    end
-  end
-
-  @doc "The pipeline's last match (`LastMatch.fetch/3`), read for the viewer."
-  def fetch_last_match(socket) do
-    %{pipeline: pipeline, current_user: user, tenant_id: tenant_id} = socket.assigns
-    LastMatch.fetch(pipeline.id, user, tenant_id)
-  end
-
-  # The exchange the editor was opened from (`opened_from_exchange_id`,
-  # the page's `exchange=`), checked once the editor connects as Update
-  # checks a pasted id, and again only when another one is given:
-  # `:opened_exchange` is nil (none given), `:pending` (not connected yet),
-  # `{:ok, id}`, or `:unavailable` (not an exchange the user can read in
-  # the tenant: not offered, the Preview column says so).
-  defp assign_opened_exchange(socket) do
-    requested = socket.assigns.opened_from_exchange_id
-
-    cond do
-      Map.has_key?(socket.assigns, :opened_exchange) and
-          Map.get(socket.assigns, :opened_exchange_for) == requested ->
-        socket
-
-      is_nil(requested) ->
-        socket
-        |> assign(:opened_exchange, nil)
-        |> assign(:opened_exchange_for, nil)
-
-      not connected?(socket) ->
-        socket
-        |> assign(:opened_exchange, :pending)
-        |> assign(:opened_exchange_for, :pending)
-
-      true ->
-        socket
-        |> assign(:opened_exchange, check_opened_exchange(socket, requested))
-        |> assign(:opened_exchange_for, requested)
-    end
-  end
-
-  defp check_opened_exchange(socket, requested) do
-    %{current_user: user, tenant_id: tenant_id} = socket.assigns
-
-    with {:ok, uuid} <- cast_exchange_id(requested),
-         {:ok, _exchange} <- readable_exchange(uuid, user, tenant_id) do
-      {:ok, uuid}
-    else
-      {:error, message} ->
-        Logger.warning(
-          "PipelinesLive.Editor does not offer the exchange #{pipeline_label(socket)} " <>
-            "was opened from: #{message}"
-        )
-
-        :unavailable
-    end
-  end
-
-  @doc "The exchange the editor was opened from, once it was checked readable; nil otherwise."
-  def opened_exchange_id(%{opened_exchange: {:ok, id}}), do: id
-  def opened_exchange_id(_assigns), do: nil
-
-  # What the preview selector offers, in order: the exchange the editor was
-  # opened from (unless it is the linked one), the linked exchange, then
-  # the last match when it ran on a recorded exchange. Each with its time,
-  # the opened and the linked exchange's from its UUIDv7 id. A saved
-  # pipeline with no link still lists the linked exchange, `disabled: true`
-  # (shown greyed as "Linked exchange · none", never chosen).
-  defp preview_options(assigns) do
-    opened =
-      case opened_exchange_id(assigns) do
-        nil -> []
-        id when id == assigns.linked_exchange_id -> []
-        id -> [%{kind: :opened, exchange_id: id, at: exchange_time(id)}]
-      end
-
-    linked =
-      case {assigns.linked_exchange_id, assigns.pipeline.id} do
-        {nil, nil} -> []
-        {nil, _saved} -> [%{kind: :source, exchange_id: nil, at: nil, disabled: true}]
-        {id, _} -> [%{kind: :source, exchange_id: id, at: exchange_time(id)}]
-      end
-
-    last =
-      case assigns.last_match do
-        {:ok, %{exchange_id: id, at: at}} when is_binary(id) ->
-          [%{kind: :last, exchange_id: id, at: at}]
-
-        _ ->
-          []
-      end
-
-    opened ++ linked ++ last
-  end
-
-  defp exchange_time(exchange_id) do
-    case UUIDv7.to_datetime(exchange_id) do
-      {:ok, at} ->
-        at
-
-      {:error, reason} ->
-        Logger.warning(
-          "Pipeline preview: no time in exchange id #{exchange_id}: #{inspect(reason)}"
-        )
-
-        nil
-    end
-  end
-
-  # The option the preview runs against: the one `preview_choice` names when it is
-  # offered, else the first offered (the opened exchange, then the linked
-  # exchange, then the last match), else none.
-  defp chosen_option(options, requested) do
-    kind =
-      case requested do
-        "opened" -> :opened
-        "source" -> :source
-        "last" -> :last
-        _ -> nil
-      end
-
-    offered = Enum.reject(options, &Map.get(&1, :disabled, false))
-    Enum.find(offered, &(&1.kind == kind)) || List.first(offered)
-  end
-
-  @doc """
-  Settles which exchange the preview runs against. The exchange is read
-  once per editor session (`:preview_exchange`, nil until the first run
-  reads it) and kept; it is read again only for another exchange or on
-  Refresh.
-  """
-  def assign_preview_target(socket) do
-    options = preview_options(socket.assigns)
-    chosen = chosen_option(options, socket.assigns.preview_choice)
-    exchange_id = chosen && chosen.exchange_id
-
-    socket =
-      socket
-      |> assign(:preview_options, options)
-      |> assign(:preview_kind, chosen && chosen.kind)
-
-    if Map.has_key?(socket.assigns, :preview_exchange_id) and
-         socket.assigns.preview_exchange_id == exchange_id do
-      socket
-    else
-      reset_preview_exchange(socket, exchange_id)
-    end
-  end
-
-  defp reset_preview_exchange(socket, exchange_id) do
-    socket
-    |> assign(:preview_exchange_id, exchange_id)
-    |> assign(:recorded_calls, read_recorded_calls(socket.assigns, exchange_id))
-    |> assign(:preview_exchange, nil)
-    |> assign(:preview_copy_at, nil)
-    |> assign(:preview, nil)
-    |> assign(:preview_inputs, PreviewInputs.none())
-    |> assign(:preview_input_edits, @no_input_edits)
-    |> assign(:preview_parameters, [])
-    |> assign(:preview_parameters_for, nil)
-    |> assign(:preview_parameter_edits, %{})
-    |> assign(:preview_context, nil)
-    |> assign(:json_paths, @no_json_paths)
-    |> assign(:name_hints, NameHints.none())
-  end
-
-  # The JSON paths of the exchange's two bodies, offered as completions by
-  # the step editors. Only a body stored inline as text is read; the paths
-  # are key names and array positions, never values.
-  defp json_paths({:ok, exchange}) do
-    %{
-      request: JsonPaths.paths(Map.get(exchange, :request_text_body)),
-      response: JsonPaths.paths(Map.get(exchange, :response_text_body))
-    }
-  end
-
-  defp json_paths(_state), do: @no_json_paths
-
-  @doc """
-  The step editors' JSON paths: the preview exchange's, the response's
-  taken from a call from the preview when the pipeline keeps one, since
-  the response side runs on that body (a recording cut short has none).
-  While sampling, the response's paths come from the sample, as the
-  steps see it in the preview.
-  The response's paths are kept with the key they were computed under
-  (`response_paths_key/1`): reading a kept body's file and decoding a
-  large body twice is work worth doing once per call, not per change.
-  """
-  def assign_json_paths(socket) do
-    exchange_state = Map.get(socket.assigns, :preview_exchange)
-    key = response_paths_key(socket)
-
-    {response_paths, cache} =
-      case Map.get(socket.assigns, :response_paths_cache) do
-        {^key, paths} -> {paths, {key, paths}}
-        _other -> response_paths(socket, exchange_state, key)
-      end
-
-    paths =
-      case response_paths do
-        nil -> json_paths(exchange_state)
-        paths -> Map.put(json_paths(exchange_state), :response, paths)
-      end
-
-    socket
-    |> assign(:response_paths_cache, cache)
-    |> assign(:json_paths, paths)
-  end
-
-  # What the response's paths depend on: the exchange, the kept call (its
-  # `ran_at` changes with every call) and the sampling in force.
-  defp response_paths_key(socket) do
-    kept = Map.get(socket.assigns[:step_outputs] || %{}, PreviewUpstream.key())
-
-    {Map.get(socket.assigns, :preview_exchange_id), kept && Map.get(kept, "ran_at"),
-     sample_opts(socket)}
-  end
-
-  defp response_paths(socket, exchange_state, key) do
-    response =
-      case called_body(socket) do
-        {:ok, body} -> body
-        _none -> recorded_response_text(exchange_state)
-      end
-
-    paths =
-      case response && sampled_for_steps(socket, response) do
-        body when is_binary(body) -> JsonPaths.paths(body)
-        _none -> nil
-      end
-
-    {paths, {key, paths}}
-  end
-
-  # The larger of the recorded size and the text the exchange holds: a
-  # row written without a size (an import, a copy) has only the text.
-  defp recorded_response_size(exchange) do
-    text =
-      case Map.get(exchange, :response_text_body) do
-        text when is_binary(text) -> byte_size(text)
-        _none -> 0
-      end
-
-    case Map.get(exchange, :response_body_size) do
-      n when is_integer(n) -> max(n, text)
-      _none -> text
-    end
-  end
-
-  defp recorded_response_text({:ok, exchange}), do: Map.get(exchange, :response_text_body)
-  defp recorded_response_text(_state), do: nil
-
-  # The body as the step editors take it: its sample while sampling is on
-  # and it is large enough, the body otherwise.
-  defp sampled_for_steps(socket, body) when is_binary(body) do
-    case Map.get(socket.assigns, :preview_sampling) && sample_opts(socket) do
-      %{} = opts ->
-        case BodySample.sample(body, opts) do
-          {:sampled, sample, _cut} -> sample
-          :as_is -> body
-        end
-
-      _off ->
-        body
-    end
-  end
-
-  defp called_body(socket) do
-    %{pipeline: pipeline, tenant_id: tenant_id} = socket.assigns
-
-    with %{} = entry <- Map.get(socket.assigns[:step_outputs] || %{}, PreviewUpstream.key()),
-         %{body: body} <-
-           PreviewUpstream.saved_response(
-             entry,
-             PreviewUpstream.body_file(tenant_id, pipeline.id)
-           ) do
-      body
-    end
-  end
-
-  @doc """
-  The Script starter for the step `key`: the shape of its side's body as
-  the enabled steps the walk visits before it leave it, run on the
-  preview exchange with the preview's own body phase
-  (`Pipelines.Preview.step_input/4`), or `return req.body` / `return
-  res.body` when that body is not JSON. Key names only, never values: the
-  body itself goes nowhere else. `{:ok, %{source, mode}}`
-  (`Starter.starter/2`) or `{:none, why}`.
-  """
-  def step_input_starter(socket, sections, key, mode \\ :full_body) do
-    side = Draft.side_atom(EditorTree.side_of(sections, key))
-
-    case step_input_pipeline(socket, sections, key) do
-      {:ok, pipeline, exchange} ->
-        with {:ok, body, _content_type} <-
-               Pipelines.Preview.step_input(pipeline, exchange, side, sample: sample_opts(socket)),
-             {:ok, starter} <- Starter.starter(body, side, mode) do
-          {:ok, starter}
-        else
-          {:error, reason} -> {:none, reason}
-          :error -> {:none, "the #{side} body is empty"}
-        end
-
-      {:none, why} ->
-        {:none, why}
-    end
-  end
-
-  @doc """
-  The pipeline a step's input is run on: the editor's, cut to the
-  enabled steps the walk visits before the step `key`, with the preview
-  exchange. `{:none, why}` without an exchange.
-  """
-  def step_input_pipeline(socket, sections, key) do
-    case socket.assigns.preview_exchange do
-      {:ok, exchange} ->
-        section = EditorTree.section_of(sections, key)
-        before = EditorTree.steps_before(sections, section, key)
-
-        {:ok, Save.preview_pipeline(socket, truncated_sections(sections, section, before)),
-         exchange}
-
-      _no_exchange ->
-        {:none, "no exchange to preview against"}
-    end
-  end
-
-  # The sections a step of `section` sees run before it: the sections
-  # above its own whole, its own cut to `before`, the ones below empty. A
-  # Before step keeps the pivot, so the steps before it run on the request
-  # as they do in the whole pipeline; an Implementation or After step has
-  # what makes the response above it.
-  defp truncated_sections(sections, section, before) do
-    empty = Map.new(sections, fn {name, _list} -> {name, []} end)
-
-    case section do
-      "before" ->
-        implementation =
-          if EditorTree.pivot_index(sections),
-            do: Map.get(sections, "implementation", []),
-            else: []
-
-        Map.merge(empty, %{"before" => before, "implementation" => implementation})
-
-      "implementation" ->
-        Map.merge(empty, %{
-          "before" => Map.get(sections, "before", []),
-          "implementation" => before
-        })
-
-      "after" ->
-        Map.merge(empty, %{
-          "before" => Map.get(sections, "before", []),
-          "implementation" => Map.get(sections, "implementation", []),
-          "after" => before
-        })
-
-      other ->
-        Map.put(empty, other, before)
-    end
-  end
-
   # Where the pipeline's requests come in, for the mode control
   # (`SiteUpstream.site/3`): read when the editor opens and when the host
   # pattern changes.
@@ -1971,9 +693,10 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
 
   # Every event goes through here: the handler changes the editor's state
   # the way it always has, then the change goes to the editing session
-  # (`sync_session/1`). Save syncs and commits itself. An event that may
-  # change the draft also tells auto-test (`TestsPanel.draft_changed/1`); a
-  # read-only editor's events change nothing.
+  # (`SessionBridge.sync_session/1`). Save syncs and commits itself. An
+  # event that may change the draft also tells auto-test
+  # (`TestsPanel.draft_changed/1`); a read-only editor's events change
+  # nothing.
   @impl true
   def handle_event(event, params, socket) do
     {:noreply, socket} = editor_event(event, params, socket)
@@ -1981,7 +704,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
     cond do
       event in @unsynced_events -> {:noreply, socket}
       socket.assigns.read_only -> {:noreply, socket}
-      true -> {:noreply, socket |> sync_session() |> TestsPanel.draft_changed()}
+      true -> {:noreply, socket |> SessionBridge.sync_session() |> TestsPanel.draft_changed()}
     end
   end
 
@@ -2008,329 +731,16 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   # Every other event, by its family (`Editor.Events`).
   defp editor_event(event, params, socket), do: Events.handle(event, params, socket)
 
-  @doc "A typed exchange id as a UUID (`{:ok, uuid}`), else `{:error, message}`, logged."
-  def cast_exchange_id(exchange_id) do
-    case Ecto.UUID.cast(exchange_id) do
-      {:ok, uuid} ->
-        {:ok, uuid}
-
-      :error ->
-        Logger.warning("PipelinesLive.Editor: #{inspect(exchange_id)} is not an exchange id")
-        {:error, "#{exchange_id} is not an exchange id"}
-    end
-  end
-
-  @doc "The exchange `uuid` when `user` may read it in `tenant_id`, else `{:error, message}`, logged."
-  def readable_exchange(uuid, user, tenant_id) do
-    case Ash.get(HttpExchange, uuid, actor: user, tenant: tenant_id) do
-      {:ok, exchange} ->
-        {:ok, exchange}
-
-      {:error, error} ->
-        Logger.warning(
-          "PipelinesLive.Editor: exchange #{uuid} not found or not readable in tenant " <>
-            "#{tenant_id}: #{inspect(error)}"
-        )
-
-        {:error, "No exchange with id #{uuid} is recorded for this tenant"}
-    end
-  end
-
-  @doc "The pipeline as a log line names it: its id, or \"(new)\"."
-  def pipeline_label(socket), do: "pipeline #{socket.assigns.pipeline.id || "(new)"}"
-
-  # A change to the draft outside an event (`handle_event/3` tells
-  # auto-test itself): a step editor's change, another client's
-  # operations. The preview runs again, and auto-test is told.
-  defp draft_changed(socket), do: socket |> refresh_preview() |> TestsPanel.draft_changed()
-
-  @doc """
-  Re-runs the preview against the editor's current state, saved or not:
-  on open and after every change to the fields, the conditions or the
-  steps. The exchange is read on the first run only (`:preview_exchange`)
-  and kept until another is chosen or Refresh; the result is masked on
-  every run. Without an exchange to run against there is no preview.
-  """
-  def refresh_preview(socket, full? \\ false),
-    do: socket |> run_preview(full?) |> tell_draft()
-
-  defp run_preview(socket, full?) do
-    case socket.assigns.preview_exchange_id do
-      nil ->
-        socket
-
-      exchange_id ->
-        %{current_user: user, tenant_id: tenant_id} = socket.assigns
-
-        socket =
-          case socket.assigns.preview_exchange do
-            nil ->
-              {exchange, copy_at} = load_preview_exchange(socket, exchange_id)
-
-              socket
-              |> assign(:preview_exchange, exchange)
-              |> assign(:preview_copy_at, copy_at)
-              |> assign(:preview_inputs, load_preview_inputs(socket, exchange_id, copy_at))
-              |> assign(
-                :preview_recorded_outputs,
-                load_recorded_outputs(socket, exchange_id, copy_at)
-              )
-              |> assign_json_paths()
-              |> assign(:name_hints, NameHints.of_exchange(exchange, user, tenant_id))
-
-            _loaded ->
-              socket
-          end
-
-        socket = sync_preview_parameters(socket, exchange_id)
-        exchange = socket.assigns.preview_exchange
-        socket = assign(socket, :preview_large, large_response?(socket))
-
-        cond do
-          # A run is in flight: this change only marks it stale, whatever
-          # the size, and the re-run that follows is the one that lands.
-          socket.assigns.preview_running ->
-            assign(socket, preview_stale: true, preview_stale_full: full?)
-
-          background_preview?(socket, exchange) ->
-            start_background_preview(socket, exchange, full?)
-
-          true ->
-            # A change previews on a sample again after a full run.
-            socket = assign(socket, :preview_full, full?)
-            opts = preview_opts(socket)
-
-            preview =
-              PreviewPanel.run(Save.preview_pipeline(socket), exchange, user, tenant_id, opts)
-
-            assign(socket, :preview, preview)
-        end
-    end
-  end
-
-  # The inputs of the pipeline on the previewed exchange, read with it:
-  # none for a pipeline not stored yet (no execution names it) or the copy
-  # of a deleted exchange (its executions went with it).
-  defp load_preview_inputs(_socket, _exchange_id, %DateTime{}), do: PreviewInputs.none()
-
-  defp load_preview_inputs(socket, exchange_id, _copy_at) do
-    %{pipeline: pipeline, form: form, current_user: user, tenant_id: tenant_id} = socket.assigns
-    priority = Ecto.Changeset.get_field(form.source, :priority)
-    PreviewSetup.load_inputs(exchange_id, pipeline.id, priority, user, tenant_id)
-  end
-
-  # The calls the steps that reach outside made on the exchange, theirs and
-  # those of the pipelines they call (`ApiActions.recorded_outputs/4`): read
-  # once with the exchange, they stand in for the steps with no saved
-  # output. None for the copy of a deleted exchange: its executions went
-  # with it.
-  defp load_recorded_outputs(_socket, _exchange_id, %DateTime{}), do: %{}
-
-  defp load_recorded_outputs(socket, exchange_id, _copy_at) do
-    %{current_user: user, tenant_id: tenant_id} = socket.assigns
-
-    PreviewSetup.load_recorded_outputs(
-      Save.preview_pipeline(socket),
-      exchange_id,
-      user,
-      tenant_id
-    )
-  end
-
-  # The fields of the preview of a pipeline another calls (spec 059
-  # FR-009), read again when what they come from changed: the declaration
-  # as the editor holds it, or, for a pipeline declaring nothing, the
-  # inputs its steps read. The copy of a deleted exchange has no
-  # executions: the declaration's defaults alone.
-  defp sync_preview_parameters(socket, exchange_id) do
-    pipeline = PreviewFields.call_preview_pipeline(socket.assigns)
-
-    source =
-      case pipeline.parameters do
-        [] -> {:reads, pipeline |> Map.take(Flow.keys()) |> CallInputs.refs()}
-        parameters -> {:declared, parameters}
-      end
-
-    if source == socket.assigns.preview_parameters_for do
-      socket
-    else
-      %{current_user: user, tenant_id: tenant_id} = socket.assigns
-      exchange_id = if socket.assigns.preview_copy_at, do: nil, else: exchange_id
-
-      socket
-      |> assign(
-        :preview_parameters,
-        PreviewInputs.load_parameters(exchange_id, pipeline, user, tenant_id)
-      )
-      |> assign(:preview_parameters_for, source)
-    end
-  end
-
-  # The options a preview run takes (`PreviewSetup.opts/4`, the flow
-  # view's too): the sample, the inputs as typed over, and the pipelines
-  # outside this one with their recorded variables.
-  defp preview_opts(socket) do
-    socket.assigns.preview_inputs
-    |> PreviewSetup.opts(
-      preview_input_values(socket),
-      Map.get(socket.assigns, :preview_recorded_outputs, %{}),
-      sample_opts(socket)
-    )
-    |> Keyword.put(
-      :called_drafts,
-      Map.new(called_drafts(socket.assigns), fn {id, d} -> {id, d.pipeline} end)
-    )
-  end
-
-  # The drafts the Workbench gave this preview (`called_drafts`, pipeline
-  # id => `%{name, pipeline, role}`): of the pipelines it calls (`:call`)
-  # and of those it runs inside (`:wrapper`); none on the Pipelines page.
-  defp called_drafts(assigns), do: Map.get(assigns, :called_drafts) || %{}
-
-  # Their names by role, for the preview's note.
-  defp draft_names(assigns, role) do
-    for(%{role: ^role, name: name} <- Map.values(called_drafts(assigns)), do: name)
-    |> Enum.sort()
-  end
-
-  # What the preview runs with (`Preview`'s `:inputs`): the recorded values
-  # with the ones typed over them that read back (`PreviewInputs.parse/2`),
-  # and a caller's values for a pipeline previewed as a call.
-  defp preview_input_values(socket) do
-    values = recorded_input_values(socket)
-
-    values =
-      case PreviewFields.preview_context_values(socket.assigns) do
-        context when map_size(context) == 0 -> values
-        context -> Map.put(values, :context, context)
-      end
-
-    case PreviewFields.preview_call(socket.assigns) do
-      nil -> values
-      call -> Map.put(values, :call, call)
-    end
-  end
-
-  defp recorded_input_values(socket) do
-    %{preview_inputs: inputs, preview_input_edits: edits} = socket.assigns
-
-    parsed =
-      Map.new(edits, fn {group, typed} ->
-        recorded = Map.new(Map.fetch!(inputs, group), &{&1.name, &1.value})
-
-        values =
-          for {name, text} <- typed,
-              Map.has_key?(recorded, name),
-              {:ok, value} <- [PreviewInputs.parse(text, Map.fetch!(recorded, name))],
-              into: %{},
-              do: {name, value}
-
-        {group, values}
-      end)
-
-    PreviewInputs.values(inputs, parsed)
-  end
-
-  # What the preview samples (`Preview`'s `:sample`): the editor session's
-  # sampling settings, none while they are off or for a full run.
-  defp sample_opts(%{assigns: %{preview_full: true}}), do: nil
-  defp sample_opts(%{assigns: %{preview_sampling: %{enabled: false}}}), do: nil
-
-  defp sample_opts(%{assigns: %{preview_sampling: sampling}}),
-    do: %{max_items: sampling.max_items, max_bytes: sampling.max_kb * 1024}
-
-  defp sample_opts(_socket), do: nil
-
-  defp default_sampling,
-    do: %{
-      enabled: true,
-      max_items: BodySample.default_max_items(),
-      max_kb: div(BodySample.default_max_bytes(), 1024)
-    }
-
-  # Whether the response the preview runs on is over the sampling size
-  # (`BodySample.threshold_bytes/0`). The sampling control is shown only then.
-  defp large_response?(socket),
-    do: response_size(socket) > BodySample.threshold_bytes()
-
-  # The size of the response the preview runs on: a call kept from the
-  # preview when there is one, else the recorded one (`recorded_response_size/1`),
-  # none for a recording that kept only part of the body: the preview runs
-  # no body step on that (`Proxy.RecordedBody`'s `:truncated`), so there is
-  # nothing to sample until Call upstream now gets the whole answer.
-  defp response_size(socket) do
-    case kept_response_size(socket) do
-      n when is_integer(n) ->
-        n
-
-      _none ->
-        case socket.assigns[:preview_exchange] do
-          {:ok, %{response_is_truncated: true}} -> 0
-          {:ok, exchange} -> recorded_response_size(exchange)
-          _state -> 0
-        end
-    end
-  end
-
-  # The size of a called response's kept body, nil without one.
-  defp kept_response_size(socket) do
-    get_in(socket.assigns, [
-      Access.key(:step_outputs, %{}),
-      PreviewUpstream.key(),
-      "record",
-      "response",
-      "body",
-      "size"
-    ])
-  end
-
-  # A preview against a body over `@background_preview_bytes` (the
-  # exchange's request or response, or a call kept from the preview) runs
-  # in the background (`start_async(:preview, …)`), so typing and the other
-  # events never wait for it; `preview_running` shows the panel's
-  # indicator. A change while one runs only marks the result stale
-  # (`preview_stale`), and one more run with the editor as it then is
-  # follows when it ends. A smaller one runs in the event, as before.
-  defp background_preview?(socket, {:ok, exchange}) do
-    [Map.get(exchange, :request_body_size), response_size(socket)]
-    |> Enum.any?(&(is_integer(&1) and &1 > @background_preview_bytes))
-  end
-
-  defp background_preview?(_socket, _exchange), do: false
-
-  # Each run carries the generation it started under; a result from an
-  # older generation (a run that was in flight when the exchange or the
-  # outputs changed) is dropped in `handle_async`.
-  defp start_background_preview(socket, exchange, full?) do
-    %{current_user: user, tenant_id: tenant_id} = socket.assigns
-    socket = assign(socket, :preview_full, full?)
-    opts = preview_opts(socket)
-    pipeline = Save.preview_pipeline(socket)
-    generation = socket.assigns.preview_generation + 1
-
-    socket
-    |> assign(preview_running: true, preview_stale: false, preview_generation: generation)
-    |> start_async(:preview, fn ->
-      {generation, PreviewPanel.run(pipeline, exchange, user, tenant_id, opts)}
-    end)
-  end
-
-  defp background_preview_done(socket) do
-    socket = assign(socket, :preview_running, false)
-
-    if socket.assigns.preview_stale,
-      do: refresh_preview(socket, socket.assigns.preview_stale_full),
-      else: socket
-  end
-
   @impl true
   def handle_async(:preview, {:ok, {generation, preview}}, socket) do
     if generation == socket.assigns.preview_generation do
       {:noreply,
-       socket |> assign(preview: preview, preview_failed: false) |> background_preview_done()}
+       socket
+       |> assign(preview: preview, preview_failed: false)
+       |> PreviewRuntime.background_preview_done()}
     else
       Logger.info("PipelinesLive.Editor dropped a preview result from an earlier run")
-      {:noreply, background_preview_done(socket)}
+      {:noreply, PreviewRuntime.background_preview_done(socket)}
     end
   end
 
@@ -2344,12 +754,13 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
 
   def handle_async(:preview, {:exit, reason}, socket) do
     Logger.error(
-      "PipelinesLive.Editor: the background preview of #{pipeline_label(socket)} exited: " <>
+      "PipelinesLive.Editor: the background preview of #{PreviewRuntime.pipeline_label(socket)} exited: " <>
         inspect(reason)
     )
 
     # The last result stays, marked as from before the change.
-    {:noreply, socket |> assign(:preview_failed, true) |> background_preview_done()}
+    {:noreply,
+     socket |> assign(:preview_failed, true) |> PreviewRuntime.background_preview_done()}
   end
 
   def handle_async(:run_step, {:ok, {:ok, shown}}, socket) do
@@ -2362,7 +773,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
       case shown do
         %{run: nil, upstream: %{play_error: message}} when is_binary(message) ->
           Logger.error(
-            "PipelinesLive.Editor: running step #{step_id} of #{pipeline_label(socket)} " <>
+            "PipelinesLive.Editor: running step #{step_id} of #{PreviewRuntime.pipeline_label(socket)} " <>
               "failed: #{message}"
           )
 
@@ -2376,7 +787,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
      socket
      |> assign(:running, nil)
      |> assign(:run_error, run_error)
-     |> reload_step_outputs()}
+     |> PreviewRuntime.reload_step_outputs()}
   end
 
   def handle_async(:call_upstream, {:ok, {:ok, %{entry: entry, play_error: play_error}}}, socket) do
@@ -2385,7 +796,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
     run_error =
       if is_binary(play_error) do
         Logger.error(
-          "PipelinesLive.Editor: calling the upstream of #{pipeline_label(socket)} " <>
+          "PipelinesLive.Editor: calling the upstream of #{PreviewRuntime.pipeline_label(socket)} " <>
             "failed: #{play_error}"
         )
 
@@ -2402,19 +813,19 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
      |> assign(:running, nil)
      |> assign(:run_error, run_error)
      |> assign(:unsaved_outputs, unsaved)
-     |> reload_step_outputs()}
+     |> PreviewRuntime.reload_step_outputs()}
   end
 
   def handle_async(:call_upstream, {:ok, {:error, error}}, socket) do
     {:noreply,
      socket
      |> assign(:running, nil)
-     |> run_step_failed(PreviewUpstream.key(), "call the upstream of", error)}
+     |> PreviewRuntime.run_step_failed(PreviewUpstream.key(), "call the upstream of", error)}
   end
 
   def handle_async(:call_upstream, {:exit, reason}, socket) do
     Logger.error(
-      "PipelinesLive.Editor: calling the upstream of #{pipeline_label(socket)} exited: " <>
+      "PipelinesLive.Editor: calling the upstream of #{PreviewRuntime.pipeline_label(socket)} exited: " <>
         inspect(reason)
     )
 
@@ -2433,14 +844,14 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
     {:noreply,
      socket
      |> assign(:running, nil)
-     |> run_step_failed(step_id, "run", error)}
+     |> PreviewRuntime.run_step_failed(step_id, "run", error)}
   end
 
   def handle_async(:run_step, {:exit, reason}, socket) do
     step_id = socket.assigns.running
 
     Logger.error(
-      "PipelinesLive.Editor: running step #{step_id} of #{pipeline_label(socket)} exited: " <>
+      "PipelinesLive.Editor: running step #{step_id} of #{PreviewRuntime.pipeline_label(socket)} exited: " <>
         inspect(reason)
     )
 
@@ -2448,124 +859,6 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
      socket
      |> assign(:running, nil)
      |> assign(:run_error, %{step_id: step_id, message: "Running the step failed."})}
-  end
-
-  @doc "A step's Run, Forget or Use the recorded call that failed: logged, and its message (`run_error`) on the step's card."
-  def run_step_failed(socket, step_id, what, error) do
-    Logger.error(
-      "PipelinesLive.Editor: failed to #{what} step #{step_id} of #{pipeline_label(socket)}: " <>
-        inspect(error)
-    )
-
-    assign(socket, :run_error, %{step_id: step_id, message: run_error_message(error)})
-  end
-
-  defp run_error_message(%Ash.Error.Forbidden{}),
-    do: "Only someone who may edit this pipeline can run its steps or change their outputs."
-
-  defp run_error_message(error), do: Save.format_error(error)
-
-  @doc "The steps' saved outputs read again, with the JSON paths and the preview that follow from them."
-  def reload_step_outputs(socket) do
-    socket
-    |> assign(:step_outputs, read_step_outputs(socket.assigns.pipeline, %{}, socket))
-    |> assign_json_paths()
-    |> refresh_preview()
-  end
-
-  @doc """
-  The outputs the pipeline saved of its steps' runs
-  (`Pipelines.SavedStepOutputs`), a private attribute the page's read does not
-  select. A new pipeline has none.
-  """
-  def read_step_outputs(%{id: id}, assigns, socket) when is_binary(id) do
-    user = Map.get(assigns, :current_user) || socket.assigns[:current_user]
-    tenant_id = Map.get(assigns, :tenant_id) || socket.assigns[:tenant_id]
-
-    Pipelines.Pipeline
-    |> Ash.Query.filter(id == ^id)
-    |> Ash.Query.select([:step_outputs])
-    |> Ash.read_one(actor: user, tenant: tenant_id)
-    |> case do
-      {:ok, %{step_outputs: %{} = outputs}} ->
-        outputs
-
-      {:ok, _none} ->
-        %{}
-
-      {:error, error} ->
-        Logger.error(
-          "PipelinesLive.Editor: failed to read the step outputs of pipeline #{id}: " <>
-            inspect(error)
-        )
-
-        %{}
-    end
-  end
-
-  # A new pipeline has only what the editor holds of an upstream call.
-  def read_step_outputs(_pipeline, _assigns, socket),
-    do: Map.get(socket.assigns, :unsaved_outputs) || %{}
-
-  # The calls the pipeline's steps made when the preview's exchange went
-  # through it on live traffic, for "Use the recorded call".
-  defp read_recorded_calls(%{pipeline: %{id: id}} = assigns, exchange_id)
-       when is_binary(id) and is_binary(exchange_id),
-       do: ApiActions.recorded_calls(id, exchange_id, assigns.current_user, assigns.tenant_id)
-
-  defp read_recorded_calls(_assigns, _exchange_id), do: %{}
-
-  # The exchange the preview runs against, and the time of the copy when it
-  # runs against the pipeline's copy of its linked exchange
-  # (`linked_exchange_snapshot`): the linked exchange as saved, once it is
-  # no longer stored. A link changed in the editor and not saved yet has no
-  # copy.
-  defp load_preview_exchange(socket, exchange_id) do
-    %{current_user: user, tenant_id: tenant_id, given_pipeline: given} = socket.assigns
-
-    case PreviewPanel.load_exchange(exchange_id, user, tenant_id) do
-      :gone ->
-        if socket.assigns.preview_kind == :source and not is_nil(Map.get(given, :id)) and
-             Map.get(given, :source_exchange_id) == exchange_id do
-          load_copy(given.id, exchange_id, user, tenant_id)
-        else
-          {:gone, nil}
-        end
-
-      state ->
-        {state, nil}
-    end
-  end
-
-  defp load_copy(pipeline_id, exchange_id, user, tenant_id) do
-    Pipelines.Pipeline
-    |> Ash.Query.filter(id == ^pipeline_id)
-    |> Ash.Query.select([:linked_exchange_snapshot, :linked_exchange_snapshot_at])
-    |> Ash.read_one(actor: user, tenant: tenant_id)
-    |> case do
-      {:ok,
-       %{
-         linked_exchange_snapshot: %{"exchange_id" => ^exchange_id} = copy,
-         linked_exchange_snapshot_at: at
-       }} ->
-        Logger.info(
-          "Pipeline preview: exchange #{exchange_id} is gone; pipeline #{pipeline_id} " <>
-            "previews against its copy from #{inspect(at)}"
-        )
-
-        {{:ok, ExchangeSnapshot.as_exchange(copy, tenant_id)}, at}
-
-      {:ok, _no_copy} ->
-        {:gone, nil}
-
-      {:error, error} ->
-        Logger.error(
-          "Pipeline preview: failed to read pipeline #{pipeline_id}'s copy of exchange " <>
-            "#{exchange_id}: #{inspect(error)}"
-        )
-
-        {:gone, nil}
-    end
   end
 
   # Why the editor is read-only, for the message: "not a tenant admin" and
@@ -2626,82 +919,6 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   end
 
   defp ordered_conditions(conditions), do: Save.convert_map_to_list(conditions)
-
-  # The recorded response the upstream node says is in use: its status (the
-  # response side's before) and when the exchange was recorded.
-  defp recorded_status({:ok, %{response: %{before: %{status: status}}}}), do: status
-  defp recorded_status(_preview), do: nil
-
-  # A recorded response body the recording kept only part of, while On
-  # send runs on the recording (`Preview`'s `cut_bodies`): the bytes kept,
-  # the size it had, and the host and tenant for how to record it whole;
-  # nil otherwise.
-  defp recorded_cut({:ok, %{cut_bodies: %{response: cut}} = result}, {:ok, exchange}) do
-    kept =
-      case Map.get(exchange, :response_text_body) do
-        text when is_binary(text) -> byte_size(text)
-        _none -> 0
-      end
-
-    %{
-      kept: kept,
-      size: recorded_response_size(exchange),
-      host: cut.host,
-      tenant_id: Map.get(result, :tenant_id)
-    }
-  end
-
-  defp recorded_cut(_preview, _exchange), do: nil
-
-  defp recorded_at({:ok, exchange}),
-    do: Map.get(exchange, :requested_at) || Map.get(exchange, :inserted_at)
-
-  defp recorded_at(_exchange), do: nil
-
-  # The preview's upstream node, nil before a preview has run.
-  defp preview_upstream({:ok, %{upstream: %{} = upstream}}), do: upstream
-  defp preview_upstream(_preview), do: nil
-
-  # Each run step's saved output for its card, `step id => shown output`
-  # (`SavedStepOutputs.shown/2`): as the last preview run judged it (stale or
-  # not), across the request, response and body steps; a stored entry the
-  # preview did not reach (or before it ran) without a stale verdict.
-  defp card_outputs(preview, step_outputs) do
-    stored =
-      (step_outputs || %{})
-      |> Map.delete(PreviewUpstream.key())
-      |> Map.new(fn {step_id, entry} ->
-        {step_id, entry |> SavedStepOutputs.shown(%{}) |> Map.put(:stale?, nil)}
-      end)
-
-    Map.merge(stored, previewed_outputs(preview))
-  end
-
-  defp previewed_outputs({:ok, result}) do
-    [
-      Map.get(result, :request_outcomes),
-      result |> Map.get(:response) |> outcomes_of(),
-      result |> Map.get(:bodies, %{}) |> Map.get(:request) |> outcomes_of(),
-      result |> Map.get(:bodies, %{}) |> Map.get(:response) |> outcomes_of()
-    ]
-    |> Enum.flat_map(&List.wrap/1)
-    |> Enum.reduce(%{}, fn
-      %{id: id, summary: %{saved_output: %{} = saved}}, acc when is_binary(id) ->
-        Map.put_new(acc, id, saved)
-
-      _outcome, acc ->
-        acc
-    end)
-  end
-
-  defp previewed_outputs(_preview), do: %{}
-
-  defp outcomes_of(%{outcomes: outcomes}) when is_list(outcomes), do: outcomes
-  defp outcomes_of(_none), do: []
-
-  @doc "The exchange a last match ran on (`fetch_last_match/1`), nil without one."
-  def last_match_exchange_id({:ok, %{exchange_id: id}}) when is_binary(id), do: id
-  def last_match_exchange_id(_last_match), do: nil
 
   # What the editor shows of the editing session's other clients: built
   # once per render, handed to every card and field that shows who is in
@@ -2844,8 +1061,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
                   linked_exchange_id={@linked_exchange_id}
                   exchange_id_input={@exchange_id_input}
                   last_match={@last_match}
-                  last_match_exchange_id={last_match_exchange_id(@last_match)}
-                  opened_exchange_id={opened_exchange_id(assigns)}
+                  last_match_exchange_id={PreviewRuntime.last_match_exchange_id(@last_match)}
+                  opened_exchange_id={PreviewRuntime.opened_exchange_id(assigns)}
                   preview_exchange_id={@preview_exchange_id}
                   suggested_path_label={suggested_path_label(@pipeline)}
                   new_label_key={@new_label_key}
@@ -2920,13 +1137,13 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
                           running: @running,
                           run_error: @run_error,
                           recorded_calls: @recorded_calls,
-                          outputs: card_outputs(@preview, @step_outputs),
-                          upstream: preview_upstream(@preview),
+                          outputs: PreviewRuntime.card_outputs(@preview, @step_outputs),
+                          upstream: PreviewRuntime.preview_upstream(@preview),
                           recorded: %{
-                            status: recorded_status(@preview),
-                            at: recorded_at(@preview_exchange),
+                            status: PreviewRuntime.recorded_status(@preview),
+                            at: PreviewRuntime.recorded_at(@preview_exchange),
                             by: PreviewPanel.recorded_by(@preview_exchange),
-                            cut: recorded_cut(@preview, @preview_exchange),
+                            cut: PreviewRuntime.recorded_cut(@preview, @preview_exchange),
                             exchange_id: if(is_nil(@preview_copy_at), do: @preview_exchange_id)
                           },
                           current_user: @current_user
@@ -2970,9 +1187,9 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
             preview_full={@preview_full}
             opened_exchange={@opened_exchange}
             input_rows={if(@preview_exchange_id, do: PreviewFields.preview_input_rows(assigns))}
-            recorded_at={recorded_at(@preview_exchange)}
-            called_drafts={draft_names(assigns, :call)}
-            wrapper_drafts={draft_names(assigns, :wrapper)}
+            recorded_at={PreviewRuntime.recorded_at(@preview_exchange)}
+            called_drafts={PreviewRuntime.draft_names(assigns, :call)}
+            wrapper_drafts={PreviewRuntime.draft_names(assigns, :wrapper)}
             granted_proxy_users={@granted_proxy_users}
             current_user={@current_user}
             myself={@myself}
