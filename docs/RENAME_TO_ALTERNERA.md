@@ -318,3 +318,73 @@ SDK) all create new module names. Named before the rename they are
 renamed twice; named after it they are born right. The compile
 decoupling and the editor split are done, so nothing large is in flight,
 which is the window this needs.
+
+## Release note
+
+What an operator or developer sees change when the rename lands. Every
+item below is also in the pull request that carried it out.
+
+- **Environment variables** are `ALTERNERA_PROXY_*` now. The old
+  `REACTIVE_PROXY_*` names are still read while the new one is unset, and
+  the node logs one deprecation warning per old name at boot; a later
+  release stops reading them. `RP_P12_*` in the test scripts are
+  `AP_P12_*`.
+- **Release and binary**: the release is `_build/prod/rel/alternera_proxy`
+  and the binary `bin/alternera_proxy` (`bin/server`, `bin/migrate` and
+  `bin/seed` call it); unit files that exec `bin/reactive_proxy` need the
+  new path. The admin-password task is
+  `mix alternera_proxy.reset_admin_password`.
+- **Docker**: the production image is `alternera_proxy:prod` with
+  containers `alternera_proxy_prod_*`; the dev compose file names
+  `alternera_proxy_postgres` and `alternera_proxy_app`; the HA example
+  builds `alternera_proxy:ha-example` under the compose project
+  `alternera-proxy-ha-example`, with containers `ap_ha_rp1`, `ap_ha_rp2`,
+  `ap_ha_lb` and the network `ap_db`. Compose volumes and the dev
+  project's default network are named after the checkout folder, which
+  did not move, so `reactive_proxy_default` and the existing volumes stay.
+- **Databases**: the default names are `alternera_proxy_dev` and
+  `alternera_proxy_test` (plus the `MIX_TEST_PARTITION` suffix), and the
+  dev compose file creates `alternera_proxy_dev`. Keep an existing
+  database by setting `DB_NAME`, or rename it:
+  `ALTER DATABASE reactive_proxy_dev RENAME TO alternera_proxy_dev;`
+  (the same for `reactive_proxy_test` and each partition database). A
+  production `DATABASE_URL` is unaffected.
+- **Sign-in**: the session cookie is `_alternera_proxy_key`, so every
+  browser is signed out once after the deploy.
+- **Log file**: `logs/reactive_proxy.log` is `logs/alternera_proxy.log`;
+  a log shipper tailing the old path needs the new one.
+- **Erlang node and cookie**: `alternera_proxy@127.0.0.1` with cookie
+  `alternera_proxy_secret` in the scripts and docs. Anything that starts a
+  node or connects to one (the dev box's `~/.bashrc`, the Mac Mini
+  playground, the Docker demo, Observatory targets that store a node
+  name) changes together, and a running node keeps its old name until it
+  restarts.
+- **Compiled pipelines, mocks and spies**: every stored module was built
+  under the old module names, so it no longer loads. Each tenant in
+  compiled mode evaluates interpreted (the same answers, slower) and its
+  compilation status says it needs a recompile until someone recompiles;
+  a proxy user pinned to an old version is interpreted until re-pinned to
+  a recompiled one. The matching-semantics version went from 12 to 13 to
+  say so.
+- **Oban jobs** written before the deploy are rewritten to the new worker
+  names by the `rename_to_alternera` migration, in every state.
+- **Mail**: the default sender name is "Alternera Proxy"; an installation
+  still on the old default "Reactive Proxy" is switched by the same
+  migration, and a name the operator chose stays.
+- **Certificates**: new tenant CAs, endpoint and client certificates say
+  `O=AlterneraProxy`; ones already issued keep `O=ReactiveProxy` and keep
+  working. The endpoint certificate downloads as
+  `alternera-proxy-endpoint.pem`, and the macOS keychain command shown on
+  the Certificates tab names the CA `AlterneraProxy-CA`.
+- **Unchanged on the wire**: the `reactive-proxy-*` request and response
+  headers (`reactive-proxy-test-id`, `REACTIVE-PROXY-TEST-CREATE`,
+  `REACTIVE-PROXY-SCENARIO-EXECUTION-ID`, `x-reactive-proxy-depth`, …)
+  keep their names. They are a client-facing protocol, and nothing about
+  the product name needs to be in them.
+- **Assistant and MCP**: the in-app assistant's tool prefix is
+  `mcp__alternera_proxy__`; an external MCP client keeps whatever server
+  name it was configured with. The Postman collections are
+  `postman/alternera_proxy_*_collection.json`. An unsent assistant draft
+  kept in the browser from before the deploy is not restored.
+- **CSS**: the `rp-` component classes and `--rp-` custom properties are
+  `ap-` and `--ap-`; only matters to someone styling the UI from outside.

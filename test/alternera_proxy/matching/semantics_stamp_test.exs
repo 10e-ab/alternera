@@ -525,4 +525,107 @@ defmodule AlterneraProxy.Matching.SemanticsStampTest do
                TestsRuntime.execute_mock_match(tenant.id, request())
     end
   end
+
+  # ---------------------------------------------------------------------------
+  # The product rename (docs/RENAME_TO_ALTERNERA.md)
+  # ---------------------------------------------------------------------------
+
+  # rename:keep (the module prefix stored modules carried before the rename)
+  @old_prefix "ReactiveProxy"
+  # The matching semantics of the last release before the rename; the
+  # rename bumped it, which is what flags every stored module for a recompile.
+  @pre_rename_semantics 12
+
+  # The generated source compiled under the name a module built before the
+  # rename carried, stamped with the last version from before it: what every
+  # stored row holds on the first boot after the rename.
+  defp store_pre_rename_version(store, compile, tenant_id, version) do
+    {:ok, result} = compile.(version)
+    # Compiling loads the module under its current name; after the rename no
+    # module of that name was ever loaded.
+    purge(result.module_name)
+
+    old_module = Module.concat([@old_prefix | tl(Module.split(result.module_name))])
+
+    ast =
+      result.source
+      |> restamp(@pre_rename_semantics)
+      |> Macro.prewalk(fn
+        {:defmodule, meta, [_name | rest]} -> {:defmodule, meta, [old_module | rest]}
+        node -> node
+      end)
+
+    bytecode = bytecode_for(old_module, ast)
+    metadata = restamp_metadata(result.metadata, @pre_rename_semantics)
+
+    :ok = store.(tenant_id, version, inspect(old_module), bytecode, nil, metadata)
+    on_exit(fn -> purge(old_module) end)
+    old_module
+  end
+
+  describe "a module stored before the rename" do
+    test "pipelines evaluate interpreted and the status asks for a recompile", %{tenant: tenant} do
+      store_pre_rename_version(
+        &Storage.store_bytecode/6,
+        &Pipelines.Compiler.compile_pipelines(tenant.id, [pipeline()], version: &1),
+        tenant.id,
+        7
+      )
+
+      {:ok, _} = Storage.record_successful_compilation(tenant.id, 7, 1)
+
+      {:ok, _} =
+        Storage.update_compilation_status(tenant.id, %{semantics_version: @pre_rename_semantics})
+
+      {:ok, _} = Storage.set_active_version(tenant.id, 7)
+
+      # The bytecode names the old module, so the load refuses it outright.
+      assert Pipelines.Evaluator.get_evaluation_mode(tenant.id, 7) == :interpreted
+      assert Pipelines.Evaluator.get_evaluation_mode(tenant.id) == :interpreted
+      assert needs_recompile?(pipelines_status(tenant.id), tenant.id)
+
+      # A recompile under the running code is served compiled again.
+      {:ok, result} = Pipelines.Compiler.compile_pipelines(tenant.id, [pipeline()], version: 8)
+      on_exit(fn -> purge(result.module_name) end)
+
+      :ok =
+        Storage.store_bytecode(
+          tenant.id,
+          8,
+          result.module_name,
+          result.bytecode,
+          result.source,
+          result.metadata
+        )
+
+      {:ok, _} = Storage.record_successful_compilation(tenant.id, 8, 1)
+      {:ok, _} = Storage.set_active_version(tenant.id, 8)
+
+      assert Pipelines.Evaluator.get_evaluation_mode(tenant.id, 8) ==
+               {:compiled, result.module_name, 8}
+
+      refute needs_recompile?(pipelines_status(tenant.id), tenant.id)
+    end
+
+    test "mocks fall back to interpreted and the status asks for a recompile", %{tenant: tenant} do
+      store_pre_rename_version(
+        &TestsStorage.store_bytecode/6,
+        &TestsCompiler.compile_tests(tenant.id, [mock()], version: &1, test_type: :mock),
+        tenant.id,
+        7
+      )
+
+      {:ok, _} = TestsStorage.set_active_version_by_type(tenant.id, :mock, 7)
+
+      {:ok, status} =
+        TestsStorage.update_compilation_status(tenant.id, %{
+          semantics_version: @pre_rename_semantics
+        })
+
+      simulate_tests_restart()
+
+      assert TestsRuntime.execute_mock_match(tenant.id, request()) == {:fallback, :interpreted}
+      assert needs_recompile?(status, tenant.id)
+    end
+  end
 end

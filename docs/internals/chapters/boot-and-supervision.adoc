@@ -58,7 +58,10 @@ Tables and state created here, in order:
   whenever its installation flag is on, returns `:ignore` from `init/1`
   when the snapshot says the feature is unlicensed.
 * File logging is configured (`logs/debug.log`, `logs/alternera_proxy.log`,
-  `logs/error.log`).
+  `logs/error.log`). Right after, `LegacyEnvVars.warn/1` logs one warning
+  per environment variable still set under its name from before the
+  rename (the `:legacy_env_vars` list `config/runtime.exs` builds, see
+  <<appendix>>).
 
 === The tree
 

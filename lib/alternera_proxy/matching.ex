@@ -65,10 +65,14 @@ defmodule AlterneraProxy.Matching do
   `Pipelines.AllowedMethods` counts a Continue pipeline's methods; 12, the
   path condition's `equals_with_query` operator, which a module built
   under 11 reads as `equals`, and `equals` ignoring a `?query` on its
-  pattern, which a module built under 11 bakes into the path.
+  pattern, which a module built under 11 bakes into the path; 13, the
+  product rename (`docs/RENAME_TO_ALTERNERA.md`): a module built under 12
+  carries the old module prefix in its own name and in every call it
+  makes, so it does not even load, and the bump makes the compilation
+  status rows report that every tenant needs a recompile.
   """
   @spec semantics_version() :: pos_integer()
-  def semantics_version, do: 12
+  def semantics_version, do: 13
 
   @doc """
   The facts a compiled clause head may prove for `conditions` and a

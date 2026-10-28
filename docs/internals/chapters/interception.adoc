@@ -6393,11 +6393,16 @@ before a matching rule changed would keep serving the old answers. Every
 generated module therefore exports `semantics_version/0`, the
 `AlterneraProxy.Matching.semantics_version/0` it was compiled under, and both
 status rows record that number in `semantics_version` on each successful
-compile. The number is 6 since a step that reads a body step's output and
-writes the response of an Implementation of own steps is prepared for the
-body phase, and a Script's empty To list keeps its result instead of
-writing its body: a module of version 5 embeds both the old way. 5 was the
-restricted Host field, which a module of version 4 matches with globs,
+compile. The number is 13 since the product rename
+(`docs/RENAME_TO_ALTERNERA.md`): a module built under 12 or earlier
+carries the old module prefix in its own name and in every call it makes,
+so `:code.load_binary/3` refuses it as `:badfile` before the stamp is
+read, and the bump is what makes the status rows' `needs_recompile?` say
+so. The documentation of `semantics_version/0` lists every bump; the early
+ones: 6 prepared a step that reads a body step's output and writes the
+response of an Implementation of own steps for the body phase, and made a
+Script's empty To list keep its result instead of writing its body; 5 was
+the restricted Host field, which a module of version 4 matches with globs,
 regexes and ports; 4 the path `template` operator
 (<<path-templates>>), which a module of version 3 reads as `equals`; 3
 was `match_definitions/0` (<<allowed-methods>>): a module of version 2

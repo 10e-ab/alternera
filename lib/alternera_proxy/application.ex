@@ -12,6 +12,7 @@ defmodule AlterneraProxy.Application do
 
   alias AlterneraProxy.Accounts.SigningSecretCheck
   alias AlterneraProxy.Assistant.Availability
+  alias AlterneraProxy.LegacyEnvVars
   alias AlterneraProxy.Logging.FileLogFormat
   alias AlterneraProxy.Mcp.SessionStore
   alias AlterneraProxy.Observatory.LiveOutput
@@ -143,6 +144,11 @@ defmodule AlterneraProxy.Application do
 
     # Setup file logging with rotation using Erlang's built-in :logger_std_h
     setup_file_logging()
+
+    # Environment variables still set under their name from before the
+    # rename; config/runtime.exs read them, this says so once per name, now
+    # that the log files are open.
+    LegacyEnvVars.warn(Application.get_env(:alternera_proxy, :legacy_env_vars, []))
 
     children = [
       # Core infrastructure (independent services)
