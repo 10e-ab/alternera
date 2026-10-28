@@ -682,7 +682,13 @@ fi
 for pair in $REQUIRE_HOSTS; do
   # name=expected[=locality]
   rest="${pair#*=}"
-  require_host "${pair%%=*}" "${rest%%=*}" "$(case "$rest" in *=*) echo "${rest#*=}" ;; *) echo local ;; esac)"
+  # Not inside "$(...)": bash 3.2 (macOS) reads a pattern's ")" there as
+  # the end of the substitution.
+  case "$rest" in
+    *=*) locality="${rest#*=}" ;;
+    *) locality=local ;;
+  esac
+  require_host "${pair%%=*}" "${rest%%=*}" "$locality"
 done
 
 for addr in $REQUIRE_ADDRS; do
