@@ -3159,7 +3159,11 @@ to remove the rows whose time has passed. On the same pass, and 2 s
 after a `"pipelines:changes"` message for a tenant, it drops the cache
 containers' own stores whose pipeline version is not the one the engine
 has loaded (<<cache-container>>), with their counters (`Store.drop_store/2`);
-a tenant whose list the engine has not loaded waits for a later pass. An entry whose value holds a
+a tenant whose list the engine has not loaded waits for a later pass. A
+pipeline test run's scope is never swept this way
+(`Sweeper.sweep_loaded_versions/1` skips a `Scope.scoped?/1` key): the
+run prepared its pipelines at a version the engine need not hold, and it
+drops its scope itself when it ends. An entry whose value holds a
 `Pipelines.Body` file under `"body"` (a cached response, spec 062 S3)
 releases the file when it is replaced, evicted, expired, deleted or
 cleared. When the sweeper starts it removes every `tenants/*/cache`

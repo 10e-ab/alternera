@@ -16,6 +16,7 @@ defmodule ReactiveProxy.Pipelines.Store.Sweeper do
       pass and #{2} seconds after a pipeline of the tenant changed
       (`"pipelines:changes"`); a tenant whose list is not loaded is left
       for a later pass. A pipeline that is gone takes its entries with it.
+      A pipeline test run's scope is skipped (`sweep_loaded_versions/1`).
     * It drops a pipeline test run's private store (`Store.Scope`) older
       than #{10} minutes: a run drops its own when it ends, so one still
       there is a crashed run's (spec 067).
@@ -122,9 +123,16 @@ defmodule ReactiveProxy.Pipelines.Store.Sweeper do
 
   def handle_info(_other, state), do: {:noreply, state}
 
-  # The tenants that hold private cache entries (or those given), each
-  # against the list its engine has loaded; no database read here.
-  defp sweep_loaded_versions(tenants) do
+  @doc """
+  Runs `sweep_versions/2` for the tenants that hold cache containers' own
+  entries (`:all`) or those given, each against the list its engine has
+  loaded; no database read here. A pipeline test run's scope
+  (`Store.Scope`) is never swept: its entries belong to the version the run
+  prepared, which need not be the one the engine holds, and the run drops
+  them itself when it ends.
+  """
+  @spec sweep_loaded_versions(:all | [binary()]) :: :ok
+  def sweep_loaded_versions(tenants) do
     tenants =
       if tenants == :all,
         do:
@@ -135,7 +143,7 @@ defmodule ReactiveProxy.Pipelines.Store.Sweeper do
           |> Enum.uniq(),
         else: tenants
 
-    for tenant <- tenants do
+    for tenant <- tenants, not Scope.scoped?(tenant) do
       case Engine.cached_pipelines(tenant) do
         pipelines when is_list(pipelines) -> sweep_versions(tenant, pipelines)
         _miss -> :ok
