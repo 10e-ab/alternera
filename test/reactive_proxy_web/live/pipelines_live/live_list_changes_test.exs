@@ -14,7 +14,11 @@ defmodule ReactiveProxyWeb.PipelinesLive.LiveListChangesTest do
   alias ReactiveProxy.Pipelines.Pipeline
 
   @table "/pipelines?pipelines_view=table"
-  @wait 2_000
+  # Every wait below is on the list's gathering timer (`ListChanges`,
+  # 300 ms, 1 s at most) plus one reload of the list. 2 s ran out once under
+  # a full local suite; the bound only says how long a failure takes to
+  # show, the page's speed is not under test here.
+  @wait 5_000
 
   setup %{conn: conn} do
     tenant = create_tenant(%{name: "Live list #{System.unique_integer([:positive])}"})

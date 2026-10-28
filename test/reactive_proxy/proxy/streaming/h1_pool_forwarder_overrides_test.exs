@@ -464,6 +464,13 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarderOverridesTest do
       end
     end
 
+    # The response is the first through a fresh Bandit upstream, a cold
+    # pipeline load and, with `http2`, a new H2 holder and its h2c
+    # handshake. 5 s ran out once in a full local suite (36 cases on 4
+    # cores); these tests are about which leg is used, not how fast, and a
+    # hung bridge still fails at 10 s.
+    @first_response_wait 10_000
+
     # A Bandit upstream speaks both HTTP/1.1 and h2c, so the response alone
     # does not say which leg was used; the bridge-decision telemetry does.
     defp start_h2_capable_upstream do
@@ -480,7 +487,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarderOverridesTest do
         {client, task} = start_forwarder(tenant_id: tenant.id, upstream_scheme: :http)
         :ok = :gen_tcp.send(client, get_request(port, "/h2"))
 
-        assert {:ok, "200"} = recv_status(client, 5_000)
+        assert {:ok, "200"} = recv_status(client, @first_response_wait)
 
         {_measurements, meta} =
           TelemetryHelpers.assert_event(ref, @bridge_decided,
@@ -507,7 +514,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarderOverridesTest do
         {client, task} = start_forwarder(tenant_id: tenant.id, upstream_scheme: :http)
         :ok = :gen_tcp.send(client, get_request(port, "/h1"))
 
-        assert {:ok, "200"} = recv_status(client, 5_000)
+        assert {:ok, "200"} = recv_status(client, @first_response_wait)
 
         TelemetryHelpers.refute_event(ref, @bridge_decided,
           timeout: 300,
