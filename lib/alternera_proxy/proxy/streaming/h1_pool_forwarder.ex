@@ -61,6 +61,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
   alias AlterneraProxy.Proxy.OriginalResponse
   alias AlterneraProxy.Proxy.PassthroughStatsCollector
   alias AlterneraProxy.Proxy.ProxyHelpers
+  alias AlterneraProxy.Proxy.ReverseHeaders
   alias AlterneraProxy.Proxy.StreamBudget
   alias AlterneraProxy.Proxy.Streaming.BodyRateFloor
   alias AlterneraProxy.Proxy.Streaming.RetryPolicy
@@ -4061,6 +4062,49 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
     end
   end
 
+  # A reverse site's `Server-Timing` (`Proxy.ReverseHeaders`), nil when the
+  # site does not send it. Taken as the head goes to the client: `total`
+  # runs from the request's arrival, `upstream` from the request head's
+  # send (`send_request_head/6`) to the upstream's response head.
+  defp reverse_server_timing(%{reverse: %{send_server_timing: true}}, parsed, acc) do
+    now = System.monotonic_time(:microsecond)
+
+    upstream_us =
+      case Map.get(parsed, :upstream_sent_mono) do
+        sent when is_integer(sent) -> (acc.first_byte_mono || now) - sent
+        _ -> nil
+      end
+
+    ReverseHeaders.server_timing(%{
+      total_us: acc.started_mono && now - acc.started_mono,
+      pipeline_us: meta_of(parsed).pipeline_evaluation_time_us,
+      upstream_us: upstream_us
+    })
+  end
+
+  defp reverse_server_timing(_state, _parsed, _acc), do: nil
+
+  defp bridge_server_timing(%{reverse: %{send_server_timing: true}}, parsed),
+    do: %{
+      started_mono: Map.get(parsed, :arrived_mono),
+      pipeline_us: meta_of(parsed).pipeline_evaluation_time_us
+    }
+
+  defp bridge_server_timing(_state, _parsed), do: nil
+
+  # The proxy's own `Server-Timing` field line, spliced in before the head's
+  # blank line like the spy headers: wire bytes only, after any line the
+  # upstream sent.
+  defp put_server_timing_line(raw_head, nil), do: raw_head
+
+  defp put_server_timing_line(raw_head, value) do
+    size = byte_size(raw_head)
+
+    if size >= 4 and binary_part(raw_head, size - 4, 4) == "\r\n\r\n",
+      do: binary_part(raw_head, 0, size - 2) <> "Server-Timing: " <> value <> "\r\n\r\n",
+      else: raw_head
+  end
+
   # The request's ALTERNERA-PROXY-TEST-SEQ value, if present (case-insensitive).
   defp request_test_seq(parsed), do: request_header(parsed, "alternera-proxy-test-seq")
 
@@ -5461,6 +5505,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
         header_lines
         |> reverse_apply_host_policy(reverse, fixed)
         |> reverse_apply_forwarded_headers(state, parsed, reverse)
+        |> reverse_apply_trace_headers(parsed, reverse)
         |> Kernel.++(tail)
         |> Enum.join("\r\n")
 
@@ -5534,6 +5579,65 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
   end
 
   defp reverse_apply_forwarded_headers(lines, _state, _parsed, _reverse), do: lines
+
+  # The site's trace headers toward the upstream (`Proxy.ReverseHeaders`),
+  # after the pipelines like the trio above: `traceparent` only when no
+  # line of that name is left, `X-Request-Start` in place of the client's.
+  defp reverse_apply_trace_headers(lines, parsed, reverse) do
+    lines
+    |> reverse_put_traceparent(parsed, reverse)
+    |> reverse_put_request_start(parsed, reverse)
+  end
+
+  defp reverse_put_traceparent(lines, parsed, %{send_traceparent: true}) do
+    with id when is_binary(id) <- Map.get(parsed, :exchange_record_id),
+         false <- Enum.any?(lines, &reverse_header_line_parts(&1, "traceparent")),
+         {:ok, value} <- ReverseHeaders.traceparent(Map.get(parsed, :trace_id), id) do
+      lines ++ ["traceparent: " <> value]
+    else
+      _ -> lines
+    end
+  end
+
+  defp reverse_put_traceparent(lines, _parsed, _reverse), do: lines
+
+  defp reverse_put_request_start(lines, %{arrived_at: %DateTime{} = at}, %{
+         send_request_start: true
+       }),
+       do:
+         reverse_replace_or_append(
+           lines,
+           "x-request-start",
+           "X-Request-Start",
+           ReverseHeaders.request_start(at)
+         )
+
+  defp reverse_put_request_start(lines, _parsed, _reverse), do: lines
+
+  # The same two on the H1→H2 bridge's header list (lowercased names), for
+  # a reverse site whose upstream speaks HTTP/2.
+  defp reverse_trace_header_list(headers, parsed, %{} = reverse) do
+    headers =
+      with true <- Map.get(reverse, :send_traceparent) == true,
+           id when is_binary(id) <- Map.get(parsed, :exchange_record_id),
+           false <- List.keymember?(headers, "traceparent", 0),
+           {:ok, value} <- ReverseHeaders.traceparent(Map.get(parsed, :trace_id), id) do
+        headers ++ [{"traceparent", value}]
+      else
+        _ -> headers
+      end
+
+    case {reverse, Map.get(parsed, :arrived_at)} do
+      {%{send_request_start: true}, %DateTime{} = at} ->
+        Enum.reject(headers, &match?({"x-request-start", _}, &1)) ++
+          [{"x-request-start", ReverseHeaders.request_start(at)}]
+
+      _ ->
+        headers
+    end
+  end
+
+  defp reverse_trace_header_list(headers, _parsed, _reverse), do: headers
 
   defp reverse_set_xff(lines, client_ip) when is_binary(client_ip) and client_ip != "",
     do: reverse_replace_or_append(lines, "x-forwarded-for", "X-Forwarded-For", client_ip)
@@ -6312,7 +6416,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
         state,
         parsed,
         {parsed.method, h2_path, "HTTP/1.1"},
-        headers,
+        reverse_trace_header_list(headers, parsed, Map.get(state, :reverse)),
         owner,
         has_body?,
         rec_acc
@@ -6376,7 +6480,10 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
            # A 401 to an Authorize step's token is renewed for in the
            # translator (`Proxy.AuthRenewal`); the fetch joins the trace.
            auth_renewal: AuthRenewal.entry(meta_of(parsed).directives, headers),
-           trace_id: Map.get(parsed, :trace_id) || Map.get(parsed, :exchange_record_id)
+           trace_id: Map.get(parsed, :trace_id) || Map.get(parsed, :exchange_record_id),
+           # A reverse site's `Server-Timing`, written by the translator,
+           # which sends the response head on this leg.
+           server_timing: bridge_server_timing(state, parsed)
          ) do
       {:ok, handle} ->
         if has_body? do
@@ -8030,6 +8137,8 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
     # with a fresh worker. Mirrors legacy `:retry_with_fresh_upstream`.
     case H1Connection.send_request_head(conn, request_line, upstream_headers_block) do
       {:ok, conn} ->
+        # The upstream's wait in a reverse site's `Server-Timing` runs from here.
+        parsed = Map.put(parsed, :upstream_sent_mono, System.monotonic_time(:microsecond))
         continue_exchange(state, conn, parsed, acc)
 
       {:error, reason, conn}
@@ -8922,6 +9031,9 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
     {acc, raw_resp_head} =
       maybe_inject_spy_headers(state, parsed, acc, resp_headers, raw_resp_head, status)
 
+    raw_resp_head =
+      put_server_timing_line(raw_resp_head, reverse_server_timing(state, parsed, acc))
+
     {parsed, acc, raw_resp_head} = dechunk_for_http10(parsed, conn, acc, status, raw_resp_head)
 
     case send_inbound(state, raw_resp_head) do
@@ -9650,6 +9762,12 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
         status,
         spy_view(parsed, elem(sent_body, 1))
       )
+
+    head_headers =
+      case reverse_server_timing(state, parsed, acc) do
+        nil -> head_headers
+        value -> head_headers ++ [{"Server-Timing", value}]
+      end
 
     # A body as it was goes to an HTTP/1.0 client with its length, framed
     # as a rewritten one is (`http10_client?/1`).

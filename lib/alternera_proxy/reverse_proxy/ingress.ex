@@ -521,6 +521,9 @@ defmodule AlterneraProxy.ReverseProxy.Ingress do
             fixed_upstream: entry.upstream,
             host_header_policy: entry.host_header_policy,
             forward_headers: entry.forward_headers,
+            send_traceparent: entry.send_traceparent,
+            send_request_start: entry.send_request_start,
+            send_server_timing: entry.send_server_timing,
             client_ip: client_ip
           }
         }

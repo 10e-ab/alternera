@@ -653,8 +653,10 @@ proxy's recordings: see **Send a traceparent on pipeline calls** in
 [tenant settings](tenant-settings.md#recording) and the Request step's
 **Send traceparent** ([pipelines](pipelines.md)). The header names the
 call's own exchange as its parent, so a service's log of it leads back
-to the call's row. It is off by default, and the client's forwarded
-request is never given one.
+to the call's row. It is off by default. A reverse site can give the
+requests it forwards one too: see **Send traceparent** in
+[reverse proxy](reverse-proxy.md#trace-and-timing-headers). On the
+forward proxy, the client's request is never given one.
 
 ### Passing a host or domain through
 

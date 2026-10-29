@@ -147,7 +147,7 @@ defmodule AlterneraProxy.Mcp.SettingsTools do
       end
 
       argument :pipeline_calls_send_traceparent, :boolean do
-        description "Pipeline calls carry a W3C traceparent naming the exchange's trace, so a backend can match its logs to the proxy's recordings. A Request step's trace_context setting overrides it. The client's forwarded request is never changed. Off by default."
+        description "Pipeline calls carry a W3C traceparent naming the exchange's trace, so a backend can match its logs to the proxy's recordings. A Request step's trace_context setting overrides it. This setting leaves the client's forwarded request alone; a reverse site's own Send traceparent covers that. Off by default."
       end
 
       run fn input, context ->

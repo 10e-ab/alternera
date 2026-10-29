@@ -263,6 +263,9 @@ hostname, local address and ALPN, and the connection is dispatched through
   fixed_upstream: %{scheme: :http | :https, host: binary, port: 1..65535} | nil,
   host_header_policy: :preserve | :rewrite,
   forward_headers: boolean,
+  send_traceparent: boolean,
+  send_request_start: boolean,
+  send_server_timing: boolean,
   client_ip: binary
 }
 ----
@@ -311,6 +314,37 @@ arrived and adds none. Client-supplied values are never used for
 attribution either way; the recording uses the connection's peer address.
 Every other byte of the header block keeps its exact casing, order and
 value.
+
+Three more site flags, all off by default, add trace and timing headers;
+`Proxy.ReverseHeaders` makes their values. They run with the forwarded
+headers, after the pipelines, in the same seams:
+`reverse_upstream_headers_block/2` and the H1→H2 bridge's header list in
+`H1PoolForwarder`, `apply_reverse_trace_headers/3` in `H2HolderCodec`
+(both of its upstream legs), and `reverse_upgrade_headers_block/2` in
+`Streaming.WebSocketUpgrade`. The recording takes the request head before
+them, as it does before the trio.
+
+* `send_traceparent` writes a `traceparent` only when no field of that
+  name is left: the exchange's trace (`TraceContext.effective/1`'s
+  choice: inherited, adopted from the client, else the exchange's id),
+  the right-most 8 bytes of the exchange id as parent-id, flags `01`.
+  A client's `traceparent`, valid or not, is never rewritten. A WebSocket
+  handshake row takes the id the HTTP/1.1 door minted for the request
+  (`exchange_record_id`), so the parent-id names that row.
+* `send_request_start` writes `X-Request-Start: t=` and the request's
+  arrival (`arrived_at`) in microseconds since the epoch, replacing every
+  client copy, as the trio does.
+* `send_server_timing` adds a `Server-Timing` field after the upstream's
+  own on a final response head the upstream sent, beside the spy result
+  headers and, like them, on the wire only:
+  `alternera-total` (arrival to the head going out), `alternera-pipeline`
+  (`ExchangeMetadata.pipeline_evaluation_time_us`) and `alternera-upstream`
+  (the request head's send, or the HTTP/2 stream's dispatch, to the
+  upstream's response head). `H1PoolForwarder` writes it on the streamed and
+  the buffered head, `H2HolderCodec` in `do_emit_response_headers/4` and
+  `send_spy_buffer/7`, and `Bridge.H1ToH2Translator` on both of its heads,
+  from a `:server_timing` option the owner passes. Answers a pipeline or a
+  mock gives carry none.
 
 The reverse path always streams. The ingress hands `PathSelector` the full
 outbound protocol set, because the upstream is site configuration rather

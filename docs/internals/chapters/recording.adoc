@@ -104,7 +104,8 @@ is the trace of the exchange whose Request step made the call
 (`:forward_call`, at every depth), the one an internal sender gave
 (`InternalAuth`'s payload, carried in `auth_info`: a replay or probe and
 the token fetch it needed), or the trace-id of a valid `traceparent` the
-client sent; the field itself is only read and is forwarded as sent. The
+client sent; the field itself is only read and is forwarded as sent (a
+reverse site with `send_traceparent` adds one only when none is left). The
 HTTP/1.1 door puts it on `parsed` (`put_trace/2`) and stamps the
 recording ctx (`put_reverse_recording_ctx/3`); the HTTP/2 door carries it
 in the stream's arrival and pending meta and passes it to

@@ -51,6 +51,7 @@ defmodule AlterneraProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
   alias AlterneraProxy.Proxy.AuthRenewal
   alias AlterneraProxy.Proxy.BodySpool
   alias AlterneraProxy.Proxy.HeldBytesBudget
+  alias AlterneraProxy.Proxy.ReverseHeaders
   alias AlterneraProxy.SSL.ClientIdentityStore
 
   # RFC 7540 §7 error code — stream no longer needed.
@@ -150,6 +151,10 @@ defmodule AlterneraProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
     # otherwise.
     auth_renewal = Keyword.get(opts, :auth_renewal)
     trace_id = Keyword.get(opts, :trace_id)
+    # A reverse site's `Server-Timing` (`Proxy.ReverseHeaders`):
+    # `%{started_mono:, pipeline_us:}` from the owner, nil when the site
+    # does not send it.
+    server_timing = Keyword.get(opts, :server_timing)
     # Idle timeout for the response loop. Mirrors `H2ToH1Translator`'s
     # per-tenant `recv_timeout_ms` so a tenant can tune the bridged H1→H2
     # path the same way; defaults to 60s to preserve prior behavior.
@@ -329,6 +334,9 @@ defmodule AlterneraProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
               spy_info: spy_info,
               request_seq: request_seq,
               spy_result: nil,
+              # The upstream's wait runs from the stream's open, just done;
+              # its response head stamps `head_mono`.
+              server_timing: server_timing_sent(server_timing),
               tenant_id: tenant_id,
               applied_pipelines: applied_pipelines,
               # What the response phases share with the request's
@@ -1621,6 +1629,7 @@ defmodule AlterneraProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
     {h1_headers, state} = maybe_apply_response_transformations(state, status, h1_headers)
     status = written_status(state, status)
     state = %{state | response_h2_headers: decoded_h2_headers}
+    state = stamp_server_timing_head(state)
     state = open_cache_fill(state, upstream_status, upstream_h1_headers)
 
     case Runner.stop(state.exchange) do
@@ -1834,6 +1843,8 @@ defmodule AlterneraProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
 
     {h1_headers_out, state} =
       maybe_inject_bridge_spy_headers(state, status, h1_headers_out)
+
+    h1_headers_out = put_server_timing(state, status, h1_headers_out)
 
     head_iodata = [response_line, serialize_h1_headers(h1_headers_out), "\r\n"]
 
@@ -2081,6 +2092,40 @@ defmodule AlterneraProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
        state.request_seq
      ), stash_spy_result(state, spy_info, spy_status, assertion_results)}
   end
+
+  defp server_timing_sent(nil), do: nil
+
+  defp server_timing_sent(timing),
+    do: Map.put(timing, :sent_mono, System.monotonic_time(:microsecond))
+
+  defp stamp_server_timing_head(%{server_timing: %{} = timing} = state) do
+    if Map.has_key?(timing, :head_mono),
+      do: state,
+      else: %{
+        state
+        | server_timing: Map.put(timing, :head_mono, System.monotonic_time(:microsecond))
+      }
+  end
+
+  defp stamp_server_timing_head(state), do: state
+
+  # A reverse site's `Server-Timing` on a final response head, after any the
+  # upstream sent; wire only, like the spy headers.
+  defp put_server_timing(%{server_timing: %{} = timing}, status, headers)
+       when is_integer(status) and status >= 200 do
+    now = System.monotonic_time(:microsecond)
+
+    value =
+      ReverseHeaders.server_timing(%{
+        total_us: timing[:started_mono] && now - timing.started_mono,
+        pipeline_us: timing[:pipeline_us],
+        upstream_us: timing[:sent_mono] && (timing[:head_mono] || now) - timing.sent_mono
+      })
+
+    if value, do: headers ++ [{"server-timing", value}], else: headers
+  end
+
+  defp put_server_timing(_state, _status, headers), do: headers
 
   # True when the spy needs the response body buffered before evaluation:
   # body assertion(s) present AND the response actually carries a body.
@@ -2420,6 +2465,8 @@ defmodule AlterneraProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
 
     {head_headers, state} =
       evaluate_buffered_spy(state, sb, eval_headers, spy_view(sb, eval_body))
+
+    head_headers = put_server_timing(state, sb.status, head_headers)
 
     {payload, framing, sent_headers, sent_size} =
       case rewritten do

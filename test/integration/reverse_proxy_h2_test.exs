@@ -271,6 +271,76 @@ defmodule AlterneraProxy.Integration.ReverseProxyH2Test do
     end
   end
 
+  describe "trace and timing headers" do
+    # The H2 door's own copy (`apply_reverse_trace_headers/3`,
+    # `put_server_timing/3` in H2HolderCodec), on the H2→H1 bridge leg this
+    # plain-HTTP upstream takes.
+    test "a site with all three on starts a trace, states the arrival and times the response",
+         ctx do
+      RP.update_reverse_site!(ctx.site_a, %{
+        send_traceparent: true,
+        send_request_start: true,
+        send_server_timing: true
+      })
+
+      {sock, ps} = h2_connect(ctx.tls_port, ctx.host_a)
+      pair = H2HpackCodecPair.new(4096, 4096)
+
+      pair =
+        send_request(sock, pair, 1, [
+          {":method", "GET"},
+          {":scheme", "https"},
+          {":authority", ctx.host_a},
+          {":path", "/h2-trace"},
+          {"x-request-start", "t=1"}
+        ])
+
+      {status, headers, _ps, _pair} = read_response_head(sock, ps, pair, 1)
+      assert status == "200"
+
+      assert [timing] = for({"server-timing", v} <- headers, do: v)
+      assert timing =~ ~r/^alternera-total;dur=\d+\.\d{3}, /
+      assert timing =~ ~r/alternera-upstream;dur=\d+\.\d{3}$/
+
+      assert_receive {:upstream_h1_head, head}, 10_000
+
+      assert ["00", trace, parent, "01"] =
+               head |> raw_head_value("traceparent") |> String.split("-")
+
+      assert parent == binary_part(trace, 16, 16)
+      assert "t=" <> micros = raw_head_value(head, "x-request-start")
+      assert String.to_integer(micros) > 1
+
+      :ssl.close(sock)
+    end
+
+    test "a client's traceparent goes as it came", ctx do
+      RP.update_reverse_site!(ctx.site_a, %{send_traceparent: true})
+      client = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"
+
+      {sock, ps} = h2_connect(ctx.tls_port, ctx.host_a)
+      pair = H2HpackCodecPair.new(4096, 4096)
+
+      pair =
+        send_request(sock, pair, 1, [
+          {":method", "GET"},
+          {":scheme", "https"},
+          {":authority", ctx.host_a},
+          {":path", "/h2-trace-client"},
+          {"traceparent", client}
+        ])
+
+      {status, headers, _ps, _pair} = read_response_head(sock, ps, pair, 1)
+      assert status == "200"
+      refute List.keymember?(headers, "server-timing", 0)
+
+      assert_receive {:upstream_h1_head, head}, 10_000
+      assert raw_head_value(head, "traceparent") == client
+
+      :ssl.close(sock)
+    end
+  end
+
   # A site's upstream is configuration, so its dial skips the client-SSRF
   # guard. A `rewrite_host` rule wins over that upstream, as it does on the
   # HTTP/1.1 door, and its target is not the site's configuration: it is
@@ -849,6 +919,19 @@ defmodule AlterneraProxy.Integration.ReverseProxyH2Test do
           {body, ps} = drain_data(sock, ps, stream_id, <<>>)
           {status, body, ps, pair}
         end
+
+      {other, _ps} ->
+        flunk("expected response HEADERS on stream #{stream_id}, got: #{inspect(other)}")
+    end
+  end
+
+  # `read_response/4` with the response head's fields instead of the body.
+  defp read_response_head(sock, ps, pair, stream_id) do
+    case recv_content_frame(sock, ps) do
+      {{:headers, ^stream_id, end_stream?, true, block}, ps} ->
+        {:ok, resp_headers, pair} = H2HpackCodecPair.decode(pair, block)
+        ps = if end_stream?, do: ps, else: sock |> drain_data(ps, stream_id, <<>>) |> elem(1)
+        {header_value(resp_headers, ":status"), resp_headers, ps, pair}
 
       {other, _ps} ->
         flunk("expected response HEADERS on stream #{stream_id}, got: #{inspect(other)}")

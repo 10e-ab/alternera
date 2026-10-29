@@ -70,6 +70,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
   alias AlterneraProxy.Proxy.HeldBytesBudget
   alias AlterneraProxy.Proxy.OriginalRequest
   alias AlterneraProxy.Proxy.OriginalResponse
+  alias AlterneraProxy.Proxy.ReverseHeaders
   alias AlterneraProxy.Proxy.StreamBudget
   alias AlterneraProxy.Proxy.Streaming.BodyRateFloor
   alias AlterneraProxy.Proxy.TraceContext
@@ -3787,6 +3788,47 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
     end
   end
 
+  # A reverse site's `Server-Timing` (`Proxy.ReverseHeaders`) on a final
+  # response head, after any the upstream sent: wire only, like the spy
+  # headers (the recording took the head before). A trailer block carries
+  # no `:status` and gets none. `total` runs from the stream's arrival,
+  # `upstream` from its HEADERS' dispatch (`note_upstream_sent/2`) to the
+  # upstream's response head.
+  defp put_server_timing(%{reverse: %{send_server_timing: true}} = state, sid, decoded) do
+    with status when is_binary(status) <- find_pseudo(decoded, ":status"),
+         false <- String.starts_with?(status, "1"),
+         %{rec: %Recording.Accumulator{} = rec} = entry <- Map.get(state.streams, sid),
+         value when is_binary(value) <- server_timing_value(state, sid, entry, rec) do
+      decoded ++ [{"server-timing", value}]
+    else
+      _ -> decoded
+    end
+  end
+
+  defp put_server_timing(_state, _sid, decoded), do: decoded
+
+  defp server_timing_value(state, sid, entry, rec) do
+    now = System.monotonic_time(:microsecond)
+
+    upstream_us =
+      case Map.get(pending_meta_for(state, sid), :upstream_sent_mono) do
+        sent when is_integer(sent) -> (rec.first_byte_mono || now) - sent
+        _ -> nil
+      end
+
+    pipeline_us =
+      case entry do
+        %{metadata: %ExchangeMetadata{pipeline_evaluation_time_us: us}} -> us
+        _ -> nil
+      end
+
+    ReverseHeaders.server_timing(%{
+      total_us: rec.started_mono && now - rec.started_mono,
+      pipeline_us: pipeline_us,
+      upstream_us: upstream_us
+    })
+  end
+
   defp stash_spy_result(state, sid, status, assertion_results, response_time_us) do
     case Map.fetch(state.streams, sid) do
       {:ok, entry} ->
@@ -4344,6 +4386,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
   defp do_emit_response_headers(state, sid, decoded, end_stream?) do
     {state, decoded_with_spy} = maybe_apply_spy_headers(state, sid, decoded, <<>>)
     state = capture_response_headers_in_rec(state, sid, decoded)
+    decoded_with_spy = put_server_timing(state, sid, decoded_with_spy)
 
     # Contract (see "End-of-stream handling" above send_data_with_flow_control):
     # an end-of-stream HEADERS on a stream whose earlier response DATA is
@@ -4712,6 +4755,8 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
        }) do
     {state, decoded} =
       maybe_apply_spy_headers(state, sid, decoded, spy_view(entry, sent_bin || body_bin))
+
+    decoded = put_server_timing(state, sid, decoded)
 
     # The rewrite (and the spy evaluation above) updated the stream entry in
     # `state` — its rule meta now carries the outcome and the rewritten body
@@ -7426,7 +7471,13 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
         # (`HeaderTranslator.h2_to_h1/2`), which is exactly how the
         # `host_header_policy` must reach the bridge. No-op when
         # `state.reverse` is nil.
-        decoded_headers = apply_reverse_request_headers(decoded_headers, state)
+        decoded_headers =
+          decoded_headers
+          |> apply_reverse_request_headers(state)
+          |> apply_reverse_trace_headers(state, pending_meta_for(state, inbound_sid))
+
+        # The upstream's wait in a reverse site's `Server-Timing` runs from here.
+        state = note_upstream_sent(state, inbound_sid)
 
         # Two outbound atoms in play:
         #
@@ -9419,6 +9470,45 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
 
   defp inject_reverse_forwarded_headers(headers, _reverse, _state, _original_authority),
     do: headers
+
+  # The site's trace headers toward the upstream (`Proxy.ReverseHeaders`),
+  # after the pipelines like the trio above: `traceparent` only when the
+  # stream carries none, `x-request-start` in place of the client's.
+  defp apply_reverse_trace_headers(headers, %{reverse: %{} = reverse}, meta) do
+    headers =
+      with true <- Map.get(reverse, :send_traceparent) == true,
+           id when is_binary(id) <- meta.record_id,
+           false <- Enum.any?(headers, fn {k, _v} -> String.downcase(k) == "traceparent" end),
+           {:ok, value} <- ReverseHeaders.traceparent(meta.trace_id, id) do
+        headers ++ [{"traceparent", value}]
+      else
+        _ -> headers
+      end
+
+    case {Map.get(reverse, :send_request_start), meta.arrived_at} do
+      {true, %DateTime{} = at} ->
+        Enum.reject(headers, fn {k, _v} -> String.downcase(k) == "x-request-start" end) ++
+          [{"x-request-start", ReverseHeaders.request_start(at)}]
+
+      _ ->
+        headers
+    end
+  end
+
+  defp apply_reverse_trace_headers(headers, _state, _meta), do: headers
+
+  defp note_upstream_sent(%{reverse: %{send_server_timing: true}} = state, sid) do
+    case state.pending_meta do
+      %{^sid => meta} ->
+        meta = Map.put(meta, :upstream_sent_mono, System.monotonic_time(:microsecond))
+        %{state | pending_meta: Map.put(state.pending_meta, sid, meta)}
+
+      _ ->
+        state
+    end
+  end
+
+  defp note_upstream_sent(state, _sid), do: state
 
   # `host_header_policy: :rewrite` — the upstream sees its own name:
   # `:authority` (and any regular `host` header) is replaced with the
