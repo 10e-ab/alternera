@@ -2670,7 +2670,7 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionComponents do
   # `input.<name>` as the callee reads them; sorted, as text: masked under
   # `scope` as a variable of that name is.
   defp shown_named(step, key, prefix, scope, marks) do
-    context =
+    values =
       [step | Enum.map([:request_body, :response, :response_body], &detail(step, &1))]
       |> Enum.filter(&is_map/1)
       |> Enum.map(&detail(&1, key))
@@ -2679,15 +2679,15 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionComponents do
 
     shown =
       cond do
-        context == %{} ->
+        values == %{} ->
           %{}
 
         scope == nil ->
-          StepVars.shown(context, nil, :unmasked, marks)
+          StepVars.shown(values, nil, :unmasked, marks)
 
         true ->
           tenant_id = if is_binary(scope), do: scope
-          StepVars.shown(context, tenant_id, scope, marks)
+          StepVars.shown(values, tenant_id, scope, marks)
       end
 
     shown
