@@ -523,6 +523,106 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTest do
       refute has_element?(view, "#pipeline-flow-details")
     end
 
+    test "a Call step opens and closes its callee on its own", %{
+      conn: conn,
+      tenant: tenant,
+      pipeline: pipeline,
+      callee: callee
+    } do
+      # The callee calls a third pipeline: drawn inside it, as c1.
+      inner = create_pipeline(tenant, %{name: "Ledger #{System.unique_integer([:positive])}"})
+
+      callee
+      |> Ash.Changeset.for_update(
+        :update,
+        %{
+          after: [
+            %{"id" => "ledger", "plugin" => "call", "settings" => %{"pipeline_id" => inner.id}}
+          ]
+        },
+        authorize?: false,
+        tenant: tenant.id
+      )
+      |> Ash.update!(tenant: tenant.id)
+
+      {:ok, view, _html} = live(conn, ~p"/pipelines/#{pipeline}/flow")
+      assert has_element?(view, "label", "Called pipelines (2)")
+
+      # One Call step opens alone: the switch stays off, the inner Call
+      # step offers its own toggle.
+      view |> element("[id='pipeline-flow-call-toggle-after/0']") |> render_click()
+      assert has_element?(view, "[id='pipeline-flow-node-after/0'] #pipeline-flow-frame-c0")
+      refute has_element?(view, "#pipeline-flow-frame-c1")
+      assert has_element?(view, ~s(#pipeline-flow-calls[aria-checked="false"]))
+
+      view |> element("[id='pipeline-flow-call-toggle-c0:after/0']") |> render_click()
+      assert has_element?(view, "#pipeline-flow-frame-c1", inner.name)
+      assert has_element?(view, ~s(#pipeline-flow-calls[aria-checked="true"]))
+
+      # Closing the outer one hides both, and the details of a step of
+      # the inner callee.
+      render_hook(view, "select_node", %{"path" => "c1:implementation/0"})
+      assert has_element?(view, "#pipeline-flow-details", "in #{inner.name}")
+
+      view |> element("[id='pipeline-flow-call-toggle-after/0']") |> render_click()
+      refute has_element?(view, "#pipeline-flow-frame-c0")
+      refute has_element?(view, "#pipeline-flow-frame-c1")
+      refute has_element?(view, "#pipeline-flow-details")
+      assert has_element?(view, ~s(#pipeline-flow-calls[aria-checked="false"]))
+
+      # Not all open: the switch opens every one, and its next click
+      # closes every one.
+      view |> element("#pipeline-flow-calls") |> render_click()
+      assert has_element?(view, "#pipeline-flow-frame-c0")
+      assert has_element?(view, "#pipeline-flow-frame-c1")
+
+      view |> element("#pipeline-flow-calls") |> render_click()
+      refute has_element?(view, "#pipeline-flow-frame-c0")
+    end
+
+    test "a Call step's Preview shows the inputs it gave its callee", %{
+      conn: conn,
+      tenant: tenant,
+      pipeline: pipeline,
+      callee: callee
+    } do
+      pipeline
+      |> Ash.Changeset.for_update(
+        :update,
+        %{
+          after: [
+            %{
+              "id" => "audit",
+              "plugin" => "call",
+              "settings" => %{
+                "pipeline_id" => callee.id,
+                "inputs" => [%{"name" => "item", "value" => "forty-two"}]
+              }
+            }
+          ]
+        },
+        authorize?: false,
+        tenant: tenant.id
+      )
+      |> Ash.update!(tenant: tenant.id)
+
+      # A POST: After's Call runs.
+      exchange = record_run(tenant, pipeline, "POST")
+      {:ok, view, _html} = live(conn, ~p"/pipelines/#{pipeline}/flow?exchange=#{exchange.id}")
+
+      view
+      |> element("#pipeline-flow-mode [phx-value-tab='preview']")
+      |> render_click()
+
+      render_hook(view, "select_node", %{"path" => "after/0"})
+
+      assert has_element?(
+               view,
+               ~s(#pipeline-flow-preview-steps [data-input="input.item"]),
+               "forty-two"
+             )
+    end
+
     test "a save of the pipeline redraws it", %{conn: conn, pipeline: pipeline, tenant: tenant} do
       {:ok, view, _html} = live(conn, ~p"/pipelines/#{pipeline}/flow")
       refute has_element?(view, "[id='pipeline-flow-node-on_error/0']")

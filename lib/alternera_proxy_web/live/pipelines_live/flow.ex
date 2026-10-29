@@ -247,6 +247,13 @@ defmodule AlterneraProxyWeb.PipelinesLive.Flow do
      |> push_event("flow-refit", %{})}
   end
 
+  def handle_event("toggle_call", %{"path" => path}, socket) do
+    {:noreply,
+     socket
+     |> update(:flow, &FlowState.toggle_call(&1, path))
+     |> push_event("flow-refit", %{})}
+  end
+
   def handle_event("toggle_wrappers", _params, socket) do
     {:noreply,
      socket

@@ -5277,6 +5277,17 @@ open their details like any other, and on the Preview they show what
 the Call step recorded of them. The called pipeline's name opens its own
 flow.
 
+To open just one, click the chevron on its Call step; the chevron at the
+left of an open Call step's header closes it again, with every pipeline
+drawn inside it. The switch stays on only while every Call step is open:
+when some are, it opens all of them, and when all are, it closes all of
+them.
+
+On the Preview, a Call step's details list the **Inputs** it gave the
+called pipeline, each as `input.<name>` with the value it resolved to on
+the exchange, masked as a variable of that name is. The pipeline
+executions show them on the Call step the same way.
+
 ### Moving around the flow
 
 - **Horizontal** and **Vertical** turn the flow left to right or top to

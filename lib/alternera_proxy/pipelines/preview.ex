@@ -2915,11 +2915,24 @@ defmodule AlterneraProxy.Pipelines.Preview do
   defp mask_vars(outcome, tenant_id, scope, marks),
     do: mask_context(outcome, tenant_id, scope, marks)
 
-  # The context a step wrote (spec 063), masked as variables of those names.
+  # The context a step wrote (spec 063), and the inputs a Call step gave
+  # its callee, masked as variables of those names.
   defp mask_context(%{context: %{} = context} = outcome, tenant_id, scope, marks),
-    do: %{outcome | context: StepVars.shown(context, tenant_id, scope, marks)}
+    do:
+      mask_inputs(
+        %{outcome | context: StepVars.shown(context, tenant_id, scope, marks)},
+        tenant_id,
+        scope,
+        marks
+      )
 
-  defp mask_context(outcome, _tenant_id, _scope, _marks), do: outcome
+  defp mask_context(outcome, tenant_id, scope, marks),
+    do: mask_inputs(outcome, tenant_id, scope, marks)
+
+  defp mask_inputs(%{inputs: %{} = inputs} = outcome, tenant_id, scope, marks),
+    do: %{outcome | inputs: StepVars.shown(inputs, tenant_id, scope, marks)}
+
+  defp mask_inputs(outcome, _tenant_id, _scope, _marks), do: outcome
 
   defp mask_rewrite(%{"type" => type} = rewrite, tenant_id, scope)
        when type in ["headers", "header", "query"] do

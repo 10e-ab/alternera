@@ -141,7 +141,14 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
           match: FlowState.dry_match(assigns.state),
           link_exchange: FlowState.link_exchange(assigns.state),
           view: assigns.state.details_tab,
-          calls: if(assigns.state.show_calls?, do: assigns.state.calls, else: %{}),
+          calls: FlowState.open_calls(assigns.state),
+          closed_calls:
+            for(
+              path <- Map.keys(assigns.state.calls),
+              not FlowState.call_open?(assigns.state, path),
+              into: MapSet.new(),
+              do: path
+            ),
           edit?: assigns.state.editing?,
           canvas: selected_result(assigns.state),
           target: assigns.target,
@@ -268,7 +275,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
         >
           <.switch_button
             id={"#{@id}-calls"}
-            checked={@state.show_calls?}
+            checked={FlowState.all_calls_open?(@state)}
             phx-click="toggle_calls"
             phx-target={@target}
             aria-label="Show the called pipelines inside their Call steps"
@@ -997,17 +1004,20 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
         idle?(@node, @ctx) && "ap-flow-node-idle"
       ]}
     >
-      <button
-        type="button"
-        data-flow-node={@node.path}
-        data-flow-draggable={draggable?(@node, @ctx) && "true"}
-        class="ap-flow-container-head"
-        title={@node.description || @node.summary}
-      >
-        <span class="ap-flow-node-name">{@node.name}</span>
-        <span class="ap-flow-node-id">{@node.id}</span>
-        <.outcome_pill outcome={outcome(@node, @ctx)} />
-      </button>
+      <div class="flex items-stretch border-b border-gray-200 dark:border-gray-700">
+        <.call_toggle node={@node} ctx={@ctx} open />
+        <button
+          type="button"
+          data-flow-node={@node.path}
+          data-flow-draggable={draggable?(@node, @ctx) && "true"}
+          class="ap-flow-container-head flex-1 border-b-0 pl-1"
+          title={@node.description || @node.summary}
+        >
+          <span class="ap-flow-node-name">{@node.name}</span>
+          <span class="ap-flow-node-id">{@node.id}</span>
+          <.outcome_pill outcome={outcome(@node, @ctx)} />
+        </button>
+      </div>
       <div class="p-2">
         <.flow_frame frame={@frame} inner={[]} ctx={@ctx} />
       </div>
@@ -1031,13 +1041,20 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
       data-flow-node={@node.path}
       data-flow-draggable={draggable?(@node, @ctx) && "true"}
       class={[
-        "ap-flow-node",
+        "ap-flow-node relative",
         @node.note && "ap-flow-node-inactive",
         idle?(@node, @ctx) && "ap-flow-node-idle"
       ]}
       data-diff={diff_mark(@node, @ctx)}
       title={@node.description || "Calls " <> @callee}
     >
+      <.call_toggle
+        :if={MapSet.member?(@ctx.closed_calls, @node.path)}
+        node={@node}
+        ctx={@ctx}
+        open={false}
+        class="absolute right-1 top-1"
+      />
       <FlowHistoryPanel.diff_badge
         :if={diff_mark(@node, @ctx)}
         mark={diff_mark(@node, @ctx)}
@@ -1196,6 +1213,34 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
         </div>
       </div>
     </div>
+    """
+  end
+
+  attr :node, :map, required: true
+  attr :ctx, :map, required: true
+  attr :open, :boolean, required: true
+  attr :class, :any, default: nil
+
+  # Opens or closes one Call step's callee in place, whatever the Called
+  # pipelines switch says for the others (`FlowState.toggle_call/2`).
+  # `FlowCanvas` leaves a click on it to LiveView: it does not pick the
+  # step.
+  defp call_toggle(assigns) do
+    ~H"""
+    <button
+      type="button"
+      id={"#{@ctx.id}-call-toggle-#{@node.path}"}
+      class={["ap-icon-btn p-0.5", @class]}
+      data-flow-call-toggle
+      phx-click="toggle_call"
+      phx-value-path={@node.path}
+      phx-target={@ctx.target}
+      aria-expanded={to_string(@open)}
+      aria-label={if(@open, do: "Hide the called pipeline", else: "Show the called pipeline here")}
+      title={if(@open, do: "Hide the called pipeline", else: "Show the called pipeline here")}
+    >
+      <.disclosure_chevron open={@open} size={:sm} />
+    </button>
     """
   end
 
