@@ -98,6 +98,20 @@ defmodule AlterneraProxy.Pipelines.PrivateTest do
       assert pipeline.host_pattern == "[private]"
     end
 
+    test "[private] is stored in one spelling", %{tenant_id: tenant_id} do
+      assert {:ok, created} = create(tenant_id, " [private] ", [@header])
+      assert created.host_pattern == "[private]"
+
+      {:ok, other} = create(tenant_id, "api.example.com", [@header])
+
+      assert {:ok, updated} =
+               other
+               |> Ash.Changeset.for_update(:update, %{host_pattern: "[private]  "})
+               |> Ash.update(authorize?: false, tenant: tenant_id)
+
+      assert updated.host_pattern == "[private]"
+    end
+
     test "another bracketed host is still refused, naming [private]", %{tenant_id: tenant_id} do
       {result, _log} = with_log(fn -> create(tenant_id, "[shared]", [@header]) end)
 

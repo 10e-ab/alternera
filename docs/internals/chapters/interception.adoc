@@ -3621,7 +3621,9 @@ Call step, which finds its callee by id or name whatever its host
 (`Pipelines.CallTargets`). Brackets hold an IPv6 literal in a host, so no
 request host is spelled that way; `validate_match_host/1` refuses it and
 `Pipelines.Validations.HostPattern` (and the editor's own changeset)
-accepts it before that check. `Matcher.parse_host_pattern/1` reads it as
+accepts it before that check, and `Pipelines.Changes.NormalizePrivateHost`
+stores any spelling `Private.private?/1` reads as private (surrounding
+whitespace) as `[private]` exactly. `Matcher.parse_host_pattern/1` reads it as
 `{:error, :private}` without the warning, so the matcher and the compiler
 treat it as matching nothing; `Evaluator`'s host index leaves it out, and
 `Pipelines.Nesting` classes any pair with a private side `:never`, so it

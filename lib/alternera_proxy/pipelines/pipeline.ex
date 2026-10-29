@@ -640,6 +640,9 @@ defmodule AlterneraProxy.Pipelines.Pipeline do
   changes do
     change AlterneraProxy.PaperTrail.ApiKeyMetadata, on: [:create, :update, :destroy]
 
+    # One spelling of a private pipeline's host (`Pipelines.Private`).
+    change AlterneraProxy.Pipelines.Changes.NormalizePrivateHost, on: [:create, :update]
+
     # Snapshot versions dump every attribute of the result: a record read
     # with a narrower select must still come back whole.
     change AlterneraProxy.Pipelines.Changes.SelectVersionedAttributes, on: [:update, :destroy]
