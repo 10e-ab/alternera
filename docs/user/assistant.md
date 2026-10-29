@@ -27,7 +27,10 @@ The agent runs on one of three backends:
 In a pipeline's [Text layout](pipelines.md) the assistant also suggests
 the text at the cursor (**Suggest**), in one request to your API backend
 (the one your conversations run on, else the first offered to you); the
-coding agent is not used for it.
+coding agent is not used for it. The request carries the pipeline's text
+around the cursor, up to 8,000 characters before it and 3,000 after it,
+scripts and any values written in them included, so a secret typed into
+the pipeline goes to that backend too.
 
 The installation's backends are set up by a super admin in the
 **Assistant** card of the [**System**](app:/admin?admin_tab=system) tab
