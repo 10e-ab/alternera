@@ -5220,7 +5220,8 @@ and the one drawn is highlighted.
 - **Text** shows the two revisions as the export writes them (without
   the tests, which are not part of a version) in a line diff instead of
   the diagram (or, in Parallel, the editor); **UI** goes back, **Clear**
-  drops the comparison.
+  drops the comparison. In the Text layout the comparison is always
+  the line diff.
 
 Click a step (or **Request**, **Match**, the Pipeline card) for its
 details: the column on the right then has two tabs, the revision's
@@ -5337,6 +5338,21 @@ executions show them on the Call step the same way.
   listed above. **Text** shows the comparison in the editor's place. **Horizontal** or **Vertical**
   brings the diagram back, with the editor's changes in it. A new
   pipeline, and the flow of an earlier revision, have no Parallel.
+- **Text** (the layout, beside **Parallel**) shows the pipeline as YAML,
+  the way an export writes it but without the tests, with
+  the preview beside it. A Script step's source is coloured as Lua. A
+  change goes into the draft as you type, and the preview runs again,
+  as a change on the cards does; the steps you add without an `id` get
+  one. Text that cannot be read (broken YAML, a field a pipeline does not
+  have, a step whose plugin does not exist) changes nothing: a mark in
+  the margin says why, on its line. The checks Save makes (a step's
+  settings, a script that does not compile) mark their lines too, but do
+  not hold the change back; Save refuses what they refuse. Comments and
+  the order you wrote the keys in are not kept: when someone else in the
+  draft changes the pipeline, the text is written out again. In
+  **History**, comparing two versions shows the line diff in the text's
+  place. Like Parallel, Text is not offered for a new pipeline or an
+  earlier revision.
 - Drag the canvas to move it. Hold **Ctrl** (**Cmd** on a Mac) and use
   the wheel, or pinch on a trackpad, to zoom where the pointer is.
 - **+** and **−** zoom, the percentage between them goes back to 100%,

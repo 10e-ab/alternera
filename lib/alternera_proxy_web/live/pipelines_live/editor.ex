@@ -29,7 +29,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor do
     * the preview's exchange and its runs, the steps' saved outputs:
       `Editor.PreviewRuntime`;
     * editing together, the editor as a client of the editing session:
-      `Editor.SessionBridge`.
+      `Editor.SessionBridge`;
+    * the text mode (`text_mode`, the flow's Text layout): the pipeline as
+      YAML in place of the fields and cards, `Editor.TextMode`.
 
   The editor itself keeps the LiveComponent's callbacks (`update/2`,
   `handle_event/3`, which hands the events to `Editor.Events`,
@@ -71,6 +73,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor do
   alias AlterneraProxyWeb.PipelinesLive.Editor.Save
   alias AlterneraProxyWeb.PipelinesLive.Editor.Sections
   alias AlterneraProxyWeb.PipelinesLive.Editor.SessionBridge
+  alias AlterneraProxyWeb.PipelinesLive.Editor.TextMode
   alias AlterneraProxyWeb.PipelinesLive.EditorTree
   alias AlterneraProxyWeb.PipelinesLive.PreviewPanel
   alias AlterneraProxyWeb.PipelinesLive.TestSchedule
@@ -193,8 +196,12 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor do
   # page, or the Workbench's pipeline tab, `Live.Shared.PipelineEditorHost`):
   # the session sends to the host's process.
   @impl true
-  def update(%{editing_message: message}, socket),
-    do: {:ok, SessionBridge.on_session_message(socket, message)}
+  def update(%{editing_message: message}, socket) do
+    {:ok,
+     socket
+     |> SessionBridge.on_session_message(message)
+     |> TextMode.after_session_message(message)}
+  end
 
   # A folded header's note has been shown long enough (`SessionBridge`'s
   # `@note_ms`); a newer note in its place stays.
@@ -335,6 +342,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor do
       # History and Tests, and it folds a column per tab.
       |> assign_new(:embedded, fn -> false end)
       |> assign_new(:force_collapsed, fn -> "" end)
+      # The flow's Text layout: the pipeline as YAML in place of the
+      # fields and cards (`Editor.TextMode`).
+      |> assign_new(:text_mode, fn -> false end)
       |> assign_new(:diff_marks, fn -> %{steps: %{}, sections: []} end)
       |> assign(:read_only_access, Map.get(assigns, :read_only, false))
       |> assign(:pipeline, pipeline)
@@ -1040,7 +1050,19 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor do
           data-editor-with-preview
           class="flex flex-col gap-6 xl:grid xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)] xl:items-start"
         >
-          <div class="min-w-0 xl:max-h-[calc(100dvh-15rem)] xl:overflow-y-auto xl:pr-2">
+          <TextMode.text_column
+            :if={@text_mode}
+            form={@form}
+            text={TextMode.text(assigns)}
+            read_only={@read_only}
+            session_form_errors={@session_form_errors}
+            myself={@myself}
+            dom_prefix={@dom_prefix}
+          />
+          <div
+            :if={not @text_mode}
+            class="min-w-0 xl:max-h-[calc(100dvh-15rem)] xl:overflow-y-auto xl:pr-2"
+          >
             <%!-- The Linked Exchange box's own form, empty: its input sits in
             the pipeline form below and names this one, since forms cannot
             nest. --%>

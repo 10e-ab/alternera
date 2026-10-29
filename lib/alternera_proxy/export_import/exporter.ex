@@ -438,11 +438,19 @@ defmodule AlterneraProxy.ExportImport.Exporter do
   Convert a map to a YAML string. A pipeline (`export_pipeline/2`) is
   written with its keys in reading order rather than alphabetically.
   """
-  def to_yaml(%{"resource_type" => "pipeline"} = map) do
-    map |> OrderedMap.order(@pipeline_key_rank) |> encode_yaml()
-  end
+  def to_yaml(%{"resource_type" => "pipeline"} = map), do: pipeline_yaml(map)
 
   def to_yaml(map) when is_map(map), do: encode_yaml(map)
+
+  @doc """
+  A pipeline's map as YAML with its keys in reading order, whatever
+  keys it holds: `to_yaml/1`'s order for a map that is not a whole export
+  (the flow's Text layout writes one without the export's header).
+  """
+  @spec pipeline_yaml(map()) :: String.t()
+  def pipeline_yaml(map) when is_map(map) do
+    map |> OrderedMap.order(@pipeline_key_rank) |> encode_yaml()
+  end
 
   defp encode_yaml(map) do
     case Ymlr.document(map) do

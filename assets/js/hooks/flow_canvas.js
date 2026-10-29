@@ -10,12 +10,12 @@
 //     fullscreen (the Fullscreen API on the hook element, Esc leaves);
 //   * keys while the viewport has focus: + - 0 f, arrows pan;
 //   * orientation [data-flow-orientation]: data-orientation on the hook
-//     element, remembered per browser in localStorage. The third layout,
-//     Parallel ([data-flow-layout], the editor's cards), is the server's:
-//     data-layout on the hook element says which is drawn, and Horizontal
-//     or Vertical picked while it is pushes "flow_layout" back to the
-//     canvas. The controls are not patched, so the hook marks the picked
-//     one.
+//     element, remembered per browser in localStorage. The other two
+//     layouts, Parallel and Text ([data-flow-layout], the editor's cards
+//     or its text), are the server's: data-layout on the hook element says
+//     which is drawn, and Horizontal or Vertical picked while one is
+//     pushes "flow_layout" back to the canvas. The controls are not
+//     patched, so the hook marks the picked one.
 //
 // A patch from the server (a save of the pipeline redraws it, a click
 // opens the drawer) re-renders data-orientation and the world's style, so
@@ -39,6 +39,11 @@
 // path and the two branches' places.
 
 const STORAGE_KEY = "pipeline-flow-orientation";
+
+// The layouts that draw the pipeline editor in place of the canvas.
+function editorLayout(layout) {
+  return layout === "parallel" || layout === "text";
+}
 // The largest size the user gave a step's live result
 // (`data-flow-result`) by its corner: the card fits what it shows up to
 // it, after every patch, on the next step's result and next time.
@@ -156,7 +161,7 @@ export default {
     this.applyResultSize();
     // Back from Parallel: the canvas was hidden, so it is fitted now.
     const layout = this.el.dataset.layout;
-    if (this.layout === "parallel" && layout !== "parallel") requestAnimationFrame(() => this.fit());
+    if (editorLayout(this.layout) && !editorLayout(layout)) requestAnimationFrame(() => this.fit());
     this.layout = layout;
   },
 
@@ -192,14 +197,15 @@ export default {
   },
 
   applyOrientation() {
-    const parallel = this.el.dataset.layout === "parallel";
+    const layout = this.el.dataset.layout;
+    const editor = editorLayout(layout);
     this.el.setAttribute("data-orientation", this.orientation);
     this.el.querySelectorAll("[data-flow-orientation]").forEach((button) => {
-      const on = !parallel && button.dataset.flowOrientation === this.orientation;
+      const on = !editor && button.dataset.flowOrientation === this.orientation;
       button.setAttribute("aria-checked", on ? "true" : "false");
     });
     this.el.querySelectorAll("[data-flow-layout]").forEach((button) => {
-      button.setAttribute("aria-checked", parallel ? "true" : "false");
+      button.setAttribute("aria-checked", button.dataset.flowLayout === layout ? "true" : "false");
     });
   },
 
@@ -278,8 +284,8 @@ export default {
     if (orientation) {
       this.orientation = orientation.dataset.flowOrientation;
       writeOrientation(this.orientation);
-      // From Parallel, back to the canvas (the server draws it again).
-      if (this.el.dataset.layout === "parallel") {
+      // From Parallel or Text, back to the canvas (the server draws it again).
+      if (editorLayout(this.el.dataset.layout)) {
         this.pushEventTo(this.el, "flow_layout", { layout: "canvas" });
       }
       this.applyOrientation();

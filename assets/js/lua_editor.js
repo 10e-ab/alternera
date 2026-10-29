@@ -1,6 +1,8 @@
 // Separate esbuild entry (profile :lua_editor): the CodeMirror 6 editor
-// for the Script step's Lua source, and for a template that builds a JSON
-// body (a Respond step's Body: `language: "json_template"`). CodeMirror is
+// for the Script step's Lua source, for a template that builds a JSON
+// body (a Respond step's Body: `language: "json_template"`), and for a
+// whole pipeline as YAML (the flow's Text layout: `language:
+// "pipeline_yaml"`, hooks/pipeline_text.js). CodeMirror is
 // ~120 KB gzipped, so it is not bundled into app.js; the LuaEditor hook
 // (hooks/lua_editor.js) injects this script the first time an editor
 // mounts. It publishes `window.AlterneraProxyLuaEditor.create` for the hook.
@@ -44,6 +46,7 @@ import { tags } from "@lezer/highlight";
 import { lua } from "@codemirror/legacy-modes/mode/lua";
 import { json } from "@codemirror/legacy-modes/mode/javascript";
 import { luaCompletions, luaHover, buildFieldTree, SNIPPETS } from "./lua_editor/completions";
+import { pipelineYaml } from "./lua_editor/pipeline_yaml";
 
 // Marks a transaction that brings the textarea's value in, so the update
 // listener does not send it back to the server.
@@ -475,6 +478,17 @@ const remoteCaretTheme = EditorView.baseTheme({
 // in a shorter box (a body is usually a few lines). "lua_mock" is Lua for
 // a mock's response script: the completions and docs of its context.
 function languageExtensions(language, getFieldTree) {
+  // A pipeline as YAML, a Script step's source coloured as Lua, in a box
+  // as tall as the page leaves.
+  if (language === "pipeline_yaml") {
+    return [
+      StreamLanguage.define(pipelineYaml),
+      EditorView.theme({
+        ".cm-scroller": { minHeight: "24rem", maxHeight: "calc(100dvh - 17rem)" },
+      }),
+    ];
+  }
+
   if (language === "json_template") {
     return [
       StreamLanguage.define(json),
@@ -496,7 +510,8 @@ function languageExtensions(language, getFieldTree) {
 // Opens an editor in `parent` holding `doc`. `onChange(doc)` hears every
 // change the user makes (not the ones `setDoc` brings in); `onCaret(offset)`
 // hears the caret's place while the editor has the focus, and null when it
-// loses it. `language` is "lua" (the default), "lua_mock" or "json_template".
+// loses it. `language` is "lua" (the default), "lua_mock", "json_template"
+// or "pipeline_yaml".
 function create({ parent, doc, readOnly, fields, isDark, onChange, onCaret, labelledBy, language }) {
   const readOnlyConf = new Compartment();
   const themeConf = new Compartment();
@@ -619,6 +634,20 @@ function create({ parent, doc, readOnly, fields, isDark, onChange, onCaret, labe
         diagnostics.push({ from, to, severity: "error", message });
       }
       view.dispatch(setDiagnostics(view.state, diagnostics));
+    },
+    // Markers for `diagnostics`, [{line (1-based), severity, message}],
+    // each over its whole line, replacing the ones shown. A line past the
+    // end (the text changed since they were worked out) is dropped.
+    setDiagnosticsList(diagnostics) {
+      const doc = view.state.doc;
+      const marks = (Array.isArray(diagnostics) ? diagnostics : [])
+        .filter((d) => Number.isInteger(d.line) && d.line >= 1 && d.line <= doc.lines && d.message)
+        .map((d) => {
+          const { from, to } = doc.line(d.line);
+          return { from, to, severity: d.severity === "warning" ? "warning" : "error", message: d.message };
+        })
+        .sort((a, b) => a.from - b.from);
+      view.dispatch(setDiagnostics(view.state, marks));
     },
     destroy() {
       parent.removeEventListener("keydown", stopEscape);

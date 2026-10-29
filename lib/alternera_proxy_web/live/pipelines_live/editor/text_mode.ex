@@ -1,0 +1,266 @@
+defmodule AlterneraProxyWeb.PipelinesLive.Editor.TextMode do
+  @moduledoc """
+  The pipeline editor's text mode (`text_mode: true`, the flow's Text
+  layout, `FlowParallel`): the pipeline as YAML (`Pipelines.PipelineText`)
+  in a CodeMirror editor in place of the form's fields and cards, the
+  preview beside it as ever.
+
+  The text is a view of the editor's draft, like the cards are:
+
+    * it opens on the editing session's document (`text/1`), or the stored
+      pipeline while there is none;
+    * each change the browser sends (`pipeline_text_change`, debounced by
+      the `PipelineText` hook) is read back (`PipelineText.parse/2`); text
+      that reads becomes the editor's state (`SessionBridge.show_document/2`)
+      and the editor's own event path sends it to the session and runs the
+      preview again. Text that does not read changes nothing: its errors
+      go back to the browser, each on its line;
+    * the save check (`Pipelines.Validation`) runs on text that reads, and
+      its errors and warnings go back the same way. They do not stop the
+      change, as a card's do not: Save refuses what it refuses;
+    * a change another member of the draft makes (`after_session_message/2`)
+      replaces the text (`"pipeline_text:set"`), so the text never shows an
+      older draft than the session holds.
+
+  Branches, catches and conditions carry editing ids in the session's
+  document (`Editing.Document`) that the text does not show; each one read
+  back takes the id of the one at its place in the document (a node by its
+  id, the rest by position), so an unchanged branch is not sent as a new
+  one. Comments and the user's own layout of the text stay in the browser
+  until the text is replaced; the draft keeps data, not text.
+
+  Save submits the editor's form as in the other modes: a hidden form here,
+  holding the pipeline's fields as the text last set them.
+  """
+
+  use AlterneraProxyWeb, :html
+
+  import Phoenix.LiveView, only: [push_event: 3]
+
+  require Logger
+
+  alias AlterneraProxy.Editing.Document
+  alias AlterneraProxy.Pipelines.Pipeline
+  alias AlterneraProxy.Pipelines.PipelineText
+  alias AlterneraProxy.Pipelines.Validation
+  alias AlterneraProxyWeb.PipelinesLive.Editor
+  alias AlterneraProxyWeb.PipelinesLive.Editor.PreviewRuntime
+  alias AlterneraProxyWeb.PipelinesLive.Editor.SessionBridge
+
+  @events ~w(pipeline_text_change)
+
+  # The pipeline fields the hidden form posts, for Save.
+  @posted ~w(name description host_pattern priority enabled deadline_ms body_max_bytes
+             over_limit failure_log_level)a
+
+  @doc "The text mode's events, for `Editor.Events`."
+  @spec events() :: [String.t()]
+  def events, do: @events
+
+  @doc "The DOM id of the text editor (its hook's element)."
+  @spec dom_id(map()) :: String.t()
+  def dom_id(assigns), do: assigns.dom_prefix <> "pipeline-text"
+
+  @doc "The editor's draft as text."
+  @spec text(map()) :: String.t()
+  def text(assigns) do
+    assigns
+    |> document()
+    |> Document.to_stored()
+    |> PipelineText.render(Map.new(assigns.call_targets, &{to_string(&1.id), &1.name}))
+  end
+
+  # The session's document, else the stored pipeline's.
+  defp document(%{editing: %{doc: doc}}), do: doc
+  defp document(assigns), do: Document.from_stored(assigns.given_pipeline)
+
+  @doc "A text mode event: `pipeline_text_change` (`text`), the text as typed."
+  def handle("pipeline_text_change", %{"text" => text}, socket) when is_binary(text) do
+    names = Map.new(socket.assigns.call_targets, &{&1.name, to_string(&1.id)})
+
+    case PipelineText.parse(text, names) do
+      {:ok, fields} ->
+        doc = document_for(socket.assigns, fields)
+
+        socket =
+          socket
+          |> SessionBridge.show_document(doc)
+          |> then(&Editor.put_sections(&1, &1.assigns.sections))
+          |> PreviewRuntime.refresh_preview()
+
+        {:noreply, push_diagnostics(socket, PipelineText.diagnostics(text, check(socket, doc)))}
+
+      {:error, diagnostics} ->
+        Logger.info(
+          "PipelinesLive.Editor: the text of pipeline #{inspect(socket.assigns.pipeline.id)} " <>
+            "does not read: #{Enum.map_join(diagnostics, "; ", & &1.message)}"
+        )
+
+        {:noreply, push_diagnostics(socket, diagnostics)}
+    end
+  end
+
+  def handle(event, params, socket) do
+    Logger.warning(
+      "PipelinesLive.Editor: text mode event #{event} with #{inspect(params, limit: 5)} ignored"
+    )
+
+    {:noreply, socket}
+  end
+
+  # The fields read back as a document: the linked exchange the text does
+  # not show kept, and the editing ids of the session's document carried
+  # to what is at their place (see the moduledoc).
+  defp document_for(assigns, fields) do
+    current = document(assigns)
+
+    fields
+    |> Map.put("source_exchange_id", assigns.linked_exchange_id)
+    |> Document.from_stored()
+    |> strip_eids()
+    |> carry_eids(current)
+  end
+
+  defp strip_eids(map) when is_map(map),
+    do: map |> Map.drop(["_eid", "_seq"]) |> Map.new(fn {k, v} -> {k, strip_eids(v)} end)
+
+  defp strip_eids(list) when is_list(list), do: Enum.map(list, &strip_eids/1)
+  defp strip_eids(value), do: value
+
+  defp carry_eids(new, old) when is_map(new) and is_map(old) do
+    new =
+      case old do
+        %{"_eid" => eid} -> Map.put(new, "_eid", eid)
+        _none -> new
+      end
+
+    Map.new(new, fn {key, value} -> {key, carry_eids(value, Map.get(old, key))} end)
+  end
+
+  # A node by its id, anything else by its place in the list.
+  defp carry_eids(new, old) when is_list(new) and is_list(old) do
+    by_id = for %{"id" => id} = item <- old, is_binary(id), into: %{}, do: {id, item}
+
+    new
+    |> Enum.with_index()
+    |> Enum.map(fn
+      {%{"id" => id} = item, _index} when is_binary(id) ->
+        carry_eids(item, Map.get(by_id, id))
+
+      {item, index} ->
+        carry_eids(item, Enum.at(old, index))
+    end)
+  end
+
+  defp carry_eids(new, _old), do: new
+
+  # The save check of the document, as the update (or, for a pipeline not
+  # stored yet, the create) would run it.
+  defp check(socket, doc) do
+    pipeline =
+      case socket.assigns.given_pipeline do
+        %Pipeline{id: id} = pipeline when not is_nil(id) -> pipeline
+        _new -> nil
+      end
+
+    doc
+    |> Document.to_stored()
+    |> Validation.validate(
+      tenant_id: socket.assigns.tenant_id,
+      pipeline: pipeline,
+      actor: socket.assigns.current_user
+    )
+  end
+
+  defp push_diagnostics(socket, diagnostics) do
+    push_event(socket, "pipeline_text:diagnostics", %{
+      id: dom_id(socket.assigns),
+      diagnostics: diagnostics
+    })
+  end
+
+  @doc """
+  After a message of the editing session: another member's change, or the
+  session's copy read again, replaces the text in text mode.
+  """
+  @spec after_session_message(Phoenix.LiveView.Socket.t(), term()) :: Phoenix.LiveView.Socket.t()
+  def after_session_message(%{assigns: %{text_mode: true}} = socket, message)
+      when is_tuple(message) and elem(message, 0) in [:ops, :resync] do
+    push_event(socket, "pipeline_text:set", %{
+      id: dom_id(socket.assigns),
+      text: text(socket.assigns)
+    })
+  end
+
+  def after_session_message(socket, _message), do: socket
+
+  @doc """
+  The text column: the text editor (the `PipelineText` hook, CodeMirror in
+  the `lua_editor.js` bundle) and the editor's form, hidden, for Save.
+  """
+  attr :form, :any, required: true
+  attr :text, :string, required: true
+  attr :read_only, :boolean, required: true
+  attr :session_form_errors, :list, required: true
+  attr :myself, :any, required: true
+  attr :dom_prefix, :string, required: true
+
+  def text_column(assigns) do
+    assigns = assign(assigns, :posted, @posted)
+
+    ~H"""
+    <div
+      id={@dom_prefix <> "pipeline-editor-column-text"}
+      data-editor-column="text"
+      class="min-w-0 space-y-2 xl:pr-2"
+    >
+      <form
+        id={@dom_prefix <> "pipeline-editor-form"}
+        phx-target={@myself}
+        phx-submit="save"
+        class="hidden"
+      >
+        <input
+          :for={field <- @posted}
+          type="hidden"
+          name={@form[field].name}
+          value={hidden_value(@form[field].value)}
+        />
+      </form>
+      <.callout
+        :if={@session_form_errors != []}
+        id={@dom_prefix <> "editing-session-errors"}
+        kind={:error}
+        size={:sm}
+      >
+        <p :for={message <- @session_form_errors}>{message}</p>
+      </.callout>
+      <p class="text-xs text-gray-500 dark:text-gray-400">
+        The pipeline as YAML, as the export writes it. Changes go into the draft as you type;
+        comments are not kept.
+      </p>
+      <div
+        id={@dom_prefix <> "pipeline-text"}
+        phx-hook="PipelineText"
+        phx-update="ignore"
+        phx-target={@myself}
+        data-editor-src={~p"/assets/js/lua_editor.js"}
+        data-read-only={to_string(@read_only)}
+        data-editor-parent={@dom_prefix <> "pipeline-text-editor"}
+      >
+        <textarea
+          id={@dom_prefix <> "pipeline-text-source"}
+          aria-label="Pipeline as YAML"
+          spellcheck="false"
+          readonly={@read_only}
+          class="ap-input font-mono text-xs w-full min-h-[24rem]"
+        >{@text}</textarea>
+        <div id={@dom_prefix <> "pipeline-text-editor"}></div>
+      </div>
+    </div>
+    """
+  end
+
+  defp hidden_value(nil), do: ""
+  defp hidden_value(value), do: to_string(value)
+end

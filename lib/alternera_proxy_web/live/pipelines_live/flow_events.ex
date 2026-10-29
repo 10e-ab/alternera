@@ -6,8 +6,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEvents do
   `events/0` to `handle/4` with its `FlowState` and keeps the state that
   comes back.
 
-    * `flow_layout` (`layout`: `parallel`, or `canvas` from Horizontal and
-      Vertical): the Parallel layout (`FlowParallel`).
+    * `flow_layout` (`layout`: `parallel`, `text`, or `canvas` from
+      Horizontal and Vertical): the Parallel and Text layouts
+      (`FlowParallel`).
     * `flow_edit`, `flow_edit_done`, `flow_save`, `flow_discard`,
       `flow_dismiss_notice`: edit mode and the draft (`FlowEditing`).
     * `flow_set_meta`: the settings form changed one of the pipeline's
@@ -98,8 +99,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEvents do
   # Enter in one of the flow's forms: their fields send their own changes.
   def handle("flow_noop", _params, state, _user), do: state
 
-  # The layout switch: Parallel (the editor's cards), or back to the
-  # canvas from Horizontal or Vertical (`FlowParallel`).
+  # The layout switch: Parallel (the editor's cards), Text (its text), or
+  # back to the canvas from Horizontal or Vertical (`FlowParallel`).
   def handle("flow_layout", %{"layout" => layout}, state, user) when is_binary(layout),
     do: FlowParallel.set_layout(state, layout, user)
 

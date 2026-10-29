@@ -664,7 +664,26 @@ flow, a band, its callers under the card (`FlowState`'s `callers`,
 in and Return ends and a Parameters box in the Match box's place. Its
 Preview's last option is the last call into it
 (`LastMatch.fetch_call/4`: the callers' newest 50 executions in the day,
-the first whose recorded steps hold a Call step that ran it). Its History mode
+the first whose recorded steps hold a Call step that ran it). The fourth choice, Text (`layout: :text`), is the
+same editor with `text_mode` on (`Editor.TextMode`): in place of the
+form's fields and cards it draws the pipeline as YAML
+(`Pipelines.PipelineText.render/2`, the export's map without its header
+and tests) in a CodeMirror editor (the `PipelineText` hook, the
+`lua_editor.js` bundle's `pipeline_yaml` mode: YAML with a `source: |`
+block coloured as Lua), and a hidden form holding the pipeline's fields
+for Save. The hook sends the text 400 ms after the last change
+(`pipeline_text_change`); text that `PipelineText.parse/2` reads becomes a
+document (`Editing.Document.from_stored/1`, each branch's, catch's and
+condition's `_eid` taken from the session's document at the same place,
+a node by its id) that `SessionBridge.show_document/2` puts in the editor,
+and the editor's own event path syncs it to the session and runs the
+preview. The save check (`Pipelines.Validation.validate/2`) runs on it,
+and its errors, like a parse's, go back as `pipeline_text:diagnostics`,
+each on the line `PipelineText.diagnostics/2` finds (a node's `id`, a
+field's key); they do not stop the change. Another client's operations
+(`{:ops, …}`, `{:resync, …}`) replace the text with
+`pipeline_text:set`. In History a comparison is always text there
+(`FlowHistory.as_text/1`, `toggle_text/1` a no-op). Its History mode
 (`PipelinesLive.FlowHistory`, the state's `history`) reads the newest 50
 `Pipeline.Version` rows and draws a picked revision by replacing the
 whole state with `FlowState.read_revision/5`'s (the current one with
