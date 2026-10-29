@@ -984,15 +984,31 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
   attr :inner, :list, required: true
   attr :ctx, :map, required: true
 
+  # A callee opened or closed in its Call step fades and grows in, or out,
+  # in @call_transition_ms; FlowCanvas waits as long before it fits the
+  # flow again after a close (REFIT_AFTER_MS).
+  @call_transition_ms 150
+  @call_open JS.transition(
+               {"transition duration-150 ease-out motion-reduce:transition-none",
+                "opacity-0 scale-95", "opacity-100 scale-100"},
+               time: @call_transition_ms
+             )
+  @call_close JS.transition(
+                {"transition duration-150 ease-in motion-reduce:transition-none",
+                 "opacity-100 scale-100", "opacity-0 scale-95"},
+                time: @call_transition_ms
+              )
+
   # A Call step with its callee drawn inside it (the Called pipelines
   # switch): the step heads a box holding the called pipeline's flow.
   defp flow_node(%{node: %{kind: :step, path: path}, ctx: %{calls: calls}} = assigns)
        when is_map_key(calls, path) do
     assigns =
-      assign(
-        assigns,
-        :frame,
-        assigns.ctx.calls |> Map.fetch!(path) |> Map.merge(%{class: :call, target?: false})
+      assign(assigns,
+        frame:
+          assigns.ctx.calls |> Map.fetch!(path) |> Map.merge(%{class: :call, target?: false}),
+        call_open: @call_open,
+        call_close: @call_close
       )
 
     ~H"""
@@ -1018,7 +1034,15 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
           <.outcome_pill outcome={outcome(@node, @ctx)} />
         </button>
       </div>
-      <div class="p-2">
+      <%!-- Fades in when the callee is opened and out when it is closed
+           (`@call_open`, `@call_close`); the canvas fits again once it is
+           gone (`FlowCanvas`'s `flow-refit`). --%>
+      <div
+        id={"#{@ctx.id}-call-body-#{@node.path}"}
+        class="origin-top-left p-2"
+        phx-mounted={@call_open}
+        phx-remove={@call_close}
+      >
         <.flow_frame frame={@frame} inner={[]} ctx={@ctx} />
       </div>
     </div>
