@@ -246,7 +246,8 @@ defmodule AlterneraProxy.Settings do
   @doc """
   Whether a call a pipeline's Request step makes carries a W3C `traceparent`
   naming the exchange's trace. A Request step's `trace_context` setting
-  overrides it; the client's forwarded request is never changed.
+  overrides it. It leaves the client's forwarded request alone; a reverse site's
+  own `send_traceparent` covers that.
 
   Operator setting `pipeline_calls_send_traceparent`, off by default.
   Returns `false` for a `nil` tenant or a settings-cache miss.

@@ -133,6 +133,18 @@ defmodule AlterneraProxy.Mcp.ReverseProxyTools do
         description "Inject X-Forwarded-For/Proto/Host headers (default true)"
       end
 
+      argument :send_traceparent, :boolean do
+        description "Write a W3C traceparent naming the exchange on a request that reaches the upstream without one (default false)"
+      end
+
+      argument :send_request_start, :boolean do
+        description "Send X-Request-Start: t=<microseconds since the epoch> with the request's arrival at the proxy, replacing any client copy (default false)"
+      end
+
+      argument :send_server_timing, :boolean do
+        description "Add the proxy's Server-Timing (alternera-total, alternera-pipeline, alternera-upstream) to the upstream's responses (default false)"
+      end
+
       argument :server_certificate_id, :string do
         description "UUID of a server certificate for TLS serving (null = plain HTTP only)"
       end
@@ -157,6 +169,9 @@ defmodule AlterneraProxy.Mcp.ReverseProxyTools do
               :enabled,
               :host_header_policy,
               :forward_headers,
+              :send_traceparent,
+              :send_request_start,
+              :send_server_timing,
               :server_certificate_id,
               :max_concurrent_connections
             ])
@@ -226,6 +241,18 @@ defmodule AlterneraProxy.Mcp.ReverseProxyTools do
       argument :forward_headers, :boolean,
         description: "Inject X-Forwarded-For/Proto/Host headers"
 
+      argument :send_traceparent, :boolean do
+        description "Write a W3C traceparent naming the exchange on a request that reaches the upstream without one"
+      end
+
+      argument :send_request_start, :boolean do
+        description "Send X-Request-Start: t=<microseconds since the epoch> with the request's arrival at the proxy, replacing any client copy"
+      end
+
+      argument :send_server_timing, :boolean do
+        description "Add the proxy's Server-Timing (alternera-total, alternera-pipeline, alternera-upstream) to the upstream's responses"
+      end
+
       argument :server_certificate_id, :string do
         description "UUID of a server certificate for TLS serving"
       end
@@ -250,6 +277,9 @@ defmodule AlterneraProxy.Mcp.ReverseProxyTools do
               :enabled,
               :host_header_policy,
               :forward_headers,
+              :send_traceparent,
+              :send_request_start,
+              :send_server_timing,
               :server_certificate_id,
               :max_concurrent_connections
             ])
@@ -650,6 +680,9 @@ defmodule AlterneraProxy.Mcp.ReverseProxyTools do
       answer_only: is_nil(site.upstream_host),
       host_header_policy: site.host_header_policy,
       forward_headers: site.forward_headers,
+      send_traceparent: site.send_traceparent,
+      send_request_start: site.send_request_start,
+      send_server_timing: site.send_server_timing,
       server_certificate_id: site.server_certificate_id,
       max_concurrent_connections: site.max_concurrent_connections,
       inserted_at: site.inserted_at,

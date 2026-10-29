@@ -103,6 +103,44 @@ defmodule AlterneraProxy.Integration.ReverseProxyRecordingTest do
     end
   end
 
+  describe "a site that sends a traceparent" do
+    # The header the upstream logs must lead back to the recorded row: an
+    # exchange that started its trace is its own trace, so the trace-id is
+    # the row's id and `trace_id` stays NULL.
+    test "names the recorded exchange as trace and parent", ctx do
+      upstream = RP.start_upstream!()
+      host = RP.unique_hostname("rec-trace")
+
+      ctx.tenant
+      |> RP.create_reverse_site!(hostname: host, upstream_port: upstream.port)
+      |> RP.update_reverse_site!(%{send_traceparent: true})
+
+      response =
+        plain_request(
+          ctx.http_port,
+          "GET /rev-trace HTTP/1.1\r\nHost: #{host}\r\nConnection: close\r\n\r\n"
+        )
+
+      assert response =~ "HTTP/1.1 200"
+
+      assert [raw] = RP.upstream_requests(upstream)
+      {_line, headers} = RP.parse_h1_head(raw)
+
+      assert ["00", trace, parent, "01"] =
+               headers |> RP.header_value("traceparent") |> String.split("-")
+
+      assert parent == binary_part(trace, 16, 16)
+
+      assert_eventually(
+        fn ->
+          assert [[id, nil]] = exchange_rows(ctx.tenant.id, "/rev-trace", "id, trace_id")
+          assert id |> Ecto.UUID.load!() |> String.replace("-", "") == trace
+        end,
+        timeout: 10_000
+      )
+    end
+  end
+
   describe "a site upstream the SSRF guard refuses" do
     # The H1 row's URL is the site's hostname, not the upstream: the
     # monitor's note finds the host through `reverse_site_id`.

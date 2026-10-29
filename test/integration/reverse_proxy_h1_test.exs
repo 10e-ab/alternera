@@ -755,4 +755,95 @@ defmodule AlterneraProxy.Integration.ReverseProxyH1Test do
       assert response.status == 502
     end
   end
+
+  describe "trace and timing headers" do
+    defp values(headers, lname), do: for({k, v} <- headers, String.downcase(k) == lname, do: v)
+
+    test "a site adds none of them by default", ctx do
+      assert {:ok, %{status: 200} = response} =
+               h1_request(ctx.http_port, "GET", "/trace-off", [{"Host", ctx.host}])
+
+      assert [raw] = upstream_requests(ctx.upstream)
+      {_line, headers} = parse_h1_head(raw)
+
+      assert values(headers, "traceparent") == []
+      assert values(headers, "x-request-start") == []
+      assert values(response.headers, "server-timing") == []
+    end
+
+    test "send_traceparent starts a sampled trace named after the exchange", ctx do
+      update_reverse_site!(ctx.site, %{send_traceparent: true})
+
+      assert {:ok, %{status: 200}} =
+               h1_request(ctx.http_port, "GET", "/trace-on", [{"Host", ctx.host}])
+
+      assert [raw] = upstream_requests(ctx.upstream)
+      {_line, headers} = parse_h1_head(raw)
+
+      assert [value] = values(headers, "traceparent")
+      assert ["00", trace, parent, "01"] = String.split(value, "-")
+      # The exchange is its own trace: its id is the trace-id, and its
+      # right-most 8 bytes the parent-id.
+      assert parent == binary_part(trace, 16, 16)
+    end
+
+    test "send_traceparent leaves a client's traceparent as it came, even an invalid one", ctx do
+      update_reverse_site!(ctx.site, %{send_traceparent: true})
+      valid = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-00"
+
+      for {path, value} <- [{"/trace-valid", valid}, {"/trace-invalid", "not-a-traceparent"}] do
+        assert {:ok, %{status: 200}} =
+                 h1_request(ctx.http_port, "GET", path, [
+                   {"Host", ctx.host},
+                   {"TraceParent", value}
+                 ])
+      end
+
+      assert [valid_raw, invalid_raw] = upstream_requests(ctx.upstream)
+      assert {_line, valid_headers} = parse_h1_head(valid_raw)
+      assert {_line, invalid_headers} = parse_h1_head(invalid_raw)
+
+      assert values(valid_headers, "traceparent") == [valid]
+      assert values(invalid_headers, "traceparent") == ["not-a-traceparent"]
+    end
+
+    test "send_request_start states the arrival in place of the client's", ctx do
+      update_reverse_site!(ctx.site, %{send_request_start: true})
+      before = System.os_time(:microsecond)
+
+      assert {:ok, %{status: 200}} =
+               h1_request(ctx.http_port, "GET", "/request-start", [
+                 {"Host", ctx.host},
+                 {"X-Request-Start", "t=1"},
+                 {"x-request-start", "t=2"}
+               ])
+
+      assert [raw] = upstream_requests(ctx.upstream)
+      {_line, headers} = parse_h1_head(raw)
+
+      assert ["t=" <> micros] = values(headers, "x-request-start")
+      at = String.to_integer(micros)
+      assert at >= before and at <= System.os_time(:microsecond)
+    end
+
+    test "send_server_timing adds the proxy's metrics after the upstream's own", ctx do
+      upstream =
+        start_upstream!(response_headers: [{"Server-Timing", "db;dur=53"}])
+
+      host = unique_hostname("timing")
+
+      create_reverse_site!(ctx.tenant,
+        hostname: host,
+        upstream_port: upstream.port
+      )
+      |> update_reverse_site!(%{send_server_timing: true})
+
+      assert {:ok, %{status: 200} = response} =
+               h1_request(ctx.http_port, "GET", "/timing", [{"Host", host}])
+
+      assert ["db;dur=53", ours] = values(response.headers, "server-timing")
+      assert ours =~ ~r/^alternera-total;dur=\d+\.\d{3}, /
+      assert ours =~ ~r/alternera-upstream;dur=\d+\.\d{3}$/
+    end
+  end
 end

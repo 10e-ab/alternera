@@ -274,6 +274,27 @@
           help="Inject X-Forwarded-For, X-Forwarded-Proto and X-Forwarded-Host on upstream requests."
         />
 
+        <.alternera_checkbox
+          label="Send traceparent"
+          name="site_form[send_traceparent]"
+          checked={@site_form["send_traceparent"] == "true"}
+          help="Start a W3C trace for a request that reaches the upstream without a traceparent, naming the exchange, so the upstream's logs can be matched to the recordings. A traceparent the client sent goes as it is."
+        />
+
+        <.alternera_checkbox
+          label="Send X-Request-Start"
+          name="site_form[send_request_start]"
+          checked={@site_form["send_request_start"] == "true"}
+          help="Tell the upstream when the request arrived at the proxy (t= microseconds since the epoch), the header APM agents read to measure queueing. Replaces any copy the client sent."
+        />
+
+        <.alternera_checkbox
+          label="Add Server-Timing"
+          name="site_form[send_server_timing]"
+          checked={@site_form["send_server_timing"] == "true"}
+          help="Add the proxy's timings to the upstream's responses: total time, pipeline evaluation and the wait for the upstream. Browser developer tools show them. The upstream's own Server-Timing is kept."
+        />
+
         <.alternera_input
           id="reverse-site-max-connections"
           label="Max connections"

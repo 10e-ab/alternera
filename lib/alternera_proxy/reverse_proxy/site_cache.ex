@@ -9,7 +9,8 @@ defmodule AlterneraProxy.ReverseProxy.SiteCache do
       Rows: `{hostname, entry}` for exact hostnames and
       `{{:wildcard, suffix}, entry}` for `*.suffix` patterns, where `entry`
       is `%{site_id:, tenant_id:, upstream: %{scheme:, host:, port:} | nil,
-      host_header_policy:, forward_headers:, cert_id:, hostname:}`;
+      host_header_policy:, forward_headers:, send_traceparent:,
+      send_request_start:, send_server_timing:, cert_id:, hostname:}`;
       `upstream` is nil for an answer-only site (no upstream).
     * `:reverse_proxy_cert_keys` — `cert_id → [cert: [der], key: {type, der}]`,
       the `:ssl.handshake_continue/3` options for a site's certificate,
@@ -74,6 +75,9 @@ defmodule AlterneraProxy.ReverseProxy.SiteCache do
           upstream: %{scheme: :http | :https, host: String.t(), port: pos_integer()} | nil,
           host_header_policy: :preserve | :rewrite,
           forward_headers: boolean(),
+          send_traceparent: boolean(),
+          send_request_start: boolean(),
+          send_server_timing: boolean(),
           max_concurrent_connections: pos_integer() | nil,
           cert_id: String.t() | nil,
           hostname: String.t()
@@ -396,6 +400,9 @@ defmodule AlterneraProxy.ReverseProxy.SiteCache do
       upstream: entry_upstream(site),
       host_header_policy: site.host_header_policy,
       forward_headers: site.forward_headers,
+      send_traceparent: site.send_traceparent,
+      send_request_start: site.send_request_start,
+      send_server_timing: site.send_server_timing,
       # The site's own connection cap, nil for none. `Ingress` reads it when
       # it admits a connection, so an edit applies to the next connection.
       max_concurrent_connections: site.max_concurrent_connections,

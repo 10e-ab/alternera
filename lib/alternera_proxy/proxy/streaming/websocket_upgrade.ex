@@ -60,6 +60,7 @@ defmodule AlterneraProxy.Proxy.Streaming.WebSocketUpgrade do
   alias AlterneraProxy.Proxy.HttpExchangeRecorder
   alias AlterneraProxy.Proxy.HttpUtils
   alias AlterneraProxy.Proxy.Response
+  alias AlterneraProxy.Proxy.ReverseHeaders
   alias AlterneraProxy.Proxy.SsrfProtection
   alias AlterneraProxy.Proxy.Streaming.H1ChunkedDecoder
   alias AlterneraProxy.Proxy.Streaming.H1PoolForwarder
@@ -879,6 +880,8 @@ defmodule AlterneraProxy.Proxy.Streaming.WebSocketUpgrade do
         header_lines
         |> reverse_apply_host_policy(reverse, fixed)
         |> reverse_apply_forwarded_headers(state, parsed, reverse)
+        |> reverse_put_traceparent(parsed, reverse)
+        |> reverse_put_request_start(parsed, reverse)
         |> Kernel.++(tail)
         |> Enum.join("\r\n")
 
@@ -950,6 +953,34 @@ defmodule AlterneraProxy.Proxy.Streaming.WebSocketUpgrade do
   end
 
   defp reverse_apply_forwarded_headers(lines, _state, _parsed, _reverse), do: lines
+
+  # The site's trace headers toward the upstream (`Proxy.ReverseHeaders`),
+  # as `H1PoolForwarder` writes them: `traceparent` only when no line of
+  # that name is left, `X-Request-Start` in place of the client's.
+  defp reverse_put_traceparent(lines, parsed, %{send_traceparent: true}) do
+    with id when is_binary(id) <- Map.get(parsed, :exchange_record_id),
+         false <- Enum.any?(lines, &reverse_header_line_parts(&1, "traceparent")),
+         {:ok, value} <- ReverseHeaders.traceparent(Map.get(parsed, :trace_id), id) do
+      lines ++ ["traceparent: " <> value]
+    else
+      _ -> lines
+    end
+  end
+
+  defp reverse_put_traceparent(lines, _parsed, _reverse), do: lines
+
+  defp reverse_put_request_start(lines, %{arrived_at: %DateTime{} = at}, %{
+         send_request_start: true
+       }),
+       do:
+         reverse_replace_or_append(
+           lines,
+           "x-request-start",
+           "X-Request-Start",
+           ReverseHeaders.request_start(at)
+         )
+
+  defp reverse_put_request_start(lines, _parsed, _reverse), do: lines
 
   defp reverse_set_xff(lines, client_ip) when is_binary(client_ip) and client_ip != "",
     do: reverse_replace_or_append(lines, "x-forwarded-for", "X-Forwarded-For", client_ip)
@@ -1901,7 +1932,9 @@ defmodule AlterneraProxy.Proxy.Streaming.WebSocketUpgrade do
 
     prepared_request =
       %{
-        record_id: Uniq.UUID.uuid7(),
+        # The id the door minted for the request: a `traceparent` the site
+        # sent upstream names it (`reverse_put_traceparent/3`).
+        record_id: Map.get(parsed, :exchange_record_id) || Uniq.UUID.uuid7(),
         method: "GET",
         url: build_request_url(state, parsed, clean_path),
         headers: request_headers_map,

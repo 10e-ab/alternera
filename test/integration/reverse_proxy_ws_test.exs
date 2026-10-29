@@ -67,6 +67,30 @@ defmodule AlterneraProxy.Integration.ReverseProxyWsTest do
     }
   end
 
+  describe "trace headers" do
+    # The WebSocket door's own copy (`reverse_put_traceparent/3`,
+    # `reverse_put_request_start/3` in websocket_upgrade.ex).
+    test "the upgrade request carries a traceparent and X-Request-Start when the site sends them",
+         ctx do
+      RP.update_reverse_site!(ctx.site, %{send_traceparent: true, send_request_start: true})
+
+      head = ws_upgrade_head(ctx, [{"X-Request-Start", "t=1"}])
+
+      assert [value] = head_values(head, "traceparent")
+      assert ["00", trace, parent, "01"] = String.split(value, "-")
+      assert parent == binary_part(trace, 16, 16)
+      assert ["t=" <> micros] = head_values(head, "x-request-start")
+      assert String.to_integer(micros) > 1
+    end
+
+    test "the upgrade request carries neither by default", ctx do
+      head = ws_upgrade_head(ctx, [])
+
+      assert head_values(head, "traceparent") == []
+      assert head_values(head, "x-request-start") == []
+    end
+  end
+
   describe "forwarded headers (forward_headers: true)" do
     # The WebSocket door carries its own verbatim copy of the forwarded-header
     # functions (websocket_upgrade.ex), separate from H1PoolForwarder's. These

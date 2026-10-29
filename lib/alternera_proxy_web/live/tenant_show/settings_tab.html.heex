@@ -1531,7 +1531,7 @@
                 </span>
               </label>
               <p class="text-xs text-gray-500 dark:text-gray-300 mt-1 ml-6">
-                Calls a pipeline's Request step makes carry a W3C traceparent naming the exchange's trace. A Request step's own Send traceparent choice overrides this. The client's forwarded request is never changed.
+                Calls a pipeline's Request step makes carry a W3C traceparent naming the exchange's trace. A Request step's own Send traceparent choice overrides this. This setting leaves the client's forwarded request alone; a reverse site's own Send traceparent covers that.
               </p>
             </div>
 

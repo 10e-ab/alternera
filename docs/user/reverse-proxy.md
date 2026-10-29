@@ -84,6 +84,9 @@ need the `tenant_admin` role on the tenant you are switched to.
 | **Host Header Policy**  | **Preserve inbound Host header** (the default) or **Rewrite Host to upstream host** |
 | **Server Certificate**  | The certificate presented on the TLS listener; **None (plain HTTP only)** limits the site to port 8080 |
 | **Forward headers**     | Send `X-Forwarded-For`, `X-Forwarded-Proto` and `X-Forwarded-Host` upstream, in place of what the client sent (on by default) |
+| **Send traceparent**   | Start a trace for a request that reaches the upstream without a `traceparent`; see [trace and timing headers](#trace-and-timing-headers) (off by default) |
+| **Send X-Request-Start** | Tell the upstream when the request arrived at the proxy (off by default) |
+| **Add Server-Timing**   | Add the proxy's timings to the upstream's responses (off by default) |
 | **Max connections**     | Most client connections the site holds open at once, 1 or more; empty (the default) means no cap of the site's own |
 | **Enabled**             | The site's own switch, on by default                                 |
 
@@ -101,6 +104,45 @@ forwarding off the proxy adds nothing and removes nothing; use that for
 a site that sits behind another proxy whose `X-Forwarded-For` chain the
 upstream needs. Recording always attributes the exchange to the observed
 peer address, never to a client-supplied header.
+
+#### Trace and timing headers
+
+Three switches, each off by default, add headers that tie a site's
+traffic to the proxy's recordings and timings. They apply to requests
+that go to an upstream; an answer a pipeline gives is left alone. Like
+the forwarded headers they are added after the pipelines run, and the
+recording keeps the request as the pipelines left it and the response as
+the upstream sent it, so none of them shows in the exchange's headers.
+
+**Send traceparent** gives a request that reaches the upstream without a
+`traceparent` header one in the W3C Trace Context format: the
+exchange's trace ([traces](recording.md#traces)) and, as its parent, the
+exchange's own id, flagged as sampled, since the proxy records the
+exchange. A tracing library in the upstream then joins that trace, and
+its logs carry the trace id the monitor's **Trace ID** filter takes. A
+`traceparent` the client sent, or a pipeline step wrote, goes as it is;
+the exchange already joined that trace.
+
+**Send X-Request-Start** sends `X-Request-Start: t=` followed by the time
+the request arrived at the proxy, in microseconds since the Unix epoch.
+APM agents such as New Relic's and Datadog's read it to show how long a
+request queued before the application took it. Whatever the client sent
+under that name is replaced.
+
+**Add Server-Timing** adds a `Server-Timing` header to the responses the
+upstream sends, which browser developer tools show in a request's timing
+view:
+
+| Metric               | Measures                                                       |
+|----------------------|----------------------------------------------------------------|
+| `alternera-total`    | From the request's arrival at the proxy to the response head   |
+| `alternera-pipeline` | The request pipelines' evaluation                              |
+| `alternera-upstream` | From sending the request to the upstream to its response head  |
+
+A metric with nothing to measure is left out. A `Server-Timing` header
+the upstream sent is kept; the proxy's comes as a field of its own after
+it. The values describe how the proxy works and how long the upstream
+took, so a site that serves the public may not want to show them.
 
 #### Which upstreams a site may front
 
