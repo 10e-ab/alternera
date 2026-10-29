@@ -1239,7 +1239,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
       aria-label={if(@open, do: "Hide the called pipeline", else: "Show the called pipeline here")}
       title={if(@open, do: "Hide the called pipeline", else: "Show the called pipeline here")}
     >
-      <.disclosure_chevron open={@open} size={:sm} />
+      <.icon
+        name={if(@open, do: "hero-arrows-pointing-in", else: "hero-arrows-pointing-out")}
+        class="w-3.5 h-3.5"
+      />
     </button>
     """
   end
