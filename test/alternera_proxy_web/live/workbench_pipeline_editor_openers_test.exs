@@ -1,7 +1,7 @@
 defmodule AlterneraProxyWeb.WorkbenchPipelineEditorOpenersTest do
   @moduledoc """
   Where the pipeline editor opens from with the Workbench on (step 4 of
-  `docs/WORKBENCH_DESIGN.md`): the Pipelines page's New and `open_editor`,
+  `docs/WORKBENCH_DESIGN.md`): the Pipelines page's New,
   the `/pipelines/:id/edit` and `/pipelines/new` routes (which then show the
   list), and Create pipeline from an exchange (the monitor, Search, the trace
   item). The list's, an exchange's and an execution's Pipeline links, and the
@@ -165,21 +165,13 @@ defmodule AlterneraProxyWeb.WorkbenchPipelineEditorOpenersTest do
              )
     end
 
-    test "the tree's Pipeline names the flow's tab; open_editor opens the editor's and the list stays",
-         %{conn: conn} = ctx do
+    test "the tree's Pipeline names the flow's tab", %{conn: conn} = ctx do
       {:ok, view, _html} =
         live(conn, "/pipelines?pipelines_group_by=name&pipelines_expanded=0")
 
       link = "#pipeline-tree-pipeline-#{ctx.pipeline.id}"
       await(fn -> has_element?(view, link) end)
       assert has_element?(view, "#{link}[data-workbench-open='pipeline-flow:#{ctx.pipeline.id}']")
-
-      # The editor's opener, as the server gets it.
-      render_click(view, "open_editor", %{"id" => ctx.pipeline.id})
-
-      item = "pipeline:#{ctx.pipeline.id}"
-      assert_push_event(view, "workbench:open", %{item: ^item})
-      refute has_element?(view, "#pipeline-editor-form")
     end
 
     test "/pipelines/:id/edit opens the tab with its exchange and shows the list with its parameters",
@@ -323,8 +315,7 @@ defmodule AlterneraProxyWeb.WorkbenchPipelineEditorOpenersTest do
   end
 
   describe "with the Workbench off" do
-    test "the tree's Pipeline goes to the flow; open_editor patches to the editor route",
-         %{conn: conn} = ctx do
+    test "the tree's Pipeline goes to the flow", %{conn: conn} = ctx do
       {:ok, view, _html} =
         live(conn, "/pipelines?pipelines_group_by=name&pipelines_expanded=0")
 
@@ -333,14 +324,6 @@ defmodule AlterneraProxyWeb.WorkbenchPipelineEditorOpenersTest do
 
       assert {:error, {:live_redirect, %{to: to}}} = view |> element(link) |> render_click()
       assert to == "/pipelines/#{ctx.pipeline.id}/flow"
-
-      {:ok, view, _html} =
-        live(conn, "/pipelines?pipelines_group_by=name&pipelines_expanded=0")
-
-      render_click(view, "open_editor", %{"id" => ctx.pipeline.id})
-
-      assert assert_patch(view) =~ "/pipelines/#{ctx.pipeline.id}/edit"
-      assert has_element?(view, "#pipeline-editor-form")
     end
 
     test "Create Pipeline in the monitor goes to /pipelines/new", %{conn: conn} = ctx do

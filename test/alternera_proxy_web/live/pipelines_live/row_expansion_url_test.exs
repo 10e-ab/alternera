@@ -37,33 +37,6 @@ defmodule AlterneraProxyWeb.PipelinesLive.RowExpansionUrlTest do
     {:ok, conn: log_in_user(conn, user), tenant: tenant, pipeline: pipeline}
   end
 
-  test "opening the editor keeps the table view and the expanded row", %{
-    conn: conn,
-    pipeline: pipeline
-  } do
-    # The editor is a patch on this LiveView, and handle_params re-reads the
-    # view mode / sort / tab from params on every pass. A bare
-    # /pipelines/:id/edit dropped the whole query string, so the list behind
-    # the modal fell back to the labels view and the expansion was gone.
-    {:ok, view, _html} = live(conn, "/pipelines?pipelines_view=table")
-
-    render_click(view, "toggle_expand", %{"id" => pipeline.id})
-    assert_patch(view)
-    assert has_element?(view, ~s([data-row-id="#{pipeline.id}"][data-expanded]))
-
-    # `open_editor` serves the edit route from the list (the row's own link
-    # now opens the pipeline's flow).
-    render_click(view, "open_editor", %{"id" => pipeline.id})
-
-    assert assert_patch(view) =~ "/pipelines/#{pipeline.id}/edit?"
-
-    assert has_element?(view, "#pipelines-table"),
-           "the table view should survive opening the editor"
-
-    assert has_element?(view, ~s([data-row-id="#{pipeline.id}"][data-expanded])),
-           "the expanded row should survive opening the editor"
-  end
-
   test "opening the New editor keeps the table view and the expanded row", %{
     conn: conn,
     pipeline: pipeline

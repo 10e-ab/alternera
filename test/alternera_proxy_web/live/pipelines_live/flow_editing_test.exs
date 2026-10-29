@@ -246,6 +246,35 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEditingTest do
       assert stored(tenant, pipeline).conditions == []
     end
 
+    test "the host is Any host or Specific hosts, as in the editor",
+         %{conn: conn, pipeline: pipeline, key: key} do
+      view = open(conn, pipeline)
+      render_hook(view, "select_node", %{"path" => "match"})
+      assert has_element?(view, "#pipeline-flow-match-conditions")
+      refute has_element?(view, "#pipeline-flow-match-host-any")
+
+      view |> element("#pipeline-flow-edit") |> render_click()
+      assert has_element?(view, "#pipeline-flow-match-host-specific[aria-checked='true']")
+      assert has_element?(view, "#pipeline-flow-match-host-input")
+
+      view |> element("#pipeline-flow-match-host-any") |> render_click()
+      assert draft_document(key)["host_pattern"] == "*"
+      assert has_element?(view, "#pipeline-flow-match-host-any[aria-checked='true']")
+      assert has_element?(view, "#pipeline-flow-match-host-any-note", "performance")
+      refute has_element?(view, "#pipeline-flow-match-host-input")
+      # The canvas says it in words, never the `*`.
+      assert has_element?(view, ~s|[data-flow-node="match"]|, "any host")
+
+      # Specific hosts puts the saved host back.
+      view |> element("#pipeline-flow-match-host-specific") |> render_click()
+      assert draft_document(key)["host_pattern"] == pipeline.host_pattern
+
+      assert has_element?(
+               view,
+               "#pipeline-flow-match-host-input[value='#{pipeline.host_pattern}']"
+             )
+    end
+
     test "Save, Discard and Done stand where Edit was, in the bottom bar",
          %{conn: conn, pipeline: pipeline} do
       view = open(conn, pipeline)

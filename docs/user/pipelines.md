@@ -4965,9 +4965,12 @@ The link goes into the draft, and **Preview against**'s **Linked
 exchange** follows it.
 
 In edit mode the details are open for changes. The pipeline's settings
-are fields, and labels can be added, changed and removed. The match's
-host is a field and its conditions are the editor's: add one with **Add
-condition...**, change it in place, remove it with its bin. A step's
+are fields, and labels can be added, changed and removed; a new
+pipeline is offered the editor's **Suggested:** `path` label from its
+path condition. The match's host offers **Any host** or **Specific
+hosts**, as the editor's does ([above](#conditions)), and its conditions
+are the editor's: add one with **Add condition...**, change it in place,
+remove it with its bin. A step's
 settings are its plugin's form, as in the editor; every change goes
 into the draft as you make it, and a field that takes a JSON path
 offers the paths of the preview exchange's body as you type. The
@@ -5326,7 +5329,9 @@ executions show them on the Call step the same way.
   (wrappers, called pipelines, **Inline diff**) are not offered. In
   **Tests** and **History** the list is the first column, left of the
   editor: Tests takes the place of the editor's details, and History
-  folds away its preview. Comparing two versions marks the editor's step
+  folds away its preview. The last step card you click or type into is
+  the step selected when **Horizontal** or **Vertical** brings the
+  diagram back. Comparing two versions marks the editor's step
   cards as on the diagram (**added**, **changed**, **moved**, in words
   and colour) and rings the sections that hold one; the steps removed are
   listed above. **Text** shows the comparison in the editor's place. **Horizontal** or **Vertical**

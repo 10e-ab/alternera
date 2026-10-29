@@ -874,20 +874,6 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
       {:noreply, socket}
   end
 
-  # The tree view's edit/view buttons. The patch keeps the list's query string
-  # so the view state (grouping, filters, expansion) survives behind the modal
-  # and is where `close_editor` returns to.
-  # With the Workbench on, the editor opens there as a tab and the list stays.
-  @impl true
-  def handle_event("open_editor", %{"id" => id}, socket) do
-    if Workbench.enabled?() do
-      {:noreply, Workbench.open_or_queue(socket, "pipeline:" <> id)}
-    else
-      path = editor_path(socket.assigns.current_uri, ~p"/pipelines/#{id}/edit")
-      {:noreply, push_patch(socket, to: path)}
-    end
-  end
-
   # Drops a pipeline's unsaved edits (the list's draft badge).
   def handle_event("discard_draft", %{"id" => id}, socket) do
     if socket.assigns.can_write_pipelines do

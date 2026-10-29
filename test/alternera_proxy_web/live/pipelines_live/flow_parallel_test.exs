@@ -107,6 +107,23 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowParallelTest do
       refute has_element?(view, ".ap-flow-viewport.hidden")
     end
 
+    test "the step gone into in the editor is selected back on the canvas", %{
+      conn: conn,
+      pipeline: pipeline
+    } do
+      {:ok, view, _html} = live(conn, ~p"/pipelines/#{pipeline}/flow")
+      view |> element("#pipeline-flow-layout-parallel") |> render_click()
+
+      # The `EditingFocus` hook names the node by its step id.
+      view
+      |> element("#pipeline-editor-form")
+      |> render_hook("editing_focus", %{"node" => "tag", "field" => nil})
+
+      render_hook(view, "flow_layout", %{"layout" => "canvas"})
+      assert :sys.get_state(view.pid).socket.assigns.flow.selected.path == "before/0"
+      assert has_element?(view, "#pipeline-flow-details")
+    end
+
     test "a save in the editor is the flow's: it reads the pipeline again", %{
       conn: conn,
       tenant: tenant,

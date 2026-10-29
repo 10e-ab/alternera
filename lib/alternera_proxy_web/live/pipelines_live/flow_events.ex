@@ -12,7 +12,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEvents do
       `flow_dismiss_notice`: edit mode and the draft (`FlowEditing`).
     * `flow_set_meta`: the settings form changed one of the pipeline's
       fields (`_target` names it), a `set_meta` operation.
-    * `flow_add_label`, `flow_set_label`, `flow_remove_label`: the labels.
+    * `flow_add_label`, `flow_set_label`, `flow_remove_label`: the labels;
+      `flow_add_path_label` adds the path label a new pipeline is offered.
     * `flow_add_at` (a **+** on the canvas: `list`, `index`), then
       `flow_add_filter` and `flow_add` (`picked`) in the picker; `flow_move`
       (`path`, `list`, `index`: a step dropped on a place, from the
@@ -33,7 +34,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEvents do
     * `flow_link_exchange` (`exchange_id`, pasted), `flow_link_last_match`,
       `flow_link_opened` and `flow_clear_link`: the pipeline's linked
       exchange (`FlowEditing.link_exchange/3`).
-    * `flow_set_host` sets the match's host pattern (`FlowMatchPanel`), and the condition editor's
+    * `flow_set_host` and `set_host_mode` (`any`, `pattern`) set the match's host
+      pattern (`FlowMatchPanel`), and the condition editor's
       own events (`ConditionEditor`: `add_condition`, `update_condition`,
       `update_condition_operator`, `update_condition_field`,
       `remove_condition`) change its conditions, each named by its
@@ -45,6 +47,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEvents do
   alias AlterneraProxy.Editing.Document
   alias AlterneraProxy.Pipelines.PathLabel
   alias AlterneraProxy.Pipelines.Private
+  alias AlterneraProxyWeb.Components.HostPatternField
   alias AlterneraProxyWeb.Components.ProxyUserCondition
   alias AlterneraProxyWeb.PipelinesLive.DeclarationRows
   alias AlterneraProxyWeb.PipelinesLive.FlowEditing
@@ -57,7 +60,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEvents do
   alias AlterneraProxyWeb.PipelinesLive.FlowTests
 
   @events ~w(flow_edit flow_edit_done flow_save flow_discard flow_dismiss_notice flow_noop flow_layout
-             flow_set_meta flow_add_label flow_set_label flow_remove_label flow_add_at
+             flow_set_meta flow_add_label flow_add_path_label flow_set_label flow_remove_label flow_add_at
              flow_add_filter flow_add flow_move flow_move_by flow_remove flow_move_branch
              flow_test_pick run_preview flow_toggle_result flow_toggle_enabled flow_set_node
              flow_history_pick flow_history_compare flow_history_text flow_history_clear
@@ -70,7 +73,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEvents do
              flow_test_accept flow_test_delete flow_test_history flow_test_staleness
              flow_tests_run_saved flow_tests_save_preview flow_tests_dismiss
              flow_tests_schedule flow_tests_schedule_change flow_tests_schedule_save
-             flow_tests_run flow_set_host flow_link_exchange flow_link_last_match flow_link_opened
+             flow_tests_run flow_set_host set_host_mode flow_link_exchange flow_link_last_match flow_link_opened
              flow_clear_link add_condition update_condition
              update_condition_operator update_condition_field remove_condition)
 
@@ -130,6 +133,13 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEvents do
   def handle("flow_set_label", %{"key" => key, "value" => value}, state, user)
       when is_binary(key) and is_binary(value) do
     FlowEditing.apply_ops(state, [%{"type" => "set_label", "key" => key, "value" => value}], user)
+  end
+
+  # The suggested path label's chip (`FlowPipelinePanel`). Not
+  # `flow_set_label`: a clicked button sends its own (empty) `value`.
+  def handle("flow_add_path_label", %{"path" => path}, state, user) when is_binary(path) do
+    op = %{"type" => "set_label", "key" => PathLabel.key(), "value" => path}
+    FlowEditing.apply_ops(state, [op], user)
   end
 
   def handle("flow_remove_label", %{"key" => key}, state, user) when is_binary(key),
@@ -470,13 +480,25 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEvents do
     do: FlowEditing.link_exchange(state, nil, user)
 
   def handle("flow_set_host", %{"host_pattern" => host}, state, user) when is_binary(host) do
-    value = if String.trim(host) == "", do: nil, else: String.trim(host)
+    set_host(state, if(String.trim(host) == "", do: nil, else: String.trim(host)), user)
+  end
 
-    FlowEditing.apply_ops(
-      state,
-      [%{"type" => "set_meta", "field" => "host_pattern", "value" => value}],
-      user
-    )
+  # The host field's two choices (`HostPatternField`), as the editor's:
+  # Any host stores `*`, which `HostPattern` reads as any host; Specific
+  # hosts puts back the saved pipeline's host, or an empty field to type.
+  def handle("set_host_mode", %{"mode" => "any"}, state, user) do
+    if HostPatternField.any_host_pattern?(field(state.drawn_from, "host_pattern")),
+      do: state,
+      else: set_host(state, "*", user)
+  end
+
+  def handle("set_host_mode", %{"mode" => "pattern"}, state, user) do
+    if HostPatternField.any_host_pattern?(field(state.drawn_from, "host_pattern")) do
+      saved = field(state.pipeline, "host_pattern")
+      set_host(state, if(HostPatternField.any_host_pattern?(saved), do: nil, else: saved), user)
+    else
+      state
+    end
   end
 
   # The Match box's Private switch (`Pipelines.Private`): it flips what the
@@ -617,6 +639,17 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEvents do
   end
 
   defp cast(_field, value), do: value
+
+  defp set_host(state, value, user) do
+    FlowEditing.apply_ops(
+      state,
+      [%{"type" => "set_meta", "field" => "host_pattern", "value" => value}],
+      user
+    )
+  end
+
+  # A field of the saved pipeline (atom keys) or of the draft (string keys).
+  defp field(map, key), do: Map.get(map, String.to_existing_atom(key)) || Map.get(map, key)
 
   defp with_revision(revision, state, fun) do
     case Integer.parse(to_string(revision)) do

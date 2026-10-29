@@ -28,6 +28,17 @@ defmodule AlterneraProxyWeb.Components.HostPatternField do
   def any_host_pattern?(_value), do: false
 
   @doc """
+  A host pattern as read-only text: "any host" for one `HostPattern` reads
+  as any host, or for none yet.
+  """
+  @spec display(term()) :: String.t()
+  def display(value) when is_binary(value) do
+    if String.trim(value) == "" or any_host_pattern?(value), do: "any host", else: value
+  end
+
+  def display(_value), do: "any host"
+
+  @doc """
   What a typed host pattern is: `:empty`, `:exact`, `{:suffix, suffix}`,
   or `{:invalid, message}` for one `HostPattern.validate_match_host/1`
   refuses (a glob, a regular expression, a `:port`, bad syntax).
@@ -78,6 +89,7 @@ defmodule AlterneraProxyWeb.Components.HostPatternField do
         "Use a specific host where you can."
 
   attr :class, :any, default: nil
+  attr :debounce, :string, default: nil, doc: "the pattern input's `phx-debounce`"
 
   def field(assigns) do
     assigns = assign(assigns, :kind, if(assigns.any_host, do: :any, else: kind(assigns.value)))
@@ -141,6 +153,8 @@ defmodule AlterneraProxyWeb.Components.HostPatternField do
           value={@value}
           required={@required}
           aria-describedby={"#{@id_prefix}-help"}
+          phx-debounce={@debounce}
+          autocomplete="off"
           class="ap-input w-full"
           placeholder="api.example.com or *.example.com"
         />
