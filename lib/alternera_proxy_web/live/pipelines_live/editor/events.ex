@@ -90,7 +90,6 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Events do
   alias AlterneraProxy.Pipelines.PreviewUpstream
   alias AlterneraProxy.Pipelines.SiteUpstream
   alias AlterneraProxy.Plugins
-  alias AlterneraProxy.Plugins.Script.Starter
   alias AlterneraProxyWeb.Components.ConditionEditor
   alias AlterneraProxyWeb.Components.HostPatternField
   alias AlterneraProxyWeb.Components.ProxyUserCondition
@@ -105,7 +104,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Events do
   alias AlterneraProxyWeb.PipelinesLive.Editor.Save
   alias AlterneraProxyWeb.PipelinesLive.Editor.SessionBridge
   alias AlterneraProxyWeb.PipelinesLive.EditorTree
-  alias AlterneraProxyWeb.PipelinesLive.Plugins.RequestEditor
+  alias AlterneraProxyWeb.PipelinesLive.NewStep
   alias AlterneraProxyWeb.PipelinesLive.TestsPanel
   alias AlterneraProxyWeb.PipelineWriteAccess
 
@@ -1868,37 +1867,6 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Events do
     end
   end
 
-  # The settings a step added from a picker starts with. A Script starts
-  # with a script that returns its side's body as it is; the starter of its
-  # input replaces it when there is one.
-  defp initial_settings("request", _section, granted),
-    do: RequestEditor.initial_settings(granted)
-
-  defp initial_settings(id, section, _granted), do: initial_settings(id, section)
-
-  defp initial_settings("rewrite", _section), do: %{"rewrites" => []}
-  defp initial_settings("transform", _section), do: %{"actions" => []}
-  defp initial_settings("map", _section), do: %{"fields" => []}
-
-  defp initial_settings("script", section) do
-    %{
-      "language" => "lua",
-      "mode" => "full_body",
-      "source" => Starter.default_source(Draft.side_atom(section))
-    }
-  end
-
-  defp initial_settings("respond", _section), do: %{"status" => 200}
-  defp initial_settings("return", _section), do: %{"value" => ""}
-  defp initial_settings("validate", _section), do: %{"schema" => %{"type" => "object"}}
-
-  # A Store step starts as a get that works as it stands: a missing key
-  # gives the empty default instead of failing the request.
-  defp initial_settings("store", _section),
-    do: %{"operation" => "get", "store" => "default", "key" => "${path}", "default" => ""}
-
-  defp initial_settings(_id, _section), do: %{}
-
   # A new pipeline's sections follow its host pattern while they are still
   # the default for the host before (`Flow.default_sections/1`):
   # `[Upstream]` on the forward proxy, `[Continue]` on a reverse site with
@@ -2183,7 +2151,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Events do
           else:
             EditorTree.new_step(
               id,
-              initial_settings(id, side, socket.assigns.granted_proxy_users),
+              NewStep.initial_settings(id, side, socket.assigns.granted_proxy_users),
               Pipelines.Step.default_id(id, taken)
             )
 

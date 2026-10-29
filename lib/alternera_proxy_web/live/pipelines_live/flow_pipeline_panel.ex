@@ -1,0 +1,475 @@
+defmodule AlterneraProxyWeb.PipelinesLive.FlowPipelinePanel do
+  @moduledoc """
+  The pipeline's own settings in the flow's details (`FlowComponents`),
+  opened by the Pipeline card above the canvas: what the editor's Details column
+  holds. Drawn from what the flow draws (`FlowState`'s `drawn_from`: the
+  draft while there is one, else the saved pipeline).
+
+  Outside edit mode it lists the settings. In edit mode (`FlowEditing`)
+  the pipeline's fields are a form whose every change is a `set_meta`
+  operation on the draft (`flow_set_meta`), and the labels can be added,
+  changed and removed. The match conditions, the parameters and the
+  context are listed, with a link to the editor where they are edited.
+
+  On top, the **Linked exchange**, as the editor's Details column has it:
+  the exchange the pipeline links (the draft's), with Copy and Show (a
+  Workbench tab); in edit mode a pasted id and **Update**, **Link to last
+  match**, **Clear**, and **Link it** for the exchange the flow was opened
+  with (`FlowEditing.link_exchange/3`). The Preview's Linked exchange
+  follows.
+  """
+
+  use AlterneraProxyWeb, :html
+
+  import AlterneraProxyWeb.Components.EnabledSwitch, only: [enabled_switch: 1]
+  import AlterneraProxyWeb.Components.HelpLink, only: [help_link: 1]
+
+  alias AlterneraProxyWeb.PipelinesLive.FlowEditing
+  alias AlterneraProxyWeb.PipelinesLive.FlowGraph
+  alias AlterneraProxyWeb.PipelinesLive.FlowState
+
+  @over_limit [
+    {"Refuse — fail the body step", "refuse"},
+    {"Bypass — send the body on unchanged", "bypass"}
+  ]
+
+  @log_levels [
+    {"Off", "off"},
+    {"Debug (default)", "debug"},
+    {"Info", "info"},
+    {"Warning", "warning"},
+    {"Error", "error"}
+  ]
+
+  attr :id, :string, required: true, doc: "the flow's DOM id"
+  attr :flow, :map, required: true
+  attr :target, :any, default: nil
+  attr :current_user, :any, required: true
+  attr :editor_href, :string, required: true
+  attr :editor_key, :string, required: true
+
+  def panel(assigns) do
+    pipeline = assigns.flow.drawn_from
+
+    values =
+      Map.new(
+        ~w(name description priority enabled deadline_ms body_max_bytes over_limit failure_log_level),
+        &{&1, field(pipeline, &1)}
+      )
+
+    assigns =
+      assign(assigns,
+        values: values,
+        form: to_form(stringify(values), as: :pipeline, id: "#{assigns.id}-pipeline"),
+        labels: (field(pipeline, "labels") || %{}) |> Enum.sort_by(&elem(&1, 0)),
+        conditions: List.wrap(field(pipeline, "conditions")),
+        host_pattern: field(pipeline, "host_pattern"),
+        parameters: names(field(pipeline, "parameters")),
+        context: names(field(pipeline, "context")),
+        editing?: assigns.flow.editing?,
+        can_edit?: FlowEditing.can_edit?(assigns.flow)
+      )
+
+    ~H"""
+    <aside id={"#{@id}-details"} class="ap-flow-details" aria-label="Pipeline settings">
+      <div class="flex items-start gap-2 border-b border-gray-200 px-4 py-3 dark:border-gray-700">
+        <div class="min-w-0 flex-1">
+          <h2 class="text-base font-semibold text-gray-900 dark:text-white">Pipeline</h2>
+          <p class="truncate text-xs text-gray-500 dark:text-gray-400">
+            <%= cond do %>
+              <% @editing? -> %>
+                Changes go into the draft.
+              <% @can_edit? -> %>
+                Its own settings. Edit, in the toolbar, to change them.
+              <% true -> %>
+                Its own settings.
+            <% end %>
+          </p>
+        </div>
+        <.help_link topic={:pipeline_flow} />
+        <button
+          type="button"
+          id={"#{@id}-details-close"}
+          phx-click="close_node"
+          phx-target={@target}
+          class="ap-icon-btn shrink-0"
+          aria-label="Close the pipeline's settings"
+        >
+          <.icon name="hero-x-mark" class="w-4 h-4" />
+        </button>
+      </div>
+      <div class="min-h-0 flex-1 space-y-4 overflow-y-auto px-4 py-3 text-sm">
+        <.live_component
+          :if={not FlowState.new?(@flow)}
+          module={AlterneraProxyWeb.PipelinesLive.ActivityLinks}
+          id={"#{@id}-pipeline-activity"}
+          id_prefix={"#{@id}-pipeline-activity"}
+          pipeline_id={@flow.pipeline.id}
+          source_exchange_id={FlowState.linked_exchange_id(@flow)}
+          copy_at={
+            if FlowState.linked_exchange_id(@flow) == Map.get(@flow.pipeline, :source_exchange_id),
+              do: Map.get(@flow.pipeline, :linked_exchange_snapshot_at)
+          }
+          tenant_id={@flow.tenant_id}
+          current_user={@current_user}
+          editor_last_match={@flow.last_match}
+          refresh_target={@target || "##{@id}"}
+        />
+        <.linked_exchange id={@id} flow={@flow} target={@target} editing?={@editing?} />
+        <%= if @editing? do %>
+          <%!-- Keyed by `edit_gen`: Save and Discard draw the fields anew,
+               or a focused one would keep the text the draft dropped. --%>
+          <div id={"#{@id}-pipeline-fields-#{@flow.edit_gen}"}>
+            <.form
+              for={@form}
+              id={"#{@id}-pipeline-form"}
+              phx-change="flow_set_meta"
+              phx-submit="flow_set_meta"
+              phx-target={@target}
+              class="space-y-3"
+            >
+              <.input field={@form[:name]} type="text" label="Name" phx-debounce="400" />
+              <.input
+                field={@form[:description]}
+                type="textarea"
+                label="Description"
+                rows="3"
+                phx-debounce="400"
+              />
+              <div>
+                <.enabled_switch
+                  id={"#{@id}-pipeline-enabled"}
+                  name="pipeline[enabled]"
+                  checked={@values["enabled"] != false}
+                />
+              </div>
+              <div class="grid grid-cols-2 gap-3">
+                <.input
+                  field={@form[:priority]}
+                  type="number"
+                  label="Priority"
+                  control_size="sm"
+                  phx-debounce="400"
+                />
+                <.input
+                  field={@form[:deadline_ms]}
+                  type="number"
+                  label="Deadline (ms)"
+                  placeholder="10000"
+                  min="1"
+                  max="600000"
+                  control_size="sm"
+                  phx-debounce="400"
+                />
+              </div>
+              <.input
+                field={@form[:body_max_bytes]}
+                type="number"
+                label="Body limit (bytes)"
+                placeholder="The tenant's"
+                min="1"
+                control_size="sm"
+                phx-debounce="400"
+              />
+              <.input
+                field={@form[:over_limit]}
+                type="select"
+                label="Over the limit"
+                options={over_limit_options()}
+                value={@values["over_limit"] || "refuse"}
+                control_size="sm"
+              />
+              <.input
+                field={@form[:failure_log_level]}
+                type="select"
+                label="Log failures"
+                options={log_level_options()}
+                value={@values["failure_log_level"] || "debug"}
+                control_size="sm"
+              />
+            </.form>
+          </div>
+        <% else %>
+          <.alternera_detail_list layout="rows" size="xs">
+            <:item label="Name">{@values["name"]}</:item>
+            <:item :if={@values["description"]} label="Description">
+              <span class="whitespace-pre-line">{@values["description"]}</span>
+            </:item>
+            <:item label="Enabled">{if @values["enabled"] == false, do: "No", else: "Yes"}</:item>
+            <:item label="Priority">{@values["priority"]}</:item>
+            <:item label="Deadline">{ms(@values["deadline_ms"])}</:item>
+            <:item label="Body limit">{bytes(@values["body_max_bytes"])}</:item>
+            <:item label="Over the limit">
+              {label(@values["over_limit"] || "refuse", over_limit_options())}
+            </:item>
+            <:item label="Log failures">
+              {label(@values["failure_log_level"] || "debug", log_level_options())}
+            </:item>
+          </.alternera_detail_list>
+        <% end %>
+
+        <section id={"#{@id}-pipeline-labels"}>
+          <h3 class="ap-flow-details-heading">Labels</h3>
+          <p :if={@labels == [] and not @editing?} class="text-xs text-gray-500 dark:text-gray-400">
+            None.
+          </p>
+          <div :if={not @editing? and @labels != []} class="flex flex-wrap gap-1.5">
+            <span :for={{key, value} <- @labels} class="ap-pill ap-pill-gray font-mono">
+              {key}{if value not in [nil, ""], do: "=" <> to_string(value)}
+            </span>
+          </div>
+          <div :if={@editing?} class="space-y-1.5">
+            <div
+              :for={{key, value} <- @labels}
+              id={"#{@id}-pipeline-label-#{key}"}
+              class="flex items-center gap-1.5"
+            >
+              <span class="w-1/3 truncate font-mono text-xs text-gray-700 dark:text-gray-200">
+                {key}
+              </span>
+              <input
+                type="text"
+                name="value"
+                value={value}
+                phx-blur="flow_set_label"
+                phx-value-key={key}
+                phx-target={@target}
+                aria-label={"Value of label #{key}"}
+                class="ap-input-xs min-w-0 flex-1 font-mono"
+              />
+              <button
+                type="button"
+                phx-click="flow_remove_label"
+                phx-value-key={key}
+                phx-target={@target}
+                class="ap-icon-btn"
+                aria-label={"Remove label #{key}"}
+              >
+                <.icon name="hero-trash" class="w-3.5 h-3.5" />
+              </button>
+            </div>
+            <form
+              id={"#{@id}-pipeline-add-label"}
+              phx-submit="flow_add_label"
+              phx-target={@target}
+              class="flex items-center gap-1.5"
+            >
+              <input
+                type="text"
+                name="label[key]"
+                placeholder="key"
+                aria-label="New label's key"
+                class="ap-input-xs w-1/3 font-mono"
+              />
+              <input
+                type="text"
+                name="label[value]"
+                placeholder="value"
+                aria-label="New label's value"
+                class="ap-input-xs min-w-0 flex-1 font-mono"
+              />
+              <button type="submit" class="ap-btn ap-btn-secondary ap-btn-xs">
+                <.icon name="hero-plus" class="w-3 h-3 mr-1" /> Add
+              </button>
+            </form>
+          </div>
+        </section>
+
+        <section id={"#{@id}-pipeline-match"}>
+          <h3 class="ap-flow-details-heading">Matches</h3>
+          <.alternera_detail_list layout="rows" size="xs">
+            <:item label="Host">{@host_pattern || "any host"}</:item>
+            <:item label="Conditions">{FlowGraph.conditions_text(@conditions, :infinity)}</:item>
+            <:item label="Parameters">{list_text(@parameters)}</:item>
+            <:item label="Context">{list_text(@context)}</:item>
+          </.alternera_detail_list>
+          <p class="mt-2 text-xs text-gray-500 dark:text-gray-400">
+            The match conditions, parameters and context are edited in the <.link
+              id={"#{@id}-pipeline-open-editor"}
+              navigate={@editor_href}
+              data-workbench-open={@editor_key}
+              class="text-blue-600 hover:underline dark:text-blue-400"
+            >
+              editor
+            </.link>.
+          </p>
+        </section>
+      </div>
+    </aside>
+    """
+  end
+
+  attr :id, :string, required: true
+  attr :flow, :map, required: true
+  attr :target, :any, required: true
+  attr :editing?, :boolean, required: true
+
+  defp linked_exchange(assigns) do
+    linked = FlowState.linked_exchange_id(assigns.flow)
+
+    last =
+      case assigns.flow.last_match do
+        {:ok, %{exchange_id: id}} when is_binary(id) -> id
+        _none -> nil
+      end
+
+    assigns =
+      assign(assigns,
+        linked: linked,
+        last: last,
+        opened: if(assigns.flow.opened_exchange_id != linked, do: assigns.flow.opened_exchange_id)
+      )
+
+    ~H"""
+    <section id={"#{@id}-linked-exchange"}>
+      <h3 class="ap-flow-details-heading">Linked exchange</h3>
+      <%= if @linked do %>
+        <div class="flex items-center gap-2">
+          <span
+            id={"#{@id}-linked-exchange-id"}
+            class="min-w-0 flex-1 truncate font-mono text-xs text-gray-700 dark:text-gray-200"
+          >
+            {@linked}
+          </span>
+          <.copy_button
+            id={"#{@id}-linked-exchange-copy"}
+            text={@linked}
+            title="Copy exchange ID"
+            size={:sm}
+          />
+          <button
+            :if={AlterneraProxyWeb.Workbench.enabled?()}
+            type="button"
+            id={"#{@id}-linked-exchange-show"}
+            data-workbench-open={"exchange:#{@linked}"}
+            title="Show this exchange in a Workbench tab"
+            class="ap-btn ap-btn-outline ap-btn-xs shrink-0"
+          >
+            Show
+          </button>
+        </div>
+      <% else %>
+        <p id={"#{@id}-linked-exchange-none"} class="text-xs text-gray-500 dark:text-gray-400">
+          No exchange linked.
+        </p>
+      <% end %>
+      <div :if={@editing?} class="mt-2 space-y-2">
+        <form
+          id={"#{@id}-linked-exchange-form"}
+          phx-submit="flow_link_exchange"
+          phx-target={@target}
+          class="flex flex-wrap gap-2"
+        >
+          <input
+            type="text"
+            name="exchange_id"
+            placeholder="Paste Exchange ID"
+            aria-label="Exchange id to link"
+            autocomplete="off"
+            class="ap-input-sm min-w-0 flex-1 basis-40 font-mono"
+          />
+          <button
+            type="submit"
+            id={"#{@id}-linked-exchange-update"}
+            class="ap-btn ap-btn-primary ap-btn-xs"
+          >
+            Update
+          </button>
+        </form>
+        <div class="flex flex-wrap gap-2">
+          <button
+            type="button"
+            id={"#{@id}-linked-exchange-last-match"}
+            phx-click="flow_link_last_match"
+            phx-target={@target}
+            disabled={is_nil(@last)}
+            title={
+              if @last,
+                do: "Link the exchange this pipeline last matched",
+                else: "No match in the last day"
+            }
+            class="ap-btn ap-btn-secondary ap-btn-xs"
+          >
+            Link to last match
+          </button>
+          <button
+            :if={@linked}
+            type="button"
+            id={"#{@id}-linked-exchange-clear"}
+            phx-click="flow_clear_link"
+            phx-target={@target}
+            data-confirm="Clear the link to this exchange? The preview and the step editors' suggestions will no longer use it."
+            class="ap-btn ap-btn-danger-outline ap-btn-xs"
+          >
+            Clear
+          </button>
+        </div>
+        <p
+          :if={@opened}
+          id={"#{@id}-opened-exchange"}
+          class="text-xs text-gray-600 dark:text-gray-300"
+        >
+          Opened from exchange
+          <code class="font-mono text-gray-700 dark:text-gray-200" title={@opened}>
+            {String.slice(@opened, 0, 8)}
+          </code>
+          ·
+          <button
+            type="button"
+            id={"#{@id}-link-opened-exchange"}
+            phx-click="flow_link_opened"
+            phx-target={@target}
+            title="Link this pipeline to the exchange the flow was opened with"
+            class="font-medium text-blue-600 hover:text-blue-800 hover:underline dark:text-blue-400 dark:hover:text-blue-300"
+          >
+            Link it
+          </button>
+        </p>
+      </div>
+    </section>
+    """
+  end
+
+  defp over_limit_options, do: @over_limit
+  defp log_level_options, do: @log_levels
+
+  defp label(value, options) do
+    case List.keyfind(options, value, 1) do
+      {text, _value} -> text
+      nil -> value
+    end
+  end
+
+  defp ms(nil), do: "none"
+  defp ms(value), do: "#{value} ms"
+
+  defp bytes(nil), do: "the tenant's"
+  defp bytes(value), do: "#{value} bytes"
+
+  defp list_text([]), do: "none"
+  defp list_text(names), do: Enum.join(names, ", ")
+
+  # Declared parameters and context entries, by name.
+  defp names(list) when is_list(list) do
+    Enum.flat_map(list, fn
+      %{} = entry -> List.wrap(field(entry, "name"))
+      _other -> []
+    end)
+  end
+
+  defp names(_none), do: []
+
+  defp stringify(values),
+    do:
+      Map.new(values, fn {key, value} ->
+        {key, if(is_nil(value), do: nil, else: to_string(value))}
+      end)
+
+  # The draft's document is string-keyed, the saved pipeline a struct.
+  defp field(%{} = map, key) when is_binary(key) do
+    case Map.fetch(map, key) do
+      {:ok, value} -> value
+      :error -> Map.get(map, String.to_existing_atom(key))
+    end
+  end
+end

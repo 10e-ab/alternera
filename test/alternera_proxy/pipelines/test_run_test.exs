@@ -512,8 +512,11 @@ defmodule AlterneraProxy.Pipelines.TestRunTest do
     for _ <- 1..100 do
       again = run(test_case(), pipelines, t)
 
-      assert Map.drop(again, [:duration_us]) |> Map.update!(:observed, &Map.delete(&1, :steps)) ==
-               Map.drop(first, [:duration_us]) |> Map.update!(:observed, &Map.delete(&1, :steps))
+      # The steps' outcomes, flat and by pipeline, carry their timings.
+      assert Map.drop(again, [:duration_us])
+             |> Map.update!(:observed, &Map.drop(&1, [:steps, :pipeline_steps])) ==
+               Map.drop(first, [:duration_us])
+               |> Map.update!(:observed, &Map.drop(&1, [:steps, :pipeline_steps]))
     end
   end
 end

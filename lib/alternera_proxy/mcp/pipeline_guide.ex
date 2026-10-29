@@ -422,6 +422,8 @@ defmodule AlterneraProxy.Mcp.PipelineGuide do
     - set_node: id, field (#{Enum.join(Document.node_fields(), ", ")}), value
     - set_settings: id, settings (the step's whole settings object)
     - add_branch / remove_branch: id (the choice), branch;
+      move_branch: id, branch, index (its place among the branches once
+      moved; the first branch whose conditions hold runs);
       set_branch: id, branch, field (#{Enum.join(Document.branch_fields(), ", ")}), value
     - add_otherwise / remove_otherwise: id
     - add_catch / remove_catch: id (the try), catch;

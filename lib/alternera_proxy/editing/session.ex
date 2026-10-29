@@ -149,7 +149,10 @@ defmodule AlterneraProxy.Editing.Session do
       # conversation key, so that user's own editor need not toast its
       # changes while the sidebar already shows them.
       :assistant_of,
-      calls: []
+      calls: [],
+      # A client that writes but is told nothing (`join/3`'s `quiet:`):
+      # the flow view, which redraws as an observer.
+      quiet: false
     ]
   end
 
@@ -197,6 +200,12 @@ defmodule AlterneraProxy.Editing.Session do
   @doc """
   Joins `pid` (default the caller) as `actor`. `mode` is `:edit`
   (default) or `:watch`. Returns the client id and a snapshot.
+
+  `quiet: true` joins a client that is sent no `{:editing, key, _}`
+  messages: it applies, commits and discards like any other and shows in
+  the presence, but learns of changes as an observer (`observe/2`). The
+  flow view joins so: its process may also host the pipeline's editor
+  (the Workbench), which would otherwise be handed every message twice.
   """
   @spec join(pid(), term(), keyword()) ::
           {:ok, String.t(), map()} | {:error, :denied | :unknown}
@@ -392,7 +401,13 @@ defmodule AlterneraProxy.Editing.Session do
           }
         else
           pid = Keyword.fetch!(opts, :pid)
-          %Client{id: "lv:" <> Ecto.UUID.generate(), pid: pid, ref: Process.monitor(pid)}
+
+          %Client{
+            id: "lv:" <> Ecto.UUID.generate(),
+            pid: pid,
+            ref: Process.monitor(pid),
+            quiet: Keyword.get(opts, :quiet, false)
+          }
         end
 
       client = %{
@@ -615,6 +630,7 @@ defmodule AlterneraProxy.Editing.Session do
         Enum.each(state.clients, fn
           {^client_id, _client} -> :ok
           {_id, %Client{pid: nil}} -> :ok
+          {_id, %Client{quiet: true}} -> :ok
           {_id, other} -> send(other.pid, {:editing, state.key, message})
         end)
 
@@ -1396,6 +1412,7 @@ defmodule AlterneraProxy.Editing.Session do
   defp broadcast(state, message) do
     Enum.each(state.clients, fn
       {_id, %Client{pid: nil}} -> :ok
+      {_id, %Client{quiet: true}} -> :ok
       {_id, client} -> send(client.pid, {:editing, state.key, message})
     end)
 

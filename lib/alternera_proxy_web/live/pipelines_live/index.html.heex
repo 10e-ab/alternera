@@ -213,6 +213,19 @@
               <.icon name="hero-plus" class="w-4 h-4 sm:mr-1" />
               <span class="hidden sm:inline">New Pipeline</span>
             </a>
+            <%!-- The same, drawn as a flow (`PipelinesLive.Flow` /
+                 `Workbench.PipelineFlowItem`'s "new"). --%>
+            <a
+              :if={@can_write_pipelines}
+              id="new-pipeline-flow-link"
+              href={~p"/pipelines/new/flow"}
+              data-workbench-open="pipeline-flow:new"
+              title="Create a pipeline in the flow view"
+              class="ap-btn ap-btn-secondary whitespace-nowrap"
+            >
+              <.icon name="hero-rectangle-group" class="w-4 h-4 sm:mr-1" />
+              <span class="hidden sm:inline">New as flow</span>
+            </a>
           </:action>
         </.alternera_filter_panel>
 

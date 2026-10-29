@@ -1,7 +1,7 @@
 defmodule AlterneraProxyWeb.Workbench.PipelineFlowItem do
   @moduledoc """
   A pipeline's flow as a Workbench item (`AlterneraProxyWeb.Workbench.Item`),
-  keyed `"pipeline-flow:<pipeline id>"`: the read-only diagram of the flow
+  keyed `"pipeline-flow:<pipeline id>"`: the diagram of the flow
   page (`PipelinesLive.Flow`), in a tab. Every Flow link of the app opens
   it (`data-workbench-open`, `PipelinesLive.FlowComponents.workbench_key/1`):
   the pipelines list's rows, the editor's heading, the Pipeline Executions'
@@ -20,6 +20,11 @@ defmodule AlterneraProxyWeb.Workbench.PipelineFlowItem do
   after this one, and Open as page moves the page behind to the flow page
   and minimises the Workbench.
 
+  `"new"` opens a new pipeline's flow (`FlowState.new_pipeline/3`), keyed
+  `"pipeline-flow:new:<uuid>"` by its draft, which a reload opens again;
+  Create saves it and the tab becomes the created pipeline's
+  (`{:flow_created, state}`, a `:rekey`).
+
   `"<pipeline id>?revision=<n>"` opens the pipeline as it was at that
   revision (`FlowState.read_revision/5`), read only: a tab of its own,
   keyed with the revision, beside the pipeline's current flow.
@@ -35,7 +40,10 @@ defmodule AlterneraProxyWeb.Workbench.PipelineFlowItem do
     only: [flow_view: 1, edit_link: 1, revision_callout: 1]
 
   alias AlterneraProxyWeb.PipelinesLive.FlowComponents
+  alias AlterneraProxyWeb.PipelinesLive.FlowEditing
+  alias AlterneraProxyWeb.PipelinesLive.FlowEvents
   alias AlterneraProxyWeb.PipelinesLive.FlowState
+  alias AlterneraProxyWeb.PipelinesLive.FlowTests
   alias AlterneraProxyWeb.Workbench
 
   @log "Workbench.PipelineFlowItem"
@@ -46,6 +54,9 @@ defmodule AlterneraProxyWeb.Workbench.PipelineFlowItem do
   def type, do: "pipeline-flow"
 
   @impl AlterneraProxyWeb.Workbench.Item
+  def valid_id?("new"), do: true
+  def valid_id?("new:" <> uuid), do: uuid?(uuid)
+
   def valid_id?(id) do
     {uuid, exchange, _view, revision} = split_id(id)
     uuid?(uuid) and (is_nil(exchange) or uuid?(exchange)) and revision != :invalid
@@ -80,6 +91,16 @@ defmodule AlterneraProxyWeb.Workbench.PipelineFlowItem do
   end
 
   @impl AlterneraProxyWeb.Workbench.Item
+  def load("new" <> _rest = id, %{current_user: user, tenant_id: tenant_id}) do
+    document_id = if id == "new", do: nil, else: id
+
+    case FlowState.new_pipeline(tenant_id, user, document_id) do
+      {:ok, %{can_write?: true} = state} -> {:ok, Map.put(state, :fresh?, true)}
+      {:ok, _read_only} -> {:error, "may not create pipelines in tenant #{tenant_id}"}
+      {:error, message} -> {:error, message}
+    end
+  end
+
   def load(id, %{current_user: user, tenant_id: tenant_id}) do
     {uuid, exchange, view, revision} = split_id(id)
     opts = [exchange: exchange, view: view]
@@ -149,7 +170,7 @@ defmodule AlterneraProxyWeb.Workbench.PipelineFlowItem do
   @impl AlterneraProxyWeb.Workbench.Item
   def title(%{pipeline: pipeline} = state) do
     case earlier_revision(state) do
-      nil -> "Flow · " <> pipeline.name
+      nil -> "Flow · " <> (pipeline.name || "New pipeline")
       revision -> "Flow · #{pipeline.name} (revision #{revision})"
     end
   end
@@ -175,13 +196,19 @@ defmodule AlterneraProxyWeb.Workbench.PipelineFlowItem do
     end
   end
 
+  # A new pipeline just created (`follow_created/1`): the tab is the
+  # created pipeline's from now on.
+  def handle_info({:flow_created, state}, _tab, _ctx), do: {:ok, state, [{:rekey, key(state)}]}
+
   def handle_info(_message, _tab, _ctx), do: :unhandled
 
   # Not drawn any more: the draft's changes are read when it is shown again.
   @impl AlterneraProxyWeb.Workbench.Item
+  # The client it joined to edit is left too (`FlowEditing.leave/1`): the
+  # draft stays, and the next change joins again.
   def deactivate(%{state: state}) do
     FlowState.unobserve_draft(state)
-    state
+    FlowEditing.leave(state)
   end
 
   attr :state, :map, required: true
@@ -239,6 +266,9 @@ defmodule AlterneraProxyWeb.Workbench.PipelineFlowItem do
     # again. A tab shown (again) reads itself again: the pipeline may have
     # been saved, or its draft changed, in the editor's tab meanwhile.
     fresh = FlowState.ensure_preview(tab.state, assigns.current_user)
+    # A test run started before the tab was last switched away from
+    # never reported back: it runs again.
+    fresh = if first?, do: fresh |> FlowTests.resume() |> FlowState.resume_dry_run(), else: fresh
 
     fresh =
       if first? do
@@ -253,8 +283,34 @@ defmodule AlterneraProxyWeb.Workbench.PipelineFlowItem do
         fresh
       end
 
-    {:ok, if(fresh == tab.state, do: socket, else: put_state(socket, fresh))}
+    socket = if fresh == tab.state, do: socket, else: put_state(socket, fresh)
+    {:ok, run_background(socket)}
   end
+
+  # The Tests mode's run, when one is due (`FlowTests.take_run/1`): Tests
+  # just shown, or the drawn pipeline changed while it is (a draft change
+  # comes as a new state from the Workbench, through `update/2`).
+  # (and the Preview's dry run, `FlowState.take_dry_run/2`, the same way).
+  defp run_background(socket) do
+    {state, dry_run} = FlowState.take_dry_run(socket.assigns.state, socket.assigns.current_user)
+    {state, tests} = FlowTests.take_run(state)
+
+    if dry_run || tests do
+      socket
+      |> put_state(state)
+      |> then(&if(dry_run, do: start_async(&1, :flow_dry_run, dry_run), else: &1))
+      |> then(&if(tests, do: start_async(&1, :flow_tests, tests), else: &1))
+    else
+      socket
+    end
+  end
+
+  @impl Phoenix.LiveComponent
+  def handle_async(:flow_tests, result, socket),
+    do: {:noreply, put_state(socket, FlowTests.ran(socket.assigns.state, result))}
+
+  def handle_async(:flow_dry_run, result, socket),
+    do: {:noreply, put_state(socket, FlowState.dry_ran(socket.assigns.state, result))}
 
   @impl Phoenix.LiveComponent
   def render(assigns) do
@@ -298,7 +354,7 @@ defmodule AlterneraProxyWeb.Workbench.PipelineFlowItem do
 
   def handle_event("details_tab", %{"tab" => tab}, socket) do
     state = FlowState.show_details_tab(socket.assigns.state, tab, socket.assigns.current_user)
-    {:noreply, put_state(socket, state)}
+    {:noreply, socket |> put_state(state) |> run_background()}
   end
 
   # The "Preview against" selector and the last match's refresh.
@@ -346,6 +402,20 @@ defmodule AlterneraProxyWeb.Workbench.PipelineFlowItem do
   end
 
   def handle_event(event, params, socket) do
+    if event in FlowEvents.events() do
+      %{state: state, current_user: user} = socket.assigns
+
+      {:noreply,
+       socket
+       |> put_state(FlowEvents.handle(event, params, state, user))
+       |> follow_created()
+       |> run_background()}
+    else
+      ignore(event, params, socket)
+    end
+  end
+
+  defp ignore(event, params, socket) do
     Logger.warning(
       "[#{@log}] Ignoring #{inspect(event)} (#{inspect(params)}): the Workbench's flow " <>
         "does not offer it"
@@ -353,6 +423,29 @@ defmodule AlterneraProxyWeb.Workbench.PipelineFlowItem do
 
     {:noreply, socket}
   end
+
+  # A new pipeline just created: the created pipeline is read and the tab
+  # re-keyed to it, through the Workbench (`handle_info/3`).
+  defp follow_created(%{assigns: %{state: %{created: id} = state, current_user: user}} = socket)
+       when is_binary(id) do
+    case FlowState.read(id, user, state.tenant_id) do
+      {:ok, created} ->
+        created = %{created | edit_notice: {:info, "Pipeline created."}}
+        send(self(), {:workbench_item, socket.assigns.key, {:flow_created, created}})
+        socket
+
+      {:error, error} ->
+        Logger.error("[#{@log}] The created pipeline #{id} could not be read: #{inspect(error)}")
+
+        put_state(socket, %{
+          state
+          | created: nil,
+            edit_notice: {:error, "Created, but it could not be read."}
+        })
+    end
+  end
+
+  defp follow_created(socket), do: socket
 
   # The component's state is the tab's: the Workbench keeps it, so a tab
   # switched away and back shows what was picked.

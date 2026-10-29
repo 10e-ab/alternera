@@ -228,13 +228,13 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorLinkedExchangeTest do
     assert stored_link(pipeline) == matched.id
   end
 
-  test "Link to last match is disabled without a match in the last hour",
+  test "Link to last match is disabled without a match in the last day",
        %{conn: conn, tenant: tenant} do
     view = edit(conn, pipeline(tenant))
 
     assert has_element?(
              view,
-             "#pipeline-linked-exchange-last-match[disabled][title='No match in the last hour']"
+             "#pipeline-linked-exchange-last-match[disabled][title='No match in the last day']"
            )
   end
 

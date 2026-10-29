@@ -68,12 +68,6 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowStepEditorTest do
     view
   end
 
-  defp type(view, value) do
-    view
-    |> element("##{@type_field}")
-    |> render_change(%{"_target" => [@type_field], @type_field => value})
-  end
-
   # The flow draws a draft's changes a moment after they stop coming
   # (`FlowState.schedule_follow/2`): wait that moment out.
   defp settle(pid) do
@@ -119,90 +113,65 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowStepEditorTest do
     |> get_in(["settings", "type"])
   end
 
-  test "shows the plugin's editor locked, with Edit", %{conn: conn, pipeline: pipeline} do
+  # Edit mode, and the step's details open.
+  defp edit_deny(view) do
+    view |> element("#pipeline-flow-edit") |> render_click()
+    render_hook(view, "select_node", %{"path" => "before/0"})
+    view
+  end
+
+  # The Fail editor's Type field as drawn now: its id carries the editor's
+  # generation, which a lock or unlock moves on.
+  defp typed(view, value) do
+    [id] =
+      view
+      |> element("#{@editor} [id$='-type']")
+      |> render()
+      |> LazyHTML.from_fragment()
+      |> LazyHTML.attribute("id")
+
+    view |> element("##{id}") |> render_change(%{"_target" => [id], id => value})
+  end
+
+  defp draft_type(key) do
+    %{document: document} = key |> Sessions.lookup() |> Session.snapshot()
+    get_in(hd(document["before"]), ["settings", "type"])
+  end
+
+  test "outside edit mode the plugin's editor is locked, with no Edit inline", %{
+    conn: conn,
+    pipeline: pipeline
+  } do
     view = open_deny(conn, pipeline)
 
     assert has_element?(view, "#{@editor} [data-locked='true'] ##{@type_field}")
-    assert has_element?(view, "#pipeline-flow-details-edit-inline", "Edit inline")
-    refute has_element?(view, "#{@editor}-save")
+    refute has_element?(view, "#pipeline-flow-details-edit-inline")
+    assert has_element?(view, "#{@editor}-state", "Edit, in the toolbar")
     assert has_element?(view, "#pipeline-flow-details-edit", "Open in editor")
   end
 
-  test "Edit, a change and Save write the step to the pipeline", %{
+  test "in edit mode it is unlocked and each change goes into the draft", %{
     conn: conn,
     tenant: tenant,
-    pipeline: pipeline
+    pipeline: pipeline,
+    key: key
   } do
-    view = open_deny(conn, pipeline)
-    view |> element("#pipeline-flow-details-edit-inline") |> render_click()
+    view = conn |> open_deny(pipeline) |> edit_deny()
     assert has_element?(view, "#{@editor} [data-locked='false']")
+    assert has_element?(view, "#{@editor}-state", "Changes go into the draft")
 
-    type(view, "denied")
-    view |> element("#{@editor}-save") |> render_click()
+    typed(view, "denied")
 
-    assert stored_type(tenant, pipeline) == "denied"
-    assert has_element?(view, "#{@editor}-message", "Saved.")
-    assert has_element?(view, "#{@editor} [data-locked='true']")
-  end
-
-  test "Cancel drops the change", %{conn: conn, tenant: tenant, pipeline: pipeline} do
-    view = open_deny(conn, pipeline)
-    view |> element("#pipeline-flow-details-edit-inline") |> render_click()
-    type(view, "denied")
-    view |> element("#{@editor}-cancel") |> render_click()
-
+    assert draft_type(key) == "denied"
     assert stored_type(tenant, pipeline) == "failed"
+
+    # Done locks it again; the draft keeps the change.
+    view |> element("#pipeline-flow-edit-done") |> render_click()
     assert has_element?(view, "#{@editor} [data-locked='true']")
+    assert draft_type(key) == "denied"
   end
 
-  test "a step changed by someone else while it is edited is not overwritten", %{
-    conn: conn,
-    tenant: tenant,
-    pipeline: pipeline
-  } do
-    view = open_deny(conn, pipeline)
-    view |> element("#pipeline-flow-details-edit-inline") |> render_click()
-    type(view, "denied")
-
-    pipeline
-    |> Ash.Changeset.for_update(
-      :update,
-      %{before: [put_in(@deny, ["settings", "type"], "theirs")]},
-      authorize?: false,
-      tenant: tenant.id
-    )
-    |> Ash.update!(tenant: tenant.id)
-
-    # The page redraws on the save, as the tenant's topic announces it.
-    send(view.pid, {:pipeline_changed, tenant.id, pipeline.id, %{}})
-    view |> element("#{@editor}-save") |> render_click()
-
-    assert stored_type(tenant, pipeline) == "theirs"
-    assert has_element?(view, "#{@editor}-message", "Someone changed this step")
-  end
-
-  test "another part of the pipeline changed meanwhile: the step still saves", %{
-    conn: conn,
-    tenant: tenant,
-    pipeline: pipeline
-  } do
-    view = open_deny(conn, pipeline)
-    view |> element("#pipeline-flow-details-edit-inline") |> render_click()
-    type(view, "denied")
-
-    pipeline
-    |> Ash.Changeset.for_update(:update, %{priority: 60}, authorize?: false, tenant: tenant.id)
-    |> Ash.update!(tenant: tenant.id)
-
-    send(view.pid, {:pipeline_changed, tenant.id, pipeline.id, %{}})
-    view |> element("#{@editor}-save") |> render_click()
-
-    saved = Ash.get!(Pipeline, pipeline.id, tenant: tenant.id, authorize?: false)
-    assert saved.priority == 60
-    assert stored_type(tenant, pipeline) == "denied"
-  end
-
-  test "with the draft open in the user's editor, the flow draws it and Save puts the change in it",
+  test "with the user's editor open, the change goes into that draft",
        %{conn: conn, user: user, tenant: tenant, pipeline: pipeline, key: key} do
     {:ok, session} = Sessions.open(key, idle_ms: 60_000)
     {:ok, client_id, _snapshot} = Session.join(session, user)
@@ -218,34 +187,22 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowStepEditorTest do
     assert has_element?(view, "#pipeline-flow-draft", "Showing your open draft")
     assert has_element?(view, "##{@type_field}[value='drafted']")
 
-    view |> element("#pipeline-flow-details-edit-inline") |> render_click()
-    assert has_element?(view, "#{@editor}-save", "Put in draft")
-    type(view, "from-the-flow")
-    view |> element("#{@editor}-save") |> render_click()
+    edit_deny(view)
+    typed(view, "from-the-flow")
 
-    assert has_element?(view, "#{@editor}-message", "Put in your draft")
     assert stored_type(tenant, pipeline) == "failed"
-
-    %{document: document} = Session.snapshot(session)
-    assert get_in(hd(document["before"]), ["settings", "type"]) == "from-the-flow"
+    assert draft_type(key) == "from-the-flow"
   end
 
-  test "Put in draft reads nothing again: the draft's own change redraws the flow", %{
+  test "a change reads nothing again: the draft's own change redraws the flow", %{
     conn: conn,
-    user: user,
-    pipeline: pipeline,
-    key: key
+    pipeline: pipeline
   } do
-    {:ok, session} = Sessions.open(key, idle_ms: 60_000)
-    {:ok, _client_id, _snapshot} = Session.join(session, user)
-
-    view = open_deny(conn, pipeline)
-    view |> element("#pipeline-flow-details-edit-inline") |> render_click()
-    type(view, "from-the-flow")
+    view = conn |> open_deny(pipeline) |> edit_deny()
 
     reads =
       count_queries(view.pid, "pipelines", fn ->
-        view |> element("#{@editor}-save") |> render_click()
+        typed(view, "from-the-flow")
         settle(view.pid)
       end)
 
@@ -253,45 +210,44 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowStepEditorTest do
     assert has_element?(view, "#{@editor} [id$='-type'][value='from-the-flow']")
   end
 
-  test "a step removed from the draft while it is edited says so on Save", %{
+  test "a step removed from the draft while it is edited says so", %{
     conn: conn,
     user: user,
     pipeline: pipeline,
     key: key
   } do
-    {:ok, session} = Sessions.open(key, idle_ms: 60_000)
-    {:ok, client_id, _snapshot} = Session.join(session, user)
+    view = conn |> open_deny(pipeline) |> edit_deny()
 
-    view = open_deny(conn, pipeline)
-    view |> element("#pipeline-flow-details-edit-inline") |> render_click()
-    type(view, "denied")
-
-    # Removed in the editor before the flow draws the change.
+    # Removed by someone else before the flow draws the change.
     wait = Application.get_env(:alternera_proxy, :flow_follow_draft_ms)
     Application.put_env(:alternera_proxy, :flow_follow_draft_ms, 60_000)
     on_exit(fn -> Application.put_env(:alternera_proxy, :flow_follow_draft_ms, wait) end)
 
+    session = Sessions.lookup(key)
+    holder = spawn_link(fn -> Process.sleep(:infinity) end)
+    {:ok, client_id, _snapshot} = Session.join(session, user, pid: holder)
     {:ok, _rev} = Session.apply(session, client_id, %{"type" => "remove_node", "id" => "deny"})
     _ = :sys.get_state(view.pid)
-    view |> element("#{@editor}-save") |> render_click()
+
+    typed(view, "denied")
 
     assert has_element?(view, "#{@editor}-message", "no longer in your draft")
   end
 
-  test "a step editor open on a path another step takes in the draft is closed", %{
+  test "a step editor open on a path another step takes in the draft is drawn anew", %{
     conn: conn,
     user: user,
     pipeline: pipeline,
     key: key
   } do
-    {:ok, session} = Sessions.open(key, idle_ms: 60_000)
-    {:ok, client_id, _snapshot} = Session.join(session, user)
-
-    view = open_deny(conn, pipeline)
-    view |> element("#pipeline-flow-details-edit-inline") |> render_click()
-    type(view, "denied")
+    view = conn |> open_deny(pipeline) |> edit_deny()
+    typed(view, "denied")
 
     # Another step goes in before Deny: before/0 is now that one.
+    session = Sessions.lookup(key)
+    holder = spawn_link(fn -> Process.sleep(:infinity) end)
+    {:ok, client_id, _snapshot} = Session.join(session, user, pid: holder)
+
     {:ok, _rev} =
       Session.apply(session, client_id, %{
         "type" => "insert_node",
@@ -302,8 +258,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowStepEditorTest do
 
     settle(view.pid)
 
-    assert has_element?(view, "#{@editor} [data-locked='true']")
-    refute has_element?(view, "#{@editor}-save")
+    assert has_element?(view, "#pipeline-flow-details", "other")
+    refute has_element?(view, "#{@editor} [id$='-type'][value='denied']")
   end
 
   test "a draft whose session is busy does not hold the flow up: the saved pipeline is drawn", %{
@@ -386,6 +342,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowStepEditorTest do
         })
 
       settle(view.pid)
+      # The dry run runs again off the page's process (`FlowState.take_dry_run/2`).
+      render_async(view)
 
       assert has_element?(view, "[id='pipeline-flow-node-before/0'] .ap-pill", "disabled")
       render_hook(view, "select_node", %{"path" => "before/0"})

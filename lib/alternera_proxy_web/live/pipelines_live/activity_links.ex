@@ -10,9 +10,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.ActivityLinks do
       from <time>" when the pipeline kept a copy of it (`copy_at`, the
       pipeline's `linked_exchange_snapshot_at`). Nothing without one.
     * **Last matched** — the newest recorded pipeline execution of this
-      pipeline in the last hour, as a relative time (the absolute time in the
+      pipeline in the last day, as a relative time (the absolute time in the
       viewer's timezone as its tooltip) with a View exchange link, or "No
-      match in the last hour". It reads recorded executions, so a match the
+      match in the last day". It reads recorded executions, so a match the
       tenant does not record is not counted.
 
   Both are read when the component mounts on a connected socket, once per
@@ -212,7 +212,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.ActivityLinks do
               <% :none -> %>
             <% end %>
           <% :none -> %>
-            <span id={"#{@dom_id}-last-match-none"}>No match in the last hour</span>
+            <span id={"#{@dom_id}-last-match-none"}>No match in the last day</span>
           <% :error -> %>
             <span id={"#{@dom_id}-last-match-error"}>Last match could not be read</span>
         <% end %>

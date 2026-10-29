@@ -907,7 +907,8 @@ defmodule AlterneraProxy.Testing.PipelineTests do
           outcome: result.outcome,
           detail: plain(result.detail),
           assertion_results: plain(result.assertion_results),
-          observed: plain(result.observed && Map.delete(result.observed, :steps)),
+          observed:
+            plain(result.observed && Map.drop(result.observed, [:steps, :pipeline_steps])),
           duration_us: result.duration_us
         }
       end)

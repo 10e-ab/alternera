@@ -1804,6 +1804,14 @@ defmodule AlterneraProxyWeb.PipelinesLive.PreviewPanel do
         >
           {if @match.matched?, do: "matched", else: "not matched"}
         </span>
+        <span
+          :if={is_integer(@match[:us])}
+          id={@dom_prefix <> "pipeline-preview-match-time"}
+          class="text-xs tabular-nums text-gray-500 dark:text-gray-400"
+          title="Time to match the request: the host, then every condition"
+        >
+          {@match.us} µs
+        </span>
       </:aside>
       <div id={@dom_prefix <> "pipeline-preview-match"} data-matched={to_string(@match.matched?)}>
         <ul class="text-xs text-gray-700 dark:text-gray-300 space-y-0.5">

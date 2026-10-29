@@ -700,7 +700,15 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.ScriptEditor do
               and hides the textarea, which stays the form's field: the hook
               writes every edit into it. Its data-* attributes reach the
               editor on each patch; data-fields carries JSON key paths only. --%>
-            <div id={"#{@prefix}-source-cm"} phx-update="ignore" data-lua-editor></div>
+            <%!-- Resizable by its bottom edge (`ap-code-resize`); the height
+              dragged to stays, as the element is the browser's. --%>
+            <div
+              id={"#{@prefix}-source-cm"}
+              phx-update="ignore"
+              data-lua-editor
+              class="ap-code-resize"
+            >
+            </div>
             <textarea
               id={"#{@prefix}-source"}
               name={"#{@prefix}-source"}

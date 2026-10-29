@@ -5888,7 +5888,21 @@ step that ran it in its caller's execution, and it runs as that call ran
 it, with the inputs the Call entry recorded. The flow view dry-runs the
 pipeline as drawn (the user's open draft, else the saved one) with the
 recorded values as they are and the default sample, again once a burst
-of changes to the draft stops; `PreviewInputs.parse/2` reads a typed value
+of changes to the draft stops, off the host's process
+(`FlowState.take_dry_run/2` hands the page or the Workbench tab a
+function for `start_async(:flow_dry_run, …)`, `dry_ran/2` takes the
+result and drops one a newer run replaced; the last result shows
+meanwhile, `updating?`), and Configuration shows it as well as Preview.
+It asks for every step's own effect
+(`Preview.run/3`'s `:trace_steps`, the request's
+`:pipeline_trace_steps`, the exchange's `trace_steps?`): the runner then
+visits each step through `trace_step/2`, which puts on the outcome the
+step recorded a `trace` of the head it was given and left, and in a body
+phase the body (held in memory as it is, a spooled one up to its first
+256 KiB), with the answer of a step that answered. Traffic never sets it. `Preview.mask/3` turns every
+`trace` into the outcome's `changes`, the before and after views masked
+as the result's own are and the flags judged on the raw values; the raw
+trace never leaves `mask/3`. `PreviewInputs.parse/2` reads a typed value
 back as text when the recorded one was a string, as JSON otherwise. The
 values written to inner parameters (`"@outer"` in the variables,
 spec 059 Q10) are left out of `start` and listed in `inner` one per name

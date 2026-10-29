@@ -277,11 +277,13 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTest do
       render_hook(view, "select_node", %{"path" => "implementation/0"})
       assert has_element?(view, "#pipeline-flow-preview-pivot")
 
+      # Configuration keeps the overlay: its live preview of the same run.
       view
       |> element("#pipeline-flow-mode [phx-value-tab='configuration']")
       |> render_click()
 
-      refute has_element?(view, "[id='pipeline-flow-node-after/0'].ap-flow-node-idle")
+      assert has_element?(view, "[id='pipeline-flow-node-after/0'].ap-flow-node-idle")
+      assert has_element?(view, "[id='pipeline-flow-node-before/0'] .ap-pill", "branch 1")
     end
 
     test "Preview shows the exchange the flow was opened with", %{

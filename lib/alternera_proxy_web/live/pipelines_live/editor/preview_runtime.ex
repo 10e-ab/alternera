@@ -58,7 +58,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.PreviewRuntime do
   Pipelines page it is given none, and calls run the saved pipelines.
 
   Under the header, a saved pipeline shows its linked exchange and its
-  last match in the last hour (`PipelinesLive.ActivityLinks`). The header
+  last match in the last day (`PipelinesLive.ActivityLinks`). The header
   shows the editor's own `last_match` (`editor_last_match`), the one the
   selector and Link to last match use, so the three agree. The refresh
   button after it (`pipeline-last-match-refresh`, `refresh_last_match`)
@@ -87,7 +87,6 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.PreviewRuntime do
   alias AlterneraProxy.Pipelines.SavedStepOutputs
   alias AlterneraProxy.Plugins.Script.Starter
   alias AlterneraProxy.Proxy.HttpExchange
-  alias AlterneraProxy.Testing.ExchangeSnapshot
   alias AlterneraProxyWeb.PipelinesLive.Editor
   alias AlterneraProxyWeb.PipelinesLive.Editor.Draft
   alias AlterneraProxyWeb.PipelinesLive.Editor.PreviewFields
@@ -901,38 +900,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.PreviewRuntime do
     end
   end
 
-  defp load_copy(pipeline_id, exchange_id, user, tenant_id) do
-    Pipelines.Pipeline
-    |> Ash.Query.filter(id == ^pipeline_id)
-    |> Ash.Query.select([:linked_exchange_snapshot, :linked_exchange_snapshot_at])
-    |> Ash.read_one(actor: user, tenant: tenant_id)
-    |> case do
-      {:ok,
-       %{
-         linked_exchange_snapshot: %{"exchange_id" => ^exchange_id} = copy,
-         linked_exchange_snapshot_at: at
-       }} ->
-        Editor.log(
-          :info,
-          "Pipeline preview: exchange #{exchange_id} is gone; pipeline #{pipeline_id} " <>
-            "previews against its copy from #{inspect(at)}"
-        )
-
-        {{:ok, ExchangeSnapshot.as_exchange(copy, tenant_id)}, at}
-
-      {:ok, _no_copy} ->
-        {:gone, nil}
-
-      {:error, error} ->
-        Editor.log(
-          :error,
-          "Pipeline preview: failed to read pipeline #{pipeline_id}'s copy of exchange " <>
-            "#{exchange_id}: #{inspect(error)}"
-        )
-
-        {:gone, nil}
-    end
-  end
+  defp load_copy(pipeline_id, exchange_id, user, tenant_id),
+    do: PreviewSetup.linked_copy(pipeline_id, exchange_id, user, tenant_id)
 
   @doc """
   The recorded response the upstream node says is in use: its status (the

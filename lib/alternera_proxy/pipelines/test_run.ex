@@ -339,29 +339,49 @@ defmodule AlterneraProxy.Pipelines.TestRun do
     head = %{status: answer.status, headers: Map.new(answer.headers)}
     body = read_body(answer.body)
 
-    {response, shared} = response_head(applied, head, shared)
-    response = response_body(applied, response, body, shared, body_opts)
-    %{forwarded: nil, response: response, stop: stop, applied: applied}
+    {response, shared, head_outcomes} = response_head(applied, head, shared)
+    {response, body_outcomes} = response_body(applied, response, body, shared, body_opts)
+
+    %{
+      forwarded: nil,
+      response: response,
+      stop: stop,
+      applied: applied,
+      phase_outcomes: [head_outcomes, body_outcomes]
+    }
   end
 
   defp forwarded(test, request, applied, body_opts) do
     shared = Runner.exchange(request)
     sent = Map.get(request, :body) || ""
     type = header(request.headers, "content-type")
-    {body, shared, body_stop} = request_body(applied, sent, type, shared, body_opts)
+
+    {body, shared, body_stop, request_outcomes} =
+      request_body(applied, sent, type, shared, body_opts)
+
     headers = if body == sent, do: request.headers, else: reframed(request.headers, body)
 
     case LocalAnswer.for_stop(body_stop) do
       {:fail_closed, answer} ->
-        %{forwarded: nil, response: plain_answer(answer), stop: body_stop, applied: applied}
+        %{
+          forwarded: nil,
+          response: plain_answer(answer),
+          stop: body_stop,
+          applied: applied,
+          phase_outcomes: [request_outcomes]
+        }
 
       {:respond, answer} ->
-        answered(
-          Map.put(request, :pipeline_result, body_stop),
-          applied,
-          answer,
-          body_stop,
-          body_opts
+        Map.update!(
+          answered(
+            Map.put(request, :pipeline_result, body_stop),
+            applied,
+            answer,
+            body_stop,
+            body_opts
+          ),
+          :phase_outcomes,
+          &[request_outcomes | &1]
         )
 
       nil ->
@@ -374,7 +394,12 @@ defmodule AlterneraProxy.Pipelines.TestRun do
 
         case Map.get(test, :upstream) do
           nil ->
-            %{error: %{reason: :no_stub_for_upstream}, forwarded: forwarded, applied: applied}
+            %{
+              error: %{reason: :no_stub_for_upstream},
+              forwarded: forwarded,
+              applied: applied,
+              phase_outcomes: [request_outcomes]
+            }
 
           stub ->
             head = %{
@@ -382,9 +407,18 @@ defmodule AlterneraProxy.Pipelines.TestRun do
               headers: Map.new(Map.get(stub, :response_headers) || %{})
             }
 
-            {response, shared} = response_head(applied, head, shared)
-            response = response_body(applied, response, stub_body(stub), shared, body_opts)
-            %{forwarded: forwarded, response: response, stop: nil, applied: applied}
+            {response, shared, head_outcomes} = response_head(applied, head, shared)
+
+            {response, body_outcomes} =
+              response_body(applied, response, stub_body(stub), shared, body_opts)
+
+            %{
+              forwarded: forwarded,
+              response: response,
+              stop: nil,
+              applied: applied,
+              phase_outcomes: [request_outcomes, head_outcomes, body_outcomes]
+            }
         end
     end
   end
@@ -404,13 +438,15 @@ defmodule AlterneraProxy.Pipelines.TestRun do
 
   # The request body phase as the codecs run it (`body_phase/6`), keeping
   # the request body for the response side when a step reads it.
+  # Each phase also gives its steps' outcomes, per applied pipeline
+  # (`[[outcome]]`, [] when the phase did not run), for `pipeline_steps`.
   defp request_body(applied, body, type, shared, body_opts) do
     case body_phase(applied, :request_body, body, type, shared, body_opts) do
       {nil, shared} ->
-        {body, shared, nil}
+        {body, shared, nil, []}
 
       {result, shared} ->
-        {result.body, shared, Runner.stop(result.exchange)}
+        {result.body, shared, Runner.stop(result.exchange), Map.get(result, :outcomes) || []}
     end
   end
 
@@ -418,37 +454,47 @@ defmodule AlterneraProxy.Pipelines.TestRun do
     result = Runner.run_response(applied, Map.put(head, :body, <<>>), shared)
     response = Map.take(result.message, [:status, :headers])
 
+    outcomes = result.outcomes || []
+
     case LocalAnswer.for_stop(Runner.stop(result.exchange)) do
-      nil -> {%{head: response, answer: nil}, result.exchange}
-      {_kind, answer} -> {%{head: response, answer: plain_answer(answer)}, result.exchange}
+      nil ->
+        {%{head: response, answer: nil}, result.exchange, outcomes}
+
+      {_kind, answer} ->
+        {%{head: response, answer: plain_answer(answer)}, result.exchange, outcomes}
     end
   end
 
   # A response step that answered or failed ends the exchange: its answer
   # goes out and no body step runs.
-  defp response_body(_applied, %{answer: %{} = answer}, _body, _shared, _body_opts), do: answer
+  defp response_body(_applied, %{answer: %{} = answer}, _body, _shared, _body_opts),
+    do: {answer, []}
 
   defp response_body(applied, %{head: head}, body, shared, body_opts) do
     type = header(head.headers, "content-type")
 
     case body_phase(applied, :response_body, body, type, shared, body_opts) do
       {nil, _shared} ->
-        Map.put(head, :body, body)
+        {Map.put(head, :body, body), []}
 
       {result, _shared} ->
-        case LocalAnswer.for_stop(Runner.stop(result.exchange)) do
-          nil ->
-            headers =
-              if result.content_type && result.content_type != type,
-                do: put_header(head.headers, "content-type", result.content_type),
-                else: head.headers
+        {response_of(head, type, result), Map.get(result, :outcomes) || []}
+    end
+  end
 
-            body = read_body(result.body)
-            %{status: head.status, headers: reframed(headers, body), body: body}
+  defp response_of(head, type, result) do
+    case LocalAnswer.for_stop(Runner.stop(result.exchange)) do
+      nil ->
+        headers =
+          if result.content_type && result.content_type != type,
+            do: put_header(head.headers, "content-type", result.content_type),
+            else: head.headers
 
-          {_kind, answer} ->
-            plain_answer(answer)
-        end
+        body = read_body(result.body)
+        %{status: head.status, headers: reframed(headers, body), body: body}
+
+      {_kind, answer} ->
+        plain_answer(answer)
     end
   end
 
@@ -488,10 +534,10 @@ defmodule AlterneraProxy.Pipelines.TestRun do
         {result, result.exchange}
 
       hold.over_limit == :refuse ->
-        {:unchanged, _outcomes, new_shared} =
+        {:unchanged, outcomes, new_shared} =
           BodyRewrite.refused(applied, side, hold, type, shared)
 
-        {%{body: body, content_type: type, exchange: new_shared}, new_shared}
+        {%{body: body, content_type: type, exchange: new_shared, outcomes: outcomes}, new_shared}
 
       true ->
         unheld(applied, side, Unheld.over_hold(hold, side), type, shared)
@@ -503,8 +549,8 @@ defmodule AlterneraProxy.Pipelines.TestRun do
       {:skip, _reason} ->
         {nil, shared}
 
-      {:unchanged, _outcomes, new_shared} ->
-        {%{body: "", content_type: type, exchange: new_shared}, new_shared}
+      {:unchanged, outcomes, new_shared} ->
+        {%{body: "", content_type: type, exchange: new_shared, outcomes: outcomes}, new_shared}
     end
   end
 
@@ -729,8 +775,24 @@ defmodule AlterneraProxy.Pipelines.TestRun do
       # The stores whose writes went past what a run lists (1000 each).
       store_writes_cut: Map.get(run, :store_writes_cut, []),
       calls: calls(applied),
-      steps: Enum.flat_map(applied, &(Map.get(&1, :step_outcomes) || []))
+      steps: Enum.flat_map(applied, &(Map.get(&1, :step_outcomes) || [])),
+      # Every phase's, by the pipeline that ran them (its id as a string):
+      # the flow view draws the test's run on each pipeline's own steps.
+      pipeline_steps: pipeline_steps(applied, Map.get(run, :phase_outcomes, []))
     })
+  end
+
+  # The request head's outcomes (on each applied pipeline) and then each
+  # later phase's, which come per pipeline in the same order.
+  defp pipeline_steps(applied, phases) do
+    applied
+    |> Enum.with_index()
+    |> Map.new(fn {pipeline, index} ->
+      later = Enum.flat_map(phases, &(&1 |> Enum.at(index) |> List.wrap()))
+
+      {to_string(Runner.pipeline_id(pipeline)),
+       (Map.get(pipeline, :step_outcomes) || []) ++ later}
+    end)
   end
 
   defp answered_by(%{status: :respond} = stop, applied, _forwarded) do

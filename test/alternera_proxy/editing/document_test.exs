@@ -462,6 +462,40 @@ defmodule AlterneraProxy.Editing.DocumentTest do
                Document.apply(doc, %{"type" => "add_branch", "id" => "guard"})
     end
 
+    test "move a branch among its choice's branches" do
+      {:ok, doc, applied} = Document.apply(doc(), %{"type" => "add_branch", "id" => "pick"})
+      third = applied["branch"]
+      eids = fn doc -> Enum.map(Document.find(doc, "pick")["branches"], & &1["_eid"]) end
+      [first, second, ^third] = eids.(doc)
+
+      doc =
+        apply!(doc, %{"type" => "move_branch", "id" => "pick", "branch" => third, "index" => 0})
+
+      assert eids.(doc) == [third, first, second]
+
+      # A place past the end is the last.
+      doc =
+        apply!(doc, %{"type" => "move_branch", "id" => "pick", "branch" => third, "index" => 9})
+
+      assert eids.(doc) == [first, second, third]
+
+      assert {:error, :gone} =
+               Document.apply(doc, %{
+                 "type" => "move_branch",
+                 "id" => "pick",
+                 "branch" => "b-nope",
+                 "index" => 0
+               })
+
+      assert {:error, {:invalid, _}} =
+               Document.apply(doc, %{
+                 "type" => "move_branch",
+                 "id" => "guard",
+                 "branch" => first,
+                 "index" => 0
+               })
+    end
+
     test "add and remove otherwise" do
       doc = apply!(doc(), %{"type" => "remove_otherwise", "id" => "pick"})
       refute Map.has_key?(Document.find(doc, "pick"), "otherwise")

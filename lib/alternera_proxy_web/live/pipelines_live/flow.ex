@@ -11,8 +11,13 @@ defmodule AlterneraProxyWeb.PipelinesLive.Flow do
   what those links reach with the Workbench off.
 
   Reading is open to every member of the pipeline's tenant, as in the
-  editor; the page offers no write. A save of the pipeline or of one of
+  editor; a member who may write pipelines gets Edit (`FlowEditing`),
+  whose changes go into the pipeline's shared draft. A save of the pipeline or of one of
   its wrappers redraws it (the tenant's `pipelines:<id>` topic).
+
+  `/pipelines/new/flow` is a new pipeline's flow (`FlowState.new_pipeline/3`),
+  in edit mode on a draft of its own; Create saves it and the page moves to
+  the created pipeline's flow.
 
   `?revision=<n>` draws the pipeline as it was at that revision
   (`FlowState.read_revision/5`): what an exchange's pipeline ran as, the
@@ -31,7 +36,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.Flow do
   require Logger
 
   alias AlterneraProxy.Pipelines.Pipeline
+  alias AlterneraProxyWeb.PipelinesLive.FlowEvents
   alias AlterneraProxyWeb.PipelinesLive.FlowState
+  alias AlterneraProxyWeb.PipelinesLive.FlowTests
 
   on_mount {AlterneraProxyWeb.LiveUserAuth, :live_user_required}
 
@@ -57,8 +64,14 @@ defmodule AlterneraProxyWeb.PipelinesLive.Flow do
         {:ok,
          socket
          |> assign(:current_scope, user)
-         |> assign(:current_uri, "/pipelines/#{pipeline.id}/flow")
-         |> assign(:page_title, "Flow: #{pipeline.name}")
+         |> assign(
+           :current_uri,
+           if(FlowState.new?(flow),
+             do: "/pipelines/new/flow",
+             else: "/pipelines/#{pipeline.id}/flow"
+           )
+         )
+         |> assign(:page_title, "Flow: #{pipeline.name || "New pipeline"}")
          |> assign(:flow, flow)}
 
       {:error, message} ->
@@ -94,6 +107,39 @@ defmodule AlterneraProxyWeb.PipelinesLive.Flow do
   end
 
   defp revision_param(_params), do: nil
+
+  # A new pipeline, or the one whose draft `"new:<uuid>"` names (a
+  # Workbench tab's Open as page).
+  defp load("new" <> rest = id, nil, _opts, socket)
+       when rest == "" or binary_part(rest, 0, 1) == ":" do
+    user = socket.assigns.current_user
+    document_id = if id == "new", do: nil, else: id
+
+    case socket.assigns[:current_tenant_id] do
+      nil ->
+        Logger.warning(
+          "Pipeline flow: a new pipeline with no current tenant for #{user && user.id}"
+        )
+
+        {:error, "Pick a tenant to create a pipeline in."}
+
+      tenant_id ->
+        case FlowState.new_pipeline(tenant_id, user, document_id) do
+          {:ok, %{can_write?: true} = flow} ->
+            {:ok, flow}
+
+          {:ok, _read_only} ->
+            Logger.warning(
+              "Pipeline flow: #{user && user.id} may not create pipelines in #{tenant_id}"
+            )
+
+            {:error, "You may not create pipelines in this tenant."}
+
+          {:error, message} ->
+            {:error, message}
+        end
+    end
+  end
 
   defp load(id, nil, opts, socket) do
     user = socket.assigns.current_user
@@ -175,7 +221,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.Flow do
 
   def handle_event("details_tab", %{"tab" => tab}, socket) do
     user = socket.assigns.current_user
-    {:noreply, update(socket, :flow, &FlowState.show_details_tab(&1, tab, user))}
+
+    {:noreply,
+     socket |> update(:flow, &FlowState.show_details_tab(&1, tab, user)) |> run_background()}
   end
 
   # The "Preview against" selector and the last match's refresh.
@@ -203,13 +251,55 @@ defmodule AlterneraProxyWeb.PipelinesLive.Flow do
      |> push_event("flow-refit", %{})}
   end
 
+  # Edit mode, the draft and the pipeline's settings (`FlowEvents`).
+  def handle_event(event, params, socket) do
+    user = socket.assigns.current_user
+
+    {:noreply,
+     socket
+     |> update(:flow, &FlowEvents.handle(event, params, &1, user))
+     |> follow_created()
+     |> run_background()}
+  end
+
+  # A new pipeline just created: its own flow, at its own address.
+  defp follow_created(%{assigns: %{flow: %{created: id}}} = socket) when is_binary(id) do
+    socket
+    |> put_flash(:info, "Pipeline created.")
+    |> push_navigate(to: ~p"/pipelines/#{id}/flow")
+  end
+
+  defp follow_created(socket), do: socket
+
+  # What runs off this process when it is due: the Preview's dry run
+  # (`FlowState.take_dry_run/2`: the drawn pipeline changed) and the Tests
+  # mode's run (`FlowTests.take_run/1`: Tests just shown, or the drawn
+  # pipeline changed while it is).
+  defp run_background(socket) do
+    user = socket.assigns.current_user
+    {flow, dry_run} = FlowState.take_dry_run(socket.assigns.flow, user)
+    {flow, tests} = FlowTests.take_run(flow)
+
+    socket
+    |> assign(:flow, flow)
+    |> then(&if(dry_run, do: start_async(&1, :flow_dry_run, dry_run), else: &1))
+    |> then(&if(tests, do: start_async(&1, :flow_tests, tests), else: &1))
+  end
+
+  @impl true
+  def handle_async(:flow_tests, result, socket),
+    do: {:noreply, update(socket, :flow, &FlowTests.ran(&1, result))}
+
+  def handle_async(:flow_dry_run, result, socket),
+    do: {:noreply, update(socket, :flow, &FlowState.dry_ran(&1, result))}
+
   @impl true
   def handle_info({:pipeline_changed, _tenant_id, id, _meta}, socket) do
     if to_string(id) in FlowState.pipeline_ids(socket.assigns.flow) do
       # An editing session opened since is observed from now on.
       FlowState.observe_draft(socket.assigns.flow)
       flow = FlowState.refresh(socket.assigns.flow, socket.assigns.current_user)
-      {:noreply, assign(socket, :flow, flow)}
+      {:noreply, socket |> assign(:flow, flow) |> run_background()}
     else
       {:noreply, socket}
     end
@@ -228,7 +318,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.Flow do
   def handle_info({:flow_follow_draft, key}, socket) do
     if key == FlowState.draft_key(socket.assigns.flow) do
       user = socket.assigns.current_user
-      {:noreply, update(socket, :flow, &FlowState.follow_scheduled(&1, user))}
+
+      {:noreply,
+       socket |> update(:flow, &FlowState.follow_scheduled(&1, user)) |> run_background()}
     else
       {:noreply, socket}
     end
@@ -247,7 +339,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.Flow do
   # A step's configuration saved from the details (`FlowStepEditor`): into
   # the draft, which no topic announces, or to the pipeline.
   def handle_info(:flow_step_saved, socket) do
-    {:noreply, update(socket, :flow, &FlowState.refresh(&1, socket.assigns.current_user))}
+    {:noreply,
+     socket
+     |> update(:flow, &FlowState.refresh(&1, socket.assigns.current_user))
+     |> run_background()}
   end
 
   # The tenant's topic carries compilation results too; this page has no
@@ -281,12 +376,12 @@ defmodule AlterneraProxyWeb.PipelinesLive.Flow do
             <span class="text-gray-600 dark:text-gray-300">Flow</span>
           </nav>
           <h1 class="truncate text-xl font-bold text-gray-900 dark:text-white">
-            {@flow.pipeline.name} <.help_link topic={:pipeline_flow} />
+            {@flow.pipeline.name || "New pipeline"} <.help_link topic={:pipeline_flow} />
           </h1>
         </div>
         <span :if={not @flow.pipeline.enabled} class="ap-pill ap-pill-gray">Disabled</span>
         <.edit_link
-          :if={not @flow.deleted?}
+          :if={not @flow.deleted? and not FlowState.new?(@flow)}
           id="pipeline-flow-open-editor"
           pipeline_id={@flow.pipeline.id}
           can_write?={@flow.can_write?}

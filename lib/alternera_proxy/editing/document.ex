@@ -35,7 +35,9 @@ defmodule AlterneraProxy.Editing.Document do
   `apply/2` returns the operation as applied: an id the reducer minted (a
   new node's id, a branch's, a catch's or a condition's `"_eid"`) is
   filled in, so a client that applies the returned operation to the same
-  document gets the same document.
+  document gets the same document. `move_branch` (`id`, `branch`, `index`)
+  came after that vocabulary, with the flow view: it moves a branch among
+  its choice's branches, whose order decides which one runs.
 
   A list is named by a path: a section (`"before"`), or a container's
   id and the list in it: `"<choice id>/branches/<eid>"`,
@@ -338,6 +340,26 @@ defmodule AlterneraProxy.Editing.Document do
   defp run(doc, "remove_branch", %{"id" => id, "branch" => eid} = op) when is_binary(id) do
     update_container(doc, id, :choice, op, fn node ->
       remove_part(node, "branches", eid)
+    end)
+  end
+
+  # A branch to another place among its choice's branches: the choice runs
+  # the first whose conditions hold, so their order is what it decides.
+  # `index` is the branch's place once moved, clamped to the list.
+  defp run(doc, "move_branch", %{"id" => id, "branch" => eid, "index" => index} = op)
+       when is_binary(id) and is_integer(index) do
+    update_container(doc, id, :choice, op, fn node ->
+      branches = node["branches"] || []
+
+      case Enum.find_index(branches, &(&1[@eid] == eid)) do
+        nil ->
+          {:error, :gone}
+
+        from ->
+          {branch, rest} = List.pop_at(branches, from)
+          to = index |> max(0) |> min(length(rest))
+          {:ok, Map.put(node, "branches", List.insert_at(rest, to, branch))}
+      end
     end)
   end
 

@@ -265,6 +265,28 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowExchangeTest do
     end
   end
 
+  describe "a Call step on the canvas" do
+    test "names its callee as a link to the callee's flow", %{
+      conn: conn,
+      caller: caller,
+      callee: callee,
+      exchange: exchange
+    } do
+      {:ok, view, _html} = live(conn, ~p"/pipelines/#{caller}/flow?exchange=#{exchange.id}")
+
+      assert has_element?(
+               view,
+               ~s([id='pipeline-flow-callee-implementation/0'][href="/pipelines/#{callee.id}/flow?exchange=#{exchange.id}"][data-workbench-open="pipeline-flow:#{callee.id}?exchange=#{exchange.id}"]),
+               callee.name
+             )
+
+      # The node itself is still picked as before.
+      assert has_element?(view, ~s([data-flow-node="implementation/0"][role="button"]))
+      render_hook(view, "select_node", %{"path" => "implementation/0"})
+      assert has_element?(view, "#pipeline-flow-details", "Calls")
+    end
+  end
+
   describe "a Call step's editor" do
     test "lists the pipelines as they are when the edit starts", %{
       conn: conn,
@@ -276,7 +298,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowExchangeTest do
       render_hook(view, "select_node", %{"path" => "implementation/0"})
 
       fresh = create_pipeline(tenant, %{name: "Fresh #{System.unique_integer([:positive])}"})
-      view |> element("#pipeline-flow-details-edit-inline") |> render_click()
+      view |> element("#pipeline-flow-edit") |> render_click()
 
       assert has_element?(view, "#pipeline-flow-step-editor option[value='#{fresh.id}']")
     end

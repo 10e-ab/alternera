@@ -17,9 +17,44 @@
 // updated() puts the view back as it was. A click on a [data-flow-node]
 // that did not end a drag pushes "select_node" with its path to whoever
 // owns the canvas (the flow page, or the Workbench's flow tab component);
-// "flow-deselect" and "flow-refit" come back from it.
+// "flow-deselect" and "flow-refit" come back from it. The server's own
+// pick (a step just added or moved) comes as data-flow-selected.
+//
+// In edit mode (data-editing on the hook element) a [data-flow-draggable]
+// node is not a handle for panning: dragging it past the threshold picks
+// it up (a ghost follows the pointer, data-moving on the hook element
+// grows the places), and letting go over a [data-flow-slot] pushes
+// "flow_move" with the node's path and the place's list and index
+// (PipelinesLive.FlowEditing.move/5). Escape, or letting go anywhere
+// else, puts it down where it was.
+//
+// A choice's branch moves the same way by its [data-flow-branch-handle]:
+// dragged onto another branch of the same choice (a lane with the same
+// data-flow-branch-of), it pushes "flow_move_branch" with the choice's
+// path and the two branches' places.
 
 const STORAGE_KEY = "pipeline-flow-orientation";
+// The size the user gave a step's live result (`data-flow-result`):
+// put back after every patch, on the next step's result and next time.
+const RESULT_SIZE_KEY = "pipeline-flow-result-size";
+
+function readResultSize() {
+  try {
+    const value = JSON.parse(localStorage.getItem(RESULT_SIZE_KEY) || "null");
+    return value && value.w > 0 && value.h > 0 ? value : null;
+  } catch (err) {
+    console.warn("FlowCanvas: could not read the result size", err);
+    return null;
+  }
+}
+
+function writeResultSize(size) {
+  try {
+    localStorage.setItem(RESULT_SIZE_KEY, JSON.stringify(size));
+  } catch (err) {
+    console.warn("FlowCanvas: could not store the result size", err);
+  }
+}
 const MIN_SCALE = 0.2;
 const MAX_SCALE = 2.5;
 // How far fit() zooms a small flow in, and the share of the viewport it
@@ -54,6 +89,16 @@ export default {
     this.y = 0;
     this.orientation = readOrientation();
     this.selected = null;
+    this.resultSize = readResultSize();
+    // A resize ends with the pointer let go anywhere: the result's size
+    // then is the user's.
+    this.onResultResized = () => {
+      window.removeEventListener("pointerup", this.onResultResized);
+      const result = this.el.querySelector("[data-flow-result]");
+      if (!result) return;
+      this.resultSize = { w: result.offsetWidth, h: result.offsetHeight };
+      writeResultSize(this.resultSize);
+    };
 
     this.onClick = (e) => this.click(e);
     // The viewport can be replaced by a patch (the Preview bar is drawn above
@@ -67,6 +112,13 @@ export default {
     this.onWheel = inViewport((e) => this.wheel(e));
     this.onKey = inViewport((e) => this.key(e));
     this.onFullscreen = () => this.fullscreenChanged();
+    this.onMoveKey = (e) => {
+      if (e.key === "Escape" && this.move) {
+        e.preventDefault();
+        e.stopPropagation();
+        this.endMove(false);
+      }
+    };
 
     this.el.addEventListener("click", this.onClick);
     this.el.addEventListener("pointerdown", this.onPointerDown);
@@ -82,20 +134,33 @@ export default {
     this.handleEvent("flow-refit", () => requestAnimationFrame(() => this.fit()));
 
     this.applyOrientation();
+    this.applyResultSize();
     this.fit();
   },
 
   updated() {
     this.viewport = this.el.querySelector("[data-flow-viewport]");
+    this.selected = this.el.dataset.flowSelected || null;
     this.applyOrientation();
     this.apply();
     this.markSelected();
+    this.applyResultSize();
   },
 
   destroyed() {
+    this.endMove(false);
+    window.removeEventListener("pointerup", this.onResultResized);
     document.removeEventListener("fullscreenchange", this.onFullscreen);
     window.removeEventListener("pointermove", this.onPointerMove);
     window.removeEventListener("pointerup", this.onPointerUp);
+  },
+
+  // A patch redraws the result without the size the user dragged it to.
+  applyResultSize() {
+    const result = this.el.querySelector("[data-flow-result]");
+    if (!result || !this.resultSize) return;
+    result.style.width = `${this.resultSize.w}px`;
+    result.style.height = `${this.resultSize.h}px`;
   },
 
   world() {
@@ -197,6 +262,10 @@ export default {
       return;
     }
 
+    // A link in a node (a Call step's callee) opens what it names, and
+    // does not pick the node; a click in a step's live result is its own.
+    if (e.target.closest("a[href]") || e.target.closest("[data-flow-result]")) return;
+
     const node = e.target.closest("[data-flow-node]");
     if (node && !this.dragged) {
       this.selected = node.dataset.flowNode;
@@ -214,6 +283,38 @@ export default {
 
   pointerDown(e) {
     if (e.button !== 0) return;
+    // The step's live result (`data-flow-result`) is resized and scrolled
+    // as it is: no pan, no move starts there; its size when let go is kept.
+    if (e.target.closest("[data-flow-result]")) {
+      window.addEventListener("pointerup", this.onResultResized);
+      return;
+    }
+    const branch = this.el.dataset.editing === "true" && e.target.closest("[data-flow-branch-handle]");
+    if (branch) {
+      const lane = branch.closest("[data-flow-branch-of]");
+      this.move = {
+        kind: "branch",
+        path: lane.dataset.flowBranchOf,
+        from: parseInt(lane.dataset.branch, 10),
+        node: lane,
+        x: e.clientX,
+        y: e.clientY,
+        started: false,
+      };
+      this.dragged = false;
+      window.addEventListener("pointermove", this.onPointerMove);
+      window.addEventListener("pointerup", this.onPointerUp);
+      e.preventDefault();
+      return;
+    }
+    const handle = this.el.dataset.editing === "true" && e.target.closest("[data-flow-draggable]");
+    if (handle) {
+      this.move = { path: handle.dataset.flowNode, node: handle, x: e.clientX, y: e.clientY, started: false };
+      this.dragged = false;
+      window.addEventListener("pointermove", this.onPointerMove);
+      window.addEventListener("pointerup", this.onPointerUp);
+      return;
+    }
     this.drag = { x: e.clientX, y: e.clientY, ox: this.x, oy: this.y };
     this.dragged = false;
     window.addEventListener("pointermove", this.onPointerMove);
@@ -221,6 +322,7 @@ export default {
   },
 
   pointerMove(e) {
+    if (this.move) return this.moveNode(e);
     if (!this.drag) return;
     const dx = e.clientX - this.drag.x;
     const dy = e.clientY - this.drag.y;
@@ -232,13 +334,93 @@ export default {
     this.apply();
   },
 
-  pointerUp() {
+  pointerUp(e) {
+    if (this.move) {
+      const started = this.move.started;
+      this.endMove(started && e);
+      window.removeEventListener("pointermove", this.onPointerMove);
+      window.removeEventListener("pointerup", this.onPointerUp);
+      if (started) {
+        this.dragged = true;
+        setTimeout(() => (this.dragged = false), 0);
+      }
+      return;
+    }
     this.drag = null;
     this.viewport.removeAttribute("data-dragging");
     window.removeEventListener("pointermove", this.onPointerMove);
     window.removeEventListener("pointerup", this.onPointerUp);
     // The click that ends a drag comes after pointerup; let it see `dragged`.
     setTimeout(() => (this.dragged = false), 0);
+  },
+
+  moveNode(e) {
+    const move = this.move;
+    if (!move.started) {
+      if (Math.hypot(e.clientX - move.x, e.clientY - move.y) < DRAG_THRESHOLD) return;
+      move.started = true;
+      move.ghost = document.createElement("div");
+      move.ghost.className = "ap-flow-ghost";
+      const name = move.node.querySelector(move.kind === "branch" ? ".ap-flow-lane-label" : ".ap-flow-node-name");
+      move.ghost.textContent = name ? name.textContent : move.path;
+      document.body.appendChild(move.ghost);
+      // The node's own box (a container's head stands for the container);
+      // a branch is its lane.
+      move.box = move.kind === "branch" ? move.node : move.node.closest(".ap-flow-container") || move.node;
+      move.box.setAttribute("data-flow-moving", "");
+      this.el.setAttribute("data-moving", "");
+      window.addEventListener("keydown", this.onMoveKey, true);
+    }
+    move.ghost.style.left = `${e.clientX + 12}px`;
+    move.ghost.style.top = `${e.clientY + 12}px`;
+    const under = document.elementFromPoint(e.clientX, e.clientY);
+    const target = move.kind === "branch" ? this.branchUnder(under, move) : this.slotUnder(under, move);
+    if (target !== move.slot) {
+      if (move.slot) move.slot.removeAttribute("data-drop-hover");
+      if (target) target.setAttribute("data-drop-hover", "");
+      move.slot = target;
+    }
+  },
+
+  slotUnder(under, move) {
+    const slot = under && under.closest("[data-flow-slot]");
+    return slot && this.el.contains(slot) && !move.box.contains(slot) ? slot : null;
+  },
+
+  // Another branch of the same choice: the nearest lane up from the
+  // pointer that is one (a lane nested in a branch is not).
+  branchUnder(under, move) {
+    let lane = under && under.closest("[data-flow-branch-of]");
+    while (lane && lane.dataset.flowBranchOf !== move.path) {
+      lane = lane.parentElement && lane.parentElement.closest("[data-flow-branch-of]");
+    }
+    return lane && lane !== move.node ? lane : null;
+  },
+
+  // Puts the dragged node down: on the place under the pointer when
+  // `drop` is the pointerup event and there is one, else where it was.
+  endMove(drop) {
+    const move = this.move;
+    if (!move) return;
+    this.move = null;
+    window.removeEventListener("keydown", this.onMoveKey, true);
+    if (move.ghost) move.ghost.remove();
+    if (move.box) move.box.removeAttribute("data-flow-moving");
+    if (move.slot) move.slot.removeAttribute("data-drop-hover");
+    this.el.removeAttribute("data-moving");
+    if (drop && move.slot && move.kind === "branch") {
+      this.pushEventTo(this.el, "flow_move_branch", {
+        path: move.path,
+        from: move.from,
+        to: parseInt(move.slot.dataset.branch, 10),
+      });
+    } else if (drop && move.slot) {
+      this.pushEventTo(this.el, "flow_move", {
+        path: move.path,
+        list: move.slot.dataset.list,
+        index: parseInt(move.slot.dataset.index, 10),
+      });
+    }
   },
 
   wheel(e) {
@@ -251,6 +433,16 @@ export default {
 
   key(e) {
     if (e.metaKey || e.ctrlKey || e.altKey) return;
+    // A node drawn as a box (`role="button"`, a Call step with its callee's
+    // link) is picked as a button would be.
+    const box = e.target.closest('[data-flow-node][role="button"]');
+    if (box && e.target === box && (e.key === "Enter" || e.key === " ")) {
+      e.preventDefault();
+      this.selected = box.dataset.flowNode;
+      this.markSelected();
+      this.pushEventTo(this.el, "select_node", { path: this.selected });
+      return;
+    }
     const pan = 60;
     switch (e.key) {
       case "+":

@@ -136,6 +136,14 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorPreviewSourceTest do
       assert previewed?(view, "/linked")
     end
 
+    test "the match says how long matching took", %{conn: conn, tenant: tenant} do
+      linked = exchange(tenant, "/linked")
+      view = edit(conn, pipeline(tenant, %{source_exchange_id: linked.id}))
+
+      assert has_element?(view, "#pipeline-preview-match-badge", "matched")
+      assert has_element?(view, "#pipeline-preview-match-time", "µs")
+    end
+
     test "with no linked exchange, the linked option is listed disabled and the last match is the default",
          %{conn: conn, tenant: tenant} do
       matched = exchange(tenant, "/matched")
@@ -159,12 +167,12 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorPreviewSourceTest do
       assert previewed?(view, "/matched")
     end
 
-    test "with a linked exchange and no match in the hour, only the linked exchange is offered",
+    test "with a linked exchange and no match in the day, only the linked exchange is offered",
          %{conn: conn, tenant: tenant} do
       linked = exchange(tenant, "/linked")
       matched = exchange(tenant, "/matched")
       pipeline = pipeline(tenant, %{source_exchange_id: linked.id})
-      execution(tenant, pipeline, matched, 2 * 3600)
+      execution(tenant, pipeline, matched, 25 * 3600)
 
       view = edit(conn, pipeline)
 
@@ -182,7 +190,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorPreviewSourceTest do
       assert has_element?(
                view,
                "#pipeline-editor-preview-column #pipeline-preview-empty",
-               "a match from the last hour is used automatically"
+               "a match from the last day is used automatically"
              )
 
       assert has_element?(view, "#pipeline-editor-collapse-preview")

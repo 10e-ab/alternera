@@ -20,8 +20,18 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowGraph do
       the pipeline a Call step runs (nil otherwise), `note` says why a step
       does nothing (`"disabled"`, `"not installed"`, `"not licensed"`);
     * a container (`:choice`, `:try`, `:cache`) with the same keys and
-      `lanes`, each `%{label, title, nodes}`: a choice's branches then
-      Otherwise, a try's body then its catches, a cache's steps.
+      `lanes`, each `%{label, title, nodes, list, pivot_list?, branch}`: a
+      choice's branches then Otherwise, a try's body then its catches, a
+      cache's steps. `branch` is a choice branch's place among the
+      branches (nil for every other lane): the order the flow's edit mode
+      moves them in.
+
+  Every section and lane names the list it draws (`list`: the section's
+  name, or the container's path and the lane, `"implementation/0/branch:1"`,
+  `".../otherwise"`, `".../try"`, `".../catch:0"`, `".../cache"`), under
+  the same scope as its nodes: where the flow's edit mode adds and moves
+  steps (`FlowEditing`). `pivot_list?` marks a list holding the step the
+  response comes from, which holds nothing else.
 
   The view lays the nodes out with nested flexbox, so the model carries no
   positions: the orientation is a class on the canvas.
@@ -32,7 +42,14 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowGraph do
   alias AlterneraProxy.Pipelines.Step
   alias AlterneraProxy.Plugins
 
-  @type lane :: %{label: String.t(), title: String.t() | nil, nodes: [view_node()]}
+  @type lane :: %{
+          label: String.t(),
+          title: String.t() | nil,
+          nodes: [view_node()],
+          list: String.t(),
+          pivot_list?: boolean(),
+          branch: non_neg_integer() | nil
+        }
   @type view_node :: %{
           kind: :step | :choice | :try | :cache,
           path: String.t(),
@@ -52,7 +69,13 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowGraph do
           note: String.t() | nil,
           lanes: [lane()]
         }
-  @type section :: %{key: atom(), label: String.t(), nodes: [view_node()]}
+  @type section :: %{
+          key: atom(),
+          label: String.t(),
+          nodes: [view_node()],
+          list: String.t(),
+          pivot_list?: boolean()
+        }
   @type t :: %{sections: [section()], on_error: section()}
 
   # A condition's value longer than this is cut in a lane label; the
@@ -133,7 +156,13 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowGraph do
         view_node(node, index + 1, key, "#{prefix}#{key}/#{index}")
       end)
 
-    %{key: key, label: section_label(key), nodes: nodes}
+    %{
+      key: key,
+      label: section_label(key),
+      nodes: nodes,
+      list: "#{prefix}#{key}",
+      pivot_list?: Enum.any?(nodes, & &1.pivot?)
+    }
   end
 
   defp section_label(:before), do: "Before"
@@ -247,17 +276,15 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowGraph do
         conditions = branch |> field(:when) |> List.wrap()
         full = conditions_text(conditions, :infinity)
 
-        %{
-          label: Step.description(branch) || conditions_text(conditions, @max_value_length),
-          title: full,
-          nodes: lane_nodes(field(branch, :steps), "#{path}/branch:#{index}")
-        }
+        Step.description(branch)
+        |> Kernel.||(conditions_text(conditions, @max_value_length))
+        |> lane(full, field(branch, :steps), "#{path}/branch:#{index}")
+        |> Map.put(:branch, index)
       end)
 
     case field(node, :otherwise) do
       list when is_list(list) ->
-        branches ++
-          [%{label: "Otherwise", title: nil, nodes: lane_nodes(list, "#{path}/otherwise")}]
+        branches ++ [lane("Otherwise", nil, list, "#{path}/otherwise")]
 
       _none ->
         branches
@@ -279,20 +306,19 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowGraph do
 
         then = if field(handler, :then) == "propagate", do: ", then propagate", else: ""
 
-        %{
-          label: "Catch " <> errors,
-          title: "Catch #{errors}#{then}",
-          nodes: lane_nodes(field(handler, :steps), "#{path}/catch:#{index}")
-        }
+        lane(
+          "Catch " <> errors,
+          "Catch #{errors}#{then}",
+          field(handler, :steps),
+          "#{path}/catch:#{index}"
+        )
       end)
 
-    body = lane_nodes(field(node, :steps), "#{path}/try", pivot_lane(pivot?))
-    [%{label: "Try", title: nil, nodes: body} | catches]
+    [lane("Try", nil, field(node, :steps), "#{path}/try", pivot_lane(pivot?)) | catches]
   end
 
   defp cache_lanes(node, path, pivot?) do
-    nodes = lane_nodes(field(node, :steps), "#{path}/cache", pivot_lane(pivot?))
-    [%{label: "On a miss", title: nil, nodes: nodes}]
+    [lane("On a miss", nil, field(node, :steps), "#{path}/cache", pivot_lane(pivot?))]
   end
 
   defp pivot_lane(true), do: :pivot_lane
@@ -317,7 +343,20 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowGraph do
     end
   end
 
-  defp lane_nodes(list, path, context \\ :lane) do
+  defp lane(label, title, list, path, context \\ :lane) do
+    nodes = lane_nodes(list, path, context)
+
+    %{
+      label: label,
+      title: title,
+      nodes: nodes,
+      list: path,
+      pivot_list?: Enum.any?(nodes, & &1.pivot?),
+      branch: nil
+    }
+  end
+
+  defp lane_nodes(list, path, context) do
     list
     |> List.wrap()
     |> Enum.filter(&is_map/1)

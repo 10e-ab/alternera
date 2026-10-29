@@ -4013,7 +4013,7 @@ linked**. It works as the box in the
   must name an exchange recorded in this tenant that you can read;
   otherwise a notification says so and the link stays as it was.
 - **Link to last match** links the exchange the pipeline [last
-  matched](#linked-exchange-and-last-match) in the last hour, the same
+  matched](#linked-exchange-and-last-match) in the last day, the same
   one the preview offers. It is greyed out, with **No match in the last
   hour** as its tooltip, when there is none, and a new pipeline does not
   have it.
@@ -4062,11 +4062,11 @@ heading, show two lines linking it to recorded traffic:
   exchange no longer stored** for a pipeline that has no copy). A pipeline
   without a linked exchange has no such line.
 - **Last matched 12 min ago · View exchange**: the newest recorded
-  execution of this pipeline in the last hour, with the exchange it ran
+  execution of this pipeline in the last day, with the exchange it ran
   on. Hovering the time shows it in full in your timezone. When that
   exchange is no longer stored the line ends in **exchange no longer
-  stored**; with no execution in the last hour it reads **No match in the
-  last hour**. It is based on the recorded
+  stored**; with no execution in the last day it reads **No match in the
+  last day**. It is based on the recorded
   [executions](app:/pipelines?pipelines_tab=executions), so traffic the
   tenant does not record is not counted.
 
@@ -4074,7 +4074,7 @@ Both are read when the row is expanded or the editor opens, not for
 every row of the list. In the editor, **Last matched** is the same match
 the preview's **Last match** and **Link to last match** use, kept while
 you edit. The refresh button after the line (also there when it reads
-**No match in the last hour**) looks it up again: the line, **Last
+**No match in the last day**) looks it up again: the line, **Last
 match** in **Preview against:** and **Link to last match** move to the
 newer match, and a preview on **Last match** runs again against it; a
 preview on another exchange stays where it is. A new pipeline has no
@@ -4082,7 +4082,7 @@ such button.
 
 ### Previewing against the recorded exchange
 
-A pipeline with a linked exchange or a match in the last hour shows
+A pipeline with a linked exchange or a match in the last day shows
 **Preview against the recorded exchange** in the editor's **Preview**
 column, beside the form (below it on a narrow screen), with **View Exchange** (the exchange as a
 [Workbench](getting-started.md#the-workbench) tab) and **Refresh**.
@@ -4125,13 +4125,13 @@ the ones there are:
   `preview=source` in the address then starts where it would without a
   choice.
 - **Last match · 12 min ago**: the exchange of the pipeline's newest
-  recorded execution in the last hour; hovering shows the time in full.
+  recorded execution in the last day; hovering shows the time in full.
 
 It starts on the exchange you opened the editor from when there is
 one, else on the linked exchange, else on the last match. With none of
 them, the **Preview** column says so: link an exchange in
 **Details**, or send a request the pipeline matches, and a match from
-the last hour is used automatically (a new pipeline asks you to link an
+the last day is used automatically (a new pipeline asks you to link an
 exchange). Your choice is kept in
 the page address (`preview=opened`, `preview=source` or `preview=last`),
 with the exchange you opened the editor from as `exchange=<id>`, so a
@@ -4845,10 +4845,11 @@ Workbench: in a pipeline's row on the [**Pipelines**](app:/pipelines)
 list (the actions menu in the table, the row's icons in the tree, and
 **View flow** in an expanded row), in the editor's heading, and beside
 **Edit** on each pipeline of an exchange's executions and on a Call
-step's called pipeline there. It shows the saved pipeline, not an
-unsaved draft, and changes nothing: every member of the tenant can open
-it. At the tab's foot, **Edit** (**Open in editor** for a member who may
-not write pipelines) opens the editor as a tab, and **Open as page**
+step's called pipeline there. It shows the saved pipeline, or your draft
+while you have one open, and every member of the tenant can open it; a
+member who may write pipelines can also change it there (see *Editing in
+the flow* below). At the tab's foot, **Open in editor** opens the editor
+as a tab, and **Open as page**
 shows the flow as a page of its own at `/pipelines/<id>/flow`, an
 address you can share.
 
@@ -4856,8 +4857,9 @@ The request comes in on the left and the response goes out on the right:
 **Before**, **Implementation** and **After** in the order they run, each
 a dashed area with its steps joined by arrows. **On error** sits in its
 own area below, because it runs only when a step fails. Each step shows
-its plugin, its step id and a one-line summary of its settings. The step
-in Implementation that says where the response comes from (Continue or
+its plugin, its step id and a one-line summary of its settings; a Call
+step names the pipeline it calls as a link to that pipeline's flow. The
+step in Implementation that says where the response comes from (Continue or
 Upstream, or the Try or cache around it) has a blue border. A disabled
 step, or one whose plugin is not installed or not licensed, is dashed and
 faded, with a note saying why.
@@ -4877,6 +4879,76 @@ already open on the pipeline): the step and everything around it
 unfold, and it scrolls into view and flashes. A step saved before step
 ids existed has no **Open in editor**. The close button closes the
 details.
+
+### Editing in the flow
+
+**New as flow**, beside **New Pipeline** on the
+[**Pipelines**](app:/pipelines) list, starts a new pipeline in the flow
+(as a Workbench tab, or the page `/pipelines/new/flow`): a blank one
+with the forward proxy's Upstream, in edit mode, its own draft. Give it
+a name in the Pipeline card's settings and a host in **Match**, add its
+steps, and **Create** saves it; until then a row under the toolbar names
+what is missing. Once created the flow is the new pipeline's. A new
+pipeline has no **Preview**, **Tests**, wrappers or last match until it
+is created.
+
+Above the flow a card shows the pipeline's own settings: its name,
+whether it is enabled, its priority and deadline, the exchange it
+links, and its labels. Click
+it to see them all beside the diagram: also its description, body
+limit, what happens over the limit and how failures are logged, its
+parameters and its context. Between **Request**
+and **Before** a **Match** box shows what a request must meet for the
+pipeline to take it: its host, and its conditions in one line. Click it
+for the whole list.
+
+**Edit** in the toolbar (for a member who may write pipelines) lets you
+change the pipeline in the flow; while you edit, **Save**, **Discard**
+and **Done** stand in its place. Your changes go into the pipeline's
+draft, the same one the editor works on: an editor open on the pipeline
+shows them as they are made, and the flow shows the editor's. A row
+under the toolbar says how many unsaved changes the draft holds and any
+problem that would stop a save. **Save** saves the draft as the
+pipeline; **Discard** drops its unsaved changes, for everyone editing
+it; **Done** stops editing in the flow and keeps the draft.
+
+The pipeline's settings start with what the editor's Details column
+starts with: the pipeline's source exchange and last match, and its
+**Linked exchange**, with **Show** to open it. In edit mode paste an
+exchange id and **Update** to link it, **Link to last match**, **Clear**
+the link, or **Link it** to link the exchange the flow was opened with.
+The link goes into the draft, and **Preview**'s **Linked exchange**
+follows it.
+
+In edit mode the details are open for changes. The pipeline's settings
+are fields, and labels can be added, changed and removed. The match's
+host is a field and its conditions are the editor's: add one with **Add
+condition...**, change it in place, remove it with its bin. A step's
+settings are its plugin's form, as in the editor; every change goes
+into the draft as you make it. Outside edit mode they are only shown.
+The parameters and the context are still edited in the editor, and so
+are the steps of the pipelines that wrap this one or that its Call steps
+run. A flow at an earlier revision, or of a deleted pipeline, has no
+**Edit**.
+
+In edit mode the diagram shows a **+** at every place a step can go:
+before, between and after the steps of each section and of each lane
+of a choice, try or cache. Click one to pick what to add there: the
+plugins that can run on that side, which a filter narrows by name or
+description, or a Choice, Try or Cache. The new step opens in the
+details, ready for its settings.
+Drag a step (or a container by its heading) onto a **+** to move it
+there, into another section or lane too; Escape, or letting go
+anywhere else, leaves it where it was. A step's details also offer
+**Move earlier**, **Move later** and **Remove**. A choice runs the
+first branch whose conditions hold, so the order of its branches
+matters: in edit mode each branch's label has a handle to drag it onto
+another branch of the same choice, which it then takes the place of, and
+arrows that move it one place earlier or later. **Otherwise** always
+comes last. The step the response
+comes from (Continue or Upstream) stays where it is, and nothing is
+added beside it: change it in the editor. The pipelines that wrap this
+one, and those its Call steps run, are changed in their own flows.
 
 ### A pipeline as it ran
 
@@ -4922,12 +4994,32 @@ recorded; the pipelines wrapped around it show what they recorded. A row
 under the toolbar says which exchange, as the editor's **Preview
 against** does: **This exchange** (the one the editor was previewing
 when you pressed **Flow**, or the exchange whose executions you came
-from), **Linked exchange** (or *none*) and **Last match** in the hour;
-the first offered is chosen, and a click picks another. Beside it the
-last match is shown, or **No match in the last hour**, with a button
-that looks again. A step's details show its outcome in each phase, its
+from), **Linked exchange** (or *none*) and **Last match** in the day;
+the first offered is chosen, and a click picks another. The Pipeline
+card above the flow says which exchange the pipeline links; its
+settings show the last match, or **No match in the last day**, with a
+button that looks again. A step's details show its outcome in each phase, its
 time, the calls it used and its outputs, masked values masked; **Open
-exchange** opens the exchange itself.
+exchange** opens the exchange itself. Under **What it changed** it shows
+what that step did to the exchange: the request or response head's
+method, URL, status and headers before and after, a body's line diff
+with the full bodies behind **Show**, and the answer a step gave; a step
+that changed nothing says so. The step the response comes from
+(Upstream or Continue) shows the upstream call instead: what was sent to
+the upstream (method, URL, headers and body) and the body that came
+back, before the After steps (its status and headers are the step's
+outputs, beside its outcome). In **Preview**, the **Response** end
+shows what the whole pipeline changed, as the editor's preview shows it:
+the match, the request and the response before and after, every body,
+and each step's outcome, with **Refresh** to run it again.
+
+In Configuration and Preview, every step that ran shows its time in
+microseconds beside its outcome, all its phases summed, and the
+**Match** box says at its top whether the exchange matched (**matched**
+or **not matched**) and how long matching took: the host pattern, then every condition, as the
+proxy checks them. Its details list, under **On this exchange**, which
+of them held. The editor's preview shows the same time beside its
+**Match** badge.
 
 In Preview, the diagram marks every step with what it did (**applied**,
 **responded**, **failed**, …; a choice says which branch it took,
@@ -4945,21 +5037,33 @@ all, **Preview** is greyed out and its tooltip says how to get one;
 otherwise its tooltip names the exchange.
 
 In **Configuration**, a step's details hold the same form the editor
-shows for that plugin, locked. A member who may write pipelines gets
-**Edit inline**, beside **Open in editor**: the form unlocks in place,
-and **Save** writes the step's
-settings, and nothing else, without leaving the flow; **Cancel** drops
-what you typed. The error policy and the timeout stay the editor's.
+shows for that plugin: locked, and open for changes in edit mode (see
+*Editing in the flow*). The error policy and the timeout stay the
+editor's.
+
+**Configuration** previews too, whenever there is an exchange to preview
+against (**Preview against** is shown above the diagram in both): the
+diagram marks every step with what it did on that exchange. While you
+edit a step (in edit mode, its details open), a card under it on the
+diagram shows what it changed: the lines of a body (removed in red,
+added in blue, up to 40 and how many more), the headers it set or
+removed, the answer it gave, or its error. Drag its corner to resize it:
+the size stays as it updates, for the next step's card, and next time in
+the same browser. It scrolls inside, and dragging in it does not move
+the diagram. Under a
+step's form **On this exchange** shows what **Preview** shows for that
+step: the exchange it ran on, its outcome in each phase with its time
+and its work (the BEAM's reductions), its error when it failed, and
+what it changed. It runs again a moment after every change
+to the draft, here or in the editor, without holding up your typing:
+while a newer run is on its way the last result stays, dimmed, with
+**Updating…**. Edit a script and watch its output follow.
 
 - When you have the pipeline open in the editor, the flow draws your
-  draft, unsaved changes included, and says so above the diagram. Your
-  change then goes into that draft (the button reads **Put in draft**),
-  and the editor shows it as one of your own unsaved edits: save the
-  pipeline there. A flow tab in the Workbench shows the draft as it is
-  each time you switch back to it.
-- Otherwise **Save** saves the pipeline at once. If someone changes the
-  same step while you edit it, the save is refused and says so; a change
-  elsewhere in the pipeline does not stop it.
+  draft, unsaved changes included, and says so above the diagram; a
+  change in the flow's edit mode goes into that draft, and the editor
+  shows it as one of your own unsaved edits. A flow tab in the
+  Workbench shows the draft as it is each time you switch back to it.
 - A Script step's **Generate from step input** needs an exchange to
   preview against, which only the editor has.
 
@@ -4972,6 +5076,30 @@ takes it: the **parameters** a call passes (with where each value came
 from, and whether it runs as a call), the **context** the wrappers wrote
 and the **variables** it begins with. **Response** first lists what the
 dry run wrote **out of the pipeline**: the variables it set.
+
+### Tests in the flow
+
+**Tests**, beside **Configuration** and **Preview**, lists the
+pipeline's tests beside the diagram and runs them as the editor's
+**Run all** does: against your draft when the flow draws one, else
+against the saved pipeline, sending nothing and storing nothing. Each
+test shows the result of that run, in words (**Passed**, **Failed**,
+**Error**, …) and colour, and the result of its latest stored run
+(**Saved:**). A failure count shows on **Tests** itself. The tests run
+when you open **Tests**, and again whenever the draft changes while it
+is open, here or in the editor; **Run again** runs them anyway.
+
+Pick a test to see its run through the flow: the diagram marks every
+step with what it did and fades those that did not run, as **Preview**
+does for an exchange, and **Response** shows how the test ended. A
+failure lists the expectations that did not hold, masked for a member
+who sees recorded values masked. Pick it again to let go. Tests are made
+from a recorded exchange or in the editor's **Tests** panel.
+
+When the pipeline has a draft with unsaved changes that the flow does
+not draw (someone else is editing it, or you left it), a note above the
+diagram says so: the flow and its tests show the saved pipeline until
+**Edit the draft** opens it here.
 
 ### Wrappers
 

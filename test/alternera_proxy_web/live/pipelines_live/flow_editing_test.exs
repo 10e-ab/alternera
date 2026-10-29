@@ -1,0 +1,601 @@
+defmodule AlterneraProxyWeb.PipelinesLive.FlowEditingTest do
+  @moduledoc """
+  The flow view as an editor (`PipelinesLive.FlowEditing`,
+  `FlowEvents`, `FlowPipelinePanel`): the Pipeline settings, Edit, the
+  draft's changes, Save, Discard and Done; and the quiet session client
+  it writes with (`Editing.Session.join/3`'s `quiet:`).
+
+  async: false — an editing session runs, registered by its pipeline's key.
+  """
+
+  use AlterneraProxyWeb.ConnCase, async: false
+  import Phoenix.LiveViewTest
+  import AlterneraProxy.TestHelpers
+
+  alias AlterneraProxy.Editing.Session
+  alias AlterneraProxy.Editing.Sessions
+  alias AlterneraProxy.Pipelines.Pipeline
+
+  setup %{conn: conn} do
+    tenant = create_tenant()
+
+    user =
+      create_user(%{
+        email: "flow-edit-#{System.unique_integer([:positive])}@example.com",
+        current_tenant_id: tenant.id,
+        role: :tenant_admin
+      })
+
+    pipeline =
+      Pipeline
+      |> Ash.Changeset.for_create(
+        :create,
+        %{
+          tenant_id: tenant.id,
+          name: "Flow edit #{System.unique_integer([:positive])}",
+          host_pattern: "flow-edit-#{tenant.id}.example.com",
+          priority: 50,
+          labels: %{"team" => "core"},
+          implementation: [%{"id" => "upstream", "plugin" => "upstream"}]
+        },
+        authorize?: false,
+        tenant: tenant.id
+      )
+      |> Ash.create!(tenant: tenant.id)
+
+    key = Sessions.key(tenant.id, :pipeline, pipeline.id)
+
+    on_exit(fn ->
+      if pid = Sessions.lookup(key),
+        do: DynamicSupervisor.terminate_child(AlterneraProxy.Editing.SessionSupervisor, pid)
+    end)
+
+    {:ok, conn: log_in_user(conn, user), user: user, tenant: tenant, pipeline: pipeline, key: key}
+  end
+
+  defp stored(tenant, pipeline),
+    do: Ash.get!(Pipeline, pipeline.id, tenant: tenant.id, authorize?: false)
+
+  defp draft_document(key),
+    do: key |> Sessions.lookup() |> Session.snapshot() |> Map.fetch!(:document)
+
+  defp open(conn, pipeline) do
+    {:ok, view, _html} = live(conn, ~p"/pipelines/#{pipeline}/flow")
+    view
+  end
+
+  defp edit(view) do
+    view |> element("#pipeline-flow-edit") |> render_click()
+    render_hook(view, "select_node", %{"path" => "pipeline"})
+    view
+  end
+
+  defp set_name(view, name) do
+    view
+    |> element("#pipeline-flow-pipeline-form")
+    |> render_change(%{"_target" => ["pipeline", "name"], "pipeline" => %{"name" => name}})
+  end
+
+  test "Pipeline lists the settings, with no form outside edit mode", %{
+    conn: conn,
+    pipeline: pipeline
+  } do
+    view = open(conn, pipeline)
+    render_hook(view, "select_node", %{"path" => "pipeline"})
+
+    assert has_element?(view, "#pipeline-flow-details", pipeline.name)
+    assert has_element?(view, "#pipeline-flow-pipeline-labels", "team=core")
+    assert has_element?(view, "#pipeline-flow-pipeline-match", "flow-edit-")
+    refute has_element?(view, "#pipeline-flow-pipeline-form")
+    refute has_element?(view, "#pipeline-flow-edit-bar")
+    assert has_element?(view, "#pipeline-flow-edit")
+  end
+
+  test "a field changed in edit mode goes into the draft, not the pipeline",
+       %{conn: conn, pipeline: pipeline, tenant: tenant, key: key} do
+    view = conn |> open(pipeline) |> edit()
+    assert has_element?(view, "#pipeline-flow-edit-bar", "No unsaved changes")
+
+    set_name(view, "Renamed in the flow")
+
+    assert draft_document(key)["name"] == "Renamed in the flow"
+    assert stored(tenant, pipeline).name == pipeline.name
+    assert has_element?(view, "#pipeline-flow-edit-changes", "1 unsaved change")
+  end
+
+  test "numeric fields are stored as numbers", %{conn: conn, pipeline: pipeline, key: key} do
+    view = conn |> open(pipeline) |> edit()
+
+    view
+    |> element("#pipeline-flow-pipeline-form")
+    |> render_change(%{
+      "_target" => ["pipeline", "priority"],
+      "pipeline" => %{"priority" => " 75 "}
+    })
+
+    assert draft_document(key)["priority"] == 75
+  end
+
+  test "Save writes the draft to the pipeline", %{conn: conn, pipeline: pipeline, tenant: tenant} do
+    view = conn |> open(pipeline) |> edit()
+    set_name(view, "Saved from the flow")
+
+    view |> element("#pipeline-flow-edit-save") |> render_click()
+
+    assert stored(tenant, pipeline).name == "Saved from the flow"
+    assert has_element?(view, "#pipeline-flow-edit-notice", "Saved.")
+    assert has_element?(view, "#pipeline-flow-edit-bar", "No unsaved changes")
+  end
+
+  test "Discard drops the draft's changes", %{
+    conn: conn,
+    pipeline: pipeline,
+    tenant: tenant,
+    key: key
+  } do
+    view = conn |> open(pipeline) |> edit()
+    set_name(view, "Thrown away")
+
+    view |> element("#pipeline-flow-edit-discard") |> render_click()
+
+    assert draft_document(key)["name"] == pipeline.name
+    assert stored(tenant, pipeline).name == pipeline.name
+    assert has_element?(view, "#pipeline-flow-edit-bar", "No unsaved changes")
+  end
+
+  test "labels are added and removed in the draft", %{conn: conn, pipeline: pipeline, key: key} do
+    view = conn |> open(pipeline) |> edit()
+
+    view
+    |> element("#pipeline-flow-pipeline-add-label")
+    |> render_submit(%{"label" => %{"key" => "tier", "value" => "gold"}})
+
+    assert draft_document(key)["labels"] == %{"team" => "core", "tier" => "gold"}
+
+    view
+    |> element(~s|#pipeline-flow-pipeline-label-team button[phx-click="flow_remove_label"]|)
+    |> render_click()
+
+    assert draft_document(key)["labels"] == %{"tier" => "gold"}
+  end
+
+  test "Done leaves edit mode and keeps the draft", %{conn: conn, pipeline: pipeline, key: key} do
+    view = conn |> open(pipeline) |> edit()
+    set_name(view, "Kept for later")
+
+    view |> element("#pipeline-flow-edit-done") |> render_click()
+
+    refute has_element?(view, "#pipeline-flow-edit-bar")
+    refute has_element?(view, "#pipeline-flow-pipeline-form")
+    assert draft_document(key)["name"] == "Kept for later"
+  end
+
+  test "a change outside edit mode is dropped", %{conn: conn, pipeline: pipeline, key: key} do
+    view = open(conn, pipeline)
+    render_hook(view, "flow_remove_label", %{"key" => "team"})
+
+    assert Sessions.lookup(key) == nil or draft_document(key)["labels"] == %{"team" => "core"}
+  end
+
+  describe "the Pipeline and Match boxes" do
+    test "the canvas draws the pipeline's settings and its match", %{
+      conn: conn,
+      pipeline: pipeline
+    } do
+      view = open(conn, pipeline)
+
+      assert has_element?(view, ~s|[data-flow-node="pipeline"]|, pipeline.name)
+      assert has_element?(view, ~s|[data-flow-node="pipeline"]|, "team=core")
+      assert has_element?(view, ~s|[data-flow-node="match"]|, "flow-edit-")
+      assert has_element?(view, ~s|[data-flow-node="match"]|, "every request")
+
+      render_hook(view, "select_node", %{"path" => "match"})
+      assert has_element?(view, "#pipeline-flow-match-conditions", "None")
+      refute has_element?(view, "#pipeline-flow-match-add-condition")
+
+      render_hook(view, "select_node", %{"path" => "pipeline"})
+      assert has_element?(view, "#pipeline-flow-pipeline-labels", "team=core")
+    end
+
+    test "in edit mode the match's conditions and host change in the draft",
+         %{conn: conn, pipeline: pipeline, tenant: tenant, key: key} do
+      view = open(conn, pipeline)
+      view |> element("#pipeline-flow-edit") |> render_click()
+      render_hook(view, "select_node", %{"path" => "match"})
+
+      view
+      |> element("#pipeline-flow-match-add-condition")
+      |> render_change(%{"condition_type" => "method"})
+
+      [%{"type" => "method", "value" => "GET", "_eid" => eid}] = draft_document(key)["conditions"]
+      assert has_element?(view, ~s|[data-flow-node="match"]|, "method GET")
+
+      view
+      |> element(~s|#pipeline-flow-match-condition-#{eid} [phx-value-value="POST"]|)
+      |> render_click()
+
+      assert [%{"value" => "POST"}] = draft_document(key)["conditions"]
+
+      view
+      |> element("#pipeline-flow-match-host")
+      |> render_change(%{"host_pattern" => " api.example.test "})
+
+      assert draft_document(key)["host_pattern"] == "api.example.test"
+
+      view
+      |> element(~s|#pipeline-flow-match-condition-#{eid} [phx-click="remove_condition"]|)
+      |> render_click()
+
+      assert draft_document(key)["conditions"] == []
+      assert stored(tenant, pipeline).conditions == []
+    end
+
+    test "Save, Discard and Done stand where Edit was", %{conn: conn, pipeline: pipeline} do
+      view = open(conn, pipeline)
+      refute has_element?(view, "#pipeline-flow-edit-actions")
+
+      view |> element("#pipeline-flow-edit") |> render_click()
+
+      refute has_element?(view, "#pipeline-flow-edit")
+      assert has_element?(view, "#pipeline-flow-edit-actions #pipeline-flow-edit-save")
+      assert has_element?(view, "#pipeline-flow-edit-actions #pipeline-flow-edit-discard")
+      assert has_element?(view, "#pipeline-flow-edit-actions #pipeline-flow-edit-done")
+      refute has_element?(view, "#pipeline-flow-edit-bar button")
+    end
+  end
+
+  describe "adding, moving and removing steps" do
+    setup %{tenant: tenant, pipeline: pipeline} do
+      pipeline =
+        pipeline
+        |> Ash.Changeset.for_update(
+          :update,
+          %{
+            before: [
+              %{"id" => "rw", "plugin" => "rewrite", "settings" => %{"rewrites" => []}},
+              %{"id" => "tf", "plugin" => "transform", "settings" => %{"actions" => []}}
+            ],
+            after: [
+              %{
+                "id" => "pick",
+                "type" => "choice",
+                "branches" => [
+                  %{"when" => [%{"type" => "method", "value" => "GET"}], "steps" => []}
+                ]
+              }
+            ]
+          },
+          authorize?: false,
+          tenant: tenant.id
+        )
+        |> Ash.update!()
+
+      {:ok, pipeline: pipeline}
+    end
+
+    defp ids(nodes), do: Enum.map(nodes, & &1["id"])
+
+    test "places show in edit mode only, and none beside the response's source",
+         %{conn: conn, pipeline: pipeline} do
+      view = open(conn, pipeline)
+      refute has_element?(view, "[data-flow-slot]")
+
+      view |> element("#pipeline-flow-edit") |> render_click()
+
+      assert has_element?(view, ~s|[data-flow-slot][data-list="before"][data-index="2"]|)
+      assert has_element?(view, ~s|[data-flow-slot][data-list="after/0/branch:0"]|)
+      refute has_element?(view, ~s|[data-flow-slot][data-list="implementation"]|)
+      assert has_element?(view, ~s|[data-flow-node="before/0"][data-flow-draggable]|)
+      refute has_element?(view, ~s|[data-flow-node="implementation/0"][data-flow-draggable]|)
+    end
+
+    test "a + opens the picker; a pick adds the step there and opens it",
+         %{conn: conn, pipeline: pipeline, key: key} do
+      view = conn |> open(pipeline) |> edit()
+
+      view |> element("#pipeline-flow-slot-before-1") |> render_click()
+      assert has_element?(view, "#pipeline-flow-add-plugins")
+      refute has_element?(view, "#pipeline-flow-add-upstream")
+
+      view |> element("#pipeline-flow-add-store") |> render_click()
+
+      [rw, added, tf] = draft_document(key)["before"]
+      assert {rw["id"], tf["id"]} == {"rw", "tf"}
+      assert added["plugin"] == "store"
+      assert added["settings"]["operation"] == "get"
+      assert has_element?(view, "#pipeline-flow-details", added["id"])
+    end
+
+    test "the picker's filter narrows the plugins", %{conn: conn, pipeline: pipeline} do
+      view = conn |> open(pipeline) |> edit()
+      view |> element("#pipeline-flow-slot-before-0") |> render_click()
+
+      view |> element("#pipeline-flow-add-filter") |> render_change(%{"filter" => "rewrite"})
+
+      assert has_element?(view, "#pipeline-flow-add-rewrite")
+      refute has_element?(view, "#pipeline-flow-add-store")
+    end
+
+    test "a step and a container go into a choice's branch",
+         %{conn: conn, pipeline: pipeline, key: key} do
+      view = conn |> open(pipeline) |> edit()
+
+      view |> element(~s|[data-list="after/0/branch:0"][data-index="0"]|) |> render_click()
+      view |> element("#pipeline-flow-add-transform") |> render_click()
+      view |> element(~s|[data-list="after/0/branch:0"][data-index="1"]|) |> render_click()
+      view |> element("#pipeline-flow-add-container-try") |> render_click()
+
+      [%{"branches" => [%{"steps" => [transform, try]}]}] = draft_document(key)["after"]
+      assert transform["plugin"] == "transform"
+      assert try["type"] == "try"
+    end
+
+    test "a step dropped on a place moves there", %{conn: conn, pipeline: pipeline, key: key} do
+      view = conn |> open(pipeline) |> edit()
+
+      render_hook(view, "flow_move", %{"path" => "before/0", "list" => "before", "index" => 2})
+      assert ids(draft_document(key)["before"]) == ["tf", "rw"]
+
+      render_hook(view, "flow_move", %{
+        "path" => "before/1",
+        "list" => "after/0/branch:0",
+        "index" => 0
+      })
+
+      assert ids(draft_document(key)["before"]) == ["tf"]
+      [%{"branches" => [%{"steps" => moved}]}] = draft_document(key)["after"]
+      assert ids(moved) == ["rw"]
+    end
+
+    test "Move earlier and Move later move a step one place", %{
+      conn: conn,
+      pipeline: pipeline,
+      key: key
+    } do
+      view = conn |> open(pipeline) |> edit()
+      render_hook(view, "select_node", %{"path" => "before/0"})
+
+      assert has_element?(view, "#pipeline-flow-details-move-earlier[disabled]")
+      view |> element("#pipeline-flow-details-move-later") |> render_click()
+      assert ids(draft_document(key)["before"]) == ["tf", "rw"]
+
+      # The moved step stays open, now at its new place.
+      assert has_element?(view, "#pipeline-flow-details-move-later[disabled]")
+      view |> element("#pipeline-flow-details-move-earlier") |> render_click()
+      assert ids(draft_document(key)["before"]) == ["rw", "tf"]
+    end
+
+    test "Remove takes the step out of the draft", %{conn: conn, pipeline: pipeline, key: key} do
+      view = conn |> open(pipeline) |> edit()
+      render_hook(view, "select_node", %{"path" => "before/1"})
+
+      view |> element("#pipeline-flow-details-remove") |> render_click()
+
+      assert ids(draft_document(key)["before"]) == ["rw"]
+      refute has_element?(view, "#pipeline-flow-details")
+    end
+
+    test "the response's source stays put", %{conn: conn, pipeline: pipeline, key: key} do
+      view = conn |> open(pipeline) |> edit()
+
+      render_hook(view, "flow_move", %{
+        "path" => "implementation/0",
+        "list" => "before",
+        "index" => 0
+      })
+
+      assert ids(draft_document(key)["before"]) == ["rw", "tf"]
+      assert has_element?(view, "#pipeline-flow-edit-notice", "stays where it is")
+      refute has_element?(view, "#pipeline-flow-details-arrange")
+    end
+
+    test "nothing is added beside the response's source", %{
+      conn: conn,
+      pipeline: pipeline,
+      key: key
+    } do
+      view = conn |> open(pipeline) |> edit()
+
+      render_hook(view, "flow_add_at", %{"list" => "implementation", "index" => "1"})
+
+      assert has_element?(view, "#pipeline-flow-edit-notice", "Nothing goes beside")
+      assert ids(draft_document(key)["implementation"]) == ["upstream"]
+    end
+  end
+
+  describe "moving a choice's branches" do
+    setup %{tenant: tenant, pipeline: pipeline} do
+      branch = fn method ->
+        %{
+          "description" => method,
+          "when" => [%{"type" => "method", "value" => method}],
+          "steps" => []
+        }
+      end
+
+      pipeline =
+        pipeline
+        |> Ash.Changeset.for_update(
+          :update,
+          %{
+            after: [
+              %{
+                "id" => "pick",
+                "type" => "choice",
+                "branches" => Enum.map(~w(GET POST PUT), branch)
+              },
+              %{"id" => "one", "type" => "choice", "branches" => [branch.("GET")]}
+            ]
+          },
+          authorize?: false,
+          tenant: tenant.id
+        )
+        |> Ash.update!()
+
+      {:ok, pipeline: pipeline}
+    end
+
+    defp methods(key),
+      do: Enum.map(hd(draft_document(key)["after"])["branches"], & &1["description"])
+
+    test "arrows show in edit mode only, and only where there is more than one branch",
+         %{conn: conn, pipeline: pipeline} do
+      view = open(conn, pipeline)
+      refute has_element?(view, "[data-flow-branch-handle]")
+
+      view |> element("#pipeline-flow-edit") |> render_click()
+
+      assert has_element?(view, "[id='pipeline-flow-branch-after/0-0-earlier'][disabled]")
+      assert has_element?(view, "[id='pipeline-flow-branch-after/0-2-later'][disabled]")
+
+      assert has_element?(
+               view,
+               ~s|[data-flow-branch-of="after/0"][data-branch="1"] [data-flow-branch-handle]|
+             )
+
+      refute has_element?(view, ~s|[data-flow-branch-of="after/1"]|)
+    end
+
+    test "an arrow moves a branch one place", %{
+      conn: conn,
+      pipeline: pipeline,
+      tenant: tenant,
+      key: key
+    } do
+      view = open(conn, pipeline)
+      view |> element("#pipeline-flow-edit") |> render_click()
+
+      view |> element("[id='pipeline-flow-branch-after/0-0-later']") |> render_click()
+      assert methods(key) == ~w(POST GET PUT)
+
+      view |> element("[id='pipeline-flow-branch-after/0-2-earlier']") |> render_click()
+      assert methods(key) == ~w(POST PUT GET)
+
+      # The pipeline itself is unchanged until Save.
+      assert ~w(GET POST PUT) ==
+               Enum.map(hd(stored(tenant, pipeline).after)["branches"], & &1["description"])
+    end
+
+    test "a branch dragged onto another takes its place", %{
+      conn: conn,
+      pipeline: pipeline,
+      key: key
+    } do
+      view = open(conn, pipeline)
+      view |> element("#pipeline-flow-edit") |> render_click()
+
+      render_hook(view, "flow_move_branch", %{"path" => "after/0", "from" => 2, "to" => 0})
+      assert methods(key) == ~w(PUT GET POST)
+
+      # Not a choice of this pipeline: nothing moves, and it says so.
+      render_hook(view, "flow_move_branch", %{"path" => "before/9", "from" => 0, "to" => 1})
+      assert methods(key) == ~w(PUT GET POST)
+      assert has_element?(view, "#pipeline-flow-edit-notice", "no longer in the flow")
+    end
+  end
+
+  describe "the linked exchange" do
+    setup %{tenant: tenant, pipeline: pipeline} do
+      exchange =
+        AlterneraProxy.ListFixtures.create_http_exchange(tenant, %{
+          url: "https://flow-edit.example.com/parts/1",
+          applied_pipeline_ids: [pipeline.id]
+        })
+
+      {:ok, exchange: exchange}
+    end
+
+    defp settings(view) do
+      render_hook(view, "select_node", %{"path" => "pipeline"})
+      view
+    end
+
+    test "is shown, and changed only in edit mode", %{conn: conn, pipeline: pipeline} do
+      view = conn |> open(pipeline) |> settings()
+
+      assert has_element?(view, "#pipeline-flow-linked-exchange-none")
+      refute has_element?(view, "#pipeline-flow-linked-exchange-form")
+      assert has_element?(view, "#pipeline-flow-pipeline-linked", "none")
+
+      view |> element("#pipeline-flow-edit") |> render_click()
+      assert has_element?(view, "#pipeline-flow-linked-exchange-form")
+    end
+
+    test "a pasted id links the exchange in the draft, and Clear unlinks it",
+         %{conn: conn, pipeline: pipeline, tenant: tenant, exchange: exchange, key: key} do
+      view = conn |> open(pipeline) |> edit()
+
+      view
+      |> element("#pipeline-flow-linked-exchange-form")
+      |> render_submit(%{"exchange_id" => " #{exchange.id} "})
+
+      assert draft_document(key)["source_exchange_id"] == exchange.id
+      assert has_element?(view, "#pipeline-flow-linked-exchange-id", exchange.id)
+      assert has_element?(view, "#pipeline-flow-pipeline-linked", String.slice(exchange.id, 0, 8))
+      assert stored(tenant, pipeline).source_exchange_id == nil
+
+      view |> element("#pipeline-flow-linked-exchange-clear") |> render_click()
+      assert draft_document(key)["source_exchange_id"] == nil
+      assert has_element?(view, "#pipeline-flow-linked-exchange-none")
+    end
+
+    test "an id that is no exchange of the tenant is refused, saying why",
+         %{conn: conn, pipeline: pipeline, key: key} do
+      view = conn |> open(pipeline) |> edit()
+
+      view
+      |> element("#pipeline-flow-linked-exchange-form")
+      |> render_submit(%{"exchange_id" => "nope"})
+
+      assert has_element?(view, "#pipeline-flow-edit-notice", "not an exchange id")
+
+      missing = Ecto.UUID.generate()
+
+      view
+      |> element("#pipeline-flow-linked-exchange-form")
+      |> render_submit(%{"exchange_id" => missing})
+
+      assert has_element?(view, "#pipeline-flow-edit-notice", "No exchange with id #{missing}")
+
+      assert draft_document(key)["source_exchange_id"] == nil
+    end
+
+    test "Link it links the exchange the flow was opened with",
+         %{conn: conn, pipeline: pipeline, exchange: exchange, key: key} do
+      {:ok, view, _html} = live(conn, ~p"/pipelines/#{pipeline}/flow?exchange=#{exchange.id}")
+      edit(view)
+
+      view |> element("#pipeline-flow-link-opened-exchange") |> render_click()
+
+      assert draft_document(key)["source_exchange_id"] == exchange.id
+      refute has_element?(view, "#pipeline-flow-link-opened-exchange")
+    end
+  end
+
+  describe "a quiet client" do
+    test "is told nothing; an observer is", %{user: user, pipeline: pipeline, key: key} do
+      {:ok, pid} = Sessions.open(key, seed: %{})
+      {:ok, quiet, _snapshot} = Session.join(pid, user, mode: :edit, quiet: true)
+      Session.observe(pid)
+
+      other = spawn_link(fn -> Process.sleep(:infinity) end)
+      {:ok, loud, _snapshot} = Session.join(pid, user, mode: :edit, pid: other)
+
+      {:ok, _rev} =
+        Session.apply(pid, loud, %{"type" => "set_meta", "field" => "name", "value" => "Loud"})
+
+      assert_receive {:editing_observed, ^key}
+      refute_receive {:editing, ^key, _message}, 100
+
+      # It still writes.
+      {:ok, _rev} =
+        Session.apply(pid, quiet, %{
+          "type" => "set_meta",
+          "field" => "name",
+          "value" => pipeline.name
+        })
+
+      assert draft_document(key)["name"] == pipeline.name
+    end
+  end
+end

@@ -74,7 +74,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.RowExpansionUrlTest do
     assert_patch(view)
 
     assert view
-           |> element(~s(a[href*="/pipelines/new"]))
+           |> element("#new-pipeline-link")
            |> render_click()
 
     assert_patch(view)
