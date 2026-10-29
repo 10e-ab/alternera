@@ -197,6 +197,8 @@ defmodule AlterneraProxy.Pipelines.Runner do
   @default_deadline_ms 10_000
   @max_timeout_ms 600_000
   @max_call_depth 8
+  # How much of a spooled body a preview's step trace keeps (`traced/1`).
+  @trace_body_bytes 262_144
 
   @type phase :: :request | :response | :request_body | :response_body
 
@@ -4184,8 +4186,6 @@ defmodule AlterneraProxy.Pipelines.Runner do
   defp visit(%{type: :choice} = node, frame), do: visit_choice(node, frame)
   defp visit(%{type: :try} = node, frame), do: visit_try(node, frame)
   defp visit(%{type: :cache} = node, frame), do: visit_cache(node, frame)
-  @trace_body_bytes 262_144
-
   defp visit(step, %{ex: %{trace_steps?: true}} = frame), do: trace_step(step, frame)
   defp visit(step, frame), do: visit_step(step, frame)
 
@@ -4199,6 +4199,8 @@ defmodule AlterneraProxy.Pipelines.Runner do
     before = traced(frame)
     recorded = length(frame.outcomes)
     result = visit_step(step, frame)
+    # Every shape a visit returns ends in its frame: `{:cont, frame}`,
+    # `{:respond | :return | :error, value, frame}` (`walk_nodes/2`).
     after_frame = elem(result, tuple_size(result) - 1)
 
     after_view =
