@@ -87,6 +87,17 @@ defmodule AlterneraProxy.Assistant.CompletionTest do
     refute Map.has_key?(body, "output_config")
   end
 
+  test "a backend that cannot be reached is an error, not a raise", %{
+    tenant: tenant,
+    admin: admin
+  } do
+    backends(%{
+      "openai_api" => %{"enabled" => true, "model" => "m", "base_url" => "http://127.0.0.1:1"}
+    })
+
+    assert {:error, _reason} = Completion.suggest(admin, tenant.id, "a", "b")
+  end
+
   test "a provider's error is an error", %{tenant: tenant, admin: admin} do
     fake = FakeModelApi.start([{:http, 500, %{"error" => %{"message" => "down"}}}])
     backends(%{"openai_api" => %{"enabled" => true, "model" => "m", "base_url" => fake.url}})

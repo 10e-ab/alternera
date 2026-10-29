@@ -32,6 +32,8 @@
 import { loadEditor } from "./lua_editor";
 
 const DEBOUNCE_MS = 400;
+const BEFORE_CHARS = 8000;
+const AFTER_CHARS = 3000;
 
 function isDark() {
   return document.documentElement.getAttribute("data-theme") === "dark";
@@ -120,9 +122,13 @@ export default {
   // Asks for a suggestion at the cursor.
   suggest() {
     if (!this.editor || this.el.dataset.ai !== "true" || this.readOnly()) return;
-    const { before, after, pos } = this.editor.suggestionContext();
+    const { pos, ...around } = this.editor.suggestionContext();
+    // What the server sends the model of it (Assistant.Completion's
+    // @before_chars, @after_chars): no more goes over the socket.
+    const before = around.before.slice(-BEFORE_CHARS);
+    const after = around.after.slice(0, AFTER_CHARS);
     this.requests += 1;
-    this.pending = { request: this.requests, pos, doc: before + after };
+    this.pending = { request: this.requests, pos, doc: around.before + around.after };
     this.status("Asking the assistant…");
     this.pushEventTo(this.el, "pipeline_text_suggest", { before, after, request: this.requests });
   },

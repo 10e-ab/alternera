@@ -101,6 +101,15 @@ defmodule AlterneraProxy.Assistant.Completion do
         )
 
         {:error, reason}
+
+      # An answer of a shape the adapters do not give: an error, not a
+      # crash of the task.
+      other ->
+        Logger.error(
+          "Pipeline text completion for tenant #{tenant_id} got #{inspect(other, limit: 20)}"
+        )
+
+        {:error, :unexpected}
     end
   end
 
