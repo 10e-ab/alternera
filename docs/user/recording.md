@@ -492,9 +492,10 @@ own steps and details hide, while the pipelines inside it stay, so the
 outer pipelines can be folded away around the one you are reading.
 The answering card is marked **answered**, and **Details** on a card
 holds the pipeline's description, the execution ID and the pipeline ID.
-**Edit Pipeline** at the bottom of the window opens the innermost
-pipeline, the one that most often made the response, previewing against
-this exchange; the cards' **Edit** links do the same. Beside the cards,
+**View pipeline** at the bottom of the window opens the innermost
+pipeline's [flow](pipelines.md#the-flow-view), the one that most often
+made the response, previewing against this exchange; each card's
+**Pipeline** link does the same for its pipeline. Beside the cards,
 below them on narrower screens, is
 [what the pipelines changed](#what-the-pipelines-changed).
 

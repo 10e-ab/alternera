@@ -1,0 +1,256 @@
+defmodule AlterneraProxyWeb.PipelinesLive.FlowParallel do
+  @moduledoc """
+  The flow's Parallel layout: the pipeline editor's cards
+  (`PipelinesLive.Editor`, its sections side by side) in the flow's frame,
+  in place of the canvas. Horizontal and Vertical draw the canvas; the
+  toolbar's layout switch picks among the three, and its tabs
+  (Configuration, Tests, History) stay: in Parallel, Tests and History
+  list above the editor, full width.
+
+  Both hosts of the flow (the page, `PipelinesLive.Flow`, and the
+  Workbench tab, `Workbench.PipelineFlowItem`) draw the editor as the
+  Pipelines page and the Workbench's editor tab do, with
+  `PipelineEditorHost`: its footer (`save_bar`), and its messages
+  (`message/3`) as what the host does next. The state is `FlowState`'s
+  `parallel`: the host's view of the editor (`host`), the editing session
+  it joined (`session`, left when the layout goes back to the canvas or
+  the Workbench stops drawing the tab) and the step to bring into view
+  (`reveal`). A page closed needs nothing: the session monitors the
+  process that joined and drops its client when it goes.
+
+  Parallel is for a saved pipeline as it is now: not a new one (it is
+  created on the canvas) nor an earlier revision (read only, drawn).
+  """
+
+  require Logger
+
+  alias AlterneraProxy.Editing.Sessions
+  alias AlterneraProxyWeb.Live.Shared.ModalEditorNav
+  alias AlterneraProxyWeb.Live.Shared.PipelineEditorHost
+  alias AlterneraProxyWeb.PipelinesLive.FlowEditing
+  alias AlterneraProxyWeb.PipelinesLive.FlowGraph
+  alias AlterneraProxyWeb.PipelinesLive.FlowState
+
+  @type t :: %{
+          host: PipelineEditorHost.state(),
+          session: %{editor_id: String.t(), pid: pid(), client_id: String.t()} | nil,
+          reveal: {String.t(), reference()} | nil
+        }
+
+  @doc "No editor shown."
+  @spec new() :: t()
+  def new, do: %{host: PipelineEditorHost.new_state(), session: nil, reveal: nil}
+
+  @doc "Whether the flow draws the editor's cards."
+  @spec parallel?(map()) :: boolean()
+  def parallel?(%{layout: :parallel}), do: true
+  def parallel?(_state), do: false
+
+  @doc "Whether Parallel can be picked: a saved pipeline, as it is now."
+  @spec available?(map()) :: boolean()
+  def available?(state), do: not FlowState.new?(state) and not FlowState.historical?(state)
+
+  @doc """
+  The layout picked (`"parallel"` or `"canvas"`, the Horizontal or
+  Vertical the canvas hook keeps). Into Parallel the flow's own edit mode
+  ends (the editor edits the draft) and the step selected is brought into
+  view; back on the canvas the editor's session is left and the draft
+  drawn again.
+  """
+  @spec set_layout(map(), String.t(), term()) :: map()
+  def set_layout(%{layout: :parallel} = state, "parallel", _user), do: state
+
+  def set_layout(state, "parallel", _user) do
+    if available?(state) do
+      state = FlowEditing.stop(state)
+      %{state | layout: :parallel, parallel: %{state.parallel | reveal: reveal(state)}}
+    else
+      Logger.warning(
+        "Pipeline flow: Parallel refused on #{inspect(state.pipeline.id)}: new or an earlier revision"
+      )
+
+      state
+    end
+  end
+
+  def set_layout(%{layout: :parallel} = state, "canvas", user) do
+    state
+    |> leave()
+    |> Map.put(:layout, :canvas)
+    |> FlowState.follow_draft(user)
+  end
+
+  def set_layout(state, _canvas, _user), do: state
+
+  # The selected step, for the editor to bring into view (by its id; a
+  # fresh ref each time so the same step is revealed again). The flow's
+  # own graph holds this pipeline's steps alone: a wrapper's or a callee's
+  # path is not found there.
+  defp reveal(%{selected: %{path: path}} = state) do
+    with %{} = node <- FlowGraph.find(state.flow, path),
+         id when is_binary(id) <- Map.get(node, :id) do
+      {id, make_ref()}
+    else
+      _none -> nil
+    end
+  end
+
+  defp reveal(_state), do: nil
+
+  @doc """
+  Lets go of the editor's editing session: the layout went back to the
+  canvas, or the host stopped drawing it. The draft stays.
+  """
+  @spec leave(map()) :: map()
+  def leave(%{parallel: %{session: nil}} = state), do: state
+
+  def leave(%{parallel: parallel} = state) do
+    ModalEditorNav.leave(parallel.session)
+    %{state | parallel: %{parallel | session: nil, host: PipelineEditorHost.stay(parallel.host)}}
+  end
+
+  @doc "The editor component's id: one per pipeline."
+  @spec editor_id(map()) :: String.t()
+  def editor_id(state), do: "flow-parallel-#{state.pipeline.id}"
+
+  @doc """
+  The editor component's assigns, for `host_tag` (the Workbench tab's
+  key; nil on the page) and `dom_prefix`. Built only from what the editor
+  should follow, so a host assigns it whole and an unchanged map does not
+  run the editor's preview again.
+  """
+  @spec editor_assigns(map(), term(), String.t() | nil, String.t()) :: map()
+  def editor_assigns(state, user, host_tag, dom_prefix) do
+    %{
+      id: editor_id(state),
+      pipeline: state.pipeline,
+      tenant_id: state.tenant_id,
+      current_user: user,
+      read_only: not state.can_write?,
+      new_document_id: nil,
+      preview_choice: state.preview_choice && Atom.to_string(state.preview_choice),
+      opened_from_exchange_id: state.opened_exchange_id,
+      reveal_step: state.parallel.reveal,
+      host_tag: host_tag,
+      called_drafts: %{},
+      dom_prefix: dom_prefix,
+      embedded: true,
+      force_collapsed: force_collapsed(state.details_tab),
+      diff_marks: diff_marks(state)
+    }
+  end
+
+  # History comparing two versions (`FlowHistory.diff/3`), as the editor
+  # marks it: each step added, changed or moved since the older, by its id
+  # (the diff is by the drawn flow's paths), and the sections holding one.
+  # A wrapper's or a callee's step is not this pipeline's. Nothing while
+  # the comparison is shown as text.
+  defp diff_marks(
+         %{details_tab: :history, history: %{diff: %{nodes: nodes}, text?: false}} = state
+       ) do
+    marked =
+      for {path, mark} <- nodes,
+          section = hd(String.split(path, "/")),
+          not String.contains?(section, ":"),
+          %{} = node <- [FlowGraph.find(state.flow, path)],
+          id = Map.get(node, :id),
+          is_binary(id),
+          do: {id, Atom.to_string(mark), section}
+
+    %{
+      steps: Map.new(marked, fn {id, mark, _section} -> {id, mark} end),
+      sections: marked |> Enum.map(&elem(&1, 2)) |> Enum.uniq()
+    }
+  end
+
+  defp diff_marks(_state), do: %{steps: %{}, sections: []}
+
+  # The editor's column a tab folds: History lists versions, not a run, so
+  # no Preview; Tests sit where the Details were.
+  defp force_collapsed(:history), do: "preview"
+  defp force_collapsed(:tests), do: "details"
+  defp force_collapsed(_configuration), do: ""
+
+  @doc "Whether the footer's Save shows: a member who may write, not only watching."
+  @spec can_save?(map()) :: boolean()
+  def can_save?(state), do: state.can_write? and not state.parallel.host.watching
+
+  @doc "The last save's warnings for the footer, or nil."
+  @spec save_warnings(map()) :: [String.t()] | nil
+  def save_warnings(state),
+    do: PipelineEditorHost.save_warnings(state.parallel.host, state.pipeline)
+
+  @doc "The editing session the editor is in, for the Workbench's routing."
+  @spec editing_key(map()) :: term()
+  def editing_key(state),
+    do: Sessions.key(state.tenant_id, :pipeline, to_string(state.pipeline.id))
+
+  @doc """
+  One of the editor's messages (`PipelineEditorHost.message/2`), as the
+  flow's next state and what the host does: `{:forward, message}` (a
+  `send_update` of the editor with `editing_message:`), `{:notify, level,
+  text}` (a toast) and `:refresh` (the pipeline was saved: read it again).
+  `:unhandled` for anything else, or while the editor is not drawn.
+  """
+  @spec message(map(), term(), term()) :: {map(), [term()]} | :unhandled
+  def message(%{layout: :parallel, parallel: parallel} = state, message, _user) do
+    case PipelineEditorHost.message(message, parallel.host) do
+      :unhandled -> :unhandled
+      {effect, host} -> effect(%{state | parallel: %{parallel | host: host}}, effect)
+    end
+  end
+
+  def message(_state, _message, _user), do: :unhandled
+
+  defp effect(state, :none), do: {state, []}
+
+  # The session the drawn editor joined; an editor of another pipeline
+  # (an older render) leaves at once.
+  defp effect(state, {:session, editor_id, pid, client_id}) do
+    session = %{editor_id: editor_id, pid: pid, client_id: client_id}
+
+    if editor_id == editor_id(state) do
+      case state.parallel.session do
+        %{pid: previous} = old when previous != pid -> ModalEditorNav.leave(old)
+        _same_or_none -> :ok
+      end
+
+      {put_in(state.parallel.session, session), []}
+    else
+      ModalEditorNav.leave(session)
+      {state, []}
+    end
+  end
+
+  defp effect(state, {:forward, _key, message}), do: {state, [{:forward, message}]}
+
+  defp effect(state, {:kept_open, _pipeline}),
+    do: {state, [:refresh, {:notify, :info, PipelineEditorHost.saved_message(:updated)}]}
+
+  # Save and close has nothing to close here: the flow stays, saved.
+  defp effect(state, {:saved, action, _warnings}),
+    do: {state, [:refresh, {:notify, :info, PipelineEditorHost.saved_message(action)}]}
+
+  defp effect(state, {:discarded, message}), do: {state, [:refresh, {:notify, :info, message}]}
+  defp effect(state, {:notify, level, message}), do: {state, [{:notify, level, message}]}
+
+  # The editor's preview selector: the flow previews on the same choice.
+  defp effect(state, {:preview, choice}), do: {state, [{:preview, choice}]}
+
+  defp effect(state, {:version_restored, true}),
+    do: {state, [:refresh, {:notify, :info, "Version restored successfully"}]}
+
+  defp effect(state, {:version_restored, false}),
+    do: {state, [{:notify, :error, "Failed to restore version"}]}
+
+  # Anything else `PipelineEditorHost` answers (a new pipeline's
+  # `created_open`, which Parallel never draws, or one added since) is
+  # not handled here: a warning, so a new one is noticed.
+  defp effect(state, other) do
+    Logger.warning(
+      "Pipeline flow: the Parallel editor's #{inspect(other, limit: 10)} is not handled"
+    )
+
+    {state, []}
+  end
+end

@@ -3896,7 +3896,8 @@ updated times in UTC. A header or parameter whose
 name looks like a credential — it contains `auth`, `token`, `secret`,
 `passw`, `api-key`/`api_key` or `cookie` — is shown as `•••` here. The
 expanded row also has the **Actions** menu: **Enable**/**Disable**,
-**Match tester**, **Edit**, **Delete**.
+**Match tester**, **Pipeline** (its [flow](#the-flow-view), where it is
+edited), **Delete**.
 
 ### Enabling, disabling and deleting pipelines
 
@@ -3958,8 +3959,10 @@ tool `match_test_pipelines` and the API route `POST
 
 ## The pipeline editor
 
-[**New Pipeline**](app:/pipelines/new) and **Edit** open the editor at
-`/pipelines/new` and `/pipelines/<id>/edit`. On the left: **Linked
+[**New Pipeline**](app:/pipelines/new) opens the editor at
+`/pipelines/new`, and `/pipelines/<id>/edit` a pipeline's; the editor is
+also the flow's **Parallel** layout (see [the flow
+view](#the-flow-view)), where a pipeline's **Pipeline** links lead. On the left: **Linked
 Exchange** (see [below](#linking-an-exchange)), **Name**
 (unique within the tenant, up to 255 characters), **Description
 (Optional)** (up to 1000), then one row of three numbers, each with
@@ -4052,8 +4055,8 @@ linked**. It works as the box in the
   have it.
 - **Clear** removes the link, after a confirmation.
 - **Opened from exchange `<id>` · Link it**, under the box, when you
-  opened the editor through **Edit Pipeline** on an execution or an
-  exchange, or through **Edit** on a Call step or in the nesting panel of
+  opened the pipeline through **Pipeline** or **View pipeline** on an
+  execution or an exchange, or through a Call step or the nesting panel of
   another pipeline's editor (which pass on the exchange that editor
   previews, so the called pipeline previews the same request), and that
   exchange is not the linked one: **Link it** links it,
@@ -4137,8 +4140,8 @@ replaces the recorded one of the same name.
 Above it, **Preview against:** names the exchange it runs on and offers
 the ones there are:
 
-- **This exchange · <time>**: the exchange you opened the editor from
-  through **Edit Pipeline** on an execution or an exchange, with the time
+- **This exchange · <time>**: the exchange you opened the pipeline from
+  through **Pipeline** or **View pipeline** on an execution or an exchange, with the time
   it was recorded in your timezone. It is for the preview only: choosing
   it never changes the link (**Link it** in the
   [Linked Exchange box](#linking-an-exchange) does). It is not offered
@@ -4427,7 +4430,7 @@ body or proxy user changed. Once an output exists the button reads
 exchange went through the pipeline on live traffic and the step made its
 call then: it keeps that call's response as the step's output, without
 sending anything. A called pipeline the exchange reached through another
-pipeline's Call step counts too: opened with **Edit** on that Call step,
+pipeline's Call step counts too: opened with **Pipeline** on that Call step,
 its preview takes the calls its steps made inside the call, as the
 caller's preview does.
 
@@ -4872,13 +4875,15 @@ saving.
 
 ## The flow view
 
-The flow view draws a pipeline's steps as a diagram you can read at a
-glance, without opening the editor. **Flow** opens it as a tab of the
+The flow view is a pipeline's own place: it draws the steps as a
+diagram you can read at a glance, previews them on an exchange, runs
+their tests and edits them. **Pipeline** opens it as a tab of the
 Workbench: in a pipeline's row on the [**Pipelines**](app:/pipelines)
-list (the actions menu in the table, the row's icons in the tree, and
-**View flow** in an expanded row), in the editor's heading, and beside
-**Edit** on each pipeline of an exchange's executions and on a Call
-step's called pipeline there. It shows the saved pipeline, or your draft
+list (the actions menu in the table, the row's icon in the tree, and
+**View pipeline** in an expanded row), on each pipeline of an exchange's
+executions and on a Call step's called pipeline there, previewing that
+exchange, and **View pipeline** at the foot of the Pipeline Executions
+window does the same; **Flow** in the editor's heading opens it too. It shows the saved pipeline, or your draft
 while you have one open, and every member of the tenant can open it; a
 member who may write pipelines can also change it there (see *Editing in
 the flow* below). The flow is also a page of its own at
@@ -4916,7 +4921,7 @@ with the forward proxy's Upstream, in edit mode, its own draft. Give it
 a name in the Pipeline card's settings and a host in **Match**, add its
 steps, and **Create** saves it; until then a row under the toolbar names
 what is missing. Once created the flow is the new pipeline's. A new
-pipeline has no **Preview**, **Tests**, wrappers or last match until it
+pipeline has no preview, **Tests**, wrappers or last match until it
 is created.
 
 Above the flow a card shows the pipeline's own settings: its name,
@@ -4945,8 +4950,8 @@ starts with: the pipeline's source exchange and last match, and its
 **Linked exchange**, with **Show** to open it. In edit mode paste an
 exchange id and **Update** to link it, **Link to last match**, **Clear**
 the link, or **Link it** to link the exchange the flow was opened with.
-The link goes into the draft, and **Preview**'s **Linked exchange**
-follows it.
+The link goes into the draft, and **Preview against**'s **Linked
+exchange** follows it.
 
 In edit mode the details are open for changes. The pipeline's settings
 are fields, and labels can be added, changed and removed. The match's
@@ -4994,16 +4999,16 @@ ran on it, the ones its Call steps ran included, and every execution the
 revision of its pipeline, so an old exchange's pipeline is shown as it
 ran, not as it has been saved since.
 
-**Show** beside a pipeline of an [expanded exchange](recording.md), and
-**Flow** on an execution and on a Call step's called pipeline in the
-Pipeline Executions window, open the flow at that revision. A note above
+**Show** beside a pipeline of an [expanded exchange](recording.md)
+opens the flow at that revision (its **Pipeline** opens the pipeline as
+it is now). A note above
 the diagram says which revision it is and when it was saved, and links
 to the pipeline as it is now. The flow at an earlier revision is read
 only: the step details offer no changes, no draft is drawn, and a save
 does not redraw it. The pipelines wrapped around it and those its Call
 steps run are drawn at the revisions the exchange recorded for them
-when it ran them, the others as they are now. **Preview** runs that
-revision on the exchange. At the pipeline's current revision the flow
+when it ran them, the others as they are now. Configuration previews
+that revision on the exchange. At the pipeline's current revision the flow
 is the ordinary one. A pipeline deleted since is drawn from its
 versions, marked as deleted.
 
@@ -5012,13 +5017,13 @@ and open the pipeline as it is now. A pipeline's versions are kept for
 as long as the tenant exists, deleted pipelines' too; a revision no
 version holds draws the pipeline as it is now, with a note saying so.
 
-### Configuration and Preview
+### Configuration
 
-**Configuration** and **Preview** in the flow's toolbar say what the
-diagram and a step's details show: the steps as they are set, or what
-they did on an exchange.
+**Configuration**, **Tests** and **History** are the flow's tabs.
+Configuration shows the steps as they are set and, at the same time,
+what they did on an exchange: it previews the pipeline live.
 
-**Preview** runs the pipeline on an exchange without sending anything,
+The preview runs the pipeline on an exchange without sending anything,
 as the editor's preview does and with the same inputs: a dry run of the
 pipeline as you have it, your draft when you have it open in the editor
 (it runs again as you change the draft), else the saved one. The steps
@@ -5042,12 +5047,14 @@ that changed nothing says so. The step the response comes from
 (Upstream or Continue) shows the upstream call instead: what was sent to
 the upstream (method, URL, headers and body) and the body that came
 back, before the After steps (its status and headers are the step's
-outputs, beside its outcome). In **Preview**, the **Response** end
+outputs, beside its outcome). A step of another pipeline (a wrapper's,
+a called pipeline's) shows what the exchange recorded of it instead, as
+the dry run is this pipeline's alone. The **Response** end
 shows what the whole pipeline changed, as the editor's preview shows it:
 the match, the request and the response before and after, every body,
 and each step's outcome, with **Refresh** to run it again.
 
-In Configuration and Preview, every step that ran shows its time in
+In Configuration, every step that ran shows its time in
 microseconds beside its outcome, all its phases summed. The steps that
 call out also show, in purple, how long the outside took as the exchange
 recorded it (a dry run calls nothing): the Upstream step the exchange's
@@ -5072,7 +5079,7 @@ proxy checks them. Its details list, under **On this exchange**, which
 of them held. The editor's preview shows the same time beside its
 **Match** badge.
 
-In Preview, the diagram marks every step with what it did (**applied**,
+The diagram marks every step with what it did (**applied**,
 **responded**, **failed**, …; a choice says which branch it took,
 **branch 1**, **otherwise**, or **no branch held** when none matched),
 and the steps that did not run fade. A step that did not run says so.
@@ -5080,12 +5087,10 @@ The Upstream or Continue step is not run by a dry run and never fades:
 **Response** shows what came back. A called pipeline drawn inside its
 Call step (**Called pipelines**) shows what the Call ran of it; opened
 on its own, from the Call step's link, which carries the exchange along
-(so does a wrapper's name) and, from **Preview**, opens on its
-**Preview**, it is dry-run as that call runs it, with the
+(so does a wrapper's name), it is dry-run as that call runs it, with the
 inputs the recorded Call step passed it (as the editor's **Run as a
-call**), not as a pipeline of its own. With no exchange at
-all, **Preview** is greyed out and its tooltip says how to get one;
-otherwise its tooltip names the exchange.
+call**), not as a pipeline of its own. With no exchange at all there is
+nothing to preview, and the **Request** end says how to get one.
 
 In **Configuration**, a step's details hold the same form the editor
 shows for that plugin: locked, and open for changes in edit mode (see
@@ -5129,7 +5134,7 @@ not be in edit mode, as they change no setting.
 **Configuration** previews too, whenever there is an exchange to preview
 against (**Preview against** is shown above the diagram in both): the
 diagram marks every step with what it did on that exchange. While
-**Inline diff** in the toolbar is on (it is unless you switch it off),
+**Inline diff**, on the **Preview against** row, is on (it is unless you switch it off),
 the step you select, in edit mode or not, has a card under it on the
 diagram (beside it in the vertical orientation) showing what it changed: the lines of a body (removed in red,
 added in blue, up to 40 and how many more), the headers it set or
@@ -5138,7 +5143,7 @@ it shows, up to a largest size; drag its corner to set that size, which
 stays as it updates, for the next step's card, and next time in the
 same browser. It scrolls inside, and dragging in it does not move
 the diagram. Under a
-step's form **On this exchange** shows what **Preview** shows for that
+step's form **On this exchange** shows what the preview did with that
 step: the exchange it ran on, its outcome in each phase with its time
 and its work (the BEAM's reductions), its error when it failed, and
 what it changed. It runs again a moment after every change
@@ -5157,9 +5162,9 @@ while a newer run is on its way the last result stays, dimmed, with
   works as in the editor, from the flow's dry run.
 
 Click **Request** or **Response**, the two ends of the flow, to see what
-the exchange the Preview uses received and sent: its details as the
+the exchange the preview uses received and sent: its details as the
 monitor shows them, masked values masked, opened on the request or on
-the response and the rest folded. In **Preview**, **Request** first
+the response and the rest folded. **Request** first
 lists what goes **into the pipeline** besides the request, as the dry run
 takes it, in the editor's **Inputs from other pipelines** block: the
 **parameters** a call passes (with where each value came from, and
@@ -5200,7 +5205,8 @@ and the one drawn is highlighted.
   told apart by their ids.
 - **Text** shows the two revisions as the export writes them (without
   the tests, which are not part of a version) in a line diff instead of
-  the diagram; **Diagram** goes back, **Clear** drops the comparison.
+  the diagram (or, in Parallel, the editor); **UI** goes back, **Clear**
+  drops the comparison.
 
 Click a step (or **Request**, **Match**, the Pipeline card) for its
 details: the column on the right then has two tabs, the revision's
@@ -5217,8 +5223,8 @@ out version history, as the editor's does.
 
 ### Tests in the flow
 
-**Tests**, beside **Configuration** and **Preview**, lists the
-pipeline's tests beside the diagram and runs them as the editor's
+**Tests**, beside **Configuration**, lists the
+pipeline's tests left of the diagram and runs them as the editor's
 **Run all** does: against your draft when the flow draws one, else
 against the saved pipeline, sending nothing and storing nothing. Each
 test shows the result of that run, in words (**Passed**, **Failed**,
@@ -5228,7 +5234,7 @@ when you open **Tests**, and again whenever the draft changes while it
 is open, here or in the editor; **Run again** runs them anyway.
 
 Pick a test to see its run through the flow: the diagram marks every
-step with what it did and fades those that did not run, as **Preview**
+step with what it did and fades those that did not run, as Configuration
 does for an exchange, and **Response** shows how the test ended. A
 failure lists the expectations that did not hold, masked for a member
 who sees recorded values masked. Pick it again to let go.
@@ -5264,7 +5270,7 @@ diagram says so: the flow and its tests show the saved pipeline until
 
 A pipeline earlier in the order whose Implementation is Continue runs
 around the pipelines after it ([How pipelines nest](#how-pipelines-nest)).
-**Wrappers** draws them: each wrapper is a frame with its own Before,
+**Wrappers**, on the **Preview against** row, draws them: each wrapper is a frame with its own Before,
 Implementation and After, and the next pipeline sits inside it right
 after its Continue step, the pipeline you opened innermost with a blue
 outline. That is the order a request takes through them. A wrapper marked
@@ -5302,6 +5308,19 @@ executions show them on the Call step the same way.
 - **Horizontal** and **Vertical** turn the flow left to right or top to
   bottom; in vertical, a container's lanes sit side by side. Your browser
   remembers the choice.
+- **Parallel** shows the pipeline in [the editor](#the-pipeline-editor)
+  instead of the diagram, with its Save at the foot; the step you had
+  selected is brought into view. The flow's tabs stand for the editor's
+  own Flow, History and Tests buttons, and the diagram's switches
+  (wrappers, called pipelines, **Inline diff**) are not offered. In
+  **Tests** and **History** the list is the first column, left of the
+  editor: Tests takes the place of the editor's details, and History
+  folds away its preview. Comparing two versions marks the editor's step
+  cards as on the diagram (**added**, **changed**, **moved**, in words
+  and colour) and rings the sections that hold one; the steps removed are
+  listed above. **Text** shows the comparison in the editor's place. **Horizontal** or **Vertical**
+  brings the diagram back, with the editor's changes in it. A new
+  pipeline, and the flow of an earlier revision, have no Parallel.
 - Drag the canvas to move it. Hold **Ctrl** (**Cmd** on a Mac) and use
   the wheel, or pinch on a trackpad, to zoom where the pointer is.
 - **+** and **−** zoom, the percentage between them goes back to 100%,
@@ -5708,8 +5727,8 @@ every pipeline that ran on the exchange
 on narrower screens it sits below. It is read when the row opens; an
 exchange that retention has removed says so, and an execution recorded
 without an exchange shows no changes. **View Exchange** opens the
-exchange in [search](search.md#simple-search) and **Edit Pipeline** opens
-the editor on that exchange ([**This exchange**](#previewing-against-the-recorded-exchange)
+exchange in [search](search.md#simple-search) and **View pipeline** opens
+the pipeline's flow on that exchange ([**This exchange**](#previewing-against-the-recorded-exchange)
 in the preview).
 A pipeline that has since been deleted shows as `Pipeline 1234abcd...`.
 The same details open from the monitor's
@@ -5767,7 +5786,7 @@ step's `headers` output, a variable written from response headers)
 opens as a header list, masked as the tenant masks headers. A Request
 step lists each call it made on a line of its own: method, URL, status,
 time and a link to the call's exchange. A Call pipeline step names the
-pipeline it called, with **Edit** to open it while it still exists.
+pipeline it called, with **Pipeline** to open it while it still exists.
 
 For a pipeline with body transformations, the list also says per side
 whether they were **applied**, **streamed**, left the body **unchanged**

@@ -188,9 +188,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowExchangeTest do
     end
   end
 
-  defp preview(view, id \\ "pipeline-flow") do
-    view |> element("##{id}-mode [phx-value-tab='preview']") |> render_click()
-  end
+  # Configuration previews on the exchange: nothing to switch to.
+  defp preview(_view, _id \\ "pipeline-flow"), do: :ok
 
   describe "a called pipeline opened from its caller" do
     test "is dry-run as the call runs it, with the inputs the call passed", %{
@@ -428,7 +427,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowExchangeTest do
   describe "FlowState.outcomes/1 of a dry run" do
     test "a step listed once per phase shows the phase that did something" do
       state = %{
-        details_tab: :preview,
+        details_tab: :configuration,
         pipeline: %{id: Ecto.UUID.generate()},
         wrappers: [],
         calls: %{},

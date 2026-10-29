@@ -91,7 +91,6 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowLinkedCopyTest do
 
   test "Preview runs on the copy too", %{conn: conn, pipeline: pipeline} do
     {:ok, view, _html} = live(conn, ~p"/pipelines/#{pipeline}/flow")
-    view |> element("#pipeline-flow-mode [phx-value-tab='preview']") |> render_click()
 
     render_hook(view, "select_node", %{"path" => "before/0"})
     assert has_element?(view, "#pipeline-flow-preview-changes", "X-Copy")

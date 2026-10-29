@@ -127,7 +127,12 @@ defmodule AlterneraProxyWeb.PipelinesLive.ExecutionsRowChangesTest do
              "#pipeline-execution-actions-#{exec.id} a[href='/search?exchange_id=#{ex.id}']"
            )
 
-    assert has_element?(view, "#pipeline-execution-actions-#{exec.id} a", "Edit Pipeline")
+    assert has_element?(
+             view,
+             "#pipeline-execution-actions-#{exec.id} " <>
+               "a[href^='/pipelines/#{ctx.pipeline.id}/flow?exchange=#{ex.id}']",
+             "View pipeline"
+           )
 
     # Collapsing drops the details again.
     view

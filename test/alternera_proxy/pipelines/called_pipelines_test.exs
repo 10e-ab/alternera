@@ -79,7 +79,7 @@ defmodule AlterneraProxy.Pipelines.CalledPipelinesTest do
       |> LazyHTML.from_fragment()
     end
 
-    test "names the called pipeline and links to its editor", %{tenant: tenant} do
+    test "names the called pipeline and links to its flow", %{tenant: tenant} do
       called = insert_pipeline(%{tenant_id: tenant.id, name: "erp · get item"})
 
       [execution] =
@@ -91,13 +91,24 @@ defmodule AlterneraProxy.Pipelines.CalledPipelinesTest do
       doc = render_call(execution)
 
       assert doc |> LazyHTML.query("#s-1-called") |> LazyHTML.text() =~ "erp · get item"
-      link = LazyHTML.query(doc, "#s-1-called-edit")
+      link = LazyHTML.query(doc, "#s-1-called-pipeline")
       assert [href] = LazyHTML.attribute(link, "href")
-      assert href =~ "/pipelines/#{called.id}/edit"
-      assert href =~ "return_to="
-      assert href =~ "exchange=#{execution.exchange_id}"
+      uri = URI.parse(href)
+      assert uri.path == "/pipelines/#{called.id}/flow"
+
+      assert URI.decode_query(uri.query) == %{
+               "exchange" => execution.exchange_id,
+               "tenant_id" => tenant.id
+             }
+
+      assert LazyHTML.attribute(link, "data-workbench-open") ==
+               ["pipeline-flow:#{called.id}?exchange=#{execution.exchange_id}"]
+
+      assert link |> LazyHTML.text() =~ "Pipeline"
       # A literal icon span, not <.icon> (stream carve-out).
-      assert doc |> LazyHTML.query("#s-1-called-edit span.hero-pencil") |> Enum.count() == 1
+      assert doc
+             |> LazyHTML.query("#s-1-called-pipeline span.hero-rectangle-group")
+             |> Enum.count() == 1
 
       # The header names it, so the summary no longer lists its id and name.
       assert doc |> LazyHTML.query("#s-1-summary") |> Enum.count() == 0
@@ -113,7 +124,7 @@ defmodule AlterneraProxy.Pipelines.CalledPipelinesTest do
       doc = render_call(execution)
 
       assert doc |> LazyHTML.query("#s-1-called") |> LazyHTML.text() =~ "deleted one"
-      assert doc |> LazyHTML.query("#s-1-called-edit") |> Enum.count() == 0
+      assert doc |> LazyHTML.query("#s-1-called-pipeline") |> Enum.count() == 0
     end
 
     test "no links without call_links (the editor's preview)", %{tenant: tenant} do
@@ -127,7 +138,7 @@ defmodule AlterneraProxy.Pipelines.CalledPipelinesTest do
         |> LazyHTML.from_fragment()
 
       assert doc |> LazyHTML.query("#s-1-called") |> LazyHTML.text() =~ "p"
-      assert doc |> LazyHTML.query("#s-1-called-edit") |> Enum.count() == 0
+      assert doc |> LazyHTML.query("#s-1-called-pipeline") |> Enum.count() == 0
     end
   end
 end

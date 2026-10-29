@@ -3,7 +3,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTests do
   The flow's **Tests** mode (`FlowState`'s `details_tab: :tests`): the
   pipeline's tests (`Testing.PipelineTest`) beside the diagram, each with
   the result of its run here and its latest stored one, and the run of
-  the test picked drawn on the canvas as the Preview draws its exchange:
+  the test picked drawn on the canvas as Configuration draws its preview:
   an outcome on every step that ran, the rest faded (`outcomes/1`), the
   test's own outcome on the Response end.
 

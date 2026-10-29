@@ -2,8 +2,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.ExecutionsModalTest do
   @moduledoc """
   The Pipeline Executions modal on the Pipelines page,
   `/pipelines?pipeline_executions=<exchange id>` (spec 066): its home, where
-  it and the pipeline editor are one LiveView (`PipelinesLive.Index`), so its
-  Edit and the editor's Close back to it are live patches.
+  it and the pipeline editor are one LiveView (`PipelinesLive.Index`); its
+  View pipeline opens the pipeline's flow, previewing the exchange.
   """
 
   # async: false — the editor's editing sessions run under the application's
@@ -187,28 +187,25 @@ defmodule AlterneraProxyWeb.PipelinesLive.ExecutionsModalTest do
     assert_patch(view, "/pipelines")
   end
 
-  test "Edit opens the editor as a patch, and its Close patches back to the modal", ctx do
+  test "View pipeline opens the pipeline's flow, previewing the exchange", ctx do
     ex = transformed_exchange(ctx)
 
     {:ok, view, _html} = live(ctx.conn, home(ex))
 
     href = edit_href(view)
-    assert URI.parse(href).path == "/pipelines/#{ctx.pipeline.id}/edit"
-    assert href =~ "return_to=%2Fpipelines%3Fpipeline_executions%3D#{ex.id}"
-    assert query(href)["return_to"] == home(ex)
-    assert has_element?(view, "#{@modal}-edit[data-return-to-current]")
+    assert URI.parse(href).path == "/pipelines/#{ctx.pipeline.id}/flow"
+    assert query(href) == %{"exchange" => ex.id, "tenant_id" => ctx.tenant.id}
 
-    # The same LiveView serves the editor: the link's URL is a patch away.
-    render_patch(view, href)
+    assert has_element?(
+             view,
+             "#{@modal}-edit[data-workbench-open='pipeline-flow:#{ctx.pipeline.id}?exchange=#{ex.id}']",
+             "View pipeline"
+           )
 
-    assert has_element?(view, "#pipeline-editor-form")
-    refute has_element?(view, "#pipeline-executions-modal-content")
+    refute has_element?(view, "#{@modal}-edit[data-return-to-current]")
 
-    view |> element("#pipeline-editor-cancel") |> render_click()
-    assert_patch(view, home(ex))
-
-    refute has_element?(view, "#pipeline-editor-form")
-    assert has_element?(view, "#pipeline-executions-modal-content")
-    assert has_element?(view, "#{@modal}-stack[data-stack-key='executions:#{ex.id}']")
+    # The flow is another LiveView: the link navigates there.
+    assert {:error, {:live_redirect, %{to: ^href}}} =
+             view |> element("#{@modal}-edit") |> render_click()
   end
 end

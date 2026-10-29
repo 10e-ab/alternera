@@ -277,12 +277,18 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Sections do
 
   attr :dom_prefix, :string, default: "", doc: "put before every DOM id here"
 
+  attr :diff_marks, :map,
+    default: %{steps: %{}, sections: []},
+    doc:
+      "the flow's History comparison in Parallel (`FlowParallel`): step id => `added`, `changed` or `moved`, and the sections holding one"
+
   def pipeline_sections(assigns) do
     sections = assigns.sections
     info = Draft.node_info(sections, assigns.previous)
 
     ctx = %{
       info: info,
+      diff_marks: assigns.diff_marks,
       steps_before: readable_steps(sections, info),
       step_errors: assigns.step_errors,
       field_errors: field_errors(sections, assigns.step_errors),
@@ -445,6 +451,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Sections do
             id={"#{@dom_prefix}pipeline-section-#{name}"}
             data-section={name}
             data-state={name == "implementation" && @ctx.pivot_state}
+            data-diff={name in @ctx.diff_marks.sections && "changed"}
             class={["space-y-2 border-l-4 pl-3", section_style(name, :rail)]}
           >
             <%!-- The whole header line folds the section on a click and

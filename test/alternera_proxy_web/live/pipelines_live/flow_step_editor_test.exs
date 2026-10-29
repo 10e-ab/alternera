@@ -330,7 +330,6 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowStepEditorTest do
       {:ok, client_id, _snapshot} = Session.join(session, user)
 
       {:ok, view, _html} = live(conn, ~p"/pipelines/#{pipeline}/flow?exchange=#{exchange.id}")
-      view |> element("#pipeline-flow-mode [phx-value-tab='preview']") |> render_click()
       assert has_element?(view, "[id='pipeline-flow-node-before/0'] .ap-pill", "failed")
 
       {:ok, _rev} =

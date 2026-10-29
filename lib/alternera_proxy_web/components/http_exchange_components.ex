@@ -1763,32 +1763,22 @@ defmodule AlterneraProxyWeb.Components.HttpExchangeComponents do
                 >
                   <.icon name="hero-eye" class="w-3 h-3 mr-0.5" /> Show
                 </.link>
-                <%!-- Rendered inside a stream row, whose markup is
-                      frozen at insert time: data-return-to-current
-                      refreshes return_to at click time.
-                      `data-workbench-open`: with the Workbench on, the
-                      editor opens there as a tab, previewing this exchange. --%>
+                <%!-- The pipeline as it is now: its flow, where it is
+                      edited, previewing this exchange (a Workbench tab
+                      with the Workbench on). --%>
                 <.link
                   :if={pipeline_info.id}
-                  id={"#{@dom_id_prefix}edit-pipeline-#{pipeline_info.id}-#{@exchange.id}"}
-                  data-workbench-open={
-                    PipelineExecutionComponents.pipeline_workbench_key(
-                      pipeline_info.id,
-                      @exchange.id
-                    )
-                  }
+                  id={"#{@dom_id_prefix}open-pipeline-#{pipeline_info.id}-#{@exchange.id}"}
+                  data-workbench-open={FlowComponents.workbench_key(pipeline_info.id, @exchange.id)}
                   navigate={
-                    PipelineExecutionComponents.pipeline_edit_path(
-                      pipeline_info.id,
-                      Map.get(pipeline_info, :tenant_id),
-                      @return_to,
-                      @exchange.id
+                    FlowComponents.flow_path(pipeline_info.id, @exchange.id,
+                      tenant_id: Map.get(pipeline_info, :tenant_id)
                     )
                   }
-                  data-return-to-current
+                  title="The pipeline, previewing this exchange"
                   class="inline-flex items-center text-xs text-purple-600 hover:text-purple-800 dark:text-purple-400 dark:hover:text-purple-300"
                 >
-                  <.icon name="hero-pencil" class="w-3 h-3 mr-0.5" /> Edit
+                  <.icon name="hero-rectangle-group" class="w-3 h-3 mr-0.5" /> Pipeline
                 </.link>
               </div>
             </div>

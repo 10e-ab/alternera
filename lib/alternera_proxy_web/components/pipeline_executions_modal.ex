@@ -64,6 +64,7 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionsModal do
   alias AlterneraProxyWeb.Components.ExchangeChanges
   alias AlterneraProxyWeb.Components.PipelineExecutionComponents
   alias AlterneraProxyWeb.Live.Shared.ViewerModalParam
+  alias AlterneraProxyWeb.PipelinesLive.FlowComponents
   alias AlterneraProxyWeb.Workbench
 
   @param "pipeline_executions"
@@ -231,31 +232,27 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionsModal do
         <:actions>
           <% edit_pipeline_execution =
             PipelineExecutionComponents.edit_target_execution(@modal.executions) %>
-          <%!-- `data-return-to-current` (live_link_urls.js): `return_to` is the
-                URL as it is when Edit is clicked, `pipeline_executions`
-                included, so the editor stacks on top of this modal; the
-                `ModalStack` hook rewrites it to `stack_home` when set. --%>
+          <%!-- The pipeline: its flow, where it is edited, previewing this
+                exchange (a Workbench tab with the Workbench on). --%>
           <.link
             :if={edit_pipeline_execution}
             navigate={
-              PipelineExecutionComponents.pipeline_edit_path(
+              FlowComponents.flow_path(
                 edit_pipeline_execution.pipeline.id,
-                edit_pipeline_execution.pipeline.tenant_id,
-                @links_return_to,
-                Map.get(edit_pipeline_execution, :exchange_id)
+                Map.get(edit_pipeline_execution, :exchange_id),
+                tenant_id: edit_pipeline_execution.pipeline.tenant_id
               )
             }
             id={"#{@id}-edit"}
             data-workbench-open={
-              PipelineExecutionComponents.pipeline_workbench_key(
+              FlowComponents.workbench_key(
                 edit_pipeline_execution.pipeline.id,
                 Map.get(edit_pipeline_execution, :exchange_id)
               )
             }
-            data-return-to-current
             class="ap-btn ap-btn-primary w-full sm:w-auto"
           >
-            <.icon name="hero-pencil" class="w-4 h-4 mr-1.5" /> Edit Pipeline
+            <.icon name="hero-rectangle-group" class="w-4 h-4 mr-1.5" /> View pipeline
           </.link>
           <button
             type="button"

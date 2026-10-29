@@ -3181,46 +3181,18 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
         >
           <.icon name="hero-beaker" class="h-4 w-4" />
         </button>
+        <%!-- The pipeline: its flow, where it is edited; with the Workbench
+             on, a tab there instead (`Workbench.PipelineFlowItem`). --%>
         <.link
-          id={"pipeline-tree-flow-#{@item.id}"}
+          id={"pipeline-tree-pipeline-#{@item.id}"}
           navigate={~p"/pipelines/#{@item.id}/flow"}
           data-workbench-open={"pipeline-flow:#{@item.id}"}
           class="ap-icon-btn text-indigo-600 hover:text-indigo-900 dark:text-indigo-400 dark:hover:text-indigo-300 hover:bg-indigo-50 dark:hover:bg-indigo-900/20"
-          title="Flow"
-          aria-label={"Flow: #{@item.name}"}
+          title="Pipeline"
+          aria-label={"Pipeline: #{@item.name}"}
         >
           <.icon name="hero-rectangle-group" class="h-4 w-4" />
         </.link>
-        <%!-- A button, not a `patch` link: the editor URL must carry the
-             current query string (see `editor_path/2`), and `@ctx` stays
-             URL-free so the tree is not re-sent on every patch. With the
-             Workbench on, `data-workbench-open` opens the editor there as a
-             tab instead (`open_editor` does the same without the hook). --%>
-        <button
-          :if={@ctx.can_write?}
-          type="button"
-          id={"pipeline-tree-edit-#{@item.id}"}
-          data-workbench-open={"pipeline:#{@item.id}"}
-          phx-click="open_editor"
-          phx-value-id={@item.id}
-          class="text-indigo-600 hover:text-indigo-900 dark:text-indigo-400 dark:hover:text-indigo-300 cursor-pointer"
-          aria-label={"Edit pipeline: #{@item.name}"}
-        >
-          <.icon name="hero-pencil" class="h-4 w-4" />
-        </button>
-        <%!-- Without the role the same route opens the pipeline read-only. --%>
-        <button
-          :if={not @ctx.can_write?}
-          type="button"
-          id={"pipeline-tree-view-#{@item.id}"}
-          data-workbench-open={"pipeline:#{@item.id}"}
-          phx-click="open_editor"
-          phx-value-id={@item.id}
-          class="text-indigo-600 hover:text-indigo-900 dark:text-indigo-400 dark:hover:text-indigo-300 cursor-pointer"
-          aria-label={"View pipeline: #{@item.name}"}
-        >
-          <.icon name="hero-eye" class="h-4 w-4" />
-        </button>
         <button
           :if={@ctx.can_write?}
           id={"pipeline-tree-delete-#{@item.id}"}
@@ -3290,8 +3262,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
       <.label_filter_chips labels={@pipeline.labels} />
 
       <.pipeline_detail_box label="Match Conditions" lines={condition_lines(@pipeline)} />
-      <%!-- The steps below as a diagram: a Workbench tab with the Workbench
-           on (`Workbench.PipelineFlowItem`), the flow page without. --%>
+      <%!-- The pipeline, where it is edited: a Workbench tab with the
+           Workbench on (`Workbench.PipelineFlowItem`), the flow page without. --%>
       <div>
         <.link
           id={"pipeline-details-flow-#{@pipeline.id}"}
@@ -3300,7 +3272,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
           data-no-expand
           class="ap-btn ap-btn-secondary ap-btn-xs"
         >
-          <.icon name="hero-rectangle-group" class="w-3.5 h-3.5 mr-1" /> View flow
+          <.icon name="hero-rectangle-group" class="w-3.5 h-3.5 mr-1" /> View pipeline
         </.link>
       </div>
       <p

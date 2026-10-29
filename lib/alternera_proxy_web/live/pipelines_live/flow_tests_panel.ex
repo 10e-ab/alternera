@@ -52,7 +52,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTestsPanel do
       )
 
     ~H"""
-    <aside id={"#{@id}-details"} class="ap-flow-details" aria-label="Tests">
+    <aside id={"#{@id}-tests-panel"} class="ap-flow-tests-list" aria-label="Tests">
       <div class="flex items-start gap-2 border-b border-gray-200 px-4 py-3 dark:border-gray-700">
         <div class="min-w-0 flex-1">
           <h2 class="text-base font-semibold text-gray-900 dark:text-white">Tests</h2>

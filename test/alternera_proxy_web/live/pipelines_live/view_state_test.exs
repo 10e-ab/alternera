@@ -92,13 +92,15 @@ defmodule AlterneraProxyWeb.PipelinesLive.ViewStateTest do
     assert assert_patch(view) =~ "pipelines_group_by=name%2Chost"
   end
 
-  test "opening a pipeline from the tree keeps the grouping for the way back", %{
+  test "opening the editor keeps the grouping for the way back", %{
     conn: conn,
     pipeline: pipeline
   } do
     {:ok, view, _html} = live(conn, "/pipelines?pipelines_group_by=name&pipelines_expanded=0")
 
-    view |> element("#pipeline-tree-edit-#{pipeline.id}") |> render_click()
+    # `open_editor` (no longer behind a tree button) patches to the editor
+    # route with the list's query string.
+    render_click(view, "open_editor", %{"id" => pipeline.id})
 
     edit_path = assert_patch(view)
     assert edit_path =~ "/pipelines/#{pipeline.id}/edit?"

@@ -55,6 +55,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Heading do
   attr :myself, :any, required: true
   attr :dom_prefix, :string, default: "", doc: "put before every DOM id here"
 
+  attr :embedded, :boolean,
+    default: false,
+    doc: "drawn in the flow's Parallel layout, whose tabs hold the flow, History and Tests"
+
   slot :tools,
     doc: "drawn after the draft's note, before who else is here (the Tests toggle, spec 067)"
 
@@ -79,7 +83,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Heading do
          on (`Workbench.PipelineFlowItem`), the flow page without; its
          Preview shows the exchange this editor previews. --%>
       <.link
-        :if={@pipeline.id}
+        :if={@pipeline.id && not @embedded}
         id={@dom_prefix <> "pipeline-editor-flow"}
         navigate={FlowComponents.flow_path(@pipeline.id, @preview_exchange_id)}
         data-workbench-open={FlowComponents.workbench_key(@pipeline.id, @preview_exchange_id)}
@@ -91,7 +95,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Heading do
       <%!-- With the Workbench on, the history opens as a tab after this
          one (`Workbench.PipelineHistoryItem`; the hook takes the click
          before `phx-click`); without it, the panel below the editor. --%>
-      <%= if @pipeline.id && AlterneraProxy.Licensing.feature_enabled?(:version_history) do %>
+      <%= if @pipeline.id && not @embedded &&
+               AlterneraProxy.Licensing.feature_enabled?(:version_history) do %>
         <button
           type="button"
           id={@dom_prefix <> "pipeline-editor-history"}

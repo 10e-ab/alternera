@@ -96,7 +96,11 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowHistoryTest do
 
     assert has_element?(view, "#pipeline-flow-history-list [data-revision='1']", "create")
     assert has_element?(view, "#pipeline-flow-history", "Revision 2")
-    refute has_element?(view, "#pipeline-flow-preview-bar")
+
+    refute has_element?(
+             view,
+             "#pipeline-flow-preview-bar [id^='pipeline-flow-pipeline-preview-option']"
+           )
   end
 
   test "a click draws that revision, read only, with Restore",
@@ -150,6 +154,28 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowHistoryTest do
     view |> element("#pipeline-flow-history-clear") |> render_click()
     refute has_element?(view, "#pipeline-flow-history-text-diff")
     refute has_element?(view, "[data-diff]")
+  end
+
+  # Parallel (`FlowParallel`): the editor marks the comparison on its cards
+  # and sections; as text, the diff takes the editor's place.
+  test "in Parallel the editor marks what changed, and the text diff takes its place",
+       %{conn: conn, pipeline: pipeline} do
+    {:ok, view, _html} = live(conn, ~p"/pipelines/#{pipeline}/flow")
+    view |> element("#pipeline-flow-layout-parallel") |> render_click()
+    view |> element("#pipeline-flow-mode-history") |> render_click()
+    compare(view, [1, 2])
+
+    assert has_element?(view, ~s|[data-pipeline-step][data-step-id="keep"][data-diff="changed"]|)
+    assert has_element?(view, ~s|[data-pipeline-step][data-step-id="new"][data-diff="added"]|)
+    refute has_element?(view, ~s|[data-pipeline-step][data-step-id="upstream"][data-diff]|)
+    assert has_element?(view, ~s|section[data-section="before"][data-diff="changed"]|)
+    refute has_element?(view, ~s|section[data-section="implementation"][data-diff]|)
+    assert has_element?(view, "#pipeline-flow-history-removed-bar", "drop")
+
+    view |> element("#pipeline-flow-history-text") |> render_click()
+    assert has_element?(view, ".ap-flow-parallel #pipeline-flow-history-text-diff")
+    assert has_element?(view, ".hidden #pipeline-flow-parallel #pipeline-editor-form")
+    refute has_element?(view, "[data-pipeline-step][data-diff]")
   end
 
   test "a picked step and the revision share the details column, a tab each",

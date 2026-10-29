@@ -479,7 +479,7 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionComponents do
   attr :show_action_buttons, :boolean,
     default: true,
     doc:
-      "View Exchange / Edit Pipeline action row. Hidden in the pipeline-executions modal, which is opened FROM the exchange and whose footer carries its own Edit Pipeline action, and in the Executions tab's expanded row, which puts the row under both of its columns"
+      "View Exchange / View pipeline action row. Hidden in the pipeline-executions modal, which is opened FROM the exchange and whose footer carries its own View pipeline action, and in the Executions tab's expanded row, which puts the row under both of its columns"
 
   attr :url_transformation, :boolean,
     default: true,
@@ -673,21 +673,17 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionComponents do
           />
 
           <.details_field :if={loaded?(@execution.pipeline)} label="Pipeline Name">
-            <%!-- `data-workbench-open`: with the Workbench on, the editor
-                  opens there as a tab instead (`AlterneraProxyWeb.Workbench`). --%>
+            <%!-- The pipeline's flow, previewing this exchange (a Workbench
+                  tab with the Workbench on). --%>
             <.link
               data-workbench-open={
-                pipeline_workbench_key(@execution.pipeline.id, @execution.exchange_id)
+                FlowComponents.workbench_key(@execution.pipeline.id, @execution.exchange_id)
               }
               navigate={
-                pipeline_edit_path(
-                  @execution.pipeline.id,
-                  @execution.pipeline.tenant_id,
-                  @return_to,
-                  @execution.exchange_id
+                FlowComponents.flow_path(@execution.pipeline.id, @execution.exchange_id,
+                  tenant_id: @execution.pipeline.tenant_id
                 )
               }
-              data-return-to-current
               class="text-sm font-medium text-blue-600 dark:text-blue-400 hover:text-blue-800 dark:hover:text-blue-300 hover:underline"
               data-no-expand
             >
@@ -898,7 +894,7 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionComponents do
   Executions modal (`pipeline_executions_modal_body/1`): the execution's
   details on the left, the pipeline's steps and what the pipelines changed
   on the exchange (`ExchangeChanges.changes/1`) on the right, stacked below
-  `xl`; the View Exchange / Edit Pipeline actions under both.
+  `xl`; the View Exchange / View pipeline actions under both.
   """
   attr :execution, :map, required: true
   attr :changes, :map, default: nil, doc: "`ExchangeChanges.t()`, nil while not read"
@@ -934,7 +930,7 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionComponents do
     """
   end
 
-  # View Exchange / Edit Pipeline. Rendered inside the Executions tab's
+  # View Exchange / View pipeline. Rendered inside the Executions tab's
   # stream rows, so the icons are literal spans rather than <.icon> (see
   # CLAUDE.md's stream carve-out).
   attr :execution, :map, required: true
@@ -958,19 +954,17 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionComponents do
       <.link
         :if={loaded?(@execution.pipeline)}
         navigate={
-          pipeline_edit_path(
-            @execution.pipeline.id,
-            @execution.pipeline.tenant_id,
-            @return_to,
-            @execution.exchange_id
+          FlowComponents.flow_path(@execution.pipeline.id, @execution.exchange_id,
+            tenant_id: @execution.pipeline.tenant_id
           )
         }
-        data-workbench-open={pipeline_workbench_key(@execution.pipeline.id, @execution.exchange_id)}
-        data-return-to-current
+        data-workbench-open={
+          FlowComponents.workbench_key(@execution.pipeline.id, @execution.exchange_id)
+        }
         data-no-expand
         class="ap-btn ap-btn-outline"
       >
-        <span class="hero-pencil w-4 h-4 mr-2" /> Edit Pipeline
+        <span class="hero-rectangle-group w-4 h-4 mr-2" /> View pipeline
       </.link>
     </div>
     """
@@ -1063,7 +1057,7 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionComponents do
   end
 
   @doc """
-  The execution whose pipeline the modal's Edit Pipeline opens: the
+  The execution whose pipeline the modal's View pipeline opens: the
   innermost pipeline of the cascade that still exists, the one that most
   often made the response. nil when none does.
   """
@@ -1269,46 +1263,25 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionComponents do
         >
           {FormatHelpers.format_reductions(execution_reductions(@execution))} red
         </span>
-        <%!-- The pipeline as a diagram: a Workbench tab with the Workbench
-             on (`Workbench.PipelineFlowItem`), the flow page without; its
-             Preview shows this exchange. --%>
+        <%!-- The pipeline: its flow, where it is edited, previewing this
+             exchange; a Workbench tab with the Workbench on
+             (`Workbench.PipelineFlowItem`), the flow page without. --%>
         <.link
           :if={loaded?(@execution.pipeline)}
-          id={"#{@dom}-flow"}
+          id={"#{@dom}-pipeline"}
           data-workbench-open={
-            FlowComponents.workbench_key(@execution.pipeline.id, @execution.exchange_id,
-              revision: execution_revision(@execution)
-            )
+            FlowComponents.workbench_key(@execution.pipeline.id, @execution.exchange_id)
           }
           navigate={
             FlowComponents.flow_path(@execution.pipeline.id, @execution.exchange_id,
-              revision: execution_revision(@execution)
+              tenant_id: @execution.pipeline.tenant_id
             )
           }
-          title="The pipeline as a flow diagram"
-          aria-label={"Flow of #{@execution.pipeline.name}"}
+          title="The pipeline, previewing this exchange"
+          aria-label={"Pipeline #{@execution.pipeline.name}"}
           class="ml-auto inline-flex items-center gap-1 px-2 py-1 text-xs font-medium text-blue-600 hover:text-blue-800 dark:text-blue-400 dark:hover:text-blue-300 rounded hover:bg-gray-100 dark:hover:bg-gray-800"
         >
-          <.icon name="hero-rectangle-group" class="w-3.5 h-3.5" /> Flow
-        </.link>
-        <.link
-          :if={loaded?(@execution.pipeline)}
-          id={"#{@dom}-edit"}
-          data-workbench-open={pipeline_workbench_key(@execution.pipeline.id, @execution.exchange_id)}
-          navigate={
-            pipeline_edit_path(
-              @execution.pipeline.id,
-              @execution.pipeline.tenant_id,
-              @return_to,
-              @execution.exchange_id
-            )
-          }
-          data-return-to-current
-          title="Edit pipeline"
-          aria-label={"Edit #{@execution.pipeline.name}"}
-          class="inline-flex items-center gap-1 px-2 py-1 text-xs font-medium text-blue-600 hover:text-blue-800 dark:text-blue-400 dark:hover:text-blue-300 rounded hover:bg-gray-100 dark:hover:bg-gray-800"
-        >
-          <.icon name="hero-pencil" class="w-3.5 h-3.5" /> Edit
+          <.icon name="hero-rectangle-group" class="w-3.5 h-3.5" /> Pipeline
         </.link>
       </header>
 
@@ -1957,45 +1930,23 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionComponents do
           >
             → {called_name(row.called, @call_links)}
           </span>
+          <%!-- The called pipeline: its flow, previewing this exchange.
+               A literal span rather than <.icon>: a stream row. --%>
           <.link
             :if={row.called && called_exists?(row.called, @call_links)}
-            id={"#{@id}-#{row.position}-called-flow"}
-            data-workbench-open={
-              FlowComponents.workbench_key(row.called.id, @call_links.exchange_id,
-                revision: row.called.revision
-              )
-            }
+            id={"#{@id}-#{row.position}-called-pipeline"}
+            data-workbench-open={FlowComponents.workbench_key(row.called.id, @call_links.exchange_id)}
             navigate={
               FlowComponents.flow_path(row.called.id, @call_links.exchange_id,
-                revision: row.called.revision
+                tenant_id: @call_links.tenant_id
               )
             }
             data-no-expand
-            title="The called pipeline as a flow diagram"
-            aria-label={"Flow of #{called_name(row.called, @call_links)}"}
+            title="The called pipeline, previewing this exchange"
+            aria-label={"Pipeline #{called_name(row.called, @call_links)}"}
             class="inline-flex items-center gap-1 px-2 py-1 text-xs font-medium text-blue-600 hover:text-blue-800 dark:text-blue-400 dark:hover:text-blue-300 rounded hover:bg-gray-100 dark:hover:bg-gray-800"
           >
-            <span class="hero-rectangle-group w-3.5 h-3.5" /> Flow
-          </.link>
-          <.link
-            :if={row.called && called_exists?(row.called, @call_links)}
-            id={"#{@id}-#{row.position}-called-edit"}
-            data-workbench-open={pipeline_workbench_key(row.called.id, @call_links.exchange_id)}
-            navigate={
-              pipeline_edit_path(
-                row.called.id,
-                @call_links.tenant_id,
-                @call_links.return_to,
-                @call_links.exchange_id
-              )
-            }
-            data-return-to-current
-            data-no-expand
-            title="Edit the called pipeline"
-            aria-label={"Edit #{called_name(row.called, @call_links)}"}
-            class="inline-flex items-center gap-1 px-2 py-1 text-xs font-medium text-blue-600 hover:text-blue-800 dark:text-blue-400 dark:hover:text-blue-300 rounded hover:bg-gray-100 dark:hover:bg-gray-800"
-          >
-            <span class="hero-pencil w-3.5 h-3.5" /> Edit
+            <span class="hero-rectangle-group w-3.5 h-3.5" /> Pipeline
           </.link>
           <span class={[
             "px-1.5 py-0.5 rounded text-xs font-medium",
@@ -2316,15 +2267,6 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionComponents do
       ])
 
   defp without_called(summary, _called), do: summary
-
-  # The revision the execution's pipeline ran at: its Flow draws that one.
-  # Nil on an execution recorded before revisions, or a live map without it.
-  defp execution_revision(execution) do
-    case Map.get(execution, :pipeline_revision) do
-      revision when is_integer(revision) -> revision
-      _none -> nil
-    end
-  end
 
   defp called_exists?(called, %{called: %{} = existing}), do: Map.has_key?(existing, called.id)
   defp called_exists?(_called, _links), do: false
@@ -3778,8 +3720,8 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionComponents do
   exchange or execution seen in another tab tenant (the Load Test one, say)
   must carry the pipeline's own: `PipelinesLive.Index` switches the tab to
   `tenant_id` before it loads the pipeline, instead of finding nothing and
-  falling back to the list. Used by every Edit Pipeline link of an execution,
-  the executions modals' footers included.
+  falling back to the list. Used by the links that still open the editor
+  (an execution's open their pipeline's flow, `FlowComponents.flow_path/3`).
 
   `exchange_id` is the exchange the link was clicked from (the execution's
   `exchange_id`, or the expanded exchange row's id). It travels as

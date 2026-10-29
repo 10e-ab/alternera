@@ -112,7 +112,6 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowMaskingTest do
     {:ok, view, _html} =
       live(log_in_user(conn, viewer), ~p"/pipelines/#{callee}/flow?exchange=#{exchange.id}")
 
-    view |> element("#pipeline-flow-mode [phx-value-tab='preview']") |> render_click()
     render_hook(view, "select_node", %{"path" => "request"})
 
     # Shown masked, and not as a field holding the value.

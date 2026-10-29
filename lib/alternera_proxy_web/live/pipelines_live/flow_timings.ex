@@ -30,10 +30,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTimings do
           client_ip: String.t() | nil
         }
 
-  @doc "The times to show, or nil outside Configuration and Preview."
+  @doc "The times to show, or nil outside Configuration."
   @spec build(FlowState.t()) :: t() | nil
   def build(%{details_tab: tab, preview: %{} = preview} = state)
-      when tab in [:configuration, :preview] do
+      when tab == :configuration do
     exchange = exchange(preview)
 
     %{

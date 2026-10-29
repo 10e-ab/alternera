@@ -380,7 +380,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowHistory do
            fresh
            | show_wrappers?: state.show_wrappers?,
              show_calls?: state.show_calls?,
-             show_result?: state.show_result?
+             show_result?: state.show_result?,
+             layout: state.layout,
+             parallel: state.parallel
          }}
 
       {:error, error} ->
