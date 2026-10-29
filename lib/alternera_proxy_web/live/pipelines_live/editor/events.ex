@@ -611,6 +611,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Events do
       |> assign(:form, to_form(changeset))
       |> assign(:form_params, typed)
       |> follow_host_default(previous, changeset)
+      |> follow_private_path(previous, changeset)
 
     socket =
       if preview_form_fields(changeset) == preview_form_fields(previous),
@@ -626,20 +627,23 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Events do
     {:noreply, socket}
   end
 
-  # The host field's choices. "Any host" stores `*`, which `HostPattern`
-  # reads as any host, and "Private" stores `[private]`
-  # (`Pipelines.Private`); both keep what was typed so "Specific hosts" can
-  # put it back. The field never shows the `*` or the `[private]`.
-  defp fields_event("set_host_mode", %{"mode" => mode}, socket)
-       when mode in ["any", "private", "pattern"] do
+  # The host field's two choices. "Any host" stores `*`, which
+  # `HostPattern` reads as any host, and keeps what was typed so
+  # "Specific hosts" can put it back; the field never shows the `*`.
+  defp fields_event("set_host_mode", %{"mode" => mode}, socket) when mode in ["any", "pattern"] do
     current = Ecto.Changeset.get_field(socket.assigns.form.source, :host_pattern)
-    typed = if chosen_host?(current), do: socket.assigns[:host_pattern_draft], else: current
 
     {host_pattern, socket} =
       case mode do
-        "any" -> {"*", assign(socket, :host_pattern_draft, typed)}
-        "private" -> {Private.host(), assign(socket, :host_pattern_draft, typed)}
-        "pattern" -> {typed || "", socket}
+        "any" ->
+          draft = if any_host_pattern?(current), do: nil, else: current
+          {"*", assign(socket, :host_pattern_draft, draft)}
+
+        "pattern" ->
+          draft =
+            if any_host_pattern?(current), do: socket.assigns[:host_pattern_draft], else: current
+
+          {draft || "", socket}
       end
 
     form_params = Map.put(socket.assigns.form_params, "host_pattern", host_pattern)
@@ -712,6 +716,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Events do
             socket.assigns.form_params
             |> Map.merge(posted)
             |> Map.update("enabled", nil, &checkbox/1)
+            |> Map.update("private", nil, &checkbox/1)
             |> Map.update("continue", nil, &checkbox/1)
             |> Map.reject(fn {_key, value} -> is_nil(value) end)
 
@@ -1953,8 +1958,23 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Events do
   # left out (save refuses it by name).
   # The form fields the preview's result depends on; `validate` re-runs the
   # preview only when one of them changed.
+  # Switching the pipeline to private sets its path label to `[private]`
+  # once (`Private.path_label/0`); the user may change it after, and
+  # switching back leaves it.
+  defp follow_private_path(socket, previous, changeset) do
+    if Ecto.Changeset.get_field(changeset, :private) == true and
+         Ecto.Changeset.get_field(previous, :private) != true do
+      pipeline = socket.assigns.pipeline
+      labels = Map.put(pipeline.labels || %{}, PathLabel.key(), Private.path_label())
+      assign(socket, :pipeline, Map.put(pipeline, :labels, labels))
+    else
+      socket
+    end
+  end
+
   defp preview_form_fields(%Ecto.Changeset{} = changeset) do
     {Ecto.Changeset.get_field(changeset, :host_pattern),
+     Ecto.Changeset.get_field(changeset, :private),
      Ecto.Changeset.get_field(changeset, :deadline_ms),
      Ecto.Changeset.get_field(changeset, :body_max_bytes),
      Ecto.Changeset.get_field(changeset, :over_limit)}
@@ -2407,9 +2427,6 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Events do
   end
 
   defp any_host_pattern?(value), do: HostPatternField.any_host_pattern?(value)
-
-  # A host the field's buttons chose rather than one that was typed.
-  defp chosen_host?(value), do: any_host_pattern?(value) or Private.private?(value)
 
   # A checkbox as the form changeset casts it ("on" is what a browser
   # sends for a checked box without a value).

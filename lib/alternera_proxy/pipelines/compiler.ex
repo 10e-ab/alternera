@@ -324,6 +324,9 @@ defmodule AlterneraProxy.Pipelines.Compiler do
   # stay residual).
   @head_slots [:method, :path, :host, :port, :header, :query]
 
+  # A private pipeline (`Pipelines.Private`) matches no request.
+  defp build_entry(%{"private" => true}), do: :never_matches
+
   defp build_entry(%{"host_pattern" => host_pattern} = pipeline) when is_binary(host_pattern) do
     case Pipelines.Matcher.parse_host_pattern(host_pattern) do
       {:ok, _parsed} -> build_parsed_entry(pipeline, host_pattern)
@@ -1067,6 +1070,7 @@ defmodule AlterneraProxy.Pipelines.Compiler do
   defp generate_host_check_function(pipelines) do
     parsed =
       pipelines
+      |> Enum.reject(&(&1["private"] == true))
       |> Enum.map(& &1["host_pattern"])
       |> Enum.reject(&is_nil/1)
       |> Enum.uniq()

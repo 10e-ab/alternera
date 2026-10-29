@@ -618,7 +618,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor do
 
     Pipelines.Pipeline
     |> Ash.Query.select(
-      [:id, :name, :parameters, :context, :host_pattern, :priority, :enabled, :conditions] ++
+      [:id, :name, :parameters, :context, :host_pattern, :priority, :enabled, :private] ++
+        [:conditions] ++
         Flow.keys()
     )
     |> Ash.Query.sort(name: :asc)
@@ -669,6 +670,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor do
       host_pattern: pipeline.host_pattern,
       priority: pipeline.priority,
       enabled: pipeline.enabled,
+      private: pipeline.private,
       conditions: pipeline.conditions || [],
       parameters: pipeline.parameters || [],
       # The context it declares (`Nesting.context_names/1`) and the names

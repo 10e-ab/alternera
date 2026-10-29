@@ -1659,6 +1659,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.TestsPanel do
 
   def describe(%{outcome: outcome}), do: outcome_label(outcome)
 
+  defp condition_text(%{kind: "private"}),
+    do: "it is private: it matches no request and runs only when another pipeline calls it"
+
   defp condition_text(%{kind: "host", host_pattern: pattern}),
     do: "its host pattern #{pattern} does not match"
 

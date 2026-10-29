@@ -258,6 +258,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Draft do
       host_pattern: Ecto.Changeset.get_field(changeset, :host_pattern),
       priority: Ecto.Changeset.get_field(changeset, :priority),
       enabled: Ecto.Changeset.get_field(changeset, :enabled),
+      private: Ecto.Changeset.get_field(changeset, :private) == true,
       conditions: EditorTree.conditions_list(pipeline.conditions),
       parameters: stored_parameters(Map.get(pipeline, :parameters)),
       context: Map.get(pipeline, :context) || []

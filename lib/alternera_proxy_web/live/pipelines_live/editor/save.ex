@@ -35,7 +35,6 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Save do
   alias AlterneraProxy.Pipelines.Flow
   alias AlterneraProxy.Pipelines.Node
   alias AlterneraProxy.Pipelines.PreviewUpstream
-  alias AlterneraProxy.Pipelines.Private
   alias AlterneraProxy.Settings.Defaults
   alias AlterneraProxyWeb.PipelinesLive.Editor
   alias AlterneraProxyWeb.PipelinesLive.Editor.Draft
@@ -98,6 +97,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Save do
       name: Ecto.Changeset.get_field(form.source, :name),
       tenant_id: tenant_id,
       host_pattern: Ecto.Changeset.get_field(form.source, :host_pattern),
+      private: Ecto.Changeset.get_field(form.source, :private) == true,
       conditions: params["conditions"],
       before: Map.get(stored, "before", []),
       implementation: Map.get(stored, "implementation", []),
@@ -151,6 +151,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Save do
           description: params["description"],
           priority: params["priority"],
           enabled: params["enabled"],
+          private: params["private"],
           deadline_ms: params["deadline_ms"],
           body_max_bytes: params["body_max_bytes"],
           over_limit: params["over_limit"] || "refuse",
@@ -195,6 +196,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Save do
       description: params["description"],
       priority: params["priority"],
       enabled: params["enabled"],
+      private: params["private"],
       deadline_ms: params["deadline_ms"],
       # Always present: nil (the field cleared) unsets the limit.
       body_max_bytes: params["body_max_bytes"],
@@ -344,6 +346,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Save do
       over_limit: :string,
       failure_log_level: :string,
       enabled: :boolean,
+      private: :boolean,
       conditions: :map
     }
 
@@ -358,7 +361,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Save do
     |> Ecto.Changeset.cast(params, Map.keys(types))
     |> Ecto.Changeset.validate_required([:name, :host_pattern, :priority])
     |> Ecto.Changeset.validate_change(:host_pattern, fn :host_pattern, pattern ->
-      case if(Private.private?(pattern), do: :ok, else: HostPattern.validate_match_host(pattern)) do
+      case HostPattern.validate_match_host(pattern) do
         :ok -> []
         {:error, reason} -> [host_pattern: HostPattern.match_host_message(pattern, reason)]
       end
@@ -404,6 +407,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Save do
     params
     |> Map.put("tenant_id", tenant_id)
     |> Map.put("enabled", enabled_value)
+    |> Map.put("private", Map.get(params, "private") in ["on", "true", true])
     |> Map.update("priority", 100, fn p ->
       case p do
         p when is_binary(p) -> String.to_integer(p)

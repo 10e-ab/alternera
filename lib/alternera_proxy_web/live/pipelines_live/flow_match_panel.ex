@@ -16,6 +16,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowMatchPanel do
 
   alias AlterneraProxy.Pipelines.Private
   alias AlterneraProxyWeb.Components.ConditionEditor
+  alias AlterneraProxyWeb.Components.EnabledSwitch
   alias AlterneraProxyWeb.Components.ProxyUserCondition
   alias AlterneraProxyWeb.PipelinesLive.FlowComponents
   alias AlterneraProxyWeb.PipelinesLive.FlowEditing
@@ -35,6 +36,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowMatchPanel do
     assigns =
       assign(assigns,
         host: host,
+        # A private pipeline (`Pipelines.Private`) keeps its host.
+        private?: Private.private?(flow.drawn_from),
         editing?: editing?,
         can_edit?: FlowEditing.can_edit?(flow),
         match: FlowState.dry_match(flow),
@@ -95,12 +98,19 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowMatchPanel do
               autocomplete="off"
               class="ap-input-sm w-full font-mono"
             />
-            <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
-              Empty for any host; [private] for a pipeline only Call steps run.
-            </p>
           </form>
+          <div class="flex items-center gap-2">
+            <EnabledSwitch.switch_button
+              id={"#{@id}-match-private"}
+              checked={@private?}
+              aria-label="Private"
+              phx-click="flow_toggle_private"
+              phx-target={@target}
+            />
+            <span class="text-sm text-gray-700 dark:text-gray-300">Private</span>
+          </div>
           <p
-            :if={Private.private?(@host)}
+            :if={@private?}
             id={"#{@id}-match-host-private"}
             class="text-xs text-gray-500 dark:text-gray-400"
           >
@@ -140,7 +150,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowMatchPanel do
             <:item label="Host">{@host || "any host"}</:item>
           </.alternera_detail_list>
           <p
-            :if={Private.private?(@host)}
+            :if={@private?}
             id={"#{@id}-match-host-private"}
             class="text-xs text-gray-500 dark:text-gray-400"
           >

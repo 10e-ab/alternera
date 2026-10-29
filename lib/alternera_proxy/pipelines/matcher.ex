@@ -35,20 +35,9 @@ defmodule AlterneraProxy.Pipelines.Matcher do
   `:port` is `{:error, :unsupported}`, like a pattern that does not parse:
   logged once when it is first met, and it matches nothing. Stored rows
   were rewritten or disabled by `Repo.Migrations.RestrictHostPatterns`.
-
-  A private pipeline's `[private]` (`Pipelines.Private`) is
-  `{:error, :private}`: it matches nothing by design, so it is not logged.
   """
   @spec parse_host_pattern(String.t() | nil) :: {:ok, HostPattern.parsed()} | {:error, atom()}
   def parse_host_pattern(pattern) when is_binary(pattern) do
-    if Private.private?(pattern),
-      do: {:error, :private},
-      else: parse_cached_host_pattern(pattern)
-  end
-
-  def parse_host_pattern(_pattern), do: {:error, :syntax}
-
-  defp parse_cached_host_pattern(pattern) do
     key = {:host_pattern, pattern}
 
     case :ets.lookup(:pipelines_cache, key) do
@@ -69,6 +58,8 @@ defmodule AlterneraProxy.Pipelines.Matcher do
         result
     end
   end
+
+  def parse_host_pattern(_pattern), do: {:error, :syntax}
 
   defp supported({:ok, {:pattern, _regex, _port}}), do: {:error, :unsupported}
   defp supported({:ok, {_tier, _host, port}}) when port != nil, do: {:error, :unsupported}
@@ -102,10 +93,11 @@ defmodule AlterneraProxy.Pipelines.Matcher do
 
   @doc """
   Checks if a pipeline matches the given request.
-  Evaluates both host pattern and additional conditions.
+  Evaluates both host pattern and additional conditions. A private
+  pipeline (`Pipelines.Private`) matches no request.
   """
   def matches?(pipeline, request) do
-    host_match = host_matches?(pipeline, request)
+    host_match = not Private.private?(pipeline) and host_matches?(pipeline, request)
     conditions_match = conditions_match?(pipeline, request)
 
     host_match && conditions_match

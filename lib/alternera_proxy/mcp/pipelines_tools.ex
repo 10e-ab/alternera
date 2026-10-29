@@ -158,7 +158,7 @@ defmodule AlterneraProxy.Mcp.PipelinesTools do
       end
 
       argument :host_pattern, :string do
-        description "The host: an exact host (api.example.com), *.example.com for every host below example.com, or * for any host; no port (use a port condition); or [private] for a pipeline that matches no request and runs only when another pipeline's Call step calls it (required)"
+        description "The host: an exact host (api.example.com), *.example.com for every host below example.com, or * for any host; no port (use a port condition) (required)"
         allow_nil? false
       end
 
@@ -174,6 +174,10 @@ defmodule AlterneraProxy.Mcp.PipelinesTools do
       argument :enabled, :boolean do
         description "Whether this pipeline is active (default: true)"
         default true
+      end
+
+      argument :private, :boolean do
+        description "true for a private pipeline: it keeps its host (for grouping and its site) but matches no request, and runs only when another pipeline's Call step calls it (default: false)"
       end
 
       argument :conditions, {:array, :map} do
@@ -247,6 +251,7 @@ defmodule AlterneraProxy.Mcp.PipelinesTools do
             host_pattern: input.arguments[:host_pattern],
             priority: input.arguments[:priority],
             enabled: input.arguments[:enabled],
+            private: input.arguments[:private] || false,
             conditions: input.arguments[:conditions] || [],
             before: input.arguments[:before],
             implementation: input.arguments[:implementation],
@@ -364,7 +369,7 @@ defmodule AlterneraProxy.Mcp.PipelinesTools do
       end
 
       argument :host_pattern, :string do
-        description "Updated host: an exact host (api.example.com), *.example.com for every host below example.com, or * for any host; no port (use a port condition); or [private] for a pipeline that matches no request and runs only when another pipeline's Call step calls it"
+        description "Updated host: an exact host (api.example.com), *.example.com for every host below example.com, or * for any host; no port (use a port condition)"
       end
 
       argument :priority, :integer do
@@ -373,6 +378,10 @@ defmodule AlterneraProxy.Mcp.PipelinesTools do
 
       argument :enabled, :boolean do
         description "Updated enabled status"
+      end
+
+      argument :private, :boolean do
+        description "true for a private pipeline: it keeps its host (for grouping and its site) but matches no request, and runs only when another pipeline's Call step calls it"
       end
 
       argument :conditions, {:array, :map} do
@@ -577,7 +586,7 @@ defmodule AlterneraProxy.Mcp.PipelinesTools do
       end
 
       argument :host_pattern, :string do
-        description "The host: an exact host (api.example.com), *.example.com for every host below example.com, or * for any host; no port (use a port condition); or [private] for a pipeline that matches no request and runs only when another pipeline's Call step calls it"
+        description "The host: an exact host (api.example.com), *.example.com for every host below example.com, or * for any host; no port (use a port condition)"
       end
 
       argument :priority, :integer do
@@ -586,6 +595,10 @@ defmodule AlterneraProxy.Mcp.PipelinesTools do
 
       argument :enabled, :boolean do
         description "Whether the pipeline is enabled"
+      end
+
+      argument :private, :boolean do
+        description "true for a private pipeline: it keeps its host (for grouping and its site) but matches no request, and runs only when another pipeline's Call step calls it"
       end
 
       argument :conditions, {:array, :map} do
@@ -683,6 +696,10 @@ defmodule AlterneraProxy.Mcp.PipelinesTools do
 
       argument :host_pattern, :string do
         description "The host pattern"
+      end
+
+      argument :private, :boolean do
+        description "true for a private pipeline: it keeps its host (for grouping and its site) but matches no request, and runs only when another pipeline's Call step calls it"
       end
 
       argument :conditions, {:array, :map} do
@@ -1652,6 +1669,7 @@ defmodule AlterneraProxy.Mcp.PipelinesTools do
       host_pattern: rule.host_pattern,
       priority: rule.priority,
       enabled: rule.enabled,
+      private: rule.private,
       pivot: pivot_name(rule),
       conditions_count: length(rule.conditions || []),
       before: section_labels(rule.before),
@@ -1729,6 +1747,7 @@ defmodule AlterneraProxy.Mcp.PipelinesTools do
       host_pattern: rule.host_pattern,
       priority: rule.priority,
       enabled: rule.enabled,
+      private: rule.private,
       conditions: rule.conditions,
       before: rule.before,
       implementation: rule.implementation,

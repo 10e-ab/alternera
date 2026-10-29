@@ -92,7 +92,17 @@ defmodule AlterneraProxy.Pipelines.Preview do
 
   alias AlterneraProxy.BodyStorage
   alias AlterneraProxy.DataMasker
-  alias AlterneraProxy.Pipelines.{BodySample, Flow, Matcher, Nesting, PreviewUpstream, Runner}
+
+  alias AlterneraProxy.Pipelines.{
+    BodySample,
+    Flow,
+    Matcher,
+    Nesting,
+    PreviewUpstream,
+    Private,
+    Runner
+  }
+
   alias AlterneraProxy.Pipelines.{SavedStepOutputs, StepVars, WireSecrets}
   alias AlterneraProxy.Plugins.Location
   alias AlterneraProxy.Proxy.HttpUtils
@@ -1769,8 +1779,9 @@ defmodule AlterneraProxy.Pipelines.Preview do
     }
   end
 
+  # A private pipeline (`Pipelines.Private`) matches no request.
   defp host_matches?(pipeline, request) do
-    case Map.get(pipeline, :host_pattern) do
+    case not Private.private?(pipeline) and Map.get(pipeline, :host_pattern) do
       pattern when is_binary(pattern) and pattern != "" ->
         Matcher.host_matches?(%{host_pattern: pattern}, request)
 

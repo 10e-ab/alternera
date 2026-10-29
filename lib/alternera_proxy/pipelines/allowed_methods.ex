@@ -56,6 +56,7 @@ defmodule AlterneraProxy.Pipelines.AllowedMethods do
   alias AlterneraProxy.Pipelines.Engine
   alias AlterneraProxy.Pipelines.Flow
   alias AlterneraProxy.Pipelines.Matcher
+  alias AlterneraProxy.Pipelines.Private
 
   @doc """
   The allowed methods for `request` (a request map, or the data a template
@@ -132,6 +133,8 @@ defmodule AlterneraProxy.Pipelines.AllowedMethods do
     with [_ | _] <- methods,
          false <- Enum.any?(methods, &Matcher.negated?/1),
          false <- Enum.any?(rest, &Matcher.body_condition?/1),
+         # A private pipeline matches no request (`Pipelines.Private`).
+         false <- Private.private?(pipeline),
          true <-
            Matcher.matches?(
              %{host_pattern: Map.get(pipeline, :host_pattern), conditions: rest},

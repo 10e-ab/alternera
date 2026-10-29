@@ -1000,13 +1000,12 @@ defmodule AlterneraProxy.Pipelines.Evaluator do
 
         index =
           pipelines
+          # A private pipeline matches no host (`Pipelines.Private`).
+          |> Enum.reject(&Private.private?/1)
           # The id, not the pipeline: the index is copied out of ETS on
           # every lookup.
           |> Enum.map(&{&1[:host_pattern], &1[:id]})
-          # A private pipeline matches no host (`Pipelines.Private`).
-          |> Enum.reject(fn {pattern, _pipeline} ->
-            is_nil(pattern) or Private.private?(pattern)
-          end)
+          |> Enum.reject(fn {pattern, _pipeline} -> is_nil(pattern) end)
           |> HostPattern.Index.build()
 
         {index, keep_host_index(tenant_id, key, index, pipelines)}

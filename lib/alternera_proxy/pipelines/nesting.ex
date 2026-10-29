@@ -55,6 +55,9 @@ defmodule AlterneraProxy.Pipelines.Nesting do
     c = conditions(candidate)
 
     [
+      # A private pipeline matches no request: it never wraps one and is
+      # never reached around one (it runs only as a call).
+      if(Private.private?(wrapper) or Private.private?(candidate), do: :no, else: :yes),
       host_pair(Map.get(wrapper, :host_pattern), Map.get(candidate, :host_pattern)),
       method_pair(methods(w), methods(c)),
       path_pair(of_type(w, "path"), of_type(c, "path")),
@@ -73,15 +76,7 @@ defmodule AlterneraProxy.Pipelines.Nesting do
 
   # -- hosts ------------------------------------------------------------------
 
-  # A private pipeline matches no request: it never wraps one and is never
-  # reached around one (it runs only as a call).
   defp host_pair(wrapper, candidate) do
-    if Private.private?(wrapper) or Private.private?(candidate),
-      do: :no,
-      else: public_host_pair(wrapper, candidate)
-  end
-
-  defp public_host_pair(wrapper, candidate) do
     case {parse_host(wrapper), parse_host(candidate)} do
       {:any, _candidate} ->
         :yes

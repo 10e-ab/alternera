@@ -53,6 +53,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditingPanels do
     "host_pattern" => "Host pattern",
     "priority" => "Priority",
     "enabled" => "Enabled",
+    "private" => "Private",
     "deadline_ms" => "Deadline (ms)",
     "body_max_bytes" => "Body limit (bytes)",
     "over_limit" => "Over the limit",

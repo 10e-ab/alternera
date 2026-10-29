@@ -3615,23 +3615,31 @@ time `Pipelines.Matcher.parse_host_pattern/1` reads a glob, a regex or a
 port as `{:error, :unsupported}`: such a pipeline matches nothing,
 interpreted and compiled.
 
-A pipeline's `host_pattern` may also be `[private]` (`Pipelines.Private`):
-a pipeline that matches no request and runs only from another pipeline's
-Call step, which finds its callee by id or name whatever its host
-(`Pipelines.CallTargets`). Brackets hold an IPv6 literal in a host, so no
-request host is spelled that way; `validate_match_host/1` refuses it and
-`Pipelines.Validations.HostPattern` (and the editor's own changeset)
-accepts it before that check, and `Pipelines.Changes.NormalizePrivateHost`
-stores any spelling `Private.private?/1` reads as private (surrounding
-whitespace) as `[private]` exactly. `Matcher.parse_host_pattern/1` reads it as
-`{:error, :private}` without the warning, so the matcher and the compiler
-treat it as matching nothing; `Evaluator`'s host index leaves it out, and
-`Pipelines.Nesting` classes any pair with a private side `:never`, so it
-neither wraps nor is wrapped. The editor's preview always runs one as a
-call (`PreviewSetup.call_values/2`, the editor's `PreviewFields`).
-`priv/repo/migrations/20261029180000_private_callee_pipelines.exs` made
-private the pipelines whose host ended in `.callee.invalid`, the stand-in
-used before.
+A pipeline with `private: true` (`Pipelines.Private`) matches no request,
+whatever its host and conditions, and runs only from another pipeline's
+Call step, which finds its callee by id or name (`Pipelines.CallTargets`).
+It keeps a real host: the list groups it there and `SiteUpstream` still
+decides its site from it. `Matcher.matches?/2` refuses it (the interpreted
+cascade and `AllowedMethods`), the compiler gives it no clause
+(`build_entry/1`) and leaves its host out of the host check, `Evaluator`'s
+host index leaves it out, `Preview` reports it unmatched, and
+`Pipelines.Nesting.classify/2` gives any pair with a private side
+`:never`, so it neither wraps nor is wrapped. The editor's preview always
+runs one as a call (`PreviewSetup.call_values/2`, the editor's
+`PreviewFields`). Switching it on in the editor (`follow_private_path/3`
+in `Editor.Events`) or the flow view (`flow_toggle_private`) also sets the
+`path` label to `Private.path_label/0`, `[private]`, once; nothing keeps
+it there. `private` is a meta field of the editing document
+(`Editing.Document`); a draft written before it existed saves as not
+private.
+
+`priv/repo/migrations/20261029180000_private_callee_pipelines.exs` gave
+the pipelines whose host ended in `.callee.invalid` the host `[private]`,
+which marked a private pipeline for a short while;
+`priv/repo/migrations/20261029185150_private_pipeline_switch.exs` added the
+column and turned every `[private]` host into `private: true` with `*` as
+the host (its `down` writes `[private]` back first). The importer does the
+same to a document that still says `[private]`.
 
 ==== Evaluation
 

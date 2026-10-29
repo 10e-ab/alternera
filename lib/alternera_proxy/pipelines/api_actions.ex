@@ -62,6 +62,7 @@ defmodule AlterneraProxy.Pipelines.ApiActions do
   @preview_fields [
     :name,
     :host_pattern,
+    :private,
     :conditions,
     :before,
     :implementation,

@@ -222,6 +222,20 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEditingTest do
 
       assert draft_document(key)["host_pattern"] == "api.example.test"
 
+      # The Private switch (`Pipelines.Private`) flips the draft's field and
+      # leaves the host.
+      view |> element("#pipeline-flow-match-private") |> render_click()
+      assert draft_document(key)["private"] == true
+      assert draft_document(key)["labels"]["path"] == "[private]"
+      assert draft_document(key)["host_pattern"] == "api.example.test"
+      assert has_element?(view, "#pipeline-flow-match-host-private")
+      assert has_element?(view, ~s|[data-flow-node="match"]|, "no request: only called")
+
+      view |> element("#pipeline-flow-match-private") |> render_click()
+      assert draft_document(key)["private"] == false
+      # Switching back leaves the label: it is the user's now.
+      assert draft_document(key)["labels"]["path"] == "[private]"
+
       view
       |> element(~s|#pipeline-flow-match-condition-#{eid} [phx-click="remove_condition"]|)
       |> render_click()

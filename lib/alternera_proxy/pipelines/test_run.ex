@@ -749,14 +749,21 @@ defmodule AlterneraProxy.Pipelines.TestRun do
 
   defp failing_condition_of(owner, request) do
     alias AlterneraProxy.Pipelines.Matcher
+    alias AlterneraProxy.Pipelines.Private
 
-    if Matcher.host_matches?(owner, request) do
-      owner
-      |> Map.get(:conditions, [])
-      |> List.wrap()
-      |> Enum.find(&(not Matcher.conditions_match?(%{conditions: [&1]}, request)))
-    else
-      %{kind: "host", host_pattern: Map.get(owner, :host_pattern)}
+    cond do
+      # A private pipeline matches no request (`Pipelines.Private`).
+      Private.private?(owner) ->
+        %{kind: "private"}
+
+      Matcher.host_matches?(owner, request) ->
+        owner
+        |> Map.get(:conditions, [])
+        |> List.wrap()
+        |> Enum.find(&(not Matcher.conditions_match?(%{conditions: [&1]}, request)))
+
+      true ->
+        %{kind: "host", host_pattern: Map.get(owner, :host_pattern)}
     end
   end
 

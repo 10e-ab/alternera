@@ -454,11 +454,11 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.PreviewFields do
   def lock_call(rows, true), do: Map.merge(rows, %{as_call?: true, locked?: true})
   def lock_call(rows, false), do: Map.put(rows, :locked?, false)
 
-  # Whether the pipeline, as the editor holds it, is private: the host the
-  # form holds, saved or not.
+  # Whether the pipeline, as the editor holds it, is private: the Private
+  # switch the form holds, saved or not.
   defp private_draft?(assigns) do
     case assigns[:form] do
-      %{} = form -> Private.private?(form[:host_pattern].value)
+      %{} = form -> form[:private].value in [true, "true"]
       nil -> Private.private?(assigns.pipeline)
     end
   end

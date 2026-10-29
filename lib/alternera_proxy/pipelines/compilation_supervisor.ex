@@ -352,6 +352,7 @@ defmodule AlterneraProxy.Pipelines.CompilationSupervisor do
       "host_pattern" => pipeline.host_pattern,
       "priority" => pipeline.priority,
       "enabled" => pipeline.enabled,
+      "private" => pipeline.private,
       "conditions" => pipeline.conditions || [],
       "before" => pipeline.before || [],
       "implementation" => pipeline.implementation || [],

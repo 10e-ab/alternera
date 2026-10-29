@@ -143,7 +143,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTest do
 
   describe "the page" do
     test "a private pipeline's Match says it takes no request", %{conn: conn, tenant: tenant} do
-      private = create_pipeline(tenant, %{name: "Shared", host_pattern: "[private]"})
+      private = create_pipeline(tenant, %{name: "Shared", private: true})
       {:ok, view, _html} = live(conn, ~p"/pipelines/#{private}/flow")
 
       assert has_element?(view, "#pipeline-flow-node-match", "no request: only called")

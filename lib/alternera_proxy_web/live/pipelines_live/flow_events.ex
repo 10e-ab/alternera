@@ -41,6 +41,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEvents do
   require Logger
 
   alias AlterneraProxy.Editing.Document
+  alias AlterneraProxy.Pipelines.PathLabel
+  alias AlterneraProxy.Pipelines.Private
   alias AlterneraProxyWeb.Components.ProxyUserCondition
   alias AlterneraProxyWeb.PipelinesLive.DeclarationRows
   alias AlterneraProxyWeb.PipelinesLive.FlowEditing
@@ -465,6 +467,26 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEvents do
     FlowEditing.apply_ops(
       state,
       [%{"type" => "set_meta", "field" => "host_pattern", "value" => value}],
+      user
+    )
+  end
+
+  # The Match box's Private switch (`Pipelines.Private`): it flips what the
+  # flow draws, which is the draft while editing. Switching it on sets the
+  # path label to `[private]` once; the user may change it after.
+  def handle("flow_toggle_private", _params, state, user) do
+    private? = Private.private?(state.drawn_from)
+
+    path =
+      if private?,
+        do: [],
+        else: [
+          %{"type" => "set_label", "key" => PathLabel.key(), "value" => Private.path_label()}
+        ]
+
+    FlowEditing.apply_ops(
+      state,
+      [%{"type" => "set_meta", "field" => "private", "value" => not private?} | path],
       user
     )
   end

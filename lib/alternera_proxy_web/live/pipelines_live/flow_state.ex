@@ -1796,6 +1796,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
         :host_pattern,
         :priority,
         :enabled,
+        :private,
         :conditions,
         :context,
         :parameters

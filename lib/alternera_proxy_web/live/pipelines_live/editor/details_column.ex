@@ -554,6 +554,21 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.DetailsColumn do
             />
           </fieldset>
 
+          <fieldset
+            id={@dom_prefix <> "pipeline-private-editing-field"}
+            data-editing-node="meta"
+            data-editing-field="private"
+            class="relative min-w-0 border-0 p-0 m-0"
+          >
+            <Panels.pipeline_private_switch form={@form} dom_prefix={@dom_prefix} />
+            <EditingPresence.in_field
+              collab={@collab}
+              node="meta"
+              field="private"
+              class="left-20 top-0"
+            />
+          </fieldset>
+
           <ConditionEditor.rows
             id_prefix={@dom_prefix <> "pipeline-condition-"}
             conditions={Map.get(@pipeline, :conditions) || %{}}

@@ -162,7 +162,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.CallEditorParametersTest do
 
   test "private pipelines are listed first, under their own heading",
        %{conn: conn, tenant: tenant} do
-    private = create_pipeline(tenant, "Shared", %{host_pattern: "[private]"})
+    private = create_pipeline(tenant, "Shared", %{private: true})
     other = create_pipeline(tenant, "Other", %{})
     main = create_pipeline(tenant, "Main", %{})
 

@@ -982,6 +982,7 @@ defmodule AlterneraProxy.ExportImport.Importer do
     host_pattern: "*",
     priority: 100,
     enabled: true,
+    private: false,
     conditions: [],
     before: [],
     implementation: [],
@@ -1004,6 +1005,7 @@ defmodule AlterneraProxy.ExportImport.Importer do
       {"priority", :priority},
       {"host_pattern", :host_pattern},
       {"enabled", :enabled},
+      {"private", :private},
       {"description", :description},
       {"conditions", :conditions},
       {"assertions", :assertions},
@@ -2001,8 +2003,20 @@ defmodule AlterneraProxy.ExportImport.Importer do
   defp pipeline_params(data) do
     data
     |> pipeline_fields()
+    |> private_host()
     |> upgrade_host("*", [])
   end
+
+  # A document from before the Private switch named a private pipeline by
+  # the host `[private]`; it is the switch now (`Pipelines.Private`), with
+  # any host, as the migration that brought the switch made it.
+  defp private_host(%{host_pattern: host} = params) when is_binary(host) do
+    if String.trim(host) == "[private]",
+      do: %{params | host_pattern: "*", private: true},
+      else: params
+  end
+
+  defp private_host(params), do: params
 
   defp pipeline_fields(data) do
     %{
@@ -2011,6 +2025,7 @@ defmodule AlterneraProxy.ExportImport.Importer do
       host_pattern: data["host_pattern"],
       priority: data["priority"],
       enabled: data["enabled"],
+      private: data["private"] == true,
       conditions: data["conditions"],
       before: import_section(data, "before"),
       implementation: import_section(data, "implementation"),
