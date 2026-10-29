@@ -430,6 +430,9 @@
    * turns every sequence into a column and every container's lanes into a
    * row, so the orientation is one attribute. The hook pans and zooms
    * `.ap-flow-world` with a transform. */
+  .ap-flow {
+    @apply overflow-hidden;
+  }
   .ap-flow-viewport {
     @apply relative h-[70vh] min-h-[24rem] cursor-grab overflow-hidden bg-gray-50 outline-none dark:bg-gray-900;
     background-image: radial-gradient(circle, rgb(156 163 175 / 0.35) 1px, transparent 1px);
@@ -461,6 +464,30 @@
   }
   .ap-flow:fullscreen .ap-flow-details {
     @apply max-h-none;
+  }
+  /* Parallel scrolls with the page, so its mode row sticks: under the
+   * app header (h-14) on the page, at the top edge of the Workbench's
+   * scroller there (minus its top padding, pt-4 in the modal, pt-3 in a
+   * split pane, which sticky would otherwise leave as a gap that content
+   * scrolls through). `clip` keeps the card's rounded corners without
+   * making the card a scroll container, as `hidden` does, which would
+   * hold the row in place. The editor's sticky heading, column and
+   * section headers stack under the row (`--ap-editor-top`, 0 elsewhere);
+   * the row is z-30 so it covers the heading's top padding. */
+  .ap-flow[data-layout="parallel"] {
+    --ap-flow-head-top: 3.5rem;
+    --ap-editor-top: calc(var(--ap-flow-head-top) + 2.75rem);
+    overflow: clip;
+  }
+  #workbench-modal-body .ap-flow[data-layout="parallel"] {
+    --ap-flow-head-top: -1rem;
+  }
+  [data-workbench-scroll] .ap-flow[data-layout="parallel"] {
+    --ap-flow-head-top: -0.75rem;
+  }
+  .ap-flow[data-layout="parallel"] > .ap-flow-header {
+    @apply sticky z-30 min-h-11 bg-white dark:bg-gray-800;
+    top: var(--ap-flow-head-top);
   }
   /* Parallel (`FlowParallel`): no canvas; the tab's list (Tests,
    * History) is the first column, the editor's cards beside it. */

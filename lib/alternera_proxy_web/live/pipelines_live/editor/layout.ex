@@ -181,8 +181,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Layout do
   activity lines (linked exchange, last match), content at its foot, so
   the first box of every column starts at the same height. It sticks to
   the top of what scrolls the column, opaque on the modal's background:
-  under the editor heading (`top-10`, the heading's h-10) where the modal
-  body scrolls, at the top of the column where the column scrolls on its
+  under the editor heading (2.5rem, the heading's h-10, below
+  `--ap-editor-top`) where the modal body scrolls, at the top of the column where the column scrolls on its
   own (xl with a preview; the colocated style sets `top: 0` there). z-10
   keeps it over the content scrolling under it; the editor heading is
   z-20, a select's list and CodeMirror's tooltips draw above both.
@@ -192,7 +192,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Layout do
   """
   def column_header_class,
     do:
-      "min-h-11 flex items-end gap-2 sticky top-10 z-10 bg-white dark:bg-gray-800 pb-1 border-b border-gray-200 dark:border-gray-700"
+      "min-h-11 flex items-end gap-2 sticky top-[calc(var(--ap-editor-top,0px)+2.5rem)] z-10 bg-white dark:bg-gray-800 pb-1 border-b border-gray-200 dark:border-gray-700"
 
   @doc """
   Collapsible columns. The `EditorColumns` hook on `#pipeline-editor`
@@ -258,7 +258,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Layout do
       aria-controls={"#{@dom_prefix}pipeline-editor-#{@column}-content"}
       aria-label={"Expand #{@label}"}
       title={"Expand #{@label}"}
-      class="sticky top-10 z-10 w-9 h-[min(24rem,calc(100dvh-20rem))] min-h-32 flex-col items-center gap-3 py-3 rounded-md border cursor-pointer border-gray-200 bg-gray-50 text-gray-600 hover:bg-gray-100 hover:text-gray-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-300 dark:hover:bg-gray-700 dark:hover:text-white"
+      class="sticky top-[calc(var(--ap-editor-top,0px)+2.5rem)] z-10 w-9 h-[min(24rem,calc(100dvh-20rem))] min-h-32 flex-col items-center gap-3 py-3 rounded-md border cursor-pointer border-gray-200 bg-gray-50 text-gray-600 hover:bg-gray-100 hover:text-gray-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-300 dark:hover:bg-gray-700 dark:hover:text-white"
     >
       <.icon name={@icon} class="w-4 h-4 shrink-0" />
       <span class="text-xs font-medium tracking-wide [writing-mode:vertical-rl]">{@label}</span>
@@ -447,7 +447,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Layout do
 
     /* Where the form and the preview each scroll on their own, the
        column header rows and the strips stick to the top of their own
-       column; below, under the editor heading (`top-10`). */
+       column; below, under the editor heading (2.5rem below `--ap-editor-top`). */
     @media (width >= 80rem) {
       [data-pipeline-editor] [data-editor-header],
       [data-pipeline-editor] [data-editor-strip] { top: 0; }

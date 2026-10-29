@@ -185,9 +185,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
       data-orientation="horizontal"
       data-layout={@state.layout}
       data-private={FlowState.private?(@state) && "true"}
-      class="ap-flow ap-card overflow-hidden"
+      class="ap-flow ap-card"
     >
-      <div class="flex flex-wrap items-center gap-2 border-b border-gray-200 px-3 py-2 dark:border-gray-700">
+      <div class="ap-flow-header flex flex-wrap items-center gap-2 border-b border-gray-200 px-3 py-2 dark:border-gray-700">
         <%!-- What the step details and the diagram show: the steps as set,
              or what they did on the preview exchange (`FlowState.preview`,
              chosen as the editor chooses it, in the row below). --%>

@@ -439,8 +439,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Sections do
 
       <%!-- Each section: a coloured rail down its left edge and a header
            that sticks under the Steps header while its steps scroll by
-           (`top-[5.25rem]` = the editor heading's 2.5rem + the column
-           header's 2.75rem; `xl:top-11` where the column scrolls on its
+           (5.25rem = the editor heading's 2.5rem + the column header's
+           2.75rem, below `--ap-editor-top`; `xl:top-11` where the column scrolls on its
            own and the column header sits at 0). z-[5] keeps it over the
            cards and under the column header (z-10); while its fold menu is
            open it rises to z-30, as the menu's panel cannot rise above the
@@ -467,7 +467,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Sections do
               phx-value-name={name}
               phx-target={@myself}
               class={[
-                "sticky top-[5.25rem] xl:top-11 z-[5] has-[.ap-menu-panel:not(.hidden)]:z-30 -ml-3 pl-3 pr-2 py-1.5 border-b flex flex-wrap items-start gap-x-3 gap-y-1.5 cursor-pointer select-none",
+                "sticky top-[calc(var(--ap-editor-top,0px)+5.25rem)] xl:top-11 z-[5] has-[.ap-menu-panel:not(.hidden)]:z-30 -ml-3 pl-3 pr-2 py-1.5 border-b flex flex-wrap items-start gap-x-3 gap-y-1.5 cursor-pointer select-none",
                 section_style(name, :head)
               ]}
             >

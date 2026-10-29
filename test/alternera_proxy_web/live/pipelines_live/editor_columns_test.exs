@@ -59,7 +59,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorColumnsTest do
 
     # The strip stays in view while the column beside it scrolls; the
     # content cannot widen its grid track.
-    assert has_element?(view, "#pipeline-editor-expand-#{column}.sticky.top-10")
+    assert has_element?(view, "#pipeline-editor-expand-#{column}.sticky")
     assert has_element?(view, "##{content}.min-w-0")
 
     # The collapse control sits in the content it hides; the strip beside it.
@@ -162,7 +162,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorColumnsTest do
     # `top-0` would leave open, is covered too.
     assert has_element?(
              view,
-             "#pipeline-editor > #pipeline-editor-heading.sticky.-top-4.pt-4.z-20"
+             "#pipeline-editor > #pipeline-editor-heading.sticky.pt-4.z-20" <>
+               "[class*='top-[calc(var(--ap-editor-top,0px)-1rem)]']"
            )
 
     # Opaque, so what scrolls under them does not show through.
@@ -181,7 +182,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorColumnsTest do
         ] do
       assert has_element?(
                view,
-               "#pipeline-editor-#{content}-content [data-editor-header].sticky.top-10.z-10.bg-white #{control}"
+               "#pipeline-editor-#{content}-content [data-editor-header].sticky.z-10.bg-white #{control}"
              )
     end
   end

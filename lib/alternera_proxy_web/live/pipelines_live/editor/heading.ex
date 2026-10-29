@@ -376,13 +376,15 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Heading do
   # The body has 1rem of top padding (`alternera_modal/1`) and a sticky
   # element stops below a scroll container's padding, so at `top-0` the
   # content scrolled past showed through that band above the heading. The
-  # heading therefore sticks 1rem higher (`-top-4`), starts there in the
+  # heading therefore sticks 1rem higher (`-1rem`), starts there in the
   # flow (`-mt-4`) and carries the padding itself (`pt-4`, h-10 of content),
   # on the line of the modal's controls, which float over its right end
   # (`float_header`). Its bottom edge turns amber while the Enabled switch
-  # is off.
+  # is off. `--ap-editor-top` moves it, and the column and section headers
+  # stacked under it, below whatever sticks above the editor: the flow's
+  # Parallel mode row (`.ap-flow[data-layout="parallel"]` in app.css).
   defp heading_row_class,
     do:
-      "sticky -top-4 -mt-4 pt-4 h-14 z-20 mb-2 pr-36 flex items-center gap-3 bg-white dark:bg-gray-800 " <>
+      "sticky top-[calc(var(--ap-editor-top,0px)-1rem)] -mt-4 pt-4 h-14 z-20 mb-2 pr-36 flex items-center gap-3 bg-white dark:bg-gray-800 " <>
         EnabledSwitch.heading_class()
 end
