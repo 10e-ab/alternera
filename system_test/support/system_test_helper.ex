@@ -165,7 +165,15 @@ defmodule AlterneraProxy.SystemTest.SystemTestHelper do
       protocol_negotiated: ex["protocol_negotiated"],
       alpn_protocol: ex["alpn_protocol"],
       http2_stream_id: ex["http2_stream_id"],
-      http2_multiplexed: ex["http2_multiplexed"]
+      http2_multiplexed: ex["http2_multiplexed"],
+      # What happened to the upstream, whether On error ran, and the trace
+      # the exchange belongs to (`TestController.exchange_json/1`).
+      upstream: ex["upstream"],
+      on_error: ex["on_error"],
+      parent_exchange_id: ex["parent_exchange_id"],
+      trace_id: ex["trace_id"],
+      test_matching_time_us: ex["test_matching_time_us"],
+      test_matching_mode: parse_atom(ex["test_matching_mode"])
     )
   end
 

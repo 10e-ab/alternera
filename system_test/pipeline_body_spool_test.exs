@@ -20,8 +20,9 @@ defmodule AlterneraProxy.SystemTest.PipelineBodySpoolTest do
     * B-13: a 5 MiB gzip response: decoded into a spool of its own,
       rewritten and compressed again; the client's decoded body matches.
     * B-14 (forward door, HTTP/1.1): the tenant's storage directory made
-      read-only for the test: the spool fails, the step is skipped with
-      "spool failed" and the bytes go on untouched.
+      read-only for the test: the spool fails and, with `over_limit:
+      bypass`, the step is skipped with "spool failed" and the bytes go on
+      untouched.
 
   The slow step is a Request step that sends the held body to the file's
   upstream, which waits 2.5 s before answering. Every test ends with
@@ -95,6 +96,7 @@ defmodule AlterneraProxy.SystemTest.PipelineBodySpoolTest do
 
     H.create_pipeline!(ctx, "b14 read-only", "/spool-b14/", %{
       body_max_bytes: 4 * @mib,
+      over_limit: "bypass",
       on_receive: [rewrite("b14-req")]
     })
 

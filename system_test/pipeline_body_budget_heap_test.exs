@@ -14,9 +14,9 @@ defmodule AlterneraProxy.SystemTest.PipelineBodyBudgetHeapTest do
 
     * B-22: the held-bytes budget. While a slow step holds a 2 MiB body,
       the budget shows the claim; with the budget cut to 500 KB
-      (`ProxyProbe.with_budget!/2`) the same body is not held: it goes
-      through untouched and the body phase is skipped with "held-bytes
-      budget".
+      (`ProxyProbe.with_budget!/2`) the same body is not held: with
+      `over_limit: bypass` it goes through untouched and the body phase is
+      skipped with "held-bytes budget".
     * B-23: the heap guard. A body step runs in a process whose heap is
       limited to max(16 Mi words, 16 words per body byte), shared binaries
       included. A 100 KB body whose regex turns each character into 2 KB
@@ -65,6 +65,7 @@ defmodule AlterneraProxy.SystemTest.PipelineBodyBudgetHeapTest do
 
     H.create_pipeline!(ctx, "budget", "/bh-budget/", %{
       body_max_bytes: 4 * @mib,
+      over_limit: "bypass",
       on_receive: [
         rewrite.("budget-rewrite", "A", "a"),
         H.request_as(caller, %{

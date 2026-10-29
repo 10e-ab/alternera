@@ -4704,9 +4704,14 @@ the steps, as on traffic) rather than from the column.
   `:prebuffered_body` may then be a handle, which `send_prebuffered/2`,
   the recording capture and the bridge feed stream from. The files go
   into `parsed.held_bodies` and `release_held_bodies/1` removes them,
-  with a request body a response step kept, after the forward
-  (`forward_transformed/2`) and after a pipeline's answer. The H1→H2 bridge then
-  forwards the rewritten body as is.
+  with a request body a response step kept, once the exchange's
+  recording is emitted (`emit_exchange/3`, every emit site of the
+  forwarder; a passthrough host's exchange, which has no row, releases
+  them beside its stats). The forward adds files of its own on the way, a
+  streamed request's spool among them, on a `parsed` that only its emit
+  sees; `forward_transformed/2` and a pipeline's answer release the
+  request's files again as a backstop for a path that records nothing.
+  The H1→H2 bridge then forwards the rewritten body as is.
 * Request, H2: a matched stream with a step asking for the request body is held
   until END_STREAM (`body_match: :transform`) with no time limit of its
   own (the body rate floor guards a slow upload). The hold has no

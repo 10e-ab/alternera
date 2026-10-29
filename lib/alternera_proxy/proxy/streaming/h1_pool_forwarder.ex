@@ -1575,7 +1575,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
           |> Map.put(:termination_phase, :awaiting_response_head),
         else: ctx
 
-    Recording.emit(acc, ctx)
+    emit_exchange(acc, ctx, parsed)
   end
 
   # After the body was read for matching: serve the mock the match stashed
@@ -2263,6 +2263,19 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
 
   defp release_if_file({:file, _path, _size} = body), do: Body.release(body)
   defp release_if_file(_body), do: :ok
+
+  # The recording is the last reader of the files an exchange held: it links
+  # what it keeps of them (`Recording.emit/2`), and their own names go once
+  # it is emitted. Every exchange ends in an emit, an upstream failure's as
+  # well as an answer's, and its `parsed` is the only one that names the
+  # files the exchange added on its way, a streamed request's spool
+  # (`pump_streamed_request/5`) among them: `forward_transformed/2` holds the
+  # request as it was before forwarding.
+  defp emit_exchange(acc, ctx, parsed) do
+    result = Recording.emit(acc, ctx)
+    release_held_bodies(parsed)
+    result
+  end
 
   # Read the complete request body off the inbound socket WITHOUT contacting
   # upstream. Returns `{:ok, state, raw_body, fed_buf}` where `raw_body` is
@@ -3212,7 +3225,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
     # mock's answer leaves its result.
     ctx = ctx |> Map.put(:metadata, recording_meta(parsed)) |> put_spy_test_info(acc)
 
-    result = Recording.emit(acc, ctx)
+    result = emit_exchange(acc, ctx, parsed)
     dispatch_auto_mock(result, state, parsed)
     result
   end
@@ -7184,14 +7197,14 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
       if passthrough? and not failure? do
         # Same `ignored_hosts` gate as the H1→H1 `emit_recording/4`: no
         # `http_exchanges` row for passthrough hosts, aggregate stats only.
+        # No recording links what the exchange held, the translator's link
+        # to a rewritten body among it: its files go now.
         emit_passthrough_stats(state, parsed, rec_acc, status || 0)
+        release_held_bodies(parsed)
       else
         do_emit_bridge_recording(state, parsed, rec_acc, summary, status, failure?, passthrough?)
       end
 
-    # The translator's link to a rewritten body it held (above): recorded
-    # (linked again) or not, this name goes now.
-    parsed |> Map.get(:held_bodies, []) |> Enum.each(&release_if_file/1)
     result
   end
 
@@ -7251,7 +7264,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
       |> Recording.capture_response_data(captured)
       |> append_response_size(remainder)
       |> append_response_trailers(summary.response_h2_trailers)
-      |> Recording.emit(ctx)
+      |> emit_exchange(ctx, parsed)
 
     # Failure rows are recorded even for `ignored_hosts` passthrough (the
     # gate above only short-circuits successes) — operators need to
@@ -7382,7 +7395,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
       |> Map.put(:termination, Termination.classify(termination))
       |> Map.put(:termination_phase, phase)
 
-    result = Recording.emit(acc, ctx)
+    result = emit_exchange(acc, ctx, parsed)
 
     if passthrough_host?(state, parsed) do
       emit_passthrough_stats(state, parsed, acc, status)
@@ -10737,7 +10750,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
     # — operators need to diagnose upstream-connection failures from the
     # monitor regardless of routine-recording opt-out. Aggregate
     # passthrough stats still fire for the rollup view.
-    Recording.emit(acc, failure_ctx(state, parsed, termination, phase))
+    emit_exchange(acc, failure_ctx(state, parsed, termination, phase), parsed)
 
     if passthrough_host?(state, parsed) do
       emit_passthrough_stats(state, parsed, acc, status)
@@ -10778,9 +10791,10 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
   # status — we don't want to clobber it with the synthesized 502 — or has
   # NO status because nothing was ever sent (a client gone mid-upload).
   defp emit_failure_recording_with_status(state, parsed, acc, termination, opts \\ []) do
-    Recording.emit(
+    emit_exchange(
       acc,
-      failure_ctx(state, parsed, termination, Keyword.get(opts, :termination_phase))
+      failure_ctx(state, parsed, termination, Keyword.get(opts, :termination_phase)),
+      parsed
     )
 
     if passthrough_host?(state, parsed) do
@@ -10873,7 +10887,9 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
 
   defp emit_recording(acc, state, parsed, conn) do
     if passthrough_host?(state, parsed) do
+      # No recording links what the exchange held: its files go now.
       emit_passthrough_stats(state, parsed, acc, status_from_acc(acc))
+      release_held_bodies(parsed)
     else
       do_emit_recording(acc, state, parsed, conn)
     end
@@ -10962,7 +10978,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
 
     ctx = put_spy_test_info(ctx, acc)
 
-    result = Recording.emit(acc, ctx)
+    result = emit_exchange(acc, ctx, parsed)
     dispatch_auto_mock(result, state, parsed)
     result
   end

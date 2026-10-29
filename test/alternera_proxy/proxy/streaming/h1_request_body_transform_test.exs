@@ -998,6 +998,65 @@ defmodule AlterneraProxy.Proxy.Streaming.H1RequestBodyTransformTest do
       assert_no_held_files(scratch)
     end
 
+    # The same spool, kept for the recording of a request that completes, is
+    # released once the exchange is recorded, whether the response goes
+    # through as it came or a response step streams it too.
+    for {label, response_ops} <- [
+          {"as it came", []},
+          {"through a response step", [%{"type" => "body", "action" => "append", "value" => "?"}]}
+        ] do
+      test "an answered request leaves no file, its response #{label}", %{tenant: tenant} do
+        %{scratch: scratch} = spool_storage()
+
+        create_pipeline(
+          tenant,
+          [path_condition("/orders")],
+          [body_op("append", %{"value" => "!"})],
+          %{response_transformations: unquote(Macro.escape(response_ops))}
+        )
+
+        tenant = allow_transformations(tenant, %{spool_threshold_bytes: 65_536})
+        {client, task, host} = open_client(tenant, start_reporting_upstream())
+
+        :ok =
+          :gen_tcp.send(
+            client,
+            "POST /orders HTTP/1.1\r\nHost: #{host}\r\nContent-Length: 300000\r\n" <>
+              "Connection: close\r\n\r\n" <> :binary.copy("p", 300_000)
+          )
+
+        assert_receive {:spilled, %{record_id: record_id}}, 2_000
+        assert record_id =~ "-held-streamed-request"
+        assert recv_all(client) =~ "upstream"
+
+        Task.await(task, 3_000)
+        assert_no_held_files(scratch)
+      end
+    end
+
+    # The whole body has gone upstream, then the upstream fails: the spool
+    # goes with the 502's recording, as it does with an answer's.
+    test "a request whose upstream fails after the body leaves no file", %{tenant: tenant} do
+      %{scratch: scratch} = spool_storage()
+      create_pipeline(tenant, [path_condition("/orders")], [body_op("append", %{"value" => "!"})])
+      tenant = allow_transformations(tenant, %{spool_threshold_bytes: 65_536})
+      {client, task, host} = open_client(tenant, start_resetting_upstream("0\r\n\r\n"))
+
+      :ok =
+        :gen_tcp.send(
+          client,
+          "POST /orders HTTP/1.1\r\nHost: #{host}\r\nContent-Length: 300000\r\n" <>
+            "Connection: close\r\n\r\n" <> :binary.copy("p", 300_000)
+        )
+
+      assert_receive {:spilled, %{record_id: record_id}}, 2_000
+      assert record_id =~ "-held-streamed-request"
+      assert recv_all(client) =~ "HTTP/1.1 502"
+
+      Task.await(task, 3_000)
+      assert_no_held_files(scratch)
+    end
+
     # A client body that breaks off partway cannot be taken back from the
     # upstream; the client is told its body was bad.
     test "a client array that breaks off partway gets a 400", %{tenant: tenant} do

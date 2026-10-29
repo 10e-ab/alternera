@@ -12,6 +12,11 @@ defmodule AlterneraProxy.SystemTest.StreamingHeaderCaseTest do
 
   This is the original Caddy bug — passing it is the primary success criterion
   for this feature (FR-001, FR-011).
+
+  `Connection` itself no longer reaches the upstream on a plain request: it
+  is hop-by-hop, and since F6 (`docs/CONFORMANCE_FINDINGS.md`) the proxy drops
+  it and every field it names. The test checks that the headers it does
+  forward keep their case, and that `Connection` stops at the proxy.
   """
   use ExUnit.Case, async: false
   @moduletag :system_test
@@ -54,13 +59,17 @@ defmodule AlterneraProxy.SystemTest.StreamingHeaderCaseTest do
     [
       "User-Agent:",
       "Accept-Encoding: GZIP, Deflate",
-      "Connection: Upgrade, KeepAlive",
       "X-Custom-MixedCase-Header: HelloWorld"
     ]
     |> Enum.each(fn expected ->
       assert String.contains?(upstream_bytes, expected),
              "Upstream missing #{inspect(expected)}.\nReceived:\n#{upstream_bytes}"
     end)
+
+    # `Connection` is hop-by-hop: it, and every field it names, stops at the
+    # proxy (RFC 9110 §7.6.1, docs/CONFORMANCE_FINDINGS.md F6).
+    refute String.contains?(String.downcase(upstream_bytes), "connection:"),
+           "Connection reached the upstream.\nReceived:\n#{upstream_bytes}"
 
     refute String.contains?(upstream_bytes, "user-agent:"),
            "Header name was lower-cased — byte-faithful path must preserve case"

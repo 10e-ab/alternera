@@ -18,8 +18,9 @@ defmodule AlterneraProxy.SystemTest.PipelineChainingTest do
        each applied pipeline writes its own execution row.
     2. After runs for every applied pipeline, inner to outer: the last
        pipeline's first.
-    3. A variable set in one pipeline is read by the next, in On receive
-       and in On send.
+    3. Each pipeline keeps its own variables: two pipelines in the chain
+       write a variable of the same name, and each reads its own value, in
+       On receive and in On send (where the inner pipeline's runs first).
     4. A Respond in a `continue` pipeline ends the chain: nothing later
        runs and nothing is forwarded.
     5. An answer in an outer pipeline's After replaces the response the
@@ -80,17 +81,24 @@ defmodule AlterneraProxy.SystemTest.PipelineChainingTest do
       on_send: [H.set_header("X-Send-B", "1"), H.set_header("X-Send-Last", "b")]
     })
 
-    # 3. A variable from a, read by b.
+    # 3. a and b each write a variable named origin and read their own.
     H.create_pipeline!(ctx, "vars a", "/ch-vars", %{
       priority: 1,
       continue: true,
-      on_receive: [H.script(~s{return "from-a"}, %{"target" => %{"in" => "vars", "name" => "origin"}})]
+      on_receive: [
+        H.script(~s{return "from-a"}, %{"target" => %{"in" => "vars", "name" => "origin"}}),
+        H.set_header("X-Origin-A", "${var.origin}")
+      ],
+      on_send: [H.set_header("X-Origin-A-Send", "${var.origin}")]
     })
 
     H.create_pipeline!(ctx, "vars b", "/ch-vars", %{
       priority: 2,
-      on_receive: [H.set_header("X-Origin", "${var.origin}")],
-      on_send: [H.set_header("X-Origin-Send", "${var.origin}")]
+      on_receive: [
+        H.script(~s{return "from-b"}, %{"target" => %{"in" => "vars", "name" => "origin"}}),
+        H.set_header("X-Origin-B", "${var.origin}")
+      ],
+      on_send: [H.set_header("X-Origin-B-Send", "${var.origin}")]
     })
 
     # 4. a answers in On receive; b never runs.
@@ -189,11 +197,15 @@ defmodule AlterneraProxy.SystemTest.PipelineChainingTest do
     assert PipelineClient.header(response, "x-send-last") == "a"
   end
 
-  test "3. a variable set in one pipeline is read by the next", ctx do
+  test "3. each pipeline in the chain keeps its own variables", ctx do
     response = PipelineMatrix.send!(ctx, path: "/ch-vars/echo")
+    headers = echo!(ctx, response)["headers"]
 
-    assert echo!(ctx, response)["headers"]["x-origin"] == ["from-a"]
-    assert PipelineClient.header(response, "x-origin-send") == "from-a"
+    assert headers["x-origin-a"] == ["from-a"]
+    assert headers["x-origin-b"] == ["from-b"]
+    # b's On send runs before a's: a still reads its own value after b's.
+    assert PipelineClient.header(response, "x-origin-b-send") == "from-b"
+    assert PipelineClient.header(response, "x-origin-a-send") == "from-a"
   end
 
   test "4. a Respond in a continue pipeline ends the chain", ctx do

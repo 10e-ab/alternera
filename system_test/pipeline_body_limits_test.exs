@@ -13,8 +13,9 @@ defmodule AlterneraProxy.SystemTest.PipelineBodyLimitsTest do
   bodies with a content-length; the refusal case sends one chunked too.
 
     * B-1: no pipeline limit, a 1.5 MiB body: over the tenant's 1 MiB cap,
-      so it is not held, goes through untouched, and the body phase is
-      recorded skipped with "body over the cap".
+      so it is not held; with `over_limit: bypass` it goes through
+      untouched and the body phase is recorded skipped with "body over the
+      cap" (the default, refuse, fails the body step instead).
     * B-2: a 4 MiB limit, 3 MiB request and response bodies: held and
       rewritten; the original and the rewritten body are both recorded.
     * B-3: a 4 MiB limit refusing a 6 MiB request: 413 with
@@ -61,6 +62,7 @@ defmodule AlterneraProxy.SystemTest.PipelineBodyLimitsTest do
     PipelineMatrix.put_tenant_settings!(ctx, %{body_transformations_enabled: true})
 
     H.create_pipeline!(ctx, "b1 no limit", "/lim-b1/", %{
+      over_limit: "bypass",
       on_receive: [rewrite("b1-req")],
       on_send: [rewrite("b1-resp")]
     })

@@ -1018,8 +1018,9 @@ included, and On error reads them all. A step in a branch that did not
 run, or that failed, reads as absent. Saving a step that names a later
 step, itself, or a step this pipeline does not have is refused, naming
 both. Step outputs stay in their pipeline, and in the call they run in:
-another pipeline, or a called one, never sees them. To share a value
-between pipelines, write it to a variable.
+another pipeline, or a called one, never sees them. To keep a value for
+a later step, write it to a variable; to give it to another pipeline,
+use [context](#context) or an [inner parameter](#inner-parameters).
 
 A step's `body` and `outputs` are kept only when a later step reads
 them, so a large response body nobody reads costs nothing; `status`,

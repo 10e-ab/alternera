@@ -25,9 +25,10 @@ defmodule AlterneraProxy.SystemTest.PipelineBodyStreamingTest do
       skipped with that reason.
     * B-26 (forward door): an HTTP/1.0 client cannot take a chunked
       answer, so a response within the pipeline's hold is held and sent
-      with a length. One over the hold goes through untouched,
-      close-delimited: no `Transfer-Encoding`, the upstream's chunks
-      decoded, the connection closed after it (D-11, fixed as F38).
+      with a length. One over the hold, in a pipeline whose `over_limit` is
+      bypass, goes through untouched, close-delimited: no
+      `Transfer-Encoding`, the upstream's chunks decoded, the connection
+      closed after it (D-11, fixed as F38).
     * B-27: the upstream drops the connection after a streamed 10 MiB
       request began: the proxy does not retry it (the upstream sees the
       request once).
@@ -90,6 +91,13 @@ defmodule AlterneraProxy.SystemTest.PipelineBodyStreamingTest do
     H.create_pipeline!(ctx, "append", "/stream-append/", %{
       on_receive: [append.("append-req")],
       on_send: [append.("append-resp")]
+    })
+
+    # Over the hold its steps are bypassed, not refused (B-26).
+    H.create_pipeline!(ctx, "append bypass", "/stream-bypass/", %{
+      over_limit: "bypass",
+      on_receive: [append.("bypass-req")],
+      on_send: [append.("bypass-resp")]
     })
 
     H.create_pipeline!(ctx, "append held", "/stream-held/", %{
@@ -289,14 +297,14 @@ defmodule AlterneraProxy.SystemTest.PipelineBodyStreamingTest do
       refute Map.has_key?(headers, "transfer-encoding")
       assert BodyGen.sha256_of(body) == appended_sha(size, 56)
 
-      # Over the hold (no pipeline limit, so the tenant's 1 MiB cap) the
-      # steps are bypassed and the upstream's chunked answer goes through
-      # untouched. RFC 9112 §6.1: never `Transfer-Encoding` to an HTTP/1.0
+      # Over the hold (no pipeline limit, so the tenant's 1 MiB cap) a
+      # bypassing pipeline's steps are skipped and the upstream's chunked
+      # answer goes through untouched. RFC 9112 §6.1: never `Transfer-Encoding` to an HTTP/1.0
       # client, so it is decoded and close-delimited (D-11, fixed as F38).
       {status, headers, body} =
         http10_get(
           PipelineClient.new_test_id(),
-          "#{upstream}/stream-append/gen/#{size}/56/binary"
+          "#{upstream}/stream-bypass/gen/#{size}/56/binary"
         )
 
       assert status == 200
