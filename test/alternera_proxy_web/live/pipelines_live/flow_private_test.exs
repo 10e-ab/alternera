@@ -1,0 +1,183 @@
+defmodule AlterneraProxyWeb.PipelinesLive.FlowPrivateTest do
+  @moduledoc """
+  A private pipeline in the flow view (`Pipelines.Private`): no request
+  reaches it, Call steps run it. The flow draws it as a call: a dashed
+  frame and a Private band naming how many pipelines call it, its callers
+  under the Pipeline card, Call in and Return ends, its parameters in the
+  Match box's place, and the last call into it to preview against
+  (`LastMatch.fetch_call/4`).
+  """
+
+  use AlterneraProxyWeb.ConnCase, async: true
+  import Phoenix.LiveViewTest
+  import AlterneraProxy.TestHelpers
+  import AlterneraProxy.ListFixtures, only: [create_http_exchange: 2]
+
+  alias AlterneraProxy.Pipelines.Pipeline
+  alias AlterneraProxy.Pipelines.PipelineExecution
+  alias AlterneraProxyWeb.PipelinesLive.LastMatch
+
+  setup %{conn: conn} do
+    tenant = create_tenant()
+
+    user =
+      create_user(%{
+        email: "flow-private-#{System.unique_integer([:positive])}@example.com",
+        current_tenant_id: tenant.id
+      })
+
+    private =
+      create_pipeline(tenant, %{
+        name: "Part #{System.unique_integer([:positive])}",
+        private: true,
+        parameters: [%{"name" => "item_number", "type" => "text", "required" => true}],
+        implementation: [
+          %{"id" => "answer", "plugin" => "respond", "settings" => %{"status" => 200}}
+        ]
+      })
+
+    caller =
+      create_pipeline(tenant, %{
+        name: "Parts API #{System.unique_integer([:positive])}",
+        implementation: [
+          %{
+            "id" => "get-part",
+            "plugin" => "call",
+            "settings" => %{
+              "pipeline_id" => private.id,
+              "inputs" => [%{"name" => "item_number", "value" => "42"}]
+            }
+          }
+        ]
+      })
+
+    {:ok,
+     conn: log_in_user(conn, user), user: user, tenant: tenant, private: private, caller: caller}
+  end
+
+  defp create_pipeline(tenant, attrs) do
+    Pipeline
+    |> Ash.Changeset.for_create(
+      :create,
+      Map.merge(
+        %{
+          tenant_id: tenant.id,
+          host_pattern: "private-#{tenant.id}.example.com",
+          priority: 100,
+          implementation: [%{"id" => "upstream", "plugin" => "upstream"}]
+        },
+        attrs
+      ),
+      authorize?: false,
+      tenant: tenant.id
+    )
+    |> Ash.create!(tenant: tenant.id)
+  end
+
+  # An execution of `pipeline` on a new exchange, with `steps` recorded.
+  defp record(tenant, pipeline, steps) do
+    exchange = create_http_exchange(tenant, %{url: "https://private-#{tenant.id}.example.com/p"})
+
+    PipelineExecution
+    |> Ash.Changeset.for_create(:create, %{
+      tenant_id: tenant.id,
+      pipeline_id: pipeline.id,
+      exchange_id: exchange.id,
+      method: "GET",
+      original_url: exchange.url,
+      transformed_url: exchange.url,
+      conditions_matched: true,
+      summary: %{"steps" => steps},
+      execution_time_us: 900,
+      success: true
+    })
+    |> Ash.create!(tenant: tenant.id, authorize?: false)
+
+    exchange
+  end
+
+  defp call_step(callee_id),
+    do: %{
+      "id" => "get-part",
+      "path" => "implementation/0",
+      "plugin" => "call",
+      "outcome" => "called",
+      "summary" => %{"pipeline_id" => callee_id},
+      "inputs" => %{"item_number" => "42"}
+    }
+
+  test "a private pipeline is drawn as a call, framed, with its callers", %{
+    conn: conn,
+    private: private,
+    caller: caller
+  } do
+    {:ok, view, _html} = live(conn, ~p"/pipelines/#{private}/flow")
+
+    assert has_element?(view, "#pipeline-flow[data-private='true']")
+    assert has_element?(view, "#pipeline-flow-private", "Private")
+    assert has_element?(view, "#pipeline-flow-private-callers", "Called by 1 pipeline")
+
+    assert has_element?(
+             view,
+             ~s|#pipeline-flow-called-by-#{caller.id}[href="/pipelines/#{caller.id}/flow"]|,
+             caller.name
+           )
+
+    assert has_element?(view, "#pipeline-flow-node-request", "Call in")
+    assert has_element?(view, "#pipeline-flow-call-params", "1 parameter")
+    assert has_element?(view, "#pipeline-flow-node-response", "Return")
+    assert has_element?(view, "#pipeline-flow-node-match", "Parameters")
+    assert has_element?(view, "#pipeline-flow-param-item_number", "required")
+    # Nothing of matching: no Match box, no priority, no wrappers note.
+    refute has_element?(view, "#pipeline-flow-node-match", "Match")
+    refute has_element?(view, "#pipeline-flow-node-pipeline", "Priority")
+    refute has_element?(view, "#pipeline-flow-no-wrappers")
+  end
+
+  test "an ordinary pipeline keeps its request and its match", %{conn: conn, caller: caller} do
+    {:ok, view, _html} = live(conn, ~p"/pipelines/#{caller}/flow")
+
+    refute has_element?(view, "#pipeline-flow[data-private]")
+    refute has_element?(view, "#pipeline-flow-private")
+    refute has_element?(view, "#pipeline-flow-called-by")
+    assert has_element?(view, "#pipeline-flow-node-request", "Request")
+    assert has_element?(view, "#pipeline-flow-node-match", "Match")
+  end
+
+  describe "the last call into it" do
+    test "is the newest caller execution whose Call step ran it", %{
+      tenant: tenant,
+      user: user,
+      private: private,
+      caller: caller
+    } do
+      called = record(tenant, caller, [call_step(private.id)])
+      # Newer, but the caller did not run the private pipeline that time.
+      record(tenant, caller, [%{"id" => "other", "plugin" => "respond"}])
+
+      assert {:ok, %{exchange_id: exchange_id}} =
+               LastMatch.fetch_call(
+                 to_string(private.id),
+                 [to_string(caller.id)],
+                 user,
+                 tenant.id
+               )
+
+      assert exchange_id == called.id
+      assert LastMatch.fetch_call(to_string(private.id), [], user, tenant.id) == :none
+    end
+
+    test "is what the flow previews against, named a call", %{
+      conn: conn,
+      tenant: tenant,
+      private: private,
+      caller: caller
+    } do
+      record(tenant, caller, [call_step(private.id)])
+      {:ok, view, _html} = live(conn, ~p"/pipelines/#{private}/flow")
+
+      assert has_element?(view, "#pipeline-flow-preview-bar", "Last call")
+      refute has_element?(view, "#pipeline-flow-preview-bar", "Last match")
+    end
+  end
+end

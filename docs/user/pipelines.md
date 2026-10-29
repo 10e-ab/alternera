@@ -1206,9 +1206,20 @@ switching **Private** off leaves it as it is.
 The pipeline list and tree mark it **private**, and the Call step's
 pipeline list shows private pipelines first. The editor's preview and
 the flow view's dry run always run a private pipeline as a call (**Run
-as a call** stays on), with the parameters a caller would pass. In the
-flow view the **Match** box says it takes no request, and its panel has
-the same **Private** switch while you edit.
+as a call** stays on), with the parameters a caller would pass.
+
+The flow view draws a private pipeline as a call. A dashed frame runs
+round the diagram, and a **Private** band above it says no request
+reaches it and how many pipelines call it; under the Pipeline card,
+**Called by** lists them, each a link to its flow. **Call in** and
+**Return** take the place of **Request** and **Response**, **Call in**
+saying how many parameters it takes, and a **Parameters** box takes the
+**Match** box's: each parameter with its type and whether it is
+required, and on a preview the value the call passed. Its panel still
+holds the match, with the same **Private** switch while you edit. The
+card leaves out the priority, which only orders matching. **Preview
+against** offers **Last call** in place of **Last match**: the newest
+call into it in the day, among its callers' last 50 runs.
 
 Pipelines that stood in for private ones before the switch existed, with
 a host ending in `.callee.invalid` or the host `[private]`, were made

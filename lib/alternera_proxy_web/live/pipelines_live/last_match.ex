@@ -66,6 +66,62 @@ defmodule AlterneraProxyWeb.PipelinesLive.LastMatch do
     end
   end
 
+  # How many of the callers' newest executions a last call is looked for
+  # in: a caller whose Call step runs the private pipeline only now and
+  # then is not scanned further back than this.
+  @call_scan 50
+
+  @doc """
+  A private pipeline's last call (`Pipelines.Private`: no request matches
+  it): the newest execution in the last day of one of `caller_ids` whose
+  recorded steps called `pipeline_id`, with its exchange, as `user` in
+  `tenant_id`. `{:ok, match}`, `:none`, or `:error` (logged). It looks at
+  the callers' newest #{@call_scan} executions in the day.
+  """
+  @spec fetch_call(String.t(), [String.t()], term(), String.t()) ::
+          {:ok, match()} | :none | :error
+  def fetch_call(_pipeline_id, [], _user, _tenant_id), do: :none
+
+  def fetch_call(pipeline_id, caller_ids, user, tenant_id) do
+    floor = UUIDv7.from_datetime(DateTime.add(UUIDv7.now(), -@window_seconds, :second))
+
+    PipelineExecution
+    |> Ash.Query.filter(pipeline_id in ^caller_ids and id >= ^floor)
+    |> Ash.Query.sort(id: :desc)
+    |> Ash.Query.limit(@call_scan)
+    |> Ash.Query.select([:id, :exchange_id, :inserted_at, :summary])
+    |> Ash.read(actor: user, tenant: tenant_id)
+    |> case do
+      {:ok, executions} ->
+        case Enum.find(executions, &called?(Map.get(&1.summary || %{}, "steps"), pipeline_id)) do
+          nil -> :none
+          execution -> {:ok, %{at: execution.inserted_at, exchange_id: execution.exchange_id}}
+        end
+
+      {:error, error} ->
+        Logger.error(
+          "Failed to read the last call of pipeline #{pipeline_id} by #{inspect(caller_ids)}: " <>
+            inspect(error)
+        )
+
+        :error
+    end
+  end
+
+  # Whether recorded steps hold a Call step that ran `pipeline_id`, at any
+  # depth (a Call's own `calls`, a container's steps).
+  defp called?(steps, pipeline_id) when is_list(steps),
+    do: Enum.any?(steps, &called?(&1, pipeline_id))
+
+  defp called?(%{"plugin" => "call", "summary" => %{"pipeline_id" => id}}, pipeline_id)
+       when id == pipeline_id,
+       do: true
+
+  defp called?(%{} = step, pipeline_id),
+    do: step |> Map.values() |> Enum.any?(&(is_list(&1) and called?(&1, pipeline_id)))
+
+  defp called?(_other, _pipeline_id), do: false
+
   @doc ~s(How long ago `at` was: "just now", "N min ago", "N h ago".)
   @spec relative_time(DateTime.t()) :: String.t()
   def relative_time(%DateTime{} = at) do
