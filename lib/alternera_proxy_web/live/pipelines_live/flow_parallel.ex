@@ -148,11 +148,12 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowParallel do
        ) do
     marked =
       for {path, mark} <- nodes,
-          not String.contains?(hd(String.split(path, "/")), ":"),
+          section = hd(String.split(path, "/")),
+          not String.contains?(section, ":"),
           %{} = node <- [FlowGraph.find(state.flow, path)],
           id = Map.get(node, :id),
           is_binary(id),
-          do: {id, Atom.to_string(mark), hd(String.split(path, "/"))}
+          do: {id, Atom.to_string(mark), section}
 
     %{
       steps: Map.new(marked, fn {id, mark, _section} -> {id, mark} end),
