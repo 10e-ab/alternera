@@ -145,6 +145,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
           current_user: assigns.current_user,
           diff: history_diff(assigns.state),
           match: FlowState.dry_match(assigns.state),
+          # A private pipeline (`Pipelines.Private`): no request reaches it,
+          # Call steps run it; its ends and gate are a call's.
+          private?: FlowState.private?(assigns.state),
+          call_params: call_params(assigns.state),
           link_exchange: FlowState.link_exchange(assigns.state),
           view: assigns.state.details_tab,
           calls: FlowState.open_calls(assigns.state),
@@ -180,6 +184,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
       data-flow-selected={@state.selected && @state.selected.path}
       data-orientation="horizontal"
       data-layout={@state.layout}
+      data-private={FlowState.private?(@state) && "true"}
       class="ap-flow ap-card overflow-hidden"
     >
       <div class="flex flex-wrap items-center gap-2 border-b border-gray-200 px-3 py-2 dark:border-gray-700">
@@ -361,11 +366,13 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
           target={@target || "##{@id}"}
         />
         <span class="flex-1"></span>
-        <%= if @state.wrappers == [] do %>
+        <%!-- A private pipeline is never wrapped: nothing to say. --%>
+        <%= if @state.wrappers == [] and not FlowState.private?(@state) do %>
           <span id={"#{@id}-no-wrappers"} class="text-xs text-gray-500 dark:text-gray-400">
             No pipeline wraps this one
           </span>
-        <% else %>
+        <% end %>
+        <%= if @state.wrappers != [] do %>
           <label class="inline-flex items-center gap-2 text-sm text-gray-700 dark:text-gray-200">
             <.switch_button
               id={"#{@id}-wrappers"}
@@ -403,6 +410,23 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
             aria-label="Show the selected step's result on the exchange under it"
           /> Inline diff
         </label>
+      </div>
+
+      <%!-- A private pipeline: how it runs, and who runs it. --%>
+      <div
+        :if={FlowState.private?(@state)}
+        id={"#{@id}-private"}
+        class="ap-flow-private-band"
+      >
+        <.alternera_badge color="indigo">Private</.alternera_badge>
+        <span class="flex-1">No request reaches it: it runs only when a Call step calls it.</span>
+        <span id={"#{@id}-private-callers"} class="text-gray-500 dark:text-gray-400">
+          {case length(@state.callers) do
+            0 -> "No pipeline calls it"
+            1 -> "Called by 1 pipeline"
+            n -> "Called by #{n} pipelines"
+          end}
+        </span>
       </div>
 
       <.edit_bar :if={not @parallel?} id={@id} state={@state} target={@target} />
@@ -478,11 +502,16 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
                 linked={FlowState.linked_exchange_id(@state)}
                 ctx={@ctx}
               />
+              <.called_by :if={@ctx.private?} id={@id} callers={@state.callers} flow={@state} />
               <%= if @frames == [] do %>
                 <div class="ap-flow-seq ap-flow-main">
                   <.terminal side="request" ctx={@ctx} />
                   <div class="ap-flow-arrow" aria-hidden="true"></div>
-                  <.match_box pipeline={@state.drawn_from} ctx={@ctx} />
+                  <%= if @ctx.private? do %>
+                    <.parameters_box pipeline={@state.drawn_from} ctx={@ctx} />
+                  <% else %>
+                    <.match_box pipeline={@state.drawn_from} ctx={@ctx} />
+                  <% end %>
                   <%= for section <- @state.flow.sections do %>
                     <div class="ap-flow-arrow" aria-hidden="true"></div>
                     <.flow_section section={section} inner={[]} ctx={@ctx} />
@@ -627,6 +656,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
       <span class="ap-flow-sheet-band">
         <span class="ap-flow-sheet-kind">
           <.icon name="hero-cog-6-tooth" class="h-3 w-3" /> Pipeline
+          <span :if={@ctx.private?}>· Private</span>
         </span>
         <span class="ap-flow-sheet-name">{@name}</span>
         <FlowHistoryPanel.diff_badge
@@ -641,7 +671,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
           <span class={["ap-pill", if(@enabled?, do: "ap-pill-sky", else: "ap-pill-gray")]}>
             {if @enabled?, do: "Enabled", else: "Disabled"}
           </span>
-          <span :if={@priority}>
+          <%!-- Priority orders matching; a private pipeline matches nothing. --%>
+          <span :if={@priority && not @ctx.private?}>
             <span class="ap-flow-sheet-label">Priority</span> {@priority}
           </span>
           <span :if={@deadline}>
@@ -660,6 +691,123 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
         </span>
       </span>
     </button>
+    """
+  end
+
+  # The ends' names: a request and its response, or for a private
+  # pipeline a call into it and what it returns.
+  defp terminal_name("request", true), do: "Call in"
+  defp terminal_name("response", true), do: "Return"
+  defp terminal_name("request", _private?), do: "Request"
+  defp terminal_name(_response, _private?), do: "Response"
+
+  defp params_label(nil), do: "no parameters"
+  defp params_label(%{declared: []}), do: "no parameters"
+  defp params_label(%{declared: [_one]}), do: "1 parameter"
+  defp params_label(%{declared: declared}), do: "#{length(declared)} parameters"
+
+  # A private pipeline's parameters (`Pipelines.Private`): what it declares
+  # (name, type, required) and, on the preview's call, what the caller
+  # passed (`PreviewSetup`'s `parameters`); nil for any other pipeline.
+  defp call_params(state) do
+    if FlowState.private?(state) do
+      passed =
+        case state.preview do
+          %{setup: %{parameters: fields}} when is_list(fields) ->
+            Map.new(fields, &{&1.name, &1})
+
+          _none ->
+            %{}
+        end
+
+      declared =
+        for row <- List.wrap(field(state.drawn_from, :parameters)),
+            name = row["name"] || Map.get(row, :name),
+            is_binary(name) do
+          %{
+            name: name,
+            type: row["type"] || Map.get(row, :type) || "text",
+            required?: (row["required"] || Map.get(row, :required)) == true,
+            passed: passed |> Map.get(name) |> passed_text()
+          }
+        end
+
+      %{declared: declared}
+    end
+  end
+
+  defp passed_text(%{source: :recorded, value: value}) when not is_nil(value),
+    do: PreviewInputs.text(value)
+
+  defp passed_text(_field), do: nil
+
+  # In place of the Match box for a private pipeline, which no request
+  # matches: what a call passes it. A click opens the match's panel, where
+  # its host stays `[private]` (`FlowMatchPanel`).
+  attr :pipeline, :map, required: true
+  attr :ctx, :map, required: true
+
+  defp parameters_box(assigns) do
+    ~H"""
+    <button
+      type="button"
+      id={"#{@ctx.id}-node-match"}
+      data-flow-node="match"
+      class="ap-flow-node ap-flow-params"
+      title="What a Call step passes this pipeline"
+    >
+      <span :if={@ctx.match} class="inline-flex items-center gap-1.5 self-start">
+        <.alternera_badge color="indigo">called</.alternera_badge>
+        <.node_time us={@ctx.match.us} />
+      </span>
+      <span class="flex items-center gap-1.5">
+        <.icon
+          name="hero-arrow-down-on-square"
+          class="h-3.5 w-3.5 flex-none text-gray-500 dark:text-gray-400"
+        />
+        <span class="ap-flow-node-name">Parameters</span>
+      </span>
+      <span :if={@ctx.call_params.declared == []} class="ap-flow-node-summary">
+        none declared
+      </span>
+      <span
+        :for={param <- @ctx.call_params.declared}
+        id={"#{@ctx.id}-param-#{param.name}"}
+        class="ap-flow-node-summary block"
+      >
+        <span class="font-mono text-gray-800 dark:text-gray-100">{param.name}</span>
+        {param.type}{if param.required?, do: " · required"}
+        <span :if={param.passed} class="block truncate font-mono" title={param.passed}>
+          = {param.passed}
+        </span>
+      </span>
+    </button>
+    """
+  end
+
+  # A private pipeline's callers, under its card: each a link to its flow,
+  # previewing the same exchange.
+  attr :id, :string, required: true
+  attr :callers, :list, required: true
+  attr :flow, :map, required: true
+
+  defp called_by(assigns) do
+    ~H"""
+    <div id={"#{@id}-called-by"} class="ap-flow-called-by">
+      <span class="ap-flow-sheet-label">Called by</span>
+      <span :if={@callers == []} class="text-gray-500 dark:text-gray-400">
+        no pipeline: a Call step names it by id or name
+      </span>
+      <.link
+        :for={caller <- @callers}
+        id={"#{@id}-called-by-#{caller.id}"}
+        navigate={flow_path(caller.id, FlowState.link_exchange(@flow))}
+        data-workbench-open={workbench_key(caller.id, FlowState.link_exchange(@flow))}
+        class="block truncate text-blue-600 hover:underline dark:text-blue-400"
+      >
+        ↳ {caller.name}
+      </.link>
+    </div>
     """
   end
 
@@ -1360,9 +1508,17 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
            outcome; over the pill, as a caption, who made the request
            and when, or the exchange's response time and the dry run's
            pipeline time (`FlowTimings`). --%>
-      {if @side == "request", do: "Request", else: "Response"}
+      {terminal_name(@side, @ctx.private?)}
+      <%!-- A private pipeline's Call in: how many parameters it takes. --%>
+      <span
+        :if={@side == "request" and @ctx.private?}
+        id={"#{@ctx.id}-call-params"}
+        class="ap-pill ap-pill-indigo"
+      >
+        {params_label(@ctx.call_params)}
+      </span>
       <HttpExchangeComponents.method_badge
-        :if={(@side == "request" and @ctx.timings) && @ctx.timings.method}
+        :if={(@side == "request" and not @ctx.private? and @ctx.timings) && @ctx.timings.method}
         method={@ctx.timings.method}
       />
       <HttpExchangeComponents.status_badge
@@ -1441,7 +1597,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
       <div class="flex items-start gap-2 border-b border-gray-200 px-4 py-3 dark:border-gray-700">
         <div class="min-w-0 flex-1">
           <h2 class="text-base font-semibold text-gray-900 dark:text-white">
-            {if @flow.selected.side == :request, do: "Request", else: "Response"}
+            {terminal_name(to_string(@flow.selected.side), FlowState.private?(@flow))}
           </h2>
           <p class="text-xs text-gray-500 dark:text-gray-400">
             {if @flow.selected.side == :request,

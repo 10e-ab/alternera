@@ -731,6 +731,24 @@
   .ap-flow-match {
     @apply w-44 border-dashed;
   }
+  /* A private pipeline (`Pipelines.Private`, `data-private`): no request
+   * reaches it. A dashed indigo frame round the canvas (indigo as Call
+   * steps are), a band saying how it runs, its callers under the card,
+   * and its parameters in the Match box's place. Always with the word
+   * Private: never the colour alone. */
+  .ap-flow[data-private] .ap-flow-viewport {
+    outline: 2px dashed var(--color-indigo-400);
+    outline-offset: -10px;
+  }
+  .ap-flow-private-band {
+    @apply flex flex-wrap items-center gap-2 border-b border-l-4 border-gray-200 border-l-indigo-500 bg-white px-3 py-1.5 text-xs text-gray-700 dark:border-gray-700 dark:border-l-indigo-400 dark:bg-gray-900/60 dark:text-gray-200;
+  }
+  .ap-flow-called-by {
+    @apply -mt-2 mb-4 w-80 space-y-0.5 rounded-lg border border-gray-200 bg-white px-3 py-2 text-xs dark:border-gray-700 dark:bg-gray-800;
+  }
+  .ap-flow-params {
+    @apply w-48 border-indigo-300 dark:border-indigo-700;
+  }
   /* Edit mode: a choice branch's handle and arrows (`FlowCanvas` drags
    * the handle onto another branch). In the vertical orientation the
    * branches stand side by side, so the arrows point sideways. */

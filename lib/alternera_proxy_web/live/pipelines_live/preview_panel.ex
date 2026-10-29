@@ -229,6 +229,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.PreviewPanel do
   defp option_label(%{kind: :source, at: at}, _copy_at, user),
     do: "Linked exchange · #{LastMatch.absolute_time(at, user)}"
 
+  # A private pipeline's last: the last call into it (no request matches it).
+  defp option_label(%{kind: :last, call?: true, at: at}, _copy_at, _user),
+    do: "Last call · #{LastMatch.relative_time(at)}"
+
   defp option_label(%{kind: :last, at: at}, _copy_at, _user),
     do: "Last match · #{LastMatch.relative_time(at)}"
 

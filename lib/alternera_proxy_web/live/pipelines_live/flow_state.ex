@@ -23,12 +23,14 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
   alias AlterneraProxy.Editing.Session
   alias AlterneraProxy.Editing.Sessions
   alias AlterneraProxy.Partition.UUIDv7
+  alias AlterneraProxy.Pipelines.Callers
   alias AlterneraProxy.Pipelines.ExchangeExecutions
   alias AlterneraProxy.Pipelines.Flow
   alias AlterneraProxy.Pipelines.JsonPaths
   alias AlterneraProxy.Pipelines.Nesting
   alias AlterneraProxy.Pipelines.Node
   alias AlterneraProxy.Pipelines.Pipeline
+  alias AlterneraProxy.Pipelines.Private
   alias AlterneraProxy.Pipelines.Revisions
   alias AlterneraProxy.Proxy.HttpExchange
   alias AlterneraProxyWeb.Components.ExchangeChanges
@@ -97,6 +99,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
           tenant_id: String.t(),
           flow: FlowGraph.t(),
           wrappers: [wrapper()],
+          callers: [%{id: String.t(), name: String.t()}],
           called: %{String.t() => String.t()},
           can_write?: boolean(),
           show_wrappers?: boolean(),
@@ -315,6 +318,38 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
     |> at_revisions(Keyword.get(opts, :revisions, %{}), pipeline.tenant_id)
   end
 
+  # A private pipeline's callers (`Pipelines.Private`, `Callers`): the
+  # other pipelines whose Call steps run it, by name. Any other pipeline
+  # is reached by its traffic, and the flow lists no callers.
+  defp callers(pipeline, others) do
+    if Private.private?(pipeline) do
+      pipeline
+      |> Callers.callers_in(others)
+      |> Enum.map(&%{id: to_string(&1.id), name: &1.name})
+      |> Enum.sort_by(& &1.name)
+    else
+      []
+    end
+  end
+
+  @doc """
+  Whether the pipeline as drawn is private (`Pipelines.Private`): it
+  matches no request and runs only from Call steps, which the flow draws
+  as such (`FlowComponents`).
+  """
+  @spec private?(t()) :: boolean()
+  def private?(%{drawn_from: drawn}), do: Private.private?(drawn)
+
+  # The last match the Preview offers; a private pipeline's is the last
+  # call into it, as no request matches it (`LastMatch.fetch_call/4`).
+  defp fetch_last_match(state, user) do
+    id = to_string(state.pipeline.id)
+
+    if private?(state),
+      do: LastMatch.fetch_call(id, Enum.map(state.callers, & &1.id), user, state.tenant_id),
+      else: LastMatch.fetch(id, user, state.tenant_id)
+  end
+
   defp wrappers(pipeline, others) do
     pipeline
     |> Nesting.wrappers(others)
@@ -346,6 +381,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
 
     others = other_pipelines(pipeline, new?, user, opts)
     wrappers = wrappers(pipeline, others)
+    callers = callers(pipeline, others)
 
     {calls, called} = calls_and_called(pipeline, flow, wrappers, others, user)
 
@@ -354,6 +390,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
       tenant_id: tenant_id,
       flow: flow,
       wrappers: wrappers,
+      callers: callers,
       called: called,
       can_write?:
         not historical? and
@@ -918,7 +955,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
     last =
       case state.last_match do
         {:ok, %{exchange_id: id, at: at}} when is_binary(id) ->
-          [%{kind: :last, exchange_id: id, at: at}]
+          [%{kind: :last, exchange_id: id, at: at, call?: private?(state)}]
 
         _none ->
           []
@@ -935,7 +972,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
       if state.last_match == nil,
         do: %{
           state
-          | last_match: LastMatch.fetch(to_string(state.pipeline.id), user, state.tenant_id)
+          | last_match: fetch_last_match(state, user)
         },
         else: state
 
@@ -1238,7 +1275,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
   def refresh_last_match(state, user) do
     state = %{
       state
-      | last_match: LastMatch.fetch(to_string(state.pipeline.id), user, state.tenant_id)
+      | last_match: fetch_last_match(state, user)
     }
 
     if state.preview_choice in [:last, nil], do: load_preview(state, user), else: state
@@ -1648,7 +1685,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
       if state.last_match == nil and user and not new?(state),
         do: %{
           state
-          | last_match: LastMatch.fetch(to_string(state.pipeline.id), user, state.tenant_id)
+          | last_match: fetch_last_match(state, user)
         },
         else: state
 

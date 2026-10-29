@@ -229,7 +229,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEditingTest do
       assert draft_document(key)["labels"]["path"] == "[private]"
       assert draft_document(key)["host_pattern"] == "api.example.test"
       assert has_element?(view, "#pipeline-flow-match-host-private")
-      assert has_element?(view, ~s|[data-flow-node="match"]|, "no request: only called")
+      # Drawn as a call from then on (`FlowState.private?/1`).
+      assert has_element?(view, ~s|[data-flow-node="match"]|, "Parameters")
+      assert has_element?(view, "#pipeline-flow[data-private='true']")
 
       view |> element("#pipeline-flow-match-private") |> render_click()
       assert draft_document(key)["private"] == false
