@@ -14,6 +14,7 @@ defmodule AlterneraProxy.Pipelines.RevisionsTest do
   alias AlterneraProxy.Pipelines.Engine
   alias AlterneraProxy.Pipelines.Pipeline
   alias AlterneraProxy.Pipelines.Revisions
+  alias AshPostgres.DataLayer.Info, as: DataLayerInfo
 
   setup do
     tenant = create_tenant()
@@ -44,7 +45,7 @@ defmodule AlterneraProxy.Pipelines.RevisionsTest do
     |> Ash.update!(tenant: ctx.tenant.id)
   end
 
-  defp versions_table, do: AshPostgres.DataLayer.Info.table(Pipeline.Version)
+  defp versions_table, do: DataLayerInfo.table(Pipeline.Version)
 
   defp versions(pipeline_id, tenant_id) do
     Pipeline.Version
