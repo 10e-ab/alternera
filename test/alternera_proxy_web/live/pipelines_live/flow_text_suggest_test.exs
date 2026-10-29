@@ -118,6 +118,38 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTextSuggestTest do
     assert_push_event(view, "pipeline_text:suggestion", %{request: 3, text: "second"})
   end
 
+  test "a member who may only read the pipeline gets no Suggest, and a request by hand calls nothing",
+       %{conn: conn, pipeline: pipeline} do
+    fake = FakeModelApi.start([{:text, "never"}])
+
+    # Shared with tenants, so the assistant is offered to a plain member.
+    SystemSettings.put_test_override(:assistant, %{
+      backends: %{
+        "claude_code" => %{"enabled" => false},
+        "openai_api" => %{
+          "enabled" => true,
+          "model" => "test-model",
+          "base_url" => fake.url,
+          "shared" => true
+        }
+      },
+      openai_api_key_set?: true
+    })
+
+    viewer = AlterneraProxy.MaskingFixtures.member(%{id: pipeline.tenant_id}, "log_viewer")
+    {:ok, view, _html} = live(log_in_user(conn, viewer), ~p"/pipelines/#{pipeline}/flow")
+    view |> element("#pipeline-flow-layout-text") |> render_click()
+    refute has_element?(view, "#pipeline-text-suggest")
+
+    view
+    |> element("#pipeline-text")
+    |> render_hook("pipeline_text_suggest", %{"before" => "a", "after" => "", "request" => 1})
+
+    render_async(view)
+    refute_push_event(view, "pipeline_text:suggestion", %{}, 200)
+    assert FakeModelApi.requests(fake) == []
+  end
+
   test "without an API backend there is no Suggest, and a request is answered with why",
        %{conn: conn, pipeline: pipeline} do
     SystemSettings.put_test_override(:assistant, %{
