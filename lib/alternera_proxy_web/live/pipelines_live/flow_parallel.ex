@@ -14,7 +14,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowParallel do
   (`message/3`) as what the host does next. The state is `FlowState`'s
   `parallel`: the host's view of the editor (`host`), the editing session
   it joined (`session`, left when the layout goes back to the canvas or
-  the host stops drawing it) and the step to bring into view (`reveal`).
+  the Workbench stops drawing the tab) and the step to bring into view
+  (`reveal`). A page closed needs nothing: the session monitors the
+  process that joined and drops its client when it goes.
 
   Parallel is for a saved pipeline as it is now: not a new one (it is
   created on the canvas) nor an earlier revision (read only, drawn).
@@ -80,13 +82,13 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowParallel do
 
   def set_layout(state, _canvas, _user), do: state
 
-  # The selected step, for the editor to bring into view (a step of this
-  # pipeline, by its id; a fresh ref each time so the same step is
-  # revealed again).
+  # The selected step, for the editor to bring into view (by its id; a
+  # fresh ref each time so the same step is revealed again). The flow's
+  # own graph holds this pipeline's steps alone: a wrapper's or a callee's
+  # path is not found there.
   defp reveal(%{selected: %{path: path}} = state) do
     with %{} = node <- FlowGraph.find(state.flow, path),
-         id when is_binary(id) <- Map.get(node, :id),
-         true <- Map.get(node, :pipeline_id) in [nil, to_string(state.pipeline.id)] do
+         id when is_binary(id) <- Map.get(node, :id) do
       {id, make_ref()}
     else
       _none -> nil
