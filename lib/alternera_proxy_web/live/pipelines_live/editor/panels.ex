@@ -80,6 +80,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Panels do
   alias AlterneraProxy.Pipelines.Declarations
   alias AlterneraProxy.Pipelines.Flow
   alias AlterneraProxy.Pipelines.Nesting
+  alias AlterneraProxy.Pipelines.Private
   alias AlterneraProxyWeb.Components.EnabledSwitch
   alias AlterneraProxyWeb.Components.HostPatternField
   alias AlterneraProxyWeb.Components.PipelineExecutionComponents
@@ -796,7 +797,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Panels do
 
   @doc """
   The pipeline's host field (`Components.HostPatternField`): "Any host"
-  is stored as `*`, never shown as one.
+  is stored as `*`, never shown as one; "Private" as `[private]`
+  (`Pipelines.Private`), a pipeline only other pipelines call.
   """
   attr :form, :any, required: true
   attr :myself, :any, required: true
@@ -805,7 +807,13 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Panels do
 
   def host_pattern_field(assigns) do
     value = assigns.form[:host_pattern].value
-    assigns = assign(assigns, value: value, any_host: HostPatternField.any_host_pattern?(value))
+
+    assigns =
+      assign(assigns,
+        value: value,
+        any_host: HostPatternField.any_host_pattern?(value),
+        private: Private.private?(value)
+      )
 
     ~H"""
     <HostPatternField.field
@@ -815,6 +823,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Panels do
       value={@value}
       any_host={@any_host}
       any_value="*"
+      private={@private}
+      private_value={Private.host()}
       target={@myself}
       group_label="Hosts this pipeline matches"
       class={@class}

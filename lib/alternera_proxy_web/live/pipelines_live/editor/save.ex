@@ -35,6 +35,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Save do
   alias AlterneraProxy.Pipelines.Flow
   alias AlterneraProxy.Pipelines.Node
   alias AlterneraProxy.Pipelines.PreviewUpstream
+  alias AlterneraProxy.Pipelines.Private
   alias AlterneraProxy.Settings.Defaults
   alias AlterneraProxyWeb.PipelinesLive.Editor
   alias AlterneraProxyWeb.PipelinesLive.Editor.Draft
@@ -357,7 +358,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Save do
     |> Ecto.Changeset.cast(params, Map.keys(types))
     |> Ecto.Changeset.validate_required([:name, :host_pattern, :priority])
     |> Ecto.Changeset.validate_change(:host_pattern, fn :host_pattern, pattern ->
-      case HostPattern.validate_match_host(pattern) do
+      case if(Private.private?(pattern), do: :ok, else: HostPattern.validate_match_host(pattern)) do
         :ok -> []
         {:error, reason} -> [host_pattern: HostPattern.match_host_message(pattern, reason)]
       end

@@ -3615,6 +3615,22 @@ time `Pipelines.Matcher.parse_host_pattern/1` reads a glob, a regex or a
 port as `{:error, :unsupported}`: such a pipeline matches nothing,
 interpreted and compiled.
 
+A pipeline's `host_pattern` may also be `[private]` (`Pipelines.Private`):
+a pipeline that matches no request and runs only from another pipeline's
+Call step, which finds its callee by id or name whatever its host
+(`Pipelines.CallTargets`). Brackets hold an IPv6 literal in a host, so no
+request host is spelled that way; `validate_match_host/1` refuses it and
+`Pipelines.Validations.HostPattern` (and the editor's own changeset)
+accepts it before that check. `Matcher.parse_host_pattern/1` reads it as
+`{:error, :private}` without the warning, so the matcher and the compiler
+treat it as matching nothing; `Evaluator`'s host index leaves it out, and
+`Pipelines.Nesting` classes any pair with a private side `:never`, so it
+neither wraps nor is wrapped. The editor's preview always runs one as a
+call (`PreviewSetup.call_values/2`, the editor's `PreviewFields`).
+`priv/repo/migrations/20261029180000_private_callee_pipelines.exs` made
+private the pipelines whose host ended in `.callee.invalid`, the stand-in
+used before.
+
 ==== Evaluation
 
 `Pipelines.Engine.apply_pipelines/3` is called on the request's own

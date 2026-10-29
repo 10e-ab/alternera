@@ -261,6 +261,16 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.CallEditor do
   defp inputs(%{"inputs" => inputs}) when is_list(inputs), do: Enum.filter(inputs, &is_map/1)
   defp inputs(_settings), do: []
 
+  # The pipelines the select offers: private ones first, under headings
+  # only when both kinds are there.
+  defp target_groups(pipelines) do
+    case Enum.split_with(pipelines, &Map.get(&1, :private?, false)) do
+      {[], public} -> {:flat, public}
+      {private, []} -> {:flat, private}
+      {private, public} -> {:grouped, private, public}
+    end
+  end
+
   defp callee(settings, pipelines) do
     id = selected(settings)
     id && Enum.find(pipelines, &(&1.id == id))
@@ -476,13 +486,37 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.CallEditor do
             class="ap-input-sm mt-1 w-full"
           >
             <option value="" selected={is_nil(@selected)}>Choose a pipeline...</option>
-            <option
-              :for={pipeline <- @pipelines}
-              value={pipeline.id}
-              selected={pipeline.id == @selected}
-            >
-              {pipeline.name}
-            </option>
+            <%!-- Private pipelines (`Pipelines.Private`) first: they run only
+                 when called, so they are what a Call step is for. --%>
+            <%= case target_groups(@pipelines) do %>
+              <% {:grouped, private, public} -> %>
+                <optgroup label="Private (called only)">
+                  <option
+                    :for={pipeline <- private}
+                    value={pipeline.id}
+                    selected={pipeline.id == @selected}
+                  >
+                    {pipeline.name}
+                  </option>
+                </optgroup>
+                <optgroup label="Matching requests">
+                  <option
+                    :for={pipeline <- public}
+                    value={pipeline.id}
+                    selected={pipeline.id == @selected}
+                  >
+                    {pipeline.name}
+                  </option>
+                </optgroup>
+              <% {:flat, pipelines} -> %>
+                <option
+                  :for={pipeline <- pipelines}
+                  value={pipeline.id}
+                  selected={pipeline.id == @selected}
+                >
+                  {pipeline.name}
+                </option>
+            <% end %>
             <option
               :if={@selected && not @known? && @selected == @pipeline_id}
               value={@selected}

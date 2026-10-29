@@ -35,6 +35,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.PreviewSetup do
   alias AlterneraProxy.Pipelines.Flow
   alias AlterneraProxy.Pipelines.Pipeline
   alias AlterneraProxy.Pipelines.PreviewInputs
+  alias AlterneraProxy.Pipelines.Private
   alias AlterneraProxy.Testing.ExchangeSnapshot
   alias AlterneraProxyWeb.PipelinesLive.PreviewPanel
 
@@ -241,14 +242,15 @@ defmodule AlterneraProxyWeb.PipelinesLive.PreviewSetup do
   step's, else the defaults), when the pipeline declares parameters (the
   editor's default for Run as a call) or the exchange recorded a call of
   it that passed some. Empty values are left out, as the editor leaves
-  out an empty field.
+  out an empty field. A private pipeline (`Pipelines.Private`) only a call
+  runs, so it always runs as one.
   """
   @spec call_values([PreviewInputs.parameter()], map()) :: map() | nil
   def call_values(fields, pipeline) do
     declared? = (Map.get(pipeline, :parameters) || []) != []
     recorded? = Enum.any?(fields, &(&1.source == :recorded))
 
-    if fields != [] and (declared? or recorded?) do
+    if (fields != [] and (declared? or recorded?)) or Private.private?(pipeline) do
       fields
       |> Enum.map(fn field ->
         {field.name, if(is_nil(field.value), do: "", else: PreviewInputs.text(field.value))}

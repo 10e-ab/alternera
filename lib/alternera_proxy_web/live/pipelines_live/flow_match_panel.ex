@@ -14,6 +14,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowMatchPanel do
 
   import AlterneraProxyWeb.Components.HelpLink, only: [help_link: 1]
 
+  alias AlterneraProxy.Pipelines.Private
   alias AlterneraProxyWeb.Components.ConditionEditor
   alias AlterneraProxyWeb.Components.ProxyUserCondition
   alias AlterneraProxyWeb.PipelinesLive.FlowComponents
@@ -94,7 +95,17 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowMatchPanel do
               autocomplete="off"
               class="ap-input-sm w-full font-mono"
             />
+            <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
+              Empty for any host; [private] for a pipeline only Call steps run.
+            </p>
           </form>
+          <p
+            :if={Private.private?(@host)}
+            id={"#{@id}-match-host-private"}
+            class="text-xs text-gray-500 dark:text-gray-400"
+          >
+            Private: matches no request, runs only when another pipeline's Call step calls it.
+          </p>
           <%!-- A form, as LiveView sends a change only from one; each
                control names its own event. Enter submits nothing. --%>
           <form
@@ -128,6 +139,13 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowMatchPanel do
           <.alternera_detail_list layout="rows" size="xs">
             <:item label="Host">{@host || "any host"}</:item>
           </.alternera_detail_list>
+          <p
+            :if={Private.private?(@host)}
+            id={"#{@id}-match-host-private"}
+            class="text-xs text-gray-500 dark:text-gray-400"
+          >
+            Private: matches no request, runs only when another pipeline's Call step calls it.
+          </p>
           <section id={"#{@id}-match-conditions"}>
             <h3 class="ap-flow-details-heading">Conditions</h3>
             <p :if={@stored == []} class="text-xs text-gray-500 dark:text-gray-400">

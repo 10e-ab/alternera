@@ -51,6 +51,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
   alias AlterneraProxy.Pipelines.CompilationStatus
   alias AlterneraProxy.Pipelines.{CompilationSupervisor, Pipeline, Runtime, Storage}
   alias AlterneraProxy.Pipelines.Flow
+  alias AlterneraProxy.Pipelines.Private
   alias AlterneraProxy.Pipelines.Step
   alias AlterneraProxy.Pipelines.Store.CacheKey
   alias AlterneraProxy.Plugins
@@ -3123,8 +3124,16 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
             No
           </button>
         </span>
+        <span
+          :if={Private.private?(@item)}
+          id={"pipeline-tree-private-#{@item.id}"}
+          class="flex-shrink-0 ap-pill ap-pill-purple"
+          title="Matches no request: runs only when another pipeline calls it"
+        >
+          private
+        </span>
         <code
-          :if={@item.host_pattern}
+          :if={@item.host_pattern && !Private.private?(@item)}
           class="hidden sm:inline text-xs bg-gray-100 dark:bg-gray-700 px-1.5 py-0.5 rounded truncate"
         >
           {@item.host_pattern}

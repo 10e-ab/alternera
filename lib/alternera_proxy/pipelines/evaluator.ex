@@ -10,6 +10,7 @@ defmodule AlterneraProxy.Pipelines.Evaluator do
   alias AlterneraProxy.Matching
   alias AlterneraProxy.Pipelines
   alias AlterneraProxy.Pipelines.CompilationStatus
+  alias AlterneraProxy.Pipelines.Private
   alias AlterneraProxy.Pipelines.Runner
   alias AlterneraProxy.Pipelines.Runtime
   # Evaluation-mode cache timings.
@@ -1002,7 +1003,10 @@ defmodule AlterneraProxy.Pipelines.Evaluator do
           # The id, not the pipeline: the index is copied out of ETS on
           # every lookup.
           |> Enum.map(&{&1[:host_pattern], &1[:id]})
-          |> Enum.reject(fn {pattern, _pipeline} -> is_nil(pattern) end)
+          # A private pipeline matches no host (`Pipelines.Private`).
+          |> Enum.reject(fn {pattern, _pipeline} ->
+            is_nil(pattern) or Private.private?(pattern)
+          end)
           |> HostPattern.Index.build()
 
         {index, keep_host_index(tenant_id, key, index, pipelines)}

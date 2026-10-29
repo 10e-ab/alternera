@@ -86,6 +86,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Events do
   alias AlterneraProxy.Pipelines.Flow
   alias AlterneraProxy.Pipelines.PathLabel
   alias AlterneraProxy.Pipelines.PreviewUpstream
+  alias AlterneraProxy.Pipelines.Private
   alias AlterneraProxy.Pipelines.SiteUpstream
   alias AlterneraProxy.Plugins
   alias AlterneraProxyWeb.Components.ConditionEditor
@@ -625,23 +626,20 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Events do
     {:noreply, socket}
   end
 
-  # The host field's two choices. "Any host" stores `*`, which
-  # `HostPattern` reads as any host, and keeps what was typed so
-  # "Specific hosts" can put it back; the field never shows the `*`.
-  defp fields_event("set_host_mode", %{"mode" => mode}, socket) when mode in ["any", "pattern"] do
+  # The host field's choices. "Any host" stores `*`, which `HostPattern`
+  # reads as any host, and "Private" stores `[private]`
+  # (`Pipelines.Private`); both keep what was typed so "Specific hosts" can
+  # put it back. The field never shows the `*` or the `[private]`.
+  defp fields_event("set_host_mode", %{"mode" => mode}, socket)
+       when mode in ["any", "private", "pattern"] do
     current = Ecto.Changeset.get_field(socket.assigns.form.source, :host_pattern)
+    typed = if chosen_host?(current), do: socket.assigns[:host_pattern_draft], else: current
 
     {host_pattern, socket} =
       case mode do
-        "any" ->
-          draft = if any_host_pattern?(current), do: nil, else: current
-          {"*", assign(socket, :host_pattern_draft, draft)}
-
-        "pattern" ->
-          draft =
-            if any_host_pattern?(current), do: socket.assigns[:host_pattern_draft], else: current
-
-          {draft || "", socket}
+        "any" -> {"*", assign(socket, :host_pattern_draft, typed)}
+        "private" -> {Private.host(), assign(socket, :host_pattern_draft, typed)}
+        "pattern" -> {typed || "", socket}
       end
 
     form_params = Map.put(socket.assigns.form_params, "host_pattern", host_pattern)
@@ -2409,6 +2407,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Events do
   end
 
   defp any_host_pattern?(value), do: HostPatternField.any_host_pattern?(value)
+
+  # A host the field's buttons chose rather than one that was typed.
+  defp chosen_host?(value), do: any_host_pattern?(value) or Private.private?(value)
 
   # A checkbox as the form changeset casts it ("on" is what a browser
   # sends for a checked box without a value).

@@ -31,6 +31,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowInputs do
   alias AlterneraProxy.Pipelines.ContextRefs
   alias AlterneraProxy.Pipelines.Nesting
   alias AlterneraProxy.Pipelines.PreviewInputs
+  alias AlterneraProxy.Pipelines.Private
   alias AlterneraProxyWeb.PipelinesLive.Editor.PreviewFields
   alias AlterneraProxyWeb.PipelinesLive.Editor.PreviewRuntime
   alias AlterneraProxyWeb.PipelinesLive.PreviewSetup
@@ -75,12 +76,13 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowInputs do
     |> Map.merge(%{
       way_in: [],
       parameters:
-        PreviewFields.parameter_rows(
-          setup.parameters,
+        setup.parameters
+        |> PreviewFields.parameter_rows(
           edit.call,
           as_call?(state, pipeline),
           PreviewFields.masked_parameters(setup.parameters, setup.inputs, state.tenant_id, scope)
-        ),
+        )
+        |> PreviewFields.lock_call(Private.private?(pipeline)),
       context: context_group(state, pipeline, user)
     })
   end
@@ -106,7 +108,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowInputs do
       end
 
     values =
-      if setup.parameters != [] and as_call?(state, pipeline),
+      if (setup.parameters != [] and as_call?(state, pipeline)) or Private.private?(pipeline),
         do: Map.put(values, :call, PreviewFields.call_texts(setup.parameters, edit.call)),
         else: values
 
@@ -221,8 +223,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowInputs do
 
   defp put_context(edit, _params), do: edit
 
-  # "Run as a call": as switched, else as the dry run has always taken it.
-  defp as_call?(%{preview: %{edit: %{as_call: set}}}, _pipeline) when is_boolean(set), do: set
+  # "Run as a call": always for a private pipeline (`Pipelines.Private`),
+  # else as switched, else as the dry run has always taken it.
+  defp as_call?(%{preview: %{edit: %{as_call: set}}}, pipeline) when is_boolean(set),
+    do: set or Private.private?(pipeline)
 
   defp as_call?(%{preview: %{setup: setup}}, pipeline),
     do: PreviewSetup.call_values(setup.parameters, pipeline) != nil

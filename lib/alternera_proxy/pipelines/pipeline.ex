@@ -684,6 +684,8 @@ defmodule AlterneraProxy.Pipelines.Pipeline do
     attribute :host_pattern, :string do
       allow_nil? false
       public? true
+
+      description "The host the pipeline matches: an exact host (api.example.com), *.example.com for every host below example.com, or * for any host; no port (use a port condition). [private] matches no request: the pipeline runs only when another pipeline's Call step calls it."
     end
 
     attribute :priority, :integer do

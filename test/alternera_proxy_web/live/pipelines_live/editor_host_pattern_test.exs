@@ -3,7 +3,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorHostPatternTest do
   The editor's host field: "Any host" is an explicit choice stored as `*`
   and never shown as the literal, and the field says what the pattern's
   `HostPattern` tier means (a suffix never matches its apex) or why it is
-  refused (a glob, a regular expression or a port).
+  refused (a glob, a regular expression or a port). "Private" stores
+  `[private]` (`Pipelines.Private`), also never shown as the literal.
   """
 
   use AlterneraProxyWeb.ConnCase, async: true
@@ -145,5 +146,41 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorHostPatternTest do
     |> render_submit(%{"pipeline" => %{"host_pattern" => "**.example.com"}})
 
     assert stored(pipeline).host_pattern == "api.example.com"
+  end
+
+  test "choosing Private saves [private], and Specific hosts brings back what was typed",
+       %{conn: conn, tenant: tenant} do
+    pipeline = create_pipeline!(tenant, "api.example.com")
+    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+
+    refute has_element?(view, "#pipeline-host-private-note")
+
+    view |> element("#pipeline-host-private") |> render_click()
+    assert has_element?(view, "#pipeline-host-private[aria-checked='true']")
+    assert has_element?(view, "#pipeline-host-private-note", "runs only when another pipeline")
+    refute has_element?(view, "#pipeline_host_pattern")
+
+    view |> element("#pipeline-host-any") |> render_click()
+    view |> element("#pipeline-host-specific") |> render_click()
+    assert has_element?(view, "#pipeline_host_pattern[value='api.example.com']")
+
+    view |> element("#pipeline-host-private") |> render_click()
+    view |> element("#pipeline-editor-form") |> render_submit(%{"pipeline" => %{}})
+
+    assert stored(pipeline).host_pattern == "[private]"
+  end
+
+  test "a stored [private] is shown as the Private choice", %{conn: conn, tenant: tenant} do
+    pipeline = create_pipeline!(tenant, "[private]")
+    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+
+    assert has_element?(view, "#pipeline-host-private[aria-checked='true']")
+    assert has_element?(view, "#pipeline-host-any[aria-checked='false']")
+    assert has_element?(view, "#pipeline-host-specific[aria-checked='false']")
+
+    assert has_element?(
+             view,
+             "input[type='hidden'][name='pipeline[host_pattern]'][value='[private]']"
+           )
   end
 end

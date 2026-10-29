@@ -1166,8 +1166,8 @@ step that references one, with a warning.
 ## Conditions
 
 Every pipeline has a **Host Pattern** and any number of match
-conditions; all must hold. The host field offers **Any host** or
-**Specific hosts**. A specific host pattern is compared
+conditions; all must hold. The host field offers **Any host**,
+**Specific hosts** or **Private**. A specific host pattern is compared
 case-insensitively against the request host without its port or a
 trailing dot:
 
@@ -1186,6 +1186,24 @@ share no suffix, use one pipeline per host.
 **Any host** runs the pipeline's conditions on every request to the
 tenant. Both host shapes are looked up directly, never tried one
 pipeline at a time, so name a host wherever you can.
+
+### Private pipelines
+
+A **Private** pipeline matches no request: it runs only when another
+pipeline's [Call step](#the-call-pipeline-plugin) calls it. Its host is
+stored as `[private]`, a value no request's host can have, and its
+conditions and priority are not used. It never wraps another pipeline
+and is never wrapped. Use it for steps several pipelines share, such as
+fetching a token or looking up a record. The pipeline list and tree mark
+it **private**, and grouping by host puts every private pipeline under
+`[private]`. The Call step's pipeline list shows private pipelines first.
+The editor's preview and the flow view's dry run always run a private
+pipeline as a call (**Run as a call** stays on), with the parameters a
+caller would pass. In the flow view, the **Match** box says it takes no
+request; while you edit there, type `[private]` as the host.
+
+Pipelines that stood in for private ones before **Private** existed,
+with a host ending in `.callee.invalid`, were made private.
 
 Pipelines saved when the field took more were rewritten: a port became a
 Port condition, and a regular expression naming one host
@@ -3076,7 +3094,9 @@ What the called pipeline works out comes back as its
 [result](#inputs-and-the-result).
 A Continue or Upstream in the called pipeline's Implementation is
 skipped: a call runs a pipeline's steps, it does not hand the request
-on. So a pipeline that matches traffic with a pivot can be called too.
+on. So a pipeline that matches traffic with a pivot can be called too,
+and a [private](#private-pipelines) pipeline is one that only a call
+runs.
 The called pipeline's host
 pattern, conditions, priority, On error and deadline do not apply: it runs on the
 caller's budget, and a failure in it is the calling step's (its On

@@ -158,7 +158,7 @@ defmodule AlterneraProxy.Mcp.PipelinesTools do
       end
 
       argument :host_pattern, :string do
-        description "Regex pattern for matching hosts (required)"
+        description "The host: an exact host (api.example.com), *.example.com for every host below example.com, or * for any host; no port (use a port condition); or [private] for a pipeline that matches no request and runs only when another pipeline's Call step calls it (required)"
         allow_nil? false
       end
 
@@ -364,7 +364,7 @@ defmodule AlterneraProxy.Mcp.PipelinesTools do
       end
 
       argument :host_pattern, :string do
-        description "Updated host pattern"
+        description "Updated host: an exact host (api.example.com), *.example.com for every host below example.com, or * for any host; no port (use a port condition); or [private] for a pipeline that matches no request and runs only when another pipeline's Call step calls it"
       end
 
       argument :priority, :integer do
@@ -577,7 +577,7 @@ defmodule AlterneraProxy.Mcp.PipelinesTools do
       end
 
       argument :host_pattern, :string do
-        description "The host: an exact host (api.example.com), *.example.com for every host below example.com, or * for any host; no port (use a port condition)"
+        description "The host: an exact host (api.example.com), *.example.com for every host below example.com, or * for any host; no port (use a port condition); or [private] for a pipeline that matches no request and runs only when another pipeline's Call step calls it"
       end
 
       argument :priority, :integer do
