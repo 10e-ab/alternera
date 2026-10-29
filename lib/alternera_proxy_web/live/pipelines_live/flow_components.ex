@@ -1593,7 +1593,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
           id={"#{@id}-node-fields-#{@flow.edit_gen}-#{@node.path}"}
           phx-change="flow_set_node"
           phx-target={@target}
-          onsubmit="return false"
+          phx-submit="flow_noop"
           class="space-y-2"
         >
           <input type="hidden" name="path" value={@node.path} />
@@ -1700,7 +1700,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
               id={"#{@id}-node-policy-#{@flow.edit_gen}-#{@node.path}"}
               phx-change="flow_set_node"
               phx-target={@target}
-              onsubmit="return false"
+              phx-submit="flow_noop"
               class="grid grid-cols-2 gap-2"
             >
               <input type="hidden" name="path" value={@node.path} />

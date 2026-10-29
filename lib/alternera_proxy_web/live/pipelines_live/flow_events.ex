@@ -51,7 +51,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEvents do
   alias AlterneraProxyWeb.PipelinesLive.FlowTestActions
   alias AlterneraProxyWeb.PipelinesLive.FlowTests
 
-  @events ~w(flow_edit flow_edit_done flow_save flow_discard flow_dismiss_notice
+  @events ~w(flow_edit flow_edit_done flow_save flow_discard flow_dismiss_notice flow_noop
              flow_set_meta flow_add_label flow_set_label flow_remove_label flow_add_at
              flow_add_filter flow_add flow_move flow_move_by flow_remove flow_move_branch
              flow_test_pick run_preview flow_toggle_result flow_toggle_enabled flow_set_node
@@ -87,6 +87,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEvents do
   def handle("flow_save", _params, state, user), do: FlowEditing.save(state, user)
   def handle("flow_discard", _params, state, user), do: FlowEditing.discard(state, user)
   def handle("flow_dismiss_notice", _params, state, _user), do: FlowEditing.dismiss_notice(state)
+  # Enter in one of the flow's forms: their fields send their own changes.
+  def handle("flow_noop", _params, state, _user), do: state
 
   def handle(
         "flow_set_meta",

@@ -305,7 +305,12 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowPipelinePanel do
              edit mode, in a form as their fields send their own
              changes; listed otherwise. --%>
         <%= if @editing? do %>
-          <form id={"#{@id}-pipeline-declarations"} onsubmit="return false" class="space-y-2">
+          <form
+            id={"#{@id}-pipeline-declarations"}
+            phx-submit="flow_noop"
+            phx-target={@target}
+            class="space-y-2"
+          >
             <Panels.parameters_panel
               parameters={@parameter_rows}
               continue?={Flow.pivot_kind(@flow.drawn_from) == :continue}

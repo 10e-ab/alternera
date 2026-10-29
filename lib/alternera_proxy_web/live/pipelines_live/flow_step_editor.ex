@@ -238,6 +238,11 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowStepEditor do
   defp editing?(%{flow: flow, node: node, can_write?: can_write?}),
     do: can_write? and flow.editing? and node.pipeline_id == to_string(flow.pipeline.id)
 
+  # Enter in the form: its fields send their own changes, so a submit
+  # does nothing (LiveView keeps the browser from submitting it).
+  @impl true
+  def handle_event("noop", _params, socket), do: {:noreply, socket}
+
   @impl true
   def render(assigns) do
     assigns = assign(assigns, :editor, editor(assigns.node))
@@ -271,7 +276,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowStepEditor do
           <%!-- In a form, as in the pipeline editor: a plugin editor's
                fields send their own `phx-change`, which LiveView sends
                only from inside one. Enter submits nothing. --%>
-          <form id={"#{@id}-form"} onsubmit="return false">
+          <form id={"#{@id}-form"} phx-submit="noop" phx-target={@myself}>
             <fieldset
               data-locked={to_string(not @editing?)}
               disabled={not @editing?}

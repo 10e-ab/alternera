@@ -101,7 +101,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowMatchPanel do
             id={"#{@id}-match-conditions"}
             phx-change="update_condition_field"
             phx-target={@target}
-            onsubmit="return false"
+            phx-submit="flow_noop"
           >
             <div class="mb-2 flex items-center justify-between gap-2">
               <h3 class="ap-flow-details-heading mb-0">Conditions</h3>

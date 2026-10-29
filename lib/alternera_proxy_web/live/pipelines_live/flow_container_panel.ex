@@ -134,7 +134,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowContainerPanel do
         id={"#{@dom}-branch-#{i}-fields-#{@gen}"}
         phx-change="flow_set_part"
         phx-target={@target}
-        onsubmit="return false"
+        phx-submit="flow_noop"
         class="grid grid-cols-2 gap-2"
       >
         <input type="hidden" name="path" value={@node.path} />
@@ -240,7 +240,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowContainerPanel do
         id={"#{@dom}-catch-#{i}-fields-#{@gen}"}
         phx-change="flow_set_part"
         phx-target={@target}
-        onsubmit="return false"
+        phx-submit="flow_noop"
         class="grid grid-cols-2 gap-2"
       >
         <input type="hidden" name="path" value={@node.path} />
@@ -321,7 +321,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowContainerPanel do
       id={"#{@dom}-cache-fields-#{@gen}"}
       phx-change="flow_set_cache"
       phx-target={@target}
-      onsubmit="return false"
+      phx-submit="flow_noop"
       class="grid grid-cols-2 gap-2"
     >
       <input type="hidden" name="path" value={@node.path} />
@@ -417,7 +417,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowContainerPanel do
       id={"#{@dom}-cache-response-#{@gen}"}
       phx-change="flow_set_cache"
       phx-target={@target}
-      onsubmit="return false"
+      phx-submit="flow_noop"
       class="space-y-2"
     >
       <input type="hidden" name="path" value={@node.path} />
@@ -467,7 +467,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowContainerPanel do
     ~H"""
     <form
       id={"#{@dom}-when"}
-      onsubmit="return false"
+      phx-submit="flow_noop"
+      phx-target={@target}
       class="space-y-1 rounded-md border border-gray-200 bg-gray-50 p-2 dark:border-gray-700 dark:bg-gray-900/40"
     >
       <div class="flex flex-wrap items-center gap-2">

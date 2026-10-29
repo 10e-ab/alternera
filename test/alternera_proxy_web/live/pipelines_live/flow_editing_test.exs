@@ -568,6 +568,23 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEditingTest do
       assert [%{"id" => "rewrite-head"} | _] = draft_document(key)["before"]
     end
 
+    # Enter in a field: the fields send their own changes, so the submit
+    # LiveView takes in the browser's place changes nothing (no inline
+    # handler: the CSP refuses them).
+    test "Enter in the step's forms submits nothing", %{conn: conn, pipeline: pipeline, key: key} do
+      view = open(conn, pipeline)
+      edit(view)
+      render_hook(view, "select_node", %{"path" => "before/0"})
+      before = draft_document(key)
+
+      view |> element("form[id^='pipeline-flow-node-fields-']") |> render_submit()
+      view |> element("form[id^='pipeline-flow-node-policy-']") |> render_submit()
+      view |> element("#pipeline-flow-step-editor-form") |> render_submit()
+
+      assert draft_document(key) == before
+      refute has_element?(view, "#pipeline-flow-edit-notice")
+    end
+
     test "a step's Enabled switch changes it in edit mode only",
          %{conn: conn, pipeline: pipeline, key: key} do
       view = open(conn, pipeline)
