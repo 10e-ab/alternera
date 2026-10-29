@@ -5352,7 +5352,8 @@ executions show them on the Call step the same way.
   catch, a condition of each type; **Tab** moves through the parts to
   fill in. Point at a key or a plugin to read what it does. Inside a
   Script step's source you get the Lua editor's own completions and help.
-  Where the [assistant](assistant.md) runs on an API backend for you,
+  Where the [assistant](assistant.md) runs on an API backend for you and
+  neither the tenant nor you switched it off,
   **Suggest** (or **Alt**+**\\**) asks it for the text at the cursor: it
   shows dimmed until **Tab** takes it, and **Esc** or another keystroke
   drops it. A

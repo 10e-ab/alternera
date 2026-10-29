@@ -5,7 +5,9 @@ defmodule AlterneraProxyWeb.TenantShow.AssistantSection do
   `AlterneraProxyWeb.TenantShow.SettingsTab` while the `:assistant`
   licensing gate is on (`Assistant.Availability.licensed?/0`).
 
-  It holds the tenant's switch, who may use it (the `users` rule, shown
+  It holds the tenant's switch, whether the pipeline editor's Text layout
+  offers Suggest (`pipeline_suggestions`, `Assistant.Completion`), who may
+  use it (the `users` rule, shown
   only with the `:multi_user` gate: without it there is one user), the
   backends the installation shares with tenants (`Backends.usable/0` and
   `Backends.shared?/1`, read-only), the tenant's own Anthropic and
@@ -306,6 +308,7 @@ defmodule AlterneraProxyWeb.TenantShow.AssistantSection do
 
     %{
       "enabled" => to_string(config.enabled),
+      "pipeline_suggestions" => to_string(config.pipeline_suggestions),
       "users" => to_string(config.users),
       "default_backend" => config.default_backend || "",
       "anthropic_api_enabled" => to_string(anthropic["enabled"] == true),
@@ -431,7 +434,10 @@ defmodule AlterneraProxyWeb.TenantShow.AssistantSection do
   # the page only with `:multi_user`; without it they are left out, so the
   # stored values stay (`Access` ignores them there).
   defp put_params(params, %{assigns: %{multi_user?: false}}),
-    do: %{enabled: params["enabled"] == "true"}
+    do: %{
+      enabled: params["enabled"] == "true",
+      pipeline_suggestions: params["pipeline_suggestions"] == "true"
+    }
 
   defp put_params(params, socket) do
     stored = socket.assigns.config.backends
@@ -454,6 +460,7 @@ defmodule AlterneraProxyWeb.TenantShow.AssistantSection do
 
     base = %{
       enabled: params["enabled"] == "true",
+      pipeline_suggestions: params["pipeline_suggestions"] == "true",
       backends: backends,
       default_backend: params["default_backend"] || "",
       anthropic_api_key: params["anthropic_api_key"] || "",

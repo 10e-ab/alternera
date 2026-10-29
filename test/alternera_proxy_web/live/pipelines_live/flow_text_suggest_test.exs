@@ -107,7 +107,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTextSuggestTest do
 
     assert_push_event(view, "pipeline_text:suggestion", %{
       request: 1,
-      error: "Suggestions need" <> _
+      error: "Suggestions are switched off here" <> _
     })
   end
 end

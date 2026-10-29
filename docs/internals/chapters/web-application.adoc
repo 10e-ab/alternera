@@ -716,7 +716,11 @@ client's own change does not rewrite the text
 (`TextMode.after_session_message/3` compares the document before and
 after). **Suggest** (`Alt+\`) is `Assistant.Completion.suggest/4` under
 `start_async(:text_suggestion, …)`: one request without tools or effort to
-the user's API backend, the answer shown as ghost text until Tab takes it. In History a comparison is always text there
+the user's API backend, the answer shown as ghost text until Tab takes it;
+it is offered (`TextMode.assign_ai/1`, `Completion.available?/2`) only
+where both switches are on, the tenant's (`Assistant.TenantSettings`'s
+`pipeline_suggestions`, on its Assistant card) and the user's own
+(`User`'s `pipeline_suggestions`, on their Settings' Assistant card). In History a comparison is always text there
 (`FlowHistory.as_text/1`, `toggle_text/1` a no-op). Its History mode
 (`PipelinesLive.FlowHistory`, the state's `history`) reads the newest 50
 `Pipeline.Version` rows and draws a picked revision by replacing the

@@ -90,6 +90,27 @@ defmodule AlterneraProxyWeb.SettingsUserTabAssistantTest do
 
       assert reload(user).assistant_backend == nil
     end
+
+    test "turns the pipeline editor's Suggest off for themselves, and on again", %{
+      conn: conn,
+      user: user
+    } do
+      {:ok, view, _html} = live(conn, @path)
+      assert has_element?(view, "#settings-assistant-pipeline-suggestions[checked]")
+
+      view
+      |> form(@form, %{"assistant" => %{"pipeline_suggestions" => "false"}})
+      |> render_submit()
+
+      refute reload(user).pipeline_suggestions
+      refute has_element?(view, "#settings-assistant-pipeline-suggestions[checked]")
+
+      view
+      |> form(@form, %{"assistant" => %{"pipeline_suggestions" => "true"}})
+      |> render_submit()
+
+      assert reload(user).pipeline_suggestions
+    end
   end
 
   describe "a member" do

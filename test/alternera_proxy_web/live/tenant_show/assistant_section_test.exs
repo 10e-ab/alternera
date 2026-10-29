@@ -88,6 +88,25 @@ defmodule AlterneraProxyWeb.TenantShow.AssistantSectionTest do
     refute render(view) =~ "sk-test-123"
   end
 
+  test "a tenant admin turns the pipeline editor's Suggest off for the tenant", %{
+    conn: conn,
+    owner: owner,
+    tenant: tenant
+  } do
+    view = open(conn, owner, tenant)
+    assert has_element?(view, "#tenant-assistant-pipeline-suggestions-value", "Yes")
+
+    edit(view)
+    assert has_element?(view, "#tenant-assistant-pipeline-suggestions[checked]")
+
+    view
+    |> form(@form, %{"tenant_assistant" => %{"pipeline_suggestions" => "false"}})
+    |> render_submit()
+
+    refute TenantConfig.get(tenant.id).pipeline_suggestions
+    assert has_element?(view, "#tenant-assistant-pipeline-suggestions-value", "No")
+  end
+
   test "a refused model-server address keeps the form open and the key", %{
     conn: conn,
     owner: owner,

@@ -12,6 +12,7 @@ defmodule AlterneraProxy.Assistant.CompletionTest do
   import AlterneraProxy.TestHelpers
 
   alias AlterneraProxy.Assistant.Completion
+  alias AlterneraProxy.Assistant.TenantConfig
   alias AlterneraProxy.FakeModelApi
   alias AlterneraProxy.SystemSettings
 
@@ -99,6 +100,25 @@ defmodule AlterneraProxy.Assistant.CompletionTest do
     refute Completion.available?(admin, tenant.id)
     assert {:error, :not_available} = Completion.suggest(admin, tenant.id, "a", "b")
     refute Completion.available?(nil, tenant.id)
+  end
+
+  test "no suggestion where the tenant or the user switched them off", %{
+    tenant: tenant,
+    admin: admin
+  } do
+    fake = FakeModelApi.start([])
+    backends(%{"openai_api" => %{"enabled" => true, "model" => "m", "base_url" => fake.url}})
+    assert Completion.available?(admin, tenant.id)
+
+    refute Completion.available?(%{admin | pipeline_suggestions: false}, tenant.id)
+
+    assert {:error, :not_available} =
+             Completion.suggest(%{admin | pipeline_suggestions: false}, tenant.id, "a", "b")
+
+    {:ok, _config} = TenantConfig.put(tenant.id, %{pipeline_suggestions: false}, admin)
+    refute Completion.available?(admin, tenant.id)
+    assert {:error, :not_available} = Completion.suggest(admin, tenant.id, "a", "b")
+    assert FakeModelApi.requests(fake) == []
   end
 
   test "a code fence around the answer is taken off" do

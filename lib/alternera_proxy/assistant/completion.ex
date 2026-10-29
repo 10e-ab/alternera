@@ -6,7 +6,8 @@ defmodule AlterneraProxy.Assistant.Completion do
 
   It runs on the backends the assistant runs on for the user in the
   tenant (`Assistant.Access`): offered when the assistant is offered to
-  them (`available?/2`), on the backend their conversations run on when it
+  them and both switches are on, the tenant's and the user's own
+  (`available?/2`), on the backend their conversations run on when it
   is an API backend, else the first API backend they may use, with that
   backend's settings (the tenant's own or the installation's) and its
   model. The coding agent CLI is not used: it starts a session for every
@@ -24,6 +25,7 @@ defmodule AlterneraProxy.Assistant.Completion do
 
   alias AlterneraProxy.Assistant.Access
   alias AlterneraProxy.Assistant.Backends
+  alias AlterneraProxy.Assistant.TenantConfig
   alias AlterneraProxy.Pipelines.Catalogue
 
   @before_chars 8_000
@@ -51,9 +53,22 @@ defmodule AlterneraProxy.Assistant.Completion do
   When nothing fits, reply with nothing.
   """
 
-  @doc "Whether `user` gets suggestions in `tenant_id`: the assistant offered on an API backend."
+  @doc """
+  Whether `user` gets suggestions in `tenant_id`: the tenant allows them
+  (`TenantConfig`'s `pipeline_suggestions`), the user has not turned them
+  off (the user's `pipeline_suggestions`), and the assistant runs on an API
+  backend for them.
+  """
   @spec available?(map() | nil, String.t() | nil) :: boolean()
-  def available?(user, tenant_id), do: backend(user, tenant_id) != nil
+  def available?(user, tenant_id),
+    do: switched_on?(user, tenant_id) and backend(user, tenant_id) != nil
+
+  defp switched_on?(%{id: _} = user, tenant_id) when is_binary(tenant_id),
+    do:
+      Map.get(user, :pipeline_suggestions) != false and
+        TenantConfig.get(tenant_id).pipeline_suggestions
+
+  defp switched_on?(_user, _tenant_id), do: false
 
   @doc """
   A suggestion for the text between `before` and `after`: `{:ok, text}`
@@ -61,7 +76,8 @@ defmodule AlterneraProxy.Assistant.Completion do
   """
   @spec suggest(map(), String.t(), String.t(), String.t()) :: {:ok, String.t()} | {:error, term()}
   def suggest(user, tenant_id, before, after_text) do
-    with {:backend, id} when is_binary(id) <- {:backend, backend(user, tenant_id)},
+    with {:backend, id} when is_binary(id) <-
+           {:backend, switched_on?(user, tenant_id) && backend(user, tenant_id)},
          {:ok, config} <- Backends.api_config(id, Access.settings_source(user, tenant_id, id)),
          adapter = Backends.adapter(id),
          request = %{
@@ -72,9 +88,9 @@ defmodule AlterneraProxy.Assistant.Completion do
          {:ok, %{text: text}} <- adapter.answer(%{config | effort: nil}, request, fn _ -> :ok end) do
       {:ok, clean(text)}
     else
-      {:backend, nil} ->
+      {:backend, none} when none in [nil, false] ->
         Logger.warning(
-          "Pipeline text completion: no API backend for user #{inspect(user && user.id)} in tenant #{tenant_id}"
+          "Pipeline text completion: switched off, or no API backend, for user #{inspect(user && user.id)} in tenant #{tenant_id}"
         )
 
         {:error, :not_available}

@@ -61,6 +61,7 @@ defmodule AlterneraProxy.Assistant.TenantConfig do
           users: users(),
           backends: %{String.t() => map()},
           default_backend: String.t() | nil,
+          pipeline_suggestions: boolean(),
           anthropic_api_key_set?: boolean(),
           openai_api_key_set?: boolean()
         }
@@ -70,6 +71,7 @@ defmodule AlterneraProxy.Assistant.TenantConfig do
     users: :everyone,
     backends: %{},
     default_backend: nil,
+    pipeline_suggestions: true,
     anthropic_api_key_set?: false,
     openai_api_key_set?: false
   }
@@ -136,7 +138,8 @@ defmodule AlterneraProxy.Assistant.TenantConfig do
   @doc """
   Saves `params` for `tenant_id`, acting as `actor`: `:enabled`, `:users`,
   `:backends` (backend id => config, replacing the stored map; keys other
-  than a backend's own are dropped), `:default_backend` (blank: none), and
+  than a backend's own are dropped), `:default_backend` (blank: none),
+  `:pipeline_suggestions` (the Text layout's Suggest, `Assistant.Completion`), and
   per API backend a new key (`:anthropic_api_key`, `:openai_api_key`; blank
   keeps the stored one) or a clear (`:clear_anthropic_api_key`,
   `:clear_openai_api_key`). Atom or string keys; a field left out keeps its
@@ -174,11 +177,15 @@ defmodule AlterneraProxy.Assistant.TenantConfig do
         enabled: fetch(params, :enabled, current.enabled),
         users: fetch(params, :users, current.users),
         backends: backends,
-        default_backend: blank_to_nil(fetch(params, :default_backend, current.default_backend))
+        default_backend: blank_to_nil(fetch(params, :default_backend, current.default_backend)),
+        pipeline_suggestions:
+          fetch(params, :pipeline_suggestions, current.pipeline_suggestions) == true
       }
       |> Map.merge(key_params(params))
 
-    upsert_fields = [:enabled, :users, :backends, :default_backend] ++ key_columns(action_params)
+    upsert_fields =
+      [:enabled, :users, :backends, :default_backend, :pipeline_suggestions] ++
+        key_columns(action_params)
 
     with :ok <- check_base_url(get_in(backends, ["openai_api", "base_url"])),
          :ok <- check_key_follows(current, backends, action_params),
@@ -292,6 +299,7 @@ defmodule AlterneraProxy.Assistant.TenantConfig do
       users: row.users,
       backends: row.backends || %{},
       default_backend: row.default_backend,
+      pipeline_suggestions: row.pipeline_suggestions != false,
       anthropic_api_key_set?: not is_nil(row.anthropic_api_key_encrypted),
       openai_api_key_set?: not is_nil(row.openai_api_key_encrypted)
     }

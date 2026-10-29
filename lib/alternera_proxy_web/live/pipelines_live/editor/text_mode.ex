@@ -249,7 +249,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.TextMode do
     })
   end
 
-  defp suggestion_error(:not_available), do: "Suggestions need the assistant on an API backend."
+  defp suggestion_error(:not_available),
+    do: "Suggestions are switched off here, or need the assistant on an API backend."
+
   defp suggestion_error(:no_key), do: "The assistant's API backend has no key."
   defp suggestion_error(_reason), do: "No suggestion: the assistant's backend did not answer."
 
