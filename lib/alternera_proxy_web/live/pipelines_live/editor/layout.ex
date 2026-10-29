@@ -295,6 +295,11 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Layout do
        * elements. 2.25rem is the strip's w-9; 6.5rem two strips, the
        * fieldset's gap-6 and the form column's pr-2. */
       [data-editor-collapse], [data-editor-strip] { display: none; }
+      /* A column the host folds (`data-forced-collapsed`) offers no way back. */
+      [data-forced-collapsed~="details"] [data-editor-strip="details"],
+      [data-forced-collapsed~="details"] [data-editor-collapse="details"],
+      [data-forced-collapsed~="preview"] [data-editor-strip="preview"],
+      [data-forced-collapsed~="preview"] [data-editor-collapse="preview"] { display: none !important; }
 
       @media (64rem <= width < 80rem), (width >= 96rem) {
         [data-pipeline-editor] [data-editor-collapse="details"],

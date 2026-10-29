@@ -611,7 +611,9 @@ the host starts (`FlowTestActions.take/2`, `start_async/3` under
 stay the Pipelines page's: its `test_review` and `test_review_pipeline`
 query parameters open `TestReview` on a pipeline once the page is
 connected. In
-Configuration and Preview the Match box and panel also show the dry
+Configuration, which previews live (a separate Preview tab was folded
+into it: an older link's `view=preview` is ignored), the Match box and
+panel also show the dry
 run's match (`FlowState.dry_match/1`, `Preview`'s `match`): whether it
 held, each part, and `us`, the microseconds the gate took evaluated as
 the proxy evaluates it (host, then all conditions in one
@@ -628,7 +630,30 @@ again when what is drawn changes (`ran_for`, a hash of it). A run's
 step outcomes come by pipeline (`Pipelines.TestRun`'s `pipeline_steps`:
 the request head's on each applied pipeline, then each later phase's,
 per pipeline in the same order), which `FlowState.outcomes/1` draws as
-the Preview's; a stored result drops them with `steps`. Its History mode
+the Preview's; a stored result drops them with `steps`. The layout
+switch's third choice, Parallel (`PipelinesLive.FlowParallel`, the
+state's `layout` and `parallel`), draws the pipeline editor
+(`PipelinesLive.Editor`) in the flow's frame in place of the canvas,
+which stays, hidden, for its hook; Horizontal and Vertical stay the
+browser's (`FlowCanvas` pushes `flow_layout` back to the canvas). Both
+hosts take the editor's messages as the Pipelines page and the editor
+tab do, through `PipelineEditorHost.message/2` (`FlowParallel.message/3`:
+forwarded session messages, a save that reads the flow again, the
+preview's choice), and the footer is its `save_bar`. The editor runs
+`embedded` (its heading drops Flow, History and Tests, which the
+flow's tabs are) and with `force_collapsed`, the column a tab folds
+(Preview in History, Details in Tests), which `EditorColumns` adds to
+the user's own from `data-forced-collapsed` without storing it; the tab's
+list is the first column, left of the editor. History's comparison
+reaches it as `diff_marks` (`FlowHistory.diff/3`'s node marks by step
+id, and the sections holding one): `Editor.NodeCard` and the section
+carry `data-diff`; as text, the diff takes the editor's place and the
+editor stays, hidden. The Workbench tab
+answers `editing_key/1` while it draws the editor, and leaves the
+editor's session in `deactivate/1`. `FlowParallelEditor` wraps the
+editor so a flow change that does not touch what it follows
+(`FlowParallel.editor_assigns/4`, assigned whole) does not run its
+preview again. Its History mode
 (`PipelinesLive.FlowHistory`, the state's `history`) reads the newest 50
 `Pipeline.Version` rows and draws a picked revision by replacing the
 whole state with `FlowState.read_revision/5`'s (the current one with

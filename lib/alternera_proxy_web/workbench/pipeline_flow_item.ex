@@ -38,10 +38,12 @@ defmodule AlterneraProxyWeb.Workbench.PipelineFlowItem do
   import AlterneraProxyWeb.PipelinesLive.FlowComponents,
     only: [flow_view: 1, revision_callout: 1]
 
+  alias AlterneraProxyWeb.PipelinesLive.Editor
   alias AlterneraProxyWeb.PipelinesLive.FlowComponents
   alias AlterneraProxyWeb.PipelinesLive.FlowEditing
   alias AlterneraProxyWeb.PipelinesLive.FlowEvents
   alias AlterneraProxyWeb.PipelinesLive.FlowHistory
+  alias AlterneraProxyWeb.PipelinesLive.FlowParallel
   alias AlterneraProxyWeb.PipelinesLive.FlowRuns
   alias AlterneraProxyWeb.PipelinesLive.FlowState
   alias AlterneraProxyWeb.PipelinesLive.FlowTestActions
@@ -66,26 +68,25 @@ defmodule AlterneraProxyWeb.Workbench.PipelineFlowItem do
   def valid_id?("new:" <> uuid), do: uuid?(uuid)
 
   def valid_id?(id) do
-    {uuid, exchange, _view, revision} = split_id(id)
+    {uuid, exchange, revision} = split_id(id)
     uuid?(uuid) and (is_nil(exchange) or uuid?(exchange)) and revision != :invalid
   end
 
   defp uuid?(id), do: match?({:ok, _uuid}, Ecto.UUID.cast(id))
 
-  # The pipeline's id, the exchange the flow previews, the tab it opens on
-  # and the revision it draws, from
-  # `"<id>?exchange=<exchange id>&view=preview&revision=<n>"`
+  # The pipeline's id, the exchange the flow previews and the revision it
+  # draws, from `"<id>?exchange=<exchange id>&revision=<n>"`
   # (`FlowComponents.workbench_key/3`); `:invalid` for a revision that is
-  # not a positive integer.
+  # not a positive integer. An older key's `view=preview` is ignored: the
+  # Preview tab is Configuration's now.
   defp split_id(id) do
     case String.split(id, "?", parts: 2) do
       [uuid, query] ->
         query = URI.decode_query(query)
-        view = if query["view"] == "preview", do: :preview, else: :configuration
-        {uuid, query["exchange"], view, parse_revision(query["revision"])}
+        {uuid, query["exchange"], parse_revision(query["revision"])}
 
       [uuid] ->
-        {uuid, nil, :configuration, nil}
+        {uuid, nil, nil}
     end
   end
 
@@ -110,8 +111,8 @@ defmodule AlterneraProxyWeb.Workbench.PipelineFlowItem do
   end
 
   def load(id, %{current_user: user, tenant_id: tenant_id}) do
-    {uuid, exchange, view, revision} = split_id(id)
-    opts = [exchange: exchange, view: view]
+    {uuid, exchange, revision} = split_id(id)
+    opts = [exchange: exchange]
 
     read =
       if is_integer(revision),
@@ -140,7 +141,7 @@ defmodule AlterneraProxyWeb.Workbench.PipelineFlowItem do
 
   @impl AlterneraProxyWeb.Workbench.Item
   def open_key(id, tabs) do
-    {uuid, _exchange, _view, revision} = split_id(id)
+    {uuid, _exchange, revision} = split_id(id)
     revision = if is_integer(revision), do: revision
     keys = ["pipeline-flow:" <> uuid <> revision_suffix(revision)]
     # A revision that is the current one is drawn in the pipeline's tab.
@@ -175,13 +176,11 @@ defmodule AlterneraProxyWeb.Workbench.PipelineFlowItem do
   defp revision_suffix(revision) when is_integer(revision), do: "?revision=#{revision}"
   defp revision_suffix(_none), do: ""
 
-  # The open tab asked for again with an exchange: its Preview follows it;
-  # asked for from another flow's Preview, it shows its own.
+  # The open tab asked for again with an exchange: its preview follows it.
   @impl AlterneraProxyWeb.Workbench.Item
   def reopen(id, %{state: state}) do
-    {_uuid, exchange, view, _revision} = split_id(id)
-    state = if exchange, do: FlowState.open_exchange(state, exchange), else: state
-    if view == :preview, do: FlowState.show_preview(state), else: state
+    {_uuid, exchange, _revision} = split_id(id)
+    if exchange, do: FlowState.open_exchange(state, exchange), else: state
   end
 
   @impl AlterneraProxyWeb.Workbench.Item
@@ -217,7 +216,42 @@ defmodule AlterneraProxyWeb.Workbench.PipelineFlowItem do
   # created pipeline's from now on.
   def handle_info({:flow_created, state}, _tab, _ctx), do: {:ok, state, [{:rekey, key(state)}]}
 
-  def handle_info(_message, _tab, _ctx), do: :unhandled
+  # The Parallel layout's editor (`FlowParallel`), with this tab's key as
+  # its host tag: its messages, as the editor tab takes them.
+  def handle_info(message, %{state: state}, ctx) do
+    case FlowParallel.message(state, message, ctx.current_user) do
+      :unhandled -> :unhandled
+      {state, actions} -> parallel_actions(state, actions, ctx.current_user)
+    end
+  end
+
+  defp parallel_actions(state, actions, user) do
+    {state, effects} =
+      Enum.reduce(actions, {state, []}, fn
+        {:forward, message}, {state, effects} ->
+          send_update(Editor, id: FlowParallel.editor_id(state), editing_message: message)
+          {state, effects}
+
+        :refresh, {state, effects} ->
+          {FlowState.refresh(state, user), effects}
+
+        {:preview, choice}, {state, effects} ->
+          {FlowState.set_preview_source(state, choice, user), effects}
+
+        {:notify, level, message}, {state, effects} ->
+          {state, effects ++ [{:notify, notify_level(level), message}]}
+      end)
+
+    {:ok, state, effects}
+  end
+
+  defp notify_level(:info), do: :success
+  defp notify_level(level), do: level
+
+  # The Parallel editor's editing session: its messages come to this tab.
+  @impl AlterneraProxyWeb.Workbench.Item
+  def editing_key(%{state: state}),
+    do: if(FlowParallel.parallel?(state), do: FlowParallel.editing_key(state))
 
   # Not drawn any more: the draft's changes are read when it is shown again.
   @impl AlterneraProxyWeb.Workbench.Item
@@ -225,7 +259,7 @@ defmodule AlterneraProxyWeb.Workbench.PipelineFlowItem do
   # draft stays, and the next change joins again.
   def deactivate(%{state: state}) do
     FlowState.unobserve_draft(state)
-    FlowEditing.leave(state)
+    state |> FlowEditing.leave() |> FlowParallel.leave()
   end
 
   attr :state, :map, required: true
@@ -240,6 +274,7 @@ defmodule AlterneraProxyWeb.Workbench.PipelineFlowItem do
       id={Workbench.item_dom_id(key(@state)) <> "-flow"}
       state={@state}
       target={@target}
+      dom_prefix={Workbench.dom_prefix(Map.get(assigns, :pane, 0))}
     />
     """
   end
@@ -266,6 +301,7 @@ defmodule AlterneraProxyWeb.Workbench.PipelineFlowItem do
       |> assign(:key, tab.key)
       |> assign(:state, tab.state)
       |> assign(:current_user, assigns.current_user)
+      |> assign(:dom_prefix, Workbench.dom_prefix(assigns[:pane] || 0))
 
     # A flow switched to another exchange (`reopen/2`) reads its Preview
     # again. A tab shown (again) reads itself again: the pipeline may have
@@ -359,6 +395,8 @@ defmodule AlterneraProxyWeb.Workbench.PipelineFlowItem do
         state={@state}
         target={@myself}
         current_user={@current_user}
+        host_tag={@key}
+        dom_prefix={@dom_prefix}
       />
     </div>
     """

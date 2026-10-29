@@ -13,11 +13,11 @@ defmodule AlterneraProxyWeb.Workbench.PipelineExecutionsItem do
   (`PipelineExecutionComponents.pipeline_executions_modal_body/1`), its
   DOM ids prefixed `wb-` so they do not repeat the page's.
 
-  Read-only. The links to pipeline editors (each card's Edit, a Call step's
-  called pipeline) and the footer's Edit Pipeline open that pipeline's
-  editor as a tab after this one (`Workbench.PipelineEditorItem`),
-  previewing this exchange: the links through `data-workbench-open`, Edit
-  Pipeline as an event here. The modal's `stack_home`, which moves its
+  Read-only. The links to the pipelines (each card's Pipeline, a Call
+  step's called pipeline) and the footer's View pipeline open that
+  pipeline's flow as a tab after this one (`Workbench.PipelineFlowItem`),
+  previewing this exchange: the links through `data-workbench-open`, View
+  pipeline as an event here. The modal's `stack_home`, which moves its
   stack entry to the Pipelines page, has nothing to do here.
   """
 
@@ -33,6 +33,7 @@ defmodule AlterneraProxyWeb.Workbench.PipelineExecutionsItem do
   alias AlterneraProxy.Pipelines.ExchangeExecutions
   alias AlterneraProxyWeb.Components.PipelineExecutionComponents
   alias AlterneraProxyWeb.Components.PipelineExecutionsModal
+  alias AlterneraProxyWeb.PipelinesLive.FlowComponents
   alias AlterneraProxyWeb.Workbench
 
   @log "Workbench.PipelineExecutionsItem"
@@ -58,8 +59,8 @@ defmodule AlterneraProxyWeb.Workbench.PipelineExecutionsItem do
     do: "Executions · " <> String.slice(exchange_id, 0, 8) <> "…"
 
   @doc """
-  The footer button for this tab: Edit Pipeline, on the pipeline the modal's
-  Edit Pipeline opens (`PipelineExecutionComponents.edit_target_execution/1`),
+  The footer button for this tab: View pipeline, on the pipeline the modal's
+  View pipeline opens (`PipelineExecutionComponents.edit_target_execution/1`),
   when one still exists. `target` is the item component's element.
   """
   attr :state, :map, required: true
@@ -79,7 +80,7 @@ defmodule AlterneraProxyWeb.Workbench.PipelineExecutionsItem do
       phx-target={@target}
       class="ap-btn ap-btn-primary w-full sm:w-auto"
     >
-      <.icon name="hero-pencil" class="w-4 h-4 mr-1.5" /> Edit Pipeline
+      <.icon name="hero-rectangle-group" class="w-4 h-4 mr-1.5" /> View pipeline
     </button>
     """
   end
@@ -115,7 +116,7 @@ defmodule AlterneraProxyWeb.Workbench.PipelineExecutionsItem do
     """
   end
 
-  # Edit Pipeline: the pipeline's editor, previewing this exchange, as a tab
+  # View pipeline: the pipeline's flow, previewing this exchange, as a tab
   # after this one, in this tab's tenant.
   @impl Phoenix.LiveComponent
   def handle_event("edit_pipeline", _params, socket) do
@@ -130,10 +131,7 @@ defmodule AlterneraProxyWeb.Workbench.PipelineExecutionsItem do
 
       execution ->
         key =
-          PipelineExecutionComponents.pipeline_workbench_key(
-            execution.pipeline.id,
-            Map.get(execution, :exchange_id)
-          )
+          FlowComponents.workbench_key(execution.pipeline.id, Map.get(execution, :exchange_id))
 
         send(self(), {:workbench_open, key, socket.assigns.tenant_id})
         {:noreply, socket}

@@ -331,6 +331,11 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor do
       |> assign(assigns)
       |> assign_dom_prefix()
       |> assign_new(:read_only, fn -> false end)
+      # The flow's Parallel layout (`FlowParallel`): its tabs hold the flow,
+      # History and Tests, and it folds a column per tab.
+      |> assign_new(:embedded, fn -> false end)
+      |> assign_new(:force_collapsed, fn -> "" end)
+      |> assign_new(:diff_marks, fn -> %{steps: %{}, sections: []} end)
       |> assign(:read_only_access, Map.get(assigns, :read_only, false))
       |> assign(:pipeline, pipeline)
       |> assign(:sections, EditorTree.from_pipeline(pipeline, &Draft.stored_skipped/3))
@@ -960,9 +965,13 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor do
          client has pruned ("no component for CID"). `#pipeline-editor`
          inside stays the stable id the page, the CSS and the hooks use. --%>
     <div id={"pipeline-editor-component-#{@id}"} class="contents">
+      <%!-- `data-forced-collapsed`: the columns the host folds whatever
+           the user chose (the flow's Parallel layout: Preview in History,
+           Details in Tests); the EditorColumns hook adds them. --%>
       <div
         id={@dom_prefix <> "pipeline-editor"}
         data-pipeline-editor
+        data-forced-collapsed={@force_collapsed}
         phx-hook="EditorColumns"
       >
         <Layout.editor_columns_style />
@@ -985,10 +994,11 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor do
           editing_discard_confirm={@editing_discard_confirm}
           myself={@myself}
           dom_prefix={@dom_prefix}
+          embedded={@embedded}
         >
           <:tools>
             <TestsPanel.toggle
-              :if={@pipeline.id}
+              :if={@pipeline.id && not @embedded}
               dom_prefix={@dom_prefix}
               open={@show_tests}
               status={
@@ -1116,6 +1126,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor do
                     </.callout>
                     <Sections.pipeline_sections
                       sections={@sections}
+                      diff_marks={@diff_marks}
                       previous={@previous}
                       step_errors={@step_errors}
                       live_errors={@session_errors}

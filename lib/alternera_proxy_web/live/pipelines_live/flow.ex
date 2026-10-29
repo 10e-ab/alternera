@@ -29,6 +29,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Flow do
   use AlterneraProxyWeb, :live_view
 
   import AlterneraProxyWeb.Components.HelpLink, only: [help_link: 1]
+  import AlterneraProxyWeb.NotificationHelpers
 
   import AlterneraProxyWeb.PipelinesLive.FlowComponents,
     only: [flow_view: 1, edit_actions: 1, revision_callout: 1]
@@ -36,8 +37,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.Flow do
   require Logger
 
   alias AlterneraProxy.Pipelines.Pipeline
+  alias AlterneraProxyWeb.PipelinesLive.Editor
   alias AlterneraProxyWeb.PipelinesLive.FlowComponents
   alias AlterneraProxyWeb.PipelinesLive.FlowEvents
+  alias AlterneraProxyWeb.PipelinesLive.FlowParallel
   alias AlterneraProxyWeb.PipelinesLive.FlowRuns
   alias AlterneraProxyWeb.PipelinesLive.FlowState
   alias AlterneraProxyWeb.PipelinesLive.FlowTestActions
@@ -49,7 +52,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Flow do
   def mount(%{"id" => id} = params, _session, socket) do
     user = socket.assigns.current_user
 
-    opts = [exchange: exchange_param(params), view: view_param(params)]
+    opts = [exchange: exchange_param(params)]
 
     case load(id, revision_param(params), opts, socket) do
       {:ok, flow} ->
@@ -95,10 +98,6 @@ defmodule AlterneraProxyWeb.PipelinesLive.Flow do
   end
 
   defp exchange_param(_params), do: nil
-
-  # `?view=preview`: linked from another flow's Preview, it opens on its own.
-  defp view_param(%{"view" => "preview"}), do: :preview
-  defp view_param(_params), do: :configuration
 
   # `?revision=`: the saved state to draw. Anything but a positive integer
   # is none: the pipeline as it is now.
@@ -373,9 +372,47 @@ defmodule AlterneraProxyWeb.PipelinesLive.Flow do
      |> run_background()}
   end
 
-  # The tenant's topic carries compilation results too; this page has no
-  # use for them.
-  def handle_info(_message, socket), do: {:noreply, socket}
+  # The Parallel layout's editor (`FlowParallel`): its messages, as the
+  # Pipelines page takes its editor's. The tenant's topic carries
+  # compilation results too; this page has no use for them.
+  def handle_info(message, socket) do
+    user = socket.assigns.current_user
+
+    case FlowParallel.message(socket.assigns.flow, message, user) do
+      :unhandled ->
+        {:noreply, socket}
+
+      {flow, actions} ->
+        socket = assign(socket, :flow, flow)
+        {:noreply, socket |> parallel_actions(actions) |> run_background()}
+    end
+  end
+
+  defp parallel_actions(socket, actions) do
+    user = socket.assigns.current_user
+
+    Enum.reduce(actions, socket, fn
+      {:forward, message}, socket ->
+        send_update(Editor,
+          id: FlowParallel.editor_id(socket.assigns.flow),
+          editing_message: message
+        )
+
+        socket
+
+      :refresh, socket ->
+        update(socket, :flow, &FlowState.refresh(&1, user))
+
+      {:preview, choice}, socket ->
+        update(socket, :flow, &FlowState.set_preview_source(&1, choice, user))
+
+      {:notify, :error, message}, socket ->
+        notify_error(socket, message)
+
+      {:notify, _level, message}, socket ->
+        notify_success(socket, message)
+    end)
+  end
 
   @impl true
   def render(assigns) do

@@ -9,7 +9,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTimingsTest do
 
   alias AlterneraProxyWeb.PipelinesLive.FlowTimings
 
-  defp state(preview, tab \\ :preview),
+  defp state(preview, tab \\ :configuration),
     do: %{details_tab: tab, pipeline: %{id: "p1"}, preview: preview}
 
   test "a Request step's recorded calls, by its path" do

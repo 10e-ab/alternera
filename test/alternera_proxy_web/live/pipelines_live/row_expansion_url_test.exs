@@ -51,11 +51,11 @@ defmodule AlterneraProxyWeb.PipelinesLive.RowExpansionUrlTest do
     assert_patch(view)
     assert has_element?(view, ~s([data-row-id="#{pipeline.id}"][data-expanded]))
 
-    assert view
-           |> element(~s(a[href*="/pipelines/#{pipeline.id}/edit"]))
-           |> render_click()
+    # `open_editor` serves the edit route from the list (the row's own link
+    # now opens the pipeline's flow).
+    render_click(view, "open_editor", %{"id" => pipeline.id})
 
-    assert_patch(view)
+    assert assert_patch(view) =~ "/pipelines/#{pipeline.id}/edit?"
 
     assert has_element?(view, "#pipelines-table"),
            "the table view should survive opening the editor"

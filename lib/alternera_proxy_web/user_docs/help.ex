@@ -32,7 +32,7 @@ defmodule AlterneraProxyWeb.UserDocs.Help do
     pipelines: {"pipelines", nil},
     pipeline_editor: {"pipelines", "the-pipeline-editor"},
     pipeline_flow: {"pipelines", "the-flow-view"},
-    pipeline_flow_step: {"pipelines", "configuration-and-preview"},
+    pipeline_flow_step: {"pipelines", "configuration"},
     pipeline_variables: {"pipelines", "tenant-variables-and-secrets"},
     pipeline_context: {"pipelines", "context"},
     pipeline_tests: {"pipelines", "pipeline-tests"},

@@ -65,11 +65,11 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowStepChangesTest do
     {:ok, tenant: tenant, pipeline: pipeline, exchange: exchange}
   end
 
+  # Configuration previews on the exchange the flow is opened with.
   defp open_preview(conn, user, pipeline, exchange) do
     {:ok, view, _html} =
       live(log_in_user(conn, user), ~p"/pipelines/#{pipeline}/flow?exchange=#{exchange.id}")
 
-    view |> element("#pipeline-flow-mode [phx-value-tab='preview']") |> render_click()
     view
   end
 
@@ -119,7 +119,12 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowStepChangesTest do
 
     render_hook(view, "select_node", %{"path" => "before/1"})
     assert has_element?(view, "#pipeline-flow-preview-changes", "X-Secret")
-    refute render(view) =~ @secret
+    # What it set on the exchange, in its details and on the canvas. (The
+    # step's own settings, which Configuration shows as the editor does,
+    # are the pipeline's, not recorded traffic.)
+    refute has_element?(view, "#pipeline-flow-preview-changes", @secret)
+    refute has_element?(view, "[data-flow-result]", @secret)
+    refute has_element?(view, "#pipeline-flow-canvas", @secret)
   end
 
   test "a body step's details show its body before and after",

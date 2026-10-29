@@ -6,6 +6,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEvents do
   `events/0` to `handle/4` with its `FlowState` and keeps the state that
   comes back.
 
+    * `flow_layout` (`layout`: `parallel`, or `canvas` from Horizontal and
+      Vertical): the Parallel layout (`FlowParallel`).
     * `flow_edit`, `flow_edit_done`, `flow_save`, `flow_discard`,
       `flow_dismiss_notice`: edit mode and the draft (`FlowEditing`).
     * `flow_set_meta`: the settings form changed one of the pipeline's
@@ -46,12 +48,13 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEvents do
   alias AlterneraProxyWeb.PipelinesLive.FlowEditing
   alias AlterneraProxyWeb.PipelinesLive.FlowHistory
   alias AlterneraProxyWeb.PipelinesLive.FlowInputs
+  alias AlterneraProxyWeb.PipelinesLive.FlowParallel
   alias AlterneraProxyWeb.PipelinesLive.FlowRuns
   alias AlterneraProxyWeb.PipelinesLive.FlowState
   alias AlterneraProxyWeb.PipelinesLive.FlowTestActions
   alias AlterneraProxyWeb.PipelinesLive.FlowTests
 
-  @events ~w(flow_edit flow_edit_done flow_save flow_discard flow_dismiss_notice flow_noop
+  @events ~w(flow_edit flow_edit_done flow_save flow_discard flow_dismiss_notice flow_noop flow_layout
              flow_set_meta flow_add_label flow_set_label flow_remove_label flow_add_at
              flow_add_filter flow_add flow_move flow_move_by flow_remove flow_move_branch
              flow_test_pick run_preview flow_toggle_result flow_toggle_enabled flow_set_node
@@ -89,6 +92,11 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEvents do
   def handle("flow_dismiss_notice", _params, state, _user), do: FlowEditing.dismiss_notice(state)
   # Enter in one of the flow's forms: their fields send their own changes.
   def handle("flow_noop", _params, state, _user), do: state
+
+  # The layout switch: Parallel (the editor's cards), or back to the
+  # canvas from Horizontal or Vertical (`FlowParallel`).
+  def handle("flow_layout", %{"layout" => layout}, state, user) when is_binary(layout),
+    do: FlowParallel.set_layout(state, layout, user)
 
   def handle(
         "flow_set_meta",

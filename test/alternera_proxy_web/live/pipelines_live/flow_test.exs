@@ -248,10 +248,6 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTest do
       {:ok, view, _html} = live(conn, ~p"/pipelines/#{pipeline}/flow")
       render_hook(view, "select_node", %{"path" => "before/0/branch:0/0"})
 
-      view
-      |> element("#pipeline-flow-mode [phx-value-tab='preview']")
-      |> render_click()
-
       assert has_element?(view, "#pipeline-flow-preview", "Last match")
       assert has_element?(view, "#pipeline-flow-preview-kind", "A dry run of the saved pipeline")
       # A step inside a branch: its path has a colon of its own, which is
@@ -301,10 +297,6 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTest do
       {:ok, view, _html} = live(conn, ~p"/pipelines/#{pipeline}/flow?exchange=#{exchange.id}")
       render_hook(view, "select_node", %{"path" => "implementation/0"})
 
-      view
-      |> element("#pipeline-flow-mode [phx-value-tab='preview']")
-      |> render_click()
-
       assert has_element?(view, "#pipeline-flow-preview", "This exchange")
       assert has_element?(view, "#pipeline-flow-preview-pivot")
 
@@ -330,8 +322,6 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTest do
       opened = record_run(tenant, pipeline)
       last = record_run(tenant, pipeline)
       {:ok, view, _html} = live(conn, ~p"/pipelines/#{pipeline}/flow?exchange=#{opened.id}")
-
-      view |> element("#pipeline-flow-mode [phx-value-tab='preview']") |> render_click()
 
       bar = "#pipeline-flow-preview-bar"
 
@@ -376,18 +366,18 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTest do
       assert has_element?(view, "#pipeline-flow-preview-none", "No exchange to show")
     end
 
-    test "without an exchange the toolbar's Preview is not offered", %{
+    # Configuration previews live: there is no Preview tab to switch to.
+    test "the toolbar has Configuration, Tests and History, no Preview", %{
       conn: conn,
       pipeline: pipeline
     } do
       {:ok, view, _html} = live(conn, ~p"/pipelines/#{pipeline}/flow")
       render_hook(view, "select_node", %{"path" => "implementation/0"})
 
-      assert has_element?(
-               view,
-               "#pipeline-flow-mode button[phx-value-tab='preview'][disabled]"
-             )
-
+      assert has_element?(view, "#pipeline-flow-mode [phx-value-tab='configuration']")
+      assert has_element?(view, "#pipeline-flow-mode [phx-value-tab='tests']")
+      assert has_element?(view, "#pipeline-flow-mode [phx-value-tab='history']")
+      refute has_element?(view, "#pipeline-flow-mode [phx-value-tab='preview']")
       refute has_element?(view, "#pipeline-flow-preview")
     end
 
@@ -428,10 +418,6 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTest do
       # the dry run of that step ran of it.
       view |> element("#pipeline-flow-calls") |> render_click()
 
-      view
-      |> element("#pipeline-flow-mode [phx-value-tab='preview']")
-      |> render_click()
-
       assert has_element?(view, "[id='pipeline-flow-node-after/0'] .ap-pill", "called")
       assert has_element?(view, "[id='pipeline-flow-node-c0:before/0'] .ap-pill")
 
@@ -439,15 +425,11 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTest do
       {:ok, view, _html} = live(conn, ~p"/pipelines/#{callee}/flow?exchange=#{exchange.id}")
       render_hook(view, "select_node", %{"path" => "before/0"})
 
-      view
-      |> element("#pipeline-flow-mode [phx-value-tab='preview']")
-      |> render_click()
-
       assert has_element?(view, "#pipeline-flow-preview-steps")
       assert has_element?(view, "[id='pipeline-flow-node-before/0'] .ap-pill")
     end
 
-    test "a flow linked from another flow's Preview opens on its Preview", %{
+    test "a flow linked from another flow carries its exchange and opens on Configuration", %{
       conn: conn,
       tenant: tenant,
       pipeline: pipeline,
@@ -456,23 +438,13 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTest do
       exchange = record_run(tenant, pipeline, "POST")
       {:ok, view, _html} = live(conn, ~p"/pipelines/#{pipeline}/flow?exchange=#{exchange.id}")
 
-      view
-      |> element("#pipeline-flow-mode [phx-value-tab='preview']")
-      |> render_click()
-
       render_hook(view, "select_node", %{"path" => "after/0"})
-      link = "/pipelines/#{callee.id}/flow?exchange=#{exchange.id}&view=preview"
+      link = "/pipelines/#{callee.id}/flow?exchange=#{exchange.id}"
       assert has_element?(view, ~s(#pipeline-flow-details a[href="#{link}"]))
 
-      {:ok, view, _html} = live(conn, link)
-
-      assert has_element?(
-               view,
-               ~s(#pipeline-flow-mode [phx-value-tab='preview'][aria-checked="true"])
-             )
-
-      # Without the view, a flow opens on its Configuration.
-      {:ok, view, _html} = live(conn, ~p"/pipelines/#{callee}/flow?exchange=#{exchange.id}")
+      # An older link's `view=preview` opens on Configuration, which
+      # previews on the exchange.
+      {:ok, view, _html} = live(conn, link <> "&view=preview")
 
       assert has_element?(
                view,
@@ -610,15 +582,11 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTest do
       exchange = record_run(tenant, pipeline, "POST")
       {:ok, view, _html} = live(conn, ~p"/pipelines/#{pipeline}/flow?exchange=#{exchange.id}")
 
-      view
-      |> element("#pipeline-flow-mode [phx-value-tab='preview']")
-      |> render_click()
-
       render_hook(view, "select_node", %{"path" => "after/0"})
 
       assert has_element?(
                view,
-               ~s(#pipeline-flow-preview-steps [data-input="input.item"]),
+               ~s(#pipeline-flow-details [data-input="input.item"]),
                "forty-two"
              )
     end
@@ -769,10 +737,6 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTest do
 
       view |> element(canvas) |> render_hook("select_node", %{"path" => "implementation/0"})
 
-      view
-      |> element("#{canvas}-mode [phx-value-tab='preview']")
-      |> render_click()
-
       assert has_element?(
                view,
                ~s(#{canvas}-preview a[data-workbench-open="exchange:#{first.id}"])
@@ -787,35 +751,25 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTest do
              )
     end
 
-    test "a link from another flow's Preview opens or switches the tab to its Preview", %{
+    test "an older key's view=preview opens the tab on Configuration, on its exchange", %{
       conn: conn,
       tenant: tenant,
       pipeline: pipeline
     } do
       exchange = record_run(tenant, pipeline)
       key = "pipeline-flow:#{pipeline.id}"
-      preview = "#" <> Workbench.item_dom_id(key) <> "-flow-mode [phx-value-tab='preview']"
+      mode = "#" <> Workbench.item_dom_id(key) <> "-flow-mode"
+      canvas = "#" <> Workbench.item_dom_id(key) <> "-flow"
 
       view = mount_workbench(conn)
       render_hook(view, "open", %{"item" => "#{key}?exchange=#{exchange.id}&view=preview"})
-      assert has_element?(view, ~s(#{preview}[aria-checked="true"]))
+      assert has_element?(view, ~s(#{mode} [phx-value-tab='configuration'][aria-checked="true"]))
 
-      # The open tab, back on its Configuration, asked for again.
-      view |> element(String.replace(preview, "preview", "configuration")) |> render_click()
-      refute has_element?(view, ~s(#{preview}[aria-checked="true"]))
-
-      render_hook(view, "open", %{"item" => "#{key}?exchange=#{exchange.id}&view=preview"})
-      assert has_element?(view, ~s(#{preview}[aria-checked="true"]))
-
-      # Asked for with another exchange: its Preview is read again, on it.
+      # Asked for again with another exchange: the same tab previews on it.
       second = record_run(tenant, pipeline)
-      canvas = "#" <> Workbench.item_dom_id(key) <> "-flow"
-      view |> element(String.replace(preview, "preview", "configuration")) |> render_click()
       view |> element(canvas) |> render_hook("select_node", %{"path" => "implementation/0"})
-
       render_hook(view, "open", %{"item" => "#{key}?exchange=#{second.id}&view=preview"})
       refute has_element?(view, "#workbench-tab-1-select")
-      assert has_element?(view, ~s(#{preview}[aria-checked="true"]))
 
       assert has_element?(
                view,

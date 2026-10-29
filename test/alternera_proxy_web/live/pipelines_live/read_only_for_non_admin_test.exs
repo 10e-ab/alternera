@@ -135,9 +135,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.ReadOnlyForNonAdminTest do
 
         assert has_element?(view, "[data-tree-node='leaf']", "Readable A")
         assert has_element?(view, "[data-tree-node='leaf']", "Readable B")
-        assert has_element?(view, "#pipeline-tree-view-#{ctx.enabled_pipeline.id}")
-        assert has_element?(view, "#pipeline-tree-flow-#{ctx.enabled_pipeline.id}")
-        refute has_element?(view, "#pipeline-tree-edit-#{ctx.enabled_pipeline.id}")
+        # The Pipeline link (its flow) is reading, not a write control.
+        assert has_element?(view, "#pipeline-tree-pipeline-#{ctx.enabled_pipeline.id}")
 
         for selector <- @write_controls do
           refute has_element?(view, selector), "#{selector} is offered to a #{unquote(role)}"
@@ -156,9 +155,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.ReadOnlyForNonAdminTest do
         assert has_element?(view, "#pipelines-table", "Readable A")
         assert has_element?(view, "#pipeline-status-#{id}", "Enabled")
         assert has_element?(view, "#pipeline-status-#{ctx.disabled_pipeline.id}", "Disabled")
-        assert has_element?(view, "#pipeline-menu-edit-#{id}", "View")
-        assert has_element?(view, "#pipeline-menu-flow-#{id}", "Flow")
-        refute has_element?(view, "#pipeline-menu-edit-#{id}", "Edit")
+        assert has_element?(view, "#pipeline-menu-pipeline-#{id}", "Pipeline")
 
         for selector <- @write_controls do
           refute has_element?(view, selector), "#{selector} is offered to a #{unquote(role)}"
@@ -357,8 +354,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.ReadOnlyForNonAdminTest do
         assert has_element?(view, selector), "#{selector} is missing for a tenant admin"
       end
 
-      assert has_element?(view, "#pipeline-tree-edit-#{ctx.enabled_pipeline.id}")
-      refute has_element?(view, "#pipeline-tree-view-#{ctx.enabled_pipeline.id}")
+      assert has_element?(view, "#pipeline-tree-pipeline-#{ctx.enabled_pipeline.id}")
     end
 
     test "gets every write control in the table view", %{conn: conn} = ctx do
@@ -371,7 +367,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.ReadOnlyForNonAdminTest do
       assert has_element?(view, "#pipelines-import-link")
       assert has_element?(view, "#pipeline-status-toggle-#{id}", "Enabled")
       assert has_element?(view, "#pipeline-menu-toggle-#{id}")
-      assert has_element?(view, "#pipeline-menu-edit-#{id}", "Edit")
+      assert has_element?(view, "#pipeline-menu-pipeline-#{id}", "Pipeline")
       assert has_element?(view, "#pipeline-menu-delete-#{id}")
       refute has_element?(view, "#pipeline-status-#{id}")
     end

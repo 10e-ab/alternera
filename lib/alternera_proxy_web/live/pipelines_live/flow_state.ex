@@ -37,6 +37,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
   alias AlterneraProxyWeb.PipelinesLive.FlowGraph
   alias AlterneraProxyWeb.PipelinesLive.FlowHistory
   alias AlterneraProxyWeb.PipelinesLive.FlowInputs
+  alias AlterneraProxyWeb.PipelinesLive.FlowParallel
   alias AlterneraProxyWeb.PipelinesLive.FlowRuns
   alias AlterneraProxyWeb.PipelinesLive.FlowStepChanges
   alias AlterneraProxyWeb.PipelinesLive.FlowTests
@@ -51,7 +52,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
           flow: FlowGraph.t()
         }
   @typedoc """
-  The exchange the Preview tab shows, chosen as the editor's preview
+  The exchange Configuration previews on, chosen as the editor's preview
   chooses it: the exchange the flow was opened from (`:opened`, the
   editor's preview exchange or an exchange's executions, `build/3`'s
   `exchange:`), else the pipeline's linked exchange (`:source`), else its
@@ -114,12 +115,14 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
           edit_notice: {:info | :error, String.t()} | nil,
           edit_gen: non_neg_integer(),
           unseen_draft?: boolean(),
-          details_tab: :configuration | :preview | :tests | :history,
+          details_tab: :configuration | :tests | :history,
           tests: FlowTests.t() | nil,
           calls: %{String.t() => call_frame()},
           show_calls?: boolean(),
           call_overrides: %{String.t() => boolean()},
           show_result?: boolean(),
+          layout: :canvas | :parallel,
+          parallel: FlowParallel.t(),
           history: AlterneraProxyWeb.PipelinesLive.FlowHistory.t() | nil,
           starter_due: String.t() | nil,
           last_match: {:ok, map()} | :none | :error | nil,
@@ -367,6 +370,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
       show_calls?: false,
       call_overrides: %{},
       show_result?: true,
+      # The canvas, or Parallel: the editor's cards (`FlowParallel`).
+      layout: :canvas,
+      parallel: FlowParallel.new(),
       history: nil,
       starter_due: nil,
       opened_exchange_id: Keyword.get(opts, :exchange),
@@ -382,15 +388,12 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
       created: nil
     }
 
-    state = put_preview(state, new?, user, opts)
-
-    # `view: :preview`: opened from another flow's Preview, on its own.
-    if Keyword.get(opts, :view) == :preview, do: show_preview(state), else: state
+    put_preview(state, new?, user, opts)
   end
 
-  # The Preview's exchange, read now: the toolbar's Preview is offered
-  # only when there is one. A refresh hands over the one it has. A new
-  # pipeline has none until it is saved.
+  # The preview's exchange, read now: Configuration previews the pipeline
+  # on it live. A refresh hands over the one it has. A new pipeline has
+  # none until it is saved.
   defp put_preview(state, true = _new?, _user, _opts),
     do: %{state | preview: :none, last_match: :none}
 
@@ -596,6 +599,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
               show_calls?: state.show_calls?,
               call_overrides: state.call_overrides,
               show_result?: state.show_result?,
+              layout: state.layout,
+              parallel: state.parallel,
               history: state.history,
               starter_due: state.starter_due,
               last_match: state.last_match,
@@ -804,26 +809,16 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
     do: %{state | opened_exchange_id: id, preview: nil, preview_choice: nil}
 
   @doc """
-  Shows the Preview tab, unless there is nothing to preview. It reads
-  nothing: a Preview not read yet is read by `ensure_preview/2` as the
-  tab is shown.
-  """
-  @spec show_preview(t()) :: t()
-  def show_preview(%{preview: :none} = state), do: state
-  def show_preview(state), do: %{state | details_tab: :preview}
-
-  @doc """
-  Shows the details' Configuration or Preview tab (`"preview"`); the
-  Preview's exchange and its executions are read the first time.
+  Shows the toolbar's Configuration, Tests or History tab. Configuration
+  previews the pipeline live: its exchange and executions are read the
+  first time. `"preview"`, the tab Configuration replaced, shows
+  Configuration.
   """
   @spec show_details_tab(t(), String.t(), term()) :: t()
   def show_details_tab(%{history: %{}} = state, tab, user) when tab != "history",
     do: state |> FlowHistory.leave(user) |> show_details_tab(tab, user)
 
-  def show_details_tab(state, "preview", user) do
-    state = if state.preview == nil, do: load_preview(state, user), else: state
-    %{state | details_tab: :preview}
-  end
+  def show_details_tab(state, "preview", user), do: show_details_tab(state, "configuration", user)
 
   # Tests (`FlowTests`): the pipeline's tests, read the first time; the
   # host starts their run (`FlowTests.take_run/1`). A step's details close,
@@ -847,7 +842,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
       else: state |> FlowEditing.stop() |> FlowHistory.enter(user)
   end
 
-  def show_details_tab(state, _configuration, _user), do: %{state | details_tab: :configuration}
+  def show_details_tab(state, _configuration, user) do
+    state = if state.preview == nil, do: load_preview(state, user), else: state
+    %{state | details_tab: :configuration}
+  end
 
   @doc """
   The body step `node` gets on the preview's exchange, as the dry run
@@ -945,14 +943,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
     chosen = Enum.find(offered, &(&1.kind == state.preview_choice)) || List.first(offered)
 
     preview = if(chosen, do: read_exchange(chosen, state, user), else: :none)
-    # Nothing to preview: the Preview tab is not offered.
-    details_tab =
-      if(preview == :none and state.details_tab == :preview,
-        do: :configuration,
-        else: state.details_tab
-      )
-
-    %{state | preview: preview, preview_choice: chosen && chosen.kind, details_tab: details_tab}
+    %{state | preview: preview, preview_choice: chosen && chosen.kind}
   end
 
   defp with_proxy_user(%HttpExchange{proxy_user_id: id} = exchange, user, tenant_id)
@@ -1135,12 +1126,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
 
   @doc """
   What the canvas draws in each step's box (`put_dry/2`), path => rows,
-  in Configuration and Preview while the dry run has a result.
+  in Configuration while the dry run has a result.
   """
   @spec canvas_changes(t()) :: %{String.t() => [map()]}
-  def canvas_changes(%{details_tab: tab, preview: %{canvas: canvas}})
-      when tab in [:configuration, :preview],
-      do: canvas
+  def canvas_changes(%{details_tab: :configuration, preview: %{canvas: canvas}}), do: canvas
 
   def canvas_changes(_state), do: %{}
 
@@ -1234,7 +1223,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
   """
   @spec relink_preview(t(), term()) :: t()
   def relink_preview(%{preview_choice: choice} = state, user) when choice in [:source, nil] do
-    if state.details_tab == :preview,
+    if state.details_tab == :configuration,
       do: set_preview_source(state, "source", user),
       else: %{state | preview: nil, preview_choice: nil}
   end
@@ -1400,12 +1389,12 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
   node's flow path (`%{outcome, label}`: the label says which branch a
   choice took), and the scopes (`""` for the pipeline, `"w0:"`, …)
   whose pipeline has a recorded run there: a node of such a scope that is
-  missing from the map did not run. Empty unless the Preview tab shows.
+  missing from the map did not run. Empty outside Configuration and Tests.
   """
   @spec outcomes(t()) :: {%{String.t() => %{outcome: String.t(), label: String.t()}}, MapSet.t()}
-  # Configuration shows them too: the live preview of the pipeline as
-  # drawn, run again as it changes.
-  def outcomes(%{details_tab: tab, preview: %{}} = state) when tab in [:preview, :configuration],
+  # Configuration: the live preview of the pipeline as drawn, run again as
+  # it changes.
+  def outcomes(%{details_tab: :configuration, preview: %{}} = state),
     do: state |> scope_runs() |> outcome_map()
 
   # Tests: the picked test's run (`FlowTests.scope_runs/1`).
@@ -1419,14 +1408,13 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
   def outcomes(_state), do: {%{}, MapSet.new()}
 
   @doc """
-  The dry run's match in Configuration and Preview (`Preview`'s `match`:
+  The dry run's match in Configuration (`Preview`'s `match`:
   whether the request matched, the host and each condition, and `us`, the
   time matching took), nil outside them or before the dry run is in.
   """
   @spec dry_match(t()) :: map() | nil
-  def dry_match(%{details_tab: tab, preview: %{dry: {:ok, %{match: %{} = match}}}})
-      when tab in [:preview, :configuration],
-      do: match
+  def dry_match(%{details_tab: :configuration, preview: %{dry: {:ok, %{match: %{} = match}}}}),
+    do: match
 
   def dry_match(_state), do: nil
 

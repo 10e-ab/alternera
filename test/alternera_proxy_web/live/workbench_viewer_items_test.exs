@@ -361,27 +361,27 @@ defmodule AlterneraProxyWeb.WorkbenchViewerItemsTest do
       refute has_element?(view, "#workbench-modal")
     end
 
-    # Edit Pipeline and the card's Edit open the pipeline editor as a tab:
-    # `workbench_pipeline_editor_openers_test.exs` (editing sessions need a
-    # test that is not async).
+    # View pipeline and the card's Pipeline open the pipeline's flow as a
+    # tab: `workbench_pipeline_editor_openers_test.exs`.
 
-    test "a card's Edit links back to the page behind", %{conn: conn} = ctx do
+    test "a card's Pipeline links to the flow, previewing the exchange", %{conn: conn} = ctx do
       view = mount_workbench(conn)
       open(view, "pipeline-executions:#{ctx.exchange.id}")
 
       [href] =
         view
-        |> element("#wb-pipeline-execution-card-#{ctx.execution.id}-edit")
+        |> element("#wb-pipeline-execution-card-#{ctx.execution.id}-pipeline")
         |> render()
         |> LazyHTML.from_fragment()
         |> LazyHTML.attribute("href")
 
-      assert query(href)["return_to"] == "/monitor?monitor_tab=http"
+      assert URI.parse(href).path == "/pipelines/#{ctx.pipeline.id}/flow"
+      assert query(href) == %{"exchange" => ctx.exchange.id, "tenant_id" => ctx.tenant.id}
 
       assert has_element?(
                view,
-               "#wb-pipeline-execution-card-#{ctx.execution.id}-edit" <>
-                 "[data-workbench-open='pipeline:#{ctx.pipeline.id}?exchange=#{ctx.exchange.id}']"
+               "#wb-pipeline-execution-card-#{ctx.execution.id}-pipeline" <>
+                 "[data-workbench-open='pipeline-flow:#{ctx.pipeline.id}?exchange=#{ctx.exchange.id}']"
              )
     end
 

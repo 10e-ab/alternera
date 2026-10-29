@@ -146,6 +146,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.NodeCard do
       data-plugin={Map.get(@node, :plugin)}
       data-path={@path}
       data-step-id={@effective_id}
+      data-diff={@effective_id && @ctx.diff_marks.steps[@effective_id]}
       data-disabled={not @enabled? && "true"}
       data-collapsed={@collapsed? && "true"}
       data-error={@error? && "true"}

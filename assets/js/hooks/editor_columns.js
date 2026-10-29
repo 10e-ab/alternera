@@ -10,9 +10,11 @@
 // hooks such as the Lua editor keep their state) and the grid templates,
 // per breakpoint.
 //
-// The wanted set is remembered per browser in localStorage. What is
-// applied never collapses every column: Pipeline (the steps) is expanded
-// then.
+// The wanted set is remembered per browser in localStorage. The host may
+// fold more (`data-forced-collapsed`, server-rendered: the flow's Parallel
+// layout folds Preview in History and Details in Tests); those are added
+// and never stored. What is applied never collapses every column: Pipeline
+// (the steps) is expanded then.
 //
 // The controls are spans with role="button" (a read-only editor's disabled
 // fieldset would disable real buttons), so Enter and Space are handled here.
@@ -70,8 +72,17 @@ export default {
     this.apply();
   },
 
+  updated() {
+    this.apply();
+  },
+
+  forced() {
+    return (this.el.dataset.forcedCollapsed || "").split(" ").filter((c) => COLUMNS.includes(c));
+  },
+
   applied() {
-    const collapsed = COLUMNS.filter((c) => this.wanted.has(c));
+    const forced = this.forced();
+    const collapsed = COLUMNS.filter((c) => this.wanted.has(c) || forced.includes(c));
     return collapsed.length === COLUMNS.length ? collapsed.filter((c) => c !== "pipeline") : collapsed;
   },
 

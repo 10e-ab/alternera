@@ -154,8 +154,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowHistoryPanel do
                 phx-click={if @history.text?, do: "flow_history_text"}
                 phx-target={@target}
                 class="ap-segment px-3"
+                title="The comparison marked on the diagram, or in Parallel on the editor"
               >
-                Diagram
+                UI
               </button>
               <button
                 type="button"
