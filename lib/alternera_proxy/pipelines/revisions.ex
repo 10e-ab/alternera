@@ -162,14 +162,20 @@ defmodule AlterneraProxy.Pipelines.Revisions do
   @spec restore(String.t(), String.t(), pos_integer(), term(), pid() | nil) ::
           {:ok, Pipeline.t()} | {:error, term()}
   def restore(tenant_id, pipeline_id, revision, actor, origin \\ nil) do
-    accepted = Pipeline |> ResourceInfo.action(:update) |> Map.get(:accept, []) |> MapSet.new()
+    # By name, as a version's keys are stored: a key for an attribute
+    # since removed is left out, and no atom is made from stored data.
+    accepted =
+      Pipeline
+      |> ResourceInfo.action(:update)
+      |> Map.get(:accept, [])
+      |> Map.new(&{Atom.to_string(&1), &1})
 
     with {:ok, version} <- version(tenant_id, pipeline_id, revision),
          {:ok, pipeline} <- Ash.get(Pipeline, pipeline_id, actor: actor, tenant: tenant_id) do
       params =
         for {key, value} <- version.changes || %{},
-            name = String.to_existing_atom(key),
-            name in accepted,
+            name = Map.get(accepted, to_string(key)),
+            name != nil,
             into: %{},
             do: {name, value}
 
