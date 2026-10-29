@@ -49,12 +49,12 @@ if [ -n "$SOMAXCONN_KEY" ]; then
     SOMAXCONN=$(sysctl -n "$SOMAXCONN_KEY" 2>/dev/null || echo 0)
 
     if [ "$SOMAXCONN" -lt "$SOMAXCONN_TARGET" ]; then
-        echo "Warning: the OS lets at most $SOMAXCONN connections wait to be accepted by the proxy"
-        echo "         ($SOMAXCONN_KEY=$SOMAXCONN; the proxy is set up for $SOMAXCONN_TARGET)."
-        echo "         When more clients connect at once, the extra ones are dropped and fail"
-        echo "         with :econnreset or :closed, so load tests above $SOMAXCONN concurrent will fail."
-        echo "         To fix it permanently (asks for your sudo password once), run:"
-        echo "           ./scripts/setup_somaxconn.sh"
+        echo "Note: this machine queues at most $SOMAXCONN incoming connections ($SOMAXCONN_KEY);"
+        echo "      the proxy is tuned for $SOMAXCONN_TARGET. Everyday use is fine, but a burst of"
+        echo "      more than $SOMAXCONN connections at once (e.g. a load test) will see some"
+        echo "      dropped with :econnreset or :closed."
+        echo "      To raise the limit once and for all (asks for sudo):"
+        echo "        ./scripts/setup_somaxconn.sh"
     else
         echo "$SOMAXCONN_KEY is $SOMAXCONN (>= $SOMAXCONN_TARGET)"
     fi
