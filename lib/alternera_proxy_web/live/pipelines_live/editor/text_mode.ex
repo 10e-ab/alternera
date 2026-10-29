@@ -208,7 +208,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.TextMode do
       true ->
         {:noreply,
          socket
-         |> Phoenix.Component.assign(:text_suggesting, true)
+         |> Phoenix.Component.assign(:text_suggesting, {:request, request})
          |> start_async(:text_suggestion, fn ->
            {request, Completion.suggest(user, tenant_id, before, after_text)}
          end)}
@@ -240,15 +240,23 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.TextMode do
   def handle_async({:ok, {request, result}}, socket),
     do: {:noreply, socket |> done_suggesting() |> push_suggestion(request, result)}
 
+  # A crash answers the request that was on its way (`text_suggesting`), so
+  # the browser, which waits for that one, stops waiting.
   def handle_async({:exit, reason}, socket) do
     Logger.error(
       "PipelinesLive.Editor: the text suggestion crashed: #{inspect(reason, limit: 20)}"
     )
 
-    {:noreply, socket |> done_suggesting() |> push_suggestion(nil, {:error, :crashed})}
+    request =
+      case socket.assigns[:text_suggesting] do
+        {:request, request} -> request
+        _none -> nil
+      end
+
+    {:noreply, socket |> done_suggesting() |> push_suggestion(request, {:error, :crashed})}
   end
 
-  defp done_suggesting(socket), do: Phoenix.Component.assign(socket, :text_suggesting, false)
+  defp done_suggesting(socket), do: Phoenix.Component.assign(socket, :text_suggesting, nil)
 
   defp push_suggestion(socket, request, {:ok, text}),
     do:
