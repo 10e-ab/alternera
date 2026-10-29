@@ -527,7 +527,125 @@ id is refused as `editing_session_gone`. The flow view
 `Session.client_of/2`: the client the signed-in user joined to edit, if
 any; it then draws that draft's document and applies a step's
 `set_settings` as that client, so the change reaches the open editor as
-the user's own edit. To redraw as the draft changes it observes the
+the user's own edit. The flow's Edit mode (`PipelinesLive.FlowEditing`,
+events in `FlowEvents` shared by the page and the Workbench tab) writes
+the pipeline's own fields and labels the same way and saves or discards
+the draft (`Session.commit/3`, `Session.discard/2`). With no editor
+client of the user's in the session it joins one itself, `quiet: true`
+(`Session.join/3`): a quiet client applies, commits and shows in the
+presence but is sent no `{:editing, key, _}` messages, since the
+Workbench process that hosts the flow tab may host the pipeline's editor
+too, and the routing would hand that editor the flow client's messages
+as well. The flow leaves its client on Done, when its Workbench tab is
+no longer drawn, and with its process. Its add, move and remove name a
+place as the flow draws it (`FlowGraph`'s `list` on each section and
+lane, and an index) and turn it into an `insert_node`, `move_node` or
+`remove_node` against the session's document as it is then: a section
+is its own list path, a lane the innermost container's id and its
+branch's or catch's `_eid`, which only the session's document carries.
+A list holding the response's source (`pivot_list?`) takes no add or
+drop, and that step does not move. Dragging is the `FlowCanvas` hook's:
+in edit mode a `data-flow-draggable` node is picked up instead of
+panning, and letting go over a `data-flow-slot` pushes `flow_move`.
+The linked exchange is the draft's (`FlowState.linked_exchange_id/1`,
+which the Preview's options read too): `FlowEditing.link_exchange/3`
+checks a pasted id is an exchange of the tenant the user may read and
+applies `set_linked_exchange`, and the Preview reads it again when it
+shows the linked one (`FlowState.relink_preview/2`).
+A new pipeline in the flow (`FlowState.new_pipeline/3`, the page's
+`/pipelines/new/flow`, the Workbench's `pipeline-flow:new`) is the
+editor's blank pipeline (`PipelineEditorHost.blank_pipeline/1`) on a
+draft of its own (`Sessions.new_key/2`), with the draft's document id,
+`"new:<uuid>"`, as its id, so `draft_key/1` finds the draft as for a
+saved one and a Workbench tab keyed by it reopens it after a reload.
+While it is new (`new?/1`) nothing is read by that id. Create commits
+the draft, which creates the pipeline (`created`); the page then moves to
+its flow, and the Workbench tab reads it and is re-keyed (`:rekey`).
+A choice's branches move with `move_branch` (`Editing.Document`: the
+choice's id, the branch's `_eid`, its place once moved), which the flow
+added to the session's vocabulary: by the arrows on a branch's lane
+label, or by dragging its `data-flow-branch-handle` onto another lane
+of the same choice (`data-flow-branch-of`), which pushes
+`flow_move_branch`.
+A step's settings form (`FlowStepEditor`) is unlocked only in edit
+mode on a step of the flow's own pipeline, and sends every change the
+plugin's editor reports into the draft as `set_settings`; it sits in a
+form of its own, as the plugin editors' fields send their own
+`phx-change`, which LiveView sends only from inside a form. The match
+(`FlowMatchPanel`, the canvas's Match box) edits the host with
+`set_meta` and the conditions with `add_condition`,
+`replace_condition` and `remove_condition`, named by the `_eid` the
+session's document carries (`FlowState`'s `draft.conditions`). A
+choice's, try's or cache's own settings (`FlowContainerPanel`) are read
+from `draft.containers`, the session's containers by step id with their
+parts' editing ids (the stored `drawn_from` drops them), and changed
+with `FlowEditing.change_container/4` (`add_branch`, `set_branch`,
+`add_otherwise`, `add_catch`, `set_catch`, `set_cache`, ...). A branch's
+or catch's condition is the session's `add_condition` with the part's
+editing id as owner; a cache's two condition lists carry no editing ids,
+so the flow names their conditions by `"cache|<path>|<list>|<index>"`
+and writes the list whole with `set_cache`. A picker with a
+`phx-change` of its own sends itself alone, not its form, so its owner
+names the container's path (`FlowEditing.part_owner/2`). The preview's calls
+(`FlowRuns`, the preview's `runs`) are the editor's: `ApiActions.run_step/2`
+(an outside step's Run, and the Upstream's key for Call upstream now),
+`use_recorded_call/2` and `forget_step_output/2`, drawn with
+`Editor.NodeCard.step_run/1`. A run sends a request, so the host starts
+it off its process (`FlowRuns.take/2`, `start_async(:flow_run_step, …)`,
+`FlowRuns.ran/3`); the outputs are read again and the dry run, which
+takes them through `FlowState.preview_pipeline/1`, runs again. The
+preview's inputs (`FlowInputs`, the preview's `edit`) are the editor's
+too: the Request end draws `PreviewPanel.inputs/1` from the parsers and
+row builders the editor's `Editor.PreviewFields` shares
+(`input_group_rows/4`, `parameter_rows/4`, `posted_input_edits/2`,
+`posted_context/1`, `posted_sampling/2`), and a parameter the viewer is
+shown masked (`masked_parameters/4`) is listed, not typed over, in both.
+The Tests mode's
+actions (`FlowTestActions`, on `FlowState`'s `tests`) call what the
+editor's `TestsPanel` calls: `PipelineTests.accept_result/3`,
+`save_from_exchange/4`, `history/2`, `run_scope/3`, `TestSchedule` and
+`TestStalenessChecker.check_pipeline_test/2`, each writing action after
+`TestWriteAccess.check/2`; a stored run and a staleness check are jobs
+the host starts (`FlowTestActions.take/2`, `start_async/3` under
+`:flow_tests_saved` / `:flow_tests_staleness`, `done/4`). The reviews
+stay the Pipelines page's: its `test_review` and `test_review_pipeline`
+query parameters open `TestReview` on a pipeline once the page is
+connected. In
+Configuration and Preview the Match box and panel also show the dry
+run's match (`FlowState.dry_match/1`, `Preview`'s `match`): whether it
+held, each part, and `us`, the microseconds the gate took evaluated as
+the proxy evaluates it (host, then all conditions in one
+`Matcher.conditions_match?/2`, stopping at the first that fails); the
+per-condition results are evaluated one by one and are not timed.
+A draft with unsaved changes that has no editing client of the user's
+is not drawn; `FlowState`'s `unseen_draft?` says it exists, and Edit
+joins it. The flow's Tests mode (`PipelinesLive.FlowTests`) runs the
+pipeline's enabled tests off the host's process (`start_async(:flow_tests,
+…)` on the page or the Workbench tab's component, `FlowTests.take_run/1`
+and `ran/2`), against the drawn draft merged into the tenant's pipelines
+(`TestsPanel.draft_pipelines/2`) or against the saved ones, and runs them
+again when what is drawn changes (`ran_for`, a hash of it). A run's
+step outcomes come by pipeline (`Pipelines.TestRun`'s `pipeline_steps`:
+the request head's on each applied pipeline, then each later phase's,
+per pipeline in the same order), which `FlowState.outcomes/1` draws as
+the Preview's; a stored result drops them with `steps`. Its History mode
+(`PipelinesLive.FlowHistory`, the state's `history`) reads the newest 50
+`Pipeline.Version` rows and draws a picked revision by replacing the
+whole state with `FlowState.read_revision/5`'s (the current one with
+`read/4`), carrying `history` over; the revision the flow was opened at
+stays `history.home`, so the Workbench tab keeps its key, and leaving
+History draws that one again; a step picked is picked again in the
+revision drawn by its step id. History edits nothing: entering it stops
+edit mode (`FlowEditing.stop/1`) and `flow_edit` is ignored there. With
+something picked the details column holds two tabs (`history.panel`:
+the revision's panel or the pick's details). Two revisions compared draw the newer one
+with `FlowHistory.diff/3`: steps matched by step id across both
+`FlowGraph` builds, `:changed` when their plugin, settings, description,
+enabled state, error policy or timeout differ (a container's kind and
+lane labels), `:moved` when the list they sit in did; the text diff is
+`DiffHelper.numbered_diff/2` over both revisions' `Exporter` YAML,
+tests left out. Restore is `Revisions.restore/5`, the version's fields
+the update accepts saved as a new revision. To redraw as the draft changes it observes the
 session (`Session.observe/2`, a cast, so a busy session never holds up
 a mount): an observer is sent
 `{:editing_observed, key}` on every operation, resync, commit, discard,
@@ -1175,10 +1293,14 @@ a pane whose tabs no longer open goes with its split. It also reports
 the page's URL after every navigation, which is how the Workbench learns
 the page's tenant (`?tenant_id=`) and clears itself on a change. The
 sign-in page drops the stored copy. A lone viewer's frame is centred; from
-the second tab, or an editor's first (`Item.pins_frame?/0`), the frame is
-pinned at the top it had then (`alternera_modal`'s `pin`): the hook writes
-that top to `--ap-modal-pin-top` on `<html>`, which no patch touches, and
-`app.css` moves the panel from it. The page-owned modal stack does the
+the second tab the frame is pinned at the top it had then
+(`alternera_modal`'s `pin`). While a tab that pins the frame
+(`Item.pins_frame?/0`: the pipeline editor, a test's editor and the
+flow, which is edited in place and whose canvas needs the height) is
+open, from its first, the frame sits at the top of the window instead
+(`data-pin-at-top`, `Tabs.at_top?/1`). The hook writes the top to
+`--ap-modal-pin-top` on `<html>`, which no patch touches, and `app.css`
+moves the panel from it. The page-owned modal stack does the
 same with `--ap-modal-stack-top`.
 
 Only the drawn tabs render, so a tab drawn again is built anew and its

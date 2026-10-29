@@ -355,6 +355,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
     # truth for the Executions tab pause state and its frozen query window.
     socket = sync_executions_pause(socket, FrozenWindow.parse(params))
 
+    # A review asked for by address (the flow's Tests mode links here):
+    # opened once the page is connected, once per address.
+    socket = maybe_open_url_review(socket, params)
+
     socket =
       socket
       |> apply_route(socket.assigns.live_action, params)
@@ -4481,6 +4485,35 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
     %{tenant_id: tenant_id, current_user: user} = socket.assigns
     assign(socket, :node_schedules, TestSchedule.by_labels(tenant_id, user))
   end
+
+  defp maybe_open_url_review(
+         socket,
+         %{"test_review" => mode, "test_review_pipeline" => id} = params
+       )
+       when mode in ["failures", "updates"] and is_binary(id) do
+    key = {mode, id}
+
+    cond do
+      not connected?(socket) or socket.assigns[:url_review_opened] == key ->
+        socket
+
+      match?({:ok, _uuid}, Ecto.UUID.cast(id)) ->
+        mode = if mode == "updates", do: :updates, else: :failures
+
+        socket
+        |> assign(:url_review_opened, key)
+        |> open_test_review({:pipeline, id}, "url_test_review", mode)
+
+      true ->
+        Logger.warning(
+          "[PipelinesLive] ignored a review for #{inspect(params["test_review_pipeline"])}"
+        )
+
+        socket
+    end
+  end
+
+  defp maybe_open_url_review(socket, _params), do: socket
 
   defp open_test_review(socket, scope, event, mode \\ :failures) do
     action = if mode == :updates, do: "review test updates", else: "review test failures"

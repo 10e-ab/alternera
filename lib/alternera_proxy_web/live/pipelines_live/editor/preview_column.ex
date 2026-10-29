@@ -119,7 +119,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.PreviewColumn do
           message={
             if @pipeline.id,
               do:
-                "No exchange to preview against. Link an exchange in Details, or send a request this pipeline matches; a match from the last hour is used automatically.",
+                "No exchange to preview against. Link an exchange in Details, or send a request this pipeline matches; a match from the last day is used automatically.",
               else: "Link an exchange in Details to preview the pipeline against it."
           }
           class="rounded-md border border-dashed border-gray-300 dark:border-gray-600 px-4"

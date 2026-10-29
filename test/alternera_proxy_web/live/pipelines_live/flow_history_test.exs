@@ -1,0 +1,261 @@
+defmodule AlterneraProxyWeb.PipelinesLive.FlowHistoryTest do
+  @moduledoc """
+  The flow's History mode (`FlowHistory`, `FlowHistoryPanel`): the
+  versions left of the diagram; a click draws a revision, two ticked
+  compare (the diagram marked, or as text), Restore, and leaving History
+  draws the flow as it was opened.
+  """
+
+  use AlterneraProxyWeb.ConnCase, async: true
+  import Phoenix.LiveViewTest
+  import AlterneraProxy.TestHelpers
+
+  alias AlterneraProxy.Pipelines.Pipeline
+  alias AlterneraProxyWeb.PipelinesLive.FlowGraph
+  alias AlterneraProxyWeb.PipelinesLive.FlowHistory
+  alias AlterneraProxyWeb.PipelinesLive.FlowState
+  alias AlterneraProxyWeb.Workbench.PipelineFlowItem
+
+  defp rewrite(id, set),
+    do: %{
+      "id" => id,
+      "plugin" => "rewrite",
+      "settings" => %{"rewrites" => [%{"type" => "headers", "set" => set}]}
+    }
+
+  setup %{conn: conn} do
+    tenant = create_tenant()
+
+    user =
+      create_user(%{
+        email: "flow-history-#{System.unique_integer([:positive])}@example.com",
+        current_tenant_id: tenant.id,
+        role: :tenant_admin
+      })
+
+    # Revision 1: two steps. Revision 2: one changed, one removed, one
+    # added, and the priority.
+    pipeline =
+      Pipeline
+      |> Ash.Changeset.for_create(
+        :create,
+        %{
+          tenant_id: tenant.id,
+          name: "Flow history #{System.unique_integer([:positive])}",
+          host_pattern: "flow-history-#{tenant.id}.example.com",
+          priority: 50,
+          before: [rewrite("keep", %{"X-A" => "1"}), rewrite("drop", %{"X-B" => "1"})],
+          implementation: [%{"id" => "upstream", "plugin" => "upstream"}]
+        },
+        authorize?: false,
+        tenant: tenant.id
+      )
+      |> Ash.create!(tenant: tenant.id)
+
+    pipeline =
+      pipeline
+      |> Ash.Changeset.for_update(
+        :update,
+        %{
+          priority: 70,
+          before: [rewrite("keep", %{"X-A" => "2"}), rewrite("new", %{"X-C" => "1"})]
+        },
+        tenant: tenant.id,
+        actor: user
+      )
+      |> Ash.update!(tenant: tenant.id)
+
+    {:ok, conn: log_in_user(conn, user), user: user, tenant: tenant, pipeline: pipeline}
+  end
+
+  defp history(conn, pipeline) do
+    {:ok, view, _html} = live(conn, ~p"/pipelines/#{pipeline}/flow")
+    view |> element("#pipeline-flow-mode-history") |> render_click()
+    view
+  end
+
+  defp compare(view, revisions) do
+    for revision <- revisions do
+      view |> element("#pipeline-flow-history-compare-#{revision}") |> render_click()
+    end
+
+    view
+  end
+
+  test "lists the versions left of the diagram, the current one marked",
+       %{conn: conn, pipeline: pipeline} do
+    view = history(conn, pipeline)
+
+    assert has_element?(view, "#pipeline-flow-mode-history[aria-checked='true']")
+    assert has_element?(view, "#pipeline-flow-history-list [data-revision='2']", "current")
+
+    assert has_element?(
+             view,
+             "#pipeline-flow-history-list [data-revision='2'][aria-current='true']"
+           )
+
+    assert has_element?(view, "#pipeline-flow-history-list [data-revision='1']", "create")
+    assert has_element?(view, "#pipeline-flow-history", "Revision 2")
+    refute has_element?(view, "#pipeline-flow-preview-bar")
+  end
+
+  test "a click draws that revision, read only, with Restore",
+       %{conn: conn, pipeline: pipeline, tenant: tenant} do
+    view = history(conn, pipeline)
+    view |> element("#pipeline-flow-history-pick-1") |> render_click()
+
+    assert has_element?(
+             view,
+             "#pipeline-flow-history-list [data-revision='1'][aria-current='true']"
+           )
+
+    assert has_element?(view, ~s|[data-flow-node="before/1"]|, "drop")
+    assert has_element?(view, "#pipeline-flow-revision", "revision 1")
+    refute has_element?(view, "#pipeline-flow-edit")
+    # History stays the mode, and on, while it draws an earlier revision.
+    assert has_element?(view, "#pipeline-flow-mode-history[aria-checked='true']")
+    refute has_element?(view, "#pipeline-flow-mode-history[disabled]")
+
+    view |> element("#pipeline-flow-history-restore") |> render_click()
+
+    restored = Ash.get!(Pipeline, pipeline.id, tenant: tenant.id, authorize?: false)
+    assert restored.priority == 50
+    assert restored.revision == 3
+    assert has_element?(view, "#pipeline-flow-edit-notice", "Revision 1 restored")
+    assert has_element?(view, "#pipeline-flow-history-list [data-revision='3']", "current")
+  end
+
+  test "two ticked: the newer drawn, marked with what changed since the older",
+       %{conn: conn, pipeline: pipeline} do
+    view = conn |> history(pipeline) |> compare([1, 2])
+
+    assert has_element?(view, "#pipeline-flow-history", "Revision 1 → 2")
+    assert has_element?(view, ~s|[data-flow-node="before/0"][data-diff="changed"]|, "changed")
+    assert has_element?(view, ~s|[data-flow-node="before/1"][data-diff="added"]|, "added")
+    assert has_element?(view, "#pipeline-flow-history-removed-bar", "drop")
+    assert has_element?(view, "#pipeline-flow-node-pipeline-diff", "changed")
+    refute has_element?(view, "#pipeline-flow-node-match-diff")
+    assert has_element?(view, "#pipeline-flow-history-meta", "priority")
+
+    # Text: the two as the export writes them, in a line diff.
+    view |> element("#pipeline-flow-history-text") |> render_click()
+    assert has_element?(view, "#pipeline-flow-history-text-diff [data-diff-line='added']", "X-C")
+
+    assert has_element?(
+             view,
+             "#pipeline-flow-history-text-diff [data-diff-line='removed']",
+             "drop"
+           )
+
+    view |> element("#pipeline-flow-history-clear") |> render_click()
+    refute has_element?(view, "#pipeline-flow-history-text-diff")
+    refute has_element?(view, "[data-diff]")
+  end
+
+  test "a picked step and the revision share the details column, a tab each",
+       %{conn: conn, pipeline: pipeline} do
+    view = history(conn, pipeline)
+    refute has_element?(view, "#pipeline-flow-history-tabs")
+
+    render_hook(view, "select_node", %{"path" => "before/0"})
+    assert has_element?(view, "#pipeline-flow-history-tabs", "Revision 2")
+    assert has_element?(view, "#pipeline-flow-history-tabs", "Rewrite")
+    assert has_element?(view, "#pipeline-flow-details")
+    refute has_element?(view, "#pipeline-flow-history")
+
+    view |> element("#pipeline-flow-history-tabs [phx-value-tab='revision']") |> render_click()
+    assert has_element?(view, "#pipeline-flow-history", "Revision 2")
+    refute has_element?(view, "#pipeline-flow-details")
+
+    # Another pick shows its details again.
+    render_hook(view, "select_node", %{"path" => "match"})
+    assert has_element?(view, "#pipeline-flow-history-tabs", "Match")
+    refute has_element?(view, "#pipeline-flow-history")
+
+    # Closing the details leaves the revision's panel, without tabs.
+    render_hook(view, "close_node", %{})
+    refute has_element?(view, "#pipeline-flow-history-tabs")
+    assert has_element?(view, "#pipeline-flow-history")
+  end
+
+  test "History edits nothing: edit mode stops on the way in, and Edit is gone",
+       %{conn: conn, pipeline: pipeline} do
+    {:ok, view, _html} = live(conn, ~p"/pipelines/#{pipeline}/flow")
+    view |> element("#pipeline-flow-edit") |> render_click()
+    assert has_element?(view, "#pipeline-flow-edit-bar")
+
+    view |> element("#pipeline-flow-mode-history") |> render_click()
+
+    refute has_element?(view, "#pipeline-flow-edit-bar")
+    refute has_element?(view, "#pipeline-flow-actions")
+    refute has_element?(view, "[data-flow-slot]")
+
+    # An Edit sent anyway is ignored.
+    render_hook(view, "flow_edit", %{})
+    refute has_element?(view, "#pipeline-flow-edit-bar")
+
+    view |> element("#pipeline-flow-mode [phx-value-tab='configuration']") |> render_click()
+    assert has_element?(view, "#pipeline-flow-actions #pipeline-flow-edit")
+  end
+
+  test "the picked step stays picked as another revision is drawn, found by its id",
+       %{conn: conn, pipeline: pipeline} do
+    view = history(conn, pipeline)
+
+    render_hook(view, "select_node", %{"path" => "before/0"})
+    view |> element("#pipeline-flow-history-pick-1") |> render_click()
+    assert has_element?(view, "#pipeline-flow-details", "keep")
+    assert has_element?(view, "#pipeline-flow-history-tabs")
+
+    # The revision's tab stays the one shown.
+    view |> element("#pipeline-flow-history-tabs [phx-value-tab='revision']") |> render_click()
+    view |> element("#pipeline-flow-history-pick-2") |> render_click()
+    assert has_element?(view, "#pipeline-flow-history", "Revision 2")
+    assert has_element?(view, "#pipeline-flow-history-tabs", "Rewrite")
+
+    # A step the revision does not hold: nothing picked there.
+    render_hook(view, "select_node", %{"path" => "before/1"})
+    assert has_element?(view, "#pipeline-flow-details", "new")
+    view |> element("#pipeline-flow-history-pick-1") |> render_click()
+    refute has_element?(view, "#pipeline-flow-details")
+    assert has_element?(view, "#pipeline-flow-history", "Revision 1")
+  end
+
+  test "leaving History draws the flow as it was opened", %{conn: conn, pipeline: pipeline} do
+    view = history(conn, pipeline)
+    view |> element("#pipeline-flow-history-pick-1") |> render_click()
+
+    view |> element("#pipeline-flow-mode [phx-value-tab='configuration']") |> render_click()
+
+    refute has_element?(view, "#pipeline-flow-history-list")
+    refute has_element?(view, "#pipeline-flow-revision")
+    assert has_element?(view, ~s|[data-flow-node="before/1"]|, "new")
+  end
+
+  test "the Workbench tab keeps its key while History draws other revisions",
+       %{user: user, tenant: tenant, pipeline: pipeline} do
+    {:ok, state} = FlowState.read(pipeline.id, user, tenant.id)
+    key = PipelineFlowItem.key(state)
+
+    state = state |> FlowState.show_details_tab("history", user) |> FlowHistory.pick(1, user)
+
+    assert FlowState.historical?(state)
+    assert PipelineFlowItem.key(state) == key
+  end
+
+  describe "diff/3" do
+    test "a step moved to another list reads as moved, not changed",
+         %{user: user, tenant: tenant, pipeline: pipeline} do
+      {:ok, state} = FlowState.read(pipeline.id, user, tenant.id)
+      old = state.pipeline
+      new = %{old | before: [], after: old.before}
+
+      diff = FlowHistory.diff(old, new, FlowGraph.build(new))
+
+      assert diff.nodes == %{"after/0" => :moved, "after/1" => :moved}
+      assert diff.removed == []
+      assert diff.meta == []
+      refute diff.match?
+    end
+  end
+end

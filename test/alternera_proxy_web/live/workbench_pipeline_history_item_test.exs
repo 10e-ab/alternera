@@ -99,7 +99,7 @@ defmodule AlterneraProxyWeb.WorkbenchPipelineHistoryItemTest do
       assert has_element?(view, "#workbench-tab-0-select", "History · #{pipeline.name}")
       item = "#" <> Workbench.item_dom_id(key)
       assert has_element?(view, "#{item} #wb-pipeline-history-#{pipeline.id}")
-      assert has_element?(view, "#workbench-pipeline-history-edit", "Edit")
+      assert has_element?(view, "#workbench-pipeline-history-edit", "Open in editor")
 
       view
       |> element("button[phx-click='toggle_expand'][phx-value-version-id='#{create.id}']")

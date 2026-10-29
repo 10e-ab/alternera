@@ -468,6 +468,22 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorScriptStepTest do
       refute has_element?(view, "#pipeline-step-before-1-missing-array")
     end
 
+    test "Generate from the recorded response body: its shape, on the step's own side", ctx do
+      view = open(ctx.conn, ctx.pipeline)
+      assert source(view) =~ "json.decode(req.body)"
+
+      view
+      |> element("#pipeline-step-before-0-generate-source")
+      |> render_change(%{"generate_source" => "response"})
+
+      view |> element("#pipeline-step-before-0-generate") |> render_click()
+
+      # The recorded response is plain text: a script that returns the
+      # body, read on the request side the step is on.
+      assert source(view) =~ "return req.body"
+      refute source(view) =~ "json.decode"
+    end
+
     test "a new step starts with the starter script of its input", ctx do
       view = open(ctx.conn, ctx.pipeline)
 
@@ -483,7 +499,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorScriptStepTest do
       assert has_element?(
                view,
                "#pipeline-step-before-0-generate",
-               "Generate from step input"
+               "Generate from"
              )
 
       refute has_element?(view, "#pipeline-step-before-0-generate[data-confirm]")

@@ -566,13 +566,14 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.NodeCard do
   # once it has an output) and Use the recorded call (editors only), the
   # error of the last try, then the output saved for it, as the preview
   # judges it (`PreviewRuntime.card_outputs/2`), with why it is stale. Under the card's header, so a
-  # collapsed card shows it too.
+  # collapsed card shows it too. The flow view's step details show it too
+  # (`FlowRuns.controls/1`).
   attr :step_id, :string, required: true
   attr :run, :map, required: true
   attr :myself, :any, required: true
   attr :dom_prefix, :string, default: "", doc: "put before every DOM id here"
 
-  defp step_run(assigns) do
+  def step_run(assigns) do
     %{run: run, step_id: step_id} = assigns
 
     assigns =

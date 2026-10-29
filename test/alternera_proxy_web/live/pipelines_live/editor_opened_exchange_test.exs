@@ -339,7 +339,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorOpenedExchangeTest do
       assert has_element?(view, "#pipeline-linked-exchange-id", newer.id)
     end
 
-    test "is shown with no match in the last hour, and finds a new one",
+    test "is shown with no match in the last day, and finds a new one",
          %{conn: conn, tenant: tenant} do
       matched = exchange(tenant, "/matched")
       pipeline = pipeline(tenant)

@@ -18,6 +18,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.ActivityText do
     "add_branch" => "{by} added a branch to {target}",
     "remove_branch" => "{by} removed a branch of {target}",
     "set_branch" => "{by} changed a branch of {target}",
+    "move_branch" => "{by} moved a branch of {target}",
     "add_otherwise" => "{by} added an otherwise to {target}",
     "remove_otherwise" => "{by} removed the otherwise of {target}",
     "add_catch" => "{by} added a catch to {target}",

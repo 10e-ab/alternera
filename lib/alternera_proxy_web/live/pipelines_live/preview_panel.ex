@@ -803,7 +803,15 @@ defmodule AlterneraProxyWeb.PipelinesLive.PreviewPanel do
           </label>
           <div class="min-w-0">
             <div class="flex items-center gap-2">
+              <p
+                :if={Map.get(row, :masked?, false)}
+                id={"#{@dom_prefix}pipeline-preview-param-#{row.name}-value"}
+                class="min-w-0 flex-1 px-2 py-1 font-mono text-xs text-gray-600 dark:text-gray-300 break-all"
+              >
+                {row.text}
+              </p>
               <input
+                :if={not Map.get(row, :masked?, false)}
                 type="text"
                 id={"#{@dom_prefix}pipeline-preview-param-#{row.name}-value"}
                 name={"inputs[call][#{row.name}]"}
@@ -821,6 +829,12 @@ defmodule AlterneraProxyWeb.PipelinesLive.PreviewPanel do
                 {label}
               </span>
             </div>
+            <p
+              :if={Map.get(row, :masked?, false)}
+              class="text-xs text-gray-500 dark:text-gray-400"
+            >
+              Masked: runs with the recorded value.
+            </p>
             <p :if={row.description not in [nil, ""]} class="text-xs text-gray-500 dark:text-gray-400">
               {row.description}
             </p>
@@ -1803,6 +1817,14 @@ defmodule AlterneraProxyWeb.PipelinesLive.PreviewPanel do
           ]}
         >
           {if @match.matched?, do: "matched", else: "not matched"}
+        </span>
+        <span
+          :if={is_integer(@match[:us])}
+          id={@dom_prefix <> "pipeline-preview-match-time"}
+          class="text-xs tabular-nums text-gray-500 dark:text-gray-400"
+          title="Time to match the request: the host, then every condition"
+        >
+          {@match.us} µs
         </span>
       </:aside>
       <div id={@dom_prefix <> "pipeline-preview-match"} data-matched={to_string(@match.matched?)}>

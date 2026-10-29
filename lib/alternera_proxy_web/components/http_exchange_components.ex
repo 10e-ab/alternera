@@ -1313,7 +1313,7 @@ defmodule AlterneraProxyWeb.Components.HttpExchangeComponents do
                   Map.has_key?(@response, :first_byte_response_time_us) &&
                     @response.first_byte_response_time_us
                 }
-                label="First Byte Sent"
+                label="Time To First Byte"
                 value={format_response_time(@response.first_byte_response_time_us)}
               />
 

@@ -123,7 +123,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Layout do
             title={
               if @last_match_exchange_id,
                 do: "Link the exchange this pipeline last matched",
-                else: "No match in the last hour"
+                else: "No match in the last day"
             }
             class="ap-btn ap-btn-primary ap-btn-sm text-sm whitespace-nowrap"
           >

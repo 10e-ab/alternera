@@ -34,6 +34,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.PreviewFields do
   wrapper declares it with.
   """
 
+  require Logger
+
   alias AlterneraProxy.MaskingAccess
   alias AlterneraProxy.Pipelines.CallInputs
   alias AlterneraProxy.Pipelines.ContextDeclarations
@@ -89,6 +91,93 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.PreviewFields do
   end
 
   @doc """
+  The values typed over the recorded inputs (`inputs[start|inner]` as
+  the Inputs form posts them), group => name => text: those that differ
+  from the recorded text.
+  """
+  def posted_input_edits(inputs, params) do
+    Map.new([:start, :inner], fn group ->
+      recorded = Map.new(Map.fetch!(inputs, group), &{&1.name, PreviewInputs.text(&1.value)})
+      typed = Map.get(params, Atom.to_string(group), %{})
+
+      kept =
+        for {name, text} <- typed,
+            Map.has_key?(recorded, name),
+            text != Map.fetch!(recorded, name),
+            into: %{},
+            do: {name, text}
+
+      {group, kept}
+    end)
+  end
+
+  @doc """
+  The Parameters group's fields as posted (`inputs[call]`), name => text:
+  those that differ from the value the field started from.
+  """
+  def posted_parameter_edits(fields, typed) do
+    started = Map.new(fields, &{&1.name, field_text(&1)})
+
+    for {name, text} <- typed,
+        is_binary(text),
+        Map.has_key?(started, name),
+        text != Map.fetch!(started, name),
+        into: %{},
+        do: {name, text}
+  end
+
+  @doc """
+  The Context group's rows as posted (`inputs[context][<index>][name |
+  value]`), in their order; the group's fields are all in the form, so
+  a change event carries every row.
+  """
+  def posted_context(submitted) do
+    submitted
+    |> Enum.flat_map(fn {index, fields} ->
+      case {Integer.parse(to_string(index)), fields} do
+        {{at, ""}, %{} = fields} ->
+          row = %{
+            "name" => posted_text(fields["name"]),
+            "value" => posted_text(fields["value"])
+          }
+
+          [{at, row}]
+
+        _other ->
+          Logger.warning("Pipeline preview ignored context fields #{inspect(index)}")
+          []
+      end
+    end)
+    |> Enum.sort_by(&elem(&1, 0))
+    |> Enum.map(&elem(&1, 1))
+  end
+
+  defp posted_text(value) when is_binary(value), do: value
+  defp posted_text(_value), do: ""
+
+  @doc """
+  The sampling control as posted (`PreviewPanel`'s `sampling[…]`): a
+  count or a size that is not a whole one in range keeps the value before
+  it. The size goes up to the 16 MiB a call from the preview keeps.
+  """
+  def posted_sampling(sampling, params) do
+    %{
+      enabled: Map.get(params, "enabled") == "true",
+      max_items: whole(params["max_items"], 1, 10_000, sampling.max_items),
+      max_kb: whole(params["max_kb"], 1, 16_384, sampling.max_kb)
+    }
+  end
+
+  defp whole(value, min, max, fallback) when is_binary(value) do
+    case Integer.parse(String.trim(value)) do
+      {n, ""} when n >= min and n <= max -> n
+      _other -> fallback
+    end
+  end
+
+  defp whole(_value, _min, _max, fallback), do: fallback
+
+  @doc """
   A field's starting value as its text (`PreviewInputs.text/1`), "" for
   none: what a Parameters field shows until it is typed over.
   """
@@ -103,12 +192,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.PreviewFields do
   def preview_call(assigns) do
     fields = assigns.preview_parameters
 
-    if fields != [] and preview_as_call?(assigns) do
-      fields
-      |> Enum.map(&{&1.name, parameter_text(&1, assigns.preview_parameter_edits)})
-      |> Enum.reject(fn {_name, text} -> text == "" end)
-      |> Map.new()
-    end
+    if fields != [] and preview_as_call?(assigns),
+      do: call_texts(fields, assigns.preview_parameter_edits)
   end
 
   @doc """
@@ -213,6 +298,24 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.PreviewFields do
   def preview_input_rows(assigns) do
     %{preview_inputs: inputs, preview_input_edits: edits} = assigns
     scope = MaskingAccess.scope(assigns.current_user, assigns.tenant_id)
+
+    inputs
+    |> input_group_rows(edits, assigns.tenant_id, scope)
+    |> Map.merge(%{
+      parameters: preview_parameter_rows(assigns, scope),
+      context: preview_context_group(assigns)
+    })
+  end
+
+  @doc """
+  The recorded inputs as the preview panel lists them, without the
+  Parameters and Context groups (`preview_input_rows/1` adds the
+  editor's; the flow view its own, `FlowInputs`): `%{rows, ran?,
+  recorded, way_in, scope}`, each row with its text masked for `scope`,
+  whether it can be typed over, the text typed (`edits`, group => name =>
+  text) and whether it reads back.
+  """
+  def input_group_rows(inputs, edits, tenant_id, scope) do
     # A recorded variable written from a response header is masked as that
     # header (`PreviewInputs`' `marks`), and so cannot be typed over.
     marks = Map.get(inputs, :marks, %{})
@@ -223,7 +326,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.PreviewFields do
 
         shown =
           input.name
-          |> then(&StepVars.shown(%{&1 => input.value}, assigns.tenant_id, scope, marks))
+          |> then(&StepVars.shown(%{&1 => input.value}, tenant_id, scope, marks))
           |> Map.fetch!(input.name)
 
         editable? = input.state == :ok and shown == recorded_text
@@ -246,9 +349,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.PreviewFields do
     %{
       rows: rows,
       ran?: inputs.ran?,
-      parameters: preview_parameter_rows(assigns),
-      context: preview_context_group(assigns),
-      recorded: recorded_output_rows(inputs, assigns.tenant_id, scope, marks),
+      recorded: recorded_output_rows(inputs, tenant_id, scope, marks),
       # The outer pipelines' recorded request side, and the scope its
       # variables and URLs are masked under (`step_outcomes/1`).
       way_in: Map.get(inputs, :way_in, []),
@@ -278,22 +379,67 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.PreviewFields do
 
   # The Parameters group (`PreviewPanel.inputs/1`): nil for a pipeline
   # nothing can call (it declares nothing and its steps read no input).
-  defp preview_parameter_rows(%{preview_parameters: []}), do: nil
+  defp preview_parameter_rows(assigns, scope) do
+    fields = assigns.preview_parameters
 
-  defp preview_parameter_rows(assigns) do
-    edits = assigns.preview_parameter_edits
+    parameter_rows(
+      fields,
+      assigns.preview_parameter_edits,
+      preview_as_call?(assigns),
+      masked_parameters(fields, assigns.preview_inputs, assigns.tenant_id, scope)
+    )
+  end
 
+  @doc """
+  The parameter fields a viewer with `scope` is shown masked, name =>
+  the text shown (`StepVars.shown/4`, with the exchange's header marks, as
+  the variables beside them): they cannot be typed over, and run with
+  the value recorded.
+  """
+  def masked_parameters(fields, inputs, tenant_id, scope) do
+    values =
+      for %{value: value} = field <- fields, not is_nil(value), into: %{}, do: {field.name, value}
+
+    values
+    |> StepVars.shown(tenant_id, scope, Map.get(inputs, :marks, %{}))
+    |> Enum.reject(fn {name, text} -> text == PreviewInputs.text(Map.fetch!(values, name)) end)
+    |> Map.new()
+  end
+
+  @doc """
+  The Parameters group as the preview panel lists it: each field's text
+  (typed in `edits`, else what it started from; as shown for those in
+  `masked`, `masked_parameters/4`) and whether it was typed, and whether
+  the preview runs as a call; nil without fields.
+  """
+  def parameter_rows(fields, edits, as_call?, masked \\ %{})
+
+  def parameter_rows([], _edits, _as_call?, _masked), do: nil
+
+  def parameter_rows(fields, edits, as_call?, masked) do
     rows =
-      for field <- assigns.preview_parameters do
+      for field <- fields do
         field
         |> Map.take([:name, :required?, :type, :description, :source])
         |> Map.merge(%{
-          text: parameter_text(field, edits),
-          edited?: Map.has_key?(edits, field.name)
+          text: Map.get_lazy(masked, field.name, fn -> parameter_text(field, edits) end),
+          edited?: not Map.has_key?(masked, field.name) and Map.has_key?(edits, field.name),
+          masked?: Map.has_key?(masked, field.name)
         })
       end
 
-    %{as_call?: preview_as_call?(assigns), rows: rows}
+    %{as_call?: as_call?, rows: rows}
+  end
+
+  @doc """
+  What a caller passes when previewed as a call: the fields that have a
+  value, as the text shown (typed, else what they started from).
+  """
+  def call_texts(fields, edits) do
+    fields
+    |> Enum.map(&{&1.name, parameter_text(&1, edits)})
+    |> Enum.reject(fn {_name, text} -> text == "" end)
+    |> Map.new()
   end
 
   @doc """

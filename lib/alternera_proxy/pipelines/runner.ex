@@ -197,6 +197,8 @@ defmodule AlterneraProxy.Pipelines.Runner do
   @default_deadline_ms 10_000
   @max_timeout_ms 600_000
   @max_call_depth 8
+  # How much of a spooled body a preview's step trace keeps (`traced/1`).
+  @trace_body_bytes 262_144
 
   @type phase :: :request | :response | :request_body | :response_body
 
@@ -1963,12 +1965,18 @@ defmodule AlterneraProxy.Pipelines.Runner do
           :pipeline_called_drafts,
           :pipeline_store_scope,
           :pipeline_test_run,
-          :pipeline_call_targets
+          :pipeline_call_targets,
+          :pipeline_trace_steps
         ]),
       # A dry run (the match tester's request): every step that reaches
       # outside says what it would do instead (`run_step_within/5`), in the
       # pipelines it calls too.
       dry_run?: Map.get(request, :pipeline_dry_run) == true,
+      # A preview that shows what each step changed (the flow view's,
+      # `Pipelines.Preview`'s `:trace_steps`): each step's outcome keeps
+      # the message as the step got it and left it (`trace_step/2`).
+      # Never set on traffic.
+      trace_steps?: Map.get(request, :pipeline_trace_steps) == true,
       # A preview's outputs read off the recorded exchange, pipeline id =>
       # step id => entry (`Pipelines.Preview`): a dry-run step with no saved
       # output takes its own, in the pipelines it calls too
@@ -4178,7 +4186,65 @@ defmodule AlterneraProxy.Pipelines.Runner do
   defp visit(%{type: :choice} = node, frame), do: visit_choice(node, frame)
   defp visit(%{type: :try} = node, frame), do: visit_try(node, frame)
   defp visit(%{type: :cache} = node, frame), do: visit_cache(node, frame)
+  defp visit(step, %{ex: %{trace_steps?: true}} = frame), do: trace_step(step, frame)
   defp visit(step, frame), do: visit_step(step, frame)
+
+  # A preview's step with what it was given and what it left
+  # (`trace_steps?`): its outcome, the newest the visit recorded, carries
+  # `trace`, `%{phase, before, after}`, each `%{msg, body}` (the head, and
+  # in a body phase the body, `traced/1`), with `answer`
+  # after a step that answered. `Pipelines.Preview` turns it into the
+  # outcome's masked `changes`.
+  defp trace_step(step, frame) do
+    before = traced(frame)
+    recorded = length(frame.outcomes)
+    result = visit_step(step, frame)
+    after_frame = result_frame(result)
+
+    after_view =
+      case result do
+        {:respond, answer, frame} -> Map.put(traced(frame), :answer, answer)
+        _other -> traced(after_frame)
+      end
+
+    case after_frame.outcomes do
+      [latest | rest] when length(after_frame.outcomes) > recorded ->
+        trace = %{phase: frame.phase, before: before, after: after_view}
+
+        put_result_frame(result, %{
+          after_frame
+          | outcomes: [Map.put(latest, :trace, trace) | rest]
+        })
+
+      _none ->
+        result
+    end
+  end
+
+  # The frame a visit left, in each shape it returns (`walk_nodes/2`'s):
+  # a new shape fails here rather than being traced wrongly.
+  defp result_frame({:cont, frame}), do: frame
+  defp result_frame({tag, _value, frame}) when tag in [:respond, :return, :error], do: frame
+
+  defp put_result_frame({:cont, _frame}, frame), do: {:cont, frame}
+
+  defp put_result_frame({tag, value, _frame}, frame)
+       when tag in [:respond, :return, :error],
+       do: {tag, value, frame}
+
+  # A body phase's body as the trace keeps it: held in memory as it is, a
+  # spooled one up to `@trace_body_bytes` (a preview's view, not a copy).
+  defp traced(frame) do
+    body =
+      case Map.get(frame, :body) do
+        body when is_binary(body) -> body
+        {:inline, body} when is_binary(body) -> body
+        {:file, _path, _size} = spooled -> Body.read_prefix(spooled, @trace_body_bytes)
+        _none -> nil
+      end
+
+    %{msg: frame.msg, body: body, content_type: Map.get(frame, :content_type)}
+  end
 
   defp head_phase?(%{phase: phase}), do: phase in [:request, :response]
 

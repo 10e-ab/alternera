@@ -19,9 +19,12 @@ defmodule AlterneraProxyWeb.PipelinesLive.PreviewSetup do
 
   The editor adds what only it has on top: the values typed over the
   recorded inputs, the context and a caller's values, its own sampling
-  settings, the copy of a linked exchange no longer stored, and running a
-  large preview in the background.
+  settings, and running a large preview in the background. The copy of a
+  linked exchange no longer stored is shared (`linked_copy/4`).
   """
+
+  require Ash.Query
+  require Logger
 
   alias AlterneraProxy.MaskingAccess
   alias AlterneraProxy.Pipelines.ContextDeclarations
@@ -30,12 +33,15 @@ defmodule AlterneraProxyWeb.PipelinesLive.PreviewSetup do
   alias AlterneraProxy.Pipelines.ApiActions
   alias AlterneraProxy.Pipelines.BodySample
   alias AlterneraProxy.Pipelines.Flow
+  alias AlterneraProxy.Pipelines.Pipeline
   alias AlterneraProxy.Pipelines.PreviewInputs
+  alias AlterneraProxy.Testing.ExchangeSnapshot
   alias AlterneraProxyWeb.PipelinesLive.PreviewPanel
 
-  @typedoc "What `load/4` read for one exchange."
+  @typedoc "What `load/5` read for one exchange (`copy_at`: the time of the linked exchange's copy it runs on)."
   @type t :: %{
           exchange_id: String.t(),
+          copy_at: DateTime.t() | nil,
           exchange: PreviewPanel.exchange_state(),
           inputs: PreviewInputs.t(),
           recorded_outputs: map(),
@@ -47,15 +53,69 @@ defmodule AlterneraProxyWeb.PipelinesLive.PreviewSetup do
   map) needs off it, as `user` in `tenant_id`: once per exchange.
   """
   @spec load(String.t(), map(), term(), String.t()) :: t()
-  def load(exchange_id, pipeline, user, tenant_id) do
+  def load(exchange_id, pipeline, user, tenant_id, opts \\ []) do
+    {exchange, copy_at} =
+      case PreviewPanel.load_exchange(exchange_id, user, tenant_id) do
+        :gone ->
+          if Keyword.get(opts, :copy?, false),
+            do: linked_copy(Map.get(pipeline, :id), exchange_id, user, tenant_id),
+            else: {:gone, nil}
+
+        state ->
+          {state, nil}
+      end
+
     %{
       exchange_id: exchange_id,
-      exchange: PreviewPanel.load_exchange(exchange_id, user, tenant_id),
+      exchange: exchange,
+      copy_at: copy_at,
       inputs: load_inputs(exchange_id, pipeline.id, pipeline.priority, user, tenant_id),
       recorded_outputs: load_recorded_outputs(pipeline, exchange_id, user, tenant_id),
       parameters:
         PreviewInputs.load_parameters(exchange_id, call_pipeline(pipeline), user, tenant_id)
     }
+  end
+
+  @doc """
+  The pipeline's copy of its linked exchange (`linked_exchange_snapshot`)
+  as an exchange to preview against (`ExchangeSnapshot.as_exchange/2`),
+  with the time it was taken: `{{:ok, exchange}, at}`, or `{:gone, nil}`
+  when the pipeline keeps no copy of `exchange_id`. For a linked exchange
+  no longer stored, in the editor and the flow alike.
+  """
+  @spec linked_copy(String.t() | nil, String.t(), term(), String.t()) ::
+          {{:ok, map()}, DateTime.t()} | {:gone, nil}
+  def linked_copy(nil, _exchange_id, _user, _tenant_id), do: {:gone, nil}
+
+  def linked_copy(pipeline_id, exchange_id, user, tenant_id) do
+    Pipeline
+    |> Ash.Query.filter(id == ^pipeline_id)
+    |> Ash.Query.select([:linked_exchange_snapshot, :linked_exchange_snapshot_at])
+    |> Ash.read_one(actor: user, tenant: tenant_id)
+    |> case do
+      {:ok,
+       %{
+         linked_exchange_snapshot: %{"exchange_id" => ^exchange_id} = copy,
+         linked_exchange_snapshot_at: at
+       }} ->
+        Logger.info(
+          "Pipeline preview: exchange #{exchange_id} is gone; pipeline #{pipeline_id} " <>
+            "previews against its copy from #{inspect(at)}"
+        )
+
+        {{:ok, ExchangeSnapshot.as_exchange(copy, tenant_id)}, at}
+
+      {:ok, _no_copy} ->
+        {:gone, nil}
+
+      {:error, error} ->
+        Logger.error(
+          "Pipeline preview: failed to read pipeline #{pipeline_id}'s copy of exchange " <>
+            "#{exchange_id}: #{inspect(error)}"
+        )
+
+        {:gone, nil}
+    end
   end
 
   # What `PreviewInputs.load_parameters/4` reads of the pipeline: its id,
@@ -158,8 +218,20 @@ defmodule AlterneraProxyWeb.PipelinesLive.PreviewSetup do
         context -> Map.put(values, :context, context)
       end
 
-    opts = opts(setup.inputs, values, setup.recorded_outputs, default_sample())
-    PreviewPanel.run(pipeline, setup.exchange, user, tenant_id, opts)
+    run_with(pipeline, setup, user, tenant_id, values, default_sample())
+  end
+
+  @doc """
+  A dry run of `pipeline` against what `load/4` read, with the input
+  `values` given (`Preview`'s `:inputs`: the recorded ones with what the
+  flow view's Inputs typed over them, its context and call,
+  `FlowInputs.run_values/3`) and `sample` (nil runs the whole body).
+  """
+  @spec run_with(map(), t(), term(), String.t(), map(), map() | nil) :: PreviewPanel.state()
+  def run_with(pipeline, setup, user, tenant_id, values, sample) do
+    opts = opts(setup.inputs, values, setup.recorded_outputs, sample)
+    # Each step's outcome shows what it changed (`Preview`'s `:trace_steps`).
+    PreviewPanel.run(pipeline, setup.exchange, user, tenant_id, [{:trace_steps, true} | opts])
   end
 
   @doc """

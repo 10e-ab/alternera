@@ -4,8 +4,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.ActivityLinksTest do
   (`PipelinesLive.ActivityLinks`), in the expanded details panel on
   /pipelines and in the editor header: a View exchange link to the exchange
   the pipeline was made from, or a note once it is no longer stored; and
-  the newest recorded execution of this pipeline in the last hour, or "No
-  match in the last hour".
+  the newest recorded execution of this pipeline in the last day, or "No
+  match in the last day".
   """
 
   use AlterneraProxyWeb.ConnCase, async: true
@@ -241,20 +241,30 @@ defmodule AlterneraProxyWeb.PipelinesLive.ActivityLinksTest do
       refute has_element?(view, "#{details(pipeline)}-last-match-link")
     end
 
-    test "is no match when the newest execution is older than an hour", %{
-      conn: conn,
-      tenant: tenant
-    } do
+    test "a match earlier in the day counts", %{conn: conn, tenant: tenant} do
       exchange = exchange(tenant)
       pipeline = pipeline(tenant)
       backdated_execution(tenant.id, pipeline.id, exchange.id, 2 * 3600)
 
       view = open_details(conn, pipeline)
 
+      assert has_element?(view, "#{details(pipeline)}-last-match-at", "2 h ago")
+    end
+
+    test "is no match when the newest execution is older than a day", %{
+      conn: conn,
+      tenant: tenant
+    } do
+      exchange = exchange(tenant)
+      pipeline = pipeline(tenant)
+      backdated_execution(tenant.id, pipeline.id, exchange.id, 25 * 3600)
+
+      view = open_details(conn, pipeline)
+
       assert has_element?(
                view,
                "#{details(pipeline)}-last-match-none",
-               "No match in the last hour"
+               "No match in the last day"
              )
 
       refute has_element?(view, "#{details(pipeline)}-last-match-at")

@@ -139,7 +139,12 @@ defmodule AlterneraProxy.Pipelines.Preview do
   @type result :: %{
           tenant_id: String.t() | nil,
           played: nil | %{step_id: String.t() | nil, played: map()},
-          match: %{matched?: boolean(), host?: boolean(), conditions: [map()]},
+          match: %{
+            matched?: boolean(),
+            host?: boolean(),
+            conditions: [map()],
+            us: non_neg_integer()
+          },
           request: %{
             before: map(),
             after: map(),
@@ -280,6 +285,7 @@ defmodule AlterneraProxy.Pipelines.Preview do
       |> with_path_params(pipeline, call)
       |> with_recorded_outputs(Keyword.get(opts, :recorded_outputs))
       |> with_called_drafts(Keyword.get(opts, :called_drafts), tenant_id)
+      |> with_trace_steps(Keyword.get(opts, :trace_steps, false))
 
     {request_result, request_handled} =
       prepared
@@ -903,6 +909,12 @@ defmodule AlterneraProxy.Pipelines.Preview do
   end
 
   defp with_called_drafts(request, _none, _tenant_id), do: request
+
+  # `:trace_steps`: every step's outcome keeps what it was given and what
+  # it left (`Runner`'s `trace_steps?`), shown masked as its `changes`
+  # (`mask/3`). The flow view's preview asks for it.
+  defp with_trace_steps(request, true), do: Map.put(request, :pipeline_trace_steps, true)
+  defp with_trace_steps(request, _no), do: request
 
   # An outer pipeline with a draft among `:called_drafts` (a wrapper open
   # beside the previewed one) runs as the draft, keeping the stored one's
@@ -1733,14 +1745,13 @@ defmodule AlterneraProxy.Pipelines.Preview do
     conditions = Map.get(pipeline, :conditions) || []
     conditions = if is_list(conditions), do: conditions, else: []
 
-    host? =
-      case Map.get(pipeline, :host_pattern) do
-        pattern when is_binary(pattern) and pattern != "" ->
-          Matcher.host_matches?(%{host_pattern: pattern}, request)
-
-        _ ->
-          false
-      end
+    # The time is the gate as the proxy runs it, host then every condition
+    # in one go, stopping at the first that fails; the per-condition
+    # results below evaluate each on its own, so they are not timed.
+    started = System.monotonic_time(:microsecond)
+    host? = host_matches?(pipeline, request)
+    _gate = host? and Matcher.conditions_match?(%{conditions: conditions}, request)
+    us = System.monotonic_time(:microsecond) - started
 
     results =
       Enum.map(conditions, fn condition ->
@@ -1750,7 +1761,22 @@ defmodule AlterneraProxy.Pipelines.Preview do
         }
       end)
 
-    %{matched?: host? and Enum.all?(results, & &1.holds?), host?: host?, conditions: results}
+    %{
+      matched?: host? and Enum.all?(results, & &1.holds?),
+      host?: host?,
+      conditions: results,
+      us: us
+    }
+  end
+
+  defp host_matches?(pipeline, request) do
+    case Map.get(pipeline, :host_pattern) do
+      pattern when is_binary(pattern) and pattern != "" ->
+        Matcher.host_matches?(%{host_pattern: pattern}, request)
+
+      _ ->
+        false
+    end
   end
 
   # The pipeline's sections and On error as the editor holds them (stored
@@ -2645,6 +2671,7 @@ defmodule AlterneraProxy.Pipelines.Preview do
   # header values are (`StepVars.shown/4`).
   defp mask_outcomes(outcomes, tenant_id, scope, marks) when is_list(outcomes) do
     outcomes
+    |> Enum.map(&mask_trace(&1, tenant_id, scope))
     |> Enum.map(&mask_vars(&1, tenant_id, scope, marks))
     |> Enum.map(&mask_saved_output(&1, tenant_id, scope))
     |> Enum.map(fn
@@ -2671,6 +2698,91 @@ defmodule AlterneraProxy.Pipelines.Preview do
   end
 
   defp mask_outcomes(outcomes, _tenant_id, _scope, _marks), do: outcomes
+
+  # A step's `trace` (`:trace_steps`) as what it changed, shown as the
+  # result's before and after are: `changes`, `%{kind: :request, before,
+  # after, changed, answer}` (the request head), `%{kind: :response, …}`
+  # (the response head) or `%{kind: :body, side, body}` (a body, as
+  # `BeforeAfterComponents.body_change/1` takes it). The flags are judged
+  # on the raw values; the raw trace never leaves.
+  defp mask_trace(%{trace: trace} = outcome, tenant_id, scope) do
+    outcome
+    |> Map.delete(:trace)
+    |> Map.put(:changes, step_changes(trace, tenant_id, scope))
+  end
+
+  defp mask_trace(outcome, _tenant_id, _scope), do: outcome
+
+  defp step_changes(
+         %{phase: :request, before: %{msg: %{} = before}, after: after_view},
+         tenant_id,
+         scope
+       ) do
+    old = request_view(before)
+    new = if is_map(after_view.msg), do: request_view(after_view.msg), else: old
+
+    %{
+      kind: :request,
+      before: mask_request(old, tenant_id, scope),
+      after: mask_request(new, tenant_id, scope),
+      changed: %{
+        method: old.method != new.method,
+        url: old.url != new.url,
+        # Added and removed headers too, which `changed_keys/2` (a value
+        # replaced) leaves to the diff.
+        headers?: old.headers != new.headers,
+        headers: DataMasker.changed_keys(old.headers, new.headers)
+      },
+      answer: traced_answer(after_view, tenant_id, scope)
+    }
+  end
+
+  defp step_changes(
+         %{phase: :response, before: %{msg: %{} = before}, after: after_view},
+         tenant_id,
+         scope
+       ) do
+    old = Map.take(before, [:status, :headers])
+    new = if is_map(after_view.msg), do: Map.take(after_view.msg, [:status, :headers]), else: old
+
+    %{
+      kind: :response,
+      before: mask_response(Map.put_new(old, :headers, %{}), tenant_id, scope),
+      after: mask_response(Map.put_new(new, :headers, %{}), tenant_id, scope),
+      changed: %{
+        status: Map.get(old, :status) != Map.get(new, :status),
+        headers?: old[:headers] != new[:headers],
+        headers: DataMasker.changed_keys(old[:headers] || %{}, new[:headers] || %{})
+      },
+      answer: traced_answer(after_view, tenant_id, scope)
+    }
+  end
+
+  defp step_changes(
+         %{phase: phase, before: %{body: old}, after: %{body: new} = after_view},
+         tenant_id,
+         scope
+       )
+       when phase in [:request_body, :response_body] and is_binary(old) and is_binary(new) do
+    %{
+      kind: :body,
+      side: if(phase == :request_body, do: :request, else: :response),
+      body: %{
+        before: DataMasker.shown_body(old, tenant_id, scope),
+        after: DataMasker.shown_body(new, tenant_id, scope),
+        changed?: old != new,
+        content_type: Map.get(after_view, :content_type)
+      },
+      answer: traced_answer(after_view, tenant_id, scope)
+    }
+  end
+
+  defp step_changes(_trace, _tenant_id, _scope), do: nil
+
+  defp traced_answer(%{answer: %{} = answer}, tenant_id, scope),
+    do: mask_stop(%{answer: answer}, tenant_id, scope).answer
+
+  defp traced_answer(_after, _tenant_id, _scope), do: nil
 
   # An answer's headers and body are shown as the exchange's would be.
   defp mask_stop(%{answer: %{} = answer} = stop, tenant_id, scope) do

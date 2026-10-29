@@ -51,7 +51,7 @@ defmodule AlterneraProxy.Editing.DraftDiff do
     "followed the stored test"
   ]
 
-  @container_ops ~w(add_branch remove_branch set_branch add_otherwise remove_otherwise
+  @container_ops ~w(add_branch remove_branch move_branch set_branch add_otherwise remove_otherwise
                     add_catch remove_catch set_catch add_condition remove_condition set_condition
                     replace_condition)
 

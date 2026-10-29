@@ -117,9 +117,16 @@ defmodule AlterneraProxy.Pipelines.Revisions do
           {:ok, Pipeline.t(), DateTime.t()} | {:error, :not_found | term()}
   def fetch(tenant_id, pipeline_id, revision)
       when is_binary(tenant_id) and is_binary(pipeline_id) and is_integer(revision) do
-    # The oldest version that names the revision: a destroy repeats the
-    # last one, and it is no save. The id breaks a tie within one instant,
-    # as `DeletedNames` reads them.
+    with {:ok, version} <- version(tenant_id, pipeline_id, revision) do
+      {:ok, from_snapshot(pipeline_id, tenant_id, version.changes || %{}, version),
+       version.version_inserted_at}
+    end
+  end
+
+  # The oldest version that names the revision: a destroy repeats the last
+  # one, and it is no save. The id breaks a tie within one instant, as
+  # `DeletedNames` reads them.
+  defp version(tenant_id, pipeline_id, revision) do
     query =
       Pipeline.Version
       |> Ash.Query.filter(
@@ -131,8 +138,7 @@ defmodule AlterneraProxy.Pipelines.Revisions do
 
     case Ash.read(query, authorize?: false, tenant: tenant_id) do
       {:ok, [version]} ->
-        {:ok, from_snapshot(pipeline_id, tenant_id, version.changes || %{}, version),
-         version.version_inserted_at}
+        {:ok, version}
 
       {:ok, []} ->
         {:error, :not_found}
@@ -143,6 +149,59 @@ defmodule AlterneraProxy.Pipelines.Revisions do
         )
 
         {:error, error}
+    end
+  end
+
+  @doc """
+  Saves the pipeline as it was at `revision`, as `actor`: every field its
+  version holds that the update takes, as the version history's Restore
+  writes it. The restore is a save of its own and takes the next revision.
+  `origin` is the change's origin (`Changes.Meta`): the process restoring
+  it, so its own live lists do not mark it as someone else's change.
+  """
+  @spec restore(String.t(), String.t(), pos_integer(), term(), pid() | nil) ::
+          {:ok, Pipeline.t()} | {:error, term()}
+  def restore(tenant_id, pipeline_id, revision, actor, origin \\ nil) do
+    # By name, as a version's keys are stored: a key for an attribute
+    # since removed is left out, and no atom is made from stored data.
+    accepted =
+      Pipeline
+      |> ResourceInfo.action(:update)
+      |> Map.get(:accept, [])
+      |> Map.new(&{Atom.to_string(&1), &1})
+
+    with {:ok, version} <- version(tenant_id, pipeline_id, revision),
+         {:ok, pipeline} <- Ash.get(Pipeline, pipeline_id, actor: actor, tenant: tenant_id) do
+      params =
+        for {key, value} <- version.changes || %{},
+            name = Map.get(accepted, to_string(key)),
+            name != nil,
+            into: %{},
+            do: {name, value}
+
+      pipeline
+      |> Ash.Changeset.for_update(:update, params,
+        actor: actor,
+        tenant: tenant_id,
+        context: %{change_origin: origin}
+      )
+      |> Ash.update()
+      |> tap(fn
+        {:error, error} ->
+          Logger.error(
+            "Failed to restore revision #{revision} of pipeline #{pipeline_id}: #{inspect(error)}"
+          )
+
+        _ok ->
+          :ok
+      end)
+    else
+      {:error, error} = failed ->
+        Logger.error(
+          "Failed to restore revision #{revision} of pipeline #{pipeline_id}: #{inspect(error)}"
+        )
+
+        failed
     end
   end
 

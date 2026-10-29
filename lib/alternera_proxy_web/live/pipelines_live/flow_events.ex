@@ -1,0 +1,608 @@
+defmodule AlterneraProxyWeb.PipelinesLive.FlowEvents do
+  @moduledoc """
+  The flow's editing events, for both of its hosts: the flow page
+  (`PipelinesLive.Flow`) and the Workbench's flow tab
+  (`Workbench.PipelineFlowItem`). Each host hands an event named in
+  `events/0` to `handle/4` with its `FlowState` and keeps the state that
+  comes back.
+
+    * `flow_edit`, `flow_edit_done`, `flow_save`, `flow_discard`,
+      `flow_dismiss_notice`: edit mode and the draft (`FlowEditing`).
+    * `flow_set_meta`: the settings form changed one of the pipeline's
+      fields (`_target` names it), a `set_meta` operation.
+    * `flow_add_label`, `flow_set_label`, `flow_remove_label`: the labels.
+    * `flow_add_at` (a **+** on the canvas: `list`, `index`), then
+      `flow_add_filter` and `flow_add` (`picked`) in the picker; `flow_move`
+      (`path`, `list`, `index`: a step dropped on a place, from the
+      `FlowCanvas` hook), `flow_move_by` (`path`, `step` -1 or 1) and
+      `flow_remove` (`path`) and `flow_toggle_enabled` (`path`, `enabled`:
+      what it is now) from a step's details; `flow_move_branch`
+      (`path` of the choice, `from`, `to`: a branch's lane dragged onto
+      another, or its arrows).
+    * `run_preview`: the Refresh of the pipeline's preview on the Response
+      end (`PreviewPanel.panel/1`'s), the dry run again.
+    * `preview_inputs_change` (`inputs[…]`), `preview_inputs_reset`,
+      `preview_context_add`, `preview_context_remove` (`index`): the
+      Request end's Inputs (`PreviewPanel.inputs/1`); `preview_sampling`
+      (`sampling[…]`) and `preview_full_body`: the Response end's sampling
+      (`FlowInputs`). Each runs the dry run again.
+    * `flow_test_pick` (`id`, empty for none) and `flow_tests_run`: the
+      Tests mode (`FlowTests`); the host starts the run.
+    * `flow_link_exchange` (`exchange_id`, pasted), `flow_link_last_match`,
+      `flow_link_opened` and `flow_clear_link`: the pipeline's linked
+      exchange (`FlowEditing.link_exchange/3`).
+    * `flow_set_host` sets the match's host pattern (`FlowMatchPanel`), and the condition editor's
+      own events (`ConditionEditor`: `add_condition`, `update_condition`,
+      `update_condition_operator`, `update_condition_field`,
+      `remove_condition`) change its conditions, each named by its
+      editing id.
+  """
+
+  require Logger
+
+  alias AlterneraProxy.Editing.Document
+  alias AlterneraProxyWeb.Components.ProxyUserCondition
+  alias AlterneraProxyWeb.PipelinesLive.DeclarationRows
+  alias AlterneraProxyWeb.PipelinesLive.FlowEditing
+  alias AlterneraProxyWeb.PipelinesLive.FlowHistory
+  alias AlterneraProxyWeb.PipelinesLive.FlowInputs
+  alias AlterneraProxyWeb.PipelinesLive.FlowRuns
+  alias AlterneraProxyWeb.PipelinesLive.FlowState
+  alias AlterneraProxyWeb.PipelinesLive.FlowTestActions
+  alias AlterneraProxyWeb.PipelinesLive.FlowTests
+
+  @events ~w(flow_edit flow_edit_done flow_save flow_discard flow_dismiss_notice flow_noop
+             flow_set_meta flow_add_label flow_set_label flow_remove_label flow_add_at
+             flow_add_filter flow_add flow_move flow_move_by flow_remove flow_move_branch
+             flow_test_pick run_preview flow_toggle_result flow_toggle_enabled flow_set_node
+             flow_history_pick flow_history_compare flow_history_text flow_history_clear
+             flow_history_restore flow_history_panel add_parameter remove_parameter
+             declare_parameters parameter_change add_context remove_context context_change
+             add_node_condition flow_container flow_set_part flow_set_cache
+             run_step use_recorded_call forget_step_output
+             preview_inputs_change preview_inputs_reset preview_context_add
+             preview_context_remove preview_sampling preview_full_body
+             flow_test_accept flow_test_delete flow_test_history flow_test_staleness
+             flow_tests_run_saved flow_tests_save_preview flow_tests_dismiss
+             flow_tests_schedule flow_tests_schedule_change flow_tests_schedule_save
+             flow_tests_run flow_set_host flow_link_exchange flow_link_last_match flow_link_opened
+             flow_clear_link add_condition update_condition
+             update_condition_operator update_condition_field remove_condition)
+
+  # The fields the settings form edits, and how their posted text is read.
+  @integers ~w(priority deadline_ms body_max_bytes)
+  @optional ~w(description body_max_bytes)
+
+  @doc "The events `handle/4` takes."
+  @spec events() :: [String.t()]
+  def events, do: @events
+
+  @doc "The state after `event`, with `params`, as `user`."
+  @spec handle(String.t(), map(), FlowState.t(), term()) :: FlowState.t()
+  # History edits nothing (`FlowState.show_details_tab/3`).
+  def handle("flow_edit", _params, %{details_tab: :history} = state, _user), do: state
+  def handle("flow_edit", _params, state, user), do: FlowEditing.start(state, user)
+  def handle("flow_edit_done", _params, state, _user), do: FlowEditing.stop(state)
+  def handle("flow_toggle_result", _params, state, _user), do: FlowState.toggle_result(state)
+  def handle("flow_save", _params, state, user), do: FlowEditing.save(state, user)
+  def handle("flow_discard", _params, state, user), do: FlowEditing.discard(state, user)
+  def handle("flow_dismiss_notice", _params, state, _user), do: FlowEditing.dismiss_notice(state)
+  # Enter in one of the flow's forms: their fields send their own changes.
+  def handle("flow_noop", _params, state, _user), do: state
+
+  def handle(
+        "flow_set_meta",
+        %{"_target" => ["pipeline", field], "pipeline" => posted},
+        state,
+        user
+      )
+      when is_map(posted) do
+    if field in Document.meta_fields() and Map.has_key?(posted, field) do
+      op = %{"type" => "set_meta", "field" => field, "value" => cast(field, posted[field])}
+      FlowEditing.apply_ops(state, [op], user)
+    else
+      Logger.warning("Pipeline flow: #{inspect(field)} is not a field the flow sets")
+      state
+    end
+  end
+
+  def handle("flow_add_label", %{"label" => %{"key" => key, "value" => value}}, state, user) do
+    case String.trim(key) do
+      "" ->
+        %{state | edit_notice: {:error, "A label needs a key."}}
+
+      key ->
+        op = %{"type" => "set_label", "key" => key, "value" => String.trim(value)}
+        FlowEditing.apply_ops(state, [op], user)
+    end
+  end
+
+  def handle("flow_set_label", %{"key" => key, "value" => value}, state, user)
+      when is_binary(key) and is_binary(value) do
+    FlowEditing.apply_ops(state, [%{"type" => "set_label", "key" => key, "value" => value}], user)
+  end
+
+  def handle("flow_remove_label", %{"key" => key}, state, user) when is_binary(key),
+    do: FlowEditing.apply_ops(state, [%{"type" => "remove_label", "key" => key}], user)
+
+  def handle("flow_add_at", %{"list" => list, "index" => index}, state, _user)
+      when is_binary(list) do
+    case integer(index) do
+      {:ok, index} -> FlowEditing.pick_place(state, list, index)
+      :error -> odd("flow_add_at", index, state)
+    end
+  end
+
+  def handle("flow_add_filter", %{"filter" => filter}, %{selected: %{kind: :add}} = state, _user)
+      when is_binary(filter),
+      do: put_in(state.selected[:filter], String.slice(filter, 0, 100))
+
+  def handle("flow_add", %{"picked" => picked}, state, user) when is_binary(picked),
+    do: FlowEditing.add(state, picked, user)
+
+  def handle("flow_move", %{"path" => path, "list" => list, "index" => index}, state, user)
+      when is_binary(path) and is_binary(list) do
+    case integer(index) do
+      {:ok, index} -> FlowEditing.move(state, path, list, index, user)
+      :error -> odd("flow_move", index, state)
+    end
+  end
+
+  def handle("flow_move_by", %{"path" => path, "step" => step}, state, user)
+      when is_binary(path) and step in ["-1", "1"],
+      do: FlowEditing.move_by(state, path, String.to_integer(step), user)
+
+  def handle("flow_move_branch", %{"path" => path, "from" => from, "to" => to}, state, user)
+      when is_binary(path) do
+    with {:ok, from} <- integer(from),
+         {:ok, to} <- integer(to) do
+      FlowEditing.move_branch(state, path, from, to, user)
+    else
+      :error -> odd("flow_move_branch", {from, to}, state)
+    end
+  end
+
+  def handle("flow_remove", %{"path" => path}, state, user) when is_binary(path),
+    do: FlowEditing.remove(state, path, user)
+
+  # History (`FlowHistory`): a version drawn, two compared, the comparison
+  # as text, a revision restored.
+  def handle("flow_history_pick", %{"revision" => revision}, state, user),
+    do: with_revision(revision, state, &FlowHistory.pick(state, &1, user))
+
+  def handle("flow_history_compare", %{"revision" => revision}, state, user),
+    do: with_revision(revision, state, &FlowHistory.toggle_compare(state, &1, user))
+
+  def handle("flow_history_text", _params, state, _user), do: FlowHistory.toggle_text(state)
+  def handle("flow_history_clear", _params, state, _user), do: FlowHistory.clear(state)
+
+  def handle("flow_history_panel", %{"tab" => panel}, state, _user),
+    do: FlowHistory.show_panel(state, panel)
+
+  def handle("flow_history_restore", %{"revision" => revision}, state, user) do
+    with_revision(revision, state, fn number ->
+      case FlowHistory.restore(state, number, user) do
+        {:ok, restored} ->
+          %{restored | edit_notice: {:info, "Revision #{number} restored as the pipeline."}}
+
+        {:error, state} ->
+          %{state | edit_notice: {:error, "Revision #{number} could not be restored."}}
+      end
+    end)
+  end
+
+  # The declared parameters and context (`DeclarationRows`, the editor's
+  # panels), sent to the draft whole.
+  def handle("add_parameter", _params, state, user),
+    do:
+      FlowEditing.change_rows(
+        state,
+        :parameters,
+        &(&1 ++ [DeclarationRows.new_parameter("")]),
+        user
+      )
+
+  def handle("add_context", _params, state, user),
+    do: FlowEditing.change_rows(state, :context, &(&1 ++ [DeclarationRows.new_context("")]), user)
+
+  def handle("remove_parameter", %{"index" => index}, state, user),
+    do: FlowEditing.change_rows(state, :parameters, &remove_row(&1, index), user)
+
+  def handle("remove_context", %{"index" => index}, state, user),
+    do: FlowEditing.change_rows(state, :context, &remove_row(&1, index), user)
+
+  def handle("parameter_change", %{"parameters" => submitted}, state, user),
+    do:
+      FlowEditing.change_rows(
+        state,
+        :parameters,
+        &DeclarationRows.put_submitted_parameters(&1, submitted),
+        user
+      )
+
+  def handle("context_change", %{"context" => submitted}, state, user),
+    do:
+      FlowEditing.change_rows(
+        state,
+        :context,
+        &DeclarationRows.put_submitted_context(&1, submitted),
+        user
+      )
+
+  def handle("declare_parameters", _params, state, user) do
+    lists = state.drawn_from
+
+    FlowEditing.change_rows(
+      state,
+      :parameters,
+      &DeclarationRows.declare_from_steps(lists, &1),
+      user
+    )
+  end
+
+  def handle(event, params, state, _user)
+      when event in ~w(remove_parameter remove_context parameter_change context_change) do
+    Logger.warning("Pipeline flow: ignored #{event} #{inspect(Map.keys(params))}")
+    state
+  end
+
+  # The tests' actions (`FlowTestActions`): a test's Accept, Delete,
+  # History and Check staleness; Run and save, Save as test, the schedule.
+  def handle("flow_test_accept", %{"id" => id}, state, user),
+    do: FlowTestActions.accept(state, id, user)
+
+  def handle("flow_test_delete", %{"id" => id}, state, user),
+    do: FlowTestActions.delete(state, id, user)
+
+  def handle("flow_test_history", %{"id" => id}, state, _user),
+    do: FlowTestActions.toggle_history(state, id)
+
+  def handle("flow_test_staleness", %{"id" => id}, state, user),
+    do: FlowTestActions.check_staleness(state, id, user)
+
+  def handle("flow_tests_run_saved", _params, state, _user), do: FlowTestActions.run_saved(state)
+
+  def handle("flow_tests_save_preview", _params, state, user),
+    do: FlowTestActions.save_from_preview(state, user)
+
+  def handle("flow_tests_dismiss", _params, state, _user), do: FlowTestActions.dismiss(state)
+
+  def handle("flow_tests_schedule", %{"do" => what}, state, user)
+      when what in ~w(edit cancel toggle remove),
+      do: FlowTestActions.schedule(state, String.to_existing_atom(what), %{}, user)
+
+  def handle("flow_tests_schedule_change", %{"schedule" => params}, state, user),
+    do: FlowTestActions.schedule(state, :change, params, user)
+
+  def handle("flow_tests_schedule_save", %{"schedule" => params}, state, user),
+    do: FlowTestActions.schedule(state, :save, params, user)
+
+  def handle(event, params, state, _user)
+      when event in ~w(flow_test_accept flow_test_delete flow_test_history flow_test_staleness
+                       flow_tests_schedule flow_tests_schedule_change flow_tests_schedule_save),
+      do: odd(event, params, state)
+
+  # The preview's calls (`FlowRuns`): Run (and Call upstream now, the
+  # Upstream's key), Use the recorded call, Forget.
+  def handle("run_step", %{"step-id" => step_id}, state, _user) when is_binary(step_id),
+    do: FlowRuns.request(state, step_id)
+
+  def handle("use_recorded_call", %{"step-id" => step_id}, state, user) when is_binary(step_id),
+    do: FlowRuns.use_recorded(state, step_id, user)
+
+  def handle("forget_step_output", %{"step-id" => step_id}, state, user) when is_binary(step_id),
+    do: FlowRuns.forget(state, step_id, user)
+
+  def handle(event, params, state, _user)
+      when event in ~w(run_step use_recorded_call forget_step_output),
+      do: odd(event, params, state)
+
+  def handle("preview_inputs_change", %{"inputs" => %{} = params}, state, _user),
+    do: state |> FlowInputs.change(params) |> FlowState.dry_run_again()
+
+  def handle("preview_inputs_reset", _params, state, _user),
+    do: state |> FlowInputs.reset() |> FlowState.dry_run_again()
+
+  def handle("preview_context_add", _params, state, user),
+    do:
+      state
+      |> FlowInputs.add_context(FlowState.preview_pipeline(state), user)
+      |> FlowState.dry_run_again()
+
+  def handle("preview_context_remove", %{"index" => index} = params, state, user) do
+    case FlowInputs.remove_context(state, index, FlowState.preview_pipeline(state), user) do
+      {:ok, state} -> FlowState.dry_run_again(state)
+      :error -> odd("preview_context_remove", params, state)
+    end
+  end
+
+  def handle("preview_sampling", %{"sampling" => %{} = params}, state, _user),
+    do: state |> FlowInputs.set_sampling(params) |> FlowState.dry_run_again()
+
+  def handle("preview_full_body", _params, state, _user),
+    do: state |> FlowInputs.full_body() |> FlowState.dry_run_again()
+
+  def handle(event, params, state, _user)
+      when event in ~w(preview_inputs_change preview_context_remove preview_sampling),
+      do: odd(event, params, state)
+
+  # A branch's, catch's or cache list's condition picker
+  # (`node_condition_type[<owner>]`, the owner naming its container's path:
+  # a picker with a `phx-change` of its own sends itself alone).
+  def handle(
+        "add_node_condition",
+        %{"_target" => ["node_condition_type", owner], "node_condition_type" => picked},
+        state,
+        user
+      )
+      when is_map(picked) do
+    case {Map.get(picked, owner), FlowEditing.picker_owner(owner)} do
+      {type, {path, owner}} when type not in [nil, ""] ->
+        FlowEditing.add_part_condition(state, path, owner, type, user)
+
+      _none ->
+        state
+    end
+  end
+
+  # A container's buttons: Add branch, Otherwise, Add catch, a part's
+  # Remove (`part`, its editing id).
+  def handle("flow_container", %{"path" => path, "do" => what} = params, state, user)
+      when is_binary(path) do
+    case {what, params["part"]} do
+      {"add_branch", _} ->
+        FlowEditing.change_container(state, path, :add_branch, user)
+
+      {"toggle_otherwise", _} ->
+        FlowEditing.change_container(state, path, :toggle_otherwise, user)
+
+      {"add_catch", _} ->
+        FlowEditing.change_container(state, path, :add_catch, user)
+
+      {"remove_branch", eid} when is_binary(eid) ->
+        FlowEditing.change_container(state, path, {:remove_branch, eid}, user)
+
+      {"remove_catch", eid} when is_binary(eid) ->
+        FlowEditing.change_container(state, path, {:remove_catch, eid}, user)
+
+      _other ->
+        odd("flow_container", params, state)
+    end
+  end
+
+  # A branch's Id or Description, a catch's Errors or Then: the field the
+  # change came from, on the part `part`.
+  def handle(
+        "flow_set_part",
+        %{"_target" => [field], "path" => path, "part" => eid} = params,
+        state,
+        user
+      )
+      when is_binary(path) and is_binary(eid) do
+    value = Map.get(params, field, "")
+
+    case field do
+      field when field in ["step_id", "description"] ->
+        FlowEditing.change_container(state, path, {:set_branch, eid, field, value}, user)
+
+      field when field in ["errors", "then"] ->
+        FlowEditing.change_container(state, path, {:set_catch, eid, field, value}, user)
+
+      _other ->
+        odd("flow_set_part", params, state)
+    end
+  end
+
+  # A cache's setting, limit, statuses or rule: the field the change came
+  # from.
+  def handle("flow_set_cache", %{"_target" => [field], "path" => path} = params, state, user)
+      when is_binary(path),
+      do:
+        FlowEditing.change_container(
+          state,
+          path,
+          {:set_cache, field, Map.get(params, field, "")},
+          user
+        )
+
+  def handle(event, params, state, _user)
+      when event in ~w(add_node_condition flow_container flow_set_part flow_set_cache) do
+    odd(event, params, state)
+  end
+
+  # A node's Id, Description, On error or Timeout field, the one the
+  # change came from.
+  def handle("flow_set_node", %{"_target" => [field], "path" => path} = params, state, user)
+      when field in ["step_id", "description", "on_error", "timeout_ms"] and is_binary(path),
+      do: FlowEditing.set_node(state, path, field, Map.get(params, field, ""), user)
+
+  def handle("flow_set_node", params, state, _user) do
+    Logger.warning("Pipeline flow: ignored a node field change #{inspect(Map.keys(params))}")
+    state
+  end
+
+  # A step's Enabled switch: it flips what the step is now.
+  def handle("flow_toggle_enabled", %{"path" => path, "enabled" => enabled}, state, user)
+      when is_binary(path),
+      do: FlowEditing.set_enabled(state, path, enabled != "true", user)
+
+  def handle("run_preview", _params, %{preview_choice: choice} = state, user)
+      when choice in [:opened, :source, :last],
+      do: FlowState.set_preview_source(state, Atom.to_string(choice), user)
+
+  def handle("run_preview", _params, state, _user), do: state
+
+  def handle("flow_test_pick", %{"id" => id}, state, _user) when is_binary(id),
+    do: FlowTests.pick(state, if(id == "", do: nil, else: id))
+
+  def handle("flow_tests_run", _params, state, user),
+    do: state |> FlowTests.reload(user) |> FlowTests.run_again()
+
+  def handle("flow_link_exchange", %{"exchange_id" => typed}, state, user) when is_binary(typed),
+    do: FlowEditing.link_exchange(state, typed, user)
+
+  def handle("flow_link_last_match", _params, state, user) do
+    case state.last_match do
+      {:ok, %{exchange_id: id}} when is_binary(id) ->
+        FlowEditing.link_exchange(state, id, user)
+
+      other ->
+        Logger.warning("Pipeline flow: no last match to link (#{inspect(other)})")
+        %{state | edit_notice: {:error, "No match in the last day to link."}}
+    end
+  end
+
+  def handle("flow_link_opened", _params, %{opened_exchange_id: id} = state, user)
+      when is_binary(id),
+      do: FlowEditing.link_exchange(state, id, user)
+
+  def handle("flow_clear_link", _params, state, user),
+    do: FlowEditing.link_exchange(state, nil, user)
+
+  def handle("flow_set_host", %{"host_pattern" => host}, state, user) when is_binary(host) do
+    value = if String.trim(host) == "", do: nil, else: String.trim(host)
+
+    FlowEditing.apply_ops(
+      state,
+      [%{"type" => "set_meta", "field" => "host_pattern", "value" => value}],
+      user
+    )
+  end
+
+  def handle("add_condition", %{"condition_type" => type}, state, user) when type != "",
+    do: FlowEditing.add_condition(state, type, user)
+
+  def handle("add_condition", _no_pick, state, _user), do: state
+
+  def handle("remove_condition", %{"key" => eid}, state, user) when is_binary(eid),
+    do: FlowEditing.remove_condition(state, eid, user)
+
+  # The proxy user select names itself after its condition.
+  def handle("update_condition", %{"proxy_user_condition" => _} = params, state, user) do
+    {eid, value} = ProxyUserCondition.changed(params)
+    FlowEditing.change_condition(state, eid, &Map.put(&1, "value", value), user)
+  end
+
+  def handle("update_condition", %{"key" => eid, "field" => field, "value" => value}, state, user)
+      when is_binary(eid) and is_binary(field),
+      do: FlowEditing.change_condition(state, eid, &Map.put(&1, field, value), user)
+
+  def handle("update_condition_operator", params, state, user) do
+    case Enum.find(params, fn {name, _value} -> String.starts_with?(name, "operator_") end) do
+      {"operator_" <> eid, value} when is_binary(value) ->
+        FlowEditing.change_condition(state, eid, &Map.put(&1, "operator", value), user)
+
+      _none ->
+        odd("update_condition_operator", params, state)
+    end
+  end
+
+  # A field of a variable, step, response or error condition
+  # (`condition[<eid>][<field>]`). A `step` condition's step picked anew
+  # drops the old step's output and key, as the editor does.
+  def handle(
+        "update_condition_field",
+        %{"_target" => ["condition", eid, field]} = params,
+        state,
+        user
+      )
+      when field in ["name", "path", "operator", "value", "key", "id", "output"] do
+    case get_in(params, ["condition", eid, field]) do
+      value when is_binary(value) ->
+        FlowEditing.change_condition(state, eid, &set_condition_field(&1, field, value), user)
+
+      _none ->
+        odd("update_condition_field", params, state)
+    end
+  end
+
+  # The match form's own change from a field that reports on blur or
+  # click instead (`ConditionEditor`'s text inputs): taken there.
+  def handle("update_condition_field", params, state, _user) do
+    Logger.debug(
+      "Pipeline flow: update_condition_field left to its field: #{inspect(params["_target"])}"
+    )
+
+    state
+  end
+
+  def handle(event, params, state, _user) do
+    Logger.warning("Pipeline flow: #{event} with #{inspect(params)} not understood")
+    state
+  end
+
+  defp integer(value) when is_integer(value) and value >= 0, do: {:ok, value}
+
+  defp integer(value) when is_binary(value) do
+    case Integer.parse(value) do
+      {number, ""} when number >= 0 -> {:ok, number}
+      _other -> :error
+    end
+  end
+
+  defp integer(_value), do: :error
+
+  defp set_condition_field(condition, field, value) do
+    cond do
+      Map.get(condition, field) == value ->
+        condition
+
+      field == "id" ->
+        condition |> Map.merge(%{"id" => value, "output" => ""}) |> Map.delete("key")
+
+      field == "output" ->
+        condition |> Map.put("output", value) |> Map.delete("key")
+
+      true ->
+        Map.put(condition, field, value)
+    end
+  end
+
+  defp odd(event, index, state) do
+    Logger.warning("Pipeline flow: #{event} with index #{inspect(index)} not understood")
+    state
+  end
+
+  # Posted text as the field's value: a number for the numeric fields (as
+  # typed when it is not one, so the save check names it), nil for an
+  # optional field left empty, a boolean for the switch.
+  defp cast("enabled", value), do: value in ["true", true, "on"]
+
+  defp cast(field, value) when is_binary(value) do
+    trimmed = String.trim(value)
+
+    cond do
+      trimmed == "" and field in @optional ->
+        nil
+
+      field in @integers ->
+        case Integer.parse(trimmed) do
+          {number, ""} -> number
+          _other -> trimmed
+        end
+
+      true ->
+        value
+    end
+  end
+
+  defp cast(_field, value), do: value
+
+  defp with_revision(revision, state, fun) do
+    case Integer.parse(to_string(revision)) do
+      {number, ""} when number > 0 ->
+        fun.(number)
+
+      _other ->
+        Logger.warning("Pipeline flow: ignored a History event for revision #{inspect(revision)}")
+        state
+    end
+  end
+
+  defp remove_row(rows, index) do
+    case DeclarationRows.index(index, rows) do
+      {:ok, at} -> List.delete_at(rows, at)
+      :error -> rows
+    end
+  end
+end

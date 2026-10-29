@@ -18,6 +18,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowExchangeTest do
 
   alias AlterneraProxy.Pipelines.Pipeline
   alias AlterneraProxy.Pipelines.PipelineExecution
+  alias AlterneraProxyWeb.PipelinesLive.FlowInputs
   alias AlterneraProxyWeb.PipelinesLive.FlowState
   alias AlterneraProxyWeb.PipelinesLive.PreviewSetup
   alias AlterneraProxyWeb.Workbench
@@ -218,19 +219,139 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowExchangeTest do
       render_hook(view, "select_node", %{"path" => "request"})
       assert has_element?(view, "#pipeline-flow-inputs", "Into the pipeline")
 
+      # The editor's Inputs block: run as a call, with the value recorded.
+      assert has_element?(view, "#pipeline-flow-pipeline-preview-as-call[checked]")
+
       assert has_element?(
                view,
-               "#pipeline-flow-inputs-parameters",
-               "passed by the call, run as a call"
+               "#pipeline-flow-pipeline-preview-param-item_number-value[value='#{@item}']"
              )
 
-      assert has_element?(view, "#pipeline-flow-inputs-parameters", "item_number")
-      assert has_element?(view, "#pipeline-flow-inputs-parameters", @item)
-      assert has_element?(view, "#pipeline-flow-inputs-parameters .ap-pill", "recorded")
+      assert has_element?(view, "#pipeline-flow-pipeline-preview-param-item_number", "recorded")
 
       render_hook(view, "select_node", %{"path" => "response"})
       assert has_element?(view, "#pipeline-flow-outputs", "Out of the pipeline")
       refute has_element?(view, "#pipeline-flow-inputs")
+    end
+
+    test "its Request end's inputs can be changed for the preview, as in the editor", %{
+      conn: conn,
+      callee: callee,
+      exchange: exchange
+    } do
+      {:ok, view, _html} = live(conn, ~p"/pipelines/#{callee}/flow?exchange=#{exchange.id}")
+      preview(view)
+      render_hook(view, "select_node", %{"path" => "request"})
+
+      branch = "[id='pipeline-flow-node-implementation/0'] .ap-pill"
+      assert has_element?(view, branch, "branch 1")
+
+      # Another item number: the dry run runs again and takes the otherwise.
+      view
+      |> form("#pipeline-flow-pipeline-preview-inputs-form", %{
+        "inputs" => %{"call" => %{"item_number" => "42"}}
+      })
+      |> render_change()
+
+      render_async(view)
+      refute has_element?(view, branch, "branch 1")
+
+      assert has_element?(
+               view,
+               "#pipeline-flow-pipeline-preview-param-item_number[data-edited='true']"
+             )
+
+      # Back to the recorded value.
+      view |> element("#pipeline-flow-pipeline-preview-inputs-reset") |> render_click()
+      render_async(view)
+      assert has_element?(view, branch, "branch 1")
+      refute has_element?(view, "#pipeline-flow-pipeline-preview-inputs-reset")
+    end
+
+    test "its Request end lists the context the steps read, to fill or add to", %{
+      conn: conn,
+      callee: callee,
+      wrapper: wrapper,
+      exchange: exchange
+    } do
+      # The wrapper around it declares what the step reads.
+      wrapper
+      |> Ash.Changeset.for_update(:update, %{
+        context: [%{"name" => "tier", "type" => "text"}]
+      })
+      |> Ash.update!(authorize?: false, tenant: wrapper.tenant_id)
+
+      [choice] = callee.implementation
+      [branch] = choice["branches"]
+      [respond] = branch["steps"]
+      respond = put_in(respond, ["settings", "body"], "${context.tier}")
+      choice = Map.put(choice, "branches", [Map.put(branch, "steps", [respond])])
+
+      callee =
+        callee
+        |> Ash.Changeset.for_update(:update, %{implementation: [choice]})
+        |> Ash.update!(authorize?: false, tenant: callee.tenant_id)
+
+      {:ok, view, _html} = live(conn, ~p"/pipelines/#{callee}/flow?exchange=#{exchange.id}")
+      preview(view)
+      render_hook(view, "select_node", %{"path" => "request"})
+
+      assert has_element?(view, "#pipeline-flow-pipeline-preview-context-0[data-context='tier']")
+
+      view |> element("#pipeline-flow-pipeline-preview-context-add") |> render_click()
+      assert has_element?(view, "#pipeline-flow-pipeline-preview-context-1-name")
+
+      view |> element("#pipeline-flow-pipeline-preview-context-0-remove") |> render_click()
+      refute has_element?(view, "#pipeline-flow-pipeline-preview-context-1")
+      refute has_element?(view, "[data-context='tier']")
+
+      # A value typed in goes to the run as the context.
+      view
+      |> form("#pipeline-flow-pipeline-preview-inputs-form", %{
+        "inputs" => %{"context" => %{"0" => %{"name" => "tier", "value" => "gold"}}}
+      })
+      |> render_change()
+
+      render_async(view)
+      flow = :sys.get_state(view.pid).socket.assigns.flow
+      assert [%{"name" => "tier", "value" => "gold"}] = flow.preview.edit.context
+
+      assert {%{context: %{"tier" => "gold"}}, _sample} =
+               FlowInputs.run_values(
+                 flow,
+                 FlowState.preview_pipeline(flow),
+                 nil
+               )
+    end
+
+    test "the sampling of the preview is the flow's own, kept across exchanges", %{
+      conn: conn,
+      callee: callee,
+      exchange: exchange,
+      user: user
+    } do
+      {:ok, view, _html} = live(conn, ~p"/pipelines/#{callee}/flow?exchange=#{exchange.id}")
+      preview(view)
+
+      render_hook(view, "preview_sampling", %{
+        "sampling" => %{"enabled" => "true", "max_items" => "7", "max_kb" => "nope"}
+      })
+
+      render_async(view)
+      flow = :sys.get_state(view.pid).socket.assigns.flow
+      assert %{enabled: true, max_items: 7} = flow.preview.edit.sampling
+      assert flow.preview.edit.sampling.max_kb > 0
+
+      render_hook(view, "preview_full_body", %{})
+      render_async(view)
+      flow = :sys.get_state(view.pid).socket.assigns.flow
+      assert flow.preview.full_ran?
+      refute flow.preview.edit.full?
+
+      # Read again (another exchange, or the same): the edits go, the sampling stays.
+      reloaded = FlowState.set_preview_source(flow, "opened", user)
+      assert reloaded.preview.edit.sampling.max_items == 7
+      assert reloaded.preview.edit.call == %{}
     end
 
     test "the ends show the exchange without its Actions menu", %{
@@ -265,6 +386,28 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowExchangeTest do
     end
   end
 
+  describe "a Call step on the canvas" do
+    test "names its callee as a link to the callee's flow", %{
+      conn: conn,
+      caller: caller,
+      callee: callee,
+      exchange: exchange
+    } do
+      {:ok, view, _html} = live(conn, ~p"/pipelines/#{caller}/flow?exchange=#{exchange.id}")
+
+      assert has_element?(
+               view,
+               ~s([id='pipeline-flow-callee-implementation/0'][href="/pipelines/#{callee.id}/flow?exchange=#{exchange.id}"][data-workbench-open="pipeline-flow:#{callee.id}?exchange=#{exchange.id}"]),
+               callee.name
+             )
+
+      # The node itself is still picked as before.
+      assert has_element?(view, ~s([data-flow-node="implementation/0"][role="button"]))
+      render_hook(view, "select_node", %{"path" => "implementation/0"})
+      assert has_element?(view, "#pipeline-flow-details", "Calls")
+    end
+  end
+
   describe "a Call step's editor" do
     test "lists the pipelines as they are when the edit starts", %{
       conn: conn,
@@ -276,7 +419,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowExchangeTest do
       render_hook(view, "select_node", %{"path" => "implementation/0"})
 
       fresh = create_pipeline(tenant, %{name: "Fresh #{System.unique_integer([:positive])}"})
-      view |> element("#pipeline-flow-details-edit-inline") |> render_click()
+      view |> element("#pipeline-flow-edit") |> render_click()
 
       assert has_element?(view, "#pipeline-flow-step-editor option[value='#{fresh.id}']")
     end
@@ -335,7 +478,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowExchangeTest do
   end
 
   describe "every way out of a flow keeps its exchange" do
-    test "the page: a Call step's callee, a wrapper, Open in editor and Edit", %{
+    test "the page: a Call step's callee and a wrapper", %{
       conn: conn,
       caller: caller,
       callee: callee,
@@ -345,19 +488,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowExchangeTest do
       {:ok, view, _html} = live(conn, ~p"/pipelines/#{caller}/flow?exchange=#{exchange.id}")
       ex = exchange.id
 
-      # Edit, in the page's heading.
-      assert has_element?(
-               view,
-               ~s(#pipeline-flow-open-editor[href="/pipelines/#{caller.id}/edit?exchange=#{ex}"][data-workbench-open="pipeline:#{caller.id}?exchange=#{ex}"])
-             )
-
-      # A step's Open in editor, and its Call link.
+      # A step's Call link.
       render_hook(view, "select_node", %{"path" => "implementation/0"})
-
-      assert has_element?(
-               view,
-               ~s(#pipeline-flow-details-edit[href="/pipelines/#{caller.id}/edit?exchange=#{ex}&step=get-part"][data-workbench-open="pipeline:#{caller.id}?exchange=#{ex}&step=get-part"])
-             )
 
       assert has_element?(
                view,
@@ -379,7 +511,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowExchangeTest do
              )
     end
 
-    test "the Workbench tab: its Edit, and a link opened from it", %{
+    test "the Workbench tab: a link opened from it", %{
       conn: conn,
       caller: caller,
       callee: callee,
@@ -393,11 +525,6 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowExchangeTest do
       render_hook(view, "init", %{"url" => "http://localhost/monitor", "stored" => nil})
       render_hook(view, "open", %{"item" => "pipeline-flow:#{caller.id}?exchange=#{ex}"})
 
-      assert has_element?(
-               view,
-               ~s(#workbench-pipeline-flow-edit[data-workbench-open="pipeline:#{caller.id}?exchange=#{ex}"])
-             )
-
       # The callee opened from it previews the same exchange.
       render_hook(view, "open", %{"item" => "pipeline-flow:#{callee.id}?exchange=#{ex}"})
       canvas = Workbench.item_dom_id("pipeline-flow:#{callee.id}") <> "-flow"
@@ -405,16 +532,6 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowExchangeTest do
 
       assert has_element?(view, "##{canvas}-preview-bar", "This exchange")
       assert has_element?(view, "[id='#{canvas}-node-implementation/0'] .ap-pill", "branch 1")
-
-      assert has_element?(
-               view,
-               ~s(#workbench-pipeline-flow-edit[data-workbench-open="pipeline:#{callee.id}?exchange=#{ex}"])
-             )
-
-      # Open as page takes it to the page.
-      view |> element("#workbench-pipeline-flow-page") |> render_click()
-      assert_push_event(view, "workbench:navigate", %{href: href})
-      assert href == "/pipelines/#{callee.id}/flow?exchange=#{ex}"
     end
   end
 

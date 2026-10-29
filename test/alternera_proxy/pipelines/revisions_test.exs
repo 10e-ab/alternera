@@ -14,6 +14,7 @@ defmodule AlterneraProxy.Pipelines.RevisionsTest do
   alias AlterneraProxy.Pipelines.Engine
   alias AlterneraProxy.Pipelines.Pipeline
   alias AlterneraProxy.Pipelines.Revisions
+  alias AshPostgres.DataLayer.Info, as: DataLayerInfo
 
   setup do
     tenant = create_tenant()
@@ -43,6 +44,8 @@ defmodule AlterneraProxy.Pipelines.RevisionsTest do
     |> Ash.Changeset.for_update(:update, attrs, tenant: ctx.tenant.id, actor: ctx.user)
     |> Ash.update!(tenant: ctx.tenant.id)
   end
+
+  defp versions_table, do: DataLayerInfo.table(Pipeline.Version)
 
   defp versions(pipeline_id, tenant_id) do
     Pipeline.Version
@@ -190,6 +193,36 @@ defmodule AlterneraProxy.Pipelines.RevisionsTest do
     test "another tenant's versions are not read", ctx do
       other = create_tenant()
       assert {:error, :not_found} = Revisions.fetch(other.id, ctx.pipeline.id, 1)
+    end
+  end
+
+  describe "restore/5" do
+    test "saves the pipeline as it was at a revision, as a revision of its own", ctx do
+      update!(ctx.pipeline, %{priority: 50}, ctx)
+
+      assert {:ok, restored} =
+               Revisions.restore(ctx.tenant.id, ctx.pipeline.id, 1, ctx.user)
+
+      assert restored.priority == 100
+      assert restored.revision == 3
+    end
+
+    # Version history is where a since-removed attribute lingers: its key
+    # is no atom any more, and the restore leaves it out.
+    test "a version holding an attribute that no longer exists still restores", ctx do
+      update!(ctx.pipeline, %{priority: 50}, ctx)
+      [first | _rest] = versions(ctx.pipeline.id, ctx.tenant.id)
+      gone = "gone_attribute_#{System.unique_integer([:positive])}"
+
+      AlterneraProxy.Repo.query!(
+        "UPDATE #{versions_table()} SET changes = changes || $1 WHERE id = $2",
+        [%{gone => "stale"}, Ecto.UUID.dump!(first.id)]
+      )
+
+      assert {:ok, restored} =
+               Revisions.restore(ctx.tenant.id, ctx.pipeline.id, 1, ctx.user)
+
+      assert restored.priority == 100
     end
   end
 

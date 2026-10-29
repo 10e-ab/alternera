@@ -1,7 +1,7 @@
 defmodule AlterneraProxyWeb.PipelinesLive.LastMatch do
   @moduledoc """
   A pipeline's last match: the newest recorded execution of the pipeline in
-  the last hour, read as the viewer in the tenant. `ActivityLinks` shows it
+  the last day, read as the viewer in the tenant. `ActivityLinks` shows it
   as a link; the editor offers its exchange to the preview and to the
   Linked Exchange box. Also the two ways the pipeline pages write such a
   time: relative (`relative_time/1`) and absolute in the viewer's timezone
@@ -13,13 +13,14 @@ defmodule AlterneraProxyWeb.PipelinesLive.LastMatch do
   partition RANGE-partitioned on the UUIDv7 `id` by week, with the primary
   key `(tenant_id, id)`. The read is
 
-      tenant_id = $t AND pipeline_id = $p AND id >= uuidv7_floor(now - 1h)
+      tenant_id = $t AND pipeline_id = $p AND id >= uuidv7_floor(now - 24h)
       ORDER BY id DESC LIMIT 1
 
   so the planner prunes to the tenant's partition and the weekly
-  partition(s) covering the last hour, and walks the primary key backwards
+  partition(s) covering the last day, and walks the primary key backwards
   from the newest row, filtering on `pipeline_id`. No index on
-  `pipeline_id` is needed: the scan is bounded by the hour. It reads
+  `pipeline_id` is needed: the scan is bounded by the day (it was an hour;
+  a busy tenant's pipeline that has not matched today scans its day). It reads
   recorded executions, so a match the tenant does not record is not counted.
   """
 
@@ -29,13 +30,13 @@ defmodule AlterneraProxyWeb.PipelinesLive.LastMatch do
   alias AlterneraProxy.Partition.UUIDv7
   alias AlterneraProxy.Pipelines.PipelineExecution
 
-  @window_seconds 3600
+  @window_seconds 86_400
 
   @typedoc "The execution found: when it ran and the exchange it ran on (nil when none was recorded)."
   @type match :: %{at: DateTime.t(), exchange_id: String.t() | nil}
 
   @doc """
-  The newest execution of `pipeline_id` in the last hour, as `user` in
+  The newest execution of `pipeline_id` in the last day, as `user` in
   `tenant_id`: `{:ok, match}`, `:none`, or `:error` (logged) when it could
   not be read.
   """
