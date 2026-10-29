@@ -91,6 +91,33 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTextSuggestTest do
     })
   end
 
+  test "one suggestion at a time: a request while one is on its way calls nothing", %{
+    conn: conn,
+    pipeline: pipeline
+  } do
+    fake = FakeModelApi.start([{:delay, 300, {:text, "first"}}, {:text, "second"}])
+    backend(fake.url)
+    {:ok, view, _html} = live(conn, ~p"/pipelines/#{pipeline}/flow?pipeline_layout=text")
+    hook = element(view, "#pipeline-text")
+
+    render_hook(hook, "pipeline_text_suggest", %{"before" => "a", "after" => "", "request" => 1})
+    render_hook(hook, "pipeline_text_suggest", %{"before" => "b", "after" => "", "request" => 2})
+
+    assert_push_event(view, "pipeline_text:suggestion", %{
+      request: 2,
+      error: "A suggestion is still" <> _
+    })
+
+    render_async(view)
+    assert_push_event(view, "pipeline_text:suggestion", %{request: 1, text: "first"})
+    assert length(FakeModelApi.requests(fake)) == 1
+
+    # Once it is answered, the next one goes.
+    render_hook(hook, "pipeline_text_suggest", %{"before" => "c", "after" => "", "request" => 3})
+    render_async(view)
+    assert_push_event(view, "pipeline_text:suggestion", %{request: 3, text: "second"})
+  end
+
   test "without an API backend there is no Suggest, and a request is answered with why",
        %{conn: conn, pipeline: pipeline} do
     SystemSettings.put_test_override(:assistant, %{

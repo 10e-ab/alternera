@@ -185,18 +185,33 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.TextMode do
     %{current_user: user, tenant_id: tenant_id} = socket.assigns
     request = Map.get(params, "request")
 
-    if socket.assigns[:text_ai] do
-      {:noreply,
-       start_async(socket, :text_suggestion, fn ->
-         {request, Completion.suggest(user, tenant_id, before, after_text)}
-       end)}
-    else
-      Logger.warning(
-        "PipelinesLive.Editor: a suggestion asked for where the assistant is not offered " <>
-          "(user #{inspect(user && user.id)}, tenant #{tenant_id})"
-      )
+    cond do
+      not socket.assigns[:text_ai] ->
+        Logger.warning(
+          "PipelinesLive.Editor: a suggestion asked for where the assistant is not offered " <>
+            "(user #{inspect(user && user.id)}, tenant #{tenant_id})"
+        )
 
-      {:noreply, push_suggestion(socket, request, {:error, :not_available})}
+        {:noreply, push_suggestion(socket, request, {:error, :not_available})}
+
+      # One request at a time per editor: each is a call the tenant's or
+      # the installation's key pays for, so one asked for while another is
+      # on its way is answered at once, without calling the backend.
+      socket.assigns[:text_suggesting] ->
+        Logger.info(
+          "PipelinesLive.Editor: a suggestion asked for while one is on its way " <>
+            "(user #{inspect(user && user.id)}, tenant #{tenant_id})"
+        )
+
+        {:noreply, push_suggestion(socket, request, {:error, :busy})}
+
+      true ->
+        {:noreply,
+         socket
+         |> Phoenix.Component.assign(:text_suggesting, true)
+         |> start_async(:text_suggestion, fn ->
+           {request, Completion.suggest(user, tenant_id, before, after_text)}
+         end)}
     end
   end
 
@@ -223,15 +238,17 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.TextMode do
 
   @doc "A suggestion's answer (`start_async(:text_suggestion, …)`), to the browser."
   def handle_async({:ok, {request, result}}, socket),
-    do: {:noreply, push_suggestion(socket, request, result)}
+    do: {:noreply, socket |> done_suggesting() |> push_suggestion(request, result)}
 
   def handle_async({:exit, reason}, socket) do
     Logger.error(
       "PipelinesLive.Editor: the text suggestion crashed: #{inspect(reason, limit: 20)}"
     )
 
-    {:noreply, push_suggestion(socket, nil, {:error, :crashed})}
+    {:noreply, socket |> done_suggesting() |> push_suggestion(nil, {:error, :crashed})}
   end
+
+  defp done_suggesting(socket), do: Phoenix.Component.assign(socket, :text_suggesting, false)
 
   defp push_suggestion(socket, request, {:ok, text}),
     do:
@@ -252,6 +269,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.TextMode do
   defp suggestion_error(:not_available),
     do: "Suggestions are switched off here, or need the assistant on an API backend."
 
+  defp suggestion_error(:busy), do: "A suggestion is still on its way."
   defp suggestion_error(:no_key), do: "The assistant's API backend has no key."
   defp suggestion_error(_reason), do: "No suggestion: the assistant's backend did not answer."
 

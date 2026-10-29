@@ -717,6 +717,8 @@ client's own change does not rewrite the text
 after). **Suggest** (`Alt+\`) is `Assistant.Completion.suggest/4` under
 `start_async(:text_suggestion, …)`: one request without tools or effort to
 the user's API backend, the answer shown as ghost text until Tab takes it;
+one runs at a time per editor (`text_suggesting`): a request while one is
+on its way is answered at once, without a call, as each call is billed;
 it is offered (`TextMode.assign_ai/1`, `Completion.available?/2`) only
 where both switches are on, the tenant's (`Assistant.TenantSettings`'s
 `pipeline_suggestions`, on its Assistant card) and the user's own

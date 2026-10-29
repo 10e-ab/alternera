@@ -18,7 +18,9 @@ defmodule AlterneraProxy.FakeModelApi do
     * `{:truncated, text}` — `{:text, text}` with the stream ending before
       its finish (no `message_stop`, no `finish_reason`), as a dropped
       connection leaves it;
-    * `{:http, status, body}` — an error answer.
+    * `{:http, status, body}` — an error answer;
+    * `{:delay, ms, step}` — `step`, after `ms` milliseconds (a request
+      still on its way).
 
   `GET /v1/models` and `GET /models` list two models, `model-new` and
   `model-old`.
@@ -95,6 +97,16 @@ defmodule AlterneraProxy.FakeModelApi do
 
         {step, %{state | script: rest, requests: [conn.body_params | state.requests]}}
       end)
+
+    step =
+      case step do
+        {:delay, ms, step} ->
+          Process.sleep(ms)
+          step
+
+        step ->
+          step
+      end
 
     case step do
       {:http, status, body} ->
