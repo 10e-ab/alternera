@@ -118,6 +118,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
           tests: FlowTests.t() | nil,
           calls: %{String.t() => call_frame()},
           show_calls?: boolean(),
+          call_overrides: %{String.t() => boolean()},
           show_result?: boolean(),
           history: AlterneraProxyWeb.PipelinesLive.FlowHistory.t() | nil,
           starter_due: String.t() | nil,
@@ -364,6 +365,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
       preview: nil,
       calls: calls,
       show_calls?: false,
+      call_overrides: %{},
       show_result?: true,
       history: nil,
       starter_due: nil,
@@ -592,6 +594,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
             fresh
             | show_wrappers?: state.show_wrappers?,
               show_calls?: state.show_calls?,
+              call_overrides: state.call_overrides,
               show_result?: state.show_result?,
               history: state.history,
               starter_due: state.starter_due,
@@ -1601,7 +1604,13 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
     else
       others = tenant_pipelines(state.pipeline, user)
       {calls, called} = calls_and_called(state.pipeline, state.flow, state.wrappers, others, user)
-      %{state | calls: calls, called: called}
+
+      %{
+        state
+        | calls: calls,
+          called: called,
+          call_overrides: Map.take(state.call_overrides, Map.keys(calls))
+      }
     end
   end
 
@@ -1759,21 +1768,80 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
   def toggle_wrappers(state), do: %{state | show_wrappers?: true}
 
   @doc """
-  Draws the called pipelines inside their Call steps, or not. Hiding them
-  closes the details of a callee's step.
+  Draws every called pipeline inside its Call step, or, when all of them
+  already are, none; either way a Call step opened or closed on its own
+  (`toggle_call/2`) follows the switch again. Hiding them closes the
+  details of a callee's step.
   """
   @spec toggle_calls(t()) :: t()
-  def toggle_calls(%{show_calls?: true} = state) do
-    selected =
-      case state.selected && split_scope(state.selected.path) do
-        {"c" <> _index, _local} -> nil
-        _other -> state.selected
-      end
+  def toggle_calls(state) do
+    if all_calls_open?(state) do
+      selected =
+        case state.selected && split_scope(state.selected.path) do
+          {"c" <> _index, _local} -> nil
+          _other -> state.selected
+        end
 
-    %{state | show_calls?: false, selected: selected}
+      %{state | show_calls?: false, call_overrides: %{}, selected: selected}
+    else
+      %{state | show_calls?: true, call_overrides: %{}}
+    end
   end
 
-  def toggle_calls(state), do: %{state | show_calls?: true}
+  @doc """
+  Draws the callee of the Call step at `path` inside it, or not, whatever
+  the Called pipelines switch says for the others. Closing it closes the
+  details of a step of that callee, or of a pipeline it calls in turn.
+  """
+  @spec toggle_call(t(), String.t()) :: t()
+  def toggle_call(%{calls: calls} = state, path) when is_map_key(calls, path) do
+    if call_open?(state, path) do
+      hidden = callee_scopes(calls, [calls[path].scope], MapSet.new())
+
+      selected =
+        if state.selected && elem(split_scope(state.selected.path), 0) in hidden,
+          do: nil,
+          else: state.selected
+
+      %{state | call_overrides: Map.put(state.call_overrides, path, false), selected: selected}
+    else
+      %{state | call_overrides: Map.put(state.call_overrides, path, true)}
+    end
+  end
+
+  def toggle_call(state, _path), do: state
+
+  @doc """
+  Whether the callee of the Call step at `path` is drawn inside it: as
+  the step was opened or closed on its own, else as the switch says.
+  """
+  @spec call_open?(t(), String.t()) :: boolean()
+  def call_open?(state, path),
+    do: is_map_key(state.calls, path) and Map.get(state.call_overrides, path, state.show_calls?)
+
+  @doc "Whether every Call step draws its callee (the switch is on)."
+  @spec all_calls_open?(t()) :: boolean()
+  def all_calls_open?(state),
+    do: state.calls != %{} and Enum.all?(Map.keys(state.calls), &call_open?(state, &1))
+
+  @doc "The callees drawn inside their Call steps, by the Call step's path."
+  @spec open_calls(t()) :: %{String.t() => call_frame()}
+  def open_calls(state),
+    do: Map.filter(state.calls, fn {path, _frame} -> call_open?(state, path) end)
+
+  # The scopes of the callees under `scopes`: theirs, and those of the
+  # pipelines their Call steps call, at any depth.
+  defp callee_scopes(_calls, [], seen), do: seen
+
+  defp callee_scopes(calls, [scope | rest], seen) do
+    inner =
+      for {path, frame} <- calls,
+          elem(split_scope(path), 0) == scope,
+          not MapSet.member?(seen, frame.scope),
+          do: frame.scope
+
+    callee_scopes(calls, rest ++ inner, MapSet.put(seen, scope))
+  end
 
   @doc """
   Shows the selected step's result on the preview's exchange in a card

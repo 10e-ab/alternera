@@ -270,8 +270,14 @@ export default {
     }
 
     // A link in a node (a Call step's callee) opens what it names, and
-    // does not pick the node; a click in a step's live result is its own.
-    if (e.target.closest("a[href]") || e.target.closest("[data-flow-result]")) return;
+    // does not pick the node, nor does a Call step's open/close toggle;
+    // a click in a step's live result is its own.
+    if (
+      e.target.closest("a[href]") ||
+      e.target.closest("[data-flow-call-toggle]") ||
+      e.target.closest("[data-flow-result]")
+    )
+      return;
 
     const node = e.target.closest("[data-flow-node]");
     if (node && !this.dragged) {

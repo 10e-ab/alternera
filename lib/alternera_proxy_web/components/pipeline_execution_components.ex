@@ -2083,6 +2083,15 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionComponents do
             Turn on body transformations
           </.link>
         </p>
+        <%!-- What a Call step gave its callee (each as `input.<name>`),
+             above what the callee ran with it. --%>
+        <.step_values
+          :if={row.inputs != []}
+          id={"#{@id}-#{row.position}-inputs"}
+          label="Inputs"
+          data="data-input"
+          values={row.inputs}
+        />
         <div
           :if={row.calls != []}
           id={"#{@id}-#{row.position}-calls"}
@@ -2393,9 +2402,15 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionComponents do
         step
         |> shown_vars(assigns.vars_scope, marks)
         |> Enum.map(fn {name, _text} = var -> folded_var(var, Map.get(marks, name)) end),
+      inputs:
+        step
+        |> shown_named(:inputs, "input", assigns.vars_scope, marks)
+        |> Enum.map(fn {name, _text} = entry ->
+          folded_var(entry, Map.get(marks, String.replace_prefix(name, "input.", "")))
+        end),
       context:
         step
-        |> shown_context(assigns.vars_scope, marks)
+        |> shown_named(:context, "context", assigns.vars_scope, marks)
         |> Enum.map(fn {name, _text} = entry ->
           folded_var(entry, Map.get(marks, String.replace_prefix(name, "context.", "")))
         end),
@@ -2650,31 +2665,33 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionComponents do
   end
 
   # The context the step wrote (spec 063: `context` on its entry, name =>
-  # value, in the phase that wrote it), each as `context.<name>`, sorted,
-  # as text: masked under `scope` as a variable of that name is.
-  defp shown_context(step, scope, marks) do
-    context =
+  # value, in the phase that wrote it), each as `context.<name>`, or the
+  # inputs a Call step gave its callee (`inputs`, after binding), each as
+  # `input.<name>` as the callee reads them; sorted, as text: masked under
+  # `scope` as a variable of that name is.
+  defp shown_named(step, key, prefix, scope, marks) do
+    values =
       [step | Enum.map([:request_body, :response, :response_body], &detail(step, &1))]
       |> Enum.filter(&is_map/1)
-      |> Enum.map(&detail(&1, :context))
+      |> Enum.map(&detail(&1, key))
       |> Enum.filter(&(is_map(&1) and map_size(&1) > 0))
       |> Enum.reduce(%{}, &Map.merge(&2, &1))
 
     shown =
       cond do
-        context == %{} ->
+        values == %{} ->
           %{}
 
         scope == nil ->
-          StepVars.shown(context, nil, :unmasked, marks)
+          StepVars.shown(values, nil, :unmasked, marks)
 
         true ->
           tenant_id = if is_binary(scope), do: scope
-          StepVars.shown(context, tenant_id, scope, marks)
+          StepVars.shown(values, tenant_id, scope, marks)
       end
 
     shown
-    |> Enum.map(fn {name, text} -> {"context.#{name}", text} end)
+    |> Enum.map(fn {name, text} -> {"#{prefix}.#{name}", text} end)
     |> Enum.sort()
   end
 

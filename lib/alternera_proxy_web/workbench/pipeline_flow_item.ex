@@ -400,6 +400,13 @@ defmodule AlterneraProxyWeb.Workbench.PipelineFlowItem do
      |> push_event("flow-refit", %{})}
   end
 
+  def handle_event("toggle_call", %{"path" => path}, socket) do
+    {:noreply,
+     socket
+     |> put_state(FlowState.toggle_call(socket.assigns.state, path))
+     |> push_event("flow-refit", %{})}
+  end
+
   def handle_event("toggle_wrappers", _params, socket) do
     {:noreply,
      socket
