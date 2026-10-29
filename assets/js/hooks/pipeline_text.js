@@ -10,13 +10,24 @@
 //   server → browser: "pipeline_text:diagnostics" {id, diagnostics} marks
 //     the lines the text's errors and warnings are on (the server's answer
 //     to a change), and "pipeline_text:set" {id, text} replaces the text
-//     (another member of the draft changed it); "pipeline_text:schema"
-//     {id, schema} brings what completion and hover offer, asked for once
-//     with "pipeline_text_schema" when the editor opens. A replacement that arrives
+//     (another member of the draft changed it, or the hook just opened);
+//     "pipeline_text:schema" {id, schema} brings what completion and
+//     hover offer. Both are asked for once, with "pipeline_text_open",
+//     when the hook mounts: the text the element was rendered with can be
+//     the stored pipeline's, from before the page joined the draft's
+//     editing session. A replacement that arrives
 //     while a change of ours waits to go out is dropped: ours goes out and
 //     wins, as a change on the cards does.
 // data-read-only on the element (patched: only its children are ignored)
 // makes the editor read only.
+//
+// Suggestions (data-ai, Assistant.Completion): Alt+\ in the editor or the
+// Suggest button (the element's id + "-suggest") sends
+// "pipeline_text_suggest" {before, after, request} for the cursor; the
+// answer, "pipeline_text:suggestion" {id, request, text | error}, is shown
+// as ghost text when it answers the last request and the text and the
+// cursor are as they were. The status (id + "-suggest-status") says what
+// is going on.
 
 import { loadEditor } from "./lua_editor";
 
@@ -48,8 +59,23 @@ export default {
       if (this.editor) this.editor.setDoc(text);
     });
 
+    this.requests = 0;
+    this.pending = null;
+
+    this.handleEvent("pipeline_text:suggestion", (answer) => {
+      if (answer.id !== this.el.id) return;
+      this.suggested(answer);
+    });
+
+    this.onSuggestClick = (event) => {
+      if (event.target.closest(`#${CSS.escape(this.el.id)}-suggest`)) this.suggest();
+    };
+    document.addEventListener("click", this.onSuggestClick);
+
     this.onInput = () => this.changed(this.textarea.value);
     this.textarea.addEventListener("input", this.onInput);
+
+    this.pushEventTo(this.el, "pipeline_text_open", {});
 
     loadEditor(this.el.dataset.editorSrc)
       .then((lib) => this.open(lib))
@@ -70,9 +96,8 @@ export default {
       language: "pipeline_yaml",
       schema: this.schema,
       onChange: (doc) => this.changed(doc),
+      onSuggest: () => this.suggest(),
     });
-
-    if (!this.schema) this.pushEventTo(this.el, "pipeline_text_schema", {});
 
     this.textarea.hidden = true;
 
@@ -87,8 +112,35 @@ export default {
     return this.el.dataset.readOnly === "true";
   },
 
+  status(text) {
+    const status = document.getElementById(`${this.el.id}-suggest-status`);
+    if (status) status.textContent = text || "";
+  },
+
+  // Asks for a suggestion at the cursor.
+  suggest() {
+    if (!this.editor || this.el.dataset.ai !== "true" || this.readOnly()) return;
+    const { before, after, pos } = this.editor.suggestionContext();
+    this.requests += 1;
+    this.pending = { request: this.requests, pos, doc: before + after };
+    this.status("Asking the assistant…");
+    this.pushEventTo(this.el, "pipeline_text_suggest", { before, after, request: this.requests });
+  },
+
+  suggested({ request, text, error }) {
+    const pending = this.pending;
+    if (!pending || request !== pending.request) return;
+    this.pending = null;
+
+    if (error) return this.status(error);
+    if (!this.editor || this.editor.getDoc() !== pending.doc) return this.status("");
+    if (!text || text.trim() === "") return this.status("No suggestion here.");
+    this.status(this.editor.showSuggestion(text, pending.pos) ? "Tab to take it, Esc to drop it." : "");
+  },
+
   changed(text) {
     this.textarea.value = text;
+    if (!this.pending) this.status("");
     clearTimeout(this.timer);
     this.timer = setTimeout(() => {
       this.timer = null;
@@ -103,6 +155,7 @@ export default {
   destroyed() {
     this.gone = true;
     clearTimeout(this.timer);
+    document.removeEventListener("click", this.onSuggestClick);
     this.textarea.removeEventListener("input", this.onInput);
     if (this.themeObserver) this.themeObserver.disconnect();
     if (this.editor) this.editor.destroy();

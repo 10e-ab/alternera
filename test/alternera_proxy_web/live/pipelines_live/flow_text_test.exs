@@ -159,6 +159,134 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTextTest do
     assert Enum.any?(diagnostics, &match?(%{line: ^line, message: "Step tag: " <> _}, &1))
   end
 
+  test "?pipeline_layout= opens the layout it names, and the page keeps it in step", %{
+    conn: conn,
+    tenant: tenant,
+    pipeline: pipeline
+  } do
+    {:ok, view, _html} = live(conn, ~p"/pipelines/#{pipeline}/flow?pipeline_layout=text")
+    assert has_element?(view, "#pipeline-flow[data-layout='text'][data-sync-url='page']")
+    assert has_element?(view, "#pipeline-text")
+
+    {:ok, view, _html} = live(conn, ~p"/pipelines/#{pipeline}/flow?pipeline_layout=parallel")
+    assert has_element?(view, "#pipeline-flow[data-layout='parallel'] #pipeline-editor-form")
+
+    # Horizontal and Vertical are the canvas hook's, handed over.
+    {:ok, view, _html} = live(conn, ~p"/pipelines/#{pipeline}/flow?pipeline_layout=vertical")
+
+    assert has_element?(
+             view,
+             "#pipeline-flow[data-layout='canvas'][data-url-orientation='vertical']"
+           )
+
+    # Not for an earlier revision: the canvas.
+    pipeline
+    |> Ash.Changeset.for_update(:update, %{priority: 60})
+    |> Ash.update!(authorize?: false, tenant: tenant.id)
+
+    {:ok, view, _html} =
+      live(conn, ~p"/pipelines/#{pipeline}/flow?revision=1&pipeline_layout=text")
+
+    assert has_element?(view, "#pipeline-flow[data-layout='canvas']")
+  end
+
+  test "a layout picked goes into the address, beside the other pages' parameters", %{
+    conn: conn,
+    pipeline: pipeline
+  } do
+    {:ok, view, _html} = live(conn, ~p"/pipelines/#{pipeline}/flow?monitor_tab=ws")
+
+    # The canvas hook tells the page what is drawn.
+    view |> element("#pipeline-flow") |> render_hook("flow_url_layout", %{"layout" => "vertical"})
+    assert_patch(view, "/pipelines/#{pipeline.id}/flow?monitor_tab=ws&pipeline_layout=vertical")
+
+    # The navbar carries it, with the rest.
+    assert has_element?(
+             view,
+             ~s|header a[href="/monitor?monitor_tab=ws&pipeline_layout=vertical"]|
+           )
+  end
+
+  test "a Workbench flow tab opens with the layout the page's address carries", %{
+    conn: conn,
+    pipeline: pipeline
+  } do
+    set_feature_flag(:workbench_enabled, true)
+
+    {:ok, view, _html} = live_isolated(conn, AlterneraProxyWeb.WorkbenchLive, session: %{})
+
+    render_hook(view, "init", %{
+      "url" => "http://localhost/pipelines?pipeline_layout=text",
+      "stored" => nil
+    })
+
+    key = "pipeline-flow:#{pipeline.id}"
+    flow = "#" <> AlterneraProxyWeb.Workbench.item_dom_id(key) <> "-flow"
+    render_hook(view, "open", %{"item" => key})
+
+    assert has_element?(view, "#{flow}[data-layout='text'][data-sync-url='browser']")
+
+    # Horizontal or Vertical goes to the canvas hook.
+    render_hook(view, "page", %{"url" => "http://localhost/pipelines?pipeline_layout=vertical"})
+    render_hook(view, "close", %{"key" => key})
+    render_hook(view, "open", %{"item" => key})
+    assert has_element?(view, "#{flow}[data-layout='canvas'][data-url-orientation='vertical']")
+  end
+
+  test "this client's own change is not written back over the text", %{
+    conn: conn,
+    pipeline: pipeline
+  } do
+    view = text_layout(conn, pipeline)
+    text = String.replace(current_text(view), "priority: 50", "priority: 51  # mine")
+
+    view
+    |> element("#pipeline-text")
+    |> render_hook("pipeline_text_change", %{"text" => text})
+
+    assert_push_event(view, "pipeline_text:diagnostics", %{})
+    # The session's answer to the change reaches the page as a message.
+    _ = render(view)
+    refute_push_event(view, "pipeline_text:set", %{}, 300)
+  end
+
+  test "a save's fresh copy of the draft leaves the text as typed", %{
+    conn: conn,
+    tenant: tenant,
+    pipeline: pipeline
+  } do
+    view = text_layout(conn, pipeline)
+    text = String.replace(current_text(view), "priority: 50", "priority: 52  # mine")
+
+    view
+    |> element("#pipeline-text")
+    |> render_hook("pipeline_text_change", %{"text" => text})
+
+    view |> form("#pipeline-editor-form") |> render_submit()
+    assert Ash.get!(Pipeline, pipeline.id, tenant: tenant.id, authorize?: false).priority == 52
+
+    _ = render(view)
+    refute_push_event(view, "pipeline_text:set", %{}, 300)
+  end
+
+  test "another page's change to the draft replaces the text", %{
+    conn: conn,
+    pipeline: pipeline
+  } do
+    view = text_layout(conn, pipeline)
+
+    # The same pipeline on a second page, in Parallel: a field changed there.
+    {:ok, other, _html} = live(conn, ~p"/pipelines/#{pipeline}/flow?pipeline_layout=parallel")
+
+    other
+    |> form("#pipeline-editor-form", %{"pipeline" => %{"description" => "from the cards"}})
+    |> render_change()
+
+    _ = render(view)
+    assert_push_event(view, "pipeline_text:set", %{text: text}, 1_000)
+    assert text =~ "description: from the cards"
+  end
+
   test "the editor asks once for what completion and hover offer", %{
     conn: conn,
     pipeline: pipeline
@@ -167,7 +295,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTextTest do
 
     view
     |> element("#pipeline-text")
-    |> render_hook("pipeline_text_schema", %{})
+    |> render_hook("pipeline_text_open", %{})
 
     assert_push_event(view, "pipeline_text:schema", %{id: "pipeline-text", schema: schema})
 

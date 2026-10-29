@@ -16,6 +16,17 @@
 //     which is drawn, and Horizontal or Vertical picked while one is
 //     pushes "flow_layout" back to the canvas. The controls are not
 //     patched, so the hook marks the picked one.
+//   * the address: the layout drawn is the address's ?pipeline_layout=
+//     (horizontal, vertical, parallel or text), one of the parameters the
+//     app carries from page to page, so a reload, the next pipeline and
+//     the way back open it again. data-sync-url says how it is kept: on
+//     the flow page ("page") the hook asks the page to patch it in
+//     ("flow_url_layout"), which keeps the page's current_uri and so the
+//     navbar's links in step; in the Workbench ("browser") it writes the
+//     browser's address, the page's under the Workbench, with
+//     history.replaceState. The server reads it when the flow opens
+//     (Parallel and Text) and hands Horizontal or Vertical over as
+//     data-url-orientation, which wins over the remembered one.
 //
 // A patch from the server (a save of the pipeline redraws it, a click
 // opens the drawer) re-renders data-orientation and the world's style, so
@@ -84,6 +95,11 @@ function readOrientation() {
   }
 }
 
+// An orientation the URL named (data-url-orientation), or null.
+function urlOrientation(value) {
+  return value === "horizontal" || value === "vertical" ? value : null;
+}
+
 function writeOrientation(value) {
   try {
     localStorage.setItem(STORAGE_KEY, value);
@@ -98,7 +114,7 @@ export default {
     this.scale = 1;
     this.x = 0;
     this.y = 0;
-    this.orientation = readOrientation();
+    this.orientation = urlOrientation(this.el.dataset.urlOrientation) || readOrientation();
     this.selected = null;
     this.resultSize = readResultSize();
     // A resize ends with the pointer let go anywhere: the size the drag
@@ -207,6 +223,23 @@ export default {
     this.el.querySelectorAll("[data-flow-layout]").forEach((button) => {
       button.setAttribute("aria-checked", button.dataset.flowLayout === layout ? "true" : "false");
     });
+    this.syncUrl(editor ? layout : this.orientation);
+  },
+
+  // The layout drawn as the address's ?pipeline_layout= (see the top).
+  syncUrl(layout) {
+    const mode = this.el.dataset.syncUrl;
+    if (!mode) return;
+    const url = new URL(window.location.href);
+    if (url.searchParams.get("pipeline_layout") === layout) return;
+
+    if (mode === "page") {
+      this.pushEventTo(this.el, "flow_url_layout", { layout });
+    } else {
+      url.searchParams.set("pipeline_layout", layout);
+      window.history.replaceState(window.history.state, "", url);
+      window.dispatchEvent(new CustomEvent("workbench:address"));
+    }
   },
 
   // Zooms by `factor` keeping the point (px, py) of the viewport still;

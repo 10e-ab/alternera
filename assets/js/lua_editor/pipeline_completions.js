@@ -107,6 +107,15 @@ export function yamlPath(lines, index, col) {
   return path;
 }
 
+// The path to a key on line `index`, which starts at column `indent`: a
+// list item's dash there is an item of its own, so the path is found from
+// the dash's column (from the key's, a sibling item above would be taken
+// for it) and the line's item added.
+function linePath(lines, index, indent, dash) {
+  if (!dash) return yamlPath(lines, index, indent);
+  return [...yamlPath(lines, index, indent), { item: true, line: index }];
+}
+
 // The keys of the list item that starts at `line` (its dash) and their
 // values: the dash's own key and every key at its column below it.
 export function itemKeys(lines, line) {
@@ -304,6 +313,67 @@ function valuesOf(field, mapping, schema) {
   return [];
 }
 
+// Whole entries for a new list item, as snippets (`snippet`: CodeMirror's
+// template, `${…}` a field Tab moves through; its lines after the first
+// are indented by the item's line, so they carry the dash's two columns).
+export function entryTemplates(mapping, schema) {
+  const entry = (label, detail, snippet, info) => ({ label, detail, snippet, info, type: "text", boost: 1 });
+
+  switch (mapping.kind) {
+    case "parameter":
+      return mapping.list === "context"
+        ? [entry("context entry", "name, type", "name: ${name}\n  type: ${text}", "A context value this pipeline owns.")]
+        : [
+            entry(
+              "parameter",
+              "name, type, kind, required",
+              "name: ${name}\n  type: ${text}\n  kind: ${input}\n  required: ${false}",
+              "A parameter a caller passes.",
+            ),
+          ];
+
+    case "node": {
+      const sides = SECTION_SIDES[mapping.section];
+      const steps = (schema.plugins || [])
+        .filter((p) => !sides || (p.sides || []).some((s) => sides.includes(s)))
+        .map((p) => entry(`${p.id} step`, p.name, `id: \${${p.id}}\n  plugin: ${p.id}\n  configuration: {}`, p.description));
+      return [
+        ...steps,
+        entry(
+          "choice",
+          "branches, otherwise",
+          "id: ${choice}\n  type: choice\n  branches:\n    - when: []\n      steps: []\n  otherwise: []",
+          "Runs the first branch whose conditions hold.",
+        ),
+        entry(
+          "try",
+          "steps, catches",
+          "id: ${try}\n  type: try\n  steps: []\n  catches:\n    - errors: []\n      steps: []\n      then: continue",
+          "Handles the errors of its steps.",
+        ),
+        entry("cache", "key, ttl, steps", "id: ${cache}\n  type: cache\n  ttl: ${60}\n  steps: []", "Stores its steps' result and replays it."),
+      ];
+    }
+
+    case "branch":
+      return [entry("branch", "when, steps", "when: [${}]\n  steps: []", "Runs when its conditions hold.")];
+
+    case "catch":
+      return [entry("catch", "errors, steps, then", "errors: [${}]\n  steps: []\n  then: ${continue}", "Handles errors of the given types.")];
+
+    case "condition":
+      return (schema.conditions || []).map((c) => {
+        const keys = Object.keys(c.keys || {});
+        const operator = c.operators && c.operators.length ? `\n  operator: \${${c.operators[0]}}` : "";
+        const rest = keys.map((k) => `\n  ${k}: \${}`).join("");
+        return entry(`${c.type} condition`, keys.join(", "), `type: ${c.type}${operator}${rest}`, Object.values(c.keys || {})[0]);
+      });
+
+    default:
+      return [];
+  }
+}
+
 // Completions at the end of `textBefore` (line `index`'s text up to the
 // cursor): `{from, options}` with `from` an offset into `textBefore`,
 // `{lua: true}` in a Script step's source, or null.
@@ -314,8 +384,7 @@ export function pipelineCompletions(lines, index, textBefore, schema) {
   const keyMatch = /^(\s*)(-\s+)?([\w-]*)$/.exec(textBefore);
   if (keyMatch) {
     const col = keyMatch[1].length + (keyMatch[2] ? keyMatch[2].length : 0);
-    const path = yamlPath(lines, index, col);
-    if (keyMatch[2]) path.push({ item: true, line: index });
+    const path = linePath(lines, index, keyMatch[1].length, !!keyMatch[2]);
 
     // An error type in a catch's errors list.
     const names = path.map((s) => (s.item ? "[]" : s.key));
@@ -341,15 +410,16 @@ export function pipelineCompletions(lines, index, textBefore, schema) {
         info: f.description,
         apply: `${f.key}: `,
       }));
-    return options.length ? { from: col, options } : null;
+    // A new list item (a dash and nothing after it yet): whole entries too.
+    const fresh = keyMatch[2] && Object.keys(present).length === 0;
+    const all = fresh ? [...entryTemplates(mapping, schema), ...options] : options;
+    return all.length ? { from: col, options: all, fresh: !!fresh } : null;
   }
 
   // A value after `key: `.
   const valueMatch = /^(\s*)(-\s+)?([\w-]+)\s*:\s+(["']?)([^\s"']*)$/.exec(textBefore);
   if (valueMatch) {
-    const col = valueMatch[1].length + (valueMatch[2] ? valueMatch[2].length : 0);
-    const path = yamlPath(lines, index, col);
-    if (valueMatch[2]) path.push({ item: true, line: index });
+    const path = linePath(lines, index, valueMatch[1].length, !!valueMatch[2]);
     const mapping = mappingAt(lines, path, schema);
     const field = fieldsOf(mapping, schema).find((f) => f.key === valueMatch[3]);
     const options = valuesOf(field, mapping, schema).map((o) => ({ type: "enum", ...o }));
@@ -369,8 +439,7 @@ export function pipelineHover(lines, index, col, schema) {
   const p = parseLine(text);
   if (p.blank) return null;
 
-  const path = yamlPath(lines, index, p.keyCol);
-  if (p.dash !== null) path.push({ item: true, line: index });
+  const path = linePath(lines, index, p.indent, p.dash !== null);
   const names = path.map((s) => (s.item ? "[]" : s.key));
 
   // An error type in a catch's errors list.

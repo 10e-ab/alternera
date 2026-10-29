@@ -113,6 +113,21 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
     default: "",
     doc: "the Workbench pane's prefix of the Parallel editor"
 
+  attr :sync_url, :string,
+    default: nil,
+    doc: """
+    where the `FlowCanvas` hook keeps the layout drawn as the address's
+    `?pipeline_layout=`: `"page"` (the flow page patches it in, `flow_url_layout`)
+    or `"browser"` (the Workbench: the browser's address, the page under it).
+    Not for a flow that offers no Parallel or Text (a new pipeline, an
+    earlier revision): what it draws is no choice of the user's, and would
+    put theirs out of the address
+    """
+
+  attr :url_orientation, :string,
+    default: nil,
+    doc: "`horizontal` or `vertical` when the URL named it, over the browser's remembered one"
+
   def flow_view(assigns) do
     frames =
       if assigns.state.show_wrappers? and assigns.state.wrappers != [] do
@@ -186,6 +201,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
       data-orientation="horizontal"
       data-layout={@state.layout}
       data-private={FlowState.private?(@state) && "true"}
+      data-sync-url={FlowParallel.available?(@state) && @sync_url}
+      data-url-orientation={@url_orientation}
       class="ap-flow ap-card"
     >
       <div class="ap-flow-header flex flex-wrap items-center gap-2 border-b border-gray-200 px-3 py-2 dark:border-gray-700">

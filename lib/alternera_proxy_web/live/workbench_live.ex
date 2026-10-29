@@ -1170,7 +1170,11 @@ defmodule AlterneraProxyWeb.WorkbenchLive do
 
   defp load_tab(socket, key, tenant_id) do
     with {:ok, {module, id}} <- parse(key),
-         ctx = %{current_user: socket.assigns.current_user, tenant_id: tenant_id},
+         ctx = %{
+           current_user: socket.assigns.current_user,
+           tenant_id: tenant_id,
+           page_url: socket.assigns[:page_url]
+         },
          {:ok, state} <- module.load(id, ctx) do
       key = if implements?(module, :key, 1), do: module.key(state), else: key
 

@@ -110,7 +110,7 @@ defmodule AlterneraProxyWeb.Workbench.PipelineFlowItem do
     end
   end
 
-  def load(id, %{current_user: user, tenant_id: tenant_id}) do
+  def load(id, %{current_user: user, tenant_id: tenant_id} = ctx) do
     {uuid, exchange, revision} = split_id(id)
     opts = [exchange: exchange]
 
@@ -120,9 +120,31 @@ defmodule AlterneraProxyWeb.Workbench.PipelineFlowItem do
         else: FlowState.read(uuid, user, tenant_id, opts)
 
     case read do
-      {:ok, state} -> {:ok, Map.put(state, :fresh?, true)}
+      {:ok, state} -> {:ok, state |> Map.put(:fresh?, true) |> page_layout(ctx, user)}
       {:error, :not_found} -> {:error, "not readable in tenant #{tenant_id}"}
       {:error, error} -> {:error, error}
+    end
+  end
+
+  # The layout the page's address carries (`?pipeline_layout=`, kept there by
+  # the `FlowCanvas` hook, as the flow page keeps it): Parallel or Text
+  # opens the editor (`FlowParallel.set_layout/3`, which refuses it for an
+  # earlier revision); Horizontal or Vertical goes to the hook as the
+  # tab's `url_orientation`.
+  defp page_layout(state, ctx, user) do
+    layout =
+      case ctx[:page_url] do
+        url when is_binary(url) ->
+          (URI.parse(url).query || "") |> URI.decode_query() |> Map.get("pipeline_layout")
+
+        nil ->
+          nil
+      end
+
+    case layout do
+      layout when layout in ["parallel", "text"] -> FlowParallel.set_layout(state, layout, user)
+      layout when layout in ["horizontal", "vertical"] -> Map.put(state, :url_orientation, layout)
+      _none -> state
     end
   end
 
@@ -397,6 +419,8 @@ defmodule AlterneraProxyWeb.Workbench.PipelineFlowItem do
         current_user={@current_user}
         host_tag={@key}
         dom_prefix={@dom_prefix}
+        sync_url="browser"
+        url_orientation={Map.get(@state, :url_orientation)}
       />
     </div>
     """

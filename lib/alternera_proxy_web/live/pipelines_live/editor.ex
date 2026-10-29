@@ -97,7 +97,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor do
     preview_full_body preview_inputs_change preview_inputs_reset preview_context_add
     preview_context_remove editing_focus editing_blur
     editing_cursor editing_start_editing toggle_change_diff toggle_activity_all
-    editing_mark_seen editing_mark_open restore_folds pipeline_text_schema)
+    editing_mark_seen editing_mark_open restore_folds pipeline_text_open)
 
   # Events that change nothing the editing session holds: reads, the
   # page's own folding, buffers that are not the pipeline yet, the step
@@ -106,7 +106,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor do
   @unsynced_events @read_only_events ++
                      ~w(save toggle_section_collapsed toggle_step_collapsed
                         toggle_part_collapsed toggle_otherwise_collapsed fold_section
-                        update_new_label set_exchange_id_input
+                        update_new_label set_exchange_id_input pipeline_text_suggest
                         run_step forget_step_output use_recorded_call
                         editing_confirm_resolve editing_take_theirs editing_overwrite
                         editing_discard_ask editing_discard_cancel editing_discard
@@ -197,10 +197,12 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor do
   # the session sends to the host's process.
   @impl true
   def update(%{editing_message: message}, socket) do
+    before = socket.assigns[:editing] && socket.assigns.editing.doc
+
     {:ok,
      socket
      |> SessionBridge.on_session_message(message)
-     |> TextMode.after_session_message(message)}
+     |> TextMode.after_session_message(message, before)}
   end
 
   # A folded header's note has been shown long enough (`SessionBridge`'s
@@ -315,6 +317,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor do
      |> PreviewRuntime.assign_opened_exchange()
      |> PreviewRuntime.assign_preview_target()
      |> PreviewRuntime.refresh_preview()
+     |> TextMode.assign_ai()
      |> maybe_reveal_step()}
   end
 
@@ -445,6 +448,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor do
       |> SessionBridge.join_session()
       |> SessionBridge.put_read_only()
       |> PreviewRuntime.refresh_preview()
+      |> TextMode.assign_ai()
       |> maybe_reveal_step()
 
     {:ok, socket}
@@ -772,6 +776,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor do
 
   def handle_async(:tests, result, socket), do: TestsPanel.handle_async(:tests, result, socket)
 
+  def handle_async(:text_suggestion, result, socket), do: TextMode.handle_async(result, socket)
+
   def handle_async(:tests_saved_run, result, socket),
     do: TestsPanel.handle_async(:tests_saved_run, result, socket)
 
@@ -1056,6 +1062,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor do
             text={TextMode.text(assigns)}
             read_only={@read_only}
             session_form_errors={@session_form_errors}
+            ai={assigns[:text_ai] == true}
             myself={@myself}
             dom_prefix={@dom_prefix}
           />

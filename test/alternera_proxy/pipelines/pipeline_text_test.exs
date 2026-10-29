@@ -92,6 +92,14 @@ defmodule AlterneraProxy.Pipelines.PipelineTextTest do
       refute Map.has_key?(call, "pipeline_name")
     end
 
+    test "private, as the export writes it: only when it is" do
+      assert PipelineText.render(pipeline(%{private: true})) =~ ~r/^private: true$/m
+      refute PipelineText.render(pipeline(%{private: false})) =~ "private:"
+
+      assert {:ok, %{"private" => true}} = PipelineText.parse("name: x\nprivate: true\n")
+      assert {:ok, %{"private" => false}} = PipelineText.parse("name: x\n")
+    end
+
     test "a Call step's pipeline_name gives its pipeline_id" do
       text = """
       name: x
@@ -137,6 +145,33 @@ defmodule AlterneraProxy.Pipelines.PipelineTextTest do
              ] = errors
     end
 
+    test "an unclosed bracket or quote is marked where it opened, not where YAML gave up" do
+      text = "name: x\npriority: [1\nbefore:\n  - id: a\n    plugin: rewrite\n"
+      assert {:error, [%{line: 2, message: "YAML: " <> _}]} = PipelineText.parse(text)
+
+      text = "name: x\ndescription: \"open\nbefore: []\nafter: []\n"
+      assert {:error, [%{line: 2}]} = PipelineText.parse(text)
+
+      # Brackets and quotes in a script are its own, not YAML's.
+      text = """
+      name: x
+      before:
+        - id: s
+          plugin: script
+          configuration:
+            source: |
+              local t = { "a", [1] = 2
+      priority: [1
+      after: []
+      """
+
+      assert {:error, [%{line: 8}]} = PipelineText.parse(text)
+
+      # A bracket inside a plain value opens nothing: the parser's line stands.
+      text = "name: a[0\nbefore:\n  - id: a\n   plugin: x\n"
+      assert {:error, [%{line: 4}]} = PipelineText.parse(text)
+    end
+
     test "a step without an id reads: the save gives it one" do
       assert {:ok, %{"after" => [%{"plugin" => "upstream", "settings" => %{}} = step]}} =
                PipelineText.parse("name: x\nafter:\n  - plugin: upstream\n")
@@ -146,6 +181,63 @@ defmodule AlterneraProxy.Pipelines.PipelineTextTest do
   end
 
   describe "diagnostics/2" do
+    test "a script that does not compile is marked on the line of its source" do
+      text = """
+      name: x
+      before:
+        - id: shape
+          plugin: script
+          configuration:
+            source: |
+              local a = 1
+              local b = "x
+              return a
+        - id: other
+          plugin: script
+          configuration:
+            source: |
+              return 1
+      """
+
+      lines = String.split(text, "\n")
+      line_of = fn needle -> Enum.find_index(lines, &(&1 =~ needle)) + 1 end
+      compile = "Script does not compile: "
+
+      result = %{
+        errors: [
+          %{
+            field: "before",
+            section: "before",
+            node: "shape",
+            message: compile <> "line 2: syntax error near '\"'"
+          },
+          %{
+            field: "before",
+            section: "before",
+            node: "shape",
+            message: compile <> "line 9: before: end of script"
+          },
+          %{field: "before", section: "before", node: "other", message: compile <> "line 1: bad"}
+        ],
+        warnings: []
+      }
+
+      assert [
+               %{
+                 line: near,
+                 message:
+                   "Step shape: Script does not compile: syntax error near '\"' (line 2 of the script)"
+               },
+               %{line: last},
+               %{line: other}
+             ] = PipelineText.diagnostics(text, result)
+
+      assert near == line_of.(~s(local b = "x))
+      # Past the end of the script: its last line.
+      assert last == line_of.("return a")
+      assert other == line_of.("return 1")
+    end
+
     test "puts a node's error on its id's line, a field's on its key" do
       text = PipelineText.render(pipeline())
 

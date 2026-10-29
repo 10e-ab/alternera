@@ -685,12 +685,38 @@ field's key); they do not stop the change. Another client's operations
 `pipeline_text:set`. Completion and hover read the text's indentation
 for where the cursor is (`assets/js/lua_editor/pipeline_completions.js`,
 so a text YAML cannot read yet still has a place) and offer what
-`TextMode.schema/1` sends once, on the hook's `pipeline_text_schema`:
+`TextMode.schema/1` sends once, on the hook's `pipeline_text_open` (which also
+sends the draft's text: the element's first render can predate the
+session and is never patched):
 each mapping's keys (the pipeline's attribute descriptions, a node's, a
 container's, a branch's, a catch's, a parameter's), the plugins with their
 settings and sides (`Catalogue.plugins/0`), the condition and error types
 (`Catalogue.vocabulary/0`) and the tenant's pipeline names; inside a
-`source: |` block they hand over to the Lua editor's own. In History a comparison is always text there
+`source: |` block they hand over to the Lua editor's own. A new list
+item's dash also offers whole entries as snippets
+(`entryTemplates/2`). A parse error the YAML parser places where it gave
+up (an unclosed bracket or quote) is put back on the line that opened it
+(`PipelineText`'s `open_line/1`, block scalars skipped), and a script's
+compile error on the line of its `source:` block it names; the editor
+writes each diagnostic at its line's end as well as in the lint gutter.
+`?pipeline_layout=` is the layout drawn, one of the app's carried
+parameters: the flow page applies `parallel` or `text` at mount
+(`FlowParallel.set_layout/3`) and hands `horizontal` or `vertical` to
+`FlowCanvas` (`data-url-orientation`); the hook reports each pick
+(`flow_url_layout`), which the page patches into its address, its
+`current_uri` keeping every other page's parameters for the navbar. A
+Workbench flow tab opens with the page's address's
+(`Workbench.Item`'s `ctx.page_url`) and the hook writes a pick into the
+browser's address itself (`data-sync-url="browser"`, then
+`workbench:address` so the Workbench reads it again). `LiveLinkUrls`
+copies the address's `pipeline_layout` into a navbar link and a link to a
+flow at the click. A flow without Parallel or Text (a new pipeline, an
+earlier revision) leaves the address alone. The session's echo of this
+client's own change does not rewrite the text
+(`TextMode.after_session_message/3` compares the document before and
+after). **Suggest** (`Alt+\`) is `Assistant.Completion.suggest/4` under
+`start_async(:text_suggestion, …)`: one request without tools or effort to
+the user's API backend, the answer shown as ghost text until Tab takes it. In History a comparison is always text there
 (`FlowHistory.as_text/1`, `toggle_text/1` a no-op). Its History mode
 (`PipelinesLive.FlowHistory`, the state's `history`) reads the newest 50
 `Pipeline.Version` rows and draws a picked revision by replacing the

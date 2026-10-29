@@ -1,0 +1,113 @@
+defmodule AlterneraProxyWeb.PipelinesLive.FlowTextSuggestTest do
+  @moduledoc """
+  The Text layout's suggestions (`Editor.TextMode`, `Assistant.Completion`):
+  offered, with the Suggest button, where the assistant runs on an API
+  backend for the user; the answer comes back to the browser, an error as
+  a sentence.
+  """
+
+  # async: false — overrides the installation's assistant settings and sets
+  # the API keys in the application env.
+  use AlterneraProxyWeb.ConnCase, async: false
+  import Phoenix.LiveViewTest
+  import AlterneraProxy.TestHelpers
+
+  alias AlterneraProxy.FakeModelApi
+  alias AlterneraProxy.Pipelines.Pipeline
+  alias AlterneraProxy.SystemSettings
+
+  setup %{conn: conn} do
+    previous = Application.fetch_env(:alternera_proxy, :assistant_api_keys)
+    Application.put_env(:alternera_proxy, :assistant_api_keys, openai: "test-openai-key")
+
+    on_exit(fn ->
+      SystemSettings.delete_test_override(:assistant)
+
+      case previous do
+        {:ok, value} -> Application.put_env(:alternera_proxy, :assistant_api_keys, value)
+        :error -> Application.delete_env(:alternera_proxy, :assistant_api_keys)
+      end
+    end)
+
+    tenant = create_tenant()
+
+    user =
+      create_user(%{
+        email: "flow-text-ai-#{System.unique_integer([:positive])}@example.com",
+        current_tenant_id: tenant.id,
+        is_super_admin: true
+      })
+
+    pipeline =
+      Pipeline
+      |> Ash.Changeset.for_create(
+        :create,
+        %{
+          tenant_id: tenant.id,
+          name: "Suggest #{System.unique_integer([:positive])}",
+          host_pattern: "suggest-#{tenant.id}.example.com",
+          implementation: [%{"id" => "upstream", "plugin" => "upstream"}]
+        },
+        authorize?: false,
+        tenant: tenant.id
+      )
+      |> Ash.create!(tenant: tenant.id)
+
+    {:ok, conn: log_in_user(conn, user), pipeline: pipeline}
+  end
+
+  defp backend(base_url) do
+    SystemSettings.put_test_override(:assistant, %{
+      backends: %{
+        "claude_code" => %{"enabled" => false},
+        "openai_api" => %{"enabled" => true, "model" => "test-model", "base_url" => base_url}
+      },
+      openai_api_key_set?: true
+    })
+  end
+
+  test "Suggest asks the assistant and sends its answer back", %{conn: conn, pipeline: pipeline} do
+    fake = FakeModelApi.start([{:text, "  - id: tag\n    plugin: rewrite"}])
+    backend(fake.url)
+
+    {:ok, view, _html} = live(conn, ~p"/pipelines/#{pipeline}/flow?pipeline_layout=text")
+    assert has_element?(view, "#pipeline-text[data-ai='true']")
+    assert has_element?(view, "#pipeline-text-suggest")
+
+    view
+    |> element("#pipeline-text")
+    |> render_hook("pipeline_text_suggest", %{
+      "before" => "before:\n",
+      "after" => "",
+      "request" => 3
+    })
+
+    render_async(view)
+
+    assert_push_event(view, "pipeline_text:suggestion", %{
+      id: "pipeline-text",
+      request: 3,
+      text: "  - id: tag\n    plugin: rewrite"
+    })
+  end
+
+  test "without an API backend there is no Suggest, and a request is answered with why",
+       %{conn: conn, pipeline: pipeline} do
+    SystemSettings.put_test_override(:assistant, %{
+      backends: %{"claude_code" => %{"enabled" => false}}
+    })
+
+    {:ok, view, _html} = live(conn, ~p"/pipelines/#{pipeline}/flow?pipeline_layout=text")
+    assert has_element?(view, "#pipeline-text[data-ai='false']")
+    refute has_element?(view, "#pipeline-text-suggest")
+
+    view
+    |> element("#pipeline-text")
+    |> render_hook("pipeline_text_suggest", %{"before" => "a", "after" => "b", "request" => 1})
+
+    assert_push_event(view, "pipeline_text:suggestion", %{
+      request: 1,
+      error: "Suggestions need" <> _
+    })
+  end
+end

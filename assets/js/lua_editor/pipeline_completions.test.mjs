@@ -210,3 +210,44 @@ test("hover: a key's description, a plugin's, an error type's", () => {
   assert.deepEqual(C.pipelineHover(lines, at("local x = 1"), 9, schema), { lua: true });
   assert.equal(C.pipelineHover(lines, at("id: shape"), 12, schema), null);
 });
+
+test("a new list item offers whole entries, a step for each plugin of the section", () => {
+  const params = ["name: x", "parameters:", "  - "];
+  const result = C.pipelineCompletions(params, 2, "  - ", schema);
+  assert.equal(result.fresh, true);
+  const parameter = result.options.find((o) => o.label === "parameter");
+  assert.equal(parameter.snippet, "name: ${name}\n  type: ${text}\n  kind: ${input}\n  required: ${false}");
+  // The keys too, after the entries.
+  assert.ok(labels(result).includes("kind"));
+
+  const steps = C.pipelineCompletions(["before:", "  - "], 1, "  - ", schema);
+  const names = labels(steps);
+  assert.ok(names.includes("script step"));
+  assert.ok(!names.includes("upstream step"));
+  assert.ok(names.includes("choice"));
+  assert.equal(
+    steps.options.find((o) => o.label === "rewrite step").snippet,
+    "id: ${rewrite}\n  plugin: rewrite\n  configuration: {}",
+  );
+
+  const conditions = C.pipelineCompletions(["conditions:", "  - "], 1, "  - ", schema);
+  assert.equal(conditions.options[0].snippet, "type: method\n  operator: ${equals}\n  value: ${}");
+
+  // An item that has keys already gets keys alone.
+  const started = C.pipelineCompletions(["parameters:", "  - name: a", "    "], 2, "    ", schema);
+  assert.ok(!started.fresh);
+  assert.ok(!labels(started).includes("parameter"));
+});
+
+test("a new item below a sibling is an item of its own", () => {
+  const params = ["parameters:", "  - name: region", "    kind: input", "  - "];
+  const result = C.pipelineCompletions(params, 3, "  - ", schema);
+  assert.equal(result.fresh, true);
+  assert.ok(labels(result).includes("parameter"));
+  // The sibling's keys are not this item's.
+  assert.ok(labels(result).includes("kind"));
+
+  const steps = ["before:", "  - id: a", "    plugin: script", "  - plugin: "];
+  assert.ok(labels(C.pipelineCompletions(steps, 3, "  - plugin: ", schema)).includes("rewrite"));
+  assert.equal(C.pipelineHover(steps, 3, 5, schema).info, "The plugin.");
+});

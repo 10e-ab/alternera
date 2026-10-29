@@ -5346,21 +5346,36 @@ executions show them on the Call step the same way.
   and in a step's `configuration` its plugin's settings. After a key it
   offers the values the field takes (a plugin for `plugin:`, a pipeline
   for a Call step's `pipeline_name:`, an error type in a catch's
-  `errors`); **Ctrl**+**Space** opens the list anywhere. Point at a key
-  or a plugin to read what it does. Inside a Script step's source you
-  get the Lua editor's own completions and help. A
+  `errors`); **Ctrl**+**Space** opens the list anywhere. A new list
+  item (a `-` and a space) offers whole entries too: a parameter, a step
+  of each plugin the section takes, a choice, try or cache, a branch, a
+  catch, a condition of each type; **Tab** moves through the parts to
+  fill in. Point at a key or a plugin to read what it does. Inside a
+  Script step's source you get the Lua editor's own completions and help.
+  Where the [assistant](assistant.md) runs on an API backend for you,
+  **Suggest** (or **Alt**+**\\**) asks it for the text at the cursor: it
+  shows dimmed until **Tab** takes it, and **Esc** or another keystroke
+  drops it. A
   change goes into the draft as you type, and the preview runs again,
   as a change on the cards does; the steps you add without an `id` get
   one. Text that cannot be read (broken YAML, a field a pipeline does not
-  have, a step whose plugin does not exist) changes nothing: a mark in
-  the margin says why, on its line. The checks Save makes (a step's
-  settings, a script that does not compile) mark their lines too, but do
-  not hold the change back; Save refuses what they refuse. Comments and
+  have, a step whose plugin does not exist) changes nothing: a red dot in
+  the margin marks its line, and the reason is written at the line's end.
+  A bracket or a quote left open is marked where it opened. The checks
+  Save makes (a step's settings, a script that does not compile) mark
+  their lines too, but do not hold the change back; Save refuses what
+  they refuse. A script's error is marked on the line of the script it
+  names. Comments and
   the order you wrote the keys in are not kept: when someone else in the
   draft changes the pipeline, the text is written out again. In
   **History**, comparing two versions shows the line diff in the text's
   place. Like Parallel, Text is not offered for a new pipeline or an
   earlier revision.
+- The layout you pick is part of the address (`?pipeline_layout=horizontal`,
+  `vertical`, `parallel` or `text`), on the flow page and under a
+  Workbench tab, and goes along as you move around the app: a reload, a
+  link you share, the next pipeline you open and the way back all open
+  the same one.
 - Drag the canvas to move it. Hold **Ctrl** (**Cmd** on a Mac) and use
   the wheel, or pinch on a trackpad, to zoom where the pointer is.
 - **+** and **−** zoom, the percentage between them goes back to 100%,

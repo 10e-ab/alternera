@@ -1,0 +1,142 @@
+defmodule AlterneraProxy.Assistant.Completion do
+  @moduledoc """
+  A suggestion for the text at the cursor of a pipeline edited as YAML
+  (the flow's Text layout, `PipelinesLive.Editor.TextMode`): one request to
+  one of the assistant's API backends, without tools or a conversation.
+
+  It runs on the backends the assistant runs on for the user in the
+  tenant (`Assistant.Access`): offered when the assistant is offered to
+  them (`available?/2`), on the backend their conversations run on when it
+  is an API backend, else the first API backend they may use, with that
+  backend's settings (the tenant's own or the installation's) and its
+  model. The coding agent CLI is not used: it starts a session for every
+  question, too slow for a suggestion. The backend's reasoning effort is
+  left out for the same reason.
+
+  The model gets the text before and after the cursor (the end of the one,
+  the start of the other, `@before_chars` and `@after_chars`), the plugins
+  with their settings' keys (`Pipelines.Catalogue`) and is told to answer
+  with the text to insert alone; `clean/1` takes off a code fence it
+  wraps it in anyway.
+  """
+
+  require Logger
+
+  alias AlterneraProxy.Assistant.Access
+  alias AlterneraProxy.Assistant.Backends
+  alias AlterneraProxy.Pipelines.Catalogue
+
+  @before_chars 8_000
+  @after_chars 3_000
+
+  @system """
+  You complete text in the pipeline editor of Alternera Proxy, an HTTP proxy.
+  The document is one pipeline written as YAML. Its fields: name,
+  description, enabled, host_pattern, conditions, priority, deadline_ms,
+  body_max_bytes, over_limit, failure_log_level, labels, parameters, context,
+  and four lists of steps: before (on the request), implementation (where the
+  response comes from: one continue or upstream step, or steps that make a
+  response), after (on the response) and on_error. A step is
+  {id, plugin, configuration, description, enabled, on_error, timeout_ms}. A
+  container is {id, type: choice|try|cache}: a choice has branches
+  [{when: [conditions], steps}] and otherwise; a try has steps and catches
+  [{errors, when, steps, then: continue|propagate}]; a cache has steps, key,
+  ttl. A Script step's configuration.source is Lua under `source: |`; it reads
+  req (headers, body, query, path, method), res in after, vars, and returns
+  the value for its target.
+
+  Reply with only the text to insert at <CURSOR>: no explanation, no code
+  fence, nothing the document already has before or after the cursor. Keep
+  the indentation of the lines around it. Insert at most about 15 lines.
+  When nothing fits, reply with nothing.
+  """
+
+  @doc "Whether `user` gets suggestions in `tenant_id`: the assistant offered on an API backend."
+  @spec available?(map() | nil, String.t() | nil) :: boolean()
+  def available?(user, tenant_id), do: backend(user, tenant_id) != nil
+
+  @doc """
+  A suggestion for the text between `before` and `after`: `{:ok, text}`
+  (possibly empty) or `{:error, reason}`, logged.
+  """
+  @spec suggest(map(), String.t(), String.t(), String.t()) :: {:ok, String.t()} | {:error, term()}
+  def suggest(user, tenant_id, before, after_text) do
+    with {:backend, id} when is_binary(id) <- {:backend, backend(user, tenant_id)},
+         {:ok, config} <- Backends.api_config(id, Access.settings_source(user, tenant_id, id)),
+         adapter = Backends.adapter(id),
+         request = %{
+           system: @system <> plugins(),
+           messages: [adapter.user_message(prompt(before, after_text))],
+           tools: []
+         },
+         {:ok, %{text: text}} <- adapter.answer(%{config | effort: nil}, request, fn _ -> :ok end) do
+      {:ok, clean(text)}
+    else
+      {:backend, nil} ->
+        Logger.warning(
+          "Pipeline text completion: no API backend for user #{inspect(user && user.id)} in tenant #{tenant_id}"
+        )
+
+        {:error, :not_available}
+
+      {:error, reason} ->
+        Logger.error(
+          "Pipeline text completion failed for tenant #{tenant_id}: #{inspect(reason, limit: 20)}"
+        )
+
+        {:error, reason}
+    end
+  end
+
+  # The backend a conversation of the user's would run on here
+  # (`Access.for_user/2`) when it is an API backend, else the first API
+  # backend they may use, or nil.
+  defp backend(%{id: _} = user, tenant_id) when is_binary(tenant_id) do
+    if Access.offered?(user, tenant_id) do
+      api = user |> Access.usable(tenant_id) |> Enum.filter(&(Backends.kind(&1) == :api))
+      chosen = Access.for_user(user, tenant_id)
+      if chosen in api, do: chosen, else: List.first(api)
+    end
+  end
+
+  defp backend(_user, _tenant_id), do: nil
+
+  defp prompt(before, after_text) do
+    before = String.slice(before, -@before_chars, @before_chars)
+    after_text = String.slice(after_text, 0, @after_chars)
+    "<document>\n" <> before <> "<CURSOR>" <> after_text <> "\n</document>"
+  end
+
+  # The plugins and their settings' keys, an enum's values with them.
+  defp plugins do
+    lines =
+      Enum.map(Catalogue.plugins(), fn plugin ->
+        settings =
+          Enum.map_join(plugin.settings, ", ", fn
+            %{key: key, values: [_ | _] = values} -> "#{key} (#{Enum.join(values, "|")})"
+            %{key: key} -> key
+          end)
+
+        "- #{plugin.id} (#{Enum.join(plugin.sides, ", ")}): #{settings}"
+      end)
+
+    "\nThe plugins, the sides they run on and their configuration keys:\n" <>
+      Enum.join(lines, "\n")
+  end
+
+  @doc "The model's answer as the text to insert: a code fence around it taken off."
+  @spec clean(String.t()) :: String.t()
+  def clean(text) when is_binary(text) do
+    case String.split(text, "\n") do
+      ["```" <> _lang | rest] ->
+        rest
+        |> Enum.reverse()
+        |> Enum.drop_while(&(String.trim(&1) in ["```", ""]))
+        |> Enum.reverse()
+        |> Enum.join("\n")
+
+      _plain ->
+        text
+    end
+  end
+end

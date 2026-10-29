@@ -90,8 +90,17 @@ defmodule AlterneraProxyWeb.Workbench.Item do
                       heading: 1,
                       editing_key: 1
 
-  @typedoc "What the item reads under: the signed-in user and the tab's tenant."
-  @type ctx :: %{current_user: term(), tenant_id: String.t() | nil}
+  @typedoc """
+  What the item reads under: the signed-in user, the tab's tenant and the page's
+  address under the Workbench (`page_url`, path and query; nil before the
+  page said), whose carried parameters an item may open with (a flow
+  tab's `pipeline_layout`).
+  """
+  @type ctx :: %{
+          required(:current_user) => term(),
+          required(:tenant_id) => String.t() | nil,
+          optional(:page_url) => String.t() | nil
+        }
 
   @doc "The type in the key, `\"trace\"`."
   @callback type() :: String.t()

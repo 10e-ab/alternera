@@ -20,6 +20,9 @@
 // elements real links: cmd/middle-click still opens a new tab, "copy link
 // address" still yields something valid, and screen readers still see a link.
 //
+// It also carries the flow layout to the links that lead on (CARRIED,
+// below).
+//
 // Marking a link:
 //
 //   data-return-to-current      set `return_to` to the current path + query
@@ -30,6 +33,28 @@
 // click listener, which reads `target.href` when it decides where to navigate.
 // For cmd/middle-clicks LiveView bails out early and the browser uses the href
 // directly — also the corrected one by then.
+
+// A pipeline flow's layout (`pipeline_layout`, PipelinesLive.Flow) is carried
+// to the links that lead on from here, so the next pipeline and the way
+// back open the layout last picked: a link to a pipeline's flow, and the
+// navbar's links. The flow page keeps it in its own current_uri; in the
+// Workbench it is in the browser's address alone (the FlowCanvas hook
+// writes it there), which the page under the Workbench did not render its
+// links from. A link that names a layout keeps its own.
+const CARRIED = ["pipeline_layout"];
+const FLOW_PATH = /^\/pipelines\/[^/]+\/flow$/;
+
+const carries = (link, url) => FLOW_PATH.test(url.pathname) || link.closest("header") !== null;
+
+const carryParams = (link) => {
+  const current = new URLSearchParams(window.location.search);
+  rewriteHref(link, (url) => {
+    if (!carries(link, url)) return;
+    for (const name of CARRIED) {
+      if (current.has(name) && !url.searchParams.has(name)) url.searchParams.set(name, current.get(name));
+    }
+  });
+};
 
 const currentLocation = () => window.location.pathname + window.location.search;
 
@@ -44,6 +69,15 @@ const rewriteHref = (link, mutate) => {
 const handleActivation = (event) => {
   const target = event.target;
   if (!target || typeof target.closest !== "function") return;
+
+  const carried = target.closest("a[href^='/']");
+  if (carried && !carried.hasAttribute("data-tenant-switch")) {
+    try {
+      carryParams(carried);
+    } catch (_e) {
+      // A malformed href: leave it as the server rendered it.
+    }
+  }
 
   const link = target.closest(
     "a[data-return-to-current], a[data-tenant-switch]",
