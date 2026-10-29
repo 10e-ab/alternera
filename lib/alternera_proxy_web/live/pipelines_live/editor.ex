@@ -97,7 +97,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor do
     preview_full_body preview_inputs_change preview_inputs_reset preview_context_add
     preview_context_remove editing_focus editing_blur
     editing_cursor editing_start_editing toggle_change_diff toggle_activity_all
-    editing_mark_seen editing_mark_open restore_folds)
+    editing_mark_seen editing_mark_open restore_folds pipeline_text_schema)
 
   # Events that change nothing the editing session holds: reads, the
   # page's own folding, buffers that are not the pipeline yet, the step

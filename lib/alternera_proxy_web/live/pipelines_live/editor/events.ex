@@ -134,7 +134,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Events do
     tests_schedule_edit tests_schedule_change tests_schedule_save tests_schedule_toggle
     tests_schedule_cancel tests_schedule_remove tests_review tests_check_staleness
     tests_review_updates)
-  @text_events ~w(pipeline_text_change)
+  @text_events ~w(pipeline_text_change pipeline_text_schema)
   @preview_events ~w(clear_exchange_link link_last_match link_opened_exchange preview_context_add preview_context_remove preview_full_body preview_inputs_change preview_inputs_reset preview_sampling refresh_last_match run_preview set_exchange_id_input set_preview_source toggle_history update_exchange_link)
 
   @doc """

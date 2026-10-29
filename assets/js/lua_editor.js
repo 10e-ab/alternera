@@ -47,6 +47,7 @@ import { lua } from "@codemirror/legacy-modes/mode/lua";
 import { json } from "@codemirror/legacy-modes/mode/javascript";
 import { luaCompletions, luaHover, buildFieldTree, SNIPPETS } from "./lua_editor/completions";
 import { pipelineYaml } from "./lua_editor/pipeline_yaml";
+import { pipelineCompletions, pipelineHover } from "./lua_editor/pipeline_completions";
 
 // Marks a transaction that brings the textarea's value in, so the update
 // listener does not send it back to the server.
@@ -356,15 +357,24 @@ function completionSource(getFieldTree, scriptContext) {
 
 // The doc of the helper, member, hook or option key under the pointer
 // (luaHover), as completion shows it: the signature, then the text.
-const hoverDocs = (scriptContext) => hoverTooltip((view, pos, side) => {
+const hoverDocs = (scriptContext) =>
+  hoverTooltip((view, pos, side) => luaTooltip(view, pos, side, scriptContext));
+
+// The Lua doc under the pointer as a tooltip, or null.
+function luaTooltip(view, pos, side, scriptContext) {
   if (tokenKind(view.state, side < 0 ? pos : pos + 1)) return null;
   const line = view.state.doc.lineAt(pos);
   const doc = luaHover(line.text, pos - line.from, side, scriptContext);
   if (!doc || !doc.info) return null;
+  return docTooltip(line.from, doc);
+}
 
+// A tooltip over `doc.from`..`doc.to` of the line at `lineFrom`: the
+// label (a function's with its signature), the detail, then the text.
+function docTooltip(lineFrom, doc) {
   return {
-    pos: line.from + doc.from,
-    end: line.from + doc.to,
+    pos: lineFrom + doc.from,
+    end: lineFrom + doc.to,
     above: true,
     create() {
       const dom = document.createElement("div");
@@ -386,7 +396,37 @@ const hoverDocs = (scriptContext) => hoverTooltip((view, pos, side) => {
       return { dom };
     },
   };
-});
+}
+
+// The Text layout's completions (pipeline_completions.js): the keys a
+// mapping takes and the values a field does, from the server's schema;
+// the Lua editor's own inside a Script step's source. A key list opens
+// by itself once a letter is typed, a value list after `key: `, or on
+// Ctrl-Space.
+function pipelineCompletionSource(getSchema, luaSource) {
+  return (context) => {
+    const line = context.state.doc.lineAt(context.pos);
+    const textBefore = line.text.slice(0, context.pos - line.from);
+    const lines = context.state.doc.toJSON();
+    const result = pipelineCompletions(lines, line.number - 1, textBefore, getSchema());
+    if (!result) return null;
+    if (result.lua) return luaSource(context);
+    if (result.from === textBefore.length && !context.explicit && !/:\s$/.test(textBefore)) return null;
+
+    return { from: line.from + result.from, options: result.options, validFor: /^[\w-]*$/ };
+  };
+}
+
+// The Text layout's hover: a key's, a plugin's or an error type's doc,
+// the Lua docs inside a Script step's source.
+const pipelineHoverDocs = (getSchema) =>
+  hoverTooltip((view, pos, side) => {
+    const line = view.state.doc.lineAt(pos);
+    const doc = pipelineHover(view.state.doc.toJSON(), line.number - 1, pos - line.from, getSchema());
+    if (!doc) return null;
+    if (doc.lua) return luaTooltip(view, pos, side, "step");
+    return doc.info ? docTooltip(line.from, doc) : null;
+  });
 
 // The others' carets in this source (editing together): a bar in the
 // client's colour (a background class) with its name above, at its
@@ -477,12 +517,16 @@ const remoteCaretTheme = EditorView.baseTheme({
 // for a JSON body template, JSON's colouring with the placeholders marked,
 // in a shorter box (a body is usually a few lines). "lua_mock" is Lua for
 // a mock's response script: the completions and docs of its context.
-function languageExtensions(language, getFieldTree) {
+function languageExtensions(language, getFieldTree, getSchema) {
   // A pipeline as YAML, a Script step's source coloured as Lua, in a box
-  // as tall as the page leaves.
+  // as tall as the page leaves; completion and hover from the schema.
   if (language === "pipeline_yaml") {
     return [
       StreamLanguage.define(pipelineYaml),
+      autocompletion({
+        override: [pipelineCompletionSource(getSchema, completionSource(getFieldTree, "step"))],
+      }),
+      pipelineHoverDocs(getSchema),
       EditorView.theme({
         ".cm-scroller": { minHeight: "24rem", maxHeight: "calc(100dvh - 17rem)" },
       }),
@@ -512,10 +556,11 @@ function languageExtensions(language, getFieldTree) {
 // hears the caret's place while the editor has the focus, and null when it
 // loses it. `language` is "lua" (the default), "lua_mock", "json_template"
 // or "pipeline_yaml".
-function create({ parent, doc, readOnly, fields, isDark, onChange, onCaret, labelledBy, language }) {
+function create({ parent, doc, readOnly, fields, isDark, onChange, onCaret, labelledBy, language, schema }) {
   const readOnlyConf = new Compartment();
   const themeConf = new Compartment();
   let fieldTree = buildFieldTree(fields);
+  let pipelineSchema = schema || {};
 
   const view = new EditorView({
     parent,
@@ -533,7 +578,7 @@ function create({ parent, doc, readOnly, fields, isDark, onChange, onCaret, labe
         closeBrackets(),
         highlightActiveLine(),
         EditorState.tabSize.of(2),
-        ...languageExtensions(language, () => fieldTree),
+        ...languageExtensions(language, () => fieldTree, () => pipelineSchema),
         keymap.of([
           ...closeBracketsKeymap,
           ...defaultKeymap,
@@ -620,6 +665,11 @@ function create({ parent, doc, readOnly, fields, isDark, onChange, onCaret, labe
     },
     setFields(paths) {
       fieldTree = buildFieldTree(paths);
+    },
+    // The Text layout's schema (pipeline_completions.js), for completion
+    // and hover.
+    setSchema(value) {
+      pipelineSchema = value || {};
     },
     // The others' carets: [{client_id, name, color, offset}], replacing
     // the ones drawn.

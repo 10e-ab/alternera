@@ -10,7 +10,9 @@
 //   server → browser: "pipeline_text:diagnostics" {id, diagnostics} marks
 //     the lines the text's errors and warnings are on (the server's answer
 //     to a change), and "pipeline_text:set" {id, text} replaces the text
-//     (another member of the draft changed it). A replacement that arrives
+//     (another member of the draft changed it); "pipeline_text:schema"
+//     {id, schema} brings what completion and hover offer, asked for once
+//     with "pipeline_text_schema" when the editor opens. A replacement that arrives
 //     while a change of ours waits to go out is dropped: ours goes out and
 //     wins, as a change on the cards does.
 // data-read-only on the element (patched: only its children are ignored)
@@ -32,6 +34,12 @@ export default {
     this.handleEvent("pipeline_text:diagnostics", ({ id, diagnostics }) => {
       if (id !== this.el.id || !this.editor) return;
       this.editor.setDiagnosticsList(diagnostics);
+    });
+
+    this.handleEvent("pipeline_text:schema", ({ id, schema }) => {
+      if (id !== this.el.id) return;
+      this.schema = schema;
+      if (this.editor) this.editor.setSchema(schema);
     });
 
     this.handleEvent("pipeline_text:set", ({ id, text }) => {
@@ -60,8 +68,11 @@ export default {
       isDark: isDark(),
       labelledBy: null,
       language: "pipeline_yaml",
+      schema: this.schema,
       onChange: (doc) => this.changed(doc),
     });
+
+    if (!this.schema) this.pushEventTo(this.el, "pipeline_text_schema", {});
 
     this.textarea.hidden = true;
 

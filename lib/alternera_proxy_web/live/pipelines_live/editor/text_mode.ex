@@ -40,6 +40,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.TextMode do
   require Logger
 
   alias AlterneraProxy.Editing.Document
+  alias AlterneraProxy.Pipelines.Catalogue
   alias AlterneraProxy.Pipelines.Pipeline
   alias AlterneraProxy.Pipelines.PipelineText
   alias AlterneraProxy.Pipelines.Validation
@@ -47,7 +48,76 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.TextMode do
   alias AlterneraProxyWeb.PipelinesLive.Editor.PreviewRuntime
   alias AlterneraProxyWeb.PipelinesLive.Editor.SessionBridge
 
-  @events ~w(pipeline_text_change)
+  @events ~w(pipeline_text_change pipeline_text_schema)
+
+  # What completion and hover offer for the keys the pipeline's own
+  # attributes do not describe (`schema/1`); the rest are the attributes'
+  # descriptions (`Pipeline`) and the plugins' settings (`Catalogue`).
+  @own_fields [
+    {"name", "The pipeline's name, unique in the tenant.", nil},
+    {"description", "What the pipeline is for.", nil},
+    {"enabled", "Whether the pipeline matches traffic.", ~w(true false)},
+    {"conditions", "The match conditions, all of which must hold for a request.", nil},
+    {"priority", "Pipelines with a higher priority are tried first.", nil}
+  ]
+  @values %{
+    "over_limit" => ~w(refuse bypass),
+    "failure_log_level" => ~w(off debug info warning error)
+  }
+  @node [
+    {"id", "The step's id, unique in the pipeline; Save gives one to a step without.", nil},
+    {"plugin", "The plugin the step runs.", nil},
+    {"type", "A container instead of a step.", ~w(choice try cache)},
+    {"description", "What the step does, in words.", nil},
+    {"enabled", "A disabled step, or container, is skipped.", ~w(true false)},
+    {"on_error", "What a failure of the step does: fail the pipeline, or continue.",
+     ~w(fail continue)},
+    {"timeout_ms", "How long the step may run, in milliseconds.", nil},
+    {"configuration", "The step's settings, as its plugin takes them.", nil}
+  ]
+  @containers %{
+    "choice" => [
+      {"branches", "The branches, tried in order; the first whose when holds runs.", nil},
+      {"otherwise", "The steps run when no branch holds.", nil}
+    ],
+    "try" => [
+      {"steps", "The steps whose failures the catches handle.", nil},
+      {"catches", "Handlers for the errors of the steps, tried in order.", nil}
+    ],
+    "cache" => [
+      {"steps", "The steps run on a miss; their result is stored and replayed on a hit.", nil},
+      {"key", "The cache key, a template.", nil},
+      {"ttl", "How long an entry lives, in seconds.", nil},
+      {"store", "The store the entries are kept in.", nil},
+      {"skip_lookup_when", "Conditions under which the cache is not read.", nil},
+      {"store_when", "Conditions under which a result is stored.", nil},
+      {"wait_ms", "How long a request waits for another's miss to fill the entry.", nil},
+      {"limits", "The cache's size limits.", nil},
+      {"response", "A response cache's rules.", nil}
+    ]
+  }
+  @branch [
+    {"id", "The branch's id, optional.", nil},
+    {"description", "What the branch is for.", nil},
+    {"when", "The conditions, all of which must hold for the branch to run.", nil},
+    {"steps", "The branch's steps.", nil}
+  ]
+  @catch_keys [
+    {"errors", "The error types the catch handles; none for every type.", nil},
+    {"when", "Conditions the error must also meet.", nil},
+    {"steps", "The steps run on the error.", nil},
+    {"then", "After the steps: continue the pipeline, or propagate the error.",
+     ~w(continue propagate)}
+  ]
+  @parameter [
+    {"name", "The parameter's name: a letter or _ first.", nil},
+    {"description", "What the parameter is.", nil},
+    {"type", "The value's type.", ~w(text number boolean json)},
+    {"kind", "input: passed by a caller; inner: filled by the pipelines inside.",
+     ~w(input inner)},
+    {"required", "Whether a caller must pass it.", ~w(true false)},
+    {"default", "What an omitted optional parameter gets.", nil}
+  ]
 
   # The pipeline fields the hidden form posts, for Save.
   @posted ~w(name description host_pattern priority enabled deadline_ms body_max_bytes
@@ -100,6 +170,15 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.TextMode do
     end
   end
 
+  # What completion and hover offer, asked for once by the hook.
+  def handle("pipeline_text_schema", _params, socket) do
+    {:noreply,
+     push_event(socket, "pipeline_text:schema", %{
+       id: dom_id(socket.assigns),
+       schema: schema(socket.assigns)
+     })}
+  end
+
   def handle(event, params, socket) do
     Logger.warning(
       "PipelinesLive.Editor: text mode event #{event} with #{inspect(params, limit: 5)} ignored"
@@ -107,6 +186,54 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.TextMode do
 
     {:noreply, socket}
   end
+
+  @doc """
+  What the text editor's completion and hover offer
+  (`assets/js/lua_editor/pipeline_completions.js`): each mapping's keys
+  with a description and, for a closed set, its values; the plugins with
+  their settings and sides (`Catalogue.plugins/0`); the condition and
+  error types (`Catalogue.vocabulary/0`); the tenant's pipeline names, for
+  a Call step.
+  """
+  @spec schema(map()) :: map()
+  def schema(assigns) do
+    vocabulary = Catalogue.vocabulary()
+
+    %{
+      fields: Enum.map(@own_fields, &field/1) ++ Enum.map(attribute_fields(), &field/1),
+      node: Enum.map(@node, &field/1),
+      containers: Map.new(@containers, fn {type, keys} -> {type, Enum.map(keys, &field/1)} end),
+      branch: Enum.map(@branch, &field/1),
+      catch: Enum.map(@catch_keys, &field/1),
+      parameter: Enum.map(@parameter, &field/1),
+      plugins:
+        Enum.map(
+          Catalogue.plugins(),
+          &Map.take(&1, [:id, :name, :description, :sides, :settings])
+        ),
+      conditions:
+        (vocabulary.conditions.match ++ vocabulary.conditions.node)
+        |> Enum.uniq_by(& &1.type)
+        |> Enum.map(&Map.take(&1, [:type, :operators, :keys])),
+      error_types: Enum.map(vocabulary.error_types, &Map.take(&1, [:type, :description])),
+      pipelines: assigns.call_targets |> Enum.map(& &1.name) |> Enum.sort()
+    }
+  end
+
+  # The pipeline's fields its attributes describe, and the lists.
+  defp attribute_fields do
+    ~w(host_pattern deadline_ms body_max_bytes over_limit failure_log_level labels parameters
+       context before implementation after on_error)
+    |> Enum.map(fn key ->
+      attribute = Ash.Resource.Info.attribute(Pipeline, String.to_existing_atom(key))
+      {key, attribute.description, Map.get(@values, key)}
+    end)
+  end
+
+  defp field({key, description, nil}), do: %{key: key, description: description}
+
+  defp field({key, description, values}),
+    do: %{key: key, description: description, type: "enum", values: values}
 
   # The fields read back as a document: the linked exchange the text does
   # not show kept, and the editing ids of the session's document carried

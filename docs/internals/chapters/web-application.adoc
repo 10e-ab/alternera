@@ -682,7 +682,15 @@ and its errors, like a parse's, go back as `pipeline_text:diagnostics`,
 each on the line `PipelineText.diagnostics/2` finds (a node's `id`, a
 field's key); they do not stop the change. Another client's operations
 (`{:ops, …}`, `{:resync, …}`) replace the text with
-`pipeline_text:set`. In History a comparison is always text there
+`pipeline_text:set`. Completion and hover read the text's indentation
+for where the cursor is (`assets/js/lua_editor/pipeline_completions.js`,
+so a text YAML cannot read yet still has a place) and offer what
+`TextMode.schema/1` sends once, on the hook's `pipeline_text_schema`:
+each mapping's keys (the pipeline's attribute descriptions, a node's, a
+container's, a branch's, a catch's, a parameter's), the plugins with their
+settings and sides (`Catalogue.plugins/0`), the condition and error types
+(`Catalogue.vocabulary/0`) and the tenant's pipeline names; inside a
+`source: |` block they hand over to the Lua editor's own. In History a comparison is always text there
 (`FlowHistory.as_text/1`, `toggle_text/1` a no-op). Its History mode
 (`PipelinesLive.FlowHistory`, the state's `history`) reads the newest 50
 `Pipeline.Version` rows and draws a picked revision by replacing the

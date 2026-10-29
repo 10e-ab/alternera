@@ -6,10 +6,9 @@
 // the Lua mode until one is indented no deeper than the key.
 import { yaml } from "@codemirror/legacy-modes/mode/yaml";
 import { lua } from "@codemirror/legacy-modes/mode/lua";
-
 // A `source:` key opening a block scalar (`|`, `|-`, `>`, with an
 // optional indentation indicator), alone or as a list item's first key.
-const LUA_KEY = /^\s*(?:-\s+)?source\s*:\s*[|>][-+0-9]*\s*(?:#.*)?$/;
+import { LUA_KEY } from "./pipeline_completions";
 
 export const pipelineYaml = {
   name: "pipeline-yaml",

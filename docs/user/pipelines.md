@@ -5340,7 +5340,15 @@ executions show them on the Call step the same way.
   pipeline, and the flow of an earlier revision, have no Parallel.
 - **Text** (the layout, beside **Parallel**) shows the pipeline as YAML,
   the way an export writes it but without the tests, with
-  the preview beside it. A Script step's source is coloured as Lua. A
+  the preview beside it. A Script step's source is coloured as Lua. As
+  you type a key, the editor offers the keys that fit where you are: the
+  pipeline's fields, a step's, a container's, a branch's or a catch's,
+  and in a step's `configuration` its plugin's settings. After a key it
+  offers the values the field takes (a plugin for `plugin:`, a pipeline
+  for a Call step's `pipeline_name:`, an error type in a catch's
+  `errors`); **Ctrl**+**Space** opens the list anywhere. Point at a key
+  or a plugin to read what it does. Inside a Script step's source you
+  get the Lua editor's own completions and help. A
   change goes into the draft as you type, and the preview runs again,
   as a change on the cards does; the steps you add without an `id` get
   one. Text that cannot be read (broken YAML, a field a pipeline does not

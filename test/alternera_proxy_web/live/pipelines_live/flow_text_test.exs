@@ -159,6 +159,34 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTextTest do
     assert Enum.any?(diagnostics, &match?(%{line: ^line, message: "Step tag: " <> _}, &1))
   end
 
+  test "the editor asks once for what completion and hover offer", %{
+    conn: conn,
+    pipeline: pipeline
+  } do
+    view = text_layout(conn, pipeline)
+
+    view
+    |> element("#pipeline-text")
+    |> render_hook("pipeline_text_schema", %{})
+
+    assert_push_event(view, "pipeline_text:schema", %{id: "pipeline-text", schema: schema})
+
+    # The pipeline's own fields, described by its attributes or here.
+    assert %{key: "over_limit", values: ["refuse", "bypass"], description: over_limit} =
+             Enum.find(schema.fields, &(&1.key == "over_limit"))
+
+    assert over_limit =~ "body"
+    assert Enum.find(schema.fields, &(&1.key == "name")).description =~ "name"
+
+    # A node's keys, a container's, and the plugins with their settings.
+    assert Enum.find(schema.node, &(&1.key == "type")).values == ~w(choice try cache)
+    assert Enum.any?(schema.containers["choice"], &(&1.key == "branches"))
+    script = Enum.find(schema.plugins, &(&1.id == "script"))
+    assert Enum.any?(script.settings, &(&1.key == "source"))
+    assert Enum.any?(schema.error_types, &(&1.type == "timeout"))
+    assert Enum.any?(schema.conditions, &(&1.type == "method"))
+  end
+
   test "History in Text compares as text, with no diagram to switch to", %{
     conn: conn,
     tenant: tenant,
