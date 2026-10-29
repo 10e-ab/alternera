@@ -64,9 +64,6 @@ const FIT_MAX_SCALE = 1.5;
 const FIT_MARGIN = 0.9;
 const STEP = 1.2;
 const DRAG_THRESHOLD = 4;
-// How long a callee takes to fade out when closed (`FlowComponents`'
-// @call_transition_ms), plus a frame.
-const REFIT_AFTER_MS = 170;
 
 function readOrientation() {
   try {
@@ -136,14 +133,8 @@ export default {
       this.selected = null;
       this.markSelected();
     });
-    // The wrappers or a callee were drawn or hidden: the flow changed
-    // size. A closed callee stays in the layout while it fades out
-    // (`FlowComponents`' @call_close), so fit again once it is gone.
-    this.handleEvent("flow-refit", () => {
-      requestAnimationFrame(() => this.fit());
-      clearTimeout(this.refitTimer);
-      this.refitTimer = setTimeout(() => this.fit(), REFIT_AFTER_MS);
-    });
+    // The wrappers were drawn or hidden: the flow changed size.
+    this.handleEvent("flow-refit", () => requestAnimationFrame(() => this.fit()));
 
     this.applyOrientation();
     this.applyResultSize();
@@ -160,7 +151,6 @@ export default {
   },
 
   destroyed() {
-    clearTimeout(this.refitTimer);
     this.endMove(false);
     window.removeEventListener("pointerup", this.onResultResized);
     document.removeEventListener("fullscreenchange", this.onFullscreen);

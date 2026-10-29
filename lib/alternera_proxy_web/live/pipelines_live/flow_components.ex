@@ -984,20 +984,13 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
   attr :inner, :list, required: true
   attr :ctx, :map, required: true
 
-  # A callee opened or closed in its Call step fades and grows in, or out,
-  # in @call_transition_ms; FlowCanvas waits as long before it fits the
-  # flow again after a close (REFIT_AFTER_MS).
-  @call_transition_ms 150
+  # A callee opened in its Call step fades and grows in; closing it is
+  # immediate.
   @call_open JS.transition(
                {"transition duration-150 ease-out motion-reduce:transition-none",
                 "opacity-0 scale-95", "opacity-100 scale-100"},
-               time: @call_transition_ms
+               time: 150
              )
-  @call_close JS.transition(
-                {"transition duration-150 ease-in motion-reduce:transition-none",
-                 "opacity-100 scale-100", "opacity-0 scale-95"},
-                time: @call_transition_ms
-              )
 
   # A Call step with its callee drawn inside it (the Called pipelines
   # switch): the step heads a box holding the called pipeline's flow.
@@ -1007,8 +1000,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
       assign(assigns,
         frame:
           assigns.ctx.calls |> Map.fetch!(path) |> Map.merge(%{class: :call, target?: false}),
-        call_open: @call_open,
-        call_close: @call_close
+        call_open: @call_open
       )
 
     ~H"""
@@ -1034,14 +1026,11 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
           <.outcome_pill outcome={outcome(@node, @ctx)} />
         </button>
       </div>
-      <%!-- Fades in when the callee is opened and out when it is closed
-           (`@call_open`, `@call_close`); the canvas fits again once it is
-           gone (`FlowCanvas`'s `flow-refit`). --%>
+      <%!-- Fades in when the callee is opened (`@call_open`). --%>
       <div
         id={"#{@ctx.id}-call-body-#{@node.path}"}
         class="origin-top-left p-2"
         phx-mounted={@call_open}
-        phx-remove={@call_close}
       >
         <.flow_frame frame={@frame} inner={[]} ctx={@ctx} />
       </div>
