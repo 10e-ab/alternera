@@ -139,6 +139,7 @@ defmodule AlterneraProxy.Pipelines.Pipeline do
         :host_pattern,
         :priority,
         :enabled,
+        :private,
         :conditions,
         :before,
         :implementation,
@@ -277,6 +278,7 @@ defmodule AlterneraProxy.Pipelines.Pipeline do
         :host_pattern,
         :priority,
         :enabled,
+        :private,
         :conditions,
         :before,
         :implementation,
@@ -640,9 +642,6 @@ defmodule AlterneraProxy.Pipelines.Pipeline do
   changes do
     change AlterneraProxy.PaperTrail.ApiKeyMetadata, on: [:create, :update, :destroy]
 
-    # One spelling of a private pipeline's host (`Pipelines.Private`).
-    change AlterneraProxy.Pipelines.Changes.NormalizePrivateHost, on: [:create, :update]
-
     # Snapshot versions dump every attribute of the result: a record read
     # with a narrower select must still come back whole.
     change AlterneraProxy.Pipelines.Changes.SelectVersionedAttributes, on: [:update, :destroy]
@@ -688,7 +687,7 @@ defmodule AlterneraProxy.Pipelines.Pipeline do
       allow_nil? false
       public? true
 
-      description "The host the pipeline matches: an exact host (api.example.com), *.example.com for every host below example.com, or * for any host; no port (use a port condition). [private] matches no request: the pipeline runs only when another pipeline's Call step calls it."
+      description "The host the pipeline matches: an exact host (api.example.com), *.example.com for every host below example.com, or * for any host; no port (use a port condition). A private pipeline keeps its host for grouping and for the site it belongs to, but matches nothing."
     end
 
     attribute :priority, :integer do
@@ -701,6 +700,14 @@ defmodule AlterneraProxy.Pipelines.Pipeline do
       allow_nil? false
       default true
       public? true
+    end
+
+    attribute :private, :boolean do
+      allow_nil? false
+      default false
+      public? true
+
+      description "A private pipeline matches no request, whatever its host and conditions: it runs only when another pipeline's Call step calls it (default false)."
     end
 
     attribute :conditions, {:array, :map} do

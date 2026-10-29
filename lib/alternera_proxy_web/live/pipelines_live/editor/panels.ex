@@ -80,7 +80,6 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Panels do
   alias AlterneraProxy.Pipelines.Declarations
   alias AlterneraProxy.Pipelines.Flow
   alias AlterneraProxy.Pipelines.Nesting
-  alias AlterneraProxy.Pipelines.Private
   alias AlterneraProxyWeb.Components.EnabledSwitch
   alias AlterneraProxyWeb.Components.HostPatternField
   alias AlterneraProxyWeb.Components.PipelineExecutionComponents
@@ -109,6 +108,42 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Panels do
       form={@dom_prefix <> "pipeline-editor-form"}
       read_only={@read_only}
     />
+    """
+  end
+
+  @doc """
+  The pipeline's Private field (`Pipelines.Private`), under the host: a
+  private pipeline keeps its host but matches no request, and runs only
+  when another pipeline's Call step calls it.
+  """
+  attr :form, Phoenix.HTML.Form, required: true
+  attr :dom_prefix, :string, default: "", doc: "put before every DOM id here"
+
+  def pipeline_private_switch(assigns) do
+    # The value is the saved boolean or, after a change, the posted string.
+    assigns = assign(assigns, :checked, assigns.form[:private].value in [true, "true"])
+
+    ~H"""
+    <div id={@dom_prefix <> "pipeline-private-field"} class="mb-4">
+      <EnabledSwitch.enabled_switch
+        id={@dom_prefix <> "pipeline_private"}
+        name="pipeline[private]"
+        checked={@checked}
+      >
+        Private
+      </EnabledSwitch.enabled_switch>
+      <p
+        id={@dom_prefix <> "pipeline-private-note"}
+        class="mt-1 text-xs text-gray-500 dark:text-gray-400"
+      >
+        <%= if @checked do %>
+          Matches no request, whatever its host and conditions: it runs only when another
+          pipeline's Call step calls it. The host still groups it and names its site.
+        <% else %>
+          On: the pipeline matches no request and runs only when another pipeline calls it.
+        <% end %>
+      </p>
+    </div>
     """
   end
 
@@ -797,8 +832,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Panels do
 
   @doc """
   The pipeline's host field (`Components.HostPatternField`): "Any host"
-  is stored as `*`, never shown as one; "Private" as `[private]`
-  (`Pipelines.Private`), a pipeline only other pipelines call.
+  is stored as `*`, never shown as one.
   """
   attr :form, :any, required: true
   attr :myself, :any, required: true
@@ -807,13 +841,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Panels do
 
   def host_pattern_field(assigns) do
     value = assigns.form[:host_pattern].value
-
-    assigns =
-      assign(assigns,
-        value: value,
-        any_host: HostPatternField.any_host_pattern?(value),
-        private: Private.private?(value)
-      )
+    assigns = assign(assigns, value: value, any_host: HostPatternField.any_host_pattern?(value))
 
     ~H"""
     <HostPatternField.field
@@ -823,8 +851,6 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Panels do
       value={@value}
       any_host={@any_host}
       any_value="*"
-      private={@private}
-      private_value={Private.host()}
       target={@myself}
       group_label="Hosts this pipeline matches"
       class={@class}

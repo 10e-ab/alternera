@@ -6,7 +6,7 @@ defmodule AlterneraProxy.Editing.Document do
 
   A document is the pipeline in its stored shape, string keys, the fields
   the `:update` action accepts: `"name"`, `"description"`,
-  `"host_pattern"`, `"priority"`, `"enabled"`, `"deadline_ms"`,
+  `"host_pattern"`, `"priority"`, `"enabled"`, `"private"`, `"deadline_ms"`,
   `"body_max_bytes"`, `"over_limit"`, `"failure_log_level"`, `"conditions"`, `"labels"`,
   `"parameters"` (the declared parameters, call and wrapper ones,
   `Pipelines.Declarations`, set as a whole with `set_parameters`),
@@ -64,7 +64,7 @@ defmodule AlterneraProxy.Editing.Document do
   @type op :: %{String.t() => term()}
   @type reason :: :gone | {:invalid, String.t()}
 
-  @meta_fields ~w(name description host_pattern priority enabled deadline_ms body_max_bytes over_limit failure_log_level)
+  @meta_fields ~w(name description host_pattern priority enabled private deadline_ms body_max_bytes over_limit failure_log_level)
   @node_fields ~w(step_id description enabled on_error timeout_ms)
   @branch_fields ~w(step_id description)
   @catch_fields ~w(errors then)
@@ -144,6 +144,7 @@ defmodule AlterneraProxy.Editing.Document do
           "host_pattern" => nil,
           "priority" => 100,
           "enabled" => true,
+          "private" => false,
           "deadline_ms" => 10_000,
           "body_max_bytes" => nil,
           "over_limit" => "refuse",
@@ -171,6 +172,8 @@ defmodule AlterneraProxy.Editing.Document do
 
     (@meta_fields ++ ~w(labels source_exchange_id))
     |> Map.new(fn field -> {String.to_existing_atom(field), doc[field]} end)
+    # A draft written before the field existed has none: not private.
+    |> Map.update!(:private, &(&1 == true))
     |> Map.put(:conditions, Enum.map(doc["conditions"] || [], &strip/1))
     |> then(fn stored ->
       if Map.has_key?(doc, "parameters"),

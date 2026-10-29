@@ -131,6 +131,9 @@ defmodule AlterneraProxy.ExportImport.Exporter do
       "failure_log_level" => Map.get(rule, :failure_log_level) || "debug",
       "labels" => export_map(rule.labels)
     }
+    # Only a private pipeline says so (`Pipelines.Private`): the export
+    # of any other stays as it was.
+    |> then(&if Map.get(rule, :private) == true, do: Map.put(&1, "private", true), else: &1)
     |> Map.merge(declarations(rule))
     |> with_tests(rule, Keyword.get(opts, :scope, :unmasked))
   end
@@ -422,7 +425,7 @@ defmodule AlterneraProxy.ExportImport.Exporter do
   # between the two lists. What a step's `configuration` and the labels
   # hold is data, written alphabetically throughout.
   @pipeline_key_rank %{
-    head: ~w(format_version resource_type id name description enabled type plugin
+    head: ~w(format_version resource_type id name description enabled private type plugin
              host_pattern conditions errors when
              priority deadline_ms body_max_bytes over_limit failure_log_level
              labels parameters context configuration timeout_ms then

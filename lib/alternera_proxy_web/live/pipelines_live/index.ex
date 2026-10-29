@@ -25,6 +25,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
     :host_pattern,
     :priority,
     :enabled,
+    :private,
     :labels,
     :conditions,
     :before,
@@ -3133,7 +3134,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
           private
         </span>
         <code
-          :if={@item.host_pattern && !Private.private?(@item)}
+          :if={@item.host_pattern}
           class="hidden sm:inline text-xs bg-gray-100 dark:bg-gray-700 px-1.5 py-0.5 rounded truncate"
         >
           {@item.host_pattern}
