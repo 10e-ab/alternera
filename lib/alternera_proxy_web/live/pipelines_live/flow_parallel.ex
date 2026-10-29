@@ -243,8 +243,14 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowParallel do
   defp effect(state, {:version_restored, false}),
     do: {state, [{:notify, :error, "Failed to restore version"}]}
 
+  # Anything else `PipelineEditorHost` answers (a new pipeline's
+  # `created_open`, which Parallel never draws, or one added since) is
+  # not handled here: a warning, so a new one is noticed.
   defp effect(state, other) do
-    Logger.info("Pipeline flow: the Parallel editor's #{inspect(other, limit: 10)} needs nothing")
+    Logger.warning(
+      "Pipeline flow: the Parallel editor's #{inspect(other, limit: 10)} is not handled"
+    )
+
     {state, []}
   end
 end
