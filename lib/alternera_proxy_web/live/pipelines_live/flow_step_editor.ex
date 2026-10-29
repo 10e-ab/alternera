@@ -13,8 +13,14 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowStepEditor do
 
   While it is unlocked the step editor is not drawn again from the draft
   on its own changes, only when another step is picked or edit mode ends.
-  A Script editor's "Generate from step input" needs a preview exchange
-  the flow has none of; it is told so (`generate_note`).
+
+  A Script editor's "Generate from step input" builds its starter
+  (`Plugins.Script.Starter`) from the body the step gets in the flow's dry
+  run (`FlowState.step_input/2`), saves it as any change, and hands the
+  Script editor the new settings; without one it says why
+  (`generate_note`). A Script step just added (`FlowState`'s
+  `starter_due`) gets the same, once, when the dry run first reaches it
+  and its source is still the default one.
   """
 
   use AlterneraProxyWeb, :live_component
@@ -26,6 +32,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowStepEditor do
   alias AlterneraProxy.Pipelines.Flow
   alias AlterneraProxy.Pipelines.Pipeline
   alias AlterneraProxy.Plugins
+  alias AlterneraProxy.Plugins.Script.Starter
   alias AlterneraProxyWeb.PipelinesLive.Editor
   alias AlterneraProxyWeb.PipelinesLive.Editor.Draft
   alias AlterneraProxyWeb.PipelinesLive.Editor.StepBodies
@@ -43,7 +50,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowStepEditor do
        step: nil,
        drawn: nil,
        call_targets: nil,
-       proxy_users: nil
+       proxy_users: nil,
+       latest: nil,
+       auto_generated: nil
      )}
   end
 
@@ -54,7 +63,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowStepEditor do
 
     case FlowState.save_step(flow, node, settings, user) do
       {:ok, _how} ->
-        {:ok, assign(socket, :message, nil)}
+        {:ok, assign(socket, message: nil, latest: settings)}
 
       {:error, :changed} ->
         {:ok,
@@ -77,11 +86,23 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowStepEditor do
     {:ok, socket}
   end
 
-  def update(%{step_input_requested: {_key, step_editor, _mode}}, socket) do
-    send_update(step_editor, %{
-      generate_note: "The flow has no exchange to build from. Use Edit in the pipeline editor."
-    })
+  def update(
+        %{step_input_requested: {_key, step_editor, mode, source}},
+        %{assigns: %{editing?: true}} = socket
+      ) do
+    case generate(socket, mode, source) do
+      {:ok, socket, settings} ->
+        send_update(step_editor, %{settings: settings, generate_note: nil})
+        {:ok, socket}
 
+      {:error, socket, why} ->
+        send_update(step_editor, %{generate_note: "No body before this step: #{why}."})
+        {:ok, socket}
+    end
+  end
+
+  def update(%{step_input_requested: {_key, step_editor, _mode, _source}}, socket) do
+    send_update(step_editor, %{generate_note: "Edit, at the bottom, to change the script."})
     {:ok, socket}
   end
 
@@ -118,11 +139,99 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowStepEditor do
 
     socket = assign(socket, :drawn, assigns.node.settings)
 
-    {:ok, load_editor_context(socket)}
+    {:ok, socket |> load_editor_context() |> generate_due()}
   end
 
+  # The Script starter of `source` (the step's input in the dry run, or
+  # the exchange's request or response body as recorded) in its settings,
+  # saved into the draft: `{:ok, socket, settings}` (the editor form), or
+  # `{:error, socket, why}`.
+  defp generate(socket, mode, source \\ :step_input) do
+    %{flow: flow, node: node, current_user: user} = socket.assigns
+
+    with {:ok, body, side} <- source_body(flow, node, source),
+         {:ok, starter} <- starter(body, side, mode) do
+      settings = Editor.with_starter_settings(current_settings(socket), starter)
+
+      case FlowState.save_step(flow, node, settings, user) do
+        {:ok, _how} ->
+          {:ok, assign(socket, message: nil, latest: settings), settings}
+
+        {:error, why} ->
+          Logger.warning(
+            "PipelinesLive.FlowStepEditor: the starter of #{node.path} not saved: #{inspect(why)}"
+          )
+
+          {:error, socket, "it could not be saved"}
+      end
+    else
+      {:error, why} ->
+        Logger.info("PipelinesLive.FlowStepEditor: no Script starter for #{node.path}: #{why}")
+        {:error, socket, why}
+    end
+  end
+
+  defp source_body(flow, node, :step_input), do: FlowState.step_input(flow, node)
+
+  # The script reads its own side whatever body it is built from.
+  defp source_body(flow, node, source) when source in [:request, :response] do
+    side = Draft.side_atom(node.side)
+
+    case FlowState.recorded_body(flow, source) do
+      {:ok, body} -> {:ok, body, side}
+      {:error, why} -> {:error, why}
+    end
+  end
+
+  defp starter(body, side, mode) do
+    case Starter.starter(body, side, mode) do
+      {:ok, starter} -> {:ok, starter}
+      :error -> {:error, "the #{side} body is empty"}
+    end
+  end
+
+  # A Script step just added: its starter, once, as soon as the dry run
+  # reaches it, while its source is still the one it was added with.
+  defp generate_due(
+         %{assigns: %{editing?: true, node: %{plugin: "script"} = node, flow: flow}} = socket
+       ) do
+    settings = current_settings(socket)
+
+    if flow.starter_due == node.path and socket.assigns.auto_generated != node.step_id and
+         settings["source"] == Starter.default_source(Draft.side_atom(node.side)) do
+      case generate(socket, :full_body) do
+        {:ok, socket, settings} ->
+          send_update(editor(node), %{
+            id: "#{socket.assigns.id}-plugin-#{socket.assigns.generation}",
+            settings: settings
+          })
+
+          assign(socket, :auto_generated, node.step_id)
+
+        # Not reached yet: the next dry run tries again.
+        {:error, socket, _why} ->
+          socket
+      end
+    else
+      socket
+    end
+  end
+
+  defp generate_due(socket), do: socket
+
+  # The step's settings as the editor last reported them, else as drawn.
+  defp current_settings(%{assigns: %{latest: %{} = latest}}), do: latest
+
+  defp current_settings(%{assigns: %{node: node}}),
+    do: Draft.editor_settings(node.plugin, node.settings, node.side)
+
   defp reset(socket, step, message) do
-    assign(socket, step: step, message: message, generation: socket.assigns.generation + 1)
+    assign(socket,
+      step: step,
+      message: message,
+      latest: nil,
+      generation: socket.assigns.generation + 1
+    )
   end
 
   # Unlocked: the flow in edit mode, on a step of its own pipeline.
@@ -179,10 +288,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowStepEditor do
                 errors={[]}
                 tenant_id={@flow.tenant_id}
                 read_only={not @editing?}
-                json_paths={%{request: [], response: []}}
+                json_paths={FlowState.json_paths(@flow)}
                 name_hints={NameHints.none()}
                 played_header_names={[]}
-                step_input?={false}
+                step_input?={@editing? and @node.plugin == "script"}
                 input_as_recorded?={false}
                 starter={nil}
                 pipelines={@call_targets || []}
@@ -206,7 +315,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowStepEditor do
   defp lock_text(false, %{editing?: true}, _node), do: "Changed in its own pipeline's flow"
 
   defp lock_text(false, flow, _node) do
-    if FlowEditing.can_edit?(flow), do: "Edit, in the toolbar, to change it", else: nil
+    if FlowEditing.can_edit?(flow), do: "Edit, at the bottom, to change it", else: nil
   end
 
   # The step editor of a plugin step whose plugin is installed and

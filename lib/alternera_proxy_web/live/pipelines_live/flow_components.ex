@@ -23,22 +23,25 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
   import AlterneraProxyWeb.Components.EnabledSwitch, only: [switch_button: 1]
   import AlterneraProxyWeb.Components.HelpLink, only: [help_link: 1]
 
-  alias AlterneraProxy.MaskingAccess
   alias AlterneraProxy.Pipelines.PreviewInputs
-  alias AlterneraProxy.Pipelines.StepVars
+  alias AlterneraProxyWeb.Components.HttpExchangeComponents
   alias AlterneraProxyWeb.Components.PipelineExecutionComponents
   alias AlterneraProxyWeb.PipelinesLive.FlowAddPanel
+  alias AlterneraProxyWeb.PipelinesLive.FlowContainerPanel
   alias AlterneraProxyWeb.PipelinesLive.FlowEditing
   alias AlterneraProxyWeb.PipelinesLive.FlowGraph
+  alias AlterneraProxyWeb.PipelinesLive.FlowHistoryPanel
+  alias AlterneraProxyWeb.PipelinesLive.FlowInputs
   alias AlterneraProxyWeb.PipelinesLive.FlowMatchPanel
   alias AlterneraProxyWeb.PipelinesLive.FlowPipelinePanel
+  alias AlterneraProxyWeb.PipelinesLive.FlowRuns
   alias AlterneraProxyWeb.PipelinesLive.FlowState
   alias AlterneraProxyWeb.PipelinesLive.FlowStepChanges
   alias AlterneraProxyWeb.PipelinesLive.FlowTests
   alias AlterneraProxyWeb.PipelinesLive.FlowTestsPanel
+  alias AlterneraProxyWeb.PipelinesLive.FlowTimings
   alias AlterneraProxyWeb.PipelinesLive.LastMatch
   alias AlterneraProxyWeb.PipelinesLive.PreviewPanel
-  alias AlterneraProxyWeb.PipelinesLive.PreviewSetup
   alias AlterneraProxyWeb.PipelinesLive.TestsPanel
   alias AlterneraProxyWeb.Workbench.PipelineEditorItem
 
@@ -72,9 +75,11 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
   def flow_path(pipeline_id, exchange_id \\ nil, opts \\ []),
     do: "/pipelines/#{pipeline_id}/flow" <> flow_query(exchange_id, flow_options(opts))
 
-  # Tests is this flow's own mode: a link from it opens the other's
-  # Configuration.
-  defp flow_options(view) when view in [:configuration, :preview, :tests], do: [view: view]
+  # Tests and History are this flow's own modes: a link from them opens
+  # the other's Configuration.
+  defp flow_options(view) when view in [:configuration, :preview, :tests, :history],
+    do: [view: view]
+
   defp flow_options(opts) when is_list(opts), do: opts
 
   defp flow_query(exchange_id, opts) do
@@ -122,16 +127,22 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
     assigns =
       assign(assigns,
         frames: frames,
+        tabbed?: history_tabs?(assigns.state),
+        selection?: selection_shown?(assigns.state),
+        revision_panel?: revision_panel?(assigns.state),
         ctx: %{
           id: assigns.id,
           called: assigns.state.called,
           outcomes: FlowState.outcomes(assigns.state),
+          timings: FlowTimings.build(assigns.state),
+          current_user: assigns.current_user,
+          diff: history_diff(assigns.state),
           match: FlowState.dry_match(assigns.state),
           link_exchange: FlowState.link_exchange(assigns.state),
           view: assigns.state.details_tab,
           calls: if(assigns.state.show_calls?, do: assigns.state.calls, else: %{}),
           edit?: assigns.state.editing?,
-          canvas: editing_result(assigns.state),
+          canvas: selected_result(assigns.state),
           target: assigns.target,
           test_result:
             case FlowTests.picked(assigns.state) do
@@ -212,56 +223,27 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
               {failing} failing
             </span>
           </button>
-        </div>
-        <%!-- Edit, and in its place while editing the draft's Save,
-             Discard and Done (`FlowEditing`); the row under the toolbar
-             says what the draft holds. --%>
-        <button
-          :if={FlowEditing.can_edit?(@state) and not @state.editing?}
-          type="button"
-          id={"#{@id}-edit"}
-          phx-click="flow_edit"
-          phx-target={@target}
-          class="ap-btn ap-btn-primary ap-btn-xs"
-          title="Change the pipeline here: the changes go into its draft"
-        >
-          <.icon name="hero-pencil" class="w-4 h-4 mr-1" /> Edit
-        </button>
-        <div :if={@state.editing?} id={"#{@id}-edit-actions"} class="flex items-center gap-1.5">
+          <%!-- The pipeline's versions (`FlowHistory`); not for a new
+               pipeline. History draws earlier revisions itself, and stays
+               on while it does. --%>
           <button
+            :if={FlowState.history?()}
             type="button"
-            id={"#{@id}-edit-save"}
-            phx-click="flow_save"
+            role="radio"
+            id={"#{@id}-mode-history"}
+            aria-checked={to_string(@state.details_tab == :history)}
+            phx-click="details_tab"
+            phx-value-tab="history"
             phx-target={@target}
-            disabled={not (@state.draft != nil and @state.draft.dirty?)}
-            class="ap-btn ap-btn-primary ap-btn-xs"
+            disabled={FlowState.new?(@state)}
+            title={
+              if FlowState.new?(@state),
+                do: "A new pipeline has no history until it is created",
+                else: "Every save of the pipeline, to compare, restore or open as it was"
+            }
+            class="ap-segment px-3"
           >
-            {if FlowState.new?(@state), do: "Create", else: "Save"}
-          </button>
-          <%!-- A new pipeline is only its draft: nothing to discard back
-               to, no saved flow to go back to. --%>
-          <button
-            :if={not FlowState.new?(@state)}
-            type="button"
-            id={"#{@id}-edit-discard"}
-            phx-click="flow_discard"
-            phx-target={@target}
-            disabled={not (@state.draft != nil and @state.draft.dirty?)}
-            data-confirm="Discard the draft's unsaved changes? Everyone editing this pipeline loses them."
-            class="ap-btn ap-btn-danger-outline ap-btn-xs"
-          >
-            Discard
-          </button>
-          <button
-            :if={not FlowState.new?(@state)}
-            type="button"
-            id={"#{@id}-edit-done"}
-            phx-click="flow_edit_done"
-            phx-target={@target}
-            class="ap-btn ap-btn-secondary ap-btn-xs"
-            title="Stop editing here; the draft and its changes stay"
-          >
-            Done
+            History
           </button>
         </div>
         <%= if @state.wrappers == [] do %>
@@ -290,6 +272,21 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
             phx-target={@target}
             aria-label="Show the called pipelines inside their Call steps"
           /> Called pipelines ({map_size(@state.calls)})
+        </label>
+        <%!-- The selected step's result on the preview's exchange, as a
+             card under its box, beside it when vertical
+             (`selected_result/1`). --%>
+        <label
+          :if={@state.details_tab in [:configuration, :preview] and is_map(@state.preview)}
+          class="inline-flex items-center gap-2 text-sm text-gray-700 dark:text-gray-200"
+        >
+          <.switch_button
+            id={"#{@id}-results"}
+            checked={@state.show_result?}
+            phx-click="flow_toggle_result"
+            phx-target={@target}
+            aria-label="Show the selected step's result on the exchange under it"
+          /> Inline diff
         </label>
         <span class="flex-1"></span>
         <%!-- The browser's alone (`FlowCanvas`): orientation, zoom, fit,
@@ -366,7 +363,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
            (`PreviewPanel.selector/1`). What the pipeline links and its
            last match are the Pipeline card's and its settings'. --%>
       <div
-        :if={@state.details_tab != :tests and @state.preview not in [nil, :none]}
+        :if={@state.details_tab not in [:tests, :history] and @state.preview not in [nil, :none]}
         id={"#{@id}-preview-bar"}
         class="flex flex-wrap items-center gap-x-4 gap-y-2 border-b border-gray-200 px-3 py-2 dark:border-gray-700"
       >
@@ -392,7 +389,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
           tests show the saved pipeline.
         </span>
         <button
-          :if={FlowEditing.can_edit?(@state)}
+          :if={FlowEditing.can_edit?(@state) and @state.details_tab != :history}
           type="button"
           id={"#{@id}-unseen-draft-edit"}
           phx-click="flow_edit"
@@ -410,9 +407,20 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
         <.icon name="hero-pencil-square" class="w-3.5 h-3.5 mr-1 text-amber-600 dark:text-amber-400" />
         Showing your open draft, with its unsaved changes. A step's changes go into it; save the pipeline in the editor.
       </div>
+      <FlowHistoryPanel.removed_bar :if={@state.details_tab == :history} id={@id} flow={@state} />
       <div class="ap-flow-body">
+        <%!-- History (`FlowHistory`): the versions left of the diagram,
+             and the comparison as text in its place (the canvas stays,
+             hidden, for its hook). --%>
+        <FlowHistoryPanel.sidebar
+          :if={@state.details_tab == :history and @state.history}
+          id={@id}
+          flow={@state}
+          target={@target}
+        />
+        <FlowHistoryPanel.text_diff :if={history_text?(@state)} id={@id} flow={@state} />
         <div
-          class="ap-flow-viewport"
+          class={["ap-flow-viewport", history_text?(@state) && "hidden"]}
           data-flow-viewport
           tabindex="0"
           aria-label="Pipeline flow. Drag to pan, Ctrl or Cmd and the wheel to zoom."
@@ -447,51 +455,75 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
             <% end %>
           </div>
         </div>
-        <.terminal_details
-          :if={@state.selected && @state.selected.kind == :terminal}
-          id={@id}
-          flow={@state}
-          target={@target}
-          current_user={@current_user}
-        />
-        <FlowMatchPanel.panel
-          :if={@state.selected && @state.selected.kind == :match}
-          id={@id}
-          flow={@state}
-          target={@target}
-          current_user={@current_user}
-        />
-        <FlowPipelinePanel.panel
-          :if={@state.selected && @state.selected.kind == :pipeline}
-          id={@id}
-          flow={@state}
-          target={@target}
-          current_user={@current_user}
-          editor_href={editor_path(@state.pipeline.id, FlowState.link_exchange(@state), nil)}
-          editor_key={editor_key(@state.pipeline.id, FlowState.link_exchange(@state), nil)}
-        />
-        <FlowAddPanel.panel
-          :if={@state.selected && @state.selected.kind == :add}
-          id={@id}
-          flow={@state}
-          target={@target}
-        />
-        <FlowTestsPanel.panel
-          :if={@state.details_tab == :tests and is_nil(@state.selected)}
-          id={@id}
-          flow={@state}
-          target={@target}
-        />
-        <.node_details
-          :if={@state.selected && @state.selected.kind not in [:terminal, :pipeline, :add, :match]}
-          id={@id}
-          node={@state.selected}
-          called={@state.called}
-          target={@target}
-          pipeline_id={to_string(@state.pipeline.id)}
-          flow={@state}
-          current_user={@current_user}
-        />
+        <%!-- History with something picked: the revision's panel and the
+             pick's details share the column, one tab each
+             (`FlowHistory.show_panel/2`). Without tabs the wrapper is
+             `display: contents`, out of the layout. --%>
+        <div class={if(@tabbed?, do: "ap-flow-details-tabbed", else: "contents")}>
+          <.alternera_tabs
+            :if={@tabbed?}
+            id={"#{@id}-history-tabs"}
+            active={to_string(@state.history.panel)}
+            on_change="flow_history_panel"
+            target={@target}
+            size="sm"
+            nav_label="Revision or selection"
+            class="px-3"
+          >
+            <:tab id="revision" label={FlowHistoryPanel.revision_label(@state)} />
+            <:tab id="selection" label={selection_label(@state.selected)} />
+          </.alternera_tabs>
+          <.terminal_details
+            :if={@selection? && @state.selected.kind == :terminal}
+            id={@id}
+            flow={@state}
+            target={@target}
+            current_user={@current_user}
+          />
+          <FlowMatchPanel.panel
+            :if={@selection? && @state.selected.kind == :match}
+            id={@id}
+            flow={@state}
+            target={@target}
+            current_user={@current_user}
+          />
+          <FlowPipelinePanel.panel
+            :if={@selection? && @state.selected.kind == :pipeline}
+            id={@id}
+            flow={@state}
+            target={@target}
+            current_user={@current_user}
+          />
+          <FlowAddPanel.panel
+            :if={@selection? && @state.selected.kind == :add}
+            id={@id}
+            flow={@state}
+            target={@target}
+          />
+          <FlowTestsPanel.panel
+            :if={@state.details_tab == :tests and is_nil(@state.selected)}
+            id={@id}
+            flow={@state}
+            target={@target}
+            current_user={@current_user}
+          />
+          <FlowHistoryPanel.panel
+            :if={@revision_panel?}
+            id={@id}
+            flow={@state}
+            target={@target}
+          />
+          <.node_details
+            :if={@selection? && @state.selected.kind not in [:terminal, :pipeline, :add, :match]}
+            id={@id}
+            node={@state.selected}
+            called={@state.called}
+            target={@target}
+            pipeline_id={to_string(@state.pipeline.id)}
+            flow={@state}
+            current_user={@current_user}
+          />
+        </div>
       </div>
     </div>
     """
@@ -539,6 +571,12 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
           <.icon name="hero-cog-6-tooth" class="h-3 w-3" /> Pipeline
         </span>
         <span class="ap-flow-sheet-name">{@name}</span>
+        <FlowHistoryPanel.diff_badge
+          :if={@ctx.diff && @ctx.diff.meta != []}
+          mark={:changed}
+          id={"#{@ctx.id}-node-pipeline-diff"}
+          title={"Changed: " <> Enum.map_join(@ctx.diff.meta, ", ", &to_string/1)}
+        />
       </span>
       <span class="ap-flow-sheet-body">
         <span class="flex flex-wrap items-center gap-x-3 gap-y-1">
@@ -598,6 +636,12 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
         <.match_pill matched?={@ctx.match.matched?} />
         <.node_time us={@ctx.match.us} />
       </span>
+      <FlowHistoryPanel.diff_badge
+        :if={@ctx.diff && @ctx.diff.match?}
+        mark={:changed}
+        id={"#{@ctx.id}-node-match-diff"}
+        class="self-start"
+      />
       <span class="flex items-center gap-1.5">
         <.icon name="hero-funnel" class="h-3.5 w-3.5 flex-none text-gray-500 dark:text-gray-400" />
         <span class="ap-flow-node-name">Match</span>
@@ -620,20 +664,93 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
 
   def match_pill(assigns) do
     ~H"""
-    <span class={[
-      "ap-pill self-start whitespace-nowrap",
-      if(@matched?, do: "ap-pill-green", else: "ap-pill-gray")
-    ]}>
+    <.alternera_badge
+      color={if(@matched?, do: "green", else: "gray")}
+      class="self-start whitespace-nowrap"
+    >
       {if @matched?, do: "matched", else: "not matched"}
-    </span>
+    </.alternera_badge>
     """
   end
 
   # The draft's stored form has atom keys; so has the saved pipeline.
   defp field(map, key) when is_map(map), do: Map.get(map, key, Map.get(map, Atom.to_string(key)))
 
+  @doc """
+  The flow's Edit, and in its place while editing the draft's Save (Create
+  for a new pipeline), Discard and Done (`FlowEditing`), for a bottom bar
+  that is `flex-row-reverse`, as the Workbench footer and the page's are:
+  the first is drawn rightmost. Nothing for a flow that cannot be edited.
+  """
+  attr :id, :string, required: true, doc: "the flow's DOM id"
+  attr :state, :map, required: true
+  attr :target, :any, default: nil
+
+  def edit_actions(%{state: %{details_tab: :history}} = assigns), do: ~H""
+
+  def edit_actions(assigns) do
+    assigns = assign(assigns, :dirty?, assigns.state.draft != nil and assigns.state.draft.dirty?)
+
+    ~H"""
+    <button
+      :if={FlowEditing.can_edit?(@state) and not @state.editing?}
+      type="button"
+      id={"#{@id}-edit"}
+      phx-click="flow_edit"
+      phx-target={@target}
+      class="ap-btn ap-btn-primary w-full sm:w-auto"
+      title="Change the pipeline here: the changes go into its draft"
+    >
+      <.icon name="hero-pencil" class="w-4 h-4 mr-1" /> Edit
+    </button>
+    <%= if @state.editing? do %>
+      <button
+        type="button"
+        id={"#{@id}-edit-save"}
+        phx-click="flow_save"
+        phx-target={@target}
+        disabled={not @dirty?}
+        class="ap-btn ap-btn-primary w-full sm:w-auto"
+      >
+        {if FlowState.new?(@state), do: "Create", else: "Save"}
+      </button>
+      <%!-- A new pipeline is only its draft: nothing to discard back to,
+           no saved flow to go back to. --%>
+      <button
+        :if={not FlowState.new?(@state)}
+        type="button"
+        id={"#{@id}-edit-done"}
+        phx-click="flow_edit_done"
+        phx-target={@target}
+        class="ap-btn ap-btn-secondary w-full sm:w-auto"
+        title="Stop editing here; the draft and its changes stay"
+      >
+        Done
+      </button>
+      <button
+        :if={not FlowState.new?(@state)}
+        type="button"
+        id={"#{@id}-edit-discard"}
+        phx-click="flow_discard"
+        phx-target={@target}
+        disabled={not @dirty?}
+        data-confirm="Discard the draft's unsaved changes? Everyone editing this pipeline loses them."
+        class="ap-btn ap-btn-danger-outline w-full sm:w-auto"
+      >
+        Discard
+      </button>
+    <% end %>
+    """
+  end
+
+  @doc "Whether `edit_actions/1` draws anything: nothing in History, which edits nothing."
+  @spec edit_actions?(map()) :: boolean()
+  def edit_actions?(%{details_tab: :history}), do: false
+  def edit_actions?(state), do: state.editing? or FlowEditing.can_edit?(state)
+
   # Edit mode's row under the toolbar (`FlowEditing`): what the draft
-  # holds, its save check, Save, Discard and Done; and the last notice.
+  # holds and its save check (the buttons are `edit_actions/1`, in the
+  # bottom bar); and the last notice.
   attr :id, :string, required: true
   attr :state, :map, required: true
   attr :target, :any, required: true
@@ -912,9 +1029,15 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
         @node.note && "ap-flow-node-inactive",
         idle?(@node, @ctx) && "ap-flow-node-idle"
       ]}
+      data-diff={diff_mark(@node, @ctx)}
       title={@node.description || "Calls " <> @callee}
     >
-      <.outcome_pill outcome={outcome(@node, @ctx)} />
+      <FlowHistoryPanel.diff_badge
+        :if={diff_mark(@node, @ctx)}
+        mark={diff_mark(@node, @ctx)}
+        class="self-start"
+      />
+      <.outcome_pill outcome={outcome(@node, @ctx)} call_us={call_us(@node, @ctx)} />
       <span class="ap-flow-node-name">{@node.name}</span>
       <span class="ap-flow-node-id">{@node.id}</span>
       <span class="ap-flow-node-summary">
@@ -947,9 +1070,15 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
         @node.note && "ap-flow-node-inactive",
         idle?(@node, @ctx) && "ap-flow-node-idle"
       ]}
+      data-diff={diff_mark(@node, @ctx)}
       title={@node.description || @node.summary}
     >
-      <.outcome_pill outcome={outcome(@node, @ctx)} />
+      <FlowHistoryPanel.diff_badge
+        :if={diff_mark(@node, @ctx)}
+        mark={diff_mark(@node, @ctx)}
+        class="self-start"
+      />
+      <.outcome_pill outcome={outcome(@node, @ctx)} call_us={call_us(@node, @ctx)} />
       <span class="ap-flow-node-name">{@node.name}</span>
       <span class="ap-flow-node-id">{@node.id}</span>
       <span :if={@node.summary} class="ap-flow-node-summary">{summary(@node, @ctx.called)}</span>
@@ -980,6 +1109,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
         @node.disabled? && "ap-flow-node-inactive",
         idle?(@node, @ctx) && "ap-flow-node-idle"
       ]}
+      data-diff={diff_mark(@node, @ctx)}
     >
       <button
         type="button"
@@ -991,6 +1121,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
         <span class="ap-flow-node-name">{@node.name}</span>
         <span class="ap-flow-node-id">{@node.id}</span>
         <span :if={@node.summary} class="ap-flow-node-summary">· {@node.summary}</span>
+        <FlowHistoryPanel.diff_badge :if={diff_mark(@node, @ctx)} mark={diff_mark(@node, @ctx)} />
         <.outcome_pill outcome={outcome(@node, @ctx)} />
         <span :if={@node.note} class="ap-pill ap-pill-gray">{@node.note}</span>
       </button>
@@ -1080,14 +1211,76 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
           else: "What went back to the client, on the preview exchange"
       }
     >
+      <%!-- The end's name, with the method the client sent, or the status
+           it gets and a test's
+           outcome; over the pill, as a caption, who made the request
+           and when, or the exchange's response time and the dry run's
+           pipeline time (`FlowTimings`). --%>
       {if @side == "request", do: "Request", else: "Response"}
+      <HttpExchangeComponents.method_badge
+        :if={(@side == "request" and @ctx.timings) && @ctx.timings.method}
+        method={@ctx.timings.method}
+      />
+      <HttpExchangeComponents.status_badge
+        :if={(@side == "response" and @ctx.timings) && @ctx.timings.status}
+        id={"#{@ctx.id}-response-status"}
+        status_code={@ctx.timings.status}
+      />
       <%!-- Tests: how the picked test's run ended. --%>
       <span
         :if={@side == "response" and @ctx.test_result}
         id={"#{@ctx.id}-test-outcome"}
-        class={["ap-pill ml-1", TestsPanel.outcome_pill(@ctx.test_result.outcome)]}
+        class={["ap-pill", TestsPanel.outcome_pill(@ctx.test_result.outcome)]}
       >
         {TestsPanel.outcome_label(@ctx.test_result.outcome)}
+      </span>
+      <span
+        :if={
+          (@side == "request" and @ctx.timings) &&
+            (@ctx.timings.user || @ctx.timings.client_ip || @ctx.timings.requested_at)
+        }
+        id={"#{@ctx.id}-request-facts"}
+        class="ap-flow-terminal-caption"
+      >
+        <span
+          :if={@ctx.timings.user || @ctx.timings.client_ip}
+          title={
+            if(@ctx.timings.user,
+              do: "The proxy user who made it",
+              else: "The client's address: no proxy user"
+            )
+          }
+        >
+          {@ctx.timings.user || @ctx.timings.client_ip}
+        </span>
+        <span :if={(@ctx.timings.user || @ctx.timings.client_ip) && @ctx.timings.requested_at}>·</span>
+        <span
+          :if={@ctx.timings.requested_at}
+          class="tabular-nums"
+          title={LastMatch.absolute_time(@ctx.timings.requested_at, @ctx.current_user)}
+        >
+          {LastMatch.relative_time(@ctx.timings.requested_at)}
+        </span>
+      </span>
+      <span
+        :if={(@side == "response" and @ctx.timings) && @ctx.timings.response_us}
+        id={"#{@ctx.id}-response-times"}
+        class="ap-flow-terminal-caption"
+      >
+        <span
+          class="tabular-nums text-purple-700 dark:text-purple-400"
+          title="Response time, as the exchange recorded it"
+        >
+          {FlowTimings.format(@ctx.timings.response_us)}
+        </span>
+        <span :if={@ctx.timings.pipeline_us}>·</span>
+        <span
+          :if={@ctx.timings.pipeline_us}
+          class="tabular-nums"
+          title="This pipeline's time on the exchange: matching and every step"
+        >
+          {FlowTimings.format(@ctx.timings.pipeline_us)}
+        </span>
       </span>
     </button>
     """
@@ -1129,13 +1322,14 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
           <% %{} = preview -> %>
             <.preview_exchange_line id={@id} preview={preview} />
             <.flow_inputs
-              :if={@flow.selected.side == :request}
+              :if={@flow.selected.side == :request and Map.has_key?(preview, :setup)}
               id={@id}
               flow={@flow}
-              preview={preview}
               current_user={@current_user}
+              target={@target || "##{@id}"}
             />
             <.flow_outputs :if={@flow.selected.side == :response} id={@id} preview={preview} />
+            <.timing_section :if={@flow.selected.side == :response} id={@id} flow={@flow} />
             <%!-- Preview's Response: the editor's preview of the whole
                  pipeline on the exchange, its full change list
                  (`PreviewPanel.panel/1`); Refresh runs it again. --%>
@@ -1150,6 +1344,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
                       current_user={@current_user}
                       target={@target || "##{@id}"}
                       dom_prefix={"#{@id}-pipeline-changes-"}
+                      sampling={preview.edit.sampling}
+                      full_body={preview.full_ran?}
                     />
                   </section>
                 <% _none -> %>
@@ -1177,123 +1373,44 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
     """
   end
 
-  # The parameters a call passes, each with the text a viewer is shown of
-  # it (`shown`), masked as the variables beside them are
-  # (`StepVars.shown/4`, with the exchange's header marks).
-  defp shown_parameters(nil, _user, _tenant_id), do: []
-
-  defp shown_parameters(setup, user, tenant_id) do
-    values =
-      for field <- setup.parameters,
-          not is_nil(field.value),
-          into: %{},
-          do: {field.name, field.value}
-
-    shown =
-      StepVars.shown(
-        values,
-        tenant_id,
-        MaskingAccess.scope(user, tenant_id),
-        Map.get(setup.inputs, :marks, %{})
-      )
-
-    Enum.map(setup.parameters, &Map.put(&1, :shown, Map.get(shown, &1.name, "—")))
-  end
-
   # The Request end: what goes into the pipeline on the preview exchange
-  # besides the request, as the dry run takes it (`PreviewSetup`): the
-  # parameters a call passes (run as a call), the context the wrappers
-  # wrote, and the variables it begins with. Read-only and masked as the
-  # editor's Inputs block.
+  # besides the request, as the dry run takes it: the editor's Inputs
+  # block (`PreviewPanel.inputs/1`), masked for the viewer, whose values,
+  # parameters and context can be changed for the preview (`FlowInputs`).
   attr :id, :string, required: true
   attr :flow, :map, required: true
-  attr :preview, :map, required: true
   attr :current_user, :any, required: true
+  attr :target, :any, required: true
 
   defp flow_inputs(assigns) do
-    setup = Map.get(assigns.preview, :setup)
-    tenant_id = assigns.flow.tenant_id
-    pipeline = PreviewSetup.pipeline(assigns.flow.drawn_from, assigns.flow.pipeline)
-
-    assigns =
-      assign(assigns,
-        parameters: shown_parameters(setup, assigns.current_user, tenant_id),
-        as_call?: setup && PreviewSetup.call_values(setup.parameters, pipeline) != nil,
-        context:
-          if(setup,
-            do:
-              setup.inputs
-              |> PreviewSetup.recorded_context(assigns.current_user, tenant_id)
-              |> Enum.sort(),
-            else: []
-          ),
-        variables:
-          if(setup,
-            do: PreviewSetup.input_rows(setup.inputs, assigns.current_user, tenant_id),
-            else: []
-          )
+    inputs =
+      FlowInputs.panel_inputs(
+        assigns.flow,
+        FlowState.preview_pipeline(assigns.flow),
+        assigns.current_user
       )
 
+    assigns = assign(assigns, :inputs, inputs)
+
     ~H"""
-    <section id={"#{@id}-inputs"} class="space-y-3">
+    <section id={"#{@id}-inputs"}>
       <h3 class="ap-flow-details-heading">Into the pipeline</h3>
       <p
-        :if={@parameters == [] and @context == [] and @variables == []}
+        :if={not FlowInputs.any?(@inputs)}
+        id={"#{@id}-inputs-none"}
         class="text-xs text-gray-500 dark:text-gray-400"
       >
         Nothing besides the request: no parameters, no context, no variables recorded.
       </p>
-
-      <div :if={@parameters != []} id={"#{@id}-inputs-parameters"}>
-        <div class="mb-1 text-xs font-medium text-gray-700 dark:text-gray-200">
-          Parameters
-          <span class="font-normal text-gray-500 dark:text-gray-400">
-            {if @as_call?,
-              do: "· passed by the call, run as a call",
-              else: "· none passed: run as a pipeline"}
-          </span>
-        </div>
-        <.alternera_detail_list layout="rows" size="xs">
-          <:item :for={field <- @parameters} label={field.name} class="break-all font-mono">
-            {field.shown}
-            <span class="ml-1 ap-pill ap-pill-gray font-sans">{parameter_source(field.source)}</span>
-          </:item>
-        </.alternera_detail_list>
-      </div>
-
-      <div :if={@context != []} id={"#{@id}-inputs-context"}>
-        <div class="mb-1 text-xs font-medium text-gray-700 dark:text-gray-200">
-          Context
-          <span class="font-normal text-gray-500 dark:text-gray-400">· written by the wrappers</span>
-        </div>
-        <.alternera_detail_list layout="rows" size="xs">
-          <:item :for={{name, text} <- @context} label={name} class="break-all font-mono">
-            {text}
-          </:item>
-        </.alternera_detail_list>
-      </div>
-
-      <div :if={@variables != []} id={"#{@id}-inputs-variables"}>
-        <div class="mb-1 text-xs font-medium text-gray-700 dark:text-gray-200">Variables</div>
-        <.alternera_detail_list layout="rows" size="xs">
-          <:item :for={row <- @variables} label={row.name} class="break-all font-mono">
-            {row.text}
-            <span class="ml-1 font-sans text-[11px] text-gray-500 dark:text-gray-400">
-              {if row.group == :start, do: "at the start", else: "from the inner pipelines"}{if row.by,
-                do: " · set by #{row.by}"}
-            </span>
-          </:item>
-        </.alternera_detail_list>
-      </div>
+      <PreviewPanel.inputs
+        :if={FlowInputs.any?(@inputs)}
+        inputs={@inputs}
+        target={@target}
+        dom_prefix={"#{@id}-"}
+      />
     </section>
     """
   end
-
-  defp parameter_source(:recorded), do: "recorded"
-  defp parameter_source(:default), do: "default"
-  defp parameter_source(:cut), do: "cut short"
-  defp parameter_source(:redacted), do: "redacted"
-  defp parameter_source(_none), do: "none"
 
   # The Response end: what the dry run left in the pipeline's variables
   # (`Preview`'s `variables`, masked by the run).
@@ -1379,18 +1496,6 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
             <h2 class="text-base font-semibold text-gray-900 dark:text-white">{@node.name}</h2>
             <p class="truncate font-mono text-xs text-gray-500 dark:text-gray-400">{@node.id}</p>
           </div>
-          <.link
-            :if={@node.step_id}
-            id={"#{@id}-details-edit"}
-            navigate={editor_path(@node.pipeline_id, FlowState.link_exchange(@flow), @node.step_id)}
-            data-workbench-open={
-              editor_key(@node.pipeline_id, FlowState.link_exchange(@flow), @node.step_id)
-            }
-            class="ap-btn ap-btn-secondary ap-btn-xs shrink-0"
-            title="Open the pipeline editor at this step"
-          >
-            <.icon name="hero-arrow-top-right-on-square" class="w-3.5 h-3.5 mr-1" /> Open in editor
-          </.link>
           <.help_link topic={:pipeline_flow_step} />
           <button
             type="button"
@@ -1407,6 +1512,25 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
           <span class="ap-pill ap-pill-gray">{section_label(@node.section)}</span>
           <span :if={@node.pivot?} class="ap-pill ap-pill-blue">Response source</span>
           <span :if={@node.note} class="ap-pill ap-pill-gray">{@node.note}</span>
+          <%!-- Whether the step runs, as the editor's switch on a step:
+               changed in edit mode, on this pipeline's steps; the step
+               the response comes from always runs. --%>
+          <label
+            :if={@node.pipeline_id == @pipeline_id and not @node.pivot? and is_binary(@node.step_id)}
+            class="ml-auto inline-flex items-center gap-1.5 text-xs text-gray-700 dark:text-gray-200"
+          >
+            <.switch_button
+              id={"#{@id}-details-enabled"}
+              checked={not @node.disabled?}
+              disabled={not @flow.editing?}
+              phx-click="flow_toggle_enabled"
+              phx-value-path={@node.path}
+              phx-value-enabled={to_string(not @node.disabled?)}
+              phx-target={@target}
+              aria-label="Run this step"
+              title={if(@flow.editing?, do: nil, else: "Edit, at the bottom, to change it")}
+            /> Enabled
+          </label>
           <span
             :if={@node.pipeline_id != @pipeline_id}
             class="truncate text-xs text-gray-500 dark:text-gray-400"
@@ -1460,7 +1584,44 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
         </div>
       </div>
       <div class="min-h-0 flex-1 space-y-4 overflow-y-auto px-4 py-3 text-sm">
-        <p :if={@node.description} class="whitespace-pre-line text-gray-700 dark:text-gray-200">
+        <%!-- Edit mode, on a node of this pipeline: its id and description
+             are fields, each change a `set_node` on the draft
+             (`FlowEditing.set_node/5`). Keyed by the step and the edit
+             generation, so a Discard redraws what the draft holds. --%>
+        <form
+          :if={FlowEditing.node_fields?(@flow, @node)}
+          id={"#{@id}-node-fields-#{@flow.edit_gen}-#{@node.path}"}
+          phx-change="flow_set_node"
+          phx-target={@target}
+          onsubmit="return false"
+          class="space-y-2"
+        >
+          <input type="hidden" name="path" value={@node.path} />
+          <.input
+            id={"#{@id}-node-step-id"}
+            name="step_id"
+            label="Id"
+            value={@node.step_id}
+            phx-debounce="blur"
+            control_size="sm"
+            class="mt-1 block w-full font-mono"
+          />
+          <.input
+            id={"#{@id}-node-description"}
+            type="textarea"
+            name="description"
+            label="Description"
+            value={@node.description}
+            phx-debounce="500"
+            control_size="sm"
+            rows="2"
+            class="mt-1 block w-full"
+          />
+        </form>
+        <p
+          :if={@node.description && not FlowEditing.node_fields?(@flow, @node)}
+          class="whitespace-pre-line text-gray-700 dark:text-gray-200"
+        >
           {@node.description}
         </p>
         <p :if={@node.summary} class="text-gray-700 dark:text-gray-200">
@@ -1488,8 +1649,29 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
              is set to do, or what it did on the preview exchange. --%>
         <%= if @flow.details_tab == :preview do %>
           <.step_preview id={@id} node={@node} flow={@flow} />
+          <FlowRuns.controls
+            id={@id}
+            node={@node}
+            flow={@flow}
+            target={@target}
+            current_user={@current_user}
+          />
+          <.timing_section :if={timed?(@node, @pipeline_id)} id={@id} node={@node} flow={@flow} />
         <% else %>
-          <section :if={@node.lanes != []}>
+          <%!-- Edit mode: a choice's branches, a try's catches, a cache's
+               settings (`FlowContainerPanel`). --%>
+          <FlowContainerPanel.panel
+            :if={@node.kind in [:choice, :try, :cache] and FlowEditing.node_fields?(@flow, @node)}
+            id={@id}
+            node={@node}
+            flow={@flow}
+            target={@target}
+            current_user={@current_user}
+          />
+          <section :if={
+            @node.lanes != [] and
+              not (@node.kind in [:choice, :try, :cache] and FlowEditing.node_fields?(@flow, @node))
+          }>
             <h3 class="ap-flow-details-heading">
               {if @node.kind == :choice, do: "Branches", else: "Lanes"}
             </h3>
@@ -1510,7 +1692,46 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
             </ol>
           </section>
 
-          <section :if={@node.kind == :step}>
+          <%!-- Edit mode: the step's error policy and timeout are fields,
+               `set_node` as the id and description. --%>
+          <section :if={@node.kind == :step and FlowEditing.node_fields?(@flow, @node)}>
+            <h3 class="ap-flow-details-heading">Policy</h3>
+            <form
+              id={"#{@id}-node-policy-#{@flow.edit_gen}-#{@node.path}"}
+              phx-change="flow_set_node"
+              phx-target={@target}
+              onsubmit="return false"
+              class="grid grid-cols-2 gap-2"
+            >
+              <input type="hidden" name="path" value={@node.path} />
+              <.input
+                id={"#{@id}-node-on-error"}
+                type="select"
+                name="on_error"
+                label="On error"
+                value={@node.on_error}
+                options={[
+                  {"Fail: the nearest try, else On error", "fail"},
+                  {"Continue: record it and go on", "continue"}
+                ]}
+                control_size="sm"
+                class="mt-1 block w-full"
+              />
+              <.input
+                id={"#{@id}-node-timeout"}
+                type="number"
+                name="timeout_ms"
+                label="Timeout (ms)"
+                value={@node.timeout_ms}
+                placeholder="10000 (default)"
+                min="1"
+                phx-debounce="blur"
+                control_size="sm"
+                class="mt-1 block w-full"
+              />
+            </form>
+          </section>
+          <section :if={@node.kind == :step and not FlowEditing.node_fields?(@flow, @node)}>
             <h3 class="ap-flow-details-heading">Policy</h3>
             <.alternera_detail_list layout="rows" size="xs">
               <:item label="On error">
@@ -1558,7 +1779,15 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
 
           <%!-- The live preview, last: what Preview shows of the node on
                its exchange, run again as the pipeline is changed. --%>
+          <FlowRuns.controls
+            id={@id}
+            node={@node}
+            flow={@flow}
+            target={@target}
+            current_user={@current_user}
+          />
           <.live_result id={@id} node={@node} flow={@flow} />
+          <.timing_section :if={timed?(@node, @pipeline_id)} id={@id} node={@node} flow={@flow} />
         <% end %>
       </div>
     </aside>
@@ -1628,14 +1857,51 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
 
   # The step being edited (edit mode, its details open) and what it did on
   # the preview's exchange: the one result the canvas draws under a step.
-  defp editing_result(%{editing?: true, selected: %{kind: kind, path: path}} = state)
+  # History with something picked: its details and the revision's panel
+  # share the column, a tab each; `revision_tab?` when the revision's
+  # shows.
+  defp history_tabs?(%{details_tab: :history, history: %{}, selected: %{}}), do: true
+  defp history_tabs?(_state), do: false
+
+  defp revision_tab?(state), do: history_tabs?(state) and state.history.panel == :revision
+
+  # The pick's details show unless History's revision tab is on; the
+  # revision's panel shows in History with nothing picked, or on its tab.
+  defp selection_shown?(state), do: state.selected != nil and not revision_tab?(state)
+
+  defp revision_panel?(%{details_tab: :history, history: %{}, selected: nil}), do: true
+  defp revision_panel?(state), do: revision_tab?(state)
+
+  # What is picked, as its tab names it.
+  defp selection_label(%{kind: :terminal, side: :request}), do: "Request"
+  defp selection_label(%{kind: :terminal}), do: "Response"
+  defp selection_label(%{kind: :match}), do: "Match"
+  defp selection_label(%{kind: :pipeline}), do: "Pipeline"
+  defp selection_label(%{kind: :add}), do: "Add step"
+  defp selection_label(%{name: name}) when is_binary(name), do: name
+  defp selection_label(_node), do: "Step"
+
+  # History comparing two revisions (`FlowHistory.diff/3`), else nil.
+  defp history_diff(%{details_tab: :history, history: %{diff: %{} = diff}}), do: diff
+  defp history_diff(_state), do: nil
+
+  defp history_text?(%{details_tab: :history, history: %{text?: true, diff: %{}}}), do: true
+  defp history_text?(_state), do: false
+
+  # A node's mark in the comparison: added, changed or moved; nil.
+  defp diff_mark(node, %{diff: %{nodes: nodes}}), do: Map.get(nodes, node.path)
+  defp diff_mark(_node, _ctx), do: nil
+
+  # The selected step's result card, while Inline diff is on (in
+  # Configuration and Preview: `FlowState.canvas_changes/1`).
+  defp selected_result(%{show_result?: true, selected: %{kind: kind, path: path}} = state)
        when kind in [:step, :choice, :try, :cache] do
     Map.take(FlowState.canvas_changes(state), [path])
   end
 
-  defp editing_result(_state), do: %{}
+  defp selected_result(_state), do: %{}
 
-  # What the step being edited did on the preview's exchange, as a card
+  # What the selected step did on the preview's exchange, as a card
   # laid under its box on the canvas, over whatever is below it: each
   # change's changed lines (`FlowStepChanges.compact/1`), removed red and
   # added blue as the details' diff, with how many more.
@@ -1712,6 +1978,71 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
   end
 
   defp live_result(assigns), do: ~H""
+
+  # The steps that call out, and whose time the outside's answer is.
+  defp timed?(%{plugin: plugin, pipeline_id: pipeline_id}, pipeline_id)
+       when plugin in ["upstream", "request"],
+       do: true
+
+  defp timed?(_node, _pipeline_id), do: false
+
+  # The times the flow knows (`FlowTimings`). A Request step's are its
+  # own calls only; the Response end and the Upstream step, whose time is
+  # the exchange's response, list the dry run's pipeline time and every
+  # time the exchange recorded, from its arrival on.
+  attr :id, :string, required: true
+  attr :node, :map, default: nil
+  attr :flow, :map, required: true
+
+  defp timing_section(assigns) do
+    timings = FlowTimings.build(assigns.flow)
+
+    {call, exchange?} =
+      case assigns.node do
+        %{plugin: "request", path: path} when timings != nil ->
+          {Map.get(timings.calls, path), false}
+
+        _end_or_upstream ->
+          {nil, true}
+      end
+
+    assigns =
+      assign(assigns,
+        timings: timings,
+        call: call,
+        pipeline_us: exchange? && timings && timings.pipeline_us,
+        rows: if(exchange? && timings, do: timings.rows, else: [])
+      )
+
+    ~H"""
+    <section
+      :if={@call || @pipeline_us || @rows != []}
+      id={"#{@id}-timing"}
+    >
+      <h3 class="ap-flow-details-heading">Timing</h3>
+      <.alternera_detail_list layout="rows" size="xs">
+        <:item :if={@call} label="This step's calls">
+          <.response_time
+            us={@call}
+            title="Every attempt and redirect, as the exchange recorded them"
+          />
+        </:item>
+        <:item :if={@pipeline_us} label="This pipeline (dry run)">
+          <span class="tabular-nums">{FlowTimings.format(@pipeline_us)}</span>
+        </:item>
+        <:item :for={{label, us, title} <- @rows} label={label}>
+          <span class="tabular-nums" title={title}>{FlowTimings.format(us)}</span>
+        </:item>
+      </.alternera_detail_list>
+      <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
+        {if @call,
+          do:
+            "Every attempt and redirect of this step's calls, as the exchange recorded them: the dry run calls nothing.",
+          else: "The dry run calls nothing: the response times are the exchange's, as it ran."}
+      </p>
+    </section>
+    """
+  end
 
   defp frame_class_label(:matches), do: "wraps"
   defp frame_class_label(:may_match), do: "may wrap"
@@ -1842,19 +2173,52 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
   end
 
   attr :outcome, :map, default: nil
+  attr :call_us, :integer, default: nil, doc: "the call's or the response's time (`call_us/2`)"
 
-  defp outcome_pill(%{outcome: nil} = assigns), do: ~H""
+  defp outcome_pill(%{outcome: nil, call_us: nil} = assigns), do: ~H""
 
   defp outcome_pill(assigns) do
     ~H"""
-    <span class="inline-flex items-center gap-1.5 self-start whitespace-nowrap">
-      <span class={["ap-pill", PipelineExecutionComponents.outcome_class(@outcome.outcome)]}>
+    <span class="inline-flex flex-wrap items-center gap-1.5 self-start whitespace-nowrap">
+      <%!-- The outcome's colour comes from a helper that returns a class. --%>
+      <span
+        :if={@outcome}
+        class={["ap-pill", PipelineExecutionComponents.outcome_class(@outcome.outcome)]}
+      >
         {@outcome.label}
       </span>
-      <.node_time :if={is_integer(@outcome[:time_us])} us={@outcome.time_us} />
+      <.node_time :if={@outcome && is_integer(@outcome[:time_us])} us={@outcome.time_us} />
+      <.response_time :if={@call_us} us={@call_us} />
     </span>
     """
   end
+
+  # How long the outside took to answer, as the exchange recorded it
+  # (`FlowTimings`): purple, apart from the outcomes' colours and the
+  # pipeline's own time beside it.
+  attr :us, :integer, required: true
+  attr :title, :string, default: "Response time, as the exchange recorded it"
+  attr :rest, :global
+
+  defp response_time(assigns) do
+    ~H"""
+    <.alternera_badge color="purple" class="tabular-nums" title={@title} {@rest}>
+      <.icon name="hero-clock" class="w-3 h-3 mr-0.5" />{FlowTimings.format(@us)}
+    </.alternera_badge>
+    """
+  end
+
+  # The Upstream step's response time, a Request step's calls', for a
+  # step of this pipeline (not a wrapper's or a callee's).
+  defp call_us(%{plugin: plugin, path: path}, %{timings: %{} = timings}) do
+    case {plugin, FlowState.split_scope(path)} do
+      {"upstream", {nil, _local}} -> timings.response_us
+      {"request", {nil, local}} -> Map.get(timings.calls, local)
+      _other -> nil
+    end
+  end
+
+  defp call_us(_node, _ctx), do: nil
 
   # A step's or the match's time on its box, beside its outcome.
   attr :us, :integer, required: true

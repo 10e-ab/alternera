@@ -30,6 +30,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTests do
   alias AlterneraProxy.Testing.PipelineTest
   alias AlterneraProxy.Testing.PipelineTests
   alias AlterneraProxyWeb.PipelinesLive.FlowState
+  alias AlterneraProxyWeb.PipelinesLive.FlowTestActions
   alias AlterneraProxyWeb.PipelinesLive.TestsPanel
 
   @type t :: %{
@@ -75,17 +76,20 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTests do
 
     %{
       state
-      | tests: %{
-          list: list,
-          saved: PipelineTests.latest_results([to_string(pipeline.id)], tenant_id),
-          results: Map.get(before, :results, %{}),
-          running?: Map.get(before, :running?, false),
-          selected: if(Enum.any?(list, &(&1.id == selected)), do: selected),
-          generation: Map.get(before, :generation, 0),
-          ran_for: Map.get(before, :ran_for),
-          masked?: MaskingAccess.scope(user, tenant_id) != :unmasked,
-          error: error
-        }
+      | tests:
+          %{
+            list: list,
+            saved: PipelineTests.latest_results([to_string(pipeline.id)], tenant_id),
+            results: Map.get(before, :results, %{}),
+            running?: Map.get(before, :running?, false),
+            selected: if(Enum.any?(list, &(&1.id == selected)), do: selected),
+            generation: Map.get(before, :generation, 0),
+            ran_for: Map.get(before, :ran_for),
+            masked?: MaskingAccess.scope(user, tenant_id) != :unmasked,
+            error: error
+          }
+          # Accept, delete, history, the stored run, the schedule, staleness.
+          |> Map.merge(FlowTestActions.extras(to_string(pipeline.id), before, user, tenant_id))
     }
   end
 

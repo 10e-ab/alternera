@@ -141,11 +141,17 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor do
   ("Generate from step input", or a switch of its mode: `mode`, the mode to
   write it for, `Script.Starter.starter/3`). This editor puts it in the step's source,
   or, when there is no input body to build from, sends the step editor
-  (`myself`) a `generate_note` saying why.
+  (`myself`) a `generate_note` saying why. `source` is the body it is built
+  from: `:step_input`, the body the step gets, or `:request` / `:response`,
+  the exchange's body as recorded; the script reads its own side either way.
   """
-  @spec request_step_input(map(), :stream | :full_body) :: :ok
-  def request_step_input(%{notify: notify, node_key: key, myself: myself}, mode \\ :full_body) do
-    send_update(notify, %{step_input_requested: {key, myself, mode}})
+  @spec request_step_input(map(), :stream | :full_body, :step_input | :request | :response) :: :ok
+  def request_step_input(
+        %{notify: notify, node_key: key, myself: myself},
+        mode \\ :full_body,
+        source \\ :step_input
+      ) do
+    send_update(notify, %{step_input_requested: {key, myself, mode, source}})
     :ok
   end
 
@@ -244,7 +250,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor do
 
   # A Script step editor's "Generate from step input"
   # (`request_step_input/1`).
-  def update(%{step_input_requested: {key, step_editor, mode}}, socket) do
+  def update(%{step_input_requested: {key, step_editor, mode, source}}, socket) do
     sections = socket.assigns.sections
 
     found =
@@ -256,7 +262,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor do
         {:ok, socket}
 
       {:ok, %{kind: :step, plugin: "script", settings: settings}, _list, _index} ->
-        case PreviewRuntime.step_input_starter(socket, sections, key, mode) do
+        case PreviewRuntime.step_input_starter(socket, sections, key, mode, source) do
           {:ok, starter} ->
             send_update(step_editor, %{generate_note: nil})
 

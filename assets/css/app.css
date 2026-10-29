@@ -462,6 +462,51 @@
   .ap-flow:fullscreen .ap-flow-details {
     @apply max-h-none;
   }
+  /* History (`FlowHistoryPanel`): the versions left of the diagram, the
+   * comparison as text in its place, and the steps the comparison marks
+   * (their badge says how, in words). */
+  /* History with a step picked: the details column holds the revision's
+   * panel and the step's, a tab each; the panel inside drops its own
+   * frame. */
+  .ap-flow-details-tabbed {
+    @apply flex max-h-[70vh] flex-none flex-col border-t border-gray-200 bg-white sm:w-[30rem] sm:border-l sm:border-t-0 dark:border-gray-700 dark:bg-gray-800;
+  }
+  .ap-flow:fullscreen .ap-flow-details-tabbed {
+    @apply max-h-none;
+  }
+  .ap-flow-details-tabbed > .ap-flow-details {
+    @apply min-h-0 w-auto flex-1 border-0 sm:w-auto;
+  }
+  .ap-flow-history-list {
+    @apply flex max-h-[70vh] flex-none flex-col border-b border-gray-200 bg-white sm:w-56 sm:border-b-0 sm:border-r dark:border-gray-700 dark:bg-gray-800;
+  }
+  .ap-flow:fullscreen .ap-flow-history-list {
+    @apply max-h-none;
+  }
+  .ap-flow-history-row {
+    @apply flex items-start gap-2 border-l-2 border-transparent px-3 py-1.5 hover:bg-gray-50 dark:hover:bg-gray-700/50;
+  }
+  .ap-flow-history-row[aria-current="true"] {
+    @apply border-l-blue-500 bg-blue-50/60 dark:bg-blue-900/20;
+  }
+  .ap-flow-history-text {
+    @apply h-[70vh] min-h-[24rem] min-w-0 flex-1 overflow-auto bg-white p-3 dark:bg-gray-800;
+  }
+  .ap-flow:fullscreen .ap-flow-history-text {
+    @apply h-auto;
+  }
+  .ap-flow-node[data-diff="added"],
+  .ap-flow-container[data-diff="added"] {
+    @apply border-2 border-sky-500 dark:border-sky-400;
+  }
+  .ap-flow-node[data-diff="changed"],
+  .ap-flow-container[data-diff="changed"] {
+    @apply border-2 border-amber-500 dark:border-amber-400;
+  }
+  .ap-flow-node[data-diff="moved"],
+  .ap-flow-container[data-diff="moved"] {
+    @apply border-2 border-dashed border-gray-500 dark:border-gray-400;
+  }
   .ap-flow-details-heading {
     @apply mb-1.5 text-xs font-semibold uppercase tracking-wide text-gray-500 dark:text-gray-400;
   }
@@ -499,8 +544,15 @@
   .ap-flow[data-orientation="vertical"] .ap-flow-arrow::after {
     @apply -bottom-px -left-[4px] right-auto top-auto border-x-[4.5px] border-y-0 border-t-[6px] border-x-transparent border-t-gray-400 dark:border-t-gray-500;
   }
+  /* The flow's two ends: a one-line pill (the name, the method or the
+   * status), both at least as wide as the other, and over it a caption
+   * of facts, out of the layout so the arrows stay level
+   * (`FlowComponents.terminal/1`). */
   .ap-flow-terminal {
-    @apply flex-none cursor-pointer rounded-full border border-gray-400 bg-white px-3 py-1 text-xs font-medium text-gray-600 hover:border-blue-400 dark:border-gray-500 dark:bg-gray-800 dark:text-gray-300 dark:hover:border-blue-500;
+    @apply relative inline-flex min-w-[8.5rem] flex-none cursor-pointer items-center justify-center gap-1.5 rounded-full border border-gray-400 bg-white px-3 py-1 text-xs font-medium text-gray-600 hover:border-blue-400 dark:border-gray-500 dark:bg-gray-800 dark:text-gray-300 dark:hover:border-blue-500;
+  }
+  .ap-flow-terminal-caption {
+    @apply absolute bottom-full left-1/2 mb-1 inline-flex -translate-x-1/2 items-center gap-1 whitespace-nowrap text-[11px] font-normal text-gray-500 dark:text-gray-400;
   }
   .ap-flow-terminal[data-selected] {
     @apply ring-2 ring-blue-500 ring-offset-2 ring-offset-gray-50 dark:ring-offset-gray-900;
@@ -643,21 +695,27 @@
     @apply bg-blue-500/10 outline-2 outline-solid outline-blue-600 dark:outline-blue-400;
   }
   /* What the step being edited did on the preview's exchange (the live
-   * preview): a card laid under the step, over what is below it, out of
-   * the layout, so nothing on the canvas moves. */
+   * preview): a card laid under the step (beside it, vertical), over what
+   * is there, out of the layout, so nothing on the canvas moves. */
   .ap-flow-node-anchor {
     @apply relative z-10 flex flex-none flex-row items-center;
   }
   .ap-flow[data-orientation="vertical"] .ap-flow-node-anchor {
     @apply flex-col;
   }
-  /* Resizable by its corner and scrolled inside; the canvas neither pans
-   * nor picks a step from it (`FlowCanvas`). */
+  /* As big as what it shows, up to its largest size, which a drag of its
+   * corner sets (`FlowCanvas` keeps it as the max); scrolled inside past
+   * it. The canvas neither pans nor picks a step from it. */
   /* Drawn as the Match box is (`.ap-flow-node` with a dashed border),
    * with a shadow, as it lies over the canvas. */
   .ap-flow-node-result {
-    @apply absolute left-0 top-full z-20 mt-2 flex h-72 w-[28rem] min-h-[6rem] min-w-[14rem] cursor-auto flex-col gap-1 overflow-auto rounded-md border border-dashed border-gray-300 bg-white px-2.5 py-1.5 text-left shadow-lg dark:border-gray-600 dark:bg-gray-800;
+    @apply absolute left-0 top-full z-20 mt-2 flex max-h-72 w-max max-w-[28rem] min-w-[14rem] cursor-auto flex-col gap-1 overflow-auto rounded-md border border-dashed border-gray-300 bg-white px-2.5 py-1.5 text-left shadow-lg dark:border-gray-600 dark:bg-gray-800;
     resize: both;
+  }
+  /* Vertical, the steps go down: the card lies beside the step, over the
+   * empty canvas to its right, not over the steps under it. */
+  .ap-flow[data-orientation="vertical"] .ap-flow-node-result {
+    @apply left-full top-0 mt-0 ml-3;
   }
   .ap-flow-node-result-head {
     @apply flex items-center gap-1.5;

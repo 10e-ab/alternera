@@ -408,7 +408,25 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.PreviewRuntime do
   body itself goes nowhere else. `{:ok, %{source, mode}}`
   (`Starter.starter/2`) or `{:none, why}`.
   """
-  def step_input_starter(socket, sections, key, mode \\ :full_body) do
+  def step_input_starter(socket, sections, key, mode \\ :full_body, source \\ :step_input)
+
+  # The exchange's body as recorded, for a script on the step's own side.
+  def step_input_starter(socket, sections, key, mode, source)
+      when source in [:request, :response] do
+    side = Draft.side_atom(EditorTree.side_of(sections, key))
+    field = if source == :request, do: :request_text_body, else: :response_text_body
+
+    with {:ok, exchange} <- recorded_exchange(socket),
+         body when is_binary(body) and body != "" <- Map.get(exchange, field),
+         {:ok, starter} <- Starter.starter(body, side, mode) do
+      {:ok, starter}
+    else
+      {:none, why} -> {:none, why}
+      _empty -> {:none, "the recorded #{source} body is empty or not stored as text"}
+    end
+  end
+
+  def step_input_starter(socket, sections, key, mode, :step_input) do
     side = Draft.side_atom(EditorTree.side_of(sections, key))
 
     case step_input_pipeline(socket, sections, key) do
@@ -424,6 +442,13 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.PreviewRuntime do
 
       {:none, why} ->
         {:none, why}
+    end
+  end
+
+  defp recorded_exchange(socket) do
+    case socket.assigns.preview_exchange do
+      {:ok, exchange} -> {:ok, exchange}
+      _no_exchange -> {:none, "no exchange to preview against"}
     end
   end
 

@@ -358,8 +358,9 @@ spins until the response arrives.
   Parameters** and the request body.
 - **Response Summary** — **Status**, **Responded At**, **Body Size**.
 - **Timing** — **Response Time** (request arrival to the start of the
-  response), **First Byte Sent** (arrival to the first byte of the
-  response head), **Request Body Received** (arrival to the last
+  response), **Time To First Byte** (arrival to the moment the proxy
+  had the response head: the upstream's, a mock's or a step's answer;
+  not when it sent anything), **Request Body Received** (arrival to the last
   request-body byte; absent for bodyless requests), **Test matching**
   (how long the proxy took to decide which mock or spy, if any, answers
   the request, every lookup added together; the tooltip says how it was

@@ -1,0 +1,514 @@
+defmodule AlterneraProxyWeb.PipelinesLive.FlowContainerPanel do
+  @moduledoc """
+  A choice's, try's or cache's own settings in the flow's step details,
+  in edit mode (`FlowComponents`; the steps inside are the canvas's):
+
+    * a choice's branches, each its id, description and When conditions,
+      Remove (not the last), **Add branch**, and **Otherwise** on or off;
+    * a try's catches, each the errors it catches, its When conditions and
+      what happens Then, Remove (not the last), and **Add catch**;
+    * a cache's key, store, TTL, wait and limits, its two condition lists
+      (Skip the lookup when, Keep only when), and, around the Upstream
+      step, its response rules.
+
+  Read from the draft document (`FlowEditing.doc_container/2`, the parts'
+  editing ids on them); every change is an operation on the draft
+  (`FlowEditing.change_container/4`, the conditions'
+  `FlowEditing.add_part_condition/5` and the condition editor's own
+  events). Each part's fields sit in a form of their own, as their inputs
+  send their own `phx-change`.
+  """
+
+  use AlterneraProxyWeb, :html
+
+  alias AlterneraProxyWeb.Components.ConditionEditor
+  alias AlterneraProxyWeb.Components.ProxyUserCondition
+  alias AlterneraProxyWeb.PipelinesLive.FlowEditing
+
+  @rules [
+    {"cache_authorized", "Cache authorized requests"},
+    {"allow_set_cookie", "Allow Set-Cookie"},
+    {"status_header", "Add X-Cache-Status"}
+  ]
+
+  attr :id, :string, required: true, doc: "the flow's DOM id"
+  attr :node, :map, required: true
+  attr :flow, :map, required: true
+  attr :target, :any, default: nil
+  attr :current_user, :any, required: true
+
+  def panel(assigns) do
+    stored = FlowEditing.doc_container(assigns.flow, assigns.node.path)
+
+    assigns =
+      assign(assigns,
+        stored: stored,
+        dom: "#{assigns.id}-container",
+        types: ConditionEditor.node_types(Map.get(assigns.node, :side) || "request"),
+        proxy_users: ProxyUserCondition.options(assigns.flow.tenant_id, assigns.current_user)
+      )
+
+    ~H"""
+    <section :if={@stored} id={@dom} class="space-y-3">
+      <%= case @node.kind do %>
+        <% :choice -> %>
+          <.choice
+            dom={@dom}
+            node={@node}
+            stored={@stored}
+            types={@types}
+            target={@target}
+            proxy_users={@proxy_users}
+            gen={@flow.edit_gen}
+          />
+        <% :try -> %>
+          <.try_parts
+            dom={@dom}
+            node={@node}
+            stored={@stored}
+            types={@types}
+            target={@target}
+            proxy_users={@proxy_users}
+            gen={@flow.edit_gen}
+          />
+        <% :cache -> %>
+          <.cache
+            dom={@dom}
+            node={@node}
+            stored={@stored}
+            types={@types}
+            target={@target}
+            proxy_users={@proxy_users}
+            gen={@flow.edit_gen}
+          />
+        <% _other -> %>
+      <% end %>
+    </section>
+    """
+  end
+
+  attr :dom, :string, required: true
+  attr :node, :map, required: true
+  attr :stored, :map, required: true
+  attr :types, :list, required: true
+  attr :target, :any, required: true
+  attr :proxy_users, :list, required: true
+  attr :gen, :integer, required: true
+
+  defp choice(assigns) do
+    branches = List.wrap(assigns.stored["branches"])
+
+    assigns =
+      assign(assigns, branches: branches, otherwise?: is_list(assigns.stored["otherwise"]))
+
+    ~H"""
+    <h3 class="ap-flow-details-heading">Branches</h3>
+    <p class="text-xs text-gray-500 dark:text-gray-400">
+      The first branch whose conditions all hold runs; reorder them by dragging on the diagram.
+    </p>
+    <div
+      :for={{branch, i} <- Enum.with_index(@branches)}
+      id={"#{@dom}-branch-#{i}"}
+      class="space-y-2 rounded border border-gray-200 p-2 dark:border-gray-700"
+    >
+      <div class="flex items-center gap-2">
+        <span class="flex-1 text-xs font-semibold text-gray-700 dark:text-gray-200">Branch {i + 1}</span>
+        <button
+          type="button"
+          id={"#{@dom}-branch-#{i}-remove"}
+          phx-click="flow_container"
+          phx-value-do="remove_branch"
+          phx-value-path={@node.path}
+          phx-value-part={branch["_eid"]}
+          phx-target={@target}
+          disabled={length(@branches) == 1}
+          data-confirm={"Remove branch #{i + 1} and every step in it from the draft?"}
+          title={if length(@branches) == 1, do: "A choice needs a branch", else: "Remove this branch"}
+          aria-label={"Remove branch #{i + 1}"}
+          class="ap-icon-btn text-red-600 dark:text-red-400"
+        >
+          <.icon name="hero-trash" class="h-3.5 w-3.5" />
+        </button>
+      </div>
+      <form
+        id={"#{@dom}-branch-#{i}-fields-#{@gen}"}
+        phx-change="flow_set_part"
+        phx-target={@target}
+        onsubmit="return false"
+        class="grid grid-cols-2 gap-2"
+      >
+        <input type="hidden" name="path" value={@node.path} />
+        <input type="hidden" name="part" value={branch["_eid"]} />
+        <.input
+          id={"#{@dom}-branch-#{i}-id"}
+          name="step_id"
+          label="Id"
+          value={branch["id"]}
+          phx-debounce="blur"
+          control_size="xs"
+          class="mt-1 block w-full font-mono"
+        />
+        <.input
+          id={"#{@dom}-branch-#{i}-description"}
+          name="description"
+          label="Description"
+          value={branch["description"]}
+          phx-debounce="500"
+          control_size="xs"
+          class="mt-1 block w-full"
+        />
+      </form>
+      <.when_list
+        dom={"#{@dom}-branch-#{i}"}
+        owner={FlowEditing.part_owner(@node.path, branch["_eid"])}
+        conditions={keyed(branch["when"])}
+        types={@types}
+        target={@target}
+        proxy_users={@proxy_users}
+        label="When"
+      />
+    </div>
+    <div class="flex flex-wrap items-center gap-2">
+      <button
+        type="button"
+        id={"#{@dom}-add-branch"}
+        phx-click="flow_container"
+        phx-value-do="add_branch"
+        phx-value-path={@node.path}
+        phx-target={@target}
+        class="ap-btn ap-btn-secondary ap-btn-xs"
+      >
+        <.icon name="hero-plus" class="w-3.5 h-3.5 mr-1" /> Add branch
+      </button>
+      <button
+        type="button"
+        id={"#{@dom}-otherwise"}
+        phx-click="flow_container"
+        phx-value-do="toggle_otherwise"
+        phx-value-path={@node.path}
+        phx-target={@target}
+        data-confirm={@otherwise? && "Remove Otherwise and every step in it from the draft?"}
+        class="ap-btn ap-btn-secondary ap-btn-xs"
+      >
+        {if @otherwise?, do: "Remove Otherwise", else: "Add Otherwise"}
+      </button>
+    </div>
+    """
+  end
+
+  attr :dom, :string, required: true
+  attr :node, :map, required: true
+  attr :stored, :map, required: true
+  attr :types, :list, required: true
+  attr :target, :any, required: true
+  attr :proxy_users, :list, required: true
+  attr :gen, :integer, required: true
+
+  defp try_parts(assigns) do
+    assigns = assign(assigns, :catches, List.wrap(assigns.stored["catches"]))
+
+    ~H"""
+    <h3 class="ap-flow-details-heading">Catches</h3>
+    <p class="text-xs text-gray-500 dark:text-gray-400">
+      When a step inside fails, the first catch whose errors and conditions match runs its steps.
+    </p>
+    <div
+      :for={{handler, i} <- Enum.with_index(@catches)}
+      id={"#{@dom}-catch-#{i}"}
+      class="space-y-2 rounded border border-gray-200 p-2 dark:border-gray-700"
+    >
+      <div class="flex items-center gap-2">
+        <span class="flex-1 text-xs font-semibold text-gray-700 dark:text-gray-200">Catch {i + 1}</span>
+        <button
+          type="button"
+          id={"#{@dom}-catch-#{i}-remove"}
+          phx-click="flow_container"
+          phx-value-do="remove_catch"
+          phx-value-path={@node.path}
+          phx-value-part={handler["_eid"]}
+          phx-target={@target}
+          disabled={length(@catches) == 1}
+          data-confirm={"Remove catch #{i + 1} and every step in it from the draft?"}
+          title={if length(@catches) == 1, do: "A try needs a catch", else: "Remove this catch"}
+          aria-label={"Remove catch #{i + 1}"}
+          class="ap-icon-btn text-red-600 dark:text-red-400"
+        >
+          <.icon name="hero-trash" class="h-3.5 w-3.5" />
+        </button>
+      </div>
+      <form
+        id={"#{@dom}-catch-#{i}-fields-#{@gen}"}
+        phx-change="flow_set_part"
+        phx-target={@target}
+        onsubmit="return false"
+        class="grid grid-cols-2 gap-2"
+      >
+        <input type="hidden" name="path" value={@node.path} />
+        <input type="hidden" name="part" value={handler["_eid"]} />
+        <.input
+          id={"#{@dom}-catch-#{i}-errors"}
+          name="errors"
+          label="Errors"
+          value={Enum.join(List.wrap(handler["errors"]), ", ")}
+          placeholder="any error (or e.g. timeout, not_found)"
+          phx-debounce="blur"
+          control_size="xs"
+          class="mt-1 block w-full font-mono"
+        />
+        <.input
+          id={"#{@dom}-catch-#{i}-then"}
+          type="select"
+          name="then"
+          label="Then"
+          value={handler["then"] || "continue"}
+          options={[
+            {"Go on: the steps after the try run", "continue"},
+            {"Propagate the error", "propagate"}
+          ]}
+          control_size="xs"
+          class="mt-1 block w-full"
+        />
+      </form>
+      <.when_list
+        dom={"#{@dom}-catch-#{i}"}
+        owner={FlowEditing.part_owner(@node.path, handler["_eid"])}
+        conditions={keyed(handler["when"])}
+        types={@types}
+        target={@target}
+        proxy_users={@proxy_users}
+        label="When"
+      />
+    </div>
+    <button
+      type="button"
+      id={"#{@dom}-add-catch"}
+      phx-click="flow_container"
+      phx-value-do="add_catch"
+      phx-value-path={@node.path}
+      phx-target={@target}
+      class="ap-btn ap-btn-secondary ap-btn-xs"
+    >
+      <.icon name="hero-plus" class="w-3.5 h-3.5 mr-1" /> Add catch
+    </button>
+    """
+  end
+
+  attr :dom, :string, required: true
+  attr :node, :map, required: true
+  attr :stored, :map, required: true
+  attr :types, :list, required: true
+  attr :target, :any, required: true
+  attr :proxy_users, :list, required: true
+  attr :gen, :integer, required: true
+
+  defp cache(assigns) do
+    stored = assigns.stored
+    limits = if is_map(stored["limits"]), do: stored["limits"], else: %{}
+    response = if is_map(stored["response"]), do: stored["response"], else: %{}
+
+    assigns =
+      assign(assigns,
+        limits: limits,
+        response: response,
+        rules: @rules,
+        statuses:
+          response |> Map.get("statuses") |> List.wrap() |> Enum.map_join(", ", &to_string/1)
+      )
+
+    ~H"""
+    <h3 class="ap-flow-details-heading">Cache</h3>
+    <form
+      id={"#{@dom}-cache-fields-#{@gen}"}
+      phx-change="flow_set_cache"
+      phx-target={@target}
+      onsubmit="return false"
+      class="grid grid-cols-2 gap-2"
+    >
+      <input type="hidden" name="path" value={@node.path} />
+      <.input
+        id={"#{@dom}-cache-key"}
+        name="key"
+        label="Key"
+        value={@stored["key"]}
+        placeholder="method, path and query"
+        phx-debounce="blur"
+        control_size="xs"
+        class="mt-1 block w-full font-mono"
+      />
+      <.input
+        id={"#{@dom}-cache-store"}
+        name="store"
+        label="Store"
+        value={@stored["store"]}
+        placeholder="its own entries"
+        phx-debounce="blur"
+        control_size="xs"
+        class="mt-1 block w-full font-mono"
+      />
+      <.input
+        id={"#{@dom}-cache-ttl"}
+        type="number"
+        name="ttl"
+        label="TTL (seconds)"
+        value={@stored["ttl"]}
+        min="0"
+        placeholder="store default"
+        phx-debounce="blur"
+        control_size="xs"
+        class="mt-1 block w-full"
+      />
+      <.input
+        id={"#{@dom}-cache-wait_ms"}
+        type="number"
+        name="wait_ms"
+        label="Wait (ms)"
+        value={@stored["wait_ms"]}
+        min="0"
+        max="60000"
+        placeholder="default"
+        phx-debounce="blur"
+        control_size="xs"
+        class="mt-1 block w-full"
+      />
+      <.input
+        :for={
+          {field, label} <- [
+            {"max_entries", "Max entries"},
+            {"max_value_bytes", "Max value (bytes)"},
+            {"max_bytes", "Max total (bytes)"}
+          ]
+        }
+        id={"#{@dom}-cache-#{field}"}
+        type="number"
+        name={field}
+        label={label}
+        value={@limits[field]}
+        min="1"
+        placeholder="store default"
+        phx-debounce="blur"
+        control_size="xs"
+        class="mt-1 block w-full"
+      />
+    </form>
+    <p class="text-xs text-gray-500 dark:text-gray-400">
+      Key is a template; blank, the request's method, path and query. A TTL of 0 never expires. Store names a tenant store to share entries in. Wait is how long a request waits for the same key's run already under way.
+    </p>
+    <.when_list
+      dom={"#{@dom}-skip-lookup"}
+      owner={FlowEditing.cache_condition_key(@node.path, "skip_lookup_when", nil)}
+      conditions={cache_keyed(@node.path, "skip_lookup_when", @stored["skip_lookup_when"])}
+      types={@types}
+      target={@target}
+      proxy_users={@proxy_users}
+      label="Skip the lookup when"
+    />
+    <.when_list
+      dom={"#{@dom}-store-when"}
+      owner={FlowEditing.cache_condition_key(@node.path, "store_when", nil)}
+      conditions={cache_keyed(@node.path, "store_when", @stored["store_when"])}
+      types={@types}
+      target={@target}
+      proxy_users={@proxy_users}
+      label="Keep only when"
+    />
+    <%!-- A response cache, around the Upstream step: its rules. --%>
+    <form
+      :if={@node.pivot?}
+      id={"#{@dom}-cache-response-#{@gen}"}
+      phx-change="flow_set_cache"
+      phx-target={@target}
+      onsubmit="return false"
+      class="space-y-2"
+    >
+      <input type="hidden" name="path" value={@node.path} />
+      <h3 class="ap-flow-details-heading">Response rules</h3>
+      <.input
+        id={"#{@dom}-cache-statuses"}
+        name="statuses"
+        label="Statuses"
+        value={@statuses}
+        placeholder="200, 203, 204, 301, 404, 410"
+        phx-debounce="blur"
+        control_size="xs"
+        class="mt-1 block w-full font-mono"
+      />
+      <div class="flex flex-wrap items-center gap-4">
+        <label
+          :for={{rule, label} <- @rules}
+          class="inline-flex items-center gap-1 text-xs text-gray-700 dark:text-gray-300"
+        >
+          <input type="hidden" name={rule} value="false" />
+          <input
+            type="checkbox"
+            id={"#{@dom}-cache-#{rule}"}
+            name={rule}
+            value="true"
+            checked={@response[rule] == true}
+            class="rounded border-gray-300 text-blue-600 dark:border-gray-600 dark:bg-gray-700"
+          /> {label}
+        </label>
+      </div>
+    </form>
+    """
+  end
+
+  # A part's condition list: the picker (its owner names the container's
+  # path and the part) and the condition editor's rows, in a form, as
+  # their inputs send their own `phx-change`.
+  attr :dom, :string, required: true
+  attr :owner, :string, required: true
+  attr :conditions, :map, required: true
+  attr :types, :list, required: true
+  attr :target, :any, required: true
+  attr :proxy_users, :list, required: true
+  attr :label, :string, required: true
+
+  defp when_list(assigns) do
+    ~H"""
+    <form
+      id={"#{@dom}-when"}
+      onsubmit="return false"
+      class="space-y-1 rounded-md border border-gray-200 bg-gray-50 p-2 dark:border-gray-700 dark:bg-gray-900/40"
+    >
+      <div class="flex flex-wrap items-center gap-2">
+        <span class="text-xs font-semibold uppercase tracking-wide text-gray-700 dark:text-gray-200">
+          {@label}
+        </span>
+        <ConditionEditor.picker
+          id={"#{@dom}-add-condition"}
+          owner={@owner}
+          types={@types}
+          target={@target}
+          aria_label={"Add a #{@label} condition"}
+        />
+      </div>
+      <p :if={@conditions == %{}} class="text-xs text-gray-500 dark:text-gray-400">No conditions.</p>
+      <ConditionEditor.rows
+        id_prefix={"#{@dom}-condition-"}
+        conditions={@conditions}
+        target={@target}
+        proxy_user_options={@proxy_users}
+        numbered_labels
+      />
+    </form>
+    """
+  end
+
+  # A branch's or catch's conditions by their editing ids, in order.
+  defp keyed(conditions) do
+    conditions
+    |> List.wrap()
+    |> Enum.filter(&is_map/1)
+    |> Map.new(&{&1["_eid"], &1})
+  end
+
+  # A cache list's, which carry no editing ids, by their place.
+  defp cache_keyed(path, list, conditions) do
+    conditions
+    |> List.wrap()
+    |> Enum.with_index()
+    |> Map.new(fn {condition, index} ->
+      {FlowEditing.cache_condition_key(path, list, index), condition}
+    end)
+  end
+end

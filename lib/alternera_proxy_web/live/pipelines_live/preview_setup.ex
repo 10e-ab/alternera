@@ -218,7 +218,18 @@ defmodule AlterneraProxyWeb.PipelinesLive.PreviewSetup do
         context -> Map.put(values, :context, context)
       end
 
-    opts = opts(setup.inputs, values, setup.recorded_outputs, default_sample())
+    run_with(pipeline, setup, user, tenant_id, values, default_sample())
+  end
+
+  @doc """
+  A dry run of `pipeline` against what `load/4` read, with the input
+  `values` given (`Preview`'s `:inputs`: the recorded ones with what the
+  flow view's Inputs typed over them, its context and call,
+  `FlowInputs.run_values/3`) and `sample` (nil runs the whole body).
+  """
+  @spec run_with(map(), t(), term(), String.t(), map(), map() | nil) :: PreviewPanel.state()
+  def run_with(pipeline, setup, user, tenant_id, values, sample) do
+    opts = opts(setup.inputs, values, setup.recorded_outputs, sample)
     # Each step's outcome shows what it changed (`Preview`'s `:trace_steps`).
     PreviewPanel.run(pipeline, setup.exchange, user, tenant_id, [{:trace_steps, true} | opts])
   end

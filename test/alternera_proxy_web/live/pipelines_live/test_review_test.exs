@@ -171,6 +171,21 @@ defmodule AlterneraProxyWeb.PipelinesLive.TestReviewTest do
       assert has_element?(view, "#pipeline-test-review-done", "All failures handled")
     end
 
+    test "from its address: the flow's Tests mode links here", ctx do
+      path =
+        "/pipelines?" <>
+          URI.encode_query(%{
+            "test_review" => "failures",
+            "test_review_pipeline" => ctx.pipeline.id
+          })
+
+      view = open_page(ctx.conn, path)
+      render(view)
+
+      assert has_element?(view, "#pipeline-test-review")
+      assert has_element?(view, "#pipeline-test-review-pipeline", ctx.pipeline.name)
+    end
+
     test "from a tree node with failures", ctx do
       view = open_page(ctx.conn, "/pipelines?pipelines_group_by=team")
       view |> element("#pipelines-tree-node-review-0") |> render_click()

@@ -34,8 +34,9 @@
 // path and the two branches' places.
 
 const STORAGE_KEY = "pipeline-flow-orientation";
-// The size the user gave a step's live result (`data-flow-result`):
-// put back after every patch, on the next step's result and next time.
+// The largest size the user gave a step's live result
+// (`data-flow-result`) by its corner: the card fits what it shows up to
+// it, after every patch, on the next step's result and next time.
 const RESULT_SIZE_KEY = "pipeline-flow-result-size";
 
 function readResultSize() {
@@ -90,14 +91,16 @@ export default {
     this.orientation = readOrientation();
     this.selected = null;
     this.resultSize = readResultSize();
-    // A resize ends with the pointer let go anywhere: the result's size
-    // then is the user's.
+    // A resize ends with the pointer let go anywhere: the size the drag
+    // left (as an inline width or height; a click leaves none) is the
+    // result's largest from now on.
     this.onResultResized = () => {
       window.removeEventListener("pointerup", this.onResultResized);
       const result = this.el.querySelector("[data-flow-result]");
-      if (!result) return;
+      if (!result || !(result.style.width || result.style.height)) return;
       this.resultSize = { w: result.offsetWidth, h: result.offsetHeight };
       writeResultSize(this.resultSize);
+      this.applyResultSize();
     };
 
     this.onClick = (e) => this.click(e);
@@ -155,12 +158,16 @@ export default {
     window.removeEventListener("pointerup", this.onPointerUp);
   },
 
-  // A patch redraws the result without the size the user dragged it to.
+  // A patch redraws the result without the size the user dragged it to:
+  // that size is its largest, and a small result stays small. The width
+  // and height a drag leaves on it are taken off.
   applyResultSize() {
     const result = this.el.querySelector("[data-flow-result]");
     if (!result || !this.resultSize) return;
-    result.style.width = `${this.resultSize.w}px`;
-    result.style.height = `${this.resultSize.h}px`;
+    result.style.width = "";
+    result.style.height = "";
+    result.style.maxWidth = `${this.resultSize.w}px`;
+    result.style.maxHeight = `${this.resultSize.h}px`;
   },
 
   world() {

@@ -1886,9 +1886,9 @@ then says so, with that reason. The source must fit the mode: a
 Stream script without `each`, or a Full body one with it, is refused
 with a message saying so. Switching the mode keeps a source that fits
 the new one; otherwise the source is replaced by a generated one for the
-mode (from the exchange, as **Generate from step input** does), and the
-switch asks first when the script is your own. **Generate from step
-input** writes for the mode that is chosen. A new step starts in Full body; switch to Stream to stream it. In settings the mode is
+mode (from the exchange, as **Generate from** with **step input** does),
+and the switch asks first when the script is your own. **Generate from**
+writes for the mode that is chosen. A new step starts in Full body; switch to Stream to stream it. In settings the mode is
 `"mode": "stream"` or `"full_body"`; a step saved without one is Stream
 when its source defines `each`, Full body otherwise.
 
@@ -2663,11 +2663,15 @@ bytes that are not text, JSON with no object in it) the script is
 `return res.body`, which sends it on as it is, and so it is when there is
 no input body at all.
 
-**Generate from step input**, beside the language, builds that script
-again from the step's input as the steps before it are now; it asks
-first when the source holds something else, and says why under the
-button when there is no input body (none recorded, empty, over the cap,
-or body transformations off). After **Call upstream now**, a response
+**Generate from**, beside the language, builds that script again from
+the body picked beside it: **step input** (the default), the step's input
+as the steps before it are now, or the **recorded request body** or
+**recorded response body**, the exchange's body as it was recorded. The
+script reads the step's own side whichever body it is built from, so a
+recorded body is a sample of the shape to expect. It asks first when the
+source holds something else, and says why under the button when there is
+no body to build from (none recorded, empty, over the cap, not stored as
+text, or body transformations off). After **Call upstream now**, a response
 step's input is the response from your call, so a response recorded
 only in part still gives a full script once you have called the
 upstream; the JSON field suggestions for the response follow the same
@@ -4848,10 +4852,8 @@ list (the actions menu in the table, the row's icons in the tree, and
 step's called pipeline there. It shows the saved pipeline, or your draft
 while you have one open, and every member of the tenant can open it; a
 member who may write pipelines can also change it there (see *Editing in
-the flow* below). At the tab's foot, **Open in editor** opens the editor
-as a tab, and **Open as page**
-shows the flow as a page of its own at `/pipelines/<id>/flow`, an
-address you can share.
+the flow* below). The flow is also a page of its own at
+`/pipelines/<id>/flow`, an address you can share.
 
 The request comes in on the left and the response goes out on the right:
 **Before**, **Implementation** and **After** in the order they run, each
@@ -4873,12 +4875,8 @@ lane's label to read a long condition in full.
 Click a step or a container's heading to open its details beside the
 diagram: its section, its description and summary, the pipeline a Call
 step runs (a link to that pipeline's flow), a step's error policy and
-timeout, and a choice's branches with their whole When. **Open in
-editor** opens the editor at that step (as a Workbench tab, or the one
-already open on the pipeline): the step and everything around it
-unfold, and it scrolls into view and flashes. A step saved before step
-ids existed has no **Open in editor**. The close button closes the
-details.
+timeout, and a choice's branches with their whole When. The close
+button closes the details.
 
 ### Editing in the flow
 
@@ -4902,9 +4900,10 @@ and **Before** a **Match** box shows what a request must meet for the
 pipeline to take it: its host, and its conditions in one line. Click it
 for the whole list.
 
-**Edit** in the toolbar (for a member who may write pipelines) lets you
-change the pipeline in the flow; while you edit, **Save**, **Discard**
-and **Done** stand in its place. Your changes go into the pipeline's
+**Edit**, in the bar at the foot of the flow (the Workbench tab's foot,
+or the page's), lets a member who may write pipelines change the
+pipeline in the flow; while you edit, **Save**, **Done** and **Discard**
+stand in its place. Your changes go into the pipeline's
 draft, the same one the editor works on: an editor open on the pipeline
 shows them as they are made, and the flow shows the editor's. A row
 under the toolbar says how many unsaved changes the draft holds and any
@@ -4925,10 +4924,16 @@ are fields, and labels can be added, changed and removed. The match's
 host is a field and its conditions are the editor's: add one with **Add
 condition...**, change it in place, remove it with its bin. A step's
 settings are its plugin's form, as in the editor; every change goes
-into the draft as you make it. Outside edit mode they are only shown.
-The parameters and the context are still edited in the editor, and so
-are the steps of the pipelines that wrap this one or that its Call steps
-run. A flow at an earlier revision, or of a deleted pipeline, has no
+into the draft as you make it, and a field that takes a JSON path
+offers the paths of the preview exchange's body as you type. The
+**Enabled** switch beside the step's section turns the step (or a
+choice, try or cache with all it holds) off and on; the step the
+response comes from has none. Outside edit mode they are only shown.
+The pipeline's settings also hold its **Parameters** and **Context**, the
+editor's own panels (add, change and remove a row, **Declare from the
+steps**); the host and conditions are in the **Match** box, which the
+settings link to. The steps of the pipelines that wrap this one, or that
+its Call steps run, are edited in their own flows. A flow at an earlier revision, or of a deleted pipeline, has no
 **Edit**.
 
 In edit mode the diagram shows a **+** at every place a step can go:
@@ -5014,7 +5019,24 @@ the match, the request and the response before and after, every body,
 and each step's outcome, with **Refresh** to run it again.
 
 In Configuration and Preview, every step that ran shows its time in
-microseconds beside its outcome, all its phases summed, and the
+microseconds beside its outcome, all its phases summed. The steps that
+call out also show, in purple, how long the outside took as the exchange
+recorded it (a dry run calls nothing): the Upstream step the exchange's
+response time, a Request step its calls' (every attempt and redirect).
+**Request**, the first box, shows the method the client sent, and over
+it a caption says who made the request
+(the proxy user, else the client's address) and how long ago, with the
+time itself on hover. **Response**, the last box, shows the status the
+client gets (the dry run's, else the one recorded), and its caption the
+exchange's response time (in purple) and this pipeline's time in the
+dry run. Their details end with **Timing**: a
+Request step's lists its calls; the Upstream step's and **Response**'s
+list this
+pipeline's time in the dry run and every time the exchange recorded,
+from the request body's arrival and the pipelines' matching, request and
+response phases to the **time to first byte** (when the proxy had the
+response head: the upstream's, a mock's or a step's answer, not when it
+sent anything) and the response time. The
 **Match** box says at its top whether the exchange matched (**matched**
 or **not matched**) and how long matching took: the host pattern, then every condition, as the
 proxy checks them. Its details list, under **On this exchange**, which
@@ -5038,18 +5060,54 @@ otherwise its tooltip names the exchange.
 
 In **Configuration**, a step's details hold the same form the editor
 shows for that plugin: locked, and open for changes in edit mode (see
-*Editing in the flow*). The error policy and the timeout stay the
-editor's.
+*Editing in the flow*). In edit mode a step's (or a choice's, try's or
+cache's) **Id** and **Description** are fields above it too: the
+description changes as you type, the id when you leave the field, and an
+id another step already has is refused with a note saying so. A step's
+**Policy** is fields too: **On error** (fail, or continue) and
+**Timeout** in milliseconds, empty for the default; a timeout that is
+not a whole number over 0 is refused with a note.
+
+A choice's, try's or cache's details hold its own settings in edit mode:
+
+- **Choice**: each branch's **Id**, **Description** and **When**
+  conditions (the condition editor, as the match's), a bin to remove a
+  branch (not the last one), **Add branch**, and **Add Otherwise** /
+  **Remove Otherwise**. Reorder the branches by dragging them on the
+  diagram.
+- **Try**: each catch's **Errors** (comma-separated, empty for any),
+  **Then** (go on after the try, or propagate the error), its **When**
+  conditions, a bin (not the last catch), and **Add catch**.
+- **Cache**: **Key**, **Store**, **TTL**, **Wait** and the limits,
+  **Skip the lookup when** and **Keep only when**, and, around the
+  Upstream step, the response rules (the statuses kept and the three
+  yes/no rules).
+
+The steps inside are the diagram's: add, move and remove them there.
+
+A step that reaches outside the proxy (a Request or Call step) shows,
+in its details, what the editor's step card shows of its call: whether
+the dry run uses a kept output, **Run** (or **Run again**) to send its
+call for real and keep its output on the pipeline for later previews,
+**Use the recorded call** when the preview's exchange recorded one, and
+**Forget** to drop the kept output. The Upstream step offers **Call
+upstream now** (**Call again**), sending the request as the steps before
+it leave it and running the steps after on its response, and **Use the
+recording again**. They need a saved pipeline you may change and an
+exchange that is still stored (not a linked exchange's copy); you need
+not be in edit mode, as they change no setting.
 
 **Configuration** previews too, whenever there is an exchange to preview
 against (**Preview against** is shown above the diagram in both): the
-diagram marks every step with what it did on that exchange. While you
-edit a step (in edit mode, its details open), a card under it on the
-diagram shows what it changed: the lines of a body (removed in red,
+diagram marks every step with what it did on that exchange. While
+**Inline diff** in the toolbar is on (it is unless you switch it off),
+the step you select, in edit mode or not, has a card under it on the
+diagram (beside it in the vertical orientation) showing what it changed: the lines of a body (removed in red,
 added in blue, up to 40 and how many more), the headers it set or
-removed, the answer it gave, or its error. Drag its corner to resize it:
-the size stays as it updates, for the next step's card, and next time in
-the same browser. It scrolls inside, and dragging in it does not move
+removed, the answer it gave, or its error. The card is as big as what
+it shows, up to a largest size; drag its corner to set that size, which
+stays as it updates, for the next step's card, and next time in the
+same browser. It scrolls inside, and dragging in it does not move
 the diagram. Under a
 step's form **On this exchange** shows what **Preview** shows for that
 step: the exchange it ran on, its outcome in each phase with its time
@@ -5064,18 +5122,69 @@ while a newer run is on its way the last result stays, dimmed, with
   change in the flow's edit mode goes into that draft, and the editor
   shows it as one of your own unsaved edits. A flow tab in the
   Workbench shows the draft as it is each time you switch back to it.
-- A Script step's **Generate from step input** needs an exchange to
-  preview against, which only the editor has.
+- A Script step added in the flow starts from the body it gets: once
+  the dry run reaches it, its default script is replaced by the one
+  **Generate from** would build from its step input. **Generate from**
+  works as in the editor, from the flow's dry run.
 
 Click **Request** or **Response**, the two ends of the flow, to see what
 the exchange the Preview uses received and sent: its details as the
 monitor shows them, masked values masked, opened on the request or on
 the response and the rest folded. In **Preview**, **Request** first
 lists what goes **into the pipeline** besides the request, as the dry run
-takes it: the **parameters** a call passes (with where each value came
-from, and whether it runs as a call), the **context** the wrappers wrote
-and the **variables** it begins with. **Response** first lists what the
-dry run wrote **out of the pipeline**: the variables it set.
+takes it, in the editor's **Inputs from other pipelines** block: the
+**parameters** a call passes (with where each value came from, and
+**Run as a call**), the **context** the wrappers would have written (the
+names the wrappers declare, the names the steps read and those an outer
+pipeline wrote on the exchange) and the **variables** it begins with.
+Change any of them as in the editor: type over a value, switch **Run as
+a call**, **Add** or remove a context row; the dry run runs again, and
+**Reset to the recorded values** takes them back. A masked value is
+shown masked and runs as recorded. The changes are for the preview
+only, and go when the Preview switches to another exchange.
+**Response** first lists what the dry run wrote **out of the
+pipeline**: the variables it set. Its **What the pipeline changed**
+has the editor's sampling of a large response body, and **Run on the
+full body** for one run on all of it; the sampling settings stay while
+the flow is open.
+
+### History in the flow
+
+**History**, beside **Tests** in the flow's toolbar, lists the
+pipeline's versions in a column left of the diagram, newest first: each
+save's revision, whether it created or updated the pipeline, when, and
+how many fields it changed. The current revision is marked **current**,
+and the one drawn is highlighted.
+
+- **Click a version** to draw the pipeline as it was at that revision,
+  read only. Its details list the fields that save changed, and
+  **Restore revision** saves it as the pipeline again (for a member who
+  may write pipelines): the restore is a new revision, so nothing is
+  lost.
+- **Tick two versions** to compare them. The diagram draws the newer
+  one and marks what changed since the older: a step **added**,
+  **changed** (its settings, description, enabled state, error policy or
+  timeout; a choice's branches) or **moved** to another section or lane,
+  each with a coloured border and its mark in words. A bar above the
+  diagram names the steps that were removed, and the Pipeline and Match
+  boxes say **changed** when their settings or conditions did. Steps are
+  told apart by their ids.
+- **Text** shows the two revisions as the export writes them (without
+  the tests, which are not part of a version) in a line diff instead of
+  the diagram; **Diagram** goes back, **Clear** drops the comparison.
+
+Click a step (or **Request**, **Match**, the Pipeline card) for its
+details: the column on the right then has two tabs, the revision's
+panel and the step's details, and a click on another step opens its
+tab again. Closing the details leaves the revision's panel. A step
+picked stays picked as you draw another revision, found by its step id
+wherever it sits there (nothing is picked when that revision does not
+hold it). History stays on while it draws an earlier revision, and
+edits nothing: opening it leaves edit mode (the draft and its changes
+stay, as with **Done**), and **Edit** is back once you leave it.
+Leaving History draws the flow as you opened it again. A new pipeline
+has no History, and neither does an installation whose licensing leaves
+out version history, as the editor's does.
 
 ### Tests in the flow
 
@@ -5093,8 +5202,29 @@ Pick a test to see its run through the flow: the diagram marks every
 step with what it did and fades those that did not run, as **Preview**
 does for an exchange, and **Response** shows how the test ended. A
 failure lists the expectations that did not hold, masked for a member
-who sees recorded values masked. Pick it again to let go. Tests are made
-from a recorded exchange or in the editor's **Tests** panel.
+who sees recorded values masked. Pick it again to let go.
+
+The panel does what the editor's **Tests** panel does:
+
+- **Run and save** runs the tests on the pipeline as saved and stores
+  the results; a test's **History** lists its stored runs.
+- **Save as test** makes a test from the exchange the preview runs on
+  (not a linked exchange's copy), and **New test** writes one by hand in
+  the pipeline test editor (in the Workbench), where a test's **Edit**
+  opens it too.
+- **Accept new result**, on a test whose run here failed, makes that
+  run's result the test's expectations, and runs the tests again.
+- **Delete** removes a test.
+- **Schedule** sets, changes or removes when the pipeline's tests run on
+  their own.
+- **Check staleness** checks a test's stubs against newer recorded
+  traffic (where licensing includes it); a test with updates says how
+  many, and **Review updates** opens their review on the Pipelines page,
+  as **Review failures** does for the tests whose latest stored run
+  failed.
+
+Every action but the runs and History needs a member who may write
+tests.
 
 When the pipeline has a draft with unsaved changes that the flow does
 not draw (someone else is editing it, or you left it), a note above the

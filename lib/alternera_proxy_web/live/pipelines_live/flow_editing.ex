@@ -43,6 +43,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEditing do
   alias AlterneraProxy.Plugins
   alias AlterneraProxy.Proxy.HttpExchange
   alias AlterneraProxyWeb.Components.ConditionEditor
+  alias AlterneraProxyWeb.PipelinesLive.DeclarationRows
+  alias AlterneraProxyWeb.PipelinesLive.Editor.Draft
   alias AlterneraProxyWeb.PipelinesLive.FlowGraph
   alias AlterneraProxyWeb.PipelinesLive.FlowState
   alias AlterneraProxyWeb.PipelinesLive.NewStep
@@ -178,8 +180,15 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEditing do
       )
 
     case result do
-      {:ok, state} -> FlowState.select(state, "#{list}/#{index}", user)
-      {:error, state} -> state
+      # A Script gets the starter of its input once the dry run reaches
+      # it (`FlowStepEditor`).
+      {:ok, state} ->
+        path = "#{list}/#{index}"
+        state = FlowState.select(state, path, user)
+        if picked == "script", do: %{state | starter_due: path}, else: state
+
+      {:error, state} ->
+        state
     end
   end
 
@@ -304,22 +313,30 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEditing do
   end
 
   @doc """
-  Changes the match condition `eid` (its editing id) with `fun`, on the
-  condition as the draft holds it now.
+  Changes a condition with `fun`, on the condition as the draft holds it
+  now: one of the match's or a branch's or catch's by its editing id
+  (`replace_condition`), or one of a cache's two lists by its
+  `cache_condition_key/3` (the list set whole, `set_cache`).
   """
   @spec change_condition(FlowState.t(), String.t(), (map() -> map()), term()) :: FlowState.t()
-  def change_condition(state, eid, fun, user) do
+  def change_condition(state, key, fun, user) do
     {_result, state} =
       try_ops(
         state,
         fn _state, doc ->
-          case Enum.find(List.wrap(doc["conditions"]), &(&1["_eid"] == eid)) do
-            nil ->
-              {:error, "That condition was removed meanwhile."}
+          case cache_condition(key) do
+            {path, list, index} ->
+              change_cache_list(doc, state, path, list, &List.update_at(&1, index, fun))
 
-            condition ->
-              {:ok,
-               [%{"type" => "replace_condition", "id" => eid, "condition" => fun.(condition)}]}
+            nil ->
+              case find_condition(doc, key) do
+                nil ->
+                  {:error, "That condition was removed meanwhile."}
+
+                condition ->
+                  {:ok,
+                   [%{"type" => "replace_condition", "id" => key, "condition" => fun.(condition)}]}
+              end
           end
         end,
         user
@@ -328,10 +345,310 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEditing do
     state
   end
 
-  @doc "Removes the match condition `eid`."
+  @doc "Removes a condition, named as `change_condition/4` names it."
   @spec remove_condition(FlowState.t(), String.t(), term()) :: FlowState.t()
-  def remove_condition(state, eid, user),
-    do: apply_ops(state, [%{"type" => "remove_condition", "id" => eid}], user)
+  def remove_condition(state, key, user) do
+    case cache_condition(key) do
+      {path, list, index} ->
+        {_result, state} =
+          try_ops(
+            state,
+            fn state, doc ->
+              change_cache_list(doc, state, path, list, &List.delete_at(&1, index))
+            end,
+            user
+          )
+
+        state
+
+      nil ->
+        apply_ops(state, [%{"type" => "remove_condition", "id" => key}], user)
+    end
+  end
+
+  @doc """
+  Adds a condition of `type` to a branch or catch (`owner`, its editing
+  id) or to a cache's list (`owner`, `cache_condition_key/2`), of a type
+  that may stand on the container's side.
+  """
+  @spec add_part_condition(FlowState.t(), String.t(), String.t(), String.t(), term()) ::
+          FlowState.t()
+  def add_part_condition(state, path, owner, type, user) do
+    side = with %{} = node <- FlowGraph.find(state.flow, path), do: Map.get(node, :side)
+
+    if Enum.any?(ConditionEditor.node_types(side || "request"), &(elem(&1, 1) == type)) do
+      condition = ConditionEditor.default_condition(type)
+
+      {_result, state} =
+        try_ops(
+          state,
+          fn state, doc ->
+            case cache_condition(owner <> "|0") do
+              {path, list, _index} ->
+                change_cache_list(doc, state, path, list, &(&1 ++ [condition]))
+
+              nil ->
+                {:ok, [%{"type" => "add_condition", "owner" => owner, "condition" => condition}]}
+            end
+          end,
+          user
+        )
+
+      state
+    else
+      Logger.warning("Pipeline flow: #{inspect(type)} may not stand in #{path}")
+      state
+    end
+  end
+
+  @doc """
+  The owner a part's condition picker names (`node_condition_type[<owner>]`):
+  a branch's or catch's `"part|<path>|<editing id>"`, a cache list's
+  `cache_condition_key/3`; both carry the container's path, as the picker
+  sends itself alone.
+  """
+  @spec part_owner(String.t(), String.t()) :: String.t()
+  def part_owner(path, eid), do: "part|#{path}|#{eid}"
+
+  @doc """
+  A picker's owner read back: `{path, owner}`, the owner as
+  `add_part_condition/5` takes it (a part's editing id, or the cache
+  list's key); nil for one that names neither.
+  """
+  @spec picker_owner(String.t()) :: {String.t(), String.t()} | nil
+  def picker_owner("part|" <> rest) do
+    case String.split(rest, "|") do
+      [path, eid] -> {path, eid}
+      _other -> nil
+    end
+  end
+
+  def picker_owner("cache|" <> rest = owner) do
+    case String.split(rest, "|") do
+      [path, list] when list in ["skip_lookup_when", "store_when"] -> {path, owner}
+      _other -> nil
+    end
+  end
+
+  def picker_owner(_owner), do: nil
+
+  @doc """
+  The name a cache's condition goes by in the flow (a cache's two lists
+  hold no editing ids): `"cache|<path>|<list>"` for the list, with
+  `"|<index>"` for one condition in it.
+  """
+  @spec cache_condition_key(String.t(), String.t(), non_neg_integer() | nil) :: String.t()
+  def cache_condition_key(path, list, nil), do: "cache|#{path}|#{list}"
+  def cache_condition_key(path, list, index), do: "cache|#{path}|#{list}|#{index}"
+
+  defp cache_condition("cache|" <> rest) do
+    with [path, list, index] when list in ["skip_lookup_when", "store_when"] <-
+           String.split(rest, "|"),
+         {index, ""} <- Integer.parse(index) do
+      {path, list, index}
+    else
+      _other -> nil
+    end
+  end
+
+  defp cache_condition(_key), do: nil
+
+  defp change_cache_list(doc, state, path, list, fun) do
+    with {:ok, node} <- doc_container(doc, state, path, "cache") do
+      {:ok, [cache_op(node, list, node |> Map.get(list) |> List.wrap() |> fun.())]}
+    end
+  end
+
+  defp cache_op(node, field, value),
+    do: %{"type" => "set_cache", "id" => node["id"], "field" => field, "value" => value}
+
+  # A condition anywhere in the document, by its editing id.
+  defp find_condition(term, eid) when is_list(term),
+    do: Enum.find_value(term, &find_condition(&1, eid))
+
+  defp find_condition(%{"_eid" => eid, "type" => _type} = condition, eid), do: condition
+
+  defp find_condition(%{} = map, eid),
+    do: map |> Map.values() |> Enum.find_value(&find_condition(&1, eid))
+
+  defp find_condition(_other, _eid), do: nil
+
+  # ── containers ──────────────────────────────────────────────────────────
+
+  @doc """
+  A change to the choice, try or cache at `path`: `what` is
+  `:add_branch`, `{:remove_branch, eid}`, `{:set_branch, eid, field,
+  value}`, `:toggle_otherwise`, `:add_catch`, `{:remove_catch, eid}`,
+  `{:set_catch, eid, field, value}` or `{:set_cache, field, value}` (a
+  setting, a limit, the statuses kept or a response rule as typed).
+  """
+  @spec change_container(FlowState.t(), String.t(), term(), term()) :: FlowState.t()
+  def change_container(state, path, what, user) do
+    {_result, state} =
+      try_ops(
+        state,
+        fn state, doc ->
+          with {:ok, node} <- doc_container(doc, state, path, container_type(what)) do
+            container_ops(node, what)
+          end
+        end,
+        user
+      )
+
+    state
+  end
+
+  defp container_type(what) when what in [:add_branch, :toggle_otherwise], do: "choice"
+  defp container_type(:add_catch), do: "try"
+  defp container_type({op, _eid}) when op in [:remove_branch], do: "choice"
+  defp container_type({:remove_catch, _eid}), do: "try"
+  defp container_type({:set_branch, _eid, _field, _value}), do: "choice"
+  defp container_type({:set_catch, _eid, _field, _value}), do: "try"
+  defp container_type({:set_cache, _field, _value}), do: "cache"
+
+  defp container_ops(%{"id" => id}, :add_branch),
+    do: {:ok, [%{"type" => "add_branch", "id" => id}]}
+
+  defp container_ops(%{"id" => id} = node, :toggle_otherwise) do
+    type = if is_list(node["otherwise"]), do: "remove_otherwise", else: "add_otherwise"
+    {:ok, [%{"type" => type, "id" => id}]}
+  end
+
+  defp container_ops(%{"id" => id} = node, {:remove_branch, eid}) do
+    if length(List.wrap(node["branches"])) > 1,
+      do: {:ok, [%{"type" => "remove_branch", "id" => id, "branch" => eid}]},
+      else: {:error, "A choice needs a branch."}
+  end
+
+  defp container_ops(%{"id" => id}, {:set_branch, eid, field, value})
+       when field in ["step_id", "description"] do
+    value =
+      if field == "description" and String.trim(value) == "", do: nil, else: String.trim(value)
+
+    {:ok,
+     [%{"type" => "set_branch", "id" => id, "branch" => eid, "field" => field, "value" => value}]}
+  end
+
+  defp container_ops(%{"id" => id}, :add_catch), do: {:ok, [%{"type" => "add_catch", "id" => id}]}
+
+  defp container_ops(%{"id" => id} = node, {:remove_catch, eid}) do
+    if length(List.wrap(node["catches"])) > 1,
+      do: {:ok, [%{"type" => "remove_catch", "id" => id, "catch" => eid}]},
+      else: {:error, "A try needs a catch."}
+  end
+
+  defp container_ops(%{"id" => id}, {:set_catch, eid, field, value})
+       when field in ["errors", "then"],
+       do:
+         {:ok,
+          [
+            %{
+              "type" => "set_catch",
+              "id" => id,
+              "catch" => eid,
+              "field" => field,
+              "value" => value
+            }
+          ]}
+
+  defp container_ops(node, {:set_cache, field, value})
+       when field in ["key", "store", "ttl", "wait_ms"],
+       do: {:ok, [cache_op(node, field, value)]}
+
+  defp container_ops(node, {:set_cache, field, value})
+       when field in ["max_entries", "max_value_bytes", "max_bytes"] do
+    limits = node |> Map.get("limits") |> map_or_empty() |> put_number(field, value)
+    {:ok, [cache_op(node, "limits", limits)]}
+  end
+
+  defp container_ops(node, {:set_cache, "statuses", value}) do
+    statuses =
+      value
+      |> String.split(~r/[\s,]+/, trim: true)
+      |> Enum.map(fn status ->
+        case Integer.parse(status) do
+          {integer, ""} -> integer
+          _ -> status
+        end
+      end)
+
+    response = node |> Map.get("response") |> map_or_empty()
+
+    response =
+      if statuses == [],
+        do: Map.delete(response, "statuses"),
+        else: Map.put(response, "statuses", statuses)
+
+    {:ok, [cache_op(node, "response", response)]}
+  end
+
+  defp container_ops(node, {:set_cache, rule, value})
+       when rule in ["cache_authorized", "allow_set_cookie", "status_header"] do
+    response = node |> Map.get("response") |> map_or_empty()
+
+    response =
+      if value in ["true", true],
+        do: Map.put(response, rule, true),
+        else: Map.delete(response, rule)
+
+    {:ok, [cache_op(node, "response", response)]}
+  end
+
+  defp container_ops(_node, what) do
+    Logger.warning("Pipeline flow: ignored a container change #{inspect(what)}")
+    {:ok, []}
+  end
+
+  defp map_or_empty(%{} = map), do: map
+  defp map_or_empty(_none), do: %{}
+
+  # A typed number as the document keeps it: whole numbers as numbers,
+  # anything else as typed (the save refuses it by name), blank removed.
+  defp put_number(map, key, value) do
+    case String.trim(value) do
+      "" ->
+        Map.delete(map, key)
+
+      trimmed ->
+        case Integer.parse(trimmed) do
+          {integer, ""} -> Map.put(map, key, integer)
+          _ -> Map.put(map, key, trimmed)
+        end
+    end
+  end
+
+  @doc """
+  The container at `path` as the draft's session holds it, its parts'
+  editing ids on them (`FlowState`'s `draft.containers`), else nil.
+  """
+  @spec doc_container(FlowState.t(), String.t()) :: map() | nil
+  def doc_container(%{draft: %{containers: containers}} = state, path) do
+    case FlowGraph.find(state.flow, path) do
+      %{step_id: id} when is_binary(id) -> Map.get(containers, id)
+      _none -> nil
+    end
+  end
+
+  def doc_container(_state, _path), do: nil
+
+  defp doc_container(doc, state, path, type) do
+    with %{step_id: id} when is_binary(id) <- FlowGraph.find(state.flow, path),
+         %{"type" => ^type} = node <- find_node(doc, id) do
+      {:ok, node}
+    else
+      _gone -> {:error, "That #{type} is no longer in the flow."}
+    end
+  end
+
+  # A node anywhere in the document, by its id.
+  defp find_node(term, id) when is_list(term), do: Enum.find_value(term, &find_node(&1, id))
+
+  defp find_node(%{"id" => id} = node, id)
+       when is_map_key(node, "type") or is_map_key(node, "plugin"),
+       do: node
+
+  defp find_node(%{} = map, id), do: map |> Map.values() |> Enum.find_value(&find_node(&1, id))
+  defp find_node(_other, _id), do: nil
 
   @doc """
   Where the node at `path` stands, for the details' Move and Remove: its
@@ -404,6 +721,126 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEditing do
       {:ok, state} -> FlowState.deselect(state)
       {:error, state} -> state
     end
+  end
+
+  @doc """
+  Enables or disables the node at `path` (`set_node`'s `enabled`): a
+  disabled step, or a container with all it holds, is skipped when the
+  pipeline runs. Not the step the response comes from.
+  """
+  @spec set_enabled(FlowState.t(), String.t(), boolean(), term()) :: FlowState.t()
+  def set_enabled(state, path, enabled, user) do
+    {_result, state} =
+      try_ops(
+        state,
+        fn state, _doc ->
+          with {:ok, id} <- node_id(state, path),
+               do:
+                 {:ok,
+                  [%{"type" => "set_node", "id" => id, "field" => "enabled", "value" => enabled}]}
+        end,
+        user
+      )
+
+    state
+  end
+
+  @doc """
+  Changes the pipeline's declared `:parameters` or `:context` rows (the
+  editor panels' form, `Editor.Draft.parameter_rows/1`) with `fun`, and
+  sends them to the draft whole (`set_parameters`, `set_context`), at
+  most `DeclarationRows.max/1` of them.
+  """
+  @spec change_rows(FlowState.t(), :parameters | :context, (list() -> list()), term()) ::
+          FlowState.t()
+  def change_rows(state, what, fun, user) do
+    {_result, state} =
+      try_ops(
+        state,
+        fn _state, doc ->
+          rows = current_rows(doc, what)
+          changed = rows |> fun.() |> Enum.take(DeclarationRows.max(what))
+
+          cond do
+            changed == rows -> {:ok, []}
+            what == :parameters -> {:ok, [%{"type" => "set_parameters", "parameters" => changed}]}
+            true -> {:ok, [%{"type" => "set_context", "context" => changed}]}
+          end
+        end,
+        user
+      )
+
+    state
+  end
+
+  @doc "The declared `:parameters` or `:context` rows of a pipeline or draft document."
+  @spec current_rows(map(), :parameters | :context) :: list()
+  def current_rows(doc, :parameters), do: Draft.parameter_rows(stored(doc, "parameters"))
+  def current_rows(doc, :context), do: Draft.context_rows(stored(doc, "context"))
+
+  defp stored(doc, key), do: Map.get(doc, key) || Map.get(doc, String.to_existing_atom(key)) || []
+
+  @doc """
+  Whether a node's id and description are fields in its details: in edit
+  mode, on a node of this pipeline that has an id (the step the response
+  comes from included).
+  """
+  @spec node_fields?(FlowState.t(), map()) :: boolean()
+  def node_fields?(%{editing?: true, draft: %{}} = state, %{pipeline_id: pipeline_id, step_id: id})
+      when is_binary(id),
+      do: pipeline_id == to_string(state.pipeline.id)
+
+  def node_fields?(_state, _node), do: false
+
+  @doc """
+  Sets a node's `"step_id"`, `"description"`, `"on_error"` or
+  `"timeout_ms"` (`set_node`), by its path in the flow: a value the draft
+  refuses (an id taken, or not one) says why in the notice row; an empty
+  description is none, an empty timeout the default one. A new id keeps
+  the node picked.
+  """
+  @spec set_node(FlowState.t(), String.t(), String.t(), String.t(), term()) :: FlowState.t()
+  def set_node(state, path, field, value, user)
+      when field in ["step_id", "description", "on_error", "timeout_ms"] do
+    value =
+      case {field, String.trim(value)} do
+        {"description", ""} -> nil
+        {"description", _text} -> value
+        # An empty timeout is the default one.
+        {"timeout_ms", ""} -> nil
+        {"timeout_ms", typed} -> timeout(typed)
+        {_field, trimmed} -> trimmed
+      end
+
+    if value == :invalid,
+      do: %{state | edit_notice: {:error, "A timeout is a whole number of milliseconds, over 0."}},
+      else: put_node(state, path, field, value, user)
+  end
+
+  defp timeout(typed) do
+    case Integer.parse(typed) do
+      {ms, ""} when ms > 0 -> ms
+      _other -> :invalid
+    end
+  end
+
+  defp put_node(state, path, field, value, user) do
+    {_result, state} =
+      try_ops(
+        state,
+        fn state, _doc ->
+          case FlowGraph.find(state.flow, path) do
+            %{step_id: id} when is_binary(id) ->
+              {:ok, [%{"type" => "set_node", "id" => id, "field" => field, "value" => value}]}
+
+            _gone ->
+              {:error, "That step is no longer in the flow."}
+          end
+        end,
+        user
+      )
+
+    state
   end
 
   # The node's stored id, for a node of this pipeline (not a wrapper's or

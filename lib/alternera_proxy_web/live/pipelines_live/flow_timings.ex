@@ -1,0 +1,145 @@
+defmodule AlterneraProxyWeb.PipelinesLive.FlowTimings do
+  @moduledoc """
+  The times the flow shows beside the steps' own in Configuration and
+  Preview (`FlowComponents`): how long the exchange took to answer, on the
+  Upstream step and the Response end; how long a Request step's calls took,
+  as recorded on the exchange (its `summary.outbound_us`, every attempt and
+  redirect); the dry run's pipeline time, matching and every step summed,
+  on the Response end; and, in the details, every time the exchange
+  recorded. A dry run calls nothing, so the response and call times are
+  the exchange's, as it ran.
+
+  Beside them, what the ends show of the exchange: on the Request end its
+  method, who made it (its proxy user, else the client's address) and when; on the
+  Response end the status the client gets, the dry run's (what the
+  pipeline as drawn would answer), else the one recorded.
+  """
+
+  alias AlterneraProxyWeb.PipelinesLive.FlowState
+  alias AlterneraProxyWeb.PipelinesLive.PreviewSetup
+
+  @type t :: %{
+          response_us: non_neg_integer() | nil,
+          pipeline_us: non_neg_integer() | nil,
+          calls: %{String.t() => non_neg_integer()},
+          rows: [{String.t(), non_neg_integer(), String.t()}],
+          status: pos_integer() | nil,
+          method: String.t() | nil,
+          requested_at: DateTime.t() | nil,
+          user: String.t() | nil,
+          client_ip: String.t() | nil
+        }
+
+  @doc "The times to show, or nil outside Configuration and Preview."
+  @spec build(FlowState.t()) :: t() | nil
+  def build(%{details_tab: tab, preview: %{} = preview} = state)
+      when tab in [:configuration, :preview] do
+    exchange = exchange(preview)
+
+    %{
+      response_us: exchange && int(Map.get(exchange, :response_time_us)),
+      pipeline_us: pipeline_us(preview),
+      calls: calls(FlowState.recorded_steps(state)),
+      rows: rows(exchange),
+      status: status(preview, exchange),
+      method: method(preview, exchange),
+      requested_at: exchange && Map.get(exchange, :requested_at),
+      user: exchange && user_name(Map.get(exchange, :proxy_user)),
+      client_ip: exchange && Map.get(exchange, :client_ip)
+    }
+  end
+
+  def build(_state), do: nil
+
+  @doc "Microseconds in short: `840 µs`, `4.2 ms`, `866 ms`, `1.24 s`."
+  @spec format(non_neg_integer()) :: String.t()
+  def format(us) when us < 1000, do: "#{us} µs"
+  def format(us) when us < 10_000, do: "#{Float.round(us / 1000, 1)} ms"
+  def format(us) when us < 1_000_000, do: "#{round(us / 1000)} ms"
+  def format(us), do: "#{Float.round(us / 1_000_000, 2)} s"
+
+  defp status(%{dry: {:ok, %{response: %{after: %{status: status}}}}}, _exchange)
+       when is_integer(status),
+       do: status
+
+  defp status(_preview, %{} = exchange), do: int(Map.get(exchange, :status_code))
+  defp status(_preview, _none), do: nil
+
+  # The method the client sent: the exchange's, else the dry run's
+  # request as it came in.
+  defp method(_preview, %{method: method}) when is_binary(method), do: method
+
+  defp method(%{dry: {:ok, %{request: %{before: %{method: method}}}}}, _exchange)
+       when is_binary(method),
+       do: method
+
+  defp method(_preview, _exchange), do: nil
+
+  # A proxy user loaded with the exchange (`FlowState`), by the name the
+  # monitor shows.
+  defp user_name(%{display_name: name}) when is_binary(name) and name != "", do: name
+  defp user_name(%{username: name}) when is_binary(name), do: name
+  defp user_name(_none), do: nil
+
+  defp exchange(%{exchange: %{} = exchange}), do: exchange
+  defp exchange(_preview), do: nil
+
+  # The dry run's: matching, and every step's time in every phase.
+  defp pipeline_us(%{dry: {:ok, %{match: match} = result}}) do
+    steps =
+      result
+      |> PreviewSetup.outcomes()
+      |> Enum.map(&(int(Map.get(&1, :time_us)) || 0))
+      |> Enum.sum()
+
+    (int(Map.get(match, :us)) || 0) + steps
+  end
+
+  defp pipeline_us(_preview), do: nil
+
+  # A recorded step's calls, by its path, for the steps that made any.
+  defp calls(steps) do
+    for step <- steps,
+        us = int(get(get(step, :summary) || %{}, :outbound_us)),
+        us != nil and us > 0,
+        into: %{},
+        do: {to_string(get(step, :path)), us}
+  end
+
+  # Every time the exchange recorded, in the order it ran.
+  defp rows(nil), do: []
+
+  defp rows(exchange) do
+    pipeline_time = get(Map.get(exchange, :metadata) || %{}, :pipeline_time) || %{}
+
+    [
+      {"Request body received", Map.get(exchange, :request_body_received_us),
+       "From the request's arrival to its body's last byte"},
+      {"Pipelines: matching", get(pipeline_time, :match), "Every pipeline's match, summed"},
+      {"Pipelines: request", get(pipeline_time, :request),
+       "The pipelines' request phase, their calls included"},
+      # When the proxy had the response head, not when it sent anything.
+      {"Time to first byte", Map.get(exchange, :first_byte_response_time_us),
+       "From the request's arrival to the response head the proxy got: the upstream's, a mock's or a step's answer"},
+      {"Pipelines: response", get(pipeline_time, :response), "The pipelines' response phase"},
+      {"Pipelines: waiting on calls", get(pipeline_time, :outbound),
+       "Part of the phases above: the steps' calls outside the proxy"},
+      {"Response time", Map.get(exchange, :response_time_us),
+       "From the request's arrival to the response going back"}
+    ]
+    |> Enum.flat_map(fn {label, us, title} ->
+      case {label, int(us)} do
+        {_label, nil} -> []
+        # No call waited on: nothing to say.
+        {"Pipelines: waiting on calls", 0} -> []
+        {_label, us} -> [{label, us, title}]
+      end
+    end)
+  end
+
+  defp get(map, key) when is_map(map), do: Map.get(map, key, Map.get(map, Atom.to_string(key)))
+  defp get(_value, _key), do: nil
+
+  defp int(value) when is_integer(value) and value >= 0, do: value
+  defp int(_value), do: nil
+end

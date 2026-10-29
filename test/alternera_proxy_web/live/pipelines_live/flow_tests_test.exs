@@ -109,13 +109,13 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTestsTest do
     view = open_tests(conn, pipeline)
     refute has_element?(view, "#pipeline-flow-test-outcome")
 
-    view |> element("#pipeline-flow-test-#{saved.id} button") |> render_click()
+    view |> element("#pipeline-flow-test-#{saved.id}-pick") |> render_click()
 
     assert has_element?(view, "#pipeline-flow-test-outcome", "Passed")
     assert has_element?(view, ~s|[data-flow-node="after/0"] .ap-pill|)
 
     # Picked again, it lets go.
-    view |> element("#pipeline-flow-test-#{saved.id} button") |> render_click()
+    view |> element("#pipeline-flow-test-#{saved.id}-pick") |> render_click()
     refute has_element?(view, "#pipeline-flow-test-outcome")
   end
 
@@ -168,5 +168,113 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTestsTest do
              |> then(&Map.new(&1, fn step -> {step.path, step} end))
 
     assert Map.has_key?(steps, "after/0")
+  end
+
+  describe "the tests' actions" do
+    test "Run and save stores a run, which the test's History lists",
+         %{conn: conn, pipeline: pipeline, saved: saved, tenant: tenant} do
+      view = open_tests(conn, pipeline)
+
+      view |> element("#pipeline-flow-tests-run-saved") |> render_click()
+      render_async(view, 10_000)
+
+      assert has_element?(view, "#pipeline-flow-tests-notice", "Ran and stored the tests")
+      assert [_stored] = PipelineTests.history(saved, tenant.id)
+
+      view |> element("#pipeline-flow-test-#{saved.id}-history-toggle") |> render_click()
+      assert has_element?(view, "#pipeline-flow-test-#{saved.id}-history", "Passed")
+    end
+
+    test "a failed run's result is accepted, and the test passes again",
+         %{conn: conn, pipeline: pipeline, saved: saved, tenant: tenant} do
+      pipeline
+      |> Ash.Changeset.for_update(
+        :update,
+        %{
+          after: [
+            %{
+              "id" => "tag",
+              "plugin" => "rewrite",
+              "settings" => %{"rewrites" => [%{"type" => "headers", "set" => %{"X-Part" => "2"}}]}
+            }
+          ]
+        },
+        authorize?: false,
+        tenant: tenant.id
+      )
+      |> Ash.update!()
+
+      view = open_tests(conn, pipeline)
+      assert outcome(view, saved) == "failed"
+
+      view |> element("#pipeline-flow-test-#{saved.id}-accept") |> render_click()
+      assert has_element?(view, "#pipeline-flow-tests-notice", "Accepted the new result")
+      assert outcome(view, saved) == "passed"
+    end
+
+    test "Delete removes a test", %{conn: conn, pipeline: pipeline, saved: saved} do
+      view = open_tests(conn, pipeline)
+
+      view |> element("#pipeline-flow-test-#{saved.id}-delete") |> render_click()
+
+      refute has_element?(view, "#pipeline-flow-test-#{saved.id}")
+      assert has_element?(view, "#pipeline-flow-tests-none")
+    end
+
+    test "Save as test makes one from the preview's exchange",
+         %{conn: conn, pipeline: pipeline, tenant: tenant} do
+      exchange =
+        ListFixtures.create_http_exchange(tenant, %{
+          url: "http://parts.example/parts/2",
+          direction: :reverse,
+          status_code: 200,
+          upstream: "called",
+          applied_pipeline_ids: [pipeline.id],
+          response_headers: %{"content-type" => "application/json"},
+          response_storage_type: :inline_text,
+          response_text_body: ~s({"partNo":"2"}),
+          response_body_size: 13
+        })
+
+      {:ok, view, _html} = live(conn, ~p"/pipelines/#{pipeline}/flow?exchange=#{exchange.id}")
+      view |> element("#pipeline-flow-mode-tests") |> render_click()
+      render_async(view, 10_000)
+
+      view |> element("#pipeline-flow-tests-save-preview") |> render_click()
+
+      assert has_element?(view, "#pipeline-flow-tests-notice", "Saved test")
+      assert has_element?(view, "#pipeline-flow-tests", "GET /parts/2")
+    end
+
+    test "the schedule is set, shown and removed", %{conn: conn, pipeline: pipeline} do
+      view = open_tests(conn, pipeline)
+
+      view |> element("#pipeline-flow-tests-schedule-edit", "Set schedule") |> render_click()
+
+      view
+      |> element("#pipeline-flow-tests-schedule-form")
+      |> render_submit(%{"schedule" => %{"cron_schedule" => "0 6 * * *", "enabled" => "true"}})
+
+      assert has_element?(view, "#pipeline-flow-tests-notice", "Saved the test schedule")
+      assert has_element?(view, "#pipeline-flow-tests-schedule-edit", "Edit schedule")
+
+      view |> element("#pipeline-flow-tests-schedule-remove") |> render_click()
+      assert has_element?(view, "#pipeline-flow-tests-schedule-edit", "Set schedule")
+    end
+
+    test "a member who may not write tests runs them but changes nothing",
+         %{conn: conn, pipeline: pipeline, saved: saved, tenant: tenant} do
+      viewer = MaskingFixtures.member(tenant, "log_viewer")
+      view = open_tests(log_in_user(conn, viewer), pipeline)
+
+      assert has_element?(view, "#pipeline-flow-tests-run-saved")
+      assert has_element?(view, "#pipeline-flow-test-#{saved.id}-history-toggle")
+      refute has_element?(view, "#pipeline-flow-test-#{saved.id}-delete")
+      refute has_element?(view, "#pipeline-flow-tests-schedule-edit")
+
+      render_click(view, "flow_test_delete", %{"id" => saved.id})
+      assert has_element?(view, "#pipeline-flow-tests-notice")
+      assert has_element?(view, "#pipeline-flow-test-#{saved.id}")
+    end
   end
 end

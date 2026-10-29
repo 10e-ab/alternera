@@ -33,7 +33,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowNewTest do
     {:ok, view, _html} = live(conn, ~p"/pipelines/new/flow")
 
     assert has_element?(view, ~s|[data-flow-node="pipeline"]|, "New pipeline")
-    assert has_element?(view, "#pipeline-flow-edit-actions #pipeline-flow-edit-save", "Create")
+    assert has_element?(view, "#pipeline-flow-actions #pipeline-flow-edit-save", "Create")
     refute has_element?(view, "#pipeline-flow-edit-discard")
     refute has_element?(view, "#pipeline-flow-edit-done")
     assert has_element?(view, "#pipeline-flow-mode-tests[disabled]")

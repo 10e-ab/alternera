@@ -115,7 +115,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowMaskingTest do
     view |> element("#pipeline-flow-mode [phx-value-tab='preview']") |> render_click()
     render_hook(view, "select_node", %{"path" => "request"})
 
-    assert has_element?(view, "#pipeline-flow-inputs-parameters", "item_number")
-    refute has_element?(view, "#pipeline-flow-inputs-parameters", @item)
+    # Shown masked, and not as a field holding the value.
+    assert has_element?(view, "#pipeline-flow-pipeline-preview-parameters", "item_number")
+    refute has_element?(view, "#pipeline-flow-pipeline-preview-parameters", @item)
+    assert has_element?(view, "p#pipeline-flow-pipeline-preview-param-item_number-value")
+    refute has_element?(view, "input[name='inputs[call][item_number]']")
   end
 end

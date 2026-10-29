@@ -7,9 +7,11 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowPipelinePanel do
 
   Outside edit mode it lists the settings. In edit mode (`FlowEditing`)
   the pipeline's fields are a form whose every change is a `set_meta`
-  operation on the draft (`flow_set_meta`), and the labels can be added,
-  changed and removed. The match conditions, the parameters and the
-  context are listed, with a link to the editor where they are edited.
+  operation on the draft (`flow_set_meta`), the labels can be added,
+  changed and removed, and the declared parameters and context are the
+  editor's own panels (`Editor.Panels`), each change sent to the draft
+  whole (`FlowEditing.change_rows/4`). The match is listed, with a link
+  to the Match box, where it is edited.
 
   On top, the **Linked exchange**, as the editor's Details column has it:
   the exchange the pipeline links (the draft's), with Copy and Show (a
@@ -24,6 +26,12 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowPipelinePanel do
   import AlterneraProxyWeb.Components.EnabledSwitch, only: [enabled_switch: 1]
   import AlterneraProxyWeb.Components.HelpLink, only: [help_link: 1]
 
+  alias AlterneraProxy.Pipelines.CallInputs
+  alias AlterneraProxy.Pipelines.ContextDeclarations
+  alias AlterneraProxy.Pipelines.ContextRefs
+  alias AlterneraProxy.Pipelines.Declarations
+  alias AlterneraProxy.Pipelines.Flow
+  alias AlterneraProxyWeb.PipelinesLive.Editor.Panels
   alias AlterneraProxyWeb.PipelinesLive.FlowEditing
   alias AlterneraProxyWeb.PipelinesLive.FlowGraph
   alias AlterneraProxyWeb.PipelinesLive.FlowState
@@ -45,8 +53,6 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowPipelinePanel do
   attr :flow, :map, required: true
   attr :target, :any, default: nil
   attr :current_user, :any, required: true
-  attr :editor_href, :string, required: true
-  attr :editor_key, :string, required: true
 
   def panel(assigns) do
     pipeline = assigns.flow.drawn_from
@@ -66,6 +72,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowPipelinePanel do
         host_pattern: field(pipeline, "host_pattern"),
         parameters: names(field(pipeline, "parameters")),
         context: names(field(pipeline, "context")),
+        parameter_rows: FlowEditing.current_rows(pipeline, :parameters),
+        context_rows: FlowEditing.current_rows(pipeline, :context),
         editing?: assigns.flow.editing?,
         can_edit?: FlowEditing.can_edit?(assigns.flow)
       )
@@ -80,7 +88,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowPipelinePanel do
               <% @editing? -> %>
                 Changes go into the draft.
               <% @can_edit? -> %>
-                Its own settings. Edit, in the toolbar, to change them.
+                Its own settings. Edit, at the bottom, to change them.
               <% true -> %>
                 Its own settings.
             <% end %>
@@ -280,20 +288,53 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowPipelinePanel do
           <.alternera_detail_list layout="rows" size="xs">
             <:item label="Host">{@host_pattern || "any host"}</:item>
             <:item label="Conditions">{FlowGraph.conditions_text(@conditions, :infinity)}</:item>
-            <:item label="Parameters">{list_text(@parameters)}</:item>
-            <:item label="Context">{list_text(@context)}</:item>
           </.alternera_detail_list>
           <p class="mt-2 text-xs text-gray-500 dark:text-gray-400">
-            The match conditions, parameters and context are edited in the <.link
-              id={"#{@id}-pipeline-open-editor"}
-              navigate={@editor_href}
-              data-workbench-open={@editor_key}
+            The host and the conditions are in the <button
+              type="button"
+              id={"#{@id}-pipeline-open-match"}
+              phx-click="select_node"
+              phx-value-path="match"
+              phx-target={@target}
               class="text-blue-600 hover:underline dark:text-blue-400"
-            >
-              editor
-            </.link>.
+            >Match box</button>.
           </p>
         </section>
+
+        <%!-- The declared parameters and context: the editor's panels in
+             edit mode, in a form as their fields send their own
+             changes; listed otherwise. --%>
+        <%= if @editing? do %>
+          <form id={"#{@id}-pipeline-declarations"} onsubmit="return false" class="space-y-2">
+            <Panels.parameters_panel
+              parameters={@parameter_rows}
+              continue?={Flow.pivot_kind(@flow.drawn_from) == :continue}
+              undeclared={undeclared_reads(@flow.drawn_from, @parameter_rows)}
+              errors={[]}
+              read_only={false}
+              collab={nil}
+              myself={@target}
+              dom_prefix={"#{@id}-"}
+            />
+            <Panels.context_panel
+              context={@context_rows}
+              undeclared={undeclared_writes(@flow.drawn_from, @context_rows)}
+              errors={[]}
+              read_only={false}
+              collab={nil}
+              myself={@target}
+              dom_prefix={"#{@id}-"}
+            />
+          </form>
+        <% else %>
+          <section id={"#{@id}-pipeline-declarations"}>
+            <h3 class="ap-flow-details-heading">Declarations</h3>
+            <.alternera_detail_list layout="rows" size="xs">
+              <:item label="Parameters">{list_text(@parameters)}</:item>
+              <:item label="Context">{list_text(@context)}</:item>
+            </.alternera_detail_list>
+          </section>
+        <% end %>
       </div>
     </aside>
     """
@@ -445,6 +486,23 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowPipelinePanel do
 
   defp bytes(nil), do: "the tenant's"
   defp bytes(value), do: "#{value} bytes"
+
+  # The inputs the steps read, and the context names they write, that the
+  # rows do not declare: what "Declare from the steps" would add.
+  defp undeclared_reads(pipeline, rows) do
+    declared = rows |> Declarations.names() |> Enum.reject(&(&1 in [nil, ""]))
+    pipeline |> CallInputs.refs() |> Enum.reject(&(&1 in declared))
+  end
+
+  defp undeclared_writes(pipeline, rows) do
+    declared = rows |> ContextDeclarations.names() |> Enum.reject(&(&1 in [nil, ""]))
+
+    pipeline
+    |> ContextRefs.write_sites()
+    |> Enum.map(& &1.name)
+    |> Enum.uniq()
+    |> Enum.reject(&(&1 in declared))
+  end
 
   defp list_text([]), do: "none"
   defp list_text(names), do: Enum.join(names, ", ")

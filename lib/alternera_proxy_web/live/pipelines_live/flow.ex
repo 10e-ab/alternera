@@ -31,13 +31,16 @@ defmodule AlterneraProxyWeb.PipelinesLive.Flow do
   import AlterneraProxyWeb.Components.HelpLink, only: [help_link: 1]
 
   import AlterneraProxyWeb.PipelinesLive.FlowComponents,
-    only: [flow_view: 1, edit_link: 1, revision_callout: 1]
+    only: [flow_view: 1, edit_actions: 1, revision_callout: 1]
 
   require Logger
 
   alias AlterneraProxy.Pipelines.Pipeline
+  alias AlterneraProxyWeb.PipelinesLive.FlowComponents
   alias AlterneraProxyWeb.PipelinesLive.FlowEvents
+  alias AlterneraProxyWeb.PipelinesLive.FlowRuns
   alias AlterneraProxyWeb.PipelinesLive.FlowState
+  alias AlterneraProxyWeb.PipelinesLive.FlowTestActions
   alias AlterneraProxyWeb.PipelinesLive.FlowTests
 
   on_mount {AlterneraProxyWeb.LiveUserAuth, :live_user_required}
@@ -279,11 +282,15 @@ defmodule AlterneraProxyWeb.PipelinesLive.Flow do
     user = socket.assigns.current_user
     {flow, dry_run} = FlowState.take_dry_run(socket.assigns.flow, user)
     {flow, tests} = FlowTests.take_run(flow)
+    {flow, run} = FlowRuns.take(flow, user)
+    {flow, jobs} = FlowTestActions.take(flow, user)
 
     socket
     |> assign(:flow, flow)
     |> then(&if(dry_run, do: start_async(&1, :flow_dry_run, dry_run), else: &1))
     |> then(&if(tests, do: start_async(&1, :flow_tests, tests), else: &1))
+    |> then(&if(run, do: start_async(&1, :flow_run_step, run), else: &1))
+    |> then(&Enum.reduce(jobs, &1, fn {name, fun}, socket -> start_async(socket, name, fun) end))
   end
 
   @impl true
@@ -292,6 +299,20 @@ defmodule AlterneraProxyWeb.PipelinesLive.Flow do
 
   def handle_async(:flow_dry_run, result, socket),
     do: {:noreply, update(socket, :flow, &FlowState.dry_ran(&1, result))}
+
+  # A stored test run or a staleness check (`FlowTestActions`).
+  def handle_async(name, result, socket)
+      when name in [:flow_tests_saved, :flow_tests_staleness] do
+    user = socket.assigns.current_user
+    {:noreply, update(socket, :flow, &FlowTestActions.done(&1, name, result, user))}
+  end
+
+  # A step's call (`FlowRuns`): its output read again, and the dry run
+  # that follows started.
+  def handle_async(:flow_run_step, result, socket) do
+    user = socket.assigns.current_user
+    {:noreply, socket |> update(:flow, &FlowRuns.ran(&1, result, user)) |> run_background()}
+  end
 
   @impl true
   def handle_info({:pipeline_changed, _tenant_id, id, _meta}, socket) do
@@ -380,13 +401,6 @@ defmodule AlterneraProxyWeb.PipelinesLive.Flow do
           </h1>
         </div>
         <span :if={not @flow.pipeline.enabled} class="ap-pill ap-pill-gray">Disabled</span>
-        <.edit_link
-          :if={not @flow.deleted? and not FlowState.new?(@flow)}
-          id="pipeline-flow-open-editor"
-          pipeline_id={@flow.pipeline.id}
-          can_write?={@flow.can_write?}
-          exchange_id={FlowState.link_exchange(@flow)}
-        />
       </div>
 
       <.callout :if={@flow.deleted?} kind={:warning} class="mb-4">
@@ -400,6 +414,15 @@ defmodule AlterneraProxyWeb.PipelinesLive.Flow do
       />
 
       <.flow_view id="pipeline-flow" state={@flow} current_user={@current_user} />
+      <%!-- The page's bottom bar, as the Workbench's footer and the
+           editor's: Edit, or Save, Done and Discard; the first rightmost. --%>
+      <div
+        :if={FlowComponents.edit_actions?(@flow)}
+        id="pipeline-flow-actions"
+        class="ap-card sticky bottom-0 z-10 mt-2 flex flex-row-reverse flex-wrap items-center gap-2 px-3 py-2"
+      >
+        <.edit_actions id="pipeline-flow" state={@flow} />
+      </div>
     </Layouts.app>
     """
   end

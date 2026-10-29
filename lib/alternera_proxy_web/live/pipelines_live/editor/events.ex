@@ -81,12 +81,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Events do
   alias AlterneraProxy.Editing.Session
   alias AlterneraProxy.Pipelines
   alias AlterneraProxy.Pipelines.ApiActions
-  alias AlterneraProxy.Pipelines.CallInputs
   alias AlterneraProxy.Pipelines.ContextDeclarations
   alias AlterneraProxy.Pipelines.Declarations
   alias AlterneraProxy.Pipelines.Flow
   alias AlterneraProxy.Pipelines.PathLabel
-  alias AlterneraProxy.Pipelines.PreviewInputs
   alias AlterneraProxy.Pipelines.PreviewUpstream
   alias AlterneraProxy.Pipelines.SiteUpstream
   alias AlterneraProxy.Plugins
@@ -96,6 +94,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Events do
   alias AlterneraProxyWeb.EditingFeedback
   alias AlterneraProxyWeb.EditingPostedFields
   alias AlterneraProxyWeb.NotificationHelpers
+  alias AlterneraProxyWeb.PipelinesLive.DeclarationRows
   alias AlterneraProxyWeb.PipelinesLive.Editor
   alias AlterneraProxyWeb.PipelinesLive.Editor.Draft
   alias AlterneraProxyWeb.PipelinesLive.Editor.Folds
@@ -488,14 +487,14 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Events do
 
       {:noreply, socket}
     else
-      {:noreply, put_parameters(socket, rows ++ [new_parameter("")])}
+      {:noreply, put_parameters(socket, rows ++ [DeclarationRows.new_parameter("")])}
     end
   end
 
   defp fields_event("remove_parameter", %{"index" => index}, socket) do
     rows = Map.get(socket.assigns.pipeline, :parameters) || []
 
-    case parameter_index(index, rows) do
+    case DeclarationRows.index(index, rows) do
       {:ok, at} ->
         {:noreply, put_parameters(socket, List.delete_at(rows, at))}
 
@@ -508,31 +507,16 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Events do
   # "Declare from the steps": every input the steps read and the
   # declaration lacks, as an optional text parameter, to be completed.
   defp fields_event("declare_parameters", _params, socket) do
-    sections = socket.assigns.sections
     rows = Map.get(socket.assigns.pipeline, :parameters) || []
-
-    # On a wrapper, a name read only once the pipelines inside have
-    # answered is one they fill: an inner parameter.
-    wrapper =
-      if Draft.continue?(sections),
-        do: sections |> Draft.stored_sections() |> CallInputs.read_after_continue_only(),
-        else: []
-
-    added =
-      for name <- Draft.undeclared_reads(sections, rows) do
-        if name in wrapper,
-          do: Map.put(new_parameter(name), "kind", "inner"),
-          else: new_parameter(name)
-      end
-
-    rows = Enum.take(rows ++ added, Declarations.max())
-    {:noreply, put_parameters(socket, rows)}
+    lists = Draft.stored_sections(socket.assigns.sections)
+    {:noreply, put_parameters(socket, DeclarationRows.declare_from_steps(lists, rows))}
   end
 
   defp fields_event("parameter_change", %{"parameters" => submitted}, socket)
        when is_map(submitted) do
     pipeline = socket.assigns.pipeline
-    {:noreply, put_parameters(socket, put_submitted_parameters(pipeline, submitted).parameters)}
+    rows = Map.get(pipeline, :parameters) || []
+    {:noreply, put_parameters(socket, DeclarationRows.put_submitted_parameters(rows, submitted))}
   end
 
   defp fields_event("parameter_change", params, socket) do
@@ -557,14 +541,14 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Events do
 
       {:noreply, socket}
     else
-      {:noreply, put_context(socket, rows ++ [new_context("")])}
+      {:noreply, put_context(socket, rows ++ [DeclarationRows.new_context("")])}
     end
   end
 
   defp fields_event("remove_context", %{"index" => index}, socket) do
     rows = Map.get(socket.assigns.pipeline, :context) || []
 
-    case parameter_index(index, rows) do
+    case DeclarationRows.index(index, rows) do
       {:ok, at} ->
         {:noreply, put_context(socket, List.delete_at(rows, at))}
 
@@ -577,7 +561,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Events do
   defp fields_event("context_change", %{"context" => submitted}, socket)
        when is_map(submitted) do
     pipeline = socket.assigns.pipeline
-    {:noreply, put_context(socket, put_submitted_context(pipeline, submitted).context)}
+    rows = Map.get(pipeline, :context) || []
+    {:noreply, put_context(socket, DeclarationRows.put_submitted_context(rows, submitted))}
   end
 
   defp fields_event("context_change", params, socket) do
@@ -683,8 +668,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Events do
         # own change yet; the submitted form carries it.
         pipeline =
           socket.assigns.pipeline
-          |> put_submitted_parameters(Map.get(params, "parameters"))
-          |> put_submitted_context(Map.get(params, "context"))
+          |> put_submitted_rows(params)
 
         socket = assign(socket, :pipeline, pipeline)
 
@@ -1466,7 +1450,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Events do
   # this editor session's, read-only editors included, since nothing is
   # written.
   defp preview_event("preview_sampling", %{"sampling" => params}, socket) when is_map(params) do
-    sampling = put_sampling(socket.assigns.preview_sampling, params)
+    sampling = PreviewFields.posted_sampling(socket.assigns.preview_sampling, params)
 
     {:noreply,
      socket
@@ -1483,22 +1467,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Events do
   # A value typed over a recorded input (`PreviewPanel.inputs/1`): kept
   # when it differs from the recorded text, and the preview runs again.
   defp preview_event("preview_inputs_change", %{"inputs" => params}, socket) do
-    inputs = socket.assigns.preview_inputs
-
-    edits =
-      Map.new([:start, :inner], fn group ->
-        recorded = Map.new(Map.fetch!(inputs, group), &{&1.name, PreviewInputs.text(&1.value)})
-        typed = Map.get(params, Atom.to_string(group), %{})
-
-        kept =
-          for {name, text} <- typed,
-              Map.has_key?(recorded, name),
-              text != Map.fetch!(recorded, name),
-              into: %{},
-              do: {name, text}
-
-        {group, kept}
-      end)
+    edits = PreviewFields.posted_input_edits(socket.assigns.preview_inputs, params)
 
     {:noreply,
      socket
@@ -1528,7 +1497,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Events do
   defp preview_event("preview_context_remove", %{"index" => index}, socket) do
     rows = PreviewFields.preview_context_rows(socket.assigns)
 
-    case parameter_index(index, rows) do
+    case DeclarationRows.index(index, rows) do
       {:ok, at} ->
         {:noreply,
          socket
@@ -1929,17 +1898,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Events do
     socket =
       case Map.get(params, "call") do
         %{} = typed ->
-          started =
-            Map.new(socket.assigns.preview_parameters, &{&1.name, PreviewFields.field_text(&1)})
-
-          edits =
-            for {name, text} <- typed,
-                is_binary(text),
-                Map.has_key?(started, name),
-                text != Map.fetch!(started, name),
-                into: %{},
-                do: {name, text}
-
+          edits = PreviewFields.posted_parameter_edits(socket.assigns.preview_parameters, typed)
           assign(socket, :preview_parameter_edits, edits)
 
         _none ->
@@ -1952,61 +1911,11 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Events do
     end
   end
 
-  # The Context group's rows as posted (`inputs[context][<index>][name |
-  # value]`), in their order; the group's fields are all in the form, so
-  # a change event carries every row.
-  defp put_preview_context(socket, %{"context" => %{} = submitted}) do
-    rows =
-      submitted
-      |> Enum.flat_map(fn {index, fields} ->
-        case {Integer.parse(to_string(index)), fields} do
-          {{at, ""}, %{} = fields} ->
-            row = %{
-              "name" => posted_text(fields["name"]),
-              "value" => posted_text(fields["value"])
-            }
-
-            [{at, row}]
-
-          _other ->
-            Editor.log(
-              :warning,
-              "PipelinesLive.Editor ignored preview context fields #{inspect(index)}"
-            )
-
-            []
-        end
-      end)
-      |> Enum.sort_by(&elem(&1, 0))
-      |> Enum.map(&elem(&1, 1))
-
-    assign(socket, :preview_context, rows)
-  end
+  # The Context group's rows as posted (`PreviewFields.posted_context/1`).
+  defp put_preview_context(socket, %{"context" => %{} = submitted}),
+    do: assign(socket, :preview_context, PreviewFields.posted_context(submitted))
 
   defp put_preview_context(socket, _params), do: socket
-
-  defp posted_text(value) when is_binary(value), do: value
-  defp posted_text(_value), do: ""
-
-  # The sampling control as typed: a count or a size that is not a whole
-  # one in range keeps the value before it. The size goes up to the
-  # 16 MiB a call from the preview keeps.
-  defp put_sampling(sampling, params) do
-    %{
-      enabled: Map.get(params, "enabled") == "true",
-      max_items: whole(params["max_items"], 1, 10_000, sampling.max_items),
-      max_kb: whole(params["max_kb"], 1, 16_384, sampling.max_kb)
-    }
-  end
-
-  defp whole(value, min, max, fallback) when is_binary(value) do
-    case Integer.parse(String.trim(value)) do
-      {n, ""} when n >= min and n <= max -> n
-      _other -> fallback
-    end
-  end
-
-  defp whole(_value, _min, _max, fallback), do: fallback
 
   # What the three run-step events hand `ApiActions`: the pipeline as
   # the editor holds it, so the step runs as it stands, saved or not, and
@@ -2463,15 +2372,6 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Events do
     end
   end
 
-  defp new_parameter(name),
-    do: %{
-      "name" => name,
-      "required" => false,
-      "type" => "text",
-      "kind" => "input",
-      "description" => ""
-    }
-
   defp put_parameters(socket, rows) do
     socket
     |> assign(:pipeline, Map.put(socket.assigns.pipeline, :parameters, rows))
@@ -2479,42 +2379,6 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Events do
     # The preview binds a call by the declaration (and lists its fields).
     |> PreviewRuntime.refresh_preview()
   end
-
-  defp parameter_index(index, rows) do
-    case Integer.parse(to_string(index)) do
-      {at, ""} when at >= 0 and at < length(rows) -> {:ok, at}
-      _other -> :error
-    end
-  end
-
-  # The fields the panel posts (`parameters[<index>][<field>]`), on top of
-  # the rows: a change event carries one field, the submitted form all.
-  defp put_submitted_parameters(pipeline, submitted) when is_map(submitted) do
-    rows = Map.get(pipeline, :parameters) || []
-
-    rows =
-      Enum.reduce(submitted, rows, fn {index, fields}, rows ->
-        case {parameter_index(index, rows), fields} do
-          {{:ok, at}, %{} = fields} ->
-            List.update_at(rows, at, &put_parameter_fields(&1, fields))
-
-          _other ->
-            Editor.log(
-              :warning,
-              "PipelinesLive.Editor ignored parameter fields #{inspect(index)}: " <>
-                "#{length(rows)} parameter(s) declared"
-            )
-
-            rows
-        end
-      end)
-
-    Map.put(pipeline, :parameters, rows)
-  end
-
-  defp put_submitted_parameters(pipeline, _submitted), do: pipeline
-
-  defp new_context(name), do: %{"name" => name, "type" => "text", "description" => ""}
 
   defp put_context(socket, rows) do
     socket
@@ -2524,113 +2388,24 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Events do
     |> PreviewRuntime.refresh_preview()
   end
 
-  # The fields the panel posts (`context[<index>][<field>]`), on top of the
-  # rows: a change event carries one field, the submitted form all.
-  defp put_submitted_context(pipeline, submitted) when is_map(submitted) do
-    rows = Map.get(pipeline, :context) || []
-
-    rows =
-      Enum.reduce(submitted, rows, fn {index, fields}, rows ->
-        case {parameter_index(index, rows), fields} do
-          {{:ok, at}, %{} = fields} ->
-            List.update_at(rows, at, &put_context_fields(&1, fields))
-
-          _other ->
-            Editor.log(
-              :warning,
-              "PipelinesLive.Editor ignored context fields #{inspect(index)}: " <>
-                "#{length(rows)} context name(s) declared"
-            )
-
-            rows
-        end
-      end)
-
-    Map.put(pipeline, :context, rows)
-  end
-
-  defp put_submitted_context(pipeline, _submitted), do: pipeline
-
-  defp put_context_fields(row, fields) do
-    ~w(name type description)
-    |> Enum.filter(&Map.has_key?(fields, &1))
-    |> Enum.reduce(row, fn field, row -> put_context_field(row, field, fields[field]) end)
-  end
-
-  defp put_context_field(row, "type", value) when is_binary(value) do
-    if value in Declarations.types() do
-      Map.put(row, "type", value)
-    else
-      Editor.log(:warning, "PipelinesLive.Editor ignored context type #{inspect(value)}")
-      row
-    end
-  end
-
-  defp put_context_field(row, field, value)
-       when field in ["name", "description"] and is_binary(value),
-       do: Map.put(row, field, value)
-
-  defp put_context_field(row, field, value) do
-    Editor.log(
-      :warning,
-      "PipelinesLive.Editor ignored context field #{field} = #{inspect(value, limit: 5)}"
+  # The fields the form posts for both declarations, on top of the rows:
+  # a submitted form carries them all (`DeclarationRows`).
+  defp put_submitted_rows(pipeline, params) do
+    pipeline
+    |> Map.put(
+      :parameters,
+      DeclarationRows.put_submitted_parameters(
+        Map.get(pipeline, :parameters) || [],
+        Map.get(params, "parameters")
+      )
     )
-
-    row
-  end
-
-  # `required` before `default`: a required row takes no new default.
-  defp put_parameter_fields(row, fields) do
-    ~w(name kind type required default description)
-    |> Enum.filter(&Map.has_key?(fields, &1))
-    |> Enum.reduce(row, fn field, row -> put_parameter_field(row, field, fields[field]) end)
-  end
-
-  defp put_parameter_field(row, "name", value) when is_binary(value),
-    do: Map.put(row, "name", value)
-
-  defp put_parameter_field(row, "type", value) when is_binary(value) do
-    if value in Declarations.types() do
-      Map.put(row, "type", value)
-    else
-      Editor.log(:warning, "PipelinesLive.Editor ignored parameter type #{inspect(value)}")
-      row
-    end
-  end
-
-  defp put_parameter_field(row, "kind", value) when is_binary(value) do
-    if value in Declarations.kinds() do
-      Map.put(row, "kind", value)
-    else
-      Editor.log(:warning, "PipelinesLive.Editor ignored parameter kind #{inspect(value)}")
-      row
-    end
-  end
-
-  # A required row keeps the default it had, hidden, so unticking
-  # Required gives it back; it is left out when saved
-  # (`Draft.stored_parameters/1`).
-  defp put_parameter_field(row, "required", value),
-    do: Map.put(row, "required", checkbox(value) == "true")
-
-  defp put_parameter_field(%{"required" => true} = row, "default", _value), do: row
-
-  defp put_parameter_field(row, "default", value) when is_binary(value) do
-    if String.trim(value) == "",
-      do: Map.delete(row, "default"),
-      else: Map.put(row, "default", value)
-  end
-
-  defp put_parameter_field(row, "description", value) when is_binary(value),
-    do: Map.put(row, "description", value)
-
-  defp put_parameter_field(row, field, value) do
-    Editor.log(
-      :warning,
-      "PipelinesLive.Editor ignored parameter field #{field} = #{inspect(value, limit: 5)}"
+    |> Map.put(
+      :context,
+      DeclarationRows.put_submitted_context(
+        Map.get(pipeline, :context) || [],
+        Map.get(params, "context")
+      )
     )
-
-    row
   end
 
   defp any_host_pattern?(value), do: HostPatternField.any_host_pattern?(value)

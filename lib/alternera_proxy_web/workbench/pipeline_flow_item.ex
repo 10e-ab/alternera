@@ -16,9 +16,8 @@ defmodule AlterneraProxyWeb.Workbench.PipelineFlowItem do
   back keeps them; the pan, zoom and orientation are the browser's
   (`FlowCanvas`).
 
-  The footer: Edit (or Open in editor) opens the pipeline's editor as a tab
-  after this one, and Open as page moves the page behind to the flow page
-  and minimises the Workbench.
+  The footer holds the flow's Edit, and while editing Save, Discard and
+  Done (`FlowComponents.edit_actions/1`), beside the Workbench's Close.
 
   `"new"` opens a new pipeline's flow (`FlowState.new_pipeline/3`), keyed
   `"pipeline-flow:new:<uuid>"` by its draft, which a reload opens again;
@@ -37,12 +36,15 @@ defmodule AlterneraProxyWeb.Workbench.PipelineFlowItem do
   require Logger
 
   import AlterneraProxyWeb.PipelinesLive.FlowComponents,
-    only: [flow_view: 1, edit_link: 1, revision_callout: 1]
+    only: [flow_view: 1, revision_callout: 1]
 
   alias AlterneraProxyWeb.PipelinesLive.FlowComponents
   alias AlterneraProxyWeb.PipelinesLive.FlowEditing
   alias AlterneraProxyWeb.PipelinesLive.FlowEvents
+  alias AlterneraProxyWeb.PipelinesLive.FlowHistory
+  alias AlterneraProxyWeb.PipelinesLive.FlowRuns
   alias AlterneraProxyWeb.PipelinesLive.FlowState
+  alias AlterneraProxyWeb.PipelinesLive.FlowTestActions
   alias AlterneraProxyWeb.PipelinesLive.FlowTests
   alias AlterneraProxyWeb.Workbench
 
@@ -52,6 +54,12 @@ defmodule AlterneraProxyWeb.Workbench.PipelineFlowItem do
 
   @impl AlterneraProxyWeb.Workbench.Item
   def type, do: "pipeline-flow"
+
+  # The flow is edited here and its canvas needs the height: like an
+  # editor, its frame is pinned at the top of the window from the first
+  # tab (`Tabs.at_top?/1`), not where a viewer's lone tab was centred.
+  @impl AlterneraProxyWeb.Workbench.Item
+  def pins_frame?, do: true
 
   @impl AlterneraProxyWeb.Workbench.Item
   def valid_id?("new"), do: true
@@ -148,12 +156,21 @@ defmodule AlterneraProxyWeb.Workbench.PipelineFlowItem do
       do: key
   end
 
-  # The revision a tab draws when it is not the pipeline's saved state.
-  defp earlier_revision(%{revision: %{number: number}} = state) do
+  # The revision a tab draws when it is not the pipeline's saved state;
+  # while History draws other revisions, the one the tab was opened at
+  # (`FlowHistory.home_revision/1`), so the tab keeps its key.
+  defp earlier_revision(state) do
+    case FlowHistory.home_revision(state) do
+      {:ok, home} -> home
+      :none -> drawn_earlier_revision(state)
+    end
+  end
+
+  defp drawn_earlier_revision(%{revision: %{number: number}} = state) do
     if FlowState.historical?(state), do: number
   end
 
-  defp earlier_revision(_state), do: nil
+  defp drawn_earlier_revision(_state), do: nil
 
   defp revision_suffix(revision) when is_integer(revision), do: "?revision=#{revision}"
   defp revision_suffix(_none), do: ""
@@ -219,23 +236,11 @@ defmodule AlterneraProxyWeb.Workbench.PipelineFlowItem do
   # cannot `assign/3`.
   def actions(assigns) do
     ~H"""
-    <.edit_link
-      :if={not @state.deleted?}
-      id="workbench-pipeline-flow-edit"
-      pipeline_id={@state.pipeline.id}
-      can_write?={@state.can_write?}
-      exchange_id={FlowState.link_exchange(@state)}
-      class="ap-btn ap-btn-primary w-full sm:w-auto"
+    <FlowComponents.edit_actions
+      id={Workbench.item_dom_id(key(@state)) <> "-flow"}
+      state={@state}
+      target={@target}
     />
-    <button
-      type="button"
-      id="workbench-pipeline-flow-page"
-      phx-click="open_page"
-      phx-target={@target}
-      class="ap-btn ap-btn-secondary w-full sm:w-auto"
-    >
-      <.icon name="hero-arrow-top-right-on-square" class="w-4 h-4 mr-1.5" /> Open as page
-    </button>
     """
   end
 
@@ -292,14 +297,21 @@ defmodule AlterneraProxyWeb.Workbench.PipelineFlowItem do
   # comes as a new state from the Workbench, through `update/2`).
   # (and the Preview's dry run, `FlowState.take_dry_run/2`, the same way).
   defp run_background(socket) do
-    {state, dry_run} = FlowState.take_dry_run(socket.assigns.state, socket.assigns.current_user)
+    user = socket.assigns.current_user
+    {state, dry_run} = FlowState.take_dry_run(socket.assigns.state, user)
     {state, tests} = FlowTests.take_run(state)
+    {state, run} = FlowRuns.take(state, user)
+    {state, jobs} = FlowTestActions.take(state, user)
 
-    if dry_run || tests do
+    if dry_run || tests || run || jobs != [] do
       socket
       |> put_state(state)
       |> then(&if(dry_run, do: start_async(&1, :flow_dry_run, dry_run), else: &1))
       |> then(&if(tests, do: start_async(&1, :flow_tests, tests), else: &1))
+      |> then(&if(run, do: start_async(&1, :flow_run_step, run), else: &1))
+      |> then(
+        &Enum.reduce(jobs, &1, fn {name, fun}, socket -> start_async(socket, name, fun) end)
+      )
     else
       socket
     end
@@ -311,6 +323,19 @@ defmodule AlterneraProxyWeb.Workbench.PipelineFlowItem do
 
   def handle_async(:flow_dry_run, result, socket),
     do: {:noreply, put_state(socket, FlowState.dry_ran(socket.assigns.state, result))}
+
+  # A stored test run or a staleness check (`FlowTestActions`).
+  def handle_async(name, result, socket)
+      when name in [:flow_tests_saved, :flow_tests_staleness] do
+    state = FlowTestActions.done(socket.assigns.state, name, result, socket.assigns.current_user)
+    {:noreply, put_state(socket, state)}
+  end
+
+  # A step's call (`FlowRuns`): its output read again, the dry run started.
+  def handle_async(:flow_run_step, result, socket) do
+    state = FlowRuns.ran(socket.assigns.state, result, socket.assigns.current_user)
+    {:noreply, socket |> put_state(state) |> run_background()}
+  end
 
   @impl Phoenix.LiveComponent
   def render(assigns) do
@@ -380,25 +405,6 @@ defmodule AlterneraProxyWeb.Workbench.PipelineFlowItem do
      socket
      |> put_state(FlowState.toggle_wrappers(socket.assigns.state))
      |> push_event("flow-refit", %{})}
-  end
-
-  def handle_event("open_page", _params, socket) do
-    state = socket.assigns.state
-    revision = earlier_revision(state)
-
-    # An earlier revision, or a deleted pipeline, is read from its versions
-    # in the tab's tenant, which the page is told.
-    tenant_id = if revision || state.deleted?, do: state.tenant_id
-
-    {:noreply,
-     Workbench.navigate(
-       socket,
-       FlowComponents.flow_path(state.pipeline.id, FlowState.link_exchange(state),
-         revision: revision,
-         tenant_id: tenant_id
-       ),
-       true
-     )}
   end
 
   def handle_event(event, params, socket) do

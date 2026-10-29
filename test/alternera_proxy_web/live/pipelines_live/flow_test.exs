@@ -162,7 +162,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTest do
 
       assert has_element?(view, "[id='pipeline-flow-node-before/0/branch:0/0']", "deny")
       assert has_element?(view, "[id='pipeline-flow-node-implementation/0'].ap-flow-node-pivot")
-      assert has_element?(view, "#pipeline-flow-open-editor")
+      # Edit sits in the page's bottom bar; there is no Open in editor.
+      assert has_element?(view, "#pipeline-flow-actions #pipeline-flow-edit", "Edit")
+      refute has_element?(view, "#pipeline-flow-open-editor")
       assert has_element?(view, "#pipeline-flow-no-wrappers")
     end
 
@@ -178,13 +180,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTest do
 
       assert has_element?(view, "#pipeline-flow-details", "audit")
 
-      # Open in editor opens the editor at this step: a Workbench tab with
-      # the Workbench on, the editor's route without.
-      assert has_element?(
-               view,
-               ~s(#pipeline-flow-details-edit[href="/pipelines/#{pipeline.id}/edit?step=audit"][data-workbench-open="pipeline:#{pipeline.id}?step=audit"]),
-               "Open in editor"
-             )
+      refute has_element?(view, "#pipeline-flow-details-edit")
 
       assert has_element?(view, "#pipeline-flow-details", "After · response")
       assert has_element?(view, "#pipeline-flow-details", "Fail: the nearest try, else On error")
@@ -301,17 +297,6 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTest do
 
       assert has_element?(view, "#pipeline-flow-preview", "This exchange")
       assert has_element?(view, "#pipeline-flow-preview-pivot")
-
-      # The editor opens previewing the same exchange.
-      assert has_element?(
-               view,
-               ~s(#pipeline-flow-open-editor[data-workbench-open="pipeline:#{pipeline.id}?exchange=#{exchange.id}"])
-             )
-
-      assert has_element?(
-               view,
-               ~s(#pipeline-flow-details-edit[href="/pipelines/#{pipeline.id}/edit?exchange=#{exchange.id}&step=upstream"])
-             )
 
       # The Request end: that exchange's details, request first.
       render_hook(view, "select_node", %{"path" => "request"})
@@ -583,8 +568,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTest do
                ~s(#pipeline-flow-revision-current[href="/pipelines/#{pipeline.id}/flow"])
              )
 
-      # Nothing is edited at an earlier revision.
-      assert has_element?(view, "#pipeline-flow-open-editor", "Open in editor")
+      # Nothing is edited at an earlier revision: no bottom bar.
+      refute has_element?(view, "#pipeline-flow-edit")
+      refute has_element?(view, "#pipeline-flow-actions")
     end
 
     test "at the current revision is the pipeline as it is", %{
@@ -645,6 +631,16 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTest do
       })
 
       view
+    end
+
+    # The flow edits, and its canvas needs the height: its frame sits at the
+    # top of the window, not where a viewer's lone tab was centred.
+    test "a flow's tab pins the frame at the top", %{conn: conn, pipeline: pipeline} do
+      view = mount_workbench(conn)
+      render_hook(view, "open", %{"item" => "pipeline-flow:#{pipeline.id}"})
+
+      assert has_element?(view, "#workbench[data-pinned='true']")
+      assert has_element?(view, "#workbench[data-pin-at-top='true']")
     end
 
     test "one tab per pipeline: a link with another exchange switches its Preview", %{
@@ -759,7 +755,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTest do
 
       assert has_element?(view, "#workbench-tab-0-select", "Flow · #{pipeline.name}")
       assert has_element?(view, "[id='#{String.trim_leading(canvas, "#")}-node-before/0']")
-      assert has_element?(view, "#workbench-pipeline-flow-edit")
+      # Edit is in the tab's footer; Open in editor and Open as page are gone.
+      assert has_element?(view, "#workbench-modal-actions #{canvas}-edit", "Edit")
+      refute has_element?(view, "#workbench-pipeline-flow-edit")
+      refute has_element?(view, "#workbench-pipeline-flow-page")
 
       view |> element(canvas) |> render_hook("select_node", %{"path" => "before/0"})
       view |> element("#{canvas}-wrappers") |> render_click()

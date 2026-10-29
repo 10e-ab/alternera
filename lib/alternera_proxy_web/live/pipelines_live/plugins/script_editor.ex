@@ -11,10 +11,12 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.ScriptEditor do
   textarea with its line while there is no save error to show; the save's
   own refusal arrives in `errors` and is shown under the step.
 
-  "Generate from step input" (`generate`, shown while the pipeline editor
-  has an exchange to preview against) asks the pipeline editor
-  (`PipelinesLive.Editor.request_step_input/1`) to put the starter script
-  of the step's input in the source: a script that returns the body this
+  "Generate from" (`generate`, shown while the pipeline editor has an
+  exchange to preview against) asks the pipeline editor
+  (`PipelinesLive.Editor.request_step_input/3`) to put the starter script
+  of the body picked beside it (`generate_source`: the step's input, or
+  the exchange's request or response body as recorded) in the source;
+  for the step's input: a script that returns the body this
   step gets (the exchange's body on its side as the earlier steps leave
   it) unchanged: for JSON one that decodes it, rebuilds it from its key
   names and encodes it again, and `return req.body` / `return res.body`
@@ -112,6 +114,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.ScriptEditor do
       |> assign_new(:step_input?, fn -> false end)
       |> assign_new(:starter, fn -> nil end)
       |> assign_new(:generate_note, fn -> nil end)
+      |> assign_new(:generate_source, fn -> :step_input end)
       |> assign_new(:check, fn -> nil end)
       |> assign_new(:json_paths, fn -> %{} end)
       |> assign_new(:name_hints, fn -> %{} end)
@@ -171,8 +174,16 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.ScriptEditor do
 
   def handle_event("generate", _params, socket) do
     mode = socket.assigns.settings |> settings() |> mode_of() |> String.to_existing_atom()
-    Editor.request_step_input(socket.assigns, mode)
+    Editor.request_step_input(socket.assigns, mode, socket.assigns.generate_source)
     {:noreply, socket}
+  end
+
+  # What Generate builds from: the step's input, or the exchange's request
+  # or response body as recorded. The editor's own state, not a setting.
+  def handle_event("set_generate_source", %{"generate_source" => source}, socket)
+      when source in ["step_input", "request", "response"] do
+    {:noreply,
+     assign(socket, generate_source: String.to_existing_atom(source), generate_note: nil)}
   end
 
   # Stream or Full body. A source that already fits the mode stays; one
@@ -628,18 +639,39 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.ScriptEditor do
             <span id={"#{@prefix}-language"} class="text-xs text-gray-600 dark:text-gray-300">
               Language: <span class="font-mono">Lua</span>
             </span>
-            <button
-              :if={@step_input?}
-              type="button"
-              id={"#{@prefix}-generate"}
-              phx-click="generate"
-              phx-target={@myself}
-              data-confirm={generate_confirm(@source, @starter)}
-              title="Build a script that returns this step's input body unchanged, from the linked exchange after the earlier steps"
-              class="ap-btn ap-btn-outline ap-btn-xs"
-            >
-              Generate from step input
-            </button>
+            <%!-- Generate, and the body it builds from: the step's input, or
+                 the exchange's body as recorded on either side. --%>
+            <span :if={@step_input?} class="inline-flex items-center gap-1.5">
+              <button
+                type="button"
+                id={"#{@prefix}-generate"}
+                phx-click="generate"
+                phx-target={@myself}
+                data-confirm={generate_confirm(@source, @starter)}
+                title="Build a script that returns that body unchanged, as a sample of what this step reads"
+                class="ap-btn ap-btn-outline ap-btn-xs"
+              >
+                Generate from
+              </button>
+              <select
+                id={"#{@prefix}-generate-source"}
+                name="generate_source"
+                phx-change="set_generate_source"
+                phx-target={@myself}
+                aria-label="The body to generate the script from"
+                class="ap-input-xs"
+              >
+                <option value="step_input" selected={@generate_source == :step_input}>
+                  step input
+                </option>
+                <option value="request" selected={@generate_source == :request}>
+                  recorded request body
+                </option>
+                <option value="response" selected={@generate_source == :response}>
+                  recorded response body
+                </option>
+              </select>
+            </span>
           </div>
           <p
             :if={@generate_note}

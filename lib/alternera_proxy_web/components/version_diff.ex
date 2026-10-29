@@ -96,6 +96,15 @@ defmodule AlterneraProxyWeb.Components.VersionDiff do
     render_diff_lines(assigns)
   end
 
+  @doc """
+  A line diff (`DiffHelper.numbered_diff/2`'s lines) as this module draws
+  a field's: old and new line numbers, a +/- marker, the changed words
+  tinted.
+  """
+  attr :lines, :list, required: true
+
+  def diff_lines(assigns), do: render_diff_lines(assign(assigns, :diff_lines, assigns.lines))
+
   # A table: old and new line numbers, the +/- marker, the line. The
   # changed words of a removed or added line carry a stronger tint. <pre>
   # cells: HEEx leaves their content untouched, so a line keeps its

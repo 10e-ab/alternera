@@ -230,17 +230,219 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEditingTest do
       assert stored(tenant, pipeline).conditions == []
     end
 
-    test "Save, Discard and Done stand where Edit was", %{conn: conn, pipeline: pipeline} do
+    test "Save, Discard and Done stand where Edit was, in the bottom bar",
+         %{conn: conn, pipeline: pipeline} do
       view = open(conn, pipeline)
-      refute has_element?(view, "#pipeline-flow-edit-actions")
+      assert has_element?(view, "#pipeline-flow-actions #pipeline-flow-edit")
+      refute has_element?(view, "#pipeline-flow-edit-save")
 
       view |> element("#pipeline-flow-edit") |> render_click()
 
       refute has_element?(view, "#pipeline-flow-edit")
-      assert has_element?(view, "#pipeline-flow-edit-actions #pipeline-flow-edit-save")
-      assert has_element?(view, "#pipeline-flow-edit-actions #pipeline-flow-edit-discard")
-      assert has_element?(view, "#pipeline-flow-edit-actions #pipeline-flow-edit-done")
+      assert has_element?(view, "#pipeline-flow-actions #pipeline-flow-edit-save")
+      assert has_element?(view, "#pipeline-flow-actions #pipeline-flow-edit-discard")
+      assert has_element?(view, "#pipeline-flow-actions #pipeline-flow-edit-done")
       refute has_element?(view, "#pipeline-flow-edit-bar button")
+    end
+  end
+
+  describe "a container's own settings" do
+    setup %{tenant: tenant, pipeline: pipeline} do
+      pipeline =
+        pipeline
+        |> Ash.Changeset.for_update(
+          :update,
+          %{
+            before: [
+              %{
+                "id" => "pick",
+                "type" => "choice",
+                "branches" => [
+                  %{"when" => [%{"type" => "method", "value" => "GET"}], "steps" => []}
+                ]
+              },
+              %{
+                "id" => "guard",
+                "type" => "try",
+                "steps" => [],
+                "catches" => [%{"steps" => [], "then" => "continue"}]
+              },
+              %{
+                "id" => "kept",
+                "type" => "cache",
+                "steps" => [
+                  %{"id" => "inner", "plugin" => "rewrite", "settings" => %{"rewrites" => []}}
+                ]
+              }
+            ]
+          },
+          authorize?: false,
+          tenant: tenant.id
+        )
+        |> Ash.update!()
+
+      {:ok, pipeline: pipeline}
+    end
+
+    defp doc_node(key, id),
+      do: Enum.find(draft_document(key)["before"], &(&1["id"] == id))
+
+    test "a choice: branches, their fields and conditions, and Otherwise",
+         %{conn: conn, pipeline: pipeline, key: key} do
+      view = conn |> open(pipeline) |> edit()
+      render_hook(view, "select_node", %{"path" => "before/0"})
+      dom = "#pipeline-flow-container"
+
+      view |> element("#{dom}-add-branch") |> render_click()
+      assert [_, second] = doc_node(key, "pick")["branches"]
+      eid = second["_eid"]
+
+      view
+      |> element("form[id^='pipeline-flow-container-branch-1-fields-']")
+      |> render_change(%{
+        "_target" => ["description"],
+        "path" => "before/0",
+        "part" => eid,
+        "description" => "Posts"
+      })
+
+      # The picker sends itself alone, as a browser does: its owner names
+      # the choice's path and the branch.
+      owner = "part|before/0|#{eid}"
+
+      view
+      |> element("#{dom}-branch-1-add-condition")
+      |> render_change(%{
+        "_target" => ["node_condition_type", owner],
+        "node_condition_type" => %{owner => "method"}
+      })
+
+      branch = Enum.at(doc_node(key, "pick")["branches"], 1)
+      assert branch["description"] == "Posts"
+      assert [%{"type" => "method"}] = branch["when"]
+
+      view |> element("#{dom}-otherwise") |> render_click()
+      assert doc_node(key, "pick")["otherwise"] == []
+      assert has_element?(view, "#{dom}-otherwise", "Remove Otherwise")
+
+      view |> element("#{dom}-branch-1-remove") |> render_click()
+      assert [_only] = doc_node(key, "pick")["branches"]
+      assert has_element?(view, "#{dom}-branch-0-remove[disabled]")
+    end
+
+    test "a try: catches, their errors and Then",
+         %{conn: conn, pipeline: pipeline, key: key} do
+      view = conn |> open(pipeline) |> edit()
+      render_hook(view, "select_node", %{"path" => "before/1"})
+      dom = "#pipeline-flow-container"
+
+      [first] = doc_node(key, "guard")["catches"]
+
+      view
+      |> element("form[id^='pipeline-flow-container-catch-0-fields-']")
+      |> render_change(%{
+        "_target" => ["errors"],
+        "path" => "before/1",
+        "part" => first["_eid"],
+        "errors" => "timeout, not_found"
+      })
+
+      view
+      |> element("form[id^='pipeline-flow-container-catch-0-fields-']")
+      |> render_change(%{
+        "_target" => ["then"],
+        "path" => "before/1",
+        "part" => first["_eid"],
+        "then" => "propagate"
+      })
+
+      assert [%{"errors" => ["timeout", "not_found"], "then" => "propagate"}] =
+               doc_node(key, "guard")["catches"]
+
+      view |> element("#{dom}-add-catch") |> render_click()
+      assert [_, _] = doc_node(key, "guard")["catches"]
+    end
+
+    test "a cache: its settings, limits and condition lists",
+         %{conn: conn, pipeline: pipeline, key: key} do
+      view = conn |> open(pipeline) |> edit()
+      render_hook(view, "select_node", %{"path" => "before/2"})
+      form = "form[id^='pipeline-flow-container-cache-fields-']"
+
+      view
+      |> element(form)
+      |> render_change(%{"_target" => ["ttl"], "path" => "before/2", "ttl" => "60"})
+
+      view
+      |> element(form)
+      |> render_change(%{
+        "_target" => ["max_entries"],
+        "path" => "before/2",
+        "max_entries" => "10"
+      })
+
+      owner = "cache|before/2|skip_lookup_when"
+
+      view
+      |> element("#pipeline-flow-container-skip-lookup-add-condition")
+      |> render_change(%{
+        "_target" => ["node_condition_type", owner],
+        "node_condition_type" => %{owner => "method"}
+      })
+
+      cache = doc_node(key, "kept")
+      assert cache["ttl"] == 60
+      assert cache["limits"] == %{"max_entries" => 10}
+      assert [%{"type" => "method"}] = cache["skip_lookup_when"]
+
+      render_click(view, "remove_condition", %{"key" => owner <> "|0"})
+      refute Map.has_key?(doc_node(key, "kept"), "skip_lookup_when")
+    end
+  end
+
+  describe "the declared parameters and context" do
+    test "are the editor's panels in edit mode, each change into the draft",
+         %{conn: conn, pipeline: pipeline, key: key} do
+      view = open(conn, pipeline)
+      render_hook(view, "select_node", %{"path" => "pipeline"})
+      assert has_element?(view, "#pipeline-flow-pipeline-declarations", "Parameters")
+      refute has_element?(view, "#pipeline-flow-pipeline-parameters-add")
+
+      edit(view)
+      render_hook(view, "select_node", %{"path" => "pipeline"})
+
+      view |> element("#pipeline-flow-pipeline-parameters-add") |> render_click()
+
+      view
+      |> element("#pipeline-flow-pipeline-parameter-0-name")
+      |> render_change(%{"parameters" => %{"0" => %{"name" => "region"}}})
+
+      view
+      |> element("#pipeline-flow-pipeline-parameter-0-required")
+      |> render_change(%{"parameters" => %{"0" => %{"required" => "true"}}})
+
+      assert [%{"name" => "region", "required" => true, "kind" => "input"}] =
+               draft_document(key)["parameters"]
+
+      view |> element("#pipeline-flow-pipeline-context-add") |> render_click()
+
+      view
+      |> element("#pipeline-flow-pipeline-context-0-name")
+      |> render_change(%{"context" => %{"0" => %{"name" => "tenant_code"}}})
+
+      assert [%{"name" => "tenant_code", "type" => "text"}] = draft_document(key)["context"]
+
+      view |> element("#pipeline-flow-pipeline-parameter-0-remove") |> render_click()
+      assert draft_document(key)["parameters"] == []
+    end
+
+    test "the match is edited in the Match box, which the settings link to",
+         %{conn: conn, pipeline: pipeline} do
+      view = open(conn, pipeline)
+      render_hook(view, "select_node", %{"path" => "pipeline"})
+      view |> element("#pipeline-flow-pipeline-open-match") |> render_click()
+      assert has_element?(view, "#pipeline-flow-details", "Match")
+      refute has_element?(view, "#pipeline-flow-pipeline-open-editor")
     end
   end
 
@@ -275,6 +477,120 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEditingTest do
 
     defp ids(nodes), do: Enum.map(nodes, & &1["id"])
 
+    test "a step's error policy and timeout are fields in edit mode",
+         %{conn: conn, pipeline: pipeline, key: key} do
+      view = conn |> open(pipeline) |> edit()
+      render_hook(view, "select_node", %{"path" => "before/0"})
+      form = "form[id^='pipeline-flow-node-policy-']"
+
+      view
+      |> element(form)
+      |> render_change(%{
+        "_target" => ["on_error"],
+        "path" => "before/0",
+        "on_error" => "continue"
+      })
+
+      view
+      |> element(form)
+      |> render_change(%{
+        "_target" => ["timeout_ms"],
+        "path" => "before/0",
+        "timeout_ms" => "2500"
+      })
+
+      assert [%{"id" => "rw", "on_error" => "continue", "timeout_ms" => 2500} | _] =
+               draft_document(key)["before"]
+
+      # Not a number: refused, and said why.
+      view
+      |> element(form)
+      |> render_change(%{
+        "_target" => ["timeout_ms"],
+        "path" => "before/0",
+        "timeout_ms" => "soon"
+      })
+
+      assert has_element?(view, "#pipeline-flow-edit-notice", "whole number")
+
+      # Empty: the default again.
+      view
+      |> element(form)
+      |> render_change(%{"_target" => ["timeout_ms"], "path" => "before/0", "timeout_ms" => ""})
+
+      refute Map.has_key?(hd(draft_document(key)["before"]), "timeout_ms")
+    end
+
+    test "a step's id and description are fields in edit mode, each change into the draft",
+         %{conn: conn, pipeline: pipeline, key: key} do
+      view = open(conn, pipeline)
+      render_hook(view, "select_node", %{"path" => "before/0"})
+      refute has_element?(view, "#pipeline-flow-node-step-id")
+
+      edit(view)
+      render_hook(view, "select_node", %{"path" => "before/0"})
+
+      view
+      |> element("form[id^='pipeline-flow-node-fields-']")
+      |> render_change(%{
+        "_target" => ["description"],
+        "path" => "before/0",
+        "step_id" => "rw",
+        "description" => "Rewrites the head"
+      })
+
+      assert [%{"id" => "rw", "description" => "Rewrites the head"} | _] =
+               draft_document(key)["before"]
+
+      view
+      |> element("form[id^='pipeline-flow-node-fields-']")
+      |> render_change(%{
+        "_target" => ["step_id"],
+        "path" => "before/0",
+        "step_id" => "rewrite-head",
+        "description" => "Rewrites the head"
+      })
+
+      assert [%{"id" => "rewrite-head"} | _] = draft_document(key)["before"]
+      assert has_element?(view, "#pipeline-flow-details", "rewrite-head")
+
+      # An id another step has: refused, and said why.
+      view
+      |> element("form[id^='pipeline-flow-node-fields-']")
+      |> render_change(%{
+        "_target" => ["step_id"],
+        "path" => "before/0",
+        "step_id" => "tf",
+        "description" => "Rewrites the head"
+      })
+
+      assert has_element?(view, "#pipeline-flow-edit-notice", "already used")
+      assert [%{"id" => "rewrite-head"} | _] = draft_document(key)["before"]
+    end
+
+    test "a step's Enabled switch changes it in edit mode only",
+         %{conn: conn, pipeline: pipeline, key: key} do
+      view = open(conn, pipeline)
+      render_hook(view, "select_node", %{"path" => "before/0"})
+      assert has_element?(view, "#pipeline-flow-details-enabled[disabled][aria-checked='true']")
+
+      edit(view)
+      render_hook(view, "select_node", %{"path" => "before/0"})
+      view |> element("#pipeline-flow-details-enabled") |> render_click()
+
+      assert [%{"id" => "rw", "enabled" => false} | _] = draft_document(key)["before"]
+      assert has_element?(view, "#pipeline-flow-details-enabled[aria-checked='false']")
+      assert has_element?(view, ~s|[data-flow-node="before/0"]|, "disabled")
+
+      view |> element("#pipeline-flow-details-enabled") |> render_click()
+      assert [%{"id" => "rw"} = rw | _] = draft_document(key)["before"]
+      assert rw["enabled"] in [true, nil]
+
+      # The step the response comes from has none.
+      render_hook(view, "select_node", %{"path" => "implementation/0"})
+      refute has_element?(view, "#pipeline-flow-details-enabled")
+    end
+
     test "places show in edit mode only, and none beside the response's source",
          %{conn: conn, pipeline: pipeline} do
       view = open(conn, pipeline)
@@ -287,6 +603,20 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEditingTest do
       refute has_element?(view, ~s|[data-flow-slot][data-list="implementation"]|)
       assert has_element?(view, ~s|[data-flow-node="before/0"][data-flow-draggable]|)
       refute has_element?(view, ~s|[data-flow-node="implementation/0"][data-flow-draggable]|)
+    end
+
+    test "a Try added is one the pipeline saves: its catch says what happens then",
+         %{conn: conn, pipeline: pipeline, tenant: tenant} do
+      view = conn |> open(pipeline) |> edit()
+
+      view |> element("#pipeline-flow-slot-before-0") |> render_click()
+      view |> element("#pipeline-flow-add-container-try") |> render_click()
+      view |> element("#pipeline-flow-edit-save") |> render_click()
+
+      refute has_element?(view, "#pipeline-flow-edit-notice", "then")
+
+      assert [%{"type" => "try", "catches" => [%{"then" => "continue"}]} | _] =
+               stored(tenant, pipeline).before
     end
 
     test "a + opens the picker; a pick adds the step there and opens it",

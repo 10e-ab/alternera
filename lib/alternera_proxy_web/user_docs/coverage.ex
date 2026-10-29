@@ -612,6 +612,24 @@ defmodule AlterneraProxyWeb.UserDocs.Coverage do
       "tenant_show/assistant_section.html.heex"
     ),
 
+    # ── the flow's History, a step picked: the revision and the step ────
+    tab.(
+      :tab_pipeline_flow_history_revision,
+      "pipelines_live/flow_components.ex",
+      "revision",
+      "/pipelines/:id/flow (History, a step picked: the revision)",
+      :pipeline_flow,
+      "pipelines_live/flow_history_panel.ex"
+    ),
+    tab.(
+      :tab_pipeline_flow_history_selection,
+      "pipelines_live/flow_components.ex",
+      "selection",
+      "/pipelines/:id/flow (History, a step picked: its details)",
+      :pipeline_flow_step,
+      "pipelines_live/flow_components.ex"
+    ),
+
     # ── editor panels ───────────────────────────────────────────────────
     section.(
       :section_pipeline_tests,

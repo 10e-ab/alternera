@@ -5339,7 +5339,7 @@ to holding on its own; the editor grays its To list out
 target when switching to Stream). The
 editor's mode control (`ScriptEditor`'s `set_mode`) keeps a source that
 fits the new mode and otherwise asks the pipeline editor for the starter
-of that mode (`request_step_input/2`, `Starter.starter/3`; without a
+of that mode (`request_step_input/3`, `Starter.starter/3`; without a
 step input, `Starter.template/2`), with `data-confirm` when the source
 is the user's own. A Full body script's `streams?/1` answer is `{:holds,
 "Full body mode: …"}`, and `Editor.Draft.streaming_cues/1` gives a Script step its
@@ -5731,10 +5731,18 @@ recording, so a recording cut short still has an input once the upstream
 was called. `PipelinesLive.Editor`
 computes it on demand only: for a Script step added from the picker
 (after all current steps), when `PipelinesLive.Plugins.ScriptEditor`
-asks with `request_step_input/1` ("Generate from step input"; a reason
-goes back to the step editor as a note), and on a direction change while
-the step's source is still the starter it generated (kept on the
-editor's step as `:generated`), which it swaps for the other side's.
+asks with `request_step_input/3` ("Generate from"; a reason goes back to
+the step editor as a note), and on a direction change while the step's
+source is still the starter it generated (kept on the editor's step as
+`:generated`), which it swaps for the other side's. "Generate from" names
+its source: the step input, or the preview exchange's
+`request_text_body` / `response_text_body` as recorded, built for the
+step's own side (`PreviewRuntime.step_input_starter/5`). The flow view
+(`PipelinesLive.FlowStepEditor`) answers the same request from its dry
+run instead: the step's input is the masked body the dry run traced
+before it (`FlowState.step_input/2`, matched by step id and path), and a
+Script step just added gets that starter once the next dry run reaches
+it (`FlowState`'s `starter_due`) while its source is still the default.
 
 === Pipelines from recorded exchanges
 
@@ -5887,7 +5895,11 @@ A pipeline another calls has no execution of its own on the exchange, so
 step that ran it in its caller's execution, and it runs as that call ran
 it, with the inputs the Call entry recorded. The flow view dry-runs the
 pipeline as drawn (the user's open draft, else the saved one) with the
-recorded values as they are and the default sample, again once a burst
+recorded values and the editor's sampling, both changed for the preview
+in the Request end's Inputs block and the Response end's sampling
+control (`PipelinesLive.FlowInputs`, kept in the preview's `edit` and
+passed to `PreviewSetup.run_with/6`; the sampling outlives a switch of
+exchange, the rest does not), again once a burst
 of changes to the draft stops, off the host's process
 (`FlowState.take_dry_run/2` hands the page or the Workbench tab a
 function for `start_async(:flow_dry_run, …)`, `dry_ran/2` takes the

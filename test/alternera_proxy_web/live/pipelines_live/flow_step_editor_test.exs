@@ -146,8 +146,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowStepEditorTest do
 
     assert has_element?(view, "#{@editor} [data-locked='true'] ##{@type_field}")
     refute has_element?(view, "#pipeline-flow-details-edit-inline")
-    assert has_element?(view, "#{@editor}-state", "Edit, in the toolbar")
-    assert has_element?(view, "#pipeline-flow-details-edit", "Open in editor")
+    assert has_element?(view, "#{@editor}-state", "Edit, at the bottom")
+    refute has_element?(view, "#pipeline-flow-details-edit")
   end
 
   test "in edit mode it is unlocked and each change goes into the draft", %{

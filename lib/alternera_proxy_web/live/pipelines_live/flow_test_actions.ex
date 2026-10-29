@@ -1,0 +1,380 @@
+defmodule AlterneraProxyWeb.PipelinesLive.FlowTestActions do
+  @moduledoc """
+  What the flow's Tests mode does with the pipeline's tests besides
+  running them (`FlowTests`), as the editor's Tests panel does
+  (`TestsPanel`) on the same calls:
+
+    * **Accept new result** of a failed run (`PipelineTests.accept_result/3`),
+      **Delete** a test, a test's **History** of stored runs
+      (`PipelineTests.history/2`);
+    * **Run and save**: the saved pipeline's tests, stored
+      (`PipelineTests.run_scope/3`);
+    * **Save as test** from the preview's exchange
+      (`PipelineTests.save_from_exchange/4`);
+    * the pipeline's **schedule** (`TestSchedule`);
+    * a test's **Check staleness** (`TestStalenessChecker`, with
+      `test_staleness` licensed) and the updates it found.
+
+  Writing (accept, delete, save, the schedule, the staleness check) needs
+  the test-writing role (`TestWriteAccess`), read again for each; a run
+  reads only. A stored run and a staleness check go off the host's
+  process (`take/1` hands the host its jobs, `done/4` takes their
+  results). What happened is the panel's notice (`tests.notice`).
+  """
+
+  require Logger
+
+  alias AlterneraProxy.Licensing
+  alias AlterneraProxy.Testing.PipelineTest
+  alias AlterneraProxy.Testing.PipelineTests
+  alias AlterneraProxy.Workers.TestStalenessChecker
+  alias AlterneraProxyWeb.NotificationHelpers
+  alias AlterneraProxyWeb.PipelinesLive.FlowState
+  alias AlterneraProxyWeb.PipelinesLive.FlowTests
+  alias AlterneraProxyWeb.PipelinesLive.TestSchedule
+  alias AlterneraProxyWeb.PipelinesLive.TestStatus
+  alias AlterneraProxyWeb.TestWriteAccess
+
+  @doc """
+  The extras the panel needs, read with the tests (`FlowTests.reload/2`):
+  the schedule, the pending updates and whether `user` may write tests.
+  """
+  @spec extras(String.t(), map(), term(), String.t()) :: map()
+  def extras(pipeline_id, before, user, tenant_id) do
+    Map.merge(
+      %{
+        notice: nil,
+        history: %{},
+        schedule_form: nil,
+        saving?: false,
+        checking: nil,
+        jobs: []
+      },
+      Map.take(before, [:history, :saving?, :checking, :jobs, :notice])
+    )
+    |> Map.merge(%{
+      can_write?: TestWriteAccess.check(user, tenant_id) == :granted,
+      schedule: TestSchedule.for_pipeline(pipeline_id, tenant_id, user),
+      updates: PipelineTests.update_counts([pipeline_id], tenant_id),
+      staleness?: Licensing.feature_enabled?(:test_staleness)
+    })
+  end
+
+  @doc "Makes a failed run's result the test's expectations, and runs the tests again."
+  @spec accept(FlowState.t(), String.t(), term()) :: FlowState.t()
+  def accept(state, id, user) do
+    with :granted <- access(state, user, "accept", "change tests"),
+         %PipelineTest{} = test <- find(state, id),
+         %{} = result <- state.tests.results[test.id] do
+      case PipelineTests.accept_result(test, result, actor: user, tenant: state.tenant_id) do
+        {:ok, _updated} ->
+          state
+          |> FlowTests.reload(user)
+          |> FlowTests.run_again()
+          |> notice(:info, "Accepted the new result of #{test.name}.")
+
+        {:error, error} ->
+          # Logged by `accept_result/3`.
+          notice(state, :error, "The new result could not be accepted: #{format(error)}")
+      end
+    else
+      {:refused, message} -> notice(state, :error, message)
+      nil -> notice(state, :error, "Run the test first: there is no result to accept.")
+    end
+  end
+
+  @doc "Deletes a test."
+  @spec delete(FlowState.t(), String.t(), term()) :: FlowState.t()
+  def delete(state, id, user) do
+    with :granted <- access(state, user, "delete", "change tests"),
+         %PipelineTest{} = test <- find(state, id) do
+      case destroy(test, user, state.tenant_id) do
+        :ok ->
+          state |> FlowTests.reload(user) |> notice(:info, "Deleted test #{test.name}.")
+
+        {:error, error} ->
+          Logger.error(
+            "Pipeline flow: could not delete pipeline test #{test.id}: #{inspect(error)}"
+          )
+
+          notice(state, :error, "The test could not be deleted: #{format(error)}")
+      end
+    else
+      {:refused, message} -> notice(state, :error, message)
+      nil -> notice(state, :error, "That test is no longer there.")
+    end
+  end
+
+  @doc "Opens or closes a test's history of stored runs (read when it opens)."
+  @spec toggle_history(FlowState.t(), String.t()) :: FlowState.t()
+  def toggle_history(%{tests: tests} = state, id) do
+    case find(state, id) do
+      nil ->
+        notice(state, :error, "That test is no longer there.")
+
+      test ->
+        history =
+          if Map.has_key?(tests.history, test.id),
+            do: Map.delete(tests.history, test.id),
+            else: Map.put(tests.history, test.id, PipelineTests.history(test, state.tenant_id))
+
+        %{state | tests: %{tests | history: history}}
+    end
+  end
+
+  @doc "Asks for a stored run of the saved pipeline's tests; the host starts it (`take/1`)."
+  @spec run_saved(FlowState.t()) :: FlowState.t()
+  def run_saved(%{tests: %{saving?: false} = tests} = state),
+    do: %{state | tests: %{tests | saving?: true, jobs: [:run_saved | tests.jobs]}}
+
+  def run_saved(state), do: state
+
+  @doc "Saves a test of the pipeline from the preview's exchange, and lists it."
+  @spec save_from_preview(FlowState.t(), term()) :: FlowState.t()
+  def save_from_preview(state, user) do
+    with :granted <- access(state, user, "save", "create tests"),
+         id when is_binary(id) <- preview_exchange(state) do
+      pipeline_id = to_string(state.pipeline.id)
+
+      case PipelineTests.save_from_exchange(id, pipeline_id, user, state.tenant_id) do
+        {:ok, test} ->
+          state |> FlowTests.reload(user) |> notice(:info, "Saved test #{test.name}.")
+
+        {:error, message} ->
+          Logger.warning(
+            "Pipeline flow: could not save a test of #{pipeline_id} from exchange #{id}: #{message}"
+          )
+
+          notice(state, :error, message)
+      end
+    else
+      {:refused, message} -> notice(state, :error, message)
+      nil -> notice(state, :error, "There is no stored exchange to make a test from.")
+    end
+  end
+
+  @doc "The exchange the preview runs on, when it is stored (not a linked exchange's copy)."
+  @spec preview_exchange(FlowState.t()) :: String.t() | nil
+  def preview_exchange(%{preview: %{exchange_id: id, setup: %{copy_at: nil}}}) when is_binary(id),
+    do: id
+
+  def preview_exchange(_state), do: nil
+
+  @doc "Asks for a test's staleness check; the host starts it (`take/1`)."
+  @spec check_staleness(FlowState.t(), String.t(), term()) :: FlowState.t()
+  def check_staleness(%{tests: tests} = state, id, user) do
+    with true <- tests.staleness? || {:refused, "Staleness checks need licensing."},
+         true <- is_nil(tests.checking) || {:refused, "A staleness check is running."},
+         :granted <- access(state, user, "check_staleness", "check tests for staleness"),
+         %PipelineTest{} = test <- find(state, id) do
+      %{state | tests: %{tests | checking: test.id, jobs: [{:staleness, test.id} | tests.jobs]}}
+    else
+      {:refused, message} -> notice(state, :error, message)
+      nil -> notice(state, :error, "That test is no longer there.")
+    end
+  end
+
+  # ── the schedule ─────────────────────────────────────────────────────
+
+  @doc "The schedule's form, opened (`:edit`), changed, toggled or closed; saved; removed."
+  @spec schedule(FlowState.t(), atom(), map(), term()) :: FlowState.t()
+  def schedule(%{tests: tests} = state, :edit, _params, user) do
+    case access(state, user, "schedule_edit", "change test schedules") do
+      :granted ->
+        %{state | tests: %{tests | schedule_form: TestSchedule.new_form(tests.schedule)}}
+
+      {:refused, message} ->
+        notice(state, :error, message)
+    end
+  end
+
+  def schedule(%{tests: %{schedule_form: form} = tests} = state, :change, params, _user)
+      when not is_nil(form),
+      do: %{state | tests: %{tests | schedule_form: TestSchedule.validate(params)}}
+
+  def schedule(%{tests: %{schedule_form: form} = tests} = state, :toggle, _params, _user)
+      when not is_nil(form),
+      do: %{state | tests: %{tests | schedule_form: TestSchedule.toggle_enabled(form)}}
+
+  def schedule(%{tests: tests} = state, :cancel, _params, _user),
+    do: %{state | tests: %{tests | schedule_form: nil}}
+
+  def schedule(%{tests: tests} = state, :save, params, user) do
+    case access(state, user, "schedule_save", "change test schedules") do
+      :granted ->
+        target = {:pipeline, to_string(state.pipeline.id)}
+
+        case TestSchedule.save(tests.schedule, target, params, user, state.tenant_id) do
+          {:ok, schedule} ->
+            %{state | tests: %{tests | schedule: schedule, schedule_form: nil}}
+            |> notice(:info, "Saved the test schedule.")
+
+          # Logged by `TestSchedule.save/5`.
+          {:error, form} ->
+            %{state | tests: %{tests | schedule_form: form}}
+        end
+
+      {:refused, message} ->
+        notice(state, :error, message)
+    end
+  end
+
+  def schedule(%{tests: %{schedule: %{} = schedule} = tests} = state, :remove, _params, user) do
+    case access(state, user, "schedule_remove", "change test schedules") do
+      :granted ->
+        case TestSchedule.remove(schedule, user, state.tenant_id) do
+          :ok ->
+            %{state | tests: %{tests | schedule: nil, schedule_form: nil}}
+            |> notice(:info, "Removed the test schedule.")
+
+          # Logged by `TestSchedule.remove/3`.
+          {:error, error} ->
+            notice(state, :error, "The schedule could not be removed: #{format(error)}")
+        end
+
+      {:refused, message} ->
+        notice(state, :error, message)
+    end
+  end
+
+  def schedule(state, what, _params, _user) do
+    Logger.warning("Pipeline flow: ignored a schedule #{what} with no form or schedule")
+    state
+  end
+
+  # ── jobs off the host's process ─────────────────────────────────────
+
+  @doc """
+  The jobs asked for, for the host's `start_async/3`: `{state, [{name,
+  fun}]}`, `name` `:flow_tests_saved` or `:flow_tests_staleness`.
+  """
+  @spec take(FlowState.t(), term()) :: {FlowState.t(), [{atom(), (-> term())}]}
+  def take(%{tests: %{jobs: [_ | _] = jobs} = tests} = state, user) do
+    tenant_id = state.tenant_id
+    pipeline_id = to_string(state.pipeline.id)
+
+    started =
+      Enum.map(Enum.reverse(jobs), fn
+        :run_saved ->
+          {:flow_tests_saved,
+           fn ->
+             PipelineTests.run_scope({:pipeline, pipeline_id}, tenant_id,
+               trigger: :manual,
+               actor: user
+             )
+           end}
+
+        {:staleness, id} ->
+          {:flow_tests_staleness,
+           fn -> {id, TestStalenessChecker.check_pipeline_test(id, tenant_id)} end}
+      end)
+
+    {%{state | tests: %{tests | jobs: []}}, started}
+  end
+
+  def take(state, _user), do: {state, []}
+
+  @doc "A job's result, from the host's `handle_async/3`."
+  @spec done(FlowState.t(), atom(), term(), term()) :: FlowState.t()
+  def done(%{tests: %{}} = state, :flow_tests_saved, result, user) do
+    state = put_in(state.tests.saving?, false)
+
+    case result do
+      {:ok, {:ok, _run, []}} ->
+        notice(state, :info, "No enabled tests to run.")
+
+      {:ok, {:ok, _run, results}} ->
+        state
+        |> FlowTests.reload(user)
+        |> reload_open_histories()
+        |> notice(:info, "Ran and stored the tests: #{TestStatus.summary(results)}.")
+
+      {:ok, {:error, error}} ->
+        Logger.error(
+          "Pipeline flow: the stored run of #{state.pipeline.id} failed: #{inspect(error)}"
+        )
+
+        notice(state, :error, "The tests could not run.")
+
+      {:exit, reason} ->
+        Logger.error(
+          "Pipeline flow: the stored run of #{state.pipeline.id} exited: #{inspect(reason)}"
+        )
+
+        notice(state, :error, "The tests could not run.")
+    end
+  end
+
+  def done(%{tests: %{}} = state, :flow_tests_staleness, result, user) do
+    state = put_in(state.tests.checking, nil)
+
+    case result do
+      {:ok, {_id, %{candidates_created: created}}} when is_integer(created) ->
+        state
+        |> FlowTests.reload(user)
+        |> notice(:info, staleness_text(created))
+
+      {:ok, {id, other}} ->
+        Logger.warning("Pipeline flow: the staleness check of #{id} answered #{inspect(other)}")
+        notice(state, :error, "The staleness check found nothing to compare.")
+
+      {:exit, reason} ->
+        Logger.error("Pipeline flow: a staleness check exited: #{inspect(reason)}")
+        notice(state, :error, "The staleness check failed.")
+    end
+  end
+
+  def done(state, _name, _result, _user), do: state
+
+  # ── helpers ─────────────────────────────────────────────────────────
+
+  @doc "Clears the panel's notice."
+  @spec dismiss(FlowState.t()) :: FlowState.t()
+  def dismiss(%{tests: %{} = tests} = state), do: %{state | tests: %{tests | notice: nil}}
+  def dismiss(state), do: state
+
+  defp notice(%{tests: %{} = tests} = state, kind, text),
+    do: %{state | tests: %{tests | notice: {kind, text}}}
+
+  defp reload_open_histories(%{tests: tests} = state) do
+    history =
+      Map.new(tests.history, fn {id, _rows} ->
+        case Enum.find(tests.list, &(&1.id == id)) do
+          nil -> {id, []}
+          test -> {id, PipelineTests.history(test, state.tenant_id)}
+        end
+      end)
+
+    %{state | tests: %{tests | history: history}}
+  end
+
+  defp find(%{tests: %{list: list}}, id),
+    do: Enum.find(list, &(to_string(&1.id) == to_string(id)))
+
+  defp find(_state, _id), do: nil
+
+  defp destroy(test, user, tenant_id) do
+    case PipelineTest.destroy(test, actor: user, tenant: tenant_id) do
+      :ok -> :ok
+      {:ok, _destroyed} -> :ok
+      {:error, error} -> {:error, error}
+    end
+  end
+
+  defp access(state, user, event, action) do
+    case TestWriteAccess.check(user, state.tenant_id) do
+      :granted ->
+        :granted
+
+      access ->
+        TestWriteAccess.log_refusal("Pipeline flow tests #{event}", user, state.tenant_id, access)
+        {:refused, TestWriteAccess.refusal_message(access, action)}
+    end
+  end
+
+  defp format(error), do: NotificationHelpers.format_ash_error(error)
+
+  defp staleness_text(0), do: "No newer traffic answers differently."
+  defp staleness_text(1), do: "1 update found: newer traffic answers differently."
+  defp staleness_text(n), do: "#{n} updates found: newer traffic answers differently."
+end
