@@ -4,7 +4,8 @@ defmodule AlterneraProxy.Pipelines.Validations.HostPattern do
   or any host (`*`), so a malformed or unsupported pattern is caught when
   it is written (`AlterneraProxy.HostPattern.validate_match_host/1`). Globs,
   regular expressions and a `:port` are refused: the port is matched by a
-  Port condition.
+  Port condition. `[private]` (`Pipelines.Private`) is accepted: a private
+  pipeline matches no request and runs only when another pipeline calls it.
 
   Checked when the write changes `host_pattern`, or enables the row, like
   `Pipelines.Changes.ValidateConditions`: a pipeline stored before this
@@ -15,13 +16,20 @@ defmodule AlterneraProxy.Pipelines.Validations.HostPattern do
   require Logger
 
   alias AlterneraProxy.HostPattern
+  alias AlterneraProxy.Pipelines.Private
 
   @impl true
   def validate(changeset, _opts, _context) do
     with {:ok, pattern} when is_binary(pattern) <- pattern_to_check(changeset),
+         false <- Private.private?(pattern),
          {:error, reason} <- HostPattern.validate_match_host(pattern) do
       Logger.warning("Refused pipeline host pattern #{inspect(pattern)}: #{reason}")
-      {:error, field: :host_pattern, message: HostPattern.match_host_message(pattern, reason)}
+
+      {:error,
+       field: :host_pattern,
+       message:
+         HostPattern.match_host_message(pattern, reason) <>
+           ", or #{Private.host()} for a pipeline only other pipelines call"}
     else
       _ -> :ok
     end

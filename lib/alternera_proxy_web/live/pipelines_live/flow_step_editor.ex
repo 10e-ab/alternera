@@ -364,7 +364,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowStepEditor do
   defp call_targets(%{flow: flow, current_user: user, node: node}) do
     Pipeline
     |> Ash.Query.filter(id != ^node.pipeline_id)
-    |> Ash.Query.select([:id, :name, :parameters, :context] ++ Flow.keys())
+    |> Ash.Query.select([:id, :name, :parameters, :context, :host_pattern] ++ Flow.keys())
     |> Ash.Query.sort(name: :asc)
     |> Ash.read(actor: user, tenant: flow.tenant_id)
     |> case do

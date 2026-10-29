@@ -43,6 +43,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.PreviewFields do
   alias AlterneraProxy.Pipelines.Flow
   alias AlterneraProxy.Pipelines.Nesting
   alias AlterneraProxy.Pipelines.PreviewInputs
+  alias AlterneraProxy.Pipelines.Private
   alias AlterneraProxy.Pipelines.StepVars
   alias AlterneraProxy.Pipelines.VarRefs
   alias AlterneraProxyWeb.PipelinesLive.Editor.Draft
@@ -75,10 +76,11 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.PreviewFields do
     |> Map.put(:parameters, Draft.stored_parameters(Map.get(assigns.pipeline, :parameters)))
   end
 
-  # "Run as a call": as the user set it, else on when the pipeline
-  # declares parameters (off when it only reads inputs).
+  # "Run as a call": always for a private pipeline (`Pipelines.Private`),
+  # which only a call can run; else as the user set it, else on when the
+  # pipeline declares parameters (off when it only reads inputs).
   defp preview_as_call?(assigns) do
-    case assigns.preview_as_call do
+    case if(private_draft?(assigns), do: true, else: assigns.preview_as_call) do
       nil -> (Map.get(assigns.pipeline, :parameters) || []) != []
       set -> set
     end
@@ -192,7 +194,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.PreviewFields do
   def preview_call(assigns) do
     fields = assigns.preview_parameters
 
-    if fields != [] and preview_as_call?(assigns),
+    if (fields != [] and preview_as_call?(assigns)) or private_draft?(assigns),
       do: call_texts(fields, assigns.preview_parameter_edits)
   end
 
@@ -382,12 +384,13 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.PreviewFields do
   defp preview_parameter_rows(assigns, scope) do
     fields = assigns.preview_parameters
 
-    parameter_rows(
-      fields,
+    fields
+    |> parameter_rows(
       assigns.preview_parameter_edits,
       preview_as_call?(assigns),
       masked_parameters(fields, assigns.preview_inputs, assigns.tenant_id, scope)
     )
+    |> lock_call(private_draft?(assigns))
   end
 
   @doc """
@@ -440,6 +443,24 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.PreviewFields do
     |> Enum.map(&{&1.name, parameter_text(&1, edits)})
     |> Enum.reject(fn {_name, text} -> text == "" end)
     |> Map.new()
+  end
+
+  @doc """
+  The Parameters group of a private pipeline (`Pipelines.Private`), which
+  only a call runs: "Run as a call" is on and cannot be switched off
+  (`locked?`). Any other group gets `locked?: false`; nil stays nil.
+  """
+  def lock_call(nil, _private?), do: nil
+  def lock_call(rows, true), do: Map.merge(rows, %{as_call?: true, locked?: true})
+  def lock_call(rows, false), do: Map.put(rows, :locked?, false)
+
+  # Whether the pipeline, as the editor holds it, is private: the host the
+  # form holds, saved or not.
+  defp private_draft?(assigns) do
+    case assigns[:form] do
+      %{} = form -> Private.private?(form[:host_pattern].value)
+      nil -> Private.private?(assigns.pipeline)
+    end
   end
 
   @doc """

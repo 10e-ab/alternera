@@ -496,7 +496,18 @@
                 sortable={true}
                 class="hidden lg:block"
               >
-                <code class="text-xs dark:bg-gray-700 px-2 py-1 rounded truncate block">
+                <span
+                  :if={Private.private?(pipeline)}
+                  id={"pipeline-private-#{pipeline.id}"}
+                  class="ap-pill ap-pill-purple"
+                  title="Matches no request: runs only when another pipeline calls it"
+                >
+                  private
+                </span>
+                <code
+                  :if={!Private.private?(pipeline)}
+                  class="text-xs dark:bg-gray-700 px-2 py-1 rounded truncate block"
+                >
                   {pipeline.host_pattern}
                 </code>
               </:col>

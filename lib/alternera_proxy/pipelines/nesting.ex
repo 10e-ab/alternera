@@ -44,6 +44,7 @@ defmodule AlterneraProxy.Pipelines.Nesting do
   alias AlterneraProxy.Pipelines.Flow
   alias AlterneraProxy.Pipelines.Matcher
   alias AlterneraProxy.Pipelines.Node
+  alias AlterneraProxy.Pipelines.Private
 
   @type class :: :matches | :may_match | :never
 
@@ -72,7 +73,15 @@ defmodule AlterneraProxy.Pipelines.Nesting do
 
   # -- hosts ------------------------------------------------------------------
 
+  # A private pipeline matches no request: it never wraps one and is never
+  # reached around one (it runs only as a call).
   defp host_pair(wrapper, candidate) do
+    if Private.private?(wrapper) or Private.private?(candidate),
+      do: :no,
+      else: public_host_pair(wrapper, candidate)
+  end
+
+  defp public_host_pair(wrapper, candidate) do
     case {parse_host(wrapper), parse_host(candidate)} do
       {:any, _candidate} ->
         :yes

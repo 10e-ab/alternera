@@ -160,6 +160,31 @@ defmodule AlterneraProxyWeb.PipelinesLive.CallEditorParametersTest do
     assert has_element?(view, "##{@card}-pipeline-edit[href='/pipelines/#{callee.id}/edit']")
   end
 
+  test "private pipelines are listed first, under their own heading",
+       %{conn: conn, tenant: tenant} do
+    private = create_pipeline(tenant, "Shared", %{host_pattern: "[private]"})
+    other = create_pipeline(tenant, "Other", %{})
+    main = create_pipeline(tenant, "Main", %{})
+
+    {:ok, view, _html} = live(conn, "/pipelines/#{main.id}/edit")
+
+    view
+    |> element("#pipeline-add-step-before")
+    |> render_change(%{"_target" => ["add_step", "before"], "add_step" => %{"before" => "call"}})
+
+    select = "##{@card}-pipeline"
+
+    assert has_element?(
+             view,
+             "#{select} optgroup[label='Private (called only)'] option[value='#{private.id}']"
+           )
+
+    assert has_element?(
+             view,
+             "#{select} optgroup[label='Matching requests'] option[value='#{other.id}']"
+           )
+  end
+
   test "a callee's inner parameters are no fields: the pipelines inside it fill them",
        %{conn: conn, tenant: tenant} do
     callee =

@@ -24,6 +24,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
   import AlterneraProxyWeb.Components.HelpLink, only: [help_link: 1]
 
   alias AlterneraProxy.Pipelines.PreviewInputs
+  alias AlterneraProxy.Pipelines.Private
   alias AlterneraProxyWeb.Components.HttpExchangeComponents
   alias AlterneraProxyWeb.Components.PipelineExecutionComponents
   alias AlterneraProxyWeb.PipelinesLive.FlowAddPanel
@@ -651,7 +652,12 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
       </span>
       <span class="ap-flow-node-id">{@host || "any host"}</span>
       <span class="ap-flow-node-summary">
-        {if @conditions == [], do: "every request", else: @summary}
+        <%!-- A private pipeline matches nothing (`Pipelines.Private`). --%>
+        {cond do
+          Private.private?(@host) -> "no request: only called"
+          @conditions == [] -> "every request"
+          true -> @summary
+        end}
       </span>
     </button>
     """

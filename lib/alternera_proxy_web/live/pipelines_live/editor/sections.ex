@@ -300,7 +300,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Sections do
       available: Plugins.available(),
       proxy_user_options: assigns.proxy_user_options,
       call_targets:
-        Enum.map(assigns.call_targets, &Map.take(&1, [:id, :name, :inputs, :parameters])),
+        Enum.map(
+          assigns.call_targets,
+          &Map.take(&1, [:id, :name, :private?, :inputs, :parameters])
+        ),
       calls_back: calls_back(assigns.call_targets, assigns.pipeline_id),
       granted_proxy_users: assigns.granted_proxy_users,
       pipeline_id: assigns.pipeline_id,

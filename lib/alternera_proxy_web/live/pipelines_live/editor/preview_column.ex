@@ -15,6 +15,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.PreviewColumn do
 
   import AlterneraProxyWeb.Components.Icon, only: [icon: 1]
 
+  alias AlterneraProxy.Pipelines.Private
   alias AlterneraProxyWeb.Components.AlterneraDetailsView
   alias AlterneraProxyWeb.PipelinesLive.Editor.Draft
   alias AlterneraProxyWeb.PipelinesLive.Editor.Layout
@@ -117,10 +118,17 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.PreviewColumn do
           id={@dom_prefix <> "pipeline-preview-empty"}
           icon="hero-eye-slash"
           message={
-            if @pipeline.id,
-              do:
-                "No exchange to preview against. Link an exchange in Details, or send a request this pipeline matches; a match from the last day is used automatically.",
-              else: "Link an exchange in Details to preview the pipeline against it."
+            cond do
+              is_nil(@pipeline.id) ->
+                "Link an exchange in Details to preview the pipeline against it."
+
+              # A private pipeline matches no request (`Pipelines.Private`).
+              Private.private?(@pipeline) ->
+                "No exchange to preview against. A private pipeline matches no request: link an exchange in Details, such as one a caller ran on."
+
+              true ->
+                "No exchange to preview against. Link an exchange in Details, or send a request this pipeline matches; a match from the last day is used automatically."
+            end
           }
           class="rounded-md border border-dashed border-gray-300 dark:border-gray-600 px-4"
         />

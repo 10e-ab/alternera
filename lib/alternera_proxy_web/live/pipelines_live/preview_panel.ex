@@ -518,7 +518,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.PreviewPanel do
   attr :inputs, :map,
     required: true,
     doc:
-      "`%{rows, ran?, parameters, context}`; `parameters` nil or `%{as_call?, rows}`, `context` nil or `%{rows, edited?}`"
+      "`%{rows, ran?, parameters, context}`; `parameters` nil or `%{as_call?, locked?, rows}` (`locked?`: a private pipeline, always run as a call), `context` nil or `%{rows, edited?}`"
 
   attr :target, :any, required: true
   attr :exchange_id, :string, default: nil, doc: "the previewed exchange, for the wrappers' Edit"
@@ -772,6 +772,12 @@ defmodule AlterneraProxyWeb.PipelinesLive.PreviewPanel do
             name="inputs[as_call]"
             value="true"
             checked={@parameters.as_call?}
+            disabled={Map.get(@parameters, :locked?, false)}
+            title={
+              if(Map.get(@parameters, :locked?, false),
+                do: "A private pipeline runs only as a call"
+              )
+            }
             class="rounded border-gray-300 dark:border-gray-600 text-blue-600"
           /> Run as a call
         </label>
