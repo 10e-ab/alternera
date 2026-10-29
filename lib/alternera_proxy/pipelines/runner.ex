@@ -4199,9 +4199,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
     before = traced(frame)
     recorded = length(frame.outcomes)
     result = visit_step(step, frame)
-    # Every shape a visit returns ends in its frame: `{:cont, frame}`,
-    # `{:respond | :return | :error, value, frame}` (`walk_nodes/2`).
-    after_frame = elem(result, tuple_size(result) - 1)
+    after_frame = result_frame(result)
 
     after_view =
       case result do
@@ -4213,7 +4211,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
       [latest | rest] when length(after_frame.outcomes) > recorded ->
         trace = %{phase: frame.phase, before: before, after: after_view}
 
-        put_elem(result, tuple_size(result) - 1, %{
+        put_result_frame(result, %{
           after_frame
           | outcomes: [Map.put(latest, :trace, trace) | rest]
         })
@@ -4222,6 +4220,17 @@ defmodule AlterneraProxy.Pipelines.Runner do
         result
     end
   end
+
+  # The frame a visit left, in each shape it returns (`walk_nodes/2`'s):
+  # a new shape fails here rather than being traced wrongly.
+  defp result_frame({:cont, frame}), do: frame
+  defp result_frame({tag, _value, frame}) when tag in [:respond, :return, :error], do: frame
+
+  defp put_result_frame({:cont, _frame}, frame), do: {:cont, frame}
+
+  defp put_result_frame({tag, value, _frame}, frame)
+       when tag in [:respond, :return, :error],
+       do: {tag, value, frame}
 
   # A body phase's body as the trace keeps it: held in memory as it is, a
   # spooled one up to `@trace_body_bytes` (a preview's view, not a copy).
