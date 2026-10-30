@@ -72,6 +72,33 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowNewTest do
     assert [%{"plugin" => "rewrite"}] = created.before
   end
 
+  test "a path condition offers its path as the path label, as in the editor",
+       %{conn: conn} do
+    {:ok, view, _html} = live(conn, ~p"/pipelines/new/flow")
+    render_hook(view, "select_node", %{"path" => "match"})
+
+    view
+    |> element("#pipeline-flow-match-add-condition")
+    |> render_change(%{"condition_type" => "path"})
+
+    [%{"_eid" => eid}] = :sys.get_state(view.pid).socket.assigns.flow.draft.conditions
+
+    render_hook(view, "update_condition", %{
+      "key" => eid,
+      "field" => "pattern",
+      "value" => "/orders"
+    })
+
+    render_hook(view, "select_node", %{"path" => "pipeline"})
+    suggestion = "#pipeline-flow-pipeline-path-label-suggestion"
+    assert has_element?(view, suggestion, "path: /orders")
+
+    view |> element("#{suggestion} button") |> render_click()
+
+    assert has_element?(view, "#pipeline-flow-pipeline-label-path input[value='/orders']")
+    refute has_element?(view, suggestion)
+  end
+
   test "a member who may not write pipelines cannot open one", %{conn: conn, tenant: tenant} do
     viewer = MaskingFixtures.member(tenant, "log_viewer")
 

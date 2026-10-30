@@ -103,15 +103,21 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowGraph do
 
   @doc "The node at this path, at any depth of the flow and On error, or nil."
   @spec find(t(), String.t()) :: view_node() | nil
-  def find(%{sections: sections, on_error: on_error}, path) do
-    Enum.find_value([on_error | sections], &find_in(&1.nodes, path))
+  def find(flow, path), do: find_where(flow, &(&1.path == path))
+
+  @doc "The step with this id, at any depth of the flow and On error, or nil."
+  @spec find_by_id(t(), String.t()) :: view_node() | nil
+  def find_by_id(flow, id), do: find_where(flow, &(Map.get(&1, :id) == id))
+
+  defp find_where(%{sections: sections, on_error: on_error}, match?) do
+    Enum.find_value([on_error | sections], &find_in(&1.nodes, match?))
   end
 
-  defp find_in(nodes, path) do
+  defp find_in(nodes, match?) do
     Enum.find_value(nodes, fn node ->
-      if node.path == path,
+      if match?.(node),
         do: node,
-        else: Enum.find_value(node.lanes, &find_in(&1.nodes, path))
+        else: Enum.find_value(node.lanes, &find_in(&1.nodes, match?))
     end)
   end
 

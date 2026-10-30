@@ -31,6 +31,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowPipelinePanel do
   alias AlterneraProxy.Pipelines.ContextRefs
   alias AlterneraProxy.Pipelines.Declarations
   alias AlterneraProxy.Pipelines.Flow
+  alias AlterneraProxy.Pipelines.PathLabel
+  alias AlterneraProxyWeb.Components.HostPatternField
   alias AlterneraProxyWeb.PipelinesLive.Editor.Panels
   alias AlterneraProxyWeb.PipelinesLive.FlowEditing
   alias AlterneraProxyWeb.PipelinesLive.FlowGraph
@@ -75,7 +77,13 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowPipelinePanel do
         parameter_rows: FlowEditing.current_rows(pipeline, :parameters),
         context_rows: FlowEditing.current_rows(pipeline, :context),
         editing?: assigns.flow.editing?,
-        can_edit?: FlowEditing.can_edit?(assigns.flow)
+        can_edit?: FlowEditing.can_edit?(assigns.flow),
+        # A new pipeline without a path label is offered its path
+        # condition's pattern (`PathLabel`), as in the editor; nothing is
+        # added unasked.
+        suggested_path:
+          (assigns.flow.editing? and FlowState.new?(assigns.flow)) &&
+            PathLabel.suggest(List.wrap(field(pipeline, "conditions")), field(pipeline, "labels"))
       )
 
     ~H"""
@@ -280,13 +288,31 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowPipelinePanel do
                 <.icon name="hero-plus" class="w-3 h-3 mr-1" /> Add
               </button>
             </form>
+            <div
+              :if={@suggested_path}
+              id={"#{@id}-pipeline-path-label-suggestion"}
+              class="flex items-center gap-2 text-xs text-gray-500 dark:text-gray-300"
+            >
+              <span>Suggested:</span>
+              <button
+                type="button"
+                phx-click="flow_add_path_label"
+                phx-value-path={@suggested_path}
+                phx-target={@target}
+                class="ap-btn ap-btn-outline ap-btn-xs min-w-0"
+                title={"Add the label #{PathLabel.key()}: #{@suggested_path}"}
+              >
+                <.icon name="hero-plus" class="w-3 h-3 mr-1 flex-shrink-0" />
+                <span class="truncate font-mono">{PathLabel.key()}: {@suggested_path}</span>
+              </button>
+            </div>
           </div>
         </section>
 
         <section id={"#{@id}-pipeline-match"}>
           <h3 class="ap-flow-details-heading">Matches</h3>
           <.alternera_detail_list layout="rows" size="xs">
-            <:item label="Host">{@host_pattern || "any host"}</:item>
+            <:item label="Host">{HostPatternField.display(@host_pattern)}</:item>
             <:item label="Conditions">{FlowGraph.conditions_text(@conditions, :infinity)}</:item>
           </.alternera_detail_list>
           <p class="mt-2 text-xs text-gray-500 dark:text-gray-400">

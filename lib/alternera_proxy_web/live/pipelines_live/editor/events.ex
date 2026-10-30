@@ -185,8 +185,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Events do
     {:noreply, assign(socket, :editing_mark_open, open)}
   end
 
-  defp session_event("editing_focus", %{"node" => node} = params, socket) when is_binary(node),
-    do: {:noreply, SessionBridge.move_focus(socket, node, field_param(params["field"]))}
+  defp session_event("editing_focus", %{"node" => node} = params, socket) when is_binary(node) do
+    tell_step(socket, node)
+    {:noreply, SessionBridge.move_focus(socket, node, field_param(params["field"]))}
+  end
 
   defp session_event("editing_focus", params, socket) do
     Editor.log(:warning, "PipelinesLive.Editor ignored editing_focus: #{inspect(params)}")
@@ -411,6 +413,16 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Events do
   # The Activity panel's *Show all* / *Show fewer*.
   defp session_event("toggle_activity_all", _params, socket),
     do: {:noreply, update(socket, :editing_activity_all, &(not &1))}
+
+  # An embedded editor (the flow's Parallel) tells its host the node the
+  # user went into (its `data-editing-node`, a step's stored id), so the
+  # flow selects that step on the canvas.
+  defp tell_step(%{assigns: %{embedded: true}} = socket, node) do
+    unless match?({^node, _field}, socket.assigns[:editing_focus]),
+      do: Editor.notify_host(socket, {:pipeline_editor_step, node})
+  end
+
+  defp tell_step(_socket, _node), do: :ok
 
   # ── fields ─────────────────────────────────────────────
   #

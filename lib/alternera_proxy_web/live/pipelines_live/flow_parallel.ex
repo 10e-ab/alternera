@@ -34,12 +34,13 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowParallel do
   @type t :: %{
           host: PipelineEditorHost.state(),
           session: %{editor_id: String.t(), pid: pid(), client_id: String.t()} | nil,
-          reveal: {String.t(), reference()} | nil
+          reveal: {String.t(), reference()} | nil,
+          step: String.t() | nil
         }
 
   @doc "No editor shown."
   @spec new() :: t()
-  def new, do: %{host: PipelineEditorHost.new_state(), session: nil, reveal: nil}
+  def new, do: %{host: PipelineEditorHost.new_state(), session: nil, reveal: nil, step: nil}
 
   @doc "Whether the flow draws the editor's cards."
   @spec parallel?(map()) :: boolean()
@@ -54,8 +55,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowParallel do
   The layout picked (`"parallel"` or `"canvas"`, the Horizontal or
   Vertical the canvas hook keeps). Into Parallel the flow's own edit mode
   ends (the editor edits the draft) and the step selected is brought into
-  view; back on the canvas the editor's session is left and the draft
-  drawn again.
+  view; back on the canvas the editor's session is left, the draft drawn
+  again, and the step last gone into in the editor (`step`) selected.
   """
   @spec set_layout(map(), String.t(), term()) :: map()
   def set_layout(%{layout: :parallel} = state, "parallel", _user), do: state
@@ -63,7 +64,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowParallel do
   def set_layout(state, "parallel", _user) do
     if available?(state) do
       state = FlowEditing.stop(state)
-      %{state | layout: :parallel, parallel: %{state.parallel | reveal: reveal(state)}}
+      parallel = %{state.parallel | reveal: reveal(state), step: nil}
+      %{state | layout: :parallel, parallel: parallel}
     else
       Logger.warning(
         "Pipeline flow: Parallel refused on #{inspect(state.pipeline.id)}: new or an earlier revision"
@@ -78,6 +80,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowParallel do
     |> leave()
     |> Map.put(:layout, :canvas)
     |> FlowState.follow_draft(user)
+    |> select_step(user)
   end
 
   def set_layout(state, _canvas, _user), do: state
@@ -96,6 +99,19 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowParallel do
   end
 
   defp reveal(_state), do: nil
+
+  # The step gone into in the editor, selected on the canvas; one the
+  # draft no longer has selects nothing new.
+  defp select_step(%{parallel: %{step: id}} = state, user) when is_binary(id) do
+    state = put_in(state.parallel.step, nil)
+
+    case FlowGraph.find_by_id(state.flow, id) do
+      %{path: path} -> FlowState.select(state, path, user)
+      nil -> state
+    end
+  end
+
+  defp select_step(state, _user), do: state
 
   @doc """
   Lets go of the editor's editing session: the layout went back to the
@@ -233,6 +249,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowParallel do
 
   defp effect(state, {:discarded, message}), do: {state, [:refresh, {:notify, :info, message}]}
   defp effect(state, {:notify, level, message}), do: {state, [{:notify, level, message}]}
+
+  # The step the user went into in the editor (`select_step/2`).
+  defp effect(state, {:step, id}), do: {put_in(state.parallel.step, id), []}
 
   # The editor's preview selector: the flow previews on the same choice.
   defp effect(state, {:preview, choice}), do: {state, [{:preview, choice}]}

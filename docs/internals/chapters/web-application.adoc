@@ -573,7 +573,8 @@ plugin's editor reports into the draft as `set_settings`; it sits in a
 form of its own, as the plugin editors' fields send their own
 `phx-change`, which LiveView sends only from inside a form. The match
 (`FlowMatchPanel`, the canvas's Match box) edits the host with
-`set_meta` and the conditions with `add_condition`,
+`set_meta`, in the editor's `HostPatternField` (`set_host_mode`: Any
+host stores `*`, Specific hosts puts back the saved host), and the conditions with `add_condition`,
 `replace_condition` and `remove_condition`, named by the `_eid` the
 session's document carries (`FlowState`'s `draft.conditions`). A
 choice's, try's or cache's own settings (`FlowContainerPanel`) are read
@@ -639,7 +640,10 @@ browser's (`FlowCanvas` pushes `flow_layout` back to the canvas). Both
 hosts take the editor's messages as the Pipelines page and the editor
 tab do, through `PipelineEditorHost.message/2` (`FlowParallel.message/3`:
 forwarded session messages, a save that reads the flow again, the
-preview's choice), and the footer is its `save_bar`. The editor runs
+preview's choice, and `{:step, id}`: an embedded editor reports the
+node the `EditingFocus` hook names, a step's stored id, and back on the
+canvas `FlowParallel` selects that step), and the footer is its
+`save_bar`. The editor runs
 `embedded` (its heading drops Flow, History and Tests, which the
 flow's tabs are) and with `force_collapsed`, the column a tab folds
 (Preview in History, Details in Tests), which `EditorColumns` adds to

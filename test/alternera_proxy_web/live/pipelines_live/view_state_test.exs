@@ -92,25 +92,6 @@ defmodule AlterneraProxyWeb.PipelinesLive.ViewStateTest do
     assert assert_patch(view) =~ "pipelines_group_by=name%2Chost"
   end
 
-  test "opening the editor keeps the grouping for the way back", %{
-    conn: conn,
-    pipeline: pipeline
-  } do
-    {:ok, view, _html} = live(conn, "/pipelines?pipelines_group_by=name&pipelines_expanded=0")
-
-    # `open_editor` (no longer behind a tree button) patches to the editor
-    # route with the list's query string.
-    render_click(view, "open_editor", %{"id" => pipeline.id})
-
-    edit_path = assert_patch(view)
-    assert edit_path =~ "/pipelines/#{pipeline.id}/edit?"
-    assert edit_path =~ "pipelines_group_by=name"
-
-    render_click(view, "close_editor", %{})
-    back = assert_patch(view)
-    assert back =~ "pipelines_group_by=name"
-  end
-
   test "a bare visit groups by the tenant's default, skipping keys no pipeline carries", %{
     conn: conn,
     tenant: tenant

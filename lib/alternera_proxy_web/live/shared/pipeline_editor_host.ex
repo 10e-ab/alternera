@@ -90,6 +90,7 @@ defmodule AlterneraProxyWeb.Live.Shared.PipelineEditorHost do
           | {:discarded, String.t()}
           | {:notify, :error, String.t()}
           | {:preview, String.t()}
+          | {:step, String.t()}
           | {:version_restored, boolean()}
           | :version_restore_refused
 
@@ -307,6 +308,11 @@ defmodule AlterneraProxyWeb.Live.Shared.PipelineEditorHost do
 
   def message({:pipeline_editor_preview, choice}, state) when choice in @preview_choices,
     do: {{:preview, choice}, state}
+
+  # The node the user went into, by its editing id, a step's stored id
+  # (an embedded editor's, `FlowParallel`).
+  def message({:pipeline_editor_step, step_id}, state) when is_binary(step_id),
+    do: {{:step, step_id}, state}
 
   def message({:version_restored, _resource_id}, state), do: {{:version_restored, true}, state}
 

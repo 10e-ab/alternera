@@ -4,7 +4,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowMatchPanel do
   the Match box on the canvas: the host pattern and the conditions a
   request must meet for the pipeline to take it, the editor's Match
   Conditions. Outside edit mode it lists them; in edit mode
-  (`FlowEditing`) the host is a field (`flow_set_host`) and the conditions
+  (`FlowEditing`) the host is the editor's host field (`HostPatternField`:
+  Any host, stored as `*`, or Specific hosts; `set_host_mode`,
+  `flow_set_host`) and the conditions
   are the editor's own condition rows and picker (`ConditionEditor`),
   named by their editing ids in the draft (`FlowState`'s
   `draft.conditions`), each change an operation on the draft.
@@ -17,6 +19,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowMatchPanel do
   alias AlterneraProxy.Pipelines.Private
   alias AlterneraProxyWeb.Components.ConditionEditor
   alias AlterneraProxyWeb.Components.EnabledSwitch
+  alias AlterneraProxyWeb.Components.HostPatternField
   alias AlterneraProxyWeb.Components.ProxyUserCondition
   alias AlterneraProxyWeb.PipelinesLive.FlowComponents
   alias AlterneraProxyWeb.PipelinesLive.FlowEditing
@@ -81,22 +84,24 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowMatchPanel do
       </div>
       <div class="min-h-0 flex-1 space-y-4 overflow-y-auto px-4 py-3 text-sm">
         <%= if @editing? do %>
-          <form id={"#{@id}-match-host"} phx-change="flow_set_host" phx-target={@target}>
-            <label
-              for={"#{@id}-match-host-input"}
-              class="mb-1 block text-sm font-medium text-gray-700 dark:text-gray-300"
-            >
-              Host
-            </label>
-            <input
-              type="text"
-              id={"#{@id}-match-host-input"}
+          <form
+            id={"#{@id}-match-host"}
+            phx-change="flow_set_host"
+            phx-submit="flow_noop"
+            phx-target={@target}
+          >
+            <HostPatternField.field
+              id_prefix={"#{@id}-match-host"}
+              input_id={"#{@id}-match-host-input"}
               name="host_pattern"
               value={@host}
-              placeholder="Any host"
-              phx-debounce="400"
-              autocomplete="off"
-              class="ap-input-sm w-full font-mono"
+              any_host={HostPatternField.any_host_pattern?(@host)}
+              any_value="*"
+              target={@target}
+              label="Host"
+              group_label="Hosts this pipeline matches"
+              required={false}
+              debounce="400"
             />
           </form>
           <div class="flex items-center gap-2">
@@ -147,7 +152,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowMatchPanel do
           </form>
         <% else %>
           <.alternera_detail_list layout="rows" size="xs">
-            <:item label="Host">{@host || "any host"}</:item>
+            <:item label="Host">{HostPatternField.display(@host)}</:item>
           </.alternera_detail_list>
           <p
             :if={@private?}
@@ -190,7 +195,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowMatchPanel do
           <ul class="space-y-0.5 text-xs text-gray-700 dark:text-gray-300">
             <li id={"#{@id}-match-live-host"} data-holds={to_string(@match.host?)} class="flex gap-1">
               <.holds holds?={@match.host?} />
-              <span>host pattern <code class="font-mono">{@host || "any host"}</code></span>
+              <span>host pattern <code class="font-mono">{HostPatternField.display(@host)}</code></span>
             </li>
             <li
               :for={{entry, index} <- Enum.with_index(@match.conditions)}

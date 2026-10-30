@@ -24,6 +24,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
   import AlterneraProxyWeb.Components.HelpLink, only: [help_link: 1]
 
   alias AlterneraProxy.Pipelines.PreviewInputs
+  alias AlterneraProxyWeb.Components.HostPatternField
   alias AlterneraProxyWeb.Components.HttpExchangeComponents
   alias AlterneraProxyWeb.Components.PipelineExecutionComponents
   alias AlterneraProxyWeb.Live.Shared.PipelineEditorHost
@@ -833,7 +834,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
       id={"#{@ctx.id}-node-match"}
       data-flow-node="match"
       class="ap-flow-node ap-flow-match"
-      title={"Host: #{@host || "any"}. " <> FlowGraph.conditions_text(@conditions, :infinity)}
+      title={"Host: #{HostPatternField.display(@host)}. " <> FlowGraph.conditions_text(@conditions, :infinity)}
     >
       <span
         :if={@ctx.match}
@@ -856,7 +857,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
           {length(@conditions)} {if length(@conditions) == 1, do: "condition", else: "conditions"}
         </span>
       </span>
-      <span class="ap-flow-node-id">{@host || "any host"}</span>
+      <span class="ap-flow-node-id">{HostPatternField.display(@host)}</span>
       <span class="ap-flow-node-summary">
         <%!-- A private pipeline matches nothing (`Pipelines.Private`). --%>
         {cond do
