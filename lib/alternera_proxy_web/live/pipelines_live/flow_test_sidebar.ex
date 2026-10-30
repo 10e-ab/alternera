@@ -133,7 +133,11 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTestSidebar do
         view?: FlowTestEditing.editing(assigns.flow) == nil,
         latest_run: FlowTests.shown_run(assigns.flow),
         notify: notify(assigns.host_tag, shown.session),
-        section: FlowTestEditing.section(assigns.flow),
+        section:
+          if(FlowTestEditing.text?(assigns.flow),
+            do: %{kind: :text},
+            else: FlowTestEditing.section(assigns.flow)
+          ),
         prefix: prefix(assigns)
       )
 

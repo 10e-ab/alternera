@@ -761,19 +761,47 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTestEditTest do
       refute has_element?(view, "#pipeline-flow-tests-panel")
     end
 
+    test "Text edits the test, as YAML, and the diagram comes back", ctx do
+      %{view: view} = ctx
+
+      render_hook(view, "flow_layout", %{"layout" => "text"})
+      assert has_element?(view, "#pipeline-flow[data-layout=text]")
+      assert has_element?(view, "[id$=pipeline-test-text-source]")
+      refute has_element?(view, "#pipeline-flow-parallel")
+
+      text = view |> element("[id$=pipeline-test-text-source]") |> render()
+      assert text =~ "expectations:"
+
+      view
+      |> element("[id$=pipeline-test-text]")
+      |> render_hook("pipeline_test_text_change", %{"text" => "name: Renamed in text\n"})
+
+      assert has_element?(view, "#pipeline-flow-test-bar-name", "Renamed in text")
+      assert has_element?(view, "[id$=pipeline-test-text-source]")
+
+      render_hook(view, "flow_layout", %{"layout" => "canvas"})
+      assert has_element?(view, "#pipeline-flow[data-layout=canvas]")
+      assert has_element?(view, "#pipeline-flow-test-bar-name", "Renamed in text")
+      refute has_element?(view, "#{@bar}-warning")
+    end
+
+    test "text that cannot be read changes nothing", ctx do
+      %{view: view} = ctx
+      render_hook(view, "flow_layout", %{"layout" => "text"})
+      name = view |> element("#pipeline-flow-test-bar-name") |> render()
+
+      view
+      |> element("[id$=pipeline-test-text]")
+      |> render_hook("pipeline_test_text_change", %{"text" => "name: [\n"})
+
+      assert_push_event(view, "pipeline_test_text:diagnostics", %{diagnostics: [_ | _]})
+      assert view |> element("#pipeline-flow-test-bar-name") |> render() == name
+    end
+
     test "a test has no Parallel: picking it does nothing", %{view: view} do
       render_hook(view, "flow_layout", %{"layout" => "parallel"})
       assert has_element?(view, "#pipeline-flow[data-test-editing=true]")
       assert has_element?(view, "#pipeline-flow[data-layout=canvas]")
-    end
-
-    test "a change of layout asks, and goes there on Discard", %{view: view} do
-      render_hook(view, "flow_layout", %{"layout" => "text"})
-      assert has_element?(view, "#{@bar}-warning")
-      refute has_element?(view, "#pipeline-flow-parallel")
-
-      click(view, "#{@bar}-discard")
-      refute has_element?(view, @bar)
     end
 
     test "picking another test asks, and opens it on Discard", ctx do

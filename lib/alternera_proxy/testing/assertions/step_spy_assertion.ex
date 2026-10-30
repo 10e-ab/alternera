@@ -24,6 +24,7 @@ defmodule AlterneraProxy.Testing.Assertions.StepSpyAssertion do
 
   @behaviour AlterneraProxy.Testing.Assertions.Assertion
 
+  alias AlterneraProxy.RegexCache
   alias AlterneraProxy.Testing.Assertions.RequestBodyAssertion
   alias AlterneraProxy.Testing.Assertions.StepRuns
 
@@ -176,9 +177,12 @@ defmodule AlterneraProxy.Testing.Assertions.StepSpyAssertion do
     do: {:error, "Unknown operator: #{operator}"}
 
   defp holding("matches", values, expected) do
-    case Regex.compile(expected) do
-      {:ok, regex} -> {:ok, Enum.any?(values, &(is_binary(&1) and Regex.match?(regex, &1)))}
-      {:error, _why} -> {:error, "#{inspect(expected)} is not a regular expression"}
+    case RegexCache.compile(expected) do
+      {:ok, regex} ->
+        {:ok, Enum.any?(values, &(is_binary(&1) and RegexCache.match_compiled?(regex, &1)))}
+
+      {:error, _why} ->
+        {:error, "#{inspect(expected)} is not a regular expression"}
     end
   end
 

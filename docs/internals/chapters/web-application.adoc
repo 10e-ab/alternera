@@ -669,11 +669,20 @@ change through a
 again and clears `ran_for` and the editing's `last_run`, so the tests run
 again and the flow draws that run; `selected` is kept; a new test needs no
 rekey, the component taking the state whole when `rev` or the key moves.
-Parallel and Text draw no nodes, so `FlowTestEditing.open/3` and `new/2`
-set the canvas layout first. A
+Parallel draws no nodes, so `FlowTestEditing.open/3` and `new/2` set the
+canvas layout first, and `set_layout/3` ignores it while a test is edited (the
+`FlowCanvas` hook disables its button from `data-test-editing`). **Text** while
+a test is edited is that editing's own: `text?` on `tests.editing`, not
+`layout`, which stays `:canvas`, so the root's `data-layout` reads `text` and
+`data-sync-url` is off. The component draws section `:text`, the draft as YAML
+(`Testing.PipelineTestText`) in the `YamlText` hook with events
+`pipeline_test_text_*`, in the column Parallel's editor takes. A change that
+reads becomes the draft; one that does not goes back as diagnostics. `sync_text`
+replaces the text after Discard, Take or a save, and only then, so that comments
+survive a change that alters nothing. A
 Run takes `FlowTests.draft_pipeline/1`, what the Tests tab runs against, and
 nothing there writes to the pipeline or its draft. With unsaved changes,
-Done, a pick, a flow tab, a layout that changes and the Workbench's
+Done, a pick, a flow tab and the Workbench's
 `request_close/1` set `close_warning` and `pending` (`FlowTestEditing`);
 Discard goes on with `pending`. The same test saved elsewhere meanwhile
 refuses the later save on `updated_at` (`PipelineTestDraft.save/5`). The

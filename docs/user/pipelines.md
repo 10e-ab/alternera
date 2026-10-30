@@ -5395,10 +5395,17 @@ recorded values masked, nothing is.
 
 While a test is being edited **Parallel** is turned off.
 
-Parallel and Text have no nodes to click, so the column shows the test's
-summary there. **Edit** goes to the Horizontal or Vertical diagram
-first, keeping any draft of the pipeline, and going back to Text
-ends the editing.
+**Text** shows the test being edited as YAML in the diagram's place: its
+name, request, answers, store seed, expectations and ignores. It edits the
+test, not the pipeline, on the same draft as the diagram: what you type goes
+into the draft, **Save** saves it, and **Horizontal** or **Vertical** go back
+to the diagram without asking. Text that cannot be read changes nothing, and
+says why on its line. A reload goes back to the diagram.
+
+Parallel has no nodes to click, so the column shows the test's summary there,
+and **Edit** goes to the Horizontal or Vertical diagram first, keeping any
+draft of the pipeline. From the pipeline's Text, **Edit** opens the test as
+text.
 
 A run uses the same draft of the pipeline the Tests tab runs against, and
 nothing here changes the pipeline: its own **Edit** and **Save** are gone

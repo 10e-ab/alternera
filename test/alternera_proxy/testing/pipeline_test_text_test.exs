@@ -1,0 +1,135 @@
+defmodule AlterneraProxy.Testing.PipelineTestTextTest do
+  @moduledoc """
+  A pipeline test's draft as text and back (`PipelineTestText`).
+  """
+
+  use ExUnit.Case, async: true
+
+  alias AlterneraProxy.Testing.PipelineTestText
+
+  @assertion %{
+    "id" => "a1",
+    "type" => "response_header",
+    "header_name" => "x-part",
+    "operator" => "equals",
+    "value" => "1",
+    "enabled" => true
+  }
+
+  @draft %{
+    "name" => "GET /parts/1",
+    "enabled" => true,
+    "labels" => [["host", "parts.example"]],
+    "input" => %{
+      "method" => "GET",
+      "url" => "http://parts.example/parts/1",
+      "headers" => [["accept", "*/*"], ["accept", "text/plain"]],
+      "body" => ""
+    },
+    "stubs" => [
+      %{
+        "key" => "k1",
+        "id" => "s1",
+        "kind" => "upstream",
+        "pipeline_id" => nil,
+        "step_id" => nil,
+        "ordinal" => 0,
+        "method" => nil,
+        "url" => nil,
+        "status_code" => 200,
+        "response_headers" => [["content-type", "application/json"]],
+        "response_text_body" => ~s({"a": 1}\n{"b": 2}\n),
+        "binary" => false
+      },
+      %{
+        "key" => "k2",
+        "id" => "s2",
+        "kind" => "call",
+        "pipeline_id" => "p1",
+        "step_id" => "token",
+        "ordinal" => 1,
+        "method" => "POST",
+        "url" => "http://auth.example/token",
+        "status_code" => 201,
+        "response_headers" => [],
+        "response_text_body" => nil,
+        "binary" => true
+      }
+    ],
+    "store_seed" => [],
+    "expectations" => %{
+      "combinator" => "and",
+      "enabled" => true,
+      "assertions" => [@assertion],
+      "groups" => []
+    },
+    "ignored_headers" => ["date"],
+    "ignored_paths" => ["$.requestId"]
+  }
+
+  defp round_trip(text, draft) do
+    {:ok, fields} = PipelineTestText.parse(text)
+    PipelineTestText.merge(fields, draft)
+  end
+
+  defp line_of(text, part) do
+    text
+    |> String.split("\n")
+    |> Enum.find_index(&String.contains?(&1, part))
+    |> Kernel.+(1)
+  end
+
+  test "text read back is the draft, ids and order of headers included" do
+    assert round_trip(PipelineTestText.render(@draft), @draft) == @draft
+  end
+
+  test "the text shows no editing ids, and reads in order" do
+    text = PipelineTestText.render(@draft)
+
+    refute text =~ "a1"
+    refute text =~ "k1"
+    assert line_of(text, "name:") < line_of(text, "request:")
+    assert line_of(text, "request:") < line_of(text, "answers:")
+    assert line_of(text, "answers:") < line_of(text, "expectations:")
+  end
+
+  test "a changed value keeps the assertion's id, a new one gets its own" do
+    text =
+      @draft
+      |> PipelineTestText.render()
+      |> String.replace("value: '1'", "value: '2'")
+      |> String.replace("value: \"1\"", "value: \"2\"")
+
+    assert %{"assertions" => [%{"id" => "a1", "value" => "2"}]} =
+             round_trip(text, @draft)["expectations"]
+
+    {:ok, fields} = PipelineTestText.parse(PipelineTestText.render(@draft))
+    row = %{"type" => "status_code", "operator" => "equals", "value" => "200"}
+    fields = update_in(fields, ["expectations", "assertions"], &(&1 ++ [row]))
+
+    assert %{"assertions" => [%{"id" => "a1"}, %{"id" => new}]} =
+             PipelineTestText.merge(fields, @draft)["expectations"]
+
+    assert is_binary(new) and new != "a1"
+  end
+
+  test "a binary answer keeps what the text does not show" do
+    draft = put_in(@draft, ["stubs", Access.at(1), "response_text_body"], "stored")
+    assert round_trip(PipelineTestText.render(draft), draft) == draft
+  end
+
+  test "what it cannot read is refused on its line" do
+    text = "name: x\nsomething: 1\n"
+    assert {:error, [%{line: 2}]} = PipelineTestText.parse(text)
+
+    assert {:error, [%{line: 2, message: message}]} =
+             PipelineTestText.parse("name: x\nenabled: maybe\n")
+
+    assert message =~ "true or false"
+
+    assert {:error, [%{message: answers}]} =
+             PipelineTestText.parse("name: x\nanswers:\n  - color: red\n")
+
+    assert answers =~ "unknown field color"
+  end
+end

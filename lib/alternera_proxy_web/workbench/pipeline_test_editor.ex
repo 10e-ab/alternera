@@ -31,13 +31,16 @@ defmodule AlterneraProxyWeb.Workbench.PipelineTestEditor do
   the node picked has of the test: `:request`, `:response` (the whole-test
   expectations), `:step` (`PipelineTestEditorStep`), `:note`, or `:test`,
   the test itself (name, labels, Enabled, Store seed, Ignore and the Last
-  run). `flow_target` is where its way back to `:test` is sent. `view?`
+  run), or `:text`, the whole test as YAML (`Testing.PipelineTestText`).
+  `flow_target` is where its way back to `:test` is sent. `view?`
   says the test is only being looked at: the same sections, read-only, with
   the `summary` slot for the Last run. `latest_run` is the run whose results
   the assertions show.
   """
 
   use AlterneraProxyWeb, :live_component
+
+  import AlterneraProxyWeb.Components.YamlTextEditor, only: [yaml_text_editor: 1]
 
   require Logger
 
@@ -47,6 +50,7 @@ defmodule AlterneraProxyWeb.Workbench.PipelineTestEditor do
   alias AlterneraProxy.Testing.PipelineTest
   alias AlterneraProxy.Testing.PipelineTestDraft
   alias AlterneraProxy.Testing.PipelineTests
+  alias AlterneraProxy.Testing.PipelineTestText
   alias AlterneraProxyWeb.Components.AssertionBuilder.Tree
   alias AlterneraProxyWeb.NotificationHelpers
   alias AlterneraProxyWeb.PipelinesLive.TestsPanel
@@ -85,10 +89,34 @@ defmodule AlterneraProxyWeb.Workbench.PipelineTestEditor do
      |> assign(:latest_run, assigns[:latest_run])
      |> assign(:flow_exchange, assigns[:flow_exchange])
      |> assign(:summary, assigns[:summary] || [])
-     |> assign(:flow_target, assigns[:flow_target])}
+     |> assign(:flow_target, assigns[:flow_target])
+     |> sync_text()}
   end
 
   @impl Phoenix.LiveComponent
+  def render(%{section: %{kind: :text}} = assigns) do
+    assigns = assign(assigns, :text, PipelineTestText.render(assigns.draft))
+
+    ~H"""
+    <section id={@root_id} class="min-w-0 space-y-2 p-3" aria-label="Test as text">
+      <.yaml_text_editor
+        id={@dom_prefix <> "pipeline-test-text"}
+        events="pipeline_test_text"
+        language="test_yaml"
+        text={@text}
+        label="Test as YAML"
+        read_only={@read_only}
+        target={@myself}
+      >
+        <:note>
+          The test as YAML, not the pipeline. Changes go into the test's draft as you type;
+          comments are not kept.
+        </:note>
+      </.yaml_text_editor>
+    </section>
+    """
+  end
+
   def render(%{section: %{}} = assigns) do
     assigns =
       assigns
@@ -419,6 +447,18 @@ defmodule AlterneraProxyWeb.Workbench.PipelineTestEditor do
 
   def handle_event("noop", _params, socket), do: {:noreply, socket}
 
+  # The hook asks once, as it mounts: the rendered text can be older.
+  def handle_event("pipeline_test_text_open", _params, socket) do
+    id = text_id(socket)
+    text = PipelineTestText.render(socket.assigns.draft)
+
+    {:noreply,
+     socket
+     |> assign(:shown_text, text)
+     |> push_event("pipeline_test_text:schema", %{id: id, schema: text_schema()})
+     |> push_event("pipeline_test_text:set", %{id: id, text: text})}
+  end
+
   # Read-only: nothing below changes the draft, runs or saves it.
   def handle_event(event, params, %{assigns: %{read_only: true}} = socket) do
     Logger.warning(
@@ -427,6 +467,21 @@ defmodule AlterneraProxyWeb.Workbench.PipelineTestEditor do
     )
 
     {:noreply, socket}
+  end
+
+  def handle_event("pipeline_test_text_change", %{"text" => text}, socket) do
+    case PipelineTestText.parse(text) do
+      {:ok, fields} ->
+        socket = edit(socket, &PipelineTestText.merge(fields, &1))
+
+        {:noreply,
+         socket
+         |> assign(:shown_text, PipelineTestText.render(socket.assigns.draft))
+         |> push_diagnostics([])}
+
+      {:error, diagnostics} ->
+        {:noreply, push_diagnostics(socket, diagnostics)}
+    end
   end
 
   def handle_event("heading_change", %{"name" => name}, socket),
@@ -659,6 +714,7 @@ defmodule AlterneraProxyWeb.Workbench.PipelineTestEditor do
         {:noreply,
          socket
          |> edit(&Map.put(&1, "expectations", Compare.retake(&1["expectations"], observed)))
+         |> sync_text()
          |> NotificationHelpers.notify_success("The last run's result is the expectations now")}
 
       _nothing ->
@@ -677,7 +733,8 @@ defmodule AlterneraProxyWeb.Workbench.PipelineTestEditor do
      socket
      |> assign(:draft, socket.assigns.loaded)
      |> assign(:error, nil)
-     |> report(%{draft: socket.assigns.loaded, error: nil})}
+     |> report(%{draft: socket.assigns.loaded, error: nil})
+     |> sync_text()}
   end
 
   def handle_event("save", _params, socket), do: {:noreply, save(socket)}
@@ -823,6 +880,48 @@ defmodule AlterneraProxyWeb.Workbench.PipelineTestEditor do
   # ---- The draft --------------------------------------------------------------
 
   # A change to the draft, kept here and reported to the host.
+  defp text_id(socket), do: socket.assigns.dom_prefix <> "pipeline-test-text"
+
+  defp push_diagnostics(socket, diagnostics) do
+    push_event(socket, "pipeline_test_text:diagnostics", %{
+      id: text_id(socket),
+      diagnostics: diagnostics
+    })
+  end
+
+  # A change from elsewhere (Discard, Take, a save) replaces the text; one
+  # that changes nothing leaves what is being typed, comments included.
+  defp sync_text(%{assigns: %{section: %{kind: :text}, shown_text: shown}} = socket) do
+    text = PipelineTestText.render(socket.assigns.draft)
+
+    if text == shown do
+      socket
+    else
+      socket
+      |> assign(:shown_text, text)
+      |> push_event("pipeline_test_text:set", %{id: text_id(socket), text: text})
+    end
+  end
+
+  defp sync_text(socket), do: socket
+
+  defp text_schema do
+    %{
+      fields: Enum.map(PipelineTestText.fields(), &%{key: &1, type: text_kind(&1)}),
+      header: [%{key: "name", type: "string"}, %{key: "value", type: "string"}],
+      assertions: [],
+      conditions: []
+    }
+  end
+
+  defp text_kind("enabled"), do: "boolean"
+  defp text_kind(field) when field in ~w(labels request expectations), do: "map"
+
+  defp text_kind(field) when field in ~w(answers store_seed ignored_headers ignored_paths),
+    do: "list"
+
+  defp text_kind(_field), do: "string"
+
   defp edit(socket, fun) do
     draft = fun.(socket.assigns.draft)
 

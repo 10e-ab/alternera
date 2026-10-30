@@ -139,7 +139,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
         frames: wrapper_frames(assigns.state),
         tabbed?: history_tabs?(assigns.state) or execution_tabs?(assigns.state),
         test_editing?: FlowTestEditing.open?(assigns.state),
-        test_sidebar?: FlowTestEditing.shown(assigns.state) != nil,
+        test_text?: FlowTestEditing.text?(assigns.state),
+        test_sidebar?:
+          FlowTestEditing.shown(assigns.state) != nil and
+            not FlowTestEditing.text?(assigns.state),
         parallel?: FlowParallel.parallel?(assigns.state),
         # Parallel: the editor holds the steps, the details have no pick.
         # A test shown has the column (`FlowTestSidebar`).
@@ -191,9 +194,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
       data-editing={@state.editing? && "true"}
       data-flow-selected={@state.selected && @state.selected.path}
       data-orientation="horizontal"
-      data-layout={@state.layout}
+      data-layout={if(@test_text?, do: :text, else: @state.layout)}
       data-private={FlowState.private?(@state) && "true"}
-      data-sync-url={FlowParallel.available?(@state) && @sync_url}
+      data-sync-url={FlowParallel.available?(@state) && not @test_text? && @sync_url}
       data-url-orientation={@url_orientation}
       data-pipeline-tab={@state.details_tab != :configuration && @state.details_tab}
       data-test-editing={@test_editing? && "true"}
@@ -350,7 +353,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
               phx-value-layout="text"
               phx-target={@target}
               class="ap-segment px-3"
-              title="The pipeline as text (YAML), the preview beside it"
+              title="As text (YAML): the test while one is edited, or else the pipeline"
             >
               <.icon name="hero-code-bracket" class="w-4 h-4 mr-1" /> Text
             </button>
@@ -578,7 +581,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
             flow={@state}
           />
           <div
-            class={["ap-flow-viewport", (history_text?(@state) or @parallel?) && "hidden"]}
+            class={[
+              "ap-flow-viewport",
+              (history_text?(@state) or @parallel? or @test_text?) && "hidden"
+            ]}
             data-flow-viewport
             tabindex="0"
             aria-label="Pipeline flow. Drag to pan, Ctrl or Cmd and the wheel to zoom."
@@ -714,6 +720,17 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
            History) and in place of the canvas. --%>
         <%!-- In Parallel, the comparison as text takes the editor's place
            (both its columns); the editor stays, hidden, with its state. --%>
+        <%!-- The test as text (`FlowTestEditing.text?/1`), in the same place. --%>
+        <div :if={@test_text?} class="min-w-0 flex-1">
+          <FlowTestSidebar.sidebar
+            id={@id}
+            flow={@state}
+            target={@target}
+            current_user={@current_user}
+            host_tag={@host_tag}
+            dom_prefix={@dom_prefix}
+          />
+        </div>
         <div :if={@parallel? and history_text?(@state)} class="ap-flow-parallel">
           <FlowHistoryPanel.text_diff id={@id} flow={@state} />
         </div>
