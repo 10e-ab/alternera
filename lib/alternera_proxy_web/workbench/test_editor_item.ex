@@ -125,12 +125,26 @@ defmodule AlterneraProxyWeb.Workbench.TestEditorItem do
 
   defp uuid?(id), do: match?({:ok, _uuid}, Ecto.UUID.cast(id))
 
+  # The editor opens in the layout the page's address names
+  # (`?test_layout=`, which the editor's `LayoutAddress` hook keeps there).
   @impl AlterneraProxyWeb.Workbench.Item
-  def load("new:" <> _uuid = document_id, ctx), do: restore_new(document_id, ctx)
-  def load("new", ctx), do: load_new(%{}, ctx)
-  def load("new?" <> query, ctx), do: load_new(seed(URI.decode_query(query)), ctx)
+  def load(id, ctx) do
+    case open(id, ctx) do
+      {:ok, state} -> {:ok, Map.put(state, :layout, page_layout(ctx))}
+      error -> error
+    end
+  end
 
-  def load(id, %{current_user: user, tenant_id: tenant_id}) do
+  defp page_layout(%{page_url: url}) when is_binary(url),
+    do: (URI.parse(url).query || "") |> URI.decode_query() |> Map.get("test_layout")
+
+  defp page_layout(_ctx), do: nil
+
+  defp open("new:" <> _uuid = document_id, ctx), do: restore_new(document_id, ctx)
+  defp open("new", ctx), do: load_new(%{}, ctx)
+  defp open("new?" <> query, ctx), do: load_new(seed(URI.decode_query(query)), ctx)
+
+  defp open(id, %{current_user: user, tenant_id: tenant_id}) do
     case TestEditorHost.load_test(id, user, tenant_id) do
       {:ok, test} -> {:ok, state(test, nil, nil, nil)}
       {:error, error} -> {:error, "not readable in tenant #{tenant_id} (#{inspect(error)})"}
@@ -178,7 +192,7 @@ defmodule AlterneraProxyWeb.Workbench.TestEditorItem do
   # The tab's state: the test the editor opens on, a new test's draft
   # document and seed, what the seed could not give (`notice`), the host's
   # view of the editor (`TestEditorHost.state/0`) and the editing session
-  # the drawn editor joined.
+  # the drawn editor joined; `load/2` adds the layout the editor opens in.
   defp state(test, new_document_id, seed, notice) do
     %{
       test: test,
@@ -410,6 +424,7 @@ defmodule AlterneraProxyWeb.Workbench.TestEditorItem do
         new_document_id={@state.new_document_id}
         host_tag={@key}
         dom_prefix={@dom_prefix}
+        editor_layout={@state[:layout]}
       />
     </div>
     """

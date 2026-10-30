@@ -183,7 +183,7 @@ defmodule AlterneraProxy.Assistant.TenantSettings do
       default true
       public? true
 
-      description "Whether the pipeline editor's Text layout offers Suggest here: a request that sends the pipeline's text around the cursor to the member's API backend (`Assistant.Completion`). Each member may still turn it off for themselves."
+      description "Whether the Text layouts (a pipeline's, a test's) offer Suggest here: a request that sends the text around the cursor to the member's API backend (`Assistant.Completion`). Each member may still turn it off for themselves."
     end
 
     attribute :anthropic_api_key_encrypted, :binary do

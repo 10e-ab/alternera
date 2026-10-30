@@ -102,19 +102,28 @@ defmodule AlterneraProxyWeb.TestsLive.Editor do
   alias AlterneraProxyWeb.EditingPostedFields
   alias AlterneraProxyWeb.PipelinesLive.EditingPanels
   alias AlterneraProxyWeb.PipelinesLive.EditingPresence
+  alias AlterneraProxyWeb.PipelinesLive.FlowExecutions
   alias AlterneraProxyWeb.Tests.BodyPathSuggestions
+  alias AlterneraProxyWeb.TestsLive.Editor.History
+  alias AlterneraProxyWeb.TestsLive.Editor.Tabs
+  alias AlterneraProxyWeb.TestsLive.Editor.TextMode
   alias AlterneraProxyWeb.TestsLive.EditorSync
   alias AlterneraProxyWeb.TestWriteAccess
+  alias AlterneraProxyWeb.TextSuggestions
+  alias AlterneraProxyWeb.Workbench
 
   # What a read-only editor still answers: reads, the masked values' eye
   # (checked again on its own), where this client is in the editing
   # session, *Start editing* (which checks for itself that it may), and
   # the response script's preview *Run again*, which runs the script dry and
-  # keeps its result in this editor alone.
-  @read_only_events ~w(toggle_ignore_rules toggle_history reveal_masked_value hide_masked_value
+  # keeps its result in this editor alone; the tabs, the layout, and the Text
+  # layout's text as it opens.
+  @read_only_events ~w(toggle_ignore_rules reveal_masked_value hide_masked_value
     editing_focus editing_blur editing_cursor editing_start_editing
     toggle_change_diff toggle_activity_all editing_mark_seen editing_mark_open
-    script_preview_run)
+    script_preview_run test_tab test_executions_refresh test_executions_range test_executions_step
+    test_executions_dates test_executions_page test_execution_open
+    test_history_pick test_history_compare test_history_page test_layout test_text_open)
 
   # Events that change nothing the editing session holds: reads, buffers
   # that are not the test yet, and Save and the session's own buttons,
@@ -123,7 +132,7 @@ defmodule AlterneraProxyWeb.TestsLive.Editor do
                      ~w(save set_exchange_id_input cancel_body_upload
                         editing_confirm_resolve editing_take_theirs editing_overwrite
                         editing_discard_ask editing_discard_cancel editing_discard
-                        editing_discard_close)
+                        editing_discard_close test_text_suggest test_history_restore)
 
   # The Activity panel keeps as many entries as the session's snapshot
   # carries.
@@ -1196,7 +1205,13 @@ defmodule AlterneraProxyWeb.TestsLive.Editor do
         # Another editor's change to the script (or to what it reads) is
         # previewed here too.
         before = script_preview_inputs(socket.assigns[:test])
-        {:ok, socket |> on_session_message(message) |> follow_script_preview(before)}
+        text = shown_text(socket)
+
+        {:ok,
+         socket
+         |> on_session_message(message)
+         |> follow_script_preview(before)
+         |> follow_text(text)}
     end
   end
 
@@ -1279,7 +1294,11 @@ defmodule AlterneraProxyWeb.TestsLive.Editor do
       |> assign(:available_environments, available_environments)
       |> assign_new(:condition_validation_errors, fn -> %{} end)
       |> assign_new(:show_ignore_rules, fn -> false end)
-      |> assign_new(:show_history, fn -> false end)
+      |> assign_new(:editor_tab, fn -> :configuration end)
+      |> assign_new(:editor_executions, fn -> nil end)
+      |> assign_new(:executions_window, &FlowExecutions.default_window/0)
+      |> assign_new(:editor_history, fn -> nil end)
+      |> assign_editor_layout(assigns[:editor_layout])
       |> assign_new(:proxy_user_options, fn ->
         ProxyUserCondition.options(assigns[:tenant_id], assigns[:current_user])
       end)
@@ -1319,6 +1338,7 @@ defmodule AlterneraProxyWeb.TestsLive.Editor do
       # After the join: an open draft replaces the working copy there, and
       # the preview runs on what the editor shows.
       |> assign_script_preview(should_update_test)
+      |> assign_text_ai()
 
     Logger.debug("[TestEditor.update] ===== UPDATE END =====")
     {:ok, socket}
@@ -2710,16 +2730,85 @@ defmodule AlterneraProxyWeb.TestsLive.Editor do
     end)
   end
 
+  # A suggestion's answer in the Text layout (`TextSuggestions`).
+  @impl true
+  def handle_async(:text_suggestion, result, socket),
+    do: TextSuggestions.handle_async(result, socket, text_suggestion_opts(socket.assigns))
+
+  defp text_suggestion_opts(assigns),
+    do: [id: TextMode.dom_id(assigns), events: "test_text", kind: :test, log: "TestsLive.Editor"]
+
+  # Whether the Text layout offers suggestions, worked out the first time
+  # it is drawn.
+  # The text the Text layout's editor is first drawn with (the hook asks
+  # for the current one as it opens, `test_text_open`, and the element is
+  # never patched, so it is not worked out again on every render), and
+  # whether it offers suggestions.
+  defp assign_text_ai(%{assigns: %{editor_layout: :text}} = socket) do
+    socket = TextSuggestions.assign_ai(socket)
+
+    if socket.assigns[:layout_text],
+      do: socket,
+      else: assign(socket, :layout_text, shown_text(socket))
+  end
+
+  defp assign_text_ai(socket), do: assign(socket, :layout_text, nil)
+
+  # An execution's details: a Workbench tab, else the tests page's dialog.
+  defp open_execution(socket, id) do
+    if Workbench.enabled?(),
+      do: Workbench.open_or_queue(socket, "test-execution:" <> id),
+      else: push_navigate(socket, to: ~p"/tests?execution_id=#{id}")
+  end
+
+  # The layout, Parallel or Text (`TextMode`): the one picked here, else
+  # the one the host's address names (`given`). The host's own assigns are
+  # put on the socket as a test opens, so the pick has a key of its own.
+  defp assign_editor_layout(socket, given) do
+    case socket.assigns[:editor_layout_pick] do
+      nil -> assign(socket, :editor_layout, TextMode.layout(given))
+      pick -> assign(socket, :editor_layout, pick)
+    end
+  end
+
+  # The Text layout's text of the working copy, nil in Parallel.
+  defp shown_text(%{assigns: %{editor_layout: :text, test: %{}} = assigns} = socket),
+    do: TextMode.text(wanted_doc(socket), assigns.masking)
+
+  defp shown_text(_socket), do: nil
+
+  # A change that did not come from the text (another member's, a field in
+  # the heading, a save's copy) and changed what it shows replaces it.
+  defp follow_text(socket, nil), do: socket
+
+  defp follow_text(socket, before) do
+    case shown_text(socket) do
+      text when is_binary(text) and text != before ->
+        push_event(socket, "test_text:set", %{id: TextMode.dom_id(socket.assigns), text: text})
+
+      _same ->
+        socket
+    end
+  end
+
+  defp push_text_diagnostics(socket, diagnostics),
+    do:
+      push_event(socket, "test_text:diagnostics", %{
+        id: TextMode.dom_id(socket.assigns),
+        diagnostics: diagnostics
+      })
+
   # Every event goes through here: the handler changes the editor's state
   # the way it always has, then the change goes to the editing session
   # (`sync_session/1`). Save syncs and commits itself.
   @impl true
   def handle_event(event, params, socket) do
     before = script_preview_inputs(socket.assigns[:test])
+    text = if event in TextMode.events(), do: nil, else: shown_text(socket)
     {:noreply, socket} = editor_event(event, params, socket)
     # The response script's preview is live: an edit to the script, or to
     # the stored response or conditions it reads, runs it again.
-    socket = follow_script_preview(socket, before)
+    socket = socket |> follow_script_preview(before) |> follow_text(text)
 
     if event in @unsynced_events,
       do: {:noreply, socket},
@@ -2990,6 +3079,50 @@ defmodule AlterneraProxyWeb.TestsLive.Editor do
   end
 
   defp editor_event("validate", _params, socket), do: {:noreply, socket}
+
+  # The layout (`TextMode`): Parallel, the form's columns, or Text. The
+  # LayoutAddress hook on the switch writes it into the address.
+  defp editor_event("test_layout", %{"layout" => layout}, socket),
+    do:
+      {:noreply,
+       socket
+       |> assign(:editor_layout, TextMode.layout(layout))
+       |> assign(:editor_layout_pick, TextMode.layout(layout))
+       |> assign_text_ai()}
+
+  # The Text layout's editor opened: the text as the working copy is now
+  # (the element's first render may be older, and it is never patched), and
+  # what completion and hover offer.
+  defp editor_event("test_text_open", _params, socket) do
+    id = TextMode.dom_id(socket.assigns)
+
+    {:noreply,
+     socket
+     |> push_event("test_text:set", %{id: id, text: shown_text(socket) || ""})
+     |> push_event("test_text:schema", %{id: id, schema: TextMode.schema()})}
+  end
+
+  # The text as typed: when it reads, the working copy (the event path then
+  # sends it to the session); its errors, or the save check's, back to the
+  # browser on their lines.
+  defp editor_event("test_text_change", %{"text" => text}, socket) when is_binary(text) do
+    case TextMode.read(text, wanted_doc(socket), socket.assigns.masking) do
+      {:ok, doc} ->
+        socket = show_document(socket, doc)
+        {:noreply, push_text_diagnostics(socket, TextMode.diagnostics(text, doc, socket.assigns))}
+
+      {:error, diagnostics} ->
+        Logger.info(
+          "TestsLive.Editor: the text of test #{inspect(Map.get(socket.assigns.test, :id))} " <>
+            "does not read: #{Enum.map_join(diagnostics, "; ", & &1.message)}"
+        )
+
+        {:noreply, push_text_diagnostics(socket, diagnostics)}
+    end
+  end
+
+  defp editor_event("test_text_suggest", params, socket),
+    do: TextSuggestions.suggest(socket, params, text_suggestion_opts(socket.assigns))
 
   # Label event handlers
   defp editor_event("add_label", %{"key" => key, "value" => value}, socket) do
@@ -4444,9 +4577,60 @@ defmodule AlterneraProxyWeb.TestsLive.Editor do
     {:noreply, assign(socket, :show_ignore_rules, !socket.assigns.show_ignore_rules)}
   end
 
-  defp editor_event("toggle_history", _params, socket) do
-    {:noreply, assign(socket, :show_history, !socket.assigns.show_history)}
+  # The tabs (`Tabs`): the configuration, and the test's executions and
+  # its versions (`History`), read as their tab opens.
+  defp editor_event("test_tab", %{"layout" => tab}, socket) do
+    saved? = Tabs.saved?(socket.assigns.test)
+
+    case Tabs.tab(tab) do
+      :executions when saved? ->
+        {:noreply, socket |> assign(:editor_tab, :executions) |> Tabs.load_executions()}
+
+      :history when saved? ->
+        {:noreply, socket |> assign(:editor_tab, :history) |> History.enter()}
+
+      _configuration ->
+        {:noreply, assign(socket, :editor_tab, :configuration)}
+    end
   end
+
+  defp editor_event("test_executions_refresh", _params, socket),
+    do: {:noreply, Tabs.load_executions(socket)}
+
+  defp editor_event("test_executions_range", %{"time_range" => range}, socket) do
+    user = socket.assigns.current_user
+    {:noreply, Tabs.change_window(socket, &FlowExecutions.change_range(&1, range, user))}
+  end
+
+  defp editor_event("test_executions_step", %{"dir" => dir}, socket) do
+    user = socket.assigns.current_user
+    {:noreply, Tabs.change_window(socket, &FlowExecutions.step_range(&1, dir, user))}
+  end
+
+  defp editor_event("test_executions_dates", %{"date_from" => from, "date_to" => to}, socket) do
+    user = socket.assigns.current_user
+    {:noreply, Tabs.change_window(socket, &FlowExecutions.change_dates(&1, from, to, user))}
+  end
+
+  defp editor_event("test_executions_page", %{"page" => page}, socket) do
+    user = socket.assigns.current_user
+    {:noreply, Tabs.change_window(socket, &FlowExecutions.change_page(&1, page, user))}
+  end
+
+  defp editor_event("test_execution_open", %{"id" => id}, socket),
+    do: {:noreply, open_execution(socket, id)}
+
+  defp editor_event("test_history_page", %{"page" => page}, socket),
+    do: {:noreply, History.change_page(socket, page)}
+
+  defp editor_event("test_history_pick", %{"revision" => revision}, socket),
+    do: {:noreply, History.pick(socket, revision)}
+
+  defp editor_event("test_history_compare", %{"revision" => revision}, socket),
+    do: {:noreply, History.compare(socket, revision)}
+
+  defp editor_event("test_history_restore", %{"revision" => revision}, socket),
+    do: {:noreply, History.restore(socket, revision)}
 
   # In an editing session the rules are a field of the draft like any
   # other: a write of its own here would read as a save outside the

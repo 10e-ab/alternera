@@ -1,8 +1,10 @@
 defmodule AlterneraProxy.Assistant.Completion do
   @moduledoc """
-  A suggestion for the text at the cursor of a pipeline edited as YAML
-  (the flow's Text layout, `PipelinesLive.Editor.TextMode`): one request to
-  one of the assistant's API backends, without tools or a conversation.
+  A suggestion for the text at the cursor of a pipeline or a test edited
+  as YAML (the Text layouts, `PipelinesLive.Editor.TextMode` and
+  `TestsLive.Editor.TextMode`, through `AlterneraProxyWeb.TextSuggestions`):
+  one request to one of the assistant's API backends, without tools or a
+  conversation.
 
   It runs on the backends the assistant runs on for the user in the
   tenant (`Assistant.Access`): offered when the assistant is offered to
@@ -15,10 +17,11 @@ defmodule AlterneraProxy.Assistant.Completion do
   left out for the same reason.
 
   The model gets the text before and after the cursor (the end of the one,
-  the start of the other, `@before_chars` and `@after_chars`), the plugins
-  with their settings' keys (`Pipelines.Catalogue`) and is told to answer
-  with the text to insert alone; `clean/1` takes off a code fence it
-  wraps it in anyway.
+  the start of the other, `@before_chars` and `@after_chars`), what the
+  document is (a pipeline, with the plugins and their settings' keys from
+  `Pipelines.Catalogue`; a test, with the condition types) and is told to
+  answer with the text to insert alone; `clean/1` takes off a code fence it
+  wraps it in anyway. One pair of switches covers both layouts.
   """
 
   require Logger
@@ -55,6 +58,28 @@ defmodule AlterneraProxy.Assistant.Completion do
   When nothing fits, reply with nothing.
   """
 
+  @test_system """
+  You complete text in the test editor of Alternera Proxy, an HTTP proxy.
+  The document is one test written as YAML: a mock answers the requests it
+  matches with a stored response; a spy checks the answer a request it
+  matches got. Its fields: name, type (mock|spy), description, enabled,
+  priority (lower is tried first), host_pattern, labels, conditions (all
+  must hold: [{type, operator, value, ...}]), request_headers, query_params,
+  request_content_type, request_text_body (the request it was made from),
+  status_code, response_headers ([{name, value, enabled}]),
+  response_content_type, response_content_encoding, response_text_body,
+  response_script (Lua under `response_script: |` that returns
+  {status, headers, body, delay} built from req), response_delay_ms,
+  answer_over_pipeline, assertions ({combinator: and|or, assertions: [...],
+  groups: [...]}, what a spy checks), similarity_config, url_pattern_config,
+  ignored_diff_patterns.
+
+  Reply with only the text to insert at <CURSOR>: no explanation, no code
+  fence, nothing the document already has before or after the cursor. Keep
+  the indentation of the lines around it. Insert at most about 15 lines.
+  When nothing fits, reply with nothing.
+  """
+
   @doc """
   Whether `user` gets suggestions in `tenant_id`: the tenant allows them
   (`TenantConfig`'s `pipeline_suggestions`), the user has not turned them
@@ -73,19 +98,21 @@ defmodule AlterneraProxy.Assistant.Completion do
   defp switched_on?(_user, _tenant_id), do: false
 
   @doc """
-  A suggestion for the text between `before` and `after`: `{:ok, text}`
-  (possibly empty) or `{:error, reason}`, logged. The user is read afresh,
-  so a switch turned off since the editor opened (in another tab) holds.
+  A suggestion for the text between `before` and `after` of a `kind`
+  document (`:pipeline` or `:test`): `{:ok, text}` (possibly empty) or
+  `{:error, reason}`, logged. The user is read afresh, so a switch turned
+  off since the editor opened (in another tab) holds.
   """
-  @spec suggest(map(), String.t(), String.t(), String.t()) :: {:ok, String.t()} | {:error, term()}
-  def suggest(user, tenant_id, before, after_text) do
+  @spec suggest(map(), String.t(), String.t(), String.t(), :pipeline | :test) ::
+          {:ok, String.t()} | {:error, term()}
+  def suggest(user, tenant_id, before, after_text, kind \\ :pipeline) do
     with {:ok, user} <- reload_user(user),
          {:backend, id} when is_binary(id) <-
            {:backend, switched_on?(user, tenant_id) && backend(user, tenant_id)},
          {:ok, config} <- Backends.api_config(id, Access.settings_source(user, tenant_id, id)),
          adapter = Backends.adapter(id),
          request = %{
-           system: @system <> plugins(),
+           system: system(kind),
            messages: [adapter.user_message(prompt(before, after_text))],
            tools: []
          },
@@ -94,14 +121,14 @@ defmodule AlterneraProxy.Assistant.Completion do
     else
       {:backend, none} when none in [nil, false] ->
         Logger.warning(
-          "Pipeline text completion: switched off, or no API backend, for user #{inspect(user && user.id)} in tenant #{tenant_id}"
+          "Text completion: switched off, or no API backend, for user #{inspect(user && user.id)} in tenant #{tenant_id}"
         )
 
         {:error, :not_available}
 
       {:error, reason} ->
         Logger.error(
-          "Pipeline text completion failed for tenant #{tenant_id}: #{inspect(reason, limit: 20)}"
+          "Text completion failed for tenant #{tenant_id}: #{inspect(reason, limit: 20)}"
         )
 
         {:error, reason}
@@ -109,9 +136,7 @@ defmodule AlterneraProxy.Assistant.Completion do
       # An answer of a shape the adapters do not give: an error, not a
       # crash of the task.
       other ->
-        Logger.error(
-          "Pipeline text completion for tenant #{tenant_id} got #{inspect(other, limit: 20)}"
-        )
+        Logger.error("Text completion for tenant #{tenant_id} got #{inspect(other, limit: 20)}")
 
         {:error, :unexpected}
     end
@@ -141,6 +166,22 @@ defmodule AlterneraProxy.Assistant.Completion do
     before = String.slice(before, -@before_chars, @before_chars)
     after_text = String.slice(after_text, 0, @after_chars)
     "<document>\n" <> before <> "<CURSOR>" <> after_text <> "\n</document>"
+  end
+
+  defp system(:pipeline), do: @system <> plugins()
+  defp system(:test), do: @test_system <> condition_types()
+
+  # The condition types and their keys.
+  defp condition_types do
+    lines =
+      Catalogue.vocabulary().conditions.match
+      |> Enum.uniq_by(& &1.type)
+      |> Enum.map(fn condition ->
+        keys = condition |> Map.get(:keys, %{}) |> Map.keys() |> Enum.join(", ")
+        "- #{condition.type} (#{Enum.join(Map.get(condition, :operators) || [], "|")}): #{keys}"
+      end)
+
+    "\nThe condition types, their operators and keys:\n" <> Enum.join(lines, "\n")
   end
 
   # The plugins and their settings' keys, an enum's values with them.

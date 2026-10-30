@@ -26,9 +26,12 @@ defmodule AlterneraProxyWeb.Live.Shared.TestExecutionView do
 
   require Logger
 
+  require Ash.Query
+
   alias AlterneraProxy.Accounts.Tenant
   alias AlterneraProxy.Accounts.TenantRole
   alias AlterneraProxy.Policies.SuperAdminCheck
+  alias AlterneraProxy.Proxy.TrafficQuery
   alias AlterneraProxy.Testing.AssertionHelpers
   alias AlterneraProxy.Testing.Assertions.Evaluator
   alias AlterneraProxy.Testing.Assertions.IgnoreFields
@@ -39,6 +42,56 @@ defmodule AlterneraProxyWeb.Live.Shared.TestExecutionView do
   alias AlterneraProxy.Testing.TestExecution
   alias AlterneraProxyWeb.Components.TestExecutionComponents
   alias AlterneraProxyWeb.JsonFormatter
+  alias AlterneraProxyWeb.ProxyMonitor.Shared.DatetimeHelpers
+
+  @doc """
+  The last `limit` executions of test `test_id`, newest first and however
+  old, as `user` in `tenant_id`, with their exchanges and test. Read by the
+  tests list's Recent Executions and the test editor's Executions tab;
+  `{:error, error}` is the caller's to log.
+  """
+  @spec recent(term(), term(), String.t() | nil, pos_integer()) ::
+          {:ok, [map()]} | {:error, term()}
+  def recent(test_id, user, tenant_id, limit) do
+    TestExecution
+    |> TrafficQuery.all_history("the last executions of one test, however old")
+    |> Ash.Query.for_read(:read, %{}, actor: user, tenant: tenant_id)
+    |> Ash.Query.filter(test_id == ^test_id)
+    |> Ash.Query.sort(inserted_at: :desc)
+    |> Ash.Query.limit(limit)
+    |> Ash.Query.load([:http_exchange, :test])
+    |> Ash.read()
+  end
+
+  @doc """
+  A page of test `test_id`'s executions between two moments, newest first,
+  with one row over when there is a next page: the columns the test editor's
+  Executions tab shows, bounded on the UUIDv7 id so the read prunes the
+  partitions. `{:error, error}` is the caller's to log.
+  """
+  @spec in_window(term(), term(), String.t() | nil, {DateTime.t(), DateTime.t()}, keyword()) ::
+          {:ok, [map()]} | {:error, term()}
+  def in_window(test_id, user, tenant_id, bounds, opts) do
+    {from_id, to_id} = DatetimeHelpers.id_bounds(bounds)
+    limit = Keyword.fetch!(opts, :limit)
+
+    TestExecution
+    |> Ash.Query.for_read(:read, %{}, actor: user, tenant: tenant_id)
+    |> Ash.Query.filter(test_id == ^test_id and id >= ^from_id and id <= ^to_id)
+    |> Ash.Query.sort(id: :desc)
+    |> Ash.Query.select([
+      :id,
+      :inserted_at,
+      :execution_type,
+      :execution_result,
+      :triggered_by,
+      :matching_duration_us,
+      :execution_duration_us
+    ])
+    |> Ash.Query.offset(Keyword.fetch!(opts, :offset))
+    |> Ash.Query.limit(limit)
+    |> Ash.read(timeout: Keyword.fetch!(opts, :timeout))
+  end
 
   @doc """
   Reads execution `execution_id` as `user` in `tenant_id`, with its test,

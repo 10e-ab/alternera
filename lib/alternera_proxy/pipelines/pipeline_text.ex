@@ -28,15 +28,12 @@ defmodule AlterneraProxy.Pipelines.PipelineText do
   alias AlterneraProxy.ExportImport.Exporter
   alias AlterneraProxy.Pipelines.Flow
   alias AlterneraProxy.Plugins
+  alias AlterneraProxy.YamlText
 
   @fields ~w(name description enabled private host_pattern conditions priority deadline_ms
              body_max_bytes over_limit failure_log_level labels parameters context)
   @collections ~w(conditions labels parameters context)
   @containers ~w(choice try cache)
-
-  # A key whose value is a block scalar (`|`, `|-`, `>`, …): the lines
-  # under it are its text, not YAML.
-  @block_scalar ~r/:\s*[|>][-+0-9]*\s*(#.*)?$/
 
   # A Script step's compile error, which names the line of its source.
   @script_line ~r/\A(.*does not compile: )line (\d+): (.*)\z/s
@@ -85,141 +82,11 @@ defmodule AlterneraProxy.Pipelines.PipelineText do
   defp empty(field) when field in @collections, do: []
   defp empty(_field), do: nil
 
-  defp read_yaml(text) do
-    if String.trim(text) == "" do
-      {:error, [error(1, "The pipeline is empty.")]}
-    else
-      case YamlElixir.read_from_string(text) do
-        {:ok, %{} = data} ->
-          {:ok, data}
+  defp read_yaml(text),
+    do: YamlText.read(text, noun: "pipeline", example: "name: …, before: […], …")
 
-        {:ok, _other} ->
-          {:error, [error(1, "The pipeline must be a map of fields (name: …, before: […], …).")]}
-
-        {:error, %YamlElixir.ParsingError{} = error} ->
-          {:error,
-           [error(yaml_error_line(text, max(error.line || 1, 1)), "YAML: #{error.message}")]}
-      end
-    end
-  end
-
-  # The line a YAML error is about. The parser names the line it gave up
-  # on, which for a `[` or `{` never closed, or a quote never closed, is
-  # where the text ran out of lines to close it in: the line it opened on
-  # is meant (`open_line/1`).
-  defp yaml_error_line(text, reported) do
-    text
-    |> String.split("\n")
-    |> Enum.take(reported)
-    |> open_line()
-    |> Kernel.||(reported)
-  end
-
-  # The line (1-based) of the outermost flow collection or quoted scalar
-  # still open at the end of `lines`, or nil. A block scalar's lines (a
-  # Script step's Lua) are skipped: its brackets and quotes are not YAML's.
-  # A bracket or quote opens one only where a value starts (after a key's
-  # colon, a dash, a comma or another bracket); elsewhere it is part of a
-  # plain scalar.
-  defp open_line(lines) do
-    initial = %{depth: 0, quote: nil, opened: nil, block: nil}
-
-    lines
-    |> Enum.with_index(1)
-    |> Enum.reduce(initial, &scan_line/2)
-    |> case do
-      %{depth: 0, quote: nil} -> nil
-      %{opened: opened} -> opened
-    end
-  end
-
-  defp scan_line({line, number}, state) do
-    indent = indent(line)
-
-    if state.block != nil and (String.trim(line) == "" or indent > state.block) do
-      state
-    else
-      state = scan_chars(line, number, %{state | block: nil})
-
-      if state.depth == 0 and state.quote == nil and Regex.match?(@block_scalar, line),
-        do: %{state | block: indent},
-        else: state
-    end
-  end
-
-  # `prev` is the last character before this one that is not a space,
-  # `space?` whether a space (or the line's start) came right before it.
-  defp scan_chars(line, number, state), do: scan_chars(line, number, nil, true, state)
-
-  defp scan_chars(<<>>, _number, _prev, _space?, state), do: state
-
-  # In a quoted scalar: an escape (`\\"` in double quotes, `''` in single)
-  # does not close it.
-  defp scan_chars(<<?\\, _escaped, rest::binary>>, number, prev, _space?, %{quote: ?"} = state),
-    do: scan_chars(rest, number, prev, false, state)
-
-  defp scan_chars(<<?', ?', rest::binary>>, number, prev, _space?, %{quote: ?'} = state),
-    do: scan_chars(rest, number, prev, false, state)
-
-  defp scan_chars(<<q, rest::binary>>, number, _prev, _space?, %{quote: q} = state),
-    do: scan_chars(rest, number, q, false, close(%{state | quote: nil}))
-
-  defp scan_chars(<<_c, rest::binary>>, number, prev, _space?, %{quote: q} = state)
-       when q != nil,
-       do: scan_chars(rest, number, prev, false, state)
-
-  defp scan_chars(<<c, rest::binary>>, number, prev, _space?, state) when c in [?\s, ?\t],
-    do: scan_chars(rest, number, prev, true, state)
-
-  # A comment: the rest of the line is not YAML.
-  defp scan_chars(<<?#, _rest::binary>>, _number, _prev, true, state), do: state
-
-  defp scan_chars(<<c, rest::binary>>, number, prev, _space?, state),
-    do:
-      scan_chars(
-        rest,
-        number,
-        c,
-        false,
-        token(c, prev in [nil, ?:, ?-, ?,, ?[, ?{], number, state)
-      )
-
-  # What a character outside a quoted scalar opens or closes; `start?`
-  # whether a value may start at it.
-  defp token(c, true, number, state) when c in [?", ?'], do: open(%{state | quote: c}, number)
-
-  defp token(c, start?, number, state) when c in [?[, ?{] and (start? or state.depth > 0),
-    do: open(%{state | depth: state.depth + 1}, number)
-
-  defp token(c, _start?, _number, %{depth: depth} = state) when c in [?], ?}] and depth > 0,
-    do: close(%{state | depth: depth - 1})
-
-  defp token(_c, _start?, _number, state), do: state
-
-  # The outermost open thing's line is kept; once nothing is open it goes.
-  defp open(%{opened: nil} = state, number), do: %{state | opened: number}
-  defp open(state, _number), do: state
-
-  defp close(%{depth: 0, quote: nil} = state), do: %{state | opened: nil}
-  defp close(state), do: state
-
-  defp known_fields(data, text) do
-    known = @fields ++ Flow.names()
-
-    case Enum.reject(Map.keys(data), &(&1 in known)) do
-      [] ->
-        :ok
-
-      unknown ->
-        {:error,
-         Enum.map(unknown, fn key ->
-           error(
-             key_line(text, to_string(key)) || 1,
-             "Unknown field #{inspect(key)}. A pipeline has #{Enum.join(known, ", ")}."
-           )
-         end)}
-    end
-  end
+  defp known_fields(data, text),
+    do: YamlText.unknown_fields(data, text, @fields ++ Flow.names(), "pipeline")
 
   defp read_sections(data, text, names) do
     {sections, errors} =
@@ -467,30 +334,14 @@ defmodule AlterneraProxy.Pipelines.PipelineText do
          |> String.trim_leading()
          |> String.trim_leading("- ")
          |> String.split(":", parts: 2) do
-      ["source", rest] -> Regex.match?(@block_scalar, ":" <> rest)
+      ["source", rest] -> YamlText.block_scalar?(":" <> rest)
       _other -> false
     end
   end
 
-  # The last line of the block scalar under the key on line `key`.
-  defp block_end(lines, key) do
-    key_indent = indent(Enum.at(lines, key - 1))
+  defp block_end(lines, key), do: YamlText.block_end(lines, key)
 
-    lines
-    |> Enum.with_index(1)
-    |> Enum.drop(key)
-    |> Enum.take_while(fn {line, _number} ->
-      String.trim(line) == "" or indent(line) > key_indent
-    end)
-    |> Enum.reject(fn {line, _number} -> String.trim(line) == "" end)
-    |> List.last()
-    |> case do
-      nil -> key
-      {_line, number} -> number
-    end
-  end
-
-  defp indent(line), do: byte_size(line) - byte_size(String.trim_leading(line))
+  defp indent(line), do: YamlText.indent(line)
 
   defp error_line(text, %{node: node} = error) when is_binary(node) do
     id_line(text, node) || key_line(text, error.section || "") || 1
@@ -507,7 +358,7 @@ defmodule AlterneraProxy.Pipelines.PipelineText do
 
   defp error_message(%{message: message}), do: message
 
-  defp error(line, message), do: %{line: line, severity: "error", message: message}
+  defp error(line, message), do: YamlText.error(line, message)
 
   # The line of a node: its `id`, else its list's key.
   defp node_line(text, node, path) do
@@ -517,14 +368,7 @@ defmodule AlterneraProxy.Pipelines.PipelineText do
 
   @doc "The line (1-based) of the top-level key `key`, or nil."
   @spec key_line(String.t(), String.t()) :: pos_integer() | nil
-  def key_line(text, key) do
-    line_of(text, fn line ->
-      case String.split(line, ":", parts: 2) do
-        [name, _rest] -> String.trim_trailing(name) == key
-        _no_colon -> false
-      end
-    end)
-  end
+  defdelegate key_line(text, key), to: YamlText
 
   @doc "The line (1-based) of a node's `id: <id>`, at any depth, or nil."
   @spec id_line(String.t(), String.t()) :: pos_integer() | nil
@@ -549,14 +393,5 @@ defmodule AlterneraProxy.Pipelines.PipelineText do
     end
   end
 
-  # The line's text, untouched: a top-level key starts at its first column.
-  defp line_of(text, match?) do
-    text
-    |> String.split("\n")
-    |> Enum.find_index(match?)
-    |> case do
-      nil -> nil
-      index -> index + 1
-    end
-  end
+  defp line_of(text, match?), do: YamlText.line_of(text, match?)
 end

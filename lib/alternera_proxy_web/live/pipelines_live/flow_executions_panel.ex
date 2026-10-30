@@ -294,15 +294,16 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowExecutionsPanel do
     """
   end
 
-  # A custom range's date, as the pipelines Executions tab's, compact.
+  @doc "A custom range's date, as the pipelines Executions tab's, compact."
   attr :id, :string, required: true
   attr :name, :string, required: true
   attr :label, :string, required: true
   attr :value, :string, required: true
   attr :error, :string, default: nil
   attr :target, :any, default: nil
+  attr :event, :string, default: "flow_execution_dates"
 
-  defp date_field(assigns) do
+  def date_field(assigns) do
     ~H"""
     <div>
       <input
@@ -312,7 +313,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowExecutionsPanel do
         type="datetime-local"
         name={@name}
         value={@value}
-        phx-change="flow_execution_dates"
+        phx-change={@event}
         phx-target={@target}
         class={["ap-input-xs w-full", @error && "ap-input-error"]}
       />

@@ -36,7 +36,8 @@ import CollapseLabel, { CollapseLabelContainer } from "./hooks/collapse_label";
 import ActionsDropdown from "./hooks/actions_dropdown";
 import MermaidDiagram from "./hooks/mermaid_diagram";
 import LuaEditor from "./hooks/lua_editor";
-import PipelineText from "./hooks/pipeline_text";
+import YamlText from "./hooks/yaml_text";
+import LayoutAddress from "./hooks/layout_address";
 import EditorColumns from "./hooks/editor_columns";
 import EditingFocus from "./hooks/editing_focus";
 import RememberCollapse from "./hooks/remember_collapse";
@@ -2175,7 +2176,8 @@ const liveSocket = new LiveSocket("/live", Socket, {
     FitPeriodLabel: FitPeriodLabel,
     MermaidDiagram: MermaidDiagram,
     LuaEditor: LuaEditor,
-    PipelineText: PipelineText,
+    YamlText: YamlText,
+    LayoutAddress: LayoutAddress,
     EditorColumns: EditorColumns,
     EditingFocus: EditingFocus,
     RememberCollapse: RememberCollapse,

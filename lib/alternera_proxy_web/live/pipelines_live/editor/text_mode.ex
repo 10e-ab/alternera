@@ -10,7 +10,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.TextMode do
     * it opens on the editing session's document (`text/1`), or the stored
       pipeline while there is none;
     * each change the browser sends (`pipeline_text_change`, debounced by
-      the `PipelineText` hook) is read back (`PipelineText.parse/2`); text
+      the `YamlText` hook) is read back (`PipelineText.parse/2`); text
       that reads becomes the editor's state (`SessionBridge.show_document/2`)
       and the editor's own event path sends it to the session and runs the
       preview again. Text that does not read changes nothing: its errors
@@ -35,11 +35,11 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.TextMode do
 
   use AlterneraProxyWeb, :html
 
-  import Phoenix.LiveView, only: [push_event: 3, start_async: 3]
+  import Phoenix.LiveView, only: [push_event: 3]
+  import AlterneraProxyWeb.Components.YamlTextEditor, only: [yaml_text_editor: 1]
 
   require Logger
 
-  alias AlterneraProxy.Assistant.Completion
   alias AlterneraProxy.Editing.Document
   alias AlterneraProxy.Pipelines.Catalogue
   alias AlterneraProxy.Pipelines.Pipeline
@@ -48,6 +48,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.TextMode do
   alias AlterneraProxyWeb.PipelinesLive.Editor
   alias AlterneraProxyWeb.PipelinesLive.Editor.PreviewRuntime
   alias AlterneraProxyWeb.PipelinesLive.Editor.SessionBridge
+  alias AlterneraProxyWeb.TextSuggestions
   alias Ash.Resource.Info
 
   @events ~w(pipeline_text_change pipeline_text_open pipeline_text_suggest)
@@ -173,47 +174,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.TextMode do
     end
   end
 
-  # A suggestion for the text at the cursor (`Assistant.Completion`), off
-  # the editor's process; `request` comes back with it, so the browser can
-  # drop an answer to a text it no longer has.
-  def handle(
-        "pipeline_text_suggest",
-        %{"before" => before, "after" => after_text} = params,
-        socket
-      )
-      when is_binary(before) and is_binary(after_text) do
-    %{current_user: user, tenant_id: tenant_id} = socket.assigns
-    request = Map.get(params, "request")
-
-    cond do
-      not socket.assigns[:text_ai] ->
-        Logger.warning(
-          "PipelinesLive.Editor: a suggestion asked for where the assistant is not offered " <>
-            "(user #{inspect(user && user.id)}, tenant #{tenant_id})"
-        )
-
-        {:noreply, push_suggestion(socket, request, {:error, :not_available})}
-
-      # One request at a time per editor: each is a call the tenant's or
-      # the installation's key pays for, so one asked for while another is
-      # on its way is answered at once, without calling the backend.
-      socket.assigns[:text_suggesting] ->
-        Logger.info(
-          "PipelinesLive.Editor: a suggestion asked for while one is on its way " <>
-            "(user #{inspect(user && user.id)}, tenant #{tenant_id})"
-        )
-
-        {:noreply, push_suggestion(socket, request, {:error, :busy})}
-
-      true ->
-        {:noreply,
-         socket
-         |> Phoenix.Component.assign(:text_suggesting, {:request, request})
-         |> start_async(:text_suggestion, fn ->
-           {request, Completion.suggest(user, tenant_id, before, after_text)}
-         end)}
-    end
-  end
+  # A suggestion for the text at the cursor (`AlterneraProxyWeb.TextSuggestions`).
+  def handle("pipeline_text_suggest", params, socket),
+    do: TextSuggestions.suggest(socket, params, suggestion_opts(socket.assigns))
 
   # The hook opened: the text as the draft is now, and what completion and
   # hover offer. The text the element was first rendered with can be the
@@ -236,78 +199,24 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.TextMode do
     {:noreply, socket}
   end
 
-  @doc """
-  A suggestion's answer (`start_async(:text_suggestion, …)`), to the
-  browser. One refused as switched off (a switch turned off since the
-  editor opened) takes the Suggest button away too.
-  """
-  def handle_async({:ok, {request, {:error, :not_available} = result}}, socket),
-    do:
-      {:noreply,
-       socket
-       |> done_suggesting()
-       |> Phoenix.Component.assign(:text_ai, false)
-       |> push_suggestion(request, result)}
+  @doc "A suggestion's answer (`start_async(:text_suggestion, …)`), to the browser."
+  def handle_async(result, socket),
+    do: TextSuggestions.handle_async(result, socket, suggestion_opts(socket.assigns))
 
-  def handle_async({:ok, {request, result}}, socket),
-    do: {:noreply, socket |> done_suggesting() |> push_suggestion(request, result)}
-
-  # A crash answers the request that was on its way (`text_suggesting`), so
-  # the browser, which waits for that one, stops waiting.
-  def handle_async({:exit, reason}, socket) do
-    Logger.error(
-      "PipelinesLive.Editor: the text suggestion crashed: #{inspect(reason, limit: 20)}"
-    )
-
-    request =
-      case socket.assigns[:text_suggesting] do
-        {:request, request} -> request
-        _none -> nil
-      end
-
-    {:noreply, socket |> done_suggesting() |> push_suggestion(request, {:error, :crashed})}
-  end
-
-  defp done_suggesting(socket), do: Phoenix.Component.assign(socket, :text_suggesting, nil)
-
-  defp push_suggestion(socket, request, {:ok, text}),
-    do:
-      push_event(socket, "pipeline_text:suggestion", %{
-        id: dom_id(socket.assigns),
-        request: request,
-        text: text
-      })
-
-  defp push_suggestion(socket, request, {:error, reason}) do
-    push_event(socket, "pipeline_text:suggestion", %{
-      id: dom_id(socket.assigns),
-      request: request,
-      error: suggestion_error(reason)
-    })
-  end
-
-  defp suggestion_error(:not_available),
-    do: "Suggestions are switched off here, or need the assistant on an API backend."
-
-  defp suggestion_error(:busy), do: "A suggestion is still on its way."
-  defp suggestion_error(:no_key), do: "The assistant's API backend has no key."
-  defp suggestion_error(_reason), do: "No suggestion: the assistant's backend did not answer."
+  defp suggestion_opts(assigns),
+    do: [
+      id: dom_id(assigns),
+      events: "pipeline_text",
+      kind: :pipeline,
+      log: "PipelinesLive.Editor"
+    ]
 
   @doc """
   Whether this editor offers suggestions (`:text_ai`), worked out once the
-  editor is in text mode: the assistant offered to the user in the tenant
-  on an API backend (`Assistant.Completion.available?/2`).
+  editor is in text mode (`TextSuggestions.assign_ai/1`).
   """
   @spec assign_ai(Phoenix.LiveView.Socket.t()) :: Phoenix.LiveView.Socket.t()
-  def assign_ai(%{assigns: %{text_mode: true} = assigns} = socket)
-      when not is_map_key(assigns, :text_ai) do
-    Phoenix.Component.assign(
-      socket,
-      :text_ai,
-      Completion.available?(assigns[:current_user], assigns[:tenant_id])
-    )
-  end
-
+  def assign_ai(%{assigns: %{text_mode: true}} = socket), do: TextSuggestions.assign_ai(socket)
   def assign_ai(socket), do: socket
 
   @doc """
@@ -454,8 +363,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.TextMode do
   def after_session_message(socket, _message, _before), do: socket
 
   @doc """
-  The text column: the text editor (the `PipelineText` hook, CodeMirror in
-  the `lua_editor.js` bundle) and the editor's form, hidden, for Save.
+  The text column: the text editor (`YamlTextEditor`, CodeMirror in the
+  `lua_editor.js` bundle) and the editor's form, hidden, for Save.
   """
   attr :form, :any, required: true
   attr :text, :string, required: true
@@ -495,50 +404,21 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.TextMode do
       >
         <p :for={message <- @session_form_errors}>{message}</p>
       </.callout>
-      <div class="flex flex-wrap items-center gap-2">
-        <p class="flex-1 text-xs text-gray-500 dark:text-gray-400">
+      <.yaml_text_editor
+        id={@dom_prefix <> "pipeline-text"}
+        events="pipeline_text"
+        language="pipeline_yaml"
+        text={@text}
+        label="Pipeline as YAML"
+        read_only={@read_only}
+        ai={@ai}
+        target={@myself}
+      >
+        <:note>
           The pipeline as YAML, as the export writes it. Changes go into the draft as you type;
           comments are not kept.
-        </p>
-        <%!-- A suggestion at the cursor (`Assistant.Completion`); the
-             PipelineText hook sends it and shows the answer as ghost text. --%>
-        <span
-          :if={@ai and not @read_only}
-          id={@dom_prefix <> "pipeline-text-suggest-status"}
-          data-text-suggest-status
-          class="text-xs text-gray-500 dark:text-gray-400"
-          aria-live="polite"
-        ></span>
-        <button
-          :if={@ai and not @read_only}
-          type="button"
-          id={@dom_prefix <> "pipeline-text-suggest"}
-          data-text-suggest
-          class="ap-btn ap-btn-outline ap-btn-xs"
-          title="Ask the assistant for the text at the cursor (Alt+\); Tab takes it, Esc drops it"
-        >
-          <.icon name="hero-sparkles" class="w-3.5 h-3.5 mr-1" /> Suggest
-        </button>
-      </div>
-      <div
-        id={@dom_prefix <> "pipeline-text"}
-        phx-hook="PipelineText"
-        phx-update="ignore"
-        phx-target={@myself}
-        data-editor-src={~p"/assets/js/lua_editor.js"}
-        data-read-only={to_string(@read_only)}
-        data-ai={to_string(@ai and not @read_only)}
-        data-editor-parent={@dom_prefix <> "pipeline-text-editor"}
-      >
-        <textarea
-          id={@dom_prefix <> "pipeline-text-source"}
-          aria-label="Pipeline as YAML"
-          spellcheck="false"
-          readonly={@read_only}
-          class="ap-input font-mono text-xs w-full min-h-[24rem]"
-        >{@text}</textarea>
-        <div id={@dom_prefix <> "pipeline-text-editor"}></div>
-      </div>
+        </:note>
+      </.yaml_text_editor>
     </div>
     """
   end

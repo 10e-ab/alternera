@@ -17,6 +17,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowHistoryPanel do
   import AlterneraProxyWeb.Components.HelpLink, only: [help_link: 1]
 
   alias AlterneraProxyWeb.Components.VersionDiff
+  alias AlterneraProxyWeb.Components.VersionList
   alias AlterneraProxyWeb.PipelinesLive.FlowHistory
   alias AlterneraProxyWeb.PipelinesLive.FlowState
 
@@ -35,71 +36,29 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowHistoryPanel do
       )
 
     ~H"""
-    <aside id={"#{@id}-history-list"} class="ap-flow-history-list" aria-label="Versions">
-      <div class="border-b border-gray-200 px-3 py-2 dark:border-gray-700">
-        <h2 class="text-sm font-semibold text-gray-900 dark:text-white">Versions</h2>
-        <p class="text-xs text-gray-500 dark:text-gray-400">
-          Click one to draw it. Tick two to compare them.
-        </p>
-      </div>
-      <p :if={@history.versions == []} class="px-3 py-2 text-xs text-gray-500 dark:text-gray-400">
-        No versions kept.
-      </p>
-      <ol class="min-h-0 flex-1 overflow-y-auto py-1">
-        <li
-          :for={version <- @history.versions}
-          id={"#{@id}-history-v-#{version.id}"}
-          data-revision={version.revision}
-          aria-current={to_string(version.revision != nil and version.revision == @drawn)}
-          class="ap-flow-history-row"
-        >
-          <input
-            :if={version.revision}
-            type="checkbox"
-            id={"#{@id}-history-compare-#{version.revision}"}
-            checked={version.revision in @history.compare}
-            phx-click="flow_history_compare"
-            phx-value-revision={version.revision}
-            phx-target={@target}
-            aria-label={"Compare revision #{version.revision}"}
-            class="mt-0.5 rounded border-gray-300 text-blue-600 dark:border-gray-600 dark:bg-gray-800"
-          />
-          <button
-            type="button"
-            id={"#{@id}-history-pick-#{version.revision || version.id}"}
-            phx-click="flow_history_pick"
-            phx-value-revision={version.revision}
-            phx-target={@target}
-            disabled={is_nil(version.revision)}
-            title={if is_nil(version.revision), do: "Saved before revisions were kept: not drawn"}
-            class="min-w-0 flex-1 text-left"
-          >
-            <span class="flex items-center gap-1.5">
-              <span class="text-sm font-semibold tabular-nums text-gray-900 dark:text-white">
-                {if version.revision, do: "rev #{version.revision}", else: "—"}
-              </span>
-              <.alternera_badge color={action_colour(version.action)}>
-                {version.action}
-              </.alternera_badge>
-              <.alternera_badge :if={version.revision == @current} color="sky">
-                current
-              </.alternera_badge>
-            </span>
-            <span class="block text-xs tabular-nums text-gray-500 dark:text-gray-400">
-              {format_at(version.at)} · {fields_text(version.fields)}
-            </span>
-          </button>
-        </li>
-      </ol>
-      <.alternera_pagination
-        id={"#{@id}-history-pager"}
-        current_page={@flow.history_page}
-        has_next_page={@history.has_next?}
-        per_page={FlowHistory.per_page()}
-        page_event="flow_history_page"
-        target={@target}
-      />
-    </aside>
+    <VersionList.list
+      id={@id}
+      versions={@history.versions}
+      drawn={@drawn}
+      current={@current}
+      compare={@history.compare}
+      pick_event="flow_history_pick"
+      compare_event="flow_history_compare"
+      target={@target}
+      label="rev"
+      hint="Click one to draw it. Tick two to compare them."
+    >
+      <:footer>
+        <.alternera_pagination
+          id={"#{@id}-history-pager"}
+          current_page={@flow.history_page}
+          has_next_page={@history.has_next?}
+          per_page={FlowHistory.per_page()}
+          page_event="flow_history_page"
+          target={@target}
+        />
+      </:footer>
+    </VersionList.list>
     """
   end
 
@@ -334,14 +293,6 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowHistoryPanel do
     do: "Revision #{from} → #{drawn(flow)}"
 
   def revision_label(flow), do: "Revision #{drawn(flow)}"
-
-  defp action_colour(:create), do: "green"
-  defp action_colour(:destroy), do: "red"
-  defp action_colour(_update), do: "blue"
-
-  defp fields_text([]), do: "no field changed"
-  defp fields_text([_one]), do: "1 field"
-  defp fields_text(fields), do: "#{length(fields)} fields"
 
   defp format_at(nil), do: ""
   defp format_at(at), do: Calendar.strftime(at, "%Y-%m-%d %H:%M")

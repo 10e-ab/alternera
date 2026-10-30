@@ -160,162 +160,162 @@
       phx-submit="save"
       class="relative"
     >
-      <%!-- Page title with column headers on same line, the top line of
-         the modal: the last header stops short of the modal's controls,
-         which float over its right end (`alternera_modal`'s
-         `float_header`). Its bottom edge turns amber while the Enabled
-         switch in it is off. --%>
-      <div class={[
-        "flex flex-wrap xl:flex-nowrap gap-4 sm:gap-6 mb-4 pb-2",
-        EnabledSwitch.heading_class()
-      ]}>
-        <div class="w-full min-w-0 xl:flex-1 xl:min-w-[300px]">
-          <%!-- 40px, the floating controls' line, so the title sits level
-             with them. --%>
-          <div class="flex h-10 min-w-0 items-center gap-3">
-            <h2 class="shrink-0 text-lg font-bold text-gray-900 dark:text-white">
-              <%= if Map.get(@test, :id) do %>
-                {case to_string(Map.get(@test, :type)) do
-                  "probe" -> "Edit Probe"
-                  "spy" -> "Edit Spy"
-                  "assert" -> "Edit Assert"
-                  _ -> "Edit Mock"
-                end}
-              <% else %>
-                {case to_string(Map.get(@test, :type)) do
-                  "probe" -> "Create New Probe"
-                  "spy" -> "Create New Spy"
-                  "assert" -> "Create New Assert"
-                  _ -> "Create New Mock"
-                end}
-              <% end %>
-              <.help_link topic={:test_editor} />
-            </h2>
-            <%!-- Outside the fieldset below, so it takes `read_only` itself. --%>
-            <.enabled_switch
-              test={@test}
-              read_only={@read_only}
-              collab={
-                EditingFeedback.collab(
-                  @editing,
-                  @editing_clients,
-                  @editing_changes,
-                  @editing_feedback,
-                  @myself,
-                  @editing_mark_open,
-                  @dom_prefix <> "test-editing"
-                )
-              }
-              dom_prefix={@dom_prefix}
-            />
-            <%= if Map.get(@test, :id) && AlterneraProxy.Licensing.feature_enabled?(:version_history) do %>
-              <button
-                type="button"
-                phx-click="toggle_history"
-                phx-target={@myself}
-                class={[
-                  "inline-flex items-center px-2 py-1 text-xs font-medium rounded-md transition-colors",
-                  @show_history &&
-                    "ap-pill-indigo",
-                  !@show_history &&
-                    "bg-gray-100 text-gray-600 hover:bg-gray-200 dark:bg-gray-700 dark:text-gray-300 dark:hover:bg-gray-600"
-                ]}
-              >
-                <span class="hero-clock w-3.5 h-3.5 mr-1" /> History
-              </button>
+      <%!-- The title, the top line of the modal: it stops short of the
+         modal's controls, which float over its right end
+         (`alternera_modal`'s `float_header`). Its bottom edge turns amber
+         while the Enabled switch in it is off. --%>
+      <div class={["mb-2 pb-2 min-w-0 xl:pr-36", EnabledSwitch.heading_class()]}>
+        <%!-- 40px, the floating controls' line, so the title sits level
+           with them. --%>
+        <div class="flex h-10 min-w-0 items-center gap-3">
+          <h2 class="shrink-0 text-lg font-bold text-gray-900 dark:text-white">
+            <%= if Map.get(@test, :id) do %>
+              {case to_string(Map.get(@test, :type)) do
+                "probe" -> "Edit Probe"
+                "spy" -> "Edit Spy"
+                "assert" -> "Edit Assert"
+                _ -> "Edit Mock"
+              end}
+            <% else %>
+              {case to_string(Map.get(@test, :type)) do
+                "probe" -> "Create New Probe"
+                "spy" -> "Create New Spy"
+                "assert" -> "Create New Assert"
+                _ -> "Create New Mock"
+              end}
             <% end %>
-          </div>
-          <%!-- The draft's note (its placeholder until the draft has
-             changes, so another client's first change never moves the
-             editor; the discard question replaces the note in place) and
-             who else is in this test's editing session, on a line of
-             their own under the heading, where the first column's width
-             leaves the note room. The note and
-             its placeholder sit in one element: as siblings of the columns,
-             their swap (the first change, a save) made morphdom move the
-             columns, and a moved element loses its scroll position. --%>
-          <div :if={@editing} class="mt-1 flex h-5 min-w-0 items-center gap-3">
-            <div id={@dom_prefix <> "test-editing-draft-line"} class="min-w-0 flex-1">
-              <p
-                :if={
-                  @editing_dirty and is_nil(@editing_diverged) and
-                    not @read_only
-                }
-                id={@dom_prefix <> "test-editing-draft-note"}
-                class="flex items-center gap-2 min-w-0 text-xs leading-4 text-gray-500 dark:text-gray-400"
-              >
-                <%= if @editing_discard_confirm do %>
-                  <span
-                    id={@dom_prefix <> "test-editing-discard-question"}
-                    class="min-w-0 truncate text-gray-800 dark:text-gray-200"
-                  >
-                    Your unsaved changes will be lost for everyone in this draft.
-                  </span>
-                  <button
-                    type="button"
-                    id={@dom_prefix <> "test-editing-discard-confirm"}
-                    phx-click="editing_discard"
-                    phx-target={@myself}
-                    class="shrink-0 leading-4 font-medium underline text-red-600 hover:text-red-700 dark:text-red-400 dark:hover:text-red-300"
-                  >
-                    Yes, discard
-                  </button>
-                  <button
-                    type="button"
-                    id={@dom_prefix <> "test-editing-discard-cancel"}
-                    phx-click="editing_discard_cancel"
-                    phx-target={@myself}
-                    class="shrink-0 leading-4 underline text-gray-600 hover:text-gray-800 dark:text-gray-300 dark:hover:text-gray-100"
-                  >
-                    Cancel
-                  </button>
-                <% else %>
-                  <span :if={is_nil(Map.get(@test, :id))} class="min-w-0 truncate">
-                    Not saved yet: Save creates the test.
-                  </span>
-                  <span :if={not is_nil(Map.get(@test, :id))} class="min-w-0 truncate">
-                    Unsaved changes are kept as a draft until you save or discard them.
-                  </span>
-                  <button
-                    type="button"
-                    id={@dom_prefix <> "test-editing-discard"}
-                    phx-click="editing_discard_ask"
-                    phx-target={@myself}
-                    class="shrink-0 leading-4 underline text-gray-600 hover:text-red-600 dark:text-gray-300 dark:hover:text-red-400"
-                  >
-                    Discard draft
-                  </button>
-                <% end %>
-              </p>
-              <p
-                :if={
-                  not (@editing_dirty and is_nil(@editing_diverged)) and
-                    not @read_only
-                }
-                id={@dom_prefix <> "test-editing-draft-note-space"}
-                aria-hidden="true"
-                class="invisible text-xs leading-4"
-              >
-                &nbsp;
-              </p>
-            </div>
-            <div
-              id={@dom_prefix <> "test-editing-presence-row"}
-              class="flex h-6 min-w-0 shrink items-center gap-2 overflow-hidden"
+            <.help_link topic={:test_editor} />
+          </h2>
+          <%!-- Outside the fieldset below, so it takes `read_only` itself. --%>
+          <.enabled_switch
+            test={@test}
+            read_only={@read_only}
+            collab={
+              EditingFeedback.collab(
+                @editing,
+                @editing_clients,
+                @editing_changes,
+                @editing_feedback,
+                @myself,
+                @editing_mark_open,
+                @dom_prefix <> "test-editing"
+              )
+            }
+            dom_prefix={@dom_prefix}
+          />
+        </div>
+        <%!-- The draft's note (its placeholder until the draft has
+           changes, so another client's first change never moves the
+           editor; the discard question replaces the note in place) and
+           who else is in this test's editing session, on a line of
+           their own under the heading, where the first column's width
+           leaves the note room. The note and
+           its placeholder sit in one element: as siblings of the columns,
+           their swap (the first change, a save) made morphdom move the
+           columns, and a moved element loses its scroll position. --%>
+        <div :if={@editing} class="mt-1 flex h-5 min-w-0 items-center gap-3">
+          <div id={@dom_prefix <> "test-editing-draft-line"} class="min-w-0 flex-1">
+            <p
+              :if={
+                @editing_dirty and is_nil(@editing_diverged) and
+                  not @read_only
+              }
+              id={@dom_prefix <> "test-editing-draft-note"}
+              class="flex items-center gap-2 min-w-0 text-xs leading-4 text-gray-500 dark:text-gray-400"
             >
-              <EditingPresence.header
-                id_prefix={@dom_prefix <> "test-editing"}
-                clients={@editing_clients}
-                me={@editing.client_id}
-                noun="test"
-                hide_me
-              />
-            </div>
+              <%= if @editing_discard_confirm do %>
+                <span
+                  id={@dom_prefix <> "test-editing-discard-question"}
+                  class="min-w-0 truncate text-gray-800 dark:text-gray-200"
+                >
+                  Your unsaved changes will be lost for everyone in this draft.
+                </span>
+                <button
+                  type="button"
+                  id={@dom_prefix <> "test-editing-discard-confirm"}
+                  phx-click="editing_discard"
+                  phx-target={@myself}
+                  class="shrink-0 leading-4 font-medium underline text-red-600 hover:text-red-700 dark:text-red-400 dark:hover:text-red-300"
+                >
+                  Yes, discard
+                </button>
+                <button
+                  type="button"
+                  id={@dom_prefix <> "test-editing-discard-cancel"}
+                  phx-click="editing_discard_cancel"
+                  phx-target={@myself}
+                  class="shrink-0 leading-4 underline text-gray-600 hover:text-gray-800 dark:text-gray-300 dark:hover:text-gray-100"
+                >
+                  Cancel
+                </button>
+              <% else %>
+                <span :if={is_nil(Map.get(@test, :id))} class="min-w-0 truncate">
+                  Not saved yet: Save creates the test.
+                </span>
+                <span :if={not is_nil(Map.get(@test, :id))} class="min-w-0 truncate">
+                  Unsaved changes are kept as a draft until you save or discard them.
+                </span>
+                <button
+                  type="button"
+                  id={@dom_prefix <> "test-editing-discard"}
+                  phx-click="editing_discard_ask"
+                  phx-target={@myself}
+                  class="shrink-0 leading-4 underline text-gray-600 hover:text-red-600 dark:text-gray-300 dark:hover:text-red-400"
+                >
+                  Discard draft
+                </button>
+              <% end %>
+            </p>
+            <p
+              :if={
+                not (@editing_dirty and is_nil(@editing_diverged)) and
+                  not @read_only
+              }
+              id={@dom_prefix <> "test-editing-draft-note-space"}
+              aria-hidden="true"
+              class="invisible text-xs leading-4"
+            >
+              &nbsp;
+            </p>
+          </div>
+          <div
+            id={@dom_prefix <> "test-editing-presence-row"}
+            class="flex h-6 min-w-0 shrink items-center gap-2 overflow-hidden"
+          >
+            <EditingPresence.header
+              id_prefix={@dom_prefix <> "test-editing"}
+              clients={@editing_clients}
+              me={@editing.client_id}
+              noun="test"
+              hide_me
+            />
           </div>
         </div>
+      </div>
+
+      <Tabs.bar
+        active={@editor_tab}
+        saved={Tabs.saved?(@test)}
+        history={Tabs.history?(@test)}
+        myself={@myself}
+        dom_prefix={@dom_prefix}
+      >
+        <TextMode.layout_switch
+          :if={@editor_tab == :configuration}
+          layout={@editor_layout}
+          myself={@myself}
+          dom_prefix={@dom_prefix}
+        />
+      </Tabs.bar>
+
+      <%!-- The columns' headings, in the columns' widths. --%>
+      <div :if={Tabs.fields?(assigns)} class="hidden xl:flex gap-6 mb-2">
+        <h3 class="flex h-10 flex-1 min-w-[300px] items-center text-lg font-bold text-gray-900 dark:text-white">
+          Test
+        </h3>
         <div class={[
           "hidden xl:block xl:flex-1 xl:min-w-[300px]",
-          to_string(Map.get(@test, :type)) == "spy" && "xl:order-2 xl:pr-36"
+          to_string(Map.get(@test, :type)) == "spy" && "xl:order-2"
         ]}>
           <div class="flex h-10 items-center justify-between">
             <h3 class="text-lg font-bold text-gray-900 dark:text-white">
@@ -343,7 +343,7 @@
           :if={to_string(Map.get(@test, :type)) in ["mock", "spy"]}
           class={[
             "hidden xl:block xl:flex-1 xl:min-w-[300px]",
-            if(to_string(Map.get(@test, :type)) == "spy", do: "xl:order-1", else: "xl:pr-36")
+            to_string(Map.get(@test, :type)) == "spy" && "xl:order-1"
           ]}
         >
           <h3 class="flex h-10 items-center text-lg font-bold text-gray-900 dark:text-white">
@@ -355,7 +355,11 @@
       <%!-- Three column flex layout. A fieldset, so that one attribute
          disables every field and button in it for a viewer who only reads
          or watches the test. --%>
+      <%!-- Text, Executions and History: the form holds no field, the working
+         copy is the test (`TextMode.text_column/1`, drawn under the form). --%>
+      <input :if={not Tabs.fields?(assigns)} type="hidden" name="test[_layout]" value="text" />
       <fieldset
+        :if={Tabs.fields?(assigns)}
         id={@dom_prefix <> "test-editor-fields"}
         disabled={@read_only}
         class="min-w-0 border-0 p-0 m-0"
@@ -664,7 +668,7 @@
       <%!-- End three column grid --%>
 
       <%!-- Ignore Rules Section (only for existing tests with type mock) --%>
-      <%= if Map.get(@test, :id) && to_string(Map.get(@test, :type)) == "mock" do %>
+      <%= if Map.get(@test, :id) && to_string(Map.get(@test, :type)) == "mock" && Tabs.fields?(assigns) do %>
         <div class="mt-6 border border-gray-200 dark:border-gray-700 rounded-lg overflow-hidden">
           <button
             type="button"
@@ -1191,8 +1195,17 @@
       </div>
     </form>
 
+    <TextMode.text_column
+      :if={@editor_tab == :configuration and @editor_layout == :text}
+      text={@layout_text || ""}
+      read_only={@read_only}
+      ai={Map.get(assigns, :text_ai, false)}
+      myself={@myself}
+      dom_prefix={@dom_prefix}
+    />
+
     <EditingPanels.changes
-      :if={@editing}
+      :if={@editing && @editor_tab == :configuration}
       id_prefix={@dom_prefix <> "test-editing"}
       items={@editing_changes}
       clients={@editing_clients}
@@ -1201,7 +1214,7 @@
     />
 
     <EditingPanels.activity
-      :if={@editing}
+      :if={@editing && @editor_tab == :configuration}
       id_prefix={@dom_prefix <> "test-editing"}
       activity={@editing_activity}
       clients={@editing_clients}
@@ -1210,20 +1223,21 @@
       noun="test"
     />
 
-    <%!-- Version History Panel --%>
-    <%= if @show_history && Map.get(@test, :id) && AlterneraProxy.Licensing.feature_enabled?(:version_history) do %>
-      <div class="mt-6 border-t border-gray-200 dark:border-gray-700 pt-6">
-        <.live_component
-          module={AlterneraProxyWeb.Components.VersionHistory}
-          id={"test-history-#{Map.get(@test, :id)}"}
-          version_module={AlterneraProxy.Testing.Test.Version}
-          resource_id={Map.get(@test, :id)}
-          tenant_id={@tenant_id}
-          resource_label="Test"
-          current_user={@current_user}
-          can_restore={not @read_only}
-        />
-      </div>
-    <% end %>
+    <Tabs.executions
+      :if={@editor_tab == :executions}
+      executions={@editor_executions}
+      window={@executions_window}
+      user={@current_user}
+      myself={@myself}
+      dom_prefix={@dom_prefix}
+    />
+
+    <History.tab
+      :if={@editor_tab == :history and Tabs.saved?(@test)}
+      history={@editor_history}
+      can_restore={not @read_only}
+      myself={@myself}
+      dom_prefix={@dom_prefix}
+    />
   </div>
 </div>

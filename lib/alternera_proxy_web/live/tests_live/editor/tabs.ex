@@ -1,0 +1,335 @@
+defmodule AlterneraProxyWeb.TestsLive.Editor.Tabs do
+  @moduledoc """
+  The test editor's tabs, in a toolbar drawn like the pipeline flow's.
+  Configuration is the test itself, in the Parallel or Text layout
+  (`TestsLive.Editor.TextMode`); Executions lists its runs in a time range,
+  20 a page; History is its saved versions (`Editor.History`, behind the
+  `:version_history` gate).
+
+  The range is the app's control with the pipeline's Executions behaviour,
+  Today by default (`PipelinesLive.FlowExecutions`, whose window functions
+  this calls on a map holding `executions_window`). It is the editor's own:
+  the tests page's address names its Executions tab's range. A read stops
+  after 5 seconds and says so. `test_id` is indexed, so unlike a pipeline's
+  list this one needs no scan cap.
+
+  The tab is in the address as `?test_tab=`, written and read by the
+  `LayoutAddress` hook on the buttons, and carried by `LiveLinkUrls`, so the
+  next test opens on it. A new test has run nothing and has no versions, so
+  the other two are disabled, and ignored from an address. The form stays
+  drawn under every tab, because the modal's Save submits it; the draft is
+  in the editing session, so leaving Configuration loses nothing.
+  """
+
+  use AlterneraProxyWeb, :html
+
+  require Logger
+
+  alias AlterneraProxy.Licensing
+  alias AlterneraProxyWeb.Components.TestExecutionComponents
+  alias AlterneraProxyWeb.Filters.RangeSelect
+  alias AlterneraProxyWeb.Live.Shared.TestExecutionView
+  alias AlterneraProxyWeb.PipelinesLive.FlowExecutions
+  alias AlterneraProxyWeb.PipelinesLive.FlowExecutionsPanel
+  alias AlterneraProxyWeb.ProxyMonitor.Shared.FormatHelpers
+
+  @per_page 20
+  @read_ms 5_000
+
+  @doc "The tab a click names; anything else is Configuration."
+  def tab("executions"), do: :executions
+  def tab("history"), do: :history
+  def tab(_other), do: :configuration
+
+  @doc """
+  Reads the page of the socket's `executions_window` into `editor_executions`
+  (`rows`, `has_next?`, `error`). A page past the end, since the list only
+  shrinks under one, goes back a page at a time.
+  """
+  @spec load_executions(Phoenix.LiveView.Socket.t()) :: Phoenix.LiveView.Socket.t()
+  def load_executions(socket) do
+    %{test: test, current_user: user, tenant_id: tenant_id} = socket.assigns
+    window = socket.assigns.executions_window
+
+    read =
+      TestExecutionView.in_window(
+        Map.get(test, :id),
+        user,
+        tenant_id,
+        FlowExecutions.bounds(window, user),
+        offset: (window.page - 1) * @per_page,
+        limit: @per_page + 1,
+        timeout: @read_ms
+      )
+
+    case read do
+      {:ok, []} when window.page > 1 ->
+        socket
+        |> assign(:executions_window, %{window | page: window.page - 1})
+        |> load_executions()
+
+      {:ok, rows} ->
+        assign(socket, :editor_executions, %{
+          rows: Enum.take(rows, @per_page),
+          has_next?: length(rows) > @per_page,
+          error: nil
+        })
+
+      {:error, error} ->
+        Logger.error(
+          "Failed to read the executions of test #{Map.get(test, :id)}: #{inspect(error)}"
+        )
+
+        assign(socket, :editor_executions, %{
+          rows: [],
+          has_next?: false,
+          error: read_failed(error)
+        })
+    end
+  end
+
+  defp read_failed(%Ash.Error.Invalid{errors: errors}) do
+    if Enum.any?(errors, &match?(%Ash.Error.Invalid.Timeout{}, &1)),
+      do: "The executions took too long to read. Try a shorter time range.",
+      else: "The executions could not be read."
+  end
+
+  defp read_failed(_error), do: "The executions could not be read."
+
+  @doc "A change to the window, through `FlowExecutions`, and the list read again."
+  @spec change_window(Phoenix.LiveView.Socket.t(), (map() -> map())) ::
+          Phoenix.LiveView.Socket.t()
+  def change_window(socket, change) do
+    window = socket.assigns.executions_window
+    %{executions_window: changed} = change.(%{executions_window: window})
+    socket = assign(socket, :executions_window, changed)
+
+    # A custom range reads nothing until its dates are in.
+    if changed.range == :custom and (changed.date_from == "" or changed.errors != %{}),
+      do: socket,
+      else: load_executions(socket)
+  end
+
+  @doc "Whether the test has a History tab."
+  def history?(_test), do: Licensing.feature_enabled?(:version_history)
+
+  @doc "Whether the form's fields are drawn: Configuration, in Parallel."
+  def fields?(%{editor_tab: :configuration, editor_layout: layout}), do: layout != :text
+  def fields?(_assigns), do: false
+
+  @doc "Whether the test is saved."
+  def saved?(test), do: not is_nil(Map.get(test, :id))
+
+  attr :active, :atom, required: true
+  attr :saved, :boolean, required: true, doc: "the test is saved, so it can have run"
+  attr :history, :boolean, required: true
+  attr :myself, :any, required: true
+  attr :dom_prefix, :string, required: true
+  slot :inner_block, doc: "the controls at the row's right end"
+
+  @doc "The toolbar, as the pipeline flow's: the tabs, the layout at its right end."
+  def bar(assigns) do
+    ~H"""
+    <div class="ap-card mb-4 flex flex-wrap items-center gap-2 px-3 py-2">
+      <div
+        id={@dom_prefix <> "test-mode"}
+        phx-hook="LayoutAddress"
+        phx-target={@myself}
+        data-param="test_tab"
+        data-event="test_tab"
+        class="ap-segmented"
+        role="radiogroup"
+        aria-label="Show"
+      >
+        <button
+          :for={{tab, label, title} <- tabs(@saved, @history)}
+          type="button"
+          id={@dom_prefix <> "test-tab-#{tab}"}
+          role="radio"
+          aria-checked={to_string(@active == tab)}
+          data-layout={tab}
+          phx-click="test_tab"
+          phx-value-layout={tab}
+          phx-target={@myself}
+          disabled={tab != :configuration and not @saved}
+          title={title}
+          class="ap-segment px-3"
+        >
+          {label}
+        </button>
+      </div>
+      <div class="ml-auto">{render_slot(@inner_block)}</div>
+    </div>
+    """
+  end
+
+  defp tabs(saved, history) do
+    [
+      {:configuration, "Configuration", "The test itself"},
+      {:executions, "Executions",
+       if(saved, do: "This test's last runs", else: "A new test has not run")},
+      history &&
+        {:history, "History", if(saved, do: "This test's versions", else: "A new test has none")}
+    ]
+    |> Enum.filter(& &1)
+  end
+
+  attr :executions, :any, required: true, doc: "`load_executions/1`'s, or nil before it"
+  attr :window, :map, required: true
+  attr :user, :any, required: true
+  attr :myself, :any, required: true
+  attr :dom_prefix, :string, required: true
+
+  @doc "The Executions tab: the test's runs in the range, each opening its details."
+  def executions(assigns) do
+    assigns = assign(assigns, :id, assigns.dom_prefix <> "test-executions")
+
+    ~H"""
+    <div id={@id}>
+      <div class="mb-3 flex flex-wrap items-start justify-between gap-3">
+        <%!-- Each field has its own change event; the form is what they
+             post through. --%>
+        <form
+          id={@id <> "-filter"}
+          class="flex flex-wrap items-start gap-2"
+          phx-submit="test_executions_refresh"
+          phx-target={@myself}
+        >
+          <RangeSelect.range_select
+            id={@id <> "-range"}
+            name="time_range"
+            range={@window.range}
+            anchor={@window.anchor}
+            date_from={@window.date_from}
+            date_to={@window.date_to}
+            timezone={FlowExecutions.timezone(@user)}
+            default={FlowExecutions.default_range()}
+            compact
+            step_event="test_executions_step"
+            step_target={@myself}
+            phx-change="test_executions_range"
+            phx-target={@myself}
+          />
+          <%= if @window.range == :custom do %>
+            <FlowExecutionsPanel.date_field
+              id={@id <> "-date-from"}
+              name="date_from"
+              label="From"
+              value={@window.date_from}
+              error={@window.errors[:date_from]}
+              event="test_executions_dates"
+              target={@myself}
+            />
+            <FlowExecutionsPanel.date_field
+              id={@id <> "-date-to"}
+              name="date_to"
+              label="To"
+              value={@window.date_to}
+              error={@window.errors[:date_to]}
+              event="test_executions_dates"
+              target={@myself}
+            />
+          <% end %>
+        </form>
+        <.refresh_button
+          id={@id <> "-refresh"}
+          phx-click="test_executions_refresh"
+          phx-target={@myself}
+        />
+      </div>
+      <.callout :if={@executions && @executions.error} kind={:error}>
+        {@executions.error}
+      </.callout>
+      <p
+        :if={@executions && is_nil(@executions.error) && @executions.rows == []}
+        id={@id <> "-empty"}
+        class="text-sm text-gray-600 dark:text-gray-300"
+      >
+        No executions in this time range.
+      </p>
+      <table
+        :if={@executions && @executions.rows != []}
+        class="ap-table ap-table-compact text-sm"
+      >
+        <thead>
+          <tr>
+            <th>Result</th>
+            <th>When</th>
+            <th>Triggered by</th>
+            <th class="text-right">Duration</th>
+          </tr>
+        </thead>
+        <tbody>
+          <%!-- The row takes the click; the button is its keyboard stop. --%>
+          <tr
+            :for={execution <- @executions.rows}
+            id={@dom_prefix <> "test-execution-#{execution.id}"}
+            phx-click="test_execution_open"
+            phx-value-id={execution.id}
+            phx-target={@myself}
+            class="cursor-pointer hover:bg-gray-50 dark:hover:bg-gray-700/50"
+          >
+            <td>
+              <button type="button" title="Open this execution's details">
+                <.alternera_badge color={result_colour(execution.execution_result)}>
+                  {result_label(execution.execution_result)}
+                </.alternera_badge>
+              </button>
+            </td>
+            <td class="font-mono">{at(execution.inserted_at, @user)}</td>
+            <td>{trigger(execution)}</td>
+            <td class="text-right font-mono">
+              {FormatHelpers.format_duration_us(TestExecutionComponents.total_duration_us(execution))}
+            </td>
+          </tr>
+        </tbody>
+      </table>
+      <.alternera_pagination
+        :if={@executions}
+        id={@id <> "-pager"}
+        current_page={@window.page}
+        has_next_page={@executions.has_next?}
+        per_page={per_page()}
+        page_event="test_executions_page"
+        target={@myself}
+      />
+    </div>
+    """
+  end
+
+  defp per_page, do: @per_page
+
+  # Sky and orange, told apart under red-green colour blindness, and the
+  # word says it too.
+  defp result_colour(:success), do: "sky"
+  defp result_colour(:failure), do: "orange"
+  defp result_colour(:error), do: "red"
+  defp result_colour(_other), do: "gray"
+
+  defp result_label(:success), do: "Passed"
+  defp result_label(:failure), do: "Failed"
+  defp result_label(:error), do: "Error"
+  defp result_label(:timeout), do: "Timed out"
+  defp result_label(other), do: to_string(other)
+
+  # A mock or a spy runs on the traffic it matches; `triggered_by` says how a
+  # probe was started, and stays at its default for the other two.
+  defp trigger(%{execution_type: :probe, triggered_by: by}), do: by || :manual
+  defp trigger(_execution), do: "Traffic"
+
+  defp at(at, user) do
+    timezone = (user && Map.get(user, :timezone)) || "Etc/UTC"
+
+    case DateTime.shift_zone(at, timezone) do
+      {:ok, local} ->
+        Calendar.strftime(local, "%Y-%m-%d %H:%M:%S")
+
+      {:error, reason} ->
+        Logger.warning(
+          "Test editor: timezone #{inspect(timezone)} not usable: #{inspect(reason)}"
+        )
+
+        Calendar.strftime(at, "%Y-%m-%d %H:%M:%S UTC")
+    end
+  end
+end
