@@ -4,7 +4,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorLinkedExchangeCopyTest do
   (`linked_exchange_snapshot`) in the editor: taken when Save writes a new
   link (Update, Link to last match), cleared when Save writes Clear, and
   used by the preview, the selector, the step editors' defaults and the
-  "Linked exchange" line once the exchange is no longer stored.
+  "Connected exchange" line once the exchange is no longer stored.
   """
 
   use AlterneraProxyWeb.ConnCase, async: true
@@ -119,7 +119,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorLinkedExchangeCopyTest do
     |> Ash.read_one!(authorize?: false, tenant: pipeline.tenant_id)
   end
 
-  test "Save after Link to last match takes a copy; Save after Clear removes it",
+  test "Save after Connect last match takes a copy; Save after Clear removes it",
        %{conn: conn, tenant: tenant} do
     matched = exchange(tenant, "/matched")
     pipeline = pipeline(tenant)
@@ -150,14 +150,14 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorLinkedExchangeCopyTest do
 
     view = edit(conn, pipeline)
 
-    assert has_element?(view, "#pipeline-preview-option-source", "Linked exchange · copy from")
+    assert has_element?(view, "#pipeline-preview-option-source", "Connected exchange · copy from")
     assert has_element?(view, "#pipeline-preview-exchange", "GET https://copy.example.test/items")
     assert has_element?(view, "#pipeline-preview-copy")
     refute has_element?(view, "#pipeline-preview-gone")
     refute has_element?(view, "#pipeline-preview-view-exchange")
 
     activity = "#pipeline-editor-activity-#{pipeline.id}"
-    assert has_element?(view, "#{activity}-source-gone", "Linked exchange no longer stored")
+    assert has_element?(view, "#{activity}-source-gone", "Connected exchange no longer stored")
     assert has_element?(view, "#{activity}-source-copy", "preview uses the copy from")
     refute has_element?(view, "#{activity}-source-link")
 

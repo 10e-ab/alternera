@@ -5802,7 +5802,9 @@ list leaves it out.
 The pipeline keeps a copy of that exchange in
 `pipelines.linked_exchange_snapshot`, with the time it was taken in
 `linked_exchange_snapshot_at`. `Pipelines.Changes.SnapshotLinkedExchange`
-runs on `:create`, `:create_from_exchange` and `:update`: when
+runs on `:create`, `:create_from_exchange`, `:update` and
+`:connect_exchange` (the flow's Executions tab, which writes the connection
+at once: no revision, no version, no cache clearing): when
 `source_exchange_id` changes to an id it stores
 `Testing.ExchangeSnapshot.build_for_pipeline/1` of the exchange (the one
 `SeedFromExchange` or `ValidateSourceExchange` already read, handed over in
@@ -5812,7 +5814,13 @@ the pipeline's tenant), and when it changes to nil it clears both. An id
 copy is `build_snapshot/1`'s map (the one a test keeps of its exchange)
 plus the exchange id, per side the content type, body size,
 `body_decompressed` and `is_truncated`, `original_request`,
-`original_response` and `rewritten_bodies`. Text bodies, and inline text
+`original_response` and `rewritten_bodies`, plus the recording a preview
+reads off the exchange (`ExchangeSnapshot.put_recording/3`): `executions`,
+every pipeline's rows on the exchange with each pipeline's name and
+priority, and `recorded_outputs`, the outputs of the calls its steps made,
+built at that moment (`ApiActions.recorded_outputs_of_stored/4`) because a
+call is an exchange of its own that retention deletes too. A copy taken
+before these keys existed has neither. Text bodies, and inline text
 rewritten bodies, are cut at 64 KB on a UTF-8 character boundary, without
 the `[truncated]` marker a test's copy gets; a cut sets the side's
 `is_truncated` (a rewritten entry's `truncated`, which a rewritten
@@ -5829,7 +5837,15 @@ trail's `ignore_attributes`. Migration
 `20261006093219_add_pipeline_linked_exchange_snapshot` backfilled the copy
 for pipelines whose exchange was still stored, building the same map in SQL
 (`snapshot_select_sql/0`); `linked_exchange_snapshot_test.exs` compares the
-SQL and the Elixir builder on one exchange.
+SQL and the Elixir builder on one exchange; the backfill holds no recording.
+
+The two retentions are independent, so the copy's recording is used when
+no execution of the exchange is stored, whether or not the exchange is:
+`PreviewSetup.load/5`, given the executions read and `copy?`, takes the
+inputs, the parameters and the call outputs from
+`ExchangeExecutions.from_copy/3` (each with its pipeline as stored now, so an outer pipeline's steps run) and `ExchangeSnapshot.recorded_outputs/2` (a saved step
+output goes first), and `FlowState` shows those executions on the diagram.
+`ApiActions`' preview does the same for the copy of a deleted exchange.
 
 `Pipelines.Preview.run/3` is the editor's preview against that exchange
 or the pipeline's last match, and the `preview` action's and the MCP
@@ -6134,10 +6150,10 @@ saved, not a link changed in the editor) is no longer stored, the editor
 selects the pipeline's `linked_exchange_snapshot` and runs against
 `ExchangeSnapshot.as_exchange/2` of it, an atom-keyed map with the fields
 `Preview`, `JsonPaths`, `Script.Starter`, `NameHints` and the Transform
-step's default side read; `PreviewPanel` then labels the option "Linked exchange · copy from
+step's default side read; `PreviewPanel` then labels the option "Connected exchange · copy from
 <time>" and replaces View Exchange with a note, and `ActivityLinks`
 (given `linked_exchange_snapshot_at`) adds "preview uses the copy from
-<time>" to "Linked exchange no longer stored". The exchange is read raw and the pipeline runs on the raw values;
+<time>" to "Connected exchange no longer stored". The exchange is read raw and the pipeline runs on the raw values;
 `Preview.run/3` judges what changed on them (`:changed` on the request
 and response, `:changed?` on a body). `Preview.mask/2` then prepares the
 result for display with the shared display path the Changes panel and

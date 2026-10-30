@@ -18,6 +18,7 @@ defmodule AlterneraProxy.Pipelines.ApiActions do
 
   alias AlterneraProxy.DataRedactor
   alias AlterneraProxy.MaskingAccess
+  alias AlterneraProxy.Pipelines.ExchangeExecutions
   alias AlterneraProxy.Pipelines.Flow
   alias AlterneraProxy.Pipelines.MatchTest
   alias AlterneraProxy.Pipelines.Pipeline
@@ -132,9 +133,9 @@ defmodule AlterneraProxy.Pipelines.ApiActions do
   end
 
   # The outputs of the calls the steps made on the previewed exchange
-  # (`recorded_outputs/4`). None for the copy of a deleted exchange: its
-  # executions went with it.
-  defp recorded_step_outputs(_pipeline, %{copy_at: _}, _actor, _tenant_id), do: %{}
+  # (`recorded_outputs/4`). The copy of a deleted exchange holds them.
+  defp recorded_step_outputs(pipeline, %{copy: copy}, _actor, _tenant_id),
+    do: ExchangeSnapshot.recorded_outputs(copy, pipeline)
 
   defp recorded_step_outputs(pipeline, %{id: exchange_id}, actor, tenant_id),
     do: recorded_outputs(pipeline, exchange_id, actor, tenant_id)
@@ -146,12 +147,18 @@ defmodule AlterneraProxy.Pipelines.ApiActions do
   # unanswered and whose response side runs on the way out
   # (`Preview.run/3`'s `:outer`); and the header marks of their steps. A
   # draft's priority places it, as the editor's form does. None for an
-  # unsaved pipeline (no execution names it) or the copy of a deleted
-  # exchange (its executions went with it).
+  # unsaved pipeline (no execution names it). The copy of a deleted
+  # exchange holds its executions.
   defp recorded_inputs(nil, _draft, _source, _actor, _tenant_id), do: PreviewInputs.none()
 
-  defp recorded_inputs(_stored, _draft, %{copy_at: _}, _actor, _tenant_id),
-    do: PreviewInputs.none()
+  defp recorded_inputs(stored, draft, %{copy: copy}, actor, tenant_id) do
+    priority = Map.get(draft || %{}, :priority) || stored.priority
+
+    copy
+    |> ExchangeExecutions.from_copy(actor, tenant_id)
+    |> PreviewInputs.of_executions(stored.id, priority)
+    |> PreviewInputs.with_states(tenant_id)
+  end
 
   defp recorded_inputs(stored, draft, source, actor, tenant_id) do
     priority = Map.get(draft || %{}, :priority) || stored.priority
@@ -553,6 +560,20 @@ defmodule AlterneraProxy.Pipelines.ApiActions do
   end
 
   def recorded_outputs(_pipeline, _exchange_id, _actor, _tenant_id), do: %{}
+
+  @doc """
+  `recorded_outputs/4` of a stored pipeline, its saved outputs ignored, for
+  the copy of a connected exchange (`Changes.SnapshotLinkedExchange`): the
+  saved outputs may be forgotten later, and a preview prefers them anyway
+  (`ExchangeSnapshot.recorded_outputs/2`).
+  """
+  @spec recorded_outputs_of_stored(Pipeline.t(), String.t(), term(), String.t()) :: map()
+  def recorded_outputs_of_stored(%Pipeline{} = stored, exchange_id, actor, tenant_id) do
+    stored
+    |> preview_pipeline(%{}, tenant_id)
+    |> Map.put(:step_outputs, %{})
+    |> recorded_outputs(exchange_id, actor, tenant_id)
+  end
 
   # A Call step's entry lists the called pipeline's step outcomes under
   # `calls`; they are found under the called pipeline's id, as far down as
@@ -1132,7 +1153,7 @@ defmodule AlterneraProxy.Pipelines.ApiActions do
         Logger.info("Pipeline preview: exchange #{id} is gone; previewing against the copy")
 
         {:ok, ExchangeSnapshot.as_exchange(copy, tenant_id),
-         %{id: id, copy_at: Map.get(stored, :linked_exchange_snapshot_at)}}
+         %{id: id, copy: copy, copy_at: Map.get(stored, :linked_exchange_snapshot_at)}}
 
       _none ->
         Logger.info("Pipeline preview: the linked exchange #{id} is gone and has no copy")

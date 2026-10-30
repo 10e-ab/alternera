@@ -18,6 +18,12 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowHistory do
     * Restore saves a version's revision as the pipeline
       (`Revisions.restore/5`).
 
+  The versions come 20 a page (`history_page`, in the flow page's address
+  as `pipelines_history_page`). What was ticked is held by revision, so
+  ticks stay across pages and two on different pages compare; the version
+  drawn may be off the page, and is read by itself for the panel
+  (`off_page`).
+
   The flow keeps the revision it was opened at (`home`): the Workbench tab
   keeps its key while History draws other revisions, and leaving History
   draws that revision again (`leave/2`).
@@ -30,11 +36,13 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowHistory do
   alias AlterneraProxy.Pipelines.Pipeline
   alias AlterneraProxy.Pipelines.Revisions
   alias AlterneraProxyWeb.DiffHelper
+  alias AlterneraProxyWeb.PipelinesLive.FlowExecutions
   alias AlterneraProxyWeb.PipelinesLive.FlowGraph
   alias AlterneraProxyWeb.PipelinesLive.FlowState
   alias AlterneraProxyWeb.PipelineWriteAccess
 
-  @limit 50
+  @per_page 20
+  @page_param "pipelines_history_page"
 
   @meta_fields ~w(name description priority enabled deadline_ms body_max_bytes over_limit
                   failure_log_level labels parameters context)a
@@ -52,13 +60,54 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowHistory do
           panel: :selection | :revision,
           can_restore?: boolean(),
           versions: [version()],
-          more?: boolean(),
+          has_next?: boolean(),
+          off_page: version() | nil,
           picked: pos_integer() | nil,
           compare: [pos_integer()],
           diff: map() | nil,
           text?: boolean(),
           text: [map()] | nil
         }
+
+  @doc "The rows of a page."
+  @spec per_page() :: pos_integer()
+  def per_page, do: @per_page
+
+  @doc "The address's parameter for the page; `\"\"` for the first, which it drops."
+  @spec url_params(FlowState.t()) :: %{String.t() => String.t()}
+  def url_params(%{history_page: page}),
+    do: %{@page_param => if(page > 1, do: to_string(page), else: "")}
+
+  @doc "The page the address names, on the flow page."
+  @spec put_params(FlowState.t(), map()) :: FlowState.t()
+  def put_params(state, params),
+    do: change_page(state, FlowExecutions.parse_page(params[@page_param]))
+
+  @doc """
+  Shows `page`: the versions read again when History is open and the page
+  is another. What is ticked, picked and drawn stays.
+  """
+  @spec change_page(FlowState.t(), pos_integer()) :: FlowState.t()
+  def change_page(%{history_page: page} = state, page), do: state
+
+  def change_page(%{history: %{} = history} = state, page) do
+    {versions, has_next?, page} = versions(state, page)
+
+    with_drawn(%{
+      state
+      | history_page: page,
+        history: %{history | versions: versions, has_next?: has_next?}
+    })
+  end
+
+  def change_page(state, page), do: %{state | history_page: page}
+
+  @doc "The version of revision `drawn`: on the page, or read by itself (`off_page`)."
+  @spec drawn_version(t(), pos_integer() | nil) :: version() | nil
+  def drawn_version(history, drawn) do
+    Enum.find(history.versions, &(&1.revision == drawn)) ||
+      if(match?(%{revision: ^drawn}, history.off_page), do: history.off_page)
+  end
 
   @doc """
   Opens History: the versions read, nothing picked; the flow as it is
@@ -69,7 +118,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowHistory do
   def enter(%{history: %{}} = state, _user), do: %{state | details_tab: :history, selected: nil}
 
   def enter(state, user) do
-    {versions, more?} = versions(state)
+    {versions, has_next?, page} = versions(state, state.history_page)
 
     history = %{
       home: home(state),
@@ -77,7 +126,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowHistory do
       can_restore?:
         PipelineWriteAccess.granted?(PipelineWriteAccess.check(user, state.tenant_id)),
       versions: versions,
-      more?: more?,
+      has_next?: has_next?,
+      off_page: nil,
       picked: drawn_revision(state),
       compare: [],
       diff: nil,
@@ -85,7 +135,13 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowHistory do
       text: nil
     }
 
-    %{state | details_tab: :history, selected: nil, history: history}
+    with_drawn(%{
+      state
+      | details_tab: :history,
+        selected: nil,
+        history: history,
+        history_page: page
+    })
   end
 
   @doc """
@@ -124,6 +180,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowHistory do
             }
         }
         |> reselect(state, user)
+        |> with_drawn()
 
       :error ->
         state
@@ -172,6 +229,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowHistory do
           }
       }
       |> reselect(state, user)
+      |> with_drawn()
       |> with_text()
     else
       _failed -> %{state | history: %{history | diff: nil}}
@@ -247,9 +305,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowHistory do
   def restore(%{history: %{} = history} = state, revision, user) do
     case Revisions.restore(state.tenant_id, to_string(state.pipeline.id), revision, user, self()) do
       {:ok, restored} ->
-        {versions, more?} = versions(state)
-        history = %{history | versions: versions, more?: more?, home: nil}
-        {:ok, pick(%{state | history: history}, restored.revision, user)}
+        {versions, has_next?, page} = versions(state, 1)
+        history = %{history | versions: versions, has_next?: has_next?, home: nil}
+        {:ok, pick(%{state | history: history, history_page: page}, restored.revision, user)}
 
       {:error, _logged} ->
         {:error, state}
@@ -402,7 +460,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowHistory do
              show_calls?: state.show_calls?,
              show_result?: state.show_result?,
              layout: state.layout,
-             parallel: state.parallel
+             parallel: state.parallel,
+             executions_window: state.executions_window,
+             history_page: state.history_page,
+             tests_page: state.tests_page
          }}
 
       {:error, error} ->
@@ -439,47 +500,145 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowHistory do
   # The revision the flow was opened at: nil for the pipeline as it is.
   defp home(state), do: if(FlowState.historical?(state), do: state.revision.number)
 
+  @doc """
+  Whether the flow was opened at an earlier revision: judged by the one it
+  goes back to, as a version picked in History draws one only until the
+  flow leaves History (`leave/2`).
+  """
+  @spec opened_earlier?(FlowState.t()) :: boolean()
+  def opened_earlier?(%{history: %{home: home}} = state), do: home not in [nil, current(state)]
+  def opened_earlier?(state), do: FlowState.historical?(state)
+
   @doc "The revision the flow was opened at, while History draws others (nil: as it is)."
   @spec home_revision(FlowState.t()) :: {:ok, pos_integer() | nil} | :none
   def home_revision(%{history: %{home: home}}), do: {:ok, home}
   def home_revision(_state), do: :none
 
-  # The newest versions, newest first, each with the fields it changed
-  # from the one before it; whether there are more.
-  defp versions(state) do
+  # A page of the versions, newest first, each with the fields it changed
+  # from the one before it, and the page it turned out to be: past the end,
+  # the last one holding a row. The row past the page is both the one its
+  # last row compares with and the sign of a next page.
+  defp versions(state, page) do
     id = to_string(state.pipeline.id)
 
     query =
-      Pipeline.Version
-      |> Ash.Query.filter(version_source_id == ^id)
+      state
+      |> versions_query()
       |> Ash.Query.sort(version_inserted_at: :desc, id: :desc)
-      |> Ash.Query.limit(@limit + 1)
+      |> Ash.Query.offset((page - 1) * @per_page)
+      |> Ash.Query.limit(@per_page + 1)
 
     case Ash.read(query, authorize?: false, tenant: state.tenant_id) do
+      {:ok, []} when page > 1 ->
+        versions(state, min(last_page(state), page - 1))
+
       {:ok, rows} ->
-        shown = Enum.take(rows, @limit)
         previous = Enum.drop(rows, 1) ++ [nil]
 
         versions =
-          shown
+          rows
+          |> Enum.take(@per_page)
           |> Enum.zip(previous)
-          |> Enum.map(fn {version, before} ->
-            changes = version.changes || %{}
+          |> Enum.map(fn {version, before} -> row(version, before) end)
 
-            %{
-              id: version.id,
-              revision: revision_of(changes),
-              action: version.version_action_type,
-              at: version.version_inserted_at,
-              fields: changed_fields(changes, before && before.changes)
-            }
-          end)
-
-        {versions, length(rows) > @limit}
+        {versions, length(rows) > @per_page, page}
 
       {:error, error} ->
         Logger.error("Pipeline flow: the versions of pipeline #{id} not read: #{inspect(error)}")
-        {[], false}
+        {[], false, page}
+    end
+  end
+
+  defp versions_query(state) do
+    id = to_string(state.pipeline.id)
+    Ash.Query.filter(Pipeline.Version, version_source_id == ^id)
+  end
+
+  defp last_page(state) do
+    case Ash.count(versions_query(state), authorize?: false, tenant: state.tenant_id) do
+      {:ok, count} ->
+        max(div(count + @per_page - 1, @per_page), 1)
+
+      {:error, error} ->
+        Logger.error(
+          "Pipeline flow: the versions of pipeline #{state.pipeline.id} not counted: " <>
+            inspect(error)
+        )
+
+        1
+    end
+  end
+
+  defp row(version, before) do
+    changes = version.changes || %{}
+
+    %{
+      id: version.id,
+      revision: revision_of(changes),
+      action: version.version_action_type,
+      at: version.version_inserted_at,
+      fields: changed_fields(changes, before && before.changes)
+    }
+  end
+
+  # The drawn revision's version for the panel, read when it is not on the
+  # page; kept while the same one stays drawn.
+  defp with_drawn(%{history: history} = state) do
+    drawn = drawn_revision(state)
+
+    off_page =
+      cond do
+        is_nil(drawn) or Enum.any?(history.versions, &(&1.revision == drawn)) -> nil
+        match?(%{revision: ^drawn}, history.off_page) -> history.off_page
+        true -> read_version(state, drawn)
+      end
+
+    %{state | history: %{history | off_page: off_page}}
+  end
+
+  # As `Revisions.fetch/3` finds a revision: its oldest version that is no
+  # destroy; with the one before it, for what changed.
+  defp read_version(state, revision) do
+    query =
+      state
+      |> versions_query()
+      |> Ash.Query.filter(
+        version_action_type != :destroy and
+          fragment("(?->>'revision')::bigint = ?", changes, ^revision)
+      )
+      |> Ash.Query.sort(version_inserted_at: :asc, id: :asc)
+      |> Ash.Query.limit(1)
+
+    with {:ok, [version]} <- Ash.read(query, authorize?: false, tenant: state.tenant_id),
+         {:ok, before} <- read_before(state, version) do
+      row(version, before)
+    else
+      {:ok, []} ->
+        Logger.warning(
+          "Pipeline flow: no version of revision #{revision} of #{state.pipeline.id}"
+        )
+
+        nil
+
+      {:error, error} ->
+        Logger.error(
+          "Pipeline flow: revision #{revision} of #{state.pipeline.id} not read: #{inspect(error)}"
+        )
+
+        nil
+    end
+  end
+
+  defp read_before(state, %{version_inserted_at: at, id: id}) do
+    query =
+      state
+      |> versions_query()
+      |> Ash.Query.filter(version_inserted_at < ^at or (version_inserted_at == ^at and id < ^id))
+      |> Ash.Query.sort(version_inserted_at: :desc, id: :desc)
+      |> Ash.Query.limit(1)
+
+    with {:ok, rows} <- Ash.read(query, authorize?: false, tenant: state.tenant_id) do
+      {:ok, List.first(rows)}
     end
   end
 

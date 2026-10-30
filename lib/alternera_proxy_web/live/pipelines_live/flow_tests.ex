@@ -19,6 +19,11 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTests do
   again** runs them anyway. A result from a run a newer one replaced is
   dropped (`generation`).
 
+  The whole list stays in memory, for the run, `failing/1` and the picked
+  test; only the rows drawn are paged (`shown/2`), 20 a page, oldest first
+  (`tests_page`, in the flow page's address as `pipelines_tests_page`). A
+  test picked on another page is drawn above the page's rows.
+
   Each step's outcomes come from the run's `pipeline_steps`
   (`Pipelines.TestRun`), by pipeline: this pipeline's and, with the
   wrappers drawn, each wrapper's.
@@ -29,9 +34,13 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTests do
   alias AlterneraProxy.MaskingAccess
   alias AlterneraProxy.Testing.PipelineTest
   alias AlterneraProxy.Testing.PipelineTests
+  alias AlterneraProxyWeb.PipelinesLive.FlowExecutions
   alias AlterneraProxyWeb.PipelinesLive.FlowState
   alias AlterneraProxyWeb.PipelinesLive.FlowTestActions
   alias AlterneraProxyWeb.PipelinesLive.TestsPanel
+
+  @per_page 20
+  @page_param "pipelines_tests_page"
 
   @type t :: %{
           list: [PipelineTest.t()],
@@ -44,6 +53,65 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTests do
           masked?: boolean(),
           error: String.t() | nil
         }
+
+  @doc "The rows of a page."
+  @spec per_page() :: pos_integer()
+  def per_page, do: @per_page
+
+  @doc "The address's parameter for the page; `\"\"` for the first, which it drops."
+  @spec url_params(FlowState.t()) :: %{String.t() => String.t()}
+  def url_params(%{tests_page: page}),
+    do: %{@page_param => if(page > 1, do: to_string(page), else: "")}
+
+  @doc "The page the address names, on the flow page."
+  @spec put_params(FlowState.t(), map()) :: FlowState.t()
+  def put_params(state, params),
+    do: change_page(state, FlowExecutions.parse_page(params[@page_param]))
+
+  @doc "Shows `page`, the last one holding a row at most once the tests are read."
+  @spec change_page(FlowState.t(), pos_integer()) :: FlowState.t()
+  def change_page(state, page), do: clamp_page(%{state | tests_page: page})
+
+  @doc "The page holding test `id`, shown; a test not listed changes nothing."
+  @spec show_test(FlowState.t(), term()) :: FlowState.t()
+  def show_test(%{tests: %{list: list}} = state, id) do
+    case Enum.find_index(list, &(&1.id == id)) do
+      nil -> state
+      index -> %{state | tests_page: div(index, @per_page) + 1}
+    end
+  end
+
+  def show_test(state, _id), do: state
+
+  defp clamp_page(%{tests: %{list: list}, tests_page: page} = state) do
+    last = max(div(length(list) + @per_page - 1, @per_page), 1)
+    %{state | tests_page: min(page, last)}
+  end
+
+  defp clamp_page(state), do: state
+
+  @doc """
+  What the list draws of `tests` at `page`: `rows`, the page's, the picked
+  test first when it is on another page (`pinned`, that page), so its run
+  stays shown; and `has_next?`.
+  """
+  @spec shown(map(), pos_integer()) :: %{
+          rows: [PipelineTest.t()],
+          pinned: pos_integer() | nil,
+          has_next?: boolean()
+        }
+  def shown(%{list: list} = tests, page) do
+    rows = Enum.slice(list, (page - 1) * @per_page, @per_page)
+    picked = tests[:selected]
+    index = Enum.find_index(list, &(&1.id == picked))
+
+    {rows, pinned} =
+      if index && not Enum.any?(rows, &(&1.id == picked)),
+        do: {[Enum.at(list, index) | rows], div(index, @per_page) + 1},
+        else: {rows, nil}
+
+    %{rows: rows, pinned: pinned, has_next?: page * @per_page < length(list)}
+  end
 
   @doc """
   The tests read for the flow's pipeline, with their latest stored
@@ -62,7 +130,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTests do
     {list, error} =
       case PipelineTest.list_for_pipeline(pipeline.id, actor: user, tenant: tenant_id) do
         {:ok, tests} ->
-          {Enum.sort_by(tests, & &1.inserted_at, DateTime), nil}
+          {Enum.sort_by(tests, &{DateTime.to_unix(&1.inserted_at, :microsecond), &1.id}), nil}
 
         {:error, error} ->
           Logger.error(
@@ -91,6 +159,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTests do
           # Accept, delete, history, the stored run, the schedule, staleness.
           |> Map.merge(FlowTestActions.extras(to_string(pipeline.id), before, user, tenant_id))
     }
+    |> clamp_page()
   end
 
   @doc """

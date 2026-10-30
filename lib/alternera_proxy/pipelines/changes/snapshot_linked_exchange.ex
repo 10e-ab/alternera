@@ -6,6 +6,12 @@ defmodule AlterneraProxy.Pipelines.Changes.SnapshotLinkedExchange do
   set or changed, both cleared when the link is cleared. A write that
   leaves the link alone leaves the copy alone.
 
+  The copy holds what a preview reads off the recording besides the
+  exchange, which retention deletes on its own schedule: the exchange's
+  executions, every pipeline's (`ExchangeSnapshot.put_recording/3`), and the
+  outputs of the calls the steps made, built now while those calls are
+  still stored (`ApiActions.recorded_outputs_of_stored/4`).
+
   The exchange is the one `SeedFromExchange` or `ValidateSourceExchange`
   already read on the same action (the changeset context's
   `:linked_exchange`), or else it is read here, in the pipeline's tenant,
@@ -19,7 +25,10 @@ defmodule AlterneraProxy.Pipelines.Changes.SnapshotLinkedExchange do
 
   require Logger
 
+  alias AlterneraProxy.Pipelines.ApiActions
+  alias AlterneraProxy.Pipelines.ExchangeExecutions
   alias AlterneraProxy.Proxy.HttpExchange
+  alias AlterneraProxy.SystemActor
   alias AlterneraProxy.Testing.ExchangeSnapshot
 
   @impl true
@@ -38,7 +47,15 @@ defmodule AlterneraProxy.Pipelines.Changes.SnapshotLinkedExchange do
   defp snapshot(changeset, exchange_id) do
     case exchange(changeset, exchange_id) do
       {:ok, exchange} ->
-        put(changeset, ExchangeSnapshot.build_for_pipeline(exchange), DateTime.utc_now())
+        copy =
+          exchange
+          |> ExchangeSnapshot.build_for_pipeline()
+          |> ExchangeSnapshot.put_recording(
+            executions(changeset, exchange_id),
+            recorded_outputs(changeset, exchange_id)
+          )
+
+        put(changeset, copy, DateTime.utc_now())
 
       :error ->
         put(changeset, nil, nil)
@@ -52,6 +69,29 @@ defmodule AlterneraProxy.Pipelines.Changes.SnapshotLinkedExchange do
     })
   end
 
+  # Failed reads are logged where they fail; the copy then has no recording.
+  defp executions(changeset, exchange_id) do
+    case ExchangeExecutions.load(exchange_id, SystemActor.new(), tenant_id(changeset)) do
+      {:ok, %{executions: executions}} -> executions
+      {:error, _logged} -> []
+    end
+  end
+
+  defp recorded_outputs(%{data: %{id: id} = pipeline} = changeset, exchange_id)
+       when is_binary(id) do
+    ApiActions.recorded_outputs_of_stored(
+      pipeline,
+      exchange_id,
+      SystemActor.new(),
+      tenant_id(changeset)
+    )
+  end
+
+  defp recorded_outputs(_new_pipeline, _exchange_id), do: %{}
+
+  defp tenant_id(changeset),
+    do: Ash.Changeset.get_attribute(changeset, :tenant_id) || changeset.tenant
+
   defp exchange(changeset, exchange_id) do
     case changeset.context do
       %{linked_exchange: %{id: ^exchange_id} = exchange} -> {:ok, exchange}
@@ -60,10 +100,10 @@ defmodule AlterneraProxy.Pipelines.Changes.SnapshotLinkedExchange do
   end
 
   defp read(changeset, exchange_id) do
-    tenant_id = Ash.Changeset.get_attribute(changeset, :tenant_id) || changeset.tenant
+    tenant_id = tenant_id(changeset)
 
     case Ash.get(HttpExchange, exchange_id,
-           actor: AlterneraProxy.SystemActor.new(),
+           actor: SystemActor.new(),
            tenant: tenant_id,
            error?: false
          ) do

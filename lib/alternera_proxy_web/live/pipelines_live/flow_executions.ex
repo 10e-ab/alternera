@@ -1,0 +1,679 @@
+defmodule AlterneraProxyWeb.PipelinesLive.FlowExecutions do
+  @moduledoc """
+  The flow's **Executions** mode (`FlowState`'s `details_tab: :executions`,
+  its `executions`): the pipeline's newest recorded executions in a column
+  left of the diagram (`FlowExecutionsPanel`), and the diagram previewing
+  the exchange of the one picked, as Configuration previews an exchange.
+
+    * `enter/2` reads the list, every time the tab is shown; it picks
+      nothing: the row of the exchange the preview shows is marked.
+    * The time range and the page (`executions_window`) are the app's: the
+      `range_select` control and its `time_range`, `time_at`, `date_from`
+      and `date_to`, Today by default, and the pipelines Executions tab's
+      `pipelines_exec_page`, 20 rows a page. `change_range/3`, `step_range/3`,
+      `change_dates/3` and `change_page/3` read the list again and keep the
+      pick and the preview; a changed window goes back to page 1. The flow
+      page keeps them in its address (`url_params/1`, `put_params/3`); a
+      Workbench tab has no address of its own and keeps them in the state.
+    * `pick/3` makes a row's exchange the flow's opened exchange
+      (`FlowState.open_exchange/2`), so it stays the Preview exchange in
+      Configuration. It shows the Execution tab of the details column.
+    * With something selected on the diagram the details column holds two
+      tabs (`panel`), as History's does: the execution's panel and the
+      selection's details. A selection shows its tab (`show_selection/1`),
+      `show_panel/2` switches, and no selection means no tabs.
+    * `connect/3` saves the bond between the pipeline and the exchange:
+      `source_exchange_id`, with a copy of the exchange and its executions
+      that outlives the traffic rows (`Pipeline`'s `:connect_exchange`). No
+      revision and no save, unless a draft is open: its Save writes the
+      pipeline and would otherwise find it moved, so the link goes in the
+      draft.
+
+  An exchange the pipeline is connected to that the list does not hold
+  (older than the list, or gone) is pinned over it (`pinned/1`), and
+  previews from the pipeline's copy once it is gone.
+
+  ## The query
+
+  `pipeline_executions` is partitioned by tenant and by week on its UUIDv7
+  `id` (`LastMatch`'s "The query"), and the window becomes an id floor and
+  ceiling (`DatetimeHelpers.id_bounds/1`). `pipeline_id` has no index, so a
+  wide range walks the primary key: as the pipelines Executions tab does for
+  a filtered list, the walk is held to the tenant's newest
+  `monitor_max_scan_rows` rows (`ScanCap`, the sidebar says when) and the
+  read to #{5} seconds, offset paging over `summary`-free rows. Past the end
+  of the list only an empty page pays for a count, to show the last page.
+  """
+
+  require Ash.Query
+  require Logger
+
+  alias AlterneraProxy.Partition.UUIDv7
+  alias AlterneraProxy.Pipelines.Pipeline
+  alias AlterneraProxy.Pipelines.PipelineExecution
+  alias AlterneraProxy.Proxy.HttpExchange
+  alias AlterneraProxy.Proxy.TrafficQuery
+  alias AlterneraProxyWeb.Periods
+  alias AlterneraProxyWeb.PipelinesLive.FlowEditing
+  alias AlterneraProxyWeb.PipelinesLive.FlowParallel
+  alias AlterneraProxyWeb.PipelinesLive.FlowState
+  alias AlterneraProxyWeb.ProxyMonitor.FilterHelpers
+  alias AlterneraProxyWeb.ProxyMonitor.PaginationHelpers
+  alias AlterneraProxyWeb.ProxyMonitor.Shared.DatetimeHelpers
+  alias AlterneraProxyWeb.ProxyMonitor.Shared.ScanCap
+
+  @per_page 20
+  @default_range :today
+  # What `DatetimeHelpers.window/7` reads a custom range that does not parse
+  # as, in minutes: a day, never an unbounded scan.
+  @unread_custom_minutes 1_440
+  @read_ms 5_000
+  # The app's parameter (`ExecutionsTab`'s `@page_param`).
+  @page_param "pipelines_exec_page"
+  # A page from the URL past this is past any list: it reads as past the end
+  # rather than as an offset Postgres refuses.
+  @max_page 1_000_000
+
+  @type row :: %{
+          id: String.t() | nil,
+          exchange_id: String.t() | nil,
+          at: DateTime.t() | nil,
+          method: String.t() | nil,
+          path: String.t() | nil,
+          revision: pos_integer() | nil,
+          time_us: non_neg_integer() | nil,
+          success?: boolean() | nil,
+          error: String.t() | nil,
+          status: pos_integer() | :gone | nil
+        }
+
+  @type t :: %{
+          rows: [row()],
+          has_next?: boolean(),
+          scan_capped_from: DateTime.t() | nil,
+          scan_cap_limit: pos_integer() | nil,
+          picked: String.t() | nil,
+          panel: :selection | :execution
+        }
+
+  @typedoc "The list's time range and page, read from and kept in the address."
+  @type window :: %{
+          range: pos_integer() | :today | :week | :month | :custom,
+          anchor: Date.t() | DateTime.t() | nil,
+          date_from: String.t(),
+          date_to: String.t(),
+          errors: map(),
+          page: pos_integer()
+        }
+
+  @doc "Today, page 1."
+  @spec default_window() :: window()
+  def default_window do
+    %{range: @default_range, anchor: nil, date_from: "", date_to: "", errors: %{}, page: 1}
+  end
+
+  @doc "The range that does not count as changed, as the control's `default`."
+  @spec default_range() :: String.t()
+  def default_range, do: to_string(@default_range)
+
+  @doc "A page's rows."
+  @spec per_page() :: pos_integer()
+  def per_page, do: @per_page
+
+  @doc "The time zone windows are read in: the viewer's, as `LastMatch`'s."
+  @spec timezone(term()) :: String.t()
+  def timezone(user), do: (user && Map.get(user, :timezone)) || "UTC"
+
+  @doc """
+  The window URL params name, as `user` reads them. Anything that does not
+  read falls back to the default; a custom range with dates that do not
+  read keeps them, with their errors, and lists the last day.
+  """
+  @spec window_from_params(map(), term()) :: window()
+  def window_from_params(params, user) do
+    range = DatetimeHelpers.parse_time_range(text(params["time_range"]), @default_range)
+    custom? = range == :custom
+    date_from = if custom?, do: text(params["date_from"]) || "", else: ""
+    date_to = if custom?, do: text(params["date_to"]) || "", else: ""
+
+    %{
+      range: range,
+      anchor: Periods.parse_anchor(range, text(params["time_at"]), timezone(user)),
+      date_from: date_from,
+      date_to: date_to,
+      errors:
+        if(custom?,
+          do: FilterHelpers.validate_date_range_fields(%{}, date_from, date_to),
+          else: %{}
+        ),
+      page: parse_page(params[@page_param])
+    }
+  end
+
+  defp text(value) when is_binary(value), do: value
+  defp text(_list_or_map), do: nil
+
+  @doc "A page as an address or a pager names it: anything but a positive integer is 1."
+  @spec parse_page(term()) :: pos_integer()
+  def parse_page(value) when is_binary(value) do
+    case Integer.parse(value) do
+      {page, ""} when page > 0 -> min(page, @max_page)
+      _other -> 1
+    end
+  end
+
+  def parse_page(_none), do: 1
+
+  @doc """
+  The address's parameters for the state's window; `""` for one the
+  address should drop, as a default is.
+  """
+  @spec url_params(FlowState.t() | window()) :: %{String.t() => String.t()}
+  def url_params(%{executions_window: window}), do: url_params(window)
+
+  def url_params(%{range: range} = window) do
+    %{
+      "time_range" => if(range == @default_range, do: "", else: to_string(range)),
+      "time_at" => Periods.to_param(window.anchor) || "",
+      "date_from" => window.date_from,
+      "date_to" => window.date_to,
+      @page_param => if(window.page > 1, do: to_string(window.page), else: "")
+    }
+  end
+
+  @doc """
+  The window the address names, on the flow page: nothing happens while it
+  is the one the state holds (a patch of the flow's own); otherwise the list
+  is read again when it shows.
+  """
+  @spec put_params(FlowState.t(), map(), term()) :: FlowState.t()
+  def put_params(state, params, user) do
+    window = window_from_params(params, user)
+
+    if url_params(window) == url_params(state) do
+      state
+    else
+      reload(%{state | executions_window: window}, user)
+    end
+  end
+
+  @doc """
+  A range picked (the select's value). `""` is the option naming an earlier
+  window: the range and its anchor stay. `custom` shows the dates and reads
+  nothing until they are in.
+  """
+  @spec change_range(FlowState.t(), String.t(), term()) :: FlowState.t()
+  def change_range(state, "", _user), do: state
+
+  def change_range(state, "custom", _user) do
+    window = %{state.executions_window | range: :custom, anchor: nil}
+    %{state | executions_window: window}
+  end
+
+  def change_range(state, value, user) do
+    window = %{
+      default_window()
+      | range: DatetimeHelpers.parse_time_range(value, @default_range)
+    }
+
+    reload(%{state | executions_window: window}, user)
+  end
+
+  @doc "The range's ‹ ›: the window before or after (`Periods.step_target/6`)."
+  @spec step_range(FlowState.t(), String.t(), term()) :: FlowState.t()
+  def step_range(%{executions_window: window} = state, dir, user) do
+    zone = timezone(user)
+
+    case Periods.step_target(
+           window.range,
+           window.anchor,
+           window.date_from,
+           window.date_to,
+           zone,
+           dir
+         ) do
+      {:anchor, anchor} ->
+        reload(%{state | executions_window: %{window | anchor: anchor, page: 1}}, user)
+
+      {:dates, date_from, date_to} ->
+        change_dates(state, date_from, date_to, user)
+
+      nil ->
+        state
+    end
+  end
+
+  @doc "A custom range's dates: read when they are valid, their errors shown else."
+  @spec change_dates(FlowState.t(), String.t(), String.t(), term()) :: FlowState.t()
+  def change_dates(%{executions_window: window} = state, date_from, date_to, user) do
+    errors = FilterHelpers.validate_date_range_fields(window.errors, date_from, date_to)
+    window = %{window | date_from: date_from, date_to: date_to, errors: errors}
+
+    if errors == %{},
+      do: reload(%{state | executions_window: %{window | page: 1}}, user),
+      else: %{state | executions_window: window}
+  end
+
+  @doc "A page of the list; what does not read as one is ignored."
+  @spec change_page(FlowState.t(), String.t(), term()) :: FlowState.t()
+  def change_page(%{executions_window: window} = state, page, user) do
+    reload(%{state | executions_window: %{window | page: parse_page(page)}}, user)
+  end
+
+  # The list read again for the window: the pick and the preview stay.
+  defp reload(%{executions: %{} = executions} = state, user) do
+    {read, state} = read(state, user)
+    %{state | executions: Map.merge(executions, read)}
+  end
+
+  defp reload(state, _user), do: state
+
+  @doc """
+  Opens Executions: the list read again, a step's details closed. A pick
+  stays while the preview still shows it.
+  """
+  @spec enter(FlowState.t(), term()) :: FlowState.t()
+  def enter(state, user) do
+    {read, state} = read(state, user)
+    executions = Map.merge(read, %{picked: kept_pick(state), panel: :selection})
+
+    %{state | details_tab: :executions, selected: nil, executions: executions}
+  end
+
+  defp kept_pick(%{executions: %{picked: picked}} = state) when is_binary(picked) do
+    if picked == previewed(state), do: picked
+  end
+
+  defp kept_pick(_state), do: nil
+
+  @doc """
+  Previews the exchange `id`, a row of the list or the connected one; any
+  other id is ignored (it came from the browser). Previews from the
+  pipeline's copy (kind `:source`) when it is the connected exchange. The
+  Execution tab shows, so Connect is in view; a selection stays on its tab.
+  """
+  @spec pick(FlowState.t(), String.t(), term()) :: FlowState.t()
+  def pick(%{executions: %{}} = state, id, user) do
+    if offered?(state, id) do
+      source = if id == FlowState.linked_exchange_id(state), do: "source", else: "opened"
+
+      state
+      |> FlowState.open_exchange(id)
+      |> FlowState.set_preview_source(source, user)
+      |> then(&update_in(&1.executions, fn shown -> %{shown | picked: id, panel: :execution} end))
+    else
+      ignored("pick", id, state)
+    end
+  end
+
+  def pick(state, id, _user), do: ignored("pick", id, state)
+
+  @doc """
+  Which of the details column's two tabs shows while something is selected
+  in Executions: `:selection`, its details, or `:execution`, the
+  execution's panel.
+  """
+  @spec show_panel(FlowState.t(), String.t()) :: FlowState.t()
+  def show_panel(%{executions: %{} = executions} = state, panel)
+      when panel in ["selection", "execution"],
+      do: %{state | executions: %{executions | panel: String.to_existing_atom(panel)}}
+
+  def show_panel(state, _panel), do: state
+
+  @doc "A pick on the diagram in Executions shows its details' tab."
+  @spec show_selection(FlowState.t()) :: FlowState.t()
+  def show_selection(%{executions: %{} = executions, selected: %{}} = state),
+    do: %{state | executions: %{executions | panel: :selection}}
+
+  def show_selection(state), do: state
+
+  @doc """
+  Connects the pipeline to the exchange `id`, a row of the list. With a
+  draft open it goes in the draft, for its Save; otherwise it is written
+  now. The notice says which, or that it failed (logged).
+  """
+  @spec connect(FlowState.t(), String.t(), term()) :: FlowState.t()
+  def connect(%{executions: %{}, can_write?: true} = state, id, user) do
+    cond do
+      not offered?(state, id) -> ignored("connect", id, state)
+      draft?(state) -> connect_in_draft(state, id, user)
+      true -> connect_now(state, id, user)
+    end
+  end
+
+  def connect(state, id, _user), do: ignored("connect", id, state)
+
+  # A draft the flow draws, one it does not (left by Done, or Edit's before
+  # this tab stopped it), and the editor's in Parallel or Text, whose session
+  # the flow may not have read: a write past any of them would refuse its
+  # Save as moved.
+  defp draft?(state),
+    do: state.draft != nil or state.unseen_draft? or FlowParallel.parallel?(state)
+
+  defp connect_in_draft(state, id, user) do
+    state = FlowEditing.link_exchange_in_draft(state, id, user)
+
+    if FlowState.linked_exchange_id(state) == id do
+      state
+      |> preview_connected(id, user)
+      |> Map.put(:edit_notice, {:info, "Connected in your draft: Save keeps it."})
+    else
+      Logger.warning(
+        "Pipeline flow: exchange #{id} not connected in the draft of #{state.pipeline.id}: " <>
+          inspect(state.edit_notice)
+      )
+
+      state
+    end
+  end
+
+  defp connect_now(state, id, user) do
+    with {:ok, pipeline} <-
+           Ash.get(Pipeline, state.pipeline.id, actor: user, tenant: state.tenant_id),
+         {:ok, updated} <-
+           Ash.update(pipeline, %{source_exchange_id: id},
+             action: :connect_exchange,
+             actor: user,
+             tenant: state.tenant_id
+           ) do
+      %{state | pipeline: updated, drawn_from: updated}
+      |> preview_connected(id, user)
+      |> Map.put(:edit_notice, {:info, "Connected."})
+    else
+      {:error, error} ->
+        Logger.error(
+          "Pipeline flow: exchange #{id} not connected to pipeline #{state.pipeline.id}: " <>
+            inspect(error)
+        )
+
+        %{state | edit_notice: {:error, "The exchange could not be connected."}}
+    end
+  end
+
+  # The preview on the connected exchange, as `:source`: a link in a draft
+  # may already have read it again (`FlowState.relink_preview/2`).
+  defp preview_connected(
+         %{preview_choice: :source, preview: %{exchange_id: id}} = state,
+         id,
+         _user
+       ),
+       do: put_in(state.executions.picked, id)
+
+  defp preview_connected(state, id, user) do
+    state
+    |> FlowState.set_preview_source("source", user)
+    |> then(&put_in(&1.executions.picked, id))
+  end
+
+  @doc "The exchange the preview shows, if any: its row is the marked one."
+  @spec previewed(FlowState.t()) :: String.t() | nil
+  def previewed(%{preview: %{exchange_id: id}}), do: id
+  def previewed(_state), do: nil
+
+  @doc """
+  The connected exchange when the list does not hold it, for the row
+  pinned over the list: `%{exchange_id, at}`, `at` read off its id. Nil
+  otherwise.
+  """
+  @spec pinned(FlowState.t()) :: %{exchange_id: String.t(), at: DateTime.t() | nil} | nil
+  def pinned(%{executions: %{rows: rows}} = state) do
+    case FlowState.linked_exchange_id(state) do
+      id when is_binary(id) ->
+        if not Enum.any?(rows, &(&1.exchange_id == id)),
+          do: %{exchange_id: id, at: exchange_time(id)}
+
+      _none ->
+        nil
+    end
+  end
+
+  @doc """
+  The execution the panel describes: the picked row, or for the pinned
+  exchange what the preview read of it, from the copy once it is gone.
+  Nil with nothing picked, or a preview since moved to another exchange.
+  """
+  @spec shown(FlowState.t()) :: row() | nil
+  def shown(%{executions: %{picked: nil}}), do: nil
+
+  def shown(%{executions: %{picked: id, rows: rows}} = state) do
+    # "Preview against" may have moved the preview off the pick since.
+    if id == previewed(state),
+      do: Enum.find(rows, &(&1.exchange_id == id)) || from_preview(state, id)
+  end
+
+  defp from_preview(%{preview: %{exchange_id: id} = preview} = state, id) do
+    exchange = preview_exchange(preview)
+    pipeline_id = to_string(state.pipeline.id)
+
+    case Enum.find(preview.executions, &(to_string(&1.pipeline_id) == pipeline_id)) do
+      nil ->
+        %{blank(id) | status: preview_status(preview, exchange)}
+        |> Map.merge(exchange_fields(exchange))
+
+      execution ->
+        row(execution, preview_status(preview, exchange))
+    end
+  end
+
+  defp from_preview(_state, id), do: blank(id)
+
+  defp preview_status(%{exchange: :gone}, nil), do: :gone
+  defp preview_status(_preview, nil), do: nil
+  defp preview_status(_preview, exchange), do: Map.get(exchange, :status_code)
+
+  defp preview_exchange(%{exchange: %{} = exchange}), do: exchange
+  defp preview_exchange(%{setup: %{exchange: {:ok, %{} = exchange}}}), do: exchange
+  defp preview_exchange(_preview), do: nil
+
+  defp exchange_fields(nil), do: %{}
+
+  defp exchange_fields(exchange) do
+    %{method: Map.get(exchange, :method), path: path(Map.get(exchange, :url))}
+  end
+
+  defp blank(exchange_id) do
+    %{
+      id: nil,
+      exchange_id: exchange_id,
+      at: exchange_time(exchange_id),
+      method: nil,
+      path: nil,
+      revision: nil,
+      time_us: nil,
+      success?: nil,
+      error: nil,
+      status: nil
+    }
+  end
+
+  # A row of the list, the connected exchange, or what was picked before
+  # the range or the page moved it off the list.
+  defp offered?(state, id) do
+    id == FlowState.linked_exchange_id(state) or id == state.executions.picked or
+      Enum.any?(state.executions.rows, &(&1.exchange_id == id))
+  end
+
+  defp ignored(what, id, state) do
+    Logger.warning(
+      "Pipeline flow: ignored the #{what} of exchange #{inspect(id)} on #{state.pipeline.id}"
+    )
+
+    state
+  end
+
+  # The window's page, newest first, each row with the status of its
+  # exchange. A page past the end shows the last one, in the window it gives
+  # back. A failed read is logged, and an empty list says so in the notice.
+  defp read(state, user) do
+    window = state.executions_window
+
+    {from, to} =
+      DatetimeHelpers.window(
+        window.range,
+        window.date_from,
+        window.date_to,
+        timezone(user),
+        nil,
+        @unread_custom_minutes,
+        window.anchor
+      )
+
+    {capped_from, scan_capped_from, scan_cap_limit} =
+      ScanCap.maybe_tighten_date_range(
+        from,
+        to,
+        [table: "pipeline_executions", active_filter_count: 1],
+        state.tenant_id
+      )
+
+    query =
+      state
+      |> window_query(DatetimeHelpers.id_bounds({capped_from, to}))
+      |> Ash.Query.sort(id: :desc)
+      |> Ash.Query.select([
+        :id,
+        :exchange_id,
+        :inserted_at,
+        :method,
+        :original_url,
+        :pipeline_revision,
+        :execution_time_us,
+        :success,
+        :error_message
+      ])
+      |> Ash.Query.offset((window.page - 1) * @per_page)
+      |> Ash.Query.limit(@per_page + 1)
+
+    empty = %{
+      rows: [],
+      has_next?: false,
+      scan_capped_from: scan_capped_from,
+      scan_cap_limit: scan_cap_limit
+    }
+
+    case Ash.read(query, actor: user, tenant: state.tenant_id, timeout: @read_ms) do
+      {:ok, []} when window.page > 1 ->
+        last = last_page(state, {capped_from, to}, user)
+
+        if last < window.page,
+          do: read(%{state | executions_window: %{window | page: last}}, user),
+          else: {empty, state}
+
+      {:ok, executions} ->
+        {shown, has_next?} = PaginationHelpers.sentinel_pagination(executions, @per_page)
+        statuses = statuses(shown, state, user)
+        rows = Enum.map(shown, &row(&1, status(&1, statuses)))
+
+        {%{empty | rows: rows, has_next?: has_next?}, state}
+
+      {:error, error} ->
+        Logger.error(
+          "Pipeline flow: the executions of pipeline #{state.pipeline.id} not read: " <>
+            inspect(error)
+        )
+
+        {empty, %{state | edit_notice: {:error, read_failed(error)}}}
+    end
+  end
+
+  defp read_failed(%Ash.Error.Invalid{errors: errors}) do
+    if Enum.any?(errors, &match?(%Ash.Error.Invalid.Timeout{}, &1)),
+      do: "The executions took too long to read. Try a shorter time range.",
+      else: "The executions could not be read."
+  end
+
+  defp read_failed(_error), do: "The executions could not be read."
+
+  defp window_query(state, {from_id, to_id}) do
+    pipeline_id = to_string(state.pipeline.id)
+
+    PipelineExecution
+    |> Ash.Query.for_read(:executions_in_window, %{
+      tenant_id: state.tenant_id,
+      from_id: from_id,
+      to_id: to_id
+    })
+    |> Ash.Query.filter(pipeline_id == ^pipeline_id)
+  end
+
+  # The last page holding a row, or 1: no total is kept, so only a page past
+  # the end pays for this.
+  defp last_page(state, bounds, user) do
+    query = window_query(state, DatetimeHelpers.id_bounds(bounds))
+
+    case Ash.count(query, actor: user, tenant: state.tenant_id, timeout: @read_ms) do
+      {:ok, count} ->
+        max(ceil(count / @per_page), 1)
+
+      {:error, error} ->
+        Logger.error(
+          "Pipeline flow: the executions of pipeline #{state.pipeline.id} not counted: " <>
+            inspect(error)
+        )
+
+        1
+    end
+  end
+
+  defp row(execution, status) do
+    %{
+      id: to_string(execution.id),
+      exchange_id: execution.exchange_id,
+      at: execution.inserted_at,
+      method: execution.method,
+      path: path(execution.original_url),
+      revision: execution.pipeline_revision,
+      time_us: execution.execution_time_us,
+      success?: execution.success,
+      error: execution.error_message,
+      status: status
+    }
+  end
+
+  defp status(%{exchange_id: nil}, _statuses), do: nil
+  defp status(_execution, nil), do: nil
+  defp status(%{exchange_id: id}, statuses), do: Map.get(statuses, id, :gone)
+
+  # The status codes of the shown exchanges, by exchange id, in one query
+  # from the oldest; nil when they could not be read, so that no row claims
+  # its exchange is gone.
+  defp statuses(executions, state, user) do
+    case executions |> Enum.map(& &1.exchange_id) |> Enum.reject(&is_nil/1) |> Enum.uniq() do
+      [] ->
+        %{}
+
+      ids ->
+        HttpExchange
+        |> Ash.Query.filter(id in ^ids and id >= ^TrafficQuery.id_floor_for(Enum.min(ids)))
+        |> Ash.Query.select([:id, :status_code])
+        |> Ash.read(actor: user, tenant: state.tenant_id)
+        |> case do
+          {:ok, exchanges} ->
+            Map.new(exchanges, &{&1.id, &1.status_code})
+
+          {:error, error} ->
+            Logger.error(
+              "Pipeline flow: the status codes of #{length(ids)} exchanges of pipeline " <>
+                "#{state.pipeline.id} not read: #{inspect(error)}"
+            )
+
+            nil
+        end
+    end
+  end
+
+  # The path alone: the query can hold what the viewer's masking hides.
+  defp path(url) when is_binary(url), do: URI.parse(url).path || "/"
+  defp path(_none), do: nil
+
+  # An id from the pipeline need not be a UUIDv7 (`TrafficQuery.id_floor_for/2`
+  # says why this can raise).
+  defp exchange_time(id) do
+    case UUIDv7.to_datetime(id) do
+      {:ok, at} -> at
+      {:error, _not_v7} -> nil
+    end
+  rescue
+    ArgumentError -> nil
+  end
+end

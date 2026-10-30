@@ -3893,8 +3893,8 @@ with head steps only has none.
 
 Expanding a row shows the pipeline's **ID** with a copy button, its
 description, a **Settings:** line with priority, its pivot (Continue,
-Upstream or Own steps) and Enabled or Disabled, its [linked exchange and last
-match](#linked-exchange-and-last-match), its labels, **Match Conditions** (the host pattern
+Upstream or Own steps) and Enabled or Disabled, its [connected exchange and last
+match](#connected-exchange-and-last-match), its labels, **Match Conditions** (the host pattern
 first, then one line per condition, `NOT` in front of a negated one), one
 box per node, in walk order, headed with its section (Before,
 Implementation, After, On error), its step id and its
@@ -3974,7 +3974,7 @@ tool `match_test_pipelines` and the API route `POST
 `/pipelines/new`, and `/pipelines/<id>/edit` a pipeline's; the editor is
 also the flow's **Parallel** layout (see [the flow
 view](#the-flow-view)), where a pipeline's **Pipeline** links lead. On the left: **Linked
-Exchange** (see [below](#linking-an-exchange)), **Name**
+Exchange** (see [below](#connecting-an-exchange)), **Name**
 (unique within the tenant, up to 255 characters), **Description
 (Optional)** (up to 1000), then one row of three numbers, each with
 its help text behind the ⓘ beside its label: **Priority** from 1 to
@@ -4041,73 +4041,77 @@ the MCP tool `create_pipeline_from_exchange` build the same pipeline from
 an exchange id and create it at once; `name`, `enabled` and `priority`
 replace the suggested ones when given.
 
-A pipeline made this way is linked to its exchange (`source_exchange_id`).
-The link is not exported, and retention may delete the exchange while
+A pipeline made this way is connected to its exchange (`source_exchange_id`).
+The connection is not exported, and retention may delete the exchange while
 the pipeline stays; the pipeline keeps a [copy of
-it](#the-copy-of-the-linked-exchange) for that case.
+it](#the-copy-of-the-connected-exchange) for that case.
 
-### Linking an exchange
+### Connecting an exchange
 
-The **Linked Exchange** box at the top of the editor's left column shows
-the exchange the pipeline is linked to, with a button that copies its id
+The **Connected Exchange** box at the top of the editor's left column shows
+the exchange the pipeline is connected to, with a button that copies its id
 and **Show**, which opens the exchange as a
 [Workbench](getting-started.md#the-workbench) tab, or **No exchange
-linked**. It works as the box in the
+connected**. It works as the box in the
 [test editor](tests.md#the-test-editor) does:
 
 - Paste an exchange id into **Paste Exchange ID** and press **Update**, or
-  Enter, to link it (Enter in that box does not save the pipeline). The id
+  Enter, to connect it (Enter in that box does not save the pipeline). The id
   must name an exchange recorded in this tenant that you can read;
-  otherwise a notification says so and the link stays as it was.
-- **Link to last match** links the exchange the pipeline [last
-  matched](#linked-exchange-and-last-match) in the last day, the same
+  otherwise a notification says so and the connection stays as it was.
+- **Connect last match** connects the exchange the pipeline [last
+  matched](#connected-exchange-and-last-match) in the last day, the same
   one the preview offers. It is greyed out, with **No match in the last
   hour** as its tooltip, when there is none, and a new pipeline does not
   have it.
-- **Clear** removes the link, after a confirmation.
+- **Clear** removes the connection, after a confirmation.
 - **Opened from exchange `<id>` · Link it**, under the box, when you
   opened the pipeline through **Pipeline** or **View pipeline** on an
   execution or an exchange, or through a Call step or the nesting panel of
   another pipeline's editor (which pass on the exchange that editor
   previews, so the called pipeline previews the same request), and that
-  exchange is not the linked one: **Link it** links it,
+  exchange is not the connected one: **Connect it** connects it,
   as **Update** does with its id. The line goes once it is the linked
   exchange.
 
 Each takes effect in the editor at once (the
 [preview](#previewing-against-the-recorded-exchange) and the step
 editors' suggestions follow) and is written when you save; **Close**
-leaves the stored link as it was.
+leaves the stored connection as it was.
 
-#### The copy of the linked exchange
+#### The copy of the connected exchange
 
-Whenever a pipeline is saved with a new linked exchange, from the editor,
+Whenever a pipeline is saved with a new connected exchange, from the editor,
 the JSON:API or the MCP tools, it keeps a copy of that exchange: its
 request and response heads, the request as the client sent it when a
-pipeline changed it, and the bodies stored as text, each up to 64 KB.
-Clearing the link removes the copy. Once retention has removed the
-exchange itself, the preview, the step editors' suggestions and a new
-Transform step's starting side use the copy. A body over 64 KB, or one
+pipeline changed it, the bodies stored as text, each up to 64 KB, every
+execution recorded on it (each pipeline's, with its steps' variables) and
+the outputs of the calls its steps made.
+Clearing the connection removes the copy. Once retention has removed the
+exchange, or its executions, the preview, the step editors' suggestions
+and a new Transform step's starting side use the copy, so the diagram still
+shows what each step did and a preview still starts from the recorded
+variables and calls. A body over 64 KB, or one
 stored as binary or in a file, is not in the copy in full, so the
 preview reports it as skipped rather than run on part of it. The copy
 holds values as they were recorded and is masked for you as the exchange
-is. Pipelines linked before copies existed got one when the update was
+is. Pipelines connected before copies existed got one when the update was
 installed if their exchange was still stored.
 
-### Linked exchange and last match
+### Connected exchange and last match
 
 A saved pipeline's expanded row in the
 [list](app:/pipelines?pipelines_tab=pipelines) and the editor, under its
 heading, show two lines linking it to recorded traffic:
 
-- **Linked exchange · View exchange** for a pipeline linked to an
+- **Connected exchange · View exchange** for a pipeline connected to an
   exchange; **View exchange** opens it on the
   [Search](app:/search) page. Once retention has removed it, the line
-  reads **Linked exchange no longer stored · preview uses the copy from
+  reads **Connected exchange no longer stored · preview uses the copy from
   <time>**, the time the pipeline [copied
-  it](#the-copy-of-the-linked-exchange), in your timezone (only **Linked
+  it](#the-copy-of-the-connected-exchange), in your timezone (only **Connected
   exchange no longer stored** for a pipeline that has no copy). A pipeline
-  without a linked exchange has no such line.
+  without a connected exchange has no such line.
 - **Last matched 12 min ago · View exchange**: the newest recorded
   execution of this pipeline in the last day, with the exchange it ran
   on. Hovering the time shows it in full in your timezone. When that
@@ -4119,23 +4123,23 @@ heading, show two lines linking it to recorded traffic:
 
 Both are read when the row is expanded or the editor opens, not for
 every row of the list. In the editor, **Last matched** is the same match
-the preview's **Last match** and **Link to last match** use, kept while
+the preview's **Last match** and **Connect last match** use, kept while
 you edit. The refresh button after the line (also there when it reads
 **No match in the last day**) looks it up again: the line, **Last
-match** in **Preview against:** and **Link to last match** move to the
+match** in **Preview against:** and **Connect last match** move to the
 newer match, and a preview on **Last match** runs again against it; a
 preview on another exchange stays where it is. A new pipeline has no
 such button.
 
 ### Previewing against the recorded exchange
 
-A pipeline with a linked exchange or a match in the last day shows
+A pipeline with a connected exchange or a match in the last day shows
 **Preview against the recorded exchange** in the editor's **Preview**
 column, beside the form (below it on a narrow screen), with **View Exchange** (the exchange as a
 [Workbench](getting-started.md#the-workbench) tab) and **Refresh**.
 The MCP tool `preview_pipeline` and the API route `POST
 /tenants/:tenant_id/pipelines/preview` run the same preview against any
-exchange you name, or the linked one (its copy once it is gone); they
+exchange you name, or the connected one (its copy once it is gone); they
 take `inputs`, the [parameters](#declared-parameters) a caller passes a
 pipeline another calls, and `outer_values`, what the pipelines inside
 a wrapper write to its [inner parameters](#inner-parameters). For a
@@ -4151,32 +4155,32 @@ replaces the recorded one of the same name.
 Above it, **Preview against:** names the exchange it runs on and offers
 the ones there are:
 
-- **This exchange · <time>**: the exchange you opened the pipeline from
+- **Linked exchange · <time>**: the exchange you opened the pipeline from
   through **Pipeline** or **View pipeline** on an execution or an exchange, with the time
   it was recorded in your timezone. It is for the preview only: choosing
-  it never changes the link (**Link it** in the
-  [Linked Exchange box](#linking-an-exchange) does). It is not offered
-  when it is the linked exchange, which is then already there. When it is
+  it never changes the link (**Connect it** in the
+  [Connected Exchange box](#connecting-an-exchange) does). It is not offered
+  when it is the connected exchange, which is then already there. When it is
   not recorded in this tenant or you cannot read it, it is not offered
   and the **Preview** column says, in a line, that the exchange you
   opened the editor from is not available.
-- **Linked exchange · <time>**: the [linked
-  exchange](#linking-an-exchange), with the time it was recorded in your
+- **Connected exchange · <time>**: the [connected
+  exchange](#connecting-an-exchange), with the time it was recorded in your
   timezone. Once the exchange is no longer stored the preview runs
-  against the pipeline's [copy of it](#the-copy-of-the-linked-exchange)
-  and this reads **Linked exchange · copy from <time>**, the time the copy
+  against the pipeline's [copy of it](#the-copy-of-the-connected-exchange)
+  and this reads **Connected exchange · copy from <time>**, the time the copy
   was taken; the panel says so in place of **View Exchange**. It is
-  listed for a saved pipeline with no linked exchange too, greyed out and
-  not clickable, as **Linked exchange · none**; its tooltip says to link
-  one in the [Linked Exchange box](#linking-an-exchange). A
+  listed for a saved pipeline with no connected exchange too, greyed out and
+  not clickable, as **Connected exchange · none**; its tooltip says to link
+  one in the [Connected Exchange box](#connecting-an-exchange). A
   `preview=source` in the address then starts where it would without a
   choice.
 - **Last match · 12 min ago**: the exchange of the pipeline's newest
   recorded execution in the last day; hovering shows the time in full.
 
 It starts on the exchange you opened the editor from when there is
-one, else on the linked exchange, else on the last match. With none of
-them, the **Preview** column says so: link an exchange in
+one, else on the connected exchange, else on the last match. With none of
+them, the **Preview** column says so: connect an exchange in
 **Details**, or send a request the pipeline matches, and a match from
 the last day is used automatically (a new pipeline asks you to link an
 exchange). Your choice is kept in
@@ -4186,8 +4190,8 @@ reload keeps both; closing the editor drops them. The last match is
 looked up once, when the editor opens, and kept while you edit, so the
 preview does not move to a newer match under you; **Refresh** with
 **Last match** selected looks it up again, and so does the refresh button
-in the editor's header ([Linked exchange and last
-match](#linked-exchange-and-last-match)). A new pipeline
+in the editor's header ([Connected exchange and last
+match](#connected-exchange-and-last-match)). A new pipeline
 previews against the exchange it was made from, if any.
 
 The preview runs when the editor opens and again after every change to
@@ -4483,7 +4487,7 @@ try's catches take steps as any catch does.
 
 A **Continue** card holds **Inner pipelines, then the upstream**, with
 "After runs on what comes back". The editor cannot run that chain on its
-own: the card shows the response the linked exchange came back with,
+own: the card shows the response the connected exchange came back with,
 which After runs on in the preview, and nothing to call. The request as Before leaves it
 always differs from the one the chain finally sent, so this response is
 never marked stale.
@@ -4958,11 +4962,11 @@ it; **Done** stops editing in the flow and keeps the draft.
 
 The pipeline's settings start with what the editor's Details column
 starts with: the pipeline's source exchange and last match, and its
-**Linked exchange**, with **Show** to open it. In edit mode paste an
-exchange id and **Update** to link it, **Link to last match**, **Clear**
-the link, or **Link it** to link the exchange the flow was opened with.
-The link goes into the draft, and **Preview against**'s **Linked
-exchange** follows it.
+**Connected exchange**, with **Show** to open it. In edit mode paste an
+exchange id and **Update** to connect it, **Connect last match**,
+**Clear** the connection, or **Connect it** to connect the exchange the
+flow was opened with. The connection goes into the draft, and **Preview
+against**'s **Connected exchange** follows it.
 
 In edit mode the details are open for changes. The pipeline's settings
 are fields, and labels can be added, changed and removed; a new
@@ -5033,7 +5037,7 @@ version holds draws the pipeline as it is now, with a note saying so.
 
 ### Configuration
 
-**Configuration**, **Tests** and **History** are the flow's tabs.
+**Configuration**, **Tests**, **Executions** and **History** are the flow's tabs.
 Configuration shows the steps as they are set and, at the same time,
 what they did on an exchange: it previews the pipeline live.
 
@@ -5045,11 +5049,11 @@ that reach outside (a Request, a called pipeline's) use what they
 recorded on the exchange, and the upstream's response is the one
 recorded; the pipelines wrapped around it show what they recorded. A row
 under the toolbar says which exchange, as the editor's **Preview
-against** does: **This exchange** (the one the editor was previewing
+against** does: **Linked exchange** (the one the editor was previewing
 when you pressed **Flow**, or the exchange whose executions you came
-from), **Linked exchange** (or *none*) and **Last match** in the day;
+from), **Connected exchange** (or *none*) and **Last match** in the day;
 the first offered is chosen, and a click picks another. The Pipeline
-card above the flow says which exchange the pipeline links; its
+card above the flow says which exchange the pipeline is connected to; its
 settings show the last match, or **No match in the last day**, with a
 button that looks again. A step's details show its outcome in each phase, its
 time, the calls it used and its outputs, masked values masked; **Open
@@ -5142,7 +5146,7 @@ call for real and keep its output on the pipeline for later previews,
 upstream now** (**Call again**), sending the request as the steps before
 it leave it and running the steps after on its response, and **Use the
 recording again**. They need a saved pipeline you may change and an
-exchange that is still stored (not a linked exchange's copy); you need
+exchange that is still stored (not a connected exchange's copy); you need
 not be in edit mode, as they change no setting.
 
 **Configuration** previews too, whenever there is an exchange to preview
@@ -5196,13 +5200,39 @@ has the editor's sampling of a large response body, and **Run on the
 full body** for one run on all of it; the sampling settings stay while
 the flow is open.
 
+### Executions in the flow
+
+**Executions**, between **Tests** and **History** in the flow's toolbar,
+lists the pipeline's executions in a time range, newest first and 20 to a
+page, each with its time, method and path, status, duration and the
+revision it ran at. The time range is the same control as the monitor's,
+**Today** by default, with **‹ ›** and **Custom**; the range and the page
+stay in the page's address, so a reload or a shared link shows the same
+window, though it opens on **Configuration**. A
+connected exchange that is older, or no longer stored, is pinned on top. A
+click previews that exchange in the diagram, as **Configuration** does, and
+the preview stays on it when you go back to **Configuration**. This is
+*linking*: the pipeline is opened on an exchange for as long as you look at
+it, and nothing is stored.
+
+With a step selected on the diagram, the panel on the right has two tabs,
+**Execution** and the step's details; picking a row shows **Execution**.
+
+**Connect pipeline to this exchange**, in the panel on the right, stores
+the bond at once, with no save and no new revision, and keeps a [copy of
+the exchange](#the-copy-of-the-connected-exchange), so the preview outlives
+the traffic. With a draft open it goes into the draft instead, and
+**Save** writes it. Only a member who may write has the button. A new
+pipeline, or one opened at an earlier revision, has no Executions.
+
 ### History in the flow
 
 **History**, beside **Tests** in the flow's toolbar, lists the
 pipeline's versions in a column left of the diagram, newest first: each
 save's revision, whether it created or updated the pipeline, when, and
-how many fields it changed. The current revision is marked **current**,
-and the one drawn is highlighted.
+how many fields it changed, 20 to a page. The current revision is marked
+**current**, and the one drawn is highlighted. What you ticked stays
+ticked when you change page, so two versions on different pages compare.
 
 - **Click a version** to draw the pipeline as it was at that revision,
   read only. Its details list the fields that save changed, and
@@ -5244,7 +5274,9 @@ pipeline's tests left of the diagram and runs them as the editor's
 against the saved pipeline, sending nothing and storing nothing. Each
 test shows the result of that run, in words (**Passed**, **Failed**,
 **Error**, …) and colour, and the result of its latest stored run
-(**Saved:**). A failure count shows on **Tests** itself. The tests run
+(**Saved:**), 20 tests to a page, oldest first; a test you picked stays
+shown above another page, and the counts cover every test. A failure
+count shows on **Tests** itself. The tests run
 when you open **Tests**, and again whenever the draft changes while it
 is open, here or in the editor; **Run again** runs them anyway.
 
@@ -5259,7 +5291,7 @@ The panel does what the editor's **Tests** panel does:
 - **Run and save** runs the tests on the pipeline as saved and stores
   the results; a test's **History** lists its stored runs.
 - **Save as test** makes a test from the exchange the preview runs on
-  (not a linked exchange's copy), and **New test** writes one by hand in
+  (not a connected exchange's copy), and **New test** writes one by hand in
   the pipeline test editor (in the Workbench), where a test's **Edit**
   opens it too.
 - **Accept new result**, on a test whose run here failed, makes that
@@ -5377,6 +5409,11 @@ executions show them on the Call step the same way.
   Workbench tab, and goes along as you move around the app: a reload, a
   link you share, the next pipeline you open and the way back all open
   the same one.
+- The tab you open is part of the address too (`?pipeline_tab=tests`,
+  `executions` or `history`), on the flow page and under a Workbench tab,
+  and goes along like the layout: a reload, a shared link and the next
+  pipeline open it. A tab that pipeline does not offer opens Configuration,
+  and so does a flow opened on an exchange or an earlier revision.
 - Drag the canvas to move it. Hold **Ctrl** (**Cmd** on a Mac) and use
   the wheel, or pinch on a trackpad, to zoom where the pointer is.
 - **+** and **−** zoom, the percentage between them goes back to 100%,
@@ -5784,7 +5821,7 @@ on narrower screens it sits below. It is read when the row opens; an
 exchange that retention has removed says so, and an execution recorded
 without an exchange shows no changes. **View Exchange** opens the
 exchange in [search](search.md#simple-search) and **View pipeline** opens
-the pipeline's flow on that exchange ([**This exchange**](#previewing-against-the-recorded-exchange)
+the pipeline's flow on that exchange ([**Linked exchange**](#previewing-against-the-recorded-exchange)
 in the preview).
 A pipeline that has since been deleted shows as `Pipeline 1234abcd...`.
 The same details open from the monitor's

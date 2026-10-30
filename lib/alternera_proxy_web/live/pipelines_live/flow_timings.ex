@@ -1,7 +1,7 @@
 defmodule AlterneraProxyWeb.PipelinesLive.FlowTimings do
   @moduledoc """
   The times the flow shows beside the steps' own in Configuration and
-  Preview (`FlowComponents`): how long the exchange took to answer, on the
+  Executions (`FlowComponents`): how long the exchange took to answer, on the
   Upstream step and the Response end; how long a Request step's calls took,
   as recorded on the exchange (its `summary.outbound_us`, every attempt and
   redirect); the dry run's pipeline time, matching and every step summed,
@@ -30,10 +30,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTimings do
           client_ip: String.t() | nil
         }
 
-  @doc "The times to show, or nil outside Configuration."
+  @doc "The times to show, or nil outside Configuration and Executions."
   @spec build(FlowState.t()) :: t() | nil
   def build(%{details_tab: tab, preview: %{} = preview} = state)
-      when tab == :configuration do
+      when tab in [:configuration, :executions] do
     exchange = exchange(preview)
 
     %{

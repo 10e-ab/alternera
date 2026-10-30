@@ -4,8 +4,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowParallel do
   (`PipelinesLive.Editor`, its sections side by side) in the flow's frame,
   in place of the canvas. Horizontal and Vertical draw the canvas; the
   toolbar's layout switch picks among the three, and its tabs
-  (Configuration, Tests, History) stay: in Parallel, Tests and History
-  list above the editor, full width.
+  (Configuration, Tests, Executions, History) stay: in Parallel, Tests,
+  Executions and History list above the editor, full width.
 
   Both hosts of the flow (the page, `PipelinesLive.Flow`, and the
   Workbench tab, `Workbench.PipelineFlowItem`) draw the editor as the
@@ -214,7 +214,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowParallel do
   defp diff_marks(_state), do: %{steps: %{}, sections: []}
 
   # The editor's column a tab folds: History lists versions, not a run, so
-  # no Preview; Tests sit where the Details were.
+  # no Preview; Tests sit where the Details were. Executions is a preview:
+  # both stay open.
   defp force_collapsed(:history), do: "preview"
   defp force_collapsed(:tests), do: "details"
   defp force_collapsed(_configuration), do: ""

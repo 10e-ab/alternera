@@ -3,9 +3,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.ActivityLinks do
   Two links from a pipeline to recorded traffic, shown in the pipeline's
   expanded details panel on /pipelines and in the editor header:
 
-    * **Linked exchange** — for a pipeline linked to an exchange
-      (`source_exchange_id`: the one it was made from, or one linked in the
-      editor), a View exchange link, or "Linked exchange no longer stored"
+    * **Connected exchange** — for a pipeline connected to an exchange
+      (`source_exchange_id`: the one it was made from, or one connected in the
+      editor), a View exchange link, or "Connected exchange no longer stored"
       once retention has removed it, followed by "preview uses the copy
       from <time>" when the pipeline kept a copy of it (`copy_at`, the
       pipeline's `linked_exchange_snapshot_at`). Nothing without one.
@@ -97,7 +97,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.ActivityLinks do
   defp load_source(%{source_exchange_id: nil}), do: nil
 
   defp load_source(%{source_exchange_id: exchange_id} = assigns) do
-    case exchange_state(assigns, exchange_id, "linked exchange") do
+    case exchange_state(assigns, exchange_id, "connected exchange") do
       :stored -> {:stored, exchange_id}
       :gone -> {:gone, exchange_id}
       :error -> :error
@@ -156,7 +156,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.ActivityLinks do
       <div :if={@source} id={"#{@dom_id}-source"}>
         <%= case @source do %>
           <% {:stored, exchange_id} -> %>
-            <span class="font-medium text-gray-700 dark:text-gray-300">Linked exchange</span>
+            <span class="font-medium text-gray-700 dark:text-gray-300">Connected exchange</span>
             ·
             <.link
               id={"#{@dom_id}-source-link"}
@@ -167,12 +167,12 @@ defmodule AlterneraProxyWeb.PipelinesLive.ActivityLinks do
               View exchange <.icon name="hero-arrow-top-right-on-square" class="w-3.5 h-3.5 ml-1" />
             </.link>
           <% {:gone, _exchange_id} -> %>
-            <span id={"#{@dom_id}-source-gone"}>Linked exchange no longer stored</span>
+            <span id={"#{@dom_id}-source-gone"}>Connected exchange no longer stored</span>
             <span :if={@copy_at} id={"#{@dom_id}-source-copy"}>
               · preview uses the copy from {LastMatch.absolute_time(@copy_at, @current_user)}
             </span>
           <% :error -> %>
-            <span id={"#{@dom_id}-source-error"}>Linked exchange could not be read</span>
+            <span id={"#{@dom_id}-source-error"}>Connected exchange could not be read</span>
         <% end %>
       </div>
 

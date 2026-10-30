@@ -58,7 +58,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditingPanels do
     "body_max_bytes" => "Body limit (bytes)",
     "over_limit" => "Over the limit",
     "failure_log_level" => "Log failures",
-    "source_exchange_id" => "Linked exchange",
+    "source_exchange_id" => "Connected exchange",
     # A test's (`Editing.TestDocument`).
     "type" => "Type",
     "use_host_auth" => "Use host auth",
@@ -79,7 +79,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditingPanels do
     "request_binary_body" => "Request body (binary)",
     "response_body_file_path" => "Response body file",
     "request_body_file_path" => "Request body file",
-    "created_from_request_id" => "Linked exchange",
+    "created_from_request_id" => "Connected exchange",
     "ignored_diff_patterns" => "Diff ignore rules",
     "assertions" => "Assertions"
   }

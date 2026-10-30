@@ -317,7 +317,7 @@ defmodule AlterneraProxyWeb.WorkbenchExchangeItemTest do
                key(ctx.exchange)
     end
 
-    test "the pipeline editor's Linked Exchange and preview open it", %{conn: conn} = ctx do
+    test "the pipeline editor's Connected Exchange and preview open it", %{conn: conn} = ctx do
       pipeline = create_pipeline(ctx.tenant, %{source_exchange_id: ctx.exchange.id})
 
       view = mount_workbench(conn)

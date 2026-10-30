@@ -22,9 +22,11 @@ defmodule AlterneraProxy.Pipelines.ExchangeExecutions do
   require Logger
 
   alias AlterneraProxy.Pipelines.DeletedNames
+  alias AlterneraProxy.Pipelines.Pipeline
   alias AlterneraProxy.Pipelines.PipelineExecution
   alias AlterneraProxy.Proxy.HttpExchange
   alias AlterneraProxy.Proxy.TrafficQuery
+  alias AlterneraProxy.Testing.ExchangeSnapshot
 
   @typedoc """
   The exchange as read: the record, `:gone` when it is not stored (or not
@@ -83,6 +85,38 @@ defmodule AlterneraProxy.Pipelines.ExchangeExecutions do
   """
   @spec in_chain_order([map()]) :: [map()]
   def in_chain_order(executions), do: Enum.sort_by(executions, &pipeline_order/1)
+
+  @doc """
+  The executions of a pipeline's copy of its exchange
+  (`ExchangeSnapshot.as_executions/1`) as `load/3` gives them, each with its
+  pipeline as stored now: a pipeline is no traffic, and a preview runs the
+  outer ones' steps. A pipeline deleted since keeps the name recorded.
+  """
+  @spec from_copy(map() | nil, term(), String.t()) :: [struct()]
+  def from_copy(copy, actor, tenant_id) do
+    executions = ExchangeSnapshot.as_executions(copy)
+    ids = executions |> Enum.map(& &1.pipeline_id) |> Enum.uniq()
+
+    stored =
+      Pipeline
+      |> Ash.Query.filter(id in ^ids)
+      |> Ash.read(actor: actor, tenant: tenant_id)
+      |> case do
+        {:ok, pipelines} ->
+          Map.new(pipelines, &{to_string(&1.id), &1})
+
+        {:error, error} ->
+          Logger.error(
+            "Pipeline executions: failed to read the pipelines of a copy: #{inspect(error)}"
+          )
+
+          %{}
+      end
+
+    Enum.map(executions, fn execution ->
+      %{execution | pipeline: Map.get(stored, execution.pipeline_id, execution.pipeline)}
+    end)
+  end
 
   defp list(exchange_id, actor, tenant_id) do
     # `pipeline_executions` is partitioned: `exchange_id` alone cannot prune and is

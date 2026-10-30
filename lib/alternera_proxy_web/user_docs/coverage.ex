@@ -630,6 +630,23 @@ defmodule AlterneraProxyWeb.UserDocs.Coverage do
       "pipelines_live/flow_components.ex"
     ),
 
+    # ── the flow's Executions mode (a toolbar mode, no `<:tab>`) ────────
+    section.(
+      :section_pipeline_flow_executions,
+      "/pipelines/:id/flow (Executions)",
+      :pipeline_flow,
+      "pipelines_live/flow_executions_panel.ex"
+    ),
+    # Its `selection` tab is the same bar and id as History's, listed above.
+    tab.(
+      :tab_pipeline_flow_execution,
+      "pipelines_live/flow_components.ex",
+      "execution",
+      "/pipelines/:id/flow (Executions, a step picked: the execution)",
+      :pipeline_flow,
+      "pipelines_live/flow_executions_panel.ex"
+    ),
+
     # ── editor panels ───────────────────────────────────────────────────
     section.(
       :section_pipeline_tests,

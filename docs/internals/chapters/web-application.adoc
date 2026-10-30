@@ -622,7 +622,12 @@ the proxy evaluates it (host, then all conditions in one
 per-condition results are evaluated one by one and are not timed.
 A draft with unsaved changes that has no editing client of the user's
 is not drawn; `FlowState`'s `unseen_draft?` says it exists, and Edit
-joins it. The flow's Tests mode (`PipelinesLive.FlowTests`) runs the
+joins it. The flow's Tests mode (`PipelinesLive.FlowTests`) keeps the
+whole list in memory and pages only the rows drawn (`tests_page`,
+`pipelines_tests_page`, 20 a page, oldest first by `inserted_at` then id),
+so the run, `failing/1` and the summary count every test; a test picked on
+another page is drawn above the page's rows, and one saved from the
+preview shows its page. It runs the
 pipeline's enabled tests off the host's process (`start_async(:flow_tests,
 …)` on the page or the Workbench tab's component, `FlowTests.take_run/1`
 and `ran/2`), against the drawn draft merged into the tenant's pipelines
@@ -709,8 +714,13 @@ Workbench flow tab opens with the page's address's
 (`Workbench.Item`'s `ctx.page_url`) and the hook writes a pick into the
 browser's address itself (`data-sync-url="browser"`, then
 `workbench:address` so the Workbench reads it again). `LiveLinkUrls`
-copies the address's `pipeline_layout` into a navbar link and a link to a
-flow at the click. A flow without Parallel or Text (a new pipeline, an
+copies the address's `pipeline_layout` and `pipeline_tab` into a navbar
+link and a link to a flow at the click, the tab not onto a link naming an
+`exchange` or a `revision`.  `pipeline_tab` is kept the same way: in the
+Workbench `FlowCanvas.syncTab` writes the flow root's `data-pipeline-tab`
+to the browser's address in every layout (Configuration deletes it, and
+then `workbench:address`), and `PipelineFlowItem.load/2` opens the tab
+from `ctx.page_url`, unless its key names an exchange or a revision. A flow without Parallel or Text (a new pipeline, an
 earlier revision) leaves the address alone. The session's echo of this
 client's own change does not rewrite the text
 (`TextMode.after_session_message/3` compares the document before and
@@ -724,8 +734,14 @@ where both switches are on, the tenant's (`Assistant.TenantSettings`'s
 `pipeline_suggestions`, on its Assistant card) and the user's own
 (`User`'s `pipeline_suggestions`, on their Settings' Assistant card). In History a comparison is always text there
 (`FlowHistory.as_text/1`, `toggle_text/1` a no-op). Its History mode
-(`PipelinesLive.FlowHistory`, the state's `history`) reads the newest 50
-`Pipeline.Version` rows and draws a picked revision by replacing the
+(`PipelinesLive.FlowHistory`, the state's `history`) reads
+`Pipeline.Version` rows 20 a page (`history_page`,
+`pipelines_history_page`, offset paging; the row past the page is both
+what its last row compares with and the sign of a next page, and a page
+past the end counts them and shows the last), keeps ticks by revision so
+they outlive a page change, reads the drawn revision's version by itself
+when it is off the page (`history.off_page`, for the panel's This save),
+and draws a picked revision by replacing the
 whole state with `FlowState.read_revision/5`'s (the current one with
 `read/4`), carrying `history` over; the revision the flow was opened at
 stays `history.home`, so the Workbench tab keeps its key, and leaving
@@ -740,7 +756,37 @@ enabled state, error policy or timeout differ (a container's kind and
 lane labels), `:moved` when the list they sit in did; the text diff is
 `DiffHelper.numbered_diff/2` over both revisions' `Exporter` YAML,
 tests left out. Restore is `Revisions.restore/5`, the version's fields
-the update accepts saved as a new revision. To redraw as the draft changes it observes the
+the update accepts saved as a new revision. Its Executions mode
+(`PipelinesLive.FlowExecutions`, the state's `executions`) reads, every
+time it is shown, the pipeline's `PipelineExecution` rows in a time range
+(`executions_window`: `range_select`, Today by default; `time_range`,
+`time_at`, `date_from`, `date_to`) a page of 20 at a time
+(`pipelines_exec_page`, offset paging with one row past the page as
+sentinel, a count only for a page past the end) and the status codes of
+their exchanges in one query. The flow page keeps that window in its
+address, a Workbench tab in the state. `?pipeline_tab=` (`tests`,
+`executions`, `history`; none for Configuration) is the tab shown on the
+flow page: `handle_params` applies it after the window, through
+`FlowState.show_details_tab/3` and only when it differs from the tab
+showing, in the dead render as well, so Executions reads its list once per
+render; the page patches every tab change in with `replace: true` (a Workbench tab
+writes it from the hook, as above). An
+unknown value, or a tab the flow does not offer (a new pipeline, Tests or
+Executions at an earlier revision, History without `version_history`),
+shows Configuration and the connected page patches the parameter away.
+History stays offered at an earlier revision. The window is an id floor and
+ceiling, and as `pipeline_id` has no index the walk is held by `ScanCap`
+and a 5-second read timeout, as in the pipelines Executions tab. A picked row becomes the
+opened exchange, and the diagram previews it as Configuration does; it
+edits nothing, as History does. With something selected the details
+column holds two tabs (`executions.panel`: the execution's panel or the
+selection's details): a click on the diagram shows the selection's, a
+picked row the execution's, and a redraw keeps the one showing. Connect sets `source_exchange_id` at once
+with the pipeline's `:connect_exchange` action (no revision, no version),
+which copies the exchange and its executions, or as a draft operation
+when a draft is open, whose Save would otherwise be refused as moved. An
+exchange the pipeline is connected to that the list does not hold is
+pinned over it and previews from that copy once it is gone. To redraw as the draft changes it observes the
 session (`Session.observe/2`, a cast, so a busy session never holds up
 a mount): an observer is sent
 `{:editing_observed, key}` on every operation, resync, commit, discard,

@@ -31,7 +31,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
   alias AlterneraProxyWeb.PipelinesLive.FlowAddPanel
   alias AlterneraProxyWeb.PipelinesLive.FlowContainerPanel
   alias AlterneraProxyWeb.PipelinesLive.FlowEditing
+  alias AlterneraProxyWeb.PipelinesLive.FlowExecutionsPanel
   alias AlterneraProxyWeb.PipelinesLive.FlowGraph
+  alias AlterneraProxyWeb.PipelinesLive.FlowHistory
   alias AlterneraProxyWeb.PipelinesLive.FlowHistoryPanel
   alias AlterneraProxyWeb.PipelinesLive.FlowInputs
   alias AlterneraProxyWeb.PipelinesLive.FlowMatchPanel
@@ -77,7 +79,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
 
   # A link opens the other flow on its Configuration, whatever tab the
   # linking flow shows.
-  defp flow_options(view) when view in [:configuration, :tests, :history], do: []
+  defp flow_options(view) when view in [:configuration, :tests, :executions, :history], do: []
 
   defp flow_options(opts) when is_list(opts), do: opts
 
@@ -148,7 +150,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
     assigns =
       assign(assigns,
         frames: frames,
-        tabbed?: history_tabs?(assigns.state),
+        tabbed?: history_tabs?(assigns.state) or execution_tabs?(assigns.state),
         parallel?: FlowParallel.parallel?(assigns.state),
         # Parallel: the editor holds the steps, the details have no pick.
         selection?: selection_shown?(assigns.state) and not FlowParallel.parallel?(assigns.state),
@@ -203,6 +205,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
       data-private={FlowState.private?(@state) && "true"}
       data-sync-url={FlowParallel.available?(@state) && @sync_url}
       data-url-orientation={@url_orientation}
+      data-pipeline-tab={@state.details_tab != :configuration && @state.details_tab}
       class="ap-flow ap-card"
     >
       <div class="ap-flow-header flex flex-wrap items-center gap-2 border-b border-gray-200 px-3 py-2 dark:border-gray-700">
@@ -222,7 +225,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
             Configuration
           </button>
           <%!-- The pipeline's tests and the run of the one picked
-               (`FlowTests`); not for an earlier revision. --%>
+               (`FlowTests`); not for a flow opened at an earlier revision. --%>
           <button
             type="button"
             role="radio"
@@ -231,7 +234,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
             phx-click="details_tab"
             phx-value-tab="tests"
             phx-target={@target}
-            disabled={FlowState.historical?(@state) or FlowState.new?(@state)}
+            disabled={FlowHistory.opened_earlier?(@state) or FlowState.new?(@state)}
             title={
               if FlowState.new?(@state),
                 do: "A new pipeline has no tests until it is created",
@@ -247,6 +250,29 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
             >
               {failing} failing
             </span>
+          </button>
+          <%!-- The pipeline's newest executions (`FlowExecutions`), each
+               previewed on the diagram; not for a new pipeline, nor for a
+               flow opened at an earlier revision. --%>
+          <button
+            type="button"
+            role="radio"
+            id={"#{@id}-mode-executions"}
+            aria-checked={to_string(@state.details_tab == :executions)}
+            phx-click="details_tab"
+            phx-value-tab="executions"
+            phx-target={@target}
+            disabled={FlowHistory.opened_earlier?(@state) or FlowState.new?(@state)}
+            title={
+              cond do
+                FlowState.new?(@state) -> "A new pipeline has no executions until it is created"
+                FlowHistory.opened_earlier?(@state) -> "Not at an earlier revision"
+                true -> "The pipeline's last executions, to preview or connect it to"
+              end
+            }
+            class="ap-segment px-3"
+          >
+            Executions
           </button>
           <%!-- The pipeline's versions (`FlowHistory`); not for a new
                pipeline. History draws earlier revisions itself, and stays
@@ -434,7 +460,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
              card under its box, beside it when vertical
              (`selected_result/1`). --%>
         <label
-          :if={@state.details_tab == :configuration and is_map(@state.preview)}
+          :if={@state.details_tab in [:configuration, :executions] and is_map(@state.preview)}
           class="inline-flex items-center gap-2 text-sm text-gray-700 dark:text-gray-200"
         >
           <.switch_button
@@ -464,7 +490,14 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
         </span>
       </div>
 
-      <.edit_bar :if={not @parallel?} id={@id} state={@state} target={@target} />
+      <%!-- Parallel has the editor's bar; Executions in Parallel still
+           reports its Connect here. --%>
+      <.edit_bar
+        :if={not @parallel? or @state.details_tab == :executions}
+        id={@id}
+        state={@state}
+        target={@target}
+      />
 
       <div
         :if={@state.unseen_draft? and not @state.editing? and not @parallel?}
@@ -476,7 +509,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
           tests show the saved pipeline.
         </span>
         <button
-          :if={FlowEditing.can_edit?(@state) and @state.details_tab != :history}
+          :if={FlowEditing.can_edit?(@state) and @state.details_tab not in [:history, :executions]}
           type="button"
           id={"#{@id}-unseen-draft-edit"}
           phx-click="flow_edit"
@@ -510,6 +543,15 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
             id={@id}
             flow={@state}
             target={@target}
+          />
+          <%!-- Executions (`FlowExecutions`): the executions left of the
+             diagram, the one picked previewed on it. --%>
+          <FlowExecutionsPanel.sidebar
+            :if={@state.details_tab == :executions and @state.executions != nil}
+            id={@id}
+            flow={@state}
+            target={@target}
+            current_user={@current_user}
           />
           <%!-- Tests (`FlowTests`): the tests left of the diagram, a test's
              run drawn on it, a step's details on the right. --%>
@@ -572,7 +614,20 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
              `display: contents`, out of the layout. --%>
           <div class={if(@tabbed?, do: "ap-flow-details-tabbed", else: "contents")}>
             <.alternera_tabs
-              :if={@tabbed?}
+              :if={execution_tabs?(@state)}
+              id={"#{@id}-execution-tabs"}
+              active={to_string(@state.executions.panel)}
+              on_change="flow_execution_panel"
+              target={@target}
+              size="sm"
+              nav_label="Execution or selection"
+              class="px-3"
+            >
+              <:tab id="execution" label="Execution" />
+              <:tab id="selection" label={selection_label(@state.selected)} />
+            </.alternera_tabs>
+            <.alternera_tabs
+              :if={history_tabs?(@state)}
               id={"#{@id}-history-tabs"}
               active={to_string(@state.history.panel)}
               on_change="flow_history_panel"
@@ -616,6 +671,13 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
               id={@id}
               flow={@state}
               target={@target}
+            />
+            <FlowExecutionsPanel.panel
+              :if={@state.details_tab == :executions and @state.executions != nil and not @selection?}
+              id={@id}
+              flow={@state}
+              target={@target}
+              current_user={@current_user}
             />
             <.node_details
               :if={@selection? && @state.selected.kind not in [:terminal, :pipeline, :add, :match]}
@@ -715,7 +777,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
           </span>
         </span>
         <span id={"#{@ctx.id}-pipeline-linked"} class="block" title={@linked}>
-          <span class="ap-flow-sheet-label">Linked exchange</span>
+          <span class="ap-flow-sheet-label">Connected exchange</span>
           <span class="font-mono">{if @linked, do: String.slice(@linked, 0, 8), else: "none"}</span>
         </span>
         <span :if={@labels != []} class="flex flex-wrap gap-1">
@@ -959,7 +1021,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
     """
   end
 
-  def edit_actions(%{state: %{details_tab: :history}} = assigns), do: ~H""
+  def edit_actions(%{state: %{details_tab: tab}} = assigns) when tab in [:history, :executions],
+    do: ~H""
 
   def edit_actions(assigns) do
     assigns = assign(assigns, :dirty?, assigns.state.draft != nil and assigns.state.draft.dirty?)
@@ -1016,10 +1079,13 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
     """
   end
 
-  @doc "Whether `edit_actions/1` draws anything: nothing in History, which edits nothing."
+  @doc """
+  Whether `edit_actions/1` draws anything: nothing in History or Executions,
+  which edit nothing.
+  """
   @spec edit_actions?(map()) :: boolean()
   def edit_actions?(%{layout: layout}) when layout in [:parallel, :text], do: true
-  def edit_actions?(%{details_tab: :history}), do: false
+  def edit_actions?(%{details_tab: tab}) when tab in [:history, :executions], do: false
   def edit_actions?(state), do: state.editing? or FlowEditing.can_edit?(state)
 
   # Edit mode's row under the toolbar (`FlowEditing`): what the draft
@@ -1669,7 +1735,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
             <%!-- Preview's Response: the editor's preview of the whole
                  pipeline on the exchange, its full change list
                  (`PreviewPanel.panel/1`); Refresh runs it again. --%>
-            <%= if @flow.selected.side == :response and @flow.details_tab == :configuration do %>
+            <%= if @flow.selected.side == :response and @flow.details_tab in [:configuration, :executions] do %>
               <%= case Map.get(preview, :dry) do %>
                 <% {:ok, _result} = dry -> %>
                   <section id={"#{@id}-pipeline-changes"}>
@@ -1700,7 +1766,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
             />
           <% _none -> %>
             <p id={"#{@id}-preview-none"} class="text-xs text-gray-500 dark:text-gray-400">
-              No exchange to show. Link an exchange in the editor's Details, or send a request
+              No exchange to show. Connect an exchange in Executions, or send a request
               this pipeline matches: its last match in the day is used.
             </p>
         <% end %>
@@ -2135,7 +2201,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
   defp step_preview(%{flow: %{preview: :none}} = assigns) do
     ~H"""
     <p id={"#{@id}-preview-none"} class="text-xs text-gray-500 dark:text-gray-400">
-      No exchange to preview against. Link an exchange in the editor's Details, or send a request
+      No exchange to preview against. Connect an exchange in Executions, or send a request
       this pipeline matches: its last match in the day is used.
     </p>
     """
@@ -2198,10 +2264,21 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
 
   # The pick's details show unless History's revision tab is on; the
   # revision's panel shows in History with nothing picked, or on its tab.
-  defp selection_shown?(state), do: state.selected != nil and not revision_tab?(state)
+  defp selection_shown?(state),
+    do: state.selected != nil and not revision_tab?(state) and not execution_tab?(state)
 
   defp revision_panel?(%{details_tab: :history, history: %{}, selected: nil}), do: true
   defp revision_panel?(state), do: revision_tab?(state)
+
+  # Executions with something selected, as History: the execution's panel
+  # and the selection's details share the column, a tab each. Parallel draws
+  # no selection, so no tabs there.
+  defp execution_tabs?(%{details_tab: :executions, executions: %{}, selected: %{}} = state),
+    do: not FlowParallel.parallel?(state)
+
+  defp execution_tabs?(_state), do: false
+
+  defp execution_tab?(state), do: execution_tabs?(state) and state.executions.panel == :execution
 
   # What is picked, as its tab names it.
   defp selection_label(%{kind: :terminal, side: :request}), do: "Request"
@@ -2224,7 +2301,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
   defp diff_mark(_node, _ctx), do: nil
 
   # The selected step's result card, while Inline diff is on (in
-  # Configuration: `FlowState.canvas_changes/1`).
+  # Configuration and Executions: `FlowState.canvas_changes/1`).
   defp selected_result(%{show_result?: true, selected: %{kind: kind, path: path}} = state)
        when kind in [:step, :choice, :try, :cache] do
     Map.take(FlowState.canvas_changes(state), [path])
@@ -2403,8 +2480,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
     end
   end
 
-  defp preview_kind_label(:opened), do: "This exchange"
-  defp preview_kind_label(:source), do: "Linked exchange"
+  defp preview_kind_label(:opened), do: "Linked exchange"
+  defp preview_kind_label(:source), do: "Connected exchange"
   defp preview_kind_label(:last), do: "Last match"
 
   defp exchange_label(%{method: method} = exchange) when is_binary(method) do

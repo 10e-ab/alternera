@@ -72,7 +72,13 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTestsTest do
         do: DynamicSupervisor.terminate_child(AlterneraProxy.Editing.SessionSupervisor, pid)
     end)
 
-    {:ok, conn: log_in_user(conn, admin), tenant: tenant, pipeline: pipeline, saved: test}
+    {:ok,
+     conn: log_in_user(conn, admin),
+     tenant: tenant,
+     pipeline: pipeline,
+     saved: test,
+     admin: admin,
+     exchange: exchange}
   end
 
   defp open_tests(conn, pipeline) do
@@ -275,6 +281,107 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTestsTest do
       render_click(view, "flow_test_delete", %{"id" => saved.id})
       assert has_element?(view, "#pipeline-flow-tests-notice")
       assert has_element?(view, "#pipeline-flow-test-#{saved.id}")
+    end
+  end
+
+  test "a Workbench tab opening on the address's tab runs the tests",
+       %{conn: conn, pipeline: pipeline, saved: saved} do
+    set_feature_flag(:workbench_enabled, true)
+    {:ok, view, _html} = live_isolated(conn, AlterneraProxyWeb.WorkbenchLive, session: %{})
+
+    render_hook(view, "init", %{
+      "url" => "http://localhost/pipelines?pipeline_tab=tests",
+      "stored" => nil
+    })
+
+    render_hook(view, "open", %{"item" => "pipeline-flow:#{pipeline.id}"})
+    render_async(view, 10_000)
+
+    assert has_element?(view, "[id$='-test-#{saved.id}-result'][data-outcome='passed']")
+  end
+
+  describe "the pages" do
+    setup %{tenant: tenant, pipeline: pipeline, admin: admin, exchange: exchange} do
+      # 22 tests.
+      tests =
+        for _n <- 1..21 do
+          {:ok, test} =
+            PipelineTests.save_from_exchange(exchange.id, pipeline.id, admin, tenant.id)
+
+          test
+        end
+
+      {:ok, tests: tests}
+    end
+
+    defp test_rows(view) do
+      view
+      |> render()
+      |> LazyHTML.from_fragment()
+      |> LazyHTML.query("#pipeline-flow-tests button[id$='-pick']")
+      |> Enum.count()
+    end
+
+    defp tests_page(view, number) do
+      view
+      |> element("#pipeline-flow-tests-pager button[phx-value-page='#{number}']")
+      |> render_click()
+    end
+
+    defp tests_address(view), do: :sys.get_state(view.pid).socket.assigns.current_uri
+
+    test "20 a page in the address; the counts and the run cover every test",
+         %{conn: conn, pipeline: pipeline} do
+      view = open_tests(conn, pipeline)
+
+      assert test_rows(view) == 20
+      assert has_element?(view, "#pipeline-flow-tests-summary", "22 passing")
+
+      tests_page(view, 2)
+      assert test_rows(view) == 2
+      assert tests_address(view) =~ "pipelines_tests_page=2"
+      assert has_element?(view, "#pipeline-flow-tests-summary", "22 passing")
+      assert map_size(:sys.get_state(view.pid).socket.assigns.flow.tests.results) == 22
+    end
+
+    test "a test picked stays shown on another page", %{
+      conn: conn,
+      pipeline: pipeline,
+      saved: saved
+    } do
+      view = open_tests(conn, pipeline)
+      view |> element("#pipeline-flow-test-#{saved.id}-pick") |> render_click()
+
+      tests_page(view, 2)
+
+      assert has_element?(view, "#pipeline-flow-tests-pinned", "page 1")
+      assert has_element?(view, "#pipeline-flow-test-#{saved.id}-pick[aria-pressed='true']")
+      assert test_rows(view) == 3
+    end
+
+    test "a test saved from the preview shows its page",
+         %{conn: conn, pipeline: pipeline, exchange: exchange} do
+      {:ok, view, _html} = live(conn, ~p"/pipelines/#{pipeline}/flow?exchange=#{exchange.id}")
+      view |> element("#pipeline-flow-mode-tests") |> render_click()
+      render_async(view, 10_000)
+
+      view |> element("#pipeline-flow-tests-save-preview") |> render_click()
+
+      assert test_rows(view) == 3
+      assert tests_address(view) =~ "pipelines_tests_page=2"
+    end
+
+    test "a page past the end shows the last, garbage the first",
+         %{conn: conn, pipeline: pipeline} do
+      path = ~p"/pipelines/#{pipeline}/flow"
+
+      {:ok, view, _html} = live(conn, path <> "?pipeline_tab=tests&pipelines_tests_page=9")
+      assert test_rows(view) == 2
+      assert tests_address(view) =~ "pipelines_tests_page=2"
+
+      {:ok, view, _html} = live(conn, path <> "?pipeline_tab=tests&pipelines_tests_page=x")
+      assert test_rows(view) == 20
+      refute tests_address(view) =~ "pipelines_tests_page"
     end
   end
 end

@@ -3,7 +3,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowHistoryPanel do
   The flow's **History** mode drawn (`FlowHistory` holds its state):
 
     * `sidebar/1`, left of the diagram: the pipeline's versions, newest
-      first. A click on one draws the pipeline at its revision; its box
+      first, 20 a page. A click on one draws the pipeline at its revision; its box
       ticks it for comparing, two ticked compare.
     * `panel/1`, in the details column while no step is picked: the
       revision drawn, what its save changed and Restore; or, comparing,
@@ -17,6 +17,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowHistoryPanel do
   import AlterneraProxyWeb.Components.HelpLink, only: [help_link: 1]
 
   alias AlterneraProxyWeb.Components.VersionDiff
+  alias AlterneraProxyWeb.PipelinesLive.FlowHistory
   alias AlterneraProxyWeb.PipelinesLive.FlowState
 
   attr :id, :string, required: true, doc: "the flow's DOM id"
@@ -90,12 +91,14 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowHistoryPanel do
           </button>
         </li>
       </ol>
-      <p
-        :if={@history.more?}
-        class="border-t border-gray-200 px-3 py-1.5 text-xs text-gray-500 dark:border-gray-700 dark:text-gray-400"
-      >
-        The newest {length(@history.versions)} versions.
-      </p>
+      <.alternera_pagination
+        id={"#{@id}-history-pager"}
+        current_page={@flow.history_page}
+        has_next_page={@history.has_next?}
+        per_page={FlowHistory.per_page()}
+        page_event="flow_history_page"
+        target={@target}
+      />
     </aside>
     """
   end
@@ -114,7 +117,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowHistoryPanel do
         diff: history.diff,
         drawn: drawn,
         current: current(assigns.flow),
-        version: Enum.find(history.versions, &(&1.revision == drawn))
+        version: FlowHistory.drawn_version(history, drawn)
       )
 
     ~H"""

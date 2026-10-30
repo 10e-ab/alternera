@@ -13,11 +13,11 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowPipelinePanel do
   whole (`FlowEditing.change_rows/4`). The match is listed, with a link
   to the Match box, where it is edited.
 
-  On top, the **Linked exchange**, as the editor's Details column has it:
+  On top, the **Connected exchange**, as the editor's Details column has it:
   the exchange the pipeline links (the draft's), with Copy and Show (a
-  Workbench tab); in edit mode a pasted id and **Update**, **Link to last
-  match**, **Clear**, and **Link it** for the exchange the flow was opened
-  with (`FlowEditing.link_exchange/3`). The Preview's Linked exchange
+  Workbench tab); in edit mode a pasted id and **Update**, **Connect last
+  match**, **Clear**, and **Connect it** for the exchange the flow was opened
+  with (`FlowEditing.link_exchange/3`). The Preview's Connected exchange
   follows.
   """
 
@@ -394,7 +394,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowPipelinePanel do
 
     ~H"""
     <section id={"#{@id}-linked-exchange"}>
-      <h3 class="ap-flow-details-heading">Linked exchange</h3>
+      <h3 class="ap-flow-details-heading">Connected exchange</h3>
       <%= if @linked do %>
         <div class="flex items-center gap-2">
           <span
@@ -422,7 +422,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowPipelinePanel do
         </div>
       <% else %>
         <p id={"#{@id}-linked-exchange-none"} class="text-xs text-gray-500 dark:text-gray-400">
-          No exchange linked.
+          No exchange connected.
         </p>
       <% end %>
       <div :if={@editing?} class="mt-2 space-y-2">
@@ -436,7 +436,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowPipelinePanel do
             type="text"
             name="exchange_id"
             placeholder="Paste Exchange ID"
-            aria-label="Exchange id to link"
+            aria-label="Exchange id to connect"
             autocomplete="off"
             class="ap-input-sm min-w-0 flex-1 basis-40 font-mono"
           />
@@ -457,12 +457,12 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowPipelinePanel do
             disabled={is_nil(@last)}
             title={
               if @last,
-                do: "Link the exchange this pipeline last matched",
+                do: "Connect the exchange this pipeline last matched",
                 else: "No match in the last day"
             }
             class="ap-btn ap-btn-secondary ap-btn-xs"
           >
-            Link to last match
+            Connect last match
           </button>
           <button
             :if={@linked}
@@ -470,7 +470,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowPipelinePanel do
             id={"#{@id}-linked-exchange-clear"}
             phx-click="flow_clear_link"
             phx-target={@target}
-            data-confirm="Clear the link to this exchange? The preview and the step editors' suggestions will no longer use it."
+            data-confirm="Clear the connection to this exchange? Its copy goes with it. The preview and the step editors' suggestions will no longer use it."
             class="ap-btn ap-btn-danger-outline ap-btn-xs"
           >
             Clear
@@ -491,10 +491,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowPipelinePanel do
             id={"#{@id}-link-opened-exchange"}
             phx-click="flow_link_opened"
             phx-target={@target}
-            title="Link this pipeline to the exchange the flow was opened with"
+            title="Connect this pipeline to the exchange the flow was opened with"
             class="font-medium text-blue-600 hover:text-blue-800 hover:underline dark:text-blue-400 dark:hover:text-blue-300"
           >
-            Link it
+            Connect it
           </button>
         </p>
       </div>

@@ -84,7 +84,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor do
   # preview are reads (the preview sends and writes nothing), and so are
   # where this client is in the editing session, and *Start editing*
   # (which checks for itself that it may). A watcher points and has a
-  # caret too, and gets back the folds its browser remembers. The Tests
+  # caret too, and gets back the folds its browser remembers, and folds a
+  # section, a card or a part, which changes only what this page shows (a
+  # revision in the flow's History is read only too). The Tests
   # panel's events (`TestsPanel.events/0`) run the draft without storing
   # anything, or write tests, which takes the test role and not the
   # pipeline one: they check it themselves.
@@ -97,16 +99,16 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor do
     preview_full_body preview_inputs_change preview_inputs_reset preview_context_add
     preview_context_remove editing_focus editing_blur
     editing_cursor editing_start_editing toggle_change_diff toggle_activity_all
-    editing_mark_seen editing_mark_open restore_folds pipeline_text_open)
+    editing_mark_seen editing_mark_open restore_folds pipeline_text_open
+    toggle_section_collapsed toggle_step_collapsed toggle_part_collapsed
+    toggle_otherwise_collapsed fold_section)
 
   # Events that change nothing the editing session holds: reads, the
   # page's own folding, buffers that are not the pipeline yet, the step
   # outputs (written on the stored pipeline, not the draft), and Save and
   # the session's own buttons, which talk to the session themselves.
   @unsynced_events @read_only_events ++
-                     ~w(save toggle_section_collapsed toggle_step_collapsed
-                        toggle_part_collapsed toggle_otherwise_collapsed fold_section
-                        update_new_label set_exchange_id_input pipeline_text_suggest
+                     ~w(save update_new_label set_exchange_id_input pipeline_text_suggest
                         run_step forget_step_output use_recorded_call
                         editing_confirm_resolve editing_take_theirs editing_overwrite
                         editing_discard_ask editing_discard_cancel editing_discard

@@ -39,6 +39,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTestsPanel do
     assigns =
       assign(assigns,
         tests: tests,
+        page: assigns.flow.tests_page,
+        shown: FlowTests.shown(tests, assigns.flow.tests_page),
         picked: tests[:selected],
         against: if(assigns.flow.draft, do: "your draft", else: "the saved pipeline"),
         summary: summary(tests),
@@ -184,7 +186,14 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTestsPanel do
           Pick a test to see its run through the flow.
         </p>
         <ul id={"#{@id}-tests"} class="space-y-1.5">
-          <li :for={test <- @tests.list} id={"#{@id}-test-#{test.id}"}>
+          <li
+            :if={@shown.pinned}
+            id={"#{@id}-tests-pinned"}
+            class="text-[11px] text-gray-500 dark:text-gray-400"
+          >
+            Picked, from page {@shown.pinned}:
+          </li>
+          <li :for={test <- @shown.rows} id={"#{@id}-test-#{test.id}"}>
             <button
               type="button"
               id={"#{@id}-test-#{test.id}-pick"}
@@ -243,6 +252,14 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTestsPanel do
           </li>
         </ul>
       </div>
+      <.alternera_pagination
+        id={"#{@id}-tests-pager"}
+        current_page={@page}
+        has_next_page={@shown.has_next?}
+        per_page={FlowTests.per_page()}
+        page_event="flow_tests_page"
+        target={@target}
+      />
     </aside>
     """
   end

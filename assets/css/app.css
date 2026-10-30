@@ -524,8 +524,10 @@
   .ap-flow:fullscreen .ap-flow-details-tabbed {
     @apply max-h-none;
   }
+  /* `!important`: a panel's own `sm:w-80` is a utility, which beats this. */
   .ap-flow-details-tabbed > .ap-flow-details {
-    @apply min-h-0 w-auto flex-1 border-0 sm:w-auto;
+    @apply min-h-0 flex-1 border-0;
+    width: auto !important;
   }
   /* Tests (`FlowTestsPanel`): the tests left of the diagram. */
   .ap-flow-tests-list {

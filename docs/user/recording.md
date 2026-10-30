@@ -400,7 +400,7 @@ spins until the response arrives.
   [flow as it ran on this exchange](pipelines.md#a-pipeline-as-it-ran),
   at the revision the exchange recorded, even when it has been saved
   since) and **Edit** (the pipeline editor, which
-  previews against this exchange: [**This exchange**](pipelines.md#previewing-against-the-recorded-exchange)).
+  previews against this exchange: [**Linked exchange**](pipelines.md#previewing-against-the-recorded-exchange)).
   On an exchange recorded before revisions were, **Show** opens the
   pipelines list filtered to it, its row open. A pipeline deleted since
   keeps the name it last had, marked **deleted**, with **Show** alone.

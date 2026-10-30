@@ -107,6 +107,30 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowParallelTest do
       refute has_element?(view, ".ap-flow-viewport.hidden")
     end
 
+    test "a read-only editor folds and unfolds its sections", %{
+      conn: conn,
+      tenant: tenant,
+      pipeline: pipeline
+    } do
+      reader =
+        create_user(%{
+          email: "flow-parallel-reader-#{System.unique_integer([:positive])}@example.com",
+          current_tenant_id: tenant.id,
+          role: :log_viewer
+        })
+
+      conn = conn |> recycle() |> log_in_user(reader)
+      {:ok, view, _html} = live(conn, ~p"/pipelines/#{pipeline}/flow?pipeline_layout=parallel")
+
+      # On error has no steps: it starts folded.
+      assert has_element?(view, "#pipeline-section-on_error-body.hidden")
+
+      view |> element("#pipeline-section-on_error-collapse") |> render_click()
+
+      refute has_element?(view, "#pipeline-section-on_error-body.hidden")
+      refute render(view) =~ "permission"
+    end
+
     test "the step gone into in the editor is selected back on the canvas", %{
       conn: conn,
       pipeline: pipeline

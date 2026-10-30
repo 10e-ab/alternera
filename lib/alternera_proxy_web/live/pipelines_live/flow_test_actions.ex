@@ -138,7 +138,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTestActions do
 
       case PipelineTests.save_from_exchange(id, pipeline_id, user, state.tenant_id) do
         {:ok, test} ->
-          state |> FlowTests.reload(user) |> notice(:info, "Saved test #{test.name}.")
+          state
+          |> FlowTests.reload(user)
+          |> FlowTests.show_test(test.id)
+          |> notice(:info, "Saved test #{test.name}.")
 
         {:error, message} ->
           Logger.warning(
