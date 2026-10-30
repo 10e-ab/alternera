@@ -334,7 +334,7 @@ defmodule AlterneraProxy.Pipelines.PipelineText do
          |> String.trim_leading()
          |> String.trim_leading("- ")
          |> String.split(":", parts: 2) do
-      ["source", rest] -> Regex.match?(YamlText.block_scalar(), ":" <> rest)
+      ["source", rest] -> YamlText.block_scalar?(":" <> rest)
       _other -> false
     end
   end

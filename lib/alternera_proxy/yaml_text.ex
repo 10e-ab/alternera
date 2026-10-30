@@ -32,9 +32,9 @@ defmodule AlterneraProxy.YamlText do
 
   @type diagnostic :: %{line: pos_integer(), severity: String.t(), message: String.t()}
 
-  @doc "The block scalar pattern: a key's value that is the lines under it."
-  @spec block_scalar() :: Regex.t()
-  def block_scalar, do: @block_scalar
+  @doc "Whether a line ends in a block scalar: a key's value that is the lines under it."
+  @spec block_scalar?(String.t()) :: boolean()
+  def block_scalar?(line), do: Regex.match?(@block_scalar, line)
 
   @doc """
   The text as a map, or why it cannot be read. `noun` names the document in
@@ -194,7 +194,7 @@ defmodule AlterneraProxy.YamlText do
     else
       state = scan_chars(line, number, %{state | block: nil})
 
-      if state.depth == 0 and state.quote == nil and Regex.match?(@block_scalar, line),
+      if state.depth == 0 and state.quote == nil and block_scalar?(line),
         do: %{state | block: indent},
         else: state
     end
