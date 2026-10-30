@@ -235,7 +235,7 @@ pages you visit while the tabs are open.
   come back to opens where you left it, its columns and code editors
   scrolled as they were.
 - **Minimise** hides the Workbench behind a **Workbench · N** button in
-  the bottom-right corner, so you can use the page; the button brings it
+  the bottom centre of the window, so you can use the page; the button brings it
   back with every tab as it was. **Close all** closes the tabs, stopping
   at the first editor with unsaved changes to ask.
 - An exchange tab is titled with its method and path (hover the title

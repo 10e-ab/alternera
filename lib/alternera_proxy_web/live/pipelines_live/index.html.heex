@@ -66,10 +66,22 @@
             id="pipelines-review-failures"
             phx-click="review_pipeline_test_failures"
             title="Review the tests whose latest stored run failed, one by one"
-            class="ap-btn ap-btn-secondary ap-btn-sm"
+            class={
+              if(failing_tests(@pipeline_test_status) > 0,
+                do:
+                  "inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md bg-red-100 dark:bg-red-900/40 text-red-800 dark:text-red-200 border border-red-300 dark:border-red-700 hover:bg-red-200 dark:hover:bg-red-900/60",
+                else: "ap-btn ap-btn-secondary ap-btn-sm"
+              )
+            }
           >
-            <.icon name="hero-clipboard-document-check" class="w-3.5 h-3.5 mr-1" />
-            Review failures
+            <%= case failing_tests(@pipeline_test_status) do %>
+              <% 0 -> %>
+                <.icon name="hero-clipboard-document-check" class="w-3.5 h-3.5 mr-1" />
+                Review failures
+              <% failing -> %>
+                <.icon name="hero-x-circle" class="w-4 h-4" />
+                Review {failing} failure{if failing == 1, do: "", else: "s"}
+            <% end %>
           </button>
           <%!-- The review of the pending staleness updates on every
                 pipeline test's saved answers (spec 067 S7). --%>

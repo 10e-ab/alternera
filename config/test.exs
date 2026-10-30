@@ -40,6 +40,10 @@ config :alternera_proxy, observatory_seed_local_target: false
 # wait this out (`FlowStepEditorTest.settle/1`).
 config :alternera_proxy, flow_follow_draft_ms: 10
 
+# A save outside the flow runs the pipeline's tests off the saving process,
+# where a test's sandbox cannot follow.
+config :alternera_proxy, pipeline_tests_after_save: false
+
 # Same rationale for the exchange buffer (on everywhere else): its flusher is a
 # long-lived GenServer, so buffered rows would be inserted from a process that
 # is not the test's sandbox owner, and only after a flush tick — tests that

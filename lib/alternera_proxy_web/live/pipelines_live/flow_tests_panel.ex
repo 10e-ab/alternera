@@ -1,20 +1,21 @@
 defmodule AlterneraProxyWeb.PipelinesLive.FlowTestsPanel do
   @moduledoc """
-  The flow's details in its Tests mode (`FlowTests`), while no step is
-  picked: the pipeline's tests, each with the result of its run here and
-  its latest stored one, and what the run picked found. Picking a test
-  draws its run on the canvas; picking it again lets go. The pills are
+  The flow's Tests mode (`FlowTests`): `panel/1`, left of the diagram, the
+  pipeline's tests, each with the result of its run here and its latest
+  stored one; `test_summary/1`, in the details column with nothing picked on the
+  flow (`FlowTestSidebar`): what the run found, **History** and **Check
+  staleness**. One test is always picked (`FlowTests`), its run drawn on the
+  canvas. The pills are
   the editor's Tests panel's (`TestsPanel.outcome_pill/1`, sky for a
   pass and orange for a failure, the outcome always in words), and so is
   a failure's table (`TestsPanel.result_detail/1`), masked as there.
 
   Beside the runs, what the editor's Tests panel offers
   (`FlowTestActions`): **Run and save**, **Save as test** from the
-  preview's exchange, **New test** and a test's **Edit** (the pipeline
-  test editor, in the Workbench), **Review failures** / **Review updates**
-  (the Pipelines page's review), the schedule, and a test's **History**,
-  **Accept new result**, **Check staleness** and **Delete**. The writing
-  ones need the test-writing role.
+  preview's exchange, **New test** (test edit mode, `FlowTestEditing`; a test's
+  own Edit is the footer's), **Review failures** / **Review updates** (the Pipelines
+  page's review), the schedule, and on a row **Accept new result** and
+  **Delete**. The writing ones need the test-writing role.
   """
 
   use AlterneraProxyWeb, :html
@@ -25,7 +26,6 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTestsPanel do
   alias AlterneraProxyWeb.PipelinesLive.FlowTests
   alias AlterneraProxyWeb.PipelinesLive.TestSchedule
   alias AlterneraProxyWeb.PipelinesLive.TestsPanel
-  alias AlterneraProxyWeb.Workbench
 
   attr :id, :string, required: true, doc: "the flow's DOM id"
   attr :flow, :map, required: true
@@ -46,10 +46,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTestsPanel do
         summary: summary(tests),
         pipeline_id: to_string(assigns.flow.pipeline.id),
         can_write?: Map.get(tests, :can_write?, false),
-        workbench?: Workbench.enabled?(),
         timezone: (assigns.current_user && Map.get(assigns.current_user, :timezone)) || "UTC",
         preview_exchange: FlowTestActions.preview_exchange(assigns.flow),
-        stored_failing: stored_failing(tests),
+        failing_ids: FlowTests.failing_ids(tests),
         updates: tests |> Map.get(:updates, %{}) |> Map.values() |> Enum.sum()
       )
 
@@ -110,28 +109,26 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTestsPanel do
             <.icon name="hero-document-plus" class="w-3.5 h-3.5 mr-1" /> Save as test
           </.alternera_button>
           <.alternera_button
-            :if={@workbench? and @can_write? and not @tests.masked?}
+            :if={@can_write? and not @tests.masked?}
             id={"#{@id}-tests-new"}
             variant="outline"
             size="xs"
-            data-workbench-open={"pipeline-test:new?" <> URI.encode_query(%{"pipeline" => @pipeline_id})}
+            phx-click="flow_test_new"
+            phx-target={@target}
             title="Write a test of this pipeline by hand"
           >
             <.icon name="hero-plus" class="w-3.5 h-3.5 mr-1" /> New test
           </.alternera_button>
-          <.link
-            :if={@can_write? and @stored_failing > 0}
+          <.review_failures
+            :if={@can_write? and @failing_ids != []}
             id={"#{@id}-tests-review"}
-            navigate={"/pipelines?" <> URI.encode_query(%{"test_review" => "failures", "test_review_pipeline" => @pipeline_id})}
-            class="ap-btn ap-btn-warning ap-btn-xs"
-            title="Review the tests whose latest stored run failed, on the Pipelines page"
-          >
-            Review failures
-          </.link>
+            flow_id={@id}
+            flow={@flow}
+          />
           <.link
             :if={@can_write? and @updates > 0}
             id={"#{@id}-tests-review-updates"}
-            navigate={"/pipelines?" <> URI.encode_query(%{"test_review" => "updates", "test_review_pipeline" => @pipeline_id})}
+            navigate={"/pipelines?" <> URI.encode_query(%{"test_review" => "updates", "test_review_from" => review_from(@id), "test_review_pipeline" => @pipeline_id})}
             class="ap-btn ap-btn-outline ap-btn-xs"
             title="Review what newer traffic answers differently, on the Pipelines page"
           >
@@ -179,26 +176,13 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTestsPanel do
           makes one from the exchange the preview runs on, and <strong>New test</strong>
           writes one by hand.
         </p>
-        <p
-          :if={@tests.list != [] and is_nil(@picked)}
-          class="text-xs text-gray-500 dark:text-gray-400"
-        >
-          Pick a test to see its run through the flow.
-        </p>
         <ul id={"#{@id}-tests"} class="space-y-1.5">
-          <li
-            :if={@shown.pinned}
-            id={"#{@id}-tests-pinned"}
-            class="text-[11px] text-gray-500 dark:text-gray-400"
-          >
-            Picked, from page {@shown.pinned}:
-          </li>
           <li :for={test <- @shown.rows} id={"#{@id}-test-#{test.id}"}>
             <button
               type="button"
               id={"#{@id}-test-#{test.id}-pick"}
               phx-click="flow_test_pick"
-              phx-value-id={if @picked == test.id, do: "", else: test.id}
+              phx-value-id={test.id}
               phx-target={@target}
               aria-pressed={to_string(@picked == test.id)}
               class={[
@@ -223,31 +207,20 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTestsPanel do
               </span>
               <span class="mt-0.5 flex items-center gap-2 text-[11px] text-gray-600 dark:text-gray-300">
                 <span class="min-w-0 flex-1 truncate font-mono">{request_line(test)}</span>
-                <span :if={saved = @tests.saved[test.id]} class="shrink-0">
-                  Saved: {TestsPanel.outcome_label(saved.outcome)}
+                <span
+                  :if={(saved = @tests.saved[test.id]) && is_nil(@tests.results[test.id])}
+                  class="shrink-0"
+                >
+                  Last stored run: {TestsPanel.outcome_label(saved.outcome)}
                 </span>
               </span>
             </button>
-            <div :if={@picked == test.id and @tests.results[test.id]} class="px-1">
-              <TestsPanel.result_detail
-                dom_id={"#{@id}-test-#{test.id}"}
-                result={@tests.results[test.id]}
-                masked={@tests.masked?}
-              />
-            </div>
             <.test_actions
               id={"#{@id}-test-#{test.id}"}
               test={test}
               tests={@tests}
               can_write?={@can_write?}
-              workbench?={@workbench?}
               target={@target}
-            />
-            <.history
-              :if={rows = Map.get(@tests, :history, %{})[test.id]}
-              id={"#{@id}-test-#{test.id}"}
-              rows={rows}
-              timezone={@timezone}
             />
           </li>
         </ul>
@@ -264,43 +237,22 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTestsPanel do
     """
   end
 
-  # A test's actions, under its row: History for everyone; Accept new
-  # result (a failed run here), Check staleness, Edit and Delete for a
-  # member who may write tests.
+  # What stays under a test's row, for a member who may write tests: Accept
+  # new result (a failed run here) and Delete. The rest is the test's panel's.
   attr :id, :string, required: true
   attr :test, :map, required: true
   attr :tests, :map, required: true
   attr :can_write?, :boolean, required: true
-  attr :workbench?, :boolean, required: true
   attr :target, :any, default: nil
 
   defp test_actions(assigns) do
     result = assigns.tests.results[assigns.test.id]
-    history = Map.get(assigns.tests, :history, %{})
-
-    assigns =
-      assign(assigns,
-        failed?: is_map(result) and result.outcome == :failed,
-        open?: Map.has_key?(history, assigns.test.id),
-        checking: Map.get(assigns.tests, :checking),
-        updates: Map.get(Map.get(assigns.tests, :updates, %{}), to_string(assigns.test.id), 0)
-      )
+    assigns = assign(assigns, :failed?, is_map(result) and result.outcome == :failed)
 
     ~H"""
-    <div class="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 px-1 text-xs">
+    <div :if={@can_write?} class="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 px-1 text-xs">
       <button
-        type="button"
-        id={"#{@id}-history-toggle"}
-        phx-click="flow_test_history"
-        phx-value-id={@test.id}
-        phx-target={@target}
-        aria-expanded={to_string(@open?)}
-        class="text-blue-600 hover:underline dark:text-blue-400"
-      >
-        History
-      </button>
-      <button
-        :if={@can_write? and @failed?}
+        :if={@failed?}
         type="button"
         id={"#{@id}-accept"}
         phx-click="flow_test_accept"
@@ -312,33 +264,6 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTestsPanel do
         Accept new result
       </button>
       <button
-        :if={@can_write? and Map.get(@tests, :staleness?, false)}
-        type="button"
-        id={"#{@id}-staleness"}
-        phx-click="flow_test_staleness"
-        phx-value-id={@test.id}
-        phx-target={@target}
-        disabled={not is_nil(@checking)}
-        title="Check the test's stubs against newer recorded traffic"
-        class="text-blue-600 hover:underline disabled:opacity-50 dark:text-blue-400"
-      >
-        {if @checking == @test.id, do: "Checking…", else: "Check staleness"}
-      </button>
-      <.alternera_badge :if={@updates > 0} id={"#{@id}-updates"} color="amber">
-        {@updates} {if @updates == 1, do: "update", else: "updates"}
-      </.alternera_badge>
-      <button
-        :if={@can_write? and @workbench? and not @tests.masked?}
-        type="button"
-        id={"#{@id}-edit"}
-        data-workbench-open={"pipeline-test:#{@test.id}"}
-        title="Open the test in the pipeline test editor"
-        class="text-blue-600 hover:underline dark:text-blue-400"
-      >
-        Edit
-      </button>
-      <button
-        :if={@can_write?}
         type="button"
         id={"#{@id}-delete"}
         phx-click="flow_test_delete"
@@ -349,6 +274,93 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTestsPanel do
       >
         Delete
       </button>
+    </div>
+    """
+  end
+
+  @doc """
+  The test picked, under its fields in the details column: how its run
+  here ended and why, its stored result, its History and Check staleness.
+  """
+  attr :id, :string, required: true, doc: "the flow's DOM id"
+  attr :flow, :map, required: true
+  attr :target, :any, default: nil
+  attr :current_user, :any, default: nil
+
+  def test_summary(assigns) do
+    {test, result} = FlowTests.picked(assigns.flow)
+    tests = assigns.flow.tests
+    history = Map.get(tests, :history, %{})
+
+    assigns =
+      assign(assigns,
+        test: test,
+        result: result,
+        tests: tests,
+        row_id: "#{assigns.id}-test-#{test.id}",
+        open?: Map.has_key?(history, test.id),
+        rows: Map.get(history, test.id),
+        saved: tests.saved[test.id],
+        can_write?: Map.get(tests, :can_write?, false),
+        checking: Map.get(tests, :checking),
+        updates: Map.get(Map.get(tests, :updates, %{}), to_string(test.id), 0),
+        timezone: (assigns.current_user && Map.get(assigns.current_user, :timezone)) || "UTC"
+      )
+
+    ~H"""
+    <div id={"#{@id}-test-panel"} class="mt-3 space-y-4 text-sm">
+      <div class="space-y-4">
+        <section class="space-y-1">
+          <h3 class="ap-flow-details-heading">Last run</h3>
+          <.result_pill
+            id={"#{@id}-test-panel-result"}
+            test={@test}
+            result={@result}
+            running?={@tests.running?}
+          />
+          <p :if={@saved && is_nil(@result)} class="text-xs text-gray-600 dark:text-gray-300">
+            Last stored run: {TestsPanel.outcome_label(@saved.outcome)}
+          </p>
+        </section>
+        <TestsPanel.result_detail
+          :if={@result}
+          dom_id={@row_id}
+          result={@result}
+          masked={@tests.masked?}
+        />
+        <section id={"#{@id}-test-panel-actions"} class="space-y-2">
+          <div class="flex flex-wrap items-center gap-1.5">
+            <.alternera_button
+              id={"#{@row_id}-history-toggle"}
+              variant="outline"
+              size="xs"
+              phx-click="flow_test_history"
+              phx-value-id={@test.id}
+              phx-target={@target}
+              aria-expanded={to_string(@open?)}
+            >
+              History
+            </.alternera_button>
+            <.alternera_button
+              :if={@can_write? and Map.get(@tests, :staleness?, false)}
+              id={"#{@row_id}-staleness"}
+              variant="outline"
+              size="xs"
+              phx-click="flow_test_staleness"
+              phx-value-id={@test.id}
+              phx-target={@target}
+              disabled={not is_nil(@checking)}
+              title="Check the test's stubs against newer recorded traffic"
+            >
+              {if @checking == @test.id, do: "Checking…", else: "Check staleness"}
+            </.alternera_button>
+            <.alternera_badge :if={@updates > 0} id={"#{@row_id}-updates"} color="amber">
+              {@updates} {if @updates == 1, do: "update", else: "updates"}
+            </.alternera_badge>
+          </div>
+          <.history :if={@rows} id={@row_id} rows={@rows} timezone={@timezone} />
+        </section>
+      </div>
     </div>
     """
   end
@@ -488,14 +500,6 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTestsPanel do
 
   defp request_line(_test), do: ""
 
-  # The tests whose latest stored run failed, as the review's queue counts them.
-  @failing_outcomes [:failed, :stopped_matching, :answered_by_another, :error]
-
-  defp stored_failing(%{saved: saved}),
-    do: Enum.count(saved, fn {_id, result} -> result[:outcome] in @failing_outcomes end)
-
-  defp stored_failing(_tests), do: 0
-
   defp format_time(nil, _timezone), do: ""
 
   defp format_time(at, timezone) do
@@ -518,4 +522,44 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTestsPanel do
 
     if failing > 0, do: "#{failing} failing, #{passing} passing", else: "#{passing} passing"
   end
+
+  attr :id, :string, required: true
+  attr :flow_id, :string, required: true, doc: "the flow's DOM id"
+  attr :flow, :map, required: true
+
+  @doc """
+  The red **Review N failures** link, as on the Tests page: on the Tests tab's
+  panel, and after the tabs on the others. Closing the review comes back to
+  the tab it was opened from.
+  """
+  def review_failures(assigns) do
+    tests = assigns.flow.tests
+
+    assigns =
+      assign(assigns,
+        failing_ids: FlowTests.failing_ids(tests),
+        query: %{
+          "test_review" => "failures",
+          "test_review_from" => review_from(assigns.flow_id),
+          "test_review_tab" => to_string(assigns.flow.details_tab),
+          "test_review_pipeline" => to_string(assigns.flow.pipeline.id)
+        }
+      )
+
+    ~H"""
+    <.link
+      id={@id}
+      navigate={"/pipelines?" <> URI.encode_query(Map.put(@query, "test_review_tests", Enum.join(@failing_ids, ",")))}
+      class="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md bg-red-100 dark:bg-red-900/40 text-red-800 dark:text-red-200 border border-red-300 dark:border-red-700 hover:bg-red-200 dark:hover:bg-red-900/60"
+      title="Review the failing tests, on the Pipelines page"
+    >
+      <.icon name="hero-x-circle" class="w-4 h-4" />
+      Review {length(@failing_ids)} failure{if length(@failing_ids) == 1, do: "", else: "s"}
+    </.link>
+    """
+  end
+
+  # Where closing the review goes back to: a Workbench tab's ids start so.
+  defp review_from("workbench-" <> _rest), do: "workbench"
+  defp review_from(_id), do: "flow"
 end

@@ -91,6 +91,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Events do
   alias AlterneraProxy.Pipelines.Private
   alias AlterneraProxy.Pipelines.SiteUpstream
   alias AlterneraProxy.Plugins
+  alias AlterneraProxy.Testing.PipelineTests
   alias AlterneraProxyWeb.Components.ConditionEditor
   alias AlterneraProxyWeb.Components.HostPatternField
   alias AlterneraProxyWeb.Components.ProxyUserCondition
@@ -1816,6 +1817,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Events do
   defp saved(socket, id, close?, warnings) do
     case Ash.get(AlterneraProxy.Pipelines.Pipeline, id, actor: socket.assigns.current_user) do
       {:ok, pipeline} ->
+        PipelineTests.after_save(pipeline.id, pipeline.tenant_id,
+          actor: socket.assigns.current_user
+        )
+
         Editor.notify_host(
           socket,
           {:pipeline_saved, if(close?, do: :updated, else: {:kept_open, pipeline}), warnings}

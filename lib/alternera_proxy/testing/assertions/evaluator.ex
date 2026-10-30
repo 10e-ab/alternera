@@ -58,7 +58,13 @@ defmodule AlterneraProxy.Testing.Assertions.Evaluator do
     "request_url" => Assertions.RequestUrlAssertion,
     # Pipeline test assertions (spec 067)
     "answered_by" => Assertions.AnsweredByAssertion,
-    "store_writes" => Assertions.StoreWritesAssertion
+    "store_writes" => Assertions.StoreWritesAssertion,
+    # A step of the run, named by `pipeline_id` and `step_id`
+    "step_called" => Assertions.StepCalledAssertion,
+    "step_outcome" => Assertions.StepOutcomeAssertion,
+    "step_summary" => Assertions.StepSummaryAssertion,
+    "step_input" => Assertions.StepSpyAssertion,
+    "step_output" => Assertions.StepSpyAssertion
   }
 
   @doc """
@@ -394,16 +400,16 @@ defmodule AlterneraProxy.Testing.Assertions.Evaluator do
     # Try to extract actual value from common reason patterns
     actual =
       cond do
-        # "Expected status code 200, got 500"
-        match = Regex.run(~r/got (\S+)$/, reason) ->
-          List.last(match)
-
         # "Expected header value 'foo', got 'bar'"
         match = Regex.run(~r/got '([^']*)'/, reason) ->
           List.last(match)
 
         # "Expected header value \"foo\", got \"bar\""
         match = Regex.run(~r/got "([^"]*)"/, reason) ->
+          List.last(match)
+
+        # "Expected status code 200, got 500"
+        match = Regex.run(~r/got (\S+)$/, reason) ->
           List.last(match)
 
         true ->

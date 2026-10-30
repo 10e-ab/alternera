@@ -323,8 +323,22 @@
     @apply shrink-0 transition-transform duration-150;
   }
 
-  .ap-chevron[data-open] {
+  .ap-chevron[data-open],
+  .ap-fold-row[open] > summary .ap-chevron {
     @apply rotate-90;
+  }
+
+  /* `<.fold_row>`: one line of a list that opens to the row. */
+  .ap-fold-row {
+    @apply border-b border-gray-200 last:border-b-0 dark:border-gray-700;
+  }
+
+  .ap-fold-row-line {
+    @apply flex cursor-pointer list-none items-center gap-1.5 py-1 text-xs text-gray-800 dark:text-gray-200;
+  }
+
+  .ap-fold-row-line::-webkit-details-marker {
+    display: none;
   }
 
   /* Underline tabs: `ap-tab` is the look of a tab (a bottom border that
@@ -528,6 +542,34 @@
   .ap-flow-details-tabbed > .ap-flow-details {
     @apply min-h-0 flex-1 border-0;
     width: auto !important;
+  }
+  /* A test looked at, not edited (`FlowTestSidebar`): the editor's own
+   * fields, plainly readable, without the controls that would change them. */
+  [data-test-view] :is(input, select, textarea):disabled {
+    @apply cursor-default bg-gray-50 opacity-100 dark:bg-gray-800;
+    -webkit-text-fill-color: currentColor;
+  }
+  [data-test-view] select:disabled {
+    @apply appearance-none bg-none;
+  }
+  [data-test-view] fieldset:disabled button[phx-click*="remove"],
+  [data-test-view] fieldset:disabled button[phx-click*="add"] {
+    @apply hidden;
+  }
+
+  /* What the test picked says of a node (`FlowTestFacts`), at its bottom:
+   * sky for what held, orange for what did not, the words say which. */
+  .ap-flow-facts {
+    @apply mt-1 block w-full max-w-[13rem] space-y-0.5;
+  }
+  .ap-flow-fact {
+    @apply block w-full max-w-[13rem] truncate text-left text-[11px] font-medium text-gray-600 dark:text-gray-300;
+  }
+  .ap-flow-fact[data-tone="pass"] {
+    @apply text-sky-700 dark:text-sky-300;
+  }
+  .ap-flow-fact[data-tone="fail"] {
+    @apply text-orange-700 dark:text-orange-300;
   }
   /* Tests (`FlowTestsPanel`): the tests left of the diagram. */
   .ap-flow-tests-list {

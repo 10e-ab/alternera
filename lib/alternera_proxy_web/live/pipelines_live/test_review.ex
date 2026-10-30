@@ -9,17 +9,23 @@ defmodule AlterneraProxyWeb.PipelinesLive.TestReview do
   and the editor's Tests panel (`{:pipeline, id}`, sent to the page as
   `{:pipeline_test_review, scope}`).
 
-  The queue is `PipelineTests.failing_tests/2`: the enabled tests whose
-  latest STORED run failed. Each item opens with a fresh run on the saved
+  The queue is `PipelineTests.failing_now/3`: the scope's enabled tests are
+  run and stored, and those whose latest stored run failed are reviewed.
+  Closing tells the page (`{:pipeline_test_review_closed}`), which goes back
+  to the flow the review came from. Each item opens with a fresh run on the saved
   pipelines (`PipelineTests.run/2`, off the LiveView process with
   `start_async/3`): a stored result is JSON and cannot be accepted, and the
-  fresh one is what the verdicts take. For each failing expectation the
-  modal shows its type, expected and actual (masked for a viewer who sees
-  recorded values masked, as the Tests panel does) and the **Ignore this
-  field** options `PipelineTests.ignorable/2` offers: a header in this
-  test, a body path in this test or in every test of the tenant.
-  **Accept new result** makes the run's result the expectations. Both
-  verdicts (`Testing.Review.accept_pipeline_result/3`,
+  fresh one is what the verdicts take. The failing expectations show as the
+  Tests page's Review Changes does, a page per step and the response's last
+  (`pages/1`, **Next** and **Previous** going through them before the queue):
+  **Headers Changed**, **Body Changed** and whatever else failed, each with the diff of expected against actual (none
+  for a viewer who sees recorded values masked, as the Tests panel does) and
+  the options `PipelineTests.ignorable/2` offers: a header in this test, a
+  body path in this test or in every test of the tenant.
+  **Accept** on a row and **Update test headers** or **Update test body** take
+  the run's value for those rows alone
+  (`Testing.Review.accept_pipeline_failures/4`); **Update test with all
+  changes** makes the run's result the expectations. The verdicts (`Testing.Review.accept_pipeline_result/3`,
   `ignore_pipeline_field/4`) write with the `updated_at` of the test on
   screen; a test somebody changed in between is refused (`{:stale, by}`),
   said, read again and run again. After a verdict the item runs again and
@@ -59,15 +65,20 @@ defmodule AlterneraProxyWeb.PipelinesLive.TestReview do
 
   require Logger
 
-  alias AlterneraProxy.DataMasker
   alias AlterneraProxy.MaskingAccess
+  alias AlterneraProxy.Pipelines.Pipeline
+  alias AlterneraProxy.Pipelines.TestRun.Compare
   alias AlterneraProxy.Review.Session, as: ReviewSession
   alias AlterneraProxy.Review.Sessions, as: ReviewSessions
+  alias AlterneraProxy.Testing.AssertionSuggestions, as: Suggestions
   alias AlterneraProxy.Testing.PipelineTest
   alias AlterneraProxy.Testing.PipelineTests
   alias AlterneraProxy.Testing.Review
+  alias AlterneraProxyWeb.Components.AssertionDiff
+  alias AlterneraProxyWeb.DiffHelper
   alias AlterneraProxyWeb.NotificationHelpers
   alias AlterneraProxyWeb.PipelinesLive.EditingPresence
+  alias AlterneraProxyWeb.PipelinesLive.FlowGraph
   alias AlterneraProxyWeb.PipelinesLive.TestReviewUpdate
   alias AlterneraProxyWeb.PipelinesLive.TestsPanel
   alias AlterneraProxyWeb.TestWriteAccess
@@ -118,6 +129,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.TestReview do
      |> assign_new(:names, fn -> %{} end)
      |> assign_new(:result, fn -> nil end)
      |> assign_new(:failures, fn -> [] end)
+     |> assign_new(:page_index, fn -> 0 end)
+     |> assign_new(:handling, fn -> nil end)
      |> assign_new(:run_generation, fn -> 0 end)
      |> assign_new(:running?, fn -> false end)
      |> assign_new(:deciding?, fn -> false end)
@@ -143,8 +156,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.TestReview do
 
     case access(socket, "open", mode) do
       :granted ->
-        case queue(mode, scope, tenant_id) do
+        case queue(mode, scope, user, tenant_id) do
           [] ->
+            send(self(), {:pipeline_test_review_closed})
             NotificationHelpers.notify_info(socket, nothing_text(mode))
 
           tests ->
@@ -175,8 +189,11 @@ defmodule AlterneraProxyWeb.PipelinesLive.TestReview do
     end
   end
 
-  defp queue(:failures, scope, tenant_id), do: PipelineTests.failing_tests(scope, tenant_id)
-  defp queue(:updates, scope, tenant_id), do: PipelineTests.pending_updates(scope, tenant_id)
+  defp queue(:failures, scope, user, tenant_id),
+    do: PipelineTests.failing_now(scope, tenant_id, actor: user)
+
+  defp queue(:updates, scope, _user, tenant_id),
+    do: PipelineTests.pending_updates(scope, tenant_id)
 
   defp nothing_text(:failures), do: "No failures to review"
   defp nothing_text(:updates), do: "No updates to review"
@@ -188,6 +205,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.TestReview do
   end
 
   defp open_current(socket) do
+    socket = assign(socket, page_index: 0, failures: [], handling: nil)
+
     case current(socket.assigns) do
       nil ->
         assign(socket,
@@ -222,7 +241,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.TestReview do
     generation = socket.assigns.run_generation + 1
 
     socket
-    |> assign(run_generation: generation, running?: true, result: nil, failures: [])
+    |> assign(run_generation: generation, running?: true, result: nil)
     |> start_async(:review_run, fn ->
       {generation, test.id, PipelineTests.run(test, tenant_id)}
     end)
@@ -233,11 +252,17 @@ defmodule AlterneraProxyWeb.PipelinesLive.TestReview do
     current = current(socket.assigns)
 
     if (generation == socket.assigns.run_generation and current) && current.id == test_id do
+      failures =
+        socket.assigns.failures
+        |> settled(failures(current, result, socket.assigns), result, socket.assigns.handling)
+
       {:noreply,
        assign(socket,
          running?: false,
          result: result,
-         failures: failures(current, result)
+         failures: failures,
+         handling: nil,
+         page_index: min(socket.assigns.page_index, max(length(pages(failures)) - 1, 0))
        )}
     else
       {:noreply, socket}
@@ -256,7 +281,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.TestReview do
   end
 
   def handle_async(:review_verdict, {:ok, {test_id, what, outcome}}, socket) do
-    socket = assign(socket, :deciding?, false)
+    handling = if match?({:ok, _test}, outcome), do: socket.assigns.handling
+    socket = assign(socket, deciding?: false, handling: handling)
 
     case outcome do
       {:ok, _test} ->
@@ -430,22 +456,142 @@ defmodule AlterneraProxyWeb.PipelinesLive.TestReview do
     do: Enum.map(queue, &if(&1.id == test.id, do: test, else: &1))
 
   # Each failing expectation with what Ignore this field offers for it,
-  # numbered across the item (`pipeline-test-review-ignore-<n>-…`).
-  defp failures(test, %{outcome: :failed} = result) do
+  # numbered across the item (`pipeline-test-review-ignore-<n>-…`). A spy's
+  # row holds no recorded value: `spy` is its diff, from this run, for one
+  # who may see it.
+  defp failures(test, %{outcome: :failed} = result, assigns) do
+    known =
+      Suggestions.data(%{
+        run: result[:observed],
+        masked: assigns.masked,
+        shown: &Suggestions.redacted(&1, assigns.tenant_id)
+      })
+
+    expectations = Compare.all_assertions(test.expectations)
+
     {rows, _next} =
       result.detail
       |> Map.get(:failed)
       |> List.wrap()
       |> Enum.map_reduce(0, fn failure, n ->
-        fields = PipelineTests.ignorable(test, failure)
+        spy = spy_mismatch(test, failure, known)
+        fields = PipelineTests.ignorable(test, failure) ++ spy_fields(failure, spy)
         options = Enum.with_index(fields, n)
-        {%{failure: failure, options: options}, n + length(fields)}
+        acceptable? = Compare.retake_row(test.expectations, failure[:id], observed(result)) != nil
+
+        row = %{
+          failure: failure,
+          spy: spy,
+          options: options,
+          acceptable?: acceptable?,
+          name: header_name(test, failure[:id]),
+          assertion: Enum.find(expectations, &(&1["id"] == failure[:id]))
+        }
+
+        {row, n + length(fields)}
       end)
 
-    rows
+    with_steps(rows, assigns.tenant_id)
   end
 
-  defp failures(_test, _result), do: []
+  defp failures(_test, _result, _assigns), do: []
+
+  # As the Tests page's sections do, what a verdict settled stays on screen,
+  # muted: a row the run no longer fails keeps its place, marked with how.
+  defp settled(rows, fresh, %{outcome: outcome}, handling) when outcome in [:passed, :failed] do
+    by_id = Map.new(fresh, &{&1.failure[:id], &1})
+
+    kept =
+      Enum.map(rows, fn row ->
+        by_id[row.failure[:id]] || Map.put_new(done(row), :handled, handling || :passing)
+      end)
+
+    shown = MapSet.new(rows, & &1.failure[:id])
+    kept ++ Enum.reject(fresh, &MapSet.member?(shown, &1.failure[:id]))
+  end
+
+  defp settled(_rows, fresh, _result, _handling), do: fresh
+
+  defp done(row), do: %{row | options: [], acceptable?: false}
+
+  defp observed(result), do: result[:observed] || %{}
+
+  # Every row with the step it looks at, named as the Pipelines page names one
+  # (`transform-1 · Transform`).
+  defp with_steps(rows, tenant_id) do
+    names =
+      rows
+      |> Enum.map(&(&1.assertion || %{})["pipeline_id"])
+      |> Enum.reject(&is_nil/1)
+      |> Enum.uniq()
+      |> Map.new(&{&1, flow_of(&1, tenant_id)})
+
+    Enum.map(rows, &Map.put(&1, :step, step_of(&1.assertion, names)))
+  end
+
+  defp flow_of(pipeline_id, tenant_id) do
+    case Ash.get(Pipeline, pipeline_id, tenant: tenant_id, authorize?: false) do
+      {:ok, pipeline} ->
+        FlowGraph.build(pipeline)
+
+      {:error, error} ->
+        Logger.warning(
+          "[PipelinesLive.TestReview] Could not name the steps of #{pipeline_id}: #{inspect(error)}"
+        )
+
+        nil
+    end
+  end
+
+  defp step_of(%{"upstream" => true, "pipeline_id" => id}, _names),
+    do: %{key: {id, :upstream}, label: "Upstream"}
+
+  defp step_of(%{"step_id" => step_id, "pipeline_id" => id}, names) when is_binary(step_id) do
+    label =
+      case names[id] && FlowGraph.find_by_id(names[id], step_id) do
+        %{name: name} -> "#{step_id} · #{name}"
+        _gone -> step_id
+      end
+
+    %{key: {id, step_id}, label: label}
+  end
+
+  defp step_of(_assertion, _names), do: nil
+
+  # One page per step, the response's expectations together on the last.
+  defp pages(failures) do
+    {steps, response} = Enum.split_with(failures, & &1.step)
+
+    pages =
+      steps
+      |> Enum.group_by(& &1.step.key)
+      |> Map.values()
+      |> Enum.sort_by(fn [row | _] -> Enum.find_index(steps, &(&1 == row)) end)
+      |> Enum.map(fn [row | _] = rows -> %{title: row.step.label, rows: rows} end)
+
+    if response == [], do: pages, else: pages ++ [%{title: "Response", rows: response}]
+  end
+
+  defp header_name(test, id) do
+    test.expectations
+    |> Compare.all_assertions()
+    |> Enum.find_value(&(&1["id"] == id && &1["header_name"]))
+  end
+
+  defp spy_mismatch(test, failure, known) do
+    test.expectations
+    |> Compare.step_assertions()
+    |> Enum.find(&(&1["id"] == failure[:id] and &1["type"] in ["step_input", "step_output"]))
+    |> case do
+      nil -> nil
+      row -> Suggestions.spy_mismatch(row, known)
+    end
+  end
+
+  defp spy_fields(_failure, nil), do: []
+
+  defp spy_fields(failure, %{paths: paths}),
+    do: Enum.map(paths, &{:spy_body, failure[:id], &1})
 
   # ── events ─────────────────────────────────────────────────────────────
 
@@ -483,8 +629,25 @@ defmodule AlterneraProxyWeb.PipelinesLive.TestReview do
       opts = verdict_opts(socket)
 
       {:noreply,
-       decide(socket, test, "Accepted the new result", fn ->
+       decide(assign(socket, :handling, :accepted), test, "Accepted the new result", fn ->
          Review.accept_pipeline_result(test, result, opts)
+       end)}
+    else
+      {:refused, message} -> {:noreply, NotificationHelpers.notify_error(socket, message)}
+    end
+  end
+
+  def handle_event("review_accept_rows", %{"ids" => ids}, socket) do
+    ids = String.split(ids, ",", trim: true)
+
+    with {:ok, test, result} <- decidable(socket, "review_accept_rows"),
+         true <- acceptable?(socket, ids) || {:refused, "This change cannot be accepted alone"} do
+      opts = verdict_opts(socket)
+      socket = assign(socket, :handling, :accepted)
+
+      {:noreply,
+       decide(socket, test, "Accepted the change", fn ->
+         Review.accept_pipeline_failures(test, ids, result, opts)
        end)}
     else
       {:refused, message} -> {:noreply, NotificationHelpers.notify_error(socket, message)}
@@ -498,6 +661,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.TestReview do
          :ok <- ignorable_for(field, scope) do
       opts = verdict_opts(socket)
       scope = String.to_existing_atom(scope)
+      socket = assign(socket, :handling, :ignored)
 
       {:noreply,
        decide(socket, test, ignored_text(field, scope), fn ->
@@ -648,6 +812,11 @@ defmodule AlterneraProxyWeb.PipelinesLive.TestReview do
 
   # `origin:` names this view in the verdict's broadcast, so the event can be
   # told from one the same person made in another tab (`by` is a name).
+  defp acceptable?(socket, ids) do
+    offered = for %{acceptable?: true, failure: %{id: id}} <- socket.assigns.failures, do: id
+    ids != [] and Enum.all?(ids, &(&1 in offered))
+  end
+
   defp verdict_opts(socket) do
     %{current_user: user, tenant_id: tenant_id} = socket.assigns
     [actor: user, tenant: tenant_id, origin: origin(socket)]
@@ -669,6 +838,14 @@ defmodule AlterneraProxyWeb.PipelinesLive.TestReview do
   defp ignored_text({_kind, _type, field}, :tenant), do: "#{field} is ignored in every test"
 
   defp step(socket, direction) do
+    page = socket.assigns.page_index + direction
+
+    if page in 0..(length(pages(socket.assigns.failures)) - 1)//1,
+      do: assign(socket, :page_index, page),
+      else: step_test(socket, direction)
+  end
+
+  defp step_test(socket, direction) do
     %{queue: queue, index: index} = socket.assigns
     claimed = claimed_by_others(socket)
 
@@ -688,6 +865,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.TestReview do
   end
 
   defp close(socket) do
+    send(self(), {:pipeline_test_review_closed})
+
     socket
     |> leave_review_session()
     |> unsubscribe()
@@ -1027,8 +1206,12 @@ defmodule AlterneraProxyWeb.PipelinesLive.TestReview do
               if(@mode == :updates, do: "border-l-amber-500", else: "border-l-orange-500")
             ]}>
               <div class="min-w-0 flex-1 text-xs text-gray-900 dark:text-gray-100">
-                <div id="pipeline-test-review-position" class="font-semibold">
-                  {@index + 1} of {length(@queue)}
+                <div
+                  :if={length(@queue) > 1}
+                  id="pipeline-test-review-position"
+                  class="font-semibold"
+                >
+                  {if @mode == :updates, do: "Update", else: "Test"} {@index + 1} of {length(@queue)}
                 </div>
                 <div
                   id="pipeline-test-review-name"
@@ -1096,73 +1279,15 @@ defmodule AlterneraProxyWeb.PipelinesLive.TestReview do
               {TestsPanel.describe(@result)}
             </p>
 
-            <table
+            <.failure_sections
               :if={@failures != []}
-              id="pipeline-test-review-failures"
-              class="ap-table ap-table-compact text-xs"
-            >
-              <thead>
-                <tr>
-                  <th>Expectation</th>
-                  <th>Expected</th>
-                  <th>Actual</th>
-                  <th>Why</th>
-                  <th>Ignore this field</th>
-                </tr>
-              </thead>
-              <tbody>
-                <tr :for={row <- @failures}>
-                  <td>{humanize(row.failure[:type])}</td>
-                  <td class="font-mono break-all">
-                    {if @masked, do: DataMasker.mask_value(), else: shown(row.failure[:expected])}
-                  </td>
-                  <td class="font-mono break-all">
-                    {if @masked, do: DataMasker.mask_value(), else: shown(row.failure[:actual])}
-                  </td>
-                  <td>
-                    {if @masked,
-                      do: "The values are recorded traffic, masked for you.",
-                      else: row.failure[:reason] && to_string(row.failure[:reason])}
-                  </td>
-                  <td>
-                    <div class="flex flex-col items-start gap-1">
-                      <%= for {field, n} <- row.options do %>
-                        <button
-                          type="button"
-                          id={"pipeline-test-review-ignore-#{n}-test"}
-                          phx-click="review_ignore"
-                          phx-value-option={n}
-                          phx-value-scope="test"
-                          phx-target={@myself}
-                          disabled={@deciding? or @running?}
-                          class="ap-btn ap-btn-outline ap-btn-xs"
-                        >
-                          <span>Ignore <span class="font-mono">{field_name(field)}</span> in this test</span>
-                        </button>
-                        <button
-                          :if={@tenant_wide? and match?({:body, _, _}, field)}
-                          type="button"
-                          id={"pipeline-test-review-ignore-#{n}-tenant"}
-                          phx-click="review_ignore"
-                          phx-value-option={n}
-                          phx-value-scope="tenant"
-                          phx-target={@myself}
-                          disabled={@deciding? or @running?}
-                          title="Left out of the body comparison of every test of this tenant, mocks' too"
-                          class="ap-btn ap-btn-outline ap-btn-xs"
-                        >
-                          <span>Ignore <span class="font-mono">{field_name(field)}</span>
-                          in every test</span>
-                        </button>
-                      <% end %>
-                      <span :if={row.options == []} class="text-gray-500 dark:text-gray-400">
-                        Accept, or fix the pipeline
-                      </span>
-                    </div>
-                  </td>
-                </tr>
-              </tbody>
-            </table>
+              failures={@failures}
+              page_index={@page_index}
+              masked={@masked}
+              tenant_wide?={@tenant_wide?}
+              disabled={@deciding? or @running?}
+              target={@myself}
+            />
           </div>
         </:body>
         <:actions>
@@ -1188,12 +1313,13 @@ defmodule AlterneraProxyWeb.PipelinesLive.TestReview do
             phx-target={@myself}
             disabled={@deciding? or @running?}
             title="The result of this run becomes the test's expectations"
-            class="ap-btn ap-btn-primary"
+            class="ap-btn ap-btn-success"
           >
             <.icon
-              name={if @deciding?, do: "hero-arrow-path", else: "hero-check"}
-              class={["w-4 h-4 mr-1", @deciding? && "animate-spin"]}
-            /> Accept new result
+              :if={@deciding?}
+              name="hero-arrow-path"
+              class="w-4 h-4 mr-1 animate-spin"
+            /> Update test with all changes
           </button>
           <button
             :if={@mode == :updates && @entry && not @complete?}
@@ -1227,7 +1353,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.TestReview do
             id="pipeline-test-review-previous"
             phx-click="review_previous"
             phx-target={@myself}
-            disabled={@index == 0 or @deciding?}
+            disabled={(@index == 0 and @page_index == 0) or @deciding?}
             class="ap-btn ap-btn-secondary"
           >
             <.icon name="hero-chevron-left" class="w-4 h-4 mr-1" /> Previous
@@ -1247,6 +1373,349 @@ defmodule AlterneraProxyWeb.PipelinesLive.TestReview do
     </div>
     """
   end
+
+  attr :failures, :list, required: true
+  attr :page_index, :integer, required: true
+  attr :masked, :boolean, required: true
+  attr :tenant_wide?, :boolean, required: true
+  attr :disabled, :boolean, required: true
+  attr :target, :any, required: true
+
+  # Laid out as the Tests page's Review Changes, a page per step: Headers
+  # Changed, Body Changed, then whatever else failed, each with its own update.
+  defp failure_sections(assigns) do
+    pages = pages(assigns.failures)
+    page = Enum.at(pages, assigns.page_index) || hd(pages)
+    groups = Enum.group_by(page.rows, &section/1)
+
+    assigns =
+      assign(assigns,
+        page: page,
+        page_count: length(pages),
+        headers: Map.get(groups, :headers, []),
+        bodies: Map.get(groups, :bodies, []),
+        others: Map.get(groups, :others, [])
+      )
+
+    ~H"""
+    <div id="pipeline-test-review-failures" class="space-y-6 text-sm">
+      <div id="pipeline-test-review-page" class="flex items-baseline justify-between gap-2">
+        <h3 class="font-semibold text-gray-900 dark:text-gray-100">{@page.title}</h3>
+        <span
+          :if={@page_count > 1}
+          id="pipeline-test-review-page-position"
+          class="text-xs text-gray-600 dark:text-gray-300"
+        >
+          Page {@page_index + 1} of {@page_count}
+        </span>
+      </div>
+      <div
+        :if={@headers != []}
+        id="pipeline-test-review-headers"
+        data-handled={to_string(handled?(@headers))}
+        class={card_class(handled?(@headers))}
+      >
+        <h3 class="font-semibold text-gray-900 dark:text-gray-100 mb-2 flex items-center gap-2">
+          Headers Changed <.handled_badge :if={handled?(@headers)} state={hd(@headers).handled} />
+        </h3>
+        <div class="space-y-2 max-h-[45vh] overflow-y-auto">
+          <div
+            :for={row <- @headers}
+            data-header-row={row.name}
+            data-muted={to_string(handled?([row]))}
+            class={[
+              "p-2 rounded",
+              not handled?([row]) && "border-l-4 border-amber-500 bg-gray-50 dark:bg-gray-800"
+            ]}
+          >
+            <div class="flex items-center justify-between gap-2">
+              <span class="flex items-center gap-2">
+                <span class={[
+                  "font-medium",
+                  if(handled?([row]),
+                    do: "text-gray-500 dark:text-gray-400",
+                    else: "text-gray-900 dark:text-gray-100"
+                  )
+                ]}>
+                  {row.name}
+                </span>
+                <.handled_badge :if={handled?([row])} state={row.handled} />
+              </span>
+              <.row_actions row={row} disabled={@disabled} target={@target} tenant_wide?={false} />
+            </div>
+            <p :if={@masked} class="text-xs text-gray-600 dark:text-gray-300">
+              The values are recorded traffic, masked for you.
+            </p>
+            <div
+              :if={not @masked and handled?([row])}
+              class="mt-1 font-mono text-xs text-gray-500 dark:text-gray-400"
+            >
+              <div>- {shown(expected(row))}</div>
+              <div>+ {shown(actual(row))}</div>
+            </div>
+            <div :if={not @masked and not handled?([row])} class="mt-1 font-mono text-xs">
+              <div class="text-red-700 dark:text-red-300">- {shown(expected(row))}</div>
+              <div class="text-blue-700 dark:text-blue-300">+ {shown(actual(row))}</div>
+            </div>
+          </div>
+        </div>
+        <.update_section
+          :if={ids(@headers) != "" or handled?(@headers)}
+          id="pipeline-test-review-update-headers"
+          ids={ids(@headers)}
+          disabled={@disabled or handled?(@headers)}
+          target={@target}
+        >
+          Update test headers
+        </.update_section>
+      </div>
+
+      <.failure_block
+        :for={row <- @bodies}
+        title="Body Changed"
+        row={row}
+        masked={@masked}
+        tenant_wide?={@tenant_wide?}
+        disabled={@disabled}
+        target={@target}
+        update="Update test body"
+      />
+      <.failure_block
+        :for={row <- @others}
+        title={section_title(row)}
+        row={row}
+        masked={@masked}
+        tenant_wide?={@tenant_wide?}
+        disabled={@disabled}
+        target={@target}
+        update="Accept"
+      />
+    </div>
+    """
+  end
+
+  attr :title, :string, required: true
+  attr :row, :map, required: true
+  attr :masked, :boolean, required: true
+  attr :tenant_wide?, :boolean, required: true
+  attr :disabled, :boolean, required: true
+  attr :target, :any, required: true
+  attr :update, :string, required: true
+
+  defp failure_block(assigns) do
+    assigns = assign(assigns, :lines, diff_lines(assigns.row, assigns.masked))
+
+    ~H"""
+    <div data-handled={to_string(handled?([@row]))} class={card_class(handled?([@row]))}>
+      <h3 class="font-semibold text-gray-900 dark:text-gray-100 mb-2 flex items-center gap-2">
+        {@title} <.handled_badge :if={handled?([@row])} state={@row.handled} />
+      </h3>
+      <p :if={not @masked and @lines == [] and @row.failure[:reason]} class="mb-2">
+        {to_string(@row.failure[:reason])}
+      </p>
+      <div :if={@lines != []} class={[handled?([@row]) && "opacity-60"]}>
+        <AssertionDiff.assertion_diff
+          id={"pipeline-test-review-diff-#{@row.failure[:id]}"}
+          lines={@lines}
+          tall
+        />
+      </div>
+      <p :if={@masked} class="text-gray-700 dark:text-gray-300">
+        The values are recorded traffic, masked for you.
+      </p>
+      <div :if={@row.options != []} class="mt-3">
+        <p class="text-xs text-gray-700 dark:text-gray-300 mb-1.5">
+          Still changing — not covered by any ignore rule:
+        </p>
+        <div class="flex flex-wrap gap-1.5">
+          <.row_actions
+            row={@row}
+            disabled={@disabled}
+            target={@target}
+            tenant_wide?={@tenant_wide?}
+            accept?={false}
+          />
+        </div>
+      </div>
+      <.update_section
+        :if={@row.acceptable? or handled?([@row])}
+        id={"pipeline-test-review-accept-#{@row.failure[:id]}"}
+        ids={@row.failure[:id]}
+        disabled={@disabled or handled?([@row])}
+        target={@target}
+      >
+        {@update}
+      </.update_section>
+    </div>
+    """
+  end
+
+  attr :id, :string, required: true
+  attr :ids, :string, required: true
+  attr :disabled, :boolean, required: true
+  attr :target, :any, required: true
+  slot :inner_block, required: true
+
+  defp update_section(assigns) do
+    ~H"""
+    <div class="mt-3 pt-3 border-t border-gray-200 dark:border-gray-700">
+      <button
+        type="button"
+        id={@id}
+        phx-click="review_accept_rows"
+        phx-value-ids={@ids}
+        phx-target={@target}
+        disabled={@disabled}
+        class="ap-btn ap-btn-primary ap-btn-sm"
+      >
+        {render_slot(@inner_block)}
+      </button>
+    </div>
+    """
+  end
+
+  attr :row, :map, required: true
+  attr :disabled, :boolean, required: true
+  attr :target, :any, required: true
+  attr :tenant_wide?, :boolean, required: true
+  attr :accept?, :boolean, default: true
+
+  defp row_actions(assigns) do
+    ~H"""
+    <div class="flex flex-wrap items-center gap-1.5">
+      <%= for {field, n} <- @row.options do %>
+        <button
+          type="button"
+          id={"pipeline-test-review-ignore-#{n}-test"}
+          phx-click="review_ignore"
+          phx-value-option={n}
+          phx-value-scope="test"
+          phx-target={@target}
+          disabled={@disabled}
+          title={"Always ignore #{field_name(field)} for this test"}
+          class="ap-btn ap-btn-secondary ap-btn-xs gap-1 font-mono"
+        >
+          <.icon name="hero-eye-slash" class="w-3 h-3" /> Ignore {field_name(field)}
+        </button>
+        <button
+          :if={@tenant_wide? and match?({:body, _, _}, field)}
+          type="button"
+          id={"pipeline-test-review-ignore-#{n}-tenant"}
+          phx-click="review_ignore"
+          phx-value-option={n}
+          phx-value-scope="tenant"
+          phx-target={@target}
+          disabled={@disabled}
+          title="Left out of the body comparison of every test of this tenant, mocks' too"
+          class="ap-btn ap-btn-outline ap-btn-xs font-mono"
+        >
+          Ignore {field_name(field)} for all tests
+        </button>
+      <% end %>
+      <button
+        :if={@accept? and @row.acceptable?}
+        type="button"
+        id={"pipeline-test-review-accept-#{@row.failure[:id]}"}
+        phx-click="review_accept_rows"
+        phx-value-ids={@row.failure[:id]}
+        phx-target={@target}
+        disabled={@disabled}
+        class="ap-btn ap-btn-secondary ap-btn-xs"
+      >
+        Accept
+      </button>
+    </div>
+    """
+  end
+
+  attr :state, :atom, required: true
+
+  defp handled_badge(%{state: :ignored} = assigns) do
+    ~H"""
+    <span class="ap-pill ap-pill-round ap-pill-gray">
+      <.icon name="hero-eye-slash" class="w-3 h-3 mr-1" /> Covered by ignore rules
+    </span>
+    """
+  end
+
+  defp handled_badge(%{state: :accepted} = assigns) do
+    ~H"""
+    <span class="ap-pill ap-pill-round ap-pill-gray">
+      <.icon name="hero-check" class="w-3 h-3 mr-1" /> Updated
+    </span>
+    """
+  end
+
+  defp handled_badge(assigns) do
+    ~H"""
+    <span class="ap-pill ap-pill-round ap-pill-gray">No longer fails</span>
+    """
+  end
+
+  defp handled?(rows), do: Enum.all?(rows, & &1[:handled])
+
+  defp card_class(true),
+    do:
+      "p-4 rounded-lg bg-gray-50 dark:bg-gray-900/30 border border-gray-200 dark:border-gray-700"
+
+  defp card_class(false),
+    do:
+      "p-4 rounded-lg bg-white dark:bg-gray-900/60 border border-gray-200 dark:border-gray-700 " <>
+        "border-l-4 border-l-amber-500"
+
+  defp section(%{failure: %{type: type}}) when type in ["response_header", "request_header"],
+    do: :headers
+
+  defp section(%{failure: %{type: type}}) when type in ["response_body", "request_body"],
+    do: :bodies
+
+  defp section(_row), do: :others
+
+  defp section_title(%{failure: %{type: "step_input"}} = row),
+    do: "Input of #{row.step.label} changed#{spy_part(row.assertion)}"
+
+  defp section_title(%{failure: %{type: "step_output"}} = row),
+    do: "Output of #{row.step.label} changed#{spy_part(row.assertion)}"
+
+  defp section_title(%{step: %{label: label}} = row),
+    do: String.capitalize("#{humanize(row.failure[:type])}") <> " of #{label} changed"
+
+  defp section_title(row), do: String.capitalize("#{humanize(row.failure[:type])} changed")
+
+  defp spy_part(assertion) do
+    case Enum.reject(
+           [assertion["side"], assertion["part"], assertion["header_name"] || assertion["path"]],
+           &(&1 in [nil, ""])
+         ) do
+      [] -> ""
+      words -> " (#{Enum.join(words, " ")})"
+    end
+  end
+
+  defp ids(rows) do
+    rows |> Enum.filter(& &1.acceptable?) |> Enum.map_join(",", & &1.failure[:id])
+  end
+
+  defp expected(%{spy: %{expected: expected}}), do: expected
+  defp expected(%{failure: failure}), do: failure[:expected]
+
+  defp actual(%{spy: %{actual: actual}}), do: actual
+  defp actual(%{failure: failure}), do: failure[:actual]
+
+  defp diff_lines(_failure, true), do: []
+
+  defp diff_lines(failure, false) do
+    with expected when not is_nil(expected) <- text(expected(failure)),
+         actual when not is_nil(actual) <- text(actual(failure)) do
+      DiffHelper.compute_diff(expected, actual)
+    else
+      nil -> []
+    end
+  end
+
+  defp text(value) when is_binary(value), do: value
+  defp text(value) when value in [nil, :missing], do: nil
+  defp text(value), do: inspect(value, limit: :infinity, printable_limit: :infinity)
 
   defp field_name({_kind, _type, name}), do: name
 

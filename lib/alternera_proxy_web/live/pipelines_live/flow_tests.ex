@@ -21,8 +21,16 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTests do
 
   The whole list stays in memory, for the run, `failing/1` and the picked
   test; only the rows drawn are paged (`shown/2`), 20 a page, oldest first
-  (`tests_page`, in the flow page's address as `pipelines_tests_page`). A
-  test picked on another page is drawn above the page's rows.
+  (`tests_page`, in the flow page's address as `pipelines_tests_page`).
+
+  The test being edited, `tests.editing`, is `FlowTestEditing`'s.
+
+  One test is always picked while there are tests, on any page: the one
+  held, else the first on the page; after a delete the next one (`reload/2`).
+  Paging leaves the pick alone. `viewing` is its state for the details
+  column, read-only (`FlowTestSidebar`), where a node's click shows that
+  node's part of the test. A step's own details are not shown in Tests; the
+  Configuration tab has them.
 
   Each step's outcomes come from the run's `pipeline_steps`
   (`Pipelines.TestRun`), by pipeline: this pipeline's and, with the
@@ -37,7 +45,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTests do
   alias AlterneraProxyWeb.PipelinesLive.FlowExecutions
   alias AlterneraProxyWeb.PipelinesLive.FlowState
   alias AlterneraProxyWeb.PipelinesLive.FlowTestActions
+  alias AlterneraProxyWeb.PipelinesLive.FlowTestEditing
   alias AlterneraProxyWeb.PipelinesLive.TestsPanel
+  alias AlterneraProxyWeb.Workbench.PipelineTestEditorItem, as: Item
 
   @per_page 20
   @page_param "pipelines_tests_page"
@@ -48,10 +58,13 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTests do
           results: %{String.t() => map()},
           running?: boolean(),
           selected: String.t() | nil,
+          viewing: map() | nil,
+          scope: term(),
           generation: non_neg_integer(),
           ran_for: term(),
           masked?: boolean(),
-          error: String.t() | nil
+          error: String.t() | nil,
+          editing: map() | nil
         }
 
   @doc "The rows of a page."
@@ -90,27 +103,13 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTests do
 
   defp clamp_page(state), do: state
 
-  @doc """
-  What the list draws of `tests` at `page`: `rows`, the page's, the picked
-  test first when it is on another page (`pinned`, that page), so its run
-  stays shown; and `has_next?`.
-  """
-  @spec shown(map(), pos_integer()) :: %{
-          rows: [PipelineTest.t()],
-          pinned: pos_integer() | nil,
-          has_next?: boolean()
-        }
-  def shown(%{list: list} = tests, page) do
-    rows = Enum.slice(list, (page - 1) * @per_page, @per_page)
-    picked = tests[:selected]
-    index = Enum.find_index(list, &(&1.id == picked))
-
-    {rows, pinned} =
-      if index && not Enum.any?(rows, &(&1.id == picked)),
-        do: {[Enum.at(list, index) | rows], div(index, @per_page) + 1},
-        else: {rows, nil}
-
-    %{rows: rows, pinned: pinned, has_next?: page * @per_page < length(list)}
+  @doc "What the list draws of `tests` at `page`: `rows` and `has_next?`."
+  @spec shown(map(), pos_integer()) :: %{rows: [PipelineTest.t()], has_next?: boolean()}
+  def shown(%{list: list}, page) do
+    %{
+      rows: Enum.slice(list, (page - 1) * @per_page, @per_page),
+      has_next?: page * @per_page < length(list)
+    }
   end
 
   @doc """
@@ -140,7 +139,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTests do
           {[], "The pipeline's tests could not be read."}
       end
 
-    selected = before[:selected]
+    selected = kept_pick(before, list, Map.get(state, :tests_page, 1))
+    scope = MaskingAccess.scope(user, tenant_id)
 
     %{
       state
@@ -150,17 +150,60 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTests do
             saved: PipelineTests.latest_results([to_string(pipeline.id)], tenant_id),
             results: Map.get(before, :results, %{}),
             running?: Map.get(before, :running?, false),
-            selected: if(Enum.any?(list, &(&1.id == selected)), do: selected),
+            selected: selected,
+            viewing: nil,
+            scope: scope,
             generation: Map.get(before, :generation, 0),
             ran_for: Map.get(before, :ran_for),
-            masked?: MaskingAccess.scope(user, tenant_id) != :unmasked,
-            error: error
+            masked?: scope != :unmasked,
+            error: error,
+            editing: still_editing(before[:editing], list, error)
           }
           # Accept, delete, history, the stored run, the schedule, staleness.
           |> Map.merge(FlowTestActions.extras(to_string(pipeline.id), before, user, tenant_id))
     }
     |> clamp_page()
+    |> view_picked()
   end
+
+  # One test is always picked: the one held, the next one after it when it
+  # was deleted (the last when it was the last), else the first on the page.
+  defp kept_pick(_before, [], _page), do: nil
+
+  defp kept_pick(before, list, page) do
+    held = before[:selected]
+
+    cond do
+      Enum.any?(list, &(&1.id == held)) ->
+        held
+
+      held ->
+        index = Enum.find_index(before[:list] || [], &(&1.id == held)) || 0
+        (Enum.at(list, index) || List.last(list)).id
+
+      true ->
+        (Enum.at(list, (page - 1) * @per_page) || hd(list)).id
+    end
+  end
+
+  # What the details column draws of the test picked, read-only
+  # (`FlowTestEditing.shown/1`): masked once here, not on each render.
+  defp view_picked(%{tests: %{selected: nil} = tests} = state) do
+    selected = if match?(%{kind: :test_end}, state.selected), do: nil, else: state.selected
+    %{state | tests: %{tests | viewing: nil}, selected: selected}
+  end
+
+  defp view_picked(%{tests: tests} = state) do
+    test = Enum.find(tests.list, &(&1.id == tests.selected))
+    viewing = Item.view(test, state.pipeline, state.tenant_id, tests.scope)
+    %{state | tests: %{tests | viewing: viewing}}
+  end
+
+  # The test being edited (`FlowTestEditing`), unless it was deleted.
+  defp still_editing(%{test: %{id: id}} = editing, list, nil),
+    do: if(Enum.any?(list, &(&1.id == id)), do: editing)
+
+  defp still_editing(editing, _list, _error), do: editing
 
   @doc """
   A run to start, when one is due: `{state, fun}` with the state marked
@@ -202,11 +245,12 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTests do
 
   def take_run(state), do: {state, nil}
 
-  # The user's draft as a test run takes it, when the flow draws one.
-  defp draft_pipeline(%{draft: %{}, drawn_from: drawn, pipeline: pipeline}),
+  @doc "The user's draft as a test run takes it, when the flow draws one."
+  @spec draft_pipeline(FlowState.t()) :: map() | nil
+  def draft_pipeline(%{draft: %{}, drawn_from: drawn, pipeline: pipeline}),
     do: Map.put(drawn, :id, pipeline.id)
 
-  defp draft_pipeline(_state), do: nil
+  def draft_pipeline(_state), do: nil
 
   # What the tests ran against: the pipeline as drawn.
   defp fingerprint(state), do: :erlang.phash2({state.draft != nil, state.drawn_from})
@@ -244,6 +288,22 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTests do
 
   def resume(state), do: state
 
+  @doc "Drops test `id`'s run here: it no longer says anything about the test as saved."
+  @spec forget_result(FlowState.t(), String.t()) :: FlowState.t()
+  def forget_result(%{tests: %{} = tests} = state, id),
+    do: %{state | tests: %{tests | results: Map.delete(tests.results, id)}}
+
+  @doc """
+  The tests of a tab shown again read afresh, and run again at the next
+  `take_run/1`: one may have been changed elsewhere meanwhile, in the review.
+  """
+  @spec reread(FlowState.t(), term()) :: FlowState.t()
+  def reread(%{tests: %{} = tests} = state, user) do
+    %{state | tests: %{tests | results: %{}, ran_for: nil}} |> reload(user)
+  end
+
+  def reread(state, _user), do: state
+
   @doc "Runs the tests again at the next `take_run/1`."
   @spec run_again(FlowState.t()) :: FlowState.t()
   def run_again(%{tests: %{} = tests} = state), do: %{state | tests: %{tests | ran_for: nil}}
@@ -252,8 +312,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTests do
   @doc "Picks the test whose run the canvas draws (nil: none); a step's details close."
   @spec pick(FlowState.t(), String.t() | nil) :: FlowState.t()
   def pick(%{tests: %{} = tests} = state, id) do
-    if is_nil(id) or Enum.any?(tests.list, &(&1.id == id)) do
-      %{state | tests: %{tests | selected: id}, selected: nil}
+    if Enum.any?(tests.list, &(&1.id == id)) do
+      view_picked(%{state | tests: %{tests | selected: id}})
     else
       Logger.warning("Pipeline flow: test #{inspect(id)} is not one of #{state.pipeline.id}'s")
       state
@@ -274,6 +334,19 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTests do
   def picked(_state), do: nil
 
   @doc """
+  The run the flow draws: the last Run of the test being edited
+  (`FlowTestEditing`), else the picked test's here. nil before either.
+  """
+  @spec shown_run(FlowState.t()) :: map() | nil
+  def shown_run(state) do
+    case {FlowTestEditing.editing(state), picked(state)} do
+      {%{last_run: %{result: result}}, _picked} -> result
+      {_editing, {_test, result}} -> result
+      {_editing, nil} -> nil
+    end
+  end
+
+  @doc """
   The picked test's run as `FlowState.outcomes/1` draws it: the steps of
   each pipeline that ran, under its scope (`""` for this pipeline,
   `"w<n>:"` for a drawn wrapper). A pipeline the run did not reach has no
@@ -281,8 +354,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTests do
   """
   @spec scope_runs(FlowState.t()) :: %{String.t() => [map()]}
   def scope_runs(state) do
-    case picked(state) do
-      {_test, %{observed: %{pipeline_steps: by_pipeline}}} ->
+    case shown_run(state) do
+      %{observed: %{pipeline_steps: by_pipeline}} ->
         frames =
           [{"", state.pipeline} | Enum.map(state.wrappers, &{&1.scope <> ":", &1.pipeline})]
 
@@ -297,10 +370,25 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTests do
     end
   end
 
-  @doc "How many enabled tests failed in their run here (stopped matching and the like too)."
+  @doc "How many enabled tests fail (stopped matching and the like too): `failing_ids/1`."
   @spec failing(FlowState.t()) :: non_neg_integer()
-  def failing(%{tests: %{results: results}}),
-    do: Enum.count(results, fn {_id, result} -> result.outcome not in [:passed, :disabled] end)
-
+  def failing(%{tests: %{} = tests}), do: length(failing_ids(tests))
   def failing(_state), do: 0
+
+  @stored_failure [:failed, :stopped_matching, :answered_by_another, :error]
+
+  @doc """
+  The enabled tests that fail: in their run here, or, with none here yet, in
+  their latest stored run.
+  """
+  @spec failing_ids(map()) :: [String.t()]
+  def failing_ids(%{list: list, results: results, saved: saved}) do
+    for %{enabled: true, id: id} <- list, failing?(results[id], saved[id]), do: id
+  end
+
+  def failing_ids(_tests), do: []
+
+  defp failing?(nil, %{outcome: outcome}), do: outcome in @stored_failure
+  defp failing?(nil, nil), do: false
+  defp failing?(%{outcome: outcome}, _saved), do: outcome not in [:passed, :disabled]
 end

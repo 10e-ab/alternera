@@ -12,7 +12,10 @@ defmodule AlterneraProxy.Pipelines.TestRun.Compare do
       and `request_body` check it;
     * what the client got is the `response` (`status_code`,
       `response_header`, `response_body`), with `answered_by` and
-      `store_writes` beside it for those two assertion types.
+      `store_writes` beside it for those two assertion types;
+    * the step assertions (`step_called`, `step_outcome`, `step_summary`,
+      and a spy's `step_input` and `step_output`) name a step and read
+      `pipeline_steps`, every step outcome of the run (`Assertions.StepRuns`).
 
   Ignored body paths (`global_ignore_fields`) drop fields that change on
   every run from both sides of every body comparison.
@@ -20,6 +23,7 @@ defmodule AlterneraProxy.Pipelines.TestRun.Compare do
 
   alias AlterneraProxy.Testing.Assertions.Evaluator
   alias AlterneraProxy.Testing.Assertions.IgnoreFields
+  alias AlterneraProxy.Testing.Assertions.StepSpyAssertion
 
   @doc """
   `{:passed, results}` or `{:failed, results, failed}`, where `failed`
@@ -65,7 +69,8 @@ defmodule AlterneraProxy.Pipelines.TestRun.Compare do
       headers: Map.get(answer, :headers) || %{},
       response_text_body: Map.get(answer, :body),
       answered_by: Map.get(observed, :answered_by),
-      store_writes: Map.get(observed, :store_writes) || []
+      store_writes: Map.get(observed, :store_writes) || [],
+      pipeline_steps: Map.get(observed, :pipeline_steps) || %{}
     }
   end
 
@@ -77,6 +82,130 @@ defmodule AlterneraProxy.Pipelines.TestRun.Compare do
   rescue
     _malformed -> %{}
   end
+
+  @doc """
+  How each assertion in `results` (`compare/3`'s) went, by its id, leaving
+  out the disabled: `%{passed, actual, reason}`, `actual` nil where the
+  assertion reports none.
+  """
+  @spec results(map() | nil) :: %{String.t() => map()}
+  def results(%{} = group) do
+    own =
+      for %{} = assertion <- Map.get(group, :assertions, []),
+          not Map.get(assertion, :skipped, false),
+          id = Map.get(assertion, :assertion_id),
+          id != nil,
+          into: %{} do
+        {id,
+         %{
+           passed: Map.get(assertion, :passed) == true,
+           actual: Map.get(assertion, :actual, detail_actual(assertion[:details])),
+           reason: Map.get(assertion, :reason)
+         }}
+      end
+
+    group
+    |> Map.get(:groups, [])
+    |> Enum.reduce(own, &Map.merge(&2, results(&1)))
+  end
+
+  def results(_none), do: %{}
+
+  # A passed assertion's details are its own: a step's a map, others a line.
+  defp detail_actual(%{actual: actual}), do: actual
+  defp detail_actual(_other), do: nil
+
+  @doc "Every assertion of a tree, its groups' too."
+  @spec all_assertions(map() | nil) :: [map()]
+  def all_assertions(%{} = group) do
+    List.wrap(group["assertions"]) ++
+      Enum.flat_map(List.wrap(group["groups"]), &all_assertions/1)
+  end
+
+  def all_assertions(_none), do: []
+
+  @step_types ~w(step_called step_outcome step_summary step_input step_output)
+  @spy_types ~w(step_input step_output)
+
+  @doc "Whether `assertion` names a step of the run."
+  @spec step_assertion?(map()) :: boolean()
+  def step_assertion?(%{"type" => type}), do: type in @step_types
+  def step_assertion?(_assertion), do: false
+
+  @doc "The step assertions in `expectations`, its groups' too, in order."
+  @spec step_assertions(term()) :: [map()]
+  def step_assertions(%{} = group) do
+    Enum.filter(List.wrap(group["assertions"]), &step_assertion?/1) ++
+      Enum.flat_map(List.wrap(group["groups"]), &step_assertions/1)
+  end
+
+  def step_assertions(_other), do: []
+
+  @doc """
+  The expectations of `snapshot/1` for `observed`, keeping the step
+  assertions of `expectations`: a person wrote those, a run's result holds
+  nothing that could stand in for them, but for the expected value of a
+  spy's equality row that fails (`StepSpyAssertion.renewed/2`). Take result
+  as expectations and Accept new result go through here.
+  """
+  @spec retake(term(), map()) :: map()
+  def retake(expectations, observed) do
+    kept = expectations |> step_assertions() |> Enum.map(&renewed(&1, observed))
+    Map.update!(snapshot(observed), "assertions", &(&1 ++ kept))
+  end
+
+  @doc """
+  `expectations` with only the row `id` taken from `observed`, as `retake/2`
+  would take it, dropped when its header is gone from `observed`; nil when
+  that row holds no one value `observed` can give it.
+  """
+  @spec retake_row(map(), String.t(), map()) :: map() | nil
+  def retake_row(expectations, id, observed) do
+    with %{} = row <- expectations |> all_assertions() |> Enum.find(&(&1["id"] == id)),
+         taken when taken != nil <- taken_row(row, observed) do
+      put_row(expectations, id, taken)
+    else
+      nil -> nil
+    end
+  end
+
+  defp taken_row(%{"type" => type} = row, observed) when type in @spy_types do
+    case StepSpyAssertion.renewed(row, observed) do
+      ^row -> nil
+      renewed -> renewed
+    end
+  end
+
+  defp taken_row(%{"operator" => "equals"} = row, observed) do
+    observed
+    |> snapshot()
+    |> Map.fetch!("assertions")
+    |> Enum.find(&(row_key(&1) == row_key(row)))
+    |> case do
+      nil -> if row["header_name"], do: :gone
+      taken -> Map.merge(row, Map.drop(taken, ~w(id enabled description)))
+    end
+  end
+
+  defp taken_row(_row, _observed), do: nil
+
+  defp row_key(row), do: {row["type"], String.downcase(row["header_name"] || "")}
+
+  defp put_row(group, id, taken) do
+    group
+    |> Map.update("assertions", [], fn rows ->
+      Enum.flat_map(rows, fn
+        %{"id" => ^id} -> if taken == :gone, do: [], else: [taken]
+        row -> [row]
+      end)
+    end)
+    |> Map.update("groups", [], fn groups -> Enum.map(groups, &put_row(&1, id, taken)) end)
+  end
+
+  defp renewed(%{"type" => type} = row, observed) when type in ["step_input", "step_output"],
+    do: StepSpyAssertion.renewed(row, observed)
+
+  defp renewed(row, _observed), do: row
 
   defp failed(%{} = group, ignored) do
     own =

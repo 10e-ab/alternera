@@ -223,7 +223,7 @@ defmodule AlterneraProxyWeb.WorkbenchLive do
         id="workbench-pill"
         phx-click="restore"
         aria-label={"Restore the Workbench (#{length(@tabs.tabs)} open)"}
-        class="ap-btn ap-btn-secondary ap-btn-sm fixed bottom-4 right-4 z-[60] shadow-lg"
+        class="ap-btn ap-btn-secondary ap-btn-sm fixed bottom-4 left-1/2 -translate-x-1/2 z-[60] shadow-lg"
       >
         <.icon name="hero-briefcase" class="w-4 h-4 mr-1.5" /> Workbench · {length(@tabs.tabs)}
       </button>

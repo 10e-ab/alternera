@@ -49,6 +49,7 @@ defmodule AlterneraProxy.Pipelines.TestRun do
   alias AlterneraProxy.Pipelines.Store.Scope
   alias AlterneraProxy.Pipelines.Store.Sweeper
   alias AlterneraProxy.Pipelines.TestRun.Compare
+  alias AlterneraProxy.Pipelines.TestRun.Spy
   alias AlterneraProxy.Pipelines.WireSecrets
   alias AlterneraProxy.Proxy.HeaderUtils
   alias AlterneraProxy.Proxy.RecordedBody
@@ -275,6 +276,8 @@ defmodule AlterneraProxy.Pipelines.TestRun do
       secret_token: WireSecrets.new_token(),
       pipeline_dry_run: true,
       pipeline_test_run: true,
+      # What each step got and left (`TestRun.Spy`), for a test's spies.
+      pipeline_trace_steps: true,
       pipeline_store_scope: scoped,
       pipeline_recorded_outputs: outputs,
       pipeline_call_targets: call_targets(enabled, tenant_id)
@@ -782,7 +785,7 @@ defmodule AlterneraProxy.Pipelines.TestRun do
       # The stores whose writes went past what a run lists (1000 each).
       store_writes_cut: Map.get(run, :store_writes_cut, []),
       calls: calls(applied),
-      steps: Enum.flat_map(applied, &(Map.get(&1, :step_outcomes) || [])),
+      steps: applied |> Enum.flat_map(&(Map.get(&1, :step_outcomes) || [])) |> Spy.drop(),
       # Every phase's, by the pipeline that ran them (its id as a string):
       # the flow view draws the test's run on each pipeline's own steps.
       pipeline_steps: pipeline_steps(applied, Map.get(run, :phase_outcomes, []))
@@ -798,7 +801,7 @@ defmodule AlterneraProxy.Pipelines.TestRun do
       later = Enum.flat_map(phases, &(&1 |> Enum.at(index) |> List.wrap()))
 
       {to_string(Runner.pipeline_id(pipeline)),
-       (Map.get(pipeline, :step_outcomes) || []) ++ later}
+       Spy.keep((Map.get(pipeline, :step_outcomes) || []) ++ later)}
     end)
   end
 

@@ -47,6 +47,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEditing do
   alias AlterneraProxyWeb.PipelinesLive.Editor.Draft
   alias AlterneraProxyWeb.PipelinesLive.FlowGraph
   alias AlterneraProxyWeb.PipelinesLive.FlowState
+  alias AlterneraProxyWeb.PipelinesLive.FlowTestActions
+  alias AlterneraProxyWeb.PipelinesLive.FlowTests
   alias AlterneraProxyWeb.PipelinesLive.NewStep
 
   @call_ms 5_000
@@ -83,6 +85,14 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEditing do
     |> leave()
     |> Map.merge(%{editing?: false, edit_notice: nil})
   end
+
+  @doc """
+  Leaves edit mode and stays joined to the draft, unlike `stop/1`: Tests edits
+  no pipeline, but runs on the draft drawn, and follows its changes. Edit
+  takes the same client up again (`start/2`).
+  """
+  @spec stand_down(FlowState.t()) :: FlowState.t()
+  def stand_down(state), do: %{state | editing?: false, edit_notice: nil}
 
   @doc """
   Lets go of the client the flow joined (not the editor's), keeping edit
@@ -1072,6 +1082,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEditing do
     state
     |> FlowState.refresh(user)
     |> Map.merge(%{edit_notice: notice, edit_gen: state.edit_gen + 1})
+    |> FlowTests.ensure(user)
+    |> FlowTestActions.run_after_save()
   end
 
   defp commit(state) do

@@ -196,7 +196,6 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Heading do
           id_prefix={@dom_prefix <> "editing"}
           clients={@editing_clients}
           me={@editing.client_id}
-          hide_me
         />
       </div>
     </div>

@@ -74,6 +74,9 @@ defmodule AlterneraProxy.Testing.TestMasking do
   @text_keys %{
     "request_body" => [{"value", :body}],
     "response_body" => [{"value", :body}],
+    "step_summary" => [{"value", :body}],
+    "step_input" => [{"value", :body}],
+    "step_output" => [{"value", :body}],
     "request_body_json" => [{"expected_value", :body}],
     "request_body_xml" => [{"expected_value", :body}],
     "url" => [{"pattern", :url}, {"value", :url}],
@@ -159,6 +162,12 @@ defmodule AlterneraProxy.Testing.TestMasking do
 
   defp walk(list, fun) when is_list(list), do: Enum.map(list, &walk(&1, fun))
   defp walk(other, _fun), do: other
+
+  # A spy on a header holds that header's value, whichever way it looks.
+  defp mask_entry(%{"type" => type, "part" => "header"} = entry, scope)
+       when type in ["step_input", "step_output"] do
+    mask_value_by_key(entry, entry_key(entry), &DataMasker.mask_headers(&1, scope))
+  end
 
   defp mask_entry(%{"type" => type} = entry, scope) when type in @header_types do
     mask_value_by_key(entry, entry_key(entry), &DataMasker.mask_headers(&1, scope))

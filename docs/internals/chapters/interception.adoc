@@ -5953,7 +5953,8 @@ It asks for every step's own effect
 visits each step through `trace_step/2`, which puts on the outcome the
 step recorded a `trace` of the head it was given and left, and in a body
 phase the body (held in memory as it is, a spooled one up to its first
-256 KiB), with the answer of a step that answered. Traffic never sets it. `Preview.mask/3` turns every
+256 KiB), with the answer of a step that answered. A pipeline test's run
+sets it too (`TestRun.Spy`). Traffic never sets it. `Preview.mask/3` turns every
 `trace` into the outcome's `changes`, the before and after views masked
 as the result's own are and the flags judged on the raw values; the raw
 trace never leaves `mask/3`. `PreviewInputs.parse/2` reads a typed value

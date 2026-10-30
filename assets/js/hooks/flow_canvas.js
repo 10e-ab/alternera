@@ -115,6 +115,7 @@ function writeOrientation(value) {
 export default {
   mounted() {
     this.viewport = this.el.querySelector("[data-flow-viewport]");
+    this.testEditing = this.el.dataset.testEditing || null;
     this.scale = 1;
     this.x = 0;
     this.y = 0;
@@ -177,6 +178,12 @@ export default {
     this.selected = this.el.dataset.flowSelected || null;
     this.applyOrientation();
     this.apply();
+    // Editing a test opens the right column, which narrows the canvas.
+    const testEditing = this.el.dataset.testEditing || null;
+    if (testEditing !== this.testEditing) {
+      this.testEditing = testEditing;
+      requestAnimationFrame(() => this.fit());
+    }
     this.markSelected();
     this.applyResultSize();
     // Back from Parallel: the canvas was hidden, so it is fitted now.
@@ -226,6 +233,11 @@ export default {
     });
     this.el.querySelectorAll("[data-flow-layout]").forEach((button) => {
       button.setAttribute("aria-checked", button.dataset.flowLayout === layout ? "true" : "false");
+      // These buttons are phx-update="ignore": a test has no Parallel, so the
+      // hook turns it off while one is edited.
+      if (button.dataset.flowLayout === "parallel") {
+        button.disabled = this.el.dataset.testEditing === "true";
+      }
     });
     this.syncUrl(editor ? layout : this.orientation);
     this.syncTab();

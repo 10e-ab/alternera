@@ -47,6 +47,7 @@ defmodule AlterneraProxy.Testing.Review do
   alias AlterneraProxy.Proxy.HttpExchange
   alias AlterneraProxy.Proxy.TrafficQuery
   alias AlterneraProxy.SettingsCache
+  alias AlterneraProxy.Testing.AssertionHelpers
   alias AlterneraProxy.Testing.Assertions.IgnoreFields
   alias AlterneraProxy.Testing.CandidateSweeper
   alias AlterneraProxy.Testing.DismissedChanges
@@ -1171,7 +1172,7 @@ defmodule AlterneraProxy.Testing.Review do
     with :ok <- same_pipeline_version(base, result, opts) do
       base
       |> PipelineTest.accept_result(
-        Compare.snapshot(observed),
+        Compare.retake(base.expectations, observed),
         %{expected_updated_at: base.updated_at},
         ash_opts(opts)
       )
@@ -1182,6 +1183,55 @@ defmodule AlterneraProxy.Testing.Review do
   def accept_pipeline_result(%PipelineTest{} = base, _result, _opts) do
     Logger.warning("[Testing.Review] Pipeline test #{base.id}: the result observed nothing")
     {:error, :nothing_observed}
+  end
+
+  @doc """
+  Accept some failures of a review: only the assertions `ids` take what
+  `result` observed (`Compare.retake_row/3`), the test's other rows stay as
+  they are.
+  """
+  @spec accept_pipeline_failures(PipelineTest.t(), [String.t()], map(), opts()) ::
+          {:ok, PipelineTest.t()} | {:error, term()}
+  def accept_pipeline_failures(
+        %PipelineTest{} = base,
+        ids,
+        %{observed: %{} = observed} = result,
+        opts
+      ) do
+    with :ok <- same_pipeline_version(base, result, opts),
+         %{} = expectations <- retaken_rows(base.expectations, ids, observed) do
+      base
+      |> PipelineTest.accept_result(
+        expectations,
+        %{expected_updated_at: base.updated_at},
+        ash_opts(opts)
+      )
+      |> pipeline_written(base, :accepted_result, opts)
+    else
+      nil ->
+        Logger.warning(
+          "[Testing.Review] Pipeline test #{base.id}: nothing to take for #{inspect(ids)}"
+        )
+
+        {:error, :nothing_observed}
+
+      {:error, _why} = refused ->
+        refused
+    end
+  end
+
+  def accept_pipeline_failures(%PipelineTest{} = base, _ids, _result, _opts) do
+    Logger.warning("[Testing.Review] Pipeline test #{base.id}: the result observed nothing")
+    {:error, :nothing_observed}
+  end
+
+  defp retaken_rows(expectations, ids, observed) do
+    Enum.reduce_while(ids, expectations, fn id, tree ->
+      case Compare.retake_row(tree, id, observed) do
+        nil -> {:halt, nil}
+        retaken -> {:cont, retaken}
+      end
+    end)
   end
 
   defp same_pipeline_version(base, %{pipeline_version_id: ran}, opts) when is_binary(ran) do
@@ -1233,6 +1283,21 @@ defmodule AlterneraProxy.Testing.Review do
          :ok <- add_tenant_ignore_path(path, base, opts) do
       pipeline_written({:ok, base}, base, :ignored_field, opts)
     end
+  end
+
+  # A spy's whole body keeps its own list, as a test's body assertion does.
+  def ignore_pipeline_field(%PipelineTest{} = base, {:spy_body, id, path}, :test, opts) do
+    expectations =
+      base.expectations
+      |> AssertionHelpers.add_ignore_fields_to_assertion(id, [path])
+      |> AssertionHelpers.enable_normalize_json_on_assertion(id)
+
+    base
+    |> PipelineTest.update(
+      %{expectations: expectations, expected_updated_at: base.updated_at},
+      ash_opts(opts)
+    )
+    |> pipeline_written(base, :ignored_field, opts)
   end
 
   def ignore_pipeline_field(%PipelineTest{} = base, field, scope, _opts) do

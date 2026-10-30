@@ -53,11 +53,11 @@ defmodule AlterneraProxyWeb.Workbench.PipelineTestEditorItem do
 
   ## State
 
-  The component keeps the draft and reports each change to the tab
-  (`{:workbench_item, key, {:pte_put, changes}}`), so a pane switch draws
-  the tab again as it was. A change the tab makes itself (a save) bumps
-  `rev`, and the component takes the tab's state whole when `rev` moved.
-  Close, ×, Escape and the backdrop on a draft with unsaved changes ask
+  The form is `PipelineTestEditor`, which the flow's details column draws too;
+  this module holds what the Workbench adds and the state both hosts keep
+  (`load/2`, `saved/2`, `dirty?/1`). The component tells the tab each
+  change (`{:workbench_item, key, {:pte_put, changes}}`), so a pane switch
+  draws the tab again as it was. Close, ×, Escape and the backdrop on a draft with unsaved changes ask
   first (`request_close/1`): Discard and close, or Keep editing.
   """
 
@@ -65,26 +65,17 @@ defmodule AlterneraProxyWeb.Workbench.PipelineTestEditorItem do
 
   @behaviour AlterneraProxyWeb.Workbench.Item
 
-  require Logger
-
   alias AlterneraProxy.MaskingAccess
   alias AlterneraProxy.Pipelines.Pipeline
-  alias AlterneraProxy.Pipelines.TestRun.Compare
   alias AlterneraProxy.Testing.PipelineTest
   alias AlterneraProxy.Testing.PipelineTestDraft
   alias AlterneraProxy.Testing.PipelineTests
-  alias AlterneraProxyWeb.Components.AssertionBuilder.Tree
-  alias AlterneraProxyWeb.NotificationHelpers
-  alias AlterneraProxyWeb.PipelinesLive.TestsPanel
   alias AlterneraProxyWeb.TestWriteAccess
   alias AlterneraProxyWeb.Workbench
   alias AlterneraProxyWeb.Workbench.PipelineEditorItem
-  alias AlterneraProxyWeb.Workbench.PipelineTestEditorForm, as: Form
-  alias AlterneraProxyWeb.Workbench.PipelineTestEditorView, as: View
+  alias AlterneraProxyWeb.Workbench.PipelineTestEditor
 
   @log "Workbench.PipelineTestEditorItem"
-
-  @tabs ~w(request answers seed expectations ignore)
 
   # ---- Item ------------------------------------------------------------------
 
@@ -145,6 +136,21 @@ defmodule AlterneraProxyWeb.Workbench.PipelineTestEditorItem do
       shown = if access.masked, do: shown_test(test, tenant_id, scope), else: test
       {:ok, state(test, owner, nil, PipelineTestDraft.from_test(shown), access)}
     end
+  end
+
+  @doc """
+  `test`, already read with its stubs, as the flow's details column shows
+  it without editing: read-only, whatever the user may do, and masked under
+  `scope`.
+  """
+  @spec view(PipelineTest.t(), map(), String.t(), term()) :: map()
+  def view(%PipelineTest{} = test, owner, tenant_id, scope) do
+    masked = scope != :unmasked
+    shown = if masked, do: shown_test(test, tenant_id, scope), else: test
+
+    test
+    |> state(owner, nil, PipelineTestDraft.from_test(shown), %{can_write: false, masked: masked})
+    |> Map.merge(%{session: "view", rev: DateTime.to_unix(test.updated_at, :microsecond)})
   end
 
   defp read_test(id, user, tenant_id) do
@@ -212,6 +218,7 @@ defmodule AlterneraProxyWeb.Workbench.PipelineTestEditorItem do
       masked: access.masked,
       active_tab: "request",
       last_run: nil,
+      running: false,
       owner_draft: nil,
       error: nil,
       close_warning: false,
@@ -260,7 +267,9 @@ defmodule AlterneraProxyWeb.Workbench.PipelineTestEditorItem do
   @impl Workbench.Item
   def deactivate(%{state: state}), do: %{state | close_warning: false}
 
-  defp dirty?(state), do: not state.read_only and state.draft != state.loaded
+  @doc "Whether the draft differs from what was read; never for a read-only test."
+  @spec dirty?(map()) :: boolean()
+  def dirty?(state), do: not state.read_only and state.draft != state.loaded
 
   # The component's messages to its tab, `{:workbench_item, key, message}`.
   @impl Workbench.Item
@@ -270,12 +279,32 @@ defmodule AlterneraProxyWeb.Workbench.PipelineTestEditorItem do
   def handle_info(:pte_stay, %{state: state}, _ctx),
     do: {:ok, %{state | close_warning: false}, []}
 
-  # Saved: the stored test is the tab's now, read back with its stubs, and
-  # what the next save is guarded by. A new test's tab takes the test's key.
+  # Saved: the stored test is the tab's now. A new test's tab takes the
+  # test's key.
   def handle_info({:pte_saved, %PipelineTest{} = test}, %{state: state}, _ctx) do
+    saved = saved(state, test)
+    rekey = if state.test, do: [], else: [{:rekey, key(saved)}]
+    {:ok, saved, rekey ++ [{:notify, :success, "Saved test #{test.name}"}]}
+  end
+
+  def handle_info(_message, _tab, _ctx), do: :unhandled
+
+  @doc """
+  The state after `test` was saved: the stored test, read back with its
+  stubs, is what the next save is guarded by. The owner's editor, when a
+  pipeline tab of it is drawn (its id is the pipeline's), lists its tests
+  again; with none drawn nothing is sent to.
+  """
+  @spec saved(map(), PipelineTest.t()) :: map()
+  def saved(state, %PipelineTest{} = test) do
     draft = PipelineTestDraft.from_test(test)
 
-    saved = %{
+    Phoenix.LiveView.send_update(AlterneraProxyWeb.PipelinesLive.Editor,
+      id: to_string(test.pipeline_id),
+      tests_changed: true
+    )
+
+    %{
       state
       | test: test,
         new_id: nil,
@@ -284,19 +313,7 @@ defmodule AlterneraProxyWeb.Workbench.PipelineTestEditorItem do
         error: nil,
         rev: state.rev + 1
     }
-
-    # The owner's editor, when a pipeline tab of it is drawn (its id is the
-    # pipeline's), lists its tests again; with none drawn nothing is sent to.
-    Phoenix.LiveView.send_update(AlterneraProxyWeb.PipelinesLive.Editor,
-      id: to_string(test.pipeline_id),
-      tests_changed: true
-    )
-
-    rekey = if state.test, do: [], else: [{:rekey, key(saved)}]
-    {:ok, saved, rekey ++ [{:notify, :success, "Saved test #{test.name}"}]}
   end
-
-  def handle_info(_message, _tab, _ctx), do: :unhandled
 
   @doc """
   The pipeline test tabs among `tabs` whose owner's unsaved draft changes,
@@ -370,186 +387,40 @@ defmodule AlterneraProxyWeb.Workbench.PipelineTestEditorItem do
 
   @impl Phoenix.LiveComponent
   def update(%{tab: tab} = assigns, socket) do
-    state = tab.state
-
-    socket =
-      if socket.assigns[:key] == tab.key and socket.assigns[:rev] == state.rev do
-        # The tab's state is what this component reported, but for what the
-        # Workbench settles beside it.
-        assign(socket, :owner_draft, state.owner_draft)
-      else
-        socket
-        |> assign(Map.take(state, [:test, :owner, :new_id, :draft, :loaded, :read_only]))
-        |> assign(Map.take(state, [:masked, :active_tab, :last_run, :owner_draft, :error, :rev]))
-        |> assign_new(:running, fn -> false end)
-        |> assign(:new_label, nil)
-      end
+    key = tab.key
 
     {:ok,
-     socket
-     |> assign(:key, tab.key)
-     |> assign(:tenant_id, tab.tenant_id)
-     |> assign(:current_user, assigns.current_user)
-     |> assign(:dom_prefix, Workbench.dom_prefix(assigns[:pane] || 0))}
+     assign(socket,
+       key: key,
+       state: tab.state,
+       tenant_id: tab.tenant_id,
+       current_user: assigns.current_user,
+       dom_prefix: Workbench.dom_prefix(assigns[:pane] || 0),
+       notify: fn message -> send(self(), {:workbench_item, key, message}) end
+     )}
   end
 
   @impl Phoenix.LiveComponent
   def render(assigns) do
-    draft = assigns.draft
-    owner_pipeline = if assigns.owner_draft, do: assigns.owner_draft.pipeline, else: assigns.owner
-
-    assigns =
-      assigns
-      |> assign(:dirty, not assigns.read_only and draft != assigns.loaded)
-      |> assign(:can_take, can_take?(assigns.last_run))
-      |> assign(:steps, PipelineTestDraft.request_steps(owner_pipeline))
-      |> assign(:redacted, redacted_headers(assigns.test))
-
     ~H"""
     <div id={Workbench.item_dom_id(@key)} data-workbench-item={@key}>
-      <View.heading
-        draft={@draft}
-        owner={@owner}
-        read_only={@read_only}
-        dirty={@dirty}
-        running={@running}
-        can_take={@can_take}
-        new_label={@new_label}
-        error={@error}
-        target={@myself}
+      <.live_component
+        module={PipelineTestEditor}
+        id={"pipeline-test-editor:" <> @key}
+        root_id={Workbench.item_dom_id(@key) <> "-editor"}
+        key={@key}
+        state={@state}
+        tenant_id={@tenant_id}
+        current_user={@current_user}
         dom_prefix={@dom_prefix}
+        notify={@notify}
       />
-
-      <.callout
-        :if={@redacted != []}
-        id={@dom_prefix <> "pte-redacted"}
-        kind={:warning}
-        size={:sm}
-        class="mt-3"
-      >
-        <:title>Recorded as [REDACTED]</:title>
-        <p>
-          A step reads {Enum.join(@redacted, ", ")}, which the recording stored as [REDACTED]. The test runs on that placeholder, not on the value the client sent.
-        </p>
-      </.callout>
-
-      <.callout
-        :if={@read_only}
-        id={@dom_prefix <> "pte-read-only"}
-        kind={:info}
-        size={:sm}
-        class="mt-3"
-      >
-        {if @masked,
-          do:
-            "You see recorded values masked, so the test is shown read-only, its recorded values masked.",
-          else: "You may not change tests, so the test is shown read-only."}
-      </.callout>
-
-      <div class="mt-3 grid gap-4 xl:grid-cols-[minmax(0,1fr)_26rem]">
-        <div class="min-w-0">
-          <.alternera_tabs
-            id={@dom_prefix <> "pte-tabs"}
-            active={@active_tab}
-            on_change="set_tab"
-            target={@myself}
-            size="sm"
-            nav_label="Pipeline test"
-            class="mb-3"
-          >
-            <:tab id="request" label="Request" />
-            <:tab id="answers" label={counted("Answers", length(@draft["stubs"] || []))} />
-            <:tab id="seed" label={counted("Store seed", length(@draft["store_seed"] || []))} />
-            <:tab
-              id="expectations"
-              label={
-                counted("Expectations", PipelineTestDraft.assertion_count(@draft["expectations"]))
-              }
-            />
-            <:tab
-              id="ignore"
-              label={
-                counted(
-                  "Ignore",
-                  length(@draft["ignored_headers"] || []) + length(@draft["ignored_paths"] || [])
-                )
-              }
-            />
-          </.alternera_tabs>
-          <%= case @active_tab do %>
-            <% "answers" -> %>
-              <View.answers_tab
-                draft={@draft}
-                steps={@steps}
-                read_only={@read_only}
-                target={@myself}
-                dom_prefix={@dom_prefix}
-              />
-            <% "seed" -> %>
-              <View.seed_tab
-                draft={@draft}
-                read_only={@read_only}
-                target={@myself}
-                dom_prefix={@dom_prefix}
-              />
-            <% "expectations" -> %>
-              <View.expectations_tab
-                draft={@draft}
-                read_only={@read_only}
-                target={@myself}
-                dom_prefix={@dom_prefix}
-              />
-            <% "ignore" -> %>
-              <View.ignore_tab
-                draft={@draft}
-                read_only={@read_only}
-                target={@myself}
-                dom_prefix={@dom_prefix}
-              />
-            <% _request -> %>
-              <View.request_tab
-                draft={@draft}
-                read_only={@read_only}
-                target={@myself}
-                dom_prefix={@dom_prefix}
-              />
-          <% end %>
-        </div>
-        <View.last_run
-          last_run={@last_run}
-          running={@running}
-          owner_draft={@owner_draft}
-          draft={@draft}
-          read_only={@read_only}
-          masked={@masked}
-          target={@myself}
-          dom_prefix={@dom_prefix}
-        />
-      </div>
     </div>
     """
   end
 
-  defp counted(label, 0), do: label
-  defp counted(label, count), do: "#{label} #{count}"
-
-  defp can_take?(%{result: %{observed: %{}}}), do: true
-  defp can_take?(_last_run), do: false
-
-  defp redacted_headers(%PipelineTest{redaction_flags: flags}),
-    do: for(%{"name" => name} <- List.wrap(flags), do: name)
-
-  defp redacted_headers(_new), do: []
-
-  # ---- Events ----------------------------------------------------------------
-
-  @impl Phoenix.LiveComponent
-  def handle_event("set_tab", %{"tab" => tab}, socket) when tab in @tabs,
-    do: {:noreply, put(socket, :active_tab, tab)}
-
-  def handle_event("noop", _params, socket), do: {:noreply, socket}
-
   # The footer's close question.
+  @impl Phoenix.LiveComponent
   def handle_event("close_stay", _params, socket) do
     send(self(), {:workbench_item, socket.assigns.key, :pte_stay})
     {:noreply, socket}
@@ -558,296 +429,5 @@ defmodule AlterneraProxyWeb.Workbench.PipelineTestEditorItem do
   def handle_event("close_discard", _params, socket) do
     send(self(), {:workbench_close, socket.assigns.key})
     {:noreply, socket}
-  end
-
-  # Read-only: nothing below changes the draft, runs or saves it.
-  def handle_event(event, params, %{assigns: %{read_only: true}} = socket) do
-    Logger.warning(
-      "[#{@log}] Ignoring #{inspect(event)} (#{inspect(params, limit: 10)}) on the read-only " <>
-        "test #{inspect(socket.assigns.key)}"
-    )
-
-    {:noreply, socket}
-  end
-
-  def handle_event("heading_change", %{"name" => name}, socket),
-    do: {:noreply, edit(socket, &Map.put(&1, "name", name))}
-
-  def handle_event("toggle_enabled", _params, socket),
-    do: {:noreply, edit(socket, &Map.put(&1, "enabled", &1["enabled"] not in [true, "true"]))}
-
-  def handle_event("label_new", _params, socket),
-    do: {:noreply, assign(socket, :new_label, %{"key" => "", "value" => ""})}
-
-  def handle_event("label_new_change", %{"label" => label}, socket),
-    do: {:noreply, assign(socket, :new_label, label)}
-
-  def handle_event("label_cancel", _params, socket),
-    do: {:noreply, assign(socket, :new_label, nil)}
-
-  def handle_event("label_add", %{"label" => %{"key" => key} = label}, socket) do
-    case String.trim(key) do
-      "" ->
-        {:noreply, assign(socket, :new_label, label)}
-
-      key ->
-        value = String.trim(label["value"] || "")
-
-        socket =
-          edit(socket, fn draft ->
-            labels = Enum.reject(draft["labels"] || [], &(hd(View.pair(&1)) == key))
-            Map.put(draft, "labels", labels ++ [[key, value]])
-          end)
-
-        {:noreply, assign(socket, :new_label, nil)}
-    end
-  end
-
-  def handle_event("label_remove", %{"index" => index}, socket),
-    do: {:noreply, edit_list(socket, ["labels"], &Form.delete_at(&1, index))}
-
-  def handle_event("request_change", %{"input" => input}, socket) do
-    {:noreply,
-     edit(socket, fn draft ->
-       Map.put(draft, "input", %{
-         "method" => input["method"] || "GET",
-         "url" => input["url"] || "",
-         "headers" => Form.pairs(input["headers"]),
-         "body" => input["body"] || ""
-       })
-     end)}
-  end
-
-  def handle_event("answers_change", %{"stubs" => stubs}, socket) do
-    {:noreply,
-     edit(socket, fn draft ->
-       Map.update(draft, "stubs", [], fn current ->
-         Enum.map(current, fn stub ->
-           case Map.get(stubs, stub["key"]) do
-             nil -> stub
-             posted -> Form.answered(stub, posted)
-           end
-         end)
-       end)
-     end)}
-  end
-
-  def handle_event("seed_change", %{"seed" => rows}, socket) do
-    {:noreply,
-     edit(socket, fn draft ->
-       Map.put(draft, "store_seed", Enum.map(Form.indexed(rows), &Form.seed_row/1))
-     end)}
-  end
-
-  def handle_event("ignore_change", params, socket) do
-    {:noreply,
-     edit(socket, fn draft ->
-       draft
-       |> Map.put("ignored_headers", Form.indexed(params["ignored_headers"]))
-       |> Map.put("ignored_paths", Form.indexed(params["ignored_paths"]))
-     end)}
-  end
-
-  def handle_event("add_row", %{"list" => list} = params, socket) do
-    case Form.row_list(list, params) do
-      {path, row} -> {:noreply, edit_list(socket, path, &(&1 ++ [row]))}
-      nil -> {:noreply, unknown(socket, "add_row", params)}
-    end
-  end
-
-  def handle_event("remove_row", %{"list" => list, "index" => index} = params, socket) do
-    case Form.row_list(list, params) do
-      {path, _row} -> {:noreply, edit_list(socket, path, &Form.delete_at(&1, index))}
-      nil -> {:noreply, unknown(socket, "remove_row", params)}
-    end
-  end
-
-  # A call answer for a Request step of the owner: the next call of that
-  # step the test answers.
-  def handle_event("add_call_answer", %{"step" => index}, socket) do
-    steps = PipelineTestDraft.request_steps(owner_pipeline(socket))
-
-    with {:ok, index} <- Tree.index(index),
-         %{} = step <- Enum.at(steps, index) do
-      {:noreply,
-       edit(socket, fn draft ->
-         stubs = draft["stubs"] || []
-
-         ordinal =
-           Enum.count(stubs, fn stub ->
-             stub["kind"] == "call" and stub["pipeline_id"] == step["pipeline_id"] and
-               stub["step_id"] == step["step_id"]
-           end)
-
-         Map.put(draft, "stubs", stubs ++ [PipelineTestDraft.call_stub(step, ordinal)])
-       end)}
-    else
-      _none -> {:noreply, socket}
-    end
-  end
-
-  def handle_event("remove_stub", %{"stub" => key}, socket) do
-    {:noreply,
-     edit(socket, fn draft ->
-       Map.update(draft, "stubs", [], &Enum.reject(&1, fn stub -> stub["key"] == key end))
-     end)}
-  end
-
-  def handle_event("ignore_header", %{"name" => name}, socket),
-    do: {:noreply, edit_list(socket, ["ignored_headers"], &Form.add_new(&1, name))}
-
-  def handle_event("ignore_path", %{"name" => path}, socket),
-    do: {:noreply, edit_list(socket, ["ignored_paths"], &Form.add_new(&1, path))}
-
-  def handle_event("run", _params, %{assigns: %{running: true}} = socket),
-    do: {:noreply, socket}
-
-  def handle_event("run", _params, socket), do: {:noreply, run(socket)}
-
-  def handle_event("take", _params, socket) do
-    case socket.assigns.last_run do
-      %{result: %{observed: %{} = observed}} ->
-        {:noreply,
-         socket
-         |> edit(&Map.put(&1, "expectations", Compare.snapshot(observed)))
-         |> NotificationHelpers.notify_success("The last run's result is the expectations now")}
-
-      _nothing ->
-        Logger.warning("[#{@log}] take on #{socket.assigns.key}: no run result with observations")
-
-        {:noreply,
-         NotificationHelpers.notify_error(
-           socket,
-           "Run the test first: there is no result to take"
-         )}
-    end
-  end
-
-  def handle_event("discard", _params, socket) do
-    {:noreply,
-     socket
-     |> assign(:draft, socket.assigns.loaded)
-     |> assign(:error, nil)
-     |> report(%{draft: socket.assigns.loaded, error: nil})}
-  end
-
-  def handle_event("save", _params, socket), do: {:noreply, save(socket)}
-
-  # The assertion builder's events (`AssertionBuilder`), on the draft's
-  # expectations (`AssertionBuilder.Tree`).
-  def handle_event(event, params, socket) do
-    case Form.expectations_event(
-           event,
-           params,
-           socket.assigns.draft["expectations"] || Tree.new_group()
-         ) do
-      {:ok, tree} -> {:noreply, edit(socket, &Map.put(&1, "expectations", tree))}
-      _unhandled -> {:noreply, unknown(socket, event, params)}
-    end
-  end
-
-  defp unknown(socket, event, params) do
-    Logger.warning(
-      "[#{@log}] Ignoring #{inspect(event)} (#{inspect(params, limit: 10)}): the pipeline " <>
-        "test editor does not offer it"
-    )
-
-    socket
-  end
-
-  # ---- The draft --------------------------------------------------------------
-
-  # A change to the draft, kept here and reported to the tab.
-  defp edit(socket, fun) do
-    draft = fun.(socket.assigns.draft)
-
-    socket
-    |> assign(:draft, draft)
-    |> report(%{draft: draft})
-  end
-
-  defp edit_list(socket, path, fun),
-    do: edit(socket, &Form.update_list(&1, path, fun))
-
-  # Fields of the component's state, kept here and reported to the tab.
-  defp put(socket, key, value), do: socket |> assign(key, value) |> report(%{key => value})
-
-  defp report(socket, changes) do
-    send(self(), {:workbench_item, socket.assigns.key, {:pte_put, changes}})
-    socket
-  end
-
-  defp owner_pipeline(%{assigns: %{owner_draft: %{pipeline: pipeline}}}), do: pipeline
-  defp owner_pipeline(socket), do: socket.assigns.owner
-
-  # ---- Run and save ------------------------------------------------------------
-
-  # The draft, unsaved, through the tenant's saved pipelines, the owner as
-  # its unsaved draft in a pipeline tab beside this one when there is one.
-  defp run(socket) do
-    %{draft: draft, owner: owner, test: original, tenant_id: tenant_id} = socket.assigns
-    owner_draft = socket.assigns.owner_draft
-
-    case PipelineTestDraft.to_test(draft, to_string(owner.id), original) do
-      {:ok, test} ->
-        against = if owner_draft, do: {:draft, owner_draft.name}, else: :saved
-
-        socket
-        |> assign(running: true, error: nil)
-        |> start_async(:pte_run, fn ->
-          pipelines = PipelineTests.tenant_pipelines(tenant_id)
-
-          pipelines =
-            if owner_draft,
-              do: TestsPanel.draft_pipelines(pipelines, owner_draft.pipeline),
-              else: pipelines
-
-          {against, PipelineTests.run(test, tenant_id, pipelines: pipelines)}
-        end)
-
-      {:error, message} ->
-        Logger.warning("[#{@log}] #{socket.assigns.key} could not run: #{message}")
-        socket |> put(:error, message) |> NotificationHelpers.notify_error(message)
-    end
-  end
-
-  @impl Phoenix.LiveComponent
-  def handle_async(:pte_run, {:ok, {against, result}}, socket) do
-    {:noreply,
-     socket
-     |> assign(:running, false)
-     |> put(:last_run, %{result: result, against: against})}
-  end
-
-  def handle_async(:pte_run, {:exit, reason}, socket) do
-    Logger.error("[#{@log}] The run of #{socket.assigns.key} exited: #{inspect(reason)}")
-
-    {:noreply,
-     socket
-     |> assign(:running, false)
-     |> NotificationHelpers.notify_error("The test could not run")}
-  end
-
-  defp save(socket) do
-    %{draft: draft, owner: owner, test: original, current_user: user, tenant_id: tenant_id} =
-      socket.assigns
-
-    case TestWriteAccess.check(user, tenant_id) do
-      :granted ->
-        case PipelineTestDraft.save(draft, to_string(owner.id), original, user, tenant_id) do
-          {:ok, test} ->
-            send(self(), {:workbench_item, socket.assigns.key, {:pte_saved, test}})
-            socket
-
-          # Logged by `save/5`.
-          {:error, message} ->
-            socket |> put(:error, message) |> NotificationHelpers.notify_error(message)
-        end
-
-      access ->
-        TestWriteAccess.log_refusal("#{@log} save", user, tenant_id, access)
-        message = TestWriteAccess.refusal_message(access, "change tests")
-        socket |> put(:error, message) |> NotificationHelpers.notify_error(message)
-    end
   end
 end

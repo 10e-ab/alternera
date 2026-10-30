@@ -30,7 +30,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEvents do
       Request end's Inputs (`PreviewPanel.inputs/1`); `preview_sampling`
       (`sampling[…]`) and `preview_full_body`: the Response end's sampling
       (`FlowInputs`). Each runs the dry run again.
-    * `flow_test_pick` (`id`, empty for none) and `flow_tests_run`: the
+    * `flow_test_pick` (`id`) and `flow_tests_run`: the
       Tests mode (`FlowTests`); the host starts the run.
     * `flow_execution_pick` and `flow_execution_connect` (`exchange`),
       `flow_execution_panel` (`tab`), `flow_execution_range` (`time_range`),
@@ -62,16 +62,17 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEvents do
   alias AlterneraProxyWeb.PipelinesLive.FlowExecutions
   alias AlterneraProxyWeb.PipelinesLive.FlowHistory
   alias AlterneraProxyWeb.PipelinesLive.FlowInputs
-  alias AlterneraProxyWeb.PipelinesLive.FlowParallel
   alias AlterneraProxyWeb.PipelinesLive.FlowRuns
   alias AlterneraProxyWeb.PipelinesLive.FlowState
   alias AlterneraProxyWeb.PipelinesLive.FlowTestActions
+  alias AlterneraProxyWeb.PipelinesLive.FlowTestEditing
   alias AlterneraProxyWeb.PipelinesLive.FlowTests
 
   @events ~w(flow_edit flow_edit_done flow_save flow_discard flow_dismiss_notice flow_noop flow_layout
              flow_set_meta flow_add_label flow_add_path_label flow_set_label flow_remove_label flow_add_at
              flow_add_filter flow_add flow_move flow_move_by flow_remove flow_move_branch
-             flow_test_pick run_preview flow_toggle_result flow_toggle_enabled flow_set_node
+             flow_test_pick flow_test_edit flow_test_new flow_test_edit_close flow_test_edit_stay
+             flow_test_edit_discard run_preview flow_toggle_result flow_toggle_enabled flow_set_node
              flow_history_pick flow_history_compare flow_history_text flow_history_clear
              flow_history_restore flow_history_panel flow_execution_pick flow_execution_connect flow_execution_panel
              flow_execution_range flow_execution_step flow_execution_dates flow_execution_page
@@ -101,10 +102,14 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEvents do
   @spec handle(String.t(), map(), FlowState.t(), term()) :: FlowState.t()
   # History and Executions edit nothing (`FlowState.show_details_tab/3`).
   def handle("flow_edit", _params, %{details_tab: tab} = state, _user)
-      when tab in [:history, :executions],
+      when tab in [:history, :executions, :tests],
       do: state
 
-  def handle("flow_edit", _params, state, user), do: FlowEditing.start(state, user)
+  # Nothing done to a test reaches the pipeline (`FlowTestEditing`).
+  def handle("flow_edit", _params, state, user) do
+    if FlowTestEditing.open?(state), do: state, else: FlowEditing.start(state, user)
+  end
+
   def handle("flow_edit_done", _params, state, _user), do: FlowEditing.stop(state)
   def handle("flow_toggle_result", _params, state, _user), do: FlowState.toggle_result(state)
   def handle("flow_save", _params, state, user), do: FlowEditing.save(state, user)
@@ -116,7 +121,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEvents do
   # The layout switch: Parallel (the editor's cards), Text (its text), or
   # back to the canvas from Horizontal or Vertical (`FlowParallel`).
   def handle("flow_layout", %{"layout" => layout}, state, user) when is_binary(layout),
-    do: FlowParallel.set_layout(state, layout, user)
+    do: FlowTestEditing.set_layout(state, layout, user)
 
   def handle(
         "flow_set_meta",
@@ -315,7 +320,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEvents do
   # The tests' actions (`FlowTestActions`): a test's Accept, Delete,
   # History and Check staleness; Run and save, Save as test, the schedule.
   def handle("flow_test_accept", %{"id" => id}, state, user),
-    do: FlowTestActions.accept(state, id, user)
+    do: state |> FlowTestActions.accept(id, user) |> FlowTestEditing.reread(id, user)
 
   def handle("flow_test_delete", %{"id" => id}, state, user),
     do: FlowTestActions.delete(state, id, user)
@@ -498,8 +503,19 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEvents do
 
   def handle("run_preview", _params, state, _user), do: state
 
-  def handle("flow_test_pick", %{"id" => id}, state, _user) when is_binary(id),
-    do: FlowTests.pick(state, if(id == "", do: nil, else: id))
+  def handle("flow_test_pick", %{"id" => id}, state, user) when is_binary(id),
+    do: FlowTestEditing.pick(state, id, user)
+
+  # The test being edited (`FlowTestEditing`).
+  def handle("flow_test_edit", %{"id" => id}, state, user) when is_binary(id),
+    do: FlowTestEditing.open(state, id, user)
+
+  def handle("flow_test_new", _params, state, user), do: FlowTestEditing.new(state, user)
+  def handle("flow_test_edit_close", _params, state, user), do: FlowTestEditing.close(state, user)
+  def handle("flow_test_edit_stay", _params, state, _user), do: FlowTestEditing.stay(state)
+
+  def handle("flow_test_edit_discard", _params, state, user),
+    do: FlowTestEditing.discard(state, user)
 
   def handle("flow_tests_run", _params, state, user),
     do: state |> FlowTests.reload(user) |> FlowTests.run_again()

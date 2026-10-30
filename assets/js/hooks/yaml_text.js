@@ -2,7 +2,9 @@
 // (the lua_editor.js bundle, loaded as the LuaEditor hook loads it): a
 // pipeline's (PipelinesLive.Editor.TextMode, `data-language="pipeline_yaml"`,
 // `data-events="pipeline_text"`) and a test's (TestsLive.Editor.TextMode,
-// `"test_yaml"`, `"test_text"`). `<events>` below is the element's
+// `"test_yaml"`, `"test_text"`), and a pipeline test's on the flow
+// (Workbench.PipelineTestEditor, `"test_yaml"`, `"pipeline_test_text"`).
+// `<events>` below is the element's
 // data-events, which names every event both ways.
 //
 // The hook's element is phx-update="ignore": the server renders the text

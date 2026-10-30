@@ -13,11 +13,15 @@ defmodule AlterneraProxyWeb.Components.AssertionBuilder do
   """
 
   use Phoenix.Component
+  import AlterneraProxyWeb.Components.Disclosure, only: [fold_row: 1]
   import AlterneraProxyWeb.Components.Icon, only: [icon: 1]
   import AlterneraProxyWeb.Components.SuggestInput, only: [suggest_input: 1]
+
+  alias AlterneraProxy.Testing.Assertions.StepRuns
   import AlterneraProxyWeb.Components.HttpMethodSelect, only: [http_method_select: 1]
 
   alias AlterneraProxy.Testing.TestMasking
+  alias AlterneraProxyWeb.Components.AssertionDiff
   alias AlterneraProxyWeb.Components.MaskedValue
 
   @doc """
@@ -49,6 +53,8 @@ defmodule AlterneraProxyWeb.Components.AssertionBuilder do
   attr :exchange_data, :map, default: %{}
   attr :masking, :map, default: nil
   attr :dom_prefix, :string, default: "", doc: "put before every DOM id here"
+  attr :results, :map, default: %{}, doc: "a run's results by assertion id, shown in words"
+  attr :compact, :boolean, default: false, doc: "each row one line that opens, for a sidebar"
 
   def assertion_builder(assigns) do
     # Ensure all attributes are properly set with defaults
@@ -61,7 +67,7 @@ defmodule AlterneraProxyWeb.Components.AssertionBuilder do
       |> assign_new(:exchange_data, fn -> %{} end)
 
     ~H"""
-    <div class="ap-card assertion-builder p-4">
+    <div class={["assertion-builder", not @compact && "ap-card p-4"]}>
       <.assertion_group
         assertions={@assertions}
         target={@target}
@@ -71,6 +77,8 @@ defmodule AlterneraProxyWeb.Components.AssertionBuilder do
         exchange_data={@exchange_data}
         masking={@masking}
         dom_prefix={@dom_prefix}
+        results={@results}
+        compact={@compact}
       />
     </div>
     """
@@ -87,6 +95,8 @@ defmodule AlterneraProxyWeb.Components.AssertionBuilder do
   attr :exchange_data, :map, default: %{}
   attr :masking, :map, default: nil
   attr :dom_prefix, :string, default: "", doc: "put before every DOM id here"
+  attr :results, :map, default: %{}
+  attr :compact, :boolean, default: false
 
   def assertion_group(assigns) do
     assertions = Map.get(assigns.assertions, "assertions", [])
@@ -103,19 +113,20 @@ defmodule AlterneraProxyWeb.Components.AssertionBuilder do
     ~H"""
     <div
       class={[
-        "assertion-group rounded-lg p-4 transition-opacity",
+        "assertion-group rounded-lg transition-opacity",
+        not @compact && "p-4",
         @depth > 0 && "mt-3 border-l-4 max-w-fit",
         @enabled && @combinator == "and" && @depth > 0 &&
           "border-blue-400 bg-blue-50 dark:bg-blue-900/20",
         @enabled && @combinator == "or" && @depth > 0 &&
           "border-green-400 bg-green-50 dark:bg-green-900/20",
         !@enabled && @depth > 0 && "border-gray-400 bg-gray-100 dark:bg-gray-900/40 opacity-60",
-        @is_root && "border border-gray-200 dark:border-gray-700"
+        @is_root && not @compact && "border border-gray-200 dark:border-gray-700"
       ]}
       id={"#{@dom_prefix}assertion-group-#{@path}"}
     >
       <%!-- Group header with enable/disable, combinator toggle and NOT toggle --%>
-      <div class="flex items-center gap-3 mb-3">
+      <div class={["flex items-center gap-3", if(@compact, do: "mb-1", else: "mb-3")]}>
         <%!-- Enable/disable checkbox (not for root) --%>
         <label
           :if={!@is_root}
@@ -188,7 +199,7 @@ defmodule AlterneraProxyWeb.Components.AssertionBuilder do
       </div>
 
       <%!-- Assertions list --%>
-      <div class="space-y-2" id={"#{@dom_prefix}assertions-#{@path}"}>
+      <div class={[not @compact && "space-y-2"]} id={"#{@dom_prefix}assertions-#{@path}"}>
         <.assertion_row
           :for={{assertion, idx} <- Enum.with_index(@assertion_list)}
           assertion={assertion}
@@ -199,6 +210,8 @@ defmodule AlterneraProxyWeb.Components.AssertionBuilder do
           exchange_data={@exchange_data}
           masking={@masking}
           dom_prefix={@dom_prefix}
+          results={@results}
+          compact={@compact}
         />
       </div>
 
@@ -214,6 +227,8 @@ defmodule AlterneraProxyWeb.Components.AssertionBuilder do
           exchange_data={@exchange_data}
           masking={@masking}
           dom_prefix={@dom_prefix}
+          results={@results}
+          compact={@compact}
         />
       </div>
 
@@ -254,8 +269,96 @@ defmodule AlterneraProxyWeb.Components.AssertionBuilder do
   attr :evaluation_result, :map, default: nil
   attr :masking, :map, default: nil
   attr :dom_prefix, :string, default: "", doc: "put before every DOM id here"
+  attr :results, :map, default: %{}
+  attr :compact, :boolean, default: false
 
-  def assertion_row(assigns) do
+  def assertion_row(%{compact: true} = assigns) do
+    assertion = assigns.assertion
+    types = assigns.assertion_types || []
+    type = assertion["type"]
+    result = Map.get(assigns.results, assertion["id"])
+
+    assigns =
+      assign(assigns,
+        label: row_label(type, types),
+        run_result: result,
+        fold_id: "#{assigns.dom_prefix}assertion-fold-#{assigns.path}-#{assigns.index}",
+        masked?:
+          value_state(
+            assigns.masking,
+            assertion,
+            "assertion:#{assigns.path}:#{assigns.index}"
+          ) == :masked
+      )
+
+    ~H"""
+    <.fold_row
+      id={@fold_id}
+      open={fold_open?(@assertion, @run_result)}
+      label={@label}
+      detail={row_summary(@assertion, @masked?)}
+    >
+      <:trailing>
+        <span
+          :if={@run_result}
+          id={"#{@dom_prefix}assertion-#{@path}-#{@index}-result"}
+          class={["ap-pill", run_pill(@run_result)]}
+        >
+          {if @run_result.passed, do: "Passed", else: "Failed"}
+        </span>
+      </:trailing>
+      {assertion_fields(assigns)}
+    </.fold_row>
+    """
+  end
+
+  def assertion_row(assigns), do: assertion_fields(assigns)
+
+  defp row_label(type, types) do
+    if step_assertion?(type),
+      do: step_label(type),
+      else: Enum.find_value(types, type, fn {label, value} -> value == type && label end)
+  end
+
+  @doc """
+  Whether a row of a compact list starts open: one that failed, or that still
+  waits for its value.
+  """
+  @spec fold_open?(map(), map() | nil) :: boolean()
+  def fold_open?(assertion, result) do
+    match?(%{passed: false}, result) or
+      (assertion["type"] != "answered_by" and assertion["value"] in [nil, ""] and
+         assertion["operator"] not in ["exists", "not_exists", "is_empty", "not_empty"] and
+         assertion["operator"] != "never")
+  end
+
+  @doc "What a row checks, on one line: its header or path, operator and value."
+  @spec row_summary(map(), boolean()) :: String.t()
+  def row_summary(assertion, masked? \\ false) do
+    value = if masked?, do: nil, else: summary_of(assertion)
+
+    [
+      present(assertion["header_name"]) || present(assertion["path"]),
+      assertion["operator"] && String.replace(assertion["operator"], "_", " "),
+      summary_value(value)
+    ]
+    |> Enum.reject(&is_nil/1)
+    |> Enum.join(" ")
+  end
+
+  defp summary_of(%{"type" => "answered_by"} = assertion), do: answered_by_text(assertion)
+  defp summary_of(assertion), do: assertion["value"]
+
+  defp present(value) when value in [nil, ""], do: nil
+  defp present(value), do: value
+
+  defp summary_value(value) when value in [nil, ""], do: nil
+  defp summary_value(value), do: value |> structured_text() |> String.slice(0, 120)
+
+  defp run_pill(%{passed: true}), do: "ap-pill-sky"
+  defp run_pill(_failed), do: "ap-pill-orange"
+
+  defp assertion_fields(assigns) do
     # Evaluate the assertion against exchange_data if available
     evaluation_result = evaluate_assertion_live(assigns.assertion, assigns.exchange_data)
     value_ref = "assertion:#{assigns.path}:#{assigns.index}"
@@ -271,6 +374,7 @@ defmodule AlterneraProxyWeb.Components.AssertionBuilder do
       |> assign(:description, Map.get(assigns.assertion, "description", ""))
       |> assign(:enabled, Map.get(assigns.assertion, "enabled", true))
       |> assign(:evaluation_result, evaluation_result)
+      |> assign(:run_result, Map.get(assigns.results, assigns.assertion["id"]))
 
     # Get available operators for this assertion type
     operators = get_operators_for_type(assigns.assertion_type)
@@ -293,13 +397,38 @@ defmodule AlterneraProxyWeb.Components.AssertionBuilder do
     ~H"""
     <div
       class={[
-        "assertion-row flex flex-col gap-2 p-3 rounded-md border transition-colors",
-        @enabled &&
+        "assertion-row flex flex-col gap-2 transition-colors",
+        not @compact && "p-3 rounded-md border",
+        @enabled && not @compact &&
           "bg-white dark:bg-gray-800 border-gray-200 dark:border-gray-700 hover:border-gray-300 dark:hover:border-gray-600",
-        !@enabled && "bg-gray-100 dark:bg-gray-900 border-gray-300 dark:border-gray-800 opacity-60"
+        !@enabled && not @compact &&
+          "bg-gray-100 dark:bg-gray-900 border-gray-300 dark:border-gray-800",
+        !@enabled && "opacity-60"
       ]}
       id={"#{@dom_prefix}assertion-#{@path}-#{@index}"}
     >
+      <p
+        :if={@run_result && (not @compact or !@run_result.passed)}
+        id={"#{@dom_prefix}assertion-#{@path}-#{@index}-#{if @compact, do: "reason", else: "result"}"}
+      >
+        <span :if={not @compact} class={["ap-pill", run_pill(@run_result)]}>
+          {if @run_result.passed, do: "Passed", else: "Failed"}
+        </span>
+        <span
+          :if={!@run_result.passed && @run_result[:reason]}
+          class="ml-1 text-xs text-gray-600 dark:text-gray-300"
+        >
+          {@run_result.reason}
+        </span>
+      </p>
+      <AssertionDiff.assertion_mismatch
+        :if={@run_result && @run_result[:mismatch]}
+        id={"#{@dom_prefix}assertion-#{@path}-#{@index}"}
+        mismatch={@run_result.mismatch}
+        assertion_id={@assertion["id"]}
+        read_only={@run_result.read_only}
+        target={@target}
+      />
       <%!-- First row: Enable checkbox, Type selector, Operator selector, Remove button --%>
       <div class="flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center gap-2">
         <div class="flex items-center gap-2">
@@ -322,6 +451,7 @@ defmodule AlterneraProxyWeb.Components.AssertionBuilder do
 
           <%!-- Assertion type selector --%>
           <select
+            :if={not step_assertion?(@assertion_type)}
             id={"#{@dom_prefix}assertion-type-#{@path}-#{@index}"}
             name={"assertion_type_#{@path}_#{@index}"}
             aria-label="Assertion type"
@@ -339,6 +469,12 @@ defmodule AlterneraProxyWeb.Components.AssertionBuilder do
               {label}
             </option>
           </select>
+          <span
+            :if={step_assertion?(@assertion_type)}
+            class="flex-1 text-sm font-medium text-gray-700 dark:text-gray-200"
+          >
+            {step_label(@assertion_type)}
+          </span>
         </div>
 
         <div class="flex items-center gap-2 sm:flex-1">
@@ -444,6 +580,9 @@ defmodule AlterneraProxyWeb.Components.AssertionBuilder do
               value={@value}
               target={@target}
               autocomplete_options={Map.get(@exchange_data, :response_header_names, [])}
+              value_suggestions={
+                get_in(@exchange_data, [:response_header_values, @header_name]) || []
+              }
               masking={@masking}
               value_ref={@value_ref}
               value_state={@value_state}
@@ -474,6 +613,7 @@ defmodule AlterneraProxyWeb.Components.AssertionBuilder do
               value={@value}
               target={@target}
               autocomplete_options={Map.get(@exchange_data, :request_header_names, [])}
+              value_suggestions={get_in(@exchange_data, [:request_header_values, @header_name]) || []}
               masking={@masking}
               value_ref={@value_ref}
               value_state={@value_state}
@@ -520,16 +660,17 @@ defmodule AlterneraProxyWeb.Components.AssertionBuilder do
                   answered, the store writes. The last two hold structured
                   values a run's result gives; they are shown, not typed. --%>
           <% "request_url" -> %>
-            <input
-              type="text"
+            <.suggest_input
               name="value"
               id={"#{@dom_prefix}assertion-value-#{@path}-#{@index}"}
               value={if is_binary(@value), do: @value, else: ""}
+              suggestions={Map.get(@exchange_data, :request_urls, [])}
               placeholder="https://api.example.com/v1/parts"
               phx-blur="update_assertion_value"
               phx-value-path={@path}
               phx-value-index={@index}
               phx-target={@target}
+              wrapper_class="w-full"
               class="ap-input-sm w-full h-9 font-mono"
             />
           <% "answered_by" -> %>
@@ -538,6 +679,19 @@ defmodule AlterneraProxyWeb.Components.AssertionBuilder do
             </span>
           <% "store_writes" -> %>
             <pre class="w-full text-xs font-mono whitespace-pre-wrap break-all text-gray-700 dark:text-gray-200">{structured_text(@value)}</pre>
+            <%!-- Written on the flow's steps, in its sidebar: shown here, and
+               saved as they are. --%>
+          <% type
+             when type in [
+                    "step_called",
+                    "step_outcome",
+                    "step_summary",
+                    "step_input",
+                    "step_output"
+                  ] -> %>
+            <span class="text-sm text-gray-700 dark:text-gray-200">
+              {step_text(@assertion)}
+            </span>
           <% _ -> %>
             <span class="text-sm text-gray-500">Unknown assertion type</span>
         <% end %>
@@ -611,6 +765,7 @@ defmodule AlterneraProxyWeb.Components.AssertionBuilder do
   attr :value_state, :atom, default: :plain
   attr :class, :string, default: nil
   attr :dom_prefix, :string, default: "", doc: "put before every DOM id here"
+  attr :suggestions, :list, default: []
 
   defp keyed_value_input(assigns) do
     ~H"""
@@ -623,11 +778,12 @@ defmodule AlterneraProxyWeb.Components.AssertionBuilder do
       class={@class}
     />
     <div :if={@value_state != :masked} class={["flex items-center gap-1 min-w-0", @class]}>
-      <input
-        type="text"
+      <.suggest_input
         name="value"
         id={"#{@dom_prefix}assertion-value-#{@path}-#{@index}"}
         value={@value}
+        suggestions={@suggestions}
+        wrapper_class="w-full min-w-0"
         placeholder={
           if(@value_state == :open and not @masking.permitted,
             do: "Enter a new value (stored value hidden)",
@@ -772,6 +928,7 @@ defmodule AlterneraProxyWeb.Components.AssertionBuilder do
   attr :value, :any, required: true
   attr :target, :any, required: true
   attr :autocomplete_options, :list, default: []
+  attr :value_suggestions, :list, default: []
   attr :masking, :map, default: nil
   attr :value_ref, :string, default: nil
   attr :value_state, :atom, default: :plain
@@ -826,6 +983,7 @@ defmodule AlterneraProxyWeb.Components.AssertionBuilder do
             index={@index}
             value={@value}
             target={@target}
+            suggestions={@value_suggestions}
             placeholder={get_header_value_placeholder(@operator)}
             masking={@masking}
             value_ref={@value_ref}
@@ -857,15 +1015,16 @@ defmodule AlterneraProxyWeb.Components.AssertionBuilder do
       "the body's key-paths, `%{ignore: [...], jsonpath: [...]}` (`BodyPathSuggestions.paths/1`)"
 
   attr :dom_prefix, :string, default: "", doc: "put before every DOM id here"
+  attr :carrier, :string, default: "request", doc: "what holds the body, for the empty checks"
 
-  defp response_body_inputs(assigns) do
+  def response_body_inputs(assigns) do
     ~H"""
     <%= cond do %>
       <% @operator in ["is_empty", "not_empty"] -> %>
         <span class="text-sm text-gray-500 dark:text-gray-300">
           {if @operator == "is_empty",
-            do: "Passes when the request carries no payload.",
-            else: "Passes when the request carries a payload."}
+            do: "Passes when the #{@carrier} carries no payload.",
+            else: "Passes when the #{@carrier} carries a payload."}
         </span>
       <% @operator == "equals" -> %>
         <div class="flex flex-col gap-2 w-full">
@@ -941,7 +1100,7 @@ defmodule AlterneraProxyWeb.Components.AssertionBuilder do
           class="ap-input-sm w-full h-9 font-mono"
         />
       <% @operator == "json_path_equals" -> %>
-        <div class="flex items-center gap-2">
+        <div class="flex flex-wrap items-center gap-2">
           <.suggest_input
             id={"#{@dom_prefix}assertion-#{@path}-#{@index}-json-path"}
             name="path"
@@ -957,16 +1116,18 @@ defmodule AlterneraProxyWeb.Components.AssertionBuilder do
             class="ap-input-sm w-full h-9 font-mono"
           />
           <span class="text-gray-500 dark:text-gray-300">=</span>
-          <input
-            type="text"
+          <.suggest_input
+            id={"#{@dom_prefix}assertion-#{@path}-#{@index}-json-value"}
             name="value"
             value={@value}
+            suggestions={get_in(@body_paths, [:values, @json_path]) || []}
             placeholder="expected value"
             phx-blur="update_assertion_value"
             phx-value-path={@path}
             phx-value-index={@index}
             phx-target={@target}
-            class="ap-input-sm w-48 h-9"
+            wrapper_class="w-48"
+            class="ap-input-sm w-full h-9"
           />
         </div>
       <% @operator == "json_schema" -> %>
@@ -1043,6 +1204,7 @@ defmodule AlterneraProxyWeb.Components.AssertionBuilder do
   attr :value, :any, required: true
   attr :target, :any, required: true
   attr :autocomplete_options, :list, default: []
+  attr :value_suggestions, :list, default: []
   attr :masking, :map, default: nil
   attr :value_ref, :string, default: nil
   attr :value_state, :atom, default: :plain
@@ -1082,6 +1244,7 @@ defmodule AlterneraProxyWeb.Components.AssertionBuilder do
               index={@index}
               value={@value}
               target={@target}
+              suggestions={@value_suggestions}
               masking={@masking}
               value_ref={@value_ref}
               value_state={@value_state}
@@ -1142,24 +1305,66 @@ defmodule AlterneraProxyWeb.Components.AssertionBuilder do
   def get_operators_for_type("answered_by"), do: ["equals"]
   def get_operators_for_type("store_writes"), do: ["equals", "includes"]
 
+  def get_operators_for_type("step_called"), do: ["exactly", "at_least", "never"]
+  def get_operators_for_type("step_outcome"), do: ["equals", "not_equals"]
+  def get_operators_for_type("step_summary"), do: ["equals", "contains", "exists"]
+
+  def get_operators_for_type(type) when type in ["step_input", "step_output"],
+    do: ["equals", "contains", "exists", "matches"]
+
   def get_operators_for_type(_), do: []
 
-  defp format_operator_label("less_than"), do: "Less Than (<)"
-  defp format_operator_label("less_than_or_equal"), do: "Less Than or Equal (≤)"
-  defp format_operator_label("equals"), do: "Equals (=)"
-  defp format_operator_label("not_equals"), do: "Not Equals (≠)"
-  defp format_operator_label("one_of"), do: "One Of"
-  defp format_operator_label("in_range"), do: "In Range"
-  defp format_operator_label("exists"), do: "Exists"
-  defp format_operator_label("not_exists"), do: "Does Not Exist"
-  defp format_operator_label("contains"), do: "Contains"
-  defp format_operator_label("matches_regex"), do: "Matches Regex"
-  defp format_operator_label("is_empty"), do: "Is Empty"
-  defp format_operator_label("not_empty"), do: "Is Not Empty"
-  defp format_operator_label("json_path_equals"), do: "JSONPath Equals"
-  defp format_operator_label("json_schema"), do: "JSON Schema"
-  defp format_operator_label("includes"), do: "Includes"
-  defp format_operator_label(op), do: op
+  defp step_assertion?(type),
+    do: type in ["step_called", "step_outcome", "step_summary", "step_input", "step_output"]
+
+  defp step_label("step_called"), do: "Called"
+  defp step_label("step_outcome"), do: "Outcome"
+  defp step_label("step_summary"), do: "Step result"
+  defp step_label("step_input"), do: "Input"
+  defp step_label("step_output"), do: "Output"
+
+  defp step_text(%{"type" => "step_summary"} = assertion) do
+    field = StepRuns.label(assertion["field"] || "")
+    "Step #{assertion["step_id"]}: #{field}: #{assertion["value"]}"
+  end
+
+  defp step_text(%{"type" => type} = assertion) when type in ["step_input", "step_output"] do
+    part =
+      case assertion do
+        %{"part" => "header", "header_name" => name} -> "header #{name}"
+        %{"part" => "body", "path" => "$" <> _rest = path} -> "body #{path}"
+        %{"part" => part} -> part
+      end
+
+    "Step #{assertion["step_id"]}: #{assertion["side"]} #{part}: #{assertion["value"]}"
+  end
+
+  defp step_text(%{"type" => "step_called", "operator" => "never"} = assertion),
+    do: "Step #{assertion["step_id"]}"
+
+  defp step_text(assertion), do: "Step #{assertion["step_id"]}: #{assertion["value"]}"
+
+  @doc "An operator as the assertion rows name it."
+  def format_operator_label("less_than"), do: "Less Than (<)"
+  def format_operator_label("less_than_or_equal"), do: "Less Than or Equal (≤)"
+  def format_operator_label("equals"), do: "Equals (=)"
+  def format_operator_label("not_equals"), do: "Not Equals (≠)"
+  def format_operator_label("one_of"), do: "One Of"
+  def format_operator_label("in_range"), do: "In Range"
+  def format_operator_label("exists"), do: "Exists"
+  def format_operator_label("not_exists"), do: "Does Not Exist"
+  def format_operator_label("contains"), do: "Contains"
+  def format_operator_label("matches_regex"), do: "Matches Regex"
+  def format_operator_label("matches"), do: "Matches"
+  def format_operator_label("is_empty"), do: "Is Empty"
+  def format_operator_label("not_empty"), do: "Is Not Empty"
+  def format_operator_label("json_path_equals"), do: "JSONPath Equals"
+  def format_operator_label("json_schema"), do: "JSON Schema"
+  def format_operator_label("includes"), do: "Includes"
+  def format_operator_label("exactly"), do: "Exactly"
+  def format_operator_label("at_least"), do: "At least"
+  def format_operator_label("never"), do: "Never"
+  def format_operator_label(op), do: op
 
   defp get_header_value_placeholder("equals"), do: "application/json"
   defp get_header_value_placeholder("contains"), do: "json"
@@ -1169,7 +1374,7 @@ defmodule AlterneraProxyWeb.Components.AssertionBuilder do
   # Live evaluation of assertions against exchange data
   defp evaluate_assertion_live(assertion, exchange_data) when is_map(exchange_data) do
     # Only evaluate if we have exchange data to compare against
-    if map_size(exchange_data) == 0 do
+    if map_size(exchange_data) == 0 or exchange_data[:suggest_only] do
       nil
     else
       # Build request and response maps from exchange_data
