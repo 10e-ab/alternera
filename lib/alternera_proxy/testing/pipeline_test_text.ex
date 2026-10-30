@@ -59,7 +59,7 @@ defmodule AlterneraProxy.Testing.PipelineTestText do
     %{
       "name" => draft["name"] || "",
       "enabled" => draft["enabled"] != false,
-      "labels" => Map.new(draft["labels"] || [], fn [key, value] -> {key, value} end),
+      "labels" => Map.new(draft["labels"] || [], &pair/1),
       "request" => request(draft["input"] || %{}),
       "answers" => Enum.map(draft["stubs"] || [], &answer/1),
       "store_seed" => draft["store_seed"] || [],
@@ -100,8 +100,17 @@ defmodule AlterneraProxy.Testing.PipelineTestText do
     end)
   end
 
-  defp rows(pairs),
-    do: Enum.map(pairs || [], fn [name, value] -> %{"name" => name, "value" => value} end)
+  defp rows(pairs) do
+    Enum.map(pairs || [], fn pair ->
+      {name, value} = pair(pair)
+      %{"name" => name, "value" => value}
+    end)
+  end
+
+  # A stored list is taken as it is (`PipelineTestDraft`), so a row may be a
+  # name and a value as well as a pair.
+  defp pair([name, value]), do: {name, value}
+  defp pair(%{"name" => name} = row), do: {name, row["value"]}
 
   defp group(%{} = group) do
     group

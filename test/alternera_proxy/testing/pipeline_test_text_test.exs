@@ -113,6 +113,14 @@ defmodule AlterneraProxy.Testing.PipelineTestTextTest do
     assert is_binary(new) and new != "a1"
   end
 
+  test "a stored header row of a name and a value reads as a pair does" do
+    rows = [%{"name" => "accept", "value" => "*/*"}]
+    draft = put_in(@draft, ["input", "headers"], rows)
+
+    assert round_trip(PipelineTestText.render(draft), draft)["input"]["headers"] ==
+             [["accept", "*/*"]]
+  end
+
   test "a binary answer keeps what the text does not show" do
     draft = put_in(@draft, ["stubs", Access.at(1), "response_text_body"], "stored")
     assert round_trip(PipelineTestText.render(draft), draft) == draft
