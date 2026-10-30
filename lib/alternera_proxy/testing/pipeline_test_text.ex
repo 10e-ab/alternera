@@ -14,7 +14,8 @@ defmodule AlterneraProxy.Testing.PipelineTestText do
       repeated header survive.
     * `parse/1` reads such a text back, or says what it cannot read, each
       reason on its line: YAML it cannot parse, a field it does not know, a
-      value of the wrong kind.
+      value of the wrong kind, down to the fields of the request and of an
+      answer.
     * `merge/2` puts what was read into the draft. An answer keeps the ids
       of the one with the same `kind`, `pipeline_id`, `step_id` and
       `ordinal`, and a binary answer its body, which the text does not show.
@@ -34,6 +35,7 @@ defmodule AlterneraProxy.Testing.PipelineTestText do
   @request_fields ~w(method url headers body)
   @answer_fields ~w(kind pipeline_id step_id ordinal method url status_code
                     response_headers response_body binary)
+  @answer_text ~w(pipeline_id step_id method url response_body)
 
   @rank %{
     head:
@@ -150,40 +152,16 @@ defmodule AlterneraProxy.Testing.PipelineTestText do
 
   defp invalid("request", %{} = request) do
     cond do
-      unknown(request, @request_fields) ->
-        "request: unknown field #{unknown(request, @request_fields)}."
-
-      not rows?(request["headers"]) ->
-        "request: headers are a list of name and value."
-
-      true ->
-        nil
+      name = unknown(request, @request_fields) -> "request: unknown field #{name}."
+      name = not_text(request, ~w(method url body)) -> "request: #{name} is text."
+      not rows?(request["headers"]) -> "request: headers are a list of name and value."
+      true -> nil
     end
   end
 
   defp invalid("request", _value), do: "request must be a map."
 
-  defp invalid("answers", rows) when is_list(rows) do
-    Enum.find_value(rows, fn
-      %{} = row ->
-        cond do
-          unknown(row, @answer_fields) ->
-            "answers: unknown field #{unknown(row, @answer_fields)}."
-
-          row["kind"] not in ["upstream", "call", nil] ->
-            "answers: kind is upstream or call."
-
-          not rows?(row["response_headers"]) ->
-            "answers: response_headers are a list of name and value."
-
-          true ->
-            nil
-        end
-
-      _other ->
-        "answers: each answer is a map."
-    end)
-  end
+  defp invalid("answers", rows) when is_list(rows), do: Enum.find_value(rows, &invalid_answer/1)
 
   defp invalid("answers", _value), do: "answers must be a list."
 
@@ -204,6 +182,41 @@ defmodule AlterneraProxy.Testing.PipelineTestText do
       do: nil,
       else: "#{field} must be a list of text."
   end
+
+  defp invalid_answer(%{} = row) do
+    cond do
+      name = unknown(row, @answer_fields) ->
+        "answers: unknown field #{name}."
+
+      row["kind"] not in ["upstream", "call", nil] ->
+        "answers: kind is upstream or call."
+
+      name = not_text(row, @answer_text) ->
+        "answers: #{name} is text."
+
+      not count?(row["ordinal"]) ->
+        "answers: ordinal is a whole number from 0."
+
+      not (is_integer(row["status_code"]) or is_nil(row["status_code"])) ->
+        "answers: status_code is a number."
+
+      row["binary"] not in [true, false, nil] ->
+        "answers: binary must be true or false."
+
+      not rows?(row["response_headers"]) ->
+        "answers: response_headers are a list of name and value."
+
+      true ->
+        nil
+    end
+  end
+
+  defp invalid_answer(_other), do: "answers: each answer is a map."
+
+  defp not_text(row, fields),
+    do: Enum.find(fields, &(not (is_binary(row[&1]) or is_nil(row[&1]))))
+
+  defp count?(value), do: is_nil(value) or (is_integer(value) and value >= 0)
 
   defp unknown(row, known), do: row |> Map.keys() |> Enum.find(&(&1 not in known))
 

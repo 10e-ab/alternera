@@ -140,4 +140,17 @@ defmodule AlterneraProxy.Testing.PipelineTestTextTest do
 
     assert answers =~ "unknown field color"
   end
+
+  test "a value of the wrong kind in the request or an answer is refused" do
+    for {text, expected} <- [
+          {"request:\n  body: 5\n", "body is text"},
+          {"answers:\n  - ordinal: x\n", "ordinal is a whole number"},
+          {"answers:\n  - status_code: ok\n", "status_code is a number"},
+          {"answers:\n  - step_id: 7\n", "step_id is text"},
+          {"answers:\n  - binary: maybe\n", "binary must be true or false"}
+        ] do
+      assert {:error, [%{message: message}]} = PipelineTestText.parse("name: x\n" <> text)
+      assert message =~ expected
+    end
+  end
 end
