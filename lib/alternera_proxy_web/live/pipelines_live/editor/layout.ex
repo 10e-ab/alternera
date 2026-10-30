@@ -1,6 +1,6 @@
 defmodule AlterneraProxyWeb.PipelinesLive.Editor.Layout do
   @moduledoc """
-  The pipeline editor's frame (`PipelinesLive.Editor`): the Linked
+  The pipeline editor's frame (`PipelinesLive.Editor`): the Connected
   Exchange box at the top of the Details column
   (`linked_exchange_box/1`), the header row every column opens with
   (`column_header_class/0`), the controls that collapse a column and the
@@ -11,11 +11,11 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Layout do
   Function components only: the editor's events go to the editor, whose
   `myself` the box takes as `myself`.
 
-  ## The Linked Exchange box
+  ## The Connected Exchange box
 
-  The Linked Exchange box sets the pipeline's `source_exchange_id`: a
+  The Connected Exchange box sets the pipeline's `source_exchange_id`: a
   pasted id (Update) that names an exchange the user can read in the
-  tenant, the pipeline's last match (Link to last match), or none (Clear).
+  tenant, the pipeline's last match (Connect last match), or none (Clear).
   Enter in the id box links it as Update does. It changes the editor's
   state at once and is written on save (`Changes.ValidateSourceExchange`,
   `Changes.SnapshotLinkedExchange`).
@@ -27,8 +27,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Layout do
   import AlterneraProxyWeb.Components.Icon, only: [icon: 1]
 
   @doc """
-  The Linked Exchange box: markup and classes as the Mock/Spy editor's
-  (`TestsLive.Editor.basic_fields_section/1`), plus Link to last match.
+  The Connected Exchange box: markup and classes as the Mock/Spy editor's
+  (`TestsLive.Editor.basic_fields_section/1`), plus Connect last match.
   """
   attr :linked_exchange_id, :string, default: nil
   attr :exchange_id_input, :string, default: ""
@@ -49,7 +49,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Layout do
       class="bg-gray-50 dark:bg-gray-800 rounded-lg p-3 border border-gray-200 dark:border-gray-700"
     >
       <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
-        Linked Exchange
+        Connected Exchange
       </label>
       <%= if @linked_exchange_id do %>
         <div class="flex items-center gap-2 mb-2">
@@ -82,7 +82,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Layout do
           id={@dom_prefix <> "pipeline-linked-exchange-none"}
           class="text-sm text-gray-500 dark:text-gray-300 mb-2"
         >
-          No exchange linked
+          No exchange connected
         </p>
       <% end %>
       <%!-- Wraps: in a narrow column the buttons go under the input
@@ -122,12 +122,12 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Layout do
             disabled={is_nil(@last_match_exchange_id)}
             title={
               if @last_match_exchange_id,
-                do: "Link the exchange this pipeline last matched",
+                do: "Connect the exchange this pipeline last matched",
                 else: "No match in the last day"
             }
             class="ap-btn ap-btn-primary ap-btn-sm text-sm whitespace-nowrap"
           >
-            Link to last match
+            Connect last match
           </button>
           <%= if @linked_exchange_id do %>
             <button
@@ -135,7 +135,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Layout do
               id={@dom_prefix <> "pipeline-linked-exchange-clear"}
               phx-click="clear_exchange_link"
               phx-target={@myself}
-              data-confirm="Clear the link to this exchange? The preview and the step editors' suggestions will no longer use it."
+              data-confirm="Clear the connection to this exchange? Its copy goes with it. The preview and the step editors' suggestions will no longer use it."
               class="px-3 py-1 text-sm bg-gray-500 text-white rounded hover:bg-gray-600 transition-colors"
             >
               Clear
@@ -160,17 +160,17 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Layout do
           id={@dom_prefix <> "pipeline-link-opened-exchange"}
           phx-click="link_opened_exchange"
           phx-target={@myself}
-          title="Link this pipeline to the exchange the editor was opened from"
+          title="Connect this pipeline to the exchange the editor was opened from"
           class="font-medium text-blue-600 hover:text-blue-800 hover:underline dark:text-blue-400 dark:hover:text-blue-300"
         >
-          Link it
+          Connect it
         </button>
       </p>
     </div>
     """
   end
 
-  # An exchange id as the line under the Linked Exchange box shows it: its
+  # An exchange id as the line under the Connected Exchange box shows it: its
   # last eight characters, an ellipsis before them (the full id is the
   # tooltip). The id is a UUIDv7, whose first characters are its time and
   # alike for exchanges recorded minutes apart; its end is random.

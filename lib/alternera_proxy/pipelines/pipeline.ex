@@ -113,7 +113,8 @@ defmodule AlterneraProxy.Pipelines.Pipeline do
     # Saving or dropping a played step's output changes `step_outputs`
     # only, which versions ignore; Ash still counts it as a change, so
     # without this each one would write an empty version row.
-    ignore_actions([:save_step_output, :drop_step_output])
+    # Connecting an exchange is no edit of the definition either.
+    ignore_actions([:save_step_output, :drop_step_output, :connect_exchange])
   end
 
   # On the resource rather than the domain: the domain lists its resources
@@ -376,6 +377,21 @@ defmodule AlterneraProxy.Pipelines.Pipeline do
       argument :step_id, :string, allow_nil?: false
 
       change {AlterneraProxy.Pipelines.Changes.UpdateStepOutput, op: :forget}
+    end
+
+    # The flow's Executions tab: Connect pipeline to this exchange, at once,
+    # with no save. The connection and its copy are not part of the
+    # definition: no revision, no version, no cache clearing (the compiled
+    # pipelines hold neither). Same write policy as `:update`.
+    update :connect_exchange do
+      accept [:source_exchange_id]
+      require_atomic? false
+
+      change AlterneraProxy.Pipelines.Changes.ValidateSourceExchange
+
+      change AlterneraProxy.Pipelines.Changes.SnapshotLinkedExchange do
+        only_when_valid? true
+      end
     end
 
     destroy :destroy do
@@ -821,9 +837,10 @@ defmodule AlterneraProxy.Pipelines.Pipeline do
       description "Key-value labels for organizing and filtering pipelines"
     end
 
-    # The exchange the pipeline is linked to: the one it was made from
+    # The exchange the pipeline is connected to: the one it was made from
     # (Create Pipeline in the monitor or Search, the `from-exchange` route,
-    # the MCP tool) or one linked in the editor's Linked Exchange box, which
+    # the MCP tool), one connected in the editor's Connected Exchange box or
+    # the flow's Executions tab (`:connect_exchange`), which
     # the editor's preview can run against. Not a foreign key: exchanges live in the
     # partitioned traffic store and retention deletes them, so the id may
     # name an exchange that is no longer stored. Not exported: an exchange id
@@ -831,15 +848,16 @@ defmodule AlterneraProxy.Pipelines.Pipeline do
     attribute :source_exchange_id, :uuid do
       public? true
 
-      description "The recorded exchange this pipeline is linked to (the one it was made from, or one linked in the editor), if any; it may no longer be stored"
+      description "The recorded exchange this pipeline is connected to (the one it was made from, or one connected in the editor or the flow's Executions tab), if any; it may no longer be stored"
     end
 
-    # A copy of the linked exchange, taken whenever `source_exchange_id` is
-    # set or changed (`Changes.SnapshotLinkedExchange`) and cleared with it,
-    # so the editor's preview, its completions and the "Linked exchange"
-    # line still work once retention has removed the exchange. Built by
-    # `Testing.ExchangeSnapshot.build_for_pipeline/1` from the exchange as
-    # recorded (already redacted); masked where it is shown, as the
+    # A copy of the connected exchange, taken whenever `source_exchange_id`
+    # is set or changed (`Changes.SnapshotLinkedExchange`) and cleared with
+    # it, so the editor's preview, its completions and the "Connected
+    # exchange" line still work once retention has removed the exchange, or
+    # its executions. Built by `Testing.ExchangeSnapshot.build_for_pipeline/1`
+    # from the exchange as recorded (already redacted), with its executions
+    # and the outputs of its calls; masked where it is shown, as the
     # exchange is. Private (not in the JSON:API or the MCP tools: it holds
     # raw recorded values) and not selected by default: the proxy's reads
     # of the pipelines never need it, the editor loads it when the linked

@@ -205,7 +205,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorDraftChangesTest do
       text = fn item -> item |> EditingPanels.what() |> Enum.map_join(&elem(&1, 1)) end
 
       assert text.(%{node: "meta", field: "source_exchange_id", kind: :changed}) ==
-               "Linked exchange"
+               "Connected exchange"
 
       assert text.(%{node: "labels", field: "team", kind: :changed}) == "Label team"
       assert text.(%{node: "match", field: "conditions", kind: :changed}) == "Match conditions"

@@ -32,6 +32,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.PreviewSetup do
 
   alias AlterneraProxy.Pipelines.ApiActions
   alias AlterneraProxy.Pipelines.BodySample
+  alias AlterneraProxy.Pipelines.ExchangeExecutions
   alias AlterneraProxy.Pipelines.Flow
   alias AlterneraProxy.Pipelines.Pipeline
   alias AlterneraProxy.Pipelines.PreviewInputs
@@ -46,12 +47,18 @@ defmodule AlterneraProxyWeb.PipelinesLive.PreviewSetup do
           exchange: PreviewPanel.exchange_state(),
           inputs: PreviewInputs.t(),
           recorded_outputs: map(),
-          parameters: [PreviewInputs.parameter()]
+          parameters: [PreviewInputs.parameter()],
+          copied_executions: [struct()]
         }
 
   @doc """
   Reads the exchange and what a dry run of `pipeline` (`pipeline/2`'s
   map) needs off it, as `user` in `tenant_id`: once per exchange.
+
+  With `copy?: true` (the exchange the pipeline is connected to) what is no
+  longer stored comes from the pipeline's copy: the exchange, and, when
+  `executions: []` says none is stored, the executions it recorded
+  (`copied_executions`) with the inputs and call outputs they give.
   """
   @spec load(String.t(), map(), term(), String.t()) :: t()
   def load(exchange_id, pipeline, user, tenant_id, opts \\ []) do
@@ -66,15 +73,41 @@ defmodule AlterneraProxyWeb.PipelinesLive.PreviewSetup do
           {state, nil}
       end
 
-    %{
-      exchange_id: exchange_id,
-      exchange: exchange,
-      copy_at: copy_at,
-      inputs: load_inputs(exchange_id, pipeline.id, pipeline.priority, user, tenant_id),
-      recorded_outputs: load_recorded_outputs(pipeline, exchange_id, user, tenant_id),
-      parameters:
-        PreviewInputs.load_parameters(exchange_id, call_pipeline(pipeline), user, tenant_id)
-    }
+    copy =
+      if Keyword.get(opts, :copy?, false) and Keyword.get(opts, :executions) == [],
+        do: stored_copy(Map.get(pipeline, :id), exchange_id, user, tenant_id)
+
+    case ExchangeExecutions.from_copy(copy, user, tenant_id) do
+      [] ->
+        %{
+          exchange_id: exchange_id,
+          exchange: exchange,
+          copy_at: copy_at,
+          inputs: load_inputs(exchange_id, pipeline.id, pipeline.priority, user, tenant_id),
+          recorded_outputs: load_recorded_outputs(pipeline, exchange_id, user, tenant_id),
+          parameters:
+            PreviewInputs.load_parameters(exchange_id, call_pipeline(pipeline), user, tenant_id),
+          copied_executions: []
+        }
+
+      executions ->
+        %{
+          exchange_id: exchange_id,
+          exchange: exchange,
+          copy_at: copy_at,
+          inputs:
+            executions
+            |> PreviewInputs.of_executions(pipeline.id, pipeline.priority)
+            |> PreviewInputs.with_states(tenant_id),
+          recorded_outputs: ExchangeSnapshot.recorded_outputs(copy, pipeline),
+          parameters:
+            pipeline
+            |> call_pipeline()
+            |> PreviewInputs.parameters(executions)
+            |> PreviewInputs.with_parameter_states(tenant_id),
+          copied_executions: executions
+        }
+    end
   end
 
   @doc """
@@ -116,6 +149,31 @@ defmodule AlterneraProxyWeb.PipelinesLive.PreviewSetup do
         )
 
         {:gone, nil}
+    end
+  end
+
+  # The pipeline's copy, when it is of `exchange_id`; nil otherwise.
+  defp stored_copy(nil, _exchange_id, _user, _tenant_id), do: nil
+
+  defp stored_copy(pipeline_id, exchange_id, user, tenant_id) do
+    Pipeline
+    |> Ash.Query.filter(id == ^pipeline_id)
+    |> Ash.Query.select([:linked_exchange_snapshot])
+    |> Ash.read_one(actor: user, tenant: tenant_id)
+    |> case do
+      {:ok, %{linked_exchange_snapshot: %{"exchange_id" => ^exchange_id} = copy}} ->
+        copy
+
+      {:ok, _no_copy} ->
+        nil
+
+      {:error, error} ->
+        Logger.error(
+          "Pipeline preview: failed to read pipeline #{pipeline_id}'s copy of exchange " <>
+            "#{exchange_id}: #{inspect(error)}"
+        )
+
+        nil
     end
   end
 

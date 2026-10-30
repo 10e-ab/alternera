@@ -242,7 +242,7 @@ pages you visit while the tabs are open.
   for the whole URL) and shows the exchange's details as an expanded row
   does, masked values masked. It opens from a test execution's **View
   Exchange**, a trace member's **Open**, the **Show** beside an editor's
-  **Linked Exchange** or a pipeline's executions' **Exchange ID**, and
+  **Connected Exchange** or a pipeline's executions' **Exchange ID**, and
   the pipeline preview's **View Exchange**. At its foot, **Show trace**
   (when the exchange is one of a trace) opens the trace as a tab,
   **Show in Search** moves the page behind to [Search](app:/search) on

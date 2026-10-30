@@ -32,6 +32,13 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEvents do
       (`FlowInputs`). Each runs the dry run again.
     * `flow_test_pick` (`id`, empty for none) and `flow_tests_run`: the
       Tests mode (`FlowTests`); the host starts the run.
+    * `flow_execution_pick` and `flow_execution_connect` (`exchange`),
+      `flow_execution_panel` (`tab`), `flow_execution_range` (`time_range`),
+      `flow_execution_step` (`dir`), `flow_execution_dates` (`date_from`,
+      `date_to`) and `flow_execution_page` (`page`): the Executions mode
+      (`FlowExecutions`).
+    * `flow_history_page` and `flow_tests_page` (`page`): the page of
+      History's versions (`FlowHistory`) and of the tests (`FlowTests`).
     * `flow_link_exchange` (`exchange_id`, pasted), `flow_link_last_match`,
       `flow_link_opened` and `flow_clear_link`: the pipeline's linked
       exchange (`FlowEditing.link_exchange/3`).
@@ -52,6 +59,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEvents do
   alias AlterneraProxyWeb.Components.ProxyUserCondition
   alias AlterneraProxyWeb.PipelinesLive.DeclarationRows
   alias AlterneraProxyWeb.PipelinesLive.FlowEditing
+  alias AlterneraProxyWeb.PipelinesLive.FlowExecutions
   alias AlterneraProxyWeb.PipelinesLive.FlowHistory
   alias AlterneraProxyWeb.PipelinesLive.FlowInputs
   alias AlterneraProxyWeb.PipelinesLive.FlowParallel
@@ -65,7 +73,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEvents do
              flow_add_filter flow_add flow_move flow_move_by flow_remove flow_move_branch
              flow_test_pick run_preview flow_toggle_result flow_toggle_enabled flow_set_node
              flow_history_pick flow_history_compare flow_history_text flow_history_clear
-             flow_history_restore flow_history_panel add_parameter remove_parameter
+             flow_history_restore flow_history_panel flow_execution_pick flow_execution_connect flow_execution_panel
+             flow_execution_range flow_execution_step flow_execution_dates flow_execution_page
+             flow_history_page flow_tests_page
+             add_parameter remove_parameter
              declare_parameters parameter_change add_context remove_context context_change
              add_node_condition flow_container flow_set_part flow_set_cache
              run_step use_recorded_call forget_step_output
@@ -88,8 +99,11 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEvents do
 
   @doc "The state after `event`, with `params`, as `user`."
   @spec handle(String.t(), map(), FlowState.t(), term()) :: FlowState.t()
-  # History edits nothing (`FlowState.show_details_tab/3`).
-  def handle("flow_edit", _params, %{details_tab: :history} = state, _user), do: state
+  # History and Executions edit nothing (`FlowState.show_details_tab/3`).
+  def handle("flow_edit", _params, %{details_tab: tab} = state, _user)
+      when tab in [:history, :executions],
+      do: state
+
   def handle("flow_edit", _params, state, user), do: FlowEditing.start(state, user)
   def handle("flow_edit_done", _params, state, _user), do: FlowEditing.stop(state)
   def handle("flow_toggle_result", _params, state, _user), do: FlowState.toggle_result(state)
@@ -211,6 +225,37 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEvents do
       end
     end)
   end
+
+  # Executions (`FlowExecutions`): an execution's exchange previewed, the
+  # pipeline connected to it.
+  def handle("flow_execution_pick", %{"exchange" => id}, state, user) when is_binary(id),
+    do: FlowExecutions.pick(state, id, user)
+
+  def handle("flow_execution_connect", %{"exchange" => id}, state, user) when is_binary(id),
+    do: FlowExecutions.connect(state, id, user)
+
+  def handle("flow_execution_panel", %{"tab" => panel}, state, _user),
+    do: FlowExecutions.show_panel(state, panel)
+
+  def handle("flow_execution_range", %{"time_range" => range}, state, user)
+      when is_binary(range),
+      do: FlowExecutions.change_range(state, range, user)
+
+  def handle("flow_execution_step", %{"dir" => dir}, state, user),
+    do: FlowExecutions.step_range(state, dir, user)
+
+  def handle("flow_execution_dates", %{"date_from" => from, "date_to" => to}, state, user)
+      when is_binary(from) and is_binary(to),
+      do: FlowExecutions.change_dates(state, from, to, user)
+
+  def handle("flow_execution_page", %{"page" => page}, state, user) when is_binary(page),
+    do: FlowExecutions.change_page(state, page, user)
+
+  def handle("flow_history_page", %{"page" => page}, state, _user) when is_binary(page),
+    do: FlowHistory.change_page(state, FlowExecutions.parse_page(page))
+
+  def handle("flow_tests_page", %{"page" => page}, state, _user) when is_binary(page),
+    do: FlowTests.change_page(state, FlowExecutions.parse_page(page))
 
   # The declared parameters and context (`DeclarationRows`, the editor's
   # panels), sent to the draft whole.

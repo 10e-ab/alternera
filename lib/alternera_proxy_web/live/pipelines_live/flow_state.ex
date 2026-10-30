@@ -36,6 +36,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
   alias AlterneraProxyWeb.Components.ExchangeChanges
   alias AlterneraProxyWeb.Live.Shared.PipelineEditorHost
   alias AlterneraProxyWeb.PipelinesLive.FlowEditing
+  alias AlterneraProxyWeb.PipelinesLive.FlowExecutions
   alias AlterneraProxyWeb.PipelinesLive.FlowGraph
   alias AlterneraProxyWeb.PipelinesLive.FlowHistory
   alias AlterneraProxyWeb.PipelinesLive.FlowInputs
@@ -46,6 +47,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
   alias AlterneraProxyWeb.PipelinesLive.LastMatch
   alias AlterneraProxyWeb.PipelinesLive.PreviewSetup
   alias AlterneraProxyWeb.PipelineWriteAccess
+
+  # The tabs whose diagram shows the Preview's exchange run through the
+  # pipeline as drawn.
+  @preview_tabs [:configuration, :executions]
 
   @type wrapper :: %{
           pipeline: map(),
@@ -118,8 +123,12 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
           edit_notice: {:info | :error, String.t()} | nil,
           edit_gen: non_neg_integer(),
           unseen_draft?: boolean(),
-          details_tab: :configuration | :tests | :history,
+          details_tab: :configuration | :tests | :executions | :history,
           tests: FlowTests.t() | nil,
+          executions: FlowExecutions.t() | nil,
+          executions_window: FlowExecutions.window(),
+          history_page: pos_integer(),
+          tests_page: pos_integer(),
           calls: %{String.t() => call_frame()},
           show_calls?: boolean(),
           call_overrides: %{String.t() => boolean()},
@@ -402,6 +411,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
       unseen_draft?: not historical? and unseen_draft?(read, pipeline),
       details_tab: :configuration,
       tests: nil,
+      executions: nil,
+      executions_window: FlowExecutions.default_window(),
+      history_page: 1,
+      tests_page: 1,
       preview: nil,
       calls: calls,
       show_calls?: false,
@@ -644,6 +657,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
               preview_choice: state.preview_choice,
               details_tab: state.details_tab,
               tests: state.tests,
+              executions: state.executions,
+              executions_window: state.executions_window,
+              history_page: state.history_page,
+              tests_page: state.tests_page,
               preview: state.preview,
               follow_timer: state.follow_timer,
               editing?: state.editing?,
@@ -653,7 +670,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
           }
           |> redo_dry_run(user)
 
-        if state.selected, do: select(fresh, state.selected.path, user), else: fresh
+        if state.selected, do: select_again(fresh, state.selected.path, user), else: fresh
 
       {:error, :not_found} ->
         %{state | deleted?: true}
@@ -846,7 +863,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
     do: %{state | opened_exchange_id: id, preview: nil, preview_choice: nil}
 
   @doc """
-  Shows the toolbar's Configuration, Tests or History tab. Configuration
+  Shows the toolbar's Configuration, Tests, Executions or History tab. Configuration
   previews the pipeline live: its exchange and executions are read the
   first time. `"preview"`, the tab Configuration replaced, shows
   Configuration.
@@ -865,6 +882,18 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
       state
     else
       state |> FlowTests.ensure(user) |> Map.merge(%{details_tab: :tests, selected: nil})
+    end
+  end
+
+  # Executions (`FlowExecutionsPanel`): the pipeline's newest executions,
+  # read each time; not for a new pipeline, nor at an earlier revision. The
+  # diagram previews as in Configuration, but edits nothing: edit mode stops
+  # on the way in, as for History.
+  def show_details_tab(state, "executions", user) do
+    if new?(state) or historical?(state) do
+      state
+    else
+      state |> FlowEditing.stop() |> ensure_preview(user) |> FlowExecutions.enter(user)
     end
   end
 
@@ -1023,8 +1052,15 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
     # pipeline's copy of it, as the editor previews it.
     setup =
       PreviewSetup.load(id, preview_pipeline(state), user, tenant_id,
-        copy?: kind == :source and not new?(state)
+        copy?: kind == :source and not new?(state),
+        executions: read.executions
       )
+
+    # Executions no longer stored are the copy's, as the exchange is.
+    read =
+      if setup.copied_executions == [],
+        do: read,
+        else: %{read | executions: setup.copied_executions}
 
     dry_run(
       %{
@@ -1163,10 +1199,11 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
 
   @doc """
   What the canvas draws in each step's box (`put_dry/2`), path => rows,
-  in Configuration while the dry run has a result.
+  in Configuration and Executions while the dry run has a result.
   """
   @spec canvas_changes(t()) :: %{String.t() => [map()]}
-  def canvas_changes(%{details_tab: :configuration, preview: %{canvas: canvas}}), do: canvas
+  def canvas_changes(%{details_tab: tab, preview: %{canvas: canvas}}) when tab in @preview_tabs,
+    do: canvas
 
   def canvas_changes(_state), do: %{}
 
@@ -1260,7 +1297,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
   """
   @spec relink_preview(t(), term()) :: t()
   def relink_preview(%{preview_choice: choice} = state, user) when choice in [:source, nil] do
-    if state.details_tab == :configuration,
+    if state.details_tab in @preview_tabs,
       do: set_preview_source(state, "source", user),
       else: %{state | preview: nil, preview_choice: nil}
   end
@@ -1426,12 +1463,13 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
   node's flow path (`%{outcome, label}`: the label says which branch a
   choice took), and the scopes (`""` for the pipeline, `"w0:"`, …)
   whose pipeline has a recorded run there: a node of such a scope that is
-  missing from the map did not run. Empty outside Configuration and Tests.
+  missing from the map did not run. Empty outside Configuration, Executions
+  and Tests.
   """
   @spec outcomes(t()) :: {%{String.t() => %{outcome: String.t(), label: String.t()}}, MapSet.t()}
-  # Configuration: the live preview of the pipeline as drawn, run again as
-  # it changes.
-  def outcomes(%{details_tab: :configuration, preview: %{}} = state),
+  # Configuration and Executions: the live preview of the pipeline as drawn,
+  # run again as it changes.
+  def outcomes(%{details_tab: tab, preview: %{}} = state) when tab in @preview_tabs,
     do: state |> scope_runs() |> outcome_map()
 
   # Tests: the picked test's run (`FlowTests.scope_runs/1`).
@@ -1445,13 +1483,14 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
   def outcomes(_state), do: {%{}, MapSet.new()}
 
   @doc """
-  The dry run's match in Configuration (`Preview`'s `match`:
+  The dry run's match in Configuration and Executions (`Preview`'s `match`:
   whether the request matched, the host and each condition, and `us`, the
   time matching took), nil outside them or before the dry run is in.
   """
   @spec dry_match(t()) :: map() | nil
-  def dry_match(%{details_tab: :configuration, preview: %{dry: {:ok, %{match: %{} = match}}}}),
-    do: match
+  def dry_match(%{details_tab: tab, preview: %{dry: {:ok, %{match: %{} = match}}}})
+      when tab in @preview_tabs,
+      do: match
 
   def dry_match(_state), do: nil
 
@@ -1617,7 +1656,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
       |> follow_calls(FlowGraph.call_nodes(state.flow), user)
       |> redo_dry_run(user)
 
-    if state.selected, do: select(state, state.selected.path, user), else: state
+    if state.selected, do: select_again(state, state.selected.path, user), else: state
   end
 
   # The callees are drawn by the path of the Call step that runs them: a
@@ -1675,6 +1714,11 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
   """
   @spec select(t(), String.t(), term()) :: t()
   def select(state, path, user \\ nil),
+    do: state |> select_again(path, user) |> FlowExecutions.show_selection()
+
+  # The selection kept through a redraw: unlike a click, it leaves the
+  # Executions tab shown (Connect's own redraw must not hide its result).
+  defp select_again(state, path, user),
     do: state |> pick(path, user) |> FlowHistory.show_selection() |> keep_starter_due(path)
 
   # The pipeline's own settings (`FlowPipelinePanel`), the editor's Details.

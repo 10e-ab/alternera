@@ -259,6 +259,19 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEditing do
     end
   end
 
+  @doc """
+  `link_exchange/3` from outside edit mode: the Executions tab, which edits
+  nothing, still connects through the draft. The client that writes it
+  stays in the session, so the flow goes on drawing the draft that holds
+  the link; edit mode does not start.
+  """
+  @spec link_exchange_in_draft(FlowState.t(), String.t(), term()) :: FlowState.t()
+  def link_exchange_in_draft(state, exchange_id, user) do
+    %{state | editing?: true}
+    |> link_exchange(exchange_id, user)
+    |> Map.put(:editing?, false)
+  end
+
   defp relink(state, exchange_id, user) do
     op = %{"type" => "set_linked_exchange", "exchange_id" => exchange_id}
 

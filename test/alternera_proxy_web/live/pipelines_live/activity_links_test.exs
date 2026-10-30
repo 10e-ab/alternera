@@ -141,7 +141,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.ActivityLinksTest do
       assert has_element?(
                view,
                "#{details(pipeline)}-source-gone",
-               "Linked exchange no longer stored"
+               "Connected exchange no longer stored"
              )
 
       refute has_element?(view, "#{details(pipeline)}-source-link")

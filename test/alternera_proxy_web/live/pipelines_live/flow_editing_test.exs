@@ -952,7 +952,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEditingTest do
       assert draft_document(key)["source_exchange_id"] == nil
     end
 
-    test "Link it links the exchange the flow was opened with",
+    test "Connect it links the exchange the flow was opened with",
          %{conn: conn, pipeline: pipeline, exchange: exchange, key: key} do
       {:ok, view, _html} = live(conn, ~p"/pipelines/#{pipeline}/flow?exchange=#{exchange.id}")
       edit(view)

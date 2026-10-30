@@ -129,7 +129,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorPreviewSourceTest do
 
       view = edit(conn, pipeline)
 
-      assert has_element?(view, "#pipeline-preview-option-source", "Linked exchange ·")
+      assert has_element?(view, "#pipeline-preview-option-source", "Connected exchange ·")
       assert has_element?(view, "#pipeline-preview-option-last", "Last match · 2 min ago")
       assert selected?(view, "source")
       refute selected?(view, "last")
@@ -155,12 +155,12 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorPreviewSourceTest do
       assert has_element?(
                view,
                "#pipeline-preview-option-source[disabled][aria-pressed='false']",
-               "Linked exchange · none"
+               "Connected exchange · none"
              )
 
       assert has_element?(
                view,
-               "#pipeline-preview-option-source[title='No exchange linked: link one in the Linked Exchange box']"
+               "#pipeline-preview-option-source[title='No exchange connected: connect one in the Connected Exchange box, or from Executions']"
              )
 
       assert selected?(view, "last")

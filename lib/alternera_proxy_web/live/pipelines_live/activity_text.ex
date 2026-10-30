@@ -33,7 +33,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.ActivityText do
     "set_label" => "{by} set the label {target}",
     "remove_label" => "{by} removed the label {target}",
     "set_parameters" => "{by} changed the parameters",
-    "set_linked_exchange" => "{by} changed the linked exchange",
+    "set_linked_exchange" => "{by} changed the connected exchange",
     "save" => "Saved by {by}",
     "take theirs" => "Taken from the stored pipeline by {by}",
     "discard" => "Unsaved changes discarded by {by}",

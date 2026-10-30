@@ -20,8 +20,8 @@
 // elements real links: cmd/middle-click still opens a new tab, "copy link
 // address" still yields something valid, and screen readers still see a link.
 //
-// It also carries the flow layout to the links that lead on (CARRIED,
-// below).
+// It also carries the flow's layout and tab to the links that lead on
+// (CARRIED, below).
 //
 // Marking a link:
 //
@@ -34,14 +34,17 @@
 // For cmd/middle-clicks LiveView bails out early and the browser uses the href
 // directly — also the corrected one by then.
 
-// A pipeline flow's layout (`pipeline_layout`, PipelinesLive.Flow) is carried
-// to the links that lead on from here, so the next pipeline and the way
-// back open the layout last picked: a link to a pipeline's flow, and the
-// navbar's links. The flow page keeps it in its own current_uri; in the
-// Workbench it is in the browser's address alone (the FlowCanvas hook
-// writes it there), which the page under the Workbench did not render its
-// links from. A link that names a layout keeps its own.
-const CARRIED = ["pipeline_layout"];
+// A pipeline flow's layout and tab (`pipeline_layout`, `pipeline_tab`,
+// PipelinesLive.Flow) are carried to the links that lead on from here, so
+// the next pipeline and the way back open the ones last picked: a link to a
+// pipeline's flow, and the navbar's links. The flow page keeps them in its
+// own current_uri; in the Workbench they are in the browser's address alone
+// (the FlowCanvas hook writes them there), which the page under the
+// Workbench did not render its links from. A link that names one keeps its
+// own. A link opening a flow on an exchange or a revision takes no tab: it
+// opens to show that, on Configuration. A list's page stays behind, as it
+// belongs to one pipeline.
+const CARRIED = ["pipeline_layout", "pipeline_tab"];
 const FLOW_PATH = /^\/pipelines\/[^/]+\/flow$/;
 
 const carries = (link, url) => FLOW_PATH.test(url.pathname) || link.closest("header") !== null;
@@ -50,7 +53,12 @@ const carryParams = (link) => {
   const current = new URLSearchParams(window.location.search);
   rewriteHref(link, (url) => {
     if (!carries(link, url)) return;
+    const opensOn = url.searchParams.has("exchange") || url.searchParams.has("revision");
     for (const name of CARRIED) {
+      if (name === "pipeline_tab" && opensOn) continue;
+      // The navbar was rendered with the page: under the Workbench the
+      // address has moved on since, so it wins, a parameter gone included.
+      if (link.closest("header") !== null) url.searchParams.delete(name);
       if (current.has(name) && !url.searchParams.has(name)) url.searchParams.set(name, current.get(name));
     }
   });

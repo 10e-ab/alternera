@@ -300,7 +300,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTest do
       {:ok, view, _html} = live(conn, ~p"/pipelines/#{pipeline}/flow?exchange=#{exchange.id}")
       render_hook(view, "select_node", %{"path" => "implementation/0"})
 
-      assert has_element?(view, "#pipeline-flow-preview", "This exchange")
+      assert has_element?(view, "#pipeline-flow-preview", "Linked exchange")
       assert has_element?(view, "#pipeline-flow-preview-pivot")
 
       # The Request end: that exchange's details, request first.

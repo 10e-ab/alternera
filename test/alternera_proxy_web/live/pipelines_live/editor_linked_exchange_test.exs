@@ -211,7 +211,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorLinkedExchangeTest do
     assert stored_link(pipeline) == nil
   end
 
-  test "Link to last match links the last matched exchange", %{conn: conn, tenant: tenant} do
+  test "Connect last match links the last matched exchange", %{conn: conn, tenant: tenant} do
     matched = exchange(tenant, "/matched")
     pipeline = pipeline(tenant)
     execution(tenant, pipeline, matched, 60)
@@ -228,7 +228,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorLinkedExchangeTest do
     assert stored_link(pipeline) == matched.id
   end
 
-  test "Link to last match is disabled without a match in the last day",
+  test "Connect last match is disabled without a match in the last day",
        %{conn: conn, tenant: tenant} do
     view = edit(conn, pipeline(tenant))
 
@@ -238,7 +238,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorLinkedExchangeTest do
            )
   end
 
-  test "a new pipeline has the box but no Link to last match", %{conn: conn} do
+  test "a new pipeline has the box but no Connect last match", %{conn: conn} do
     {:ok, view, _html} = live(conn, "/pipelines/new")
 
     assert has_element?(view, "#pipeline-linked-exchange")

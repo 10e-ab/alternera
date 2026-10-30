@@ -233,6 +233,63 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTextTest do
     assert has_element?(view, "#{flow}[data-layout='canvas'][data-url-orientation='vertical']")
   end
 
+  describe "the tab the page's address carries" do
+    defp flow_tab(conn, pipeline, url, id \\ nil) do
+      set_feature_flag(:workbench_enabled, true)
+      {:ok, view, _html} = live_isolated(conn, AlterneraProxyWeb.WorkbenchLive, session: %{})
+      render_hook(view, "init", %{"url" => url, "stored" => nil})
+
+      key = "pipeline-flow:#{id || pipeline.id}"
+      render_hook(view, "open", %{"item" => key})
+
+      {view,
+       "#" <> AlterneraProxyWeb.Workbench.item_dom_id("pipeline-flow:#{pipeline.id}") <> "-flow"}
+    end
+
+    test "opens on it, and the root names the tab for the hook",
+         %{conn: conn, pipeline: pipeline} do
+      for tab <- ~w(tests executions history) do
+        {view, flow} = flow_tab(conn, pipeline, "http://localhost/pipelines?pipeline_tab=#{tab}")
+
+        assert has_element?(view, "#{flow}-mode-#{tab}[aria-checked='true']")
+        assert has_element?(view, "#{flow}[data-pipeline-tab='#{tab}'][data-sync-url='browser']")
+      end
+    end
+
+    test "a click changes what the root names, Configuration nothing",
+         %{conn: conn, pipeline: pipeline} do
+      {view, flow} = flow_tab(conn, pipeline, "http://localhost/pipelines")
+      refute has_element?(view, "#{flow}[data-pipeline-tab]")
+
+      view |> element("#{flow}-mode-executions") |> render_click()
+      assert has_element?(view, "#{flow}[data-pipeline-tab='executions']")
+
+      view |> element("#{flow}-mode button[phx-value-tab='configuration']") |> render_click()
+      refute has_element?(view, "#{flow}[data-pipeline-tab]")
+    end
+
+    test "an unknown value opens Configuration", %{conn: conn, pipeline: pipeline} do
+      {view, flow} = flow_tab(conn, pipeline, "http://localhost/pipelines?pipeline_tab=nope")
+      refute has_element?(view, "#{flow}[data-pipeline-tab]")
+    end
+
+    test "a flow opened on an exchange stays on Configuration",
+         %{conn: conn, pipeline: pipeline} do
+      exchange = Ecto.UUID.generate()
+
+      {view, flow} =
+        flow_tab(
+          conn,
+          pipeline,
+          "http://localhost/pipelines?pipeline_tab=tests",
+          "#{pipeline.id}?exchange=#{exchange}"
+        )
+
+      assert has_element?(view, flow)
+      refute has_element?(view, "#{flow}[data-pipeline-tab]")
+    end
+  end
+
   test "this client's own change is not written back over the text", %{
     conn: conn,
     pipeline: pipeline

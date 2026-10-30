@@ -284,4 +284,177 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowHistoryTest do
       refute diff.match?
     end
   end
+
+  describe "the tabs while a version is drawn" do
+    defp at_current?(view, pipeline) do
+      refute has_element?(view, "#pipeline-flow-revision")
+      flow = :sys.get_state(view.pid).socket.assigns.flow
+      assert flow.history == nil
+      assert flow.pipeline.revision == pipeline.revision
+      true
+    end
+
+    test "Tests and Executions stay on with a version picked, and lead to the current revision",
+         %{conn: conn, pipeline: pipeline} do
+      for tab <- ~w(tests executions) do
+        view = history(conn, pipeline)
+        view |> element("#pipeline-flow-history-pick-1") |> render_click()
+
+        refute has_element?(view, "#pipeline-flow-mode-tests[disabled]")
+        refute has_element?(view, "#pipeline-flow-mode-executions[disabled]")
+
+        view |> element("#pipeline-flow-mode-#{tab}") |> render_click()
+
+        assert has_element?(view, "#pipeline-flow-mode-#{tab}[aria-checked='true']")
+        assert at_current?(view, pipeline)
+        assert :sys.get_state(view.pid).socket.assigns.current_uri =~ "pipeline_tab=#{tab}"
+      end
+    end
+
+    test "from a comparison too", %{conn: conn, pipeline: pipeline} do
+      view = history(conn, pipeline) |> compare([1, 2])
+
+      view |> element("#pipeline-flow-mode-tests") |> render_click()
+
+      assert has_element?(view, "#pipeline-flow-mode-tests[aria-checked='true']")
+      assert at_current?(view, pipeline)
+    end
+
+    test "after a Restore too", %{conn: conn, pipeline: pipeline, tenant: tenant} do
+      view = history(conn, pipeline)
+      view |> element("#pipeline-flow-history-pick-1") |> render_click()
+      view |> element("#pipeline-flow-history-restore") |> render_click()
+
+      view |> element("#pipeline-flow-mode-executions") |> render_click()
+
+      assert has_element?(view, "#pipeline-flow-mode-executions[aria-checked='true']")
+
+      assert at_current?(
+               view,
+               Ash.get!(Pipeline, pipeline.id, tenant: tenant.id, authorize?: false)
+             )
+    end
+
+    test "stay off for a flow opened at an earlier revision", %{conn: conn, pipeline: pipeline} do
+      {:ok, view, _html} = live(conn, ~p"/pipelines/#{pipeline}/flow?revision=1")
+
+      assert has_element?(view, "#pipeline-flow-mode-tests[disabled]")
+      assert has_element?(view, "#pipeline-flow-mode-executions[disabled]")
+
+      view |> element("#pipeline-flow-mode-history") |> render_click()
+      assert has_element?(view, "#pipeline-flow-mode-tests[disabled]")
+
+      view |> element("#pipeline-flow-history-pick-2") |> render_click()
+      assert has_element?(view, "#pipeline-flow-mode-executions[disabled]")
+    end
+  end
+
+  describe "the pages" do
+    setup %{tenant: tenant, user: user, pipeline: pipeline} do
+      # 22 versions, revisions 1 to 22.
+      pipeline =
+        Enum.reduce(1..20, pipeline, fn n, pipeline ->
+          pipeline
+          |> Ash.Changeset.for_update(:update, %{priority: 100 + n},
+            tenant: tenant.id,
+            actor: user
+          )
+          |> Ash.update!(tenant: tenant.id)
+        end)
+
+      {:ok, pipeline: pipeline}
+    end
+
+    defp rows(view) do
+      view
+      |> render()
+      |> LazyHTML.from_fragment()
+      |> LazyHTML.query("#pipeline-flow-history-list li[data-revision]")
+      |> Enum.count()
+    end
+
+    defp page(view, number) do
+      view
+      |> element("#pipeline-flow-history-pager button[phx-value-page='#{number}']")
+      |> render_click()
+
+      view
+    end
+
+    defp address(view), do: :sys.get_state(view.pid).socket.assigns.current_uri
+
+    test "20 a page, in the address, the last row compared across the page break",
+         %{conn: conn, pipeline: pipeline} do
+      view = history(conn, pipeline)
+
+      assert rows(view) == 20
+
+      # Revision 3, the page's last: what it changed from revision 2, on the next page.
+      refute has_element?(view, "#pipeline-flow-history-list [data-revision='3']", "no field")
+      assert has_element?(view, "#pipeline-flow-history-list [data-revision='3']", "1 field")
+
+      page(view, 2)
+      assert rows(view) == 2
+      assert address(view) =~ "pipelines_history_page=2"
+      refute has_element?(view, "#pipeline-flow-history-pager button[phx-value-page='3']")
+
+      page(view, 1)
+      refute address(view) =~ "pipelines_history_page"
+    end
+
+    test "ticks stay across pages, and two on different pages compare",
+         %{conn: conn, pipeline: pipeline} do
+      view = history(conn, pipeline) |> compare([22])
+
+      page(view, 2)
+      refute has_element?(view, "#pipeline-flow-history-diff")
+      compare(view, [2])
+
+      assert has_element?(view, "#pipeline-flow-history-diff")
+      assert has_element?(view, "#pipeline-flow-history", "Revision 2 → 22")
+
+      page(view, 1)
+      assert has_element?(view, "#pipeline-flow-history-compare-22[checked]")
+    end
+
+    test "the revision drawn keeps its panel off the page", %{conn: conn, pipeline: pipeline} do
+      view = history(conn, pipeline)
+
+      page(view, 2)
+      view |> element("#pipeline-flow-history-pick-1") |> render_click()
+      assert has_element?(view, "#pipeline-flow-history-version", "create")
+
+      page(view, 1)
+      assert has_element?(view, "#pipeline-flow-history-version", "create")
+      assert has_element?(view, "#pipeline-flow-history", "Revision 1")
+    end
+
+    test "a load opens the page; past the end the last, garbage the first",
+         %{conn: conn, pipeline: pipeline} do
+      path = ~p"/pipelines/#{pipeline}/flow"
+
+      {:ok, view, _html} = live(conn, path <> "?pipeline_tab=history&pipelines_history_page=2")
+      assert rows(view) == 2
+
+      {:ok, view, _html} = live(conn, path <> "?pipeline_tab=history&pipelines_history_page=99")
+      assert rows(view) == 2
+      assert address(view) =~ "pipelines_history_page=2"
+
+      {:ok, view, _html} = live(conn, path <> "?pipeline_tab=history&pipelines_history_page=x")
+      assert rows(view) == 20
+      refute address(view) =~ "pipelines_history_page"
+    end
+
+    test "Restore goes to the first page, where the new revision is",
+         %{conn: conn, pipeline: pipeline} do
+      view = history(conn, pipeline)
+
+      page(view, 2)
+      view |> element("#pipeline-flow-history-pick-1") |> render_click()
+      view |> element("#pipeline-flow-history-restore") |> render_click()
+
+      assert has_element?(view, "#pipeline-flow-history-list [data-revision='23']", "current")
+      refute address(view) =~ "pipelines_history_page"
+    end
+  end
 end

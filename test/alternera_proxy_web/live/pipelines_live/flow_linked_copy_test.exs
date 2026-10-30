@@ -82,7 +82,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowLinkedCopyTest do
        %{conn: conn, pipeline: pipeline} do
     {:ok, view, _html} = live(conn, ~p"/pipelines/#{pipeline}/flow")
 
-    assert has_element?(view, "#pipeline-flow-preview-bar", "Linked exchange · copy from")
+    assert has_element?(view, "#pipeline-flow-preview-bar", "Connected exchange · copy from")
     assert has_element?(view, ~s|[data-flow-node="before/0"] .ap-pill|, "applied")
 
     render_hook(view, "select_node", %{"path" => "before/0"})

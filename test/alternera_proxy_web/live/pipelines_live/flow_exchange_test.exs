@@ -529,7 +529,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowExchangeTest do
       canvas = Workbench.item_dom_id("pipeline-flow:#{callee.id}") <> "-flow"
       preview(view, canvas)
 
-      assert has_element?(view, "##{canvas}-preview-bar", "This exchange")
+      assert has_element?(view, "##{canvas}-preview-bar", "Linked exchange")
       assert has_element?(view, "[id='#{canvas}-node-implementation/0'] .ap-pill", "branch 1")
     end
   end

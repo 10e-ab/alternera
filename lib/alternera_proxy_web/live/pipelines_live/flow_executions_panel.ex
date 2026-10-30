@@ -1,0 +1,370 @@
+defmodule AlterneraProxyWeb.PipelinesLive.FlowExecutionsPanel do
+  @moduledoc """
+  The flow's **Executions** mode drawn (`FlowExecutions` holds its state):
+
+    * `sidebar/1`, left of the diagram: the time range control
+      (`range_select`) over the pipeline's recorded executions in it, a page
+      at a time, newest first, the connected exchange pinned over them when
+      they do not hold it. A click previews one's exchange in the diagram.
+    * `panel/1`, in the details column: the execution picked, and Connect
+      pipeline to this exchange. With something selected on the diagram it
+      shares the column with the selection's details, a tab each
+      (`FlowComponents`, `FlowExecutions.show_panel/2`).
+
+  Outcomes are in words, sky for a pass and orange for a failure, as the
+  Observatory's (`ObservatoryLive.StatusColours`). URLs show as their path:
+  an execution's stored URL is not masked for the viewer, and the query is
+  what masking would hide.
+  """
+
+  use AlterneraProxyWeb, :html
+
+  import AlterneraProxyWeb.Components.HelpLink, only: [help_link: 1]
+
+  alias AlterneraProxyWeb.Filters.RangeSelect
+  alias AlterneraProxyWeb.PipelinesLive.FlowExecutions
+  alias AlterneraProxyWeb.PipelinesLive.FlowState
+  alias AlterneraProxyWeb.PipelinesLive.FlowTimings
+  alias AlterneraProxyWeb.PipelinesLive.LastMatch
+
+  attr :id, :string, required: true, doc: "the flow's DOM id"
+  attr :flow, :map, required: true
+  attr :target, :any, default: nil
+  attr :current_user, :any, required: true
+
+  def sidebar(assigns) do
+    assigns =
+      assign(assigns,
+        executions: assigns.flow.executions,
+        window: assigns.flow.executions_window,
+        timezone: FlowExecutions.timezone(assigns.current_user),
+        pinned: FlowExecutions.pinned(assigns.flow),
+        linked: FlowState.linked_exchange_id(assigns.flow),
+        previewed: FlowExecutions.previewed(assigns.flow)
+      )
+
+    ~H"""
+    <aside id={"#{@id}-executions-list"} class="ap-flow-history-list" aria-label="Executions">
+      <div class="border-b border-gray-200 px-3 py-2 dark:border-gray-700">
+        <h2 class="text-sm font-semibold text-gray-900 dark:text-white">Executions</h2>
+        <p class="text-xs text-gray-500 dark:text-gray-400">
+          Click one to preview its exchange.
+        </p>
+        <%!-- Each field has its own change event; the form is what they
+             post through. --%>
+        <form
+          id={"#{@id}-executions-filter"}
+          class="mt-2 space-y-1"
+          phx-submit="flow_noop"
+          phx-target={@target}
+        >
+          <RangeSelect.range_select
+            id={"#{@id}-executions-range"}
+            name="time_range"
+            range={@window.range}
+            anchor={@window.anchor}
+            date_from={@window.date_from}
+            date_to={@window.date_to}
+            timezone={@timezone}
+            default={FlowExecutions.default_range()}
+            compact
+            step_event="flow_execution_step"
+            step_target={@target}
+            phx-change="flow_execution_range"
+            phx-target={@target}
+          />
+          <%= if @window.range == :custom do %>
+            <.date_field
+              id={"#{@id}-executions-date-from"}
+              name="date_from"
+              label="From"
+              value={@window.date_from}
+              error={@window.errors[:date_from]}
+              target={@target}
+            />
+            <.date_field
+              id={"#{@id}-executions-date-to"}
+              name="date_to"
+              label="To"
+              value={@window.date_to}
+              error={@window.errors[:date_to]}
+              target={@target}
+            />
+          <% end %>
+        </form>
+      </div>
+      <p
+        :if={@executions.scan_capped_from}
+        id={"#{@id}-executions-scan-cap"}
+        class="border-b border-gray-200 px-3 py-1.5 text-xs text-gray-500 dark:border-gray-700 dark:text-gray-400"
+      >
+        Limited to the most recent {@executions.scan_cap_limit} rows of the tenant's traffic, from {at_text(
+          @executions.scan_capped_from,
+          @current_user
+        )}.
+      </p>
+      <p
+        :if={@executions.rows == [] and is_nil(@pinned)}
+        id={"#{@id}-executions-empty"}
+        class="px-3 py-2 text-xs text-gray-500 dark:text-gray-400"
+      >
+        No executions in this time range.
+      </p>
+      <ol class="min-h-0 flex-1 overflow-y-auto py-1">
+        <li
+          :if={@pinned}
+          id={"#{@id}-execution-pinned"}
+          data-exchange={@pinned.exchange_id}
+          aria-current={to_string(@pinned.exchange_id == @previewed)}
+          class="ap-flow-history-row"
+        >
+          <button
+            type="button"
+            id={"#{@id}-execution-pick-pinned"}
+            phx-click="flow_execution_pick"
+            phx-value-exchange={@pinned.exchange_id}
+            phx-target={@target}
+            class="min-w-0 flex-1 text-left"
+          >
+            <span class="flex items-center gap-1.5">
+              <.alternera_badge color="sky">Connected</.alternera_badge>
+            </span>
+            <span class="block text-xs tabular-nums text-gray-500 dark:text-gray-400">
+              {at_text(@pinned.at, @current_user)}
+            </span>
+          </button>
+        </li>
+        <li
+          :for={row <- @executions.rows}
+          id={"#{@id}-execution-#{row.id}"}
+          data-exchange={row.exchange_id}
+          aria-current={to_string(row.exchange_id != nil and row.exchange_id == @previewed)}
+          class="ap-flow-history-row"
+        >
+          <button
+            type="button"
+            id={"#{@id}-execution-pick-#{row.id}"}
+            phx-click="flow_execution_pick"
+            phx-value-exchange={row.exchange_id}
+            phx-target={@target}
+            disabled={is_nil(row.exchange_id)}
+            title={if is_nil(row.exchange_id), do: "No exchange was recorded for this execution"}
+            class="min-w-0 flex-1 text-left"
+          >
+            <span class="block text-xs tabular-nums text-gray-500 dark:text-gray-400">
+              {at_text(row.at, @current_user)}
+            </span>
+            <span
+              class="block truncate font-mono text-xs text-gray-900 dark:text-white"
+              title={row.path}
+            >
+              {row.method} {row.path}
+            </span>
+            <span class="mt-0.5 flex flex-wrap items-center gap-1">
+              <.outcome_badge row={row} />
+              <.alternera_badge
+                :if={row.exchange_id != nil and row.exchange_id == @linked}
+                color="sky"
+              >
+                connected
+              </.alternera_badge>
+            </span>
+            <span class="block text-xs tabular-nums text-gray-500 dark:text-gray-400">
+              {details_text(row)}
+            </span>
+          </button>
+        </li>
+      </ol>
+      <.alternera_pagination
+        id={"#{@id}-executions-pager"}
+        current_page={@window.page}
+        has_next_page={@executions.has_next?}
+        per_page={FlowExecutions.per_page()}
+        page_event="flow_execution_page"
+        target={@target}
+      />
+    </aside>
+    """
+  end
+
+  attr :id, :string, required: true, doc: "the flow's DOM id"
+  attr :flow, :map, required: true
+  attr :target, :any, default: nil
+  attr :current_user, :any, required: true
+
+  def panel(assigns) do
+    row = FlowExecutions.shown(assigns.flow)
+
+    assigns =
+      assign(assigns,
+        row: row,
+        connected?: row != nil and row.exchange_id == FlowState.linked_exchange_id(assigns.flow),
+        revision: Map.get(assigns.flow.pipeline, :revision),
+        copy_at: copy_at(assigns.flow, row)
+      )
+
+    ~H"""
+    <%!-- Narrower than a step's details: the executions take the left. --%>
+    <aside id={"#{@id}-executions"} class="ap-flow-details sm:w-80" aria-label="Execution">
+      <div class="flex items-start gap-2 border-b border-gray-200 px-4 py-3 dark:border-gray-700">
+        <div class="min-w-0 flex-1">
+          <h2 class="text-base font-semibold text-gray-900 dark:text-white">Execution</h2>
+          <p class="text-xs text-gray-500 dark:text-gray-400">
+            What ran, previewed on the diagram.
+          </p>
+        </div>
+        <.help_link topic={:pipeline_flow} />
+      </div>
+      <div class="min-h-0 flex-1 space-y-4 overflow-y-auto px-4 py-3 text-sm">
+        <p
+          :if={is_nil(@row)}
+          id={"#{@id}-execution-hint"}
+          class="text-xs text-gray-500 dark:text-gray-400"
+        >
+          Pick an execution to preview its exchange on the diagram. Click a step for its details.
+        </p>
+        <%= if @row do %>
+          <section id={"#{@id}-execution-details"} class="space-y-2">
+            <p class="text-xs tabular-nums text-gray-600 dark:text-gray-300">
+              {at_text(@row.at, @current_user)}
+            </p>
+            <p
+              :if={@row.path}
+              class="break-all font-mono text-xs text-gray-900 dark:text-white"
+            >
+              {@row.method} {@row.path}
+            </p>
+            <div class="flex flex-wrap items-center gap-1.5">
+              <.outcome_badge row={@row} />
+              <span class="text-xs tabular-nums text-gray-500 dark:text-gray-400">
+                {details_text(@row)}
+              </span>
+            </div>
+            <p :if={@row.error} class="break-words text-xs text-gray-700 dark:text-gray-200">
+              {@row.error}
+            </p>
+            <p
+              :if={@row.revision && @row.revision != @revision}
+              id={"#{@id}-execution-revision-note"}
+              class="text-xs text-gray-600 dark:text-gray-300"
+            >
+              It ran at revision {@row.revision}; the diagram shows revision {@revision} run on its exchange.
+            </p>
+            <p class="flex items-center gap-1 text-xs text-gray-600 dark:text-gray-300">
+              <span class="min-w-0 truncate font-mono" title={@row.exchange_id}>{@row.exchange_id}</span>
+              <.copy_button
+                id={"#{@id}-execution-copy-id"}
+                text={@row.exchange_id}
+                title="Copy the exchange id"
+              />
+            </p>
+          </section>
+          <section :if={@connected?} id={"#{@id}-execution-connected"} class="space-y-1">
+            <.alternera_badge color="sky">Connected</.alternera_badge>
+            <p :if={@copy_at} class="text-xs text-gray-600 dark:text-gray-300">
+              From the copy of {LastMatch.absolute_time(@copy_at, @current_user)}: the exchange is no longer stored.
+            </p>
+          </section>
+          <%= if not @connected? and @flow.can_write? do %>
+            <section :if={@row.status != :gone} class="space-y-1">
+              <.alternera_button
+                id={"#{@id}-execution-connect"}
+                size="sm"
+                phx-click="flow_execution_connect"
+                phx-value-exchange={@row.exchange_id}
+                phx-target={@target}
+              >
+                Connect pipeline to this exchange
+              </.alternera_button>
+              <p class="text-xs text-gray-500 dark:text-gray-400">
+                Keeps a copy of the exchange and its executions, so previews still work after the traffic is deleted.
+              </p>
+            </section>
+            <p
+              :if={@row.status == :gone}
+              id={"#{@id}-execution-not-connectable"}
+              class="text-xs text-gray-500 dark:text-gray-400"
+            >
+              The exchange is no longer stored, so it cannot be connected.
+            </p>
+          <% end %>
+        <% end %>
+      </div>
+    </aside>
+    """
+  end
+
+  # A custom range's date, as the pipelines Executions tab's, compact.
+  attr :id, :string, required: true
+  attr :name, :string, required: true
+  attr :label, :string, required: true
+  attr :value, :string, required: true
+  attr :error, :string, default: nil
+  attr :target, :any, default: nil
+
+  defp date_field(assigns) do
+    ~H"""
+    <div>
+      <input
+        id={@id}
+        aria-label={@label}
+        title={@label}
+        type="datetime-local"
+        name={@name}
+        value={@value}
+        phx-change="flow_execution_dates"
+        phx-target={@target}
+        class={["ap-input-xs w-full", @error && "ap-input-error"]}
+      />
+      <p :if={@error} class="mt-0.5 text-xs text-red-600 dark:text-red-400">{@error}</p>
+    </div>
+    """
+  end
+
+  # The execution's outcome and its exchange's status, in words; a gone
+  # exchange says so in place of a code.
+  attr :row, :map, required: true
+
+  defp outcome_badge(assigns) do
+    ~H"""
+    <.alternera_badge :if={outcome_text(@row) != ""} color={outcome_colour(@row)}>
+      {outcome_text(@row)}
+    </.alternera_badge>
+    <.alternera_badge :if={@row.status == :gone} color="gray">no longer stored</.alternera_badge>
+    """
+  end
+
+  defp outcome_colour(%{success?: false}), do: "orange"
+  defp outcome_colour(%{success?: true}), do: "sky"
+  defp outcome_colour(_unknown), do: "gray"
+
+  defp outcome_text(row) do
+    code = if is_integer(row.status), do: row.status
+
+    word =
+      case row.success? do
+        true -> "ok"
+        false -> "failed"
+        nil -> nil
+      end
+
+    [code, word] |> Enum.reject(&is_nil/1) |> Enum.join(" ")
+  end
+
+  defp details_text(row) do
+    [row.time_us && FlowTimings.format(row.time_us), row.revision && "rev #{row.revision}"]
+    |> Enum.reject(&is_nil/1)
+    |> Enum.join(" · ")
+  end
+
+  defp at_text(nil, _user), do: ""
+  defp at_text(at, user), do: LastMatch.absolute_time(at, user)
+
+  # When the copy shown was taken, once the picked exchange is gone.
+  defp copy_at(%{preview: %{exchange_id: id, setup: %{copy_at: %DateTime{} = at}}}, %{
+         exchange_id: id
+       }),
+       do: at
+
+  defp copy_at(_flow, _row), do: nil
+end

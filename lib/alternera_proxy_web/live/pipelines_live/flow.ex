@@ -22,12 +22,29 @@ defmodule AlterneraProxyWeb.PipelinesLive.Flow do
   `?pipeline_layout=` is the layout drawn: `horizontal` or `vertical` (the
   canvas, the `FlowCanvas` hook's), `parallel` or `text` (the editor,
   `FlowParallel`, not offered for a new pipeline or an earlier revision).
-  It is one of the app's carried parameters: the page keeps every other
+  It is one of the app's carried parameters, with `pipeline_tab` below: the page keeps every other
   page's parameters in its `current_uri`, the navbar carries them all, and
-  a link to a flow takes the current address's `pipeline_layout`
+  a link to a flow takes the current address's `pipeline_layout` and `pipeline_tab`
   (`assets/js/hooks/live_link_urls.js`), so a reload, the next pipeline
   and the way back open the layout last picked. A pick reaches the page
   from the hook (`flow_url_layout`) and is patched into the address.
+
+  `?time_range=`, `?time_at=`, `?date_from=`, `?date_to=` and
+  `?pipelines_exec_page=` are the Executions tab's window, as everywhere in
+  the app (`FlowExecutions`): patched in as it changes, and read on a load.
+
+  `?pipeline_tab=` is the tab shown: `tests`, `executions` or `history`, and
+  no parameter for Configuration. A pick is patched in and a load opens it,
+  after the window above, so Executions reads with it. An unknown value, or
+  a tab this flow does not offer (a new pipeline, Tests or Executions at an
+  earlier revision, History without its feature), shows Configuration and
+  leaves the address. A link to a flow on an exchange or a revision does not
+  take a carried tab, and a Workbench tab holds it in the browser's address
+  (`Workbench.PipelineFlowItem`), the hook writing it from `data-pipeline-tab`.
+
+  `?pipelines_history_page=` and `?pipelines_tests_page=` are the page of
+  History's versions (`FlowHistory`) and of the tests (`FlowTests`), kept
+  the same way.
 
   `?revision=<n>` draws the pipeline as it was at that revision
   (`FlowState.read_revision/5`): what an exchange's pipeline ran as, the
@@ -50,6 +67,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.Flow do
   alias AlterneraProxyWeb.PipelinesLive.Editor
   alias AlterneraProxyWeb.PipelinesLive.FlowComponents
   alias AlterneraProxyWeb.PipelinesLive.FlowEvents
+  alias AlterneraProxyWeb.PipelinesLive.FlowExecutions
+  alias AlterneraProxyWeb.PipelinesLive.FlowHistory
   alias AlterneraProxyWeb.PipelinesLive.FlowParallel
   alias AlterneraProxyWeb.PipelinesLive.FlowRuns
   alias AlterneraProxyWeb.PipelinesLive.FlowState
@@ -129,9 +148,84 @@ defmodule AlterneraProxyWeb.PipelinesLive.Flow do
   # The address as the navbar carries it: this page's path with every
   # parameter it came with, its own and the other pages'.
   @impl true
-  def handle_params(_params, uri, socket) do
+  def handle_params(params, uri, socket) do
     %URI{path: path, query: query} = URI.parse(uri)
-    {:noreply, assign(socket, :current_uri, path <> if(query, do: "?" <> query, else: ""))}
+
+    {:noreply,
+     socket
+     |> assign(:current_uri, path <> if(query, do: "?" <> query, else: ""))
+     |> follow_execution_params(params)
+     |> follow_tab_param(params)}
+  end
+
+  # The Executions tab's time range and page, and History's and Tests'
+  # pages, as the address names them.
+  defp follow_execution_params(%{assigns: %{flow: %{}}} = socket, params) do
+    user = socket.assigns.current_user
+
+    update(socket, :flow, fn flow ->
+      flow
+      |> FlowExecutions.put_params(params, user)
+      |> FlowHistory.put_params(params)
+      |> FlowTests.put_params(params)
+    end)
+  end
+
+  defp follow_execution_params(socket, _params), do: socket
+
+  @url_tabs ~w(tests executions history)
+
+  # `?pipeline_tab=`, as the address names it. Nothing happens for a patch
+  # of the page's own, whose tab is already shown. The dead render opens
+  # the tab too, so the first paint is right; only a connected page patches.
+  # A value that did not hold leaves the address, and that patch finds
+  # nothing left to do.
+  defp follow_tab_param(%{assigns: %{flow: %{}}} = socket, params) do
+    named = Map.get(params, "pipeline_tab")
+    tab = if named in @url_tabs, do: named, else: "configuration"
+
+    socket =
+      if tab == to_string(socket.assigns.flow.details_tab) do
+        socket
+      else
+        user = socket.assigns.current_user
+        socket |> update(:flow, &FlowState.show_details_tab(&1, tab, user)) |> run_background()
+      end
+
+    if named != nil and connected?(socket), do: patch_url_params(socket), else: socket
+  end
+
+  defp follow_tab_param(socket, _params), do: socket
+
+  defp tab_param(%{details_tab: :configuration}), do: ""
+  defp tab_param(%{details_tab: tab}), do: to_string(tab)
+
+  # The address follows the tab, the Executions window and the pages,
+  # keeping the rest of its query: a default is dropped. Only the page does this; a Workbench
+  # tab has no address. A pipeline just created is on its way to its own.
+  defp patch_url_params(%{assigns: %{flow: %{created: id}}} = socket) when is_binary(id),
+    do: socket
+
+  defp patch_url_params(socket) do
+    %URI{path: path, query: query} = URI.parse(socket.assigns.current_uri)
+    current = URI.decode_query(query || "")
+
+    wanted =
+      socket.assigns.flow
+      |> FlowExecutions.url_params()
+      |> Map.merge(FlowHistory.url_params(socket.assigns.flow))
+      |> Map.merge(FlowTests.url_params(socket.assigns.flow))
+      |> Map.put("pipeline_tab", tab_param(socket.assigns.flow))
+      |> Enum.reduce(current, fn
+        {name, ""}, params -> Map.delete(params, name)
+        {name, value}, params -> Map.put(params, name, value)
+      end)
+
+    cond do
+      wanted == current -> socket
+      wanted == %{} -> push_patch(socket, to: path, replace: true)
+      true -> push_patch(socket, to: path <> "?" <> URI.encode_query(wanted), replace: true)
+    end
   end
 
   # `?revision=`: the saved state to draw. Anything but a positive integer
@@ -270,7 +364,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.Flow do
     user = socket.assigns.current_user
 
     {:noreply,
-     socket |> update(:flow, &FlowState.show_details_tab(&1, tab, user)) |> run_background()}
+     socket
+     |> update(:flow, &FlowState.show_details_tab(&1, tab, user))
+     |> patch_url_params()
+     |> run_background()}
   end
 
   # The "Preview against" selector and the last match's refresh.
@@ -313,6 +410,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Flow do
      socket
      |> update(:flow, &FlowEvents.handle(event, params, &1, user))
      |> follow_created()
+     |> patch_url_params()
      |> run_background()}
   end
 

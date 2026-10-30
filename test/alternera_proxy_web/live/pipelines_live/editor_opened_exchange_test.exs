@@ -5,7 +5,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorOpenedExchangeTest do
   `PipelineExecutionComponents.pipeline_edit_path/4`). The editor offers it
   first in "Preview against" (`#pipeline-preview-option-opened`, kept in
   the URL as `preview=opened`) without touching the link or the draft, and
-  under the Linked Exchange box as "Opened from exchange … Link it"
+  under the Connected Exchange box as "Opened from exchange … Connect it"
   (`#pipeline-link-opened-exchange`), which links it as Update does. One
   the user cannot read is not offered, and the Preview column says so.
   """
@@ -148,7 +148,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorOpenedExchangeTest do
 
     view = edit(conn, pipeline, "?exchange=#{opened.id}")
 
-    assert has_element?(view, "#pipeline-preview-option-opened", "This exchange ·")
+    assert has_element?(view, "#pipeline-preview-option-opened", "Linked exchange ·")
     assert has_element?(view, "#pipeline-preview-option-source")
     assert has_element?(view, "#pipeline-preview-option-last")
 
@@ -186,7 +186,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorOpenedExchangeTest do
     refute has_element?(view, "#editing-draft-changes")
   end
 
-  test "Link it links the opened exchange as a draft change and hides the line",
+  test "Connect it links the opened exchange as a draft change and hides the line",
        %{conn: conn, tenant: tenant} do
     linked = exchange(tenant, "/linked")
     opened = exchange(tenant, "/opened")
@@ -289,13 +289,13 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorOpenedExchangeTest do
              "#pipeline-preview-option-opened + #pipeline-preview-option-source[disabled] + #pipeline-preview-option-last"
            )
 
-    assert has_element?(view, "#pipeline-preview-option-source", "Linked exchange · none")
+    assert has_element?(view, "#pipeline-preview-option-source", "Connected exchange · none")
     assert selected?(view, "opened")
     refute selected?(view, "source")
   end
 
   describe "refreshing the last match from the header" do
-    test "updates the header, the selector and Link to last match",
+    test "updates the header, the selector and Connect last match",
          %{conn: conn, tenant: tenant} do
       linked = exchange(tenant, "/linked")
       older = exchange(tenant, "/older")

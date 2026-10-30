@@ -94,7 +94,7 @@ defmodule AlterneraProxyWeb.Workbench.Item do
   What the item reads under: the signed-in user, the tab's tenant and the page's
   address under the Workbench (`page_url`, path and query; nil before the
   page said), whose carried parameters an item may open with (a flow
-  tab's `pipeline_layout`).
+  tab's `pipeline_layout` and `pipeline_tab`).
   """
   @type ctx :: %{
           required(:current_user) => term(),

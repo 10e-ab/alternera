@@ -14,6 +14,7 @@ defmodule AlterneraProxy.Pipelines.ApiActionsPreviewOuterTest do
   alias AlterneraProxy.Pipelines.ApiActions
   alias AlterneraProxy.Pipelines.Pipeline
   alias AlterneraProxy.Proxy.HttpExchange
+  alias AlterneraProxy.Repo
   alias AlterneraProxy.TestHelpers
 
   @continue %{"id" => "continue", "plugin" => "continue", "settings" => %{}}
@@ -149,6 +150,32 @@ defmodule AlterneraProxy.Pipelines.ApiActionsPreviewOuterTest do
              |> ApiActions.preview(ctx.context)
 
     result |> Jason.encode!() |> Jason.decode!()
+  end
+
+  test "a connected exchange previews the same once the traffic is deleted", ctx do
+    assert {:ok, connected} =
+             ctx.own
+             |> Ash.Changeset.for_update(
+               :connect_exchange,
+               %{source_exchange_id: ctx.exchange.id},
+               authorize?: false
+             )
+             |> Ash.update()
+
+    id = Ecto.UUID.dump!(ctx.exchange.id)
+    tenant_id = Ecto.UUID.dump!(ctx.context.tenant)
+
+    Repo.query!("DELETE FROM pipeline_executions WHERE tenant_id = $1 AND exchange_id = $2", [
+      tenant_id,
+      id
+    ])
+
+    Repo.query!("DELETE FROM http_exchanges WHERE tenant_id = $1 AND id = $2", [tenant_id, id])
+
+    assert {:ok, result} = ApiActions.preview(%{pipeline_id: connected.id}, ctx.context)
+    result = result |> Jason.encode!() |> Jason.decode!()
+
+    assert get_in(result, ["way_out", "response", "after", "headers", "x-outer"]) == "way-out"
   end
 
   test "the outer pipelines' response side runs on the way out", ctx do

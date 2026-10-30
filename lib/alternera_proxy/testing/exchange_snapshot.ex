@@ -27,6 +27,7 @@ defmodule AlterneraProxy.Testing.ExchangeSnapshot do
   require Logger
 
   alias AlterneraProxy.Pipelines.Body
+  alias AlterneraProxy.Pipelines.PipelineExecution
   alias AlterneraProxy.Proxy.HttpExchange
 
   # 64KB
@@ -150,6 +151,84 @@ defmodule AlterneraProxy.Testing.ExchangeSnapshot do
       requested_at: parse_datetime(snapshot["requested_at"])
     })
   end
+
+  # What a copy keeps of an execution: the row, without its tenant.
+  @execution_fields ~w(id pipeline_id pipeline_revision exchange_id request_id method
+    original_url transformed_url conditions_matched summary execution_time_us reductions
+    success error_message)a
+
+  @doc """
+  `copy` (`build_for_pipeline/1`) with the recording a preview reads off
+  the exchange: `"executions"`, every pipeline's on it as `as_executions/1`
+  gives them back, and `"recorded_outputs"`, the outputs of the calls its
+  steps made (`ApiActions.recorded_outputs/4`).
+  """
+  @spec put_recording(map(), [map()], map()) :: map()
+  def put_recording(copy, executions, recorded_outputs) do
+    Map.merge(copy, %{
+      "executions" => Enum.map(executions, &copy_execution/1),
+      "recorded_outputs" => recorded_outputs
+    })
+  end
+
+  defp copy_execution(execution) do
+    pipeline = Map.get(execution, :pipeline)
+
+    @execution_fields
+    |> Map.new(fn field -> {Atom.to_string(field), Map.get(execution, field)} end)
+    |> Map.merge(%{
+      "inserted_at" => format_datetime_usec(Map.get(execution, :inserted_at)),
+      "pipeline_name" => pipeline_field(pipeline, :name),
+      "pipeline_priority" => pipeline_field(pipeline, :priority)
+    })
+  end
+
+  defp pipeline_field(%{} = pipeline, field), do: Map.get(pipeline, field)
+  defp pipeline_field(_gone, _field), do: nil
+
+  @doc """
+  The executions of a copy (`put_recording/3`) as read from the store, in
+  the order they ran, each with its pipeline's recorded name and priority
+  under `:pipeline`, with no id: only the name of a pipeline deleted since
+  survives (`ExchangeExecutions.from_copy/3` puts the stored ones on). `[]`
+  for a copy taken before copies held them.
+  """
+  @spec as_executions(map() | nil) :: [struct()]
+  def as_executions(%{"executions" => executions}) when is_list(executions) do
+    Enum.map(executions, fn copied ->
+      fields = Map.new(@execution_fields, &{&1, Map.get(copied, Atom.to_string(&1))})
+
+      PipelineExecution
+      |> struct(fields)
+      |> Map.merge(%{
+        inserted_at: parse_datetime(copied["inserted_at"]),
+        pipeline: %{
+          id: nil,
+          name: copied["pipeline_name"],
+          priority: copied["pipeline_priority"]
+        }
+      })
+    end)
+  end
+
+  def as_executions(_copy), do: []
+
+  @doc """
+  The call outputs of a copy (`put_recording/3`), as `Preview.run/3`'s
+  `:recorded_outputs` takes them: without the steps of `pipeline` that have
+  a saved output, which goes first.
+  """
+  @spec recorded_outputs(map() | nil, map()) :: map()
+  def recorded_outputs(%{"recorded_outputs" => %{} = outputs}, pipeline) do
+    saved = Map.keys(Map.get(pipeline, :step_outputs) || %{})
+
+    case Map.get(pipeline, :id) do
+      id when is_map_key(outputs, id) -> Map.update!(outputs, id, &Map.drop(&1, saved))
+      _other -> outputs
+    end
+  end
+
+  def recorded_outputs(_copy, _pipeline), do: %{}
 
   defp truncated?(exchange, field, text),
     do: fetch(exchange, field) == true or (is_binary(text) and byte_size(text) > @max_body_size)

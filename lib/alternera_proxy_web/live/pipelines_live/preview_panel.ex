@@ -9,7 +9,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.PreviewPanel do
   against the pipeline's copy of it (`linked_exchange_snapshot`, made an
   exchange-shaped map by `Testing.ExchangeSnapshot.as_exchange/2`) and
   hands its time to `selector/1` and `panel/1` as `copy_at`: the selector
-  then reads "Linked exchange · copy from <time>" and the panel says so in
+  then reads "Connected exchange · copy from <time>" and the panel says so in
   place of its View Exchange link, which would lead nowhere.
   `run/4` runs `AlterneraProxy.Pipelines.Preview` on the pipeline as the
   editor holds it (saved or not) against it and, once it has run on the
@@ -155,7 +155,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.PreviewPanel do
   "Preview against": one segment per exchange the preview can run against,
   `%{kind: :opened | :source | :last, exchange_id: id, at: DateTime.t() | nil}`
   (a linked-exchange option with `disabled: true` and no id when nothing is
-  linked: greyed, not clickable, labelled "Linked exchange · none"),
+  linked: greyed, not clickable, labelled "Connected exchange · none"),
   the exchange the editor was opened from and the linked exchange with their
   time in the viewer's timezone, the last match with how long ago it ran
   (the full time as its tooltip). A click sends `set_preview_source` with
@@ -208,26 +208,26 @@ defmodule AlterneraProxyWeb.PipelinesLive.PreviewPanel do
   defp disabled?(option), do: Map.get(option, :disabled, false)
 
   defp option_title(%{disabled: true, kind: :source}, _user),
-    do: "No exchange linked: link one in the Linked Exchange box"
+    do: "No exchange connected: connect one in the Connected Exchange box, or from Executions"
 
   defp option_title(%{at: %DateTime{} = at}, user), do: LastMatch.absolute_time(at, user)
   defp option_title(_option, _user), do: nil
 
   defp option_label(%{kind: :source, disabled: true}, _copy_at, _user),
-    do: "Linked exchange · none"
+    do: "Connected exchange · none"
 
-  defp option_label(%{kind: :opened, at: nil}, _copy_at, _user), do: "This exchange"
+  defp option_label(%{kind: :opened, at: nil}, _copy_at, _user), do: "Linked exchange"
 
   defp option_label(%{kind: :opened, at: at}, _copy_at, user),
-    do: "This exchange · #{LastMatch.absolute_time(at, user)}"
+    do: "Linked exchange · #{LastMatch.absolute_time(at, user)}"
 
   defp option_label(%{kind: :source}, %DateTime{} = copy_at, user),
-    do: "Linked exchange · copy from #{LastMatch.absolute_time(copy_at, user)}"
+    do: "Connected exchange · copy from #{LastMatch.absolute_time(copy_at, user)}"
 
-  defp option_label(%{kind: :source, at: nil}, _copy_at, _user), do: "Linked exchange"
+  defp option_label(%{kind: :source, at: nil}, _copy_at, _user), do: "Connected exchange"
 
   defp option_label(%{kind: :source, at: at}, _copy_at, user),
-    do: "Linked exchange · #{LastMatch.absolute_time(at, user)}"
+    do: "Connected exchange · #{LastMatch.absolute_time(at, user)}"
 
   # A private pipeline's last: the last call into it (no request matches it).
   defp option_label(%{kind: :last, call?: true, at: at}, _copy_at, _user),

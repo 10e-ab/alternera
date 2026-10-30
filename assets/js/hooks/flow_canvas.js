@@ -27,6 +27,10 @@
 //     history.replaceState. The server reads it when the flow opens
 //     (Parallel and Text) and hands Horizontal or Vertical over as
 //     data-url-orientation, which wins over the remembered one.
+//     The tab shown is carried the same way, as ?pipeline_tab= (none for
+//     Configuration): the flow page patches it itself, and in the
+//     Workbench the hook writes data-pipeline-tab to the address
+//     (syncTab), in every layout: this hook sits on the flow's root.
 //
 // A patch from the server (a save of the pipeline redraws it, a click
 // opens the drawer) re-renders data-orientation and the world's style, so
@@ -224,6 +228,7 @@ export default {
       button.setAttribute("aria-checked", button.dataset.flowLayout === layout ? "true" : "false");
     });
     this.syncUrl(editor ? layout : this.orientation);
+    this.syncTab();
   },
 
   // The layout drawn as the address's ?pipeline_layout= (see the top).
@@ -240,6 +245,20 @@ export default {
       window.history.replaceState(window.history.state, "", url);
       window.dispatchEvent(new CustomEvent("workbench:address"));
     }
+  },
+
+  // The tab shown as the address's ?pipeline_tab=, in the Workbench alone
+  // (see the top); the flow page's server keeps its own.
+  syncTab() {
+    if (this.el.dataset.syncUrl !== "browser") return;
+    const tab = this.el.dataset.pipelineTab || null;
+    const url = new URL(window.location.href);
+    if (url.searchParams.get("pipeline_tab") === tab) return;
+
+    if (tab) url.searchParams.set("pipeline_tab", tab);
+    else url.searchParams.delete("pipeline_tab");
+    window.history.replaceState(window.history.state, "", url);
+    window.dispatchEvent(new CustomEvent("workbench:address"));
   },
 
   // Zooms by `factor` keeping the point (px, py) of the viewport still;

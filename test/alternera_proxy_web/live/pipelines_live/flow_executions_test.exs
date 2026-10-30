@@ -1,0 +1,883 @@
+defmodule AlterneraProxyWeb.PipelinesLive.FlowExecutionsTest do
+  @moduledoc """
+  The flow's Executions mode (`FlowExecutions`, `FlowExecutionsPanel`): the
+  pipeline's newest executions left of the diagram, a click previews one,
+  and Connect saves the bond with a copy that outlives the traffic.
+  """
+
+  use AlterneraProxyWeb.ConnCase, async: true
+
+  import Phoenix.LiveViewTest
+  import AlterneraProxy.TestHelpers
+
+  require Ash.Query
+
+  alias AlterneraProxy.Editing.Session
+  alias AlterneraProxy.Editing.Sessions
+  alias AlterneraProxy.Licensing
+  alias AlterneraProxy.Partition.UUIDv7
+  alias AlterneraProxy.Pipelines.Pipeline
+  alias AlterneraProxy.Pipelines.PipelineExecution
+  alias AlterneraProxy.Proxy.HttpExchange
+  alias AlterneraProxy.Repo
+  alias AlterneraProxyWeb.PipelinesLive.FlowState
+  alias AlterneraProxyWeb.WorkbenchLive
+
+  @step %{"id" => "tag", "plugin" => "rewrite", "path" => "before/0", "outcome" => "applied"}
+
+  setup %{conn: conn} do
+    tenant = create_tenant()
+
+    user =
+      create_user(%{
+        email: "flow-executions-#{System.unique_integer([:positive])}@example.com",
+        current_tenant_id: tenant.id,
+        role: :tenant_admin
+      })
+
+    pipeline = pipeline(tenant, %{})
+    key = Sessions.key(tenant.id, :pipeline, pipeline.id)
+
+    on_exit(fn ->
+      if pid = Sessions.lookup(key),
+        do: DynamicSupervisor.terminate_child(AlterneraProxy.Editing.SessionSupervisor, pid)
+    end)
+
+    {:ok, conn: log_in_user(conn, user), tenant: tenant, pipeline: pipeline, key: key}
+  end
+
+  defp pipeline(tenant, attrs) do
+    Pipeline
+    |> Ash.Changeset.for_create(
+      :create,
+      Map.merge(
+        %{
+          tenant_id: tenant.id,
+          name: "Flow executions #{System.unique_integer([:positive])}",
+          host_pattern: "flow-executions.example.test",
+          priority: 100,
+          enabled: true,
+          before: [
+            %{
+              "id" => "tag",
+              "plugin" => "rewrite",
+              "settings" => %{
+                "rewrites" => [%{"type" => "headers", "set" => %{"X-Copy" => "yes"}}]
+              }
+            }
+          ],
+          implementation: [%{"id" => "upstream", "plugin" => "upstream"}]
+        },
+        attrs
+      ),
+      authorize?: false,
+      tenant: tenant.id
+    )
+    |> Ash.create!(tenant: tenant.id)
+  end
+
+  defp exchange(tenant, path \\ "/items", status \\ 200) do
+    HttpExchange
+    |> Ash.Changeset.for_create(:create, %{
+      tenant_id: tenant.id,
+      method: "GET",
+      url: "https://flow-executions.example.test#{path}?token=secret",
+      status_code: status,
+      client_ip: "127.0.0.1",
+      request_headers: %{"x-trace" => "abc"},
+      response_headers: %{"content-type" => "application/json"},
+      response_text_body: ~s({"items":[1]}),
+      response_body_size: 13,
+      response_storage_type: :inline_text,
+      response_content_type: "application/json",
+      requested_at: DateTime.utc_now()
+    })
+    |> Ash.create!(authorize?: false, tenant: tenant.id)
+  end
+
+  defp record(tenant, pipeline, exchange, attrs \\ %{}) do
+    url = exchange && exchange.url
+
+    PipelineExecution
+    |> Ash.Changeset.for_create(
+      :create,
+      Map.merge(
+        %{
+          tenant_id: tenant.id,
+          pipeline_id: pipeline.id,
+          pipeline_revision: pipeline.revision,
+          exchange_id: exchange && exchange.id,
+          method: "GET",
+          original_url: url || "https://flow-executions.example.test/lost",
+          transformed_url: url || "https://flow-executions.example.test/lost",
+          conditions_matched: true,
+          summary: %{"steps" => [@step]},
+          execution_time_us: 900,
+          success: true
+        },
+        attrs
+      )
+    )
+    |> Ash.create!(tenant: tenant.id, authorize?: false)
+  end
+
+  defp executions(conn, pipeline) do
+    {:ok, view, _html} = live(conn, ~p"/pipelines/#{pipeline}/flow")
+    view |> element("#pipeline-flow-mode-executions") |> render_click()
+    assert_patch(view)
+    view
+  end
+
+  defp pick(view, execution) do
+    view |> element("#pipeline-flow-execution-pick-#{execution.id}") |> render_click()
+    view
+  end
+
+  defp connect(view), do: view |> element("#pipeline-flow-execution-connect") |> render_click()
+
+  defp stored(tenant, pipeline) do
+    Pipeline
+    |> Ash.Query.filter(id == ^pipeline.id)
+    |> Ash.Query.select([:revision, :source_exchange_id, :linked_exchange_snapshot])
+    |> Ash.read_one!(tenant: tenant.id, authorize?: false)
+  end
+
+  defp flow(view), do: :sys.get_state(view.pid).socket.assigns.flow
+
+  # The traffic retention would delete: the exchange and what ran on it.
+  defp delete_traffic(tenant, exchange) do
+    args = [Ecto.UUID.dump!(tenant.id), Ecto.UUID.dump!(exchange.id)]
+    Repo.query!("DELETE FROM pipeline_executions WHERE tenant_id = $1 AND exchange_id = $2", args)
+    Repo.query!("DELETE FROM http_exchanges WHERE tenant_id = $1 AND id = $2", args)
+  end
+
+  test "lists the executions newest first, at most 20, with the footer",
+       %{conn: conn, tenant: tenant, pipeline: pipeline} do
+    shared = exchange(tenant)
+    ids = for _ <- 1..21, do: record(tenant, pipeline, shared).id
+
+    view = executions(conn, pipeline)
+
+    assert has_element?(view, "#pipeline-flow-mode-executions[aria-checked='true']")
+
+    shown =
+      view
+      |> render()
+      |> LazyHTML.from_fragment()
+      |> LazyHTML.query("#pipeline-flow-executions-list li[data-exchange]")
+      |> LazyHTML.attribute("id")
+      |> Enum.map(&String.replace_prefix(&1, "pipeline-flow-execution-", ""))
+
+    assert shown == ids |> Enum.sort(:desc) |> Enum.take(20)
+
+    assert has_element?(view, "#pipeline-flow-executions-pager", "Page 1")
+    assert has_element?(view, "#pipeline-flow-executions-pager button", "Next")
+  end
+
+  test "a row says its status in words, without the URL's query",
+       %{conn: conn, tenant: tenant, pipeline: pipeline} do
+    ok = record(tenant, pipeline, exchange(tenant, "/ok", 200))
+
+    failed =
+      record(tenant, pipeline, exchange(tenant, "/bad", 502), %{
+        success: false,
+        error_message: "upstream refused"
+      })
+
+    gone_exchange = exchange(tenant, "/gone")
+    gone = record(tenant, pipeline, gone_exchange)
+
+    Repo.query!("DELETE FROM http_exchanges WHERE tenant_id = $1 AND id = $2", [
+      Ecto.UUID.dump!(tenant.id),
+      Ecto.UUID.dump!(gone_exchange.id)
+    ])
+
+    lost = record(tenant, pipeline, nil)
+
+    view = executions(conn, pipeline)
+
+    assert has_element?(view, "#pipeline-flow-execution-#{ok.id}", "200 ok")
+    assert has_element?(view, "#pipeline-flow-execution-#{ok.id}", "GET /ok")
+    assert has_element?(view, "#pipeline-flow-execution-#{ok.id}", "rev 1")
+
+    assert has_element?(
+             view,
+             "#pipeline-flow-execution-#{failed.id} .ap-pill-orange",
+             "502 failed"
+           )
+
+    assert has_element?(view, "#pipeline-flow-execution-#{gone.id}", "no longer stored")
+    refute has_element?(view, "#pipeline-flow-executions-list", "token")
+
+    assert has_element?(view, "#pipeline-flow-execution-pick-#{lost.id}[disabled][title]")
+  end
+
+  test "a click previews the exchange, which stays the preview in Configuration",
+       %{conn: conn, tenant: tenant, pipeline: pipeline} do
+    first = exchange(tenant, "/first")
+    second = exchange(tenant, "/second")
+    picked = record(tenant, pipeline, first)
+    other = record(tenant, pipeline, second)
+
+    view = conn |> executions(pipeline) |> pick(picked)
+
+    assert has_element?(
+             view,
+             ~s|#pipeline-flow-pipeline-preview-option-opened[aria-pressed="true"][data-exchange-id="#{first.id}"]|
+           )
+
+    assert has_element?(view, "#pipeline-flow-execution-#{picked.id}[aria-current='true']")
+    refute has_element?(view, "#pipeline-flow-execution-#{other.id}[aria-current='true']")
+    assert has_element?(view, ~s|[data-flow-node="before/0"] .ap-pill|, "applied")
+    assert has_element?(view, "#pipeline-flow-execution-details", "GET /first")
+    refute has_element?(view, "#pipeline-flow-executions", "token")
+    assert has_element?(view, "#pipeline-flow-results")
+
+    view |> element("button[phx-value-tab='configuration']") |> render_click()
+
+    assert has_element?(
+             view,
+             ~s|#pipeline-flow-pipeline-preview-option-opened[aria-pressed="true"][data-exchange-id="#{first.id}"]|
+           )
+  end
+
+  test "entering picks nothing new: the preview's row is marked and the panel hints",
+       %{conn: conn, tenant: tenant, pipeline: pipeline} do
+    execution = record(tenant, pipeline, exchange(tenant))
+
+    view = executions(conn, pipeline)
+
+    assert has_element?(view, "#pipeline-flow-execution-#{execution.id}[aria-current='true']")
+    assert has_element?(view, "#pipeline-flow-execution-hint")
+    refute has_element?(view, "#pipeline-flow-execution-connect")
+  end
+
+  describe "the details column with a selection" do
+    setup %{tenant: tenant, pipeline: pipeline} do
+      {:ok, execution: record(tenant, pipeline, exchange(tenant))}
+    end
+
+    defp select(view) do
+      render_hook(view, "select_node", %{"path" => "before/0"})
+      view
+    end
+
+    defp show_execution_tab(view) do
+      render_click(view, "flow_execution_panel", %{"tab" => "execution"})
+      view
+    end
+
+    test "a selection shows both tabs, on its own",
+         %{conn: conn, pipeline: pipeline, execution: execution} do
+      view = conn |> executions(pipeline) |> pick(execution) |> select()
+
+      assert has_element?(view, "#pipeline-flow-execution-tabs", "Execution")
+      assert has_element?(view, "#pipeline-flow-execution-tabs", flow(view).selected.name)
+      assert flow(view).executions.panel == :selection
+      refute has_element?(view, "#pipeline-flow-executions")
+    end
+
+    test "the Execution tab shows Connect",
+         %{conn: conn, pipeline: pipeline, execution: execution} do
+      view = conn |> executions(pipeline) |> pick(execution) |> select() |> show_execution_tab()
+
+      assert has_element?(view, "#pipeline-flow-execution-connect")
+      assert has_element?(view, "#pipeline-flow-execution-tabs")
+      assert flow(view).selected.path == "before/0"
+    end
+
+    test "a row picked with a step selected shows the Execution tab",
+         %{conn: conn, tenant: tenant, pipeline: pipeline, execution: execution} do
+      other = record(tenant, pipeline, exchange(tenant, "/other"))
+      view = conn |> executions(pipeline) |> pick(execution) |> select() |> pick(other)
+
+      assert has_element?(view, "#pipeline-flow-execution-connect")
+      assert has_element?(view, "#pipeline-flow-execution-tabs")
+      assert flow(view).selected.path == "before/0"
+    end
+
+    test "Connect's redraw stays on the Execution tab",
+         %{conn: conn, pipeline: pipeline, execution: execution} do
+      view = conn |> executions(pipeline) |> pick(execution) |> select() |> show_execution_tab()
+
+      connect(view)
+      render(view)
+
+      assert has_element?(view, "#pipeline-flow-execution-connected")
+    end
+
+    test "closing the selection drops the tabs",
+         %{conn: conn, pipeline: pipeline, execution: execution} do
+      view = conn |> executions(pipeline) |> pick(execution) |> select()
+
+      render_hook(view, "close_node", %{})
+
+      refute has_element?(view, "#pipeline-flow-execution-tabs")
+      assert has_element?(view, "#pipeline-flow-execution-connect")
+    end
+  end
+
+  test "edits nothing: no Edit, and flow_edit is ignored",
+       %{conn: conn, tenant: tenant, pipeline: pipeline} do
+    record(tenant, pipeline, exchange(tenant))
+
+    view = executions(conn, pipeline)
+
+    refute has_element?(view, "#pipeline-flow-edit")
+    render_hook(view, "flow_edit", %{})
+    refute has_element?(view, "#pipeline-flow-edit-bar")
+  end
+
+  test "an execution at an earlier revision says so",
+       %{conn: conn, tenant: tenant, pipeline: pipeline} do
+    execution = record(tenant, pipeline, exchange(tenant), %{pipeline_revision: 7})
+
+    view = conn |> executions(pipeline) |> pick(execution)
+
+    assert has_element?(
+             view,
+             "#pipeline-flow-execution-revision-note",
+             "It ran at revision 7; the diagram shows revision 1 run on its exchange."
+           )
+  end
+
+  test "an id that is not offered is ignored",
+       %{conn: conn, tenant: tenant, pipeline: pipeline} do
+    record(tenant, pipeline, exchange(tenant))
+    view = executions(conn, pipeline)
+    foreign = Ecto.UUID.generate()
+
+    render_hook(view, "flow_execution_pick", %{"exchange" => "not-an-id"})
+    render_hook(view, "flow_execution_connect", %{"exchange" => foreign})
+
+    assert stored(tenant, pipeline).source_exchange_id == nil
+    assert flow(view).executions.picked == nil
+  end
+
+  test "shows in Parallel, over the editor", %{conn: conn, tenant: tenant, pipeline: pipeline} do
+    execution = record(tenant, pipeline, exchange(tenant))
+
+    view = executions(conn, pipeline)
+    render_click(view, "flow_layout", %{"layout" => "parallel"})
+
+    assert has_element?(view, "#pipeline-flow-execution-#{execution.id}")
+    assert has_element?(view, "#pipeline-flow-executions")
+  end
+
+  test "the tab is off for an earlier revision", %{conn: conn, tenant: tenant, pipeline: pipeline} do
+    pipeline
+    |> Ash.Changeset.for_update(:update, %{priority: 70}, tenant: tenant.id, authorize?: false)
+    |> Ash.update!(tenant: tenant.id, authorize?: false)
+
+    {:ok, view, _html} = live(conn, ~p"/pipelines/#{pipeline}/flow?revision=1")
+
+    assert has_element?(view, "#pipeline-flow-mode-executions[disabled]")
+    render_click(view, "details_tab", %{"tab" => "executions"})
+    assert flow(view).details_tab == :configuration
+  end
+
+  # A row recorded `hours` ago: its id is its time.
+  defp backdate(tenant, execution, hours) do
+    at = DateTime.add(DateTime.utc_now(), -hours, :hour)
+
+    Repo.query!(
+      "UPDATE pipeline_executions SET id = $1 WHERE tenant_id = $2 AND id = $3",
+      [
+        Ecto.UUID.dump!(UUIDv7.from_datetime(at)),
+        Ecto.UUID.dump!(tenant.id),
+        Ecto.UUID.dump!(execution.id)
+      ]
+    )
+
+    at
+  end
+
+  defp query_of(view), do: view |> assert_patch() |> URI.parse() |> Map.get(:query) |> to_string()
+
+  # A patch from the load itself comes in the join's reply, not as a message.
+  defp address(view), do: :sys.get_state(view.pid).socket.assigns.current_uri
+
+  defp pick_range(view, value) do
+    view |> element("#pipeline-flow-executions-range") |> render_change(%{"time_range" => value})
+    view
+  end
+
+  defp listed(view) do
+    view
+    |> render()
+    |> LazyHTML.from_fragment()
+    |> LazyHTML.query("#pipeline-flow-executions-list li[data-exchange]")
+    |> Enum.count()
+  end
+
+  describe "the time range" do
+    setup %{tenant: tenant, pipeline: pipeline} do
+      today = record(tenant, pipeline, exchange(tenant, "/today"))
+      older = record(tenant, pipeline, exchange(tenant, "/older"))
+      backdate(tenant, older, 30)
+      {:ok, today: today, older: older}
+    end
+
+    test "Today by default: yesterday's execution is out",
+         %{conn: conn, pipeline: pipeline, today: today} do
+      view = executions(conn, pipeline)
+
+      assert has_element?(view, "#pipeline-flow-execution-#{today.id}")
+      assert listed(view) == 1
+      assert has_element?(view, "#pipeline-flow-executions-range option[selected]", "Today")
+    end
+
+    test "a range picked reads the list again and goes in the address, keeping the rest",
+         %{conn: conn, pipeline: pipeline} do
+      {:ok, view, _html} = live(conn, ~p"/pipelines/#{pipeline}/flow?pipeline_layout=vertical")
+      view |> element("#pipeline-flow-mode-executions") |> render_click()
+      assert_patch(view)
+
+      pick_range(view, "4320")
+
+      query = query_of(view)
+      assert query =~ "time_range=4320"
+      assert query =~ "pipeline_layout=vertical"
+      assert listed(view) == 2
+    end
+
+    test "a load with time_range reads it, on the tab it lands on",
+         %{conn: conn, pipeline: pipeline} do
+      {:ok, view, _html} = live(conn, ~p"/pipelines/#{pipeline}/flow?time_range=4320")
+
+      assert flow(view).details_tab == :configuration
+      view |> element("#pipeline-flow-mode-executions") |> render_click()
+
+      assert listed(view) == 2
+      assert has_element?(view, "#pipeline-flow-executions-range option[selected]", "Last 3 days")
+    end
+
+    test "invalid values fall back to the default", %{conn: conn, pipeline: pipeline} do
+      {:ok, view, _html} =
+        live(
+          conn,
+          ~p"/pipelines/#{pipeline}/flow?time_range=bogus&time_at=nope&pipelines_exec_page=x"
+        )
+
+      view |> element("#pipeline-flow-mode-executions") |> render_click()
+
+      assert flow(view).executions_window.range == :today
+      assert flow(view).executions_window.anchor == nil
+      assert listed(view) == 1
+    end
+
+    test "the ‹ arrow steps to the day before and keeps it in time_at",
+         %{conn: conn, pipeline: pipeline, today: today} do
+      view = executions(conn, pipeline)
+
+      view
+      |> element("#pipeline-flow-executions-filter button[title='Previous period']")
+      |> render_click()
+
+      assert query_of(view) =~ "time_at="
+      assert %Date{} = flow(view).executions_window.anchor
+      refute has_element?(view, "#pipeline-flow-execution-#{today.id}")
+    end
+
+    test "custom dates list their window, and wrong ones say so",
+         %{conn: conn, pipeline: pipeline, older: older, tenant: tenant} do
+      view = executions(conn, pipeline)
+      pick_range(view, "custom")
+
+      assert has_element?(view, "#pipeline-flow-executions-date-from")
+      assert_patch(view)
+
+      from = DateTime.utc_now() |> DateTime.add(-40, :hour) |> Calendar.strftime("%Y-%m-%dT%H:%M")
+      to = DateTime.utc_now() |> DateTime.add(-20, :hour) |> Calendar.strftime("%Y-%m-%dT%H:%M")
+
+      render_change(view, "flow_execution_dates", %{"date_from" => to, "date_to" => from})
+      assert has_element?(view, "#pipeline-flow-executions-filter", "must be before")
+
+      render_change(view, "flow_execution_dates", %{"date_from" => from, "date_to" => to})
+      assert has_element?(view, "#pipeline-flow-execution-#{listed_id(tenant, older)}")
+      assert listed(view) == 1
+
+      query = query_of(view)
+      assert query =~ "time_range=custom"
+      assert query =~ "date_from="
+    end
+
+    test "a pick the range no longer lists stays described, connectable and previewed",
+         %{conn: conn, pipeline: pipeline, today: today, tenant: tenant} do
+      view = conn |> executions(pipeline) |> pick(today)
+      render_click(view, "flow_execution_step", %{"dir" => "-1"})
+
+      refute has_element?(view, "#pipeline-flow-execution-#{today.id}")
+      assert flow(view).executions.picked == today.exchange_id
+      assert has_element?(view, "#pipeline-flow-execution-details", "GET /today")
+
+      connect(view)
+      assert stored(tenant, pipeline).source_exchange_id == today.exchange_id
+    end
+
+    test "a Workbench tab keeps the range in its state and patches nothing",
+         %{conn: conn, pipeline: pipeline} do
+      set_feature_flag(:workbench_enabled, true)
+      {:ok, view, _html} = live_isolated(conn, WorkbenchLive, session: %{})
+      render_hook(view, "init", %{"url" => "http://localhost/monitor", "stored" => nil})
+      render_hook(view, "open", %{"item" => "pipeline-flow:#{pipeline.id}"})
+
+      view |> element("[id$='-mode-executions']") |> render_click()
+      view |> element("[id$='-executions-range']") |> render_change(%{"time_range" => "4320"})
+
+      assert has_element?(view, "[id$='-executions-range'] option[selected]", "Last 3 days")
+      refute_patched(view)
+    end
+  end
+
+  # The id `backdate/3` gave a row, read back.
+  defp listed_id(tenant, execution) do
+    PipelineExecution
+    |> Ash.Query.filter(exchange_id == ^execution.exchange_id)
+    |> Ash.Query.filter(id >= ^UUIDv7.from_datetime(DateTime.add(DateTime.utc_now(), -3, :day)))
+    |> Ash.read_one!(tenant: tenant.id, authorize?: false)
+    |> Map.fetch!(:id)
+  end
+
+  describe "the pages" do
+    setup %{tenant: tenant, pipeline: pipeline} do
+      shared = exchange(tenant)
+      ids = for _ <- 1..45, do: record(tenant, pipeline, shared).id
+      {:ok, ids: Enum.sort(ids, :desc), shared: shared}
+    end
+
+    defp pager(view, label) do
+      view |> element("#pipeline-flow-executions-pager button", label) |> render_click()
+      view
+    end
+
+    test "Next and Previous walk the list and the address follows",
+         %{conn: conn, pipeline: pipeline, ids: ids} do
+      view = conn |> executions(pipeline) |> pager("Next")
+
+      assert query_of(view) =~ "pipelines_exec_page=2"
+      assert has_element?(view, "#pipeline-flow-execution-#{Enum.at(ids, 20)}")
+      refute has_element?(view, "#pipeline-flow-execution-#{hd(ids)}")
+      assert listed(view) == 20
+
+      pager(view, "Next")
+      assert_patch(view)
+      assert listed(view) == 5
+      refute has_element?(view, "#pipeline-flow-executions-pager button", "Next")
+
+      pager(view, "Previous")
+      assert_patch(view)
+      pager(view, "Previous")
+      refute query_of(view) =~ "pipelines_exec_page"
+      assert has_element?(view, "#pipeline-flow-execution-#{hd(ids)}")
+    end
+
+    test "a load on a page shows it; past the end shows the last one, and a bad one the first",
+         %{conn: conn, pipeline: pipeline, ids: ids} do
+      {:ok, view, _html} = live(conn, ~p"/pipelines/#{pipeline}/flow?pipelines_exec_page=2")
+      view |> element("#pipeline-flow-mode-executions") |> render_click()
+      assert has_element?(view, "#pipeline-flow-execution-#{Enum.at(ids, 20)}")
+
+      {:ok, view, _html} =
+        live(conn, ~p"/pipelines/#{pipeline}/flow?pipelines_exec_page=99999999999999999999999")
+
+      view |> element("#pipeline-flow-mode-executions") |> render_click()
+      assert flow(view).executions_window.page == 3
+      assert listed(view) == 5
+      assert query_of(view) =~ "pipelines_exec_page=3"
+
+      {:ok, view, _html} = live(conn, ~p"/pipelines/#{pipeline}/flow?pipelines_exec_page=-2")
+      view |> element("#pipeline-flow-mode-executions") |> render_click()
+      assert flow(view).executions_window.page == 1
+    end
+
+    test "a changed range goes back to page 1", %{conn: conn, pipeline: pipeline} do
+      view = conn |> executions(pipeline) |> pager("Next")
+      assert_patch(view)
+
+      pick_range(view, "4320")
+
+      refute query_of(view) =~ "pipelines_exec_page"
+      assert flow(view).executions_window.page == 1
+    end
+
+    test "a page change keeps the pick and the preview, and the pinned row shows",
+         %{conn: conn, tenant: tenant, pipeline: pipeline, ids: ids} do
+      old = exchange(tenant, "/old")
+      pipeline = connected(tenant, pipeline, old)
+
+      view = conn |> executions(pipeline)
+      view |> element("#pipeline-flow-execution-pick-#{hd(ids)}") |> render_click()
+      before = flow(view).preview.exchange_id
+
+      pager(view, "Next")
+
+      assert flow(view).preview.exchange_id == before
+      assert flow(view).executions.picked == before
+      assert has_element?(view, "#pipeline-flow-execution-pinned", "Connected")
+    end
+  end
+
+  describe "?pipeline_tab=" do
+    test "a load opens each tab, the first render included",
+         %{conn: conn, pipeline: pipeline} do
+      for tab <- ~w(tests executions history) do
+        path = ~p"/pipelines/#{pipeline}/flow?pipeline_tab=#{tab}"
+        selector = "#pipeline-flow-mode-#{tab}[aria-checked='true']"
+
+        assert conn
+               |> get(path)
+               |> html_response(200)
+               |> LazyHTML.from_document()
+               |> LazyHTML.query(selector)
+               |> Enum.count() == 1
+
+        {:ok, view, _html} = live(conn, path)
+        assert has_element?(view, selector)
+        assert flow(view).details_tab == String.to_existing_atom(tab)
+        refute_patched(view)
+      end
+    end
+
+    test "Executions reads with the window beside it",
+         %{conn: conn, tenant: tenant, pipeline: pipeline} do
+      old = record(tenant, pipeline, exchange(tenant))
+      backdate(tenant, old, 48)
+      today = record(tenant, pipeline, exchange(tenant))
+
+      {:ok, view, _html} =
+        live(conn, ~p"/pipelines/#{pipeline}/flow?pipeline_tab=executions&time_range=4320")
+
+      assert listed(view) == 2
+      assert today.id != old.id
+      assert flow(view).executions_window.range == 4320
+    end
+
+    test "an unknown value shows Configuration and leaves the address",
+         %{conn: conn, pipeline: pipeline} do
+      for tab <- ["nonsense", "configuration"] do
+        {:ok, view, _html} =
+          live(conn, ~p"/pipelines/#{pipeline}/flow?pipeline_tab=#{tab}&pipeline_layout=vertical")
+
+        assert flow(view).details_tab == :configuration
+        assert address(view) == ~p"/pipelines/#{pipeline}/flow?pipeline_layout=vertical"
+      end
+    end
+
+    test "a click patches the tab in beside the other parameters, Configuration drops it",
+         %{conn: conn, pipeline: pipeline} do
+      {:ok, view, _html} =
+        live(conn, ~p"/pipelines/#{pipeline}/flow?pipeline_layout=vertical&time_range=4320")
+
+      view |> element("#pipeline-flow-mode-executions") |> render_click()
+      query = URI.decode_query(query_of(view))
+
+      assert query == %{
+               "pipeline_layout" => "vertical",
+               "time_range" => "4320",
+               "pipeline_tab" => "executions"
+             }
+
+      view
+      |> element("#pipeline-flow-mode button[phx-value-tab='configuration']")
+      |> render_click()
+
+      refute query_of(view) =~ "pipeline_tab"
+      assert flow(view).details_tab == :configuration
+      refute_patched(view)
+    end
+
+    test "a page past the end is put right in the address with the tab",
+         %{conn: conn, tenant: tenant, pipeline: pipeline} do
+      record(tenant, pipeline, exchange(tenant))
+
+      {:ok, view, _html} =
+        live(conn, ~p"/pipelines/#{pipeline}/flow?pipeline_tab=executions&pipelines_exec_page=9")
+
+      assert URI.parse(address(view)).query == "pipeline_tab=executions"
+    end
+
+    test "a new pipeline ignores it", %{conn: conn} do
+      {:ok, view, _html} = live(conn, ~p"/pipelines/new/flow?pipeline_tab=executions")
+
+      assert flow(view).details_tab == :configuration
+      assert address(view) == ~p"/pipelines/new/flow"
+    end
+
+    test "an earlier revision has History, not Tests or Executions",
+         %{conn: conn, tenant: tenant, pipeline: pipeline} do
+      pipeline
+      |> Ash.Changeset.for_update(:update, %{priority: 101},
+        authorize?: false,
+        tenant: tenant.id
+      )
+      |> Ash.update!(tenant: tenant.id, authorize?: false)
+
+      for tab <- ~w(tests executions) do
+        {:ok, view, _html} =
+          live(conn, ~p"/pipelines/#{pipeline}/flow?revision=1&pipeline_tab=#{tab}")
+
+        assert flow(view).details_tab == :configuration
+        assert address(view) == ~p"/pipelines/#{pipeline}/flow?revision=1"
+      end
+
+      {:ok, view, _html} =
+        live(conn, ~p"/pipelines/#{pipeline}/flow?revision=1&pipeline_tab=history")
+
+      assert flow(view).details_tab == :history
+    end
+
+    test "History without its feature shows Configuration", %{conn: conn, pipeline: pipeline} do
+      Licensing.put_test_override(:features, %{version_history: false})
+
+      {:ok, view, _html} = live(conn, ~p"/pipelines/#{pipeline}/flow?pipeline_tab=history")
+
+      assert flow(view).details_tab == :configuration
+      assert address(view) == ~p"/pipelines/#{pipeline}/flow"
+    end
+
+    test "keeps the exchange the page opened on", %{
+      conn: conn,
+      tenant: tenant,
+      pipeline: pipeline
+    } do
+      shared = exchange(tenant)
+      record(tenant, pipeline, shared)
+
+      {:ok, view, _html} =
+        live(conn, ~p"/pipelines/#{pipeline}/flow?pipeline_tab=executions&exchange=#{shared.id}")
+
+      assert flow(view).details_tab == :executions
+      assert flow(view).preview.exchange.id == shared.id
+      refute_patched(view)
+    end
+  end
+
+  defp connected(tenant, pipeline, exchange) do
+    pipeline
+    |> Ash.Changeset.for_update(:update, %{source_exchange_id: exchange.id},
+      tenant: tenant.id,
+      authorize?: false
+    )
+    |> Ash.update!(tenant: tenant.id, authorize?: false)
+  end
+
+  describe "Connect" do
+    test "writes at once: no new revision, and the copy keeps the executions",
+         %{conn: conn, tenant: tenant, pipeline: pipeline} do
+      linked = exchange(tenant)
+      execution = record(tenant, pipeline, linked)
+
+      view = conn |> executions(pipeline) |> pick(execution)
+      connect(view)
+
+      saved = stored(tenant, pipeline)
+      assert saved.source_exchange_id == linked.id
+      assert saved.revision == pipeline.revision
+
+      assert [%{"id" => id}] = saved.linked_exchange_snapshot["executions"]
+      assert id == execution.id
+
+      assert has_element?(view, "#pipeline-flow-edit-notice", "Connected.")
+      assert has_element?(view, "#pipeline-flow-execution-connected", "Connected")
+      assert has_element?(view, "#pipeline-flow-execution-#{execution.id}", "connected")
+      refute has_element?(view, "#pipeline-flow-execution-connect")
+
+      assert has_element?(
+               view,
+               ~s|#pipeline-flow-pipeline-preview-option-source[aria-pressed="true"][data-exchange-id="#{linked.id}"]|
+             )
+
+      assert FlowState.linked_exchange_id(flow(view)) == linked.id
+    end
+
+    test "the connected row still previews after the traffic is deleted",
+         %{conn: conn, tenant: tenant, pipeline: pipeline} do
+      linked = exchange(tenant)
+      execution = record(tenant, pipeline, linked)
+
+      conn |> executions(pipeline) |> pick(execution) |> connect()
+      delete_traffic(tenant, linked)
+
+      view = executions(conn, pipeline)
+
+      assert has_element?(view, "#pipeline-flow-execution-pinned", "Connected")
+      view |> element("#pipeline-flow-execution-pick-pinned") |> render_click()
+
+      assert has_element?(view, "#pipeline-flow-execution-pinned[aria-current='true']")
+      assert has_element?(view, "#pipeline-flow-execution-connected", "From the copy of")
+      assert has_element?(view, "#pipeline-flow-execution-details", "GET /items")
+      assert has_element?(view, ~s|[data-flow-node="before/0"] .ap-pill|, "applied")
+
+      assert [%{"path" => "before/0"}] = FlowState.recorded_steps(flow(view))
+    end
+
+    test "a gone exchange offers no Connect", %{conn: conn, tenant: tenant, pipeline: pipeline} do
+      gone = exchange(tenant)
+      execution = record(tenant, pipeline, gone)
+
+      Repo.query!("DELETE FROM http_exchanges WHERE tenant_id = $1 AND id = $2", [
+        Ecto.UUID.dump!(tenant.id),
+        Ecto.UUID.dump!(gone.id)
+      ])
+
+      view = conn |> executions(pipeline) |> pick(execution)
+
+      refute has_element?(view, "#pipeline-flow-execution-connect")
+      assert has_element?(view, "#pipeline-flow-execution-not-connectable")
+    end
+
+    test "a read-only member gets no Connect, and a request by hand writes nothing",
+         %{tenant: tenant, pipeline: pipeline} do
+      linked = exchange(tenant)
+      execution = record(tenant, pipeline, linked)
+      viewer = AlterneraProxy.MaskingFixtures.member(%{id: tenant.id}, "log_viewer")
+
+      view = build_conn() |> log_in_user(viewer) |> executions(pipeline) |> pick(execution)
+
+      refute has_element?(view, "#pipeline-flow-execution-connect")
+
+      render_hook(view, "flow_execution_connect", %{"exchange" => linked.id})
+      assert stored(tenant, pipeline).source_exchange_id == nil
+    end
+
+    test "with a draft it goes in the draft, and only Save writes it",
+         %{conn: conn, tenant: tenant, pipeline: pipeline, key: key} do
+      linked = exchange(tenant)
+      execution = record(tenant, pipeline, linked)
+
+      {:ok, view, _html} = live(conn, ~p"/pipelines/#{pipeline}/flow")
+      view |> element("#pipeline-flow-edit") |> render_click()
+      render_hook(view, "select_node", %{"path" => "pipeline"})
+
+      view
+      |> element("#pipeline-flow-pipeline-form")
+      |> render_change(%{
+        "_target" => ["pipeline", "name"],
+        "pipeline" => %{"name" => "In draft"}
+      })
+
+      view |> element("#pipeline-flow-mode-executions") |> render_click()
+      pick(view, execution)
+      connect(view)
+
+      assert has_element?(view, "#pipeline-flow-edit-notice", "Connected in your draft")
+      assert has_element?(view, "#pipeline-flow-execution-connected", "Connected")
+      refute has_element?(view, "#pipeline-flow-edit-bar")
+
+      assert key
+             |> Sessions.lookup()
+             |> Session.snapshot()
+             |> get_in([:document, "source_exchange_id"]) ==
+               linked.id
+
+      assert stored(tenant, pipeline).source_exchange_id == nil
+
+      view |> element("button[phx-value-tab='configuration']") |> render_click()
+      view |> element("#pipeline-flow-edit") |> render_click()
+      view |> element("#pipeline-flow-edit-save") |> render_click()
+
+      assert stored(tenant, pipeline).source_exchange_id == linked.id
+    end
+  end
+end

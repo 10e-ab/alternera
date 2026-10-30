@@ -16,6 +16,12 @@ defmodule AlterneraProxyWeb.Workbench.PipelineFlowItem do
   back keeps them; the pan, zoom and orientation are the browser's
   (`FlowCanvas`).
 
+  The tab has no address of its own, but the page under the Workbench does:
+  the flow's layout and details tab are kept there (`?pipeline_layout=`,
+  `?pipeline_tab=`, written by `FlowCanvas`, read back as `ctx.page_url`), so
+  a tab opens on them. A flow opened on an exchange or a revision stays on
+  Configuration. A list's page is not kept there: it is this tab's state.
+
   The footer holds the flow's Edit, and while editing Save, Discard and
   Done (`FlowComponents.edit_actions/1`), beside the Workbench's Close.
 
@@ -120,28 +126,42 @@ defmodule AlterneraProxyWeb.Workbench.PipelineFlowItem do
         else: FlowState.read(uuid, user, tenant_id, opts)
 
     case read do
-      {:ok, state} -> {:ok, state |> Map.put(:fresh?, true) |> page_layout(ctx, user)}
-      {:error, :not_found} -> {:error, "not readable in tenant #{tenant_id}"}
-      {:error, error} -> {:error, error}
+      {:ok, state} ->
+        query = page_query(ctx)
+        state = state |> Map.put(:fresh?, true) |> page_layout(query, user)
+        {:ok, if(exchange || revision, do: state, else: page_tab(state, query, user))}
+
+      {:error, :not_found} ->
+        {:error, "not readable in tenant #{tenant_id}"}
+
+      {:error, error} ->
+        {:error, error}
     end
   end
+
+  # The page's address's parameters (`ctx.page_url`), which the Workbench
+  # holds; none before the page said.
+  defp page_query(%{page_url: url}) when is_binary(url),
+    do: (URI.parse(url).query || "") |> URI.decode_query()
+
+  defp page_query(_ctx), do: %{}
+
+  # The tab the page's address carries (`?pipeline_tab=`, kept there by the
+  # `FlowCanvas` hook): the tab opens on it, Tests' run starting from
+  # `update/2` as the tab is drawn. A flow opened on an exchange or a
+  # revision is opened to show that, on Configuration (`load/2`).
+  defp page_tab(state, %{"pipeline_tab" => tab}, user) when tab in ~w(tests executions history),
+    do: FlowState.show_details_tab(state, tab, user)
+
+  defp page_tab(state, _query, _user), do: state
 
   # The layout the page's address carries (`?pipeline_layout=`, kept there by
   # the `FlowCanvas` hook, as the flow page keeps it): Parallel or Text
   # opens the editor (`FlowParallel.set_layout/3`, which refuses it for an
   # earlier revision); Horizontal or Vertical goes to the hook as the
   # tab's `url_orientation`.
-  defp page_layout(state, ctx, user) do
-    layout =
-      case ctx[:page_url] do
-        url when is_binary(url) ->
-          (URI.parse(url).query || "") |> URI.decode_query() |> Map.get("pipeline_layout")
-
-        nil ->
-          nil
-      end
-
-    case layout do
+  defp page_layout(state, query, user) do
+    case query["pipeline_layout"] do
       layout when layout in ["parallel", "text"] -> FlowParallel.set_layout(state, layout, user)
       layout when layout in ["horizontal", "vertical"] -> Map.put(state, :url_orientation, layout)
       _none -> state
