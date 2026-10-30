@@ -180,6 +180,8 @@ defmodule AlterneraProxyWeb.TestsLive.Editor.History do
     end
   end
 
+  defp number(_other), do: nil
+
   attr :history, :any, required: true
   attr :can_restore, :boolean, required: true
   attr :myself, :any, required: true
