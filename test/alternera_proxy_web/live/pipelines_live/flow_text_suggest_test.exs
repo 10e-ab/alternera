@@ -53,7 +53,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTextSuggestTest do
       )
       |> Ash.create!(tenant: tenant.id)
 
-    {:ok, conn: log_in_user(conn, user), pipeline: pipeline}
+    {:ok, conn: log_in_user(conn, user), pipeline: pipeline, user: user}
   end
 
   defp backend(base_url) do
@@ -168,5 +168,35 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTextSuggestTest do
       request: 1,
       error: "Suggestions are switched off here" <> _
     })
+  end
+
+  test "a switch turned off since the editor opened refuses the request and takes the button away",
+       %{conn: conn, pipeline: pipeline, user: user} do
+    fake = FakeModelApi.start([])
+    backend(fake.url)
+
+    {:ok, view, _html} = live(conn, ~p"/pipelines/#{pipeline}/flow?pipeline_layout=text")
+    assert has_element?(view, "#pipeline-text-suggest")
+
+    # Off in another tab: this editor's user still says on.
+    {:ok, _off} =
+      Ash.update(user, %{pipeline_suggestions: false},
+        action: :update_assistant_preferences,
+        actor: user
+      )
+
+    view
+    |> element("#pipeline-text")
+    |> render_hook("pipeline_text_suggest", %{"before" => "a", "after" => "", "request" => 1})
+
+    render_async(view)
+
+    assert_push_event(view, "pipeline_text:suggestion", %{
+      request: 1,
+      error: "Suggestions are switched off here" <> _
+    })
+
+    refute has_element?(view, "#pipeline-text-suggest")
+    assert FakeModelApi.requests(fake) == []
   end
 end

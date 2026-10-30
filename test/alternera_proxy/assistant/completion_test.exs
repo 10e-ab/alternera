@@ -123,8 +123,21 @@ defmodule AlterneraProxy.Assistant.CompletionTest do
 
     refute Completion.available?(%{admin | pipeline_suggestions: false}, tenant.id)
 
-    assert {:error, :not_available} =
-             Completion.suggest(%{admin | pipeline_suggestions: false}, tenant.id, "a", "b")
+    # Turned off since the editor read the user (`admin` still says on):
+    # a suggestion reads the user again.
+    {:ok, _off} =
+      Ash.update(admin, %{pipeline_suggestions: false},
+        action: :update_assistant_preferences,
+        actor: admin
+      )
+
+    assert {:error, :not_available} = Completion.suggest(admin, tenant.id, "a", "b")
+
+    {:ok, admin} =
+      Ash.update(admin, %{pipeline_suggestions: true},
+        action: :update_assistant_preferences,
+        actor: admin
+      )
 
     {:ok, _config} = TenantConfig.put(tenant.id, %{pipeline_suggestions: false}, admin)
     refute Completion.available?(admin, tenant.id)

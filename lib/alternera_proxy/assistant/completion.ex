@@ -23,10 +23,12 @@ defmodule AlterneraProxy.Assistant.Completion do
 
   require Logger
 
+  alias AlterneraProxy.Accounts.User
   alias AlterneraProxy.Assistant.Access
   alias AlterneraProxy.Assistant.Backends
   alias AlterneraProxy.Assistant.TenantConfig
   alias AlterneraProxy.Pipelines.Catalogue
+  alias AlterneraProxy.SystemActor
 
   @before_chars 8_000
   @after_chars 3_000
@@ -72,11 +74,13 @@ defmodule AlterneraProxy.Assistant.Completion do
 
   @doc """
   A suggestion for the text between `before` and `after`: `{:ok, text}`
-  (possibly empty) or `{:error, reason}`, logged.
+  (possibly empty) or `{:error, reason}`, logged. The user is read afresh,
+  so a switch turned off since the editor opened (in another tab) holds.
   """
   @spec suggest(map(), String.t(), String.t(), String.t()) :: {:ok, String.t()} | {:error, term()}
   def suggest(user, tenant_id, before, after_text) do
-    with {:backend, id} when is_binary(id) <-
+    with {:ok, user} <- reload_user(user),
+         {:backend, id} when is_binary(id) <-
            {:backend, switched_on?(user, tenant_id) && backend(user, tenant_id)},
          {:ok, config} <- Backends.api_config(id, Access.settings_source(user, tenant_id, id)),
          adapter = Backends.adapter(id),
@@ -110,6 +114,13 @@ defmodule AlterneraProxy.Assistant.Completion do
         )
 
         {:error, :unexpected}
+    end
+  end
+
+  defp reload_user(%{id: id}) do
+    case Ash.get(User, id, actor: SystemActor.new()) do
+      {:ok, user} -> {:ok, user}
+      {:error, error} -> {:error, {:user, error}}
     end
   end
 

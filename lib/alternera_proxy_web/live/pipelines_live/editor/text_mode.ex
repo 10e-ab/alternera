@@ -236,7 +236,19 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.TextMode do
     {:noreply, socket}
   end
 
-  @doc "A suggestion's answer (`start_async(:text_suggestion, …)`), to the browser."
+  @doc """
+  A suggestion's answer (`start_async(:text_suggestion, …)`), to the
+  browser. One refused as switched off (a switch turned off since the
+  editor opened) takes the Suggest button away too.
+  """
+  def handle_async({:ok, {request, {:error, :not_available} = result}}, socket),
+    do:
+      {:noreply,
+       socket
+       |> done_suggesting()
+       |> Phoenix.Component.assign(:text_ai, false)
+       |> push_suggestion(request, result)}
+
   def handle_async({:ok, {request, result}}, socket),
     do: {:noreply, socket |> done_suggesting() |> push_suggestion(request, result)}
 
