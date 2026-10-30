@@ -1,22 +1,37 @@
 // What the flow's Text layout (PipelinesLive.Editor.TextMode) offers while
-// a pipeline is edited as YAML, as plain data: no CodeMirror imports, so
-// it reads (and is tested, pipeline_completions.test.mjs) on its own.
-// lua_editor.js turns the results into CodeMirror completions and hover
-// tooltips.
+// a pipeline is edited as YAML: the pipeline dialect of the Text layouts'
+// shared core (yaml_text.js), as plain data, so it reads (and is tested,
+// pipeline_completions.test.mjs) on its own. lua_editor.js turns the
+// results into CodeMirror completions and hover tooltips.
 //
 // `schema` is what the server sends (`TextMode.schema/1`): the pipeline's
 // own fields, a node's, each container's, a branch's and a catch's keys,
 // the plugins with their settings (`Pipelines.Catalogue`), the condition
-// types, the error types and the tenant's pipeline names.
-//
-// Where the cursor is comes from the text's indentation alone
-// (`yamlPath`): the keys and list items above it, outermost first, so a
-// half-typed text that YAML cannot read still has a place. Inside a
-// Script step's `source: |` block (`luaLines`) the Lua editor's own
-// completions and docs apply instead.
+// types, the error types and the tenant's pipeline names. Inside a
+// Script step's `source: |` block the Lua editor's own completions and
+// docs apply instead.
+
+import {
+  blockKey,
+  childKeys,
+  conditionFields,
+  conditionTemplates,
+  entry,
+  itemKeys,
+  luaLinesFor,
+  pathNames,
+  textCompletions,
+  textHover,
+  unquote,
+} from "./yaml_text.js";
+
+export { parseLine, yamlPath } from "./yaml_text.js";
 
 // A `source:` key opening a block scalar: a Script step's Lua.
-export const LUA_KEY = /^\s*(?:-\s+)?source\s*:\s*[|>][-+0-9]*\s*(?:#.*)?$/;
+export const LUA_KEY = blockKey("source");
+
+// The indices of the lines that hold a Script step's Lua.
+export const luaLines = (lines) => luaLinesFor(lines, LUA_KEY);
 
 const SECTIONS = ["before", "implementation", "after", "on_error"];
 const NODE_LISTS = ["steps", "otherwise"];
@@ -30,150 +45,11 @@ const SECTION_SIDES = {
   on_error: ["on_error"],
 };
 
-// One line read for its shape: its indentation, a list item's dash, the
-// column its key starts at, the key and the text after the colon.
-export function parseLine(text) {
-  const m = /^(\s*)(-\s+|-$)?(.*)$/.exec(text);
-  const indent = m[1].length;
-  const dash = m[2] !== undefined ? indent : null;
-  const keyCol = indent + (m[2] ? m[2].length : 0);
-  const rest = m[3];
-  const trimmed = rest.trim();
-  const km = /^([A-Za-z_][\w-]*)\s*:(?:\s+(.*)|$)/.exec(rest);
-
-  return {
-    indent,
-    dash,
-    keyCol,
-    key: km ? km[1] : null,
-    value: km ? (km[2] || "").trim() : null,
-    item: dash !== null && !km ? trimmed : null,
-    blank: (trimmed === "" && dash === null) || trimmed.startsWith("#"),
-  };
-}
-
-// The indices of the lines that hold Lua: each one under a `source: |`
-// key indented deeper than it, blank lines included, as the colouring
-// (pipeline_yaml.js) reads them.
-export function luaLines(lines) {
-  const out = new Set();
-  let luaCol = null;
-  let pendingCol = null;
-
-  lines.forEach((text, index) => {
-    const blank = text.trim() === "";
-    const indent = text.length - text.trimStart().length;
-
-    if (luaCol !== null && !blank && indent <= luaCol) luaCol = null;
-    if (luaCol === null && pendingCol !== null && !blank) {
-      if (indent > pendingCol) luaCol = pendingCol;
-      pendingCol = null;
-    }
-
-    if (luaCol !== null) {
-      out.add(index);
-    } else if (LUA_KEY.test(text)) {
-      pendingCol = indent;
-    }
-  });
-
-  return out;
-}
-
-// The keys and list items that hold a key at column `col` on line
-// `index`, outermost first: `{key, line}` for a key, `{item: true, line}`
-// for a list item (its dash's line).
-export function yamlPath(lines, index, col) {
-  const path = [];
-  let at = col;
-
-  for (let i = index - 1; i >= 0 && at > 0; i -= 1) {
-    const p = parseLine(lines[i]);
-    if (p.blank) continue;
-
-    if (p.dash !== null && p.dash < at && p.keyCol >= at) {
-      path.unshift({ item: true, line: i });
-      at = p.dash;
-    } else if (p.key && p.keyCol < at) {
-      path.unshift({ key: p.key, line: i });
-      at = p.keyCol;
-      if (p.dash !== null) {
-        path.unshift({ item: true, line: i });
-        at = p.dash;
-      }
-    }
-  }
-
-  return path;
-}
-
-// The path to a key on line `index`, which starts at column `indent`: a
-// list item's dash there is an item of its own, so the path is found from
-// the dash's column (from the key's, a sibling item above would be taken
-// for it) and the line's item added.
-function linePath(lines, index, indent, dash) {
-  if (!dash) return yamlPath(lines, index, indent);
-  return [...yamlPath(lines, index, indent), { item: true, line: index }];
-}
-
-// The keys of the list item that starts at `line` (its dash) and their
-// values: the dash's own key and every key at its column below it.
-export function itemKeys(lines, line) {
-  const first = parseLine(lines[line]);
-  const keys = {};
-  if (first.key) keys[first.key] = first.value;
-
-  for (let i = line + 1; i < lines.length; i += 1) {
-    const p = parseLine(lines[i]);
-    if (p.blank) continue;
-    if (p.indent < first.keyCol) break;
-    if (p.indent === first.keyCol && p.dash === null && p.key) keys[p.key] = p.value;
-  }
-
-  return keys;
-}
-
-// The keys of the mapping under the key on `line`, and their values: the
-// keys at the first child's column, until a line indented less.
-function childKeys(lines, line) {
-  const parent = parseLine(lines[line]);
-  const keys = {};
-  let col = null;
-
-  for (let i = line + 1; i < lines.length; i += 1) {
-    const p = parseLine(lines[i]);
-    if (p.blank) continue;
-    if (p.indent <= parent.keyCol) break;
-    if (col === null) col = p.indent;
-    if (p.indent < col) break;
-    if (p.indent === col && p.dash === null && p.key) keys[p.key] = p.value;
-  }
-
-  return keys;
-}
-
-// The keys of the top-level mapping and their values.
-function topKeys(lines) {
-  const keys = {};
-  for (const text of lines) {
-    const p = parseLine(text);
-    if (!p.blank && p.indent === 0 && p.dash === null && p.key) keys[p.key] = p.value;
-  }
-  return keys;
-}
-
-// A value as typed: quotes taken off.
-function unquote(value) {
-  if (!value) return value;
-  const m = /^(["'])(.*)\1$/.exec(value);
-  return m ? m[2] : value;
-}
-
 // What holds a key at `path`: `{kind, ...}` where kind is "top", "node",
 // "branch", "catch", "condition", "parameter", "plugin" (a step's
 // configuration), "item" (a list item of a plugin setting) or null.
 export function mappingAt(lines, path, schema) {
-  const names = path.map((s) => (s.item ? "[]" : s.key));
+  const names = pathNames(path);
   const last = names[names.length - 1];
   const parent = names[names.length - 2];
   const section = SECTIONS.includes(names[0]) ? names[0] : null;
@@ -274,26 +150,9 @@ function itemFields(item, keys) {
   return [tagField, ...(variant ? variant.fields : [])];
 }
 
-function conditionFields(type, schema) {
-  const types = schema.conditions || [];
-  const fields = [
-    { key: "type", type: "enum", values: types.map((c) => c.type), description: "The condition's type." },
-    { key: "negate", type: "boolean", description: "Inverts the condition." },
-  ];
-  const condition = types.find((c) => c.type === type);
-  if (!condition) return fields;
-  if (condition.operators && condition.operators.length) {
-    fields.push({ key: "operator", type: "enum", values: condition.operators, description: "How the value is compared." });
-  }
-  for (const [key, description] of Object.entries(condition.keys || {})) {
-    fields.push({ key, type: "string", description });
-  }
-  return fields;
-}
-
-// The values a field takes, for completion: `{label, info}`.
-function valuesOf(field, mapping, schema) {
-  if (!field) return [];
+// The values of a field this dialect knows better than the field's own:
+// a plugin for a step's `plugin:`, a pipeline for a Call step's name.
+function values(field, mapping, schema) {
   if (field.key === "plugin" && mapping.kind === "node") {
     const sides = SECTION_SIDES[mapping.section];
     return (schema.plugins || [])
@@ -303,22 +162,13 @@ function valuesOf(field, mapping, schema) {
   if (field.type === "pipeline") {
     return (schema.pipelines || []).map((name) => ({ label: name, info: "A pipeline of this tenant." }));
   }
-  if (field.type === "boolean") return [{ label: "true" }, { label: "false" }];
-  if (field.values) {
-    return field.values.map((value) => {
-      const doc = (field.docs || {})[value];
-      return doc ? { label: value, info: doc } : { label: value };
-    });
-  }
-  return [];
+  return null;
 }
 
 // Whole entries for a new list item, as snippets (`snippet`: CodeMirror's
 // template, `${…}` a field Tab moves through; its lines after the first
 // are indented by the item's line, so they carry the dash's two columns).
 export function entryTemplates(mapping, schema) {
-  const entry = (label, detail, snippet, info) => ({ label, detail, snippet, info, type: "text", boost: 1 });
-
   switch (mapping.kind) {
     case "parameter":
       return mapping.list === "context"
@@ -362,110 +212,35 @@ export function entryTemplates(mapping, schema) {
       return [entry("catch", "errors, steps, then", "errors: [${}]\n  steps: []\n  then: ${continue}", "Handles errors of the given types.")];
 
     case "condition":
-      return (schema.conditions || []).map((c) => {
-        const keys = Object.keys(c.keys || {});
-        const operator = c.operators && c.operators.length ? `\n  operator: \${${c.operators[0]}}` : "";
-        const rest = keys.map((k) => `\n  ${k}: \${}`).join("");
-        return entry(`${c.type} condition`, keys.join(", "), `type: ${c.type}${operator}${rest}`, Object.values(c.keys || {})[0]);
-      });
+      return conditionTemplates(schema);
 
     default:
       return [];
   }
 }
 
+// An error type in a catch's errors list.
+function scalarList(names, schema) {
+  if (names[names.length - 2] !== "errors") return null;
+  return (schema.error_types || []).map((e) => ({ label: e.type, detail: "error type", info: e.description }));
+}
+
+// A plugin's id after `plugin:`.
+function valueDoc(key, value, mapping, schema) {
+  if (key !== "plugin" || mapping.kind !== "node") return null;
+  const plugin = (schema.plugins || []).find((x) => x.id === value);
+  return plugin ? { label: plugin.name, detail: plugin.id, info: plugin.description } : null;
+}
+
+export const PIPELINE = { luaKey: LUA_KEY, mappingAt, fieldsOf, values, entryTemplates, scalarList, valueDoc };
+
 // Completions at the end of `textBefore` (line `index`'s text up to the
 // cursor): `{from, options}` with `from` an offset into `textBefore`,
 // `{lua: true}` in a Script step's source, or null.
-export function pipelineCompletions(lines, index, textBefore, schema) {
-  if (luaLines(lines).has(index)) return { lua: true };
-
-  // A key being typed: at the start of a line, or of a list item.
-  const keyMatch = /^(\s*)(-\s+)?([\w-]*)$/.exec(textBefore);
-  if (keyMatch) {
-    const col = keyMatch[1].length + (keyMatch[2] ? keyMatch[2].length : 0);
-    const path = linePath(lines, index, keyMatch[1].length, !!keyMatch[2]);
-
-    // An error type in a catch's errors list.
-    const names = path.map((s) => (s.item ? "[]" : s.key));
-    if (keyMatch[2] && names[names.length - 2] === "errors") {
-      return {
-        from: col,
-        options: (schema.error_types || []).map((e) => ({ label: e.type, type: "enum", info: e.description })),
-      };
-    }
-
-    const mapping = mappingAt(lines, path, schema);
-    const present =
-      mapping.kind === "top"
-        ? topKeys(lines)
-        : mapping.keys || (path.length ? {} : topKeys(lines));
-    const typed = keyMatch[3];
-    const options = fieldsOf(mapping, schema)
-      .filter((f) => !(f.key in present) || f.key === typed)
-      .map((f) => ({
-        label: f.key,
-        type: "property",
-        detail: f.type,
-        info: f.description,
-        apply: `${f.key}: `,
-      }));
-    // A new list item (a dash and nothing after it yet): whole entries too.
-    const fresh = keyMatch[2] && Object.keys(present).length === 0;
-    const all = fresh ? [...entryTemplates(mapping, schema), ...options] : options;
-    return all.length ? { from: col, options: all, fresh: !!fresh } : null;
-  }
-
-  // A value after `key: `.
-  const valueMatch = /^(\s*)(-\s+)?([\w-]+)\s*:\s+(["']?)([^\s"']*)$/.exec(textBefore);
-  if (valueMatch) {
-    const path = linePath(lines, index, valueMatch[1].length, !!valueMatch[2]);
-    const mapping = mappingAt(lines, path, schema);
-    const field = fieldsOf(mapping, schema).find((f) => f.key === valueMatch[3]);
-    const options = valuesOf(field, mapping, schema).map((o) => ({ type: "enum", ...o }));
-    return options.length ? { from: textBefore.length - valueMatch[5].length, options } : null;
-  }
-
-  return null;
-}
+export const pipelineCompletions = (lines, index, textBefore, schema) =>
+  textCompletions(lines, index, textBefore, schema, PIPELINE);
 
 // The doc of the key, plugin id or error type under column `col` of line
 // `index`: `{from, to, label, detail, info}` or null; `{lua: true}` in a
 // Script step's source.
-export function pipelineHover(lines, index, col, schema) {
-  if (luaLines(lines).has(index)) return { lua: true };
-
-  const text = lines[index];
-  const p = parseLine(text);
-  if (p.blank) return null;
-
-  const path = linePath(lines, index, p.indent, p.dash !== null);
-  const names = path.map((s) => (s.item ? "[]" : s.key));
-
-  // An error type in a catch's errors list.
-  if (p.item !== null && names[names.length - 2] === "errors") {
-    const error = (schema.error_types || []).find((e) => e.type === unquote(p.item));
-    if (!error) return null;
-    return { from: p.keyCol, to: p.keyCol + p.item.length, label: error.type, detail: "error type", info: error.description };
-  }
-
-  if (!p.key) return null;
-  const mapping = mappingAt(lines, path, schema);
-  const keyEnd = p.keyCol + p.key.length;
-
-  if (col >= p.keyCol && col <= keyEnd) {
-    const field = fieldsOf(mapping, schema).find((f) => f.key === p.key);
-    if (!field || !field.description) return null;
-    return { from: p.keyCol, to: keyEnd, label: p.key, detail: field.type, info: field.description };
-  }
-
-  // A plugin's id after `plugin:`.
-  const valueFrom = text.indexOf(p.value, keyEnd);
-  if (p.key === "plugin" && mapping.kind === "node" && p.value && col >= valueFrom) {
-    const plugin = (schema.plugins || []).find((x) => x.id === unquote(p.value));
-    if (!plugin) return null;
-    return { from: valueFrom, to: valueFrom + p.value.length, label: plugin.name, detail: plugin.id, info: plugin.description };
-  }
-
-  return null;
-}
+export const pipelineHover = (lines, index, col, schema) => textHover(lines, index, col, schema, PIPELINE);

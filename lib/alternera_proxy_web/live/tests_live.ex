@@ -14,11 +14,9 @@ defmodule AlterneraProxyWeb.TestsLive do
   alias AlterneraProxy.Matching
   alias AlterneraProxy.Pipelines.Calculations.NeedsRecompile
   alias AlterneraProxy.Policies.SuperAdminCheck
-  alias AlterneraProxy.Proxy.TrafficQuery
   alias AlterneraProxy.StreamTypes
   alias AlterneraProxy.Testing.ProbeExecutor
   alias AlterneraProxy.Testing.Test
-  alias AlterneraProxy.Testing.TestExecution
   alias AlterneraProxy.Testing.{TestsCompiler, TestsRuntime, TestsStorage}
   alias AlterneraProxyWeb.{JsonFormatter, XmlFormatter}
   alias AlterneraProxyWeb.Live.Hooks.VisibilityHook
@@ -27,6 +25,7 @@ defmodule AlterneraProxyWeb.TestsLive do
   alias AlterneraProxyWeb.Live.Shared.FrozenWindow
   alias AlterneraProxyWeb.Live.Shared.ModalEditorNav
   alias AlterneraProxyWeb.Live.Shared.TestEditorHost
+  alias AlterneraProxyWeb.Live.Shared.TestExecutionView
   alias AlterneraProxyWeb.Live.Shared.ViewerModalParam
   alias AlterneraProxyWeb.ProxyMonitor.Shared.DatetimeHelpers
   alias AlterneraProxyWeb.Tests.ExecutionsTab
@@ -3851,38 +3850,22 @@ defmodule AlterneraProxyWeb.TestsLive do
 
   # Load test executions for a specific test
   defp load_test_executions(socket, test_id) do
-    tenant_id = socket.assigns.tenant_id
-    current_user = socket.assigns.current_user
+    %{tenant_id: tenant_id, current_user: current_user} = socket.assigns
 
     Logger.debug("[Tests] Loading last 10 executions for test #{test_id}")
 
-    try do
-      # Query test executions - show the 10 most recent
-      executions =
-        TestExecution
-        |> TrafficQuery.all_history("last 10 executions of one test, however old")
-        |> Ash.Query.for_read(:read, %{},
-          actor: current_user,
-          tenant: tenant_id
-        )
-        |> Ash.Query.filter(test_id == ^test_id)
-        |> Ash.Query.sort(inserted_at: :desc)
-        |> Ash.Query.limit(10)
-        |> Ash.Query.load([:http_exchange, :test])
-        |> Ash.read!()
+    executions =
+      case TestExecutionView.recent(test_id, current_user, tenant_id, 10) do
+        {:ok, executions} ->
+          Logger.debug("[Tests] Loaded #{length(executions)} executions for test #{test_id}")
+          executions
 
-      Logger.debug("[Tests] Loaded #{length(executions)} executions for test #{test_id}")
+        {:error, error} ->
+          Logger.error("[Tests] Failed to load executions for test #{test_id}: #{inspect(error)}")
+          []
+      end
 
-      # Store in socket assigns
-      test_executions = Map.put(socket.assigns.test_executions, test_id, executions)
-      assign(socket, :test_executions, test_executions)
-    rescue
-      e ->
-        Logger.error("[Tests] Failed to load executions for test #{test_id}: #{inspect(e)}")
-        # Return socket with empty list on error
-        test_executions = Map.put(socket.assigns.test_executions, test_id, [])
-        assign(socket, :test_executions, test_executions)
-    end
+    assign(socket, :test_executions, Map.put(socket.assigns.test_executions, test_id, executions))
   end
 
   @doc """

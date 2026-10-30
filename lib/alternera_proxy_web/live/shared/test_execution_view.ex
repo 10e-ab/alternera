@@ -26,9 +26,12 @@ defmodule AlterneraProxyWeb.Live.Shared.TestExecutionView do
 
   require Logger
 
+  require Ash.Query
+
   alias AlterneraProxy.Accounts.Tenant
   alias AlterneraProxy.Accounts.TenantRole
   alias AlterneraProxy.Policies.SuperAdminCheck
+  alias AlterneraProxy.Proxy.TrafficQuery
   alias AlterneraProxy.Testing.AssertionHelpers
   alias AlterneraProxy.Testing.Assertions.Evaluator
   alias AlterneraProxy.Testing.Assertions.IgnoreFields
@@ -39,6 +42,25 @@ defmodule AlterneraProxyWeb.Live.Shared.TestExecutionView do
   alias AlterneraProxy.Testing.TestExecution
   alias AlterneraProxyWeb.Components.TestExecutionComponents
   alias AlterneraProxyWeb.JsonFormatter
+
+  @doc """
+  The last `limit` executions of test `test_id`, newest first and however
+  old, as `user` in `tenant_id`, with their exchanges and test. Read by the
+  tests list's Recent Executions and the test editor's Executions tab;
+  `{:error, error}` is the caller's to log.
+  """
+  @spec recent(term(), term(), String.t() | nil, pos_integer()) ::
+          {:ok, [map()]} | {:error, term()}
+  def recent(test_id, user, tenant_id, limit) do
+    TestExecution
+    |> TrafficQuery.all_history("the last executions of one test, however old")
+    |> Ash.Query.for_read(:read, %{}, actor: user, tenant: tenant_id)
+    |> Ash.Query.filter(test_id == ^test_id)
+    |> Ash.Query.sort(inserted_at: :desc)
+    |> Ash.Query.limit(limit)
+    |> Ash.Query.load([:http_exchange, :test])
+    |> Ash.read()
+  end
 
   @doc """
   Reads execution `execution_id` as `user` in `tenant_id`, with its test,

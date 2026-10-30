@@ -1501,7 +1501,7 @@ defmodule AlterneraProxy.Accounts.User do
     end
 
     attribute :pipeline_suggestions, :boolean do
-      description "Whether the pipeline editor's Text layout offers this user Suggest, where the tenant allows it (`Assistant.Completion`)."
+      description "Whether the Text layouts (a pipeline's, a test's) offer this user Suggest, where the tenant allows it (`Assistant.Completion`)."
       default true
       allow_nil? false
       public? true

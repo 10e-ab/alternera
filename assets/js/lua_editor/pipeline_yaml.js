@@ -1,17 +1,18 @@
-// The flow's Text layout (PipelinesLive.Editor.TextMode): a pipeline as
-// the export writes it, YAML, with a Script step's Lua coloured as Lua.
-// A legacy stream mode for CodeMirror's StreamLanguage, built from the
-// legacy YAML and Lua modes: YAML throughout, except the block scalar
-// under a `source: |` key (the Script step's source), whose lines go to
+// The Text layouts' colouring: YAML, with a block scalar of Lua coloured
+// as Lua (a pipeline's, PipelinesLive.Editor.TextMode: a Script step's
+// `source: |`; a test's, TestsLive.Editor.TextMode: a mock's
+// `response_script: |`). A legacy stream mode for CodeMirror's
+// StreamLanguage, built from the legacy YAML and Lua modes: YAML
+// throughout, except the block scalar under the Lua key, whose lines go to
 // the Lua mode until one is indented no deeper than the key.
 import { yaml } from "@codemirror/legacy-modes/mode/yaml";
 import { lua } from "@codemirror/legacy-modes/mode/lua";
-// A `source:` key opening a block scalar (`|`, `|-`, `>`, with an
-// optional indentation indicator), alone or as a list item's first key.
 import { LUA_KEY } from "./pipeline_completions";
+import { LUA_KEY as TEST_LUA_KEY } from "./test_completions";
 
-export const pipelineYaml = {
-  name: "pipeline-yaml",
+// The mode, its Lua block under the key `luaKey` matches.
+const yamlWithLua = (name, luaKey) => ({
+  name,
 
   startState() {
     // `lua`: the Lua mode's state while in a source block, else null;
@@ -43,7 +44,7 @@ export const pipelineYaml = {
         state.pendingCol = null;
       }
 
-      if (!state.lua && LUA_KEY.test(stream.string)) state.pendingCol = indent;
+      if (!state.lua && luaKey.test(stream.string)) state.pendingCol = indent;
     }
 
     if (state.lua) return lua.token(stream, state.lua);
@@ -51,4 +52,7 @@ export const pipelineYaml = {
   },
 
   languageData: yaml.languageData,
-};
+});
+
+export const pipelineYaml = yamlWithLua("pipeline-yaml", LUA_KEY);
+export const testYaml = yamlWithLua("test-yaml", TEST_LUA_KEY);

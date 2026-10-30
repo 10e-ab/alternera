@@ -673,10 +673,10 @@ the first whose recorded steps hold a Call step that ran it). The fourth choice,
 same editor with `text_mode` on (`Editor.TextMode`): in place of the
 form's fields and cards it draws the pipeline as YAML
 (`Pipelines.PipelineText.render/2`, the export's map without its header
-and tests) in a CodeMirror editor (the `PipelineText` hook, the
-`lua_editor.js` bundle's `pipeline_yaml` mode: YAML with a `source: |`
-block coloured as Lua), and a hidden form holding the pipeline's fields
-for Save. The hook sends the text 400 ms after the last change
+and tests) in a CodeMirror editor (the `YamlTextEditor` component on the
+`YamlText` hook, `data-events="pipeline_text"`, the `lua_editor.js`
+bundle's `pipeline_yaml` mode: YAML with a `source: |` block coloured as
+Lua), and a hidden form holding the pipeline's fields for Save. The hook sends the text 400 ms after the last change
 (`pipeline_text_change`); text that `PipelineText.parse/2` reads becomes a
 document (`Editing.Document.from_stored/1`, each branch's, catch's and
 condition's `_eid` taken from the session's document at the same place,
@@ -688,8 +688,10 @@ each on the line `PipelineText.diagnostics/2` finds (a node's `id`, a
 field's key); they do not stop the change. Another client's operations
 (`{:ops, …}`, `{:resync, …}`) replace the text with
 `pipeline_text:set`. Completion and hover read the text's indentation
-for where the cursor is (`assets/js/lua_editor/pipeline_completions.js`,
-so a text YAML cannot read yet still has a place) and offer what
+for where the cursor is (`assets/js/lua_editor/yaml_text.js`, the core
+both Text layouts share, under the pipeline dialect of
+`pipeline_completions.js`, so a text YAML cannot read yet still has a
+place) and offer what
 `TextMode.schema/1` sends once, on the hook's `pipeline_text_open` (which also
 sends the draft's text: the element's first render can predate the
 session and is never patched):
@@ -701,7 +703,8 @@ settings and sides (`Catalogue.plugins/0`), the condition and error types
 item's dash also offers whole entries as snippets
 (`entryTemplates/2`). A parse error the YAML parser places where it gave
 up (an unclosed bracket or quote) is put back on the line that opened it
-(`PipelineText`'s `open_line/1`, block scalars skipped), and a script's
+(`AlterneraProxy.YamlText.read/2`'s `open_line/1`, block scalars
+skipped; without a line from the parser, the text's end), and a script's
 compile error on the line of its `source:` block it names; the editor
 writes each diagnostic at its line's end as well as in the lint gutter.
 `?pipeline_layout=` is the layout drawn, one of the app's carried
@@ -724,12 +727,13 @@ from `ctx.page_url`, unless its key names an exchange or a revision. A flow with
 earlier revision) leaves the address alone. The session's echo of this
 client's own change does not rewrite the text
 (`TextMode.after_session_message/3` compares the document before and
-after). **Suggest** (`Alt+\`) is `Assistant.Completion.suggest/4` under
-`start_async(:text_suggestion, …)`: one request without tools or effort to
+after). **Suggest** (`Alt+\`) is `Assistant.Completion.suggest/5` (kind
+`:pipeline`) under `start_async(:text_suggestion, …)`, by
+`AlterneraProxyWeb.TextSuggestions`: one request without tools or effort to
 the user's API backend, the answer shown as ghost text until Tab takes it;
 one runs at a time per editor (`text_suggesting`): a request while one is
 on its way is answered at once, without a call, as each call is billed;
-it is offered (`TextMode.assign_ai/1`, `Completion.available?/2`) only
+it is offered (`TextSuggestions.assign_ai/1`, `Completion.available?/2`) only
 where both switches are on, the tenant's (`Assistant.TenantSettings`'s
 `pipeline_suggestions`, on its Assistant card) and the user's own
 (`User`'s `pipeline_suggestions`, on their Settings' Assistant card). In History a comparison is always text there
@@ -867,6 +871,61 @@ _}`). Save keeps the editor open (`{:test_saved, {:kept_open, _}}`; a new
 test `{:created_open, _}`, patched to its edit route), and Close warns
 while the draft is dirty, as for pipelines. The tests list shows the
 **Draft** badge and *Discard* from `Sessions.drafts(tenant_id, :test)`.
+
+The test editor has tabs (`TestsLive.Editor.Tabs`, the assign
+`editor_tab`, a toolbar drawn like the pipeline flow's): Configuration,
+Executions and, behind `:version_history`, History; the last two are
+disabled for a new test. The tab is the component's own, not in the
+address. Executions reads `TestExecutionView.recent/4` (50 rows, the query
+the tests list's Recent Executions uses with 10) as the tab opens and on
+Refresh; it does not subscribe to the `test_executions` stream, which only
+the page's Executions tab consumes. A row opens the
+`test-execution:<id>` Workbench item, or `/tests?execution_id=<id>` with
+the Workbench off. The form stays drawn under every tab, without its
+fields, because the modal's Save submits it by id.
+
+History (`TestsLive.Editor.History`) shares `Components.VersionList` with
+the flow's History. A test's version records are `:changes_only`, so
+`Testing.TestVersions.read/2` lays every record over the one before to
+get the test as it stood at each, numbered from 1. A version is drawn as
+`TextMode.text/2`'s text and two ticked as a `DiffHelper.numbered_diff/2`
+of those texts, so masking is the Text layout's. Restore
+(`TestVersions.restore/4`) writes that whole state through `:update`,
+where `Components.VersionHistory`, which the tests list's History modal
+still uses, re-applies only the fields of the version's own record.
+
+Configuration has two layouts (`TestsLive.Editor.TextMode`, the
+assign `editor_layout`): Parallel, the form's columns, and Text, the test
+as YAML (`Testing.TestText`, on the same `YamlText` core as
+`PipelineText`) in the `YamlTextEditor` component (`data-events="test_text"`,
+the `test_yaml` mode: YAML with a `response_script: |` block coloured as
+Lua, completion from `test_completions.js`, the test dialect of
+`yaml_text.js`, with what `TextMode.schema/0` sends: the `Test`
+attributes' descriptions, a header row's keys, the assertions' top keys,
+the condition types). In Text the form holds only `test[_layout]`, so
+Save stores the working copy as it is. The text is the working copy's
+document (`EditorSync.wanted_doc/1`) masked for everyone
+(`EditorSync.display_doc/2` under the tenant's scope), so Text never shows
+what Parallel keeps behind its eye; `TestText.merge/3` puts the fields
+read back into the document, a value still reading as it was shown
+keeping the stored one and an unchanged condition or header row its ids
+(a changed one the ids at its place). `test_text_change` that reads goes
+through `show_document/2`, and the editor's event path then sends the
+difference to the session as for any field; the save check
+(`TestText.check/3`, the `Test` create's validations on a changeset that
+is never submitted) is marked on its lines without stopping the change.
+After any other event, and after a session message, the text is worked
+out again and replaces the browser's (`test_text:set`) when it differs,
+so the heading's Enabled switch, another member's change and a discard
+all reach it. `?test_layout=` is the layout: the page passes its
+`url_params`, a Workbench tab the `ctx.page_url` it opened under
+(`TestEditorItem.load/2`), and the `LayoutAddress` hook on the switch
+writes a pick into the address in place (and `workbench:address`), and
+as it mounts asks for the address's layout when the server drew another
+(a tab opened before the Workbench knew the page's address). The pick is
+kept under `editor_layout_pick`, as the host's assigns are put on the
+socket each time a test opens. Suggest is `TextSuggestions` with kind
+`:test`, under the same two switches as a pipeline's.
 
 In tests a session inherits its opener's `$callers` and settings-cache
 instance (`SettingsCache.instance_pdict_entries/0`), as a Task would, so

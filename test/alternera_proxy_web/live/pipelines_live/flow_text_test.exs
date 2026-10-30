@@ -62,7 +62,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTextTest do
     view = text_layout(conn, pipeline)
 
     assert has_element?(view, "#pipeline-flow[data-layout='text']")
-    assert has_element?(view, "#pipeline-text[phx-hook='PipelineText']")
+    assert has_element?(view, "#pipeline-text[phx-hook='YamlText'][data-events='pipeline_text']")
     assert has_element?(view, "[data-editor-column='preview']")
     # No cards: the text is the editor.
     refute has_element?(view, "[data-pipeline-step]")

@@ -5,8 +5,8 @@ defmodule AlterneraProxyWeb.TenantShow.AssistantSection do
   `AlterneraProxyWeb.TenantShow.SettingsTab` while the `:assistant`
   licensing gate is on (`Assistant.Availability.licensed?/0`).
 
-  It holds the tenant's switch, whether the pipeline editor's Text layout
-  offers Suggest (`pipeline_suggestions`, `Assistant.Completion`), who may
+  It holds the tenant's switch, whether the Text layouts (pipelines and tests)
+  offer Suggest (`pipeline_suggestions`, `Assistant.Completion`), who may
   use it (the `users` rule, shown
   only with the `:multi_user` gate: without it there is one user), the
   backends the installation shares with tenants (`Backends.usable/0` and

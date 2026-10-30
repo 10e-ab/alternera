@@ -77,6 +77,21 @@ defmodule AlterneraProxy.Assistant.CompletionTest do
              "<document>\nimplementation:\n  - id: up\n<CURSOR>after: []\n\n</document>"
   end
 
+  test "a test's text is completed with what a test holds, and the condition types",
+       %{tenant: tenant, admin: admin} do
+    fake = FakeModelApi.start([{:text, "  - type: method"}])
+    backends(%{"openai_api" => %{"enabled" => true, "model" => "m", "base_url" => fake.url}})
+
+    assert {:ok, "  - type: method"} =
+             Completion.suggest(admin, tenant.id, "name: x\ntype: mock\nconditions:\n", "", :test)
+
+    assert [body] = FakeModelApi.requests(fake)
+    [system, _user] = body["messages"]
+    assert system["content"] =~ "one test written as YAML"
+    assert system["content"] =~ ~r/- method \([^)]*\)/
+    refute system["content"] =~ "The plugins"
+  end
+
   test "the Anthropic backend is asked without tools too", %{tenant: tenant, admin: admin} do
     fake = FakeModelApi.start([{:text, "return req.body"}])
     backends(%{"anthropic_api" => %{"enabled" => true, "base_url" => fake.url}})

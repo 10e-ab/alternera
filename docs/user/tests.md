@@ -532,15 +532,26 @@ Mock**, **Edit Spy**, and so on, with **Save** and **Close** at the
 bottom. **Save** keeps the editor open: a new test is
 created and the editor stays on it, with a toast whose **Edit mock** /
 **Edit spy** link lasts ten seconds; **Close** closes the tab.
-A saved test shows a **History** button next to the heading
-with the `version_history` gate. Unsaved changes are kept as a draft,
-and several people can edit one test at once
+Unsaved changes are kept as a draft, and several people can edit one test at once
 ([Drafts and editing together](#drafts-and-editing-together)).
 
 The **Enabled** switch sits in the heading beside the title. Off, it
 reads **Disabled · matches no traffic** and the heading's bottom edge
 turns amber: a disabled test never matches and never runs. It saves with
 the rest of the form.
+
+Under the heading is the editor's toolbar, with its tabs on the left.
+**Configuration** is the test itself, **Executions** its last 50 runs
+([Executions](#executions)) and, with the `version_history` gate,
+**History** its saved versions ([History](#history)). The last two are
+disabled until the test is saved. Your draft stays while you look at another tab, and
+**Save** works from any of them. The next test you open starts at
+Configuration.
+
+**Parallel** and **Text**, at the toolbar's right end in Configuration,
+pick the editor's layout. **Parallel**, the default, is the form
+described below, its columns side by side; **Text** shows the whole test
+as YAML in their place ([The Text layout](#the-text-layout)).
 
 The left column holds the identity and matching fields:
 
@@ -775,6 +786,49 @@ flag reaches the compiled matcher; changed conditions, responses and
 assertions wait for a recompile, and the editor does not warn about
 this.
 
+### The Text layout
+
+**Text** shows the test as YAML: what it is (`name`, `type`, `enabled`,
+`priority`, `description`), what it matches (`host_pattern`, `labels`,
+`conditions`), the request it was made from (`request_headers`,
+`query_params`, `request_content_type`, `request_text_body`), what it
+answers (`status_code`, `response_headers`, the body, `response_script`,
+`response_delay_ms`, `answer_over_pipeline`) and what it checks
+(`assertions`, the ignore rules). A field without a value is left out,
+and so is a switch at its default; the name, type, enabled and priority
+are always there. A response header row reads `name:` and `value:`,
+with `enabled: false` on a row that is off. A body stored in a file, a
+binary body and the linked exchange are not shown and stay as they are.
+
+As you type a key, the editor offers the test's fields with what each
+one does, a condition's keys by its type, and a header row's; after a
+key it offers the values the field takes; **Ctrl**+**Space** opens the
+list anywhere, and a new list item (a `-` and a space) under
+`conditions` or `response_headers` offers whole entries. Point at a key
+to read what it does. The response script is coloured as Lua and has
+the code editor's own completions. Where the
+[assistant](assistant.md) runs on an API backend for you and neither the
+tenant nor you switched it off, **Suggest** (or **Alt**+**\\**) asks it
+for the text at the cursor, as in a pipeline's
+[Text layout](pipelines.md): it shows dimmed until **Tab** takes it.
+
+A change goes into the draft as you type, as a change in the form does.
+Text that cannot be read (broken YAML, a field a test does not have, a
+priority that is not a number) changes nothing: a red dot in the margin
+marks its line, and the reason is written at the line's end; a bracket
+or quote left open is marked where it opened. What **Save** would refuse
+(a status outside 200–599, a host that is not a host) is marked on its
+line too, but does not hold the change back. Values the tenant masks
+read masked, as they do in Parallel until you reveal them: left as they
+are they keep the stored value. Comments and the order you wrote the
+keys in are not kept: when someone else in the draft changes the test,
+or you use the heading's **Enabled** switch, the text is written out
+again.
+
+The layout you pick is part of the address (`?test_layout=parallel` or
+`text`) and goes along as you move around the app, so a reload, a link
+you share and the next test you open use the same one.
+
 ## Drafts and editing together
 
 A test is kept as a draft from the first change on, exactly as a
@@ -836,6 +890,13 @@ executions; they are the tab's own and do not change the tests list's
 filters. A filter, time range or **Clear** goes back to page 1, and a
 page past the end shows the last one.
 
+The **Executions** tab of the [test editor](#the-test-editor) lists one
+test's last 50 runs, newest first: the result in words, when it ran, what
+triggered it and how long it took. Mocks and spies run on the traffic they
+match, so they read **Traffic**; a probe says how it was started. The list
+is read as the tab opens, and **Refresh** reads it again. Select a row for
+that execution's details.
+
 | Column       | Meaning                                                                         |
 |--------------|---------------------------------------------------------------------------------|
 | **Time**     | When the execution was recorded, in your timezone                               |
@@ -871,8 +932,13 @@ are stored, and the bookkeeping the staleness checker writes creates
 none. With the `version_history` gate, **History** on a row (or
 `/tests/<id>/history`) opens the **Version History** modal — without
 the gate the address silently returns to the
-[list](app:/tests?tests_tab=mocks_spies) — and the editor has the same
-panel behind its **History** button. Each entry shows the
+[list](app:/tests?tests_tab=mocks_spies) — and the editor has its own
+**History** tab. There the versions are in a column, newest first, as
+revisions numbered from 1. Click one to see the whole test as it was
+then, as read-only text; **Restore revision** saves that version as the
+test, which becomes a new revision, so nothing is lost. Tick two to see a
+line diff of them as whole tests, with the fields that differ above it.
+Masked values stay masked in both. Each entry shows the
 action, how many fields it changed and when; expanding it lists the
 fields. No user is shown. Tick two entries and **Compare Selected** to
 diff them oldest first; ticking a third drops one of the two, not

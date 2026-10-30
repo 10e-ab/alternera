@@ -1,6 +1,7 @@
 defmodule AlterneraProxyWeb.VersionHistoryTest do
   @moduledoc """
-  Tests for the VersionHistory LiveComponent rendered within the test editor.
+  Tests for the VersionHistory LiveComponent, as the tests list's History
+  modal and the tenant settings render it, and for the test editor's tab.
   """
 
   use AlterneraProxyWeb.ConnCase, async: true
@@ -145,8 +146,7 @@ defmodule AlterneraProxyWeb.VersionHistoryTest do
         )
 
       conn = log_in_user(conn, user)
-      {:ok, view, _html} = live(conn, "/tests/#{test.id}/edit")
-      view |> element("button", "History") |> render_click()
+      {:ok, view, _html} = live(conn, "/tests/#{test.id}/history")
 
       # Restore sits inside the version's expanded changes.
       view
@@ -182,9 +182,8 @@ defmodule AlterneraProxyWeb.VersionHistoryTest do
         |> Ash.Query.sort(version_inserted_at: :desc)
         |> Ash.read!(tenant: tenant.id, authorize?: false)
 
-      {:ok, view, _html} = live(log_in_user(conn, user), "/tests/#{test.id}/edit")
+      {:ok, view, _html} = live(log_in_user(conn, user), "/tests/#{test.id}/history")
       Phoenix.PubSub.subscribe(AlterneraProxy.PubSub, "tests:#{tenant.id}")
-      view |> element("button", "History") |> render_click()
 
       view
       |> element("button[phx-click='toggle_expand'][phx-value-version-id='#{version.id}']")

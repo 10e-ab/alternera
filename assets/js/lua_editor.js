@@ -1,8 +1,8 @@
 // Separate esbuild entry (profile :lua_editor): the CodeMirror 6 editor
 // for the Script step's Lua source, for a template that builds a JSON
 // body (a Respond step's Body: `language: "json_template"`), and for a
-// whole pipeline as YAML (the flow's Text layout: `language:
-// "pipeline_yaml"`, hooks/pipeline_text.js). CodeMirror is
+// whole pipeline or test as YAML (the Text layouts: `language:
+// "pipeline_yaml"` or `"test_yaml"`, hooks/yaml_text.js). CodeMirror is
 // ~120 KB gzipped, so it is not bundled into app.js; the LuaEditor hook
 // (hooks/lua_editor.js) injects this script the first time an editor
 // mounts. It publishes `window.AlterneraProxyLuaEditor.create` for the hook.
@@ -46,8 +46,9 @@ import { tags } from "@lezer/highlight";
 import { lua } from "@codemirror/legacy-modes/mode/lua";
 import { json } from "@codemirror/legacy-modes/mode/javascript";
 import { luaCompletions, luaHover, buildFieldTree, SNIPPETS } from "./lua_editor/completions";
-import { pipelineYaml } from "./lua_editor/pipeline_yaml";
+import { pipelineYaml, testYaml } from "./lua_editor/pipeline_yaml";
 import { pipelineCompletions, pipelineHover } from "./lua_editor/pipeline_completions";
+import { testCompletions, testHover } from "./lua_editor/test_completions";
 
 // Marks a transaction that brings the textarea's value in, so the update
 // listener does not send it back to the server.
@@ -398,18 +399,18 @@ function docTooltip(lineFrom, doc) {
   };
 }
 
-// The Text layout's completions (pipeline_completions.js): the keys a
-// mapping takes and the values a field does, from the server's schema;
-// the Lua editor's own inside a Script step's source. A key list opens
-// by itself once a letter is typed, after a new list item's dash (with
-// whole entries as snippets), a value list after `key: `, or on
-// Ctrl-Space.
-function pipelineCompletionSource(getSchema, luaSource) {
+// The Text layouts' completions (pipeline_completions.js,
+// test_completions.js, on yaml_text.js): the keys a mapping takes and the
+// values a field does, from the server's schema; the Lua editor's own
+// inside the text's Lua block. A key list opens by itself once a letter is
+// typed, after a new list item's dash (with whole entries as snippets), a
+// value list after `key: `, or on Ctrl-Space.
+function textCompletionSource(complete, getSchema, luaSource) {
   return (context) => {
     const line = context.state.doc.lineAt(context.pos);
     const textBefore = line.text.slice(0, context.pos - line.from);
     const lines = context.state.doc.toJSON();
-    const result = pipelineCompletions(lines, line.number - 1, textBefore, getSchema());
+    const result = complete(lines, line.number - 1, textBefore, getSchema());
     if (!result) return null;
     if (result.lua) return luaSource(context);
     if (result.from === textBefore.length && !context.explicit && !/:\s$/.test(textBefore) && !result.fresh) {
@@ -423,16 +424,23 @@ function pipelineCompletionSource(getSchema, luaSource) {
   };
 }
 
-// The Text layout's hover: a key's, a plugin's or an error type's doc,
-// the Lua docs inside a Script step's source.
-const pipelineHoverDocs = (getSchema) =>
+// The Text layouts' hover: a key's or a value's doc, the Lua docs (of
+// `scriptContext`) inside the text's Lua block.
+const textHoverDocs = (hover, getSchema, scriptContext) =>
   hoverTooltip((view, pos, side) => {
     const line = view.state.doc.lineAt(pos);
-    const doc = pipelineHover(view.state.doc.toJSON(), line.number - 1, pos - line.from, getSchema());
+    const doc = hover(view.state.doc.toJSON(), line.number - 1, pos - line.from, getSchema());
     if (!doc) return null;
-    if (doc.lua) return luaTooltip(view, pos, side, "step");
+    if (doc.lua) return luaTooltip(view, pos, side, scriptContext);
     return doc.info ? docTooltip(line.from, doc) : null;
   });
+
+// The Text layouts: a document's colouring, completion, hover and the
+// script context of its Lua block.
+const TEXT_LANGUAGES = {
+  pipeline_yaml: { mode: pipelineYaml, complete: pipelineCompletions, hover: pipelineHover, script: "step" },
+  test_yaml: { mode: testYaml, complete: testCompletions, hover: testHover, script: "mock" },
+};
 
 // The Text layout's suggestion (Assistant.Completion): the text the
 // assistant would insert, drawn dimmed at the cursor until Tab takes it
@@ -686,20 +694,21 @@ const remoteCaretTheme = EditorView.baseTheme({
 // in a shorter box (a body is usually a few lines). "lua_mock" is Lua for
 // a mock's response script: the completions and docs of its context.
 function languageExtensions(language, getFieldTree, getSchema, onSuggest) {
-  // A pipeline as YAML, a Script step's source coloured as Lua, in a box
+  // A pipeline or a test as YAML, its Lua block coloured as Lua, in a box
   // as tall as the page leaves; completion and hover from the schema.
-  if (language === "pipeline_yaml") {
+  const text = TEXT_LANGUAGES[language];
+  if (text) {
     return [
-      StreamLanguage.define(pipelineYaml),
+      StreamLanguage.define(text.mode),
       diagnosticNotes,
       diagnosticNoteTheme,
       ghostText,
       ghostTheme,
       ghostKeymap(onSuggest),
       autocompletion({
-        override: [pipelineCompletionSource(getSchema, completionSource(getFieldTree, "step"))],
+        override: [textCompletionSource(text.complete, getSchema, completionSource(getFieldTree, text.script))],
       }),
-      pipelineHoverDocs(getSchema),
+      textHoverDocs(text.hover, getSchema, text.script),
       EditorView.theme({
         ".cm-scroller": { minHeight: "24rem", maxHeight: "calc(100dvh - 17rem)" },
       }),
@@ -727,8 +736,8 @@ function languageExtensions(language, getFieldTree, getSchema, onSuggest) {
 // Opens an editor in `parent` holding `doc`. `onChange(doc)` hears every
 // change the user makes (not the ones `setDoc` brings in); `onCaret(offset)`
 // hears the caret's place while the editor has the focus, and null when it
-// loses it. `language` is "lua" (the default), "lua_mock", "json_template"
-// or "pipeline_yaml".
+// loses it. `language` is "lua" (the default), "lua_mock", "json_template",
+// "pipeline_yaml" or "test_yaml".
 function create({
   parent,
   doc,
@@ -906,7 +915,7 @@ function create({
         })
         .sort((a, b) => a.from - b.from);
       view.dispatch(setDiagnostics(view.state, marks));
-      if (language === "pipeline_yaml") {
+      if (TEXT_LANGUAGES[language]) {
         view.dispatch({ effects: setNotesEffect.of(noteDecorations(marks, doc)) });
       }
     },

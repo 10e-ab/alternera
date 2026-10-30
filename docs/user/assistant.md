@@ -24,16 +24,19 @@ The agent runs on one of three backends:
 | **Anthropic API** | the proxy calls the Anthropic API itself; `claude-opus-5-5` unless another model is set | an Anthropic API key |
 | **OpenAI-compatible API** | the proxy calls a Chat Completions API: OpenAI, Azure OpenAI, a company gateway, or a local server such as Ollama (`http://127.0.0.1:11434/v1`) | the service's key; a server on the proxy's own machine needs none, nor does one on the host of a proxy in a container (`http://host.docker.internal:11434/v1`) |
 
-In a pipeline's [Text layout](pipelines.md) the assistant also suggests
+In the Text layout of a [pipeline](pipelines.md) or a
+[test](tests.md#the-text-layout) the assistant also suggests
 the text at the cursor (**Suggest**), in one request to your API backend
 (the one your conversations run on, else the first offered to you); the
-coding agent is not used for it. The request carries the pipeline's text
+coding agent is not used for it. The request carries the text
 around the cursor, up to 8,000 characters before it and 3,000 after it,
 scripts and any values written in them included, so a secret typed into
-the pipeline goes to that backend too. A tenant admin can turn Suggest off
-for the whole tenant (**Suggest in the pipeline editor's Text layout** on
-the tenant's Assistant card), and you can turn it off for yourself on the
-Assistant card of your own [**Settings**](app:/settings?settings_tab=user).
+the pipeline or test goes to that backend too (a value the tenant masks
+reads masked in a test's text, and goes masked). A tenant admin can turn
+Suggest off for the whole tenant (**Suggest in the Text layouts of
+pipelines and tests** on the tenant's Assistant card), and you can turn
+it off for yourself on the Assistant card of your own
+[**Settings**](app:/settings?settings_tab=user).
 
 The installation's backends are set up by a super admin in the
 **Assistant** card of the [**System**](app:/admin?admin_tab=system) tab
@@ -107,8 +110,9 @@ A tenant administrator sets up the assistant for the tenant on the
 
 - **Offer the assistant in this tenant** turns it on or off for everyone
   in the tenant, super admins included. It is on by default.
-- **Suggest in the pipeline editor's Text layout** lets members ask the
-  assistant for the text at the cursor while editing a pipeline as text,
+- **Suggest in the Text layouts of pipelines and tests** lets members ask
+  the assistant for the text at the cursor while editing a pipeline or a
+  test as text,
   which sends the text around it to their backend. It is on by default;
   a member can still turn it off for themselves.
 - **Who may use it** (on an installation with more than one user): **Every
