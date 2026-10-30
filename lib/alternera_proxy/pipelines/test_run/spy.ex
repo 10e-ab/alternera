@@ -19,6 +19,8 @@ defmodule AlterneraProxy.Pipelines.TestRun.Spy do
   `pipeline_steps`).
   """
 
+  require Logger
+
   alias AlterneraProxy.Proxy.HttpUtils
 
   @most_body_bytes 65_536
@@ -93,11 +95,17 @@ defmodule AlterneraProxy.Pipelines.TestRun.Spy do
   end
 
   defp headers(%{} = headers), do: headers
-  defp headers(pairs) when is_list(pairs), do: Map.new(pairs, &pair/1)
+  defp headers(pairs) when is_list(pairs), do: pairs |> Enum.flat_map(&pair/1) |> Map.new()
   defp headers(_none), do: %{}
 
-  defp pair({name, value}), do: {to_string(name), value}
-  defp pair([name, value]), do: {to_string(name), value}
+  defp pair({name, value}), do: [{to_string(name), value}]
+  defp pair([name, value]), do: [{to_string(name), value}]
+
+  # A spy changes nothing in the run, and stops nothing in it either.
+  defp pair(other) do
+    Logger.warning("[TestRun.Spy] Skipping a header that is no pair: #{inspect(other)}")
+    []
+  end
 
   defp with_body(view, body) when is_binary(body) do
     case text(binary_part(body, 0, min(byte_size(body), @most_body_bytes))) do

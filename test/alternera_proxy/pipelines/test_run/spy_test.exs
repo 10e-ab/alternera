@@ -32,6 +32,17 @@ defmodule AlterneraProxy.Pipelines.TestRun.SpyTest do
     assert spy.output.headers == %{"a" => "2"}
   end
 
+  test "a header that is no pair is left out, and stops nothing" do
+    spy =
+      spy(%{
+        phase: :response,
+        before: %{msg: %{status: 200, headers: %{}}, body: nil},
+        after: %{msg: %{status: 200, headers: [{"a", "1"}, :odd]}, body: nil}
+      })
+
+    assert spy.output.headers == %{"a" => "1"}
+  end
+
   test "a step that answered has the answer as its output" do
     spy =
       spy(%{
