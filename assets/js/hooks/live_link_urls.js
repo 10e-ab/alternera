@@ -21,8 +21,7 @@
 // address" still yields something valid, and screen readers still see a link.
 //
 // It also carries the editors' layouts and the flow's tab to the links that
-// lead on
-// (CARRIED, below).
+// lead on (CARRIED, below).
 //
 // Marking a link:
 //
@@ -38,9 +37,9 @@
 // A pipeline flow's layout and tab (`pipeline_layout`, `pipeline_tab`,
 // PipelinesLive.Flow) are carried to the links that lead on from here, so
 // the next pipeline and the way back open the ones last picked: a link to a
-// pipeline's flow, and the navbar's links. A test editor's layout
-// (`test_layout`, TestsLive.Editor's Text layout) goes the same way to a
-// link that opens a test. The flow page keeps its own in its current_uri; in
+// pipeline's flow, and the navbar's links. A test editor's layout and tab
+// (`test_layout`, `test_tab`, TestsLive.Editor) go the same way to a link
+// that opens a test. The flow page keeps its own in its current_uri; in
 // the Workbench, and for a test, they are in the browser's address alone
 // (the FlowCanvas and LayoutAddress hooks write them there), which the page
 // did not render its links from. A link that names one keeps its own. A
@@ -48,10 +47,12 @@
 // show that, on Configuration. A list's page stays behind, as it belongs to
 // one pipeline.
 const FLOW_PATH = /^\/pipelines\/[^/]+\/flow$/;
+const TEST_PATH = /^\/tests\/(new|[^/]+\/edit)$/;
 const CARRIED = {
   pipeline_layout: FLOW_PATH,
   pipeline_tab: FLOW_PATH,
-  test_layout: /^\/tests\/(new|[^/]+\/edit)$/,
+  test_layout: TEST_PATH,
+  test_tab: TEST_PATH,
 };
 
 const carries = (link, url, path) => path.test(url.pathname) || link.closest("header") !== null;

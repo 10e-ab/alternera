@@ -254,7 +254,48 @@ defmodule AlterneraProxyWeb.TestsLive.EditorTextTest do
     test "a test that never ran says so", ctx do
       view = open(ctx)
       view |> element("#test-tab-executions") |> render_click()
-      assert has_element?(view, "#test-executions", "has not run yet")
+      assert has_element?(view, "#test-executions-empty")
+    end
+
+    test "the list pages 20 rows, and the range narrows it", ctx do
+      for _run <- 1..21, do: run(ctx, :success)
+
+      view = open(ctx)
+      view |> element("#test-tab-executions") |> render_click()
+
+      rows = "#test-executions tbody tr"
+
+      assert view |> render() |> LazyHTML.from_fragment() |> LazyHTML.query(rows) |> Enum.count() ==
+               20
+
+      view |> element("#test-executions-pager button[phx-value-page='2']") |> render_click()
+
+      assert view |> render() |> LazyHTML.from_fragment() |> LazyHTML.query(rows) |> Enum.count() ==
+               1
+
+      editor = with_target(view, "#test-editor-component-#{ctx.mock.id}")
+
+      render_click(editor, "test_executions_range", %{"time_range" => "custom"})
+      assert has_element?(view, "#test-executions-date-from")
+
+      editor
+      |> render_click("test_executions_dates", %{
+        "date_from" => "2020-01-01T00:00",
+        "date_to" => "2020-01-02T00:00"
+      })
+
+      assert has_element?(view, "#test-executions-empty")
+    end
+
+    test "the tabs keep the tab in the address through the hook", ctx do
+      view = open(ctx)
+
+      assert has_element?(
+               view,
+               "#test-mode[phx-hook='LayoutAddress'][data-param='test_tab'][data-event='test_tab']"
+             )
+
+      assert has_element?(view, "#test-tab-history[data-layout='history']")
     end
 
     test "a change in the draft survives a trip through the other tabs", ctx do
@@ -296,6 +337,26 @@ defmodule AlterneraProxyWeb.TestsLive.EditorTextTest do
       view = open(ctx)
       view |> element("#test-tab-history") |> render_click()
       {:ok, view: view}
+    end
+
+    test "the versions page 20, ticks staying across pages", ctx do
+      for status <- 300..320 do
+        ctx.mock
+        |> Ash.Changeset.for_update(:update, %{status_code: status})
+        |> Ash.update!(actor: ctx.ada, tenant: ctx.tenant.id)
+      end
+
+      view = open(ctx)
+      view |> element("#test-tab-history") |> render_click()
+
+      view |> element("#test-history-compare-24") |> render_click()
+      view |> element("#test-history-pager button[phx-value-page='2']") |> render_click()
+      refute has_element?(view, "#test-history-pick-24")
+      assert has_element?(view, "#test-history-pick-1")
+
+      view |> element("#test-history-compare-1") |> render_click()
+      assert has_element?(view, "#test-history-changed", "status_code")
+      assert has_element?(view, "#test-history-diff", "status_code: 320")
     end
 
     test "shows the newest whole, and an old version read only", %{view: view} do

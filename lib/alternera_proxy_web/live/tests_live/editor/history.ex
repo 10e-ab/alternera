@@ -8,10 +8,15 @@ defmodule AlterneraProxyWeb.TestsLive.Editor.History do
   writes them, masked as there (`TextMode.text/2`). Restore saves a
   version's whole state as the test (`Testing.TestVersions.restore/4`).
 
-  The assign `editor_history` holds `versions` (without their states, which
-  are read again when something is drawn, since they carry whole bodies),
-  `drawn`, `compare`, `text`, `lines` and `changed`; nil while the tab has
-  not been opened, or `:error` when the versions could not be read.
+  The versions come 20 a page. Ticks are held by revision, so they stay
+  across pages and two on different pages compare; the version drawn may be
+  off the page.
+
+  The assign `editor_history` holds the page's `versions` (without their
+  states, which are read again when something is drawn, since they carry
+  whole bodies), `current`, `page`, `has_next?`, `drawn`, `compare`, `text`,
+  `lines` and `changed`; nil while the tab has not been opened, or `:error`
+  when the versions could not be read.
   """
 
   use AlterneraProxyWeb, :html
@@ -22,7 +27,10 @@ defmodule AlterneraProxyWeb.TestsLive.Editor.History do
   alias AlterneraProxyWeb.Components.VersionDiff
   alias AlterneraProxyWeb.Components.VersionList
   alias AlterneraProxyWeb.DiffHelper
+  alias AlterneraProxyWeb.PipelinesLive.FlowExecutions
   alias AlterneraProxyWeb.TestsLive.Editor.TextMode
+
+  @per_page 20
 
   @doc "Reads the versions and draws the newest."
   @spec enter(Phoenix.LiveView.Socket.t()) :: Phoenix.LiveView.Socket.t()
@@ -30,17 +38,45 @@ defmodule AlterneraProxyWeb.TestsLive.Editor.History do
     with_versions(socket, fn socket, versions ->
       newest = List.first(versions)
 
-      history = %{
-        versions: Enum.map(versions, &Map.delete(&1, :state)),
-        drawn: newest && newest.revision,
-        compare: [],
-        text: nil,
-        lines: nil,
-        changed: []
-      }
+      history =
+        paged(
+          %{
+            current: newest && newest.revision,
+            drawn: newest && newest.revision,
+            compare: [],
+            text: nil,
+            lines: nil,
+            changed: []
+          },
+          versions,
+          1
+        )
 
       draw(socket, history, versions)
     end)
+  end
+
+  @doc "Shows a page of the versions; what is ticked and drawn stays."
+  @spec change_page(Phoenix.LiveView.Socket.t(), term()) :: Phoenix.LiveView.Socket.t()
+  def change_page(socket, page) do
+    with_versions(socket, fn socket, versions ->
+      history = paged(socket.assigns.editor_history, versions, FlowExecutions.parse_page(page))
+      assign(socket, :editor_history, history)
+    end)
+  end
+
+  # A page past the end shows the last.
+  defp paged(history, versions, page) do
+    last = max(ceil(length(versions) / @per_page), 1)
+    page = min(page, last)
+
+    shown =
+      versions
+      |> Enum.drop((page - 1) * @per_page)
+      |> Enum.take(@per_page)
+      |> Enum.map(&Map.delete(&1, :state))
+
+    Map.merge(history, %{versions: shown, page: page, has_next?: page < last})
   end
 
   @doc "Draws a version; a comparison under way stops."
@@ -162,7 +198,6 @@ defmodule AlterneraProxyWeb.TestsLive.Editor.History do
     assigns =
       assigns
       |> assign(:id, assigns.dom_prefix <> "test")
-      |> assign(:current, current(assigns.history))
       |> assign(:compared, Enum.sort(assigns.history.compare))
 
     ~H"""
@@ -171,14 +206,25 @@ defmodule AlterneraProxyWeb.TestsLive.Editor.History do
         id={@id}
         versions={@history.versions}
         drawn={@history.drawn}
-        current={@current}
+        current={@history.current}
         compare={@history.compare}
         pick_event="test_history_pick"
         compare_event="test_history_compare"
         target={@myself}
         label="rev"
         hint="Click one to show it. Tick two to compare them."
-      />
+      >
+        <:footer>
+          <.alternera_pagination
+            id={@id <> "-history-pager"}
+            current_page={@history.page}
+            has_next_page={@history.has_next?}
+            per_page={per_page()}
+            page_event="test_history_page"
+            target={@myself}
+          />
+        </:footer>
+      </VersionList.list>
       <div id={@id <> "-history"} class="min-w-0 flex-1 space-y-3 p-4">
         <%= if @history.lines do %>
           <h2 class="text-base font-semibold text-gray-900 dark:text-white">
@@ -213,13 +259,13 @@ defmodule AlterneraProxyWeb.TestsLive.Editor.History do
                 Revision {@history.drawn}
               </h2>
               <p class="text-xs text-gray-500 dark:text-gray-400">
-                {if @history.drawn == @current,
+                {if @history.drawn == @history.current,
                   do: "The test as it is saved now.",
                   else: "The test as it was saved then: read only."}
               </p>
             </div>
             <.alternera_button
-              :if={@can_restore and @history.drawn != @current}
+              :if={@can_restore and @history.drawn != @history.current}
               id={@id <> "-history-restore"}
               variant="warning"
               size="sm"
@@ -239,6 +285,5 @@ defmodule AlterneraProxyWeb.TestsLive.Editor.History do
     """
   end
 
-  defp current(%{versions: [newest | _older]}), do: newest.revision
-  defp current(_history), do: nil
+  defp per_page, do: @per_page
 end

@@ -541,12 +541,13 @@ turns amber: a disabled test never matches and never runs. It saves with
 the rest of the form.
 
 Under the heading is the editor's toolbar, with its tabs on the left.
-**Configuration** is the test itself, **Executions** its last 50 runs
+**Configuration** is the test itself, **Executions** its runs
 ([Executions](#executions)) and, with the `version_history` gate,
 **History** its saved versions ([History](#history)). The last two are
-disabled until the test is saved. Your draft stays while you look at another tab, and
-**Save** works from any of them. The next test you open starts at
-Configuration.
+disabled until the test is saved. Your draft stays while you look at
+another tab, and **Save** works from any of them. The tab is part of the
+address (`?test_tab=`), so a reload, a shared link and the next test you
+open show the same one.
 
 **Parallel** and **Text**, at the toolbar's right end in Configuration,
 pick the editor's layout. **Parallel**, the default, is the form
@@ -891,10 +892,13 @@ filters. A filter, time range or **Clear** goes back to page 1, and a
 page past the end shows the last one.
 
 The **Executions** tab of the [test editor](#the-test-editor) lists one
-test's last 50 runs, newest first: the result in words, when it ran, what
-triggered it and how long it took. Mocks and spies run on the traffic they
+test's runs in a time range, newest first and 20 a page: the result in
+words, when it ran, what triggered it and how long it took. The range is
+**Today** by default, ‹ › step to the window before or after, and
+**Custom Range** takes two dates; the range stays with the open editor. Mocks and spies run on the traffic they
 match, so they read **Traffic**; a probe says how it was started. The list
-is read as the tab opens, and **Refresh** reads it again. Select a row for
+is read as the tab opens, and **Refresh** reads it again; a read that
+takes too long asks for a shorter range. Select a row for
 that execution's details.
 
 | Column       | Meaning                                                                         |
@@ -933,10 +937,10 @@ none. With the `version_history` gate, **History** on a row (or
 `/tests/<id>/history`) opens the **Version History** modal — without
 the gate the address silently returns to the
 [list](app:/tests?tests_tab=mocks_spies) — and the editor has its own
-**History** tab. There the versions are in a column, newest first, as
+**History** tab. There the versions are in a column, newest first and 20 a page, as
 revisions numbered from 1. Click one to see the whole test as it was
 then, as read-only text; **Restore revision** saves that version as the
-test, which becomes a new revision, so nothing is lost. Tick two to see a
+test, which becomes a new revision, so nothing is lost. Tick two, on any pages, to see a
 line diff of them as whole tests, with the fields that differ above it.
 Masked values stay masked in both. Each entry shows the
 action, how many fields it changed and when; expanding it lists the

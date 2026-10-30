@@ -29,6 +29,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowExecutions do
       pipeline and would otherwise find it moved, so the link goes in the
       draft.
 
+  The window functions take any map holding `executions_window`, and read
+  a list only when it also holds `executions`: the test editor's Executions
+  tab (`TestsLive.Editor.Tabs`) keeps its window the same way.
+
   An exchange the pipeline is connected to that the list does not hold
   (older than the list, or gone) is pinned over it (`pinned/1`), and
   previews from the pipeline's copy once it is gone.
@@ -202,7 +206,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowExecutions do
   window: the range and its anchor stay. `custom` shows the dates and reads
   nothing until they are in.
   """
-  @spec change_range(FlowState.t(), String.t(), term()) :: FlowState.t()
+  @spec change_range(map(), String.t(), term()) :: map()
   def change_range(state, "", _user), do: state
 
   def change_range(state, "custom", _user) do
@@ -220,7 +224,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowExecutions do
   end
 
   @doc "The range's ‹ ›: the window before or after (`Periods.step_target/6`)."
-  @spec step_range(FlowState.t(), String.t(), term()) :: FlowState.t()
+  @spec step_range(map(), String.t(), term()) :: map()
   def step_range(%{executions_window: window} = state, dir, user) do
     zone = timezone(user)
 
@@ -244,7 +248,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowExecutions do
   end
 
   @doc "A custom range's dates: read when they are valid, their errors shown else."
-  @spec change_dates(FlowState.t(), String.t(), String.t(), term()) :: FlowState.t()
+  @spec change_dates(map(), String.t(), String.t(), term()) :: map()
   def change_dates(%{executions_window: window} = state, date_from, date_to, user) do
     errors = FilterHelpers.validate_date_range_fields(window.errors, date_from, date_to)
     window = %{window | date_from: date_from, date_to: date_to, errors: errors}
@@ -254,8 +258,22 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowExecutions do
       else: %{state | executions_window: window}
   end
 
+  @doc "The window's first and last moment, as `user` reads them."
+  @spec bounds(window(), term()) :: {DateTime.t(), DateTime.t()}
+  def bounds(window, user) do
+    DatetimeHelpers.window(
+      window.range,
+      window.date_from,
+      window.date_to,
+      timezone(user),
+      nil,
+      @unread_custom_minutes,
+      window.anchor
+    )
+  end
+
   @doc "A page of the list; what does not read as one is ignored."
-  @spec change_page(FlowState.t(), String.t(), term()) :: FlowState.t()
+  @spec change_page(map(), String.t(), term()) :: map()
   def change_page(%{executions_window: window} = state, page, user) do
     reload(%{state | executions_window: %{window | page: parse_page(page)}}, user)
   end
@@ -507,16 +525,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowExecutions do
   defp read(state, user) do
     window = state.executions_window
 
-    {from, to} =
-      DatetimeHelpers.window(
-        window.range,
-        window.date_from,
-        window.date_to,
-        timezone(user),
-        nil,
-        @unread_custom_minutes,
-        window.anchor
-      )
+    {from, to} = bounds(window, user)
 
     {capped_from, scan_capped_from, scan_cap_limit} =
       ScanCap.maybe_tighten_date_range(

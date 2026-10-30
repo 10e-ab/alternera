@@ -42,6 +42,7 @@ defmodule AlterneraProxyWeb.Live.Shared.TestExecutionView do
   alias AlterneraProxy.Testing.TestExecution
   alias AlterneraProxyWeb.Components.TestExecutionComponents
   alias AlterneraProxyWeb.JsonFormatter
+  alias AlterneraProxyWeb.ProxyMonitor.Shared.DatetimeHelpers
 
   @doc """
   The last `limit` executions of test `test_id`, newest first and however
@@ -60,6 +61,36 @@ defmodule AlterneraProxyWeb.Live.Shared.TestExecutionView do
     |> Ash.Query.limit(limit)
     |> Ash.Query.load([:http_exchange, :test])
     |> Ash.read()
+  end
+
+  @doc """
+  A page of test `test_id`'s executions between two moments, newest first,
+  with one row over when there is a next page: the columns the test editor's
+  Executions tab shows, bounded on the UUIDv7 id so the read prunes the
+  partitions. `{:error, error}` is the caller's to log.
+  """
+  @spec in_window(term(), term(), String.t() | nil, {DateTime.t(), DateTime.t()}, keyword()) ::
+          {:ok, [map()]} | {:error, term()}
+  def in_window(test_id, user, tenant_id, bounds, opts) do
+    {from_id, to_id} = DatetimeHelpers.id_bounds(bounds)
+    limit = Keyword.fetch!(opts, :limit)
+
+    TestExecution
+    |> Ash.Query.for_read(:read, %{}, actor: user, tenant: tenant_id)
+    |> Ash.Query.filter(test_id == ^test_id and id >= ^from_id and id <= ^to_id)
+    |> Ash.Query.sort(id: :desc)
+    |> Ash.Query.select([
+      :id,
+      :inserted_at,
+      :execution_type,
+      :execution_result,
+      :triggered_by,
+      :matching_duration_us,
+      :execution_duration_us
+    ])
+    |> Ash.Query.offset(Keyword.fetch!(opts, :offset))
+    |> Ash.Query.limit(limit)
+    |> Ash.read(timeout: Keyword.fetch!(opts, :timeout))
   end
 
   @doc """

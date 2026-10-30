@@ -20,7 +20,7 @@ defmodule AlterneraProxyWeb.Components.VersionList do
   attr :target, :any, default: nil
   attr :label, :string, required: true, doc: "what a revision's number follows"
   attr :hint, :string, required: true
-  slot :footer, doc: "under the list: a pipeline's pager"
+  slot :footer, doc: "under the list: its pager"
 
   def list(assigns) do
     ~H"""

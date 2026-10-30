@@ -1,16 +1,24 @@
 defmodule AlterneraProxyWeb.TestsLive.Editor.Tabs do
   @moduledoc """
-  The test editor's tabs. Configuration is the test itself, in the Parallel
-  or Text layout (`TestsLive.Editor.TextMode`); Executions lists its last
-  runs (`TestExecutionView.recent/4`), read as the tab opens and on Refresh;
-  History is its saved versions (`Editor.History`, behind the
+  The test editor's tabs, in a toolbar drawn like the pipeline flow's.
+  Configuration is the test itself, in the Parallel or Text layout
+  (`TestsLive.Editor.TextMode`); Executions lists its runs in a time range,
+  20 a page; History is its saved versions (`Editor.History`, behind the
   `:version_history` gate).
 
-  A new test has run nothing and has no versions, so the other two are
-  disabled. The tab is the editor's own and not in the address: the next test
-  opened starts at Configuration. The form stays drawn under every tab,
-  because the modal's Save submits it; the draft is in the editing session,
-  so leaving Configuration loses nothing.
+  The range is the app's control with the pipeline's Executions behaviour,
+  Today by default (`PipelinesLive.FlowExecutions`, whose window functions
+  this calls on a map holding `executions_window`). It is the editor's own:
+  the tests page's address names its Executions tab's range. A read stops
+  after 5 seconds and says so. `test_id` is indexed, so unlike a pipeline's
+  list this one needs no scan cap.
+
+  The tab is in the address as `?test_tab=`, written and read by the
+  `LayoutAddress` hook on the buttons, and carried by `LiveLinkUrls`, so the
+  next test opens on it. A new test has run nothing and has no versions, so
+  the other two are disabled, and ignored from an address. The form stays
+  drawn under every tab, because the modal's Save submits it; the draft is
+  in the editing session, so leaving Configuration loses nothing.
   """
 
   use AlterneraProxyWeb, :html
@@ -19,17 +27,88 @@ defmodule AlterneraProxyWeb.TestsLive.Editor.Tabs do
 
   alias AlterneraProxy.Licensing
   alias AlterneraProxyWeb.Components.TestExecutionComponents
+  alias AlterneraProxyWeb.Filters.RangeSelect
+  alias AlterneraProxyWeb.Live.Shared.TestExecutionView
+  alias AlterneraProxyWeb.PipelinesLive.FlowExecutions
+  alias AlterneraProxyWeb.PipelinesLive.FlowExecutionsPanel
   alias AlterneraProxyWeb.ProxyMonitor.Shared.FormatHelpers
 
-  @executions_shown 50
-
-  @doc "How many executions the Executions tab shows."
-  def executions_shown, do: @executions_shown
+  @per_page 20
+  @read_ms 5_000
 
   @doc "The tab a click names; anything else is Configuration."
   def tab("executions"), do: :executions
   def tab("history"), do: :history
   def tab(_other), do: :configuration
+
+  @doc """
+  Reads the page of the socket's `executions_window` into `editor_executions`
+  (`rows`, `has_next?`, `error`). A page past the end, since the list only
+  shrinks under one, goes back a page at a time.
+  """
+  @spec load_executions(Phoenix.LiveView.Socket.t()) :: Phoenix.LiveView.Socket.t()
+  def load_executions(socket) do
+    %{test: test, current_user: user, tenant_id: tenant_id} = socket.assigns
+    window = socket.assigns.executions_window
+
+    read =
+      TestExecutionView.in_window(
+        Map.get(test, :id),
+        user,
+        tenant_id,
+        FlowExecutions.bounds(window, user),
+        offset: (window.page - 1) * @per_page,
+        limit: @per_page + 1,
+        timeout: @read_ms
+      )
+
+    case read do
+      {:ok, []} when window.page > 1 ->
+        socket
+        |> assign(:executions_window, %{window | page: window.page - 1})
+        |> load_executions()
+
+      {:ok, rows} ->
+        assign(socket, :editor_executions, %{
+          rows: Enum.take(rows, @per_page),
+          has_next?: length(rows) > @per_page,
+          error: nil
+        })
+
+      {:error, error} ->
+        Logger.error(
+          "Failed to read the executions of test #{Map.get(test, :id)}: #{inspect(error)}"
+        )
+
+        assign(socket, :editor_executions, %{
+          rows: [],
+          has_next?: false,
+          error: read_failed(error)
+        })
+    end
+  end
+
+  defp read_failed(%Ash.Error.Invalid{errors: errors}) do
+    if Enum.any?(errors, &match?(%Ash.Error.Invalid.Timeout{}, &1)),
+      do: "The executions took too long to read. Try a shorter time range.",
+      else: "The executions could not be read."
+  end
+
+  defp read_failed(_error), do: "The executions could not be read."
+
+  @doc "A change to the window, through `FlowExecutions`, and the list read again."
+  @spec change_window(Phoenix.LiveView.Socket.t(), (map() -> map())) ::
+          Phoenix.LiveView.Socket.t()
+  def change_window(socket, change) do
+    window = socket.assigns.executions_window
+    %{executions_window: changed} = change.(%{executions_window: window})
+    socket = assign(socket, :executions_window, changed)
+
+    # A custom range reads nothing until its dates are in.
+    if changed.range == :custom and (changed.date_from == "" or changed.errors != %{}),
+      do: socket,
+      else: load_executions(socket)
+  end
 
   @doc "Whether the test has a History tab."
   def history?(_test), do: Licensing.feature_enabled?(:version_history)
@@ -52,15 +131,25 @@ defmodule AlterneraProxyWeb.TestsLive.Editor.Tabs do
   def bar(assigns) do
     ~H"""
     <div class="ap-card mb-4 flex flex-wrap items-center gap-2 px-3 py-2">
-      <div id={@dom_prefix <> "test-mode"} class="ap-segmented" role="radiogroup" aria-label="Show">
+      <div
+        id={@dom_prefix <> "test-mode"}
+        phx-hook="LayoutAddress"
+        phx-target={@myself}
+        data-param="test_tab"
+        data-event="test_tab"
+        class="ap-segmented"
+        role="radiogroup"
+        aria-label="Show"
+      >
         <button
           :for={{tab, label, title} <- tabs(@saved, @history)}
           type="button"
           id={@dom_prefix <> "test-tab-#{tab}"}
           role="radio"
           aria-checked={to_string(@active == tab)}
+          data-layout={tab}
           phx-click="test_tab"
-          phx-value-tab={tab}
+          phx-value-layout={tab}
           phx-target={@myself}
           disabled={tab != :configuration and not @saved}
           title={title}
@@ -85,33 +174,81 @@ defmodule AlterneraProxyWeb.TestsLive.Editor.Tabs do
     |> Enum.filter(& &1)
   end
 
-  attr :executions, :any, required: true, doc: "the list, `:error`, or nil before it is read"
+  attr :executions, :any, required: true, doc: "`load_executions/1`'s, or nil before it"
+  attr :window, :map, required: true
   attr :user, :any, required: true
   attr :myself, :any, required: true
   attr :dom_prefix, :string, required: true
 
-  @doc "The Executions tab: the test's last runs, each opening its details."
+  @doc "The Executions tab: the test's runs in the range, each opening its details."
   def executions(assigns) do
+    assigns = assign(assigns, :id, assigns.dom_prefix <> "test-executions")
+
     ~H"""
-    <div id={@dom_prefix <> "test-executions"}>
-      <div class="mb-3 flex items-center justify-between gap-3">
-        <p class="text-sm text-gray-600 dark:text-gray-300">
-          The last {executions_shown()} runs of this test, newest first.
-        </p>
+    <div id={@id}>
+      <div class="mb-3 flex flex-wrap items-start justify-between gap-3">
+        <%!-- Each field has its own change event; the form is what they
+             post through. --%>
+        <form
+          id={@id <> "-filter"}
+          class="flex flex-wrap items-start gap-2"
+          phx-submit="test_executions_refresh"
+          phx-target={@myself}
+        >
+          <RangeSelect.range_select
+            id={@id <> "-range"}
+            name="time_range"
+            range={@window.range}
+            anchor={@window.anchor}
+            date_from={@window.date_from}
+            date_to={@window.date_to}
+            timezone={FlowExecutions.timezone(@user)}
+            default={FlowExecutions.default_range()}
+            compact
+            step_event="test_executions_step"
+            step_target={@myself}
+            phx-change="test_executions_range"
+            phx-target={@myself}
+          />
+          <%= if @window.range == :custom do %>
+            <FlowExecutionsPanel.date_field
+              id={@id <> "-date-from"}
+              name="date_from"
+              label="From"
+              value={@window.date_from}
+              error={@window.errors[:date_from]}
+              event="test_executions_dates"
+              target={@myself}
+            />
+            <FlowExecutionsPanel.date_field
+              id={@id <> "-date-to"}
+              name="date_to"
+              label="To"
+              value={@window.date_to}
+              error={@window.errors[:date_to]}
+              event="test_executions_dates"
+              target={@myself}
+            />
+          <% end %>
+        </form>
         <.refresh_button
-          id={@dom_prefix <> "test-executions-refresh"}
+          id={@id <> "-refresh"}
           phx-click="test_executions_refresh"
           phx-target={@myself}
         />
       </div>
-      <.callout :if={@executions == :error} kind={:error}>
-        The executions could not be read.
+      <.callout :if={@executions && @executions.error} kind={:error}>
+        {@executions.error}
       </.callout>
-      <p :if={@executions == []} class="text-sm text-gray-600 dark:text-gray-300">
-        This test has not run yet.
+      <p
+        :if={@executions && is_nil(@executions.error) && @executions.rows == []}
+        id={@id <> "-empty"}
+        class="text-sm text-gray-600 dark:text-gray-300"
+      >
+        No executions in this time range.
       </p>
       <table
-        :if={is_list(@executions) and @executions != []}
+        :if={@executions && @executions.rows != []}
         class="ap-table ap-table-compact text-sm"
       >
         <thead>
@@ -125,7 +262,7 @@ defmodule AlterneraProxyWeb.TestsLive.Editor.Tabs do
         <tbody>
           <%!-- The row takes the click; the button is its keyboard stop. --%>
           <tr
-            :for={execution <- @executions}
+            :for={execution <- @executions.rows}
             id={@dom_prefix <> "test-execution-#{execution.id}"}
             phx-click="test_execution_open"
             phx-value-id={execution.id}
@@ -147,9 +284,20 @@ defmodule AlterneraProxyWeb.TestsLive.Editor.Tabs do
           </tr>
         </tbody>
       </table>
+      <.alternera_pagination
+        :if={@executions}
+        id={@id <> "-pager"}
+        current_page={@window.page}
+        has_next_page={@executions.has_next?}
+        per_page={per_page()}
+        page_event="test_executions_page"
+        target={@myself}
+      />
     </div>
     """
   end
+
+  defp per_page, do: @per_page
 
   # Sky and orange, told apart under red-green colour blindness, and the
   # word says it too.

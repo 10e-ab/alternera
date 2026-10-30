@@ -100,9 +100,9 @@ defmodule AlterneraProxyWeb.TestsLive.Editor do
   alias AlterneraProxyWeb.Components.ProxyUserCondition
   alias AlterneraProxyWeb.EditingFeedback
   alias AlterneraProxyWeb.EditingPostedFields
-  alias AlterneraProxyWeb.Live.Shared.TestExecutionView
   alias AlterneraProxyWeb.PipelinesLive.EditingPanels
   alias AlterneraProxyWeb.PipelinesLive.EditingPresence
+  alias AlterneraProxyWeb.PipelinesLive.FlowExecutions
   alias AlterneraProxyWeb.Tests.BodyPathSuggestions
   alias AlterneraProxyWeb.TestsLive.Editor.History
   alias AlterneraProxyWeb.TestsLive.Editor.Tabs
@@ -121,8 +121,9 @@ defmodule AlterneraProxyWeb.TestsLive.Editor do
   @read_only_events ~w(toggle_ignore_rules reveal_masked_value hide_masked_value
     editing_focus editing_blur editing_cursor editing_start_editing
     toggle_change_diff toggle_activity_all editing_mark_seen editing_mark_open
-    script_preview_run test_tab test_executions_refresh test_execution_open
-    test_history_pick test_history_compare test_layout test_text_open)
+    script_preview_run test_tab test_executions_refresh test_executions_range test_executions_step
+    test_executions_dates test_executions_page test_execution_open
+    test_history_pick test_history_compare test_history_page test_layout test_text_open)
 
   # Events that change nothing the editing session holds: reads, buffers
   # that are not the test yet, and Save and the session's own buttons,
@@ -1295,6 +1296,7 @@ defmodule AlterneraProxyWeb.TestsLive.Editor do
       |> assign_new(:show_ignore_rules, fn -> false end)
       |> assign_new(:editor_tab, fn -> :configuration end)
       |> assign_new(:editor_executions, fn -> nil end)
+      |> assign_new(:executions_window, &FlowExecutions.default_window/0)
       |> assign_new(:editor_history, fn -> nil end)
       |> assign_editor_layout(assigns[:editor_layout])
       |> assign_new(:proxy_user_options, fn ->
@@ -2751,20 +2753,6 @@ defmodule AlterneraProxyWeb.TestsLive.Editor do
   end
 
   defp assign_text_ai(socket), do: assign(socket, :layout_text, nil)
-
-  defp load_executions(socket) do
-    %{test: test, current_user: user, tenant_id: tenant_id} = socket.assigns
-    test_id = Map.get(test, :id)
-
-    case TestExecutionView.recent(test_id, user, tenant_id, Tabs.executions_shown()) do
-      {:ok, executions} ->
-        assign(socket, :editor_executions, executions)
-
-      {:error, error} ->
-        Logger.error("Failed to read the executions of test #{test_id}: #{inspect(error)}")
-        assign(socket, :editor_executions, :error)
-    end
-  end
 
   # An execution's details: a Workbench tab, else the tests page's dialog.
   defp open_execution(socket, id) do
@@ -4591,19 +4579,49 @@ defmodule AlterneraProxyWeb.TestsLive.Editor do
 
   # The tabs (`Tabs`): the configuration, and the test's executions and
   # its versions (`History`), read as their tab opens.
-  defp editor_event("test_tab", %{"tab" => tab}, socket) do
+  defp editor_event("test_tab", %{"layout" => tab}, socket) do
+    saved? = Tabs.saved?(socket.assigns.test)
+
     case Tabs.tab(tab) do
-      :executions -> {:noreply, socket |> assign(:editor_tab, :executions) |> load_executions()}
-      :history -> {:noreply, socket |> assign(:editor_tab, :history) |> History.enter()}
-      tab -> {:noreply, assign(socket, :editor_tab, tab)}
+      :executions when saved? ->
+        {:noreply, socket |> assign(:editor_tab, :executions) |> Tabs.load_executions()}
+
+      :history when saved? ->
+        {:noreply, socket |> assign(:editor_tab, :history) |> History.enter()}
+
+      _configuration ->
+        {:noreply, assign(socket, :editor_tab, :configuration)}
     end
   end
 
   defp editor_event("test_executions_refresh", _params, socket),
-    do: {:noreply, load_executions(socket)}
+    do: {:noreply, Tabs.load_executions(socket)}
+
+  defp editor_event("test_executions_range", %{"time_range" => range}, socket) do
+    user = socket.assigns.current_user
+    {:noreply, Tabs.change_window(socket, &FlowExecutions.change_range(&1, range, user))}
+  end
+
+  defp editor_event("test_executions_step", %{"dir" => dir}, socket) do
+    user = socket.assigns.current_user
+    {:noreply, Tabs.change_window(socket, &FlowExecutions.step_range(&1, dir, user))}
+  end
+
+  defp editor_event("test_executions_dates", %{"date_from" => from, "date_to" => to}, socket) do
+    user = socket.assigns.current_user
+    {:noreply, Tabs.change_window(socket, &FlowExecutions.change_dates(&1, from, to, user))}
+  end
+
+  defp editor_event("test_executions_page", %{"page" => page}, socket) do
+    user = socket.assigns.current_user
+    {:noreply, Tabs.change_window(socket, &FlowExecutions.change_page(&1, page, user))}
+  end
 
   defp editor_event("test_execution_open", %{"id" => id}, socket),
     do: {:noreply, open_execution(socket, id)}
+
+  defp editor_event("test_history_page", %{"page" => page}, socket),
+    do: {:noreply, History.change_page(socket, page)}
 
   defp editor_event("test_history_pick", %{"revision" => revision}, socket),
     do: {:noreply, History.pick(socket, revision)}
