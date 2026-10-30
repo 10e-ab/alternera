@@ -20,6 +20,11 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowParallel do
 
   Parallel is for a saved pipeline as it is now: not a new one (it is
   created on the canvas) nor an earlier revision (read only, drawn).
+
+  The Text layout (`layout: :text`) is the same editor in its text mode
+  (`Editor.TextMode`): the pipeline as YAML in place of the cards, the
+  preview beside it. Everything here holds for both; `parallel?/1` is
+  true for either, `text?/1` for Text alone.
   """
 
   require Logger
@@ -29,6 +34,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowParallel do
   alias AlterneraProxyWeb.Live.Shared.PipelineEditorHost
   alias AlterneraProxyWeb.PipelinesLive.FlowEditing
   alias AlterneraProxyWeb.PipelinesLive.FlowGraph
+  alias AlterneraProxyWeb.PipelinesLive.FlowHistory
   alias AlterneraProxyWeb.PipelinesLive.FlowState
 
   @type t :: %{
@@ -42,40 +48,61 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowParallel do
   @spec new() :: t()
   def new, do: %{host: PipelineEditorHost.new_state(), session: nil, reveal: nil, step: nil}
 
-  @doc "Whether the flow draws the editor's cards."
+  # The layouts that draw the editor, by the name the switch sends.
+  @layouts %{"parallel" => :parallel, "text" => :text}
+
+  @doc "Whether the flow draws the editor: its cards (Parallel) or its text (Text)."
   @spec parallel?(map()) :: boolean()
-  def parallel?(%{layout: :parallel}), do: true
+  def parallel?(%{layout: layout}) when layout in [:parallel, :text], do: true
   def parallel?(_state), do: false
+
+  @doc "Whether the flow draws the editor's text (`Editor.TextMode`)."
+  @spec text?(map()) :: boolean()
+  def text?(%{layout: :text}), do: true
+  def text?(_state), do: false
 
   @doc "Whether Parallel can be picked: a saved pipeline, as it is now."
   @spec available?(map()) :: boolean()
   def available?(state), do: not FlowState.new?(state) and not FlowState.historical?(state)
 
   @doc """
-  The layout picked (`"parallel"` or `"canvas"`, the Horizontal or
-  Vertical the canvas hook keeps). Into Parallel the flow's own edit mode
-  ends (the editor edits the draft) and the step selected is brought into
-  view; back on the canvas the editor's session is left, the draft drawn
-  again, and the step last gone into in the editor (`step`) selected.
+  The layout picked (`"parallel"`, `"text"` or `"canvas"`, the Horizontal
+  or Vertical the canvas hook keeps). Into Parallel or Text the flow's own
+  edit mode ends (the editor edits the draft) and the step selected is
+  brought into view; between the two the editor stays in its session;
+  back on the canvas the editor's session is left, the draft drawn again,
+  and the step last gone into in the editor (`step`) selected.
   """
   @spec set_layout(map(), String.t(), term()) :: map()
-  def set_layout(%{layout: :parallel} = state, "parallel", _user), do: state
+  def set_layout(state, name, _user) when is_map_key(@layouts, name) do
+    layout = Map.fetch!(@layouts, name)
 
-  def set_layout(state, "parallel", _user) do
-    if available?(state) do
-      state = FlowEditing.stop(state)
-      parallel = %{state.parallel | reveal: reveal(state), step: nil}
-      %{state | layout: :parallel, parallel: parallel}
-    else
-      Logger.warning(
-        "Pipeline flow: Parallel refused on #{inspect(state.pipeline.id)}: new or an earlier revision"
-      )
+    cond do
+      state.layout == layout ->
+        state
 
-      state
+      parallel?(state) ->
+        text_comparison(%{state | layout: layout})
+
+      available?(state) ->
+        state = FlowEditing.stop(state)
+
+        text_comparison(%{
+          state
+          | layout: layout,
+            parallel: %{state.parallel | reveal: reveal(state), step: nil}
+        })
+
+      true ->
+        Logger.warning(
+          "Pipeline flow: #{name} refused on #{inspect(state.pipeline.id)}: new or an earlier revision"
+        )
+
+        state
     end
   end
 
-  def set_layout(%{layout: :parallel} = state, "canvas", user) do
+  def set_layout(%{layout: layout} = state, "canvas", user) when layout in [:parallel, :text] do
     state
     |> leave()
     |> Map.put(:layout, :canvas)
@@ -84,6 +111,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowParallel do
   end
 
   def set_layout(state, _canvas, _user), do: state
+
+  # In Text, History's comparison is the text diff: no cards to mark.
+  defp text_comparison(%{layout: :text} = state), do: FlowHistory.as_text(state)
+  defp text_comparison(state), do: state
 
   # The selected step, for the editor to bring into view (by its id; a
   # fresh ref each time so the same step is revealed again). The flow's
@@ -151,6 +182,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowParallel do
       called_drafts: %{},
       dom_prefix: dom_prefix,
       embedded: true,
+      text_mode: text?(state),
       force_collapsed: force_collapsed(state.details_tab),
       diff_marks: diff_marks(state)
     }
@@ -209,7 +241,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowParallel do
   `:unhandled` for anything else, or while the editor is not drawn.
   """
   @spec message(map(), term(), term()) :: {map(), [term()]} | :unhandled
-  def message(%{layout: :parallel, parallel: parallel} = state, message, _user) do
+  def message(%{layout: layout, parallel: parallel} = state, message, _user)
+      when layout in [:parallel, :text] do
     case PipelineEditorHost.message(message, parallel.host) do
       :unhandled -> :unhandled
       {effect, host} -> effect(%{state | parallel: %{parallel | host: host}}, effect)

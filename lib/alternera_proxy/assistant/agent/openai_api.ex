@@ -58,9 +58,15 @@ defmodule AlterneraProxy.Assistant.Agent.OpenaiApi do
       "model" => config.model,
       "stream" => true,
       "stream_options" => %{"include_usage" => true},
-      "messages" => [%{"role" => "system", "content" => request.system} | request.messages],
-      "tools" => Enum.map(request.tools, &tool/1)
+      "messages" => [%{"role" => "system", "content" => request.system} | request.messages]
     }
+
+    # A one-shot request (the Text layout's completion) has no tools, and a
+    # service may refuse an empty list.
+    body =
+      if request.tools == [],
+        do: body,
+        else: Map.put(body, "tools", Enum.map(request.tools, &tool/1))
 
     # Only when set: a service that does not take the field may refuse it.
     body =

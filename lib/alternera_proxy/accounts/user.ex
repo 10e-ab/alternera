@@ -968,7 +968,8 @@ defmodule AlterneraProxy.Accounts.User do
       accept [
         :assistant_sidebar_open,
         :assistant_show_tools,
-        :assistant_backend
+        :assistant_backend,
+        :pipeline_suggestions
       ]
 
       require_atomic? false
@@ -1496,6 +1497,13 @@ defmodule AlterneraProxy.Accounts.User do
     attribute :assistant_backend, :string do
       description "The assistant backend this user's new conversations use; empty means the installation's default."
       allow_nil? true
+      public? true
+    end
+
+    attribute :pipeline_suggestions, :boolean do
+      description "Whether the pipeline editor's Text layout offers this user Suggest, where the tenant allows it (`Assistant.Completion`)."
+      default true
+      allow_nil? false
       public? true
     end
 

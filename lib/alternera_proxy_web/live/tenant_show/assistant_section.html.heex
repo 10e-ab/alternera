@@ -61,6 +61,19 @@
             label="Offer the assistant in this tenant"
           />
 
+          <div>
+            <.input
+              id="tenant-assistant-pipeline-suggestions"
+              type="checkbox"
+              field={@form[:pipeline_suggestions]}
+              label="Suggest in the pipeline editor's Text layout"
+            />
+            <p class="mt-1 text-xs text-gray-500 dark:text-gray-300">
+              Suggest sends the pipeline's text around the cursor, scripts and any values in them
+              included, to the member's API backend. Each member may still turn it off for themselves.
+            </p>
+          </div>
+
           <div :if={@multi_user?} class="max-w-sm">
             <.input
               id="tenant-assistant-users"
@@ -290,6 +303,11 @@
             <:item label="Offered in this tenant">
               <span id="tenant-assistant-enabled-value">
                 {if @config.enabled, do: "Yes", else: "No"}
+              </span>
+            </:item>
+            <:item label="Suggest in the Text layout">
+              <span id="tenant-assistant-pipeline-suggestions-value">
+                {if @config.pipeline_suggestions, do: "Yes", else: "No"}
               </span>
             </:item>
             <:item :if={@multi_user?} label="Who may use it">

@@ -110,6 +110,13 @@ window.addEventListener("phx:navigate", () => {
   if (active && active.ready) active.pushEvent("page", { url: window.location.href });
 });
 
+// A tab wrote a parameter into the address itself (a flow's layout,
+// FlowCanvas): the Workbench reads the page's address again, so the next
+// tab opens with it.
+window.addEventListener("workbench:address", () => {
+  if (active && active.ready) active.pushEvent("page", { url: window.location.href });
+});
+
 function readStored(userId) {
   try {
     return S.fromStored(window.sessionStorage.getItem(S.STORAGE_KEY), userId);

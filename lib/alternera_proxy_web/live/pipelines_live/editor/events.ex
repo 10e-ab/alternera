@@ -17,7 +17,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Events do
     * `run_event/3`: a step that reaches outside (Run, Forget, Use the
       recorded call);
     * `preview_event/3`: the preview and its exchange (History, sampling,
-      inputs, Run preview, the linked exchange, the last match).
+      inputs, Run preview, the linked exchange, the last match);
+    * the Tests panel's (`TestsPanel`) and the text mode's
+      (`Editor.TextMode`), each in its own module.
 
   The helpers only these events use live here; the ones the editor's
   callbacks use too are public on `Editor`, `Editor.SessionBridge` or
@@ -103,6 +105,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Events do
   alias AlterneraProxyWeb.PipelinesLive.Editor.PreviewRuntime
   alias AlterneraProxyWeb.PipelinesLive.Editor.Save
   alias AlterneraProxyWeb.PipelinesLive.Editor.SessionBridge
+  alias AlterneraProxyWeb.PipelinesLive.Editor.TextMode
   alias AlterneraProxyWeb.PipelinesLive.EditorTree
   alias AlterneraProxyWeb.PipelinesLive.NewStep
   alias AlterneraProxyWeb.PipelinesLive.TestsPanel
@@ -131,6 +134,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Events do
     tests_schedule_edit tests_schedule_change tests_schedule_save tests_schedule_toggle
     tests_schedule_cancel tests_schedule_remove tests_review tests_check_staleness
     tests_review_updates)
+  @text_events ~w(pipeline_text_change pipeline_text_open pipeline_text_suggest)
   @preview_events ~w(clear_exchange_link link_last_match link_opened_exchange preview_context_add preview_context_remove preview_full_body preview_inputs_change preview_inputs_reset preview_sampling refresh_last_match run_preview set_exchange_id_input set_preview_source toggle_history update_exchange_link)
 
   @doc """
@@ -155,6 +159,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Events do
   # The Tests panel (spec 067), its own module.
   def handle(event, params, socket) when event in @tests_events,
     do: TestsPanel.handle_event(event, params, socket)
+
+  # The text mode (the flow's Text layout), its own module.
+  def handle(event, params, socket) when event in @text_events,
+    do: TextMode.handle(event, params, socket)
 
   # ── session ─────────────────────────────────────────────
   #

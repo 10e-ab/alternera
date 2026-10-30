@@ -32,7 +32,7 @@ defmodule AlterneraProxy.Assistant.TenantSettings do
     data_layer: AshPostgres.DataLayer,
     authorizers: [Ash.Policy.Authorizer]
 
-  @fields [:enabled, :users, :backends, :default_backend]
+  @fields [:enabled, :users, :backends, :default_backend, :pipeline_suggestions]
 
   postgres do
     table "assistant_tenant_settings"
@@ -176,6 +176,14 @@ defmodule AlterneraProxy.Assistant.TenantSettings do
       public? true
 
       description "The backend a member's new conversation starts on when they have not chosen one; nil keeps the installation's default."
+    end
+
+    attribute :pipeline_suggestions, :boolean do
+      allow_nil? false
+      default true
+      public? true
+
+      description "Whether the pipeline editor's Text layout offers Suggest here: a request that sends the pipeline's text around the cursor to the member's API backend (`Assistant.Completion`). Each member may still turn it off for themselves."
     end
 
     attribute :anthropic_api_key_encrypted, :binary do

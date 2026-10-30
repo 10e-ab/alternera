@@ -12,7 +12,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowHistory do
       Pipeline and Match boxes when their settings changed.
     * **Text** shows the two as the export writes them (`Exporter`'s
       YAML, without the tests, which are not versioned) in a line diff
-      instead of the diagram (`text_diff/1`).
+      instead of the diagram (`text_diff/1`). The Text layout
+      (`FlowParallel`) has no diagram: there a comparison is always the
+      text.
     * Restore saves a version's revision as the pipeline
       (`Revisions.restore/5`).
 
@@ -161,7 +163,13 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowHistory do
       %{
         fresh
         | details_tab: :history,
-          history: %{history | picked: newer, diff: Map.put(diff, :from, older), text: nil}
+          history: %{
+            history
+            | picked: newer,
+              diff: Map.put(diff, :from, older),
+              text: nil,
+              text?: history.text? or state.layout == :text
+          }
       }
       |> reselect(state, user)
       |> with_text()
@@ -170,12 +178,24 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowHistory do
     end
   end
 
-  @doc "Shows the comparison as a text diff, or the diagram again."
+  @doc """
+  Shows the comparison as a text diff, or the diagram again. The Text
+  layout has no diagram to mark: its comparison is always the text.
+  """
   @spec toggle_text(FlowState.t()) :: FlowState.t()
+  def toggle_text(%{layout: :text} = state), do: state
+
   def toggle_text(%{history: %{diff: %{}} = history} = state),
     do: with_text(%{state | history: %{history | text?: not history.text?}})
 
   def toggle_text(state), do: state
+
+  @doc "The comparison as text, for the Text layout (`FlowParallel`); nothing without one."
+  @spec as_text(FlowState.t()) :: FlowState.t()
+  def as_text(%{history: %{diff: %{}} = history} = state),
+    do: with_text(%{state | history: %{history | text?: true}})
+
+  def as_text(state), do: state
 
   defp with_text(%{history: %{text?: true, text: nil, compare: compare} = history} = state) do
     [older, newer] = Enum.sort(compare)

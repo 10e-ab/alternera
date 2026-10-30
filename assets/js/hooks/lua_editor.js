@@ -40,7 +40,7 @@
 
 let loader = null;
 
-function loadEditor(src) {
+export function loadEditor(src) {
   if (window.AlterneraProxyLuaEditor) return Promise.resolve(window.AlterneraProxyLuaEditor);
   if (loader) return loader;
 

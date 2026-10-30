@@ -113,6 +113,21 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
     default: "",
     doc: "the Workbench pane's prefix of the Parallel editor"
 
+  attr :sync_url, :string,
+    default: nil,
+    doc: """
+    where the `FlowCanvas` hook keeps the layout drawn as the address's
+    `?pipeline_layout=`: `"page"` (the flow page patches it in, `flow_url_layout`)
+    or `"browser"` (the Workbench: the browser's address, the page under it).
+    Not for a flow that offers no Parallel or Text (a new pipeline, an
+    earlier revision): what it draws is no choice of the user's, and would
+    put theirs out of the address
+    """
+
+  attr :url_orientation, :string,
+    default: nil,
+    doc: "`horizontal` or `vertical` when the URL named it, over the browser's remembered one"
+
   def flow_view(assigns) do
     frames =
       if assigns.state.show_wrappers? and assigns.state.wrappers != [] do
@@ -186,6 +201,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
       data-orientation="horizontal"
       data-layout={@state.layout}
       data-private={FlowState.private?(@state) && "true"}
+      data-sync-url={FlowParallel.available?(@state) && @sync_url}
+      data-url-orientation={@url_orientation}
       class="ap-flow ap-card"
     >
       <div class="ap-flow-header flex flex-wrap items-center gap-2 border-b border-gray-200 px-3 py-2 dark:border-gray-700">
@@ -284,7 +301,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
               :if={FlowParallel.available?(@state)}
               type="button"
               role="radio"
-              aria-checked={to_string(@parallel?)}
+              aria-checked={to_string(@state.layout == :parallel)}
               id={"#{@id}-layout-parallel"}
               data-flow-layout="parallel"
               phx-click="flow_layout"
@@ -294,6 +311,23 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
               title="The editor's cards, the sections side by side"
             >
               <.icon name="hero-view-columns" class="w-4 h-4 mr-1" /> Parallel
+            </button>
+            <%!-- The editor's text (`Editor.TextMode`): the pipeline as
+                 YAML, the preview beside it. --%>
+            <button
+              :if={FlowParallel.available?(@state)}
+              type="button"
+              role="radio"
+              aria-checked={to_string(FlowParallel.text?(@state))}
+              id={"#{@id}-layout-text"}
+              data-flow-layout="text"
+              phx-click="flow_layout"
+              phx-value-layout="text"
+              phx-target={@target}
+              class="ap-segment px-3"
+              title="The pipeline as text (YAML), the preview beside it"
+            >
+              <.icon name="hero-code-bracket" class="w-4 h-4 mr-1" /> Text
             </button>
           </div>
           <button
@@ -905,7 +939,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
 
   # Parallel: the editor's footer, its Save submitting its form
   # (`PipelineEditorHost.save_bar/1`), whatever the tab.
-  def edit_actions(%{state: %{layout: :parallel} = state} = assigns) do
+  def edit_actions(%{state: %{layout: layout} = state} = assigns)
+      when layout in [:parallel, :text] do
     assigns =
       assign(assigns,
         warnings: FlowParallel.save_warnings(state),
@@ -983,7 +1018,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
 
   @doc "Whether `edit_actions/1` draws anything: nothing in History, which edits nothing."
   @spec edit_actions?(map()) :: boolean()
-  def edit_actions?(%{layout: :parallel}), do: true
+  def edit_actions?(%{layout: layout}) when layout in [:parallel, :text], do: true
   def edit_actions?(%{details_tab: :history}), do: false
   def edit_actions?(state), do: state.editing? or FlowEditing.can_edit?(state)
 

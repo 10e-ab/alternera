@@ -131,6 +131,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowHistoryPanel do
           </h2>
           <p class="text-xs text-gray-500 dark:text-gray-400">
             <%= cond do %>
+              <% @diff && @flow.layout == :text -> %>
+                What changed from revision {@diff.from} to {@drawn}, line by line.
               <% @diff -> %>
                 The diagram draws revision {@drawn}, marked with what changed since revision {@diff.from}.
               <% @drawn == @current -> %>
@@ -145,7 +147,13 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowHistoryPanel do
       <div class="min-h-0 flex-1 space-y-4 overflow-y-auto px-4 py-3 text-sm">
         <%= if @diff do %>
           <div class="flex flex-wrap items-center gap-2">
-            <div class="ap-segmented" role="radiogroup" aria-label="Show the comparison as">
+            <%!-- The Text layout's comparison is always the text. --%>
+            <div
+              :if={@flow.layout != :text}
+              class="ap-segmented"
+              role="radiogroup"
+              aria-label="Show the comparison as"
+            >
               <button
                 type="button"
                 role="radio"

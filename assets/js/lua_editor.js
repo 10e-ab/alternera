@@ -1,13 +1,15 @@
 // Separate esbuild entry (profile :lua_editor): the CodeMirror 6 editor
-// for the Script step's Lua source, and for a template that builds a JSON
-// body (a Respond step's Body: `language: "json_template"`). CodeMirror is
+// for the Script step's Lua source, for a template that builds a JSON
+// body (a Respond step's Body: `language: "json_template"`), and for a
+// whole pipeline as YAML (the flow's Text layout: `language:
+// "pipeline_yaml"`, hooks/pipeline_text.js). CodeMirror is
 // ~120 KB gzipped, so it is not bundled into app.js; the LuaEditor hook
 // (hooks/lua_editor.js) injects this script the first time an editor
 // mounts. It publishes `window.AlterneraProxyLuaEditor.create` for the hook.
 //
 // The editor is a view of the hook's textarea, which stays the source of
 // truth for the form: see hooks/lua_editor.js for the sync model.
-import { EditorState, Compartment, Annotation, StateField, StateEffect } from "@codemirror/state";
+import { EditorState, Compartment, Annotation, StateField, StateEffect, Prec } from "@codemirror/state";
 import {
   EditorView,
   keymap,
@@ -44,6 +46,8 @@ import { tags } from "@lezer/highlight";
 import { lua } from "@codemirror/legacy-modes/mode/lua";
 import { json } from "@codemirror/legacy-modes/mode/javascript";
 import { luaCompletions, luaHover, buildFieldTree, SNIPPETS } from "./lua_editor/completions";
+import { pipelineYaml } from "./lua_editor/pipeline_yaml";
+import { pipelineCompletions, pipelineHover } from "./lua_editor/pipeline_completions";
 
 // Marks a transaction that brings the textarea's value in, so the update
 // listener does not send it back to the server.
@@ -353,15 +357,24 @@ function completionSource(getFieldTree, scriptContext) {
 
 // The doc of the helper, member, hook or option key under the pointer
 // (luaHover), as completion shows it: the signature, then the text.
-const hoverDocs = (scriptContext) => hoverTooltip((view, pos, side) => {
+const hoverDocs = (scriptContext) =>
+  hoverTooltip((view, pos, side) => luaTooltip(view, pos, side, scriptContext));
+
+// The Lua doc under the pointer as a tooltip, or null.
+function luaTooltip(view, pos, side, scriptContext) {
   if (tokenKind(view.state, side < 0 ? pos : pos + 1)) return null;
   const line = view.state.doc.lineAt(pos);
   const doc = luaHover(line.text, pos - line.from, side, scriptContext);
   if (!doc || !doc.info) return null;
+  return docTooltip(line.from, doc);
+}
 
+// A tooltip over `doc.from`..`doc.to` of the line at `lineFrom`: the
+// label (a function's with its signature), the detail, then the text.
+function docTooltip(lineFrom, doc) {
   return {
-    pos: line.from + doc.from,
-    end: line.from + doc.to,
+    pos: lineFrom + doc.from,
+    end: lineFrom + doc.to,
     above: true,
     create() {
       const dom = document.createElement("div");
@@ -383,7 +396,205 @@ const hoverDocs = (scriptContext) => hoverTooltip((view, pos, side) => {
       return { dom };
     },
   };
+}
+
+// The Text layout's completions (pipeline_completions.js): the keys a
+// mapping takes and the values a field does, from the server's schema;
+// the Lua editor's own inside a Script step's source. A key list opens
+// by itself once a letter is typed, after a new list item's dash (with
+// whole entries as snippets), a value list after `key: `, or on
+// Ctrl-Space.
+function pipelineCompletionSource(getSchema, luaSource) {
+  return (context) => {
+    const line = context.state.doc.lineAt(context.pos);
+    const textBefore = line.text.slice(0, context.pos - line.from);
+    const lines = context.state.doc.toJSON();
+    const result = pipelineCompletions(lines, line.number - 1, textBefore, getSchema());
+    if (!result) return null;
+    if (result.lua) return luaSource(context);
+    if (result.from === textBefore.length && !context.explicit && !/:\s$/.test(textBefore) && !result.fresh) {
+      return null;
+    }
+
+    const options = result.options.map(({ snippet, ...option }) =>
+      snippet ? snippetCompletion(snippet, option) : option,
+    );
+    return { from: line.from + result.from, options, validFor: /^[\w-]*$/ };
+  };
+}
+
+// The Text layout's hover: a key's, a plugin's or an error type's doc,
+// the Lua docs inside a Script step's source.
+const pipelineHoverDocs = (getSchema) =>
+  hoverTooltip((view, pos, side) => {
+    const line = view.state.doc.lineAt(pos);
+    const doc = pipelineHover(view.state.doc.toJSON(), line.number - 1, pos - line.from, getSchema());
+    if (!doc) return null;
+    if (doc.lua) return luaTooltip(view, pos, side, "step");
+    return doc.info ? docTooltip(line.from, doc) : null;
+  });
+
+// The Text layout's suggestion (Assistant.Completion): the text the
+// assistant would insert, drawn dimmed at the cursor until Tab takes it
+// or Esc, an edit or a cursor move drops it.
+const setGhostEffect = StateEffect.define();
+
+class GhostWidget extends WidgetType {
+  constructor(text) {
+    super();
+    this.text = text;
+  }
+
+  eq(other) {
+    return other.text === this.text;
+  }
+
+  toDOM() {
+    const ghost = document.createElement("span");
+    ghost.className = "cm-ghost-text";
+    ghost.textContent = this.text;
+    return ghost;
+  }
+
+  ignoreEvent() {
+    return true;
+  }
+}
+
+const ghostText = StateField.define({
+  create: () => null,
+  update(value, tr) {
+    for (const effect of tr.effects) {
+      if (effect.is(setGhostEffect)) return effect.value;
+    }
+    return value && (tr.docChanged || tr.selection) ? null : value;
+  },
+  provide: (field) =>
+    EditorView.decorations.from(field, (ghost) =>
+      ghost
+        ? Decoration.set([Decoration.widget({ widget: new GhostWidget(ghost.text), side: 1 }).range(ghost.pos)])
+        : Decoration.none,
+    ),
 });
+
+const ghostTheme = EditorView.baseTheme({
+  ".cm-ghost-text": { whiteSpace: "pre", opacity: "0.55", fontStyle: "italic" },
+});
+
+// Tab takes the suggestion, Esc drops it, Alt-\ asks for one; ahead of
+// completion's Tab and indenting.
+function ghostKeymap(onSuggest) {
+  return Prec.highest(
+    keymap.of([
+      {
+        key: "Tab",
+        run(view) {
+          const ghost = view.state.field(ghostText, false);
+          if (!ghost) return false;
+          view.dispatch({
+            changes: { from: ghost.pos, insert: ghost.text },
+            selection: { anchor: ghost.pos + ghost.text.length },
+            effects: setGhostEffect.of(null),
+            userEvent: "input.complete",
+          });
+          return true;
+        },
+      },
+      {
+        key: "Escape",
+        run(view) {
+          if (!view.state.field(ghostText, false)) return false;
+          view.dispatch({ effects: setGhostEffect.of(null) });
+          return true;
+        },
+      },
+      {
+        key: "Alt-\\",
+        run() {
+          if (!onSuggest) return false;
+          onSuggest();
+          return true;
+        },
+      },
+    ]),
+  );
+}
+
+// The Text layout's diagnostics written out at the end of their line,
+// dimmed, so the reason is read without pointing at the marker; the whole
+// message is the note's title. A widget inside the line, so a note coming
+// or going never moves the lines below.
+const setNotesEffect = StateEffect.define();
+
+class NoteWidget extends WidgetType {
+  constructor(severity, message) {
+    super();
+    this.severity = severity;
+    this.message = message;
+  }
+
+  eq(other) {
+    return other.severity === this.severity && other.message === this.message;
+  }
+
+  toDOM() {
+    const note = document.createElement("span");
+    note.className = `cm-diagnostic-note cm-diagnostic-note-${this.severity}`;
+    note.textContent = this.message;
+    note.title = this.message;
+    return note;
+  }
+
+  ignoreEvent() {
+    return false;
+  }
+}
+
+const diagnosticNotes = StateField.define({
+  create: () => Decoration.none,
+  update(value, tr) {
+    for (const effect of tr.effects) {
+      if (effect.is(setNotesEffect)) return effect.value;
+    }
+    return tr.docChanged ? value.map(tr.changes) : value;
+  },
+  provide: (field) => EditorView.decorations.from(field),
+});
+
+const diagnosticNoteTheme = EditorView.baseTheme({
+  ".cm-diagnostic-note": {
+    marginLeft: "2em",
+    fontStyle: "italic",
+    whiteSpace: "pre",
+    overflow: "hidden",
+    textOverflow: "ellipsis",
+    display: "inline-block",
+    maxWidth: "40em",
+    verticalAlign: "bottom",
+  },
+  "&light .cm-diagnostic-note-error": { color: "#b91c1c" },
+  "&dark .cm-diagnostic-note-error": { color: "#fca5a5" },
+  "&light .cm-diagnostic-note-warning": { color: "#a16207" },
+  "&dark .cm-diagnostic-note-warning": { color: "#fde68a" },
+});
+
+// One note per line: its messages joined, the most severe one's colour.
+function noteDecorations(marks, doc) {
+  const byLine = new Map();
+  for (const mark of marks) {
+    const line = doc.lineAt(mark.from);
+    const entry = byLine.get(line.number) || { to: line.to, severity: "warning", messages: [] };
+    if (mark.severity === "error") entry.severity = "error";
+    entry.messages.push(mark.message);
+    byLine.set(line.number, entry);
+  }
+  const ranges = [...byLine.values()]
+    .sort((a, b) => a.to - b.to)
+    .map((e) =>
+      Decoration.widget({ widget: new NoteWidget(e.severity, e.messages.join(" · ")), side: 1 }).range(e.to),
+    );
+  return Decoration.set(ranges);
+}
 
 // The others' carets in this source (editing together): a bar in the
 // client's colour (a background class) with its name above, at its
@@ -474,7 +685,27 @@ const remoteCaretTheme = EditorView.baseTheme({
 // for a JSON body template, JSON's colouring with the placeholders marked,
 // in a shorter box (a body is usually a few lines). "lua_mock" is Lua for
 // a mock's response script: the completions and docs of its context.
-function languageExtensions(language, getFieldTree) {
+function languageExtensions(language, getFieldTree, getSchema, onSuggest) {
+  // A pipeline as YAML, a Script step's source coloured as Lua, in a box
+  // as tall as the page leaves; completion and hover from the schema.
+  if (language === "pipeline_yaml") {
+    return [
+      StreamLanguage.define(pipelineYaml),
+      diagnosticNotes,
+      diagnosticNoteTheme,
+      ghostText,
+      ghostTheme,
+      ghostKeymap(onSuggest),
+      autocompletion({
+        override: [pipelineCompletionSource(getSchema, completionSource(getFieldTree, "step"))],
+      }),
+      pipelineHoverDocs(getSchema),
+      EditorView.theme({
+        ".cm-scroller": { minHeight: "24rem", maxHeight: "calc(100dvh - 17rem)" },
+      }),
+    ];
+  }
+
   if (language === "json_template") {
     return [
       StreamLanguage.define(json),
@@ -496,11 +727,25 @@ function languageExtensions(language, getFieldTree) {
 // Opens an editor in `parent` holding `doc`. `onChange(doc)` hears every
 // change the user makes (not the ones `setDoc` brings in); `onCaret(offset)`
 // hears the caret's place while the editor has the focus, and null when it
-// loses it. `language` is "lua" (the default), "lua_mock" or "json_template".
-function create({ parent, doc, readOnly, fields, isDark, onChange, onCaret, labelledBy, language }) {
+// loses it. `language` is "lua" (the default), "lua_mock", "json_template"
+// or "pipeline_yaml".
+function create({
+  parent,
+  doc,
+  readOnly,
+  fields,
+  isDark,
+  onChange,
+  onCaret,
+  labelledBy,
+  language,
+  schema,
+  onSuggest,
+}) {
   const readOnlyConf = new Compartment();
   const themeConf = new Compartment();
   let fieldTree = buildFieldTree(fields);
+  let pipelineSchema = schema || {};
 
   const view = new EditorView({
     parent,
@@ -518,7 +763,7 @@ function create({ parent, doc, readOnly, fields, isDark, onChange, onCaret, labe
         closeBrackets(),
         highlightActiveLine(),
         EditorState.tabSize.of(2),
-        ...languageExtensions(language, () => fieldTree),
+        ...languageExtensions(language, () => fieldTree, () => pipelineSchema, onSuggest),
         keymap.of([
           ...closeBracketsKeymap,
           ...defaultKeymap,
@@ -569,15 +814,25 @@ function create({ parent, doc, readOnly, fields, isDark, onChange, onCaret, labe
     view,
     getDoc: () => view.state.doc.toString(),
     hasFocus: () => view.hasFocus,
-    // Replaces the document with `text` unless it already is that; the
-    // cursor stays where it was, clamped to the new length.
+    // Replaces the document with `text` unless it already is that. Only
+    // the part that differs is changed (what both start and end with
+    // stays), so the cursor and the scroll position move with the text
+    // around them instead of going back to the top.
     setDoc(text) {
       const current = view.state.doc.toString();
       if (current === text) return;
-      const head = Math.min(view.state.selection.main.head, text.length);
+      let from = 0;
+      const max = Math.min(current.length, text.length);
+      while (from < max && current.charCodeAt(from) === text.charCodeAt(from)) from += 1;
+      let end = 0;
+      while (
+        end < max - from &&
+        current.charCodeAt(current.length - 1 - end) === text.charCodeAt(text.length - 1 - end)
+      ) {
+        end += 1;
+      }
       view.dispatch({
-        changes: { from: 0, to: current.length, insert: text },
-        selection: { anchor: head },
+        changes: { from, to: current.length - end, insert: text.slice(from, text.length - end) },
         annotations: remote.of(true),
       });
     },
@@ -606,6 +861,23 @@ function create({ parent, doc, readOnly, fields, isDark, onChange, onCaret, labe
     setFields(paths) {
       fieldTree = buildFieldTree(paths);
     },
+    // The Text layout's schema (pipeline_completions.js), for completion
+    // and hover.
+    setSchema(value) {
+      pipelineSchema = value || {};
+    },
+    // The text around the cursor, for a suggestion: {before, after, pos}.
+    suggestionContext() {
+      const pos = view.state.selection.main.head;
+      return { before: view.state.sliceDoc(0, pos), after: view.state.sliceDoc(pos), pos };
+    },
+    // Shows `text` as the suggestion at `pos` (the cursor still there),
+    // or drops the one shown when `text` is null.
+    showSuggestion(text, pos) {
+      const ghost = text && pos === view.state.selection.main.head ? { text, pos } : null;
+      view.dispatch({ effects: setGhostEffect.of(ghost) });
+      return ghost !== null;
+    },
     // The others' carets: [{client_id, name, color, offset}], replacing
     // the ones drawn.
     setRemoteCarets(carets) {
@@ -619,6 +891,24 @@ function create({ parent, doc, readOnly, fields, isDark, onChange, onCaret, labe
         diagnostics.push({ from, to, severity: "error", message });
       }
       view.dispatch(setDiagnostics(view.state, diagnostics));
+    },
+    // Markers for `diagnostics`, [{line (1-based), severity, message}],
+    // each over its whole line, replacing the ones shown; in the Text
+    // layout each message is also written out at its line's end. A line past the
+    // end (the text changed since they were worked out) is dropped.
+    setDiagnosticsList(diagnostics) {
+      const doc = view.state.doc;
+      const marks = (Array.isArray(diagnostics) ? diagnostics : [])
+        .filter((d) => Number.isInteger(d.line) && d.line >= 1 && d.line <= doc.lines && d.message)
+        .map((d) => {
+          const { from, to } = doc.line(d.line);
+          return { from, to, severity: d.severity === "warning" ? "warning" : "error", message: d.message };
+        })
+        .sort((a, b) => a.from - b.from);
+      view.dispatch(setDiagnostics(view.state, marks));
+      if (language === "pipeline_yaml") {
+        view.dispatch({ effects: setNotesEffect.of(noteDecorations(marks, doc)) });
+      }
     },
     destroy() {
       parent.removeEventListener("keydown", stopEscape);

@@ -10,7 +10,9 @@ defmodule AlterneraProxyWeb.Settings.UserTab do
   backends offered to them there (`Access.usable/2`); a stored choice that
   is not offered stays listed, marked, so a save does not silently drop it.
   New conversations start on it (`Access.for_user/2`); a conversation keeps
-  the backend it started on.
+  the backend it started on. The card also holds the user's own switch for
+  the pipeline editor's Suggest (`pipeline_suggestions`,
+  `Assistant.Completion`), which the tenant's switch overrides.
 
   Saved through the user's own `:update_assistant_preferences` action. The
   folders the coding agent works in are the installation's
@@ -66,7 +68,8 @@ defmodule AlterneraProxyWeb.Settings.UserTab do
 
   defp assistant_params(user) do
     %{
-      "backend" => user.assistant_backend || ""
+      "backend" => user.assistant_backend || "",
+      "pipeline_suggestions" => to_string(user.pipeline_suggestions != false)
     }
   end
 
@@ -119,7 +122,10 @@ defmodule AlterneraProxyWeb.Settings.UserTab do
     current_user = socket.assigns.current_user
 
     if assistant_card?(current_user) do
-      attrs = %{assistant_backend: blank_to_nil(params["backend"])}
+      attrs = %{
+        assistant_backend: blank_to_nil(params["backend"]),
+        pipeline_suggestions: params["pipeline_suggestions"] == "true"
+      }
 
       case Ash.update(current_user, attrs,
              action: :update_assistant_preferences,

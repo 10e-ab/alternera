@@ -77,6 +77,18 @@
             help="New conversations run on it; a conversation keeps the backend it started on."
           />
         </div>
+        <div id="settings-assistant-pipeline-suggestions-wrap">
+          <.input
+            id="settings-assistant-pipeline-suggestions"
+            type="checkbox"
+            field={@assistant_form[:pipeline_suggestions]}
+            label="Suggest in the pipeline editor's Text layout"
+          />
+          <p class="mt-1 text-xs text-gray-500 dark:text-gray-300">
+            Suggest sends the pipeline's text around the cursor to your API backend. The tenant can
+            turn it off for everyone.
+          </p>
+        </div>
         <div data-palette-section="Actions">
           <.alternera_button type="submit" id="settings-assistant-save">
             Save

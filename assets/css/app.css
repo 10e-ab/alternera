@@ -465,7 +465,7 @@
   .ap-flow:fullscreen .ap-flow-details {
     @apply max-h-none;
   }
-  /* Parallel scrolls with the page, so its mode row sticks: under the
+  /* Parallel and Text scroll with the page, so its mode row sticks: under the
    * app header (h-14) on the page, at the top edge of the Workbench's
    * scroller there (minus its top padding, pt-4 in the modal, pt-3 in a
    * split pane, which sticky would otherwise leave as a gap that content
@@ -474,39 +474,39 @@
    * hold the row in place. The editor's sticky heading, column and
    * section headers stack under the row (`--ap-editor-top`, 0 elsewhere);
    * the row is z-30 so it covers the heading's top padding. */
-  .ap-flow[data-layout="parallel"] {
+  .ap-flow:is([data-layout="parallel"], [data-layout="text"]) {
     --ap-flow-head-top: 3.5rem;
     --ap-editor-top: calc(var(--ap-flow-head-top) + 2.75rem);
     overflow: clip;
   }
-  #workbench-modal-body .ap-flow[data-layout="parallel"] {
+  #workbench-modal-body .ap-flow:is([data-layout="parallel"], [data-layout="text"]) {
     --ap-flow-head-top: -1rem;
   }
-  [data-workbench-scroll] .ap-flow[data-layout="parallel"] {
+  [data-workbench-scroll] .ap-flow:is([data-layout="parallel"], [data-layout="text"]) {
     --ap-flow-head-top: -0.75rem;
   }
-  .ap-flow[data-layout="parallel"] > .ap-flow-header {
+  .ap-flow:is([data-layout="parallel"], [data-layout="text"]) > .ap-flow-header {
     @apply sticky z-30 min-h-11 bg-white dark:bg-gray-800;
     top: var(--ap-flow-head-top);
   }
-  /* Parallel (`FlowParallel`): no canvas; the tab's list (Tests,
-   * History) is the first column, the editor's cards beside it. */
-  .ap-flow[data-layout="parallel"] .ap-flow-main {
+  /* Parallel and Text (`FlowParallel`): no canvas; the tab's list
+   * (Tests, History) is the first column, the editor beside it. */
+  .ap-flow:is([data-layout="parallel"], [data-layout="text"]) .ap-flow-main {
     @apply flex flex-col sm:flex-row sm:items-start;
   }
-  .ap-flow[data-layout="parallel"] .ap-flow-body {
+  .ap-flow:is([data-layout="parallel"], [data-layout="text"]) .ap-flow-body {
     @apply flex-none sm:w-80 sm:flex-col;
   }
-  .ap-flow[data-layout="parallel"] .ap-flow-details-tabbed,
-  .ap-flow[data-layout="parallel"] .ap-flow-history-list,
-  .ap-flow[data-layout="parallel"] .ap-flow-tests-list {
+  .ap-flow:is([data-layout="parallel"], [data-layout="text"]) .ap-flow-details-tabbed,
+  .ap-flow:is([data-layout="parallel"], [data-layout="text"]) .ap-flow-history-list,
+  .ap-flow:is([data-layout="parallel"], [data-layout="text"]) .ap-flow-tests-list {
     @apply w-full sm:w-80;
   }
-  .ap-flow[data-layout="parallel"] .ap-flow-parallel {
+  .ap-flow:is([data-layout="parallel"], [data-layout="text"]) .ap-flow-parallel {
     @apply min-w-0 flex-1;
   }
-  .ap-flow[data-layout="parallel"] [data-flow-action],
-  .ap-flow[data-layout="parallel"] [data-flow-zoom-label] {
+  .ap-flow:is([data-layout="parallel"], [data-layout="text"]) [data-flow-action],
+  .ap-flow:is([data-layout="parallel"], [data-layout="text"]) [data-flow-zoom-label] {
     @apply hidden;
   }
   .ap-flow-parallel {

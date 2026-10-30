@@ -96,9 +96,10 @@ defmodule AlterneraProxy.Assistant.Agent.AnthropicApi do
         "max_tokens" => @max_tokens,
         "stream" => true,
         "system" => request.system,
-        "messages" => request.messages,
-        "tools" => Enum.map(request.tools, &tool/1)
+        "messages" => request.messages
       }
+      # A one-shot request (the Text layout's completion) has no tools.
+      |> put_if(request.tools != [] && Enum.map(request.tools, &tool/1), "tools", & &1)
       |> put_if(present(config[:effort]), "output_config", &%{"effort" => &1})
       |> put_if(fallback?, "fallbacks", fn _ -> "default" end)
 

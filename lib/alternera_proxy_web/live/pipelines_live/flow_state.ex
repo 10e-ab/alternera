@@ -124,7 +124,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
           show_calls?: boolean(),
           call_overrides: %{String.t() => boolean()},
           show_result?: boolean(),
-          layout: :canvas | :parallel,
+          layout: :canvas | :parallel | :text,
           parallel: FlowParallel.t(),
           history: AlterneraProxyWeb.PipelinesLive.FlowHistory.t() | nil,
           starter_due: String.t() | nil,

@@ -19,6 +19,16 @@ defmodule AlterneraProxyWeb.PipelinesLive.Flow do
   in edit mode on a draft of its own; Create saves it and the page moves to
   the created pipeline's flow.
 
+  `?pipeline_layout=` is the layout drawn: `horizontal` or `vertical` (the
+  canvas, the `FlowCanvas` hook's), `parallel` or `text` (the editor,
+  `FlowParallel`, not offered for a new pipeline or an earlier revision).
+  It is one of the app's carried parameters: the page keeps every other
+  page's parameters in its `current_uri`, the navbar carries them all, and
+  a link to a flow takes the current address's `pipeline_layout`
+  (`assets/js/hooks/live_link_urls.js`), so a reload, the next pipeline
+  and the way back open the layout last picked. A pick reaches the page
+  from the hook (`flow_url_layout`) and is patched into the address.
+
   `?revision=<n>` draws the pipeline as it was at that revision
   (`FlowState.read_revision/5`): what an exchange's pipeline ran as, the
   link an exchange's or an execution's Show and Flow open. It says so in
@@ -78,7 +88,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.Flow do
            )
          )
          |> assign(:page_title, "Flow: #{pipeline.name || "New pipeline"}")
-         |> assign(:flow, flow)}
+         |> assign(:url_orientation, url_orientation(params))
+         |> assign(:flow, url_layout(flow, params, user))}
 
       {:error, message} ->
         {:ok,
@@ -98,6 +109,30 @@ defmodule AlterneraProxyWeb.PipelinesLive.Flow do
   end
 
   defp exchange_param(_params), do: nil
+
+  @pipeline_layouts ~w(horizontal vertical parallel text)
+
+  # `?pipeline_layout=`: Parallel or Text draws the editor from the start
+  # (`FlowParallel.set_layout/3`, which refuses it for a new pipeline or an
+  # earlier revision); Horizontal and Vertical are the hook's
+  # (`url_orientation/1`).
+  defp url_layout(flow, %{"pipeline_layout" => layout}, user) when layout in ["parallel", "text"],
+    do: FlowParallel.set_layout(flow, layout, user)
+
+  defp url_layout(flow, _params, _user), do: flow
+
+  defp url_orientation(%{"pipeline_layout" => layout}) when layout in ["horizontal", "vertical"],
+    do: layout
+
+  defp url_orientation(_params), do: nil
+
+  # The address as the navbar carries it: this page's path with every
+  # parameter it came with, its own and the other pages'.
+  @impl true
+  def handle_params(_params, uri, socket) do
+    %URI{path: path, query: query} = URI.parse(uri)
+    {:noreply, assign(socket, :current_uri, path <> if(query, do: "?" <> query, else: ""))}
+  end
 
   # `?revision=`: the saved state to draw. Anything but a positive integer
   # is none: the pipeline as it is now.
@@ -208,7 +243,17 @@ defmodule AlterneraProxyWeb.PipelinesLive.Flow do
 
   defp not_found?(_error), do: false
 
+  # The layout picked (the `FlowCanvas` hook): into the address, beside
+  # the parameters it has, so a reload and the links that carry it open the
+  # same one.
   @impl true
+  def handle_event("flow_url_layout", %{"layout" => layout}, socket)
+      when layout in @pipeline_layouts do
+    %URI{path: path, query: query} = URI.parse(socket.assigns.current_uri)
+    query = (query || "") |> URI.decode_query() |> Map.put("pipeline_layout", layout)
+    {:noreply, push_patch(socket, to: path <> "?" <> URI.encode_query(query), replace: true)}
+  end
+
   def handle_event("select_node", %{"path" => path}, socket) do
     user = socket.assigns.current_user
     {:noreply, update(socket, :flow, &FlowState.select(&1, path, user))}
@@ -457,7 +502,13 @@ defmodule AlterneraProxyWeb.PipelinesLive.Flow do
         pipeline_id={@flow.pipeline.id}
       />
 
-      <.flow_view id="pipeline-flow" state={@flow} current_user={@current_user} />
+      <.flow_view
+        id="pipeline-flow"
+        state={@flow}
+        current_user={@current_user}
+        sync_url="page"
+        url_orientation={@url_orientation}
+      />
       <%!-- The page's bottom bar, as the Workbench's footer and the
            editor's: Edit, or Save, Done and Discard; the first rightmost. --%>
       <div
