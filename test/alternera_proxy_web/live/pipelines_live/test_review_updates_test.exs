@@ -164,7 +164,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.TestReviewUpdatesTest do
       view |> element("#pipeline-tests-review-updates") |> render_click()
 
       assert has_element?(view, "#pipeline-test-review", "Review update")
-      assert has_element?(view, "#pipeline-test-review-position", "1 of 1")
+      refute has_element?(view, "#pipeline-test-review-position")
       assert has_element?(view, "#pipeline-test-review-name", ctx.saved.name)
       assert has_element?(view, "#pipeline-test-review-pipeline", ctx.pipeline.name)
       assert has_element?(view, "#pipeline-test-review-update-stub", "The upstream's answer")
@@ -215,7 +215,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.TestReviewUpdatesTest do
       assert has_element?(view, "#pipeline-tree-tests-#{ctx.pipeline.id}-updates")
 
       view |> element("#pipelines-tree-node-review-updates-0") |> render_click()
-      assert has_element?(view, "#pipeline-test-review-position", "1 of 1")
+      refute has_element?(view, "#pipeline-test-review-position")
       assert has_element?(view, "#pipeline-test-review-update-stub", "The upstream's answer")
     end
   end

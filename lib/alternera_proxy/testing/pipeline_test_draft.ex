@@ -34,6 +34,8 @@ defmodule AlterneraProxy.Testing.PipelineTestDraft do
   require Logger
 
   alias AlterneraProxy.Pipelines.Node
+  alias AlterneraProxy.Pipelines.TestRun.Compare
+  alias AlterneraProxy.Testing.Assertions.StepSpyAssertion
   alias AlterneraProxy.Testing.PipelineTest
   alias AlterneraProxy.Testing.PipelineTestFromExchange
   alias AlterneraProxy.Testing.PipelineTestStub
@@ -42,6 +44,8 @@ defmodule AlterneraProxy.Testing.PipelineTestDraft do
   @type t :: map()
 
   @sections [:before, :implementation, :after, :on_error]
+
+  @upstream_types ~w(request_method request_url request_header request_body)
 
   @doc """
   A new test's draft for `pipeline`: a GET of the pipeline's host, an
@@ -208,6 +212,136 @@ defmodule AlterneraProxy.Testing.PipelineTestDraft do
         Logger.warning("Pipeline test of pipeline #{owner_id}: not saved: #{message}")
         refused
     end
+  end
+
+  @doc """
+  The assertions that belong to a step's node: those naming it
+  (`Compare.step_assertion?/1`), at the top of the expectations, where the
+  flow's sidebar writes them. For an Upstream, what went upstream
+  (`upstream_assertions/1`) is checked by the whole-test assertions on the
+  request sent.
+  """
+  @spec step_assertions(t(), String.t(), String.t()) :: [map()]
+  def step_assertions(draft, pipeline_id, step_id) do
+    draft["expectations"]
+    |> top_assertions()
+    |> Enum.filter(fn assertion ->
+      Compare.step_assertion?(assertion) and assertion["pipeline_id"] == pipeline_id and
+        assertion["step_id"] == step_id
+    end)
+  end
+
+  @doc "The whole-test assertions on the request as it went upstream."
+  @spec upstream_assertions(t()) :: [map()]
+  def upstream_assertions(draft) do
+    draft["expectations"] |> top_assertions() |> Enum.filter(&(&1["type"] in @upstream_types))
+  end
+
+  @doc "The assertions at the top of the expectations."
+  @spec top_assertions(map()) :: [map()]
+  def top_assertions(%{} = group), do: List.wrap(group["assertions"])
+  def top_assertions(_other), do: []
+
+  @doc """
+  A new assertion of `type` (`step_called`, `step_summary`, a spy's
+  `step_input` or `step_output`)
+  on the step `step` names (`%{"pipeline_id", "step_id", "upstream"}`, the
+  last true for an Upstream), or of a type checking the request sent
+  (`upstream_assertions/1`).
+  """
+  @spec new_assertion(String.t(), map()) :: map()
+  def new_assertion(type, step) do
+    base = %{"id" => Ecto.UUID.generate(), "type" => type, "enabled" => true}
+
+    named =
+      Map.merge(base, Map.take(step, ["pipeline_id", "step_id"]))
+
+    case type do
+      "step_called" ->
+        called = Map.merge(named, %{"operator" => "exactly", "value" => 1})
+        if step["upstream"], do: Map.put(called, "upstream", true), else: called
+
+      spy when spy in ["step_input", "step_output"] ->
+        Map.merge(named, %{
+          "operator" => "equals",
+          "side" => "response",
+          "part" => "body",
+          "path" => "",
+          "header_name" => "",
+          "value" => ""
+        })
+
+      "step_summary" ->
+        Map.merge(named, %{"operator" => "equals", "field" => "", "value" => ""})
+
+      "request_header" ->
+        Map.merge(base, %{"operator" => "equals", "header_name" => "", "value" => ""})
+
+      "request_body" ->
+        Map.merge(base, %{"operator" => "contains", "value" => ""})
+
+      _request_method_or_url ->
+        Map.merge(base, %{"operator" => "equals", "value" => ""})
+    end
+  end
+
+  @doc "The draft with `assertion` at the end of its expectations."
+  @spec add_assertion(t(), map()) :: t()
+  def add_assertion(draft, assertion) do
+    update_top(draft, &(&1 ++ [assertion]))
+  end
+
+  @doc "The draft without the assertion `id`, at the top of its expectations."
+  @spec remove_assertion(t(), String.t()) :: t()
+  def remove_assertion(draft, id) do
+    update_top(draft, fn assertions -> Enum.reject(assertions, &(&1["id"] == id)) end)
+  end
+
+  @doc "The draft with `fields` set on the assertion `id`."
+  @spec put_assertion(t(), String.t(), map()) :: t()
+  def put_assertion(draft, id, fields) do
+    update_top(draft, fn assertions ->
+      Enum.map(assertions, &if(&1["id"] == id, do: put_fields(&1, fields), else: &1))
+    end)
+  end
+
+  defp put_fields(%{"type" => "step_called"} = assertion, fields) do
+    case to_int(fields["value"]) do
+      count when is_integer(count) and count >= 0 ->
+        Map.merge(assertion, Map.put(fields, "value", count))
+
+      _none_or_negative ->
+        Map.merge(assertion, Map.delete(fields, "value"))
+    end
+  end
+
+  # A spy's side and part are one choice in the sidebar. A body takes checks
+  # the other parts do not, so a choice that cannot keep its check starts over.
+  defp put_fields(assertion, %{"target" => target} = fields) do
+    case String.split(target, ":", parts: 2) do
+      [side, part] ->
+        fields = fields |> Map.delete("target") |> Map.merge(%{"side" => side, "part" => part})
+        operator = fields["operator"] || assertion["operator"]
+
+        put_fields(
+          assertion,
+          if(operator in StepSpyAssertion.operators(part),
+            do: fields,
+            else: Map.put(fields, "operator", "equals")
+          )
+        )
+
+      _malformed ->
+        put_fields(assertion, Map.delete(fields, "target"))
+    end
+  end
+
+  defp put_fields(assertion, fields), do: Map.merge(assertion, fields)
+
+  defp update_top(draft, fun) do
+    expectations = draft["expectations"] || empty_expectations()
+    assertions = fun.(List.wrap(expectations["assertions"]))
+    Map.put(draft, "expectations", Map.put(expectations, "assertions", assertions))
   end
 
   @doc "Whether the draft's expectations hold at least one assertion."
@@ -533,7 +667,9 @@ defmodule AlterneraProxy.Testing.PipelineTestDraft do
     }
   end
 
-  defp upstream_stub do
+  @doc "A new answer of the upstream."
+  @spec upstream_stub() :: map()
+  def upstream_stub do
     %{
       "key" => Ecto.UUID.generate(),
       "id" => nil,

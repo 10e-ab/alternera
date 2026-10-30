@@ -173,7 +173,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowParallel do
       pipeline: state.pipeline,
       tenant_id: state.tenant_id,
       current_user: user,
-      read_only: not state.can_write?,
+      # Tests edits a test, never the pipeline: its editor is there to read.
+      read_only: not state.can_write? or state.details_tab == :tests,
       new_document_id: nil,
       preview_choice: state.preview_choice && Atom.to_string(state.preview_choice),
       opened_from_exchange_id: state.opened_exchange_id,

@@ -22,6 +22,7 @@ import { Socket } from "phoenix";
 import { LiveSocket } from "phoenix_live_view";
 import { hooks as colocatedHooks } from "phoenix-colocated/alternera_proxy";
 import TimelineChart from "./hooks/timeline_chart";
+import UnsavedGuard from "./hooks/unsaved_guard";
 import FitPeriodLabel from "./hooks/fit_period_label";
 import SuggestInput from "./hooks/suggest_input";
 import ResetPicker from "./hooks/reset_picker";
@@ -2160,6 +2161,7 @@ const liveSocket = new LiveSocket("/live", Socket, {
     BodyDisplay: BodyDisplay,
     Notification: NotificationHook,
     CopyContent: CopyContent,
+    UnsavedGuard: UnsavedGuard,
     ModalFocus: ModalFocus,
     ModalStack: ModalStack,
     Workbench: Workbench,

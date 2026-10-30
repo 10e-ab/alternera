@@ -154,16 +154,16 @@ defmodule AlterneraProxyWeb.PipelinesLive.TestReviewTest do
       view |> element("#pipelines-review-failures") |> render_click()
 
       assert has_element?(view, "#pipeline-test-review")
-      assert has_element?(view, "#pipeline-test-review-position", "1 of 1")
+      refute has_element?(view, "#pipeline-test-review-position")
       assert has_element?(view, "#pipeline-test-review-pipeline", ctx.pipeline.name)
       assert outcome(view) == "failed"
       assert has_element?(view, "#pipeline-test-review-outcome", "Failed")
-      assert has_element?(view, "#pipeline-test-review-failures", "response header")
+      assert has_element?(view, "#pipeline-test-review-headers", "Headers Changed")
 
       view |> element("#pipeline-test-review-accept") |> render_click()
       assert outcome(view) == "passed"
       assert has_element?(view, "#pipeline-test-review-passes", "Passes now")
-      refute has_element?(view, "#pipeline-test-review-failures")
+      assert has_element?(view, "#pipeline-test-review-headers[data-handled=true]", "Updated")
       refute has_element?(view, "#pipeline-test-review-accept")
       assert stored_outcome(ctx, ctx.pipeline, ctx.saved) == :passed
 
@@ -190,7 +190,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.TestReviewTest do
       view = open_page(ctx.conn, "/pipelines?pipelines_group_by=team")
       view |> element("#pipelines-tree-node-review-0") |> render_click()
 
-      assert has_element?(view, "#pipeline-test-review-position", "1 of 1")
+      refute has_element?(view, "#pipeline-test-review-position")
       assert outcome(view) == "failed"
     end
 
@@ -291,6 +291,135 @@ defmodule AlterneraProxyWeb.PipelinesLive.TestReviewTest do
 
     assert has_element?(view, "#pipeline-test-review-ignore-0-test", "$.stock")
     refute has_element?(view, "#pipeline-test-review-ignore-0-tenant")
+  end
+
+  test "laid out as Review Changes: updating the headers leaves the body", ctx do
+    {pipeline, test} = pipeline_with_test(ctx, "a.example")
+    break_header(ctx, pipeline)
+    break_body(ctx, pipeline, test)
+
+    view = open_page(log_in_user(ctx.conn, ctx.admin))
+    view |> element("#pipelines-review-failures", "Review 1 failure") |> render_click()
+    assert outcome(view) == "failed"
+    refute has_element?(view, "#pipeline-test-review-position")
+    assert has_element?(view, "#pipeline-test-review-headers", "Headers Changed")
+    assert has_element?(view, "#pipeline-test-review-failures", "Body Changed")
+
+    view |> element("#pipeline-test-review-update-headers") |> render_click()
+    render_async(view, 10_000)
+    assert has_element?(view, "#pipeline-test-review-headers[data-handled=true]", "Updated")
+    assert has_element?(view, "#pipeline-test-review-update-headers[disabled]")
+    assert has_element?(view, "#pipeline-test-review-failures", "Body Changed")
+    refute has_element?(view, "[data-handled=false]#pipeline-test-review-headers")
+  end
+
+  test "a page per step: the spy's names its step, the response's come last", ctx do
+    {pipeline, test} = pipeline_with_test(ctx, "a.example")
+
+    spy = %{
+      "id" => Ash.UUID.generate(),
+      "type" => "step_output",
+      "enabled" => true,
+      "pipeline_id" => pipeline.id,
+      "step_id" => "up",
+      "side" => "response",
+      "part" => "status",
+      "operator" => "equals",
+      "value" => "418"
+    }
+
+    expectations = Map.update!(test.expectations, "assertions", &[spy | &1])
+
+    {:ok, _test} =
+      PipelineTest.accept_result(test, expectations, %{expected_updated_at: test.updated_at},
+        authorize?: false,
+        tenant: ctx.tenant.id
+      )
+
+    break_header(ctx, pipeline)
+
+    view = open_page(log_in_user(ctx.conn, ctx.admin))
+    view |> element("#pipelines-review-failures") |> render_click()
+    assert outcome(view) == "failed"
+
+    assert has_element?(view, "#pipeline-test-review-page", "up · Upstream")
+    assert has_element?(view, "#pipeline-test-review-page-position", "Page 1 of 2")
+    assert has_element?(view, "#pipeline-test-review-failures", "Output of up · Upstream changed")
+    refute has_element?(view, "#pipeline-test-review-headers")
+
+    view |> element("#pipeline-test-review-next") |> render_click()
+    assert has_element?(view, "#pipeline-test-review-page", "Response")
+    assert has_element?(view, "#pipeline-test-review-headers", "Headers Changed")
+    refute has_element?(view, "#pipeline-test-review-failures", "Output of up")
+
+    view |> element("#pipeline-test-review-previous") |> render_click()
+    assert has_element?(view, "#pipeline-test-review-page-position", "Page 1 of 2")
+  end
+
+  test "the flow's other tabs link to the review, and closing it comes back", ctx do
+    {pipeline, _test} = pipeline_with_test(ctx, "a.example")
+    break_header(ctx, pipeline)
+    conn = log_in_user(ctx.conn, ctx.admin)
+
+    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow")
+    render_async(view, 10_000)
+    assert has_element?(view, "#pipeline-flow-review-failures", "Review 1 failure")
+
+    view |> element("#pipeline-flow-mode-tests") |> render_click()
+    refute has_element?(view, "#pipeline-flow-review-failures")
+    assert has_element?(view, "#pipeline-flow-tests-review")
+
+    page =
+      open_page(
+        conn,
+        "/pipelines?test_review=failures&test_review_from=flow&test_review_tab=configuration&test_review_pipeline=#{pipeline.id}"
+      )
+
+    page |> element("#pipeline-test-review-close-x") |> render_click()
+    assert_redirect(page, "/pipelines/#{pipeline.id}/flow")
+  end
+
+  test "closing a review opened from a Workbench tab stays on the page", ctx do
+    {pipeline, _test} = pipeline_with_test(ctx, "a.example")
+    break_header(ctx, pipeline)
+
+    view =
+      open_page(
+        log_in_user(ctx.conn, ctx.admin),
+        "/pipelines?test_review=failures&test_review_from=workbench&test_review_pipeline=#{pipeline.id}"
+      )
+
+    view |> element("#pipeline-test-review-close-x") |> render_click()
+    refute has_element?(view, "#pipeline-test-review")
+  end
+
+  test "the review finds a failure the stored result does not know of", ctx do
+    {pipeline, test} = pipeline_with_test(ctx, "a.example")
+    {:ok, _run, _} = PipelineTests.run_scope({:pipeline, pipeline.id}, ctx.tenant.id)
+
+    pipeline
+    |> Ash.Changeset.for_update(:update, %{after: []})
+    |> Ash.update!(authorize?: false, tenant: ctx.tenant.id)
+
+    view = open_page(log_in_user(ctx.conn, ctx.admin))
+    view |> element("#pipelines-review-failures") |> render_click()
+    assert has_element?(view, "#pipeline-test-review-name", test.name)
+  end
+
+  test "closing a review opened from the flow goes back to the flow", ctx do
+    {pipeline, test} = pipeline_with_test(ctx, "a.example")
+    break_header(ctx, pipeline)
+
+    view =
+      open_page(
+        log_in_user(ctx.conn, ctx.admin),
+        "/pipelines?test_review=failures&test_review_from=flow&test_review_tab=tests&test_review_pipeline=#{pipeline.id}" <>
+          "&test_review_tests=#{test.id}"
+      )
+
+    assert has_element?(view, "#pipeline-test-review")
+    view |> element("#pipeline-test-review-close-x") |> render_click()
+    assert_redirect(view, "/pipelines/#{pipeline.id}/flow?pipeline_tab=tests")
   end
 
   test "Previous and Next walk the queue to its end", ctx do

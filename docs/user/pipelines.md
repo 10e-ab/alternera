@@ -5274,32 +5274,156 @@ pipeline's tests left of the diagram and runs them as the editor's
 against the saved pipeline, sending nothing and storing nothing. Each
 test shows the result of that run, in words (**Passed**, **Failed**,
 **Error**, …) and colour, and the result of its latest stored run
-(**Saved:**), 20 tests to a page, oldest first; a test you picked stays
-shown above another page, and the counts cover every test. A failure
-count shows on **Tests** itself. The tests run
-when you open **Tests**, and again whenever the draft changes while it
+(**Saved:**), 20 tests to a page, oldest first; the counts cover every
+test. A failure count shows on **Tests** itself, from the moment the
+pipeline opens: until the tests run it counts what their latest stored run
+failed. The tests run when you open **Tests**, and again whenever the draft changes while it
 is open, here or in the editor; **Run again** runs them anyway.
 
 Pick a test to see its run through the flow: the diagram marks every
 step with what it did and fades those that did not run, as Configuration
-does for an exchange, and **Response** shows how the test ended. A
-failure lists the expectations that did not hold, masked for a member
-who sees recorded values masked. Pick it again to let go.
+does for an exchange, and **Response** shows how the test ended. Its
+details open on the right, and stay while you change page: the test's
+request, its outcome, the expectations a failure did not hold (masked for
+a member who sees recorded values masked), and its **History**, **Check
+staleness** and **Edit** (**View** if you may not change tests). Click a step and its details take a tab of their
+own beside **Test**. Pick the test again, or close its details, to let go.
+In Parallel and Text the details sit under the list.
+
+While there are tests, one is always picked: the one you picked last, else
+the first on the page; deleting it picks the next. Changing page leaves the
+pick alone.
+
+The picked test shows on the flow itself. At the bottom of a step stand the
+test's facts, from its run: on the **Upstream** `Mocked 200`, on a Request
+step its mocked statuses, on any step its Called assertion
+(`Called 1 of 1 times`) and how many of its other assertions passed or
+failed. The **Request** end shows the test's method and the **Response** end
+how the run ended, as they show the exchange elsewhere in the flow. Each says
+its outcome in words.
+
+A click on a node shows what the test has of it in the column on the right,
+read-only and exactly as it looks when edited. A step's own details are not
+shown here; the **Configuration** tab has them.
+
+- **Request**: the test's method, URL, headers and body.
+- **Upstream**: its mocked answer, a Called assertion, and assertions on
+  the request as it was sent.
+- **A Request step**: its mocked answers, one per call in order, a Called
+  assertion and assertions.
+- **Any other step**: a Called assertion and assertions.
+- **Response**: the whole test's expectations, each with its latest result.
+- **No node** (close the node): the test's name, labels, whether it is
+  enabled, its **Store seed** and **Ignore** tabs, the **Last run**,
+  **History** and **Check staleness**.
+
+**Edit**, in the footer, edits the test. The Tests tab never edits the
+pipeline: going to it stops the pipeline's editing, keeping its draft, and in
+Parallel and Text the pipeline's editor can be read but not changed. If you
+may not change tests, or there are none, there is no **Edit**: the column
+already shows everything. A draft of the pipeline stays drawn, and the tests
+run on it. A bar under the toolbar names the test and holds **Run**, **Take result as
+expectations**, **Discard**, **Save** and **Done**, and the column's fields
+can be changed. The node stays picked through **Run**, **Save** and **Done**.
+
+The sidebar lists a test's assertions one line each, with what they check
+and how the latest run went: open a line to see or edit the whole row. One
+that failed starts open.
+
+A step's **Spy** watches it without changing the run, where a **Mock**
+replaces it (Request steps and the Upstream can be mocked). It holds three
+kinds of row, and the step's node sums them up, as `Spy: 3 passed`.
+
+**Input** and **Output** check what went into the step and what came out of
+it: choose the side and part (the request's method, URL, a header, the body
+or the JSON body; the response's status, a header, the body or the JSON
+body). **Body** is the whole body, checked as in a test's body assertion:
+equals (with **Ignore fields** and **Normalize JSON**), contains, a regular
+expression, a JSONPath, a JSON Schema, empty or not empty. **JSON body** is one
+key or field of it at a JSON path, and the other parts are checked the same
+way, with **equals**, **contains**, **exists** or **matches** (a regular
+expression). Each row shows what the latest run
+**Recorded** there, and a new one starts filled in with it. An equality that
+fails shows the **Diff** of expected against recorded, here and in **Review
+failures**, with **Ignore** for each field of a whole body that differs. In
+the test's edit mode **Accept recorded value** takes the recorded value, and
+**Accept new result** in the review does so for every such row of the test;
+a **contains**, a pattern or a schema stays as written. The **Response**
+node shows the same **Diff** and the same buttons for a status, a response
+header or a response body that failed its equality. A step that did
+not run fails its Input and Output, and says so. What can be seen depends on
+the step's phase:
+
+- A step on a head (a Rewrite on headers, a Condition) sees the method, URL or
+  status and the headers; there is no body at that point.
+- A step on a body (a Script, a Transform) sees the body, and not the status
+  or headers. Only the first 64 KB of a body is kept for this, and one that is
+  not text is not kept.
+- A step that answers has the answer as its Output.
+- A Request step's Input and Output are the message it passed through. The
+  call it made, and its answer, are in its **Mock** and its **Step result**.
+- The Upstream has no Input or Output: what it received is what **Assertions
+  on the request sent** checks, and what it answered is its **Mock**.
+
+A **Called** row says how many times the step ran: **exactly** a
+count, **at least** a count, or **never**. A step counts once each time it
+runs; a retry inside a step is still that one run, and a step run in both
+the request and the response phase counts the larger of the two. A step
+that was not reached, was skipped or is disabled counts 0.
+
+Under **Other assertions**, a **Step result** checks something the step
+recorded beyond its message, such as a store's key: choose it from what the
+latest run recorded, shown with the value it had. Timings are left out, since
+no later run repeats them. Before a first run you can type the field's name
+instead, and a step that recorded nothing else offers no Step result. An
+**Outcome** can no longer be added, Called saying whether a step ran; one
+already saved keeps working, and shows there with its delete. A step in a
+called pipeline can be asserted on where
+the flow draws it. A step without an id cannot be named, so it holds no
+assertions; give it an id in the pipeline.
+
+While you edit, **Suggested** offers assertions for the step or the
+Response, a step's Output and Input first and what the step changed before
+what it left alone, filled in from the test's latest run, else its recording,
+else the exchange the flow previews; each says which in its tooltip, and one
+the test already has is left out. A new row starts with the recorded value for its
+field, so it passes on the next **Run**, and changing the field fills it
+again unless you changed the value. Header names, JSON paths and values
+complete from the same data. Values that are masked or `[REDACTED]`, and
+credential headers' values, are never suggested or filled in; if you see
+recorded values masked, nothing is.
+
+While a test is being edited **Parallel** is turned off.
+
+Parallel and Text have no nodes to click, so the column shows the test's
+summary there. **Edit** goes to the Horizontal or Vertical diagram
+first, keeping any draft of the pipeline, and going back to Text
+ends the editing.
+
+A run uses the same draft of the pipeline the Tests tab runs against, and
+nothing here changes the pipeline: its own **Edit** and **Save** are gone
+until you click **Done**. Saving keeps the test and the node open, updates
+the list and runs the tests again.
+
+With unsaved changes, **Done**, another test, another tab or layout, and
+closing the Workbench tab ask first: **Keep editing**, or **Discard and
+close**. Your browser asks too before the page is left or reloaded. If
+someone saved the test while you were editing it, here or in a Workbench
+tab, your save is refused and says so; your changes stay on screen.
 
 The panel does what the editor's **Tests** panel does:
 
 - **Run and save** runs the tests on the pipeline as saved and stores
-  the results; a test's **History** lists its stored runs.
+  the results; **History**, in the test's column, lists its stored runs.
 - **Save as test** makes a test from the exchange the preview runs on
-  (not a connected exchange's copy), and **New test** writes one by hand in
-  the pipeline test editor (in the Workbench), where a test's **Edit**
-  opens it too.
+  (not a connected exchange's copy), and **New test** writes one by hand,
+  on the flow as **Edit** does; saved, it joins the list.
 - **Accept new result**, on a test whose run here failed, makes that
   run's result the test's expectations, and runs the tests again.
 - **Delete** removes a test.
 - **Schedule** sets, changes or removes when the pipeline's tests run on
   their own.
-- **Check staleness** checks a test's stubs against newer recorded
+- **Check staleness**, in the test's column, checks its stubs against newer recorded
   traffic (where licensing includes it); a test with updates says how
   many, and **Review updates** opens their review on the Pipelines page,
   as **Review failures** does for the tests whose latest stored run
@@ -5572,7 +5696,9 @@ tabs below hold the rest of the test:
 - **Store seed**: the store entries the run starts with: the store, the
   key, the value as JSON, how long ago it was written and its TTL.
 - **Expectations**: the assertions, as the Tests page's editor builds
-  them.
+  them. A step's assertions (Called, Outcome, Step result) are written
+  on the flow, in [Tests in the flow](#tests-in-the-flow); here they are
+  listed and kept on save.
 - **Ignore**: the header names and the JSON body paths every comparison
   leaves out.
 
@@ -5605,9 +5731,23 @@ pipeline's tests), from beside **Run all tests** on the Pipelines page
 It takes the tests whose latest stored run failed, and it is offered to
 tenant admins and test admins.
 
-Each test is run again on the saved pipelines as it opens, and the
-review shows that run: its outcome and each expectation that failed, with
-the expected and the actual value. A test that passes now says so. For a
+Opening the review first runs the tests in its scope on the saved pipelines
+and stores the run, so it finds what fails now, up to 50 tests; above that
+it goes by the latest stored run. Closing it from a flow returns to that flow.
+It is laid out as the Tests page's **Review Changes**, one page per step that
+failed and the response on the last: **Next** and **Previous** go through a
+test's pages before moving to another test. A page shows **Headers Changed**,
+**Body Changed** and whatever else failed, a spy under the name of its step
+(**Output of transform-1 · Transform changed**). **Review N failures** sits
+right after the flow's tabs on any tab, unless the draft has unsaved changes,
+and closing the review brings you back to that tab. As on the Tests page, what you
+handled stays on the page, greyed out and marked **Updated** or **Covered by
+ignore rules**. **Accept** on a header,
+**Update test headers**, **Update test body** and a section's own **Accept**
+take the new value for those expectations only; **Update test with all
+changes** takes the test's whole new result.
+Each test is run again as it opens, and the review shows that run: its outcome and the expectations that failed, with
+the **Diff** of expected against actual. A test that passes now says so. For a
 test that still fails:
 
 - **Accept new result** makes this run's result the test's expectations.
@@ -5694,6 +5834,14 @@ was started.
 In the editor's **Tests** panel each test shows its latest stored result
 under **saved**, beside the draft's result under **draft**, and a line
 above the tests sums both up: **Saved: 3 passing · Draft: 1 failing**.
+
+On the flow's **Tests** tab a test shows the run on screen; **Last stored run**
+appears only until a run has finished there. **Review failures** appears while
+a test fails, there or, before any run there, in its latest stored run.
+
+Saving a pipeline runs and stores its enabled tests, up to 50 of them. When one
+fails the **Tests** tab counts it, as **1 failing**, and **Review failures**
+turns red and says how many, here and on the Pipelines page.
 
 ### A test's history
 

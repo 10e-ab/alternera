@@ -53,6 +53,7 @@ defmodule AlterneraProxyWeb.Workbench.PipelineFlowItem do
   alias AlterneraProxyWeb.PipelinesLive.FlowRuns
   alias AlterneraProxyWeb.PipelinesLive.FlowState
   alias AlterneraProxyWeb.PipelinesLive.FlowTestActions
+  alias AlterneraProxyWeb.PipelinesLive.FlowTestEditing
   alias AlterneraProxyWeb.PipelinesLive.FlowTests
   alias AlterneraProxyWeb.Workbench
 
@@ -254,6 +255,10 @@ defmodule AlterneraProxyWeb.Workbench.PipelineFlowItem do
     end
   end
 
+  # The test's editor in the details column (`FlowTestSidebar`).
+  def handle_info({:flow_test_editor, session, message}, %{state: state}, ctx),
+    do: {:ok, FlowTestEditing.message(state, session, message, ctx.current_user), []}
+
   # A new pipeline just created (`follow_created/1`): the tab is the
   # created pipeline's from now on.
   def handle_info({:flow_created, state}, _tab, _ctx), do: {:ok, state, [{:rekey, key(state)}]}
@@ -301,8 +306,15 @@ defmodule AlterneraProxyWeb.Workbench.PipelineFlowItem do
   # draft stays, and the next change joins again.
   def deactivate(%{state: state}) do
     FlowState.unobserve_draft(state)
-    state |> FlowEditing.leave() |> FlowParallel.leave()
+    state |> FlowEditing.leave() |> FlowParallel.leave() |> FlowTestEditing.stay()
   end
+
+  # A test with unsaved changes asks first, in its bar.
+  @impl AlterneraProxyWeb.Workbench.Item
+  def request_close(%{state: state}), do: FlowTestEditing.request_close(state)
+
+  @impl AlterneraProxyWeb.Workbench.Item
+  def closing?(state), do: FlowTestEditing.closing_tab?(state)
 
   attr :state, :map, required: true
   attr :target, :string, required: true
@@ -351,7 +363,15 @@ defmodule AlterneraProxyWeb.Workbench.PipelineFlowItem do
     fresh = FlowState.ensure_preview(tab.state, assigns.current_user)
     # A test run started before the tab was last switched away from
     # never reported back: it runs again.
-    fresh = if first?, do: fresh |> FlowTests.resume() |> FlowState.resume_dry_run(), else: fresh
+    fresh =
+      if first? do
+        fresh
+        |> FlowTests.resume()
+        |> FlowTests.reread(assigns.current_user)
+        |> FlowState.resume_dry_run()
+      else
+        fresh
+      end
 
     fresh =
       if first? do
@@ -460,7 +480,7 @@ defmodule AlterneraProxyWeb.Workbench.PipelineFlowItem do
   end
 
   def handle_event("details_tab", %{"tab" => tab}, socket) do
-    state = FlowState.show_details_tab(socket.assigns.state, tab, socket.assigns.current_user)
+    state = FlowTestEditing.show_tab(socket.assigns.state, tab, socket.assigns.current_user)
     {:noreply, socket |> put_state(state) |> run_background()}
   end
 
@@ -496,18 +516,32 @@ defmodule AlterneraProxyWeb.Workbench.PipelineFlowItem do
      |> push_event("flow-refit", %{})}
   end
 
+  # Discard and close, asked by the tab's closing: it closes.
+  def handle_event("flow_test_edit_discard", params, socket) do
+    if FlowTestEditing.closing_tab?(socket.assigns.state) do
+      send(self(), {:workbench_close, socket.assigns.key})
+      {:noreply, socket}
+    else
+      flow_event("flow_test_edit_discard", params, socket)
+    end
+  end
+
   def handle_event(event, params, socket) do
     if event in FlowEvents.events() do
-      %{state: state, current_user: user} = socket.assigns
-
-      {:noreply,
-       socket
-       |> put_state(FlowEvents.handle(event, params, state, user))
-       |> follow_created()
-       |> run_background()}
+      flow_event(event, params, socket)
     else
       ignore(event, params, socket)
     end
+  end
+
+  defp flow_event(event, params, socket) do
+    %{state: state, current_user: user} = socket.assigns
+
+    {:noreply,
+     socket
+     |> put_state(FlowEvents.handle(event, params, state, user))
+     |> follow_created()
+     |> run_background()}
   end
 
   defp ignore(event, params, socket) do

@@ -16,6 +16,9 @@ defmodule AlterneraProxy.Testing.PipelineTests do
     * `accept_result/3` makes a run's result the test's expectations.
   """
 
+  @failing [:failed, :stopped_matching, :answered_by_another, :error]
+  @after_save_max 50
+
   require Logger
   require Ash.Query
 
@@ -107,7 +110,8 @@ defmodule AlterneraProxy.Testing.PipelineTests do
 
     with {:ok, observed} <-
            snapshot_run(run_input(params, test.pipeline_id), pipelines, tenant_id),
-         {:ok, updated} <- write_refresh(test, params, Compare.snapshot(observed), opts) do
+         {:ok, updated} <-
+           write_refresh(test, params, Compare.retake(test.expectations, observed), opts) do
       {:ok, updated}
     else
       {:error, error} = failed ->
@@ -179,7 +183,7 @@ defmodule AlterneraProxy.Testing.PipelineTests do
   @spec accept_result(PipelineTest.t(), TestRun.result(), keyword()) ::
           {:ok, PipelineTest.t()} | {:error, term()}
   def accept_result(%PipelineTest{} = test, %{observed: %{} = observed}, opts) do
-    case PipelineTest.accept_result(test, Compare.snapshot(observed), opts) do
+    case PipelineTest.accept_result(test, Compare.retake(test.expectations, observed), opts) do
       {:ok, updated} ->
         {:ok, updated}
 
@@ -477,6 +481,17 @@ defmodule AlterneraProxy.Testing.PipelineTests do
   defp shown_expectations(other, _tenant_id, _scope), do: other
 
   defp shown_assertion(
+         %{"type" => type, "part" => "header", "header_name" => name, "value" => value} =
+           assertion,
+         tenant_id,
+         scope
+       )
+       when type in ["step_input", "step_output"] and is_binary(value) do
+    shown = DataMasker.shown_headers(%{name => value}, tenant_id, scope)
+    Map.put(assertion, "value", Map.get(shown, name, value))
+  end
+
+  defp shown_assertion(
          %{"type" => type, "header_name" => name, "value" => value} = assertion,
          tenant_id,
          scope
@@ -487,7 +502,8 @@ defmodule AlterneraProxy.Testing.PipelineTests do
   end
 
   defp shown_assertion(%{"type" => type, "value" => value} = assertion, tenant_id, scope)
-       when type in ["request_body", "response_body"] and is_binary(value),
+       when type in ["request_body", "response_body", "step_summary", "step_input", "step_output"] and
+              is_binary(value),
        do: Map.put(assertion, "value", DataMasker.shown_body(value, tenant_id, scope))
 
   defp shown_assertion(
@@ -782,11 +798,48 @@ defmodule AlterneraProxy.Testing.PipelineTests do
     end
   end
 
+  @doc """
+  Runs and stores the tests of a pipeline just saved: what fails shows on
+  **Tests** and on **Review failures**. A pipeline of more than
+  #{@after_save_max} enabled tests runs none.
+  """
+  @spec run_after_save(String.t(), String.t(), keyword()) ::
+          {:ok, map(), [map()]} | {:error, term()}
+  def run_after_save(pipeline_id, tenant_id, opts \\ []) do
+    pipeline_id = to_string(pipeline_id)
+
+    case run_scope({:pipeline, pipeline_id}, tenant_id,
+           trigger: :manual,
+           actor: opts[:actor],
+           max_tests: @after_save_max
+         ) do
+      {:ok, _run, _results} = ran ->
+        ran
+
+      {:error, error} = failed ->
+        Logger.error("Pipeline tests: the run after saving #{pipeline_id}: #{inspect(error)}")
+        failed
+    end
+  end
+
+  @doc "`run_after_save/3` off the caller's process, for a save that does not wait on it."
+  @spec after_save(String.t(), String.t(), keyword()) :: :ok
+  def after_save(pipeline_id, tenant_id, opts \\ []) do
+    if Application.get_env(:alternera_proxy, :pipeline_tests_after_save, true) do
+      Task.Supervisor.start_child(AlterneraProxy.TaskSupervisor, fn ->
+        run_after_save(pipeline_id, tenant_id, opts)
+      end)
+    end
+
+    :ok
+  end
+
   defp in_scope?(test, {:test, only}), do: test.id == only.id
   defp in_scope?(_test, _scope), do: true
 
   defp scope_pipeline_ids({:test, test}, _pipelines), do: [to_string(test.pipeline_id)]
   defp scope_pipeline_ids({:pipeline, id}, _pipelines), do: [to_string(id)]
+  defp scope_pipeline_ids({:tests, id, _test_ids}, _pipelines), do: [to_string(id)]
 
   defp scope_pipeline_ids({:label, key, value}, pipelines),
     do: scope_pipeline_ids({:labels, [{key, value}]}, pipelines)
@@ -1014,13 +1067,12 @@ defmodule AlterneraProxy.Testing.PipelineTests do
     end
   end
 
-  @failing [:failed, :stopped_matching, :answered_by_another, :error]
-
   @doc """
   The enabled tests of `scope` (as `run_scope/3` takes it) whose latest
   stored result is a failure (failed, stopped matching, answered by
   another, error): the failure review's queue (FR-035), by owner and then
-  as saved. Their stubs are loaded.
+  as saved. Their stubs are loaded. The scope `{:tests, pipeline_id, ids}` is
+  a pipeline's with those tests added: they failed in a run nothing stored.
   """
   @spec failing_tests(term(), String.t()) :: [PipelineTest.t()]
   def failing_tests(scope, tenant_id) do
@@ -1031,7 +1083,9 @@ defmodule AlterneraProxy.Testing.PipelineTests do
 
       tests
       |> Enum.filter(fn test ->
-        test.enabled and Map.get(latest, to_string(test.id), %{})[:outcome] in @failing
+        test.enabled and
+          (Map.get(latest, to_string(test.id), %{})[:outcome] in @failing or
+             named?(scope, test))
       end)
       |> Enum.sort_by(
         &{to_string(&1.pipeline_id), DateTime.to_unix(&1.inserted_at, :microsecond)}
@@ -1040,6 +1094,27 @@ defmodule AlterneraProxy.Testing.PipelineTests do
       {:error, _logged} -> []
     end
   end
+
+  @doc """
+  `failing_tests/2` after running and storing `scope`'s enabled tests, so
+  that a review finds what fails now: a test edited, or a pipeline saved
+  outside the flow, leaves a stored result that no longer says so. Above
+  #{@after_save_max} enabled tests nothing runs and the stored results decide.
+  """
+  @spec failing_now(term(), String.t(), keyword()) :: [PipelineTest.t()]
+  def failing_now(scope, tenant_id, opts \\ []) do
+    run_scope(run_of(scope), tenant_id,
+      trigger: :manual,
+      actor: opts[:actor],
+      max_tests: @after_save_max
+    )
+
+    failing_tests(scope, tenant_id)
+  end
+
+  # The named tests are the ones a flow saw fail: the pipeline's all run.
+  defp run_of({:tests, pipeline_id, _ids}), do: {:pipeline, pipeline_id}
+  defp run_of(scope), do: scope
 
   @doc """
   What Ignore this field may leave out of a test's failing expectation
@@ -1074,6 +1149,9 @@ defmodule AlterneraProxy.Testing.PipelineTests do
         []
     end
   end
+
+  defp named?({:tests, _pipeline_id, ids}, test), do: to_string(test.id) in ids
+  defp named?(_scope, _test), do: false
 
   @doc """
   The pending staleness updates of `scope`'s tests (spec 067 S7, FR-045):

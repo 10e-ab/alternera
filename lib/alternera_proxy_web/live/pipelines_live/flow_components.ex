@@ -42,7 +42,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
   alias AlterneraProxyWeb.PipelinesLive.FlowRuns
   alias AlterneraProxyWeb.PipelinesLive.FlowState
   alias AlterneraProxyWeb.PipelinesLive.FlowStepChanges
+  alias AlterneraProxyWeb.PipelinesLive.FlowTestEditing
+  alias AlterneraProxyWeb.PipelinesLive.FlowTestFacts
   alias AlterneraProxyWeb.PipelinesLive.FlowTests
+  alias AlterneraProxyWeb.PipelinesLive.FlowTestSidebar
   alias AlterneraProxyWeb.PipelinesLive.FlowTestsPanel
   alias AlterneraProxyWeb.PipelinesLive.FlowTimings
   alias AlterneraProxyWeb.PipelinesLive.LastMatch
@@ -131,29 +134,18 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
     doc: "`horizontal` or `vertical` when the URL named it, over the browser's remembered one"
 
   def flow_view(assigns) do
-    frames =
-      if assigns.state.show_wrappers? and assigns.state.wrappers != [] do
-        Enum.map(assigns.state.wrappers, &Map.put(&1, :target?, false)) ++
-          [
-            %{
-              pipeline: assigns.state.pipeline,
-              class: nil,
-              scope: nil,
-              flow: assigns.state.flow,
-              target?: true
-            }
-          ]
-      else
-        []
-      end
-
     assigns =
       assign(assigns,
-        frames: frames,
+        frames: wrapper_frames(assigns.state),
         tabbed?: history_tabs?(assigns.state) or execution_tabs?(assigns.state),
+        test_editing?: FlowTestEditing.open?(assigns.state),
+        test_sidebar?: FlowTestEditing.shown(assigns.state) != nil,
         parallel?: FlowParallel.parallel?(assigns.state),
         # Parallel: the editor holds the steps, the details have no pick.
-        selection?: selection_shown?(assigns.state) and not FlowParallel.parallel?(assigns.state),
+        # A test shown has the column (`FlowTestSidebar`).
+        selection?:
+          selection_shown?(assigns.state) and not FlowParallel.parallel?(assigns.state) and
+            FlowTestEditing.shown(assigns.state) == nil,
         revision_panel?: revision_panel?(assigns.state),
         ctx: %{
           id: assigns.id,
@@ -178,13 +170,11 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
               do: path
             ),
           edit?: assigns.state.editing?,
+          test_facts: FlowTestFacts.build(assigns.state),
+          test_method: FlowTestFacts.method(assigns.state),
           canvas: selected_result(assigns.state),
           target: assigns.target,
-          test_result:
-            case FlowTests.picked(assigns.state) do
-              {_test, %{} = result} -> result
-              _none -> nil
-            end,
+          test_result: FlowTests.shown_run(assigns.state),
           adding:
             case assigns.state.selected do
               %{kind: :add, list: list, index: index} -> {list, index}
@@ -206,6 +196,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
       data-sync-url={FlowParallel.available?(@state) && @sync_url}
       data-url-orientation={@url_orientation}
       data-pipeline-tab={@state.details_tab != :configuration && @state.details_tab}
+      data-test-editing={@test_editing? && "true"}
       class="ap-flow ap-card"
     >
       <div class="ap-flow-header flex flex-wrap items-center gap-2 border-b border-gray-200 px-3 py-2 dark:border-gray-700">
@@ -297,6 +288,14 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
             History
           </button>
         </div>
+        <%!-- The Tests tab has its own in its panel. The review runs the saved
+             pipeline, so not over unsaved changes. --%>
+        <FlowTestsPanel.review_failures
+          :if={review_failures?(@state)}
+          id={"#{@id}-review-failures"}
+          flow_id={@id}
+          flow={@state}
+        />
         <span class="flex-1"></span>
         <%!-- The browser's alone (`FlowCanvas`): orientation, zoom, fit,
              fullscreen. --%>
@@ -509,7 +508,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
           tests show the saved pipeline.
         </span>
         <button
-          :if={FlowEditing.can_edit?(@state) and @state.details_tab not in [:history, :executions]}
+          :if={
+            FlowEditing.can_edit?(@state) and
+              @state.details_tab not in [:history, :executions, :tests]
+          }
           type="button"
           id={"#{@id}-unseen-draft-edit"}
           phx-click="flow_edit"
@@ -530,6 +532,13 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
       <FlowHistoryPanel.removed_bar :if={@state.details_tab == :history} id={@id} flow={@state} />
       <%!-- The tab's list on the left, the canvas (or, in Parallel, the
            editor) beside it, and a pick's details on the right. --%>
+      <FlowTestSidebar.bar
+        :if={@test_editing?}
+        id={@id}
+        flow={@state}
+        target={@target}
+        dom_prefix={@dom_prefix}
+      />
       <div class="ap-flow-main">
         <div class={[
           "ap-flow-body",
@@ -554,7 +563,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
             current_user={@current_user}
           />
           <%!-- Tests (`FlowTests`): the tests left of the diagram, a test's
-             run drawn on it, a step's details on the right. --%>
+             run drawn on it, its panel on the right, a step's details
+             beside that on a tab of their own. --%>
           <FlowTestsPanel.panel
             :if={@state.details_tab == :tests}
             id={@id}
@@ -678,6 +688,15 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
               flow={@state}
               target={@target}
               current_user={@current_user}
+            />
+            <FlowTestSidebar.sidebar
+              :if={@test_sidebar?}
+              id={@id}
+              flow={@state}
+              target={@target}
+              current_user={@current_user}
+              host_tag={@host_tag}
+              dom_prefix={@dom_prefix}
             />
             <.node_details
               :if={@selection? && @state.selected.kind not in [:terminal, :pipeline, :add, :match]}
@@ -987,7 +1006,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
 
   @doc """
   The flow's Edit, and in its place while editing the draft's Save (Create
-  for a new pipeline), Discard and Done (`FlowEditing`), for a bottom bar
+  for a new pipeline), Discard and Done (`FlowEditing`); in Tests, an Edit of
+  the picked test instead, never the pipeline's. For a bottom bar
   that is `flex-row-reverse`, as the Workbench footer and the page's are:
   the first is drawn rightmost. Nothing for a flow that cannot be edited.
   """
@@ -999,10 +1019,46 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
     default: "",
     doc: "the Workbench pane's prefix of the Parallel editor"
 
+  def edit_actions(assigns) do
+    cond do
+      FlowTestEditing.open?(assigns.state) -> ~H""
+      assigns.state.details_tab == :tests -> test_actions(assigns)
+      true -> pipeline_actions(assigns)
+    end
+  end
+
+  # Tests edits a test and nothing else: one Edit, on the picked test
+  # (`FlowTestEditing`), in every layout, and none with no test picked or for
+  # a member who may not change it.
+  defp test_actions?(%{details_tab: :tests, tests: %{} = tests} = state),
+    do: tests.can_write? and not tests.masked? and FlowTests.picked(state) != nil
+
+  defp test_actions?(_state), do: false
+
+  defp test_actions(%{state: state} = assigns) do
+    assigns =
+      assign(assigns, :test, if(test_actions?(state), do: elem(FlowTests.picked(state), 0)))
+
+    ~H"""
+    <button
+      :if={@test}
+      type="button"
+      id={"#{@id}-test-edit"}
+      phx-click="flow_test_edit"
+      phx-value-id={@test.id}
+      phx-target={@target}
+      class="ap-btn ap-btn-primary w-full sm:w-auto"
+      title="Change this test, not the pipeline"
+    >
+      <.icon name="hero-pencil" class="w-4 h-4 mr-1" /> Edit
+    </button>
+    """
+  end
+
   # Parallel: the editor's footer, its Save submitting its form
   # (`PipelineEditorHost.save_bar/1`), whatever the tab.
-  def edit_actions(%{state: %{layout: layout} = state} = assigns)
-      when layout in [:parallel, :text] do
+  defp pipeline_actions(%{state: %{layout: layout} = state} = assigns)
+       when layout in [:parallel, :text] do
     assigns =
       assign(assigns,
         warnings: FlowParallel.save_warnings(state),
@@ -1021,10 +1077,11 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
     """
   end
 
-  def edit_actions(%{state: %{details_tab: tab}} = assigns) when tab in [:history, :executions],
-    do: ~H""
+  defp pipeline_actions(%{state: %{details_tab: tab}} = assigns)
+       when tab in [:history, :executions],
+       do: ~H""
 
-  def edit_actions(assigns) do
+  defp pipeline_actions(assigns) do
     assigns = assign(assigns, :dirty?, assigns.state.draft != nil and assigns.state.draft.dirty?)
 
     ~H"""
@@ -1081,12 +1138,18 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
 
   @doc """
   Whether `edit_actions/1` draws anything: nothing in History or Executions,
-  which edit nothing.
+  which edit nothing, nor while a test is being edited, whose own buttons
+  (its bar) touch the test alone. In Tests only the picked test's Edit.
   """
   @spec edit_actions?(map()) :: boolean()
-  def edit_actions?(%{layout: layout}) when layout in [:parallel, :text], do: true
-  def edit_actions?(%{details_tab: tab}) when tab in [:history, :executions], do: false
-  def edit_actions?(state), do: state.editing? or FlowEditing.can_edit?(state)
+  def edit_actions?(state) do
+    not FlowTestEditing.open?(state) and
+      if(state.details_tab == :tests, do: test_actions?(state), else: pipeline_actions?(state))
+  end
+
+  defp pipeline_actions?(%{layout: layout}) when layout in [:parallel, :text], do: true
+  defp pipeline_actions?(%{details_tab: tab}) when tab in [:history, :executions], do: false
+  defp pipeline_actions?(state), do: state.editing? or FlowEditing.can_edit?(state)
 
   # Edit mode's row under the toolbar (`FlowEditing`): what the draft
   # holds and its save check (the buttons are `edit_actions/1`, in the
@@ -1446,6 +1509,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
       <span class="ap-flow-node-id">{@node.id}</span>
       <span :if={@node.summary} class="ap-flow-node-summary">{summary(@node, @ctx.called)}</span>
       <span :if={@node.note} class="ap-pill ap-pill-gray mt-1 self-start">{@node.note}</span>
+      <.test_facts path={@node.path} ctx={@ctx} />
     </button>
     <%= if @node.continue? and @inner != [] do %>
       <div class="ap-flow-arrow" aria-hidden="true"></div>
@@ -1487,6 +1551,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
         <FlowHistoryPanel.diff_badge :if={diff_mark(@node, @ctx)} mark={diff_mark(@node, @ctx)} />
         <.outcome_pill outcome={outcome(@node, @ctx)} />
         <span :if={@node.note} class="ap-pill ap-pill-gray">{@node.note}</span>
+        <.test_facts path={@node.path} ctx={@ctx} />
       </button>
       <div class="ap-flow-lanes">
         <div
@@ -1587,6 +1652,20 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
     """
   end
 
+  # What the test says of a node (`FlowTestFacts`), at its bottom.
+  attr :path, :string, required: true
+  attr :ctx, :map, required: true
+
+  defp test_facts(assigns) do
+    assigns = assign(assigns, :facts, Map.get(assigns.ctx.test_facts, assigns.path, []))
+
+    ~H"""
+    <span :if={@facts != []} id={"#{@ctx.id}-facts-#{@path}"} class="ap-flow-facts">
+      <span :for={fact <- @facts} class="ap-flow-fact" data-tone={fact.tone}>{fact.text}</span>
+    </span>
+    """
+  end
+
   # The flow's Request and Response ends: a click shows what the preview
   # exchange received and sent.
   attr :side, :string, required: true
@@ -1628,10 +1707,15 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
         id={"#{@ctx.id}-response-status"}
         status_code={@ctx.timings.status}
       />
-      <%!-- Tests: how the picked test's run ended. --%>
+      <%!-- Tests: the test's method, and how its run ended. --%>
+      <span :if={@side == "request" and @ctx.test_method} id={"#{@ctx.id}-test-method"}>
+        <HttpExchangeComponents.method_badge method={@ctx.test_method} />
+      </span>
       <span
         :if={@side == "response" and @ctx.test_result}
         id={"#{@ctx.id}-test-outcome"}
+        data-outcome={@ctx.test_result.outcome}
+        title={FlowTestFacts.held(@ctx.test_result)}
         class={["ap-pill", TestsPanel.outcome_pill(@ctx.test_result.outcome)]}
       >
         {TestsPanel.outcome_label(@ctx.test_result.outcome)}
@@ -2265,7 +2349,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
   # The pick's details show unless History's revision tab is on; the
   # revision's panel shows in History with nothing picked, or on its tab.
   defp selection_shown?(state),
-    do: state.selected != nil and not revision_tab?(state) and not execution_tab?(state)
+    do:
+      state.selected != nil and state.selected.kind != :test_end and
+        not revision_tab?(state) and not execution_tab?(state)
 
   defp revision_panel?(%{details_tab: :history, history: %{}, selected: nil}), do: true
   defp revision_panel?(state), do: revision_tab?(state)
@@ -2273,6 +2359,14 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
   # Executions with something selected, as History: the execution's panel
   # and the selection's details share the column, a tab each. Parallel draws
   # no selection, so no tabs there.
+  # The wrappers drawn around the flow, the pipeline itself last.
+  defp wrapper_frames(%{show_wrappers?: true, wrappers: [_ | _] = wrappers} = state) do
+    Enum.map(wrappers, &Map.put(&1, :target?, false)) ++
+      [%{pipeline: state.pipeline, class: nil, scope: nil, flow: state.flow, target?: true}]
+  end
+
+  defp wrapper_frames(_state), do: []
+
   defp execution_tabs?(%{details_tab: :executions, executions: %{}, selected: %{}} = state),
     do: not FlowParallel.parallel?(state)
 
@@ -2292,6 +2386,14 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
   # History comparing two revisions (`FlowHistory.diff/3`), else nil.
   defp history_diff(%{details_tab: :history, history: %{diff: %{} = diff}}), do: diff
   defp history_diff(_state), do: nil
+
+  defp review_failures?(%{details_tab: :tests}), do: false
+  defp review_failures?(%{draft: %{dirty?: true}}), do: false
+
+  defp review_failures?(%{tests: %{can_write?: true}} = state),
+    do: FlowTests.failing(state) > 0
+
+  defp review_failures?(_state), do: false
 
   defp history_text?(%{details_tab: :history, history: %{text?: true, diff: %{}}}), do: true
   defp history_text?(_state), do: false

@@ -2019,6 +2019,24 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
     do: {:noreply, open_test_review(socket, scope, "pipeline_test_review")}
 
   # ... and for the review of its tests' staleness updates (spec 067 S7).
+  # Back to the flow the review was opened from, which reads the tests again.
+  def handle_info(
+        {:pipeline_test_review_closed},
+        %{assigns: %{review_return: {"flow", id, tab}}} = socket
+      ) do
+    # Configuration is the flow without a `pipeline_tab`.
+    query = if tab in ["tests", "executions", "history"], do: "?pipeline_tab=#{tab}", else: ""
+    {:noreply, push_navigate(socket, to: "/pipelines/#{id}/flow#{query}")}
+  end
+
+  def handle_info(
+        {:pipeline_test_review_closed},
+        %{assigns: %{review_return: {"workbench", id, _tab}}} = socket
+      ),
+      do: {:noreply, Workbench.open_or_queue(socket, "pipeline-flow:#{id}")}
+
+  def handle_info({:pipeline_test_review_closed}, socket), do: {:noreply, socket}
+
   def handle_info({:pipeline_test_review_updates, scope}, socket),
     do: {:noreply, open_test_review(socket, scope, "pipeline_test_review_updates", :updates)}
 
@@ -4387,6 +4405,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
   # not mark its own change as someone else's (`Changes.Meta`).
   defp change_origin, do: %{change_origin: self()}
 
+  defp failing_tests(statuses) do
+    statuses |> Map.values() |> Enum.map(&TestStatus.failing/1) |> Enum.sum()
+  end
+
   # Stored pipeline tests (spec 067 FR-033). The table's rows read
   # `@pipeline_test_status`; the tree's leaves get their own entry as their
   # state, and its nodes their failure count (`labels_tree_nodes/1`).
@@ -4470,7 +4492,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
 
         socket
         |> assign(:url_review_opened, key)
-        |> open_test_review({:pipeline, id}, "url_test_review", mode)
+        |> assign(:review_return, {params["test_review_from"], id, params["test_review_tab"]})
+        |> open_test_review(url_review_scope(id, params), "url_test_review", mode)
 
       true ->
         Logger.warning(
@@ -4482,6 +4505,14 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
   end
 
   defp maybe_open_url_review(socket, _params), do: socket
+
+  # Tests the flow saw fail in a run nothing stored, beside the stored failures.
+  defp url_review_scope(id, %{"test_review_tests" => tests}) when is_binary(tests) do
+    {:tests, id,
+     tests |> String.split(",", trim: true) |> Enum.filter(&match?({:ok, _}, Ecto.UUID.cast(&1)))}
+  end
+
+  defp url_review_scope(id, _params), do: {:pipeline, id}
 
   defp open_test_review(socket, scope, event, mode \\ :failures) do
     action = if mode == :updates, do: "review test updates", else: "review test failures"

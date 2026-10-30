@@ -15,6 +15,46 @@ defmodule AlterneraProxyWeb.Components.Disclosure do
   """
   use Phoenix.Component
 
+  alias Phoenix.LiveView.JS
+
+  @doc """
+  One line that opens to what it sums up, for a long list in a narrow panel.
+
+  A native `<details>`, so it folds with no event and inside a disabled
+  fieldset, where a button would not. `open` is where it starts: the browser
+  keeps what the person chose from then on (`JS.ignore_attributes/1`). The
+  `:trailing` slot sits at the line's end; a button there does not fold it.
+  """
+  attr :id, :string, required: true
+  attr :open, :boolean, default: false
+  attr :label, :string, required: true
+  attr :detail, :string, default: nil
+  attr :rest, :global
+  slot :trailing
+  slot :inner_block, required: true
+
+  def fold_row(assigns) do
+    ~H"""
+    <details
+      id={@id}
+      open={@open}
+      phx-mounted={JS.ignore_attributes(["open"])}
+      class="ap-fold-row"
+      {@rest}
+    >
+      <summary class="ap-fold-row-line">
+        <.disclosure_chevron size={:sm} spin={false} />
+        <span class="min-w-0 flex-1 truncate" title={@detail}>
+          <span class="font-medium">{@label}</span>
+          <span :if={@detail} class="ml-1 font-mono text-gray-600 dark:text-gray-300">{@detail}</span>
+        </span>
+        {render_slot(@trailing)}
+      </summary>
+      <div class="pb-2 pl-5">{render_slot(@inner_block)}</div>
+    </details>
+    """
+  end
+
   @doc """
   A chevron that points right when closed and down when `open`.
 

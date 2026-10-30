@@ -30,6 +30,7 @@ defmodule AlterneraProxyWeb.Components.TestExecutionDetails do
   alias AlterneraProxy.Testing.AssertionHelpers
   alias AlterneraProxy.Testing.Review.Assertions, as: ReviewAssertions
   alias AlterneraProxy.Testing.TestDisplayMasking
+  alias AlterneraProxyWeb.Components.AssertionDiff
   alias AlterneraProxyWeb.Components.TestExecutionComponents
   alias AlterneraProxyWeb.DiffHelper
 
@@ -243,16 +244,7 @@ defmodule AlterneraProxyWeb.Components.TestExecutionDetails do
 
                         diff_lines = DiffHelper.compute_diff(expected_str, actual_str) %>
                         <%= if diff_lines != [] do %>
-                          <div class="rounded-md border border-gray-200 dark:border-gray-600 overflow-hidden">
-                            <div class="px-3 py-1.5 bg-gray-100 dark:bg-gray-700 text-xs font-medium text-gray-600 dark:text-gray-300 flex items-center gap-1.5">
-                              <.icon
-                                name="hero-document-magnifying-glass"
-                                class="w-3.5 h-3.5"
-                              /> Diff <span class="text-red-500 ml-auto">− expected</span>
-                              <span class="text-blue-500 ml-1">+ actual</span>
-                            </div>
-                            <pre class="font-mono text-xs leading-5 max-h-60 overflow-y-auto"><code><%= for {type, line} <- diff_lines do %><%= case type do %><% :removed -> %><span class="block bg-red-100 dark:bg-red-900/30 text-red-800 dark:text-red-300 px-3">- {line}</span><% :added -> %><span class="block bg-blue-100 dark:bg-blue-900/30 text-blue-800 dark:text-blue-300 px-3">+ {line}</span><% :equal -> %><span class="block text-gray-500 dark:text-gray-300 px-3">  {line}</span><% :separator -> %><span class="block bg-blue-50 dark:bg-blue-900/20 text-blue-400 dark:text-blue-500 px-3 text-center">{line}</span><% end %><% end %></code></pre>
-                          </div>
+                          <AssertionDiff.assertion_diff lines={diff_lines} />
                         <% else %>
                           <%!-- No diff after normalization = whitespace/formatting only --%>
                           <div class="text-xs text-amber-600 dark:text-amber-400">

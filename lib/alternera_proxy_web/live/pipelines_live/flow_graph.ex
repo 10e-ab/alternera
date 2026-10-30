@@ -109,6 +109,11 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowGraph do
   @spec find_by_id(t(), String.t()) :: view_node() | nil
   def find_by_id(flow, id), do: find_where(flow, &(Map.get(&1, :id) == id))
 
+  @doc "The pipeline's Upstream step, or nil when it answers some other way."
+  @spec find_upstream(map()) :: map() | nil
+  def find_upstream(flow),
+    do: find_where(flow, &(&1.kind == :step and &1.pivot? and &1.plugin == "upstream"))
+
   defp find_where(%{sections: sections, on_error: on_error}, match?) do
     Enum.find_value([on_error | sections], &find_in(&1.nodes, match?))
   end

@@ -207,7 +207,7 @@ editor) navigates the page behind and leaves the Workbench open.
 
 - **Escape** closes the selected tab and selects its neighbour; closing the
   last one closes the Workbench (as today's dialogs close).
-- **Minimised**, the Workbench is a pill in the bottom-right corner
+- **Minimised**, the Workbench is a pill at the bottom centre of the window
   (an icon, "Workbench" and the tab count); a click restores it.
 - **Where the frame sits:** with one tab it is centred, as any dialog. The
   second tab pins it at the top-left corner the lone tab had (`Tabs`'s

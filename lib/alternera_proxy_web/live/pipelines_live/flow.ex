@@ -73,6 +73,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Flow do
   alias AlterneraProxyWeb.PipelinesLive.FlowRuns
   alias AlterneraProxyWeb.PipelinesLive.FlowState
   alias AlterneraProxyWeb.PipelinesLive.FlowTestActions
+  alias AlterneraProxyWeb.PipelinesLive.FlowTestEditing
   alias AlterneraProxyWeb.PipelinesLive.FlowTests
 
   on_mount {AlterneraProxyWeb.LiveUserAuth, :live_user_required}
@@ -365,7 +366,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Flow do
 
     {:noreply,
      socket
-     |> update(:flow, &FlowState.show_details_tab(&1, tab, user))
+     |> update(:flow, &FlowTestEditing.show_tab(&1, tab, user))
      |> patch_url_params()
      |> run_background()}
   end
@@ -512,6 +513,17 @@ defmodule AlterneraProxyWeb.PipelinesLive.Flow do
     {:noreply,
      socket
      |> update(:flow, &FlowState.refresh(&1, socket.assigns.current_user))
+     |> run_background()}
+  end
+
+  # The test's editor in the details column (`FlowTestSidebar`).
+  def handle_info({:flow_test_editor, session, message}, socket) do
+    user = socket.assigns.current_user
+
+    {:noreply,
+     socket
+     |> update(:flow, &FlowTestEditing.message(&1, session, message, user))
+     |> patch_url_params()
      |> run_background()}
   end
 

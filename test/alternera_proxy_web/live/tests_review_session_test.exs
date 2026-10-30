@@ -167,10 +167,10 @@ defmodule AlterneraProxyWeb.TestsReviewSessionTest do
     bob = open_review(ctx.bob)
     settle(ada)
 
-    assert has_element?(ada, "#diff-review-presence-clients", "Ada")
+    refute has_element?(ada, "#diff-review-presence-clients", "Ada")
     assert has_element?(ada, "#diff-review-presence-clients", "Bob")
     assert has_element?(bob, "#diff-review-presence-clients", "Ada")
-    assert has_element?(bob, "#diff-review-presence-clients", "(you)")
+    refute has_element?(bob, "#diff-review-presence-clients", "Bob")
   end
 
   test "each chip says where that person is, and a click opens their item", ctx do

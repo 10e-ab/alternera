@@ -625,18 +625,98 @@ is not drawn; `FlowState`'s `unseen_draft?` says it exists, and Edit
 joins it. The flow's Tests mode (`PipelinesLive.FlowTests`) keeps the
 whole list in memory and pages only the rows drawn (`tests_page`,
 `pipelines_tests_page`, 20 a page, oldest first by `inserted_at` then id),
-so the run, `failing/1` and the summary count every test; a test picked on
-another page is drawn above the page's rows, and one saved from the
-preview shows its page. It runs the
+so the run, `failing/1` and the summary count every test; one saved from
+the preview shows its page. The test picked has a panel in the details
+column on any page (`FlowTestsPanel.details/1`), and with a step picked too
+the two share the column, a tab each (`tests.panel`, `FlowTests.show_panel/2`),
+as History and Executions do. In Parallel and Text, where nothing else is
+picked, the panel stacks under the list in the first column. It runs the
 pipeline's enabled tests off the host's process (`start_async(:flow_tests,
 …)` on the page or the Workbench tab's component, `FlowTests.take_run/1`
 and `ran/2`), against the drawn draft merged into the tenant's pipelines
 (`TestsPanel.draft_pipelines/2`) or against the saved ones, and runs them
-again when what is drawn changes (`ran_for`, a hash of it). A run's
+again when what is drawn changes (`ran_for`, a hash of it). A save, from the
+flow or the editor, also runs the pipeline's enabled tests, none when they
+number more than 50, and stores that run (`PipelineTests.run_after_save/3`). `FlowState.build/3` reads the tests when a pipeline opens, so
+`FlowTests.failing/1` counts the latest stored run before **Tests** is shown,
+and nothing runs until it is. A run's
 step outcomes come by pipeline (`Pipelines.TestRun`'s `pipeline_steps`:
 the request head's on each applied pipeline, then each later phase's,
 per pipeline in the same order), which `FlowState.outcomes/1` draws as
-the Preview's; a stored result drops them with `steps`. The layout
+the Preview's; a stored result drops them with `steps`. While there are tests one is picked
+(`FlowTests.reload/2`: the one held, the next after a delete, else the first
+on the page). `FlowTestFacts.build/1` turns the test and
+`FlowTests.shown_run/1` into each step's facts, by path; the two ends draw
+`FlowTestFacts.method/1` and the run's outcome as the pipeline view draws its
+badges. `FlowTestSidebar.sidebar/1` draws the details column in Tests:
+`Workbench.PipelineTestEditor` with a `section`
+(`FlowTestEditing.section/1`, from `selected`) on `FlowTestEditing.shown/1`,
+which is `tests.editing` in edit mode, else `tests.viewing`, a read-only
+state built by `PipelineTestEditorItem.view/4` with no read. While the
+pipeline itself is edited `shown/1` is nil and the step's own details show.
+`flow_test_edit` from the footer loads `tests.editing`
+(`PipelineTestEditorItem.load/2`) and `FlowTestSidebar.bar/1` draws the bar
+under the toolbar, whose buttons name the component's root as their
+`phx-target`. Without a `section` the component is the Workbench's whole tab.
+`Testing.AssertionSuggestions` is pure: from the run's `observed`, the draft
+and the flow's preview exchange it gives the section's suggestions, the
+prefill and refill of a row, and the builder's `exchange_data`; `masked`
+empties its sources. It tells its host each
+change through a
+`notify` function rather than a message of its own. The flow's hosts pass
+`{:flow_test_editor, session, message}` to `FlowTestEditing.message/4`;
+`session` drops what a test left behind still sends. A save reads the list
+again and clears `ran_for` and the editing's `last_run`, so the tests run
+again and the flow draws that run; `selected` is kept; a new test needs no
+rekey, the component taking the state whole when `rev` or the key moves.
+Parallel and Text draw no nodes, so `FlowTestEditing.open/3` and `new/2`
+set the canvas layout first. A
+Run takes `FlowTests.draft_pipeline/1`, what the Tests tab runs against, and
+nothing there writes to the pipeline or its draft. With unsaved changes,
+Done, a pick, a flow tab, a layout that changes and the Workbench's
+`request_close/1` set `close_warning` and `pending` (`FlowTestEditing`);
+Discard goes on with `pending`. The same test saved elsewhere meanwhile
+refuses the later save on `updated_at` (`PipelineTestDraft.save/5`). The
+`UnsavedGuard` hook, drawn only while the draft is unsaved, covers leaving
+the page: `beforeunload`, and a `confirm` on a live navigation link. Step assertions
+(`step_called`, `step_input`, `step_output`, `step_summary`, and
+`step_outcome`, which the sidebar no longer adds but still evaluates and
+shows) sit in the test's `expectations` tree with the others, naming `pipeline_id` and `step_id`, and
+evaluate over the response's `pipeline_steps`
+(`Testing.Assertions.StepRuns`): skipped, disabled, unavailable and
+unlicensed entries are not runs, a step's count is the largest of any one
+phase's, a Call step's nested `calls` are walked by its `summary.pipeline_id`,
+and the Upstream, which a run does not report as a step, counts from
+`answered_by`. `Compare.retake/2` keeps them when a result is taken.
+The sidebar calls `step_called`, `step_input` and `step_output` a step's
+Spy: it is not a `Testing.Test` of type `:spy`, which matches a request by
+its conditions, since a step has no request of its own, but it keeps that
+spy's idea, watching and changing nothing, and the shared `Evaluator` tree.
+A test run sets `:pipeline_trace_steps` as a preview does, and
+`TestRun.Spy` turns each outcome's `trace` into a `spy`,
+`%{side, phase, input, output}`, each body cut at 64 KiB; the Upstream has
+no trace. `Assertions.StepSpyAssertion` reads it: part `json` is one value at
+a JSON path, and part `body` the whole body, handed to
+`RequestBodyAssertion`, with the row drawn by
+`AssertionBuilder.response_body_inputs/1` at the row's place in the top of
+the expectations tree. Its results carry no
+`actual` and its reasons no recorded value, because `assertion_results` are
+stored and the views are raw; a stored run drops `pipeline_steps`. The
+sidebar's Recorded line and suggestions take the views through
+`AssertionSuggestions`, nothing for a masked viewer, through the tenant's
+redaction otherwise, and so does the diff of a failing equality row in the
+sidebar and the review (`AssertionSuggestions.spy_mismatch/2`), whose
+Ignore writes the row's own `ignore_fields`. The Response sidebar's status,
+header and body rows take the same diff from the run's answer
+(`AssertionSuggestions.mismatch/2`), carried on the row's result to the
+assertion builder. `Compare.retake/2` keeps
+step assertions, renewing only a spy's failing equality rows
+(`StepSpyAssertion.renewed/2`). Tests edits no pipeline: `flow_edit` is ignored there,
+the footer's only Edit opens the picked test, Parallel and Text pass the
+pipeline editor `read_only`, and entering the tab ends edit mode with
+`FlowEditing.stand_down/1`, which unlike `stop/1` stays joined to the draft,
+so that the tests run on it and follow its changes. The
+layout
 switch's third choice, Parallel (`PipelinesLive.FlowParallel`, the
 state's `layout` and `parallel`), draws the pipeline editor
 (`PipelinesLive.Editor`) in the flow's frame in place of the canvas,

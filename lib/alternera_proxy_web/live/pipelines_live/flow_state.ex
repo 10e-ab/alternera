@@ -43,6 +43,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
   alias AlterneraProxyWeb.PipelinesLive.FlowParallel
   alias AlterneraProxyWeb.PipelinesLive.FlowRuns
   alias AlterneraProxyWeb.PipelinesLive.FlowStepChanges
+  alias AlterneraProxyWeb.PipelinesLive.FlowTestEditing
   alias AlterneraProxyWeb.PipelinesLive.FlowTests
   alias AlterneraProxyWeb.PipelinesLive.LastMatch
   alias AlterneraProxyWeb.PipelinesLive.PreviewSetup
@@ -438,8 +439,15 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
       created: nil
     }
 
-    put_preview(state, new?, user, opts)
+    state
+    |> put_preview(new?, user, opts)
+    |> read_tests(user, new? or historical?)
   end
+
+  # The tests are read on opening, for **Tests** to say what fails from the
+  # latest stored run; nothing runs until the tab is shown (`take_run/1`).
+  defp read_tests(state, _user, true), do: state
+  defp read_tests(state, user, false), do: FlowTests.ensure(state, user)
 
   # The preview's exchange, read now: Configuration previews the pipeline
   # on it live. A refresh hands over the one it has. A new pipeline has
@@ -811,6 +819,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
   # The wrappers' and the callees' frames, each with its scope.
   defp drawn_frames(state), do: state.wrappers ++ Map.values(state.calls)
 
+  @doc "The flow's pipeline and every frame drawn with it, as `%{pipeline, flow}`."
+  @spec frames(t()) :: [map()]
+  def frames(state), do: [%{pipeline: state.pipeline, flow: state.flow} | drawn_frames(state)]
+
   defp drawn_flows(state), do: [state.flow | Enum.map(drawn_frames(state), & &1.flow)]
 
   defp section_key("before"), do: :before
@@ -872,16 +884,23 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
   def show_details_tab(%{history: %{}} = state, tab, user) when tab != "history",
     do: state |> FlowHistory.leave(user) |> show_details_tab(tab, user)
 
+  def show_details_tab(%{selected: %{kind: :test_end}} = state, tab, user) when tab != "tests",
+    do: show_details_tab(%{state | selected: nil}, tab, user)
+
   def show_details_tab(state, "preview", user), do: show_details_tab(state, "configuration", user)
 
-  # Tests (`FlowTests`): the pipeline's tests, read the first time; the
+  # Tests (`FlowTests`): the pipeline's tests, read again; the
   # host starts their run (`FlowTests.take_run/1`). A step's details close,
-  # for the tests' list.
+  # for the tests' list. Tests edits only tests: edit mode stops on the way
+  # in, and the draft stays drawn, for the tests to run on.
   def show_details_tab(state, "tests", user) do
     if historical?(state) or new?(state) do
       state
     else
-      state |> FlowTests.ensure(user) |> Map.merge(%{details_tab: :tests, selected: nil})
+      state
+      |> FlowEditing.stand_down()
+      |> FlowTests.reload(user)
+      |> Map.merge(%{details_tab: :tests, selected: nil})
     end
   end
 
@@ -1714,7 +1733,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
   """
   @spec select(t(), String.t(), term()) :: t()
   def select(state, path, user \\ nil),
-    do: state |> select_again(path, user) |> FlowExecutions.show_selection()
+    do:
+      state
+      |> select_again(path, user)
+      |> FlowExecutions.show_selection()
 
   # The selection kept through a redraw: unlike a click, it leaves the
   # Executions tab shown (Connect's own redraw must not hide its result).
@@ -1752,9 +1774,13 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
 
   # In Tests the Request and Response ends belong to the test picked:
   # their click shows the tests (`FlowTestsPanel`), not the preview's
-  # exchange.
-  defp pick(%{details_tab: :tests} = state, path, _user) when path in ["request", "response"],
-    do: %{state | selected: nil}
+  # exchange. With a test shown, they are its request and its whole-test
+  # expectations (`FlowTestEditing.section/1`).
+  defp pick(%{details_tab: :tests} = state, path, _user) when path in ["request", "response"] do
+    if FlowTestEditing.shown(state),
+      do: %{state | selected: %{kind: :test_end, path: path, side: String.to_existing_atom(path)}},
+      else: %{state | selected: nil}
+  end
 
   # The flow's Request or Response end: what the preview exchange
   # received and sent (`FlowExchangeDetails`), so the exchange is read now.

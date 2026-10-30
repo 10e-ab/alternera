@@ -113,16 +113,14 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTestsTest do
     saved: saved
   } do
     view = open_tests(conn, pipeline)
-    refute has_element?(view, "#pipeline-flow-test-outcome")
-
     view |> element("#pipeline-flow-test-#{saved.id}-pick") |> render_click()
 
     assert has_element?(view, "#pipeline-flow-test-outcome", "Passed")
     assert has_element?(view, ~s|[data-flow-node="after/0"] .ap-pill|)
 
-    # Picked again, it lets go.
+    # Picked again, it stays.
     view |> element("#pipeline-flow-test-#{saved.id}-pick") |> render_click()
-    refute has_element?(view, "#pipeline-flow-test-outcome")
+    assert has_element?(view, "#pipeline-flow-test-outcome", "Passed")
   end
 
   test "a draft change while Tests is shown runs them again, on the draft",
@@ -130,11 +128,25 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTestsTest do
     view = open_tests(conn, pipeline)
     assert outcome(view, saved) == "passed"
 
+    # Tests edits no pipeline: the change is made in Configuration.
+    view |> element("#pipeline-flow-mode button[phx-value-tab='configuration']") |> render_click()
     view |> element("#pipeline-flow-edit") |> render_click()
-    render_hook(view, "select_node", %{"path" => "after/0"})
-    view |> element("#pipeline-flow-details-remove") |> render_click()
+    view |> element("#pipeline-flow-mode-tests") |> render_click()
+    render_async(view, 10_000)
+    assert outcome(view, saved) == "passed"
 
-    # The step details closed: the tests show again, run on the draft.
+    # Someone else's change arrives, with Tests shown.
+    other = MaskingFixtures.member(tenant, "tenant_admin")
+    holder = spawn_link(fn -> Process.sleep(:infinity) end)
+    {:ok, session} = Sessions.open(Sessions.key(tenant.id, :pipeline, pipeline.id), seed: %{})
+    {:ok, client, _snapshot} = Session.join(session, other, mode: :edit, pid: holder)
+    {:ok, _rev} = Session.apply(session, client, %{"type" => "remove_node", "id" => "tag"})
+    send(view.pid, {:editing_observed, Sessions.key(tenant.id, :pipeline, pipeline.id)})
+    send(view.pid, {:flow_follow_draft, Sessions.key(tenant.id, :pipeline, pipeline.id)})
+    _ = render(view)
+    render_async(view, 10_000)
+
+    # The tests run again, on the draft.
     assert outcome(view, saved) == "failed"
     assert has_element?(view, "#pipeline-flow-tests-summary", "your draft")
     assert has_element?(view, "#pipeline-flow-mode-tests-failing", "1 failing")
@@ -146,7 +158,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTestsTest do
              Ash.get!(Pipeline, pipeline.id, tenant: tenant.id, authorize?: false).after
   end
 
-  test "a draft the flow does not draw is named, and Edit draws it",
+  test "a draft the flow does not draw is named, and Edit in Configuration draws it",
        %{conn: conn, pipeline: pipeline, saved: saved, tenant: tenant} do
     # Someone else's change, in the pipeline's draft.
     other = MaskingFixtures.member(tenant, "tenant_admin")
@@ -159,9 +171,15 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTestsTest do
     assert has_element?(view, "#pipeline-flow-unseen-draft")
     assert outcome(view, saved) == "passed"
 
-    view |> element("#pipeline-flow-unseen-draft-edit") |> render_click()
+    # Tests edits no pipeline.
+    refute has_element?(view, "#pipeline-flow-unseen-draft-edit")
 
+    view |> element("#pipeline-flow-mode button[phx-value-tab='configuration']") |> render_click()
+    view |> element("#pipeline-flow-unseen-draft-edit") |> render_click()
     refute has_element?(view, "#pipeline-flow-unseen-draft")
+
+    view |> element("#pipeline-flow-mode-tests") |> render_click()
+    render_async(view, 10_000)
     assert outcome(view, saved) == "failed"
   end
 
@@ -187,6 +205,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTestsTest do
       assert has_element?(view, "#pipeline-flow-tests-notice", "Ran and stored the tests")
       assert [_stored] = PipelineTests.history(saved, tenant.id)
 
+      view |> element("#pipeline-flow-test-#{saved.id}-pick") |> render_click()
       view |> element("#pipeline-flow-test-#{saved.id}-history-toggle") |> render_click()
       assert has_element?(view, "#pipeline-flow-test-#{saved.id}-history", "Passed")
     end
@@ -274,6 +293,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTestsTest do
       view = open_tests(log_in_user(conn, viewer), pipeline)
 
       assert has_element?(view, "#pipeline-flow-tests-run-saved")
+      view |> element("#pipeline-flow-test-#{saved.id}-pick") |> render_click()
       assert has_element?(view, "#pipeline-flow-test-#{saved.id}-history-toggle")
       refute has_element?(view, "#pipeline-flow-test-#{saved.id}-delete")
       refute has_element?(view, "#pipeline-flow-tests-schedule-edit")
@@ -298,6 +318,111 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTestsTest do
     render_async(view, 10_000)
 
     assert has_element?(view, "[id$='-test-#{saved.id}-result'][data-outcome='passed']")
+  end
+
+  describe "the test's panel" do
+    defp click_step(view), do: render_hook(view, "select_node", %{"path" => "after/0"})
+
+    test "entering Tests picks the first test; its sidebar shows the summary",
+         %{conn: conn, pipeline: pipeline, saved: saved} do
+      view = open_tests(conn, pipeline)
+
+      assert has_element?(view, "#pipeline-flow-test-#{saved.id}-pick[aria-pressed='true']")
+      assert has_element?(view, "#pipeline-flow-pte-name[value='#{saved.name}']")
+
+      assert has_element?(
+               view,
+               "#pipeline-flow-test-panel-result[data-outcome='passed']",
+               "Passed"
+             )
+
+      refute has_element?(view, "#pipeline-flow-test-panel-close")
+    end
+
+    test "a reload restores Tests with a test picked", %{
+      conn: conn,
+      pipeline: pipeline,
+      saved: saved
+    } do
+      {:ok, view, _html} = live(conn, ~p"/pipelines/#{pipeline}/flow?pipeline_tab=tests")
+      render_async(view, 10_000)
+      assert has_element?(view, "#pipeline-flow-test-#{saved.id}-pick[aria-pressed='true']")
+    end
+
+    test "History is in the sidebar, the row keeps Delete and not the rest",
+         %{conn: conn, pipeline: pipeline, saved: saved} do
+      view = open_tests(conn, pipeline)
+      row = "#pipeline-flow-test-#{saved.id}"
+
+      refute has_element?(view, "#{row} #{row}-history-toggle")
+      assert has_element?(view, "#{row} #{row}-delete")
+      assert has_element?(view, "#pipeline-flow-test-panel #{row}-history-toggle")
+      refute has_element?(view, "#{row}-edit")
+
+      view |> element("#{row}-history-toggle") |> render_click()
+      assert has_element?(view, "#pipeline-flow-test-panel #{row}-history")
+    end
+
+    test "a step shows the test's part of it, no tabs, and its close the summary",
+         %{conn: conn, pipeline: pipeline} do
+      view = open_tests(conn, pipeline)
+      click_step(view)
+
+      refute has_element?(view, "#pipeline-flow-test-tabs")
+      refute has_element?(view, "#pipeline-flow-details")
+      refute has_element?(view, "#pipeline-flow-test-panel")
+      assert has_element?(view, "#pipeline-flow-pte-section-close")
+
+      render_hook(view, "close_node", %{})
+      assert has_element?(view, "#pipeline-flow-test-panel")
+    end
+
+    test "Tests has no pipeline Edit, and entering it stops the pipeline's editing",
+         %{conn: conn, pipeline: pipeline} do
+      view = open_tests(conn, pipeline)
+      assert has_element?(view, "#pipeline-flow-test-edit", "Edit")
+      refute has_element?(view, "#pipeline-flow-edit")
+
+      # Stale, from a page drawn before the tab changed.
+      render_click(view, "flow_edit", %{})
+      refute has_element?(view, "#pipeline-flow-edit-save")
+
+      view
+      |> element("#pipeline-flow-mode button[phx-value-tab='configuration']")
+      |> render_click()
+
+      view |> element("#pipeline-flow-edit") |> render_click()
+      assert has_element?(view, "#pipeline-flow-edit-save")
+
+      view |> element("#pipeline-flow-mode-tests") |> render_click()
+      refute has_element?(view, "#pipeline-flow-edit-save")
+      click_step(view)
+      assert has_element?(view, "#pipeline-flow-test-editor")
+      refute has_element?(view, "#pipeline-flow-details")
+    end
+
+    test "Parallel shows the sidebar and one Edit, of the test",
+         %{conn: conn, pipeline: pipeline} do
+      {:ok, view, _html} =
+        live(conn, ~p"/pipelines/#{pipeline}/flow?pipeline_layout=parallel&pipeline_tab=tests")
+
+      render_async(view, 10_000)
+
+      assert has_element?(view, "#pipeline-flow-test-panel")
+      assert has_element?(view, "#pipeline-flow-test-edit")
+      refute has_element?(view, "#pipeline-flow-parallel-save")
+    end
+
+    test "a read-only member has the sidebar with History, and no Edit test",
+         %{conn: conn, tenant: tenant, pipeline: pipeline, saved: saved} do
+      member = MaskingFixtures.member(tenant, "log_viewer")
+      view = open_tests(log_in_user(conn, member), pipeline)
+
+      row = "#pipeline-flow-test-#{saved.id}"
+      assert has_element?(view, "#pipeline-flow-test-panel #{row}-history-toggle")
+      refute has_element?(view, "#pipeline-flow-test-edit")
+      refute has_element?(view, "#{row}-delete")
+    end
   end
 
   describe "the pages" do
@@ -354,9 +479,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTestsTest do
 
       tests_page(view, 2)
 
-      assert has_element?(view, "#pipeline-flow-tests-pinned", "page 1")
-      assert has_element?(view, "#pipeline-flow-test-#{saved.id}-pick[aria-pressed='true']")
-      assert test_rows(view) == 3
+      refute has_element?(view, "#pipeline-flow-test-#{saved.id}-pick")
+      assert has_element?(view, "#pipeline-flow-pte-name[value='#{saved.name}']")
+      assert test_rows(view) == 2
     end
 
     test "a test saved from the preview shows its page",

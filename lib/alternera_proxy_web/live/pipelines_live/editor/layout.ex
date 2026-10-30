@@ -351,12 +351,14 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Layout do
         [data-pipeline-editor][data-collapsed~="preview"] [data-editor-strip="preview"] { display: flex; }
       }
 
+      /* The Text layout's YAML stands in for Details and Pipeline: what was
+         collapsed in the form does not narrow it. */
       @media (width >= 96rem) {
-        [data-pipeline-editor][data-collapsed~="details"] [data-editor-with-preview],
-        [data-pipeline-editor][data-collapsed~="pipeline"] [data-editor-with-preview] {
+        [data-pipeline-editor][data-collapsed~="details"] [data-editor-with-preview]:not(:has(> [data-editor-column="text"])),
+        [data-pipeline-editor][data-collapsed~="pipeline"] [data-editor-with-preview]:not(:has(> [data-editor-column="text"])) {
           grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
         }
-        [data-pipeline-editor][data-collapsed~="details"][data-collapsed~="pipeline"] [data-editor-with-preview] {
+        [data-pipeline-editor][data-collapsed~="details"][data-collapsed~="pipeline"] [data-editor-with-preview]:not(:has(> [data-editor-column="text"])) {
           grid-template-columns: 6.5rem minmax(0, 1fr);
         }
       }

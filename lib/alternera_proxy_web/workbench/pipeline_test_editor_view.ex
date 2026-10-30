@@ -49,6 +49,8 @@ defmodule AlterneraProxyWeb.Workbench.PipelineTestEditorView do
   """
   attr :draft, :map, required: true
   attr :owner, :map, required: true
+  attr :owner_link, :boolean, default: true, doc: "the owner's name opens it in the Workbench"
+  attr :draft_line, :boolean, default: true, doc: "with `draft_line/1` under it"
   attr :read_only, :boolean, required: true
   attr :dirty, :boolean, required: true
   attr :running, :boolean, required: true
@@ -62,7 +64,6 @@ defmodule AlterneraProxyWeb.Workbench.PipelineTestEditorView do
     assigns =
       assigns
       |> assign(:labels, Enum.map(assigns.draft["labels"] || [], &pair/1))
-      |> assign(:expectations?, PipelineTestDraft.expectations?(assigns.draft))
 
     ~H"""
     <div
@@ -93,6 +94,7 @@ defmodule AlterneraProxyWeb.Workbench.PipelineTestEditorView do
         <span class="text-sm text-gray-600 dark:text-gray-300">
           of
           <button
+            :if={@owner_link}
             type="button"
             id={@dom_prefix <> "pte-owner"}
             data-workbench-open={"pipeline:#{@owner.id}"}
@@ -101,6 +103,7 @@ defmodule AlterneraProxyWeb.Workbench.PipelineTestEditorView do
           >
             {@owner.name}
           </button>
+          <span :if={not @owner_link} id={@dom_prefix <> "pte-owner-name"}>{@owner.name}</span>
         </span>
         <div class="flex items-center gap-1.5">
           <.switch_button
@@ -196,80 +199,113 @@ defmodule AlterneraProxyWeb.Workbench.PipelineTestEditorView do
         </span>
       </div>
 
-      <div
-        :if={not @read_only}
-        id={@dom_prefix <> "pte-draft-line"}
-        class="mt-3 flex flex-wrap items-center gap-2"
+      <.draft_line
+        :if={@draft_line}
+        draft={@draft}
+        read_only={@read_only}
+        dirty={@dirty}
+        running={@running}
+        can_take={@can_take}
+        error={@error}
+        target={@target}
+        dom_prefix={@dom_prefix}
+      />
+    </div>
+    """
+  end
+
+  @doc """
+  The draft's line: Unsaved changes, Run, Take result as expectations,
+  Discard and Save, with why a Save needs more and its last refusal. Nothing
+  for a read-only test.
+  """
+  attr :draft, :map, required: true
+  attr :read_only, :boolean, required: true
+  attr :dirty, :boolean, required: true
+  attr :running, :boolean, required: true
+  attr :can_take, :boolean, required: true
+  attr :error, :string, default: nil
+  attr :target, :any, required: true
+  attr :dom_prefix, :string, required: true
+  attr :class, :string, default: "mt-3"
+
+  def draft_line(assigns) do
+    assigns = assign(assigns, :expectations?, PipelineTestDraft.expectations?(assigns.draft))
+
+    ~H"""
+    <div
+      :if={not @read_only}
+      id={@dom_prefix <> "pte-draft-line"}
+      class={["flex flex-wrap items-center gap-2", @class]}
+    >
+      <span
+        :if={@dirty}
+        id={@dom_prefix <> "pte-dirty"}
+        class="ap-pill ap-pill-amber"
       >
-        <span
-          :if={@dirty}
-          id={@dom_prefix <> "pte-dirty"}
-          class="ap-pill ap-pill-amber"
+        Unsaved changes
+      </span>
+      <div class="ml-auto flex flex-wrap items-center gap-2">
+        <button
+          type="button"
+          id={@dom_prefix <> "pte-run"}
+          phx-click="run"
+          phx-target={@target}
+          disabled={@running}
+          title="Run the draft, unsaved, against the pipelines"
+          class="ap-btn ap-btn-outline ap-btn-sm"
         >
-          Unsaved changes
-        </span>
-        <div class="ml-auto flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            id={@dom_prefix <> "pte-run"}
-            phx-click="run"
-            phx-target={@target}
-            disabled={@running}
-            title="Run the draft, unsaved, against the pipelines"
-            class="ap-btn ap-btn-outline ap-btn-sm"
-          >
-            <.icon
-              name={if @running, do: "hero-arrow-path", else: "hero-play"}
-              class={["w-4 h-4 mr-1", @running && "animate-spin"]}
-            /> Run
-          </button>
-          <button
-            type="button"
-            id={@dom_prefix <> "pte-take"}
-            phx-click="take"
-            phx-target={@target}
-            disabled={not @can_take}
-            title="Make what the last run observed the test's expectations"
-            class="ap-btn ap-btn-outline ap-btn-sm"
-          >
-            Take result as expectations
-          </button>
-          <button
-            type="button"
-            id={@dom_prefix <> "pte-discard"}
-            phx-click="discard"
-            phx-target={@target}
-            disabled={not @dirty}
-            class="ap-btn ap-btn-danger-outline ap-btn-sm"
-          >
-            Discard
-          </button>
-          <button
-            type="button"
-            id={@dom_prefix <> "pte-save"}
-            phx-click="save"
-            phx-target={@target}
-            class="ap-btn ap-btn-primary ap-btn-sm"
-          >
-            Save
-          </button>
-        </div>
-        <p
-          :if={not @expectations?}
-          id={@dom_prefix <> "pte-save-note"}
-          class="basis-full text-right text-xs text-gray-500 dark:text-gray-300"
+          <.icon
+            name={if @running, do: "hero-arrow-path", else: "hero-play"}
+            class={["w-4 h-4 mr-1", @running && "animate-spin"]}
+          /> Run
+        </button>
+        <button
+          type="button"
+          id={@dom_prefix <> "pte-take"}
+          phx-click="take"
+          phx-target={@target}
+          disabled={not @can_take}
+          title="Make what the last run observed the test's expectations"
+          class="ap-btn ap-btn-outline ap-btn-sm"
         >
-          Save needs expectations: run the test, then take its result as expectations.
-        </p>
-        <p
-          :if={@error}
-          id={@dom_prefix <> "pte-error"}
-          role="alert"
-          class="basis-full text-right text-xs font-medium text-red-700 dark:text-red-400"
+          Take result as expectations
+        </button>
+        <button
+          type="button"
+          id={@dom_prefix <> "pte-discard"}
+          phx-click="discard"
+          phx-target={@target}
+          disabled={not @dirty}
+          class="ap-btn ap-btn-danger-outline ap-btn-sm"
         >
-          {@error}
-        </p>
+          Discard
+        </button>
+        <button
+          type="button"
+          id={@dom_prefix <> "pte-save"}
+          phx-click="save"
+          phx-target={@target}
+          class="ap-btn ap-btn-primary ap-btn-sm"
+        >
+          Save
+        </button>
       </div>
+      <p
+        :if={not @expectations?}
+        id={@dom_prefix <> "pte-save-note"}
+        class="basis-full text-right text-xs text-gray-500 dark:text-gray-300"
+      >
+        Save needs expectations: run the test, then take its result as expectations.
+      </p>
+      <p
+        :if={@error}
+        id={@dom_prefix <> "pte-error"}
+        role="alert"
+        class="basis-full text-right text-xs font-medium text-red-700 dark:text-red-400"
+      >
+        {@error}
+      </p>
     </div>
     """
   end
@@ -372,8 +408,18 @@ defmodule AlterneraProxyWeb.Workbench.PipelineTestEditorView do
   attr :read_only, :boolean, required: true
   attr :target, :any, required: true
   attr :dom_prefix, :string, required: true
+  attr :only, :list, default: nil, doc: "the stubs' keys to show, nil for all"
 
   def answers_tab(assigns) do
+    stubs = assigns.draft["stubs"] || []
+
+    assigns =
+      assign(
+        assigns,
+        :stubs,
+        if(assigns.only, do: Enum.filter(stubs, &(&1["key"] in assigns.only)), else: stubs)
+      )
+
     ~H"""
     <div class="space-y-3">
       <.form
@@ -389,7 +435,7 @@ defmodule AlterneraProxyWeb.Workbench.PipelineTestEditorView do
           class="space-y-3"
         >
           <.stub
-            :for={stub <- @draft["stubs"] || []}
+            :for={stub <- @stubs}
             stub={stub}
             read_only={@read_only}
             target={@target}
@@ -398,7 +444,7 @@ defmodule AlterneraProxyWeb.Workbench.PipelineTestEditorView do
         </fieldset>
       </.form>
       <p
-        :if={(@draft["stubs"] || []) == []}
+        :if={@stubs == []}
         id={@dom_prefix <> "pte-answers-empty"}
         class="text-sm text-gray-600 dark:text-gray-300"
       >
@@ -425,7 +471,7 @@ defmodule AlterneraProxyWeb.Workbench.PipelineTestEditorView do
         </select>
       </.form>
       <p
-        :if={not @read_only and @steps == []}
+        :if={not @read_only and @steps == [] and is_nil(@only)}
         id={@dom_prefix <> "pte-no-calls"}
         class="text-xs text-gray-500 dark:text-gray-300"
       >
@@ -631,11 +677,50 @@ defmodule AlterneraProxyWeb.Workbench.PipelineTestEditorView do
 
   # ---- Expectations ----------------------------------------------------------
 
+  @doc """
+  What can be added with a click (`AssertionSuggestions.suggestions/3`), each
+  saying where it comes from in its title.
+  """
+  attr :suggested, :list, required: true
+  attr :target, :any, required: true
+  attr :dom_prefix, :string, required: true
+
+  def suggestions(assigns) do
+    ~H"""
+    <section :if={@suggested != []} id={@dom_prefix <> "pte-suggestions"} class="mb-3">
+      <h4 class="ap-flow-details-heading">Suggested</h4>
+      <div class="flex flex-wrap gap-1.5">
+        <button
+          :for={{suggestion, index} <- Enum.with_index(@suggested)}
+          type="button"
+          id={@dom_prefix <> "pte-suggestion-#{index}"}
+          phx-click="add_suggestion"
+          phx-value-index={index}
+          phx-target={@target}
+          data-source={suggestion.source}
+          title={suggestion_source(suggestion.source)}
+          class="ap-btn ap-btn-outline ap-btn-xs max-w-full truncate"
+        >
+          <.icon name="hero-plus" class="w-3 h-3 mr-1" /> {suggestion.label}
+        </button>
+      </div>
+    </section>
+    """
+  end
+
+  defp suggestion_source(:run), do: "From the test's latest run"
+  defp suggestion_source(:recorded), do: "From the test's recording"
+  defp suggestion_source(:exchange), do: "From the exchange the flow previews"
+
   @doc "The Expectations tab: the assertion tree, in the assertion builder."
   attr :draft, :map, required: true
   attr :read_only, :boolean, required: true
   attr :target, :any, required: true
   attr :dom_prefix, :string, required: true
+
+  attr :results, :map, default: %{}, doc: "`Compare.results/1`: each assertion's by its id"
+  attr :completions, :map, default: %{}, doc: "`AssertionSuggestions.completions/1`"
+  attr :compact, :boolean, default: false, doc: "each row one line that opens, for a sidebar"
 
   def expectations_tab(assigns) do
     ~H"""
@@ -647,12 +732,19 @@ defmodule AlterneraProxyWeb.Workbench.PipelineTestEditorView do
       >
         No expectations yet. Run the test and take its result as expectations, or add assertions here.
       </p>
-      <fieldset id={@dom_prefix <> "pte-expectations-fields"} disabled={@read_only}>
+      <fieldset
+        id={@dom_prefix <> "pte-expectations-fields"}
+        disabled={@read_only}
+        class="min-w-0"
+      >
         <AssertionBuilder.assertion_builder
           assertions={@draft["expectations"]}
           target={@target}
           assertion_types={assertion_types()}
+          results={@results}
+          exchange_data={@completions}
           dom_prefix={@dom_prefix <> "pte-"}
+          compact={@compact}
         />
       </fieldset>
     </div>
@@ -815,7 +907,7 @@ defmodule AlterneraProxyWeb.Workbench.PipelineTestEditorView do
           <% @read_only -> %>
             Not run here.
           <% @owner_draft -> %>
-            Not run yet. Run tries this test as it stands here, unsaved, against the unsaved draft in the {@owner_draft.name} tab.
+            Not run yet. Run tries this test as it stands here, unsaved, against the unsaved draft of {@owner_draft.name}.
           <% true -> %>
             Not run yet. Run tries this test as it stands here, unsaved, against the saved pipelines.
         <% end %>
@@ -870,7 +962,7 @@ defmodule AlterneraProxyWeb.Workbench.PipelineTestEditorView do
   defp ordinal_text(ordinal) when is_integer(ordinal), do: "call #{ordinal + 1}"
   defp ordinal_text(_none), do: "call 1"
 
-  defp against_text({:draft, name}), do: "Ran against the draft in the #{name} tab."
+  defp against_text({:draft, name}), do: "Ran against the unsaved draft of #{name}."
   defp against_text(_saved), do: "Ran against the saved pipeline."
 
   # How many of the run's assertions held: `{passed, total}`, nil when

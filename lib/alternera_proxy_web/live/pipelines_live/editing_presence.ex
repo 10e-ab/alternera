@@ -113,8 +113,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditingPresence do
   end
 
   @doc """
-  Everyone in the session, one chip each (the others only, with `hide_me`:
-  the editors leave out the viewer's own). One row that never wraps: a
+  The others in the session, one chip each, never this client's own. One row that never wraps: a
   join or a leave must not push the editor under it down. `noun` names
   the document (the tests editor's is `"test"`).
 
@@ -130,10 +129,6 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditingPresence do
   attr :jump, :string, default: nil
   attr :jump_target, :any, default: nil
 
-  attr :hide_me, :boolean,
-    default: false,
-    doc: "leave out this client's own chip (`me`): an editor shows only the others in it"
-
   attr :id_prefix, :string,
     default: "editing",
     doc:
@@ -144,9 +139,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditingPresence do
     assigns =
       assigns
       |> assign(:chip_class, @chip)
-      |> update(:clients, fn clients ->
-        if assigns.hide_me, do: Enum.reject(clients, &(&1.id == assigns.me)), else: clients
-      end)
+      |> update(:clients, fn clients -> Enum.reject(clients, &(&1.id == assigns.me)) end)
 
     ~H"""
     <div
@@ -192,7 +185,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditingPresence do
           name="hero-cpu-chip"
           class="w-3 h-3"
         />
-        {client.name}<span :if={client.id == @me} class="text-gray-500 dark:text-gray-400">(you)</span><span
+        {client.name}<span
           :if={@places[client.id]}
           data-editing-place
           class="text-gray-500 dark:text-gray-400"

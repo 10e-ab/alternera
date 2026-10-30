@@ -129,6 +129,24 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTestActions do
 
   def run_saved(state), do: state
 
+  @doc """
+  The tests run and stored after the pipeline was saved, notifying of what
+  fails (`PipelineTests.run_after_save/3`). What ran here before was against
+  the old pipeline, so it goes.
+  """
+  @spec run_after_save(FlowState.t()) :: FlowState.t()
+  def run_after_save(%{tests: %{} = tests} = state) do
+    %{
+      state
+      | tests: %{
+          tests
+          | results: %{},
+            saving?: true,
+            jobs: [:run_after_save | List.delete(tests.jobs, :run_saved)]
+        }
+    }
+  end
+
   @doc "Saves a test of the pipeline from the preview's exchange, and lists it."
   @spec save_from_preview(FlowState.t(), term()) :: FlowState.t()
   def save_from_preview(state, user) do
@@ -267,6 +285,12 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTestActions do
              )
            end}
 
+        :run_after_save ->
+          {:flow_tests_saved,
+           fn ->
+             PipelineTests.run_after_save(pipeline_id, tenant_id, actor: user)
+           end}
+
         {:staleness, id} ->
           {:flow_tests_staleness,
            fn -> {id, TestStalenessChecker.check_pipeline_test(id, tenant_id)} end}
@@ -335,6 +359,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTestActions do
   @spec dismiss(FlowState.t()) :: FlowState.t()
   def dismiss(%{tests: %{} = tests} = state), do: %{state | tests: %{tests | notice: nil}}
   def dismiss(state), do: state
+
+  @doc "What happened, as the panel's notice."
+  @spec tell(FlowState.t(), :info | :error, String.t()) :: FlowState.t()
+  def tell(state, kind, text), do: notice(state, kind, text)
 
   defp notice(%{tests: %{} = tests} = state, kind, text),
     do: %{state | tests: %{tests | notice: {kind, text}}}

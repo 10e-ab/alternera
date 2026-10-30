@@ -846,6 +846,14 @@ defmodule AlterneraProxy.Mcp.PipelineGuide do
       pipelines and stores the run; run_pipeline_tests_on_draft
       (pipeline_id plus the fields preview_pipeline takes) tries a change
       before saving it, and stores nothing.
+    - A test's expectations may name a step (pipeline_id, step_id):
+      step_called (operator exactly, at_least or never, value a count; a step
+      not run counts 0), step_input and step_output (a spy: side request or
+      response, part method, url, status, header with header_name, or json
+      with a JSON path, operator equals, contains, exists or matches; or
+      part body, the whole body, with a request_body assertion's operators
+      and fields), step_summary, and step_outcome, kept for saved tests. They
+      are written on the flow's Tests tab and come back with the test.
     - A failure lists each expectation with its expected and actual value.
       If the change was meant, accept_pipeline_test_result takes the run's
       result; if a value changes on every run, pipeline_test_ignorable
