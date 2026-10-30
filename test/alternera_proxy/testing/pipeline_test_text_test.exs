@@ -121,6 +121,16 @@ defmodule AlterneraProxy.Testing.PipelineTestTextTest do
              [["accept", "*/*"]]
   end
 
+  test "a pasted copy of an answer is a new one, with its own ids" do
+    {:ok, fields} = PipelineTestText.parse(PipelineTestText.render(@draft))
+    fields = update_in(fields, ["answers"], fn [first | _] = rows -> rows ++ [first] end)
+
+    assert [%{"key" => "k1", "id" => "s1"}, %{"key" => "k2"}, %{"key" => key, "id" => nil}] =
+             PipelineTestText.merge(fields, @draft)["stubs"]
+
+    assert key not in ["k1", "k2"]
+  end
+
   test "a binary answer keeps what the text does not show" do
     draft = put_in(@draft, ["stubs", Access.at(1), "response_text_body"], "stored")
     assert round_trip(PipelineTestText.render(draft), draft) == draft

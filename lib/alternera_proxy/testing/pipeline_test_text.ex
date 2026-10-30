@@ -254,7 +254,7 @@ defmodule AlterneraProxy.Testing.PipelineTestText do
       "enabled" => fields["enabled"] != false,
       "labels" => Enum.map(fields["labels"] || %{}, fn {key, value} -> [key, text(value)] end),
       "input" => merged_input(fields["request"] || %{}),
-      "stubs" => Enum.map(fields["answers"] || [], &merged_stub(&1, draft["stubs"] || [])),
+      "stubs" => merged_stubs(fields["answers"] || [], draft["stubs"] || []),
       "store_seed" => fields["store_seed"] || [],
       "expectations" => merged_group(fields["expectations"] || %{}, draft["expectations"] || %{}),
       "ignored_headers" => fields["ignored_headers"] || [],
@@ -271,14 +271,26 @@ defmodule AlterneraProxy.Testing.PipelineTestText do
     }
   end
 
-  defp merged_stub(row, stubs) do
-    kind = row["kind"] || "upstream"
-    same = {kind, row["pipeline_id"], row["step_id"], row["ordinal"] || 0}
+  # Each stub is taken once: a pasted copy of an answer is a new one.
+  defp merged_stubs(rows, stubs) do
+    {merged, _left} =
+      Enum.map_reduce(rows, stubs, fn row, left ->
+        kind = row["kind"] || "upstream"
+        same = {kind, row["pipeline_id"], row["step_id"], row["ordinal"] || 0}
 
-    stub =
-      Enum.find(stubs, &({&1["kind"], &1["pipeline_id"], &1["step_id"], &1["ordinal"]} == same)) ||
-        PipelineTestDraft.upstream_stub()
+        found =
+          Enum.find(
+            left,
+            &({&1["kind"], &1["pipeline_id"], &1["step_id"], &1["ordinal"]} == same)
+          )
 
+        {merged_stub(row, kind, found || PipelineTestDraft.upstream_stub()), left -- [found]}
+      end)
+
+    merged
+  end
+
+  defp merged_stub(row, kind, stub) do
     Map.merge(stub, %{
       "kind" => kind,
       "pipeline_id" => row["pipeline_id"],
