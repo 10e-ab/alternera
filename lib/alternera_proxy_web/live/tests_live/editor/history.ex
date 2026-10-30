@@ -100,7 +100,8 @@ defmodule AlterneraProxyWeb.TestsLive.Editor.History do
           do: List.delete(history.compare, revision),
           else: Enum.take(history.compare ++ [revision], -2)
 
-      draw(socket, %{history | compare: ticked}, versions)
+      # A tick only stands on a version that exists: a comparison draws both.
+      draw(socket, %{history | compare: Enum.filter(ticked, &version(versions, &1))}, versions)
     end)
   end
 

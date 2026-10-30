@@ -384,6 +384,18 @@ defmodule AlterneraProxyWeb.TestsLive.EditorTextTest do
       assert has_element?(view, "#test-history-diff", "status_code: 201")
     end
 
+    test "a tick on a version that does not exist is dropped", %{view: view} do
+      view |> element("#test-history-compare-1") |> render_click()
+
+      for revision <- ["999", "junk"] do
+        view |> element("#test-history-compare-3") |> render_click(%{"revision" => revision})
+      end
+
+      refute has_element?(view, "#test-history-diff")
+      view |> element("#test-history-compare-3") |> render_click()
+      assert has_element?(view, "#test-history-diff", "status_code: 202")
+    end
+
     test "Restore saves the whole version as a new one", %{view: view} = ctx do
       view |> element("#test-history-pick-1") |> render_click()
       view |> element("#test-history-restore") |> render_click()
