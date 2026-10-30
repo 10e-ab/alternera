@@ -988,8 +988,9 @@ of those texts, so masking is the Text layout's. Restore
 where `Components.VersionHistory`, which the tests list's History modal
 still uses, re-applies only the fields of the version's own record.
 
-Configuration has two layouts (`TestsLive.Editor.TextMode`, the
-assign `editor_layout`): Parallel, the form's columns, and Text, the test
+Configuration has four layouts (`TestsLive.Editor.TextMode`, the
+assign `editor_layout`): Horizontal and Vertical, a mock or spy on a canvas
+(`Editor.FlowMode`, below), Parallel, the form's columns, and Text, the test
 as YAML (`Testing.TestText`, on the same `YamlText` core as
 `PipelineText`) in the `YamlTextEditor` component (`data-events="test_text"`,
 the `test_yaml` mode: YAML with a `response_script: |` block coloured as
@@ -1020,6 +1021,28 @@ as it mounts asks for the address's layout when the server drew another
 kept under `editor_layout_pick`, as the host's assigns are put on the
 socket each time a test opens. Suggest is `TextSuggestions` with kind
 `:test`, under the same two switches as a pipeline's.
+
+`Editor.FlowMode` draws one test on the `FlowCanvas` hook and the `ap-flow`
+classes of the pipeline flow. It has no `FlowState`: the nodes are worked out
+from `:flow_doc`, the working copy masked as Text's is, refreshed after every
+event and session message, and the outcomes from `:flow_run`, the newest
+execution, read when the layout is picked. `select_node` (the hook's click)
+sets `:flow_selected`, and a node's contents show in the panel beside the
+canvas. The panel only shows: `{:test_editor_viewing, true}` tells the host,
+whose footer draws Edit in Save's place (`TestEditorHost.save_buttons/1`).
+Edit (`test_flow_edit`) sets `:flow_editing`, and the form's fieldset stands
+in the panel's place (`ap-test-flow-edit`), `FlowMode.column/1` picking the
+`data-test-column` shown and the rest hidden by CSS, still in the form Save
+submits. A change of layout ends it. In Text the same panel is the sidebar
+(`FlowMode.sidebar/1`), right of the text, and follows it, as `:flow_doc`
+does.
+A mock's assertions on the request sit under the
+`assertions` map's `request` key, a spy's on the answer at its top level, and
+`FlowMode.assertions/2` flattens the groups. The orientation is the layout,
+given to the hook as `data-url-orientation`; the canvas's DOM id names it, so
+a change of orientation mounts the hook again and refits. The hook's
+`data-sync-url` is left unset, because `LayoutAddress` on the switch keeps
+`?test_layout=`. A probe keeps Parallel and Text only.
 
 In tests a session inherits its opener's `$callers` and settings-cache
 instance (`SettingsCache.instance_pdict_entries/0`), as a Task would, so

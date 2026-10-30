@@ -302,13 +302,17 @@
         <TextMode.layout_switch
           :if={@editor_tab == :configuration}
           layout={@editor_layout}
+          flow={FlowMode.offered?(@test)}
           myself={@myself}
           dom_prefix={@dom_prefix}
         />
       </Tabs.bar>
 
       <%!-- The columns' headings, in the columns' widths. --%>
-      <div :if={Tabs.fields?(assigns)} class="hidden xl:flex gap-6 mb-2">
+      <div
+        :if={Tabs.fields?(assigns) and not FlowMode.editing?(assigns)}
+        class="hidden xl:flex gap-6 mb-2"
+      >
         <h3 class="flex h-10 flex-1 min-w-[300px] items-center text-lg font-bold text-gray-900 dark:text-white">
           Test
         </h3>
@@ -354,194 +358,156 @@
       <%!-- Three column flex layout. A fieldset, so that one attribute
          disables every field and button in it for a viewer who only reads
          or watches the test. --%>
-      <%!-- Text, Executions and History: the form holds no field, the working
+      <%!-- Text, the canvas, Executions and History: the form holds no field, the working
          copy is the test (`TextMode.text_column/1`, drawn under the form). --%>
       <input :if={not Tabs.fields?(assigns)} type="hidden" name="test[_layout]" value="text" />
-      <fieldset
-        :if={Tabs.fields?(assigns)}
-        id={@dom_prefix <> "test-editor-fields"}
-        disabled={@read_only}
-        class="min-w-0 border-0 p-0 m-0"
+      <div
+        id={@dom_prefix <> "test-flow-edit"}
+        class={FlowMode.editing?(assigns) && "ap-test-flow-edit"}
+        data-column={FlowMode.editing?(assigns) && FlowMode.column(@flow_selected)}
       >
-        <div class="flex flex-wrap xl:flex-nowrap gap-4 sm:gap-6">
-          <%!-- LEFT COLUMN: Basic fields and conditions --%>
-          <div class="w-full xl:flex-1 xl:min-w-[300px] space-y-4 self-start">
-            <%!-- Basic fields: Test ID, Linked Exchange, Environment, Name, Description --%>
-            <.basic_fields_section
-              test={@test}
-              myself={@myself}
-              collab={
-                EditingFeedback.collab(
-                  @editing,
-                  @editing_clients,
-                  @editing_changes,
-                  @editing_feedback,
-                  @myself,
-                  @editing_mark_open,
-                  @dom_prefix <> "test-editing"
-                )
-              }
-              available_environments={@available_environments}
-              exchange_id_input={Map.get(assigns, :exchange_id_input, "")}
-              dom_prefix={@dom_prefix}
-            />
-
-            <%!-- Probe-specific request configuration --%>
-            <.probe_request_config_section
-              test={@test}
-              myself={@myself}
-              exchange_data={@exchange_data}
-              collab={
-                EditingFeedback.collab(
-                  @editing,
-                  @editing_clients,
-                  @editing_changes,
-                  @editing_feedback,
-                  @myself,
-                  @editing_mark_open,
-                  @dom_prefix <> "test-editing"
-                )
-              }
-              available_variables={@available_variables}
-              tenant_id={@tenant_id}
-              masking={@masking}
-              body_masking={@body_masking}
-              field_errors={@field_errors}
-              dom_prefix={@dom_prefix}
-            />
-
-            <%!-- Priority (not for probes) --%>
-            <.priority_method_section
-              test={@test}
-              collab={
-                EditingFeedback.collab(
-                  @editing,
-                  @editing_clients,
-                  @editing_changes,
-                  @editing_feedback,
-                  @myself,
-                  @editing_mark_open,
-                  @dom_prefix <> "test-editing"
-                )
-              }
-              dom_prefix={@dom_prefix}
-            />
-
-            <%!-- Labels Section --%>
-            <.labels_editor
-              test={@test}
-              myself={@myself}
-              collab={
-                EditingFeedback.collab(
-                  @editing,
-                  @editing_clients,
-                  @editing_changes,
-                  @editing_feedback,
-                  @myself,
-                  @editing_mark_open,
-                  @dom_prefix <> "test-editing"
-                )
-              }
-              dom_prefix={@dom_prefix}
-            />
-
-            <%!-- Conditions Section (not shown for probe tests): the host the
-             test matches, then the conditions, as in the pipeline editor. --%>
+        <FlowMode.canvas
+          :if={FlowMode.drawn?(assigns) and Map.has_key?(assigns, :flow_doc)}
+          doc={@flow_doc}
+          layout={@editor_layout}
+          run={@flow_run}
+          selected={@flow_selected}
+          editing={FlowMode.editing?(assigns)}
+          user={@current_user}
+          myself={@myself}
+          dom_prefix={@dom_prefix}
+        />
+        <fieldset
+          :if={Tabs.fields?(assigns)}
+          id={@dom_prefix <> "test-editor-fields"}
+          disabled={@read_only}
+          class="min-w-0 border-0 p-0 m-0"
+        >
+          <div class="flex flex-wrap xl:flex-nowrap gap-4 sm:gap-6">
+            <%!-- LEFT COLUMN: Basic fields and conditions --%>
             <div
-              :if={to_string(Map.get(@test, :type)) != "probe"}
-              class="border-t border-gray-200 dark:border-gray-700 pt-4"
+              data-test-column="test"
+              class="w-full xl:flex-1 xl:min-w-[300px] space-y-4 self-start"
             >
-              <div class="flex items-center justify-between mb-3">
-                <h3 class="text-sm font-medium text-gray-700 dark:text-gray-300">
-                  Match Conditions
-                </h3>
-                <%!-- An action picker, not a field: it fires add_condition and must return to
+              <%!-- Basic fields: Test ID, Linked Exchange, Environment, Name, Description --%>
+              <.basic_fields_section
+                test={@test}
+                myself={@myself}
+                collab={
+                  EditingFeedback.collab(
+                    @editing,
+                    @editing_clients,
+                    @editing_changes,
+                    @editing_feedback,
+                    @myself,
+                    @editing_mark_open,
+                    @dom_prefix <> "test-editing"
+                  )
+                }
+                available_environments={@available_environments}
+                exchange_id_input={Map.get(assigns, :exchange_id_input, "")}
+                dom_prefix={@dom_prefix}
+              />
+
+              <%!-- Probe-specific request configuration --%>
+              <.probe_request_config_section
+                test={@test}
+                myself={@myself}
+                exchange_data={@exchange_data}
+                collab={
+                  EditingFeedback.collab(
+                    @editing,
+                    @editing_clients,
+                    @editing_changes,
+                    @editing_feedback,
+                    @myself,
+                    @editing_mark_open,
+                    @dom_prefix <> "test-editing"
+                  )
+                }
+                available_variables={@available_variables}
+                tenant_id={@tenant_id}
+                masking={@masking}
+                body_masking={@body_masking}
+                field_errors={@field_errors}
+                dom_prefix={@dom_prefix}
+              />
+
+              <%!-- Priority (not for probes) --%>
+              <.priority_method_section
+                test={@test}
+                collab={
+                  EditingFeedback.collab(
+                    @editing,
+                    @editing_clients,
+                    @editing_changes,
+                    @editing_feedback,
+                    @myself,
+                    @editing_mark_open,
+                    @dom_prefix <> "test-editing"
+                  )
+                }
+                dom_prefix={@dom_prefix}
+              />
+
+              <%!-- Labels Section --%>
+              <.labels_editor
+                test={@test}
+                myself={@myself}
+                collab={
+                  EditingFeedback.collab(
+                    @editing,
+                    @editing_clients,
+                    @editing_changes,
+                    @editing_feedback,
+                    @myself,
+                    @editing_mark_open,
+                    @dom_prefix <> "test-editing"
+                  )
+                }
+                dom_prefix={@dom_prefix}
+              />
+
+              <%!-- Conditions Section (not shown for probe tests): the host the
+             test matches, then the conditions, as in the pipeline editor. --%>
+              <div
+                :if={to_string(Map.get(@test, :type)) != "probe"}
+                class="border-t border-gray-200 dark:border-gray-700 pt-4"
+              >
+                <div class="flex items-center justify-between mb-3">
+                  <h3 class="text-sm font-medium text-gray-700 dark:text-gray-300">
+                    Match Conditions
+                  </h3>
+                  <%!-- An action picker, not a field: it fires add_condition and must return to
                  its placeholder. The server cannot do that — the assign behind it is
                  constant "", so LiveView diffs the markup as unchanged and never patches
                  the browser's own selection back, which meant picking the same type twice
                  in a row fired no change event and silently added nothing. ResetSelect
                  clears it client-side after the push. --%>
-                <ConditionEditor.picker
-                  id={@dom_prefix <> "add-condition-picker"}
-                  hook="ResetSelect"
-                  types={condition_types()}
-                  target={@myself}
-                  aria_label="Add match condition"
-                />
-              </div>
-
-              <%!-- The host pattern is one field: its two choices and the
-               pattern travel as one `set_field`. --%>
-              <fieldset
-                id={@dom_prefix <> "test-host-editing-field"}
-                data-editing-node="meta"
-                data-editing-field="host_pattern"
-                class="relative min-w-0 border-0 p-0 m-0"
-              >
-                <.test_host_field
-                  test={@test}
-                  host_mode={assigns[:host_mode]}
-                  myself={@myself}
-                  class="mb-4"
-                  dom_prefix={@dom_prefix}
-                />
-                <EditingPresence.in_field
-                  collab={
-                    EditingFeedback.collab(
-                      @editing,
-                      @editing_clients,
-                      @editing_changes,
-                      @editing_feedback,
-                      @myself,
-                      @editing_mark_open,
-                      @dom_prefix <> "test-editing"
-                    )
-                  }
-                  node="meta"
-                  field="host_pattern"
-                  class="left-28 top-0.5"
-                />
-                <%!-- The host field shows its own refusal; the same message
-                   from the session's check is not repeated under it. --%>
-                <.field_errors
-                  id={@dom_prefix <> "test-host-session-errors"}
-                  errors={
-                    session_errors_for(@session_errors, "host_pattern") --
-                      [HostPatternField.invalid_message(Map.get(@test, :host_pattern))]
-                  }
-                />
-              </fieldset>
-
-              <ConditionEditor.rows
-                conditions={Map.get(@test, :conditions) || %{}}
-                target={@myself}
-                proxy_user_options={@proxy_user_options}
-                class="space-y-3"
-                id_prefix={@dom_prefix <> "condition-"}
-                name_key="field"
-                enabled_toggle
-                text_event="keyup"
-                numbered_labels
-                masking={@masking}
-                value_states={condition_value_states(@masking, Map.get(@test, :conditions))}
-                name_suggestions={condition_name_suggestions(@exchange_data)}
-                errors={@condition_validation_errors}
-                editing_field="condition"
-              >
-                <:status :let={{key, condition}}>
-                  <.condition_match_badge
-                    :if={
-                      Map.get(@test, :created_from_request_id) && condition_enabled?(condition)
-                    }
-                    id={"#{@dom_prefix}condition-#{key}-mismatch"}
-                    status={Map.get(@condition_match_status, key)}
-                    actual={
-                      condition_mismatch_actual(@masking, key, condition, @condition_match_status)
-                    }
-                    absent={mismatch_absent(condition)}
+                  <ConditionEditor.picker
+                    id={@dom_prefix <> "add-condition-picker"}
+                    hook="ResetSelect"
+                    types={condition_types()}
+                    target={@myself}
+                    aria_label="Add match condition"
                   />
-                </:status>
-                <:presence :let={{_key, condition}}>
+                </div>
+
+                <%!-- The host pattern is one field: its two choices and the
+               pattern travel as one `set_field`. --%>
+                <fieldset
+                  id={@dom_prefix <> "test-host-editing-field"}
+                  data-editing-node="meta"
+                  data-editing-field="host_pattern"
+                  class="relative min-w-0 border-0 p-0 m-0"
+                >
+                  <.test_host_field
+                    test={@test}
+                    host_mode={assigns[:host_mode]}
+                    myself={@myself}
+                    class="mb-4"
+                    dom_prefix={@dom_prefix}
+                  />
                   <EditingPresence.in_field
                     collab={
                       EditingFeedback.collab(
@@ -554,120 +520,188 @@
                         @dom_prefix <> "test-editing"
                       )
                     }
-                    node={condition["_eid"]}
-                    field="condition"
-                    class="right-7 top-1.5"
-                    overlay
+                    node="meta"
+                    field="host_pattern"
+                    class="left-28 top-0.5"
                   />
-                </:presence>
-              </ConditionEditor.rows>
-              <.body_matching_note
-                conditions={Map.get(@test, :conditions, %{})}
-                enabled={@body_matching_enabled}
-                max_bytes={@body_match_max_bytes}
+                  <%!-- The host field shows its own refusal; the same message
+                   from the session's check is not repeated under it. --%>
+                  <.field_errors
+                    id={@dom_prefix <> "test-host-session-errors"}
+                    errors={
+                      session_errors_for(@session_errors, "host_pattern") --
+                        [HostPatternField.invalid_message(Map.get(@test, :host_pattern))]
+                    }
+                  />
+                </fieldset>
+
+                <ConditionEditor.rows
+                  conditions={Map.get(@test, :conditions) || %{}}
+                  target={@myself}
+                  proxy_user_options={@proxy_user_options}
+                  class="space-y-3"
+                  id_prefix={@dom_prefix <> "condition-"}
+                  name_key="field"
+                  enabled_toggle
+                  text_event="keyup"
+                  numbered_labels
+                  masking={@masking}
+                  value_states={condition_value_states(@masking, Map.get(@test, :conditions))}
+                  name_suggestions={condition_name_suggestions(@exchange_data)}
+                  errors={@condition_validation_errors}
+                  editing_field="condition"
+                >
+                  <:status :let={{key, condition}}>
+                    <.condition_match_badge
+                      :if={
+                        Map.get(@test, :created_from_request_id) && condition_enabled?(condition)
+                      }
+                      id={"#{@dom_prefix}condition-#{key}-mismatch"}
+                      status={Map.get(@condition_match_status, key)}
+                      actual={
+                        condition_mismatch_actual(
+                          @masking,
+                          key,
+                          condition,
+                          @condition_match_status
+                        )
+                      }
+                      absent={mismatch_absent(condition)}
+                    />
+                  </:status>
+                  <:presence :let={{_key, condition}}>
+                    <EditingPresence.in_field
+                      collab={
+                        EditingFeedback.collab(
+                          @editing,
+                          @editing_clients,
+                          @editing_changes,
+                          @editing_feedback,
+                          @myself,
+                          @editing_mark_open,
+                          @dom_prefix <> "test-editing"
+                        )
+                      }
+                      node={condition["_eid"]}
+                      field="condition"
+                      class="right-7 top-1.5"
+                      overlay
+                    />
+                  </:presence>
+                </ConditionEditor.rows>
+                <.body_matching_note
+                  conditions={Map.get(@test, :conditions, %{})}
+                  enabled={@body_matching_enabled}
+                  max_bytes={@body_match_max_bytes}
+                  tenant_id={@tenant_id}
+                  dom_prefix={@dom_prefix}
+                />
+                <.field_errors
+                  id={@dom_prefix <> "conditions-errors"}
+                  errors={Map.get(@field_errors, :conditions, [])}
+                />
+              </div>
+            </div>
+            <%!-- End LEFT COLUMN --%>
+
+            <%!-- MIDDLE COLUMN: Mock Response or Response Assertions (third column for spies) --%>
+            <div
+              data-test-column="answer"
+              class={[
+                "w-full xl:flex-1 xl:min-w-[300px] space-y-4 self-start",
+                to_string(Map.get(@test, :type)) == "spy" && "order-2"
+              ]}
+            >
+              <%!-- Section header for mobile (hidden on xl) --%>
+              <h3 class="xl:hidden text-lg font-bold text-gray-900 dark:text-white">
+                {cond do
+                  to_string(Map.get(@test, :type)) == "mock" -> "Mock Response"
+                  true -> "Response Assertions"
+                end}
+              </h3>
+              <%!-- Mock-specific fields --%>
+              <.mock_response_section
+                test={@test}
+                myself={@myself}
+                exchange_data={@exchange_data}
+                collab={
+                  EditingFeedback.collab(
+                    @editing,
+                    @editing_clients,
+                    @editing_changes,
+                    @editing_feedback,
+                    @myself,
+                    @editing_mark_open,
+                    @dom_prefix <> "test-editing"
+                  )
+                }
+                session_errors={@session_errors}
+                body_file={@response_body_file}
+                uploads={@uploads}
                 tenant_id={@tenant_id}
+                masking={@masking}
+                body_masking={@body_masking}
+                field_errors={@field_errors}
+                read_only={@read_only}
+                script_preview_request={@script_preview_request}
+                script_preview_result={@script_preview_result}
                 dom_prefix={@dom_prefix}
               />
-              <.field_errors
-                id={@dom_prefix <> "conditions-errors"}
-                errors={Map.get(@field_errors, :conditions, [])}
+              <%!-- Assert, Spy and Probe test fields: Response Assertions --%>
+              <.response_assertions_section
+                test={@test}
+                myself={@myself}
+                collab={
+                  EditingFeedback.collab(
+                    @editing,
+                    @editing_clients,
+                    @editing_changes,
+                    @editing_feedback,
+                    @myself,
+                    @editing_mark_open,
+                    @dom_prefix <> "test-editing"
+                  )
+                }
+                exchange_data={@exchange_data}
+                tenant_id={@tenant_id}
+                masking={@masking}
+                errors={Map.get(@field_errors, :assertions, [])}
+                dom_prefix={@dom_prefix}
               />
             </div>
-          </div>
-          <%!-- End LEFT COLUMN --%>
+            <%!-- End MIDDLE COLUMN --%>
 
-          <%!-- MIDDLE COLUMN: Mock Response or Response Assertions (third column for spies) --%>
-          <div class={[
-            "w-full xl:flex-1 xl:min-w-[300px] space-y-4 self-start",
-            to_string(Map.get(@test, :type)) == "spy" && "order-2"
-          ]}>
-            <%!-- Section header for mobile (hidden on xl) --%>
-            <h3 class="xl:hidden text-lg font-bold text-gray-900 dark:text-white">
-              {cond do
-                to_string(Map.get(@test, :type)) == "mock" -> "Mock Response"
-                true -> "Response Assertions"
-              end}
-            </h3>
-            <%!-- Mock-specific fields --%>
-            <.mock_response_section
-              test={@test}
-              myself={@myself}
-              exchange_data={@exchange_data}
-              collab={
-                EditingFeedback.collab(
-                  @editing,
-                  @editing_clients,
-                  @editing_changes,
-                  @editing_feedback,
-                  @myself,
-                  @editing_mark_open,
-                  @dom_prefix <> "test-editing"
-                )
-              }
-              session_errors={@session_errors}
-              body_file={@response_body_file}
-              uploads={@uploads}
-              tenant_id={@tenant_id}
-              masking={@masking}
-              body_masking={@body_masking}
-              field_errors={@field_errors}
-              read_only={@read_only}
-              script_preview_request={@script_preview_request}
-              script_preview_result={@script_preview_result}
-              dom_prefix={@dom_prefix}
-            />
-            <%!-- Assert, Spy and Probe test fields: Response Assertions --%>
-            <.response_assertions_section
-              test={@test}
-              myself={@myself}
-              collab={
-                EditingFeedback.collab(
-                  @editing,
-                  @editing_clients,
-                  @editing_changes,
-                  @editing_feedback,
-                  @myself,
-                  @editing_mark_open,
-                  @dom_prefix <> "test-editing"
-                )
-              }
-              exchange_data={@exchange_data}
-              tenant_id={@tenant_id}
-              masking={@masking}
-              errors={Map.get(@field_errors, :assertions, [])}
-              dom_prefix={@dom_prefix}
-            />
+            <%!-- THIRD COLUMN: Request Assertions (mocks and spies; middle column for spies) --%>
+            <div data-test-column="request" class="contents">
+              <.request_assertions_column
+                test={@test}
+                myself={@myself}
+                collab={
+                  EditingFeedback.collab(
+                    @editing,
+                    @editing_clients,
+                    @editing_changes,
+                    @editing_feedback,
+                    @myself,
+                    @editing_mark_open,
+                    @dom_prefix <> "test-editing"
+                  )
+                }
+                exchange_data={@exchange_data}
+                tenant_id={@tenant_id}
+                masking={@masking}
+                errors={Map.get(@field_errors, :assertions, [])}
+                dom_prefix={@dom_prefix}
+              />
+            </div>
+            <%!-- End THIRD COLUMN --%>
           </div>
-          <%!-- End MIDDLE COLUMN --%>
-
-          <%!-- THIRD COLUMN: Request Assertions (mocks and spies; middle column for spies) --%>
-          <.request_assertions_column
-            test={@test}
-            myself={@myself}
-            collab={
-              EditingFeedback.collab(
-                @editing,
-                @editing_clients,
-                @editing_changes,
-                @editing_feedback,
-                @myself,
-                @editing_mark_open,
-                @dom_prefix <> "test-editing"
-              )
-            }
-            exchange_data={@exchange_data}
-            tenant_id={@tenant_id}
-            masking={@masking}
-            errors={Map.get(@field_errors, :assertions, [])}
-            dom_prefix={@dom_prefix}
-          />
-          <%!-- End THIRD COLUMN --%>
-        </div>
-      </fieldset>
+        </fieldset>
+      </div>
       <%!-- End three column grid --%>
 
       <%!-- Ignore Rules Section (only for existing tests with type mock) --%>
-      <%= if Map.get(@test, :id) && to_string(Map.get(@test, :type)) == "mock" && Tabs.fields?(assigns) do %>
+      <%= if Map.get(@test, :id) && to_string(Map.get(@test, :type)) == "mock" && Tabs.fields?(assigns) && not FlowMode.editing?(assigns) do %>
         <div class="mt-6 border border-gray-200 dark:border-gray-700 rounded-lg overflow-hidden">
           <button
             type="button"
@@ -1194,14 +1228,27 @@
       </div>
     </form>
 
-    <TextMode.text_column
+    <div
       :if={@editor_tab == :configuration and @editor_layout == :text}
-      text={@layout_text || ""}
-      read_only={@read_only}
-      ai={Map.get(assigns, :text_ai, false)}
-      myself={@myself}
-      dom_prefix={@dom_prefix}
-    />
+      class={FlowMode.shown?(assigns) && "ap-test-text-side"}
+    >
+      <TextMode.text_column
+        text={@layout_text || ""}
+        read_only={@read_only}
+        ai={Map.get(assigns, :text_ai, false)}
+        myself={@myself}
+        dom_prefix={@dom_prefix}
+      />
+      <FlowMode.sidebar
+        :if={FlowMode.shown?(assigns) and Map.has_key?(assigns, :flow_doc)}
+        doc={@flow_doc}
+        run={@flow_run}
+        selected={@flow_selected}
+        user={@current_user}
+        myself={@myself}
+        dom_prefix={@dom_prefix}
+      />
+    </div>
 
     <EditingPanels.changes
       :if={@editing && @editor_tab == :configuration}

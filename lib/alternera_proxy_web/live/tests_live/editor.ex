@@ -104,6 +104,7 @@ defmodule AlterneraProxyWeb.TestsLive.Editor do
   alias AlterneraProxyWeb.PipelinesLive.EditingPresence
   alias AlterneraProxyWeb.PipelinesLive.FlowExecutions
   alias AlterneraProxyWeb.Tests.BodyPathSuggestions
+  alias AlterneraProxyWeb.TestsLive.Editor.FlowMode
   alias AlterneraProxyWeb.TestsLive.Editor.History
   alias AlterneraProxyWeb.TestsLive.Editor.Tabs
   alias AlterneraProxyWeb.TestsLive.Editor.TextMode
@@ -123,7 +124,7 @@ defmodule AlterneraProxyWeb.TestsLive.Editor do
     toggle_change_diff toggle_activity_all editing_mark_seen editing_mark_open
     script_preview_run test_tab test_executions_refresh test_executions_range test_executions_step
     test_executions_dates test_executions_page test_execution_open
-    test_history_pick test_history_compare test_history_page test_layout test_text_open)
+    test_history_pick test_history_compare test_history_page test_layout test_text_open select_node test_flow_close)
 
   # Events that change nothing the editing session holds: reads, buffers
   # that are not the test yet, and Save and the session's own buttons,
@@ -132,7 +133,8 @@ defmodule AlterneraProxyWeb.TestsLive.Editor do
                      ~w(save set_exchange_id_input cancel_body_upload
                         editing_confirm_resolve editing_take_theirs editing_overwrite
                         editing_discard_ask editing_discard_cancel editing_discard
-                        editing_discard_close test_text_suggest test_history_restore)
+                        editing_discard_close test_text_suggest test_history_restore
+                        test_flow_edit)
 
   # The Activity panel keeps as many entries as the session's snapshot
   # carries.
@@ -1211,7 +1213,8 @@ defmodule AlterneraProxyWeb.TestsLive.Editor do
          socket
          |> on_session_message(message)
          |> follow_script_preview(before)
-         |> follow_text(text)}
+         |> follow_text(text)
+         |> assign_flow()}
     end
   end
 
@@ -1339,6 +1342,7 @@ defmodule AlterneraProxyWeb.TestsLive.Editor do
       # the preview runs on what the editor shows.
       |> assign_script_preview(should_update_test)
       |> assign_text_ai()
+      |> assign_flow()
 
     Logger.debug("[TestEditor.update] ===== UPDATE END =====")
     {:ok, socket}
@@ -2771,6 +2775,23 @@ defmodule AlterneraProxyWeb.TestsLive.Editor do
     end
   end
 
+  # The canvas's copy of the test, when it is shown, and the footer's Edit
+  # (`FlowMode`): the page, whose Save sits outside the component, hears
+  # when the canvas stops or starts showing.
+  defp assign_flow(socket) do
+    socket =
+      if FlowMode.shown?(socket.assigns),
+        do: FlowMode.assign_flow(socket, wanted_doc(socket)),
+        else: socket
+
+    viewing? = FlowMode.viewing?(socket.assigns)
+
+    if socket.assigns[:flow_viewing_told] != viewing?,
+      do: notify_host(socket, {:test_editor_viewing, viewing?})
+
+    assign(socket, :flow_viewing_told, viewing?)
+  end
+
   # The Text layout's text of the working copy, nil in Parallel.
   defp shown_text(%{assigns: %{editor_layout: :text, test: %{}} = assigns} = socket),
     do: TextMode.text(wanted_doc(socket), assigns.masking)
@@ -2808,7 +2829,7 @@ defmodule AlterneraProxyWeb.TestsLive.Editor do
     {:noreply, socket} = editor_event(event, params, socket)
     # The response script's preview is live: an edit to the script, or to
     # the stored response or conditions it reads, runs it again.
-    socket = socket |> follow_script_preview(before) |> follow_text(text)
+    socket = socket |> follow_script_preview(before) |> follow_text(text) |> assign_flow()
 
     if event in @unsynced_events,
       do: {:noreply, socket},
@@ -3088,7 +3109,24 @@ defmodule AlterneraProxyWeb.TestsLive.Editor do
        socket
        |> assign(:editor_layout, TextMode.layout(layout))
        |> assign(:editor_layout_pick, TextMode.layout(layout))
+       |> assign(:flow_run, nil)
+       |> assign(:flow_editing, false)
        |> assign_text_ai()}
+
+  # The canvas (`FlowMode`): a node picked, or its panel closed.
+  defp editor_event("select_node", %{"path" => node}, socket) when is_binary(node),
+    do: {:noreply, assign(socket, :flow_selected, node)}
+
+  defp editor_event("test_flow_close", _params, socket),
+    do: {:noreply, assign(socket, :flow_selected, nil)}
+
+  # The footer's Edit: the form holds the node, beside the canvas.
+  defp editor_event("test_flow_edit", _params, socket) do
+    {:noreply,
+     socket
+     |> assign(:flow_editing, true)
+     |> update(:flow_selected, &(&1 || "match"))}
+  end
 
   # The Text layout's editor opened: the text as the working copy is now
   # (the element's first render may be older, and it is never patched), and

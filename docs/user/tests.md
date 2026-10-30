@@ -549,10 +549,29 @@ another tab, and **Save** works from any of them. The tab is part of the
 address (`?test_tab=`), so a reload, a shared link and the next test you
 open show the same one.
 
-**Parallel** and **Text**, at the toolbar's right end in Configuration,
-pick the editor's layout. **Parallel**, the default, is the form
-described below, its columns side by side; **Text** shows the whole test
-as YAML in their place ([The Text layout](#the-text-layout)).
+**Horizontal**, **Vertical**, **Parallel** and **Text**, at the toolbar's
+right end in Configuration, pick the editor's layout. **Parallel**, the
+default, is the form described below, its columns side by side; **Text**
+shows the whole test as YAML in their place
+([The Text layout](#the-text-layout)); **Horizontal** and **Vertical** draw
+a mock or spy on a canvas ([The canvas](#the-canvas)). The layout is part of
+the address (`?test_layout=`).
+
+### The canvas
+
+The canvas shows one test as the path a request takes through it. A mock
+runs Request, Match, its assertions on the request, **Mock answer** and
+Response. A spy never answers, so its path has **Whoever answers** in that
+place, with its assertions on the answer after it. A card above the path
+says what the test is: enabled or not, its priority and how its last run
+ended. The assertions and Response show that run's outcomes.
+
+Click a node to see what it holds in the panel beside the canvas. **Edit**
+at the bottom, in **Save**'s place while the canvas only shows, replaces the
+panel with the fields of the node picked; **Save** then stores the test as
+in any layout. Drag to pan, Ctrl or Cmd with the wheel to zoom, and **Fit**
+and **Fullscreen** are above
+the canvas, as on a [pipeline's flow](pipelines.md).
 
 The left column holds the identity and matching fields:
 

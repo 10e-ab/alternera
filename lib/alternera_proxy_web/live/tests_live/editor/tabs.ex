@@ -32,6 +32,7 @@ defmodule AlterneraProxyWeb.TestsLive.Editor.Tabs do
   alias AlterneraProxyWeb.PipelinesLive.FlowExecutions
   alias AlterneraProxyWeb.PipelinesLive.FlowExecutionsPanel
   alias AlterneraProxyWeb.ProxyMonitor.Shared.FormatHelpers
+  alias AlterneraProxyWeb.TestsLive.Editor.FlowMode
 
   @per_page 20
   @read_ms 5_000
@@ -114,7 +115,11 @@ defmodule AlterneraProxyWeb.TestsLive.Editor.Tabs do
   def history?(_test), do: Licensing.feature_enabled?(:version_history)
 
   @doc "Whether the form's fields are drawn: Configuration, in Parallel."
-  def fields?(%{editor_tab: :configuration, editor_layout: layout}), do: layout != :text
+  def fields?(%{editor_tab: :configuration, editor_layout: :text}), do: false
+
+  def fields?(%{editor_tab: :configuration} = assigns),
+    do: not FlowMode.viewing?(assigns)
+
   def fields?(_assigns), do: false
 
   @doc "Whether the test is saved."
@@ -317,7 +322,8 @@ defmodule AlterneraProxyWeb.TestsLive.Editor.Tabs do
   defp trigger(%{execution_type: :probe, triggered_by: by}), do: by || :manual
   defp trigger(_execution), do: "Traffic"
 
-  defp at(at, user) do
+  @doc "When something happened, in the user's time zone."
+  def at(at, user) do
     timezone = (user && Map.get(user, :timezone)) || "Etc/UTC"
 
     case DateTime.shift_zone(at, timezone) do

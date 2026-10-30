@@ -185,6 +185,7 @@ defmodule AlterneraProxyWeb.TestsLive do
       # Close is asking first.
       |> assign(:editor_dirty, false)
       |> assign(:editor_watching, false)
+      |> assign(:editor_viewing, false)
       |> assign(:editor_session, nil)
       |> assign(:editor_close_warning, false)
       |> assign(:show_history_modal, false)
@@ -331,6 +332,7 @@ defmodule AlterneraProxyWeb.TestsLive do
       |> assign(:editor_dirty, false)
       |> assign(:editor_close_warning, false)
       |> assign(:editor_watching, false)
+      |> assign(:editor_viewing, false)
     end
   end
 
@@ -2653,6 +2655,7 @@ defmodule AlterneraProxyWeb.TestsLive do
     %{
       dirty: assigns.editor_dirty,
       watching: assigns.editor_watching,
+      viewing: assigns.editor_viewing,
       close_warning: assigns.editor_close_warning
     }
   end
@@ -2661,6 +2664,7 @@ defmodule AlterneraProxyWeb.TestsLive do
     socket
     |> assign(:editor_dirty, state.dirty)
     |> assign(:editor_watching, state.watching)
+    |> assign(:editor_viewing, state.viewing)
     |> assign(:editor_close_warning, state.close_warning)
   end
 

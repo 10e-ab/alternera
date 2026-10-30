@@ -39,7 +39,12 @@ defmodule AlterneraProxyWeb.Live.Shared.TestEditorHost do
   changes (`dirty`), whether it only reads or watches (`watching`), and
   whether Close is asking first (`close_warning`).
   """
-  @type state :: %{dirty: boolean(), watching: boolean(), close_warning: boolean()}
+  @type state :: %{
+          dirty: boolean(),
+          watching: boolean(),
+          viewing: boolean(),
+          close_warning: boolean()
+        }
 
   @typedoc """
   What `message/2` asks the host to do next:
@@ -248,7 +253,7 @@ defmodule AlterneraProxyWeb.Live.Shared.TestEditorHost do
 
   @doc "A host's state for an editor just shown."
   @spec new_state() :: state()
-  def new_state, do: %{dirty: false, watching: false, close_warning: false}
+  def new_state, do: %{dirty: false, watching: false, viewing: false, close_warning: false}
 
   @doc """
   Close, ×, Escape or the backdrop. A draft with unsaved changes is not
@@ -281,6 +286,9 @@ defmodule AlterneraProxyWeb.Live.Shared.TestEditorHost do
 
   def message({:test_editor_watching, watching?}, state),
     do: {:none, %{state | watching: watching?}}
+
+  def message({:test_editor_viewing, viewing?}, state),
+    do: {:none, %{state | viewing: viewing?}}
 
   def message({:test_editor_session, editor_id, pid, client_id}, state),
     do: {{:session, editor_id, pid, client_id}, state}
@@ -320,13 +328,30 @@ defmodule AlterneraProxyWeb.Live.Shared.TestEditorHost do
   attr :id_prefix, :string, default: "test-editor"
   attr :form_id, :string, default: "test-editor-form", doc: "the editor's form's DOM id"
   attr :watching, :boolean, required: true
+
+  attr :viewing, :boolean,
+    default: false,
+    doc: "the test is on its canvas (`Editor.FlowMode`): Edit, in Save's place"
+
+  attr :edit_target, :string, default: nil, doc: "the editor component, for Edit"
   attr :close_event, :string, default: nil
   attr :target, :any, default: nil
 
   def save_buttons(assigns) do
     ~H"""
     <button
-      :if={not @watching}
+      :if={@viewing and not @watching}
+      type="button"
+      id={"#{@id_prefix}-edit"}
+      phx-click="test_flow_edit"
+      phx-target={@edit_target}
+      class="ap-btn ap-btn-primary"
+    >
+      <.icon name="hero-pencil" class="w-4 h-4 sm:mr-1" />
+      <span class="hidden sm:inline">Edit</span>
+    </button>
+    <button
+      :if={not @watching and not @viewing}
       type="submit"
       id={"#{@id_prefix}-save"}
       form={@form_id}

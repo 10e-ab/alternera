@@ -1,8 +1,10 @@
 defmodule AlterneraProxyWeb.TestsLive.Editor.TextMode do
   @moduledoc """
   The test editor's layouts: **Parallel**, the form's columns side by side
-  (what the editor has always drawn), and **Text**, the test as YAML
-  (`Testing.TestText`) in a CodeMirror editor in the columns' place. The
+  (what the editor has always drawn), **Text**, the test as YAML
+  (`Testing.TestText`) in a CodeMirror editor in the columns' place, and
+  **Horizontal** and **Vertical**, the test on a canvas (`Editor.FlowMode`,
+  which draws them). The
   counterpart of the pipeline flow's Text layout
   (`PipelinesLive.Editor.TextMode`), on the same pieces: the
   `YamlTextEditor` component (the `YamlText` hook, `test_yaml` in the
@@ -47,6 +49,15 @@ defmodule AlterneraProxyWeb.TestsLive.Editor.TextMode do
 
   @events ~w(test_text_change test_text_open test_text_suggest)
 
+  @flow_layouts [
+    {:horizontal, "Horizontal", "hero-arrow-long-right", "The test on a canvas, left to right"},
+    {:vertical, "Vertical", "hero-arrow-long-down", "The test on a canvas, top to bottom"}
+  ]
+  @form_layouts [
+    {:parallel, "Parallel", "hero-view-columns", "The test's fields, side by side"},
+    {:text, "Text", "hero-code-bracket", "The test as YAML"}
+  ]
+
   # The test's fields' kinds, for completion; the descriptions are the
   # `Test` resource's own.
   @booleans ~w(enabled answer_over_pipeline schedule_enabled use_host_auth)
@@ -84,6 +95,8 @@ defmodule AlterneraProxyWeb.TestsLive.Editor.TextMode do
   @doc "The layout an address's `test_layout` names: `:text`, else `:parallel`."
   @spec layout(term()) :: :parallel | :text
   def layout(layout) when layout in [:text, "text"], do: :text
+  def layout(layout) when layout in [:horizontal, "horizontal"], do: :horizontal
+  def layout(layout) when layout in [:vertical, "vertical"], do: :vertical
   def layout(_other), do: :parallel
 
   @doc "The DOM id of the text editor (its hook's element)."
@@ -105,7 +118,9 @@ defmodule AlterneraProxyWeb.TestsLive.Editor.TextMode do
     end
   end
 
-  defp display(doc, masking), do: EditorSync.display_doc(doc, masking.tenant_id)
+  @doc "The document as the layouts that show it whole do: masked, for everyone."
+  @spec display(map(), map()) :: map()
+  def display(doc, masking), do: EditorSync.display_doc(doc, masking.tenant_id)
 
   @doc "The save check's errors on `doc` on the lines of `text` they are about."
   @spec diagnostics(String.t(), map(), map()) :: [TestText.diagnostic()]
@@ -151,15 +166,23 @@ defmodule AlterneraProxyWeb.TestsLive.Editor.TextMode do
   defp types, do: if(Features.probes_enabled?(), do: ~w(mock spy probe), else: ~w(mock spy))
 
   @doc """
-  The layout switch: Parallel (the form's columns) and Text. A segmented
-  control the `LayoutAddress` hook watches, writing the layout picked into
-  the address's `?test_layout=`.
+  The layout switch: Horizontal and Vertical (`Editor.FlowMode`, the test
+  on a canvas, where `flow`), Parallel (the form's columns) and Text. A
+  segmented control the `LayoutAddress` hook watches, writing the layout
+  picked into the address's `?test_layout=`.
   """
   attr :layout, :atom, required: true
+  attr :flow, :boolean, default: false, doc: "whether the test can be drawn on the canvas"
   attr :myself, :any, required: true
   attr :dom_prefix, :string, required: true
 
   def layout_switch(assigns) do
+    assigns =
+      assign(assigns,
+        layouts: if(assigns.flow, do: @flow_layouts, else: []) ++ @form_layouts,
+        drawn: if(assigns.flow or assigns.layout == :text, do: assigns.layout, else: :parallel)
+      )
+
     ~H"""
     <div
       id={@dom_prefix <> "test-layout"}
@@ -172,26 +195,17 @@ defmodule AlterneraProxyWeb.TestsLive.Editor.TextMode do
       aria-label="Layout"
     >
       <button
-        :for={
-          {layout, label, icon} <- [
-            {:parallel, "Parallel", "hero-view-columns"},
-            {:text, "Text", "hero-code-bracket"}
-          ]
-        }
+        :for={{layout, label, icon, title} <- @layouts}
         type="button"
         id={@dom_prefix <> "test-layout-#{layout}"}
         role="radio"
-        aria-checked={to_string(@layout == layout)}
+        aria-checked={to_string(@drawn == layout)}
         data-layout={layout}
         phx-click="test_layout"
         phx-value-layout={layout}
         phx-target={@myself}
         class="ap-segment px-3"
-        title={
-          if layout == :text,
-            do: "The test as YAML",
-            else: "The test's fields, side by side"
-        }
+        title={title}
       >
         <.icon name={icon} class="w-4 h-4 mr-1" /> {label}
       </button>

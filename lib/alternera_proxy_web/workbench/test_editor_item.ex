@@ -350,6 +350,7 @@ defmodule AlterneraProxyWeb.Workbench.TestEditorItem do
 
   @doc """
   The footer for this tab: Save (unless the editor only reads or watches),
+  Edit in its place on the test's canvas,
   or the close question while it asks. The frame's Close is beside Save.
   Its ids, and the form Save submits, are its pane's
   (`Workbench.pane_id/2`, `Workbench.dom_prefix/1`).
@@ -382,6 +383,8 @@ defmodule AlterneraProxyWeb.Workbench.TestEditorItem do
       id_prefix={@id_prefix}
       form_id={@form_id}
       watching={@state.host.watching}
+      viewing={@state.host.viewing}
+      edit_target={"#test-editor-component-#{editor_id(@state)}"}
     />
     """
   end
