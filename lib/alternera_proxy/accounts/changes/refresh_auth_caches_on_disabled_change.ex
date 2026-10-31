@@ -2,7 +2,8 @@ defmodule AlterneraProxy.Accounts.Changes.RefreshAuthCachesOnDisabledChange do
   @moduledoc """
   Ash change that propagates a flip of `Tenant.disabled` into the proxy's
   per-node auth caches, so disabling a tenant refuses its traffic on the next
-  request instead of after each cache's TTL:
+  request instead of after each cache's TTL. The calls are
+  `AlterneraProxy.Accounts.Hooks.tenant_disabled_changed/1`, in this order:
 
     * `Proxy.Authenticator.invalidate_tenant_cache/1` — drops the tenant's
       IP-auth and basic-auth entries and reloads its IP rows from the
@@ -28,12 +29,7 @@ defmodule AlterneraProxy.Accounts.Changes.RefreshAuthCachesOnDisabledChange do
 
   use Ash.Resource.Change
 
-  require Logger
-
-  alias AlterneraProxy.Proxy.Authenticator
-  alias AlterneraProxy.Proxy.ConnectionTracker
-  alias AlterneraProxy.ReverseProxy.SiteCache
-  alias AlterneraProxy.SSL.ProxyClientCertStore
+  alias AlterneraProxy.Accounts.Hooks
 
   # Contributes only an after_transaction hook, so it is safe on atomic
   # actions (mirrors AlterneraProxy.SSL.Changes.RefreshProxyClientCertStore).
@@ -45,7 +41,7 @@ defmodule AlterneraProxy.Accounts.Changes.RefreshAuthCachesOnDisabledChange do
     Ash.Changeset.after_transaction(changeset, fn
       changeset, {:ok, tenant} = result ->
         if changeset.data.disabled != tenant.disabled do
-          refresh_caches(tenant)
+          Hooks.tenant_disabled_changed(tenant)
         end
 
         result
@@ -53,27 +49,5 @@ defmodule AlterneraProxy.Accounts.Changes.RefreshAuthCachesOnDisabledChange do
       _changeset, result ->
         result
     end)
-  end
-
-  defp refresh_caches(tenant) do
-    Authenticator.invalidate_tenant_cache(tenant.id)
-    ProxyClientCertStore.refresh()
-
-    if Process.whereis(SiteCache) do
-      case SiteCache.refresh() do
-        :ok ->
-          :ok
-
-        {:error, reason} ->
-          Logger.error(
-            "[RefreshAuthCachesOnDisabledChange] SiteCache refresh after tenant " <>
-              "#{tenant.id} disabled=#{tenant.disabled} failed: #{inspect(reason)}"
-          )
-      end
-    end
-
-    if tenant.disabled, do: ConnectionTracker.close_tenant(tenant.id)
-
-    :ok
   end
 end

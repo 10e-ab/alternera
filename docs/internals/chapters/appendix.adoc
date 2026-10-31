@@ -155,7 +155,9 @@ tools). The policy checks under `checks/` use the same device inside the
 core: they ask `Checks.ActorRoles`, which `:actor_roles` points at
 `Accounts.EffectiveRole`, so the resources and MCP tools that name a
 check depend at compile time on nothing beyond it. The SSL notifiers do
-the same through `SSL.Notifiers.Effects` (`:ssl_notifier_effects`), and the
+the same through `SSL.Notifiers.Effects` (`:ssl_notifier_effects`), and
+`Accounts` reaches the parts above the Kernel through `Accounts.Hooks`
+(`:accounts_hooks`, implemented by `Application.AccountsHooks`). The
 router names `LiveUserAuth` in `sign_in_route`'s `on_mount` through
 `AlterneraProxyWeb.runtime_aliases/1`, so it is a runtime dependency there
 as it is in Phoenix's own `live_session`. The Pipelines domain's code
@@ -225,12 +227,18 @@ modules. Boundary has no single boundary over several namespaces, and a
 boundary per namespace would have been a Kernel exception each.
 
 The boundary graph may not have a cycle, and the code has some: `Proxy` and
-`SSL`, `Proxy` and `ReverseProxy`, `Pipelines`, `Plugins` and `Testing`, and
-the tenant lifecycle in `Accounts`, which clears the caches of every part
-above it. The reference against the direction of the layers is listed in the
-caller's `dirty_xrefs`, 57 modules in all, 27 of them on the Kernel. The
-compiler reports an entry nothing references any more, so the list only
-shrinks.
+`SSL`, `Proxy` and `ReverseProxy`, and `Pipelines`, `Plugins` and `Testing`.
+The reference against the direction of the layers is listed in the caller's
+`dirty_xrefs`, 43 modules in all, 13 of them on the Kernel. The compiler
+reports an entry nothing references any more, so the list only shrinks.
+
+The tenant lifecycle is not one of those cycles, although nearly every part
+keeps something per tenant. `Accounts` calls `Accounts.Hooks` and
+`config/config.exs` names the implementation, which sits in the composition
+root because it calls all those parts. One module holds the steps rather than
+a list per part because the order of a tenant's cleanup crosses the parts:
+Kernel, `Proxy`, Kernel, `Pipelines`, `Testing`, `SSL`, `ReverseProxy`, `SSL`.
+The steps are in code rather than in config so that the compiler checks them.
 
 Boundary sees calls and struct uses, not a module merely named. A `resource`
 line in an Ash domain, a relationship's destination and a child in a

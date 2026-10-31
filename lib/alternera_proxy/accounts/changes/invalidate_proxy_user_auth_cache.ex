@@ -26,7 +26,7 @@ defmodule AlterneraProxy.Accounts.Changes.InvalidateProxyUserAuthCache do
   use Ash.Resource.Change
   require Logger
 
-  alias AlterneraProxy.Proxy.Authenticator
+  alias AlterneraProxy.Accounts.Hooks
 
   # This change contributes no attribute changes — only an after_transaction
   # hook — so it is safe on atomic actions. Without this, Ash cannot prove that
@@ -63,7 +63,7 @@ defmodule AlterneraProxy.Accounts.Changes.InvalidateProxyUserAuthCache do
         )
 
       id ->
-        Authenticator.invalidate_proxy_user_cache(id)
+        Hooks.proxy_user_changed(id)
     end
   end
 

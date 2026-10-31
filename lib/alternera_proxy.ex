@@ -24,7 +24,8 @@ defmodule AlterneraProxy do
   `Proxy.Interceptors`. `AlterneraProxy.Application` is a boundary of its own
   above all of them, because it starts them all. Where the core needs a web
   piece it asks a module of its own that config names the web implementation
-  of (`EndpointConfig`, `UserGuide`).
+  of (`EndpointConfig`, `UserGuide`), and `Accounts` reaches the parts that
+  keep something per tenant the same way (`Accounts.Hooks`).
 
   `dirty_xrefs` is the list of references that point the wrong way, here and
   on the other boundaries. Each is a call this layering would rather not have
@@ -36,22 +37,6 @@ defmodule AlterneraProxy do
   use Boundary,
     deps: [],
     dirty_xrefs: [
-      # Tenant lifecycle: deleting or disabling a tenant clears its caches.
-      AlterneraProxy.Pipelines.Cache,
-      AlterneraProxy.Pipelines.Evaluator,
-      AlterneraProxy.Pipelines.Runtime,
-      AlterneraProxy.Pipelines.Store,
-      AlterneraProxy.Proxy.Authenticator,
-      AlterneraProxy.Proxy.ConnectionTracker,
-      AlterneraProxy.ReverseProxy.SiteCache,
-      AlterneraProxy.SSL.CertificateManager,
-      AlterneraProxy.SSL.ClientIdentityStore,
-      AlterneraProxy.SSL.ProxyClientCertStore,
-      AlterneraProxy.SSL.TenantCaProvisioner,
-      AlterneraProxy.Testing.TestsRuntime,
-      AlterneraProxy.Testing.TestsStorage,
-      AlterneraProxy.Assistant.Access,
-      AlterneraProxy.Search.MaskedSearch,
       # Matching and host patterns use helpers that live a layer up.
       AlterneraProxy.Pipelines.Matcher,
       AlterneraProxy.Proxy.HttpUtils,
@@ -64,6 +49,7 @@ defmodule AlterneraProxy do
       AlterneraProxy.ExportImport.OrderedMap,
       AlterneraProxy.Proxy.AcceptWorkerSupervisor,
       AlterneraProxy.Proxy.BodySpool,
+      AlterneraProxy.Proxy.ConnectionTracker,
       AlterneraProxy.Proxy.HeaderUtils,
       AlterneraProxy.Proxy.HttpProxyServer,
       AlterneraProxy.Proxy.ProxyHelpers

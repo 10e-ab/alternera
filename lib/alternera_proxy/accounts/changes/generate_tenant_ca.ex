@@ -27,7 +27,7 @@ defmodule AlterneraProxy.Accounts.Changes.GenerateTenantCa do
 
   use Ash.Resource.Change
 
-  alias AlterneraProxy.SSL.TenantCaProvisioner
+  alias AlterneraProxy.Accounts.Hooks
 
   @impl true
   def change(changeset, _opts, _context) do
@@ -44,7 +44,7 @@ defmodule AlterneraProxy.Accounts.Changes.GenerateTenantCa do
   # silently bare tenant, and the next seeds run repairs it through
   # `Seeds.default_tenant!/0`'s existing-tenant branch.
   defp provision(tenant, true) do
-    case TenantCaProvisioner.provision_default_ca(tenant.id, tenant.name) do
+    case Hooks.provision_default_ca(tenant.id, tenant.name) do
       {:ok, _} ->
         :ok
 
@@ -58,7 +58,7 @@ defmodule AlterneraProxy.Accounts.Changes.GenerateTenantCa do
   defp provision(tenant, false) do
     unless using_sandbox_pool?() do
       Task.start(fn ->
-        TenantCaProvisioner.provision_default_ca(tenant.id, tenant.name)
+        Hooks.provision_default_ca(tenant.id, tenant.name)
       end)
     end
 
