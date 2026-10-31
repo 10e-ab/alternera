@@ -3,6 +3,7 @@
 # after triaging the diff; see docs/SOBELOW_TRIAGE.md.
 CI.System: Command Injection via `System` function|lib/alternera_proxy/conformance/h2spec_runner.ex|path
 CI.System: Command Injection via `System` function|lib/alternera_proxy/observatory/process_tree.ex|executable
+DOS.BinToAtom: Unsafe atom interpolation|lib/alternera_proxy/assistant/ui_forms.ex|group
 DOS.BinToAtom: Unsafe atom interpolation|lib/alternera_proxy/matching/heads.ex|op
 DOS.BinToAtom: Unsafe atom interpolation|lib/alternera_proxy/pipelines/compiler.ex|clean_tenant_id and version
 DOS.BinToAtom: Unsafe atom interpolation|lib/alternera_proxy/proxy/proxy_helpers.ex|key
@@ -78,6 +79,7 @@ SQL.Query: SQL injection|lib/alternera_proxy/partition/manager.ex|sql
 SQL.Query: SQL injection|lib/alternera_proxy/partition/manager.ex|sql
 SQL.Query: SQL injection|lib/alternera_proxy/proxy/host_traffic_summary.ex|sql
 SQL.Query: SQL injection|lib/alternera_proxy/ssl/tenant_ca_key_migration.ex|sql
+SQL.Query: SQL injection|lib/alternera_proxy/testing/pipeline_tests.ex|sql
 SQL.Query: SQL injection|lib/alternera_proxy/workers/partition_maintenance_worker.ex|count_sql
 SQL.Query: SQL injection|lib/alternera_proxy/workers/partition_maintenance_worker.ex|create_staging_sql
 SQL.Query: SQL injection|lib/alternera_proxy/workers/partition_maintenance_worker.ex|insert_sql
@@ -116,6 +118,10 @@ Traversal.FileModule: Directory Traversal in `File.cp!`|lib/alternera_proxy/down
 Traversal.FileModule: Directory Traversal in `File.cp!`|lib/alternera_proxy/download/maven_runner.ex|source
 Traversal.FileModule: Directory Traversal in `File.cp`|lib/alternera_proxy/testing/test.ex|destination
 Traversal.FileModule: Directory Traversal in `File.cp`|lib/alternera_proxy/testing/test.ex|source_path
+Traversal.FileModule: Directory Traversal in `File.ln`|lib/alternera_proxy/pipelines/store/response_fill.ex|dest
+Traversal.FileModule: Directory Traversal in `File.ln`|lib/alternera_proxy/pipelines/store/response_fill.ex|link
+Traversal.FileModule: Directory Traversal in `File.ln`|lib/alternera_proxy/pipelines/store/response_fill.ex|path
+Traversal.FileModule: Directory Traversal in `File.ln`|lib/alternera_proxy/pipelines/store/response_fill.ex|path
 Traversal.FileModule: Directory Traversal in `File.ln`|packages/alternera_plugin_sdk/lib/alternera_proxy/plugin/body.ex|link
 Traversal.FileModule: Directory Traversal in `File.ln`|packages/alternera_plugin_sdk/lib/alternera_proxy/plugin/body.ex|path
 Traversal.FileModule: Directory Traversal in `File.mkdir_p!`|lib/alternera_proxy/application.ex|log_dir
@@ -147,11 +153,14 @@ Traversal.FileModule: Directory Traversal in `File.mkdir_p`|lib/alternera_proxy/
 Traversal.FileModule: Directory Traversal in `File.mkdir_p`|lib/alternera_proxy/assistant/conversation_server.ex|Elixir.Paths
 Traversal.FileModule: Directory Traversal in `File.mkdir_p`|lib/alternera_proxy/assistant/turn.ex|Elixir.Path
 Traversal.FileModule: Directory Traversal in `File.mkdir_p`|lib/alternera_proxy/assistant/turn.ex|dir
+Traversal.FileModule: Directory Traversal in `File.mkdir_p`|lib/alternera_proxy/assistant/turn/api.ex|Elixir.Path
 Traversal.FileModule: Directory Traversal in `File.mkdir_p`|lib/alternera_proxy/body_storage.ex|dir
 Traversal.FileModule: Directory Traversal in `File.mkdir_p`|lib/alternera_proxy/body_storage.ex|path
 Traversal.FileModule: Directory Traversal in `File.mkdir_p`|lib/alternera_proxy/body_storage.ex|storage_dir
 Traversal.FileModule: Directory Traversal in `File.mkdir_p`|lib/alternera_proxy/mcp/proxy_tools.ex|Elixir.Path
 Traversal.FileModule: Directory Traversal in `File.mkdir_p`|lib/alternera_proxy/pipelines/preview_upstream.ex|Elixir.Path
+Traversal.FileModule: Directory Traversal in `File.mkdir_p`|lib/alternera_proxy/pipelines/store/response_fill.ex|dir
+Traversal.FileModule: Directory Traversal in `File.mkdir_p`|lib/alternera_proxy/pipelines/store/response_fill.ex|fill
 Traversal.FileModule: Directory Traversal in `File.mkdir_p`|lib/alternera_proxy/proxy/websocket_recorder.ex|dir
 Traversal.FileModule: Directory Traversal in `File.mkdir_p`|lib/alternera_proxy/ssl/leaf_certificate_minter.ex|dir
 Traversal.FileModule: Directory Traversal in `File.mkdir_p`|lib/alternera_proxy/streaming_body_collector.ex|base_path
@@ -176,6 +185,7 @@ Traversal.FileModule: Directory Traversal in `File.read!`|lib/alternera_proxy_we
 Traversal.FileModule: Directory Traversal in `File.read!`|lib/alternera_proxy_web/user_docs/builder.ex|path
 Traversal.FileModule: Directory Traversal in `File.read!`|packages/alternera_plugin_sdk/lib/alternera_proxy/plugin.ex|path
 Traversal.FileModule: Directory Traversal in `File.read!`|packages/alternera_plugin_sdk/lib/alternera_proxy/plugin/body.ex|path
+Traversal.FileModule: Directory Traversal in `File.read`|lib/alternera_proxy/assistant/turn/api.ex|spec
 Traversal.FileModule: Directory Traversal in `File.read`|lib/alternera_proxy/body_storage.ex|file_path
 Traversal.FileModule: Directory Traversal in `File.read`|lib/alternera_proxy/conformance/autobahn_runner.ex|Elixir.Path
 Traversal.FileModule: Directory Traversal in `File.read`|lib/alternera_proxy/conformance/h2spec_runner.ex|path
@@ -195,7 +205,9 @@ Traversal.FileModule: Directory Traversal in `File.read`|lib/alternera_proxy/obs
 Traversal.FileModule: Directory Traversal in `File.read`|lib/alternera_proxy/observatory/test_worker.ex|path
 Traversal.FileModule: Directory Traversal in `File.read`|lib/alternera_proxy/observatory/test_worker.ex|path
 Traversal.FileModule: Directory Traversal in `File.read`|lib/alternera_proxy/observatory/test_worker.ex|path
+Traversal.FileModule: Directory Traversal in `File.read`|lib/alternera_proxy/pipelines/call_inputs.ex|path
 Traversal.FileModule: Directory Traversal in `File.read`|lib/alternera_proxy/pipelines/preview_upstream.ex|file
+Traversal.FileModule: Directory Traversal in `File.read`|lib/alternera_proxy/pipelines/runner.ex|path
 Traversal.FileModule: Directory Traversal in `File.read`|lib/alternera_proxy/proxy/connect.ex|path
 Traversal.FileModule: Directory Traversal in `File.read`|lib/alternera_proxy/proxy/http_exchange_recorder.ex|path
 Traversal.FileModule: Directory Traversal in `File.read`|lib/alternera_proxy/proxy/rewritten_bodies.ex|path
@@ -223,8 +235,11 @@ Traversal.FileModule: Directory Traversal in `File.read`|lib/alternera_proxy/tel
 Traversal.FileModule: Directory Traversal in `File.read`|lib/alternera_proxy/testing/load_test_setup.ex|key_file
 Traversal.FileModule: Directory Traversal in `File.read`|lib/alternera_proxy_web/live/import_live.ex|path
 Traversal.FileModule: Directory Traversal in `File.rm_rf`|lib/alternera_proxy/accounts/tenant_deletion.ex|path
+Traversal.FileModule: Directory Traversal in `File.rm_rf`|lib/alternera_proxy/assistant/conversation_server.ex|Elixir.Paths
+Traversal.FileModule: Directory Traversal in `File.rm_rf`|lib/alternera_proxy/assistant/conversations.ex|Elixir.Paths
 Traversal.FileModule: Directory Traversal in `File.rm_rf`|lib/alternera_proxy/body_storage.ex|path
 Traversal.FileModule: Directory Traversal in `File.rm_rf`|lib/alternera_proxy/partition/file_cleanup.ex|path
+Traversal.FileModule: Directory Traversal in `File.rm_rf`|lib/alternera_proxy/pipelines/store/sweeper.ex|dir
 Traversal.FileModule: Directory Traversal in `File.rm_rf`|lib/alternera_proxy/reverse_proxy/site_cache.ex|dir
 Traversal.FileModule: Directory Traversal in `File.rm_rf`|lib/alternera_proxy/ssl/certificate_manager.ex|cert_dir
 Traversal.FileModule: Directory Traversal in `File.rm_rf`|lib/alternera_proxy/ssl/leaf_certificate_minter.ex|dir
@@ -233,6 +248,7 @@ Traversal.FileModule: Directory Traversal in `File.rm`|lib/alternera_proxy/assis
 Traversal.FileModule: Directory Traversal in `File.rm`|lib/alternera_proxy/assistant/turn.ex|path
 Traversal.FileModule: Directory Traversal in `File.rm`|lib/alternera_proxy/pipelines/preview_upstream.ex|path
 Traversal.FileModule: Directory Traversal in `File.rm`|lib/alternera_proxy/pipelines/preview_upstream.ex|tmp
+Traversal.FileModule: Directory Traversal in `File.rm`|lib/alternera_proxy/pipelines/store/response_fill.ex|path
 Traversal.FileModule: Directory Traversal in `File.rm`|lib/alternera_proxy/plugins/request/content_coding.ex|out
 Traversal.FileModule: Directory Traversal in `File.rm`|lib/alternera_proxy/plugins/request/content_coding.ex|out
 Traversal.FileModule: Directory Traversal in `File.rm`|lib/alternera_proxy/plugins/request/content_coding.ex|out
@@ -300,6 +316,7 @@ Traversal.FileModule: Directory Traversal in `File.write!`|lib/alternera_proxy/s
 Traversal.FileModule: Directory Traversal in `File.write!`|lib/alternera_proxy/testing/load_test_setup.ex|key_file
 Traversal.FileModule: Directory Traversal in `File.write`|lib/alternera_proxy/assistant/turn.ex|path
 Traversal.FileModule: Directory Traversal in `File.write`|lib/alternera_proxy/assistant/turn.ex|path
+Traversal.FileModule: Directory Traversal in `File.write`|lib/alternera_proxy/assistant/turn/api.ex|tmp
 Traversal.FileModule: Directory Traversal in `File.write`|lib/alternera_proxy/body_storage.ex|file_path
 Traversal.FileModule: Directory Traversal in `File.write`|lib/alternera_proxy/conformance/autobahn_runner.ex|path
 Traversal.FileModule: Directory Traversal in `File.write`|lib/alternera_proxy/conformance/http_garden_runner.ex|path
@@ -312,3 +329,4 @@ Traversal.FileModule: Directory Traversal in `File.write`|lib/alternera_proxy/ss
 Traversal.FileModule: Directory Traversal in `File.write`|lib/alternera_proxy/ssl/leaf_certificate_minter.ex|paths
 Traversal.FileModule: Directory Traversal in `File.write`|lib/alternera_proxy/testing/test.ex|file_path
 Traversal.SendDownload: Directory Traversal in `send_download`|lib/alternera_proxy_web/controllers/test_body_controller.ex|body
+XSS.Raw: XSS|lib/alternera_proxy_web/assistant/markdown.ex|Elixir.Html
