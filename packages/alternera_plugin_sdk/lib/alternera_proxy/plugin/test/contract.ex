@@ -120,8 +120,16 @@ defmodule AlterneraProxy.Plugin.Test.Contract do
 
         test "names an editor and describes a step" do
           case PluginTest.call(@contract_plugin, :editor, []) do
-            {:builtin, id} -> assert is_atom(id)
-            module -> assert is_atom(module) and function_exported?(module, :render, 1)
+            {:builtin, id} ->
+              assert is_atom(id)
+
+            module ->
+              assert is_atom(module) and Code.ensure_loaded?(module)
+
+              assert function_exported?(module, :__live__, 0),
+                     "#{inspect(module)} is no LiveComponent"
+
+              assert function_exported?(module, :render, 1)
           end
 
           assert is_binary(PluginTest.call(@contract_plugin, :describe, [%{}]))

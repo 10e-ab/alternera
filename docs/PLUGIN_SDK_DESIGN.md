@@ -160,7 +160,7 @@ landed together:
   evaluator refuses a mismatch like a stale matching stamp.
 - `editor/0` is `{:builtin, id} | module()`: the catch-all that turned a
   misspelt id into a module is gone, and the boot check refuses an editor
-  module without `render/1`.
+  module that is no LiveComponent.
 - `Plugins.check_build!/0` makes true what the moduledoc promised: a runtime
   `:plugins` list that differs from the compiled one stops the boot.
 - A plugin's context carries the tenant variables without the secrets'

@@ -211,18 +211,22 @@ defmodule AlterneraProxy.Plugins do
   end
 
   # A configured plugin's `editor/0` names its own LiveComponent (the
-  # proxy holds no editor for it); a module without `render/1` would fail
-  # when the step is first drawn.
+  # proxy holds no editor for it); anything else would fail when the step
+  # is first drawn.
   defp check_editor!(module) do
     case module.editor() do
       {:builtin, id} when is_atom(id) ->
         :ok
 
       editor when is_atom(editor) ->
-        unless Code.ensure_loaded?(editor) and function_exported?(editor, :render, 1) do
+        # `use Phoenix.LiveComponent` defines `__live__/0`; `render/1` alone
+        # is also a function component, which `<.live_component>` cannot
+        # mount.
+        unless Code.ensure_loaded?(editor) and function_exported?(editor, :__live__, 0) and
+                 function_exported?(editor, :render, 1) do
           raise ArgumentError,
                 "#{inspect(module)} under :alternera_proxy, :plugins names #{inspect(editor)} " <>
-                  "as its editor, which is not a LiveComponent (no render/1)"
+                  "as its editor, which is not a LiveComponent"
         end
 
         :ok
