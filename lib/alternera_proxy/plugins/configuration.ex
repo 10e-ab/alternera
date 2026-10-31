@@ -14,8 +14,9 @@ defmodule AlterneraProxy.Plugins.Configuration do
         "spool_threshold_bytes" => 262144, "large_body_recording" => "file",
         "record_exchange" => true, "record_execution" => false,
         "response_decompression" => true, "send_server_timing" => false,
-        "pipeline_calls_send_traceparent" => true, "redact_headers" => ["x-api-key"], "redact_query_params" => ["sig"],
-        "redact_request_body" => ["secret=\\w+"], "redact_response_body" => []}
+        "pipeline_calls_send_traceparent" => true, "redact_headers" => ["x-api-key"],
+        "redact_query_params" => ["sig"], "redact_request_body" => ["secret=\\w+"],
+        "redact_response_body" => []}
 
   read by `Configuration.Overrides`, which keeps the value ranges and the
   2025-10 legacy vocabulary. A value it cannot read is refused on a write

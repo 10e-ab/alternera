@@ -290,6 +290,24 @@ defmodule AlterneraProxy.Plugins.RequestTest do
       assert_received {:called, %{send_traceparent?: true}}
     end
 
+    test "the Configuration step reaches a call in the response phase" do
+      Licensing.put_test_override(:features, %{configuration_plugin: true})
+      on_exit(fn -> Licensing.delete_test_override(:features) end)
+      script([{:ok, 200, "ok"}])
+
+      first = Runner.prepare(%{on_receive: [configuration_step(true)]}, %{tenant_id: "tenant-1"})
+      first = Map.merge(%{id: "first", name: "first", tenant_id: "tenant-1"}, first)
+      %Result{message: request} = Runner.run_request(first, @request)
+
+      Runner.run_response(
+        [pipeline(:on_send, settings())],
+        %{status: 200, headers: %{}},
+        Runner.exchange(request)
+      )
+
+      assert_received {:called, %{send_traceparent?: true}}
+    end
+
     test "a step's own off beats the Configuration step" do
       Licensing.put_test_override(:features, %{configuration_plugin: true})
       on_exit(fn -> Licensing.delete_test_override(:features) end)

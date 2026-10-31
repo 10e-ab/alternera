@@ -6,10 +6,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.ConfigurationEditor do
   protocol preference, the spool threshold, the large-body recording,
   whether the exchange and its pipeline executions are recorded, whether a
   response body is recorded decompressed, whether a reverse site adds its
-  Server-Timing, whether pipeline calls carry a traceparent, and the header names, query parameter names and request
-  and response body patterns redacted in what is recorded. Each is optional
-  ("Use Tenant Default", "Use Site Default" or an empty list leaves the key
-  out). Values and ranges are
+  Server-Timing, whether pipeline calls carry a traceparent, and the header
+  names, query parameter names and request and response body patterns
+  redacted in what is recorded. Each is optional ("Use Tenant Default", "Use
+  Site Default" or an empty list leaves the key out). Values and ranges are
   `Plugins.Configuration.Overrides`'.
 
   The pipeline editor mounts it only while the plugin's licence feature is

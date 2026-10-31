@@ -5971,6 +5971,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
   defp applied_head_writes(step, frame, new_message, extras) do
     summary = Map.get(extras, :summary, %{})
     directives = merge_step_directives(extras, frame.directives, frame.phase)
+    # What the later steps read, the response phases' Request steps too.
     seen = merge_step_directives(extras, Map.get(frame.ex, :directives, %{}), frame.phase)
     frame = %{frame | directives: directives, ex: Map.put(frame.ex, :directives, seen)}
 

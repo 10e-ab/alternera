@@ -16,7 +16,7 @@ defmodule AlterneraProxy.Plugins.Configuration.Overrides do
   | `response_decompression` | boolean                                     | the tenant's `enable_response_decompression` |
   | `send_server_timing`  | boolean                                        | the reverse site's `send_server_timing`    |
   | `pipeline_calls_send_traceparent` | boolean                            | the tenant's `pipeline_calls_send_traceparent` |
-  | `redact_headers`      | list of names                                 | added to the tenant's `redact_headers`     |
+  | `redact_headers`      | list of names                                  | added to the tenant's `redact_headers`     |
   | `redact_query_params` | list of names                                  | added to the tenant's `redact_query_params` |
   | `redact_request_body` | list of regexes                                | added to the tenant's `redact_body_patterns`, request body only |
   | `redact_response_body` | list of regexes                               | added to the tenant's `redact_body_patterns`, response body only |
