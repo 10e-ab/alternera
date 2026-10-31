@@ -416,6 +416,24 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEditingTest do
       assert draft_document(key)["host_pattern"] == "typed.example.com"
     end
 
+    test "Discard forgets a typed host, so Specific hosts does not bring it back",
+         %{conn: conn, pipeline: pipeline, key: key} do
+      view = conn |> open(pipeline) |> edit()
+      render_hook(view, "select_node", %{"path" => "match"})
+      view |> element("#pipeline-flow-match-host-any") |> render_click()
+      view |> element("#pipeline-flow-edit-save") |> render_click()
+
+      view |> element("#pipeline-flow-match-host-specific") |> render_click()
+      render_click(view, "flow_set_host", %{"host_pattern" => "typed.example.com"})
+      view |> element("#pipeline-flow-match-host-any") |> render_click()
+      view |> edit() |> set_name("Thrown away")
+      view |> element("#pipeline-flow-edit-discard") |> render_click()
+
+      render_hook(view, "select_node", %{"path" => "match"})
+      view |> element("#pipeline-flow-match-host-specific") |> render_click()
+      refute draft_document(key)["host_pattern"] == "typed.example.com"
+    end
+
     test "Save and Discard stand in the bottom bar, off until something changed",
          %{conn: conn, pipeline: pipeline} do
       view = conn |> open(pipeline) |> edit()

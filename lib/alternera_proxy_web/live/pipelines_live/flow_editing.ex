@@ -1225,7 +1225,12 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEditing do
     with {:ok, state} <- ensure_client(state, user),
          :ok <- do_discard(state) do
       state
-      |> Map.merge(%{edit_notice: {:info, "Changes discarded."}, edit_gen: state.edit_gen + 1})
+      |> Map.merge(%{
+        edit_notice: {:info, "Changes discarded."},
+        edit_gen: state.edit_gen + 1,
+        save_tried?: false,
+        typed_host: nil
+      })
       |> FlowState.follow_draft(user)
     else
       {:error, message} -> %{state | edit_notice: {:error, message}}
