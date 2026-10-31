@@ -53,6 +53,7 @@ defmodule AlterneraProxyWeb.ProxyMonitor.HttpTab do
   alias AlterneraProxyWeb.TestWriteAccess
   alias AlterneraProxyWeb.Workbench
   alias AlterneraProxyWeb.Workbench.PipelineEditorItem
+  alias AlterneraProxyWeb.Workbench.ReplayItem
   alias AlterneraProxyWeb.Workbench.TestEditorItem
 
   # URL param carrying this tab's expanded rows (see RowExpansion).
@@ -1230,22 +1231,27 @@ defmodule AlterneraProxyWeb.ProxyMonitor.HttpTab do
   end
 
   # Handle create_mock - opens the editor for a test with type :mock
-  # Handle replay - opens the Postman-style Replay modal for an exchange
+  # Handle replay - a Workbench tab, or with the Workbench off the page's
+  # Postman-style Replay modal, for an exchange
   def handle_event("replay_exchange", %{"request_id" => request_id}, socket) do
-    send_update(AlterneraProxyWeb.Components.ReplayModal,
-      id: "monitor-replay-modal",
-      open_exchange: request_id,
-      current_user: socket.assigns[:current_user],
-      tenant_id: socket.assigns[:tenant_id],
-      # Pass masking config explicitly so the modal never falls back to
-      # "unmasked" defaults if the component hasn't retained these assigns.
-      masking_enabled: socket.assigns[:masking_enabled],
-      masking_permitted: socket.assigns[:masking_permitted],
-      mask_headers: socket.assigns[:mask_headers],
-      mask_query_params: socket.assigns[:mask_query_params]
-    )
+    if Workbench.enabled?() do
+      {:noreply, Workbench.open_or_queue(socket, ReplayItem.key_for(%{exchange_id: request_id}))}
+    else
+      send_update(AlterneraProxyWeb.Components.ReplayModal,
+        id: "monitor-replay-modal",
+        open_exchange: request_id,
+        current_user: socket.assigns[:current_user],
+        tenant_id: socket.assigns[:tenant_id],
+        # Pass masking config explicitly so the modal never falls back to
+        # "unmasked" defaults if the component hasn't retained these assigns.
+        masking_enabled: socket.assigns[:masking_enabled],
+        masking_permitted: socket.assigns[:masking_permitted],
+        mask_headers: socket.assigns[:mask_headers],
+        mask_query_params: socket.assigns[:mask_query_params]
+      )
 
-    {:noreply, socket}
+      {:noreply, socket}
+    end
   end
 
   def handle_event("create_mock", %{"request_id" => request_id}, socket) do

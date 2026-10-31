@@ -42,11 +42,11 @@ defmodule AlterneraProxyWeb.Components.ReplayModal do
   can be re-authorized: a token is fetched with the profile's stored
   credentials and replaces the request's `Authorization`.
 
-  A host that needs to know when the dialog closes (the Workbench, which
-  hosts it over its own frame and holds back its Escape meanwhile) passes
-  `notify_close: true`; Close, Escape and the backdrop then also send
-  `{AlterneraProxyWeb.Components.ReplayModal, :closed, id}` to the
-  LiveView's process.
+  A host that needs to know when the dialog closes (a pipeline's page, which
+  draws it only while it is open) passes `notify_close: true`; Close, Escape
+  and the backdrop then also send
+  `{AlterneraProxyWeb.Components.ReplayModal, :closed, id}` to the LiveView's
+  process.
 
   A reverse site's exchange goes back in by the reverse listener
   (`ReplayExecutor`'s `:direction`): the proxy option names the site, and
@@ -88,6 +88,39 @@ defmodule AlterneraProxyWeb.Components.ReplayModal do
   Only HTTP exchanges are replayable (HTTP/1.x and HTTP/2, over http or
   https) — WebSocket upgrades and CONNECT tunnels are excluded at the
   actions-dropdown level.
+
+  **Send** also goes with Cmd+Enter on a Mac and Ctrl+Enter elsewhere, from
+  anywhere in the Replay: the `ReplaySend` hook presses the button, so
+  a disabled one does nothing and the send takes every refusal a click takes.
+  A send that arrives while one is in flight is logged and ignored.
+
+  ## In the Workbench
+
+  With the Workbench on this is a tab (`Workbench.ReplayItem`), not a dialog:
+  `embedded` holds the tab's key, and the body is drawn with no modal around
+  it, the frame giving the title, the tab and Close, and the two columns fill
+  the frame's body and scroll inside it (`data-replay-fill`, which gives the
+  frame its height in `app.css`). `dom_prefix` goes before
+  the ids that are not built from the component's own id, for a second tab of
+  a kind in another pane.
+
+  Only the selected tab's component is drawn, so a component that goes away
+  must not take the work with it:
+
+    * What the form and the response hold (`@session`) goes to the tab after
+      every change, as `{:workbench_item, key, {ReplayModal, :kept, session}}`.
+      A component drawn again starts from it (`session`), and takes the
+      masking its host read now, so one that lost the permission is masked
+      again as it would be in the dialog.
+    * The send and the look for its run do not belong to the component
+      (`run_off/3`): a task linked to the Workbench's process reports to the
+      tab, `{:workbench_item, key, {ReplayModal, :finished, name, ref,
+      result}}`, and the tab holds what came until it is drawn (`inbox`). The
+      result then goes through `handle_async/3` as a dialog's does. `tasks`
+      names the task running for each name, so a result nothing waits for any
+      more (cancelled, or sent again) is dropped.
+
+  Show on the flow opens the flow tab and this tab stays, for another send.
   """
   use AlterneraProxyWeb, :live_component
 
@@ -175,8 +208,38 @@ defmodule AlterneraProxyWeb.Components.ReplayModal do
   # Methods a replay can repeat without changing anything at the upstream.
   @safe_methods ~w(GET HEAD OPTIONS)
 
+  # What a Workbench tab keeps of the component, which goes when another tab
+  # is selected. The masking lists are not here: the host reads them again.
+  @session ~w(open source exchange_id copy_at request_direction exchange_record load_error
+    method client_protocol url url_authority params headers body body_original body_lock
+    body_size body_decompressed body_truncated body_problem active_tab mode record_exchange
+    replay_summary sending response response_record response_headers response_error
+    masking_permitted body_peeked response_headers_stored response_peeked auth_profile_match
+    reauthorize reauthorize_touched trace_id run tasks)a
+
+  # A Workbench tab's component. Drawn for the first time it opens on what
+  # the tab asks for, and drawn again it goes on from what the tab kept; a
+  # result that came while it was not drawn is taken now.
   @impl true
-  def update(assigns, socket) do
+  def update(%{embedded: key} = assigns, socket) when is_binary(key) do
+    {session, assigns} = Map.pop(assigns, :session)
+    {inbox, assigns} = Map.pop(assigns, :inbox, [])
+    {opening, assigns} = Map.pop(assigns, :opening, [])
+
+    {socket, assigns} =
+      cond do
+        Map.has_key?(socket.assigns, :source) -> {socket, assigns}
+        session -> {assign(socket, session), assigns}
+        true -> {socket, Map.merge(assigns, Map.new(opening))}
+      end
+
+    {:ok, socket} = apply_update(assigns, socket)
+    {:ok, inbox |> Enum.reduce(socket, &take_finished(&2, &1)) |> keep()}
+  end
+
+  def update(assigns, socket), do: apply_update(assigns, socket)
+
+  defp apply_update(assigns, socket) do
     was_permitted? = socket.assigns[:masking_permitted] == true
 
     socket =
@@ -243,12 +306,15 @@ defmodule AlterneraProxyWeb.Components.ReplayModal do
   # when the body under it changes: its own hook takes the new body.
   defp swap_response_body(socket, body) do
     push_event(socket, "update_body_display", %{
-      "body_id" => "body-response-#{socket.assigns.response_record.id}",
+      "body_id" => response_body_id(socket.assigns),
       "swap_content" => true,
       "content" => body,
       "prettified" => prettified(body)
     })
   end
+
+  defp response_body_id(assigns),
+    do: "#{assigns.dom_prefix}body-response-#{assigns.response_record.id}"
 
   defp prettified(body) do
     with :error <- JsonFormatter.prettify_json(body),
@@ -280,6 +346,9 @@ defmodule AlterneraProxyWeb.Components.ReplayModal do
 
   defp init_defaults(socket) do
     socket
+    |> assign_new(:embedded, fn -> nil end)
+    |> assign_new(:dom_prefix, fn -> "" end)
+    |> assign_new(:tasks, fn -> %{} end)
     |> assign_new(:open, fn -> false end)
     |> assign_new(:source, fn -> nil end)
     |> assign_new(:exchange_id, fn -> nil end)
@@ -793,22 +862,19 @@ defmodule AlterneraProxyWeb.Components.ReplayModal do
     do: AuthTokenCache.authorize(headers, tenant_id, profile, nil, opts)
 
   @impl true
-  def handle_event("close_replay", _params, socket), do: {:noreply, close(socket)}
+  def handle_event(event, params, socket) do
+    {:noreply, socket} = on_event(event, params, socket)
+    {:noreply, keep(socket)}
+  end
 
-  # Show on the flow: the host goes to the run, the dialog closes. Only a
-  # run found; the event can be pushed without the button.
-  def handle_event("show_run", _params, socket) do
+  defp on_event("close_replay", _params, socket), do: {:noreply, close(socket)}
+
+  # Show on the flow: the host goes to the run. Only a run found; the event
+  # can be pushed without the button.
+  defp on_event("show_run", _params, socket) do
     case {socket.assigns.run, socket.assigns.pipeline} do
       {{:ran, %{exchange_id: exchange_id}}, %{id: pipeline_id}} ->
-        if socket.assigns[:notify_run] do
-          send(
-            self(),
-            {__MODULE__, :show_run, socket.assigns.id,
-             %{pipeline_id: pipeline_id, exchange_id: exchange_id}}
-          )
-        end
-
-        {:noreply, close(socket)}
+        {:noreply, show_run(socket, %{pipeline_id: pipeline_id, exchange_id: exchange_id})}
 
       {run, _pipeline} ->
         Logger.warning("[ReplayModal] Ignoring Show on the flow with no run (#{inspect(run)})")
@@ -816,12 +882,12 @@ defmodule AlterneraProxyWeb.Components.ReplayModal do
     end
   end
 
-  def handle_event("set_tab", %{"tab" => tab}, socket)
-      when tab in ["params", "headers", "body"] do
+  defp on_event("set_tab", %{"tab" => tab}, socket)
+       when tab in ["params", "headers", "body"] do
     {:noreply, assign(socket, active_tab: tab)}
   end
 
-  def handle_event("form_changed", form_params, socket) do
+  defp on_event("form_changed", form_params, socket) do
     target = form_params["_target"] || []
 
     socket =
@@ -849,20 +915,20 @@ defmodule AlterneraProxyWeb.Components.ReplayModal do
     {:noreply, apply_form_target(socket, target, form_params)}
   end
 
-  def handle_event("add_param", _params, socket) do
+  defp on_event("add_param", _params, socket) do
     {:noreply, assign(socket, params: socket.assigns.params ++ [empty_row()])}
   end
 
-  def handle_event("add_header", _params, socket) do
+  defp on_event("add_header", _params, socket) do
     {:noreply, assign(socket, headers: socket.assigns.headers ++ [empty_row()])}
   end
 
-  def handle_event("remove_param", %{"index" => index}, socket) do
+  defp on_event("remove_param", %{"index" => index}, socket) do
     params = List.delete_at(socket.assigns.params, String.to_integer(index))
     {:noreply, assign(socket, params: params, url: rebuild_url(socket.assigns.url, params))}
   end
 
-  def handle_event("remove_header", %{"index" => index}, socket) do
+  defp on_event("remove_header", %{"index" => index}, socket) do
     {:noreply,
      assign(socket, headers: List.delete_at(socket.assigns.headers, String.to_integer(index)))}
   end
@@ -870,7 +936,7 @@ defmodule AlterneraProxyWeb.Components.ReplayModal do
   # Flip a masked header between read-only (send recorded value) and override
   # (type a fresh value). Resets the typed value each flip so the recorded
   # secret is never pre-filled into the editable input.
-  def handle_event("toggle_override", %{"index" => index}, socket) do
+  defp on_event("toggle_override", %{"index" => index}, socket) do
     headers =
       List.update_at(socket.assigns.headers, String.to_integer(index), fn row ->
         if Map.get(row, :masked, false) do
@@ -888,7 +954,7 @@ defmodule AlterneraProxyWeb.Components.ReplayModal do
   # server-side, so a peek reads nothing: it checks the viewer's permission
   # again and turns the row (or the body) into an ordinary editable one.
   # Hiding masks it again, with what it holds then.
-  def handle_event("reveal_masked_value", %{"row" => ref}, socket) do
+  defp on_event("reveal_masked_value", %{"row" => ref}, socket) do
     user = socket.assigns[:current_user]
     tenant_id = socket.assigns[:tenant_id]
 
@@ -908,12 +974,12 @@ defmodule AlterneraProxyWeb.Components.ReplayModal do
     end
   end
 
-  def handle_event("hide_masked_value", %{"row" => ref}, socket) do
+  defp on_event("hide_masked_value", %{"row" => ref}, socket) do
     {:noreply, set_peeked(socket, ref, false)}
   end
 
   # A body the copy cannot send as recorded: the request goes without one.
-  def handle_event("clear_copy_body", _params, socket) do
+  defp on_event("clear_copy_body", _params, socket) do
     {:noreply,
      assign(socket,
        body: "",
@@ -926,20 +992,27 @@ defmodule AlterneraProxyWeb.Components.ReplayModal do
      )}
   end
 
-  def handle_event("send_replay", _params, socket) do
+  # The shortcut and the button stop at a disabled Send; this is for what
+  # reaches the server regardless, which would start a second request.
+  defp on_event("send_replay", _params, %{assigns: %{sending: true}} = socket) do
+    Logger.warning("[ReplayModal] Ignoring a send while one is in flight")
+    {:noreply, socket}
+  end
+
+  defp on_event("send_replay", _params, socket) do
     case replay_access(socket) do
       :granted -> {:noreply, send_replay(socket)}
       access -> {:noreply, refuse_replay(socket, access)}
     end
   end
 
-  def handle_event("cancel_replay", _params, socket) do
+  defp on_event("cancel_replay", _params, socket) do
     # Cancelling the async task kills its process, which closes the Mint
     # connection it owns — aborting the in-flight upstream request. No
     # handle_async fires for a cancelled task.
     {:noreply,
      socket
-     |> cancel_async(:send_replay)
+     |> cancel_off(:send_replay)
      |> drop_run()
      |> assign(
        sending: false,
@@ -955,7 +1028,7 @@ defmodule AlterneraProxyWeb.Components.ReplayModal do
   # content comes from the synthesized records in assigns.
   # Fetches the raw body instead of the modal carrying a second copy of it
   # (see the same handler in HttpTab for the measurements).
-  def handle_event("show_raw_body", params, socket) do
+  defp on_event("show_raw_body", params, socket) do
     body_id = body_id_param(params)
 
     payload =
@@ -970,14 +1043,14 @@ defmodule AlterneraProxyWeb.Components.ReplayModal do
     {:noreply, push_event(socket, "update_body_display", payload)}
   end
 
-  def handle_event("collapse_nested_json", params, socket) do
+  defp on_event("collapse_nested_json", params, socket) do
     body_id = body_id_param(params)
 
     {:noreply,
      push_event(socket, "update_body_display", %{"body_id" => body_id, "is_collapsed" => true})}
   end
 
-  def handle_event("prettify_body", params, socket) do
+  defp on_event("prettify_body", params, socket) do
     body_id = body_id_param(params)
 
     payload =
@@ -992,7 +1065,7 @@ defmodule AlterneraProxyWeb.Components.ReplayModal do
     {:noreply, push_event(socket, "update_body_display", payload)}
   end
 
-  def handle_event("expand_nested_json", params, socket) do
+  defp on_event("expand_nested_json", params, socket) do
     body_id = body_id_param(params)
 
     socket =
@@ -1101,7 +1174,7 @@ defmodule AlterneraProxyWeb.Components.ReplayModal do
 
         socket
         |> assign(:run, :looking)
-        |> start_async(:find_run, fn ->
+        |> run_off(:find_run, fn ->
           found = ReplayRun.find(trace_id, pipeline_id, user, tenant_id)
           mark_replay(found, source_id, tenant_id)
           {trace_id, found}
@@ -1123,9 +1196,101 @@ defmodule AlterneraProxyWeb.Components.ReplayModal do
 
   defp drop_run(socket) do
     socket
-    |> cancel_async(:find_run)
+    |> cancel_off(:find_run)
     |> assign(trace_id: nil, run: nil)
   end
+
+  # In a dialog the flow's page or the list goes to the run and the dialog
+  # closes; a Workbench tab opens the flow tab on it and stays, to send again.
+  defp show_run(%{assigns: %{embedded: key}} = socket, run) when is_binary(key) do
+    flow = FlowComponents.workbench_key(run.pipeline_id, run.exchange_id, tab: :executions)
+    send(self(), {:workbench_open, flow, socket.assigns.tenant_id})
+    socket
+  end
+
+  defp show_run(socket, run) do
+    if socket.assigns[:notify_run],
+      do: send(self(), {__MODULE__, :show_run, socket.assigns.id, run})
+
+    close(socket)
+  end
+
+  # Work off this process. A dialog stays while it runs, so `start_async/3`
+  # does. A Workbench tab's component can go first, and an async task reports
+  # to the component that started it: the result would be lost. So there the
+  # task reports to the tab (see "In the Workbench").
+  defp run_off(socket, name, fun) do
+    case socket.assigns[:embedded] do
+      nil -> start_async(socket, name, fun)
+      key -> update(socket, :tasks, &Map.put(&1, name, start_task(key, name, fun)))
+    end
+  end
+
+  # Linked, so it ends with the Workbench; what it raises is its result.
+  defp start_task(key, name, fun) do
+    workbench = self()
+    ref = make_ref()
+
+    {:ok, pid} =
+      Task.start_link(fn ->
+        result =
+          try do
+            {:ok, fun.()}
+          catch
+            kind, reason -> {:exit, {kind, reason, __STACKTRACE__}}
+          end
+
+        send(workbench, {:workbench_item, key, {__MODULE__, :finished, name, ref, result}})
+      end)
+
+    {ref, pid}
+  end
+
+  # Killing the task closes the Mint connection it owns, as `cancel_async/2`
+  # does. Unlinked first: the Workbench does not trap exits.
+  defp cancel_off(socket, name) do
+    case {socket.assigns[:embedded], socket.assigns[:tasks]} do
+      {nil, _tasks} ->
+        cancel_async(socket, name)
+
+      {_key, %{^name => {_ref, pid}} = tasks} ->
+        Process.unlink(pid)
+        Process.exit(pid, :kill)
+        assign(socket, :tasks, Map.delete(tasks, name))
+
+      _nothing_running ->
+        socket
+    end
+  end
+
+  @doc "Whether `session` still waits for this result of a task (`take_finished/2`)."
+  @spec awaited?(map(), {atom(), reference(), term()}) :: boolean()
+  def awaited?(%{tasks: tasks}, {name, ref, _result}), do: match?(%{^name => {^ref, _pid}}, tasks)
+
+  defp take_finished(socket, {name, _ref, result} = finished) do
+    if awaited?(socket.assigns, finished) do
+      socket = update(socket, :tasks, &Map.delete(&1, name))
+      {:noreply, socket} = handle_async(name, result, socket)
+      socket
+    else
+      Logger.debug("[ReplayModal] Dropping a #{name} result nothing waits for")
+      socket
+    end
+  end
+
+  # A Workbench tab keeps what changed; a dialog keeps it itself.
+  defp keep(%{assigns: %{embedded: key}} = socket) when is_binary(key) do
+    session = Map.take(socket.assigns, @session)
+
+    if session == socket.assigns[:kept] do
+      socket
+    else
+      send(self(), {:workbench_item, key, {__MODULE__, :kept, session}})
+      assign(socket, :kept, session)
+    end
+  end
+
+  defp keep(socket), do: socket
 
   defp close(socket) do
     if socket.assigns[:notify_close], do: send(self(), {__MODULE__, :closed, socket.assigns.id})
@@ -1321,7 +1486,7 @@ defmodule AlterneraProxyWeb.Components.ReplayModal do
           reverse: reverse?(socket.assigns)
         }
       )
-      |> start_async(:send_replay, fn ->
+      |> run_off(:send_replay, fn ->
         # Token fetch (when re-authorizing) happens here, off the LiveView
         # process, so the UI stays responsive. When not re-authorizing (or no
         # profile matches), this is byte-identical to the pre-025 send (FR-021).
@@ -2061,6 +2226,23 @@ defmodule AlterneraProxyWeb.Components.ReplayModal do
   end
 
   @impl true
+  def render(%{embedded: key} = assigns) when is_binary(key) do
+    ~H"""
+    <div id={@id} data-replay-fill class="flex h-full min-h-0 flex-col">
+      <div :if={@pipeline} class="mb-3 flex shrink-0 flex-wrap items-center gap-2">
+        <.pipeline_source
+          pipeline={@pipeline}
+          exchange_record={@exchange_record}
+          copy_at={@copy_at}
+          current_user={assigns[:current_user]}
+          dom_prefix={@dom_prefix}
+        />
+      </div>
+      {replay_body(assigns)}
+    </div>
+    """
+  end
+
   def render(assigns) do
     ~H"""
     <div id={@id}>
@@ -2073,491 +2255,16 @@ defmodule AlterneraProxyWeb.Components.ReplayModal do
         size="full"
       >
         <:title_extra :if={@pipeline}>
-          <.alternera_badge id="replay-pipeline-pill" color="indigo">
-            {@pipeline.name}
-          </.alternera_badge>
-          <span
-            :if={@exchange_record}
-            id="replay-pipeline-source"
-            class="text-sm text-gray-500 dark:text-gray-300"
-          >
-            <%= if @copy_at do %>
-              from the stored copy of {LastMatch.absolute_time(@copy_at, assigns[:current_user])}
-            <% else %>
-              from execution of {source_time(@exchange_record, assigns[:current_user])}
-            <% end %>
-          </span>
+          <.pipeline_source
+            pipeline={@pipeline}
+            exchange_record={@exchange_record}
+            copy_at={@copy_at}
+            current_user={assigns[:current_user]}
+            dom_prefix={@dom_prefix}
+          />
         </:title_extra>
         <:body>
-          <div :if={@load_error} class="text-sm text-red-600 dark:text-red-400">
-            {@load_error}
-          </div>
-
-          <div
-            :if={!@load_error}
-            class="grid grid-cols-2 divide-x divide-gray-200 dark:divide-gray-700 h-[min(72vh,calc(100dvh-13rem))]"
-          >
-            <%!-- Request column --%>
-            <div class="pr-6 h-full overflow-y-auto">
-              <h3 class="flex items-center gap-2 font-semibold text-gray-900 dark:text-white border-b pb-2 mb-4">
-                Request <%!-- Recorded traffic direction of the source exchange (feature 026) --%>
-                <.direction_badge
-                  :if={@source && AlterneraProxy.ReverseProxy.SiteCache.installation_enabled?()}
-                  direction={exchange_direction(assigns) || :forward}
-                />
-              </h3>
-
-              <form
-                id={"#{@id}-form"}
-                phx-change="form_changed"
-                phx-submit="send_replay"
-                phx-target={@myself}
-              >
-                <%!-- Method + URL + Send --%>
-                <div class="flex items-stretch gap-2">
-                  <select
-                    name="method"
-                    aria-label="HTTP method"
-                    class={[input_class(), "w-28 font-medium"]}
-                  >
-                    <option
-                      :for={method <- AlterneraProxy.Proxy.ReplayExecutor.known_methods()}
-                      value={method}
-                      selected={method == @method}
-                    >
-                      {method}
-                    </option>
-                  </select>
-
-                  <input
-                    type="text"
-                    name="url"
-                    value={@url}
-                    autocomplete="off"
-                    spellcheck="false"
-                    placeholder="https://example.com/path?key=value"
-                    class={[input_class(), "flex-1 min-w-0 font-mono"]}
-                  />
-
-                  <button
-                    type="submit"
-                    disabled={@sending || @url == ""}
-                    class="alternera-btn alternera-btn-primary"
-                  >
-                    <.icon :if={@sending} name="hero-arrow-path" class="w-4 h-4 mr-1.5 animate-spin" />
-                    <.icon :if={!@sending} name="hero-paper-airplane" class="w-4 h-4 mr-1.5" />
-                    {if @sending, do: "Sending…", else: "Send"}
-                  </button>
-
-                  <button
-                    :if={@sending}
-                    type="button"
-                    phx-click="cancel_replay"
-                    phx-target={@myself}
-                    class="alternera-btn alternera-btn-secondary"
-                  >
-                    <.icon name="hero-x-mark" class="w-4 h-4 mr-1.5" /> Cancel
-                  </button>
-                </div>
-
-                <%!-- Send-via mode + record toggle --%>
-                <div class="mt-3 flex flex-wrap items-center gap-x-5 gap-y-2 text-sm">
-                  <label class="flex items-center gap-2">
-                    <span class="text-gray-600 dark:text-gray-300">Send via</span>
-                    <select
-                      name="mode"
-                      class={[input_class(), "py-1.5 font-medium"]}
-                    >
-                      <option value="proxy" selected={@mode == "proxy"}>
-                        {if reverse?(assigns), do: "Through the reverse site", else: "Through proxy"}
-                      </option>
-                      <option value="direct" selected={@mode == "direct"}>Direct to upstream</option>
-                    </select>
-                  </label>
-
-                  <label
-                    :if={!reverse?(assigns)}
-                    class={[
-                      "flex items-center gap-2",
-                      @mode == "direct" && "opacity-50 cursor-not-allowed"
-                    ]}
-                  >
-                    <input
-                      type="checkbox"
-                      name="record_exchange"
-                      value="true"
-                      checked={@mode == "proxy" && @record_exchange}
-                      disabled={@mode == "direct"}
-                      class="alternera-check"
-                    />
-                    <span class="text-gray-600 dark:text-gray-300">Record this replay</span>
-                  </label>
-
-                  <span :if={@mode == "direct"} class="text-xs text-gray-600 dark:text-gray-300">
-                    Bypasses the proxy — no pipelines, mocks, or recording.
-                  </span>
-                </div>
-
-                <%!-- What this send does, on a pipeline's page. --%>
-                <.callout
-                  :if={@pipeline}
-                  id="replay-pipeline-callout"
-                  kind={if(unsafe_method?(@method), do: :warning, else: :info)}
-                  size={:sm}
-                  class="mt-3"
-                >
-                  <:title :if={unsafe_method?(@method)}>{@method} reaches the real upstream</:title>
-                  <%= if @mode == "direct" do %>
-                    Sent direct: no pipeline runs on it.
-                  <% else %>
-                    Runs saved revision {@pipeline.revision}.
-                    <span :if={@draft?}>
-                      Your draft is not live: Save it first, or use Preview.
-                    </span>
-                  <% end %>
-                </.callout>
-
-                <%!-- Host-bound auth-profile match indicator (025 FR-020/FR-022/FR-023) --%>
-                <div
-                  :if={@auth_profile_match}
-                  id="replay-auth-indicator"
-                  class="mt-3 flex items-center gap-3 rounded-md border border-gray-200 dark:border-gray-700 border-l-4 border-l-blue-500 bg-white dark:bg-gray-900/60 px-3 py-2 text-sm"
-                >
-                  <.icon name="hero-key" class="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0" />
-                  <span class="text-gray-700 dark:text-gray-200">
-                    Auth profile match: <span class="font-medium">{@auth_profile_match.name}</span>
-                    <span class="text-xs text-gray-500 dark:text-gray-300">
-                      ({grant_type_label(@auth_profile_match.grant_type)})
-                    </span>
-                  </span>
-
-                  <.link
-                    :if={@can_manage_auth_profiles}
-                    id="replay-auth-manage-link"
-                    navigate={~p"/tenants/#{@tenant_id}?tenants_tab=authorization"}
-                    class="text-xs text-blue-600 dark:text-blue-400 hover:underline shrink-0"
-                  >
-                    Manage
-                  </.link>
-
-                  <label class="ml-auto flex items-center gap-2 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      id="replay-reauthorize"
-                      name="reauthorize"
-                      value="true"
-                      checked={@reauthorize}
-                      class="alternera-check"
-                    />
-                    <span class="text-gray-600 dark:text-gray-300">
-                      Re-authorize before sending (replaces recorded Authorization header)
-                    </span>
-                  </label>
-                </div>
-
-                <%!-- No profile matches: point admins at the management page so
-                     they discover host-bound auth exists (FR-023 discovery). --%>
-                <div
-                  :if={!@auth_profile_match && @can_manage_auth_profiles}
-                  id="replay-auth-nomatch-link"
-                  class="mt-3 flex items-center gap-1.5 text-xs text-gray-500 dark:text-gray-300"
-                >
-                  <.icon name="hero-key" class="w-3.5 h-3.5 shrink-0" />
-                  <span>
-                    No authorization profile matches this host —
-                    <.link
-                      navigate={~p"/tenants/#{@tenant_id}?tenants_tab=authorization"}
-                      class="text-blue-600 dark:text-blue-400 hover:underline"
-                    >
-                      add one
-                    </.link>
-                    to auto-inject a fresh token on replay.
-                  </span>
-                </div>
-
-                <%!-- Tabs --%>
-                <div class="mt-4 flex items-center gap-1 border-b border-gray-200 dark:border-gray-700 pb-2">
-                  <button
-                    type="button"
-                    phx-click="set_tab"
-                    phx-value-tab="params"
-                    phx-target={@myself}
-                    class={tab_class("params", @active_tab)}
-                  >
-                    Params
-                    <span :if={enabled_count(@params) > 0} class="ml-1 text-xs font-normal">
-                      {enabled_count(@params)}
-                    </span>
-                  </button>
-                  <button
-                    type="button"
-                    phx-click="set_tab"
-                    phx-value-tab="headers"
-                    phx-target={@myself}
-                    class={tab_class("headers", @active_tab)}
-                  >
-                    Headers
-                    <span :if={enabled_count(@headers) > 0} class="ml-1 text-xs font-normal">
-                      {enabled_count(@headers)}
-                    </span>
-                  </button>
-                  <button
-                    type="button"
-                    phx-click="set_tab"
-                    phx-value-tab="body"
-                    phx-target={@myself}
-                    class={tab_class("body", @active_tab)}
-                  >
-                    Body
-                    <span :if={@body_size > 0 || @body != ""} class="ml-1 text-xs font-normal">
-                      ●
-                    </span>
-                  </button>
-                </div>
-
-                <%!-- All panes stay in the DOM (hidden via CSS) so phx-change
-                     always carries the full form state. --%>
-                <div class={["mt-3", @active_tab != "params" && "hidden"]}>
-                  <.kv_rows
-                    rows={@params}
-                    field="params"
-                    id_prefix={"#{@id}-params"}
-                    remove_event="remove_param"
-                    key_placeholder="key"
-                    value_placeholder="value"
-                    myself={@myself}
-                    peek_permitted={@masking_permitted}
-                    redacted_note={match?({:copy, _}, @source)}
-                  />
-                  <button
-                    type="button"
-                    phx-click="add_param"
-                    phx-target={@myself}
-                    class="mt-2 inline-flex items-center text-sm text-blue-600 dark:text-blue-400 hover:underline"
-                  >
-                    <.icon name="hero-plus" class="w-4 h-4 mr-1" /> Add query param
-                  </button>
-                </div>
-
-                <div class={["mt-3", @active_tab != "headers" && "hidden"]}>
-                  <.kv_rows
-                    rows={@headers}
-                    field="headers"
-                    remove_event="remove_header"
-                    key_placeholder="Header-Name"
-                    value_placeholder="value"
-                    id_prefix={"#{@id}-headers"}
-                    name_suggestions={header_name_suggestions()}
-                    myself={@myself}
-                    allow_override={true}
-                    peek_permitted={@masking_permitted}
-                    redacted_note={match?({:copy, _}, @source)}
-                  />
-                  <button
-                    type="button"
-                    phx-click="add_header"
-                    phx-target={@myself}
-                    class="mt-2 inline-flex items-center text-sm text-blue-600 dark:text-blue-400 hover:underline"
-                  >
-                    <.icon name="hero-plus" class="w-4 h-4 mr-1" /> Add header
-                  </button>
-                  <p class="mt-2 text-xs text-gray-500 dark:text-gray-300">
-                    Content-Length and connection/framing headers are set
-                    automatically. Masked values are sent as recorded — use the
-                    <.icon name="hero-pencil-square" class="w-3.5 h-3.5 inline align-text-bottom" />
-                    button to override one with a fresh value (e.g. a current
-                    session cookie). Header order isn't recorded, so it may
-                    differ from the original request.
-                  </p>
-                </div>
-
-                <%!-- pl-1: inset the textarea slightly from the column's left
-                     edge so its border/focus ring isn't flush against (and
-                     clipped by) the scroll container. --%>
-                <div class={["mt-3 pl-1", @active_tab != "body" && "hidden"]}>
-                  <.callout
-                    :if={body_unsendable(assigns)}
-                    id="replay-copy-body-callout"
-                    kind={:warning}
-                    size={:sm}
-                    class="mb-2"
-                  >
-                    <:title>{body_problem_title(body_unsendable(assigns))}</:title>
-                    {body_problem_text(body_unsendable(assigns))}
-                    {if @body_lock,
-                      do: "Clear it to send no body.",
-                      else: "Edit it, or clear it to send no body."}
-                    <div class="mt-2">
-                      <button
-                        type="button"
-                        id="replay-copy-body-clear"
-                        phx-click="clear_copy_body"
-                        phx-target={@myself}
-                        class="alternera-btn alternera-btn-danger-outline alternera-btn-xs"
-                      >
-                        Clear body
-                      </button>
-                    </div>
-                  </.callout>
-
-                  <div
-                    :if={@body_truncated}
-                    class="mb-2 text-xs text-amber-700 dark:text-amber-400 flex items-center gap-1"
-                  >
-                    <.icon name="hero-exclamation-triangle" class="w-4 h-4" />
-                    The recorded body was truncated — the replay sends only the stored prefix.
-                  </div>
-
-                  <div
-                    :if={@body_decompressed && @body_lock == nil}
-                    id="replay-body-decompressed-note"
-                    class="mb-2 text-xs text-gray-500 dark:text-gray-300 flex items-center gap-1"
-                  >
-                    <.icon name="hero-arrows-pointing-out" class="w-3.5 h-3.5" />
-                    Body shown decompressed — it is recompressed to match the
-                    content-encoding header when sent.
-                  </div>
-
-                  <div
-                    :if={@body_peeked}
-                    id="replay-body-peeked-note"
-                    class="mb-2 text-xs text-gray-500 dark:text-gray-300 flex items-center gap-1"
-                  >
-                    The recorded body is shown, masked parts included.
-                    <MaskedValue.peek_button
-                      id="replay-peek-body"
-                      ref="body"
-                      shown={true}
-                      target={@myself}
-                    />
-                  </div>
-
-                  <textarea
-                    :if={@body_lock == nil}
-                    name="body"
-                    rows="14"
-                    spellcheck="false"
-                    placeholder="Request body (empty = no body)"
-                    class="alternera-input w-full font-mono text-sm"
-                  >{@body}</textarea>
-                </div>
-              </form>
-
-              <%!-- Locked (masked/binary/oversized) request body: rendered via the
-                   shared exchange-view body pipeline, outside the form (its
-                   download button would otherwise submit the form). --%>
-              <div :if={@body_lock} class={["mt-3", @active_tab != "body" && "hidden"]}>
-                <div class="mb-2 text-xs text-gray-500 dark:text-gray-300 flex items-center gap-1">
-                  <.icon name="hero-lock-closed" class="w-3.5 h-3.5" />
-                  {body_lock_message(@body_lock)}
-                  <MaskedValue.peek_button
-                    :if={@masking_permitted && @body_lock == :masked}
-                    id="replay-peek-body"
-                    ref="body"
-                    shown={false}
-                    target={@myself}
-                  />
-                </div>
-                <.body_display
-                  :if={@exchange_record}
-                  record={@exchange_record}
-                  tenant_id={@tenant_id}
-                  body_type="probe"
-                  id={"replay-request-body-#{@exchange_record.id}"}
-                  target={@myself}
-                  show_label={false}
-                />
-              </div>
-            </div>
-
-            <%!-- Response column --%>
-            <%!-- Flex column so the body display can grow to the bottom of the
-                 modal (`fill_height` on `.body_display` below); every level
-                 down to the pre is a `flex flex-col min-h-0` chain. --%>
-            <div class="pl-6 h-full min-h-0 flex flex-col">
-              <h3 class="font-semibold text-gray-900 dark:text-white border-b pb-2 mb-4">
-                Response
-              </h3>
-
-              <div :if={@response_error} class="text-sm text-red-600 dark:text-red-400">
-                {@response_error}
-              </div>
-
-              <.details_loading :if={@sending} message="Sending request..." />
-
-              <div
-                :if={!@sending && !@response && !@response_error}
-                class="flex flex-col items-center justify-center h-64 text-gray-600 dark:text-gray-300"
-              >
-                <.icon name="hero-paper-airplane" class="w-8 h-8 mb-2" />
-                <p class="text-sm">Send the request to see the response here</p>
-              </div>
-
-              <div :if={@response} class="space-y-4 flex-1 min-h-0 flex flex-col">
-                <div class="flex flex-wrap items-center gap-3 text-sm">
-                  <.status_badge status_code={@response.status} />
-                  <span class="text-gray-500 dark:text-gray-300">
-                    {format_time(@response.time_us)}
-                  </span>
-                  <span class="text-gray-500 dark:text-gray-300">
-                    {AlterneraProxyWeb.CoreComponents.format_bytes(byte_size(@response.body))}
-                  </span>
-                  <span :if={@replay_summary} class="text-xs text-gray-600 dark:text-gray-300">
-                    {replay_summary_label(@replay_summary)}
-                  </span>
-                </div>
-
-                <.run_panel
-                  :if={@pipeline && @run}
-                  run={@run}
-                  pipeline={@pipeline}
-                  current_user={assigns[:current_user]}
-                  myself={@myself}
-                />
-
-                <.details_kv_list
-                  :if={map_size(@response_headers) > 0}
-                  items={@response_headers}
-                  id={"replay-response-headers-#{@exchange_id}"}
-                  label="Headers"
-                  show_filter_buttons={false}
-                  value_class_fn={&masked_value_class/1}
-                  peek={response_peek(assigns, @myself)}
-                  peek_ref="resp_header"
-                />
-
-                <div :if={@response_record} class="flex-1 min-h-0 flex flex-col">
-                  <.body_display
-                    record={@response_record}
-                    tenant_id={@tenant_id}
-                    peek={response_peek(assigns, @myself)}
-                    peek_ref="resp_body"
-                    body_type="response"
-                    id={"replay-response-body-#{@response_record.id}"}
-                    target={@myself}
-                    fill_height
-                  />
-                  <%!-- Only claim what is always true: whether the full body is
-                       available anywhere depends on the send mode, the record
-                       toggle, and the recording pipeline's own truncation. --%>
-                  <p
-                    :if={@response_record.preview_truncated}
-                    class="mt-1 text-xs text-gray-500 dark:text-gray-300"
-                  >
-                    Preview truncated — showing the first {AlterneraProxyWeb.CoreComponents.format_bytes(
-                      byte_size(@response_record.response_text_body)
-                    )} of {AlterneraProxyWeb.CoreComponents.format_bytes(
-                      @response_record.response_body_size
-                    )}.
-                  </p>
-                </div>
-
-                <div :if={!@response_record} class="text-xs text-gray-500 dark:text-gray-300 italic">
-                  No body content
-                </div>
-              </div>
-            </div>
-          </div>
+          {replay_body(assigns)}
         </:body>
 
         <:actions>
@@ -2575,8 +2282,579 @@ defmodule AlterneraProxyWeb.Components.ReplayModal do
     """
   end
 
+  attr :pipeline, :map, required: true
+  attr :exchange_record, :map, required: true
+  attr :copy_at, :any, required: true
+  attr :current_user, :any, required: true
+  attr :dom_prefix, :string, required: true
+
+  # Which pipeline this is about and what it started from: beside the
+  # dialog's title, above a Workbench tab's body.
+  defp pipeline_source(assigns) do
+    ~H"""
+    <.alternera_badge id={@dom_prefix <> "replay-pipeline-pill"} color="indigo">
+      {@pipeline.name}
+    </.alternera_badge>
+    <span
+      :if={@exchange_record}
+      id={@dom_prefix <> "replay-pipeline-source"}
+      class="text-sm text-gray-500 dark:text-gray-300"
+    >
+      <%= if @copy_at do %>
+        from the stored copy of {LastMatch.absolute_time(@copy_at, @current_user)}
+      <% else %>
+        from execution of {source_time(@exchange_record, @current_user)}
+      <% end %>
+    </span>
+    """
+  end
+
+  # The two columns, in the dialog and in a Workbench tab alike.
+  defp replay_body(assigns) do
+    ~H"""
+    <div :if={@load_error} class="text-sm text-red-600 dark:text-red-400">
+      {@load_error}
+    </div>
+
+    <div
+      :if={!@load_error}
+      id={"#{@id}-columns"}
+      phx-hook="ReplayLayout"
+      data-replay-scope
+      class={[
+        "alternera-replay-columns",
+        if(@embedded,
+          do: "min-h-80 flex-1 pb-14",
+          else: "h-[min(72vh,calc(100dvh-13rem))]"
+        )
+      ]}
+    >
+      <%!-- Request column --%>
+      <div class="pr-4 h-full overflow-y-auto" data-replay-request>
+        <h3 class="flex items-center gap-2 font-semibold text-gray-900 dark:text-white border-b pb-2 mb-4">
+          Request <%!-- Recorded traffic direction of the source exchange (feature 026) --%>
+          <.direction_badge
+            :if={@source && AlterneraProxy.ReverseProxy.SiteCache.installation_enabled?()}
+            direction={exchange_direction(assigns) || :forward}
+          />
+        </h3>
+
+        <form
+          id={"#{@id}-form"}
+          phx-change="form_changed"
+          phx-submit="send_replay"
+          phx-target={@myself}
+        >
+          <%!-- Method + URL + Send --%>
+          <div class="flex items-stretch gap-2">
+            <select
+              name="method"
+              aria-label="HTTP method"
+              class={[input_class(), "w-28 font-medium"]}
+            >
+              <option
+                :for={method <- AlterneraProxy.Proxy.ReplayExecutor.known_methods()}
+                value={method}
+                selected={method == @method}
+              >
+                {method}
+              </option>
+            </select>
+
+            <input
+              type="text"
+              name="url"
+              value={@url}
+              autocomplete="off"
+              spellcheck="false"
+              placeholder="https://example.com/path?key=value"
+              class={[input_class(), "flex-1 min-w-0 font-mono"]}
+            />
+
+            <button
+              type="submit"
+              id={"#{@id}-send"}
+              phx-hook="ReplaySend"
+              title="Send (Ctrl+↵)"
+              disabled={@sending || @url == ""}
+              class={[
+                "alternera-btn alternera-btn-primary min-w-28",
+                @sending && "hidden"
+              ]}
+            >
+              <.icon name="hero-paper-airplane" class="w-4 h-4 mr-1.5" /> Send
+            </button>
+
+            <%!-- Two buttons rather than one that flips: this one must not
+                 submit, and Send and its hook stay in the DOM while hidden. --%>
+            <button
+              :if={@sending}
+              id={"#{@id}-cancel"}
+              type="button"
+              phx-click="cancel_replay"
+              phx-target={@myself}
+              class="alternera-btn alternera-btn-secondary min-w-28"
+            >
+              <.icon name="hero-stop" class="w-4 h-4 mr-1.5" /> Cancel
+            </button>
+          </div>
+
+          <%!-- Send-via mode + record toggle --%>
+          <div class="mt-3 flex flex-wrap items-center gap-x-5 gap-y-2 text-sm">
+            <label class="flex items-center gap-2">
+              <span class="text-gray-600 dark:text-gray-300">Send via</span>
+              <select
+                name="mode"
+                class={[input_class(), "py-1.5 font-medium"]}
+              >
+                <option value="proxy" selected={@mode == "proxy"}>
+                  {if reverse?(assigns), do: "Through the reverse site", else: "Through proxy"}
+                </option>
+                <option value="direct" selected={@mode == "direct"}>Direct to upstream</option>
+              </select>
+            </label>
+
+            <label
+              :if={!reverse?(assigns)}
+              class={[
+                "flex items-center gap-2",
+                @mode == "direct" && "opacity-50 cursor-not-allowed"
+              ]}
+            >
+              <input
+                type="checkbox"
+                name="record_exchange"
+                value="true"
+                checked={@mode == "proxy" && @record_exchange}
+                disabled={@mode == "direct"}
+                class="alternera-check"
+              />
+              <span class="text-gray-600 dark:text-gray-300">Record this replay</span>
+            </label>
+
+            <span :if={@mode == "direct"} class="text-xs text-gray-600 dark:text-gray-300">
+              Bypasses the proxy — no pipelines, mocks, or recording.
+            </span>
+          </div>
+
+          <%!-- What this send does, on a pipeline's page. --%>
+          <.callout
+            :if={@pipeline}
+            id={@dom_prefix <> "replay-pipeline-callout"}
+            kind={if(unsafe_method?(@method), do: :warning, else: :info)}
+            size={:sm}
+            class="mt-3"
+          >
+            <:title :if={unsafe_method?(@method)}>{@method} reaches the real upstream</:title>
+            <%= if @mode == "direct" do %>
+              Sent direct: no pipeline runs on it.
+            <% else %>
+              Runs saved revision {@pipeline.revision}.
+              <span :if={@draft?}>
+                Your draft is not live: Save it first, or use Preview.
+              </span>
+            <% end %>
+          </.callout>
+
+          <%!-- Host-bound auth-profile match indicator (025 FR-020/FR-022/FR-023) --%>
+          <div
+            :if={@auth_profile_match}
+            id={@dom_prefix <> "replay-auth-indicator"}
+            class="mt-3 flex items-center gap-3 rounded-md border border-gray-200 dark:border-gray-700 border-l-4 border-l-blue-500 bg-white dark:bg-gray-900/60 px-3 py-2 text-sm"
+          >
+            <.icon name="hero-key" class="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0" />
+            <span class="text-gray-700 dark:text-gray-200">
+              Auth profile match: <span class="font-medium">{@auth_profile_match.name}</span>
+              <span class="text-xs text-gray-500 dark:text-gray-300">
+                ({grant_type_label(@auth_profile_match.grant_type)})
+              </span>
+            </span>
+
+            <.link
+              :if={@can_manage_auth_profiles}
+              id={@dom_prefix <> "replay-auth-manage-link"}
+              navigate={~p"/tenants/#{@tenant_id}?tenants_tab=authorization"}
+              class="text-xs text-blue-600 dark:text-blue-400 hover:underline shrink-0"
+            >
+              Manage
+            </.link>
+
+            <label class="ml-auto flex items-center gap-2 cursor-pointer">
+              <input
+                type="checkbox"
+                id={@dom_prefix <> "replay-reauthorize"}
+                name="reauthorize"
+                value="true"
+                checked={@reauthorize}
+                class="alternera-check"
+              />
+              <span class="text-gray-600 dark:text-gray-300">
+                Re-authorize before sending (replaces recorded Authorization header)
+              </span>
+            </label>
+          </div>
+
+          <%!-- No profile matches: point admins at the management page so
+                     they discover host-bound auth exists (FR-023 discovery). --%>
+          <div
+            :if={!@auth_profile_match && @can_manage_auth_profiles}
+            id={@dom_prefix <> "replay-auth-nomatch-link"}
+            class="mt-3 flex items-center gap-1.5 text-xs text-gray-500 dark:text-gray-300"
+          >
+            <.icon name="hero-key" class="w-3.5 h-3.5 shrink-0" />
+            <span>
+              No authorization profile matches this host —
+              <.link
+                navigate={~p"/tenants/#{@tenant_id}?tenants_tab=authorization"}
+                class="text-blue-600 dark:text-blue-400 hover:underline"
+              >
+                add one
+              </.link>
+              to auto-inject a fresh token on replay.
+            </span>
+          </div>
+
+          <%!-- Tabs --%>
+          <div class="mt-4 flex items-center gap-1 border-b border-gray-200 dark:border-gray-700 pb-2">
+            <button
+              type="button"
+              phx-click="set_tab"
+              phx-value-tab="params"
+              phx-target={@myself}
+              class={tab_class("params", @active_tab)}
+            >
+              Params
+              <span :if={enabled_count(@params) > 0} class="ml-1 text-xs font-normal">
+                {enabled_count(@params)}
+              </span>
+            </button>
+            <button
+              type="button"
+              phx-click="set_tab"
+              phx-value-tab="headers"
+              phx-target={@myself}
+              class={tab_class("headers", @active_tab)}
+            >
+              Headers
+              <span :if={enabled_count(@headers) > 0} class="ml-1 text-xs font-normal">
+                {enabled_count(@headers)}
+              </span>
+            </button>
+            <button
+              type="button"
+              phx-click="set_tab"
+              phx-value-tab="body"
+              phx-target={@myself}
+              class={tab_class("body", @active_tab)}
+            >
+              Body
+              <span :if={@body_size > 0 || @body != ""} class="ml-1 text-xs font-normal">
+                ●
+              </span>
+            </button>
+          </div>
+
+          <%!-- All panes stay in the DOM (hidden via CSS) so phx-change
+                     always carries the full form state. --%>
+          <div class={["mt-3", @active_tab != "params" && "hidden"]}>
+            <.kv_rows
+              rows={@params}
+              field="params"
+              id_prefix={"#{@id}-params"}
+              remove_event="remove_param"
+              key_placeholder="key"
+              value_placeholder="value"
+              myself={@myself}
+              dom_prefix={@dom_prefix}
+              peek_permitted={@masking_permitted}
+              redacted_note={match?({:copy, _}, @source)}
+            />
+            <button
+              type="button"
+              phx-click="add_param"
+              phx-target={@myself}
+              class="mt-2 inline-flex items-center text-sm text-blue-600 dark:text-blue-400 hover:underline"
+            >
+              <.icon name="hero-plus" class="w-4 h-4 mr-1" /> Add query param
+            </button>
+          </div>
+
+          <div class={["mt-3", @active_tab != "headers" && "hidden"]}>
+            <.kv_rows
+              rows={@headers}
+              field="headers"
+              remove_event="remove_header"
+              key_placeholder="Header-Name"
+              value_placeholder="value"
+              id_prefix={"#{@id}-headers"}
+              name_suggestions={header_name_suggestions()}
+              myself={@myself}
+              dom_prefix={@dom_prefix}
+              allow_override={true}
+              peek_permitted={@masking_permitted}
+              redacted_note={match?({:copy, _}, @source)}
+            />
+            <button
+              type="button"
+              phx-click="add_header"
+              phx-target={@myself}
+              class="mt-2 inline-flex items-center text-sm text-blue-600 dark:text-blue-400 hover:underline"
+            >
+              <.icon name="hero-plus" class="w-4 h-4 mr-1" /> Add header
+            </button>
+            <p class="mt-2 text-xs text-gray-500 dark:text-gray-300">
+              Content-Length and connection/framing headers are set
+              automatically. Masked values are sent as recorded — use the
+              <.icon name="hero-pencil-square" class="w-3.5 h-3.5 inline align-text-bottom" />
+              button to override one with a fresh value (e.g. a current
+              session cookie). Header order isn't recorded, so it may
+              differ from the original request.
+            </p>
+          </div>
+
+          <%!-- pl-1: inset the textarea slightly from the column's left
+                     edge so its border/focus ring isn't flush against (and
+                     clipped by) the scroll container. --%>
+          <div class={["mt-3 pl-1", @active_tab != "body" && "hidden"]}>
+            <.callout
+              :if={body_unsendable(assigns)}
+              id={@dom_prefix <> "replay-copy-body-callout"}
+              kind={:warning}
+              size={:sm}
+              class="mb-2"
+            >
+              <:title>{body_problem_title(body_unsendable(assigns))}</:title>
+              {body_problem_text(body_unsendable(assigns))}
+              {if @body_lock,
+                do: "Clear it to send no body.",
+                else: "Edit it, or clear it to send no body."}
+              <div class="mt-2">
+                <button
+                  type="button"
+                  id={@dom_prefix <> "replay-copy-body-clear"}
+                  phx-click="clear_copy_body"
+                  phx-target={@myself}
+                  class="alternera-btn alternera-btn-danger-outline alternera-btn-xs"
+                >
+                  Clear body
+                </button>
+              </div>
+            </.callout>
+
+            <div
+              :if={@body_truncated}
+              class="mb-2 text-xs text-amber-700 dark:text-amber-400 flex items-center gap-1"
+            >
+              <.icon name="hero-exclamation-triangle" class="w-4 h-4" />
+              The recorded body was truncated — the replay sends only the stored prefix.
+            </div>
+
+            <div
+              :if={@body_decompressed && @body_lock == nil}
+              id={@dom_prefix <> "replay-body-decompressed-note"}
+              class="mb-2 text-xs text-gray-500 dark:text-gray-300 flex items-center gap-1"
+            >
+              <.icon name="hero-arrows-pointing-out" class="w-3.5 h-3.5" />
+              Body shown decompressed — it is recompressed to match the
+              content-encoding header when sent.
+            </div>
+
+            <div
+              :if={@body_peeked}
+              id={@dom_prefix <> "replay-body-peeked-note"}
+              class="mb-2 text-xs text-gray-500 dark:text-gray-300 flex items-center gap-1"
+            >
+              The recorded body is shown, masked parts included.
+              <MaskedValue.peek_button
+                id={@dom_prefix <> "replay-peek-body"}
+                ref="body"
+                shown={true}
+                target={@myself}
+              />
+            </div>
+
+            <textarea
+              :if={@body_lock == nil}
+              name="body"
+              rows="14"
+              spellcheck="false"
+              placeholder="Request body (empty = no body)"
+              class="alternera-input w-full font-mono text-sm"
+            >{@body}</textarea>
+          </div>
+        </form>
+
+        <%!-- Locked (masked/binary/oversized) request body: rendered via the
+                   shared exchange-view body pipeline, outside the form (its
+                   download button would otherwise submit the form). --%>
+        <div :if={@body_lock} class={["mt-3", @active_tab != "body" && "hidden"]}>
+          <div class="mb-2 text-xs text-gray-500 dark:text-gray-300 flex items-center gap-1">
+            <.icon name="hero-lock-closed" class="w-3.5 h-3.5" />
+            {body_lock_message(@body_lock)}
+            <MaskedValue.peek_button
+              :if={@masking_permitted && @body_lock == :masked}
+              id={@dom_prefix <> "replay-peek-body"}
+              ref="body"
+              shown={false}
+              target={@myself}
+            />
+          </div>
+          <.body_display
+            :if={@exchange_record}
+            record={@exchange_record}
+            tenant_id={@tenant_id}
+            body_type="probe"
+            id={"#{@dom_prefix}replay-request-body-#{@exchange_record.id}"}
+            body_id={"#{@dom_prefix}body-probe-#{@exchange_record.id}"}
+            target={@myself}
+            show_label={false}
+          />
+        </div>
+      </div>
+
+      <div
+        id={"#{@id}-column-resize"}
+        data-replay-resize="column"
+        role="separator"
+        aria-orientation="vertical"
+        title="Drag to resize, double-click to reset"
+        class="alternera-replay-resize"
+      />
+
+      <%!-- Response column --%>
+      <%!-- Flex column so the body display can grow to the bottom of the
+                 modal (`fill_height` on `.body_display` below); every level
+                 down to the pre is a `flex flex-col min-h-0` chain. The
+                 `ReplayLayout` hook folds and sizes the sections. --%>
+      <div class="pl-4 h-full min-h-0 flex flex-col">
+        <h3 class="font-semibold text-gray-900 dark:text-white border-b pb-2 mb-4">
+          Response
+        </h3>
+
+        <div :if={@response_error} class="text-sm text-red-600 dark:text-red-400">
+          {@response_error}
+        </div>
+
+        <.details_loading :if={@sending} message="Sending request..." />
+
+        <div
+          :if={!@sending && !@response && !@response_error}
+          class="flex flex-col items-center justify-center h-64 text-gray-600 dark:text-gray-300"
+        >
+          <.icon name="hero-paper-airplane" class="w-8 h-8 mb-2" />
+          <p class="text-sm">Send the request to see the response here</p>
+        </div>
+
+        <div :if={@response} class="gap-4 flex-1 min-h-0 flex flex-col">
+          <div class="flex flex-wrap items-center gap-3 text-sm shrink-0">
+            <.status_badge status_code={@response.status} />
+            <span class="text-gray-500 dark:text-gray-300">
+              {format_time(@response.time_us)}
+            </span>
+            <span class="text-gray-500 dark:text-gray-300">
+              {AlterneraProxyWeb.CoreComponents.format_bytes(byte_size(@response.body))}
+            </span>
+            <span :if={@replay_summary} class="text-xs text-gray-600 dark:text-gray-300">
+              {replay_summary_label(@replay_summary)}
+            </span>
+          </div>
+
+          <%!-- `alternera-replay-sections` shares the column out by weight. A
+               handle comes before a section, and the hook shows the ones
+               between two open sections. --%>
+          <div class="alternera-replay-sections">
+            <section
+              :if={map_size(@response_headers) > 0}
+              id={@dom_prefix <> "replay-section-headers"}
+              data-replay-section="headers"
+              class="alternera-replay-section"
+            >
+              <.details_kv_list
+                items={@response_headers}
+                id={"#{@dom_prefix}replay-response-headers-#{@exchange_id}"}
+                label="Headers"
+                collapsible
+                max_height=""
+                show_filter_buttons={false}
+                value_class_fn={&masked_value_class/1}
+                peek={response_peek(assigns, @myself)}
+                peek_ref="resp_header"
+              />
+            </section>
+
+            <.section_resize :if={@response_record} />
+            <section
+              :if={@response_record}
+              id={@dom_prefix <> "replay-section-body"}
+              data-replay-section="body"
+              data-replay-response-body
+              class="alternera-replay-section"
+            >
+              <.body_display
+                record={@response_record}
+                tenant_id={@tenant_id}
+                peek={response_peek(assigns, @myself)}
+                peek_ref="resp_body"
+                body_type="response"
+                id={"#{@dom_prefix}replay-response-body-#{@response_record.id}"}
+                body_id={response_body_id(assigns)}
+                target={@myself}
+                collapsible
+                fill_height
+              />
+              <%!-- Only claim what is always true: whether the full body is
+                         available anywhere depends on the send mode, the record
+                         toggle, and the recording pipeline's own truncation. --%>
+              <p
+                :if={@response_record.preview_truncated}
+                data-fold-note
+                class="mt-1 shrink-0 text-xs text-gray-500 dark:text-gray-300"
+              >
+                Preview truncated — showing the first {AlterneraProxyWeb.CoreComponents.format_bytes(
+                  byte_size(@response_record.response_text_body)
+                )} of {AlterneraProxyWeb.CoreComponents.format_bytes(
+                  @response_record.response_body_size
+                )}.
+              </p>
+            </section>
+
+            <div
+              :if={!@response_record}
+              class="shrink-0 text-xs text-gray-500 dark:text-gray-300 italic"
+            >
+              No body content
+            </div>
+
+            <.section_resize :if={@pipeline && match?({:ran, _}, @run)} />
+            <.run_panel
+              :if={@pipeline && @run}
+              run={@run}
+              pipeline={@pipeline}
+              current_user={assigns[:current_user]}
+              myself={@myself}
+              dom_prefix={@dom_prefix}
+            />
+          </div>
+        </div>
+      </div>
+    </div>
+    """
+  end
+
+  defp section_resize(assigns) do
+    ~H"""
+    <div
+      data-replay-resize="section"
+      role="separator"
+      aria-orientation="horizontal"
+      title="Drag to resize, double-click to reset"
+      class="alternera-replay-resize"
+    />
+    """
+  end
+
   @doc """
-  What the pipeline did with the replay, above the response's body: looking,
+  What the pipeline did with the replay, under the response's body: looking,
   ran (its steps, masked as the Executions views mask them), did not run, or
   no run found yet.
   """
@@ -2584,10 +2862,14 @@ defmodule AlterneraProxyWeb.Components.ReplayModal do
   attr :pipeline, :map, required: true
   attr :current_user, :any, required: true
   attr :myself, :any, required: true
+  attr :dom_prefix, :string, default: ""
 
   def run_panel(%{run: :looking} = assigns) do
     ~H"""
-    <p id="replay-run-looking" class="text-sm text-gray-500 dark:text-gray-300">
+    <p
+      id={@dom_prefix <> "replay-run-looking"}
+      class="shrink-0 text-sm text-gray-500 dark:text-gray-300"
+    >
       Looking for the run…
     </p>
     """
@@ -2598,13 +2880,21 @@ defmodule AlterneraProxyWeb.Components.ReplayModal do
 
     ~H"""
     <section
-      id="replay-run-ran"
-      class="alternera-card p-3 space-y-2 max-h-56 overflow-y-auto shrink-0 [&_h2]:text-sm"
+      id={@dom_prefix <> "replay-run-ran"}
+      data-replay-section="run"
+      data-collapsed
+      class="alternera-replay-section alternera-card p-3 gap-2 [&_h2]:text-sm"
     >
-      <div class="flex flex-wrap items-center gap-2 text-sm">
-        <span class="font-semibold text-gray-900 dark:text-white">This pipeline ran</span>
+      <%!-- Outside the scrolling steps, so Show on the flow stays in view,
+           folded as well. --%>
+      <div class="flex flex-wrap items-center gap-2 text-sm shrink-0">
+        <.section_toggle
+          title="Pipeline"
+          open={false}
+          class="font-semibold text-gray-900 dark:text-white"
+        />
         <.alternera_badge
-          id="replay-run-outcome"
+          id={@dom_prefix <> "replay-run-outcome"}
           color={if @execution.success, do: "sky", else: "orange"}
         >
           {if @execution.success, do: "ok", else: "failed"}
@@ -2613,7 +2903,7 @@ defmodule AlterneraProxyWeb.Components.ReplayModal do
           {run_details(@execution, @current_user)}
         </span>
         <button
-          id="replay-run-show"
+          id={@dom_prefix <> "replay-run-show"}
           type="button"
           phx-click="show_run"
           phx-target={@myself}
@@ -2622,10 +2912,12 @@ defmodule AlterneraProxyWeb.Components.ReplayModal do
           Show on the flow
         </button>
       </div>
-      <PipelineExecutionComponents.steps_section execution={@execution} />
-      <p :if={@others != []} class="text-xs text-gray-500 dark:text-gray-300">
-        Also ran: {other_names(@others)}.
-      </p>
+      <div id={@dom_prefix <> "replay-run-steps"} data-fold-body class="space-y-2">
+        <PipelineExecutionComponents.steps_section execution={@execution} />
+        <p :if={@others != []} class="text-xs text-gray-500 dark:text-gray-300">
+          Also ran: {other_names(@others)}.
+        </p>
+      </div>
     </section>
     """
   end
@@ -2634,7 +2926,7 @@ defmodule AlterneraProxyWeb.Components.ReplayModal do
     assigns = assign(assigns, :others, others)
 
     ~H"""
-    <section id="replay-run-not-run" class="alternera-card p-3 text-sm shrink-0">
+    <section id={@dom_prefix <> "replay-run-not-run"} class="alternera-card p-3 text-sm shrink-0">
       <p class="font-semibold text-gray-900 dark:text-white">
         {@pipeline.name} did not run on this request
       </p>
@@ -2648,12 +2940,12 @@ defmodule AlterneraProxyWeb.Components.ReplayModal do
 
   def run_panel(%{run: :not_found} = assigns) do
     ~H"""
-    <section id="replay-run-not-found" class="alternera-card p-3 text-sm shrink-0">
+    <section id={@dom_prefix <> "replay-run-not-found"} class="alternera-card p-3 text-sm shrink-0">
       <p class="font-semibold text-gray-900 dark:text-white">The run was not found yet</p>
       <p class="text-xs text-gray-500 dark:text-gray-300">
         It can take a moment to be recorded; the tenant may not record this request.
         <.link
-          id="replay-run-executions"
+          id={@dom_prefix <> "replay-run-executions"}
           navigate={FlowComponents.flow_path(@pipeline.id, nil, tab: :executions)}
           data-workbench-open={FlowComponents.workbench_key(@pipeline.id, nil, tab: :executions)}
           class="text-blue-600 dark:text-blue-400 hover:underline"
@@ -2677,6 +2969,7 @@ defmodule AlterneraProxyWeb.Components.ReplayModal do
   attr :redacted_note, :boolean, default: false
   attr :peek_permitted, :boolean, default: false
   attr :id_prefix, :string, required: true
+  attr :dom_prefix, :string, default: ""
   attr :name_suggestions, :list, default: []
 
   defp kv_rows(assigns) do
@@ -2784,7 +3077,7 @@ defmodule AlterneraProxyWeb.Components.ReplayModal do
              becomes an ordinary editable one, and masked again. --%>
           <MaskedValue.peek_button
             :if={@peek_permitted && (row.masked || peeked?(row))}
-            id={"replay-peek-#{@field}-#{index}"}
+            id={"#{@dom_prefix}replay-peek-#{@field}-#{index}"}
             ref={"#{@field}:#{index}"}
             shown={peeked?(row)}
             target={@myself}

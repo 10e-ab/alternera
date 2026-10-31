@@ -1866,6 +1866,89 @@ html[data-modal-stack-frame] { scrollbar-gutter: stable; }
   }
 }
 
+/* A Replay tab's two columns scroll on their own and fill the body, which
+   needs a height to share out: the panel takes all it may, up to the
+   max-height it has wherever it sits (centred, pinned). */
+#workbench:not([data-split]) [data-modal-panel]:has([data-replay-fill]) {
+  height: 100dvh;
+}
+
+/* Replay's two columns and the handle between them: `--replay-request-share`
+   is the request column's percent of the width the handle leaves, set by the
+   `ReplayLayout` hook. */
+.alternera-replay-columns {
+  display: grid;
+  grid-template-columns:
+    minmax(0, calc((100% - 0.5rem) * var(--replay-request-share, 50) / 100))
+    0.5rem minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+}
+
+/* The Response column's sections, sharing it out by weight. The weights here
+   are the defaults (`DEFAULT_WEIGHTS` in `replay_layout.js`); the hook writes
+   the viewer's over them. A folded section is its header row: the run starts
+   so, drawn by the server (`DEFAULT_COLLAPSED`). */
+.alternera-replay-sections {
+  @apply flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto;
+}
+.alternera-replay-section {
+  @apply flex min-h-16 flex-col overflow-hidden;
+}
+[data-replay-section="headers"] {
+  flex: 2 1 0;
+}
+[data-replay-section="body"] {
+  flex: 5 1 0;
+}
+[data-replay-section="run"] {
+  flex: 2 1 0;
+}
+.alternera-replay-section[data-collapsed] {
+  @apply min-h-0 flex-none;
+}
+.alternera-replay-section[data-collapsed] :is([data-fold-body], [data-fold-note]) {
+  display: none;
+}
+.alternera-replay-section > [data-kv-list],
+.alternera-replay-section[data-replay-response-body] > div {
+  @apply flex min-h-0 flex-1 flex-col;
+}
+.alternera-replay-section [data-fold-body] {
+  @apply min-h-0 flex-1 overflow-auto;
+}
+
+/* The handles, the flow's side-panel handle (`.alternera-flow-resize`) on a
+   line: a grey rule between the columns, nothing between sections until the
+   pointer is on it. `touch-none` and `select-none`: a drag scrolls and selects
+   nothing. */
+.alternera-replay-resize {
+  @apply relative z-10 touch-none select-none;
+}
+.alternera-replay-resize::after {
+  @apply absolute bg-transparent transition-colors;
+  content: "";
+}
+[data-replay-resize="column"] {
+  @apply cursor-col-resize;
+}
+[data-replay-resize="column"]::after {
+  @apply inset-y-0 left-1/2 w-px -translate-x-1/2 bg-gray-200 dark:bg-gray-700;
+}
+[data-replay-resize="section"] {
+  @apply -my-1 h-2 flex-none cursor-row-resize;
+}
+[data-replay-resize="section"]::after {
+  @apply inset-x-0 top-1/2 h-0.5 -translate-y-1/2;
+}
+.alternera-replay-resize:hover::after,
+.alternera-replay-resize[data-dragging]::after {
+  @apply bg-blue-500 dark:bg-blue-500;
+}
+[data-replay-resize="column"]:hover::after,
+[data-replay-resize="column"][data-dragging]::after {
+  @apply w-0.5;
+}
+
 /* The Workbench split in two panes (`#workbench[data-split]`): the panel
    takes all the height it may, so each pane scrolls on its own and the
    divider has a height to share out; pinned, from its pinned top. */

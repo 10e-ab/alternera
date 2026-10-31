@@ -194,7 +194,7 @@ defmodule AlterneraProxyWeb.Integration.ReplayPipelineRunTest do
   test "the run is found, shown and marked", %{view: view, tenant: tenant, source: source} do
     replayed = send_replay(view, tenant, source)
 
-    assert has_element?(view, "#replay-run-ran", "This pipeline ran")
+    assert has_element?(view, "#replay-run-ran", "Pipeline")
     assert has_element?(view, "#replay-run-show")
 
     assert replay_of(tenant, replayed) == source.id
@@ -228,7 +228,7 @@ defmodule AlterneraProxyWeb.Integration.ReplayPipelineRunTest do
 
     replayed = send_replay(view, ctx.tenant, gone)
 
-    assert has_element?(view, "#replay-run-ran", "This pipeline ran")
+    assert has_element?(view, "#replay-run-ran", "Pipeline")
     assert replay_of(ctx.tenant, replayed) == gone.id
   end
 
@@ -241,7 +241,7 @@ defmodule AlterneraProxyWeb.Integration.ReplayPipelineRunTest do
 
     replayed = send_replay(view, ctx.tenant, %{method: "GET", url: url})
 
-    assert has_element?(view, "#replay-run-ran", "This pipeline ran")
+    assert has_element?(view, "#replay-run-ran", "Pipeline")
     assert replay_of(ctx.tenant, replayed) == nil
   end
 end

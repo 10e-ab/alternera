@@ -18,11 +18,16 @@ Replaying needs the `test_admin` or `tenant_admin` role, the same as
 creating a mock. A replay sends recorded credentials, runs the tenant's
 pipelines, mocks and spies, and can create or delete tests, so a
 `log_viewer` gets no **Replay** item. The role is checked again on every
-**Send**: someone who loses it while the modal is open is refused, and
+**Send**: someone who loses it while the request is open is refused, and
 nothing is sent.
 
-**Replay Request** opens with the recorded request on the left and an
-empty response panel on the right. A value a pipeline step sent from a
+Replay opens as a tab in the [Workbench](getting-started.md#the-workbench), named after the
+method and path, with the recorded request on the left and an empty response
+panel on the right. Move to another tab or minimise the Workbench and it keeps
+your edits and the response, and a send still running ends there. Reloading the
+page reopens the request as it was recorded. **Close** closes the tab, and the
+edits with it. With the Workbench off it opens as a dialog, the
+**Replay Request** modal. A value a pipeline step sent from a
 [secret variable](pipelines.md#tenant-variables-and-secrets) was
 recorded as its reference (`Bearer {{secret.TOKEN}}`). A replay through
 the proxy runs the pipeline again, and a step that sets that header or
@@ -44,15 +49,16 @@ executions** under them. A private pipeline offers none of these: no request
 reaches it. Nor does an exchange that is no longer stored, except the
 connected one while the pipeline keeps its copy.
 
-The dialog is the same one, with the pipeline named in its title row. A
+It is the same screen, with the pipeline named above the request (in the title
+row of the dialog). A
 warning says what the send does: a method other than GET, HEAD or OPTIONS
 **reaches the real upstream**, the send runs the pipeline's saved revision,
 and an open draft is not live, so Save it first or use Preview.
 
 After a recorded send through the proxy the **Response** column says what
-the pipeline did: **This pipeline ran**, with its revision, its time and
-its steps, and **Show on the flow**, which goes to Executions with the
-replay picked and on the diagram; or that the pipeline did not run on the
+the pipeline did: a **Pipeline** section, with its revision, its time, its
+steps under the chevron, and **Show on the flow**, which goes to Executions with the
+replay picked and on the diagram, leaving the Replay tab open to send again; or that the pipeline did not run on the
 request, since an edited path or host can stop it matching, naming any
 pipeline that ran instead; or that the run was not found yet, with a link
 to the pipeline's Executions.
@@ -64,8 +70,8 @@ exchange.
 #### From the stored copy
 
 A pipeline keeps a copy of the exchange it is connected to. Once the exchange
-is gone, the same offers open the dialog from the copy, and the title row says
-**from the stored copy of** the time it was taken. The replay goes as
+is gone, the same offers open from the copy, and the pipeline's name is followed
+by **from the stored copy of** the time it was taken. The replay goes as
 HTTP/1.1, by the way the pipeline's host takes requests, and its execution
 still says which exchange it repeats.
 
@@ -82,7 +88,7 @@ The copy holds what was recorded, so values that were redacted are not real:
 #### A new request
 
 **New request** in the list, or **Send request** in the flow's heading when
-nothing is recorded, opens the dialog titled **New Request** with no headers
+nothing is recorded, opens a tab named **New request** and the pipeline, with no headers
 and no body. The method is the first one the pipeline's method condition
 allows, else GET. The URL has the pipeline's host and the path of its path
 condition. It is https, except at a reverse site with no certificate, which
@@ -90,6 +96,10 @@ takes only http, and a reverse site's pipeline sends through the site. A
 wildcard host leaves `<host>` in the URL, and a path template its `{id}`:
 **Send** is refused until they are filled in. What the pipeline did shows as
 for a replay; there is no **Replay of**, since nothing is repeated.
+
+**Send** also goes with Cmd+Enter on a Mac and Ctrl+Enter on Windows and Linux,
+from anywhere in the Replay. The button's tooltip names the keys. It
+does what the button does: nothing while a send is running or the URL is empty.
 
 ### What you can edit
 
@@ -106,7 +116,7 @@ for a replay; there is no **Replay of**, since nothing is repeated.
   request headers and the proxy's own `alternera-proxy-test-*` headers, such
   as `alternera-proxy-test-id` to address a mock or spy.
 - When an [auth profile](variables-and-auth-profiles.md#auth-profiles)
-  matches the host (gated by `auth_profiles`), the modal names it and offers **Re-authorize before
+  matches the host (gated by `auth_profiles`), the screen names it and offers **Re-authorize before
   sending (replaces recorded Authorization header)**, on by default; it
   fetches a token and writes it over the recorded credential. Once you
   untick the box it stays unticked while you go on editing the URL,
@@ -137,7 +147,7 @@ header is unchecked or overridden and every masked query parameter is
 taken out of the URL; a body with masked content cannot be sent
 elsewhere at all. Whoever may see the values replays anywhere. A body that contains
 maskable content, a binary body, or a body over 1 MiB is read-only and
-sent as recorded; the modal says which. A compressed request body is
+sent as recorded; the screen says which. A compressed request body is
 inflated for editing (up to 10 MiB) and compressed again to match the
 `Content-Encoding` header actually being sent.
 
@@ -179,7 +189,7 @@ refused for
 
 ### The result
 
-**Send** turns into **Sending…**; a replay can run for up to two
+**Send** turns into **Cancel** while the request runs; a replay can run for up to two
 minutes and can be cancelled. The response panel then shows the status,
 the time taken, a note — *recorded as a new exchange*, *replayed
 through the proxy — not recorded* or *sent directly to upstream — not
@@ -189,6 +199,13 @@ appears in the [monitor](app:/monitor?monitor_tab=http) as a new
 exchange. A response body over 32 MiB is not read to its end: the replay
 stops with an error that says so. The same limit applies to the response
 of a probe and of an auth profile's token request.
+
+Drag the line between **Request** and **Response** to change their widths.
+**Headers**, **Body** and **Pipeline** each fold at their chevron and
+share the column: drag between two open ones to move the height from one to the
+other. **Pipeline** starts folded to its header row; open it for the
+steps. A double-click on a line sets it back. Your layout is remembered in this
+browser, for every Replay.
 
 ### Reproducing a failing request with a change
 
@@ -200,7 +217,7 @@ of a probe and of an auth profile's token request.
    an expired credential with the pencil button
    ([replacing a masked value](#replacing-a-masked-value)) or
    re-authorization.
-4. **Send** and read the response in the modal.
+4. **Send** and read the response beside the request.
 5. The recorded replay is a new exchange at the top of the
    [monitor](app:/monitor?monitor_tab=http); expand it next to the
    original to compare the two, and repeat from the new exchange for

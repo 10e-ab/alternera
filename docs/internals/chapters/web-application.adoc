@@ -947,13 +947,14 @@ of them a new request). It reads `TestWriteAccess` again, refuses a private
 pipeline and an exchange no longer stored, except the connected one while the
 pipeline keeps its copy, and leaves the ask in the state for the host, which
 takes it (`take_replay/1`) as it takes a run. An ask names an `:exchange_id`, a
-`:copy` or a `:request`, which `ReplayHost.opening/1` turns into the dialog's
-`open_exchange`, `open_copy` or `open_request`. `ReplayRequest.new/2` builds the
+`:copy` or a `:request`, which `ReplayHost.ask/4` opens: as a Replay tab with the Workbench on
+(`ReplayItem.key_for/1`), else in the dialog, whose `open_exchange`, `open_copy`
+or `open_request` come from `ReplayHost.opening/1`. `ReplayRequest.new/2` builds the
 last from the pipeline: the first method of its method condition else `GET`,
 https, a literal host else `<host>`, the path of `PathLabel.condition_path/1`
-else `/`, and `:reverse` for any `SiteUpstream.site/2` but `:forward`. The
-flow page and the pipelines list draw `ReplayModal` only while `@replay` is set
-(`ReplayHost`). The list's send icon reads `ReplayPicker.read/3` on the click,
+else `/`, and `:reverse` for any `SiteUpstream.site/2` but `:forward`. With the
+Workbench off the flow page and the pipelines list draw `ReplayModal` only while
+`@replay` is set (`ReplayHost`). The list's send icon reads `ReplayPicker.read/3` on the click,
 one day of `pipeline_executions` held to 5 seconds, its Connected row reads the
 copy once the exchange is gone, and its pick must be one the popover holds. The status query
 also reads the exchanges' `metadata`, for the `replay_of` a row shows. To redraw as the draft changes it observes the
@@ -1676,15 +1677,63 @@ pipeline is the test's owner (`owner_draft`), and its Run swaps that
 draft in for the saved owner (`TestsPanel.draft_pipelines/2`). The timer
 runs while a pipeline tab or a pipeline test tab is open (`@draft_types`).
 Closing an editor with unsaved changes asks first (`Item.request_close/1`).
-The exchange viewer's Replay opens `Components.ReplayModal`, which
-`WorkbenchLive` renders after its frame while `@replay` holds the tab's
-tenant and masking, and opens with `send_update/3` as the monitor's HTTP
-tab does; the frame drops its Escape and backdrop until the dialog
-reports its close (`notify_close`).
-A pipeline's flow tab opens the same dialog with `{:workbench_replay, attrs}`
-naming the pipeline (`PipelinesLive.ReplayHost.attrs/3`); `notify_run` sends
-its Show on the flow back as `{ReplayModal, :show_run, id, run}`, which
-`WorkbenchLive` turns into an open of `workbench_key/3` with `tab: :executions`.
+
+Replay is a tab (`Workbench.ReplayItem`), from every page and item, which draws
+`Components.ReplayModal` with `embedded`: the same body, no modal around it. Its
+key is `replay:<exchange id>`, with `?pipeline=<id>` from a pipeline's pages,
+`replay:copy:<exchange id>?pipeline=<id>` or `replay:new?pipeline=<id>`.
+`load/2` reads the role (`TestWriteAccess`), the pipeline's name and revision,
+whether a draft of it is dirty (`Sessions.drafts/2`), a copy's direction and a
+new request's method and URL again, and a refusal opens nothing, so a reload
+reopens the request as it was opened. The masking is read when the tab is drawn
+(`ReplayHost.attrs/3`).
+
+The component goes when another tab is selected, so it does not hold the work.
+After every event it sends the tab what the form and the response hold (its
+`@session` assigns, `{:workbench_item, key, {ReplayModal, :kept, session}}`),
+and a component drawn again starts from that; this stays in the process, not in
+`Tabs.to_storage/1`. The send and the look for its run run in a task linked to
+the Workbench's process rather than `start_async/3`, whose result goes to the
+component that started it. The task reports to the tab (`{ReplayModal, :finished,
+name, ref, result}`), which holds the result in `inbox` until the component is
+drawn; it then goes through the same `handle_async/3` as a dialog's, unless
+`tasks` no longer names that `ref` (cancelled, or sent again). A send that ended
+while the tab was not drawn starts the look for its run when the tab is drawn
+again, and `ReplayRun.mark/3` runs then. Show on the flow sends an open of
+`workbench_key/3` with `tab: :executions`, and the Replay tab stays.
+
+The tab takes the frame every tab has and does not pin it (`Item.pins_frame?/0`).
+Its two columns fill the body and scroll inside it, so `app.css` gives a panel
+holding `data-replay-fill` all the height its `max-height` allows, centred or
+pinned, as a split frame does.
+
+The `ReplaySend` hook sits on the Send button of the dialog and of the tab.
+Cmd+Enter on a Mac (`window.AlterneraProxy.isMac`) and Ctrl+Enter elsewhere, in
+the Replay's columns (`data-replay-scope`), or with the focus in no field, click
+the button unless it is disabled or hidden, and the hook writes the tooltip for
+the platform after each patch. While `sending` is true the button stays in the
+DOM, hidden and disabled, so the hook keeps its element, and a Cancel button of
+the same width (`min-w-28`) stands in its place: two buttons, since this one
+must not submit. `ReplayModal` ignores and logs a `send_replay` while `sending`
+is true.
+
+The `ReplayLayout` hook (`assets/js/hooks/replay_layout.js`) sits on the grid of
+the two columns and does its work without an event. It draws a handle between
+the columns, each kept at 25% or more, through `--replay-request-share`. The
+Response column's Headers, Body and Pipeline are sections
+(`data-replay-section`) of a flex column, each `flex: <weight> 1 0` from weights
+2, 5 and 2 (the defaults are in `app.css` too, for the first paint) and at least
+4rem high. A `<.section_toggle>` in a section's header row folds it to that row,
+and Pipeline starts folded (`DEFAULT_COLLAPSED`, drawn so by the server);
+`details_kv_list` and `body_display` draw the toggle in their label row with
+`collapsible` and mark what folds with `data-fold-body`. A handle stands before
+each section and the hook shows the one right after an open section with an open
+section further on (`handlePair/3`), so a folded section between two open ones
+leaves one handle, which moves weight between those two. A patch puts back the
+server's `style` and attributes, so `apply()` writes everything again in
+`mounted()` and `updated()`. The layout is one per viewer, in `localStorage`
+under `alternera.replay.layout`, which is how a tab drawn again gets it back.
+The other run states are plain cards outside this.
 
 A page opens an item two ways. A link or button marked
 `data-workbench-open="<key>"` is caught by the hook's capture-phase

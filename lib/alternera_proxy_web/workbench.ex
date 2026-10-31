@@ -27,7 +27,10 @@ defmodule AlterneraProxyWeb.Workbench do
   `"pipeline:new:<uuid>"` (`Workbench.PipelineEditorItem`),
   and the pipeline test editor, `"pipeline-test:<test id>"` or, for a test
   not saved yet, `"pipeline-test:new?pipeline=<pipeline id>"`, which opens
-  as `"pipeline-test:new:<uuid>"` (`Workbench.PipelineTestEditorItem`).
+  as `"pipeline-test:new:<uuid>"` (`Workbench.PipelineTestEditorItem`),
+  and Replay, `"replay:<exchange id>"`, `"replay:<exchange id>?pipeline=<id>"`,
+  `"replay:copy:<exchange id>?pipeline=<id>"` and `"replay:new?pipeline=<id>"`
+  (`Workbench.ReplayItem`).
   Two ways in:
 
     * **a link** marked `data-workbench-open="trace:<id>"`: the `Workbench`
@@ -53,6 +56,7 @@ defmodule AlterneraProxyWeb.Workbench do
   alias AlterneraProxyWeb.Workbench.PipelineFlowItem
   alias AlterneraProxyWeb.Workbench.PipelineHistoryItem
   alias AlterneraProxyWeb.Workbench.PipelineTestEditorItem
+  alias AlterneraProxyWeb.Workbench.ReplayItem
   alias AlterneraProxyWeb.Workbench.TestEditorItem
   alias AlterneraProxyWeb.Workbench.TestExecutionItem
   alias AlterneraProxyWeb.Workbench.TraceItem
@@ -200,7 +204,8 @@ defmodule AlterneraProxyWeb.Workbench do
           ExchangeItem,
           TestEditorItem,
           PipelineEditorItem,
-          PipelineTestEditorItem
+          PipelineTestEditorItem,
+          ReplayItem
         ],
         &{&1.type(), &1}
       )

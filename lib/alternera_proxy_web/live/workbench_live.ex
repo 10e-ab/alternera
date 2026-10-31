@@ -97,18 +97,6 @@ defmodule AlterneraProxyWeb.WorkbenchLive do
   moved, closed, minimised, cleared) is told (`Item.deactivate/1`), so an
   editor's editing session is left while its draft stays.
 
-  ## Replay
-
-  The exchange item's Replay (`Workbench.ExchangeItem`) opens
-  `Components.ReplayModal`, the monitor's Replay dialog, hosted here: the
-  item sends `{:workbench_replay, attrs}` (the exchange, its tab's tenant
-  and the masking that tab reads under), this view renders the component
-  after its frame, so the dialog's modal lies over it, and opens it with
-  `send_update/3` as the HTTP tab does. While it is open the frame has no
-  Escape or backdrop of its own (both would close the selected tab under
-  the dialog); the dialog says when it closes (`notify_close`) and the
-  component goes. A tenant switch or a cleared Workbench drops it too.
-
   ## Tenant
 
   The page's tenant is per browser tab and lives in the page's URL
@@ -123,10 +111,7 @@ defmodule AlterneraProxyWeb.WorkbenchLive do
 
   import AlterneraProxyWeb.NotificationHelpers
 
-  alias AlterneraProxyWeb.Components.ReplayModal
   alias AlterneraProxyWeb.LiveUserAuth
-  alias AlterneraProxyWeb.PipelinesLive.FlowComponents
-  alias AlterneraProxyWeb.PipelinesLive.ReplayHost
   alias AlterneraProxyWeb.Workbench
   alias AlterneraProxyWeb.Workbench.Item
   alias AlterneraProxyWeb.Workbench.PipelineEditorItem
@@ -170,7 +155,6 @@ defmodule AlterneraProxyWeb.WorkbenchLive do
       |> assign(:page_url, nil)
       |> assign(:page_tenant_param, nil)
       |> assign(:page_tenant_id, nil)
-      |> assign(:replay, nil)
       |> assign(:called_drafts_timer, nil)
       |> assign(:mounted_at, System.system_time(:millisecond))
 
@@ -242,7 +226,7 @@ defmodule AlterneraProxyWeb.WorkbenchLive do
         body_class={@split? && "flex min-h-0 flex-1 overflow-hidden bg-white dark:bg-gray-800"}
         size="full"
         pin={@tabs.pinned?}
-        on_cancel={if(@replay, do: nil, else: "close_selected")}
+        on_cancel="close_selected"
       >
         <:tab_bar>
           <nav aria-label="Workbench tabs" class="flex min-w-0 flex-wrap items-center gap-1">
@@ -347,22 +331,6 @@ defmodule AlterneraProxyWeb.WorkbenchLive do
           </button>
         </:actions>
       </.alternera_modal>
-
-      <%!-- After the frame, so the dialog's modal lies over it. --%>
-      <.live_component
-        :if={@replay}
-        module={ReplayModal}
-        id="workbench-replay-modal"
-        current_user={@current_user}
-        tenant_admin={@replay.tenant_admin}
-        tenant_id={@replay.tenant_id}
-        masking_enabled={@replay.masking_enabled}
-        masking_permitted={@replay.masking_permitted}
-        mask_headers={@replay.mask_headers}
-        mask_query_params={@replay.mask_query_params}
-        notify_close={true}
-        notify_run={true}
-      />
     </div>
     """
   end
@@ -811,40 +779,6 @@ defmodule AlterneraProxyWeb.WorkbenchLive do
   def handle_info({:workbench_close, key}, socket),
     do: {:noreply, change(socket, &Tabs.close(&1, key))}
 
-  # The exchange item's Replay: the Replay dialog, hosted here, rendered
-  # with the tab's tenant and masking and then opened on the exchange (the
-  # update reaches the component after this render has mounted it).
-  def handle_info({:workbench_replay, %{} = replay}, socket) do
-    send_update(
-      ReplayModal,
-      [
-        id: "workbench-replay-modal",
-        current_user: socket.assigns.current_user,
-        tenant_id: replay.tenant_id,
-        masking_enabled: replay.masking_enabled,
-        masking_permitted: replay.masking_permitted,
-        mask_headers: replay.mask_headers,
-        mask_query_params: replay.mask_query_params,
-        pipeline: Map.get(replay, :pipeline),
-        draft?: Map.get(replay, :draft?, false)
-      ] ++ ReplayHost.opening(replay)
-    )
-
-    {:noreply, assign(socket, :replay, replay)}
-  end
-
-  def handle_info({ReplayModal, :closed, _id}, socket),
-    do: {:noreply, assign(socket, :replay, nil)}
-
-  # The dialog's Show on the flow: the pipeline's flow tab, on Executions
-  # with the replay's exchange picked (`PipelineFlowItem.reopen/2`).
-  def handle_info({ReplayModal, :show_run, _id, run}, socket) do
-    key = FlowComponents.workbench_key(run.pipeline_id, run.exchange_id, tab: :executions)
-    tenant_id = socket.assigns.replay && socket.assigns.replay.tenant_id
-    send(self(), {:workbench_open, key, tenant_id})
-    {:noreply, socket}
-  end
-
   # The pause after the last draft change or tab change is over: each
   # pipeline tab's preview gets the drafts of the pipelines it calls that
   # are open beside it (`PipelineEditorItem.sync_called_drafts/2`).
@@ -872,7 +806,6 @@ defmodule AlterneraProxyWeb.WorkbenchLive do
 
     {:noreply,
      socket
-     |> assign(:replay, nil)
      |> change(&Tabs.close_all/1)
      |> push_event("workbench:clear", %{})}
   end
@@ -1316,9 +1249,7 @@ defmodule AlterneraProxyWeb.WorkbenchLive do
           change(socket, &Tabs.close_all/1)
         end
 
-      socket
-      |> assign(:replay, nil)
-      |> assign(:page_tenant_id, tenant_id)
+      assign(socket, :page_tenant_id, tenant_id)
     end
   end
 

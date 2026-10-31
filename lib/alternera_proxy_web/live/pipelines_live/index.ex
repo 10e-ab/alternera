@@ -4641,7 +4641,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
   end
 
   defp open_replay(socket, picker, source) do
-    %{current_user: user, tenant_id: tenant_id, pipeline_drafts: drafts} = socket.assigns
+    %{tenant_id: tenant_id, pipeline_drafts: drafts} = socket.assigns
 
     ask =
       Map.merge(source, %{
@@ -4649,7 +4649,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
         draft?: Map.has_key?(drafts, picker.pipeline.id)
       })
 
-    ReplayHost.open(socket, "pipelines-replay-modal", ReplayHost.attrs(ask, user, tenant_id))
+    ReplayHost.ask(socket, "pipelines-replay-modal", ask, tenant_id)
   end
 
   # The dialog's Show on the flow: the flow's Executions on the exchange, a

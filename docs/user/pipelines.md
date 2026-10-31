@@ -4470,7 +4470,7 @@ the traffic. With a draft open it goes into the draft instead, and
 pipeline, or one opened at an earlier revision, has no Executions.
 
 **Replay this request…**, in the same panel, and the send icon on the
-selected row open the [Replay dialog](replay.md#replaying-from-a-pipeline)
+selected row open the [Replay screen](replay.md#replaying-from-a-pipeline)
 on that exchange, as does **Send request** in the flow's heading on any tab.
 A connected exchange no longer stored goes
 [from the pipeline's stored copy](replay.md#from-the-stored-copy), and with

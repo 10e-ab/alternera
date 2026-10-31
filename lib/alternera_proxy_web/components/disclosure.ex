@@ -91,6 +91,31 @@ defmodule AlterneraProxyWeb.Components.Disclosure do
   end
 
   @doc """
+  A section's chevron and title, for a section the browser folds: no event, so
+  the chevron does not spin, and whatever folds the section (the `ReplayLayout`
+  hook) finds the button by `data-section-toggle` and keeps `aria-expanded` and
+  the chevron's `data-open` in step. `open` is how the server draws it, the
+  hook's default for that section. `class` is the title's look.
+  """
+  attr :title, :string, required: true
+  attr :open, :boolean, default: true
+  attr :class, :any, default: "text-sm font-medium text-gray-700 dark:text-gray-300"
+
+  def section_toggle(assigns) do
+    ~H"""
+    <button
+      type="button"
+      data-section-toggle
+      aria-expanded={to_string(@open)}
+      class={["inline-flex items-center gap-1 rounded", @class]}
+    >
+      <.disclosure_chevron open={@open} size={:sm} spin={false} class="text-gray-400" />
+      {@title}
+    </button>
+    """
+  end
+
+  @doc """
   The toggle button of a collapsible panel header: a chevron, then the title
   (plus `count` as a blue pill when it is above zero) while collapsed, or the
   `subtitle` while open. The rest of the header row (help link, compact

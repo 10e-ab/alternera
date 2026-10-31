@@ -247,7 +247,7 @@ pages you visit while the tabs are open.
   (when the exchange is one of a trace) opens the trace as a tab,
   **Show in Search** moves the page behind to [Search](app:/search) on
   the exchange and minimises the Workbench, and **Replay** opens the
-  Replay dialog over the Workbench.
+  Replay tab.
 - A trace, an exchange, an execution, a pipeline's executions or a
   pipeline's flow on its own sits in the middle of the page. An editor, and anything opened beside another tab,
   keeps the top-left corner where the frame was, so switching between

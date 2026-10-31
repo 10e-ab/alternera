@@ -11,8 +11,11 @@ defmodule AlterneraProxy.Pipelines.ReplayRun do
   pipeline's execution on it. A pipeline with no execution there by the end
   did not run, as when an edited path stopped matching.
 
-  The trace's exchange is its newest with no parent: an auth-profile token
-  fetch shares the trace and comes first, a pipeline's calls are children.
+  The replay's exchange is the one in the trace, with no parent, that the
+  pipeline ran on. A token fetch has no parent and shares the trace, before
+  the replay (an auth profile's) or after it (a pipeline step's), so order
+  does not tell them apart; a pipeline's calls are children. A pipeline that
+  did not run is reported on the exchange others ran on, else the newest.
 
   `mark/3` writes the execution the replay came from in the exchange's
   `metadata` (`replay_of`), which the flow's Executions reads. No exchange is
@@ -29,6 +32,8 @@ defmodule AlterneraProxy.Pipelines.ReplayRun do
 
   @default_wait_ms 3_000
   @default_interval_ms 150
+  # The replay and the token fetches around it.
+  @exchanges_read 5
 
   @type found ::
           {:ran, %{exchange_id: String.t(), execution: struct(), others: [struct()]}}
@@ -72,25 +77,49 @@ defmodule AlterneraProxy.Pipelines.ReplayRun do
   end
 
   defp read(args) do
-    with {:ok, exchange_id} <- exchange_id(args),
-         {:ok, %{executions: executions}} <-
-           ExchangeExecutions.load(exchange_id, args.actor, args.tenant_id) do
-      {own, others} =
-        Enum.split_with(executions, &(to_string(&1.pipeline_id) == args.pipeline_id))
-
-      case own do
-        [execution | _] ->
-          {:ran, %{exchange_id: exchange_id, execution: execution, others: others}}
-
-        [] ->
-          {:not_run, %{exchange_id: exchange_id, others: others}}
+    with {:ok, exchange_ids} <- exchange_ids(args),
+         {:ok, reads} <- read_executions(exchange_ids, args) do
+      case Enum.find_value(reads, &own_run(&1, args)) do
+        nil -> not_run(reads)
+        ran -> ran
       end
     else
       _none_or_logged -> :not_found
     end
   end
 
-  defp exchange_id(%{trace_id: trace_id} = args) do
+  defp read_executions(exchange_ids, args) do
+    Enum.reduce_while(exchange_ids, {:ok, []}, fn exchange_id, {:ok, reads} ->
+      case ExchangeExecutions.load(exchange_id, args.actor, args.tenant_id) do
+        {:ok, %{executions: executions}} ->
+          {:cont, {:ok, reads ++ [{exchange_id, executions}]}}
+
+        {:error, _logged} = error ->
+          {:halt, error}
+      end
+    end)
+  end
+
+  defp own_run({exchange_id, executions}, args) do
+    case Enum.split_with(executions, &(to_string(&1.pipeline_id) == args.pipeline_id)) do
+      {[execution | _], others} ->
+        {:ran, %{exchange_id: exchange_id, execution: execution, others: others}}
+
+      {[], _others} ->
+        nil
+    end
+  end
+
+  # Nothing of the pipeline's: the exchange other pipelines ran on, which a
+  # token fetch is not, else the newest.
+  defp not_run([{newest, _none} | _rest] = reads) do
+    {exchange_id, others} =
+      Enum.find(reads, {newest, []}, fn {_exchange_id, executions} -> executions != [] end)
+
+    {:not_run, %{exchange_id: exchange_id, others: others}}
+  end
+
+  defp exchange_ids(%{trace_id: trace_id} = args) do
     HttpExchange
     |> Ash.Query.filter(
       trace_id == ^trace_id and is_nil(parent_exchange_id) and
@@ -98,14 +127,14 @@ defmodule AlterneraProxy.Pipelines.ReplayRun do
     )
     |> Ash.Query.select([:id])
     |> Ash.Query.sort(id: :desc)
-    |> Ash.Query.limit(1)
+    |> Ash.Query.limit(@exchanges_read)
     |> Ash.read(actor: args.actor, tenant: args.tenant_id)
     |> case do
-      {:ok, [%{id: id}]} ->
-        {:ok, id}
-
       {:ok, []} ->
         :none
+
+      {:ok, exchanges} ->
+        {:ok, Enum.map(exchanges, & &1.id)}
 
       {:error, error} ->
         Logger.error("Replay run: exchange of trace #{trace_id} not read: #{inspect(error)}")

@@ -186,8 +186,8 @@ editor) navigates the page behind and leaves the Workbench open.
    execution tab's View Exchange, a trace member's Open, the Show beside
    the editors' Linked Exchange and Pipeline Executions' Exchange ID, the
    pipeline preview's View Exchange and the Executions tab row's View
-   Exchange (`data-workbench-open`). The Replay dialog
-   (`Components.ReplayModal`) is hosted by `WorkbenchLive` for it.
+   Exchange (`data-workbench-open`). Replay opens as a tab of its own
+   (`Workbench.ReplayItem`), from every page.
 6. Retire `ModalStack` and `ModalEditorNav.push_return` once nothing uses
    them.
 
@@ -264,9 +264,7 @@ editor) navigates the page behind and leaves the Workbench open.
 - **The exchange's footer:** Show trace (only for a trace of two or
   more) opens the trace as a tab after it; Show in Search moves the page
   behind to `/search?exchange_id=…&tenant_id=…` and minimises; Replay
-  opens the Replay dialog over the Workbench. While the dialog is open
-  the frame drops its Escape and backdrop, so Escape closes the dialog
-  only (`ReplayModal`'s `notify_close`).
+  opens a Replay tab after it (`Workbench.ReplayItem`).
 
 - **A tab opens where it was left:** switching back to a tab, or restoring
   a minimised Workbench, scrolls its body and the areas inside it (an

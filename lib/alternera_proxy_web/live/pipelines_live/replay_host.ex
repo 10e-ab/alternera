@@ -1,9 +1,9 @@
 defmodule AlterneraProxyWeb.PipelinesLive.ReplayHost do
   @moduledoc """
-  The Replay dialog on a pipeline's pages (`Components.ReplayModal`): what
-  the flow page and the pipelines list pass it, and the component drawn only
-  while it is open, as the Workbench hosts it. The Workbench's flow tab sends
-  the same map in `{:workbench_replay, attrs}`.
+  Replay on a pipeline's pages. `ask/4` is the door: with the Workbench on an
+  ask opens a tab (`Workbench.ReplayItem`); off, the page keeps its dialog
+  (`Components.ReplayModal`): what the flow page and the pipelines list pass
+  it, and the component drawn only while it is open.
 
   An ask opens the dialog on one of three things (`opening/1`): `:exchange_id`,
   a stored exchange; `:copy`, the pipeline's copy of its connected exchange;
@@ -19,6 +19,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.ReplayHost do
   alias AlterneraProxy.Settings
   alias AlterneraProxyWeb.Components.ReplayModal
   alias AlterneraProxyWeb.PipelinesLive.ReplayRequest
+  alias AlterneraProxyWeb.Workbench
+  alias AlterneraProxyWeb.Workbench.ReplayItem
 
   @type ask :: %{
           optional(:exchange_id) => String.t(),
@@ -31,6 +33,20 @@ defmodule AlterneraProxyWeb.PipelinesLive.ReplayHost do
           pipeline: %{id: String.t(), name: String.t(), revision: pos_integer() | nil},
           draft?: boolean()
         }
+
+  @doc """
+  Opens `ask` as `user` in `tenant_id`: a Workbench tab, or with the Workbench
+  off the dialog `id`, to go in the socket's `:replay`.
+  """
+  @spec ask(Phoenix.LiveView.Socket.t(), String.t(), ask(), String.t()) ::
+          Phoenix.LiveView.Socket.t()
+  def ask(socket, id, ask, tenant_id) do
+    if Workbench.enabled?() do
+      Workbench.open_or_queue(socket, ReplayItem.key_for(ask))
+    else
+      open(socket, id, attrs(ask, socket.assigns.current_user, tenant_id))
+    end
+  end
 
   @doc "What the dialog is opened with, for `ask` as `user` in `tenant_id`."
   @spec attrs(ask(), term(), String.t()) :: map()

@@ -78,6 +78,25 @@ defmodule AlterneraProxy.Pipelines.ReplayRunTest do
     assert id == replay.id
   end
 
+  test "takes the replay, not a token fetch its pipeline made after it", ctx do
+    exchange = create_http_exchange(ctx.tenant, %{trace_id: ctx.trace_id})
+    execution(ctx.tenant, ctx.pipeline, exchange)
+    create_http_exchange(ctx.tenant, %{trace_id: ctx.trace_id})
+
+    assert {:ran, %{exchange_id: id}} = find(ctx, ctx.pipeline.id)
+    assert id == exchange.id
+  end
+
+  test "a pipeline that did not run names the exchange others ran on, not a token fetch", ctx do
+    exchange = create_http_exchange(ctx.tenant, %{trace_id: ctx.trace_id})
+    other = insert_pipeline(%{tenant_id: ctx.tenant.id, name: "Other"})
+    execution(ctx.tenant, other, exchange)
+    create_http_exchange(ctx.tenant, %{trace_id: ctx.trace_id})
+
+    assert {:not_run, %{exchange_id: id, others: [_other]}} = find(ctx, ctx.pipeline.id)
+    assert id == exchange.id
+  end
+
   test "finds nothing for a trace with no exchange", ctx do
     assert :not_found = find(ctx, ctx.pipeline.id)
   end

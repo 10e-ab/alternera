@@ -19,6 +19,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowReplayTest do
   alias AlterneraProxy.Repo
   alias AlterneraProxy.Testing.ExchangeSnapshot
   alias AlterneraProxyWeb.Components.ReplayModal
+  alias AlterneraProxyWeb.Workbench
   alias AlterneraProxyWeb.WorkbenchLive
 
   setup %{conn: conn} do
@@ -414,7 +415,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowReplayTest do
   end
 
   describe "in a Workbench tab" do
-    test "a new request opens in the Workbench's dialog", %{conn: conn, tenant: tenant} do
+    test "a new request opens as a Replay tab", %{conn: conn, tenant: tenant} do
       set_feature_flag(:workbench_enabled, true)
       pipeline = pipeline(tenant, %{host_pattern: "workbench-new.example.test"})
 
@@ -430,10 +431,13 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowReplayTest do
       view |> element("[id$='-send-request']") |> render_click()
       render(view)
 
-      assert modal(view, "workbench-replay-modal").url == "https://workbench-new.example.test/"
+      key = "replay:new?pipeline=#{pipeline.id}"
+
+      assert modal(view, Workbench.item_dom_id(key) <> "-replay").url ==
+               "https://workbench-new.example.test/"
     end
 
-    test "the event opens the Workbench's dialog, with the pipeline",
+    test "the event opens a Replay tab, with the pipeline",
          %{conn: conn, tenant: tenant} do
       pipeline = pipeline(tenant)
       shown = exchange(tenant)
@@ -454,7 +458,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowReplayTest do
       |> render_click()
 
       render(view)
-      assigns = modal(view, "workbench-replay-modal")
+      key = "replay:#{shown.id}?pipeline=#{pipeline.id}"
+      assigns = modal(view, Workbench.item_dom_id(key) <> "-replay")
       assert assigns.open
       assert assigns.exchange_id == shown.id
       assert assigns.pipeline.id == to_string(pipeline.id)

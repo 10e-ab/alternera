@@ -53,9 +53,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.Flow do
   a callout and links to the pipeline as it is now; a deleted pipeline is
   drawn from its versions (`?tenant_id=` names its tenant).
 
-  The Replay dialog opens over the page, on what the flow offers
-  (`FlowExecutions.replay/3`, `PipelinesLive.ReplayHost`), and its Show on the
-  flow picks the replay on Executions.
+  What the flow offers to send (`FlowExecutions.replay/3`) opens as a Replay
+  tab in the Workbench, or with it off the Replay dialog over the page, whose
+  Show on the flow picks the replay on Executions
+  (`PipelinesLive.ReplayHost`).
   """
 
   use AlterneraProxyWeb, :live_view
@@ -486,8 +487,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Flow do
   end
 
   defp open_replay(socket, ask) do
-    replay = ReplayHost.attrs(ask, socket.assigns.current_user, socket.assigns.flow.tenant_id)
-    ReplayHost.open(socket, @replay_dialog, replay)
+    ReplayHost.ask(socket, @replay_dialog, ask, socket.assigns.flow.tenant_id)
   end
 
   @impl true

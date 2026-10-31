@@ -5344,13 +5344,17 @@ exchange's `:direction`, and `:reverse` in `:proxy` mode dials the reverse
 listener on loopback for the URL's scheme, carrying the replay's trace as a
 `traceparent`, where the forward door takes it in the `InternalAuth` token;
 there the tenant's recording decides and `:record_exchange` does not apply.
-The dialog then runs `Pipelines.ReplayRun.find/5` off the LiveView process: the
+`Components.ReplayModal` then runs `Pipelines.ReplayRun.find/5` off the LiveView process: the
 exchange and its executions reach the database by two buffers after the
 response, so it polls the trace for up to 3 seconds, every 150 ms, for the
-trace's newest exchange with no parent and the pipeline's execution on it, and
+exchanges with no parent and the pipeline's execution on one of them, and
 answers `{:ran, _}`, `{:not_run, _}` or `:not_found`. `ReplayRun.mark/3` writes
 `replay_of`, the exchange repeated, in the exchange's `metadata`, for the flow's
-Executions.
+Executions. The replay's exchange is the rootless one the pipeline ran on, not
+the newest: a token fetch has no parent and shares the trace, before the replay
+(an auth profile's) or after it (a pipeline step's), so order does not tell them
+apart. A pipeline that did not run is reported on the exchange others ran on,
+else the newest.
 
 The dialog can open with no stored exchange. `open_copy` reads the pipeline's
 copy (`PreviewSetup.linked_copy/4`, `ExchangeSnapshot.as_exchange/2`), which

@@ -217,7 +217,7 @@ defmodule AlterneraProxyWeb.Components.ReplayModalPipelineTest do
       document = panel({:ran, %{exchange_id: "x1", execution: execution(), others: []}})
 
       assert has?(document, "#replay-run-ran")
-      assert LazyHTML.text(document) =~ "This pipeline ran"
+      assert LazyHTML.text(document) =~ "Pipeline"
       assert LazyHTML.text(document) =~ "revision 15"
       assert has?(document, "[data-step-outcome]")
       assert has?(document, "#replay-run-show")

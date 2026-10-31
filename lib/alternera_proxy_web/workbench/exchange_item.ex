@@ -27,8 +27,8 @@ defmodule AlterneraProxyWeb.Workbench.ExchangeItem do
   The footer: Show trace, for an exchange whose trace has two or more
   members, opens the trace as a tab after this one; Show in Search moves
   the page behind to Search on the exchange and minimises the Workbench;
-  Replay opens the Replay dialog (`Components.ReplayModal`, which
-  `WorkbenchLive` hosts over its frame) on the exchange.
+  Replay opens the exchange as a Replay tab after this one
+  (`Workbench.ReplayItem`).
 
   A viewer: a lone exchange tab is centred, as any dialog.
   """
@@ -48,6 +48,7 @@ defmodule AlterneraProxyWeb.Workbench.ExchangeItem do
   alias AlterneraProxyWeb.TestWriteAccess
   alias AlterneraProxyWeb.Workbench
   alias AlterneraProxyWeb.Workbench.ExchangeDetails
+  alias AlterneraProxyWeb.Workbench.ReplayItem
 
   @log "Workbench.ExchangeItem"
 
@@ -213,26 +214,14 @@ defmodule AlterneraProxyWeb.Workbench.ExchangeItem do
     {:noreply, Workbench.navigate(socket, "/search?" <> query, true)}
   end
 
-  # Replay: the Replay dialog on this exchange, over the Workbench, with
-  # the masking this tab reads under, as the HTTP tab passes it. The dialog
-  # reads the role again when it opens and on every send.
+  # Replay: a Replay tab after this one, in this tab's tenant, which reads
+  # the role again when it opens and on every send.
   def handle_event("replay", _params, socket) do
     %{state: state, tenant_id: tenant_id} = socket.assigns
 
     if state.can_replay? do
-      send(
-        self(),
-        {:workbench_replay,
-         %{
-           exchange_id: state.exchange.id,
-           tenant_id: tenant_id,
-           tenant_admin: socket.assigns.can_create_pipeline,
-           masking_enabled: socket.assigns.masking_enabled,
-           masking_permitted: socket.assigns.masking_permitted,
-           mask_headers: socket.assigns.mask_headers,
-           mask_query_params: socket.assigns.mask_query_params
-         }}
-      )
+      key = ReplayItem.key_for(%{exchange_id: state.exchange.id})
+      send(self(), {:workbench_open, key, tenant_id})
     else
       Logger.warning(
         "[#{@log}] replay on exchange #{state.exchange.id}, which is not offered " <>
