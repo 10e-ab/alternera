@@ -98,11 +98,14 @@ defmodule AlterneraProxy.Pipelines.CalledPipelinesTest do
 
       assert URI.decode_query(uri.query) == %{
                "exchange" => execution.exchange_id,
+               "pipeline_tab" => "executions",
                "tenant_id" => tenant.id
              }
 
       assert LazyHTML.attribute(link, "data-workbench-open") ==
-               ["pipeline-flow:#{called.id}?exchange=#{execution.exchange_id}"]
+               [
+                 "pipeline-flow:#{called.id}?exchange=#{execution.exchange_id}&pipeline_tab=executions"
+               ]
 
       assert link |> LazyHTML.text() =~ "Pipeline"
       # A literal icon span, not <.icon> (stream carve-out).

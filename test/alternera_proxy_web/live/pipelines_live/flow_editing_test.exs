@@ -65,7 +65,6 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEditingTest do
   end
 
   defp edit(view) do
-    view |> element("#pipeline-flow-edit") |> render_click()
     render_hook(view, "select_node", %{"path" => "pipeline"})
     view
   end
@@ -76,19 +75,15 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEditingTest do
     |> render_change(%{"_target" => ["pipeline", "name"], "pipeline" => %{"name" => name}})
   end
 
-  test "Pipeline lists the settings, with no form outside edit mode", %{
+  test "Configuration opens in edit mode, with no Edit to press", %{
     conn: conn,
     pipeline: pipeline
   } do
     view = open(conn, pipeline)
-    render_hook(view, "select_node", %{"path" => "pipeline"})
 
-    assert has_element?(view, "#pipeline-flow-details", pipeline.name)
-    assert has_element?(view, "#pipeline-flow-pipeline-labels", "team=core")
-    assert has_element?(view, "#pipeline-flow-pipeline-match", "flow-edit-")
-    refute has_element?(view, "#pipeline-flow-pipeline-form")
-    refute has_element?(view, "#pipeline-flow-edit-bar")
-    assert has_element?(view, "#pipeline-flow-edit")
+    assert has_element?(view, "#pipeline-flow[data-editing=true]")
+    assert has_element?(view, "#pipeline-flow-edit-bar", "No unsaved changes")
+    refute has_element?(view, "#pipeline-flow-edit")
   end
 
   test "a field changed in edit mode goes into the draft, not the pipeline",
@@ -159,22 +154,149 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEditingTest do
     assert draft_document(key)["labels"] == %{"tier" => "gold"}
   end
 
-  test "Done leaves edit mode and keeps the draft", %{conn: conn, pipeline: pipeline, key: key} do
+  test "another tab leaves edit mode and keeps the draft, Configuration edits it again",
+       %{conn: conn, pipeline: pipeline, key: key} do
     view = conn |> open(pipeline) |> edit()
     set_name(view, "Kept for later")
 
-    view |> element("#pipeline-flow-edit-done") |> render_click()
-
+    view |> element("#pipeline-flow-mode-executions") |> render_click()
     refute has_element?(view, "#pipeline-flow-edit-bar")
-    refute has_element?(view, "#pipeline-flow-pipeline-form")
     assert draft_document(key)["name"] == "Kept for later"
+
+    view |> element("#pipeline-flow-mode [phx-value-tab='configuration']") |> render_click()
+    assert has_element?(view, "#pipeline-flow-edit-changes", "1 unsaved change")
   end
 
   test "a change outside edit mode is dropped", %{conn: conn, pipeline: pipeline, key: key} do
     view = open(conn, pipeline)
+    view |> element("#pipeline-flow-mode-executions") |> render_click()
     render_hook(view, "flow_remove_label", %{"key" => "team"})
 
     assert Sessions.lookup(key) == nil or draft_document(key)["labels"] == %{"team" => "core"}
+  end
+
+  describe "what a link opens" do
+    test "?edit=true, the list's pen, opens edit mode, on Configuration", ctx do
+      {:ok, view, _html} =
+        live(ctx.conn, ~p"/pipelines/#{ctx.pipeline}/flow?edit=true")
+
+      assert has_element?(view, "#pipeline-flow-edit-save")
+      assert has_element?(view, "#pipeline-flow[data-editing=true]")
+    end
+
+    test "an exchange's link opens Executions, read-only; Configuration then edits", ctx do
+      exchange = Ecto.UUID.generate()
+
+      {:ok, view, _html} =
+        live(
+          ctx.conn,
+          ~p"/pipelines/#{ctx.pipeline}/flow?exchange=#{exchange}&pipeline_tab=executions"
+        )
+
+      assert has_element?(view, "#pipeline-flow-mode button[aria-checked=true]", "Executions")
+      refute has_element?(view, "#pipeline-flow[data-editing=true]")
+
+      view |> element("#pipeline-flow-mode [phx-value-tab='configuration']") |> render_click()
+      assert has_element?(view, "#pipeline-flow[data-editing=true]")
+    end
+
+    test "in the Workbench the pen edits, also in a tab already open, an exchange's link reads",
+         ctx do
+      set_feature_flag(:workbench_enabled, true)
+      {:ok, view, _html} = live_isolated(ctx.conn, AlterneraProxyWeb.WorkbenchLive, session: %{})
+
+      render_hook(view, "init", %{
+        "url" => "http://localhost/pipelines?pipeline_tab=tests",
+        "stored" => nil
+      })
+
+      id = ctx.pipeline.id
+      key = "pipeline-flow:#{id}"
+      flow = "#" <> AlterneraProxyWeb.Workbench.item_dom_id(key) <> "-flow"
+
+      item = "#{key}?exchange=#{Ecto.UUID.generate()}&pipeline_tab=executions"
+      render_hook(view, "open", %{"item" => item})
+      assert has_element?(view, flow)
+      assert has_element?(view, "#{flow}-mode button[aria-checked=true]", "Executions")
+      refute has_element?(view, "#{flow}[data-editing=true]")
+
+      render_hook(view, "open", %{"item" => "#{key}?edit=true"})
+      assert has_element?(view, "#{flow}[data-editing=true]")
+      assert has_element?(view, "#{flow}-mode button[aria-checked=true]", "Configuration")
+    end
+  end
+
+  describe "unsaved changes" do
+    setup ctx do
+      set_feature_flag(:workbench_enabled, true)
+      {:ok, view, _html} = live_isolated(ctx.conn, AlterneraProxyWeb.WorkbenchLive, session: %{})
+      render_hook(view, "init", %{"url" => "http://localhost/pipelines", "stored" => nil})
+
+      key = "pipeline-flow:#{ctx.pipeline.id}"
+      flow = "#" <> AlterneraProxyWeb.Workbench.item_dom_id(key) <> "-flow"
+      render_hook(view, "open", %{"item" => "#{key}?edit=true"})
+
+      {:ok, wb: view, tab: key, flow: flow}
+    end
+
+    defp change(view, flow) do
+      view |> element(flow) |> render_hook("select_node", %{"path" => "pipeline"})
+
+      view
+      |> element("#{flow}-pipeline-form")
+      |> render_change(%{
+        "_target" => ["pipeline", "name"],
+        "pipeline" => %{"name" => "Renamed"}
+      })
+    end
+
+    test "without changes the tab closes at once", %{wb: view, tab: tab, flow: flow} do
+      render_hook(view, "close", %{"key" => tab})
+      refute has_element?(view, flow)
+    end
+
+    test "with changes Close asks; Keep editing goes back to them",
+         %{wb: view, tab: tab, flow: flow} do
+      change(view, flow)
+      assert has_element?(view, "#{flow}-edit-unsaved[phx-hook=UnsavedGuard]")
+
+      render_hook(view, "close", %{"key" => tab})
+      assert has_element?(view, "#{flow}-close-warning")
+
+      view |> element("#{flow}-close-stay") |> render_click()
+      refute has_element?(view, "#{flow}-close-warning")
+      assert has_element?(view, "#{flow}-edit-save")
+    end
+
+    test "Save and close saves", ctx do
+      %{wb: view, tab: tab, flow: flow} = ctx
+      change(view, flow)
+      render_hook(view, "close", %{"key" => tab})
+      view |> element("#{flow}-close-save") |> render_click()
+
+      refute has_element?(view, flow)
+      assert stored(ctx.tenant, ctx.pipeline).name == "Renamed"
+    end
+
+    test "Discard and close drops the changes", ctx do
+      %{wb: view, tab: tab, flow: flow} = ctx
+      change(view, flow)
+      render_hook(view, "close", %{"key" => tab})
+      view |> element("#{flow}-close-discard") |> render_click()
+
+      refute has_element?(view, flow)
+      assert stored(ctx.tenant, ctx.pipeline).name == ctx.pipeline.name
+      refute draft_document(ctx.key)["name"] == "Renamed"
+    end
+
+    test "on another tab closing still asks", %{wb: view, tab: tab, flow: flow} do
+      change(view, flow)
+      view |> element("#{flow}-mode-executions") |> render_click()
+
+      render_hook(view, "close", %{"key" => tab})
+      assert has_element?(view, flow)
+      assert has_element?(view, "#{flow}-close-discard")
+    end
   end
 
   describe "the Pipeline and Match boxes" do
@@ -191,16 +313,11 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEditingTest do
 
       render_hook(view, "select_node", %{"path" => "match"})
       assert has_element?(view, "#pipeline-flow-match-conditions", "None")
-      refute has_element?(view, "#pipeline-flow-match-add-condition")
-
-      render_hook(view, "select_node", %{"path" => "pipeline"})
-      assert has_element?(view, "#pipeline-flow-pipeline-labels", "team=core")
     end
 
     test "in edit mode the match's conditions and host change in the draft",
          %{conn: conn, pipeline: pipeline, tenant: tenant, key: key} do
       view = open(conn, pipeline)
-      view |> element("#pipeline-flow-edit") |> render_click()
       render_hook(view, "select_node", %{"path" => "match"})
 
       view
@@ -251,9 +368,6 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEditingTest do
       view = open(conn, pipeline)
       render_hook(view, "select_node", %{"path" => "match"})
       assert has_element?(view, "#pipeline-flow-match-conditions")
-      refute has_element?(view, "#pipeline-flow-match-host-any")
-
-      view |> element("#pipeline-flow-edit") |> render_click()
       assert has_element?(view, "#pipeline-flow-match-host-specific[aria-checked='true']")
       assert has_element?(view, "#pipeline-flow-match-host-input")
 
@@ -275,18 +389,18 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEditingTest do
              )
     end
 
-    test "Save, Discard and Done stand where Edit was, in the bottom bar",
+    test "Save and Discard stand in the bottom bar, off until something changed",
          %{conn: conn, pipeline: pipeline} do
-      view = open(conn, pipeline)
-      assert has_element?(view, "#pipeline-flow-actions #pipeline-flow-edit")
-      refute has_element?(view, "#pipeline-flow-edit-save")
+      view = conn |> open(pipeline) |> edit()
+      assert has_element?(view, "#pipeline-flow-edit-save[disabled]")
+      assert has_element?(view, "#pipeline-flow-edit-discard[disabled]")
 
-      view |> element("#pipeline-flow-edit") |> render_click()
+      set_name(view, "Changed")
+      refute has_element?(view, "#pipeline-flow-edit-save[disabled]")
+      refute has_element?(view, "#pipeline-flow-edit-discard[disabled]")
 
-      refute has_element?(view, "#pipeline-flow-edit")
       assert has_element?(view, "#pipeline-flow-actions #pipeline-flow-edit-save")
       assert has_element?(view, "#pipeline-flow-actions #pipeline-flow-edit-discard")
-      assert has_element?(view, "#pipeline-flow-actions #pipeline-flow-edit-done")
       refute has_element?(view, "#pipeline-flow-edit-bar button")
     end
   end
@@ -451,7 +565,6 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEditingTest do
       view = open(conn, pipeline)
       render_hook(view, "select_node", %{"path" => "pipeline"})
       assert has_element?(view, "#pipeline-flow-pipeline-declarations", "Parameters")
-      refute has_element?(view, "#pipeline-flow-pipeline-parameters-add")
 
       edit(view)
       render_hook(view, "select_node", %{"path" => "pipeline"})
@@ -569,9 +682,6 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEditingTest do
     test "a step's id and description are fields in edit mode, each change into the draft",
          %{conn: conn, pipeline: pipeline, key: key} do
       view = open(conn, pipeline)
-      render_hook(view, "select_node", %{"path" => "before/0"})
-      refute has_element?(view, "#pipeline-flow-node-step-id")
-
       edit(view)
       render_hook(view, "select_node", %{"path" => "before/0"})
 
@@ -633,9 +743,6 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEditingTest do
     test "a step's Enabled switch changes it in edit mode only",
          %{conn: conn, pipeline: pipeline, key: key} do
       view = open(conn, pipeline)
-      render_hook(view, "select_node", %{"path" => "before/0"})
-      assert has_element?(view, "#pipeline-flow-details-enabled[disabled][aria-checked='true']")
-
       edit(view)
       render_hook(view, "select_node", %{"path" => "before/0"})
       view |> element("#pipeline-flow-details-enabled") |> render_click()
@@ -656,9 +763,6 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEditingTest do
     test "places show in edit mode only, and none beside the response's source",
          %{conn: conn, pipeline: pipeline} do
       view = open(conn, pipeline)
-      refute has_element?(view, "[data-flow-slot]")
-
-      view |> element("#pipeline-flow-edit") |> render_click()
 
       assert has_element?(view, ~s|[data-flow-slot][data-list="before"][data-index="2"]|)
       assert has_element?(view, ~s|[data-flow-slot][data-list="after/0/branch:0"]|)
@@ -833,9 +937,6 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEditingTest do
     test "arrows show in edit mode only, and only where there is more than one branch",
          %{conn: conn, pipeline: pipeline} do
       view = open(conn, pipeline)
-      refute has_element?(view, "[data-flow-branch-handle]")
-
-      view |> element("#pipeline-flow-edit") |> render_click()
 
       assert has_element?(view, "[id='pipeline-flow-branch-after/0-0-earlier'][disabled]")
       assert has_element?(view, "[id='pipeline-flow-branch-after/0-2-later'][disabled]")
@@ -855,7 +956,6 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEditingTest do
       key: key
     } do
       view = open(conn, pipeline)
-      view |> element("#pipeline-flow-edit") |> render_click()
 
       view |> element("[id='pipeline-flow-branch-after/0-0-later']") |> render_click()
       assert methods(key) == ~w(POST GET PUT)
@@ -874,7 +974,6 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEditingTest do
       key: key
     } do
       view = open(conn, pipeline)
-      view |> element("#pipeline-flow-edit") |> render_click()
 
       render_hook(view, "flow_move_branch", %{"path" => "after/0", "from" => 2, "to" => 0})
       assert methods(key) == ~w(PUT GET POST)
@@ -905,11 +1004,6 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEditingTest do
     test "is shown, and changed only in edit mode", %{conn: conn, pipeline: pipeline} do
       view = conn |> open(pipeline) |> settings()
 
-      assert has_element?(view, "#pipeline-flow-linked-exchange-none")
-      refute has_element?(view, "#pipeline-flow-linked-exchange-form")
-      assert has_element?(view, "#pipeline-flow-pipeline-linked", "none")
-
-      view |> element("#pipeline-flow-edit") |> render_click()
       assert has_element?(view, "#pipeline-flow-linked-exchange-form")
     end
 

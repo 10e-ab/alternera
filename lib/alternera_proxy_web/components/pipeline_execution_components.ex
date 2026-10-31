@@ -677,11 +677,14 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionComponents do
                   tab with the Workbench on). --%>
             <.link
               data-workbench-open={
-                FlowComponents.workbench_key(@execution.pipeline.id, @execution.exchange_id)
+                FlowComponents.workbench_key(@execution.pipeline.id, @execution.exchange_id,
+                  tab: :executions
+                )
               }
               navigate={
                 FlowComponents.flow_path(@execution.pipeline.id, @execution.exchange_id,
-                  tenant_id: @execution.pipeline.tenant_id
+                  tenant_id: @execution.pipeline.tenant_id,
+                  tab: :executions
                 )
               }
               class="text-sm font-medium text-blue-600 dark:text-blue-400 hover:text-blue-800 dark:hover:text-blue-300 hover:underline"
@@ -955,11 +958,14 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionComponents do
         :if={loaded?(@execution.pipeline)}
         navigate={
           FlowComponents.flow_path(@execution.pipeline.id, @execution.exchange_id,
-            tenant_id: @execution.pipeline.tenant_id
+            tenant_id: @execution.pipeline.tenant_id,
+            tab: :executions
           )
         }
         data-workbench-open={
-          FlowComponents.workbench_key(@execution.pipeline.id, @execution.exchange_id)
+          FlowComponents.workbench_key(@execution.pipeline.id, @execution.exchange_id,
+            tab: :executions
+          )
         }
         data-no-expand
         class="ap-btn ap-btn-outline"
@@ -1270,11 +1276,14 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionComponents do
           :if={loaded?(@execution.pipeline)}
           id={"#{@dom}-pipeline"}
           data-workbench-open={
-            FlowComponents.workbench_key(@execution.pipeline.id, @execution.exchange_id)
+            FlowComponents.workbench_key(@execution.pipeline.id, @execution.exchange_id,
+              tab: :executions
+            )
           }
           navigate={
             FlowComponents.flow_path(@execution.pipeline.id, @execution.exchange_id,
-              tenant_id: @execution.pipeline.tenant_id
+              tenant_id: @execution.pipeline.tenant_id,
+              tab: :executions
             )
           }
           title="The pipeline, previewing this exchange"
@@ -1935,10 +1944,13 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionComponents do
           <.link
             :if={row.called && called_exists?(row.called, @call_links)}
             id={"#{@id}-#{row.position}-called-pipeline"}
-            data-workbench-open={FlowComponents.workbench_key(row.called.id, @call_links.exchange_id)}
+            data-workbench-open={
+              FlowComponents.workbench_key(row.called.id, @call_links.exchange_id, tab: :executions)
+            }
             navigate={
               FlowComponents.flow_path(row.called.id, @call_links.exchange_id,
-                tenant_id: @call_links.tenant_id
+                tenant_id: @call_links.tenant_id,
+                tab: :executions
               )
             }
             data-no-expand

@@ -9,7 +9,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEvents do
     * `flow_layout` (`layout`: `parallel`, `text`, or `canvas` from
       Horizontal and Vertical): the Parallel and Text layouts
       (`FlowParallel`).
-    * `flow_edit`, `flow_edit_done`, `flow_save`, `flow_discard`,
+    * `flow_edit`, `flow_save`, `flow_discard`,
       `flow_dismiss_notice`: edit mode and the draft (`FlowEditing`).
     * `flow_set_meta`: the settings form changed one of the pipeline's
       fields (`_target` names it), a `set_meta` operation.
@@ -68,7 +68,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEvents do
   alias AlterneraProxyWeb.PipelinesLive.FlowTestEditing
   alias AlterneraProxyWeb.PipelinesLive.FlowTests
 
-  @events ~w(flow_edit flow_edit_done flow_save flow_discard flow_dismiss_notice flow_noop flow_layout
+  @events ~w(flow_edit flow_close_stay flow_save flow_discard flow_dismiss_notice flow_noop flow_layout
              flow_set_meta flow_add_label flow_add_path_label flow_set_label flow_remove_label flow_add_at
              flow_add_filter flow_add flow_move flow_move_by flow_remove flow_move_branch
              flow_test_pick flow_test_edit flow_test_new flow_test_edit_close flow_test_edit_stay
@@ -110,7 +110,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEvents do
     if FlowTestEditing.open?(state), do: state, else: FlowEditing.start(state, user)
   end
 
-  def handle("flow_edit_done", _params, state, _user), do: FlowEditing.stop(state)
+  def handle("flow_close_stay", _params, state, _user), do: FlowEditing.stay(state)
   def handle("flow_toggle_result", _params, state, _user), do: FlowState.toggle_result(state)
   def handle("flow_save", _params, state, user), do: FlowEditing.save(state, user)
   def handle("flow_discard", _params, state, user), do: FlowEditing.discard(state, user)
@@ -121,7 +121,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEvents do
   # The layout switch: Parallel (the editor's cards), Text (its text), or
   # back to the canvas from Horizontal or Vertical (`FlowParallel`).
   def handle("flow_layout", %{"layout" => layout}, state, user) when is_binary(layout),
-    do: FlowTestEditing.set_layout(state, layout, user)
+    do: state |> FlowTestEditing.set_layout(layout, user) |> FlowEditing.settle(user)
 
   def handle(
         "flow_set_meta",
@@ -498,7 +498,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEvents do
       do: FlowEditing.set_enabled(state, path, enabled != "true", user)
 
   def handle("run_preview", _params, %{preview_choice: choice} = state, user)
-      when choice in [:opened, :source, :last],
+      when choice in [:opened, :selected, :source, :last],
       do: FlowState.set_preview_source(state, Atom.to_string(choice), user)
 
   def handle("run_preview", _params, state, _user), do: state

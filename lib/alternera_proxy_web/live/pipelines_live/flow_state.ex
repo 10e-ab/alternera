@@ -68,7 +68,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
   read once (`ExchangeExecutions.load/3`), the wrappers' among them.
   """
   @type preview :: %{
-          kind: :opened | :source | :last,
+          kind: :opened | :selected | :source | :last,
           exchange_id: String.t(),
           at: DateTime.t() | nil,
           exchange: term(),
@@ -120,6 +120,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
             }
             | nil,
           editing?: boolean(),
+          close_warning: boolean(),
           own_client: String.t() | nil,
           edit_notice: {:info | :error, String.t()} | nil,
           edit_gen: non_neg_integer(),
@@ -139,7 +140,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
           history: AlterneraProxyWeb.PipelinesLive.FlowHistory.t() | nil,
           starter_due: String.t() | nil,
           last_match: {:ok, map()} | :none | :error | nil,
-          preview_choice: :opened | :source | :last | nil,
+          preview_choice: :opened | :selected | :source | :last | nil,
           drawn_from: map(),
           opened_exchange_id: String.t() | nil,
           preview: preview() | :none | nil,
@@ -433,6 +434,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
       follow_timer: nil,
       revision: revision,
       editing?: false,
+      close_warning: false,
       own_client: nil,
       edit_notice: nil,
       edit_gen: 0,
@@ -672,6 +674,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
               preview: state.preview,
               follow_timer: state.follow_timer,
               editing?: state.editing?,
+              close_warning: state.close_warning,
               own_client: state.own_client,
               edit_notice: state.edit_notice,
               edit_gen: state.edit_gen
@@ -892,14 +895,20 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
   # Tests (`FlowTests`): the pipeline's tests, read again; the
   # host starts their run (`FlowTests.take_run/1`). A step's details close,
   # for the tests' list. Tests edits only tests: edit mode stops on the way
-  # in, and the draft stays drawn, for the tests to run on.
+  # in, and the draft stays drawn, for the tests to run on. It shows only
+  # tests too: Parallel and Text draw the pipeline, so they end here and go
+  # on as the test's own (`FlowTestEditing.layout/1`).
   def show_details_tab(state, "tests", user) do
     if historical?(state) or new?(state) do
       state
     else
+      layout = state.layout
+
       state
       |> FlowEditing.stand_down()
+      |> FlowParallel.set_layout("canvas", user)
       |> FlowTests.reload(user)
+      |> then(&if(layout == :canvas, do: &1, else: FlowTests.show_layout(&1, layout)))
       |> Map.merge(%{details_tab: :tests, selected: nil})
     end
   end
@@ -912,24 +921,24 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
     if new?(state) or historical?(state) do
       state
     else
-      state |> FlowEditing.stop() |> ensure_preview(user) |> FlowExecutions.enter(user)
+      state |> FlowEditing.stand_down() |> ensure_preview(user) |> FlowExecutions.enter(user)
     end
   end
 
   # History (`FlowHistoryPanel`): the pipeline's versions, with Restore;
   # not for a new pipeline, nor at an earlier revision. A step's details
   # close, for the list.
-  # History edits nothing: edit mode stops on the way in, as Done stops
-  # it (the draft and its changes stay).
+  # History edits nothing: edit mode stops on the way in (the draft and its
+  # changes stay).
   def show_details_tab(state, "history", user) do
     if new?(state) or not history?(),
       do: state,
-      else: state |> FlowEditing.stop() |> FlowHistory.enter(user)
+      else: state |> FlowEditing.stand_down() |> FlowHistory.enter(user)
   end
 
   def show_details_tab(state, _configuration, user) do
     state = if state.preview == nil, do: load_preview(state, user), else: state
-    %{state | details_tab: :configuration}
+    FlowEditing.settle(%{state | details_tab: :configuration}, user)
   end
 
   @doc """
@@ -979,20 +988,26 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
   @doc """
   The editor's "Preview against" options for this flow
   (`PipelinesLive.PreviewPanel.selector/1`): the exchange the flow was
-  opened with (`:opened`, unless it is the linked one), the linked
-  exchange (`:source`, disabled and labelled none without one) and the
-  last match in the day (`:last`), each `%{kind, exchange_id, at}`.
+  opened with (`:opened`, unless it is the linked one or the one picked),
+  the linked exchange (`:source`, disabled and labelled none without one),
+  the execution picked in Executions (`:selected`, unless it is the linked
+  one) and the last match in the day (`:last`), each
+  `%{kind, exchange_id, at}`.
   """
   @spec preview_options(t()) :: [map()]
   def preview_options(state) do
     linked = linked_exchange_id(state)
+    {link, picked} = FlowExecutions.link_and_pick(state)
 
     opened =
-      case state.opened_exchange_id do
-        nil -> []
-        ^linked -> []
-        id -> [%{kind: :opened, exchange_id: id, at: exchange_time(id)}]
-      end
+      if link in [nil, linked, picked],
+        do: [],
+        else: [%{kind: :opened, exchange_id: link, at: exchange_time(link)}]
+
+    selected =
+      if picked in [nil, linked],
+        do: [],
+        else: [%{kind: :selected, exchange_id: picked, at: exchange_time(picked)}]
 
     source =
       case linked do
@@ -1009,7 +1024,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
           []
       end
 
-    opened ++ source ++ last
+    opened ++ source ++ selected ++ last
   end
 
   # The Preview's exchange, as the editor chooses it: the option picked
@@ -1294,6 +1309,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
     kind =
       case source do
         "opened" -> :opened
+        "selected" -> :selected
         "source" -> :source
         "last" -> :last
         _other -> state.preview_choice

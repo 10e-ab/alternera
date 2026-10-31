@@ -131,7 +131,9 @@ defmodule AlterneraProxyWeb.Workbench.PipelineExecutionsItem do
 
       execution ->
         key =
-          FlowComponents.workbench_key(execution.pipeline.id, Map.get(execution, :exchange_id))
+          FlowComponents.workbench_key(execution.pipeline.id, Map.get(execution, :exchange_id),
+            tab: :executions
+          )
 
         send(self(), {:workbench_open, key, socket.assigns.tenant_id})
         {:noreply, socket}

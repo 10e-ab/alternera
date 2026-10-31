@@ -19,16 +19,27 @@ defmodule AlterneraProxyWeb.Workbench.PipelineFlowItem do
   The tab has no address of its own, but the page under the Workbench does:
   the flow's layout and details tab are kept there (`?pipeline_layout=`,
   `?pipeline_tab=`, written by `FlowCanvas`, read back as `ctx.page_url`), so
-  a tab opens on them. A flow opened on an exchange or a revision stays on
-  Configuration. A list's page is not kept there: it is this tab's state.
+  a tab opens on them, and so is Executions' time range, the app's shared
+  `time_range` and its siblings. A flow opened on an exchange or a revision
+  takes no tab from the page. A list's page is not kept there: it is this
+  tab's state.
 
-  The footer holds the flow's Edit, and while editing Save, Discard and
-  Done (`FlowComponents.edit_actions/1`), beside the Workbench's Close.
+  The footer holds Save and Discard while editing
+  (`FlowComponents.edit_actions/1`), beside the Workbench's Close.
 
   `"new"` opens a new pipeline's flow (`FlowState.new_pipeline/3`), keyed
   `"pipeline-flow:new:<uuid>"` by its draft, which a reload opens again;
   Create saves it and the tab becomes the created pipeline's
   (`{:flow_created, state}`, a `:rekey`).
+
+  `pipeline_tab=executions` beside an exchange, a link from that exchange,
+  opens on Executions with its execution picked; a tab already open goes
+  there when next drawn (`tab_asked`).
+
+  `"<pipeline id>?edit=true"`, the pipelines list's pen, opens it in edit
+  mode, on Configuration (`FlowEditing.open_to_edit/2`); a tab already open
+  goes into it when it is next drawn (`edit_asked?`). Every other link opens
+  it to be looked at.
 
   `"<pipeline id>?revision=<n>"` opens the pipeline as it was at that
   revision (`FlowState.read_revision/5`), read only: a tab of its own,
@@ -48,6 +59,7 @@ defmodule AlterneraProxyWeb.Workbench.PipelineFlowItem do
   alias AlterneraProxyWeb.PipelinesLive.FlowComponents
   alias AlterneraProxyWeb.PipelinesLive.FlowEditing
   alias AlterneraProxyWeb.PipelinesLive.FlowEvents
+  alias AlterneraProxyWeb.PipelinesLive.FlowExecutions
   alias AlterneraProxyWeb.PipelinesLive.FlowHistory
   alias AlterneraProxyWeb.PipelinesLive.FlowParallel
   alias AlterneraProxyWeb.PipelinesLive.FlowRuns
@@ -97,6 +109,16 @@ defmodule AlterneraProxyWeb.Workbench.PipelineFlowItem do
     end
   end
 
+  defp edit?(id), do: id_query(id)["edit"] == "true"
+  defp executions?(id), do: id_query(id)["pipeline_tab"] == "executions"
+
+  defp id_query(id) do
+    case String.split(id, "?", parts: 2) do
+      [_uuid, query] -> URI.decode_query(query)
+      [_uuid] -> %{}
+    end
+  end
+
   defp parse_revision(nil), do: nil
 
   defp parse_revision(value) do
@@ -129,8 +151,19 @@ defmodule AlterneraProxyWeb.Workbench.PipelineFlowItem do
     case read do
       {:ok, state} ->
         query = page_query(ctx)
-        state = state |> Map.put(:fresh?, true) |> page_layout(query, user)
-        {:ok, if(exchange || revision, do: state, else: page_tab(state, query, user))}
+
+        state =
+          state
+          |> Map.put(:fresh?, true)
+          |> Map.put(:executions_window, FlowExecutions.window_from_params(query, user))
+          |> page_layout(query, user)
+
+        cond do
+          edit?(id) -> {:ok, FlowEditing.open_to_edit(state, user)}
+          executions?(id) -> {:ok, FlowState.show_details_tab(state, "executions", user)}
+          exchange || revision -> {:ok, FlowEditing.settle(state, user)}
+          true -> {:ok, state |> page_tab(query, user) |> FlowEditing.settle(user)}
+        end
 
       {:error, :not_found} ->
         {:error, "not readable in tenant #{tenant_id}"}
@@ -150,7 +183,7 @@ defmodule AlterneraProxyWeb.Workbench.PipelineFlowItem do
   # The tab the page's address carries (`?pipeline_tab=`, kept there by the
   # `FlowCanvas` hook): the tab opens on it, Tests' run starting from
   # `update/2` as the tab is drawn. A flow opened on an exchange or a
-  # revision is opened to show that, on Configuration (`load/2`).
+  # revision takes no tab from the page (`load/2`).
   defp page_tab(state, %{"pipeline_tab" => tab}, user) when tab in ~w(tests executions history),
     do: FlowState.show_details_tab(state, tab, user)
 
@@ -220,10 +253,18 @@ defmodule AlterneraProxyWeb.Workbench.PipelineFlowItem do
   defp revision_suffix(_none), do: ""
 
   # The open tab asked for again with an exchange: its preview follows it.
+  # Asked for by the pen: edit mode, from `update/2`, which has the user.
   @impl AlterneraProxyWeb.Workbench.Item
   def reopen(id, %{state: state}) do
     {_uuid, exchange, _revision} = split_id(id)
-    if exchange, do: FlowState.open_exchange(state, exchange), else: state
+
+    state = if exchange, do: FlowState.open_exchange(state, exchange), else: state
+
+    cond do
+      executions?(id) -> Map.put(state, :tab_asked, "executions")
+      edit?(id) -> Map.put(state, :edit_asked?, true)
+      true -> state
+    end
   end
 
   @impl AlterneraProxyWeb.Workbench.Item
@@ -306,15 +347,26 @@ defmodule AlterneraProxyWeb.Workbench.PipelineFlowItem do
   # draft stays, and the next change joins again.
   def deactivate(%{state: state}) do
     FlowState.unobserve_draft(state)
-    state |> FlowEditing.leave() |> FlowParallel.leave() |> FlowTestEditing.stay()
+
+    state
+    |> FlowEditing.leave()
+    |> FlowEditing.stay()
+    |> FlowParallel.leave()
+    |> FlowTestEditing.stay()
   end
 
-  # A test with unsaved changes asks first, in its bar.
+  # A test with unsaved changes asks first, in its bar; a pipeline being
+  # edited with unsaved changes in the footer, as the editor's tab does.
   @impl AlterneraProxyWeb.Workbench.Item
-  def request_close(%{state: state}), do: FlowTestEditing.request_close(state)
+  def request_close(%{state: state}) do
+    case FlowTestEditing.request_close(state) do
+      :close -> FlowEditing.request_close(state)
+      ask -> ask
+    end
+  end
 
   @impl AlterneraProxyWeb.Workbench.Item
-  def closing?(state), do: FlowTestEditing.closing_tab?(state)
+  def closing?(state), do: state.close_warning or FlowTestEditing.closing_tab?(state)
 
   attr :state, :map, required: true
   attr :target, :string, required: true
@@ -324,7 +376,14 @@ defmodule AlterneraProxyWeb.Workbench.PipelineFlowItem do
   # cannot `assign/3`.
   def actions(assigns) do
     ~H"""
+    <FlowComponents.close_question
+      :if={@state.close_warning}
+      id={Workbench.item_dom_id(key(@state)) <> "-flow"}
+      state={@state}
+      target={@target}
+    />
     <FlowComponents.edit_actions
+      :if={not @state.close_warning}
       id={Workbench.item_dom_id(key(@state)) <> "-flow"}
       state={@state}
       target={@target}
@@ -381,9 +440,24 @@ defmodule AlterneraProxyWeb.Workbench.PipelineFlowItem do
 
         if Map.get(fresh, :fresh?),
           do: Map.delete(fresh, :fresh?),
-          else: FlowState.refresh(fresh, assigns.current_user)
+          else:
+            fresh
+            |> FlowEditing.rejoin(assigns.current_user)
+            |> FlowState.refresh(assigns.current_user)
       else
         fresh
+      end
+
+    fresh =
+      case Map.pop(fresh, :tab_asked) do
+        {nil, state} -> state
+        {tab, state} -> FlowTestEditing.show_tab(state, tab, assigns.current_user)
+      end
+
+    fresh =
+      case Map.pop(fresh, :edit_asked?) do
+        {true, state} -> FlowEditing.open_to_edit(state, assigns.current_user)
+        {_none, state} -> state
       end
 
     socket = if fresh == tab.state, do: socket, else: put_state(socket, fresh)
@@ -526,6 +600,22 @@ defmodule AlterneraProxyWeb.Workbench.PipelineFlowItem do
     end
   end
 
+  # The closing question's answers (`FlowEditing.request_close/1`).
+  def handle_event("flow_close_keep", _params, socket) do
+    send(self(), {:workbench_close, socket.assigns.key})
+    {:noreply, socket}
+  end
+
+  def handle_event("flow_close_discard", _params, socket) do
+    %{state: state, current_user: user} = socket.assigns
+    {:noreply, close_unless_refused(socket, FlowEditing.discard(state, user))}
+  end
+
+  def handle_event("flow_close_save", _params, socket) do
+    %{state: state, current_user: user} = socket.assigns
+    {:noreply, close_unless_refused(socket, FlowEditing.save(state, user))}
+  end
+
   def handle_event(event, params, socket) do
     if event in FlowEvents.events() do
       flow_event(event, params, socket)
@@ -542,6 +632,15 @@ defmodule AlterneraProxyWeb.Workbench.PipelineFlowItem do
      |> put_state(FlowEvents.handle(event, params, state, user))
      |> follow_created()
      |> run_background()}
+  end
+
+  # A refused save or discard stays open, saying why in the toolbar.
+  defp close_unless_refused(socket, %{edit_notice: {:error, _message}} = state),
+    do: put_state(socket, FlowEditing.stay(state))
+
+  defp close_unless_refused(socket, state) do
+    send(self(), {:workbench_close, socket.assigns.key})
+    put_state(socket, state)
   end
 
   defp ignore(event, params, socket) do

@@ -32,6 +32,10 @@ defmodule AlterneraProxyWeb.Workbench.PipelineTestEditor do
   expectations), `:step` (`PipelineTestEditorStep`), `:note`, or `:test`,
   the test itself (name, labels, Enabled, Store seed, Ignore and the Last
   run), or `:text`, the whole test as YAML (`Testing.PipelineTestText`).
+  With `parallel`, the steps (`FlowTestEditing.step_rows/1`), it draws the whole
+  test in columns instead: the test, the request and answers, and the
+  expectations over the list of steps, where the `:step` section picked opens.
+  Every event then still goes by `section`, as on the diagram.
   `flow_target` is where its way back to `:test` is sent. `view?`
   says the test is only being looked at: the same sections, read-only, with
   the `summary` slot for the Last run. `latest_run` is the run whose results
@@ -85,6 +89,7 @@ defmodule AlterneraProxyWeb.Workbench.PipelineTestEditor do
      |> assign(Map.take(assigns, [:key, :tenant_id, :current_user, :dom_prefix, :notify]))
      |> assign(:root_id, assigns.root_id)
      |> assign(:section, assigns[:section])
+     |> assign(:parallel, assigns[:parallel])
      |> assign(:view?, assigns[:view?] == true)
      |> assign(:latest_run, assigns[:latest_run])
      |> assign(:flow_exchange, assigns[:flow_exchange])
@@ -109,32 +114,130 @@ defmodule AlterneraProxyWeb.Workbench.PipelineTestEditor do
         target={@myself}
       >
         <:note>
-          The test as YAML, not the pipeline. Changes go into the test's draft as you type;
-          comments are not kept.
+          <%= if @read_only do %>
+            The test as YAML, not the pipeline. Edit it to change it.
+          <% else %>
+            The test as YAML, not the pipeline. Changes go into the test's draft as you type;
+            comments are not kept.
+          <% end %>
         </:note>
       </.yaml_text_editor>
     </section>
     """
   end
 
-  def render(%{section: %{}} = assigns) do
+  def render(%{parallel: rows} = assigns) when is_list(rows) do
+    owner = if assigns.owner_draft, do: assigns.owner_draft.pipeline, else: assigns.owner
+
     assigns =
       assigns
-      |> assign(
-        :results,
-        Compare.results(assigns.latest_run && assigns.latest_run[:assertion_results])
-      )
-      |> assign(:test_tab, assigns[:test_tab] || "seed")
+      |> section_assigns()
+      |> assign(:steps, PipelineTestDraft.request_steps(owner))
 
-    known = suggest_data(assigns)
+    ~H"""
+    <section
+      id={@root_id}
+      class="grid min-w-0 items-start gap-4 p-3 [grid-template-columns:repeat(auto-fit,minmax(20rem,1fr))]"
+      aria-label="Test in columns"
+      data-test-view={@view? && "true"}
+    >
+      <div id={@dom_prefix <> "pte-column-test"} class="ap-card min-w-0 p-3">
+        {test_panel(assigns)}
+      </div>
+      <div id={@dom_prefix <> "pte-column-request"} class="ap-card min-w-0 space-y-4 p-3">
+        <section>
+          <h4 class="ap-flow-details-heading">Request</h4>
+          <View.request_tab
+            draft={@draft}
+            read_only={@read_only}
+            target={@myself}
+            dom_prefix={@dom_prefix}
+          />
+        </section>
+        <section>
+          <h4 class="ap-flow-details-heading">Answers</h4>
+          <View.answers_tab
+            draft={@draft}
+            steps={@steps}
+            read_only={@read_only}
+            target={@myself}
+            dom_prefix={@dom_prefix}
+          />
+        </section>
+      </div>
+      <div id={@dom_prefix <> "pte-column-expectations"} class="ap-card min-w-0 space-y-4 p-3">
+        <section>
+          <h4 class="ap-flow-details-heading">All expectations</h4>
+          <View.suggestions
+            :if={not @read_only and @section.kind != :step}
+            suggested={@suggested}
+            target={@myself}
+            dom_prefix={@dom_prefix}
+          />
+          <View.expectations_tab
+            draft={@draft}
+            read_only={@read_only}
+            results={@results}
+            completions={@completions}
+            target={@myself}
+            dom_prefix={@dom_prefix}
+            compact
+          />
+        </section>
+        <section id={@dom_prefix <> "pte-steps"}>
+          <h4 class="ap-flow-details-heading">Steps</h4>
+          <ul class="divide-y divide-gray-200 dark:divide-gray-700">
+            <li :for={{row, index} <- Enum.with_index(@parallel)} class="py-1.5">
+              <button
+                type="button"
+                id={@dom_prefix <> "pte-step-row-#{index}"}
+                phx-click={if row.open?, do: "close_node", else: "select_node"}
+                phx-value-path={row.path}
+                phx-target={@flow_target}
+                aria-expanded={to_string(row.open?)}
+                class="flex w-full items-center gap-1.5 text-left text-sm"
+              >
+                <.disclosure_chevron open={row.open?} size={:sm} spin={false} />
+                <span class="min-w-0 flex-1 truncate font-medium">{row.title}</span>
+                <span
+                  :for={fact <- row.facts}
+                  class={["ap-pill shrink-0", fact_pill(fact.tone)]}
+                >
+                  {fact.text}
+                </span>
+              </button>
+              <div :if={row.open? and @section.kind == :step} class="mt-2">
+                <Step.step
+                  section={@section}
+                  draft={@draft}
+                  results={@results}
+                  fields={recorded(@section, @latest_run, @masked)}
+                  known={@known}
+                  completions={@completions}
+                  suggested={@suggested}
+                  read_only={@read_only}
+                  target={@myself}
+                  dom_prefix={@dom_prefix}
+                  mock={false}
+                />
+              </div>
+            </li>
+          </ul>
+          <p
+            :if={@parallel == []}
+            id={@dom_prefix <> "pte-steps-empty"}
+            class="text-xs text-gray-500 dark:text-gray-400"
+          >
+            This pipeline has no steps a test can name.
+          </p>
+        </section>
+      </div>
+    </section>
+    """
+  end
 
-    assigns =
-      assign(assigns,
-        known: known,
-        results: with_mismatches(assigns.results, assigns, known),
-        completions: Suggestions.completions(known),
-        suggested: offered(assigns, known)
-      )
+  def render(%{section: %{}} = assigns) do
+    assigns = section_assigns(assigns)
 
     ~H"""
     <aside
@@ -203,68 +306,7 @@ defmodule AlterneraProxyWeb.Workbench.PipelineTestEditor do
             />
           <% :note -> %>
           <% :test -> %>
-            <div class="[&>div]:static [&>div]:m-0 [&>div]:p-0 [&>div]:border-0">
-              <View.heading
-                draft={@draft}
-                owner={@owner}
-                owner_link={false}
-                draft_line={false}
-                read_only={@read_only}
-                dirty={false}
-                running={@running}
-                can_take={false}
-                new_label={@new_label}
-                target={@myself}
-                dom_prefix={@dom_prefix}
-              />
-            </div>
-            <.alternera_tabs
-              id={@dom_prefix <> "pte-tabs"}
-              active={@test_tab}
-              on_change="set_test_tab"
-              target={@myself}
-              size="sm"
-              nav_label="Test"
-              class="my-3"
-            >
-              <:tab id="seed" label={counted("Store seed", length(@draft["store_seed"] || []))} />
-              <:tab
-                id="ignore"
-                label={
-                  counted(
-                    "Ignore",
-                    length(@draft["ignored_headers"] || []) + length(@draft["ignored_paths"] || [])
-                  )
-                }
-              />
-            </.alternera_tabs>
-            <View.seed_tab
-              :if={@test_tab == "seed"}
-              draft={@draft}
-              read_only={@read_only}
-              target={@myself}
-              dom_prefix={@dom_prefix}
-            />
-            <View.ignore_tab
-              :if={@test_tab == "ignore"}
-              draft={@draft}
-              read_only={@read_only}
-              target={@myself}
-              dom_prefix={@dom_prefix}
-            />
-            {render_slot(@summary)}
-            <div :if={not @view?} class="mt-3">
-              <View.last_run
-                last_run={@last_run}
-                running={@running}
-                owner_draft={@owner_draft}
-                draft={@draft}
-                read_only={@read_only}
-                masked={@masked}
-                target={@myself}
-                dom_prefix={@dom_prefix}
-              />
-            </div>
+            {test_panel(assigns)}
         <% end %>
       </div>
     </aside>
@@ -406,6 +448,98 @@ defmodule AlterneraProxyWeb.Workbench.PipelineTestEditor do
     </div>
     """
   end
+
+  # What the sections and the columns draw from the run and the draft.
+  defp section_assigns(assigns) do
+    assigns =
+      assigns
+      |> assign(
+        :results,
+        Compare.results(assigns.latest_run && assigns.latest_run[:assertion_results])
+      )
+      |> assign(:test_tab, assigns[:test_tab] || "seed")
+
+    known = suggest_data(assigns)
+
+    assign(assigns,
+      known: known,
+      results: with_mismatches(assigns.results, assigns, known),
+      completions: Suggestions.completions(known),
+      suggested: offered(assigns, known)
+    )
+  end
+
+  # The test itself: its name, labels, Enabled, Store seed, Ignore, Last run.
+  defp test_panel(assigns) do
+    ~H"""
+    <div class="[&>div]:static [&>div]:m-0 [&>div]:p-0 [&>div]:border-0">
+      <View.heading
+        draft={@draft}
+        owner={@owner}
+        owner_link={false}
+        draft_line={false}
+        read_only={@read_only}
+        dirty={false}
+        running={@running}
+        can_take={false}
+        new_label={@new_label}
+        target={@myself}
+        dom_prefix={@dom_prefix}
+      />
+    </div>
+    <.alternera_tabs
+      id={@dom_prefix <> "pte-tabs"}
+      active={@test_tab}
+      on_change="set_test_tab"
+      target={@myself}
+      size="sm"
+      nav_label="Test"
+      class="my-3"
+    >
+      <:tab id="seed" label={counted("Store seed", length(@draft["store_seed"] || []))} />
+      <:tab
+        id="ignore"
+        label={
+          counted(
+            "Ignore",
+            length(@draft["ignored_headers"] || []) + length(@draft["ignored_paths"] || [])
+          )
+        }
+      />
+    </.alternera_tabs>
+    <View.seed_tab
+      :if={@test_tab == "seed"}
+      draft={@draft}
+      read_only={@read_only}
+      target={@myself}
+      dom_prefix={@dom_prefix}
+    />
+    <View.ignore_tab
+      :if={@test_tab == "ignore"}
+      draft={@draft}
+      read_only={@read_only}
+      target={@myself}
+      dom_prefix={@dom_prefix}
+    />
+    {render_slot(@summary)}
+    <div :if={not @view?} class="mt-3">
+      <View.last_run
+        last_run={@last_run}
+        running={@running}
+        owner_draft={@owner_draft}
+        draft={@draft}
+        read_only={@read_only}
+        masked={@masked}
+        target={@myself}
+        dom_prefix={@dom_prefix}
+      />
+    </div>
+    """
+  end
+
+  defp fact_pill(:pass), do: TestsPanel.outcome_pill(:passed)
+  defp fact_pill(:fail), do: TestsPanel.outcome_pill(:failed)
+  defp fact_pill(:info), do: "ap-pill-gray"
 
   defp section_title(%{kind: :request}), do: "Request"
   defp section_title(%{kind: :response}), do: "Response"

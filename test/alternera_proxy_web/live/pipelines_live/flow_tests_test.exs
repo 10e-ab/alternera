@@ -82,8 +82,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTestsTest do
   end
 
   defp open_tests(conn, pipeline) do
-    {:ok, view, _html} = live(conn, ~p"/pipelines/#{pipeline}/flow")
-    view |> element("#pipeline-flow-mode-tests") |> render_click()
+    {:ok, view, _html} = live(conn, ~p"/pipelines/#{pipeline}/flow?pipeline_tab=tests")
     render_async(view, 10_000)
     view
   end
@@ -130,7 +129,6 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTestsTest do
 
     # Tests edits no pipeline: the change is made in Configuration.
     view |> element("#pipeline-flow-mode button[phx-value-tab='configuration']") |> render_click()
-    view |> element("#pipeline-flow-edit") |> render_click()
     view |> element("#pipeline-flow-mode-tests") |> render_click()
     render_async(view, 10_000)
     assert outcome(view, saved) == "passed"
@@ -158,7 +156,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTestsTest do
              Ash.get!(Pipeline, pipeline.id, tenant: tenant.id, authorize?: false).after
   end
 
-  test "a draft the flow does not draw is named, and Edit in Configuration draws it",
+  test "a draft the flow does not draw is named, and Configuration draws it",
        %{conn: conn, pipeline: pipeline, saved: saved, tenant: tenant} do
     # Someone else's change, in the pipeline's draft.
     other = MaskingFixtures.member(tenant, "tenant_admin")
@@ -175,7 +173,6 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTestsTest do
     refute has_element?(view, "#pipeline-flow-unseen-draft-edit")
 
     view |> element("#pipeline-flow-mode button[phx-value-tab='configuration']") |> render_click()
-    view |> element("#pipeline-flow-unseen-draft-edit") |> render_click()
     refute has_element?(view, "#pipeline-flow-unseen-draft")
 
     view |> element("#pipeline-flow-mode-tests") |> render_click()
@@ -244,6 +241,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTestsTest do
 
       refute has_element?(view, "#pipeline-flow-test-#{saved.id}")
       assert has_element?(view, "#pipeline-flow-tests-none")
+
+      # No test to show is no reason to show the pipeline's steps.
+      render_hook(view, "select_node", %{"path" => "after/0"})
+      refute has_element?(view, "#pipeline-flow-details")
     end
 
     test "Save as test makes one from the preview's exchange",
@@ -391,7 +392,6 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTestsTest do
       |> element("#pipeline-flow-mode button[phx-value-tab='configuration']")
       |> render_click()
 
-      view |> element("#pipeline-flow-edit") |> render_click()
       assert has_element?(view, "#pipeline-flow-edit-save")
 
       view |> element("#pipeline-flow-mode-tests") |> render_click()
@@ -401,16 +401,91 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTestsTest do
       refute has_element?(view, "#pipeline-flow-details")
     end
 
-    test "Parallel shows the sidebar and one Edit, of the test",
+    test "an address naming Parallel shows the test's columns, not the pipeline",
          %{conn: conn, pipeline: pipeline} do
       {:ok, view, _html} =
         live(conn, ~p"/pipelines/#{pipeline}/flow?pipeline_layout=parallel&pipeline_tab=tests")
 
       render_async(view, 10_000)
 
-      assert has_element?(view, "#pipeline-flow-test-panel")
+      assert has_element?(view, "[id$=pte-column-request]")
       assert has_element?(view, "#pipeline-flow-test-edit")
       refute has_element?(view, "#pipeline-flow-parallel-save")
+      refute has_element?(view, "#pipeline-editor-form")
+    end
+
+    test "Parallel draws the test in columns, a step's part opening in the list",
+         %{conn: conn, pipeline: pipeline} do
+      {:ok, view, _html} = live(conn, ~p"/pipelines/#{pipeline}/flow")
+      render_hook(view, "flow_layout", %{"layout" => "parallel"})
+      assert has_element?(view, "#pipeline-editor-form")
+
+      view |> element("#pipeline-flow-mode-tests") |> render_click()
+      render_async(view, 10_000)
+
+      refute has_element?(view, "#pipeline-editor-form")
+      assert has_element?(view, "#pipeline-flow[data-layout=parallel]")
+      assert has_element?(view, "#pipeline-flow-tests-panel")
+      assert has_element?(view, "[id$=pte-column-test]")
+      assert has_element?(view, "[id$=pte-column-expectations]")
+
+      row = "[id$=pte-step-row-0]"
+      assert has_element?(view, "#{row}[aria-expanded=false]")
+      view |> element(row) |> render_click()
+      assert has_element?(view, "#{row}[aria-expanded=true]")
+      assert has_element?(view, "[id$=pte-step-fields]")
+
+      view |> element(row) |> render_click()
+      refute has_element?(view, "[id$=pte-step-fields]")
+
+      render_hook(view, "flow_layout", %{"layout" => "canvas"})
+      assert has_element?(view, "#pipeline-flow[data-layout=canvas]")
+      assert has_element?(view, "#pipeline-flow-test-panel")
+    end
+
+    test "Edit from Parallel edits the test there", %{conn: conn, pipeline: pipeline} do
+      view = open_tests(conn, pipeline)
+      render_hook(view, "flow_layout", %{"layout" => "parallel"})
+
+      view |> element("#pipeline-flow-test-edit") |> render_click()
+
+      assert has_element?(view, "#pipeline-flow-test-bar")
+      assert has_element?(view, "#pipeline-flow[data-layout=parallel]")
+      assert has_element?(view, "[id$=pte-column-request]")
+      refute has_element?(view, "#pipeline-editor-form")
+    end
+
+    test "Text shows the picked test, read-only, never the pipeline",
+         %{conn: conn, pipeline: pipeline} do
+      view = open_tests(conn, pipeline)
+
+      render_hook(view, "flow_layout", %{"layout" => "text"})
+
+      assert has_element?(view, "#pipeline-flow[data-layout=text]")
+      assert has_element?(view, "#pipeline-flow-tests-panel")
+      assert view |> element("[id$=pipeline-test-text-source]") |> render() =~ "expectations:"
+      refute has_element?(view, "#pipeline-flow-parallel")
+      refute has_element?(view, "#pipeline-flow-test-bar")
+
+      view
+      |> element("[id$=pipeline-test-text]")
+      |> render_hook("pipeline_test_text_change", %{"text" => "name: Changed\n"})
+
+      refute view |> element("[id$=pipeline-test-text-source]") |> render() =~ "Changed"
+
+      render_hook(view, "flow_layout", %{"layout" => "canvas"})
+      assert has_element?(view, "#pipeline-flow[data-layout=canvas]")
+    end
+
+    test "Text from Configuration goes on as the test's in Tests",
+         %{conn: conn, pipeline: pipeline} do
+      {:ok, view, _html} = live(conn, ~p"/pipelines/#{pipeline}/flow?pipeline_layout=text")
+
+      view |> element("#pipeline-flow-mode-tests") |> render_click()
+      render_async(view, 10_000)
+
+      assert has_element?(view, "[id$=pipeline-test-text-source]")
+      refute has_element?(view, "#pipeline-flow-parallel")
     end
 
     test "a read-only member has the sidebar with History, and no Edit test",

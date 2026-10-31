@@ -233,11 +233,6 @@ export default {
     });
     this.el.querySelectorAll("[data-flow-layout]").forEach((button) => {
       button.setAttribute("aria-checked", button.dataset.flowLayout === layout ? "true" : "false");
-      // These buttons are phx-update="ignore": a test has no Parallel, so the
-      // hook turns it off while one is edited.
-      if (button.dataset.flowLayout === "parallel") {
-        button.disabled = this.el.dataset.testEditing === "true";
-      }
     });
     this.syncUrl(editor ? layout : this.orientation);
     this.syncTab();
@@ -259,16 +254,26 @@ export default {
     }
   },
 
-  // The tab shown as the address's ?pipeline_tab=, in the Workbench alone
+  // The tab shown as the address's ?pipeline_tab=, and Executions' time
+  // range as its time_range, in the Workbench alone
   // (see the top); the flow page's server keeps its own.
   syncTab() {
     if (this.el.dataset.syncUrl !== "browser") return;
     const tab = this.el.dataset.pipelineTab || null;
     const url = new URL(window.location.href);
-    if (url.searchParams.get("pipeline_tab") === tab) return;
+    const before = url.search;
 
     if (tab) url.searchParams.set("pipeline_tab", tab);
     else url.searchParams.delete("pipeline_tab");
+    // Executions' time range is the app's: the address's, as the page reads it.
+    if (this.el.dataset.timeWindow) {
+      Object.entries(JSON.parse(this.el.dataset.timeWindow)).forEach(([name, value]) => {
+        if (value) url.searchParams.set(name, value);
+        else url.searchParams.delete(name);
+      });
+    }
+    if (url.search === before) return;
+
     window.history.replaceState(window.history.state, "", url);
     window.dispatchEvent(new CustomEvent("workbench:address"));
   },

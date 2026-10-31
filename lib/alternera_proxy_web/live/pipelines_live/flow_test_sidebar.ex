@@ -134,9 +134,13 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTestSidebar do
         latest_run: FlowTests.shown_run(assigns.flow),
         notify: notify(assigns.host_tag, shown.session),
         section:
-          if(FlowTestEditing.text?(assigns.flow),
+          if(FlowTestEditing.layout(assigns.flow) == :text,
             do: %{kind: :text},
             else: FlowTestEditing.section(assigns.flow)
+          ),
+        parallel:
+          if(FlowTestEditing.layout(assigns.flow) == :parallel,
+            do: FlowTestEditing.step_rows(assigns.flow)
           ),
         prefix: prefix(assigns)
       )
@@ -153,6 +157,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTestSidebar do
       dom_prefix={@prefix}
       notify={@notify}
       section={@section}
+      parallel={@parallel}
       flow_target={@target}
       view?={@view?}
       latest_run={@latest_run}

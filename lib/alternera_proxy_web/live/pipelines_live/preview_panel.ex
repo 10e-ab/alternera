@@ -153,13 +153,13 @@ defmodule AlterneraProxyWeb.PipelinesLive.PreviewPanel do
 
   @doc """
   "Preview against": one segment per exchange the preview can run against,
-  `%{kind: :opened | :source | :last, exchange_id: id, at: DateTime.t() | nil}`
+  `%{kind: :opened | :selected | :source | :last, exchange_id: id, at: DateTime.t() | nil}`
   (a linked-exchange option with `disabled: true` and no id when nothing is
   linked: greyed, not clickable, labelled "Connected exchange · none"),
   the exchange the editor was opened from and the linked exchange with their
-  time in the viewer's timezone, the last match with how long ago it ran
-  (the full time as its tooltip). A click sends `set_preview_source` with
-  `source` ("opened", "source" or "last") to `target`.
+  time in the viewer's timezone, the last match with how long ago it ran.
+  Only the active option shows that; each has the full time as its tooltip. A click sends `set_preview_source` with
+  `source` ("opened", "selected", "source" or "last") to `target`.
   """
   attr :options, :list, required: true
   attr :selected, :atom, default: nil
@@ -198,7 +198,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.PreviewPanel do
           title={option_title(option, @current_user)}
           class="ap-segment"
         >
-          {option_label(option, @copy_at, @current_user)}
+          {shown_label(option, option.kind == @selected, @copy_at, @current_user)}
         </button>
       </div>
     </div>
@@ -213,8 +213,21 @@ defmodule AlterneraProxyWeb.PipelinesLive.PreviewPanel do
   defp option_title(%{at: %DateTime{} = at}, user), do: LastMatch.absolute_time(at, user)
   defp option_title(_option, _user), do: nil
 
+  # Only the active option carries its time; the others have it as a tooltip.
+  defp shown_label(option, true, copy_at, user), do: option_label(option, copy_at, user)
+
+  defp shown_label(option, false, copy_at, user) do
+    label = option_label(option, copy_at, user)
+    if disabled?(option), do: label, else: label |> String.split(" · ") |> hd()
+  end
+
   defp option_label(%{kind: :source, disabled: true}, _copy_at, _user),
     do: "Connected exchange · none"
+
+  defp option_label(%{kind: :selected, at: nil}, _copy_at, _user), do: "Selected execution"
+
+  defp option_label(%{kind: :selected, at: at}, _copy_at, user),
+    do: "Selected execution · #{LastMatch.absolute_time(at, user)}"
 
   defp option_label(%{kind: :opened, at: nil}, _copy_at, _user), do: "Linked exchange"
 

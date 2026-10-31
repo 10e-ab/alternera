@@ -643,20 +643,30 @@
                         />
                         <span>Match tester</span>
                       </button>
-                      <%!-- The pipeline: its flow, where it is edited; with the
-                           Workbench on, a tab there instead. --%>
+                      <%!-- The pipeline: its flow, in edit mode for a member who
+                           may edit it; with the Workbench on, a tab there instead. --%>
                       <.link
                         id={"pipeline-menu-pipeline-#{pipeline.id}"}
-                        navigate={~p"/pipelines/#{pipeline}/flow"}
-                        data-workbench-open={"pipeline-flow:#{pipeline.id}"}
+                        navigate={
+                          FlowComponents.flow_path(pipeline.id, nil, edit: @can_write_pipelines)
+                        }
+                        data-workbench-open={
+                          FlowComponents.workbench_key(pipeline.id, nil,
+                            edit: @can_write_pipelines
+                          )
+                        }
                         data-no-expand
                         class="ap-menu-item"
                       >
                         <.icon
-                          name="hero-rectangle-group"
+                          name={
+                            if @can_write_pipelines,
+                              do: "hero-pencil",
+                              else: "hero-rectangle-group"
+                          }
                           class="w-4 h-4 mr-2 text-indigo-600 dark:text-indigo-400"
                         />
-                        <span>Pipeline</span>
+                        <span>{if @can_write_pipelines, do: "Edit", else: "Pipeline"}</span>
                       </.link>
                       <button
                         :if={@can_write_pipelines}

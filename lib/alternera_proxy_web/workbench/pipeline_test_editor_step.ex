@@ -79,6 +79,7 @@ defmodule AlterneraProxyWeb.Workbench.PipelineTestEditorStep do
   attr :read_only, :boolean, required: true
   attr :target, :any, required: true
   attr :dom_prefix, :string, required: true
+  attr :mock, :boolean, default: true, doc: "false where the test's answers are drawn beside it"
 
   def step(assigns) do
     %{section: section, draft: draft} = assigns
@@ -95,7 +96,7 @@ defmodule AlterneraProxyWeb.Workbench.PipelineTestEditorStep do
         spy: spy,
         others: others,
         stubs: stubs(section, draft),
-        mock?: section.upstream? or section.plugin == "request",
+        mock?: assigns.mock and (section.upstream? or section.plugin == "request"),
         types: types(section, assigns.fields)
       )
 

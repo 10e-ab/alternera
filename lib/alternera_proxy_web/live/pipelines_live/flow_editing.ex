@@ -1,11 +1,13 @@
 defmodule AlterneraProxyWeb.PipelinesLive.FlowEditing do
   @moduledoc """
-  The flow view as an editor (`PipelinesLive.FlowState`): **Edit** in the
-  toolbar puts it in edit mode, where its changes go into the pipeline's
-  draft, the same one the editor works on (`Editing.Session`), as the
-  session's operations (`Editing.Document`). The toolbar then shows what
-  the draft holds (its changes, its save check) with **Save** and
-  **Discard**; **Done** leaves edit mode and keeps the draft.
+  The flow view as an editor (`PipelinesLive.FlowState`): Configuration is
+  edit mode for whoever may write the pipeline (`settle/2`), where changes go
+  into its draft, the same one the editor works on (`Editing.Session`), as
+  the session's operations (`Editing.Document`). The toolbar shows what the
+  draft holds (its changes, its save check) with **Save** and **Discard**;
+  another tab leaves edit mode and stays joined to the draft (`stand_down/1`),
+  so the flow goes on drawing it and closing still asks about it. **Edit**
+  stays for an edit mode that could not start.
 
   The flow writes as a client of the session: the user's own editor's
   client when one is open (`Session.client_of/3`, as a step's Save in the
@@ -13,8 +15,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEditing do
   session messages) on the first change. It learns of every change, its
   own too, as the session's observer and draws the draft again
   (`FlowState.follow_draft/2`); after its own change it draws at once. The
-  client it joined is left on **Done**, when a Workbench tab is no longer
-  drawn, and with the process.
+  client it joined is left when a Workbench tab is no longer drawn, and with
+  the process; a tab shown again joins again (`rejoin/2`).
 
   After a Save or a Discard the settings form is drawn anew (`edit_gen`):
   a field that had the focus would otherwise keep the text the draft no
@@ -46,8 +48,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEditing do
   alias AlterneraProxyWeb.PipelinesLive.DeclarationRows
   alias AlterneraProxyWeb.PipelinesLive.Editor.Draft
   alias AlterneraProxyWeb.PipelinesLive.FlowGraph
+  alias AlterneraProxyWeb.PipelinesLive.FlowParallel
   alias AlterneraProxyWeb.PipelinesLive.FlowState
   alias AlterneraProxyWeb.PipelinesLive.FlowTestActions
+  alias AlterneraProxyWeb.PipelinesLive.FlowTestEditing
   alias AlterneraProxyWeb.PipelinesLive.FlowTests
   alias AlterneraProxyWeb.PipelinesLive.NewStep
 
@@ -78,7 +82,79 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEditing do
     end
   end
 
-  @doc "Leaves edit mode. The draft stays, for the editor or a later Edit."
+  @doc """
+  Edit mode for a link that asks for it (the pipelines list's pen), on
+  Configuration. Nothing for a member who may not edit, and nothing while
+  Parallel or Text edits the draft or a test is being edited.
+  """
+  @spec open_to_edit(FlowState.t(), term()) :: FlowState.t()
+  def open_to_edit(state, user) do
+    if can_edit?(state) and not FlowParallel.parallel?(state) and
+         not FlowTestEditing.open?(state) do
+      state |> FlowState.show_details_tab("configuration", user) |> start(user)
+    else
+      state
+    end
+  end
+
+  @doc """
+  Edit mode on Configuration, where it is the only way to show it: for
+  whoever may write the pipeline, as it is now, with the canvas drawn and no
+  test open. Any other state is left as it is.
+  """
+  @spec settle(FlowState.t(), term()) :: FlowState.t()
+  def settle(%{details_tab: :configuration, editing?: false} = state, user) do
+    if can_edit?(state) and not FlowParallel.parallel?(state) and
+         not FlowTestEditing.open?(state),
+       do: start(state, user),
+       else: state
+  end
+
+  def settle(state, _user), do: state
+
+  @doc """
+  Whether the draft has unsaved changes the user could lose here, on any tab,
+  or in the pipeline's Parallel or Text unless only watching.
+  """
+  @spec unsaved?(FlowState.t()) :: boolean()
+  def unsaved?(state) do
+    cond do
+      not can_edit?(state) -> false
+      FlowParallel.parallel?(state) -> FlowParallel.can_edit?(state) and state.parallel.host.dirty
+      true -> match?(%{dirty?: true}, state.draft)
+    end
+  end
+
+  @doc """
+  The Workbench's tab closing: `:close`, or `{:ask, state}` with the question
+  the pipeline editor's tab asks, in the footer (`FlowComponents.close_question/1`).
+  """
+  @spec request_close(FlowState.t()) :: :close | {:ask, FlowState.t()}
+  def request_close(state),
+    do: if(unsaved?(state), do: {:ask, %{state | close_warning: true}}, else: :close)
+
+  @doc "Keep editing: the question goes."
+  @spec stay(FlowState.t()) :: FlowState.t()
+  def stay(state), do: %{state | close_warning: false}
+
+  @doc """
+  A Workbench tab shown again: joins the draft it held before it was hidden
+  (`leave/1`), so that the read that follows still finds it.
+  """
+  @spec rejoin(FlowState.t(), term()) :: FlowState.t()
+  def rejoin(state, user) do
+    if can_edit?(state) and not FlowParallel.parallel?(state) and
+         (state.editing? or match?(%{dirty?: true}, state.draft)) do
+      case ensure_client(state, user) do
+        {:ok, state} -> state
+        {:error, message} -> %{state | edit_notice: {:error, message}}
+      end
+    else
+      state
+    end
+  end
+
+  @doc "Leaves edit mode. The draft stays, for the editor or Configuration."
   @spec stop(FlowState.t()) :: FlowState.t()
   def stop(state) do
     state
@@ -87,9 +163,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEditing do
   end
 
   @doc """
-  Leaves edit mode and stays joined to the draft, unlike `stop/1`: Tests edits
-  no pipeline, but runs on the draft drawn, and follows its changes. Edit
-  takes the same client up again (`start/2`).
+  Leaves edit mode and stays joined to the draft, unlike `stop/1`: the other
+  tabs edit no pipeline, but show the draft drawn, Tests runs on it, and its
+  changes are still asked about on closing. Configuration takes the same
+  client up again (`settle/2`).
   """
   @spec stand_down(FlowState.t()) :: FlowState.t()
   def stand_down(state), do: %{state | editing?: false, edit_notice: nil}

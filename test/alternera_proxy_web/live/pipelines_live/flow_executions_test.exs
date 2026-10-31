@@ -20,6 +20,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowExecutionsTest do
   alias AlterneraProxy.Pipelines.PipelineExecution
   alias AlterneraProxy.Proxy.HttpExchange
   alias AlterneraProxy.Repo
+  alias AlterneraProxyWeb.PipelinesLive.FlowParallel
   alias AlterneraProxyWeb.PipelinesLive.FlowState
   alias AlterneraProxyWeb.WorkbenchLive
 
@@ -122,9 +123,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowExecutionsTest do
   end
 
   defp executions(conn, pipeline) do
-    {:ok, view, _html} = live(conn, ~p"/pipelines/#{pipeline}/flow")
-    view |> element("#pipeline-flow-mode-executions") |> render_click()
-    assert_patch(view)
+    {:ok, view, _html} = live(conn, ~p"/pipelines/#{pipeline}/flow?pipeline_tab=executions")
     view
   end
 
@@ -223,7 +222,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowExecutionsTest do
 
     assert has_element?(
              view,
-             ~s|#pipeline-flow-pipeline-preview-option-opened[aria-pressed="true"][data-exchange-id="#{first.id}"]|
+             ~s|#pipeline-flow-pipeline-preview-option-selected[aria-pressed="true"][data-exchange-id="#{first.id}"]|
            )
 
     assert has_element?(view, "#pipeline-flow-execution-#{picked.id}[aria-current='true']")
@@ -237,19 +236,70 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowExecutionsTest do
 
     assert has_element?(
              view,
-             ~s|#pipeline-flow-pipeline-preview-option-opened[aria-pressed="true"][data-exchange-id="#{first.id}"]|
+             ~s|#pipeline-flow-pipeline-preview-option-selected[aria-pressed="true"][data-exchange-id="#{first.id}"]|
            )
   end
 
-  test "entering picks nothing new: the preview's row is marked and the panel hints",
+  test "one execution is always picked: the newest, and the next one on another range",
        %{conn: conn, tenant: tenant, pipeline: pipeline} do
-    execution = record(tenant, pipeline, exchange(tenant))
+    older = record(tenant, pipeline, exchange(tenant))
+    newest = record(tenant, pipeline, exchange(tenant))
 
     view = executions(conn, pipeline)
 
-    assert has_element?(view, "#pipeline-flow-execution-#{execution.id}[aria-current='true']")
-    assert has_element?(view, "#pipeline-flow-execution-hint")
-    refute has_element?(view, "#pipeline-flow-execution-connect")
+    assert has_element?(view, "#pipeline-flow-execution-#{newest.id}[aria-current='true']")
+    refute has_element?(view, "#pipeline-flow-execution-#{older.id}[aria-current='true']")
+    assert flow(view).executions.picked == newest.exchange_id
+  end
+
+  test "the exchange a link came from is picked, pinned when the range does not hold it",
+       %{conn: conn, tenant: tenant, pipeline: pipeline} do
+    listed = record(tenant, pipeline, exchange(tenant))
+    other = record(tenant, pipeline, exchange(tenant))
+    outside = Ecto.UUID.generate()
+
+    {:ok, view, _html} =
+      live(
+        conn,
+        ~p"/pipelines/#{pipeline}/flow?exchange=#{listed.exchange_id}&pipeline_tab=executions"
+      )
+
+    assert has_element?(view, "#pipeline-flow-execution-#{listed.id}[aria-current='true']")
+    refute has_element?(view, "#pipeline-flow-execution-#{other.id}[aria-current='true']")
+
+    {:ok, view, _html} =
+      live(conn, ~p"/pipelines/#{pipeline}/flow?exchange=#{outside}&pipeline_tab=executions")
+
+    assert has_element?(view, "#pipeline-flow-execution-pinned[aria-current='true']")
+  end
+
+  test "Preview against offers the pick beside the link it came by",
+       %{conn: conn, tenant: tenant, pipeline: pipeline} do
+    linked = record(tenant, pipeline, exchange(tenant))
+    other = record(tenant, pipeline, exchange(tenant))
+
+    {:ok, view, _html} =
+      live(
+        conn,
+        ~p"/pipelines/#{pipeline}/flow?exchange=#{linked.exchange_id}&pipeline_tab=executions"
+      )
+
+    pick(view, other)
+
+    assert [
+             %{kind: :opened, exchange_id: from},
+             %{kind: :source},
+             %{kind: :selected, exchange_id: to} | _
+           ] =
+             FlowState.preview_options(flow(view))
+
+    assert from == linked.exchange_id
+    assert to == other.exchange_id
+    assert flow(view).preview_choice == :selected
+  end
+
+  test "with nothing to pick, nothing is picked", %{conn: conn, pipeline: pipeline} do
+    assert flow(executions(conn, pipeline)).executions.picked == nil
   end
 
   describe "the details column with a selection" do
@@ -343,7 +393,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowExecutionsTest do
 
   test "an id that is not offered is ignored",
        %{conn: conn, tenant: tenant, pipeline: pipeline} do
-    record(tenant, pipeline, exchange(tenant))
+    execution = record(tenant, pipeline, exchange(tenant))
     view = executions(conn, pipeline)
     foreign = Ecto.UUID.generate()
 
@@ -351,7 +401,23 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowExecutionsTest do
     render_hook(view, "flow_execution_connect", %{"exchange" => foreign})
 
     assert stored(tenant, pipeline).source_exchange_id == nil
-    assert flow(view).executions.picked == nil
+    assert flow(view).executions.picked == execution.exchange_id
+  end
+
+  test "in Parallel and Text the editor is read-only, and Configuration opens it again",
+       %{conn: conn, tenant: tenant, pipeline: pipeline} do
+    record(tenant, pipeline, exchange(tenant))
+    view = executions(conn, pipeline)
+
+    for layout <- ["parallel", "text"] do
+      render_click(view, "flow_layout", %{"layout" => layout})
+      refute has_element?(view, "#pipeline-flow-parallel-save")
+      assert FlowParallel.editor_assigns(flow(view), nil, nil, "").read_only
+    end
+
+    view |> element("#pipeline-flow-mode [phx-value-tab='configuration']") |> render_click()
+    assert has_element?(view, "#pipeline-flow-parallel-save")
+    refute FlowParallel.editor_assigns(flow(view), nil, nil, "").read_only
   end
 
   test "shows in Parallel, over the editor", %{conn: conn, tenant: tenant, pipeline: pipeline} do
@@ -502,17 +568,33 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowExecutionsTest do
       assert query =~ "date_from="
     end
 
-    test "a pick the range no longer lists stays described, connectable and previewed",
-         %{conn: conn, pipeline: pipeline, today: today, tenant: tenant} do
+    test "a pick the range no longer lists gives way to the first row it does",
+         %{conn: conn, pipeline: pipeline, today: today} do
       view = conn |> executions(pipeline) |> pick(today)
       render_click(view, "flow_execution_step", %{"dir" => "-1"})
 
       refute has_element?(view, "#pipeline-flow-execution-#{today.id}")
-      assert flow(view).executions.picked == today.exchange_id
-      assert has_element?(view, "#pipeline-flow-execution-details", "GET /today")
+      refute flow(view).executions.picked == today.exchange_id
+      assert [%{exchange_id: first} | _] = flow(view).executions.rows
+      assert flow(view).executions.picked == first
+    end
 
-      connect(view)
-      assert stored(tenant, pipeline).source_exchange_id == today.exchange_id
+    test "a Workbench tab opens on the page's range and offers its own back",
+         %{conn: conn, pipeline: pipeline} do
+      set_feature_flag(:workbench_enabled, true)
+      {:ok, view, _html} = live_isolated(conn, WorkbenchLive, session: %{})
+
+      render_hook(view, "init", %{
+        "url" => "http://localhost/monitor?time_range=4320",
+        "stored" => nil
+      })
+
+      render_hook(view, "open", %{"item" => "pipeline-flow:#{pipeline.id}"})
+
+      view |> element("[id$='-mode-executions']") |> render_click()
+
+      assert has_element?(view, "[id$='-executions-range'] option[selected]", "Last 3 days")
+      assert has_element?(view, ~s|[data-time-window*='"time_range":"4320"']|)
     end
 
     test "a Workbench tab keeps the range in its state and patches nothing",
@@ -847,7 +929,6 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowExecutionsTest do
       execution = record(tenant, pipeline, linked)
 
       {:ok, view, _html} = live(conn, ~p"/pipelines/#{pipeline}/flow")
-      view |> element("#pipeline-flow-edit") |> render_click()
       render_hook(view, "select_node", %{"path" => "pipeline"})
 
       view
@@ -874,7 +955,6 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowExecutionsTest do
       assert stored(tenant, pipeline).source_exchange_id == nil
 
       view |> element("button[phx-value-tab='configuration']") |> render_click()
-      view |> element("#pipeline-flow-edit") |> render_click()
       view |> element("#pipeline-flow-edit-save") |> render_click()
 
       assert stored(tenant, pipeline).source_exchange_id == linked.id

@@ -5,16 +5,20 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowExecutions do
   left of the diagram (`FlowExecutionsPanel`), and the diagram previewing
   the exchange of the one picked, as Configuration previews an exchange.
 
-    * `enter/2` reads the list, every time the tab is shown; it picks
-      nothing: the row of the exchange the preview shows is marked.
+    * `enter/2` reads the list, every time the tab is shown. One execution
+      is always picked while there is one to pick (`ensure_pick/2`): the one
+      held, else the exchange the preview shows (the one a link came from),
+      else the newest row. An exchange the list does not hold is pinned over
+      it (`pinned/1`), so a link to an older one needs no other time range.
     * The time range and the page (`executions_window`) are the app's: the
       `range_select` control and its `time_range`, `time_at`, `date_from`
       and `date_to`, Today by default, and the pipelines Executions tab's
       `pipelines_exec_page`, 20 rows a page. `change_range/3`, `step_range/3`,
-      `change_dates/3` and `change_page/3` read the list again and keep the
-      pick and the preview; a changed window goes back to page 1. The flow
+      `change_dates/3` and `change_page/3` read the list again and keep a
+      pick still offered; a changed window goes back to page 1. The flow
       page keeps them in its address (`url_params/1`, `put_params/3`); a
-      Workbench tab has no address of its own and keeps them in the state.
+      Workbench tab opens on the page's under it and writes its own back
+      there (`shared_params/1`, `FlowCanvas`).
     * `pick/3` makes a row's exchange the flow's opened exchange
       (`FlowState.open_exchange/2`), so it stays the Preview exchange in
       Configuration. It shows the Execution tab of the details column.
@@ -97,6 +101,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowExecutions do
           scan_capped_from: DateTime.t() | nil,
           scan_cap_limit: pos_integer() | nil,
           picked: String.t() | nil,
+          arrived: String.t() | nil,
           panel: :selection | :execution
         }
 
@@ -127,6 +132,13 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowExecutions do
   @doc "The time zone windows are read in: the viewer's, as `LastMatch`'s."
   @spec timezone(term()) :: String.t()
   def timezone(user), do: (user && Map.get(user, :timezone)) || "UTC"
+
+  @doc """
+  The app's time range as the address names it, for the page under a Workbench
+  tab: what `url_params/1` holds but this list's own page.
+  """
+  @spec shared_params(FlowState.t()) :: %{String.t() => String.t()}
+  def shared_params(state), do: state |> url_params() |> Map.delete(@page_param)
 
   @doc """
   The window URL params name, as `user` reads them. Anything that does not
@@ -278,25 +290,73 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowExecutions do
     reload(%{state | executions_window: %{window | page: parse_page(page)}}, user)
   end
 
-  # The list read again for the window: the pick and the preview stay.
+  # The list read again for the window: a pick still offered stays.
   defp reload(%{executions: %{} = executions} = state, user) do
     {read, state} = read(state, user)
-    %{state | executions: Map.merge(executions, read)}
+    ensure_pick(%{state | executions: Map.merge(executions, read)}, user)
   end
 
   defp reload(state, _user), do: state
 
   @doc """
-  Opens Executions: the list read again, a step's details closed. A pick
-  stays while the preview still shows it.
+  Opens Executions: the list read again, a step's details closed, and one
+  execution picked (`ensure_pick/2`).
   """
   @spec enter(FlowState.t(), term()) :: FlowState.t()
   def enter(state, user) do
     {read, state} = read(state, user)
-    executions = Map.merge(read, %{picked: kept_pick(state), panel: :selection})
 
-    %{state | details_tab: :executions, selected: nil, executions: executions}
+    executions =
+      Map.merge(read, %{
+        picked: kept_pick(state),
+        arrived: arrived(state),
+        panel: :selection
+      })
+
+    ensure_pick(%{state | details_tab: :executions, selected: nil, executions: executions}, user)
   end
+
+  # One execution is always picked: the one held, the exchange the preview
+  # shows, else the newest row. None only with nothing to pick. What is
+  # previewed already is not read again.
+  defp ensure_pick(%{executions: %{picked: picked} = executions} = state, user) do
+    wanted =
+      Enum.find([picked, previewed(state)], &(is_binary(&1) and offered?(state, &1))) ||
+        first_row(state)
+
+    cond do
+      wanted == nil -> %{state | executions: %{executions | picked: nil}}
+      wanted == picked -> state
+      wanted == previewed(state) -> mark_picked(state, wanted)
+      true -> pick(state, wanted, user)
+    end
+  end
+
+  # The exchange the preview shows already is the pick: it reads as the
+  # Selected execution, not as the link it came by.
+  defp mark_picked(%{executions: executions} = state, id) do
+    choice = if state.preview_choice == :opened, do: :selected, else: state.preview_choice
+    %{state | preview_choice: choice, executions: %{executions | picked: id}}
+  end
+
+  # A pick is no link: coming back to the tab keeps what the flow came by.
+  defp arrived(%{opened_exchange_id: id, executions: %{picked: id, arrived: arrived}})
+       when is_binary(id),
+       do: arrived
+
+  defp arrived(state), do: state.opened_exchange_id
+
+  @doc """
+  The exchange the flow came by and the execution picked, for "Preview
+  against". Without the list, or past its first read, a pick is the opened
+  exchange (`pick/3`), so the link is what `arrived/1` kept.
+  """
+  @spec link_and_pick(FlowState.t()) :: {String.t() | nil, String.t() | nil}
+  def link_and_pick(%{executions: %{arrived: arrived, picked: picked}}), do: {arrived, picked}
+  def link_and_pick(state), do: {state.opened_exchange_id, nil}
+
+  defp first_row(%{executions: %{rows: rows}}),
+    do: Enum.find_value(rows, &(is_binary(&1.exchange_id) && &1.exchange_id))
 
   defp kept_pick(%{executions: %{picked: picked}} = state) when is_binary(picked) do
     if picked == previewed(state), do: picked
@@ -313,12 +373,12 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowExecutions do
   @spec pick(FlowState.t(), String.t(), term()) :: FlowState.t()
   def pick(%{executions: %{}} = state, id, user) do
     if offered?(state, id) do
-      source = if id == FlowState.linked_exchange_id(state), do: "source", else: "opened"
+      source = if id == FlowState.linked_exchange_id(state), do: "source", else: "selected"
 
       state
       |> FlowState.open_exchange(id)
-      |> FlowState.set_preview_source(source, user)
       |> then(&update_in(&1.executions, fn shown -> %{shown | picked: id, panel: :execution} end))
+      |> FlowState.set_preview_source(source, user)
     else
       ignored("pick", id, state)
     end
@@ -361,8 +421,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowExecutions do
 
   def connect(state, id, _user), do: ignored("connect", id, state)
 
-  # A draft the flow draws, one it does not (left by Done, or Edit's before
-  # this tab stopped it), and the editor's in Parallel or Text, whose session
+  # A draft the flow draws, one it does not (left on Configuration before
+  # this tab stopped edit mode), and the editor's in Parallel or Text, whose session
   # the flow may not have read: a write past any of them would refuse its
   # Save as moved.
   defp draft?(state),
@@ -429,19 +489,17 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowExecutions do
   def previewed(_state), do: nil
 
   @doc """
-  The connected exchange when the list does not hold it, for the row
-  pinned over the list: `%{exchange_id, at}`, `at` read off its id. Nil
-  otherwise.
+  The exchange open on arriving at the tab, else the connected one, when the
+  list does not hold it, for the row pinned over the list: `%{exchange_id, at}`, `at`
+  read off its id. Nil otherwise.
   """
   @spec pinned(FlowState.t()) :: %{exchange_id: String.t(), at: DateTime.t() | nil} | nil
   def pinned(%{executions: %{rows: rows}} = state) do
-    case FlowState.linked_exchange_id(state) do
-      id when is_binary(id) ->
-        if not Enum.any?(rows, &(&1.exchange_id == id)),
-          do: %{exchange_id: id, at: exchange_time(id)}
-
-      _none ->
-        nil
+    [state.executions.arrived, FlowState.linked_exchange_id(state)]
+    |> Enum.find(&(is_binary(&1) and not Enum.any?(rows, fn row -> row.exchange_id == &1 end)))
+    |> case do
+      nil -> nil
+      id -> %{exchange_id: id, at: exchange_time(id)}
     end
   end
 
@@ -507,7 +565,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowExecutions do
   # A row of the list, the connected exchange, or what was picked before
   # the range or the page moved it off the list.
   defp offered?(state, id) do
-    id == FlowState.linked_exchange_id(state) or id == state.executions.picked or
+    id in [FlowState.linked_exchange_id(state), state.executions.arrived] or
       Enum.any?(state.executions.rows, &(&1.exchange_id == id))
   end
 

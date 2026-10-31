@@ -204,10 +204,22 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowHistoryTest do
     assert has_element?(view, "#pipeline-flow-history")
   end
 
+  test "in Parallel and Text the editor is read-only here, with no Save",
+       %{conn: conn, pipeline: pipeline} do
+    {:ok, view, _html} = live(conn, ~p"/pipelines/#{pipeline}/flow?pipeline_tab=history")
+
+    for layout <- ["parallel", "text"] do
+      render_click(view, "flow_layout", %{"layout" => layout})
+      refute has_element?(view, "#pipeline-flow-parallel-save")
+    end
+
+    view |> element("#pipeline-flow-mode [phx-value-tab='configuration']") |> render_click()
+    assert has_element?(view, "#pipeline-flow-parallel-save")
+  end
+
   test "History edits nothing: edit mode stops on the way in, and Edit is gone",
        %{conn: conn, pipeline: pipeline} do
     {:ok, view, _html} = live(conn, ~p"/pipelines/#{pipeline}/flow")
-    view |> element("#pipeline-flow-edit") |> render_click()
     assert has_element?(view, "#pipeline-flow-edit-bar")
 
     view |> element("#pipeline-flow-mode-history") |> render_click()
@@ -221,7 +233,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowHistoryTest do
     refute has_element?(view, "#pipeline-flow-edit-bar")
 
     view |> element("#pipeline-flow-mode [phx-value-tab='configuration']") |> render_click()
-    assert has_element?(view, "#pipeline-flow-actions #pipeline-flow-edit")
+    assert has_element?(view, "#pipeline-flow-actions #pipeline-flow-edit-save")
   end
 
   test "the picked step stays picked as another revision is drawn, found by its id",

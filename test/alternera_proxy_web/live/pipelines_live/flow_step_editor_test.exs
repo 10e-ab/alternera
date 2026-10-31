@@ -17,6 +17,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowStepEditorTest do
 
   alias AlterneraProxy.Editing.Session
   alias AlterneraProxy.Editing.Sessions
+  alias AlterneraProxy.MaskingFixtures
   alias AlterneraProxy.Pipelines.Pipeline
 
   @deny %{"id" => "deny", "plugin" => "fail", "settings" => %{"type" => "failed"}}
@@ -115,7 +116,6 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowStepEditorTest do
 
   # Edit mode, and the step's details open.
   defp edit_deny(view) do
-    view |> element("#pipeline-flow-edit") |> render_click()
     render_hook(view, "select_node", %{"path" => "before/0"})
     view
   end
@@ -140,13 +140,14 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowStepEditorTest do
 
   test "outside edit mode the plugin's editor is locked, with no Edit inline", %{
     conn: conn,
+    tenant: tenant,
     pipeline: pipeline
   } do
-    view = open_deny(conn, pipeline)
+    viewer = MaskingFixtures.member(tenant, "log_viewer")
+    view = conn |> log_in_user(viewer) |> open_deny(pipeline)
 
     assert has_element?(view, "#{@editor} [data-locked='true'] ##{@type_field}")
     refute has_element?(view, "#pipeline-flow-details-edit-inline")
-    assert has_element?(view, "#{@editor}-state", "Edit, at the bottom")
     refute has_element?(view, "#pipeline-flow-details-edit")
   end
 
@@ -164,11 +165,6 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowStepEditorTest do
 
     assert draft_type(key) == "denied"
     assert stored_type(tenant, pipeline) == "failed"
-
-    # Done locks it again; the draft keeps the change.
-    view |> element("#pipeline-flow-edit-done") |> render_click()
-    assert has_element?(view, "#{@editor} [data-locked='true']")
-    assert draft_type(key) == "denied"
   end
 
   test "with the user's editor open, the change goes into that draft",
@@ -184,7 +180,6 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowStepEditorTest do
       })
 
     view = open_deny(conn, pipeline)
-    assert has_element?(view, "#pipeline-flow-draft", "Showing your open draft")
     assert has_element?(view, "##{@type_field}[value='drafted']")
 
     edit_deny(view)
@@ -311,7 +306,6 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowStepEditorTest do
       settle(view.pid)
 
       assert has_element?(view, "[id='pipeline-flow-node-after/0']", "added")
-      assert has_element?(view, "#pipeline-flow-draft", "Showing your open draft")
     end
 
     test "the Preview dry-runs the draft as it changes", %{

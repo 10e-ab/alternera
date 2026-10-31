@@ -66,6 +66,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Flow do
   alias AlterneraProxy.Pipelines.Pipeline
   alias AlterneraProxyWeb.PipelinesLive.Editor
   alias AlterneraProxyWeb.PipelinesLive.FlowComponents
+  alias AlterneraProxyWeb.PipelinesLive.FlowEditing
   alias AlterneraProxyWeb.PipelinesLive.FlowEvents
   alias AlterneraProxyWeb.PipelinesLive.FlowExecutions
   alias AlterneraProxyWeb.PipelinesLive.FlowHistory
@@ -109,7 +110,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Flow do
          )
          |> assign(:page_title, "Flow: #{pipeline.name || "New pipeline"}")
          |> assign(:url_orientation, url_orientation(params))
-         |> assign(:flow, url_layout(flow, params, user))}
+         |> assign(:flow, flow |> url_layout(params, user) |> url_edit(params, socket))}
 
       {:error, message} ->
         {:ok,
@@ -133,13 +134,35 @@ defmodule AlterneraProxyWeb.PipelinesLive.Flow do
   @pipeline_layouts ~w(horizontal vertical parallel text)
 
   # `?pipeline_layout=`: Parallel or Text draws the editor from the start
-  # (`FlowParallel.set_layout/3`, which refuses it for a new pipeline or an
+  # (`FlowTestEditing.set_layout/3`, which refuses it for a new pipeline or an
   # earlier revision); Horizontal and Vertical are the hook's
   # (`url_orientation/1`).
   defp url_layout(flow, %{"pipeline_layout" => layout}, user) when layout in ["parallel", "text"],
-    do: FlowParallel.set_layout(flow, layout, user)
+    do: FlowTestEditing.set_layout(flow, layout, user)
 
   defp url_layout(flow, _params, _user), do: flow
+
+  # Configuration opens in edit mode, `?edit=true` (the pipelines list's pen)
+  # on any tab. Edit mode joins the draft's session, so not on the render
+  # before the socket connects, and without an `edit=true` it follows the
+  # first render: a busy session does not hold the flow up.
+  defp url_edit(flow, params, socket) do
+    user = socket.assigns.current_user
+
+    cond do
+      not connected?(socket) ->
+        flow
+
+      params["edit"] == "true" ->
+        FlowEditing.open_to_edit(flow, user)
+
+      params["pipeline_tab"] in [nil, ""] ->
+        tap(flow, fn _ -> send(self(), :flow_settle_edit) end)
+
+      true ->
+        flow
+    end
+  end
 
   defp url_orientation(%{"pipeline_layout" => layout}) when layout in ["horizontal", "vertical"],
     do: layout
@@ -509,6 +532,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.Flow do
 
   # A step's configuration saved from the details (`FlowStepEditor`): into
   # the draft, which no topic announces, or to the pipeline.
+  def handle_info(:flow_settle_edit, socket) do
+    {:noreply, update(socket, :flow, &FlowEditing.settle(&1, socket.assigns.current_user))}
+  end
+
   def handle_info(:flow_step_saved, socket) do
     {:noreply,
      socket
@@ -620,7 +647,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Flow do
         url_orientation={@url_orientation}
       />
       <%!-- The page's bottom bar, as the Workbench's footer and the
-           editor's: Edit, or Save, Done and Discard; the first rightmost. --%>
+           editor's: Save and Discard; the first rightmost. --%>
       <div
         :if={FlowComponents.edit_actions?(@flow)}
         id="pipeline-flow-actions"

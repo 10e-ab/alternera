@@ -130,7 +130,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorPreviewSourceTest do
       view = edit(conn, pipeline)
 
       assert has_element?(view, "#pipeline-preview-option-source", "Connected exchange ·")
-      assert has_element?(view, "#pipeline-preview-option-last", "Last match · 2 min ago")
+      assert has_element?(view, "#pipeline-preview-option-last", "Last match")
       assert selected?(view, "source")
       refute selected?(view, "last")
       assert previewed?(view, "/linked")

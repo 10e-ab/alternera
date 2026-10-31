@@ -105,6 +105,17 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowGraph do
   @spec find(t(), String.t()) :: view_node() | nil
   def find(flow, path), do: find_where(flow, &(&1.path == path))
 
+  @doc "Every node, at any depth, in the flow's order, On error last."
+  @spec all_nodes(t()) :: [view_node()]
+  def all_nodes(%{sections: sections, on_error: on_error}),
+    do: Enum.flat_map(sections ++ [on_error], &with_lanes(&1.nodes))
+
+  defp with_lanes(nodes) do
+    Enum.flat_map(nodes, fn node ->
+      [node | Enum.flat_map(node.lanes, &with_lanes(&1.nodes))]
+    end)
+  end
+
   @doc "The step with this id, at any depth of the flow and On error, or nil."
   @spec find_by_id(t(), String.t()) :: view_node() | nil
   def find_by_id(flow, id), do: find_where(flow, &(Map.get(&1, :id) == id))

@@ -42,7 +42,11 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTestsPanel do
         page: assigns.flow.tests_page,
         shown: FlowTests.shown(tests, assigns.flow.tests_page),
         picked: tests[:selected],
-        against: if(assigns.flow.draft, do: "your draft", else: "the saved pipeline"),
+        against:
+          if(match?(%{dirty?: true}, assigns.flow.draft),
+            do: "your draft",
+            else: "the saved pipeline"
+          ),
         summary: summary(tests),
         pipeline_id: to_string(assigns.flow.pipeline.id),
         can_write?: Map.get(tests, :can_write?, false),

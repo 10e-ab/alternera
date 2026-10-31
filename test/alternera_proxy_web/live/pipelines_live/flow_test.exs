@@ -175,8 +175,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTest do
 
       assert has_element?(view, "[id='pipeline-flow-node-before/0/branch:0/0']", "deny")
       assert has_element?(view, "[id='pipeline-flow-node-implementation/0'].ap-flow-node-pivot")
-      # Edit sits in the page's bottom bar; there is no Open in editor.
-      assert has_element?(view, "#pipeline-flow-actions #pipeline-flow-edit", "Edit")
+      # Save sits in the page's bottom bar; there is no Open in editor.
+      assert has_element?(view, "#pipeline-flow-actions #pipeline-flow-edit-save", "Save")
       refute has_element?(view, "#pipeline-flow-open-editor")
       assert has_element?(view, "#pipeline-flow-no-wrappers")
     end
@@ -197,8 +197,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTest do
 
       assert has_element?(view, "#pipeline-flow-details", "After · response")
       assert has_element?(view, "#pipeline-flow-details", "Fail: the nearest try, else On error")
-      # The Call step's own editor, locked.
-      assert has_element?(view, "#pipeline-flow-step-editor [data-locked='true']")
+      # The Call step's own editor.
+      assert has_element?(view, "#pipeline-flow-step-editor [data-locked='false']")
 
       assert has_element?(
                view,
@@ -822,8 +822,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTest do
 
       assert has_element?(view, "#workbench-tab-0-select", "Flow · #{pipeline.name}")
       assert has_element?(view, "[id='#{String.trim_leading(canvas, "#")}-node-before/0']")
-      # Edit is in the tab's footer; Open in editor and Open as page are gone.
-      assert has_element?(view, "#workbench-modal-actions #{canvas}-edit", "Edit")
+      # Save is in the tab's footer; Open in editor and Open as page are gone.
+      assert has_element?(view, "#workbench-modal-actions #{canvas}-edit-save", "Save")
       refute has_element?(view, "#workbench-pipeline-flow-edit")
       refute has_element?(view, "#workbench-pipeline-flow-page")
 

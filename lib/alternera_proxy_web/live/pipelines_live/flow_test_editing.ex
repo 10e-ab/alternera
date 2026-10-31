@@ -29,13 +29,15 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTestEditing do
 
   Editing happens on the diagram: its nodes carry the test's facts, and a
   click on one shows that node's part of the test in the details column
-  (`section/1`). Parallel has no nodes and no view of a test, so opening a
-  test for editing from it goes to the canvas (`open/3`, `new/2`), and it
-  cannot be picked while one is edited. **Text** is the test as YAML in the
-  diagram's place (`text?/1`, `PipelineTestText`), on the draft the diagram's
-  column edits, so going there and back asks nothing: it edits the test,
-  never the pipeline. The pick is the editing's (`text?`), not the flow's
-  layout, and it is not in the address: a reload shows the diagram.
+  (`section/1`). Tests never shows the pipeline, so **Parallel** and **Text**
+  there are the test's own (`layout/1`), and the pipeline's are left for them
+  on the way in (`FlowState.show_details_tab/3`): Text is the test as YAML
+  (`PipelineTestText`), Parallel the test in columns, its steps a list
+  (`step_rows/1`) where a click opens the node's part as on the diagram. Both
+  stand in the diagram's place, read-only for a test looked at, and for one
+  edited on the draft the diagram's column edits, so going between them asks
+  nothing. The pick is `tests.layout`, not the flow's layout, and it is not in
+  the address: a reload shows the diagram.
   """
 
   require Logger
@@ -43,9 +45,11 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTestEditing do
   alias AlterneraProxy.Testing.PipelineTest
   alias AlterneraProxyWeb.PipelinesLive.Editor
   alias AlterneraProxyWeb.PipelinesLive.FlowEditing
+  alias AlterneraProxyWeb.PipelinesLive.FlowGraph
   alias AlterneraProxyWeb.PipelinesLive.FlowParallel
   alias AlterneraProxyWeb.PipelinesLive.FlowState
   alias AlterneraProxyWeb.PipelinesLive.FlowTestActions
+  alias AlterneraProxyWeb.PipelinesLive.FlowTestFacts
   alias AlterneraProxyWeb.PipelinesLive.FlowTests
   alias AlterneraProxyWeb.Workbench.PipelineTestEditorItem, as: Item
 
@@ -70,9 +74,28 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTestEditing do
   def open?(%{details_tab: :tests} = state), do: editing(state) != nil
   def open?(_state), do: false
 
-  @doc "Whether the test being edited is shown as text."
-  @spec text?(FlowState.t()) :: boolean()
-  def text?(state), do: open?(state) and editing(state).text? == true
+  @doc "How Tests draws the test shown: on the diagram, as text or in columns."
+  @spec layout(FlowState.t()) :: :canvas | :text | :parallel
+  def layout(%{tests: %{layout: layout}} = state),
+    do: if(shown(state), do: layout, else: :canvas)
+
+  def layout(_state), do: :canvas
+
+  @doc """
+  The steps a test can name, for Parallel: `path`, `title`, `open?` (the one
+  whose part is shown) and `facts` (`FlowTestFacts`), in the flow's order.
+  """
+  @spec step_rows(FlowState.t()) :: [map()]
+  def step_rows(state) do
+    facts = FlowTestFacts.build(state)
+    open = state.selected && state.selected.path
+
+    for frame <- FlowState.frames(state),
+        node <- FlowGraph.all_nodes(frame.flow),
+        %{kind: :step, title: title} <- [section(%{state | selected: node})] do
+      %{path: node.path, title: title, open?: node.path == open, facts: facts[node.path] || []}
+    end
+  end
 
   @doc "Whether the open test has unsaved changes."
   @spec dirty?(FlowState.t()) :: boolean()
@@ -91,8 +114,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTestEditing do
   @spec open(FlowState.t(), String.t(), term()) :: FlowState.t()
   def open(%{tests: %{list: list}} = state, id, user) do
     if Enum.any?(list, &(&1.id == id)) do
-      text? = FlowParallel.text?(state)
-      state |> to_canvas(user) |> read(id, user, text?) |> FlowTests.pick(id)
+      state |> FlowEditing.stand_down() |> read(id, user) |> FlowTests.pick(id)
     else
       Logger.warning("Pipeline flow: test #{inspect(id)} is not one of #{state.pipeline.id}'s")
       state
@@ -105,29 +127,15 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTestEditing do
   @spec new(FlowState.t(), term()) :: FlowState.t()
   def new(state, user) do
     query = URI.encode_query(%{"pipeline" => to_string(state.pipeline.id)})
-    text? = FlowParallel.text?(state)
-    state |> to_canvas(user) |> read("new?" <> query, user, text?) |> Map.put(:selected, nil)
+    state |> FlowEditing.stand_down() |> read("new?" <> query, user) |> Map.put(:selected, nil)
   end
 
-  # The nodes to click on; the pipeline's own editing stops, its draft kept.
-  defp to_canvas(state, user) do
-    state
-    |> then(
-      &if(FlowParallel.parallel?(&1), do: FlowParallel.set_layout(&1, "canvas", user), else: &1)
-    )
-    |> FlowEditing.stop()
-  end
-
-  defp read(state, id, user, text?) do
+  defp read(state, id, user) do
     case Item.load(id, %{current_user: user, tenant_id: state.tenant_id}) do
       {:ok, loaded} ->
         put(
           state,
-          Map.merge(loaded, %{
-            session: System.unique_integer([:positive]),
-            pending: nil,
-            text?: text?
-          })
+          Map.merge(loaded, %{session: System.unique_integer([:positive]), pending: nil})
         )
 
       {:error, reason} ->
@@ -159,23 +167,16 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTestEditing do
   end
 
   @doc """
-  Sets the layout, ending the editing when it changes. A test has no Parallel:
-  picking it while one is edited does nothing.
+  Sets the layout. In Tests it says how the test shows, and the pipeline's own
+  layout is not touched.
   """
   @spec set_layout(FlowState.t(), String.t(), term()) :: FlowState.t()
   def set_layout(state, layout, user) do
-    cond do
-      open?(state) and layout == "parallel" ->
-        state
-
-      open?(state) and layout == "text" ->
-        put(state, %{editing(state) | text?: true})
-
-      text?(state) and layout == "canvas" ->
-        put(state, %{editing(state) | text?: false})
-
-      true ->
-        FlowParallel.set_layout(state, layout, user)
+    case {state.details_tab, layout} do
+      {:tests, "text"} -> FlowTests.show_layout(state, :text)
+      {:tests, "parallel"} -> FlowTests.show_layout(state, :parallel)
+      {:tests, _canvas} -> FlowTests.show_layout(state, :canvas)
+      _other -> FlowParallel.set_layout(state, layout, user)
     end
   end
 
@@ -235,7 +236,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTestEditing do
   defp read_again(state, editing, user) do
     case Item.load(editing.test.id, %{current_user: user, tenant_id: state.tenant_id}) do
       {:ok, loaded} ->
-        kept = Map.take(editing, [:session, :pending, :active_tab, :last_run, :text?])
+        kept = Map.take(editing, [:session, :pending, :active_tab, :last_run])
         put(state, loaded |> Map.merge(kept) |> Map.put(:rev, editing.rev + 1))
 
       {:error, reason} ->

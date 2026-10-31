@@ -343,6 +343,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor do
       |> assign(assigns)
       |> assign_dom_prefix()
       |> assign_new(:read_only, fn -> false end)
+      |> assign_new(:read_only_note, fn -> nil end)
       # The flow's Parallel layout (`FlowParallel`): its tabs hold the flow,
       # History and Tests, and it folds a column per tab.
       |> assign_new(:embedded, fn -> false end)
@@ -1038,6 +1039,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor do
         <Heading.notices
           read_only={@read_only}
           read_only_access={@read_only_access}
+          read_only_note={@read_only_note}
           editing_watching={@editing_watching}
           editing_can_start={@editing_can_start}
           editing_diverged={@editing_diverged}

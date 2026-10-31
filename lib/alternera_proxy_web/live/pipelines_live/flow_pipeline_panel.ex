@@ -96,7 +96,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowPipelinePanel do
               <% @editing? -> %>
                 Changes go into the draft.
               <% @can_edit? -> %>
-                Its own settings. Edit, at the bottom, to change them.
+                Its own settings. Change them on Configuration.
               <% true -> %>
                 Its own settings.
             <% end %>
