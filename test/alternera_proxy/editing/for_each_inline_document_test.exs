@@ -178,4 +178,125 @@ defmodule AlterneraProxy.Editing.ForEachInlineDocumentTest do
       refute Enum.any?(DraftDiff.diff(base, draft, []), &(&1.node == "a"))
     end
   end
+
+  describe "the gaps closed after #539" do
+    defp loop_doc do
+      Document.from_stored(%{
+        "name" => "p",
+        "before" => [
+          %{
+            "id" => "loop",
+            "plugin" => "for_each",
+            "settings" => %{"inline" => true, "each" => %{"in" => "vars", "name" => "x"}},
+            "steps" => [%{"id" => "ret", "plugin" => "return", "settings" => %{"value" => "x"}}]
+          }
+        ],
+        "implementation" => [%{"id" => "up", "plugin" => "upstream"}],
+        "after" => [],
+        "on_error" => []
+      })
+    end
+
+    test "a pivot is refused inside a loop, placed or moved" do
+      doc = loop_doc()
+      op = %{"type" => "insert_node", "list" => "loop/steps", "node" => %{"plugin" => "upstream"}}
+
+      assert {:error, {:invalid, message}} = Document.apply(doc, op)
+      assert message =~ "inside a For each"
+
+      move = %{"type" => "move_node", "id" => "up", "list" => "loop/steps", "index" => 0}
+      assert {:error, {:invalid, _message}} = Document.apply(doc, move)
+    end
+
+    test "an agent's steps without inline are refused, naming the step" do
+      ops = [
+        %{
+          "type" => "insert_node",
+          "list" => "before",
+          "node" => %{"id" => "bad", "plugin" => "for_each", "steps" => [], "settings" => %{}}
+        }
+      ]
+
+      assert {:error, {:invalid, message}} = Document.check_inline_steps(ops)
+      assert message =~ "bad"
+      assert :ok = Document.check_inline_steps([%{"type" => "remove_node", "id" => "x"}])
+    end
+
+    test "steps parked on a step survive a document Text typed" do
+      {:ok, parked, _op} =
+        Document.apply(loop_doc(), %{
+          "type" => "set_settings",
+          "id" => "loop",
+          "settings" => %{"each" => %{"in" => "vars", "name" => "x"}, "pipeline_id" => "p-1"}
+        })
+
+      typed = update_in(parked["before"], fn [step] -> [Map.delete(step, "steps")] end)
+
+      assert [%{"steps" => [%{"id" => "ret"}]}] = Document.keep_parked(typed, parked)["before"]
+    end
+  end
+
+  describe "what the review of the editor found" do
+    test "a whole loop holding Upstream is refused wherever it goes" do
+      loop = inline([%{"id" => "up2", "plugin" => "upstream"}])
+      empty = doc(step("a"))
+
+      assert {:error, {:invalid, "Continue and Upstream" <> _rest}} =
+               Document.apply(empty, %{
+                 "type" => "insert_node",
+                 "list" => "implementation",
+                 "node" => loop
+               })
+    end
+
+    test "a loop inserted with inline true and no steps gets its list" do
+      node = loop(%{"inline" => true, "each" => %{"in" => "vars", "name" => "list"}})
+
+      assert {:ok, doc, _op} =
+               Document.apply(doc(step("a")), %{
+                 "type" => "insert_node",
+                 "list" => "before",
+                 "node" => node
+               })
+
+      assert {:ok, _doc, _op} =
+               Document.apply(doc, %{
+                 "type" => "insert_node",
+                 "list" => "loop/steps",
+                 "node" => step("in")
+               })
+    end
+
+    test "an id typed in Text wins over a parked step that holds it" do
+      current = doc(loop(%{"pipeline_id" => "p"}, %{"steps" => [step("same"), step("kept")]}))
+      typed = doc(loop(%{"pipeline_id" => "p"}))
+      typed = Map.update!(typed, "after", &[step("same") | &1])
+
+      assert [%{"steps" => [%{"id" => "kept"}]}] = Document.keep_parked(typed, current)["before"]
+    end
+
+    test "inline typed on a parked loop brings its steps back" do
+      current = doc(loop(%{"pipeline_id" => "p"}, %{"steps" => [step("kept")]}))
+      typed = doc(loop(%{"inline" => true}))
+
+      assert [%{"steps" => [%{"id" => "kept"}]}] = Document.keep_parked(typed, current)["before"]
+    end
+
+    test "stored_node strips the editing ids of what the loop holds" do
+      choice = %{
+        "type" => "choice",
+        "id" => "pick",
+        "branches" => [%{"_eid" => "b-1", "when" => [], "steps" => [step("in")]}],
+        "otherwise" => []
+      }
+
+      nested = loop(%{"pipeline_id" => "p"}, %{"id" => "inner", "steps" => [step("gone")]})
+
+      stored = Document.stored_node(inline([choice, nested]))
+
+      assert [%{"branches" => [branch]}, inner] = stored["steps"]
+      refute Map.has_key?(branch, "_eid")
+      refute Map.has_key?(inner, "steps")
+    end
+  end
 end

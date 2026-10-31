@@ -130,8 +130,11 @@ defmodule AlterneraProxy.Mcp.EditingTools do
 
       run fn input, context ->
         with_session(context, input.arguments.token, "apply editing ops", fn pid, client_id ->
-          case Session.apply_many(pid, client_id, input.arguments.ops, input.arguments.base_rev) do
-            {:ok, result} -> {:ok, jsonify(result)}
+          with :ok <- Document.check_inline_steps(input.arguments.ops),
+               {:ok, result} <-
+                 Session.apply_many(pid, client_id, input.arguments.ops, input.arguments.base_rev) do
+            {:ok, jsonify(result)}
+          else
             {:error, reason} -> session_error("apply editing ops", reason)
           end
         end)

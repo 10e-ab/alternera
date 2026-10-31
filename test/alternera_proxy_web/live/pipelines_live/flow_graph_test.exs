@@ -38,6 +38,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowGraphTest do
     called = step("for_each", %{"id" => "called", "settings" => %{"pipeline_id" => "p"}})
     [node] = FlowGraph.build(%{"before" => [called]}).sections |> hd() |> Map.fetch!(:nodes)
     assert node.lanes == []
+
+    parked = Map.put(called, "steps", [step("return", %{"id" => "inside"})])
+    [node] = FlowGraph.build(%{"before" => [parked]}).sections |> hd() |> Map.fetch!(:nodes)
+    assert node.lanes == []
   end
 
   test "a choice has a lane per branch, then Otherwise" do

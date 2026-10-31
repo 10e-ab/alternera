@@ -2519,7 +2519,7 @@ steps inside leave either, only the loop's outputs.
 
 **Make it a pipeline** turns the steps into a private pipeline of their own,
 saved at once, and points the loop at it. Discarding your draft afterwards
-leaves that pipeline behind, unused.
+deletes that pipeline again, unless something else calls it or you changed it.
 
 The results, in order, are the step's **Results** output. **If an element
 fails** chooses what happens next: stop and fail the step with that error,

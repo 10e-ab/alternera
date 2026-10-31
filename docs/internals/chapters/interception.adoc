@@ -1988,7 +1988,18 @@ walks: `Node.without_inline/1` and `Node.inline_loops/1` split the tree, and
 of each loop apart, with the inputs a loop's steps read held to `item`, `index`
 and its own rows. `CallInputs.refs/1` leaves the steps inside out, as their
 inputs are the loop's and not the pipeline's. In an editor a step set back to a
-pipeline keeps its list parked, and `Document.to_stored` drops it on the save.
+pipeline keeps its list parked, and `Document.to_stored` drops it on the save;
+a Text edit keeps it (`Document.keep_parked/2`, which leaves out a parked step
+whose id was typed), the canvas draws no lane for it, and an agent's
+`insert_node` of such a step is refused (`Document.check_inline_steps/1`). A
+pivot is refused as it is placed in a loop or arrives inside one, and by
+`FlowCheck` on the save. The flow reads a
+loop's steps from under its iterations (`FlowState.with_inline_steps/1`), so a
+box inside shows the first 20 iterations and any failure among them.
+**Make it a pipeline** labels what it makes (`LoopOrphans.label/0`), and
+a discard deletes it through `LoopOrphans.clear/2` (`Session.discard/2`, or
+`Sessions.discard/2` for a draft with no session) while it is unchanged and
+nothing stored calls it.
 
 ==== Request steps and the forward side
 

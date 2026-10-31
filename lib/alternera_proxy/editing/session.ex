@@ -114,6 +114,7 @@ defmodule AlterneraProxy.Editing.Session do
   alias AlterneraProxy.Editing.Kind
   alias AlterneraProxy.InstanceIdentity
   alias AlterneraProxy.Licensing
+  alias AlterneraProxy.Pipelines.LoopOrphans
   alias AlterneraProxy.SystemActor
 
   @call_timeout 15_000
@@ -726,14 +727,25 @@ defmodule AlterneraProxy.Editing.Session do
     if new_document?(state) do
       destroy_draft(state)
       broadcast(state, :discarded)
+      clear_loop_orphans(state)
       {:stop, :normal, :ok, state}
     else
       case take_stored(state, "discard", client.name) do
-        {:ok, state} -> {:reply, :ok, state}
-        {:error, reason} -> {:reply, {:error, reason}, state}
+        {:ok, next} ->
+          clear_loop_orphans(state)
+          {:reply, :ok, next}
+
+        {:error, reason} ->
+          {:reply, {:error, reason}, state}
       end
     end
   end
+
+  # What Make it a pipeline made for the draft goes with it.
+  defp clear_loop_orphans(%{kind: kind} = state) when kind in [:pipeline, "pipeline"],
+    do: LoopOrphans.clear(state.document, state.tenant_id)
+
+  defp clear_loop_orphans(_state), do: :ok
 
   # ── loading ─────────────────────────────────────────────────────────────
 

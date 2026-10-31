@@ -289,6 +289,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.TextMode do
     |> Map.put("source_exchange_id", assigns.linked_exchange_id)
     |> Document.from_stored()
     |> strip_eids()
+    |> Document.keep_parked(current)
     |> carry_eids(current)
   end
 
