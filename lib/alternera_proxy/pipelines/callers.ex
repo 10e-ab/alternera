@@ -2,9 +2,10 @@ defmodule AlterneraProxy.Pipelines.Callers do
   @moduledoc """
   The pipelines of a tenant that call a given pipeline. A caller is another
   pipeline with a `call` step naming it by id or name (in its flow or On
-  error, at any depth), or a Script step whose source calls `pipeline.call` with a
-  literal string that is its id or its name: the two `CallTargets.fetch/2`
-  resolves. A name a script builds at run time cannot be seen.
+  error, at any depth), or a Script step whose source calls `pipeline.call`, directly
+  or through `pcall`, with a literal string that is its id or its name: the two
+  `CallTargets.fetch/2` resolves. A name a script builds at run time cannot be
+  seen (`Flow.script_call_targets/1`).
 
   The delete guard (`Changes.RefuseDeleteWhileCalled`), the MCP tool
   `get_pipeline` and the resource's `callers` calculation (a JSON:API
@@ -19,10 +20,6 @@ defmodule AlterneraProxy.Pipelines.Callers do
   alias AlterneraProxy.Pipelines.Node
   alias AlterneraProxy.Pipelines.Pipeline
   alias AlterneraProxy.Plugins.ForEach
-
-  # A `pipeline.call` with a literal string argument, in either quote.
-  @lua_call_double ~r/pipeline\.call\s*\(\s*"([^"\\\n]*)"/
-  @lua_call_single ~r/pipeline\.call\s*\(\s*'([^'\\\n]*)'/
 
   @type caller :: %{id: String.t(), name: String.t()}
 
@@ -176,7 +173,7 @@ defmodule AlterneraProxy.Pipelines.Callers do
 
   defp step_targets(%{"plugin" => "script", "settings" => %{"source" => source}})
        when is_binary(source),
-       do: lua_call_targets(source)
+       do: Flow.script_call_targets(source)
 
   defp step_targets(_step), do: []
 
@@ -220,14 +217,7 @@ defmodule AlterneraProxy.Pipelines.Callers do
 
   defp calls_step?(%{"plugin" => "script", "settings" => %{"source" => source}}, targets)
        when is_binary(source),
-       do: Enum.any?(lua_call_targets(source), &(&1 in targets))
+       do: Enum.any?(Flow.script_call_targets(source), &(&1 in targets))
 
   defp calls_step?(_step, _targets), do: false
-
-  defp lua_call_targets(source) do
-    List.flatten(
-      Regex.scan(@lua_call_double, source, capture: :all_but_first) ++
-        Regex.scan(@lua_call_single, source, capture: :all_but_first)
-    )
-  end
 end

@@ -65,6 +65,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowGraph do
           timeout_ms: integer() | nil,
           plugin: String.t() | nil,
           calls: String.t() | nil,
+          script_calls: [String.t()],
           settings: map() | nil,
           note: String.t() | nil,
           lanes: [lane()]
@@ -146,6 +147,23 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowGraph do
   end
 
   @doc """
+  What the flow's Script steps name to `pipeline.call`, at any depth: an id
+  or a name each.
+  """
+  @spec script_targets(t()) :: [String.t()]
+  def script_targets(%{sections: sections, on_error: on_error}) do
+    [on_error | sections]
+    |> Enum.flat_map(&collect_script_calls(&1.nodes))
+    |> Enum.uniq()
+  end
+
+  defp collect_script_calls(nodes) do
+    Enum.flat_map(nodes, fn node ->
+      node.script_calls ++ Enum.flat_map(node.lanes, &collect_script_calls(&1.nodes))
+    end)
+  end
+
+  @doc """
   Every Call step of the flow, at any depth, as `{path, called pipeline
   id}`, in walk order.
   """
@@ -208,6 +226,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowGraph do
       on_error: nil,
       timeout_ms: nil,
       calls: nil,
+      script_calls: [],
       settings: nil,
       note: if(disabled?, do: "disabled"),
       lanes: []
@@ -266,6 +285,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowGraph do
           plugin: plugin_id,
           settings: settings,
           calls: called_pipeline(plugin_id, settings),
+          script_calls: script_calls(plugin_id, settings),
           note:
             cond do
               disabled? -> "disabled"
@@ -290,6 +310,11 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowGraph do
        do: id
 
   defp called_pipeline(_plugin, _settings), do: nil
+
+  defp script_calls("script", %{"source" => source}) when is_binary(source),
+    do: Flow.script_call_targets(source)
+
+  defp script_calls(_plugin, _settings), do: []
 
   defp choice_lanes(node, path) do
     branches =

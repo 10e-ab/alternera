@@ -87,6 +87,20 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowGraphTest do
     assert FlowGraph.called_ids(FlowGraph.build(%{"after" => [choice]})) == ["p-1"]
   end
 
+  test "a Script names what it calls, at any depth" do
+    script =
+      step("script", %{
+        "settings" => %{"source" => ~s|pcall(pipeline.call, "tax") pipeline.call("fee")|}
+      })
+
+    choice = %{"type" => "choice", "branches" => [%{"when" => [], "steps" => [script]}]}
+    flow = FlowGraph.build(%{"after" => [choice]})
+
+    assert FlowGraph.script_targets(flow) == ["tax", "fee"]
+    assert FlowGraph.called_ids(flow) == []
+    assert FlowGraph.call_nodes(flow) == []
+  end
+
   test "every node has a unique path, and find/2 reaches it at any depth" do
     choice = %{"type" => "choice", "branches" => [%{"when" => [], "steps" => [step("fail")]}]}
     flow = FlowGraph.build(%{"before" => [step("fail")], "after" => [step("fail"), choice]})
