@@ -485,9 +485,9 @@ defmodule AlterneraProxy.Plugin do
   @callback response(map(), opts(), context()) :: head_result()
   @callback request_body(binary(), opts(), context()) :: body_result()
   @callback response_body(binary(), opts(), context()) :: body_result()
-  # The id of the step editor for the plugin's settings, or for a plugin
-  # configured under `:alternera_proxy, :plugins` its LiveComponent; the web layer
-  # maps it to the LiveComponent, so plugins do not reference web modules.
+  # The step editor for the plugin's settings: the id of an editor the proxy
+  # holds, which the web layer maps to its LiveComponent, so those plugins do
+  # not reference web modules; otherwise the plugin's own LiveComponent module.
   @callback editor() :: atom()
   @callback describe(settings()) :: String.t()
   @callback settings_schema() :: [schema_field()]

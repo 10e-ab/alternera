@@ -43,6 +43,7 @@ defmodule AlterneraProxy.Plugins.Map do
 
   alias AlterneraProxy.Plugin.JsonArrayStream, as: ArrayStream
   alias AlterneraProxy.Plugin.JsonPath
+  alias AlterneraProxy.Plugins.Map.Editor
   alias AlterneraProxy.Plugins.Map.Mapper
   alias AlterneraProxy.Plugins.Map.Settings
 
@@ -143,7 +144,7 @@ defmodule AlterneraProxy.Plugins.Map do
   end
 
   @impl true
-  def editor, do: :map
+  def editor, do: Editor
 
   @impl true
   def describe(settings), do: Settings.describe(settings)

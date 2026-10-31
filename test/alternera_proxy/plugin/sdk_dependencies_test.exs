@@ -3,7 +3,8 @@ defmodule AlterneraProxy.Plugin.SdkDependenciesTest do
   The SDK in `packages/alternera_plugin_sdk` calls nothing of the application
   around it, which depends on the SDK and never the other way round: what the
   SDK needs comes through `Plugin.Host`. A beam's imports list its remote
-  calls, whatever alias wrote them.
+  calls, whatever alias wrote them. The editor package,
+  `packages/alternera_plugin_editor`, holds the same rule.
   """
   use ExUnit.Case, async: true
 
@@ -65,7 +66,18 @@ defmodule AlterneraProxy.Plugin.SdkDependenciesTest do
            |> Map.filter(fn {_module, calls} -> calls != [] end) == %{}
   end
 
-  test "the Map plugin calls only itself and the SDK" do
+  test "no module of the editor package calls the application" do
+    own = modules(:alternera_plugin_editor)
+
+    assert Map.new(own, &{&1, forbidden_calls(&1, own)})
+           |> Map.filter(fn {_module, calls} -> calls != [] end) == %{}
+  end
+
+  test "the runtime SDK does not depend on LiveView" do
+    refute :phoenix_live_view in Application.spec(:alternera_plugin_sdk, :applications)
+  end
+
+  test "the Map plugin calls only itself, the SDK and the editor contract" do
     own = modules(:alternera_plugin_map)
 
     assert Map.new(own, &{&1, forbidden_calls(&1, own)})

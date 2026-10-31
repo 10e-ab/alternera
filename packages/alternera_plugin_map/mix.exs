@@ -18,6 +18,7 @@ defmodule AlterneraPluginMap.MixProject do
   defp deps do
     [
       {:alternera_plugin_sdk, path: "../alternera_plugin_sdk"},
+      {:alternera_plugin_editor, path: "../alternera_plugin_editor"},
       {:jason, "~> 1.2"}
     ]
   end

@@ -63,9 +63,9 @@ Map is the first plugin in a project of its own,
 `JsonArrayStream`, which Script shares. It stays in `@experimental`, because
 `:plugins` would ship it.
 
-What Map did not settle is the step editor. `MapEditor` is a LiveComponent
-built on `AlterneraProxyWeb` and the pipeline editor, so it stays in the proxy
-and `editor/0` names it by id. See "The step editor" below.
+What Map did not settle was the step editor, a LiveComponent built on
+`AlterneraProxyWeb` and the pipeline editor. It moved into the package once the
+editor contract existed; see "The step editor" below.
 
 ## The step editor
 
@@ -122,6 +122,11 @@ SDK keeps Jason as its only dependency. It starts as:
 2. `<.icon>`, by way of the `hero-*` span it already is.
 
 ### Steps
+
+Steps 1 and 2 are done. The figures above are from before them, when
+`MapEditor` was one of the 13 editors under `pipelines_live/plugins/`. It is
+now `AlterneraProxy.Plugins.Map.Editor`, and `Plugin.Editor.props/0` is the
+list of props, which a test keeps equal to what `StepBodies` passes.
 
 1. Create the package with the above. Add the Tailwind `@source`.
 2. Move `MapEditor` into `packages/alternera_plugin_map`, the plugin's

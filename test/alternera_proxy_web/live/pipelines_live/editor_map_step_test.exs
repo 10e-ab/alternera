@@ -1,6 +1,6 @@
 defmodule AlterneraProxyWeb.PipelinesLive.EditorMapStepTest do
   @moduledoc """
-  The Map step editor (`PipelinesLive.Plugins.MapEditor`) in the pipeline
+  The Map step editor (`AlterneraProxy.Plugins.Map.Editor`) in the pipeline
   editor: no direction field (the section sets it), each, output and
   missing, the field rows (add, type,
   switch between from and value, default, move, remove), "Paste rows", the

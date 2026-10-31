@@ -1,4 +1,4 @@
-defmodule AlterneraProxyWeb.PipelinesLive.Plugins.MapEditor do
+defmodule AlterneraProxy.Plugins.Map.Editor do
   @moduledoc """
   Editor for a Map step's settings (`AlterneraProxy.Plugins.Map`), mounted by
   the pipeline editor once per step. The direction is not a field: the
@@ -18,23 +18,21 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.MapEditor do
   one `from` row per `to = from` line, trimmed, blank lines skipped and the
   others without an `=` reported.
 
-  Assigns from the pipeline editor: `id`, `prefix` (the step's DOM id,
-  which every DOM id and input name here starts with), `node_key`,
-  `settings`, `errors`
-  (`Plugins.Map.Settings.init/1`'s refusal on save, shown under the step),
-  `read_only` and `notify` (it ignores the others the pipeline editor passes
-  every step editor). Every field reports through its own `phx-change`
-  (`change`, text debounced 300 ms) inside the pipeline editor's form, whose
-  payload names the changed input in `_target`. Text is stored as typed; the
-  new settings go to the pipeline editor with
-  `PipelinesLive.Editor.notify_step_settings_changed/2`, string keys only,
-  never a blank `each` or `default`, and only the keys the plugin reads.
+  Of the props (`AlterneraProxy.Plugin.Editor`) it reads `id`, `prefix`, which
+  every DOM id and input name here starts with, `settings`, `read_only` and,
+  through the notify, `node_key` and `notify`. Every field reports through its
+  own `phx-change` (`change`, text debounced 300 ms) inside the pipeline
+  editor's form, whose payload names the changed input in `_target`. Text is
+  stored as typed; the new settings go to the pipeline editor with
+  `AlterneraProxy.Plugin.Editor.notify_step_settings_changed/2`, string keys
+  only, never a blank `each` or `default`, and only the keys the plugin reads.
   """
-  use AlterneraProxyWeb, :live_component
+  use Phoenix.LiveComponent
   require Logger
 
+  import AlterneraProxy.Plugin.Editor, only: [icon: 1, notify_step_settings_changed: 2]
+
   alias AlterneraProxy.Plugins.Map.Settings
-  alias AlterneraProxyWeb.PipelinesLive.Editor
 
   @setting_keys ~w(direction each output missing fields)
   @field_keys ~w(to from value default)
@@ -284,7 +282,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.MapEditor do
     if settings == socket.assigns.settings do
       {:noreply, socket}
     else
-      Editor.notify_step_settings_changed(socket.assigns, settings)
+      notify_step_settings_changed(socket.assigns, settings)
       {:noreply, assign(socket, :settings, settings)}
     end
   end

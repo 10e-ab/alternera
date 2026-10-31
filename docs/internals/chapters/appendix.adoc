@@ -208,8 +208,9 @@ that parent could then call its siblings.
 | what it starts
 |===
 
-The plugin SDK is not here: it is the package
-`packages/alternera_plugin_sdk`, an application of its own, and Boundary does
+The plugin SDK and its editor contract are not here: they are the packages
+`packages/alternera_plugin_sdk` and `packages/alternera_plugin_editor`,
+applications of their own, and Boundary does
 not check a call into another application. `SdkDependenciesTest` holds the
 other direction.
 

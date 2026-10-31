@@ -10,6 +10,10 @@
 @source "../css";
 @source "../js";
 @source "../../lib/alternera_proxy_web";
+/* The plugin packages bring step editors of their own. Their lib only: each
+   package has its own deps and _build beside it. The pattern names the files,
+   since a glob ending in a directory matches nothing under it. */
+@source "../../packages/*/lib/**/*.ex";
 /* Required for Tailwind to pick up changes in colocated CSS files. The env
    segment is a glob: pinning it to dev made a prod build in a tree that also
    holds a dev build (the CI image builds both) scan dev's output instead of
