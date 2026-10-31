@@ -26,6 +26,7 @@ defmodule AlterneraProxyWeb.Components.AlterneraDetailsView do
   import AlterneraProxyWeb.Components.Icon, only: [icon: 1]
   import AlterneraProxyWeb.Components.Callout, only: [callout: 1]
   import AlterneraProxyWeb.Components.CopyButton, only: [copy_button: 1]
+  import AlterneraProxyWeb.Components.Disclosure, only: [section_toggle: 1]
 
   alias AlterneraProxy.DataMasker
   alias AlterneraProxyWeb.Components.MaskedValue
@@ -565,6 +566,13 @@ defmodule AlterneraProxyWeb.Components.AlterneraDetailsView do
     default: nil,
     doc: "The ref of the list (`MaskedValue.peek_ref/4`); a value's ref is it and the key."
 
+  attr :collapsible, :boolean,
+    default: false,
+    doc: """
+    The label is a `<.section_toggle>` and the list `data-fold-body`, for a
+    section something else folds (the `ReplayLayout` hook).
+    """
+
   def details_kv_list(assigns) do
     ~H"""
     <style :type={AlterneraProxyWeb.ColocatedCSS} phx-no-format>/* The key is displayed with a trailing colon but must not carry one in the
@@ -583,7 +591,11 @@ defmodule AlterneraProxyWeb.Components.AlterneraDetailsView do
       data-copy-line-sep={@copy_line_sep}
     >
       <div class="flex items-center justify-between">
-        <span :if={@label} class="text-sm font-medium text-gray-700 dark:text-gray-300">
+        <.section_toggle :if={@collapsible} title={@label} />
+        <span
+          :if={@label && !@collapsible}
+          class="text-sm font-medium text-gray-700 dark:text-gray-300"
+        >
           {@label}:
         </span>
         <%!-- No text= here on purpose. Passing the formatted list would duplicate
@@ -604,6 +616,7 @@ defmodule AlterneraProxyWeb.Components.AlterneraDetailsView do
         tabindex="0"
         role="region"
         aria-label={@region_label || @label || "Details"}
+        data-fold-body={@collapsible}
         class={[
           "mt-1 bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded p-3 overflow-y-auto",
           @max_height
@@ -1282,6 +1295,13 @@ defmodule AlterneraProxyWeb.Components.AlterneraDetailsView do
   attr :body_id, :string, default: nil
   attr :format_controls, :boolean, default: true
 
+  attr :collapsible, :boolean,
+    default: false,
+    doc: """
+    The label is a `<.section_toggle>` and what is under it `data-fold-body`,
+    for a section something else folds (the `ReplayLayout` hook).
+    """
+
   def body_display(assigns) do
     record_type = determine_body_record_type(assigns.record, assigns[:body_type])
 
@@ -1383,6 +1403,7 @@ defmodule AlterneraProxyWeb.Components.AlterneraDetailsView do
       <.body_header
         :if={@show_label}
         label={@label}
+        collapsible={@collapsible}
         is_decompressed={@is_decompressed}
         show_copy={@show_copy}
         container_id={@container_id}
@@ -1392,7 +1413,10 @@ defmodule AlterneraProxyWeb.Components.AlterneraDetailsView do
         peek_target={@peek && @peek.target}
       />
 
-      <div class={["mt-1", @fill_height && "flex-1 min-h-0 flex flex-col"]}>
+      <div
+        data-fold-body={@collapsible}
+        class={["mt-1", @fill_height && "flex-1 min-h-0 flex flex-col"]}
+      >
         <.body_truncation_warning
           :if={@is_truncated}
           storage_type={@storage_type}
@@ -1449,13 +1473,14 @@ defmodule AlterneraProxyWeb.Components.AlterneraDetailsView do
       <.body_header
         :if={@show_label}
         label={@label}
+        collapsible={@collapsible}
         is_decompressed={@is_decompressed}
         show_copy={@show_copy}
         container_id={@container_id}
         copy_button_id={"copy-#{@container_id}"}
       />
 
-      <div class="mt-1">
+      <div class="mt-1" data-fold-body={@collapsible}>
         <.body_binary_display
           hex_preview={@hex_preview}
           body_size={@body_size}
@@ -1477,12 +1502,13 @@ defmodule AlterneraProxyWeb.Components.AlterneraDetailsView do
       <.body_header
         :if={@show_label}
         label={@label}
+        collapsible={@collapsible}
         is_decompressed={false}
         show_copy={false}
         container_id={@container_id}
         copy_button_id={"copy-#{@container_id}"}
       />
-      <div class="mt-1 text-xs text-gray-500 dark:text-gray-300 italic">
+      <div class="mt-1 text-xs text-gray-500 dark:text-gray-300 italic" data-fold-body={@collapsible}>
         No body content
       </div>
     </div>
@@ -1496,12 +1522,13 @@ defmodule AlterneraProxyWeb.Components.AlterneraDetailsView do
       <.body_header
         :if={@show_label}
         label={@label}
+        collapsible={@collapsible}
         is_decompressed={false}
         show_copy={false}
         container_id={@container_id}
         copy_button_id={"copy-#{@container_id}"}
       />
-      <div class="mt-1 bg-gray-50 dark:bg-gray-900 rounded p-3 text-xs">
+      <div class="mt-1 bg-gray-50 dark:bg-gray-900 rounded p-3 text-xs" data-fold-body={@collapsible}>
         <span class="text-gray-500 dark:text-gray-300 italic">No body content</span>
       </div>
     </div>
@@ -1517,12 +1544,13 @@ defmodule AlterneraProxyWeb.Components.AlterneraDetailsView do
       <.body_header
         :if={@show_label}
         label={@label}
+        collapsible={@collapsible}
         is_decompressed={false}
         show_copy={false}
         container_id={@container_id}
         copy_button_id={"copy-#{@container_id}"}
       />
-      <div class="mt-1 text-xs text-red-600 dark:text-red-400">
+      <div class="mt-1 text-xs text-red-600 dark:text-red-400" data-fold-body={@collapsible}>
         <div class="font-semibold">Error loading body content</div>
         <div class="text-xs text-gray-500 dark:text-gray-300 mt-1">
           <%= cond do %>
@@ -1553,12 +1581,14 @@ defmodule AlterneraProxyWeb.Components.AlterneraDetailsView do
   attr :peek_state, :atom, default: :none
   attr :peek_ref, :string, default: nil
   attr :peek_target, :any, default: nil
+  attr :collapsible, :boolean, default: false
 
   defp body_header(assigns) do
     ~H"""
     <div class="flex items-start justify-between">
-      <span class="text-sm font-medium text-gray-700 dark:text-gray-300">
-        {@label}:
+      <span class="inline-flex items-center text-sm font-medium text-gray-700 dark:text-gray-300">
+        <.section_toggle :if={@collapsible} title={@label} />
+        <span :if={!@collapsible}>{@label}:</span>
         <span
           :if={@is_decompressed}
           class="ml-1 text-xs text-blue-600 dark:text-blue-400"

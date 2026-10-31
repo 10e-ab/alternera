@@ -401,8 +401,9 @@
           ran on the exchange (SavePipelineTest). --%>
     <SavePipelineTest.owner_choice_modal choice={@pipeline_test_owner_choice} />
 
-    <%!-- Replay modal --%>
+    <%!-- Replay modal, the page's while the Workbench is off --%>
     <.live_component
+      :if={not Workbench.enabled?()}
       module={AlterneraProxyWeb.Components.ReplayModal}
       id="search-replay-modal"
       current_user={@current_user}

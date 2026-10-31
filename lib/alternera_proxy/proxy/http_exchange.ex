@@ -948,7 +948,7 @@ defmodule AlterneraProxy.Proxy.HttpExchange do
       default %{}
       public? true
 
-      description ~s{What happened to the exchange, by fact, only those that were set: "secrets", the parts a pipeline step left a secret reference in ("url", "request_headers", "request_body", "response_headers", "response_body", "variables"); "body", how its bodies went through the pipelines ("request_held", "request_streamed", "response_held", "response_streamed", "spooled"); "test_kind", "mock" when a mock answered it or "spy" when a spy watched it; "pipeline_time", when a pipeline applied, the microseconds spent matching ("match") and on the request and response phases ("request", "response"). An empty map when none was set, and on rows recorded before this field.}
+      description ~s{What happened to the exchange, by fact, only those that were set: "secrets", the parts a pipeline step left a secret reference in ("url", "request_headers", "request_body", "response_headers", "response_body", "variables"); "body", how its bodies went through the pipelines ("request_held", "request_streamed", "response_held", "response_streamed", "spooled"); "test_kind", "mock" when a mock answered it or "spy" when a spy watched it; "pipeline_time", when a pipeline applied, the microseconds spent matching ("match") and on the request and response phases ("request", "response"); "replay_of", the exchange a replay made from a pipeline's page repeats. An empty map when none was set, and on rows recorded before this field.}
     end
 
     attribute :client_ip, :string do

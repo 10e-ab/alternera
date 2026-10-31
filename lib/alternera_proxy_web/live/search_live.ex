@@ -50,6 +50,7 @@ defmodule AlterneraProxyWeb.SearchLive do
   alias AlterneraProxyWeb.TestWriteAccess
   alias AlterneraProxyWeb.Workbench
   alias AlterneraProxyWeb.Workbench.PipelineEditorItem
+  alias AlterneraProxyWeb.Workbench.ReplayItem
   alias AlterneraProxyWeb.Workbench.TestEditorItem
   alias AlterneraProxyWeb.XmlFormatter
   import AlterneraProxyWeb.NotificationHelpers
@@ -1294,22 +1295,27 @@ defmodule AlterneraProxyWeb.SearchLive do
     {:noreply, socket}
   end
 
-  # Handle replay - opens the Postman-style Replay modal for an exchange
+  # Handle replay - a Workbench tab, or with the Workbench off the page's
+  # Postman-style Replay modal, for an exchange
   def handle_event("replay_exchange", %{"request_id" => request_id}, socket) do
-    send_update(AlterneraProxyWeb.Components.ReplayModal,
-      id: "search-replay-modal",
-      open_exchange: request_id,
-      current_user: socket.assigns[:current_user],
-      tenant_id: socket.assigns[:current_tenant_id],
-      # Pass masking config explicitly so the modal never falls back to
-      # "unmasked" defaults if the component hasn't retained these assigns.
-      masking_enabled: socket.assigns[:masking_enabled],
-      masking_permitted: socket.assigns[:masking_permitted],
-      mask_headers: socket.assigns[:mask_headers],
-      mask_query_params: socket.assigns[:mask_query_params]
-    )
+    if Workbench.enabled?() do
+      {:noreply, Workbench.open_or_queue(socket, ReplayItem.key_for(%{exchange_id: request_id}))}
+    else
+      send_update(AlterneraProxyWeb.Components.ReplayModal,
+        id: "search-replay-modal",
+        open_exchange: request_id,
+        current_user: socket.assigns[:current_user],
+        tenant_id: socket.assigns[:current_tenant_id],
+        # Pass masking config explicitly so the modal never falls back to
+        # "unmasked" defaults if the component hasn't retained these assigns.
+        masking_enabled: socket.assigns[:masking_enabled],
+        masking_permitted: socket.assigns[:masking_permitted],
+        mask_headers: socket.assigns[:mask_headers],
+        mask_query_params: socket.assigns[:mask_query_params]
+      )
 
-    {:noreply, socket}
+      {:noreply, socket}
+    end
   end
 
   # "Show →" next to a connection id in an expanded exchange. Connection details

@@ -27,6 +27,10 @@ defmodule AlterneraProxyWeb.Workbench.PipelineFlowItem do
   The footer holds Save and Discard while editing
   (`FlowComponents.edit_actions/1`), beside the Workbench's Close.
 
+  What the flow offers to send opens as a Replay tab (`Workbench.ReplayItem`),
+  naming the pipeline; its Show on the flow comes back as an open of this tab
+  on Executions, and the Replay tab stays.
+
   `"new"` opens a new pipeline's flow (`FlowState.new_pipeline/3`), keyed
   `"pipeline-flow:new:<uuid>"` by its draft, which a reload opens again;
   Create saves it and the tab becomes the created pipeline's
@@ -68,6 +72,7 @@ defmodule AlterneraProxyWeb.Workbench.PipelineFlowItem do
   alias AlterneraProxyWeb.PipelinesLive.FlowTestEditing
   alias AlterneraProxyWeb.PipelinesLive.FlowTests
   alias AlterneraProxyWeb.Workbench
+  alias AlterneraProxyWeb.Workbench.ReplayItem
 
   @log "Workbench.PipelineFlowItem"
 
@@ -499,8 +504,12 @@ defmodule AlterneraProxyWeb.Workbench.PipelineFlowItem do
     {state, tests} = FlowTests.take_run(state)
     {state, run} = FlowRuns.take(state, user)
     {state, jobs} = FlowTestActions.take(state, user)
+    {state, replay} = FlowExecutions.take_replay(state)
 
-    if dry_run || tests || run || jobs != [] do
+    if replay,
+      do: send(self(), {:workbench_open, ReplayItem.key_for(replay), state.tenant_id})
+
+    if dry_run || tests || run || jobs != [] || replay do
       socket
       |> put_state(state)
       |> then(&if(dry_run, do: start_async(&1, :flow_dry_run, dry_run), else: &1))

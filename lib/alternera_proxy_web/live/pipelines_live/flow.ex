@@ -52,6 +52,11 @@ defmodule AlterneraProxyWeb.PipelinesLive.Flow do
   link an exchange's or an execution's Show and Flow open. It says so in
   a callout and links to the pipeline as it is now; a deleted pipeline is
   drawn from its versions (`?tenant_id=` names its tenant).
+
+  What the flow offers to send (`FlowExecutions.replay/3`) opens as a Replay
+  tab in the Workbench, or with it off the Replay dialog over the page, whose
+  Show on the flow picks the replay on Executions
+  (`PipelinesLive.ReplayHost`).
   """
 
   use AlterneraProxyWeb, :live_view
@@ -65,6 +70,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Flow do
   require Logger
 
   alias AlterneraProxy.Pipelines.Pipeline
+  alias AlterneraProxyWeb.Components.ReplayModal
   alias AlterneraProxyWeb.PipelinesLive.Editor
   alias AlterneraProxyWeb.PipelinesLive.FlowComponents
   alias AlterneraProxyWeb.PipelinesLive.FlowEditing
@@ -77,6 +83,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.Flow do
   alias AlterneraProxyWeb.PipelinesLive.FlowTestActions
   alias AlterneraProxyWeb.PipelinesLive.FlowTestEditing
   alias AlterneraProxyWeb.PipelinesLive.FlowTests
+  alias AlterneraProxyWeb.PipelinesLive.ReplayHost
+
+  @replay_dialog "pipeline-flow-replay-modal"
 
   on_mount {AlterneraProxyWeb.LiveUserAuth, :live_user_required}
 
@@ -102,6 +111,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Flow do
         {:ok,
          socket
          |> assign(:current_scope, user)
+         |> assign(:replay, nil)
          |> assign(
            :current_uri,
            if(FlowState.new?(flow),
@@ -465,13 +475,19 @@ defmodule AlterneraProxyWeb.PipelinesLive.Flow do
     {flow, tests} = FlowTests.take_run(flow)
     {flow, run} = FlowRuns.take(flow, user)
     {flow, jobs} = FlowTestActions.take(flow, user)
+    {flow, replay} = FlowExecutions.take_replay(flow)
 
     socket
     |> assign(:flow, flow)
+    |> then(&if(replay, do: open_replay(&1, replay), else: &1))
     |> then(&if(dry_run, do: start_async(&1, :flow_dry_run, dry_run), else: &1))
     |> then(&if(tests, do: start_async(&1, :flow_tests, tests), else: &1))
     |> then(&if(run, do: start_async(&1, :flow_run_step, run), else: &1))
     |> then(&Enum.reduce(jobs, &1, fn {name, fun}, socket -> start_async(socket, name, fun) end))
+  end
+
+  defp open_replay(socket, ask) do
+    ReplayHost.ask(socket, @replay_dialog, ask, socket.assigns.flow.tenant_id)
   end
 
   @impl true
@@ -547,6 +563,20 @@ defmodule AlterneraProxyWeb.PipelinesLive.Flow do
     end
   end
 
+  # The Replay dialog closed, or its Show on the flow.
+  def handle_info({ReplayModal, :closed, _id}, socket),
+    do: {:noreply, assign(socket, :replay, nil)}
+
+  def handle_info({ReplayModal, :show_run, _id, %{exchange_id: exchange_id}}, socket) do
+    user = socket.assigns.current_user
+
+    {:noreply,
+     socket
+     |> update(:flow, &FlowExecutions.show_run(&1, exchange_id, user))
+     |> patch_url_params()
+     |> run_background()}
+  end
+
   # A step's configuration saved from the details (`FlowStepEditor`): into
   # the draft, which no topic announces, or to the pipeline.
   def handle_info(:flow_settle_edit, socket) do
@@ -613,6 +643,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.Flow do
     end)
   end
 
+  defp replay_dialog, do: @replay_dialog
+
   @impl true
   def render(assigns) do
     ~H"""
@@ -673,6 +705,12 @@ defmodule AlterneraProxyWeb.PipelinesLive.Flow do
       >
         <.edit_actions id="pipeline-flow" state={@flow} />
       </div>
+      <ReplayHost.dialog
+        :if={@replay}
+        id={replay_dialog()}
+        replay={@replay}
+        current_user={@current_user}
+      />
     </Layouts.app>
     """
   end

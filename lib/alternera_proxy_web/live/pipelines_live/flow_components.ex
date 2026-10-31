@@ -540,6 +540,17 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
             aria-label="Show the selected step's result on the exchange under it"
           /> Inline diff
         </label>
+        <.alternera_button
+          :if={FlowExecutions.replay_offered?(@state)}
+          id={"#{@id}-send-request"}
+          size="sm"
+          variant="secondary"
+          class="ml-auto"
+          phx-click="flow_execution_replay"
+          phx-target={@target}
+        >
+          <.icon name="hero-paper-airplane" class="w-4 h-4 mr-1" /> Send request
+        </.alternera_button>
       </div>
 
       <%!-- A private pipeline: how it runs, and who runs it. --%>

@@ -2,7 +2,7 @@ defmodule AlterneraProxyWeb.WorkbenchExchangeItemTest do
   @moduledoc """
   The exchange viewer (`Workbench.ExchangeItem`, `"exchange:<id>"`): its
   label, heading and refusals, its details with masking and peek, its
-  footer (Show trace, Show in Search, Replay over the Workbench), a reload,
+  footer (Show trace, Show in Search, Replay as a tab), a reload,
   and the places it opens from with the Workbench on: a test execution's
   View Exchange, a trace member's Open, the Pipeline Executions item's
   Show, the editors' Linked Exchange Show and the pipeline preview's View
@@ -218,25 +218,19 @@ defmodule AlterneraProxyWeb.WorkbenchExchangeItemTest do
       assert has_element?(view, "#workbench-pill")
     end
 
-    test "Replay opens the Replay dialog over the Workbench", %{conn: conn} = ctx do
+    test "Replay opens a Replay tab after this one", %{conn: conn} = ctx do
       view = mount_workbench(conn)
       open(view, key(ctx.exchange))
-      assert has_element?(view, "#workbench-modal[phx-window-keydown='close_selected']")
 
       view |> element("#workbench-exchange-replay") |> render_click()
 
-      assert has_element?(view, "#workbench #workbench-replay-modal-dialog")
-      assert has_element?(view, "#workbench-replay-modal-form")
-      # The recorded Authorization stays masked in the dialog too.
+      replay = "replay:#{ctx.exchange.id}"
+      assert tab_keys(view) == [key(ctx.exchange), replay]
+      assert has_element?(view, "##{Workbench.item_dom_id(replay)}-replay-form")
+      # The recorded Authorization stays masked in the tab too.
       refute render(view) =~ @bearer
-      # Escape is the dialog's while it is open.
-      refute has_element?(view, "#workbench-modal[phx-window-keydown]")
-
-      view |> element("#workbench-replay-modal-dialog-backdrop") |> render_click()
-
-      refute has_element?(view, "#workbench-replay-modal-dialog")
+      # Escape closes the selected tab, as for any other.
       assert has_element?(view, "#workbench-modal[phx-window-keydown='close_selected']")
-      assert tab_keys(view) == [key(ctx.exchange)]
     end
 
     test "Replay is not offered to a role that may not create tests", %{conn: conn} = ctx do

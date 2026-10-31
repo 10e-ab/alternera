@@ -18,6 +18,15 @@ defmodule AlterneraProxy.Proxy.ReplayExecutor do
       entirely (no rules, mocks, spies, or recording). A Postman-style raw
       send for comparing the proxied path against the origin.
 
+  A replay of a reverse site's exchange (`:direction` `:reverse`) in `:proxy`
+  mode goes back in by that door: it dials the reverse listener on loopback
+  for the URL's scheme (`:reverse`, the route), an ordinary client of the
+  site, with the URL's host as SNI and `Host`. Through the forward door the
+  site's pipelines would run as forward traffic, and its public name need not
+  resolve from here. That door takes no `InternalAuth` token: the tenant is
+  the site's, the trace rides a `traceparent`, and the tenant's recording
+  decides, so `:record_exchange` does not apply.
+
   Uses Mint directly (not Req) so the request is as faithful as the recording
   allows:
 
@@ -43,6 +52,7 @@ defmodule AlterneraProxy.Proxy.ReplayExecutor do
   alias AlterneraProxy.Proxy.InternalAuth
   alias AlterneraProxy.Proxy.ResponseBodyLimit
   alias AlterneraProxy.Proxy.SsrfProtection
+  alias AlterneraProxy.Proxy.TraceContext
   alias AlterneraProxy.SSL.CertificateVerifier
 
   @proxy_host "127.0.0.1"
@@ -73,6 +83,8 @@ defmodule AlterneraProxy.Proxy.ReplayExecutor do
   - `:body` - binary or nil
   - `:client_protocol` - original inbound protocol ("HTTP/1.1", "HTTP/2", ...)
   - `:mode` - `:proxy` (default) or `:direct`
+  - `:direction` - the exchange's: `:reverse` in `:proxy` mode goes in by the
+    reverse door; anything else by the forward door
   - `:tenant_id` - REQUIRED in `:proxy` mode; the tenant the replay is
     attributed to (and whose rules/mocks apply)
   - `:trace_id` - `:proxy` mode only; the trace the replay is recorded in
@@ -87,16 +99,17 @@ defmodule AlterneraProxy.Proxy.ReplayExecutor do
     timeout = Keyword.get(opts, :timeout, @default_timeout)
     # The response body is read up to this size (`ResponseBodyLimit`).
     max_body_bytes = Keyword.get(opts, :max_body_bytes, ResponseBodyLimit.max_bytes())
-    mode = Map.get(attrs, :mode, :proxy)
+    mode = route(attrs)
     uri = URI.parse(attrs.url || "")
 
     with {:ok, scheme} <- scheme_atom(uri.scheme),
          {:ok, host} <- require_host(uri.host),
-         {:ok, proxy_headers} <- proxy_headers_for(mode, attrs) do
-      port = uri.port || URI.default_port(uri.scheme)
+         {:ok, proxy_headers} <- proxy_headers_for(mode, attrs),
+         {:ok, port} <- dial_port(mode, scheme, uri) do
       path = path_with_query(uri)
       protocols = protocols_for(Map.get(attrs, :client_protocol), scheme)
-      headers = sanitize_headers(attrs.headers || [], :http2 in protocols)
+      headers = attrs.headers |> List.wrap() |> sanitize_headers(:http2 in protocols)
+      headers = trace_headers(mode, headers, Map.get(attrs, :trace_id))
       body = normalize_body(attrs.body)
 
       start_time = System.monotonic_time(:microsecond)
@@ -125,10 +138,53 @@ defmodule AlterneraProxy.Proxy.ReplayExecutor do
     end
   end
 
+  # The way in: what the caller asked for, and for `:proxy` the door the
+  # exchange came through.
+  defp route(attrs) do
+    case {Map.get(attrs, :mode, :proxy), to_string(Map.get(attrs, :direction))} do
+      {:proxy, "reverse"} -> :reverse
+      {mode, _direction} -> mode
+    end
+  end
+
+  defp dial_port(:reverse, scheme, _uri) do
+    config = Application.get_env(:alternera_proxy, :reverse_proxy, [])
+
+    cond do
+      not Keyword.get(config, :enabled, false) ->
+        {:error, "Could not replay at the reverse site: its listener is off"}
+
+      scheme == :https ->
+        {:ok, Keyword.fetch!(config, :tls_port)}
+
+      true ->
+        {:ok, Keyword.fetch!(config, :http_port)}
+    end
+  end
+
+  defp dial_port(_mode, _scheme, uri), do: {:ok, uri.port || URI.default_port(uri.scheme)}
+
+  # The reverse door has no token to carry the trace, and takes the client's
+  # `traceparent` instead.
+  defp trace_headers(:reverse, headers, trace_id) when is_binary(trace_id) do
+    case TraceContext.traceparent(trace_id, Uniq.UUID.uuid7(), 1) do
+      {:ok, value} ->
+        kept = Enum.reject(headers, fn {name, _} -> String.downcase(name) == "traceparent" end)
+        [{"traceparent", value} | kept]
+
+      :error ->
+        Logger.warning("[ReplayExecutor] replay trace #{trace_id} has no valid traceparent")
+        headers
+    end
+  end
+
+  defp trace_headers(_mode, headers, _trace_id), do: headers
+
   # `:proxy` mode mints a single-use token bound to the tenant + record
   # preference, sent to the proxy via Mint's `:proxy_headers`. `:direct` mode
   # talks to the upstream with no token.
   defp proxy_headers_for(:direct, _attrs), do: {:ok, []}
+  defp proxy_headers_for(:reverse, _attrs), do: {:ok, []}
 
   defp proxy_headers_for(:proxy, attrs) do
     case Map.get(attrs, :tenant_id) do
@@ -190,6 +246,7 @@ defmodule AlterneraProxy.Proxy.ReplayExecutor do
   # again could get a different answer. `:proxy` mode rides the proxy, which
   # runs its own SSRF checks, so the name goes to Mint as it is.
   defp direct_dial_targets(:proxy, host, _port), do: {:ok, [host]}
+  defp direct_dial_targets(:reverse, _host, _port), do: {:ok, [@proxy_host]}
 
   defp direct_dial_targets(:direct, host, port) do
     ssrf_allowlist = SsrfProtection.allowlist()
@@ -254,6 +311,7 @@ defmodule AlterneraProxy.Proxy.ReplayExecutor do
   defp mint_address(target), do: target
 
   defp unreachable_message(:proxy, reason), do: "Could not reach proxy: #{reason}"
+  defp unreachable_message(:reverse, reason), do: "Could not reach the reverse site: #{reason}"
   defp unreachable_message(:direct, reason), do: "Could not reach upstream: #{reason}"
 
   defp connect_opts(mode, scheme, protocols, proxy_headers, timeout, tenant_id, host) do
@@ -273,9 +331,9 @@ defmodule AlterneraProxy.Proxy.ReplayExecutor do
               proxy_headers: proxy_headers
             ]
 
-        :direct ->
-          # The dial goes to an address; the name is what Mint uses for SNI,
-          # certificate verification and the `Host` header.
+        # The dial goes to an address; the name is what Mint uses for SNI,
+        # certificate verification and the `Host` header.
+        _direct_or_reverse ->
           base ++ [hostname: host]
       end
 
@@ -299,6 +357,9 @@ defmodule AlterneraProxy.Proxy.ReplayExecutor do
   # accepting any certificate, which would make a direct-vs-proxy comparison
   # meaningless and mask a bad/forged origin cert.
   defp tls_transport_opts(:proxy, _tenant_id, _host), do: {:ok, [verify: :verify_none]}
+
+  # The reverse door on loopback: a site's certificate names its public host.
+  defp tls_transport_opts(:reverse, _tenant_id, _host), do: {:ok, [verify: :verify_none]}
 
   # SECURITY (fail-closed TLS): an unresolvable TLS policy must REFUSE the
   # replay, never silently downgrade to `verify_none` — that would disable

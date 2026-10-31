@@ -4517,6 +4517,16 @@ the traffic. With a draft open it goes into the draft instead, and
 **Save** writes it. Only a member who may write has the button. A new
 pipeline, or one opened at an earlier revision, has no Executions.
 
+**Replay this request…**, in the same panel, and the send icon on the
+selected row open the [Replay screen](replay.md#replaying-from-a-pipeline)
+on that exchange, as does **Send request** in the flow's heading on any tab.
+A connected exchange no longer stored goes
+[from the pipeline's stored copy](replay.md#from-the-stored-copy), and with
+nothing recorded **Send request** opens a
+[new request](replay.md#a-new-request). They take the `test_admin` or
+`tenant_admin` role, and a private pipeline has none of them. A replay's row
+carries a **replay** badge.
+
 ### History in the flow
 
 **History**, beside **Tests** in the flow's toolbar, lists the

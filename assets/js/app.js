@@ -25,6 +25,8 @@ import TimelineChart from "./hooks/timeline_chart";
 import UnsavedGuard from "./hooks/unsaved_guard";
 import FitPeriodLabel from "./hooks/fit_period_label";
 import SuggestInput from "./hooks/suggest_input";
+import ReplayLayout from "./hooks/replay_layout";
+import ReplaySend from "./hooks/replay_send";
 import ResetPicker from "./hooks/reset_picker";
 import ResizableTable from "./hooks/resizable_table";
 import LayoutTable from "./hooks/layout_table";
@@ -2196,6 +2198,8 @@ const liveSocket = new LiveSocket("/live", Socket, {
     StepsScrollAnchor: StepsScrollAnchor,
     OverflowTabs: OverflowTabs,
     SuggestInput: SuggestInput,
+    ReplayLayout: ReplayLayout,
+    ReplaySend: ReplaySend,
     ResetPicker: ResetPicker,
     TogglePasswordVisibility: TogglePasswordVisibility,
     PageVisibility: PageVisibility,

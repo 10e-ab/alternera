@@ -364,6 +364,7 @@
                   test_status={@pipeline_test_status}
                   tests_running={@pipeline_tests_running}
                   schedules={@node_schedules}
+                  replay_picker={@replay_picker}
                 />
             <% end %>
           </div>
@@ -641,6 +642,24 @@
                         />
                         <span>Match tester</span>
                       </button>
+                      <button
+                        :if={
+                          @pipelines_tree_ctx[:can_write_tests?] and
+                            not Private.private?(pipeline)
+                        }
+                        id={"pipeline-menu-replay-#{pipeline.id}"}
+                        type="button"
+                        data-no-expand
+                        phx-click="replay_picker_open"
+                        phx-value-id={pipeline.id}
+                        class="alternera-menu-item"
+                      >
+                        <.icon
+                          name="hero-paper-airplane"
+                          class="w-4 h-4 mr-2 text-indigo-600 dark:text-indigo-400"
+                        />
+                        <span>Send a request…</span>
+                      </button>
                       <%!-- The pipeline: its flow, in edit mode for a member who
                            may edit it; with the Workbench on, a tab there instead. --%>
                       <.link
@@ -868,6 +887,27 @@
       module={AlterneraProxyWeb.PipelinesLive.TestReview}
       id={AlterneraProxyWeb.PipelinesLive.TestReview.component_id()}
       tenant_id={@tenant_id}
+      current_user={@current_user}
+    />
+
+    <%!-- The table's rows are a stream, so its menu's offer shows here. --%>
+    <.alternera_modal
+      :if={@replay_picker && @view_mode == :table}
+      id="replay-picker-dialog"
+      title="Send a request"
+      show
+      on_cancel="replay_picker_close"
+      size="sm"
+    >
+      <:body>
+        <ReplayPicker.list picker={@replay_picker} current_user={@current_user} />
+      </:body>
+    </.alternera_modal>
+
+    <ReplayHost.dialog
+      :if={@replay}
+      id="pipelines-replay-modal"
+      replay={@replay}
       current_user={@current_user}
     />
 
