@@ -22,6 +22,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Flow do
   `?pipeline_layout=` is the layout drawn: `horizontal` or `vertical` (the
   canvas, the `FlowCanvas` hook's), `parallel` or `text` (the editor,
   `FlowParallel`, not offered for a new pipeline or an earlier revision).
+  With none it is the user's `default_editor_layout` (`FlowParallel.wanted_layout/2`).
   It is one of the app's carried parameters, with `pipeline_tab` below: the page keeps every other
   page's parameters in its `current_uri`, the navbar carries them all, and
   a link to a flow takes the current address's `pipeline_layout` and `pipeline_tab`
@@ -109,7 +110,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Flow do
            )
          )
          |> assign(:page_title, "Flow: #{pipeline.name || "New pipeline"}")
-         |> assign(:url_orientation, url_orientation(params))
+         |> assign(:url_orientation, url_orientation(params, user))
          |> assign(:flow, flow |> url_layout(params, user) |> url_edit(params, socket))}
 
       {:error, message} ->
@@ -133,14 +134,19 @@ defmodule AlterneraProxyWeb.PipelinesLive.Flow do
 
   @pipeline_layouts ~w(horizontal vertical parallel text)
 
-  # `?pipeline_layout=`: Parallel or Text draws the editor from the start
-  # (`FlowTestEditing.set_layout/3`, which refuses it for a new pipeline or an
-  # earlier revision); Horizontal and Vertical are the hook's
-  # (`url_orientation/1`).
-  defp url_layout(flow, %{"pipeline_layout" => layout}, user) when layout in ["parallel", "text"],
-    do: FlowTestEditing.set_layout(flow, layout, user)
+  # `?pipeline_layout=`, else the user's default: Parallel or Text draws the
+  # editor from the start (`FlowTestEditing.set_layout/3`, which refuses it
+  # for a new pipeline or an earlier revision); Horizontal and Vertical are
+  # the hook's (`url_orientation/2`).
+  defp url_layout(flow, params, user) do
+    case FlowParallel.wanted_layout(params, user) do
+      layout when layout in ["parallel", "text"] ->
+        FlowTestEditing.set_layout(flow, layout, user)
 
-  defp url_layout(flow, _params, _user), do: flow
+      _canvas ->
+        flow
+    end
+  end
 
   # Configuration opens in edit mode, `?edit=true` (the pipelines list's pen)
   # on any tab. Edit mode joins the draft's session, so not on the render
@@ -164,10 +170,12 @@ defmodule AlterneraProxyWeb.PipelinesLive.Flow do
     end
   end
 
-  defp url_orientation(%{"pipeline_layout" => layout}) when layout in ["horizontal", "vertical"],
-    do: layout
-
-  defp url_orientation(_params), do: nil
+  defp url_orientation(params, user) do
+    case FlowParallel.wanted_layout(params, user) do
+      layout when layout in ["horizontal", "vertical"] -> layout
+      _other -> nil
+    end
+  end
 
   # The address as the navbar carries it: this page's path with every
   # parameter it came with, its own and the other pages'.

@@ -190,12 +190,13 @@ defmodule AlterneraProxyWeb.Workbench.PipelineFlowItem do
   defp page_tab(state, _query, _user), do: state
 
   # The layout the page's address carries (`?pipeline_layout=`, kept there by
-  # the `FlowCanvas` hook, as the flow page keeps it): Parallel or Text
-  # opens the editor (`FlowParallel.set_layout/3`, which refuses it for an
-  # earlier revision); Horizontal or Vertical goes to the hook as the
-  # tab's `url_orientation`.
+  # the `FlowCanvas` hook, as the flow page keeps it), else the user's
+  # default (`FlowParallel.wanted_layout/2`): Parallel or Text opens the
+  # editor (`FlowParallel.set_layout/3`, which refuses it for an earlier
+  # revision); Horizontal or Vertical goes to the hook as the tab's
+  # `url_orientation`.
   defp page_layout(state, query, user) do
-    case query["pipeline_layout"] do
+    case FlowParallel.wanted_layout(query, user) do
       layout when layout in ["parallel", "text"] -> FlowParallel.set_layout(state, layout, user)
       layout when layout in ["horizontal", "vertical"] -> Map.put(state, :url_orientation, layout)
       _none -> state

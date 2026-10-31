@@ -70,6 +70,18 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowParallel do
   def available?(state), do: not FlowState.new?(state) and not FlowState.historical?(state)
 
   @doc """
+  The layout a flow opens in: the one its address names
+  (`?pipeline_layout=`), else the user's `default_editor_layout`, nil when
+  neither names one.
+  """
+  @spec wanted_layout(map(), map()) :: String.t() | nil
+  def wanted_layout(%{"pipeline_layout" => layout}, _user)
+      when layout in ~w(horizontal vertical parallel text),
+      do: layout
+
+  def wanted_layout(_query, user), do: user.default_editor_layout
+
+  @doc """
   The layout picked (`"parallel"`, `"text"` or `"canvas"`, the Horizontal
   or Vertical the canvas hook keeps). Into Parallel or Text the flow's own
   edit mode ends (the editor edits the draft) and the step selected is

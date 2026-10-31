@@ -29,7 +29,8 @@ defmodule AlterneraProxyWeb.TestsLive.Editor.TextMode do
       the heading) replaces the text (`"test_text:set"`).
 
   The layout is the editor's (`:layout`), from its host (the address's
-  `?test_layout=`); the `LayoutAddress` hook on the switch writes a pick
+  `?test_layout=`, else the user's `default_editor_layout`); the
+  `LayoutAddress` hook on the switch writes a pick
   into the address, so a reload, a shared link and the next test opened
   keep it, and asks for the address's layout as it mounts when the host
   could not pass it (a Workbench tab opened before the Workbench knew the

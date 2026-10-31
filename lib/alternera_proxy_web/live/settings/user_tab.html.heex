@@ -11,6 +11,16 @@
         />
       </div>
 
+      <div class="max-w-sm">
+        <.alternera_select
+          label="Default editor layout"
+          name="default_editor_layout"
+          value={@user_form[:default_editor_layout].value}
+          options={@editor_layout_options}
+          help="The layout pipelines and tests open in. Not set: pipelines open on the canvas, tests in Parallel. A layout you pick while working still goes along with you."
+        />
+      </div>
+
       <.alternera_checkbox
         label="Auto-pause live updates when expanding rows"
         name="auto_pause_on_expand"
