@@ -299,7 +299,9 @@ default), makes the calls a pipeline's Request step makes carry the
 exchange's trace as a W3C `traceparent` header, so the services they call
 can match their logs to the proxy's recordings
 ([traces](recording.md#traces)). A Request step's own **Send traceparent**
-choice overrides it. The setting leaves the client's forwarded request
+choice overrides it, and a
+[Configuration step](pipelines.md#the-configuration-plugin) can replace it
+for the requests its pipeline matches. The setting leaves the client's forwarded request
 alone; a reverse site gives it one with **Send traceparent**
 ([reverse proxy](reverse-proxy.md#trace-and-timing-headers)).
 The card shows the choice as **Pipeline call traceparent**. Over the API

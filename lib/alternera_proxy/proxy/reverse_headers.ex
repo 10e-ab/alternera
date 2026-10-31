@@ -20,7 +20,9 @@ defmodule AlterneraProxy.Proxy.ReverseHeaders do
     * `Server-Timing` toward the client (`send_server_timing`), on a
       response the upstream sent: the proxy's own field line, after any the
       upstream sent (RFC 9110 §5.3 combines them as one list, so the
-      upstream's metrics are kept as they are).
+      upstream's metrics are kept as they are). A matched Configuration
+      step's `send_server_timing` decides in place of the flag
+      (`server_timing?/2`).
 
   The codecs splice these into the wire bytes only, beside the
   `X-Forwarded-*` trio on the request and the spy result headers on the
@@ -46,6 +48,17 @@ defmodule AlterneraProxy.Proxy.ReverseHeaders do
   @spec request_start(DateTime.t()) :: String.t()
   def request_start(%DateTime{} = arrived_at),
     do: "t=" <> Integer.to_string(DateTime.to_unix(arrived_at, :microsecond))
+
+  @doc """
+  Whether an exchange's response carries the proxy's `Server-Timing`: a
+  matched Configuration step's `send_server_timing`, else the site's flag.
+  Always false on the forward path, where `reverse` is nil.
+  """
+  @spec server_timing?(map() | nil, map()) :: boolean()
+  def server_timing?(%{send_server_timing: site_flag}, directives),
+    do: Map.get(directives, :send_server_timing, site_flag)
+
+  def server_timing?(_reverse, _directives), do: false
 
   @doc """
   The proxy's `Server-Timing` value from durations in microseconds, each

@@ -123,7 +123,8 @@ defmodule AlterneraProxy.Plugins.Configuration.OverridesTest do
       assert Overrides.keys() ==
                ~w(retry_policy timeout_ms protocol_preference spool_threshold_bytes
                   large_body_recording record_exchange record_execution
-                  response_decompression redact_headers redact_query_params
+                  response_decompression send_server_timing
+                  pipeline_calls_send_traceparent redact_headers redact_query_params
                   redact_request_body redact_response_body)
     end
 
@@ -177,7 +178,8 @@ defmodule AlterneraProxy.Plugins.Configuration.OverridesTest do
 
   describe "the boolean keys" do
     test "read booleans and the on/off spellings, in any case" do
-      for key <- ~w(record_exchange record_execution response_decompression) do
+      for key <- ~w(record_exchange record_execution response_decompression send_server_timing
+                   pipeline_calls_send_traceparent) do
         atom = String.to_existing_atom(key)
 
         for {raw, value} <- [

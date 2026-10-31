@@ -2726,8 +2726,9 @@ decoding.
 
 ## The Configuration plugin [pro]
 
-A Configuration step replaces tenant settings, or adds to them, for the
-requests its pipeline matches. It needs the `configuration_plugin` licence feature:
+A Configuration step replaces tenant settings, or adds to them, and
+replaces a reverse site's **Add Server-Timing**, for the requests its
+pipeline matches. It needs the `configuration_plugin` licence feature:
 without it **Add step...** does not offer it, and a Configuration step
 already stored is kept but never applied (see
 [Steps whose plugin is not available](#steps-whose-plugin-is-not-available)).
@@ -2743,15 +2744,18 @@ It never changes the request; it hands its values to the forwarder.
 | **Record exchange**       | `record_exchange`     | `true`, `false` |
 | **Record execution**      | `record_execution`    | `true`, `false` |
 | **Response decompression** | `response_decompression` | `true`, `false` |
+| **Add Server-Timing**     | `send_server_timing`  | `true`, `false` |
+| **Pipeline call traceparent** | `pipeline_calls_send_traceparent` | `true`, `false` |
 | **Redact headers**        | `redact_headers`      | header names |
 | **Redact query parameters** | `redact_query_params` | parameter names |
 | **Redact request body**   | `redact_request_body` | regular expressions |
 | **Redact response body**  | `redact_response_body` | regular expressions |
 
 **Use Tenant Default**, or an empty timeout, spool threshold or list,
-leaves the tenant setting in force. In the editor a list takes one
+leaves the tenant setting in force; **Use Site Default** leaves the
+reverse site's **Add Server-Timing** in force. In the editor a list takes one
 entry per line; over the API and MCP it is an array of strings, or one
-string for a single entry. The three on/off fields also read `on`/`off`
+string for a single entry. The five on/off fields also read `on`/`off`
 and `yes`/`no`.
 
 - **Retry Policy** replaces the tenant's retry policy for a request the
@@ -2787,6 +2791,19 @@ and `yes`/`no`.
   **Record the first part only** (`truncate`) keeps its first 64 KB,
   even for a listed domain. It changes only what is recorded, never what
   is forwarded.
+- **Add Server-Timing** replaces the same switch on a
+  [reverse site](reverse-proxy.md#trace-and-timing-headers) for the
+  requests the pipeline matches: **On** adds the proxy's timings to the
+  responses the upstream sends even on a site that has it off, **Off**
+  leaves them out even on a site that has it on. It has no effect on
+  forward-proxy traffic, and an answer a pipeline gives carries none.
+- **Pipeline call traceparent** replaces the tenant's
+  [setting of that name](tenant-settings.md) for the calls
+  [Request](#the-request-plugin) steps make after this step, in this
+  pipeline, in the pipelines after it and in On send sections. A call
+  made before the Configuration step runs still follows the tenant. A
+  Request step's own **Send traceparent** choice still decides for that
+  step.
 - **Record exchange** **Off** keeps a served exchange out of the
   [**HTTP**](app:/monitor?monitor_tab=http) tab and the exchange table:
   no row, no bodies, no pipeline executions, and a row the monitor showed

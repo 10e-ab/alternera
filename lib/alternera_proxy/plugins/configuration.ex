@@ -4,16 +4,18 @@ defmodule AlterneraProxy.Plugins.Configuration do
   matches: the retry policy, the read timeout, the outbound protocol, the
   spool threshold, how a large body is recorded, whether the exchange and
   its pipeline executions are recorded, whether its response body is
-  recorded decompressed, and what is redacted before it is stored.
+  recorded decompressed, whether its Request steps' calls carry a
+  `traceparent`, and what is redacted before it is stored. It also replaces
+  a reverse site's `send_server_timing`.
 
-  Settings hold up to twelve keys,
+  Settings hold up to fourteen keys,
 
       %{"retry_policy" => "safe", "timeout_ms" => 30000, "protocol_preference" => "http1",
         "spool_threshold_bytes" => 262144, "large_body_recording" => "file",
         "record_exchange" => true, "record_execution" => false,
-        "response_decompression" => true, "redact_headers" => ["x-api-key"],
-        "redact_query_params" => ["sig"], "redact_request_body" => ["secret=\\w+"],
-        "redact_response_body" => []}
+        "response_decompression" => true, "send_server_timing" => false,
+        "pipeline_calls_send_traceparent" => true, "redact_headers" => ["x-api-key"], "redact_query_params" => ["sig"],
+        "redact_request_body" => ["secret=\\w+"], "redact_response_body" => []}
 
   read by `Configuration.Overrides`, which keeps the value ranges and the
   2025-10 legacy vocabulary. A value it cannot read is refused on a write
@@ -32,7 +34,7 @@ defmodule AlterneraProxy.Plugins.Configuration do
     id: "configuration",
     name: "Configuration",
     description:
-      "Replaces the tenant's retry policy, read timeout, upstream protocol, spool threshold, large-body recording, recording or response decompression, or adds to its redaction, for the requests the pipeline matches.",
+      "Replaces the tenant's retry policy, read timeout, upstream protocol, spool threshold, large-body recording, recording, response decompression or pipeline call traceparent, adds to its redaction, or replaces a reverse site's Server-Timing, for the requests the pipeline matches.",
     feature: :configuration_plugin
 
   alias AlterneraProxy.Plugins.Configuration.Overrides
@@ -141,6 +143,15 @@ defmodule AlterneraProxy.Plugins.Configuration do
         "response_decompression",
         "Replaces the tenant's `enable_response_decompression`: whether the exchange's compressed response body is recorded decompressed. It changes only what is recorded, never what is forwarded."
       ),
+      enum_field(
+        "send_server_timing",
+        "Replaces the reverse site's `send_server_timing`: whether the proxy adds its `Server-Timing` header to the response the upstream sends. It has no effect on the forward path, and an answer a pipeline gives carries none.",
+        "the site"
+      ),
+      enum_field(
+        "pipeline_calls_send_traceparent",
+        "Replaces the tenant's `pipeline_calls_send_traceparent`: whether the calls the exchange's Request steps make after this step carry a W3C `traceparent`. A Request step's own `trace_context` of `send` or `off` still decides for that step."
+      ),
       list_field(
         "redact_headers",
         "Header names added to the tenant's `redact_headers` for the exchange: their values are stored as the redaction marker, in the request and response headers and every copy the exchange keeps. Applied even when the tenant's redaction is off."
@@ -160,14 +171,14 @@ defmodule AlterneraProxy.Plugins.Configuration do
     ]
   end
 
-  defp enum_field(key, description) do
+  defp enum_field(key, description, owner \\ "the tenant") do
     %{
       key: key,
       type: :enum,
       required: false,
       values: Overrides.values(key),
       aliases: Overrides.aliases(key),
-      description: description <> " " <> keeps_tenant_setting()
+      description: description <> " " <> keeps_setting(owner)
     }
   end
 
@@ -185,9 +196,11 @@ defmodule AlterneraProxy.Plugins.Configuration do
     }
   end
 
-  defp keeps_tenant_setting do
+  defp keeps_tenant_setting, do: keeps_setting("the tenant")
+
+  defp keeps_setting(owner) do
     spellings = for s <- Overrides.no_override(), s != "", do: "`#{s}`"
-    "#{Enum.join(spellings, ", ")} or an empty value keep the tenant's setting."
+    "#{Enum.join(spellings, ", ")} or an empty value keep #{owner}'s setting."
   end
 
   @impl true

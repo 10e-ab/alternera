@@ -4063,34 +4063,35 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
   end
 
   # A reverse site's `Server-Timing` (`Proxy.ReverseHeaders`), nil when the
-  # site does not send it. Taken as the head goes to the client: `total`
+  # exchange does not send it. Taken as the head goes to the client: `total`
   # runs from the request's arrival, `upstream` from the request head's
   # send (`send_request_head/6`) to the upstream's response head.
-  defp reverse_server_timing(%{reverse: %{send_server_timing: true}}, parsed, acc) do
-    now = System.monotonic_time(:microsecond)
+  defp reverse_server_timing(state, parsed, acc) do
+    if ReverseHeaders.server_timing?(state.reverse, meta_of(parsed).directives) do
+      now = System.monotonic_time(:microsecond)
 
-    upstream_us =
-      case Map.get(parsed, :upstream_sent_mono) do
-        sent when is_integer(sent) -> (acc.first_byte_mono || now) - sent
-        _ -> nil
-      end
+      upstream_us =
+        case Map.get(parsed, :upstream_sent_mono) do
+          sent when is_integer(sent) -> (acc.first_byte_mono || now) - sent
+          _ -> nil
+        end
 
-    ReverseHeaders.server_timing(%{
-      total_us: acc.started_mono && now - acc.started_mono,
-      pipeline_us: meta_of(parsed).pipeline_evaluation_time_us,
-      upstream_us: upstream_us
-    })
+      ReverseHeaders.server_timing(%{
+        total_us: acc.started_mono && now - acc.started_mono,
+        pipeline_us: meta_of(parsed).pipeline_evaluation_time_us,
+        upstream_us: upstream_us
+      })
+    end
   end
 
-  defp reverse_server_timing(_state, _parsed, _acc), do: nil
-
-  defp bridge_server_timing(%{reverse: %{send_server_timing: true}}, parsed),
-    do: %{
-      started_mono: Map.get(parsed, :arrived_mono),
-      pipeline_us: meta_of(parsed).pipeline_evaluation_time_us
-    }
-
-  defp bridge_server_timing(_state, _parsed), do: nil
+  defp bridge_server_timing(state, parsed) do
+    if ReverseHeaders.server_timing?(state.reverse, meta_of(parsed).directives) do
+      %{
+        started_mono: Map.get(parsed, :arrived_mono),
+        pipeline_us: meta_of(parsed).pipeline_evaluation_time_us
+      }
+    end
+  end
 
   # The proxy's own `Server-Timing` field line, spliced in before the head's
   # blank line like the spy headers: wire bytes only, after any line the

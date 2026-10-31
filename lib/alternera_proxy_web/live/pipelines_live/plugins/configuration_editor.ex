@@ -5,10 +5,11 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.ConfigurationEditor do
   once per step: the retry policy, the read timeout, the upstream
   protocol preference, the spool threshold, the large-body recording,
   whether the exchange and its pipeline executions are recorded, whether a
-  response body is recorded decompressed, and the header names, query
-  parameter names and request and response body patterns redacted in what
-  is recorded. Each is optional ("Use Tenant Default", or an empty list,
-  leaves the key out). Values and ranges are
+  response body is recorded decompressed, whether a reverse site adds its
+  Server-Timing, whether pipeline calls carry a traceparent, and the header names, query parameter names and request
+  and response body patterns redacted in what is recorded. Each is optional
+  ("Use Tenant Default", "Use Site Default" or an empty list leaves the key
+  out). Values and ranges are
   `Plugins.Configuration.Overrides`'.
 
   The pipeline editor mounts it only while the plugin's licence feature is
@@ -44,6 +45,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.ConfigurationEditor do
     {"record_exchange", "record-exchange"},
     {"record_execution", "record-execution"},
     {"response_decompression", "response-decompression"},
+    {"send_server_timing", "send-server-timing"},
+    {"pipeline_calls_send_traceparent", "pipeline-calls-send-traceparent"},
     {"redact_headers", "redact-headers"},
     {"redact_query_params", "redact-query-params"},
     {"redact_request_body", "redact-request-body"},
@@ -154,7 +157,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.ConfigurationEditor do
           class="mt-2 space-y-3 group-data-[collapsed]/code:hidden"
         >
           <p class="text-xs text-gray-500 dark:text-gray-300">
-            Replace the tenant's retry policy, read timeout, upstream protocol preference, spool threshold, large-body recording and recording settings, and add to its redaction, for requests matching this pipeline.
+            Replace the tenant's retry policy, read timeout, upstream protocol preference, spool threshold, large-body recording, recording and pipeline call traceparent settings, add to its redaction, and replace a reverse site's Server-Timing, for requests matching this pipeline.
           </p>
           <p
             :if={@invalid != []}
@@ -340,6 +343,27 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.ConfigurationEditor do
               Whether a compressed response body is recorded decompressed, in place of the tenant's setting. Never changes what is forwarded.
             </.boolean_field>
 
+            <.boolean_field
+              prefix={@prefix}
+              suffix="send-server-timing"
+              label="Add Server-Timing"
+              default_label="Use Site Default"
+              value={@overrides[:send_server_timing]}
+              myself={@myself}
+            >
+              Whether the proxy adds its timings to the upstream's responses, in place of the reverse site's setting. Has no effect on forward-proxy traffic.
+            </.boolean_field>
+
+            <.boolean_field
+              prefix={@prefix}
+              suffix="pipeline-calls-send-traceparent"
+              label="Pipeline call traceparent"
+              value={@overrides[:pipeline_calls_send_traceparent]}
+              myself={@myself}
+            >
+              Whether the calls Request steps make after this step carry a W3C traceparent, in place of the tenant's setting. A Request step's own Send traceparent choice still decides for that step.
+            </.boolean_field>
+
             <.list_field
               prefix={@prefix}
               suffix="redact-headers"
@@ -389,6 +413,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.ConfigurationEditor do
   attr :prefix, :string, required: true
   attr :suffix, :string, required: true
   attr :label, :string, required: true
+  attr :default_label, :string, default: "Use Tenant Default"
   attr :value, :any, required: true, doc: "the parsed override: true, false or nil"
   attr :myself, :any, required: true
   slot :inner_block, required: true, doc: "the help line"
@@ -411,7 +436,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.ConfigurationEditor do
         aria-describedby={"#{@prefix}-#{@suffix}-help"}
         class="ap-input-sm w-full"
       >
-        <option value="">Use Tenant Default</option>
+        <option value="">{@default_label}</option>
         <option value="true" selected={@value == true}>On</option>
         <option value="false" selected={@value == false}>Off</option>
       </select>

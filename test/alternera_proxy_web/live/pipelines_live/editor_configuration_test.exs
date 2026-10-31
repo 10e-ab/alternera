@@ -89,13 +89,14 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorConfigurationTest do
     |> render_submit()
   end
 
-  test "the step renders the seven recording and redaction fields", %{
+  test "the step renders the recording, redaction and Server-Timing fields", %{
     user_conn: conn,
     pipeline: pipeline
   } do
     {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
 
-    for suffix <- ~w(record-exchange record-execution response-decompression) do
+    for suffix <- ~w(record-exchange record-execution response-decompression send-server-timing
+                     pipeline-calls-send-traceparent) do
       assert has_element?(view, "select##{@prefix}-#{suffix}[name='#{@prefix}-#{suffix}']")
       assert has_element?(view, "##{@prefix}-#{suffix} option[value='']")
       assert has_element?(view, "##{@prefix}-#{suffix} option[value='true']")
@@ -107,6 +108,23 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorConfigurationTest do
           ~w(redact-headers redact-query-params redact-request-body redact-response-body) do
       assert has_element?(view, "textarea##{@prefix}-#{suffix}[name='#{@prefix}-#{suffix}']")
     end
+  end
+
+  test "Add Server-Timing falls back to the site, not the tenant, and stores its choice", %{
+    user_conn: conn,
+    tenant: tenant,
+    pipeline: pipeline
+  } do
+    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+
+    assert view
+           |> element("##{@prefix}-send-server-timing option[value='']")
+           |> render() =~ "Use Site Default"
+
+    change(view, "send-server-timing", "true")
+    save(view, pipeline)
+
+    assert stored_settings(pipeline, tenant)["send_server_timing"] == "true"
   end
 
   test "Off on Record exchange stores \"false\"", %{

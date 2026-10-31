@@ -1,7 +1,8 @@
 defmodule AlterneraProxy.Plugins.Configuration.Overrides do
   @moduledoc """
-  Reads the settings of a Configuration step: the twelve keys that replace
-  or add to a tenant setting for the requests the step's pipeline matches.
+  Reads the settings of a Configuration step: the fourteen keys that
+  replace or add to a tenant or reverse-site setting for the requests the
+  step's pipeline matches.
 
   | key                   | values                                         | replaces                                  |
   |-----------------------|------------------------------------------------|-------------------------------------------|
@@ -13,7 +14,9 @@ defmodule AlterneraProxy.Plugins.Configuration.Overrides do
   | `record_exchange`     | boolean                                        | whether the exchange is recorded           |
   | `record_execution`    | boolean                                        | the compiled set's `record_execution` option |
   | `response_decompression` | boolean                                     | the tenant's `enable_response_decompression` |
-  | `redact_headers`      | list of names                                  | added to the tenant's `redact_headers`     |
+  | `send_server_timing`  | boolean                                        | the reverse site's `send_server_timing`    |
+  | `pipeline_calls_send_traceparent` | boolean                            | the tenant's `pipeline_calls_send_traceparent` |
+  | `redact_headers`      | list of names                                 | added to the tenant's `redact_headers`     |
   | `redact_query_params` | list of names                                  | added to the tenant's `redact_query_params` |
   | `redact_request_body` | list of regexes                                | added to the tenant's `redact_body_patterns`, request body only |
   | `redact_response_body` | list of regexes                               | added to the tenant's `redact_body_patterns`, response body only |
@@ -64,6 +67,8 @@ defmodule AlterneraProxy.Plugins.Configuration.Overrides do
     "record_exchange" => :record_exchange,
     "record_execution" => :record_execution,
     "response_decompression" => :response_decompression,
+    "send_server_timing" => :send_server_timing,
+    "pipeline_calls_send_traceparent" => :pipeline_calls_send_traceparent,
     "redact_headers" => :redact_headers,
     "redact_query_params" => :redact_query_params,
     "redact_request_body" => :redact_request_body,
@@ -72,9 +77,11 @@ defmodule AlterneraProxy.Plugins.Configuration.Overrides do
   # Editor order; also the order invalid entries are reported in.
   @keys ~w(retry_policy timeout_ms protocol_preference spool_threshold_bytes
     large_body_recording record_exchange record_execution response_decompression
-    redact_headers redact_query_params redact_request_body redact_response_body)
+    send_server_timing pipeline_calls_send_traceparent redact_headers
+    redact_query_params redact_request_body redact_response_body)
 
-  @boolean_keys ~w(record_exchange record_execution response_decompression)
+  @boolean_keys ~w(record_exchange record_execution response_decompression send_server_timing
+    pipeline_calls_send_traceparent)
   @boolean_values %{"true" => true, "false" => false}
   @boolean_aliases %{"on" => true, "yes" => true, "off" => false, "no" => false}
   @booleans Map.merge(@boolean_values, @boolean_aliases)
@@ -125,6 +132,8 @@ defmodule AlterneraProxy.Plugins.Configuration.Overrides do
           optional(:record_exchange) => boolean(),
           optional(:record_execution) => boolean(),
           optional(:response_decompression) => boolean(),
+          optional(:send_server_timing) => boolean(),
+          optional(:pipeline_calls_send_traceparent) => boolean(),
           optional(:redact_headers) => [String.t()],
           optional(:redact_query_params) => [String.t()],
           optional(:redact_request_body) => [String.t()],
