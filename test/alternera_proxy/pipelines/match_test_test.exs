@@ -93,8 +93,42 @@ defmodule AlterneraProxy.Pipelines.MatchTestTest do
     assert result.original.headers == %{"Host" => "shop.example.test", "Accept" => "*/*"}
   end
 
-  test "a URL that is not absolute is an error" do
-    assert {:error, %Ash.Error.Action.InvalidArgument{field: :url}} =
+  test "a URL that is not absolute is an error, and says which URL" do
+    assert {:error, %Ash.Error.Action.InvalidArgument{field: :url} = error} =
              MatchTest.run(Ecto.UUID.generate(), %{method: "GET", url: "/relative"})
+
+    assert Exception.message(error) =~ ~s("/relative")
+  end
+
+  test "a path template pasted as the path matches its own pipeline", %{tenant: tenant} do
+    pipeline =
+      Pipeline
+      |> Ash.Changeset.for_create(:create, %{
+        tenant_id: tenant.id,
+        name: "Part",
+        host_pattern: "api.example.test",
+        priority: 50,
+        enabled: true,
+        conditions: [%{"type" => "path", "operator" => "template", "pattern" => "/parts/{id}"}],
+        implementation: [%{"id" => "upstream", "plugin" => "upstream"}]
+      })
+      |> Ash.create!(authorize?: false, tenant: tenant.id)
+
+    assert {:ok, result} =
+             MatchTest.run(
+               tenant.id,
+               %{method: "GET", url: "https://api.example.test/parts/{id}"},
+               pipeline_id: pipeline.id
+             )
+
+    assert result.matched == true
+    assert result.original.url == "https://api.example.test/parts/%7Bid%7D"
+  end
+
+  test "a URL already percent-encoded is left as it is", %{tenant: tenant} do
+    url = "https://api.example.test/parts/a%20b?q=%7B"
+
+    assert {:ok, %{original: %{url: ^url}}} =
+             MatchTest.run(tenant.id, %{method: "GET", url: url})
   end
 end

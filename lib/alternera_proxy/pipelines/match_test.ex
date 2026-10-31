@@ -58,8 +58,9 @@ defmodule AlterneraProxy.Pipelines.MatchTest do
         }
 
   @doc """
-  Runs `request` (`:method`, an absolute `:url`, optional `:headers` as a
-  map; a `Host` header wins over the URL's host) through `tenant_id`'s
+  Runs `request` (`:method`, an absolute `:url`, percent-encoded here where
+  it has to be, optional `:headers` as a map; a `Host` header wins over the
+  URL's host) through `tenant_id`'s
   pipelines. With `pipeline_id:` the result's `matched` says whether that
   pipeline matched (nil without one).
   """
@@ -130,7 +131,7 @@ defmodule AlterneraProxy.Pipelines.MatchTest do
 
   defp build(request) do
     method = request |> Map.get(:method, "GET") |> to_string() |> String.upcase()
-    url = Map.get(request, :url)
+    url = request |> Map.get(:url) |> encode_url()
 
     headers =
       Map.new(Map.get(request, :headers) || %{}, fn {k, v} -> {to_string(k), to_string(v)} end)
@@ -160,10 +161,20 @@ defmodule AlterneraProxy.Pipelines.MatchTest do
         {:error,
          InvalidArgument.exception(
            field: :url,
+           value: url,
            message: "must be an absolute http or https URL with a host"
          )}
     end
   end
+
+  # The URL as a client sends it: what cannot appear in one is
+  # percent-encoded, so the tester's Path, pre-filled with a template's
+  # `/orders/{id}`, is a request and not a refusal. Keeps `%`, so a URL
+  # already encoded stays as it is.
+  defp encode_url(url) when is_binary(url),
+    do: URI.encode(url, &(&1 == ?% or URI.char_unescaped?(&1)))
+
+  defp encode_url(url), do: url
 
   defp view(request), do: Map.take(request, [:method, :url, :headers])
 

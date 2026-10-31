@@ -3127,7 +3127,10 @@ sending anything. It opens a modal with a request to run through the engine:
 DELETE), **Host** (pre-filled with the host pattern), **Path** (the
 pipeline's first path condition, or `/test`), **Query Parameters** and
 **Headers**, one `Name: value` per line, pre-filled with the Host header.
-The client address is always `127.0.0.1`. **Check match** uses every enabled
+What cannot appear in a URL is percent-encoded as a client would send it,
+so a path template's `/orders/{id}` matches as it stands, with `{id}` itself
+as the parameter's value; put a real value there to see steps use it. The
+client address is always `127.0.0.1`. **Check match** uses every enabled
 pipeline of the tenant in the tenant's current mode, so an active
 compiled version answers for its compiled pipelines, not for an edit you
 have not recompiled. Nothing is sent upstream, and nothing is sent by a
