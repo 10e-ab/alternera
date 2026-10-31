@@ -216,6 +216,16 @@ defmodule AlterneraProxy.Plugins do
   defp check_editor!(module) do
     case module.editor() do
       {:builtin, id} when is_atom(id) ->
+        # The proxy's editors are the ones its own plugins return; another
+        # id would only fail in `Editor.StepBodies.step_editor/1`, when the
+        # step is first drawn.
+        unless id in builtin_editor_ids() do
+          raise ArgumentError,
+                "#{inspect(module)} under :alternera_proxy, :plugins names the built-in editor " <>
+                  "#{inspect(id)}, which the proxy has none of (it has " <>
+                  "#{inspect(builtin_editor_ids())})"
+        end
+
         :ok
 
       editor when is_atom(editor) ->
@@ -236,6 +246,10 @@ defmodule AlterneraProxy.Plugins do
               "#{inspect(module)} under :alternera_proxy, :plugins has an editor/0 that is " <>
                 "neither {:builtin, id} nor a module: #{inspect(other)}"
     end
+  end
+
+  defp builtin_editor_ids do
+    for module <- @shipped ++ @experimental, {:builtin, id} <- [module.editor()], do: id
   end
 
   defp built_in do

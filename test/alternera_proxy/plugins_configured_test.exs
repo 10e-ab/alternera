@@ -39,6 +39,17 @@ defmodule AlterneraProxy.PluginsConfiguredTest do
     def describe(_settings), do: "duplicate"
   end
 
+  defmodule BorrowedEditor do
+    use AlterneraProxy.Plugin,
+      id: "borrowed_editor",
+      name: "Borrowed editor",
+      description: "Names a built-in editor the proxy has none of."
+
+    def init(settings), do: {:ok, settings}
+    def editor, do: {:builtin, :no_such_editor}
+    def describe(_settings), do: "borrowed editor"
+  end
+
   defmodule OtherMajor do
     use AlterneraProxy.Plugin,
       id: "other_major",
@@ -110,6 +121,14 @@ defmodule AlterneraProxy.PluginsConfiguredTest do
 
     assert_raise ArgumentError,
                  ~r/plugin SDK 999; this proxy implements/,
+                 &Plugins.check_configured!/0
+  end
+
+  test "the boot check refuses a built-in editor id the proxy has none of" do
+    configure([BorrowedEditor])
+
+    assert_raise ArgumentError,
+                 ~r/the built-in editor :no_such_editor, which the proxy has none of/,
                  &Plugins.check_configured!/0
   end
 

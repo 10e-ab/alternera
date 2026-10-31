@@ -969,12 +969,14 @@ raises on a module without `__plugin__/0`, on one whose `__plugin__/0`
 names another major of the contract than `AlterneraProxy.Plugin.sdk_version/0`
 (the `sdk:` option of `use AlterneraProxy.Plugin`, which defaults to the
 SDK the plugin compiles with), on one whose `editor/0` names a module
-that is no LiveComponent (no `__live__/0` and `render/1`), or on an id
-another installed plugin holds, because
-`fetch/1` takes the first match. The core has no clause for such a
-plugin's editor, so its `editor/0` returns its LiveComponent module, and
+that is no LiveComponent (no `__live__/0` and `render/1`), on one whose
+`editor/0` names a `{:builtin, id}` no built-in plugin returns, or on an
+id another installed plugin holds, because `fetch/1` takes the first
+match. The core has no clause for such a plugin's editor, so its
+`editor/0` returns its LiveComponent module, and
 `Editor.StepBodies.step_editor/1` passes a module straight through; a
-`{:builtin, id}` it has no clause for fails there. `Plugins.Map` does the
+`{:builtin, id}` it has no clause for would fail there, which is why the
+boot check refuses it first. `Plugins.Map` does the
 same, because its editor is in its package. Such an editor builds on
 `AlterneraProxy.Plugin.Editor` in `packages/alternera_plugin_editor`, apart
 from the SDK so that the runtime SDK does not depend on LiveView: its
