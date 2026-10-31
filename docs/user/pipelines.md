@@ -2517,6 +2517,12 @@ a variable, a step output or a path value from outside, an input the loop
 does not pass, and a Continue or Upstream. Nothing outside reads what the
 steps inside leave either, only the loop's outputs.
 
+A loop over the request body runs once the body has arrived, and a
+[Respond](#the-respond-plugin) answers before that unless it reads the body itself. So a
+Respond in the same pipeline stops the loop from running, and saving warns about
+it. Send the loop's results to the upstream instead, or read a list from the
+head of the request.
+
 **Make it a pipeline** turns the steps into a private pipeline of their own,
 saved at once, and points the loop at it. Discarding your draft afterwards
 deletes that pipeline again, unless something else calls it or you changed it.

@@ -1971,7 +1971,9 @@ and unlike a Call step it is not re-entered in later phases: the frame's
 the variable-only ones) run in that phase, as a handler's do, and the rest
 of another phase do not run. `Pipelines.ForEachSkips` warns about those on a
 write of the calling pipeline, not on an import, reading the loop's phase and
-the callee's steps from `Runner.prepare/2`. Its `calls`
+the callee's steps from `Runner.prepare/2`. It also warns about a loop over the
+request body beside a Respond that answers in the head phase: the exchange ends
+before the body phase, so the loop is recorded `skipped`. Its `calls`
 keep the first 20 iterations and every failed one, each with the element's
 position as `item` in its summary; a step that failed records only its
 error, because `settle/5` goes on from the frame from before the step.
