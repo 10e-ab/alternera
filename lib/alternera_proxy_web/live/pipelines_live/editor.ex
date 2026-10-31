@@ -448,6 +448,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor do
       |> assign_new(:editing_can_start, fn -> false end)
       |> assign_new(:session_errors, fn -> %{} end)
       |> assign_new(:session_form_errors, fn -> [] end)
+      |> assign_new(:text_errors, fn -> nil end)
       |> SessionBridge.join_session()
       |> SessionBridge.put_read_only()
       |> PreviewRuntime.refresh_preview()
@@ -1066,6 +1067,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor do
             text={TextMode.text(assigns)}
             read_only={@read_only}
             session_form_errors={@session_form_errors}
+            text_errors={@text_errors}
             ai={assigns[:text_ai] == true}
             myself={@myself}
             dom_prefix={@dom_prefix}

@@ -565,6 +565,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
             id={@id}
             flow={@state}
             target={@target}
+            current_user={@current_user}
           />
           <%!-- Executions (`FlowExecutions`): the executions left of the
              diagram, the one picked previewed on it. --%>
@@ -697,6 +698,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
               id={@id}
               flow={@state}
               target={@target}
+              current_user={@current_user}
             />
             <FlowExecutionsPanel.panel
               :if={@state.details_tab == :executions and @state.executions != nil and not @selection?}
@@ -1798,7 +1800,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
         {params_label(@ctx.call_params)}
       </span>
       <HttpExchangeComponents.method_badge
-        :if={(@side == "request" and not @ctx.private? and @ctx.timings) && @ctx.timings.method}
+        :if={
+          (@side == "request" and not @ctx.private? and is_nil(@ctx.test_method) and @ctx.timings) &&
+            @ctx.timings.method
+        }
         method={@ctx.timings.method}
       />
       <HttpExchangeComponents.status_badge
@@ -1806,7 +1811,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
         id={"#{@ctx.id}-response-status"}
         status_code={@ctx.timings.status}
       />
-      <%!-- Tests: the test's method, and how its run ended. --%>
+      <%!-- Tests: the test's method, in place of the previewed exchange's,
+           and how its run ended. --%>
       <span :if={@side == "request" and @ctx.test_method} id={"#{@ctx.id}-test-method"}>
         <HttpExchangeComponents.method_badge method={@ctx.test_method} />
       </span>

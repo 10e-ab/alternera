@@ -791,8 +791,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.SessionBridge do
   def on_session_message(socket, _message), do: socket
 
   # The session's save check, live: messages about a node go on its card
-  # (by its key), the others above the steps. They replace the previous
-  # check's, never the refusals the editor itself shows.
+  # (by its key), the others above the steps, each with what it is about
+  # (the check's own messages are as short as "is invalid"). They replace
+  # the previous check's, never the refusals the editor itself shows.
   defp assign_session_errors(socket, errors) do
     keys =
       socket.assigns.sections
@@ -803,7 +804,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.SessionBridge do
       Enum.reduce(errors, {%{}, []}, fn {where, messages}, {by_node, other} ->
         case Map.fetch(keys, where) do
           {:ok, key} -> {Map.put(by_node, key, messages), other}
-          :error -> {by_node, other ++ messages}
+          :error -> {by_node, other ++ Enum.map(messages, &about(where, &1))}
         end
       end)
 
@@ -811,6 +812,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.SessionBridge do
     |> assign(:session_errors, by_node)
     |> assign(:session_form_errors, other)
   end
+
+  defp about("pipeline", message), do: message
+  defp about(where, message), do: "#{where}: #{message}"
 
   # The draft's changes (`Editing.DraftDiff`); a diff left open stays open
   # while its item is still there.

@@ -4418,8 +4418,8 @@ pipeline, or one opened at an earlier revision, has no Executions.
 
 **History**, beside **Tests** in the flow's toolbar, lists the
 pipeline's versions in a column left of the diagram, newest first: each
-save's revision, whether it created or updated the pipeline, when, and
-how many fields it changed, 20 to a page. The current revision is marked
+save's revision, whether it created or updated the pipeline, when (in
+your timezone), and how many fields it changed, 20 to a page. The current revision is marked
 **current**, and the one drawn is highlighted. What you ticked stays
 ticked when you change page, so two versions on different pages compare.
 
@@ -4723,7 +4723,9 @@ executions show them on the Call step the same way.
   one. Text that cannot be read (broken YAML, a field a pipeline does not
   have, a step whose plugin does not exist) changes nothing: a red dot in
   the margin marks its line, and the reason is written at the line's end.
-  A bracket or a quote left open is marked where it opened. The checks
+  A bracket or a quote left open is marked where it opened. A banner over
+  the text repeats the problem, or says how many lines to fix when there
+  are several, and follows the text as you change it. The checks
   Save makes (a step's settings, a script that does not compile) mark
   their lines too, but do not hold the change back; Save refuses what
   they refuse. A script's error is marked on the line of the script it

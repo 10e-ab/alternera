@@ -204,6 +204,7 @@ defmodule AlterneraProxyWeb.TestsLive.Editor.History do
   defp number(_other), do: nil
 
   attr :history, :any, required: true
+  attr :current_user, :any, required: true
   attr :can_restore, :boolean, required: true
   attr :layout, :atom, default: :text, doc: "the layout picked; a probe's stays Text"
   attr :selected, :string, default: nil
@@ -237,6 +238,7 @@ defmodule AlterneraProxyWeb.TestsLive.Editor.History do
         pick_event="test_history_pick"
         compare_event="test_history_compare"
         target={@myself}
+        current_user={@current_user}
         label="rev"
         hint="Click one to show it. Tick two to compare them."
       >

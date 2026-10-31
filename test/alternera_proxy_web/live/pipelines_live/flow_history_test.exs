@@ -82,6 +82,22 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowHistoryTest do
     view
   end
 
+  test "writes the times in the viewer's timezone, as Executions does",
+       %{conn: conn, tenant: tenant, pipeline: pipeline} do
+    user =
+      create_user(%{
+        email: "flow-history-zone-#{System.unique_integer([:positive])}@example.com",
+        current_tenant_id: tenant.id,
+        role: :tenant_admin,
+        timezone: "Asia/Tokyo"
+      })
+
+    view = history(log_in_user(conn, user), pipeline)
+
+    assert has_element?(view, "#pipeline-flow-history-list [data-revision='2']", " JST")
+    assert has_element?(view, "#pipeline-flow-history-version", " JST")
+  end
+
   test "lists the versions left of the diagram, the current one marked",
        %{conn: conn, pipeline: pipeline} do
     view = history(conn, pipeline)

@@ -134,7 +134,7 @@ defmodule AlterneraProxy.Testing.TestTextTest do
              TestText.parse("name: x\ntype: mock\nconditions:\n  - method\n")
 
     # A bracket never closed is marked where it opened.
-    assert {:error, [%{line: 4, message: "YAML: " <> _}]} =
+    assert {:error, [%{line: 4, message: "YAML could not be read on line 4" <> _}]} =
              TestText.parse("name: x\ntype: mock\npriority: 1\nconditions: [\n")
   end
 

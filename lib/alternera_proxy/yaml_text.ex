@@ -10,7 +10,9 @@ defmodule AlterneraProxy.YamlText do
       parser names the line it gave up on, which for a bracket or a quote
       never closed is where the text ran out: the line it opened on is put
       in its place (`open_line/1`). A block scalar's lines (a script's Lua,
-      a body) are skipped, as their brackets and quotes are not YAML's.
+      a body) are skipped, as their brackets and quotes are not YAML's. The
+      parser's own words name its tokens: they go to the log, and the
+      reason shown says what to check, with the line when one is known.
     * `unknown_fields/4` refuses the top-level keys a document does not
       have, each on its line.
     * `write/2` writes a map with its keys in reading order
@@ -62,11 +64,17 @@ defmodule AlterneraProxy.YamlText do
            ]}
 
         {:error, %YamlElixir.ParsingError{} = error} ->
+          Logger.warning(
+            "YamlText: the #{noun} does not read as YAML: line #{inspect(error.line)}: " <>
+              error.message
+          )
+
           # Without a line, the parser ran out of text: what is still open
           # at its end is the place.
-          reported = error.line || length(String.split(text, "\n"))
+          lines = String.split(text, "\n")
+          line = yaml_error_line(text, max(error.line || length(lines), 1))
 
-          {:error, [error(yaml_error_line(text, max(reported, 1)), "YAML: #{error.message}")]}
+          {:error, [error(line, yaml_message(error.line || open_line(lines), line))]}
       end
     end
   end
@@ -92,6 +100,14 @@ defmodule AlterneraProxy.YamlText do
          end)}
     end
   end
+
+  # `known`: a line the parser named, or one a bracket or quote opened on;
+  # else `line` is only where the text ended.
+  defp yaml_message(nil, _line),
+    do: "YAML could not be read: check brackets, quotes and indentation."
+
+  defp yaml_message(_known, line),
+    do: "YAML could not be read on line #{line}: check brackets, quotes and indentation."
 
   @doc "`map` as YAML, its keys ranked by `rank` (`OrderedMap`), no `---` marker."
   @spec write(map(), OrderedMap.rank()) :: String.t()

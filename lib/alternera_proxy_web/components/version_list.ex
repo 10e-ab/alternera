@@ -10,6 +10,8 @@ defmodule AlterneraProxyWeb.Components.VersionList do
 
   use AlterneraProxyWeb, :html
 
+  alias AlterneraProxyWeb.PipelinesLive.LastMatch
+
   attr :id, :string, required: true, doc: "what the list's DOM ids start with"
   attr :versions, :list, required: true, doc: "maps of `id`, `revision`, `action`, `at`, `fields`"
   attr :drawn, :any, required: true, doc: "the revision shown"
@@ -18,6 +20,7 @@ defmodule AlterneraProxyWeb.Components.VersionList do
   attr :pick_event, :string, required: true
   attr :compare_event, :string, required: true
   attr :target, :any, default: nil
+  attr :current_user, :any, required: true, doc: "whose timezone the times are in"
   attr :label, :string, required: true, doc: "what a revision's number follows"
   attr :hint, :string, required: true
   slot :footer, doc: "under the list: its pager"
@@ -73,7 +76,7 @@ defmodule AlterneraProxyWeb.Components.VersionList do
               </.alternera_badge>
             </span>
             <span class="block text-xs tabular-nums text-gray-500 dark:text-gray-400">
-              {format_at(version.at)} · {fields_text(version.fields)}
+              {format_at(version.at, @current_user)} · {fields_text(version.fields)}
             </span>
           </button>
         </li>
@@ -91,6 +94,6 @@ defmodule AlterneraProxyWeb.Components.VersionList do
   defp fields_text([_one]), do: "1 field"
   defp fields_text(fields), do: "#{length(fields)} fields"
 
-  defp format_at(nil), do: ""
-  defp format_at(at), do: Calendar.strftime(at, "%Y-%m-%d %H:%M")
+  defp format_at(nil, _user), do: ""
+  defp format_at(at, user), do: LastMatch.absolute_time(at, user)
 end

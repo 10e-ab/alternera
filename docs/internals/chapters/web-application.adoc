@@ -787,7 +787,12 @@ and the editor's own event path syncs it to the session and runs the
 preview. The save check (`Pipelines.Validation.validate/2`) runs on it,
 and its errors, like a parse's, go back as `pipeline_text:diagnostics`,
 each on the line `PipelineText.diagnostics/2` finds (a node's `id`, a
-field's key); they do not stop the change. Another client's operations
+field's key); they do not stop the change. The banner over the text
+(`text_column/1`) reads the errors of the last change (`text_errors`),
+one in its own words and several as a count of the lines marked, because
+the session's save check never sees text that does not read; until a
+change, and after the text is replaced, it shows the session's check.
+Another client's operations
 (`{:ops, …}`, `{:resync, …}`) replace the text with
 `pipeline_text:set`. Completion and hover read the text's indentation
 for where the cursor is (`assets/js/lua_editor/yaml_text.js`, the core
@@ -806,8 +811,10 @@ item's dash also offers whole entries as snippets
 (`entryTemplates/2`). A parse error the YAML parser places where it gave
 up (an unclosed bracket or quote) is put back on the line that opened it
 (`AlterneraProxy.YamlText.read/2`'s `open_line/1`, block scalars
-skipped; without a line from the parser, the text's end), and a script's
-compile error on the line of its `source:` block it names; the editor
+skipped; without a line from the parser, the text's end). The parser's
+message names its tokens, so it goes to the log at warning level and the
+diagnostic says what to check, with the line when one is known. A script's
+compile error goes on the line of its `source:` block it names; the editor
 writes each diagnostic at its line's end as well as in the lint gutter.
 `?pipeline_layout=` is the layout drawn, one of the app's carried
 parameters: the flow page applies `parallel` or `text` at mount

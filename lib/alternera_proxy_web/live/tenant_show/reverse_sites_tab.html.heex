@@ -189,7 +189,7 @@
           rows={3}
           name="site_form[hostnames]"
           value={@site_form["hostnames"]}
-          placeholder="api.example.com&#10;*.example.com"
+          placeholder={~s(api.example.com\n*.example.com)}
           class="font-mono"
           help="One hostname per line. A single leading *. wildcard label is allowed. Hostnames are claimed globally across all tenants."
           required

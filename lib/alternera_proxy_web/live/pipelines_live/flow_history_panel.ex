@@ -20,10 +20,12 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowHistoryPanel do
   alias AlterneraProxyWeb.Components.VersionList
   alias AlterneraProxyWeb.PipelinesLive.FlowHistory
   alias AlterneraProxyWeb.PipelinesLive.FlowState
+  alias AlterneraProxyWeb.PipelinesLive.LastMatch
 
   attr :id, :string, required: true, doc: "the flow's DOM id"
   attr :flow, :map, required: true
   attr :target, :any, default: nil
+  attr :current_user, :any, required: true, doc: "whose timezone the times are in"
 
   def sidebar(assigns) do
     history = assigns.flow.history
@@ -45,6 +47,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowHistoryPanel do
       pick_event="flow_history_pick"
       compare_event="flow_history_compare"
       target={@target}
+      current_user={@current_user}
       label="rev"
       hint="Click one to draw it. Tick two to compare them."
     >
@@ -65,6 +68,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowHistoryPanel do
   attr :id, :string, required: true, doc: "the flow's DOM id"
   attr :flow, :map, required: true
   attr :target, :any, default: nil
+  attr :current_user, :any, required: true, doc: "whose timezone the times are in"
 
   def panel(assigns) do
     history = assigns.flow.history
@@ -155,7 +159,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowHistoryPanel do
           <section :if={@version} id={"#{@id}-history-version"}>
             <h3 class="alternera-flow-details-heading">This save</h3>
             <p class="text-xs text-gray-600 dark:text-gray-300">
-              {format_at(@version.at)} · {@version.action}
+              {format_at(@version.at, @current_user)} · {@version.action}
             </p>
             <p
               :if={@version.fields != []}
@@ -294,8 +298,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowHistoryPanel do
 
   def revision_label(flow), do: "Revision #{drawn(flow)}"
 
-  defp format_at(nil), do: ""
-  defp format_at(at), do: Calendar.strftime(at, "%Y-%m-%d %H:%M")
+  defp format_at(nil, _user), do: ""
+  defp format_at(at, user), do: LastMatch.absolute_time(at, user)
 
   defp drawn(%{revision: %{number: number}}), do: number
   defp drawn(%{pipeline: pipeline}), do: Map.get(pipeline, :revision)
