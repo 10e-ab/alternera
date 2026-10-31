@@ -37,6 +37,14 @@ defmodule AlterneraProxy.Download do
   checked before a run touches any tenant setting.
   """
 
+  use Boundary,
+    top_level?: true,
+    deps: [AlterneraProxy, AlterneraProxy.Conformance],
+    dirty_xrefs: [
+      AlterneraProxy.Observatory.TestRun
+    ],
+    exports: :all
+
   alias AlterneraProxy.Observatory.TestRun
 
   @protocols ["http1", "http2"]

@@ -3,6 +3,18 @@ defmodule AlterneraProxy.SSL do
   Domain for SSL certificate management.
   """
 
+  use AlterneraProxy.DomainBoundary,
+    top_level?: true,
+    deps: [AlterneraProxy],
+    dirty_xrefs: [
+      AlterneraProxy.Proxy.PoolManager,
+      AlterneraProxy.Proxy.SecureIngress,
+      AlterneraProxy.Proxy.SsrfProtection,
+      AlterneraProxy.Proxy.Streaming.H1Grammar,
+      AlterneraProxy.Proxy.Streaming.SelfLoopGuard
+    ],
+    exports: :all
+
   use Ash.Domain, otp_app: :alternera_proxy, extensions: [AshJsonApi.Domain]
 
   resources do

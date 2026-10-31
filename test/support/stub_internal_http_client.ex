@@ -30,6 +30,10 @@ defmodule AlterneraProxy.Test.StubInternalHttpClient do
   is covered end-to-end by `system_test/probe_host_auth_test.exs`, not here.
   """
 
+  # Test support reaches across the boundaries, so it is a boundary of its
+  # own that is not checked (see `AlterneraProxy.MaskingFixtures`).
+  use Boundary, top_level?: true, check: [in: false, out: false]
+
   @behaviour AlterneraProxy.Proxy.InternalHttpClient
 
   @store __MODULE__.Store

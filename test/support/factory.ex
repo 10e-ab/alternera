@@ -2,6 +2,10 @@ defmodule AlterneraProxy.Factory do
   @moduledoc """
   Factory module for generating test data using ExMachina.
   """
+
+  # Test support reaches across the boundaries, so it is a boundary of its
+  # own that is not checked (see `AlterneraProxy.MaskingFixtures`).
+  use Boundary, top_level?: true, check: [in: false, out: false]
   use ExMachina.Ecto, repo: AlterneraProxy.Repo
 
   alias AlterneraProxy.Accounts.{ApiKey, ProxyUser, Tenant, User}

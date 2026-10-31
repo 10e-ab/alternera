@@ -5,6 +5,10 @@ defmodule AlterneraProxy.EditingSessionHelpers do
   processes forwarding what the session sends them.
   """
 
+  # Test support reaches across the boundaries, so it is a boundary of its
+  # own that is not checked (see `AlterneraProxy.MaskingFixtures`).
+  use Boundary, top_level?: true, check: [in: false, out: false]
+
   import ExUnit.Assertions
   import ExUnit.Callbacks
   import AlterneraProxy.TestHelpers

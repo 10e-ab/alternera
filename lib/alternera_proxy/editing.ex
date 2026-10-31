@@ -7,6 +7,11 @@ defmodule AlterneraProxy.Editing do
   `Editing.Session`.
   """
 
+  use AlterneraProxy.DomainBoundary,
+    top_level?: true,
+    deps: [AlterneraProxy, AlterneraProxy.{Pipelines, Plugins, Testing}],
+    exports: :all
+
   use Ash.Domain,
     validate_config_inclusion?: false
 

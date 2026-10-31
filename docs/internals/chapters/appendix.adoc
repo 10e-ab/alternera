@@ -163,13 +163,93 @@ interfaces are on its resources, since code the resources reach calls
 them. No dependency cycle has a compile-time edge in it; CI and
 `mix precommit` refuse one (`docs/COMPILE_DECOUPLING_INVENTORY.md`).
 
-The `boundary` library's compiler (first in `mix.exs`'s `:compilers`)
-holds the rule: `AlterneraProxy` (`lib/alternera_proxy.ex`) is a boundary
-with no dependencies, `AlterneraProxyWeb` one that depends on it, and
-`AlterneraProxy.Application` a top-level boundary over both. A reference
-from the core into the web layer is a compiler warning, so
-`--warnings-as-errors` fails the build on it. The Mix tasks are classified
-into the boundary whose modules they use (`use Boundary, classify_to:`),
-and `AlterneraProxy.MaskingFixtures`, test support that serves both sides,
-is an unchecked boundary of its own. Both boundaries export every module
-for now.
+[[appendix-boundaries]]
+==== Boundaries
+
+The `boundary` library's compiler (first in `mix.exs`'s `:compilers`) holds
+the layering, and CI and `mix precommit` compile with
+`--warnings-as-errors`, so a forbidden reference fails the build. A boundary
+is one namespace and `classify_to:` is for Mix tasks and protocol
+implementations only, so each part below declares a boundary of its own.
+They are `top_level?: true` rather than nested under `AlterneraProxy`: a
+parent's `exports: :all` re-exports its children, and a child that depends on
+that parent could then call its siblings.
+
+[cols="1,3,3"]
+|===
+| Layer | Boundaries | May use
+
+| Kernel
+| `AlterneraProxy` (`lib/alternera_proxy.ex`): every core module no other boundary claims, which includes `Accounts`, the repos, `Settings`, `Matching`, `BodyStorage`, `DataRedactor`, `Monitoring`, `Compression`, `Partition` and `RateLimiting`
+| nothing
+
+| Proxy
+| `SSL`, `Proxy`, `ReverseProxy`, `Telemetry`
+| what is above it in this list: `SSL` the Kernel, `Proxy` also `SSL`, `ReverseProxy` also `Proxy`, `Telemetry` the Kernel and `Proxy`
+
+| Proxy test infrastructure
+| `Conformance`, `Download`, `Observatory`
+| Kernel, `Proxy`, `Telemetry`, and in that order each other
+
+| Pipelines and tests
+| `Pipelines`, `Testing`, `Plugins`, `Editing`, `Review`
+| Kernel, `Proxy`, and in that order each other; `Testing` also `Telemetry` and `Conformance`
+
+| Above them
+| `Search`, `ExportImport`, `CompiledVersionPruner`, `Assistant`, `Workers`, `Mcp`, `Seeds`, `Release`
+| what each one lists
+
+| Web
+| `AlterneraProxyWeb`
+| every boundary above
+
+| Composition root
+| `AlterneraProxy.Application`
+| what it starts
+|===
+
+The plugin SDK is not here: it is the package
+`packages/alternera_plugin_sdk`, an application of its own, and Boundary does
+not check a call into another application. `SdkDependenciesTest` holds the
+other direction.
+
+`Proxy` has neither `Pipelines` nor `Testing` in its deps, so a direct
+reference from the proxy to either is a build failure, and it reaches them
+only through `Proxy.Interceptors`. `Proxy.InterceptorsTest` pins this in turn:
+it fails if a boundary on the proxy's side gains either family as a dep or as
+an exception.
+
+`Partition`, `Compression` and `RateLimiting` are in the Kernel rather than
+beside `Proxy` because Kernel modules call them and they call only Kernel
+modules. Boundary has no single boundary over several namespaces, and a
+boundary per namespace would have been a Kernel exception each.
+
+The boundary graph may not have a cycle, and the code has some: `Proxy` and
+`SSL`, `Proxy` and `ReverseProxy`, `Pipelines`, `Plugins` and `Testing`, and
+the tenant lifecycle in `Accounts`, which clears the caches of every part
+above it. The reference against the direction of the layers is listed in the
+caller's `dirty_xrefs`, 57 modules in all, 27 of them on the Kernel. The
+compiler reports an entry nothing references any more, so the list only
+shrinks.
+
+Boundary sees calls and struct uses, not a module merely named. A `resource`
+line in an Ash domain, a relationship's destination and a child in a
+supervisor list are alias references, which it does not check by default:
+`resource AlterneraProxy.Testing.Test` in the `Proxy` domain raises nothing,
+and the two Ash references in `Proxy.HttpExchange` and `Proxy.ReverseSite`
+neither.
+
+Every boundary exports all its modules. The rule is which boundary may depend
+on which, not which module of a dependency may be called: Web alone uses
+hundreds of modules across these parts.
+
+`use Boundary` and `use Ash.Domain` both keep their options in `@opts`, so in
+one module one library would read the other's and the boundary would lose its
+`deps` and `exports`. Ash domains use `AlterneraProxy.DomainBoundary` instead,
+above `use Ash.Domain`. `ReverseProxy`, `Review`, `ExportImport` and `Workers`
+had no module of their own, so each has one that holds only the declaration.
+
+The Mix tasks are classified into the boundary whose modules they use
+(`use Boundary, classify_to:`). Test support that reaches across the parts,
+such as `AlterneraProxy.MaskingFixtures` and `AlterneraProxy.DataCase`, is an
+unchecked boundary of its own.

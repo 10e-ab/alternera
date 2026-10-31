@@ -32,6 +32,11 @@ defmodule AlterneraProxy.CompiledVersionPruner do
   `prune_tenant/1` is also safe to call by hand for a one-off reclaim.
   """
 
+  use Boundary,
+    top_level?: true,
+    deps: [AlterneraProxy, AlterneraProxy.{Pipelines, Testing}],
+    exports: :all
+
   require Logger
   require Ash.Query
 

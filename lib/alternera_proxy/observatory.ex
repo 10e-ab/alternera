@@ -9,6 +9,12 @@ defmodule AlterneraProxy.Observatory do
   runner; in a release the Dockerfile bakes a pre-built bundle (default
   `/app/runner`) whose `RUNNER_MANIFEST` file marks it usable.
   """
+
+  use AlterneraProxy.DomainBoundary,
+    top_level?: true,
+    deps: [AlterneraProxy, AlterneraProxy.{Conformance, Download, Telemetry}],
+    exports: :all
+
   use Ash.Domain,
     otp_app: :alternera_proxy,
     extensions: [AshJsonApi.Domain]

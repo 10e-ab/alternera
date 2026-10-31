@@ -188,6 +188,13 @@ jobs:
       run: runuser -u ci -- mix ash.codegen --check
     - name: Set up database
       run: runuser -u ci -- sh -c "mix ecto.create && mix ecto.migrate"
+    # The boundary compiler only warns, and `mix test --warnings-as-errors`
+    # does not fail on those warnings, so a forbidden reference (the proxy
+    # calling pipelines or tests by name, the core calling the web layer) needs
+    # this step to fail the build. See "Boundaries" in
+    # docs/internals/chapters/appendix.adoc.
+    - name: Check boundaries and compiler warnings
+      run: runuser -u ci -- mix compile --warnings-as-errors
     # A file with a compile-time dependency on a module recompiles whenever
     # anything that module reaches changes; inside a dependency cycle that is
     # every file in it. The cycles were taken apart one by one

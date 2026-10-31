@@ -5,7 +5,24 @@ defmodule AlterneraProxy.Application do
 
   # The composition root: it starts the core and the web endpoint, so it is
   # the one module allowed to reference both (see `AlterneraProxy`'s boundary).
-  use Boundary, top_level?: true, deps: [AlterneraProxy, AlterneraProxyWeb]
+  use Boundary,
+    top_level?: true,
+    deps: [
+      AlterneraProxy,
+      AlterneraProxyWeb,
+      AlterneraProxy.{
+        Assistant,
+        Mcp,
+        Observatory,
+        Pipelines,
+        Plugins,
+        Proxy,
+        ReverseProxy,
+        SSL,
+        Telemetry,
+        Testing
+      }
+    ]
 
   use Application
   require Logger

@@ -3,6 +3,12 @@ defmodule AlterneraProxy.Release do
   Used for executing DB release tasks when run in production without Mix
   installed.
   """
+
+  use Boundary,
+    top_level?: true,
+    deps: [AlterneraProxy, AlterneraProxy.SSL],
+    exports: :all
+
   @app :alternera_proxy
 
   alias AlterneraProxy.SSL.TenantCaKeyMigration

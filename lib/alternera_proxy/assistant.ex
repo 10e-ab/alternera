@@ -13,6 +13,14 @@ defmodule AlterneraProxy.Assistant do
   `Assistant.ConversationKey`.
   """
 
+  use AlterneraProxy.DomainBoundary,
+    top_level?: true,
+    deps: [AlterneraProxy, AlterneraProxy.{Editing, Observatory, Pipelines, Proxy}],
+    dirty_xrefs: [
+      AlterneraProxy.Mcp.EditingTools
+    ],
+    exports: :all
+
   use Ash.Domain,
     validate_config_inclusion?: false
 

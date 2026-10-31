@@ -3,6 +3,11 @@ defmodule AlterneraProxy.Search do
   The Search domain for managing saved searches, table layouts and query functionality.
   """
 
+  use AlterneraProxy.DomainBoundary,
+    top_level?: true,
+    deps: [AlterneraProxy, AlterneraProxy.{Observatory, Proxy}],
+    exports: :all
+
   use Ash.Domain,
     validate_config_inclusion?: false
 

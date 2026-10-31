@@ -23,6 +23,10 @@ defmodule AlterneraProxy.H2TestClient do
   moment either side used incremental indexing.
   """
 
+  # Test support reaches across the boundaries, so it is a boundary of its
+  # own that is not checked (see `AlterneraProxy.MaskingFixtures`).
+  use Boundary, top_level?: true, check: [in: false, out: false]
+
   import Bitwise, only: [|||: 2]
   import ExUnit.Callbacks, only: [on_exit: 1]
 

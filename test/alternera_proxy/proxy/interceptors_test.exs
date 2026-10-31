@@ -12,6 +12,22 @@ defmodule AlterneraProxy.Proxy.InterceptorsTest do
   # the template language behind `HttpUtils`. Neither calls any of the above.
   @sdk [AlterneraProxy.Plugin.Body, AlterneraProxy.Plugin.Variables]
 
+  # The boundaries the proxy may reach. `AlterneraProxy` is the Kernel, whose
+  # `dirty_xrefs` are its own exceptions; the rest may hold no exception to
+  # either family.
+  @proxy_side [
+    AlterneraProxy.Proxy,
+    AlterneraProxy.ReverseProxy,
+    AlterneraProxy.SSL,
+    AlterneraProxy.Telemetry
+  ]
+  @families ~r/^Elixir\.AlterneraProxy\.(Pipelines|Plugins|Testing|Review|Editing)(\.|$)/
+
+  defp boundary_opts(module) do
+    [definition] = Keyword.fetch!(module.__info__(:attributes), Boundary)
+    definition.opts
+  end
+
   defp beams do
     :alternera_proxy
     |> Application.app_dir("ebin")
@@ -42,6 +58,16 @@ defmodule AlterneraProxy.Proxy.InterceptorsTest do
       end
 
     assert calls == []
+  end
+
+  test "no boundary on the proxy's side lets it past the compiler" do
+    for boundary <- [AlterneraProxy | @proxy_side], dep <- boundary_opts(boundary)[:deps] do
+      refute Atom.to_string(dep) =~ @families, "#{inspect(boundary)} depends on #{inspect(dep)}"
+    end
+
+    for boundary <- @proxy_side, xref <- Keyword.get(boundary_opts(boundary), :dirty_xrefs, []) do
+      refute Atom.to_string(xref) =~ @families, "#{inspect(boundary)} skips #{inspect(xref)}"
+    end
   end
 
   test "each hook function hands on to a callback of the same name and arity" do

@@ -13,6 +13,10 @@ defmodule AlterneraProxy.SecureIngressTestHelpers do
   listener) — callers MUST be `async: false`.
   """
 
+  # Test support reaches across the boundaries, so it is a boundary of its
+  # own that is not checked (see `AlterneraProxy.MaskingFixtures`).
+  use Boundary, top_level?: true, check: [in: false, out: false]
+
   import ExUnit.Assertions, only: [flunk: 1]
 
   alias AlterneraProxy.Proxy.AuthRateLimiter

@@ -36,6 +36,11 @@ defmodule AlterneraProxy.Plugins do
   `config/runtime.exs`.
   """
 
+  use Boundary,
+    top_level?: true,
+    deps: [AlterneraProxy, AlterneraProxy.{Pipelines, Proxy, Testing}],
+    exports: :all
+
   alias AlterneraProxy.Licensing
 
   @shipped [
