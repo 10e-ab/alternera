@@ -160,6 +160,27 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowParallelTest do
       assert :sys.get_state(view.pid).socket.assigns.flow.pipeline.priority == 70
     end
 
+    test "typing in a label's value turns Save on, without leaving the field", %{
+      conn: conn,
+      tenant: tenant,
+      pipeline: pipeline
+    } do
+      pipeline
+      |> Ash.Changeset.for_update(:update, %{labels: %{"app" => "shop"}})
+      |> Ash.update!(authorize?: false, tenant: tenant.id)
+
+      {:ok, view, _html} = live(conn, ~p"/pipelines/#{pipeline}/flow")
+      view |> element("#pipeline-flow-layout-parallel") |> render_click()
+      assert has_element?(view, "#pipeline-flow-parallel-save[disabled]")
+
+      view
+      |> element("#pipeline-editor-form input[name='label_value_app']")
+      |> render_keyup(%{"key" => "app", "value" => "shops"})
+
+      render(view)
+      refute has_element?(view, "#pipeline-flow-parallel-save[disabled]")
+    end
+
     test "a new pipeline and an earlier revision offer no Parallel", %{
       conn: conn,
       pipeline: pipeline,
@@ -203,6 +224,62 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowParallelTest do
       # Back to the canvas (the hook pushes it to the tab's component).
       view |> element(flow) |> render_hook("flow_layout", %{"layout" => "canvas"})
       refute has_element?(view, "#{flow}-parallel")
+    end
+
+    test "a save leaves nothing unsaved: Save turns off, and closing asks nothing", %{
+      conn: conn,
+      tenant: tenant,
+      pipeline: pipeline
+    } do
+      {:ok, view, _html} = live_isolated(conn, WorkbenchLive, session: %{})
+      render_hook(view, "init", %{"url" => "http://localhost/pipelines", "stored" => nil})
+
+      key = "pipeline-flow:#{pipeline.id}"
+      flow = "#" <> Workbench.item_dom_id(key) <> "-flow"
+      render_hook(view, "open", %{"item" => key})
+      view |> element("#{flow}-layout-parallel") |> render_click()
+
+      form = "#{flow}-parallel #pipeline-editor-form"
+      view |> form(form, %{"pipeline" => %{"priority" => "70"}}) |> render_change()
+      assert has_element?(view, "#{flow}-parallel-save:not([disabled])")
+
+      view |> form(form, %{"pipeline" => %{"priority" => "70"}}) |> render_submit()
+      assert Ash.get!(Pipeline, pipeline.id, tenant: tenant.id, authorize?: false).priority == 70
+
+      # The session's messages arrive after the event's own render.
+      render(view)
+      render(view)
+
+      assert has_element?(view, "#{flow}-parallel-save[disabled]")
+      render_hook(view, "close", %{"key" => key})
+      refute has_element?(view, "#{flow}-close-warning")
+      refute has_element?(view, flow)
+    end
+
+    test "a save while the closing question is up takes the question away", %{
+      conn: conn,
+      pipeline: pipeline
+    } do
+      {:ok, view, _html} = live_isolated(conn, WorkbenchLive, session: %{})
+      render_hook(view, "init", %{"url" => "http://localhost/pipelines", "stored" => nil})
+
+      key = "pipeline-flow:#{pipeline.id}"
+      flow = "#" <> Workbench.item_dom_id(key) <> "-flow"
+      render_hook(view, "open", %{"item" => key})
+      view |> element("#{flow}-layout-parallel") |> render_click()
+
+      form = "#{flow}-parallel #pipeline-editor-form"
+      view |> form(form, %{"pipeline" => %{"priority" => "70"}}) |> render_change()
+      render(view)
+      render_hook(view, "close", %{"key" => key})
+      assert has_element?(view, "#{flow}-close-warning")
+
+      # The editor's form is still there: Enter in a field submits it.
+      view |> form(form, %{"pipeline" => %{"priority" => "70"}}) |> render_submit()
+      render(view)
+      render(view)
+
+      refute has_element?(view, "#{flow}-close-warning")
     end
   end
 end

@@ -255,15 +255,25 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowParallel do
   `:unhandled` for anything else, or while the editor is not drawn.
   """
   @spec message(map(), term(), term()) :: {map(), [term()]} | :unhandled
-  def message(%{layout: layout, parallel: parallel} = state, message, _user)
+  def message(%{layout: layout} = state, message, _user)
       when layout in [:parallel, :text] do
-    case PipelineEditorHost.message(message, parallel.host) do
+    case PipelineEditorHost.message(message, state.parallel.host) do
       :unhandled -> :unhandled
-      {effect, host} -> effect(%{state | parallel: %{parallel | host: host}}, effect)
+      {effect, host} -> effect(after_host(state, host), effect)
     end
   end
 
   def message(_state, _message, _user), do: :unhandled
+
+  # The closing question is the flow's, while it is about the editor's draft:
+  # once that is clean (a save with the question up) nothing is left to ask.
+  defp after_host(%{parallel: parallel} = state, host) do
+    %{
+      state
+      | parallel: %{parallel | host: host},
+        close_warning: state.close_warning and host.dirty
+    }
+  end
 
   defp effect(state, :none), do: {state, []}
 

@@ -280,6 +280,30 @@ defmodule AlterneraProxyWeb.Features.PipelinesListTest do
       refute_has(session, "#pipelines-labels-view", text: r.orders.host_pattern)
     end
 
+    test "a host label sorts a pipeline under that host, not its host pattern", %{
+      conn: conn,
+      tenant: tenant,
+      pipelines: r
+    } do
+      labelled =
+        create_pipeline(tenant, "Z private callee", "*",
+          priority: 300,
+          labels: %{"host" => "orders.internal"}
+        )
+
+      # The tree starts collapsed: its headers are the groups.
+      conn
+      |> visit("/pipelines")
+      |> assert_has("#pipelines-labels-view", text: "orders.internal")
+      |> refute_has("#pipelines-labels-view", text: "*")
+
+      session = visit(conn, @page <> "&pipelines_list_labels=host%3Dorders.internal")
+
+      assert_has(session, @table, text: labelled.name)
+      assert_has(session, @table, text: r.continuing.name)
+      refute_has(session, @table, text: r.orders.name)
+    end
+
     test "a hand-edited label param matches nothing and can be removed", %{
       conn: conn,
       pipelines: r

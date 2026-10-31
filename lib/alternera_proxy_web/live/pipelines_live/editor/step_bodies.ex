@@ -928,6 +928,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.StepBodies do
         No conditions.
       </p>
       <ConditionEditor.rows
+        text_event="keyup"
         id_prefix={@ctx.dom_prefix <> "pipeline-condition-"}
         conditions={@conditions}
         target={@ctx.myself}

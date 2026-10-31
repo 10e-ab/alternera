@@ -32,16 +32,8 @@ defmodule AlterneraProxyWeb.Components.AssistantSidebar do
     differ (FR-016), then `ConversationServer.send_message/4`; a refusal
     while a turn runs shows the "wait" notice (FR-009).
 
-  ## Drafts to review
-
-  The drafts the agent changed and has not saved (FR-023) come with the
-  attach snapshot and with `{:drafts_changed, drafts}`; each shows as a
-  notice above the input, linking to the editor of a saved pipeline or
-  test (a draft of a new one has no page to open yet). *Dismiss* takes it
-  off the server's list (`ConversationServer.dismiss_draft/3`).
-
-  The component's own events: stop, permission (allow/deny), dismiss a
-  draft notice, new, open and delete conversation, and the conversation
+  The component's own events: stop, permission (allow, allow in this
+  session, deny), new, open and delete conversation, and the conversation
   list toggle.
   """
 
@@ -87,7 +79,6 @@ defmodule AlterneraProxyWeb.Components.AssistantSidebar do
     |> assign(:pending, nil)
     |> assign(:next_model, nil)
     |> assign(:next_effort, nil)
-    |> assign(:drafts, [])
     |> assign(:notice, nil)
   end
 
@@ -170,7 +161,6 @@ defmodule AlterneraProxyWeb.Components.AssistantSidebar do
       |> assign(:turn_id, snapshot.turn_id)
       |> assign(:streamed_text, snapshot.streamed_text)
       |> assign(:pending, snapshot.pending_permission)
-      |> assign(:drafts, snapshot.drafts)
     else
       {:error, error} ->
         Logger.error(
@@ -238,8 +228,6 @@ defmodule AlterneraProxyWeb.Components.AssistantSidebar do
     |> assign(:conversations, conversations)
     |> assign(:tenant_name, tenant_name(conversation.tenant_id))
   end
-
-  defp apply_event(socket, {:drafts_changed, drafts}), do: assign(socket, :drafts, drafts)
 
   defp apply_event(socket, _event), do: socket
 
@@ -433,9 +421,15 @@ defmodule AlterneraProxyWeb.Components.AssistantSidebar do
   end
 
   def handle_event("permission", %{"req" => req_id, "decision" => decision}, socket)
-      when decision in ["allow", "deny"] do
+      when decision in ["allow", "allow_session", "deny"] do
     %{conversation: conversation, current_user: user} = socket.assigns
-    decision = if decision == "allow", do: :allow, else: :deny
+
+    decision =
+      case decision do
+        "allow" -> :allow
+        "allow_session" -> :allow_session
+        "deny" -> :deny
+      end
 
     socket =
       case conversation && Permissions.answer(conversation.id, req_id, decision, user) do
@@ -449,16 +443,6 @@ defmodule AlterneraProxyWeb.Components.AssistantSidebar do
         nil ->
           socket
       end
-
-    {:noreply, socket}
-  end
-
-  def handle_event("dismiss_draft", %{"kind" => kind, "id" => id}, socket)
-      when kind in ["pipeline", "test"] do
-    kind = if kind == "pipeline", do: :pipeline, else: :test
-
-    if socket.assigns.server,
-      do: ConversationServer.dismiss_draft(socket.assigns.server, kind, id)
 
     {:noreply, socket}
   end
@@ -829,7 +813,6 @@ defmodule AlterneraProxyWeb.Components.AssistantSidebar do
         </div>
 
         <div class="border-t border-gray-200 dark:border-gray-700 px-4 py-3 space-y-2 shrink-0">
-          <.draft_notice :for={draft <- @drafts} draft={draft} myself={@myself} />
           <.callout :if={@notice == :busy} id="assistant-busy-notice" kind={:info} size={:sm}>
             Wait for the current answer, or stop it, before sending the next message.
           </.callout>
@@ -1227,59 +1210,6 @@ defmodule AlterneraProxyWeb.Components.AssistantSidebar do
     """
   end
 
-  attr :draft, :map, required: true
-  attr :myself, :any, required: true
-
-  defp draft_notice(assigns) do
-    assigns =
-      assigns
-      |> assign(:dom_id, "assistant-draft-#{assigns.draft.kind}-#{draft_dom_key(assigns.draft)}")
-      |> assign(:path, draft_path(assigns.draft))
-
-    ~H"""
-    <.callout id={@dom_id} kind={:info} size={:sm} icon="hero-pencil-square">
-      <:title>
-        <%= if @draft.name do %>
-          The assistant changed the draft of {@draft.kind} {@draft.name}
-        <% else %>
-          The assistant changed the draft of a new {@draft.kind}
-        <% end %>
-      </:title>
-      <div class="flex items-center gap-3">
-        <span>Nothing reaches traffic until the draft is saved.</span>
-        <.link
-          :if={@path}
-          id={"#{@dom_id}-open"}
-          navigate={@path}
-          class="font-medium text-blue-600 dark:text-blue-400 hover:underline whitespace-nowrap"
-        >
-          Review in the editor
-        </.link>
-        <button
-          type="button"
-          id={"#{@dom_id}-dismiss"}
-          phx-click="dismiss_draft"
-          phx-value-kind={@draft.kind}
-          phx-value-id={@draft.document_id}
-          phx-target={@myself}
-          class="ml-auto text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200"
-          aria-label="Dismiss"
-        >
-          <.icon name="hero-x-mark" class="w-4 h-4" />
-        </button>
-      </div>
-    </.callout>
-    """
-  end
-
-  # A draft of a document not saved yet has no editor page.
-  defp draft_path(%{document_id: "new:" <> _}), do: nil
-  defp draft_path(%{kind: :pipeline, document_id: id}), do: ~p"/pipelines/#{id}/edit"
-  defp draft_path(%{kind: :test, document_id: id}), do: ~p"/tests/#{id}/edit"
-
-  defp draft_dom_key(%{document_id: "new:" <> id}), do: "new-" <> id
-  defp draft_dom_key(%{document_id: id}), do: id
-
   attr :card, :map, required: true
   attr :myself, :any, required: true
 
@@ -1329,7 +1259,7 @@ defmodule AlterneraProxyWeb.Components.AssistantSidebar do
             data-countdown
           >{countdown(@card.expires_at)}</time>
         </span>
-        <div class="ml-auto flex gap-2">
+        <div class="ml-auto flex flex-wrap justify-end gap-2">
           <.alternera_button
             type="button"
             id="assistant-permission-deny"
@@ -1341,6 +1271,19 @@ defmodule AlterneraProxyWeb.Components.AssistantSidebar do
             phx-target={@myself}
           >
             Deny
+          </.alternera_button>
+          <.alternera_button
+            type="button"
+            id="assistant-permission-allow-session"
+            variant="secondary"
+            size="sm"
+            phx-click="permission"
+            phx-value-req={@card.req_id}
+            phx-value-decision="allow_session"
+            phx-target={@myself}
+            title="Don't ask again for this tool, or for this exact command or file, until the session ends"
+          >
+            Allow in this session
           </.alternera_button>
           <.alternera_button
             type="button"

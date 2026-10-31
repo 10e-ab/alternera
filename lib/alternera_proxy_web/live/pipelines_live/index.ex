@@ -2346,7 +2346,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
   end
 
   # Synthetic label keys auto-derived from pipeline attributes so the tree view is
-  # immediately useful even when no explicit labels have been added.
+  # immediately useful even when no explicit labels have been added. A `host`
+  # label wins over the host pattern: a private pipeline's pattern is `*`, and
+  # the label is how it sorts under the host it serves.
   @synthetic_label_keys ["host", "name"]
 
   defp load_available_label_keys(socket) do
@@ -2387,8 +2389,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
     end
   end
 
-  defp effective_has_key?(pipeline, "host"),
-    do: is_binary(pipeline.host_pattern) and pipeline.host_pattern != ""
+  defp effective_has_key?(pipeline, "host"), do: effective_label_value(pipeline, "host") != nil
 
   defp effective_has_key?(pipeline, "name"),
     do: is_binary(pipeline.name) and pipeline.name != ""
@@ -2396,7 +2397,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
   defp effective_has_key?(pipeline, key),
     do: Map.has_key?(pipeline.labels || %{}, key)
 
-  defp effective_label_value(pipeline, "host"), do: pipeline.host_pattern
+  defp effective_label_value(pipeline, "host") do
+    Enum.find([(pipeline.labels || %{})["host"], pipeline.host_pattern], &(&1 not in [nil, ""]))
+  end
+
   defp effective_label_value(pipeline, "name"), do: pipeline.name
   defp effective_label_value(pipeline, key), do: (pipeline.labels || %{})[key]
 
@@ -2482,9 +2486,17 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
   defp maybe_filter_by_labels(query, label_filters) do
     Enum.reduce(label_filters, query, fn {key, value}, q ->
       case key do
-        "host" -> Ash.Query.filter(q, host_pattern == ^value)
-        "name" -> Ash.Query.filter(q, name == ^value)
-        _ -> Ash.Query.filter(q, fragment("?->>? = ?", labels, ^key, ^value))
+        "host" ->
+          Ash.Query.filter(
+            q,
+            fragment("COALESCE(NULLIF(?->>'host', ''), ?) = ?", labels, host_pattern, ^value)
+          )
+
+        "name" ->
+          Ash.Query.filter(q, name == ^value)
+
+        _ ->
+          Ash.Query.filter(q, fragment("?->>? = ?", labels, ^key, ^value))
       end
     end)
   end

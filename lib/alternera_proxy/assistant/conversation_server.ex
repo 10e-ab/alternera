@@ -41,21 +41,9 @@ defmodule AlterneraProxy.Assistant.ConversationServer do
   * `{:permission_requested, card}` / `{:permission_resolved, req_id, outcome, row}`
   * `{:turn_finished, turn_id, row}` — the `:result` or `:error` row
   * `{:conversation_changed, conversation}`
-  * `{:drafts_changed, drafts}` — the drafts with unsaved changes to review
 
   The server stops `:idle_ms` (10 min) after the last turn when no sidebar
   is attached.
-
-  ## Drafts to review (FR-023)
-
-  The agent edits a pipeline or a test through the shared draft
-  (`AlterneraProxy.Mcp.EditingTools`), and nothing it does there reaches
-  traffic until the draft is saved. When an `apply_editing_ops` call of
-  the agent succeeds, the draft its token names joins the server's list
-  of drafts to review (`%{kind, document_id, name, at}`, oldest first);
-  a successful `commit_editing_session` takes it off, as do
-  `dismiss_draft/3` and a tenant switch. The list is held by this process
-  only and goes with it; the draft itself stays in the session.
 
   ## Form proposals (spec 058, R4)
 
@@ -121,7 +109,7 @@ defmodule AlterneraProxy.Assistant.ConversationServer do
   @doc """
   Attaches a sidebar process (monitored; it keeps the server from idling
   out) and returns what a sidebar needs to catch up mid-turn:
-  `%{turn_id, streamed_text, pending_permission, drafts}`.
+  `%{turn_id, streamed_text, pending_permission}`.
   """
   @spec attach(pid(), pid()) :: {:ok, map()}
   def attach(server, sidebar), do: GenServer.call(server, {:attach, sidebar})
@@ -147,11 +135,6 @@ defmodule AlterneraProxy.Assistant.ConversationServer do
   """
   @spec leave_drafts(pid()) :: :ok
   def leave_drafts(server), do: GenServer.cast(server, :leave_drafts)
-
-  @doc "Takes a draft off the list of drafts to review."
-  @spec dismiss_draft(pid(), :pipeline | :test, String.t()) :: :ok
-  def dismiss_draft(server, kind, document_id),
-    do: GenServer.cast(server, {:dismiss_draft, kind, document_id})
 
   @doc """
   Clears the agent's context: the next turn starts a fresh agent session,
@@ -196,7 +179,8 @@ defmodule AlterneraProxy.Assistant.ConversationServer do
     do: GenServer.call(server, {:ask_permission, request}, timeout)
 
   @doc false
-  @spec answer_permission(pid(), String.t(), :allow | :deny, String.t()) :: :ok | {:error, term()}
+  @spec answer_permission(pid(), String.t(), Permissions.decision(), String.t()) ::
+          :ok | {:error, term()}
   def answer_permission(server, req_id, decision, user_id),
     do: GenServer.call(server, {:answer_permission, req_id, decision, user_id})
 
@@ -265,10 +249,11 @@ defmodule AlterneraProxy.Assistant.ConversationServer do
         plaintext: nil,
         turn: nil,
         pending: nil,
-        drafts: %{},
         # The join_editing_session tokens of the drafts the agent is in
         # (`leave_joined/1`).
         joined: MapSet.new(),
+        # The `{tool, target}` pairs the user allowed for this session.
+        session_grants: MapSet.new(),
         proposals: %{},
         sidebars: %{},
         idle_timer: nil,
@@ -300,8 +285,7 @@ defmodule AlterneraProxy.Assistant.ConversationServer do
     snapshot = %{
       turn_id: state.turn && state.turn.id,
       streamed_text: (state.turn && IO.iodata_to_binary(state.turn.streamed)) || "",
-      pending_permission: state.pending && state.pending.card,
-      drafts: draft_list(state)
+      pending_permission: state.pending && state.pending.card
     }
 
     {:reply, {:ok, snapshot}, cancel_idle(state)}
@@ -467,47 +451,22 @@ defmodule AlterneraProxy.Assistant.ConversationServer do
     end
   end
 
-  def handle_call({:ask_permission, _request}, _from, %{pending: %{}} = state) do
-    {:reply, {:error, :pending}, state}
-  end
-
+  # Allowed for this session comes first: the agent's parallel calls arrive
+  # while a card is open, and a granted one needs no card of its own.
   def handle_call({:ask_permission, request}, from, state) do
-    req_id = Ecto.UUID.generate()
-    timeout = Permissions.timeout_ms()
-    expires_at = DateTime.add(DateTime.utc_now(), timeout, :millisecond)
-    turn_id = state.turn && state.turn.id
+    {title, target, _change} = details = card_details(state, request.tool_name, request.input)
 
-    {title, target, change} = card_details(state, request.tool_name, request.input)
+    cond do
+      MapSet.member?(state.session_grants, session_grant(request.tool_name, target)) ->
+        record_session_allowed(state, request, title, target)
+        {:reply, {:ok, :allowed}, state}
 
-    row =
-      append(state, %{
-        turn_id: turn_id,
-        kind: :permission,
-        tool_name: request.tool_name,
-        tool_use_id: request[:tool_use_id],
-        input_summary: truncate(row_summary(request, title, target)),
-        outcome: :pending
-      })
+      state.pending ->
+        {:reply, {:error, :pending}, state}
 
-    card = %{
-      req_id: req_id,
-      tool: request.tool_name,
-      title: title,
-      target: target,
-      change: change,
-      expires_at: expires_at,
-      message_id: row && row.id
-    }
-
-    timer = Process.send_after(self(), {:permission_timeout, req_id}, timeout)
-    pending = %{req_id: req_id, from: from, timer: timer, row: row, card: card}
-
-    Logger.info(
-      "Assistant conversation #{state.conversation.id}: permission asked for #{request.tool_name}"
-    )
-
-    broadcast(state, {:permission_requested, card})
-    {:noreply, %{state | pending: pending}}
+      true ->
+        {:noreply, open_card(state, request, details, from)}
+    end
   end
 
   def handle_call({:answer_permission, _req_id, _decision, user_id}, _from, state)
@@ -520,8 +479,9 @@ defmodule AlterneraProxy.Assistant.ConversationServer do
         _from,
         %{pending: %{req_id: req_id}} = state
       ) do
-    outcome = if decision == :allow, do: :allowed, else: :denied
-    Logger.info("Assistant conversation #{state.conversation.id}: permission #{outcome}")
+    outcome = if decision == :deny, do: :denied, else: :allowed
+    Logger.info("Assistant conversation #{state.conversation.id}: permission #{decision}")
+    state = if decision == :allow_session, do: grant_session(state), else: state
     {:reply, :ok, resolve_permission(state, outcome, "#{outcome} in the sidebar")}
   end
 
@@ -604,9 +564,6 @@ defmodule AlterneraProxy.Assistant.ConversationServer do
   def handle_cast(:stop_turn, state), do: {:noreply, state}
 
   def handle_cast(:leave_drafts, state), do: {:noreply, leave_joined(state)}
-
-  def handle_cast({:dismiss_draft, kind, document_id}, state),
-    do: {:noreply, drop_draft(state, {kind, document_id})}
 
   @impl true
   def handle_info({:turn_event, pid, event}, %{turn: %{pid: pid}} = state),
@@ -1071,6 +1028,75 @@ defmodule AlterneraProxy.Assistant.ConversationServer do
 
   # --- Permission cards ----------------------------------------------------
 
+  defp open_card(state, request, {title, target, change}, from) do
+    req_id = Ecto.UUID.generate()
+    timeout = Permissions.timeout_ms()
+    expires_at = DateTime.add(DateTime.utc_now(), timeout, :millisecond)
+
+    row =
+      append(state, %{
+        turn_id: state.turn && state.turn.id,
+        kind: :permission,
+        tool_name: request.tool_name,
+        tool_use_id: request[:tool_use_id],
+        input_summary: truncate(row_summary(request, title, target)),
+        outcome: :pending
+      })
+
+    card = %{
+      req_id: req_id,
+      tool: request.tool_name,
+      title: title,
+      target: target,
+      change: change,
+      expires_at: expires_at,
+      message_id: row && row.id
+    }
+
+    timer = Process.send_after(self(), {:permission_timeout, req_id}, timeout)
+    grant = session_grant(request.tool_name, target)
+    pending = %{req_id: req_id, from: from, timer: timer, row: row, card: card, grant: grant}
+
+    Logger.info(
+      "Assistant conversation #{state.conversation.id}: permission asked for #{request.tool_name}"
+    )
+
+    broadcast(state, {:permission_requested, card})
+    %{state | pending: pending}
+  end
+
+  # What Allow in this session covers: a proxy tool whole, as each call names
+  # another pipeline or setting; a command or a file only as it stands, since
+  # allowing one command must not allow every command. Held by this process
+  # only, so a grant ends with the server, and a tenant switch drops it
+  # (`do_switch_tenant/2`).
+  defp session_grant("mcp__" <> _ = tool, _target), do: tool
+  defp session_grant(tool, target), do: {tool, target}
+
+  defp grant_session(%{pending: %{grant: grant}} = state),
+    do: %{state | session_grants: MapSet.put(state.session_grants, grant)}
+
+  # No card, but the transcript still says what ran and why.
+  defp record_session_allowed(state, request, title, target) do
+    turn_id = state.turn && state.turn.id
+
+    row =
+      append(state, %{
+        turn_id: turn_id,
+        kind: :permission,
+        tool_name: request.tool_name,
+        tool_use_id: request[:tool_use_id],
+        input_summary: truncate(row_summary(request, title, target)),
+        outcome: :allowed
+      })
+
+    Logger.info(
+      "Assistant conversation #{state.conversation.id}: #{request.tool_name} allowed for this session"
+    )
+
+    broadcast(state, {:message, turn_id, row})
+  end
+
   defp resolve_permission(%{pending: pending} = state, outcome, note) do
     Process.cancel_timer(pending.timer)
     GenServer.reply(pending.from, {:ok, outcome})
@@ -1121,14 +1147,15 @@ defmodule AlterneraProxy.Assistant.ConversationServer do
   # A proxy tool (a delete, a settings update): its own arguments, which it
   # takes under "input", as "key: value" pairs. A draft's token says nothing
   # to the user and is left out.
-  defp card_details(_state, "mcp__" <> _ = tool, %{"input" => args}) when is_map(args) do
+  defp card_details(state, "mcp__" <> _ = tool, %{"input" => args}) when is_map(args) do
     target =
       args
       |> Map.delete("token")
       |> Enum.take(6)
       |> Enum.map_join(", ", fn {key, value} -> "#{key}: #{card_value(value)}" end)
 
-    {proxy_title(tool), if(target == "", do: nil, else: target), nil}
+    title = proxy_title(tool) <> pipeline_named(state, tool, args)
+    {title, if(target == "", do: nil, else: target), nil}
   end
 
   defp card_details(_state, tool, input) when is_map(input) do
@@ -1149,10 +1176,29 @@ defmodule AlterneraProxy.Assistant.ConversationServer do
 
   defp card_details(_state, tool, _input), do: {builtin_title(tool), nil, nil}
 
-  # The transcript row of a card: a save names its draft; anything else
-  # shows its target, or its arguments without one.
-  defp row_summary(%{tool_name: @proxy_tool_prefix <> "commit_editing_session"}, title, target),
-    do: Enum.join(Enum.reject([title, target], &is_nil/1), " ")
+  # Which pipeline a delete is about: its id alone says nothing to the user.
+  defp pipeline_named(
+         state,
+         @proxy_tool_prefix <> "delete_pipeline",
+         %{"pipeline_id" => id}
+       )
+       when is_binary(id) do
+    case document_name(state, state.conversation.tenant_id, :pipeline, id) do
+      nil -> ""
+      name -> " " <> name
+    end
+  end
+
+  defp pipeline_named(_state, _tool, _args), do: ""
+
+  # The transcript row of a card: a save or a pipeline's delete says which;
+  # anything else shows its target, or its arguments without one.
+  defp row_summary(%{tool_name: tool}, title, target)
+       when tool in [
+              @proxy_tool_prefix <> "commit_editing_session",
+              @proxy_tool_prefix <> "delete_pipeline"
+            ],
+       do: Enum.join(Enum.reject([title, target], &is_nil/1), " ")
 
   defp row_summary(_request, _title, target) when is_binary(target), do: target
   defp row_summary(request, _title, _target), do: summary(request.input)
@@ -1307,7 +1353,7 @@ defmodule AlterneraProxy.Assistant.ConversationServer do
            ),
          state = %{state | conversation: conversation, key: nil, plaintext: nil, proposals: %{}},
          {:ok, state} <- mint_key(state) do
-      state = state |> clear_drafts() |> leave_joined()
+      state = leave_joined(%{state | session_grants: MapSet.new()})
       row = append(state, %{kind: :system, text: "Now working in tenant #{tenant.name}."})
       broadcast(state, {:message, nil, row})
       broadcast(state, {:conversation_changed, conversation})
@@ -1337,52 +1383,34 @@ defmodule AlterneraProxy.Assistant.ConversationServer do
     end
   end
 
-  # --- Drafts to review ----------------------------------------------------
-
-  @draft_tools %{
-    "mcp__alternera_proxy__apply_editing_ops" => :changed,
-    "mcp__alternera_proxy__commit_editing_session" => :saved,
-    "mcp__alternera_proxy__leave_editing_session" => :left
-  }
+  # --- Drafts the agent joined ---------------------------------------------
 
   @join_tool "mcp__alternera_proxy__join_editing_session"
+  @leave_tool "mcp__alternera_proxy__leave_editing_session"
 
-  # Which draft an editing call is about, from its token, kept until its
-  # result says whether it succeeded. The proxy's tools take their
-  # arguments under "input", as `summary/1` reads them too.
-  # A join's token comes in its result, so the call is only marked here.
+  # Which draft a join or a leave is about, kept until its result says
+  # whether it succeeded. The proxy's tools take their arguments under
+  # "input", as `summary/1` reads them too. A join's token comes in its
+  # result, so the call is only marked here.
   defp remember_draft_call(state, %{name: @join_tool, id: id}),
     do: put_in(state.turn.draft_calls[id], :join)
 
-  defp remember_draft_call(state, %{name: name, input: input, id: id}) do
-    with {:ok, how} <- Map.fetch(@draft_tools, name),
-         %{"input" => %{"token" => token}} <- input,
-         {:ok, {tenant_id, kind, document_id}} <- EditingTools.token_document(token) do
-      call = {how, tenant_id, kind, document_id}
-      put_in(state.turn.draft_calls[id], if(how == :left, do: {:left, token}, else: call))
-    else
-      _ -> state
+  defp remember_draft_call(state, %{name: @leave_tool, input: input, id: id}) do
+    case input do
+      %{"input" => %{"token" => token}} -> put_in(state.turn.draft_calls[id], {:left, token})
+      _no_token -> state
     end
   end
+
+  defp remember_draft_call(state, _use), do: state
 
   defp note_draft(state, %{is_error: true}), do: state
 
   defp note_draft(state, %{tool_use_id: id} = result) do
     case Map.get(state.turn.draft_calls, id) do
-      :join ->
-        note_join(state, result)
-
-      {:left, token} ->
-        %{state | joined: MapSet.delete(state.joined, token)}
-
-      {:changed, tenant_id, kind, document_id} ->
-        add_draft(state, tenant_id, kind, document_id)
-
-      {:saved, _tenant_id, kind, document_id} ->
-        drop_draft(state, {kind, document_id})
-
-      nil ->
-        state
+      :join -> note_join(state, result)
+      {:left, token} -> %{state | joined: MapSet.delete(state.joined, token)}
+      nil -> state
     end
   end
 
@@ -1412,35 +1440,6 @@ defmodule AlterneraProxy.Assistant.ConversationServer do
     end
 
     %{state | joined: MapSet.new()}
-  end
-
-  defp add_draft(state, tenant_id, kind, document_id) do
-    if Map.has_key?(state.drafts, {kind, document_id}) do
-      state
-    else
-      draft = %{
-        kind: kind,
-        document_id: document_id,
-        name: document_name(state, tenant_id, kind, document_id),
-        at: DateTime.utc_now()
-      }
-
-      state = put_in(state.drafts[{kind, document_id}], draft)
-      broadcast(state, {:drafts_changed, draft_list(state)})
-      state
-    end
-  end
-
-  defp drop_draft(state, key) do
-    case Map.pop(state.drafts, key) do
-      {nil, _drafts} ->
-        state
-
-      {_draft, drafts} ->
-        state = %{state | drafts: drafts}
-        broadcast(state, {:drafts_changed, draft_list(state)})
-        state
-    end
   end
 
   # The card shows "Opened" instead of its button once the proposal was
@@ -1475,16 +1474,6 @@ defmodule AlterneraProxy.Assistant.ConversationServer do
     %{state | proposals: proposals}
   end
 
-  defp clear_drafts(%{drafts: drafts} = state) when drafts == %{}, do: state
-
-  defp clear_drafts(state) do
-    state = %{state | drafts: %{}}
-    broadcast(state, {:drafts_changed, []})
-    state
-  end
-
-  defp draft_list(state), do: state.drafts |> Map.values() |> Enum.sort_by(& &1.at, DateTime)
-
   # A draft of a document not saved yet ("new:<uuid>") has no name to read.
   defp document_name(_state, _tenant_id, _kind, "new:" <> _), do: nil
 
@@ -1498,7 +1487,7 @@ defmodule AlterneraProxy.Assistant.ConversationServer do
 
       {:error, error} ->
         Logger.warning(
-          "Assistant conversation #{state.conversation.id}: #{kind} #{document_id} not read for the draft notice: #{inspect(error)}"
+          "Assistant conversation #{state.conversation.id}: #{kind} #{document_id} not read for its name: #{inspect(error)}"
         )
 
         nil

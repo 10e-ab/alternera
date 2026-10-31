@@ -398,7 +398,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.DetailsColumn do
                 value={value}
                 data-editing-node="labels"
                 data-editing-field={key}
+                phx-keyup="update_label_value"
                 phx-blur="update_label_value"
+                phx-debounce="300"
                 phx-value-key={key}
                 phx-target={@myself}
                 class="alternera-input-sm flex-1"
@@ -570,6 +572,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.DetailsColumn do
           </fieldset>
 
           <ConditionEditor.rows
+            text_event="keyup"
             id_prefix={@dom_prefix <> "pipeline-condition-"}
             conditions={Map.get(@pipeline, :conditions) || %{}}
             target={@myself}

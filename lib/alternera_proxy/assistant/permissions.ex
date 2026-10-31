@@ -29,6 +29,14 @@ defmodule AlterneraProxy.Assistant.Permissions do
           user_id: String.t()
         }
 
+  @typedoc """
+  The user's answer: `:allow_session` also allows a proxy tool, or the same
+  command or file of any other tool, without a card for the rest of the
+  session (the conversation's server, until it stops or the conversation
+  changes tenant).
+  """
+  @type decision :: :allow | :allow_session | :deny
+
   @doc "How long a card waits for an answer, in milliseconds."
   @spec timeout_ms() :: pos_integer()
   def timeout_ms,
@@ -70,9 +78,10 @@ defmodule AlterneraProxy.Assistant.Permissions do
   The user's answer to the open card `req_id`. Only the conversation's own
   user may answer; anyone else gets `{:error, :not_owner}`.
   """
-  @spec answer(String.t(), String.t(), :allow | :deny, %{id: String.t()}) ::
+  @spec answer(String.t(), String.t(), decision(), %{id: String.t()}) ::
           :ok | {:error, term()}
-  def answer(conversation_id, req_id, decision, user) when decision in [:allow, :deny] do
+  def answer(conversation_id, req_id, decision, user)
+      when decision in [:allow, :allow_session, :deny] do
     result =
       case Conversations.lookup(conversation_id) do
         nil -> {:error, :not_running}

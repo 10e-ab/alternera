@@ -3022,8 +3022,10 @@ pipeline then shows how its tests fared. See
 ### Grouping and filtering the list
 
 **Tree** is the default view. It groups pipelines by a key you pick: the
-synthetic keys `host` (the host pattern, the default) and `name`, plus
-every label key your pipelines carry. The pipelines **Default Organize
+synthetic keys `host` (a `host` label when the pipeline has one, else the
+host pattern; the default) and `name`, plus every label key your pipelines
+carry. A private pipeline's pattern is `*`, so a `host` label is how it
+sorts under the host it serves. The pipelines **Default Organize
 By** on the tenant's [**Tree views**](tenant-settings.md#tree-views)
 card replaces the `host` default, keeping only keys your pipelines
 carry. **+ Add level** nests another key

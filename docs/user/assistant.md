@@ -257,7 +257,12 @@ there yourself.
 
 With a folder set, the agent reads inside it without asking, and every write or
 command waits for you: a card says what the agent wants to do, with the
-tool's name, the file or the command, and, for an edit, the change. **Allow** lets that one action run; **Deny**
+tool's name, the file or the command, and, for an edit, the change. **Allow** lets that one action run; **Allow in this session** also stops asking
+for that kind of action: every further use of the same proxy tool, so
+allowing one pipeline's delete allows the next ones, while a command or a
+file tool is allowed only for that exact command or file. It lasts
+until the conversation stops running or moves to another tenant, and the
+sidebar still lists each action it let through. **Deny**
 refuses it and the agent continues without it. A card that is not answered
 within ten minutes is denied, and says so.
 
@@ -348,13 +353,9 @@ Before it saves, the agent can run the draft against a recorded exchange
 as the editor's preview does; at **Configuration only** it sees only
 whether the pipeline matched and what each step did, not the exchange's
 values.
-Once it has changed a draft, the sidebar shows a notice naming the
-pipeline, with **Review in the editor**, which opens it; the editor's
-draft panel is where you review what it did. The notice goes away when the
-agent saves the draft, or when you dismiss it; a draft of a pipeline that
-does not exist yet has no editor to open until it is saved. The agent says
+The editor's draft panel is where you review what it did. The agent says
 in the sidebar what it saved. While your sidebar is open, the editor does
 not pop up a notification for each change your own assistant makes, since
-the sidebar already shows them; the changed fields still light up and stay
+the sidebar already shows the agent working; the changed fields still light up and stay
 marked. Other agents' changes, and other people's assistants', still
 raise their notification.

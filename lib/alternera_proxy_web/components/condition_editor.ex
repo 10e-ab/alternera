@@ -21,7 +21,7 @@ defmodule AlterneraProxyWeb.Components.ConditionEditor do
       both.
     * `enabled_toggle?`: a per-row checkbox (`toggle_condition`, `key`); a
       condition without `"enabled"` is enabled.
-    * `text_event`: text inputs report on `"blur"` or, debounced, on
+    * `text_event`: text inputs report on `"blur"` or, debounced and on blur, on
       `"keyup"`.
     * `masking`/`value_states`: a header or query value the tenant's masking
       hides renders as `MaskedValue` (ref `condition:<key>`).
@@ -477,7 +477,11 @@ defmodule AlterneraProxyWeb.Components.ConditionEditor do
   defp sorted(_conditions), do: []
 
   defp text_event_attrs("keyup"),
-    do: [{"phx-keyup", "update_condition"}, {"phx-debounce", "300"}]
+    do: [
+      {"phx-keyup", "update_condition"},
+      {"phx-blur", "update_condition"},
+      {"phx-debounce", "300"}
+    ]
 
   defp text_event_attrs(_blur), do: [{"phx-blur", "update_condition"}]
 

@@ -441,10 +441,7 @@ defmodule AlterneraProxy.Assistant.ConversationServerTest do
     server = open(ctx, "edit_pipeline", document_id: pipeline.id)
     :ok = ConversationServer.send_message(server, "describe the orders pipeline", ctx.admin)
 
-    # Joining and applying need no card; the draft is listed to review.
-    assert_receive {:assistant, _, {:drafts_changed, [%{document_id: document_id}]}}, 10_000
-    assert document_id == pipeline.id
-
+    # Joining and applying need no card.
     assert_receive {:assistant, _, {:permission_requested, card}}, 10_000
     assert card.tool == "mcp__alternera_proxy__commit_editing_session"
     # The card names the draft rather than showing its token.
@@ -471,9 +468,67 @@ defmodule AlterneraProxy.Assistant.ConversationServerTest do
       )
 
     assert saved.description == "Set by the assistant"
+  end
 
-    # The save takes the draft off the list.
-    assert_receive {:assistant, _, {:drafts_changed, []}}, 5_000
+  test "allowing in this session skips the card for that tool and target only", ctx do
+    server = open(ctx, "simple_text")
+
+    ask = fn command ->
+      Task.async(fn ->
+        Permissions.ask(ctx.conversation.id, %{
+          tool_name: "Bash",
+          input: %{"command" => command},
+          tool_use_id: nil,
+          user_id: ctx.admin.id
+        })
+      end)
+    end
+
+    first = ask.("mix test")
+    assert_receive {:assistant, _, {:permission_requested, card}}, 5_000
+    :ok = Permissions.answer(ctx.conversation.id, card.req_id, :allow_session, ctx.admin)
+    assert {:ok, :allowed} = Task.await(first)
+
+    # The same command: no card, and the transcript still says so.
+    assert {:ok, :allowed} = Task.await(ask.("mix test"))
+    refute_received {:assistant, _, {:permission_requested, _}}
+    assert_receive {:assistant, _, {:message, _, %{kind: :permission, outcome: :allowed}}}
+
+    # Another command asks.
+    other = ask.("rm -rf deps")
+    assert_receive {:assistant, _, {:permission_requested, card}}, 5_000
+    :ok = Permissions.answer(ctx.conversation.id, card.req_id, :deny, ctx.admin)
+    assert {:ok, :denied} = Task.await(other)
+    assert is_pid(server)
+  end
+
+  test "allowing a proxy tool in this session covers its other calls, and names the pipeline",
+       ctx do
+    open(ctx, "simple_text")
+    tool = "mcp__alternera_proxy__delete_pipeline"
+
+    orders =
+      AlterneraProxy.PipelineFactory.insert_pipeline(%{tenant_id: ctx.tenant.id, name: "Orders"})
+
+    ask = fn id ->
+      Task.async(fn ->
+        Permissions.ask(ctx.conversation.id, %{
+          tool_name: tool,
+          input: %{"input" => %{"pipeline_id" => id}},
+          tool_use_id: nil,
+          user_id: ctx.admin.id
+        })
+      end)
+    end
+
+    first = ask.(orders.id)
+    assert_receive {:assistant, _, {:permission_requested, card}}, 5_000
+    assert card.title == "Delete pipeline Orders"
+    :ok = Permissions.answer(ctx.conversation.id, card.req_id, :allow_session, ctx.admin)
+    assert {:ok, :allowed} = Task.await(first)
+
+    assert {:ok, :allowed} = Task.await(ask.(Ecto.UUID.generate()))
+    refute_received {:assistant, _, {:permission_requested, _}}
   end
 
   test "a delete asks for a card first; a deny keeps it from running", ctx do

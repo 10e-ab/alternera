@@ -532,7 +532,7 @@ action's `tool_input`. The action calls `Permissions.ask/2`, which makes a
 `GenServer.call` to the conversation's server and waits. The server writes a
 `:permission` row (`outcome: :pending`), broadcasts the card (tool, a
 title saying what it would do — "Delete pipeline" from a proxy tool's
-name, "Run a command" for `Bash`, "Save the draft of pipeline <name>" for
+name, with the pipeline's name when it can be read, "Run a command" for `Bash`, "Save the draft of pipeline <name>" for
 `commit_editing_session`, whose token is decoded rather than shown —,
 target — the file, command, URL or the proxy tool's arguments without a
 draft token — and, for an edit, the old and new text) and
@@ -544,6 +544,15 @@ the JSON the CLI expects, `{"behavior":"allow","updatedInput":…}` or
 card while one is open, a server that is gone, a turn that ended) is a
 deny. The request process blocks for as long as the card is open, which the
 660 s server timeout above allows.
+
+*Allow in this session* answers the card with `:allow_session`: the server
+adds the card's grant to `session_grants`, and a later `ask_permission` with
+the same grant is allowed at once, with a `:permission` row
+(`outcome: :allowed`) and no card, even while another card is open. A proxy
+tool's grant is the tool, as each call names another pipeline or setting; any
+other tool's is `{tool, target}`, so that allowing one command or file does
+not allow the tool. The grants live in the server process only and a tenant switch clears
+them.
 
 === Links and proposals
 
@@ -749,26 +758,7 @@ evenly. Below `lg` the sidebar lies over the dialog. The toast region
 (`#toast-region`, built in `app.js`) is `z-[70]`, over both.
 
 A sidebar that mounts mid-turn renders the rows and catches up from
-`attach/2`, which returns the streamed text so far, the open card and the
-drafts to review.
-
-The drafts to review are how the sidebar says that a draft has changes
-nobody has saved. The conversation's server reads them off the agent's
-own tool calls rather than off the editing session, which tells only its
-joined clients and has no PubSub topic of its own: when a tool call to
-`apply_editing_ops` succeeds, `Mcp.EditingTools.token_document/1` reads
-the draft's kind and document id from the call's token, and the server
-adds that draft (with the document's name, read once) to its list and
-broadcasts `{:drafts_changed, drafts}`. A successful
-`commit_editing_session` on the same draft takes it off, as do the
-notice's dismiss button (`ConversationServer.dismiss_draft/3`) and a
-tenant switch. The component renders one notice per draft above the
-input, with a link to `/pipelines/:id/edit` or `/tests/:id/edit`; a draft
-of a document not saved yet (`"new:<uuid>"`) has no editor page and gets
-no link. The list lives in the server process only: a server that stops
-forgets it, while the draft itself stays in its `Editing.Draft` row. A
-save made in the editor rather than by the agent leaves the notice until
-it is dismissed.
+`attach/2`, which returns the streamed text so far and the open card.
 
 The server also keeps the tokens of the drafts its agent is in: the
 `token` of each successful `join_editing_session` result, dropped again
