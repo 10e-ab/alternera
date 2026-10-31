@@ -176,8 +176,8 @@ defmodule AlterneraProxy.SSL.Pkcs12Test do
 
     System.cmd(
       "openssl",
-      ["pkcs12", "-in", path, "-passin", "env:AP_P12_TEST_PASS"] ++ args,
-      env: [{"AP_P12_TEST_PASS", passphrase}],
+      ["pkcs12", "-in", path, "-passin", "env:ALTERNERA_P12_TEST_PASS"] ++ args,
+      env: [{"ALTERNERA_P12_TEST_PASS", passphrase}],
       stderr_to_stdout: true
     )
   end

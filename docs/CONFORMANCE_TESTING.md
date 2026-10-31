@@ -712,7 +712,7 @@ somewhere else.
 
 Each `.env` change needs `docker compose up -d app`; the Dockerfile
 changes need `docker compose build app` first. Check for a running
-`ap-*` sibling container before restarting — a restart kills the run in
+`alternera-*` sibling container before restarting — a restart kills the run in
 flight.
 
 Two checks stand between a typo and a wasted run. `run_conformance.sh`

@@ -348,7 +348,7 @@ defmodule AlterneraProxy.SystemTest.ReverseProxyBasicTest do
       "connection: close\r\n\r\n"
   end
 
-  defp new_test_id(label), do: "ap-#{label}-#{System.unique_integer([:positive])}"
+  defp new_test_id(label), do: "alternera-#{label}-#{System.unique_integer([:positive])}"
 
   # ── Certificate helpers ───────────────────────────────────────────────
 

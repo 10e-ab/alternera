@@ -78,7 +78,7 @@ defmodule AlterneraProxy.SSL.Pkcs12 do
   # supplied friendly name is never interpolated into the script text.
   @script """
   exec 4>&1
-  err=$(printf %s "$AP_P12_CERT" | { exec 3<&0; printf %s "$AP_P12_KEY" | "$AP_P12_OPENSSL" pkcs12 -export -in /dev/fd/3 -inkey /dev/stdin -passout env:AP_P12_PASS "$@" 2>&1 >&4; })
+  err=$(printf %s "$ALTERNERA_P12_CERT" | { exec 3<&0; printf %s "$ALTERNERA_P12_KEY" | "$ALTERNERA_P12_OPENSSL" pkcs12 -export -in /dev/fd/3 -inkey /dev/stdin -passout env:ALTERNERA_P12_PASS "$@" 2>&1 >&4; })
   status=$?
   [ "$status" -eq 0 ] || printf %s "$err"
   exit "$status"
@@ -187,10 +187,10 @@ defmodule AlterneraProxy.SSL.Pkcs12 do
   # passphrase.
   defp build_env(openssl, cert_pem, key_pem, passphrase) do
     [
-      {~c"AP_P12_OPENSSL", to_charlist(openssl)},
-      {~c"AP_P12_CERT", to_charlist(ensure_trailing_newline(cert_pem))},
-      {~c"AP_P12_KEY", to_charlist(ensure_trailing_newline(key_pem))},
-      {~c"AP_P12_PASS", to_charlist(passphrase)}
+      {~c"ALTERNERA_P12_OPENSSL", to_charlist(openssl)},
+      {~c"ALTERNERA_P12_CERT", to_charlist(ensure_trailing_newline(cert_pem))},
+      {~c"ALTERNERA_P12_KEY", to_charlist(ensure_trailing_newline(key_pem))},
+      {~c"ALTERNERA_P12_PASS", to_charlist(passphrase)}
     ]
   end
 

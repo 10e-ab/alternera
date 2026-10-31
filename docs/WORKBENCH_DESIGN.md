@@ -146,7 +146,7 @@ today, where Back closes a viewer dialog (spec 066).
 ### Coexisting with `ModalStack`
 
 During the migration both run. An item moved into the Workbench stops being
-a `alternera_modal` with a `stack_key`; links to items that have not moved
+an `alternera_modal` with a `stack_key`; links to items that have not moved
 yet keep navigating as today. A Workbench item's link to a dialog that is
 still page-owned (in the spike, the trace's links to a pipeline or test
 editor) navigates the page behind and leaves the Workbench open.

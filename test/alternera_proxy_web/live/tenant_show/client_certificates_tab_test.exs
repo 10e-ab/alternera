@@ -386,7 +386,7 @@ defmodule AlterneraProxyWeb.ClientCertificatesTabTest do
     end
   end
 
-  # Row elements of a `alternera_simple_table` body, which carry
+  # Row elements of an `alternera_simple_table` body, which carry
   # `data-palette-row` and hang directly off the table's id.
   defp row_count(view, table_selector) do
     view
