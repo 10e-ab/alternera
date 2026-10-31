@@ -19,7 +19,6 @@ defmodule AlterneraProxyWeb.PipelinesLive.TestReviewUpdate do
   says why.
   """
 
-  alias AlterneraProxyWeb.ProxyMonitor.Shared.FormatHelpers
   use Phoenix.Component
 
   require Logger
@@ -30,6 +29,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.TestReviewUpdate do
   alias AlterneraProxy.DataMasker
   alias AlterneraProxy.Proxy.HttpExchange
   alias AlterneraProxy.Testing.PipelineTests
+  alias AlterneraProxyWeb.ProxyMonitor.Shared.FormatHelpers
 
   @doc """
   The candidate's exchange (nil when it is gone or cannot be read, logged)

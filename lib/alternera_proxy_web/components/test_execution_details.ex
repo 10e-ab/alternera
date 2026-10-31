@@ -21,7 +21,6 @@ defmodule AlterneraProxyWeb.Components.TestExecutionDetails do
   execution holds what was observed, which the accept actions write.
   """
 
-  alias AlterneraProxyWeb.ProxyMonitor.Shared.FormatHelpers
   use Phoenix.Component
 
   import AlterneraProxyWeb.Components.Icon, only: [icon: 1]
@@ -34,6 +33,7 @@ defmodule AlterneraProxyWeb.Components.TestExecutionDetails do
   alias AlterneraProxyWeb.Components.AssertionDiff
   alias AlterneraProxyWeb.Components.TestExecutionComponents
   alias AlterneraProxyWeb.DiffHelper
+  alias AlterneraProxyWeb.ProxyMonitor.Shared.FormatHelpers
 
   @doc """
   The details of `execution` (loaded with its test, its assertion results

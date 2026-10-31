@@ -4,7 +4,6 @@ defmodule AlterneraProxyWeb.Tests.TestsListTab do
   Extracted from TestsLive for tab-based architecture.
   """
 
-  alias AlterneraProxyWeb.ProxyMonitor.Shared.FormatHelpers
   use AlterneraProxyWeb, :live_component
 
   import AlterneraProxyWeb.Components.DiffComponents, only: [colorized_diff: 1]
@@ -31,6 +30,7 @@ defmodule AlterneraProxyWeb.Tests.TestsListTab do
   alias AlterneraProxy.Workers.TestStalenessChecker
   alias AlterneraProxyWeb.Components.AlterneraExpandableTree
   alias AlterneraProxyWeb.Components.TestExecutionDetails
+  alias AlterneraProxyWeb.ProxyMonitor.Shared.FormatHelpers
   alias AlterneraProxyWeb.{JsonFormatter, XmlFormatter}
   alias AlterneraProxyWeb.ListChanges
   alias AlterneraProxyWeb.Live.Shared.ExpansionIds

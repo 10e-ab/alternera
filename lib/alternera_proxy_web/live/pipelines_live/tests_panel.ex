@@ -83,7 +83,6 @@ defmodule AlterneraProxyWeb.PipelinesLive.TestsPanel do
   exchange, owned by the pipeline being edited.
   """
 
-  alias AlterneraProxyWeb.ProxyMonitor.Shared.FormatHelpers
   use Phoenix.Component
 
   require Logger
@@ -110,6 +109,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.TestsPanel do
   alias AlterneraProxyWeb.PipelinesLive.Editor.Save
   alias AlterneraProxyWeb.PipelinesLive.TestSchedule
   alias AlterneraProxyWeb.PipelinesLive.TestStatus
+  alias AlterneraProxyWeb.ProxyMonitor.Shared.FormatHelpers
   alias AlterneraProxyWeb.TestWriteAccess
 
   @events ~w(toggle_tests tests_run_all tests_run tests_accept tests_delete save_pipeline_test
