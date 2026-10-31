@@ -21,6 +21,15 @@ defmodule AlterneraProxy.Plugins do
   stored step of it is shown as not installed and is recorded `unavailable`
   when its pipeline runs. The generated reference page lists `shipped/0`,
   so it never documents one.
+
+  ## Configured plugins
+
+  The application env key `:alternera_proxy, :plugins` lists plugin modules
+  that live outside this list, a path dependency's for one. They are
+  installed after the built-in ones, so `all/0` holds them and `shipped/0`
+  does not. `check_configured!/0` stops the boot on a module that is not a
+  plugin or an id that is already taken, because `fetch/1` takes the first
+  match and a second plugin with that id would never run.
   """
 
   alias AlterneraProxy.Licensing
@@ -49,9 +58,7 @@ defmodule AlterneraProxy.Plugins do
 
   @doc "Every installed plugin, in display order."
   @spec all() :: [module()]
-  def all do
-    if experimental_enabled?(), do: @shipped ++ @experimental, else: @shipped
-  end
+  def all, do: built_in() ++ configured()
 
   @doc """
   The plugins every installation installs, whatever `:experimental_plugins`
@@ -93,6 +100,39 @@ defmodule AlterneraProxy.Plugins do
       feature -> Licensing.feature_enabled?(feature)
     end
   end
+
+  @doc """
+  Checks the `:plugins` application env key. Raises on a module that does
+  not implement `AlterneraProxy.Plugin`, or on a plugin id that is taken.
+  """
+  @spec check_configured!() :: :ok
+  def check_configured! do
+    Enum.each(configured(), &check_plugin!/1)
+
+    case all() |> Enum.map(& &1.__plugin__().id) |> then(&(&1 -- Enum.uniq(&1))) do
+      [] ->
+        :ok
+
+      taken ->
+        raise ArgumentError,
+              "plugins configured under :alternera_proxy, :plugins reuse the ids " <>
+                inspect(Enum.uniq(taken))
+    end
+  end
+
+  defp check_plugin!(module) do
+    unless Code.ensure_loaded?(module) and function_exported?(module, :__plugin__, 0) do
+      raise ArgumentError,
+            "#{inspect(module)} under :alternera_proxy, :plugins is not a plugin " <>
+              "(use AlterneraProxy.Plugin)"
+    end
+  end
+
+  defp built_in do
+    if experimental_enabled?(), do: @shipped ++ @experimental, else: @shipped
+  end
+
+  defp configured, do: Application.get_env(:alternera_proxy, :plugins, [])
 
   defp experimental_enabled?,
     do: Application.get_env(:alternera_proxy, :experimental_plugins, false) == true

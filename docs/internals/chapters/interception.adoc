@@ -879,15 +879,15 @@ location's `read` and `write` lists are the sides on which a save
 accepts the access (`request`, `answer`, `response`, `on_error`), so On
 error is listed as a request step, as `FlowCheck` checks it.
 
-A `{:halt, response, extras}` result, a WebSocket-message phase and
-plugins outside the release are reserved; the runner treats a halt as an
-invalid result.
+A `{:halt, response, extras}` result and a WebSocket-message phase are
+reserved; the runner treats a halt as an invalid result.
 
-`AlterneraProxy.Plugins` is the registry: two compiled-in lists. The
+`AlterneraProxy.Plugins` is the registry: two compiled-in lists and one
+configured list. The
 shipped plugins, `shipped/0`, are `Plugins.Rewrite`, `Plugins.Transform`,
 `Plugins.Script`, `Plugins.Configuration`, `Plugins.Authorize`,
 `Plugins.Respond`, `Plugins.Fail`, `Plugins.Call`, `Plugins.Return`,
-`Plugins.Validate`, `Plugins.Request`, `Plugins.Continue` and
+`Plugins.Validate`, `Plugins.Store`, `Plugins.Request`, `Plugins.Continue` and
 `Plugins.Upstream`, in that order. The experimental ones,
 `Plugins.Map` today, are in the code base with their tests but not
 shipped: they are installed only while the application env key
@@ -906,6 +906,17 @@ one of its steps refused as not installed, a stored step of it shown as
 not installed and recorded `unavailable` when it would run. The
 generated `reference-plugins` page lists `shipped/0`, so it never
 documents one.
+
+The application env key `:alternera_proxy, :plugins` lists plugin modules
+outside those two lists, for a plugin in another Mix project. `all/0`
+appends them last, `shipped/0` leaves them out, so the
+`reference-plugins` page and the MCP pipeline guide do not describe them.
+`Plugins.check_configured!/0` runs at the top of `Application.start/2` and
+raises on a module without `__plugin__/0` or on an id another installed
+plugin holds, because `fetch/1` takes the first match. The core has no
+clause for such a plugin's editor, so its `editor/0` returns its
+LiveComponent module, and `Editor.StepBodies.step_editor/1` passes any
+atom it has no clause for straight through.
 
 * *Rewrite* (`rewrite`) and *Transform* (`transform`), no feature, are
   split by what they change: Rewrite the message head, Transform the
