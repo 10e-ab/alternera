@@ -231,6 +231,21 @@ defmodule AlterneraProxy.Mcp.PipelineGuide do
                request the error is about, e.g. "q"; ${error.target})}
     Unanswered, the type, the message, the status and the target reach the client.
     """,
+    "for_each" => """
+    settings: {"pipeline_id": "<id>",
+               "each": <location of a list, or of text holding a JSON array>,
+               "inputs": [<as Call's; not named item or index>],
+               "on_item_error": "stop" | "collect" (default stop),
+               "max_items": <1 to 1000, default 100>,
+               "targets": [<To rows of outputs body, errors>]}. Runs the
+    called pipeline once per element, in order, one phase only: the side's,
+    or its body phase when each or an input reads that body. The callee
+    reads ${input.item} and ${input.index}, from 0. What it changes on the
+    message is dropped; body is the list of results. collect leaves null
+    for a failed element and lists it in errors; a spent deadline or
+    timeout always stops. A callee that answers fails with invalid_result.
+    invalid_items and too_many_items fail before the first iteration.
+    """,
     "call" => """
     settings: {"pipeline_id": "<id>",
                "inputs": [{"name": "item_number", "value": "<template>"} |

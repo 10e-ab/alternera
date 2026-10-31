@@ -285,7 +285,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowGraph do
     end
   end
 
-  defp called_pipeline("call", %{"pipeline_id" => id}) when is_binary(id), do: id
+  defp called_pipeline(plugin, %{"pipeline_id" => id})
+       when plugin in ["call", "for_each"] and is_binary(id),
+       do: id
+
   defp called_pipeline(_plugin, _settings), do: nil
 
   defp choice_lanes(node, path) do

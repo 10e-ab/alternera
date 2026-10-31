@@ -80,6 +80,12 @@ defmodule AlterneraProxy.PluginContractTest do
   # answer goes.
   @fixtures %{
     "call" => [%{"pipeline_id" => "00000000-0000-0000-0000-000000000002"}],
+    "for_each" => [
+      %{
+        "pipeline_id" => "00000000-0000-0000-0000-000000000002",
+        "each" => %{"in" => "vars", "name" => "list"}
+      }
+    ],
     "return" => [%{"value" => "x"}, %{"direction" => "response", "value" => "x"}],
     "store" => [
       %{"operation" => "get", "store" => "s", "key" => "k"},

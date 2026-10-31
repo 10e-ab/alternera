@@ -18,6 +18,7 @@ defmodule AlterneraProxy.Pipelines.Callers do
   alias AlterneraProxy.Pipelines.Flow
   alias AlterneraProxy.Pipelines.Node
   alias AlterneraProxy.Pipelines.Pipeline
+  alias AlterneraProxy.Plugins.ForEach
 
   # A `pipeline.call` with a literal string argument, in either quote.
   @lua_call_double ~r/pipeline\.call\s*\(\s*"([^"\\\n]*)"/
@@ -76,7 +77,8 @@ defmodule AlterneraProxy.Pipelines.Callers do
         |> Enum.filter(&calls_step?(&1, targets))
 
       passed =
-        for %{"plugin" => "call"} = step <- steps,
+        for %{"plugin" => plugin} = step <- steps,
+            plugin in ["call", "for_each"],
             %{"name" => name} <- List.wrap(get_in(step, ["settings", "inputs"])),
             is_binary(name),
             into: MapSet.new(),
@@ -85,7 +87,11 @@ defmodule AlterneraProxy.Pipelines.Callers do
       {:ok,
        %{
          callers: Enum.count(pipelines, &calls?(&1, targets)),
-         passed: passed,
+         passed:
+           if(Enum.any?(steps, &(&1["plugin"] == "for_each")),
+             do: Enum.into(ForEach.reserved_inputs(), passed),
+             else: passed
+           ),
          unknown?: Enum.any?(steps, &(&1["plugin"] == "script"))
        }}
     end
@@ -129,16 +135,21 @@ defmodule AlterneraProxy.Pipelines.Callers do
     end
   end
 
-  defp call_site(%{"plugin" => "call"} = step) do
-    passes =
-      for %{"name" => name} <- List.wrap(get_in(step, ["settings", "inputs"])),
-          is_binary(name),
-          do: String.trim(name)
+  defp call_site(%{"plugin" => "for_each"} = step) do
+    %{step_id: step["id"], passes: passes(step) ++ ForEach.reserved_inputs()}
+  end
 
-    %{step_id: step["id"], passes: passes}
+  defp call_site(%{"plugin" => "call"} = step) do
+    %{step_id: step["id"], passes: passes(step)}
   end
 
   defp call_site(step), do: %{step_id: step["id"], passes: nil}
+
+  defp passes(step) do
+    for %{"name" => name} <- List.wrap(get_in(step, ["settings", "inputs"])),
+        is_binary(name),
+        do: String.trim(name)
+  end
 
   @doc """
   The ids and names the steps of `pipeline` call (its sections and On
@@ -156,7 +167,7 @@ defmodule AlterneraProxy.Pipelines.Callers do
     |> Enum.uniq()
   end
 
-  defp step_targets(%{"plugin" => "call"} = step) do
+  defp step_targets(%{"plugin" => plugin} = step) when plugin in ["call", "for_each"] do
     case get_in(step, ["settings", "pipeline_id"]) do
       stored when is_binary(stored) -> [String.trim(stored)]
       _other -> []
@@ -200,7 +211,7 @@ defmodule AlterneraProxy.Pipelines.Callers do
   # Trimmed, as `Plugins.Call.init/1` trims it before the step runs, and
   # matched by id or name: `CallTargets.fetch/2` resolves either (a save
   # checks for an id, an import does not).
-  defp calls_step?(%{"plugin" => "call"} = step, targets) do
+  defp calls_step?(%{"plugin" => plugin} = step, targets) when plugin in ["call", "for_each"] do
     case get_in(step, ["settings", "pipeline_id"]) do
       stored when is_binary(stored) -> String.trim(stored) in targets
       _other -> false

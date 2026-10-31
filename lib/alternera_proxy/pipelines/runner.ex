@@ -180,6 +180,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
   alias AlterneraProxy.Plugin.Location
   alias AlterneraProxy.Plugin.StepOutputs
   alias AlterneraProxy.Plugins
+  alias AlterneraProxy.Plugins.ForEach
   alias AlterneraProxy.Plugins.Script.Reads
   alias AlterneraProxy.Plugins.Script.Sandbox
   alias AlterneraProxy.Proxy.ExchangeMetadata
@@ -198,6 +199,8 @@ defmodule AlterneraProxy.Pipelines.Runner do
   @default_deadline_ms 10_000
   @max_timeout_ms 600_000
   @max_call_depth 8
+  # The iterations of a For each step its record keeps, beside the failed ones.
+  @for_each_recorded_items 20
   # How much of a spooled body a preview's step trace keeps (`traced/1`).
   @trace_body_bytes 262_144
 
@@ -1534,7 +1537,8 @@ defmodule AlterneraProxy.Pipelines.Runner do
             # reference in, so the exchange says so without a scan
             # (`SecretParts`, `note_secret_parts/2`).
             secret_parts: SecretParts.of(id, settings, ctx.direction, refs),
-            call?: id == "call"
+            call?: id == "call",
+            for_each?: id == "for_each"
           }
           |> with_saved_output(module, step_id, identity)
 
@@ -5285,6 +5289,11 @@ defmodule AlterneraProxy.Pipelines.Runner do
       frame.handler? and phase_free?(step) ->
         step_context(step, phase, frame)
 
+      # A For each runs its callee in one phase (`for_each_item/5`), so the
+      # Return, Fail and variable steps run in that one.
+      Map.get(frame, :iteration?) == true and phase_free?(step) ->
+        step_context(step, phase, frame)
+
       # A called pipeline's phase-neutral step runs in the first phase its
       # Call step runs in for the exchange (`run_callee/4`), once.
       Map.get(frame, :call_entry?) == true and Map.get(step, :neutral?) == true and
@@ -5403,7 +5412,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
     # so did the pipelines a script called (`pipeline.call`). Their
     # reductions are their steps' too.
     {charged_us, own_reductions} =
-      if Map.get(step, :call?) == true,
+      if Map.get(step, :call?) == true or Map.get(step, :for_each?) == true,
         do: {0, 0},
         else: {elapsed_us - called.us, max(reductions - called.reductions, 0)}
 
@@ -5549,6 +5558,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
   end
 
   defp call_step(%{call?: true} = step, context, frame), do: call_pipeline(step, context, frame)
+  defp call_step(%{for_each?: true} = step, context, frame), do: for_each(step, context, frame)
 
   defp call_step(step, context, frame) when frame.phase in [:request, :response],
     do: call_head(step, context, frame)
@@ -7035,6 +7045,204 @@ defmodule AlterneraProxy.Pipelines.Runner do
     end
   end
 
+  # A For each step (`Plugins.ForEach`): the callee once per element, each
+  # a call of its own (`call_seq`) as a script's `pipeline.call` is, under
+  # a budget capped at the step's time. Only the exchange comes back from
+  # an iteration: the frame's message, body and last value stay the
+  # caller's, so no iteration sees what another did to them.
+  defp for_each(step, context, frame) do
+    case for_each_start(step, context, frame) do
+      {:ok, callee, items, inputs} ->
+        budget = budget_left(frame)
+        cap = min(budget, context.time_left_ms * 1000)
+        run = %{callee: callee, inputs: inputs, step_bound?: cap < budget, count: length(items)}
+
+        items
+        |> Enum.with_index()
+        |> Enum.reduce_while(
+          {:ok, %{results: [], errors: [], outs: []}, put_budget(frame, cap)},
+          fn {item, index}, {:ok, acc, frame} ->
+            for_each_item(step, run, {item, index}, acc, frame)
+          end
+        )
+        |> for_each_done(step, run)
+        |> restore_budget(budget, cap)
+
+      {:error, type, message} ->
+        {:failed, step_error(step, frame, type, message), frame}
+    end
+  end
+
+  defp for_each_start(step, context, frame) do
+    each_input = ForEach.each_input()
+    each = %{step | opts: %{inputs: [step.opts.each | step.opts.inputs]}}
+
+    with {:callee, {:ok, callee}} <- {:callee, callee(step, frame, call_target(step))},
+         {:ok, resolved} <- callee_inputs(each, frame, context),
+         :ok <- CallInputs.check_size(resolved, var_bytes(tenant_of(frame))),
+         {:ok, resolved} <- CallInputs.read_bodies(resolved),
+         {each_value, inputs} = Map.pop(resolved, each_input),
+         {:ok, items} <- for_each_items(each_value),
+         :ok <- for_each_count(items, step.opts.max_items) do
+      {:ok, callee, items, inputs}
+    else
+      {:callee, :error} ->
+        {:error, "not_found", "pipeline #{call_target(step)} is not enabled or does not exist"}
+
+      {:error, type, message} ->
+        {:error, type, message}
+
+      {:error, message} ->
+        {:error, "input_error", message}
+    end
+  end
+
+  defp for_each_items(items) when is_list(items), do: {:ok, items}
+
+  defp for_each_items(text) when is_binary(text) do
+    case Jason.decode(text) do
+      {:ok, items} when is_list(items) -> {:ok, items}
+      {:ok, _other} -> {:error, "invalid_items", "each holds JSON that is not an array"}
+      {:error, _reason} -> {:error, "invalid_items", "each holds text that is not JSON"}
+    end
+  end
+
+  defp for_each_items(nil), do: {:error, "invalid_items", "each read nothing"}
+  defp for_each_items(_other), do: {:error, "invalid_items", "each did not read an array"}
+
+  defp for_each_count(items, max) do
+    count = length(items)
+
+    if count > max,
+      do: {:error, "too_many_items", "each holds #{count} elements, over max_items (#{max})"},
+      else: :ok
+  end
+
+  defp for_each_item(step, run, {_item, index} = element, acc, frame) do
+    if budget_left(frame) <= 0 do
+      type = call_failure_type("deadline", run.step_bound?)
+      {:halt, {:out_of_time, type, "the time ran out before element #{index}", frame}}
+    else
+      calling =
+        step
+        |> Map.put(:opts, %{
+          pipeline_id: call_target(step),
+          callee: run.callee,
+          input_values: item_inputs(run, element),
+          targets: []
+        })
+        |> Map.put(:call_seq, "#item-#{index}")
+
+      calling
+      |> call_pipeline(nil, %{frame | outcomes: []} |> Map.put(:iteration?, true))
+      |> for_each_iterated(step, run, index, acc, frame)
+    end
+  end
+
+  # A callee that declares parameters takes only those.
+  defp item_inputs(run, {item, index}) do
+    element = %{"item" => item, "index" => index}
+
+    case Declarations.input_parameters(Map.get(run.callee, :parameters)) do
+      [] -> Map.merge(run.inputs, element)
+      declared -> Map.merge(run.inputs, Map.take(element, Declarations.names(declared)))
+    end
+  end
+
+  defp for_each_iterated({:applied, sub, out}, step, run, index, acc, frame) do
+    case read_result(sub.last_value, step, sub) do
+      {:ok, value} ->
+        outs = keep_item(acc.outs, index, [item_out(out, index)])
+        acc = %{acc | results: [value | acc.results], outs: outs}
+        {:cont, {:ok, acc, %{frame | ex: sub.ex}}}
+
+      {:error, error} ->
+        for_each_failed(step, run, {index, [item_out(out, index)]}, error, acc, %{
+          frame
+          | ex: sub.ex
+        })
+    end
+  end
+
+  defp for_each_iterated({:respond, _answer, sub, out}, step, run, index, acc, frame) do
+    error =
+      step_error(
+        step,
+        frame,
+        "invalid_result",
+        "the called pipeline answered the request; an iteration cannot answer (use Return)"
+      )
+
+    for_each_failed(step, run, {index, [item_out(out, index)]}, error, acc, %{frame | ex: sub.ex})
+  end
+
+  defp for_each_iterated({:failed, error, sub}, step, run, index, acc, frame) do
+    outs = sub.outcomes |> Enum.reverse() |> Enum.map(&item_out(&1, index))
+    for_each_failed(step, run, {index, outs}, error, acc, %{frame | ex: sub.ex})
+  end
+
+  # A spent time limit ends the loop whatever `on_item_error` says.
+  defp for_each_failed(step, _run, {index, _outs}, error, _acc, frame)
+       when step.opts.on_item_error == :stop or error.type in ["deadline", "timeout"],
+       do: {:halt, {:stopped, index, error, frame}}
+
+  defp for_each_failed(_step, _run, {index, outs}, error, acc, frame) do
+    entry = %{"index" => index, "type" => error.type, "message" => error.message}
+
+    acc = %{
+      acc
+      | results: [nil | acc.results],
+        errors: [entry | acc.errors],
+        outs: Enum.reverse(outs) ++ acc.outs
+    }
+
+    {:cont, {:ok, acc, frame}}
+  end
+
+  defp keep_item(outs, index, new) when index < @for_each_recorded_items,
+    do: Enum.reverse(new) ++ outs
+
+  defp keep_item(outs, _index, _new), do: outs
+
+  defp item_out(out, index), do: Map.put(out, :summary, Map.put(out.summary || %{}, :item, index))
+
+  defp for_each_done({:ok, acc, frame}, step, run) do
+    errors = Enum.reverse(acc.errors)
+
+    call_result(
+      step,
+      frame,
+      Enum.reverse(acc.results),
+      for_each_summary(run, length(errors)),
+      {Enum.reverse(acc.outs), %{}},
+      %{"errors" => errors}
+    )
+  end
+
+  defp for_each_done({:out_of_time, type, message, frame}, step, _run),
+    do: {:failed, step_error(step, frame, type, message), frame}
+
+  # Its type and status stay; it is this step's, and says which element.
+  defp for_each_done({:stopped, index, error, frame}, step, _run) do
+    {:failed,
+     %{
+       error
+       | message: "element #{index}: #{error.message}",
+         step_id: Map.get(step, :id),
+         pipeline_id: pipeline_id(frame.pipeline)
+     }, frame}
+  end
+
+  defp for_each_summary(run, failed) do
+    %{
+      pipeline_id: pipeline_id(run.callee),
+      pipeline_name: Map.get(run.callee, :name),
+      pipeline_revision: Map.get(run.callee, :revision),
+      items: run.count,
+      failed: failed
+    }
+  end
+
   # A Call step's outcome holds the called pipeline's outcomes (`calls`)
   # and the inputs it gave it after binding (`inputs`, none when it gave
   # none): the preview of the called pipeline starts its fields from them
@@ -7085,7 +7293,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
   # that read it, `keep_values/3`), written where its To rows say; among an
   # Implementation's own steps, without rows, as the response body
   # (`Plugins.Call`). No result writes nothing.
-  defp call_result(step, frame, result, summary, nested) do
+  defp call_result(step, frame, result, summary, nested, more_values \\ %{}) do
     # The result is the frame's last value too: a script's `pipeline.call`
     # reads it there (`lua_call/4`).
     frame = %{frame | last_value: result}
@@ -7098,14 +7306,14 @@ defmodule AlterneraProxy.Pipelines.Runner do
       {:applied, frame, outcome(step, frame, :called, summary, nil) |> with_calls(nested)}
     else
       case result_for_rows(result, call_rows(step), step, frame) do
-        {:ok, result} -> write_call_result(step, frame, result, summary, called)
+        {:ok, result} -> write_call_result(step, frame, result, summary, called, more_values)
         {:error, error} -> {:failed, error, frame}
       end
     end
   end
 
-  defp write_call_result(step, frame, result, summary, called) do
-    values = %{"body" => result}
+  defp write_call_result(step, frame, result, summary, called, more_values) do
+    values = Map.put(more_values, "body", result)
     writes = Targets.writes(call_rows(step), values)
     json_type = json_type(writes, result, frame)
 
@@ -7122,10 +7330,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
             frame,
             frame.body || {:inline, <<>>},
             summary,
-            if(json_type,
-              do: %{writes: writes, content_type: json_type},
-              else: %{writes: writes}
-            )
+            body_result_writes(frame, writes, json_type)
           )
 
     case keep_values(written, step, %{values: values}) do
@@ -7133,6 +7338,16 @@ defmodule AlterneraProxy.Pipelines.Runner do
       {:failed, error, frame} -> {:failed, error, frame}
     end
   end
+
+  # The request body's own Content-Type is not the response's: a result
+  # that makes the response in the request's body phase writes the header.
+  defp body_result_writes(%{phase: :request_body}, writes, json_type),
+    do: %{writes: writes ++ json_type_write(json_type)}
+
+  defp body_result_writes(_frame, writes, nil), do: %{writes: writes}
+
+  defp body_result_writes(_frame, writes, json_type),
+    do: %{writes: writes, content_type: json_type}
 
   # A result the callee left as a spooled body (`Plugin.Body`): a
   # whole-body row takes the handle as it is; a row that needs the value
@@ -7241,6 +7456,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
   # message}`. The plugin hands the final state back as `:calls_state` in
   # its result's extras, and the step goes on from that frame.
   defp call_handler(%{call?: true}, _frame), do: nil
+  defp call_handler(%{for_each?: true}, _frame), do: nil
 
   defp call_handler(step, frame) do
     %{

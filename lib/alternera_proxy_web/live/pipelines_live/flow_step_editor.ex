@@ -350,7 +350,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowStepEditor do
   # What a Call step's and a Request step's editors list, read once.
   defp load_editor_context(socket) do
     case socket.assigns.node.plugin do
-      "call" when is_nil(socket.assigns.call_targets) ->
+      plugin when plugin in ["call", "for_each"] and is_nil(socket.assigns.call_targets) ->
         assign(socket, :call_targets, call_targets(socket.assigns))
 
       "request" when is_nil(socket.assigns.proxy_users) ->

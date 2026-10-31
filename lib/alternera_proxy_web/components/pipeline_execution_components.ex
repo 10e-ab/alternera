@@ -2271,7 +2271,8 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionComponents do
   end
 
   # The pipeline a Call step called, as its summary records it.
-  defp called_pipeline(plugin, %{} = summary) when plugin in [:call, "call"] do
+  defp called_pipeline(plugin, %{} = summary)
+       when plugin in [:call, "call", :for_each, "for_each"] do
     case detail(summary, :pipeline_id) do
       id when is_binary(id) ->
         %{

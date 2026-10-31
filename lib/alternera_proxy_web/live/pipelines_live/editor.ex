@@ -712,8 +712,12 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor do
     |> Node.steps_in()
     |> Enum.flat_map(fn step ->
       case step do
-        %{"plugin" => "call", "settings" => %{"pipeline_id" => id}} when is_binary(id) -> [id]
-        _ -> []
+        %{"plugin" => plugin, "settings" => %{"pipeline_id" => id}}
+        when plugin in ["call", "for_each"] and is_binary(id) ->
+          [id]
+
+        _ ->
+          []
       end
     end)
   end

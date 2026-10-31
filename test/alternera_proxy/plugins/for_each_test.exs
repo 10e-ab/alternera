@@ -1,0 +1,340 @@
+defmodule AlterneraProxy.Plugins.ForEachTest do
+  @moduledoc """
+  A `for_each` step runs another pipeline once per element of an array: the
+  callee reads `item` and `index`, the results come back in order, what an
+  iteration does to the message is dropped, and failures, limits and the
+  record work as `Plugins.ForEach` says.
+
+  The callee comes from the engine's cache (`Pipelines.CallTargets`): each
+  test has a tenant of its own.
+  """
+  use ExUnit.Case, async: true
+
+  import ExUnit.CaptureLog
+
+  alias AlterneraProxy.Pipelines.Runner
+  alias AlterneraProxy.Plugins.ForEach
+
+  @request %{method: "GET", host: "h", url: "http://h/", path: "/", headers: %{}}
+
+  setup do
+    tenant = "tenant-#{System.unique_integer([:positive])}"
+    on_exit(fn -> :ets.delete(:pipelines_cache, {tenant, :pipelines}) end)
+    %{tenant: tenant}
+  end
+
+  defp cache(tenant, pipelines),
+    do: :ets.insert(:pipelines_cache, {{tenant, :pipelines}, pipelines})
+
+  defp stored(tenant, id, sections) do
+    Map.merge(
+      %{
+        id: id,
+        name: id,
+        tenant_id: tenant,
+        enabled: true,
+        before: [],
+        implementation: [],
+        after: [],
+        on_error: []
+      },
+      sections
+    )
+  end
+
+  defp caller(tenant, sections) do
+    %{id: "caller", name: "caller", tenant_id: tenant}
+    |> Map.merge(Runner.prepare(sections, %{tenant_id: tenant, pipeline_id: "caller"}))
+  end
+
+  # A Script that puts the JSON text `value` in the variable `name`, decoded.
+  defp var(name, value),
+    do: %{
+      "id" => "set-#{name}",
+      "plugin" => "script",
+      "settings" => %{
+        "language" => "lua",
+        "source" => "return json.decode('#{value}')",
+        "targets" => [%{"output" => "body", "to" => %{"in" => "vars", "name" => name}}]
+      }
+    }
+
+  defp for_each(settings) do
+    %{
+      "id" => "loop",
+      "plugin" => "for_each",
+      "settings" =>
+        Map.merge(
+          %{
+            "pipeline_id" => "each",
+            "each" => %{"in" => "vars", "name" => "list"},
+            "targets" => [%{"output" => "body", "to" => %{"in" => "vars", "name" => "out"}}]
+          },
+          settings
+        )
+    }
+  end
+
+  defp returns(value),
+    do: %{"id" => "ret", "plugin" => "return", "settings" => %{"value" => value}}
+
+  defp set_header(id, name, value),
+    do: %{
+      "id" => id,
+      "plugin" => "rewrite",
+      "settings" => %{"rewrites" => [%{"type" => "headers", "set" => %{name => value}}]}
+    }
+
+  # Runs [`list` set, the step, the result copied to a header].
+  defp run(tenant, list, step) do
+    p =
+      caller(tenant, %{
+        on_receive: [
+          var("list", list),
+          step,
+          set_header("show", "X-Out", "${var.out}")
+        ]
+      })
+
+    Runner.run_request(p, @request)
+  end
+
+  defp loop_entry(result), do: Enum.find(List.flatten(result.outcomes), &(&1.id == "loop"))
+
+  describe "settings" do
+    test "need a pipeline and an array, and take only known values" do
+      each = %{"in" => "vars", "name" => "list"}
+
+      assert {:ok, %{on_item_error: :stop, max_items: 100}} =
+               ForEach.init(%{"pipeline_id" => "p", "each" => each})
+
+      assert {:error, [_]} = ForEach.init(%{"each" => each})
+      assert {:error, ["a for each names the array" <> _]} = ForEach.init(%{"pipeline_id" => "p"})
+
+      assert {:error, [_]} =
+               ForEach.init(%{"pipeline_id" => "p", "each" => each, "max_items" => 1001})
+
+      assert {:error, [_]} =
+               ForEach.init(%{"pipeline_id" => "p", "each" => each, "on_item_error" => "skip"})
+
+      assert {:error, ["input item: " <> _]} =
+               ForEach.init(%{
+                 "pipeline_id" => "p",
+                 "each" => each,
+                 "inputs" => [%{"name" => "item", "value" => "x"}]
+               })
+    end
+
+    test "run in the head phase unless they read the side's body" do
+      vars = %{"in" => "vars", "name" => "list"}
+      body = %{"in" => "request_body"}
+
+      {:ok, head} = ForEach.init(%{"pipeline_id" => "p", "each" => vars})
+      {:ok, held} = ForEach.init(%{"pipeline_id" => "p", "each" => body})
+
+      assert ForEach.requirements(head) == [:request]
+      assert ForEach.requirements(held) == [:request_body]
+    end
+  end
+
+  describe "a run" do
+    test "gives each element to the callee and keeps the results in order", %{tenant: t} do
+      cache(t, [
+        stored(t, "each", %{implementation: [returns("${input.index}:${input.item}")]})
+      ])
+
+      result = run(t, ~s(["a","b","c"]), for_each(%{}))
+
+      assert result.status == :cont
+      assert result.message.headers["X-Out"] =~ "0:a"
+      assert result.message.headers["X-Out"] =~ "2:c"
+
+      entry = loop_entry(result)
+      assert entry.summary.items == 3
+      assert entry.summary.failed == 0
+      assert Enum.map(entry.calls, & &1.summary.item) == [0, 1, 2]
+    end
+
+    test "an empty array runs nothing", %{tenant: t} do
+      cache(t, [stored(t, "each", %{implementation: [returns("x")]})])
+
+      result = run(t, "[]", for_each(%{}))
+
+      assert result.status == :cont
+      assert loop_entry(result).summary.items == 0
+    end
+
+    test "drops what an iteration does to the message", %{tenant: t} do
+      header = set_header("hdr", "X-Leak", "1")
+
+      cache(t, [stored(t, "each", %{implementation: [header, returns("x")]})])
+
+      result = run(t, ~s(["a"]), for_each(%{}))
+
+      assert result.status == :cont
+      refute Map.has_key?(result.message.headers, "X-Leak")
+    end
+
+    test "refuses what is not an array, and too many elements", %{tenant: t} do
+      cache(t, [stored(t, "each", %{implementation: [returns("x")]})])
+
+      capture_log(fn ->
+        assert %{status: :error, error: %{type: "invalid_items"}} =
+                 run(t, ~s({"a":1}), for_each(%{}))
+
+        assert %{status: :error, error: %{type: "too_many_items"}} =
+                 run(t, "[1,2,3]", for_each(%{"max_items" => 2}))
+      end)
+    end
+
+    test "fails not_found once when the callee is gone", %{tenant: t} do
+      cache(t, [])
+
+      capture_log(fn ->
+        assert %{status: :error, error: %{type: "not_found"}} = run(t, "[1,2]", for_each(%{}))
+      end)
+    end
+  end
+
+  describe "a failed iteration" do
+    setup %{tenant: t} do
+      choice = %{
+        "id" => "fails",
+        "type" => "choice",
+        "branches" => [
+          %{
+            "id" => "b",
+            "when" => [%{"type" => "input", "name" => "item", "value" => "bad"}],
+            "steps" => [
+              %{
+                "id" => "boom",
+                "plugin" => "fail",
+                "settings" => %{"type" => "oops", "message" => "boom"}
+              }
+            ]
+          }
+        ]
+      }
+
+      cache(t, [stored(t, "each", %{implementation: [choice, returns("ok")]})])
+      :ok
+    end
+
+    test "stops the step by default, naming the element", %{tenant: t} do
+      capture_log(fn ->
+        result = run(t, ~s(["good","bad","good"]), for_each(%{}))
+
+        assert result.status == :error
+        assert result.error.type == "oops"
+        assert result.error.message =~ "element 1"
+        assert loop_entry(result).outcome == :failed
+      end)
+    end
+
+    test "with collect goes on, and reports it in the errors output", %{tenant: t} do
+      capture_log(fn ->
+        step =
+          for_each(%{
+            "on_item_error" => "collect",
+            "targets" => [
+              %{"output" => "body", "to" => %{"in" => "vars", "name" => "out"}},
+              %{"output" => "errors", "to" => %{"in" => "vars", "name" => "bad"}}
+            ]
+          })
+
+        result = run(t, ~s(["good","bad","good"]), step)
+
+        assert result.status == :cont
+        entry = loop_entry(result)
+        assert entry.summary.items == 3
+        assert entry.summary.failed == 1
+      end)
+    end
+  end
+
+  describe "a loop over the body" do
+    defp over_body(tenant, json) do
+      step =
+        for_each(%{
+          "each" => %{"in" => "request_body", "path" => "orders"},
+          "targets" => [%{"output" => "body", "to" => %{"in" => "vars", "name" => "out"}}]
+        })
+
+      p = caller(tenant, %{on_receive: [step]})
+      exchange = Runner.exchange(Runner.run_request(p, @request).message)
+      Runner.run_body([p], :request_body, json, "application/json", exchange)
+    end
+
+    test "still runs the callee's Return", %{tenant: t} do
+      cache(t, [stored(t, "each", %{implementation: [returns("got ${input.item}")]})])
+
+      result = over_body(t, ~s({"orders":["a","b"]}))
+
+      assert result.status == :cont
+      assert loop_entry(result).summary.items == 2
+      assert Enum.map(loop_entry(result).calls, & &1.summary.item) == [0, 1]
+    end
+
+    test "still fails on the callee's Fail", %{tenant: t} do
+      boom = %{
+        "id" => "boom",
+        "plugin" => "fail",
+        "settings" => %{"type" => "oops", "message" => "boom"}
+      }
+
+      cache(t, [stored(t, "each", %{implementation: [boom]})])
+
+      capture_log(fn ->
+        result = over_body(t, ~s({"orders":["a"]}))
+        assert result.status == :error
+        assert result.error.type == "oops"
+      end)
+    end
+  end
+
+  test "an iteration that answers fails the step", %{tenant: t} do
+    respond = %{"id" => "r", "plugin" => "respond", "settings" => %{"status" => 200}}
+    cache(t, [stored(t, "each", %{implementation: [respond]})])
+
+    capture_log(fn ->
+      assert %{status: :error, error: %{type: "invalid_result"}} =
+               run(t, "[1]", for_each(%{}))
+    end)
+  end
+
+  test "the record keeps the first iterations and every failed one", %{tenant: t} do
+    cache(t, [stored(t, "each", %{implementation: [returns("x")]})])
+
+    result = run(t, Jason.encode!(Enum.to_list(1..30)), for_each(%{}))
+
+    entry = loop_entry(result)
+    assert entry.summary.items == 30
+    assert length(entry.calls) == 20
+  end
+
+  test "stops when the budget is spent", %{tenant: t} do
+    slow = %{
+      "id" => "slow",
+      "plugin" => "script",
+      "settings" => %{
+        "language" => "lua",
+        "source" => "local s = 0 for i = 1, 300000 do s = s + i end return s",
+        "targets" => [%{"output" => "body", "to" => %{"in" => "vars", "name" => "s"}}]
+      }
+    }
+
+    cache(t, [stored(t, "each", %{implementation: [slow]})])
+
+    p =
+      caller(t, %{
+        on_receive: [var("list", Jason.encode!(Enum.to_list(1..100))), for_each(%{})]
+      })
+
+    capture_log(fn ->
+      result = Runner.run_request(Map.put(p, :deadline_ms, 150), @request)
+      assert result.status == :error
+      assert result.error.type == "deadline"
+      assert result.error.message =~ "element"
+    end)
+  end
+end

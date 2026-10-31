@@ -113,8 +113,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.LastMatch do
   defp called?(steps, pipeline_id) when is_list(steps),
     do: Enum.any?(steps, &called?(&1, pipeline_id))
 
-  defp called?(%{"plugin" => "call", "summary" => %{"pipeline_id" => id}}, pipeline_id)
-       when id == pipeline_id,
+  defp called?(%{"plugin" => plugin, "summary" => %{"pipeline_id" => id}}, pipeline_id)
+       when plugin in ["call", "for_each"] and id == pipeline_id,
        do: true
 
   defp called?(%{} = step, pipeline_id),

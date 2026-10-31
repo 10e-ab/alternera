@@ -586,7 +586,7 @@ defmodule AlterneraProxy.Pipelines.ApiActions do
         not is_binary(step_id) ->
           acc
 
-        detail(entry, :plugin) == "call" ->
+        detail(entry, :plugin) in ["call", "for_each"] ->
           if depth < Runner.max_call_depth(),
             do: recorded_in_callee(entry, pipeline, acc, read, depth),
             else: acc
@@ -1023,7 +1023,7 @@ defmodule AlterneraProxy.Pipelines.ApiActions do
   # when none did.
   defp entries_called(entries, pipeline_id, depth) do
     Enum.find_value(entries, fn entry ->
-      with "call" <- detail(entry, :plugin),
+      with true <- detail(entry, :plugin) in ["call", "for_each"],
            true <- depth < Runner.max_call_depth() do
         calls = entry |> detail(:calls) |> List.wrap()
 

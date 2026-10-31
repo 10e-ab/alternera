@@ -258,7 +258,8 @@ defmodule AlterneraProxy.Pipelines.PipelineText do
   # A Call step that names the pipeline it calls: the id of that name,
   # when the step's id is missing or is another pipeline's. The name is
   # the export's, not stored.
-  defp resolve_names("call", %{"pipeline_name" => name} = settings, names) do
+  defp resolve_names(plugin, %{"pipeline_name" => name} = settings, names)
+       when plugin in ["call", "for_each"] do
     settings = Map.delete(settings, "pipeline_name")
 
     case Map.fetch(names, name) do

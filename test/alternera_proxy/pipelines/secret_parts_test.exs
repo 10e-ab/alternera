@@ -133,6 +133,7 @@ defmodule AlterneraProxy.Pipelines.SecretPartsTest do
       # Authorize takes no settings.
       "authorize" => %{},
       "call" => %{},
+      "for_each" => %{},
       "return" => %{"value" => "{{secret.TOKEN}}"},
       # Refuses a secret in its templates (`Plugins.Store`).
       "store" => %{
