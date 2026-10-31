@@ -4737,7 +4737,8 @@ executions show them on the Call step the same way.
   `vertical`, `parallel` or `text`), on the flow page and under a
   Workbench tab, and goes along as you move around the app: a reload, a
   link you share, the next pipeline you open and the way back all open
-  the same one.
+  the same one. With no layout in the address, the flow opens in your
+  **Default editor layout** ([Your account](your-account.md#timezone-and-monitor-pausing)).
 - The tab you open is part of the address too (`?pipeline_tab=tests`,
   `executions` or `history`), on the flow page and under a Workbench tab,
   and goes along like the layout: a reload, a shared link and the next

@@ -955,9 +955,13 @@ defmodule AlterneraProxy.Accounts.User do
     end
 
     update :update_preferences do
-      accept [:timezone, :auto_pause_on_expand, :pause_on_focus_lost]
+      accept [:timezone, :auto_pause_on_expand, :pause_on_focus_lost, :default_editor_layout]
       # Disable atomic updates to ensure expr-based policy authorization works correctly
       require_atomic? false
+
+      validate one_of(:default_editor_layout, ["horizontal", "vertical", "parallel", "text"]) do
+        where present(:default_editor_layout)
+      end
     end
 
     # The user's own assistant choices (spec 057): the sidebar's state and
@@ -1491,6 +1495,12 @@ defmodule AlterneraProxy.Accounts.User do
     attribute :pause_on_focus_lost, :boolean do
       description "Pause live updates when browser window loses focus (may not work reliably on multi-monitor setups)"
       default true
+      public? true
+    end
+
+    attribute :default_editor_layout, :string do
+      description "The layout a pipeline or a test opens in when the address names none: horizontal, vertical, parallel or text; empty means each one's own default."
+      allow_nil? true
       public? true
     end
 

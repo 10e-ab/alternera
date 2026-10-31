@@ -1,7 +1,8 @@
 defmodule AlterneraProxyWeb.Settings.UserTab do
   @moduledoc """
   User personal preferences tab for Settings.
-  Handles timezone selection, auto-pause preference, and theme toggle.
+  Handles timezone selection, auto-pause preference, the layout pipelines
+  and tests open in (`default_editor_layout`), and theme toggle.
 
   A user the assistant is offered to in their current tenant
   (`AlterneraProxy.Assistant.Access.offered?/2`) also gets the **Assistant**
@@ -25,6 +26,14 @@ defmodule AlterneraProxyWeb.Settings.UserTab do
   alias AlterneraProxy.Assistant.Access
   alias AlterneraProxy.Assistant.Backends
   alias AlterneraProxyWeb.Settings.Shared.TimezoneHelpers
+
+  @editor_layout_options [
+    {"", "Not set"},
+    {"horizontal", "Horizontal"},
+    {"vertical", "Vertical"},
+    {"parallel", "Parallel"},
+    {"text", "Text"}
+  ]
 
   @impl true
   def mount(socket) do
@@ -50,13 +59,15 @@ defmodule AlterneraProxyWeb.Settings.UserTab do
       user_form_data = %{
         "timezone" => current_user.timezone || "UTC",
         "auto_pause_on_expand" => current_user.auto_pause_on_expand || false,
-        "pause_on_focus_lost" => current_user.pause_on_focus_lost != false
+        "pause_on_focus_lost" => current_user.pause_on_focus_lost != false,
+        "default_editor_layout" => current_user.default_editor_layout || ""
       }
 
       socket
       |> assign(:initialized, true)
       |> assign(:user_form, to_form(user_form_data))
       |> assign(:timezone_options, TimezoneHelpers.get_timezone_options())
+      |> assign(:editor_layout_options, @editor_layout_options)
       |> assign(:saved, false)
       |> assign(:assistant_card?, assistant_card?(current_user))
       |> assign_assistant_form(assistant_params(current_user), %{})
@@ -174,7 +185,8 @@ defmodule AlterneraProxyWeb.Settings.UserTab do
            %{
              timezone: params["timezone"],
              auto_pause_on_expand: params["auto_pause_on_expand"] == "true",
-             pause_on_focus_lost: params["pause_on_focus_lost"] == "true"
+             pause_on_focus_lost: params["pause_on_focus_lost"] == "true",
+             default_editor_layout: blank_to_nil(params["default_editor_layout"])
            },
            action: :update_preferences,
            actor: current_user

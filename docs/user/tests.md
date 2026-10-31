@@ -866,7 +866,9 @@ again.
 
 The layout you pick is part of the address (`?test_layout=parallel` or
 `text`) and goes along as you move around the app, so a reload, a link
-you share and the next test you open use the same one.
+you share and the next test you open use the same one. With no layout
+in the address, the test opens in your **Default editor layout**
+([Your account](your-account.md#timezone-and-monitor-pausing)).
 
 ## Drafts and editing together
 

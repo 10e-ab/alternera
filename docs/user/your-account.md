@@ -29,11 +29,12 @@ settings live on the tenant's own page; see
 ### Timezone and monitor pausing
 
 The [**Personal Preferences**](app:/settings?settings_tab=user) card has
-three settings saved together with **Save Preferences**:
+four settings saved together with **Save Preferences**:
 
 | Setting | Effect |
 |---|---|
 | **Display Timezone** | Timestamps in tables — monitor rows, search results, connections, executions, your API keys' expiry — are shown in this timezone, and column headers name its abbreviation. The list is a fixed set of about eighty zones; dates on the SSL Certificates tab and a key's creation date stay in UTC. |
+| **Default editor layout** | The layout pipelines and tests open in: **Horizontal**, **Vertical**, **Parallel** or **Text**. Not set by default: pipelines open on the canvas, in the orientation last used in this browser, and tests in Parallel. It applies when the address names no layout, so the layout you pick while working goes along with you as before; saving a new default clears that pick. A layout an item does not offer falls back: a new pipeline and an earlier revision open on the canvas, and a probe, which has no canvas, in Parallel. |
 | **Auto-pause live updates when expanding rows** | Off by default. On the monitor, expanding a row pauses the live stream and collapsing the last expanded row resumes it, so the row you are reading does not scroll away. |
 | **Pause live updates when window loses focus** | On by default. A hidden browser tab always pauses the monitor; this setting also pauses it when the window loses focus while it stays visible, as on a second monitor, and resumes when focus returns. |
 

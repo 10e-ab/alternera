@@ -2773,12 +2773,17 @@ defmodule AlterneraProxyWeb.TestsLive.Editor do
   end
 
   # The layout, Parallel or Text (`TextMode`): the one picked here, else
-  # the one the host's address names (`given`). The host's own assigns are
-  # put on the socket as a test opens, so the pick has a key of its own.
+  # the one the host's address names (`given`), else the user's default.
+  # The host's own assigns are put on the socket as a test opens, so the
+  # pick has a key of its own.
   defp assign_editor_layout(socket, given) do
     case socket.assigns[:editor_layout_pick] do
-      nil -> assign(socket, :editor_layout, TextMode.layout(given))
-      pick -> assign(socket, :editor_layout, pick)
+      nil ->
+        wanted = given || socket.assigns.current_user.default_editor_layout
+        assign(socket, :editor_layout, TextMode.layout(wanted))
+
+      pick ->
+        assign(socket, :editor_layout, pick)
     end
   end
 

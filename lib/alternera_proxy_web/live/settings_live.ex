@@ -131,10 +131,13 @@ defmodule AlterneraProxyWeb.SettingsLive do
   # Handle user update from UserTab
   @impl true
   def handle_info({:user_updated, updated_user}, socket) do
-    {:noreply,
-     socket
-     |> assign(:current_user, updated_user)
-     |> assign(:current_scope, updated_user)}
+    socket =
+      socket
+      |> drop_carried_layouts(updated_user)
+      |> assign(:current_user, updated_user)
+      |> assign(:current_scope, updated_user)
+
+    {:noreply, socket}
   end
 
   # Memory monitoring - don't reschedule if tab is hidden (allows hibernation)
@@ -255,6 +258,17 @@ defmodule AlterneraProxyWeb.SettingsLive do
   end
 
   # Build current URI to preserve query params from other pages
+  # The layouts the app carries from page to page would win over a default
+  # just changed, on the next pipeline or test opened.
+  defp drop_carried_layouts(socket, updated_user) do
+    if updated_user.default_editor_layout == socket.assigns.current_user.default_editor_layout do
+      socket
+    else
+      url_params = Map.drop(socket.assigns.url_params, ~w(pipeline_layout test_layout))
+      push_patch(socket, to: build_settings_uri(url_params))
+    end
+  end
+
   defp build_settings_uri(params) do
     # Keep all params as settings page doesn't use any routing params
     query_params =
