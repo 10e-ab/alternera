@@ -215,6 +215,28 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTextTest do
     end
   end
 
+  test "text put back as it was saved has nothing to save or discard", %{
+    conn: conn,
+    pipeline: pipeline
+  } do
+    view = text_layout(conn, pipeline)
+    saved = current_text(view)
+
+    change = fn text ->
+      view |> element("#pipeline-text") |> render_hook("pipeline_text_change", %{"text" => text})
+      assert_push_event(view, "pipeline_text:diagnostics", %{diagnostics: _})
+      render(view)
+    end
+
+    change.(String.replace(saved, "priority: 50", "priority: 75"))
+    refute has_element?(view, "#pipeline-flow-parallel-save[disabled]")
+    assert has_element?(view, "[id$='editing-discard']")
+
+    change.(saved)
+    assert has_element?(view, "#pipeline-flow-parallel-save[disabled]")
+    refute has_element?(view, "[id$='editing-discard']")
+  end
+
   describe "the editor on the History tab" do
     @reading_note "Read-only on this tab: change the pipeline on Configuration."
 

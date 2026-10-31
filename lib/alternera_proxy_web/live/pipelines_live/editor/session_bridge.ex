@@ -231,6 +231,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.SessionBridge do
   # Whether the draft has unsaved changes. The page, whose Close sits
   # outside the component and asks first while it has, hears when it
   # changes.
+  defp unsaved?(snapshot), do: snapshot.dirty and Map.get(snapshot, :changes, []) != []
+
   defp put_dirty(socket, dirty?) do
     if socket.assigns[:editing_dirty_told] != dirty?,
       do: Editor.notify_host(socket, {:pipeline_editor_dirty, dirty?})
@@ -299,7 +301,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.SessionBridge do
     |> assign(:editing_diverged, snapshot.diverged)
     |> assign(:editing_confirm, nil)
     |> assign(:editing_discard_confirm, false)
-    |> put_dirty(snapshot.dirty)
+    |> put_dirty(unsaved?(snapshot))
     |> assign(:editing_clients, snapshot.clients)
     |> assign(:editing_activity, Map.get(snapshot, :activity, []))
     |> assign_changes(Map.get(snapshot, :changes, []))
@@ -755,7 +757,13 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.SessionBridge do
   def on_session_message(socket, {:activity, entries}),
     do: update(socket, :editing_activity, &Enum.take(&1 ++ entries, -@activity_kept))
 
-  def on_session_message(socket, {:changes, items}), do: assign_changes(socket, items)
+  # Undone back to what is stored, the draft has nothing to save (the flow's
+  # bar says the same, `FlowState`).
+  def on_session_message(socket, {:changes, items}) do
+    socket
+    |> assign_changes(items)
+    |> put_dirty(socket.assigns.editing_dirty and items != [])
+  end
 
   def on_session_message(socket, {:errors, errors}), do: assign_session_errors(socket, errors)
 
