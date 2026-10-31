@@ -35,6 +35,10 @@ pattern-matched dispatch instead of a loop over the tenant's definitions.
   keeps it in memory up to the spool threshold and on disk past it
   (<<body-hold>>).
 
+| `Proxy.Interceptors`, `Interceptors.PipelineHook`, `Interceptors.TestHook`, `Pipelines.ProxyHook`, `Testing.ProxyHook`
+| The seam the proxy calls both families through, and what fills it
+  (<<interception-seam>>).
+
 | `Streaming.LocalAnswer`
 | What every codec sends for a pipeline's answer or for a failure that
   fails closed.
@@ -68,6 +72,51 @@ pattern-matched dispatch instead of a loop over the tenant's definitions.
 | Traffic the proxy generates itself, and the variables and credentials it
   fills in.
 |===
+
+[[interception-seam]]
+=== The seam
+
+The proxy names neither family. `Proxy.Interceptors.PipelineHook` and
+`Proxy.Interceptors.TestHook` are behaviours the proxy owns, and the codecs,
+the recorder and the supervisors call them as ordinary modules: nothing
+under `proxy/` or `reverse_proxy/` refers to a module under `pipelines/`,
+`plugins/`, `testing/` or `review/`, and `Proxy.InterceptorsTest` reads every
+proxy module's BEAM import table to keep it so. From the plugin SDK the proxy
+calls `Plugin.Body` and, behind `HttpUtils`, `Plugin.Variables`; neither calls
+any of them, and what `Plugin.Variables` needs from pipelines it asks of
+`Plugin.Host`. The dependency runs one way: pipelines and tests call the
+proxy, never the reverse. The one name left is in the `Proxy` Ash domain,
+whose resource list holds `Testing.Test`: AshAdmin is given that domain and
+not `Testing`.
+
+`config.exs` names the implementations (`:proxy_interceptors`:
+`Pipelines.ProxyHook` and `Testing.ProxyHook`). `Application.start/2` calls
+`Proxy.Interceptors.load!/0` before the supervision tree, and a missing
+implementation stops the boot there. Each hook function hands on to the
+implementation it reads from `:persistent_term`, in the caller's process:
+one term lookup and one dynamic call, no message and no
+`Application.get_env/2`. The implementation is itself a list of delegates to
+the module that does the work (`Runner`, `StepOutcomes`, `Store.ResponseFill`,
+`WireSecrets`, `Engine`, `TestExecutor`, `TestMatcher` and the rest), so what
+the proxy asks of each family reads as one file.
+
+What the proxy can answer without an implementation it answers in the hook,
+so a request with no pipelines and no response cache never crosses the seam
+for it: `PipelineHook.stop/1` reads a field of the exchange, which is
+otherwise the implementation's and opaque to the proxy; `key/1` reads a
+pipeline's id; the fill functions answer a `nil` fill; and
+`TestHook.unavailable/1`, `cap_bytes/1` and `control_header_key?/1` are plain
+data and a setting. `Runner.stop/1`, `StepOutcomes.key/1`,
+`BodyMatch.unavailable/1`, `BodyMatch.cap_bytes/1` and
+`TestMatcher.control_header_key?/1` delegate to these, so each has one
+definition.
+
+The seam also carries what the families run under the proxy's supervisors
+(<<boot-and-supervision>>): each hook returns its `runtime_children/0`,
+`service_children/0` and `recording_children/0` for the place in the order
+the proxy asks for them, and its `recording_buffer/0` for
+`RecordingBufferTables` and `Telemetry.RecordingBufferDepth`. The proxy keeps
+the place; the family keeps the list.
 
 === Order of evaluation
 

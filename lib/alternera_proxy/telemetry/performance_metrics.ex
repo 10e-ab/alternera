@@ -74,6 +74,7 @@ defmodule AlterneraProxy.Telemetry.PerformanceMetrics do
   alias AlterneraProxy.Proxy.ConnectionTracker
   alias AlterneraProxy.Proxy.FlowControl.Config, as: FlowControlConfig
   alias AlterneraProxy.Proxy.HeldBytesBudget
+  alias AlterneraProxy.Proxy.Interceptors.PipelineHook
   alias AlterneraProxy.Proxy.MemoryPressure
   alias AlterneraProxy.Proxy.StreamBudget
   alias AlterneraProxy.Proxy.Streaming.PoolStats
@@ -1981,7 +1982,9 @@ defmodule AlterneraProxy.Telemetry.PerformanceMetrics do
       pipelines
       |> Map.keys()
       |> Enum.group_by(fn {tenant_id, _id} -> tenant_id end, fn {_tenant, id} -> id end)
-      |> Map.new(fn {tenant_id, ids} -> {tenant_id, pipeline_names(tenant_id, ids)} end)
+      |> Map.new(fn {tenant_id, ids} ->
+        {tenant_id, PipelineHook.pipeline_names(tenant_id, ids)}
+      end)
 
     Enum.each(pipelines, fn {{tenant_id, pipeline_id}, window} ->
       attrs =
@@ -2009,26 +2012,6 @@ defmodule AlterneraProxy.Telemetry.PerformanceMetrics do
           )
       end
     end)
-  end
-
-  # id => name of the tenant's pipelines among `ids`; a pipeline deleted
-  # meanwhile has none. A failed read is logged and names nothing.
-  defp pipeline_names(tenant_id, ids) do
-    AlterneraProxy.Pipelines.Pipeline
-    |> Ash.Query.filter(id in ^ids)
-    |> Ash.Query.select([:id, :name])
-    |> Ash.read(actor: AlterneraProxy.SystemActor.new(), tenant: tenant_id)
-    |> case do
-      {:ok, found} ->
-        Map.new(found, &{&1.id, &1.name})
-
-      {:error, error} ->
-        Logger.error(
-          "Failed to read pipeline names for tenant #{tenant_id}'s snapshots: #{inspect(error)}"
-        )
-
-        %{}
-    end
   end
 
   defp pipeline_snapshot_attrs(window) do

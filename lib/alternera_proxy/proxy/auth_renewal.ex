@@ -1,4 +1,6 @@
 defmodule AlterneraProxy.Proxy.AuthRenewal do
+  alias AlterneraProxy.Proxy.Interceptors.TestHook
+
   @moduledoc """
   Renews an Authorize step's token when the upstream answers `401`, as an
   OAuth client refreshes on a 401: every door asks this module whether a
@@ -37,9 +39,6 @@ defmodule AlterneraProxy.Proxy.AuthRenewal do
   """
 
   require Logger
-
-  alias AlterneraProxy.Testing.AuthHostMatcher
-  alias AlterneraProxy.Testing.AuthTokenCache
 
   @directive :authorization_renewal
   @hold_bytes 64 * 1024
@@ -120,9 +119,9 @@ defmodule AlterneraProxy.Proxy.AuthRenewal do
     rejected = authorization(headers)
 
     result =
-      case AuthHostMatcher.match_url(tenant_id, url) do
+      case TestHook.match_auth_profile(tenant_id, url) do
         {:ok, profile} ->
-          case AuthTokenCache.authorize(headers, tenant_id, profile, nil,
+          case TestHook.authorize(headers, tenant_id, profile, nil,
                  renew: rejected,
                  trace_id: Keyword.get(opts, :trace_id)
                ) do

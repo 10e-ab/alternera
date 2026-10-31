@@ -242,7 +242,10 @@ Each buffer used to create its ETS table in its own `init/1`. A crash in a
 flush loop therefore destroyed every buffered row with the process.
 `RecordingBufferTables` now starts before the buffers, creates every
 table from each buffer's `ets_table_specs/0`, and then does nothing; table
-lifetime is tied to a process that has no logic to crash. The ownership is
+lifetime is tied to a process that has no logic to crash. The proxy's own
+buffers are listed in it, the two execution buffers come from
+`PipelineHook.recording_buffer/0` and `TestHook.recording_buffer/0`
+(<<interception-seam>>). The ownership is
 enforced, not assumed: `RecordingBufferTables` raises if a table already
 exists, and each buffer's `init/1` calls `ensure_tables!/1`, which raises
 if a table is missing rather than creating and owning it. A buffer that

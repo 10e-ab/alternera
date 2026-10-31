@@ -52,14 +52,11 @@ defmodule AlterneraProxy.Proxy.Streaming.BodyRewrite do
   require AlterneraProxy.Plugin.Body
 
   alias AlterneraProxy.Compression
-  alias AlterneraProxy.Pipelines.Runner
-  alias AlterneraProxy.Pipelines.Runner.Error
-  alias AlterneraProxy.Pipelines.StepOutcomes
-  alias AlterneraProxy.Pipelines.WireSecrets
   alias AlterneraProxy.Plugin.Body
   alias AlterneraProxy.Proxy.BodySpool
   alias AlterneraProxy.Proxy.ExchangeMetadata
   alias AlterneraProxy.Proxy.HeldBytesBudget
+  alias AlterneraProxy.Proxy.Interceptors.PipelineHook
   alias AlterneraProxy.Proxy.Streaming.BodyRewrite.Unheld
   alias AlterneraProxy.Proxy.Streaming.LocalAnswer
   alias AlterneraProxy.Settings.Defaults
@@ -89,7 +86,7 @@ defmodule AlterneraProxy.Proxy.Streaming.BodyRewrite do
         }
 
   @typedoc "Per pipeline given, the outcomes of its steps that took the body."
-  @type step_outcomes :: [[Runner.outcome()]]
+  @type step_outcomes :: [[PipelineHook.outcome()]]
 
   @type outcome ::
           {:applied, step_outcomes()}
@@ -120,8 +117,8 @@ defmodule AlterneraProxy.Proxy.Streaming.BodyRewrite do
   def pipelines_for(_pipelines, _side), do: []
 
   defp asks?(pipeline, side) do
-    Runner.needs_phase?([pipeline], phase(side)) or
-      (side == :request and Runner.keep_request_body?([pipeline]))
+    PipelineHook.needs_phase?([pipeline], phase(side)) or
+      (side == :request and PipelineHook.keep_request_body?([pipeline]))
   end
 
   @doc """
@@ -290,7 +287,7 @@ defmodule AlterneraProxy.Proxy.Streaming.BodyRewrite do
            pipelines,
            side,
            content_type,
-           Runner.exchange(nil)
+           PipelineHook.exchange(nil)
          ) do
       {:ok, encoded, decoded, outcomes, new_type, _exchange} ->
         {:ok, encoded, decoded, outcomes, new_type}
@@ -322,11 +319,11 @@ defmodule AlterneraProxy.Proxy.Streaming.BodyRewrite do
           [map()],
           side(),
           String.t() | nil,
-          Runner.exchange()
+          PipelineHook.exchange()
         ) ::
           {:ok, binary() | Body.t(), binary() | Body.t(), step_outcomes(), String.t() | nil,
-           Runner.exchange()}
-          | {:unchanged, step_outcomes(), Runner.exchange()}
+           PipelineHook.exchange()}
+          | {:unchanged, step_outcomes(), PipelineHook.exchange()}
           | {:skip, String.t()}
   def rewrite(entity, content_encoding, hold, pipelines, side, content_type, exchange)
       when is_binary(entity) do
@@ -360,10 +357,10 @@ defmodule AlterneraProxy.Proxy.Streaming.BodyRewrite do
   # on the exchange it hands back (`Pipelines.Runner.charge_phase/3`): the
   # exchange's `pipeline_time` is the phases' cost, not the steps' alone.
   defp charge({:ok, encoded, decoded, outcomes, type, exchange}, phase, us),
-    do: {:ok, encoded, decoded, outcomes, type, Runner.charge_phase(exchange, phase, us)}
+    do: {:ok, encoded, decoded, outcomes, type, PipelineHook.charge_phase(exchange, phase, us)}
 
   defp charge({:unchanged, outcomes, exchange}, phase, us),
-    do: {:unchanged, outcomes, Runner.charge_phase(exchange, phase, us)}
+    do: {:unchanged, outcomes, PipelineHook.charge_phase(exchange, phase, us)}
 
   defp charge(result, _phase, _us), do: result
 
@@ -404,7 +401,7 @@ defmodule AlterneraProxy.Proxy.Streaming.BodyRewrite do
 
   defp run_decoded(pipelines, side, held, content_type, exchange) do
     result =
-      Runner.run_body(pipelines, phase(side), held.decoded, content_type, exchange,
+      PipelineHook.run_body(pipelines, phase(side), held.decoded, content_type, exchange,
         cap: finite_cap(held.cap)
       )
 
@@ -526,7 +523,7 @@ defmodule AlterneraProxy.Proxy.Streaming.BodyRewrite do
     |> Enum.find_value(fn {pipeline, steps} ->
       case steps |> Enum.reverse() |> Enum.find(&(&1.outcome == :applied)) do
         nil -> nil
-        outcome -> if Runner.refuses_unheld?(pipeline), do: {pipeline, outcome}
+        outcome -> if PipelineHook.refuses_unheld?(pipeline), do: {pipeline, outcome}
       end
     end)
   end
@@ -545,10 +542,10 @@ defmodule AlterneraProxy.Proxy.Streaming.BodyRewrite do
          content_type
        ) do
     error =
-      Error.new(type, message,
+      PipelineHook.new_error(type, message,
         status: status,
         step_id: Map.get(failed, :id),
-        pipeline_id: Runner.pipeline_id(pipeline)
+        pipeline_id: PipelineHook.key(pipeline)
       )
 
     Logger.warning(
@@ -568,7 +565,7 @@ defmodule AlterneraProxy.Proxy.Streaming.BodyRewrite do
       end)
 
     request = Map.get(exchange, :request)
-    type = Runner.fail_closed_type(request, request, content_type)
+    type = PipelineHook.fail_closed_type(request, request, content_type)
 
     stop = %{
       status: :error,
@@ -578,7 +575,7 @@ defmodule AlterneraProxy.Proxy.Streaming.BodyRewrite do
       step_id: error.step_id,
       handled_by: nil,
       fail_closed_type: type,
-      fail_closed_answer: Runner.fail_closed_answer(error, request, type)
+      fail_closed_answer: PipelineHook.fail_closed_answer(error, request, type)
     }
 
     {:unchanged, outcomes, Map.put(exchange, :stop, stop)}
@@ -619,7 +616,7 @@ defmodule AlterneraProxy.Proxy.Streaming.BodyRewrite do
   defp wire_body(%{status: :cont, body: {:inline, body}, exchange: exchange}, :request) do
     request = Map.get(exchange, :request) || %{}
 
-    case WireSecrets.resolve_body(
+    case PipelineHook.resolve_body(
            body,
            Map.get(request, :tenant_id),
            Map.get(request, :secret_token)
@@ -641,8 +638,8 @@ defmodule AlterneraProxy.Proxy.Streaming.BodyRewrite do
   # names the reference, never a value.
   defp secret_failure(exchange, reason, content_type) do
     request = Map.get(exchange, :request)
-    type = Runner.fail_closed_type(request, request, content_type)
-    error = %Error{type: "connection", message: reason, status: 502}
+    type = PipelineHook.fail_closed_type(request, request, content_type)
+    error = PipelineHook.new_error("connection", reason, status: 502)
 
     Map.put(exchange, :stop, %{
       status: :error,
@@ -652,7 +649,7 @@ defmodule AlterneraProxy.Proxy.Streaming.BodyRewrite do
       step_id: nil,
       handled_by: nil,
       fail_closed_type: type,
-      fail_closed_answer: Runner.fail_closed_answer(error, request, type)
+      fail_closed_answer: PipelineHook.fail_closed_answer(error, request, type)
     })
   end
 
@@ -674,7 +671,7 @@ defmodule AlterneraProxy.Proxy.Streaming.BodyRewrite do
           String.t() | nil,
           pos_integer(),
           String.t() | nil,
-          WireSecrets.token()
+          PipelineHook.token()
         ) ::
           {:ok, binary()} | :unchanged | {:skip, String.t()} | {:error, String.t()}
   def resolve_secrets(entity, content_encoding, cap, tenant_id, token)
@@ -685,8 +682,8 @@ defmodule AlterneraProxy.Proxy.Streaming.BodyRewrite do
          {:ok, held} <- decode(Body.wrap(entity), coding, cap) do
       decoded = Body.read(held)
 
-      if WireSecrets.references?(decoded) do
-        case WireSecrets.resolve_body(decoded, tenant_id, token) do
+      if PipelineHook.references?(decoded) do
+        case PipelineHook.resolve_body(decoded, tenant_id, token) do
           {:ok, ^decoded} -> :unchanged
           {:ok, resolved} -> resolved |> encode(coding) |> unwrap_encoded()
           {:error, _reason} = error -> error
@@ -733,9 +730,9 @@ defmodule AlterneraProxy.Proxy.Streaming.BodyRewrite do
           side(),
           Unheld.t() | String.t(),
           String.t() | nil,
-          Runner.exchange() | nil
+          PipelineHook.exchange() | nil
         ) ::
-          {:unchanged, step_outcomes(), Runner.exchange()} | {:skip, String.t()}
+          {:unchanged, step_outcomes(), PipelineHook.exchange()} | {:skip, String.t()}
   def unheld(pipelines, side, reason, content_type \\ nil, exchange \\ nil) do
     case Unheld.from_reason(reason) do
       %Unheld{kind: :absent} = unheld when side == :request ->
@@ -760,9 +757,9 @@ defmodule AlterneraProxy.Proxy.Streaming.BodyRewrite do
           side(),
           Unheld.t() | String.t(),
           String.t() | nil,
-          Runner.exchange() | nil
+          PipelineHook.exchange() | nil
         ) ::
-          {:unchanged, step_outcomes(), Runner.exchange()} | {:skip, String.t()}
+          {:unchanged, step_outcomes(), PipelineHook.exchange()} | {:skip, String.t()}
   def bodiless(pipelines, side, reason, content_type \\ nil, exchange \\ nil) do
     reason = Unheld.from_reason(reason).reason
     run_without_body(pipelines, side, reason, content_type, exchange, bodiless: true)
@@ -779,8 +776,8 @@ defmodule AlterneraProxy.Proxy.Streaming.BodyRewrite do
   `{:unchanged, outcomes, exchange}`. No stop means every refusing step was
   under `continue`, or no pipeline refuses: the body goes on untouched.
   """
-  @spec refused([map()], side(), hold(), String.t() | nil, Runner.exchange() | nil) ::
-          {:unchanged, step_outcomes(), Runner.exchange()}
+  @spec refused([map()], side(), hold(), String.t() | nil, PipelineHook.exchange() | nil) ::
+          {:unchanged, step_outcomes(), PipelineHook.exchange()}
   def refused(pipelines, side, hold, content_type, exchange) do
     pipelines
     |> pipelines_for(side)
@@ -804,9 +801,9 @@ defmodule AlterneraProxy.Proxy.Streaming.BodyRewrite do
 
     ids =
       for pipeline <- pipelines,
-          Runner.refuses_unheld?(pipeline),
-          Runner.holding_body_steps?([pipeline], phase),
-          do: Runner.pipeline_id(pipeline)
+          PipelineHook.refuses_unheld?(pipeline),
+          PipelineHook.holding_body_steps?([pipeline], phase),
+          do: PipelineHook.key(pipeline)
 
     refused = [
       unheld: unheld.reason,
@@ -820,12 +817,12 @@ defmodule AlterneraProxy.Proxy.Streaming.BodyRewrite do
 
     cond do
       ids != [] ->
-        result = Runner.run_body(pipelines, phase, <<>>, content_type, exchange, refused)
+        result = PipelineHook.run_body(pipelines, phase, <<>>, content_type, exchange, refused)
         log_refusal(result.exchange, side, unheld)
         {:unchanged, result.outcomes, result.exchange}
 
       always? ->
-        result = Runner.run_body(pipelines, phase, <<>>, content_type, exchange, refused)
+        result = PipelineHook.run_body(pipelines, phase, <<>>, content_type, exchange, refused)
         {:unchanged, result.outcomes, result.exchange}
 
       true ->
@@ -837,7 +834,7 @@ defmodule AlterneraProxy.Proxy.Streaming.BodyRewrite do
   # body step could not run. One every refusing step took under `continue`
   # is the info a skip is.
   defp log_refusal(exchange, side, unheld) do
-    case Runner.stop(exchange) do
+    case PipelineHook.stop(exchange) do
       %{status: status, error: error} when status in [:error, :respond] and not is_nil(error) ->
         Logger.warning(
           "Body #{side} not held (#{unheld.reason}): pipeline #{inspect(error.pipeline_id)} " <>
@@ -852,13 +849,13 @@ defmodule AlterneraProxy.Proxy.Streaming.BodyRewrite do
   defp run_without_body(pipelines, side, reason, content_type, exchange, opts) do
     phase = phase(side)
 
-    if Runner.runs_unheld?(pipelines, phase, opts) do
+    if PipelineHook.runs_unheld?(pipelines, phase, opts) do
       Logger.info(
         "Body #{side} not held (#{reason}); a step must run, so the phase runs without it"
       )
 
       result =
-        Runner.run_body(
+        PipelineHook.run_body(
           pipelines,
           phase,
           <<>>,
@@ -955,7 +952,7 @@ defmodule AlterneraProxy.Proxy.Streaming.BodyRewrite do
           side(),
           String.t() | nil,
           String.t() | nil,
-          Runner.exchange() | nil,
+          PipelineHook.exchange() | nil,
           keyword()
         ) :: {:stream, map()} | {:hold, String.t()}
   def stream_or_hold(pipelines, side, content_encoding, content_type, exchange, opts \\ []) do
@@ -964,7 +961,7 @@ defmodule AlterneraProxy.Proxy.Streaming.BodyRewrite do
         {:hold, "a pipeline refuses bodies over its limit"}
 
       {"identity", _hold} ->
-        Runner.plan_body(pipelines, phase(side), exchange, content_type)
+        PipelineHook.plan_body(pipelines, phase(side), exchange, content_type)
 
       {coding, _hold} ->
         {:hold, "the body is coded (#{coding})"}
@@ -1025,7 +1022,7 @@ defmodule AlterneraProxy.Proxy.Streaming.BodyRewrite do
         _ -> pipeline
       end
     end)
-    |> StepOutcomes.record(phase(side), step_outcomes(ran, outcome))
+    |> PipelineHook.record_outcomes(phase(side), step_outcomes(ran, outcome))
   end
 
   @doc """
@@ -1041,10 +1038,15 @@ defmodule AlterneraProxy.Proxy.Streaming.BodyRewrite do
   response (`{:upstream_body_unreadable, error}`); any other failure is
   the pipeline's (`{:pipeline_failed, error}`). A nil meta stays nil.
   """
-  @spec record_stream_failure(map() | nil, side(), %{outcomes: list()}, Runner.stream_failure()) ::
+  @spec record_stream_failure(
+          map() | nil,
+          side(),
+          %{outcomes: list()},
+          PipelineHook.stream_failure()
+        ) ::
           {map() | nil, term()}
   def record_stream_failure(%ExchangeMetadata{} = meta, side, plan, failure) do
-    {outcomes, stop} = Runner.stream_failed(plan.outcomes, failure)
+    {outcomes, stop} = PipelineHook.stream_failed(plan.outcomes, failure)
 
     meta =
       meta
@@ -1056,7 +1058,7 @@ defmodule AlterneraProxy.Proxy.Streaming.BodyRewrite do
 
   defp stream_failure_termination(side, %{error: error} = failure) do
     cond do
-      not Runner.stream_body_failure?(failure) -> {:pipeline_failed, error}
+      not PipelineHook.stream_body_failure?(failure) -> {:pipeline_failed, error}
       side == :request -> {:stream_filter_failed, error}
       true -> {:upstream_body_unreadable, error}
     end
@@ -1066,7 +1068,7 @@ defmodule AlterneraProxy.Proxy.Streaming.BodyRewrite do
        when status in [:applied, :unchanged, :streamed] do
     asking
     |> Enum.zip(outcomes)
-    |> Map.new(fn {pipeline, steps} -> {StepOutcomes.key(pipeline), steps} end)
+    |> Map.new(fn {pipeline, steps} -> {PipelineHook.key(pipeline), steps} end)
   end
 
   defp step_outcomes(_asking, {:skipped, _reason}), do: %{}
@@ -1118,7 +1120,7 @@ defmodule AlterneraProxy.Proxy.Streaming.BodyRewrite do
   defp describe_skips(skipped),
     do: Enum.map(skipped, &%{action: Map.get(&1, :action), reason: Map.get(&1, :reason)})
 
-  defp pipeline_key(pipeline), do: StepOutcomes.key(pipeline)
+  defp pipeline_key(pipeline), do: PipelineHook.key(pipeline)
 
   defp phase(:request), do: :request_body
   defp phase(:response), do: :response_body

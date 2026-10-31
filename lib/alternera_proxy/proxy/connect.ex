@@ -15,13 +15,14 @@ defmodule AlterneraProxy.Proxy.Connect do
   entry, to avoid a `Connect` -> `HttpProxyServer` module cycle).
   """
   require Logger
-  alias AlterneraProxy.Pipelines
   alias AlterneraProxy.Proxy.CertificateError
   alias AlterneraProxy.Proxy.CertificateErrorRecorder
   alias AlterneraProxy.Proxy.ConnectionRecorder
   alias AlterneraProxy.Proxy.ConnectionTracker
   alias AlterneraProxy.Proxy.Http2Handler
   alias AlterneraProxy.Proxy.HttpExchangeRecorder
+  alias AlterneraProxy.Proxy.Interceptors.PipelineHook
+  alias AlterneraProxy.Proxy.Interceptors.TestHook
   alias AlterneraProxy.Proxy.PassthroughStatsCollector
   alias AlterneraProxy.Proxy.ProxyHelpers
   alias AlterneraProxy.Proxy.Response
@@ -34,8 +35,6 @@ defmodule AlterneraProxy.Proxy.Connect do
   alias AlterneraProxy.RateLimiting.RateLimitChecker
   alias AlterneraProxy.Settings.Defaults
   alias AlterneraProxy.SSL.CertificateManager
-  alias AlterneraProxy.Testing.TestExecutor
-  alias AlterneraProxy.Testing.TestMatcher
 
   # File streaming chunk size for mocked SSL file responses.
   @file_stream_chunk_size 64 * 1024
@@ -262,7 +261,7 @@ defmodule AlterneraProxy.Proxy.Connect do
          user_id,
          auth_info
        ) do
-    case TestMatcher.check_test_header(request_data.headers) do
+    case TestHook.check_test_header(request_data.headers) do
       {:test_id, test_id} ->
         Logger.debug("[CONNECT] 🎭 TEST CONNECT detected for test ID: #{test_id}")
 
@@ -1915,10 +1914,10 @@ defmodule AlterneraProxy.Proxy.Connect do
 
     tenant_id = Map.get(auth_info, :tenant_id)
 
-    case TestExecutor.get_test_response(test_id, tenant_id, request) do
+    case TestHook.get_test_response(test_id, tenant_id, request) do
       {:ok, test_response} ->
         # Create a Response from the test data
-        response = TestExecutor.create_response(test_response)
+        response = TestHook.create_response(test_response)
 
         Logger.info(
           "✅ Returning test HTTPS response: #{response.status} (no upstream connection)"
@@ -1934,7 +1933,7 @@ defmodule AlterneraProxy.Proxy.Connect do
         Logger.warning("❌ Test failed - test disabled: #{test_id}")
 
         error_response =
-          TestExecutor.create_error_response(404, "Test is disabled", test_id)
+          TestHook.create_error_response(404, "Test is disabled", test_id)
 
         send_ssl_response_to_client(ssl_socket, error_response)
 
@@ -1945,7 +1944,7 @@ defmodule AlterneraProxy.Proxy.Connect do
         Logger.warning("❌ Test failed - not a mock test: #{test_id}")
 
         error_response =
-          TestExecutor.create_error_response(404, "Test is not a mock type", test_id)
+          TestHook.create_error_response(404, "Test is not a mock type", test_id)
 
         send_ssl_response_to_client(ssl_socket, error_response)
 
@@ -1956,7 +1955,7 @@ defmodule AlterneraProxy.Proxy.Connect do
         Logger.warning("❌ Test not found: #{test_id}")
 
         error_response =
-          TestExecutor.create_error_response(404, "Test not found", test_id)
+          TestHook.create_error_response(404, "Test not found", test_id)
 
         send_ssl_response_to_client(ssl_socket, error_response)
 
@@ -2873,40 +2872,8 @@ defmodule AlterneraProxy.Proxy.Connect do
     :ssl.send(ssl_socket, response)
   end
 
-  def should_record_exchange(_request_data, tenant_id) do
-    # First check what evaluation mode we're in
-    case Pipelines.Evaluator.get_evaluation_mode(tenant_id) do
-      {:compiled, _module_name, version} ->
-        # We're using compiled pipelines, check the compiler options
-        case get_compiler_options_for_version(tenant_id, version) do
-          {:ok, options} ->
-            # Record exchanges by default in compiled mode, unless explicitly disabled
-            result =
-              case Map.fetch(options, "record_exchanges") do
-                {:ok, val} -> !!val
-                :error -> !!Map.get(options, :record_exchanges, true)
-              end
-
-            Logger.debug(
-              "[should_record_exchange] compiled mode: tenant=#{tenant_id} version=#{version} options=#{inspect(options)} result=#{result}"
-            )
-
-            result
-
-          error ->
-            Logger.warning(
-              "[should_record_exchange] failed to get options: tenant=#{tenant_id} version=#{version} error=#{inspect(error)}"
-            )
-
-            # Default to recording if we can't get options
-            true
-        end
-
-      :interpreted ->
-        # For interpreted mode, always record
-        true
-    end
-  end
+  def should_record_exchange(_request_data, tenant_id),
+    do: PipelineHook.record_exchanges?(tenant_id)
 
   def should_record_based_on_rate_limit(nil), do: true
 
@@ -2920,37 +2887,6 @@ defmodule AlterneraProxy.Proxy.Connect do
         {:ok, :record} -> true
         {:error, :rate_limited, _reason} -> false
       end
-  end
-
-  defp get_compiler_options_for_version(tenant_id, version) do
-    alias AlterneraProxy.Pipelines.Storage
-
-    case Storage.get_module(tenant_id, version) do
-      {:ok, module_data} when is_map(module_data.metadata) ->
-        Logger.debug(
-          "[get_compiler_options] metadata=#{inspect(module_data.metadata)} metadata_keys=#{inspect(Map.keys(module_data.metadata))}"
-        )
-
-        # Handle both string and atom keys
-        options =
-          Map.get(module_data.metadata, "compiler_options") ||
-            Map.get(module_data.metadata, :compiler_options, %{})
-
-        Logger.debug("[get_compiler_options] resolved options=#{inspect(options)}")
-
-        {:ok, options}
-
-      {:ok, module_data} ->
-        Logger.warning(
-          "[get_compiler_options] metadata not a map: #{inspect(module_data.metadata)}"
-        )
-
-        {:error, :invalid_metadata}
-
-      error ->
-        Logger.warning("[get_compiler_options] Storage.get_module error: #{inspect(error)}")
-        {:error, :not_found}
-    end
   end
 
   defp maybe_put(map, _key, nil), do: map

@@ -1,4 +1,6 @@
 defmodule AlterneraProxy.Proxy.Streaming.ResponsePipelineTransforms do
+  alias AlterneraProxy.Proxy.Interceptors.PipelineHook
+
   @moduledoc """
   Duplicate-preserving, casing-preserving application of the pipelines'
   response phase (`Pipelines.Runner.run_response/2`) to an H1 response
@@ -36,9 +38,6 @@ defmodule AlterneraProxy.Proxy.Streaming.ResponsePipelineTransforms do
 
   require Logger
 
-  alias AlterneraProxy.Pipelines.Runner
-  alias AlterneraProxy.Pipelines.StepOutcomes
-  alias AlterneraProxy.Pipelines.WireSecrets
   @type h1_headers :: [{String.t(), String.t()}]
 
   @framing_headers ["content-length", "transfer-encoding"]
@@ -68,7 +67,7 @@ defmodule AlterneraProxy.Proxy.Streaming.ResponsePipelineTransforms do
   @spec apply_recorded(h1_headers(), [map()]) :: {h1_headers(), %{optional(term()) => [map()]}}
   def apply_recorded(h1_headers, applied_pipelines) do
     {headers, outcomes, _exchange} =
-      apply_recorded(h1_headers, applied_pipelines, Runner.exchange(nil))
+      apply_recorded(h1_headers, applied_pipelines, PipelineHook.exchange(nil))
 
     {headers, outcomes}
   end
@@ -90,8 +89,8 @@ defmodule AlterneraProxy.Proxy.Streaming.ResponsePipelineTransforms do
   # `status` is the response's status: the steps read it (a
   # `response_status` condition, the `response_status` location) and may
   # write it; `status/2` reads the one to send from the exchange.
-  @spec apply_recorded(h1_headers(), [map()], Runner.exchange(), integer() | nil) ::
-          {h1_headers(), %{optional(term()) => [map()]}, Runner.exchange()}
+  @spec apply_recorded(h1_headers(), [map()], PipelineHook.exchange(), integer() | nil) ::
+          {h1_headers(), %{optional(term()) => [map()]}, PipelineHook.exchange()}
   def apply_recorded(h1_headers, applied_pipelines, exchange, status \\ nil)
 
   def apply_recorded(h1_headers, applied_pipelines, exchange, _status)
@@ -101,16 +100,20 @@ defmodule AlterneraProxy.Proxy.Streaming.ResponsePipelineTransforms do
   def apply_recorded(h1_headers, applied_pipelines, exchange, status)
       when is_list(applied_pipelines) do
     cond do
-      Runner.needs_phase?(applied_pipelines, :response) ->
+      PipelineHook.needs_phase?(applied_pipelines, :response) ->
         started = System.monotonic_time(:microsecond)
         {headers, outcomes, exchange} = run(h1_headers, applied_pipelines, exchange, status)
 
         # What the phase cost the door, the steps and the header views
         # around them (`Pipelines.Runner.charge_phase/3`).
         {headers, outcomes,
-         Runner.charge_phase(exchange, :response, System.monotonic_time(:microsecond) - started)}
+         PipelineHook.charge_phase(
+           exchange,
+           :response,
+           System.monotonic_time(:microsecond) - started
+         )}
 
-      Runner.uses_exchange?(applied_pipelines) ->
+      PipelineHook.uses_exchange?(applied_pipelines) ->
         {_pairs, orig_map} = header_views(h1_headers)
 
         {h1_headers, %{},
@@ -139,7 +142,7 @@ defmodule AlterneraProxy.Proxy.Streaming.ResponsePipelineTransforms do
   The status to send after the response steps: the one a step wrote
   (`response_status` location) in the exchange's response, or `status`.
   """
-  @spec status(Runner.exchange() | nil, integer()) :: integer()
+  @spec status(PipelineHook.exchange() | nil, integer()) :: integer()
   def status(%{response: %{status: written}}, _status) when is_integer(written), do: written
   def status(_exchange, status), do: status
 
@@ -152,13 +155,13 @@ defmodule AlterneraProxy.Proxy.Streaming.ResponsePipelineTransforms do
     {transformed, outcomes, exchange} =
       try do
         %{message: transformed, outcomes: per_pipeline, exchange: exchange} =
-          Runner.run_response(applied_pipelines, response_map, exchange)
+          PipelineHook.run_response(applied_pipelines, response_map, exchange)
 
         outcomes =
           applied_pipelines
           |> Enum.zip(per_pipeline)
           |> Enum.reject(fn {_pipeline, outs} -> outs == [] end)
-          |> Map.new(fn {pipeline, outs} -> {StepOutcomes.key(pipeline), outs} end)
+          |> Map.new(fn {pipeline, outs} -> {PipelineHook.key(pipeline), outs} end)
 
         {transformed, outcomes, exchange}
       rescue
@@ -243,7 +246,7 @@ defmodule AlterneraProxy.Proxy.Streaming.ResponsePipelineTransforms do
     Map.new(tmap, fn {key, value} ->
       if Map.get(orig_map, key) == value,
         do: {key, value},
-        else: {key, WireSecrets.unstamp(value)}
+        else: {key, PipelineHook.unstamp(value)}
     end)
   end
 

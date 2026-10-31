@@ -37,11 +37,10 @@ defmodule AlterneraProxy.Proxy.Streaming.MockResponseSteps do
 
   require Logger
 
-  alias AlterneraProxy.Pipelines.Runner
-  alias AlterneraProxy.Pipelines.StepOutcomes
   alias AlterneraProxy.Plugin.Body
   alias AlterneraProxy.Proxy.BodySpool
   alias AlterneraProxy.Proxy.ExchangeMetadata
+  alias AlterneraProxy.Proxy.Interceptors.PipelineHook
   alias AlterneraProxy.Proxy.OriginalResponse
   alias AlterneraProxy.Proxy.Streaming.BodyRewrite
   alias AlterneraProxy.Proxy.Streaming.BodyRewrite.Unheld
@@ -71,13 +70,13 @@ defmodule AlterneraProxy.Proxy.Streaming.MockResponseSteps do
 
     meta =
       meta
-      |> update_pipelines(&StepOutcomes.record(&1, :response, outcomes))
+      |> update_pipelines(&PipelineHook.record_outcomes(&1, :response, outcomes))
       |> put_exchange(exchange)
 
     # A head step that answered or failed ends the phase: no body step
     # runs, and the codec sends what the stop says.
     {meta, final_headers, body} =
-      case Runner.stop(exchange) do
+      case PipelineHook.stop(exchange) do
         nil -> rewrite_body(meta, new_headers, body, opts)
         _stop -> {meta, new_headers, body}
       end
@@ -200,7 +199,7 @@ defmodule AlterneraProxy.Proxy.Streaming.MockResponseSteps do
 
       case run_filters(plan, body, spool) do
         {:ok, out, summaries} ->
-          outcomes = Runner.stream_outcomes(plan.outcomes, summaries)
+          outcomes = PipelineHook.stream_outcomes(plan.outcomes, summaries)
           type = plan.content_type || content_type
 
           meta =
@@ -219,7 +218,7 @@ defmodule AlterneraProxy.Proxy.Streaming.MockResponseSteps do
           {meta, headers, out}
 
         {:error, failure} ->
-          {_outcomes, stop} = Runner.stream_failed(plan.outcomes, failure)
+          {_outcomes, stop} = PipelineHook.stream_failed(plan.outcomes, failure)
           stop = with_fail_closed_answer(stop, exchange, plan.content_type || content_type)
           {meta, _termination} = BodyRewrite.record_stream_failure(meta, :response, plan, failure)
           {put_exchange(meta, Map.put(exchange_of(meta) || %{}, :stop, stop)), headers, body}
@@ -240,21 +239,21 @@ defmodule AlterneraProxy.Proxy.Streaming.MockResponseSteps do
   # stop is (`Runner.fail_closed_answer/3`).
   defp with_fail_closed_answer(%{error: error} = stop, exchange, content_type) do
     request = Map.get(exchange || %{}, :request)
-    type = Runner.fail_closed_type(request, nil, content_type)
+    type = PipelineHook.fail_closed_type(request, nil, content_type)
 
     stop
     |> Map.put(:fail_closed_type, type)
-    |> Map.put(:fail_closed_answer, Runner.fail_closed_answer(error, request, type))
+    |> Map.put(:fail_closed_answer, PipelineHook.fail_closed_answer(error, request, type))
   end
 
   # The filters over the body, their output into `spool`. The runner's
   # own results are bare 2-tuples, which a `with` would confuse with
   # `{:error, failure}`: each is tagged (`tag/1`).
   defp run_filters(plan, body, spool) do
-    with {:ok, first, filters} <- tag(Runner.stream_start(plan.filters)),
+    with {:ok, first, filters} <- tag(PipelineHook.stream_start(plan.filters)),
          {:ok, spool} <- BodySpool.feed(spool, first),
          {:ok, spool, filters} <- filter_pieces(Body.stream(body), spool, filters),
-         {:ok, last, summaries} <- tag(Runner.stream_finish(filters)),
+         {:ok, last, summaries} <- tag(PipelineHook.stream_finish(filters)),
          {:ok, spool} <- BodySpool.feed(spool, last),
          {:ok, out} <- BodySpool.to_body(spool) do
       {:ok, out, summaries}
@@ -277,7 +276,7 @@ defmodule AlterneraProxy.Proxy.Streaming.MockResponseSteps do
 
   defp filter_pieces(pieces, spool, filters) do
     Enum.reduce_while(pieces, {:ok, spool, filters}, fn piece, {:ok, spool, filters} ->
-      with {:ok, out, filters} <- tag(Runner.stream_chunk(filters, piece)),
+      with {:ok, out, filters} <- tag(PipelineHook.stream_chunk(filters, piece)),
            {:ok, spool} <- BodySpool.feed(spool, out) do
         {:cont, {:ok, spool, filters}}
       else

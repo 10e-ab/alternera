@@ -26,7 +26,8 @@ defmodule AlterneraProxy.Proxy.Supervisor do
   """
   use Supervisor
 
-  alias AlterneraProxy.Pipelines.Store
+  alias AlterneraProxy.Proxy.Interceptors.PipelineHook
+  alias AlterneraProxy.Proxy.Interceptors.TestHook
   alias AlterneraProxy.Proxy.Streaming.H1Dialer
 
   def start_link(init_arg) do
@@ -52,15 +53,14 @@ defmodule AlterneraProxy.Proxy.Supervisor do
           # Crashes inside it CANNOT restart the proxy server.
           AlterneraProxy.Proxy.RecordingAndCleanupSupervisor,
           # Pool manager for graceful pool recreation when settings change
-          AlterneraProxy.Proxy.PoolManager,
-          # Pipeline engine for processing request transformations
-          AlterneraProxy.Pipelines.Engine,
-          # Compiled pipelines runtime manager for hot-code reloading
-          AlterneraProxy.Pipelines.Runtime,
-          # Compilation supervisor for managing rule compilation
-          AlterneraProxy.Pipelines.CompilationSupervisor,
-          # Compiled tests runtime manager for hot-code reloading of mocks/spies
-          AlterneraProxy.Testing.TestsRuntime,
+          AlterneraProxy.Proxy.PoolManager
+          # What the data plane needs of pipelines and tests at this place
+          # in the order (`Proxy.Interceptors`): the engine and the compiled
+          # runtimes.
+        ] ++
+        PipelineHook.runtime_children() ++
+        TestHook.runtime_children() ++
+        [
           # Rate limit manager for tracking counters and mode state
           AlterneraProxy.RateLimiting.RateLimitManager,
           # Registry for broadcasting stream budget SETTINGS updates to Http2Handlers
@@ -91,20 +91,13 @@ defmodule AlterneraProxy.Proxy.Supervisor do
           # Single-use loopback auth tokens for the replay/probe executors.
           # Must start before HttpProxyServer so the Authenticator can consume
           # tokens on the first request.
-          AlterneraProxy.Proxy.InternalAuth,
-          # In-memory single-flight cache of host-bound authorization tokens
-          # (025). ETS-in-init + re-acquire-on-restart, so ordering is not
-          # load-bearing; kept next to InternalAuth as it serves the same
-          # probe/replay executors.
-          AlterneraProxy.Testing.AuthTokenCache,
-          # The pipeline store's writers (one partition owns a tenant's
-          # writes) and its sweeper (expired rows; at start, the cached
-          # bodies an earlier run spilled). Spec 062; the tables are the
-          # application's.
-          Store.writers_child_spec(),
-          # The cache containers' single flights (a partition per key).
-          Store.Flight.child_spec_partitioned(),
-          Store.Sweeper,
+          AlterneraProxy.Proxy.InternalAuth
+          # The auth token cache, then the pipeline store's writers, flights
+          # and sweeper (`Proxy.Interceptors`).
+        ] ++
+        TestHook.service_children() ++
+        PipelineHook.service_children() ++
+        [
           # Reaps per-connection handler processes for ConnectionTracker cleanup.
           # Must start before AcceptWorkerSupervisor so workers can hand off
           # handler monitoring to it instead of blocking their own accept loops.

@@ -40,8 +40,8 @@ defmodule AlterneraProxy.Proxy.ExchangeBuffer do
   use GenServer
   require Logger
 
-  alias AlterneraProxy.Pipelines
   alias AlterneraProxy.Proxy.HttpExchangeRecorder
+  alias AlterneraProxy.Proxy.Interceptors.PipelineHook
   alias AlterneraProxy.Proxy.RecordingBufferTables
   alias AlterneraProxy.Proxy.RecordingRetry
   alias AlterneraProxy.Settings.Defaults
@@ -365,7 +365,7 @@ defmodule AlterneraProxy.Proxy.ExchangeBuffer do
         into: %{},
         do:
           {id,
-           Pipelines.Engine.build_execution_records(
+           PipelineHook.build_execution_records(
              rows,
              exchange.id,
              exchange.tenant_id,
@@ -557,7 +557,7 @@ defmodule AlterneraProxy.Proxy.ExchangeBuffer do
   end
 
   defp maybe_save_pipeline_executions(exchange, _opts, [_ | _] = records),
-    do: Pipelines.Engine.save_execution_records(records, exchange.id)
+    do: PipelineHook.save_execution_records(records, exchange.id)
 
   defp maybe_save_pipeline_executions(exchange, opts, _unbuilt) do
     matching_pipelines = Keyword.get(opts, :matching_pipelines, [])
@@ -566,7 +566,7 @@ defmodule AlterneraProxy.Proxy.ExchangeBuffer do
     if matching_pipelines != [] do
       # The recorder's rows (`Engine.execution_rows/2`), already free of
       # the exchange's token.
-      Pipelines.Engine.save_pipeline_executions(matching_pipelines, exchange.id, tenant_id,
+      PipelineHook.save_pipeline_executions(matching_pipelines, exchange.id, tenant_id,
         unstamped: true,
         redaction: Keyword.get(opts, :redaction)
       )

@@ -23,12 +23,13 @@ defmodule AlterneraProxy.Proxy.RecordingBufferTables do
 
   use GenServer
 
+  alias AlterneraProxy.Proxy.Interceptors.PipelineHook
+  alias AlterneraProxy.Proxy.Interceptors.TestHook
+
   @buffer_modules [
     AlterneraProxy.Proxy.ExchangeBuffer,
-    AlterneraProxy.Pipelines.ExecutionBuffer,
     AlterneraProxy.Proxy.WebSocketMessageBuffer,
     AlterneraProxy.Proxy.WebSocketSessionBuffer,
-    AlterneraProxy.Testing.TestExecutionBuffer,
     # L3: per-session recording counters (seq/bytes/messages) — written
     # inline from relay processes, must survive recorder restarts.
     AlterneraProxy.Proxy.WebSocketRecorder,
@@ -49,7 +50,11 @@ defmodule AlterneraProxy.Proxy.RecordingBufferTables do
 
   @impl true
   def init(_opts) do
-    for module <- @buffer_modules, {name, opts} <- module.ets_table_specs() do
+    {_label, executions, _table} = PipelineHook.recording_buffer()
+    {_label, test_executions, _table} = TestHook.recording_buffer()
+
+    for module <- [executions, test_executions | @buffer_modules],
+        {name, opts} <- module.ets_table_specs() do
       case :ets.whereis(name) do
         :undefined ->
           :ets.new(name, opts)

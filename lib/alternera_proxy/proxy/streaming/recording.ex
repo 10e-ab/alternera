@@ -71,8 +71,6 @@ defmodule AlterneraProxy.Proxy.Streaming.Recording do
   alias AlterneraProxy.BodyStorage
   alias AlterneraProxy.Compression
   alias AlterneraProxy.DataRedactor
-  alias AlterneraProxy.Pipelines.Store.ResponseFill
-  alias AlterneraProxy.Pipelines.WireSecrets
   alias AlterneraProxy.Plugin.Body
   alias AlterneraProxy.Proxy.BodyTee
   alias AlterneraProxy.Proxy.CredentialRedaction
@@ -81,6 +79,8 @@ defmodule AlterneraProxy.Proxy.Streaming.Recording do
   alias AlterneraProxy.Proxy.HeaderUtils
   alias AlterneraProxy.Proxy.HttpExchangeRecorder
   alias AlterneraProxy.Proxy.HttpUtils
+  alias AlterneraProxy.Proxy.Interceptors.PipelineHook
+  alias AlterneraProxy.Proxy.Interceptors.TestHook
   alias AlterneraProxy.Proxy.OriginalRequest
   alias AlterneraProxy.Proxy.OriginalResponse
   alias AlterneraProxy.Proxy.PassthroughStatsCollector
@@ -93,7 +93,6 @@ defmodule AlterneraProxy.Proxy.Streaming.Recording do
   alias AlterneraProxy.Settings.Defaults
   alias AlterneraProxy.StreamBuffer
   alias AlterneraProxy.StreamTypes
-  alias AlterneraProxy.Testing.TestMatcher
 
   defmodule Accumulator do
     @moduledoc false
@@ -613,7 +612,7 @@ defmodule AlterneraProxy.Proxy.Streaming.Recording do
     %{
       acc
       | response_trailers: acc.response_trailers ++ trailers,
-        response_cache_fill: ResponseFill.trailers(acc.response_cache_fill, trailers)
+        response_cache_fill: PipelineHook.fill_trailers(acc.response_cache_fill, trailers)
     }
   end
 
@@ -622,15 +621,15 @@ defmodule AlterneraProxy.Proxy.Streaming.Recording do
   the accumulator: the response body captured from here on is kept for it
   as well. A fill already there is discarded first; nil puts none.
   """
-  @spec open_cache_fill(Accumulator.t(), ResponseFill.t() | nil) :: Accumulator.t()
+  @spec open_cache_fill(Accumulator.t(), PipelineHook.fill() | nil) :: Accumulator.t()
   def open_cache_fill(%Accumulator{} = acc, fill) do
-    ResponseFill.discard(acc.response_cache_fill, "aborted")
+    PipelineHook.discard_fill(acc.response_cache_fill, "aborted")
     %{acc | response_cache_fill: fill}
   end
 
   @doc "Whether a response cache keeps a copy of this response's body."
   @spec cache_fill?(Accumulator.t() | nil) :: boolean()
-  def cache_fill?(%Accumulator{response_cache_fill: fill}), do: ResponseFill.keeping?(fill)
+  def cache_fill?(%Accumulator{response_cache_fill: fill}), do: PipelineHook.fill_keeping?(fill)
   def cache_fill?(_acc), do: false
 
   @doc """
@@ -641,7 +640,7 @@ defmodule AlterneraProxy.Proxy.Streaming.Recording do
   def finish_cache_fill(%Accumulator{response_cache_fill: nil} = acc), do: acc
 
   def finish_cache_fill(%Accumulator{response_cache_fill: fill} = acc) do
-    _ = ResponseFill.finalize(fill)
+    _ = PipelineHook.finalize_fill(fill)
     %{acc | response_cache_fill: nil}
   end
 
@@ -650,14 +649,17 @@ defmodule AlterneraProxy.Proxy.Streaming.Recording do
   def cache_fill_trailers(%Accumulator{} = acc, []), do: acc
 
   def cache_fill_trailers(%Accumulator{} = acc, trailers),
-    do: %{acc | response_cache_fill: ResponseFill.trailers(acc.response_cache_fill, trailers)}
+    do: %{
+      acc
+      | response_cache_fill: PipelineHook.fill_trailers(acc.response_cache_fill, trailers)
+    }
 
   @doc "The response cache's copy is given up: `reason` is its bypass reason."
   @spec discard_cache_fill(Accumulator.t(), String.t()) :: Accumulator.t()
   def discard_cache_fill(%Accumulator{response_cache_fill: nil} = acc, _reason), do: acc
 
   def discard_cache_fill(%Accumulator{response_cache_fill: fill} = acc, reason) do
-    ResponseFill.discard(fill, reason)
+    PipelineHook.discard_fill(fill, reason)
     %{acc | response_cache_fill: nil}
   end
 
@@ -694,7 +696,7 @@ defmodule AlterneraProxy.Proxy.Streaming.Recording do
   def capture_response_data(%Accumulator{} = acc, <<>>), do: acc
 
   def capture_response_data(%Accumulator{} = acc, payload) when is_binary(payload) do
-    acc = %{acc | response_cache_fill: ResponseFill.feed(acc.response_cache_fill, payload)}
+    acc = %{acc | response_cache_fill: PipelineHook.feed_fill(acc.response_cache_fill, payload)}
 
     # `response_wire_size` counts the raw (possibly compressed) payload bytes
     # on every path — it is the on-the-wire size `emit/2` reports, independent
@@ -961,7 +963,7 @@ defmodule AlterneraProxy.Proxy.Streaming.Recording do
     # settings write them, never stamped with the exchange's token
     # (`Pipelines.WireSecrets`); the completed row is unstamped by the
     # recorder.
-    pending = WireSecrets.unstamp_term(pending)
+    pending = PipelineHook.unstamp_term(pending)
 
     StreamBuffer.add_message(
       StreamTypes.http_exchanges(tenant_id_str),
@@ -1940,7 +1942,7 @@ defmodule AlterneraProxy.Proxy.Streaming.Recording do
 
   defp auto_mock_view_consumer?(headers) when is_list(headers) do
     Enum.any?(headers, fn {k, _v} ->
-      TestMatcher.control_header_key?(k) and String.downcase(k) in @auto_mock_header_names
+      TestHook.control_header_key?(k) and String.downcase(k) in @auto_mock_header_names
     end)
   end
 

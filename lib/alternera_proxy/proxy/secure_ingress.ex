@@ -47,6 +47,7 @@ defmodule AlterneraProxy.Proxy.SecureIngress do
   alias AlterneraProxy.Proxy.ConnectionAdmission
   alias AlterneraProxy.Proxy.ConnectionRecorder
   alias AlterneraProxy.Proxy.ConnectionTracker
+  alias AlterneraProxy.Proxy.Interceptors.TestHook
   alias AlterneraProxy.Proxy.ProxyHelpers
   alias AlterneraProxy.Proxy.RelayClientAddressAccess
   alias AlterneraProxy.Proxy.SecureIngress.Preamble
@@ -58,7 +59,6 @@ defmodule AlterneraProxy.Proxy.SecureIngress do
   alias AlterneraProxy.SSL.TLSConfig
   alias AlterneraProxy.SSL.UpstreamClientCertificateValidation
   alias AlterneraProxy.SSL.X509
-  alias AlterneraProxy.Testing.TestMatcher
 
   @handshake_timeout_ms 2_000
   @connect_head_cap_bytes 16_384
@@ -1504,7 +1504,7 @@ defmodule AlterneraProxy.Proxy.SecureIngress do
     # dial anything" — the plain leg branches on it in route_connect_request/7
     # before any upstream work, and so must this one. Without the branch the
     # tunnel was established to the REAL host and no mock was ever served.
-    case TestMatcher.check_test_header(Map.get(ctx, :headers, %{})) do
+    case TestHook.check_test_header(Map.get(ctx, :headers, %{})) do
       {:test_id, test_id} ->
         mocked_island(ssl_socket, host, port, leftover, ctx, test_id)
 

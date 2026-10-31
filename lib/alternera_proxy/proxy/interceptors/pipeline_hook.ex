@@ -1,0 +1,226 @@
+defmodule AlterneraProxy.Proxy.Interceptors.PipelineHook do
+  @moduledoc """
+  What the proxy asks of pipelines (`Proxy.Interceptors`).
+
+  A behaviour, and the module the proxy calls: each function hands on to the
+  registered implementation. An exchange (`exchange/1`) and a response fill
+  (`open_fill/2`) are the implementation's, carried by the proxy and never
+  taken apart, but for the two things the proxy reads itself so a request with
+  no pipelines reaches no implementation: `stop/1`, a field, and a `nil` fill,
+  which the fill functions answer here. `key/1` is plain data as well.
+  """
+
+  @type exchange :: map()
+  @type phase :: atom()
+  @type phase_us :: map()
+  @type outcome :: map()
+  @type stream_failure :: map()
+  @type token :: String.t() | nil
+  @type fill :: struct() | nil
+
+  # Matching and the request's steps.
+  @callback decide(map(), binary() | nil, boolean(), keyword()) :: term()
+  @callback with_body(map(), binary() | nil, term(), keyword()) :: term()
+
+  # The exchange.
+  @callback exchange(map() | nil) :: exchange()
+  @callback needs_phase?([map()], phase()) :: boolean()
+  @callback uses_exchange?([map()]) :: boolean()
+  @callback keep_request_body?([map()]) :: boolean()
+  @callback charge_phase(exchange(), phase(), integer()) :: exchange()
+  @callback max_call_depth() :: pos_integer()
+
+  # The response.
+  @callback run_response([map()], map(), exchange() | nil) :: map()
+  @callback upstream_failure([map()], String.t(), String.t(), integer() | nil, exchange()) ::
+              term()
+
+  # Bodies, held and streamed.
+  @callback plan_body([map()], phase(), exchange() | nil, String.t() | nil) :: term()
+  @callback run_body([map()], phase(), term(), String.t() | nil, exchange() | nil, keyword()) ::
+              term()
+  @callback refuses_unheld?(map()) :: boolean()
+  @callback holding_body_steps?([map()], phase()) :: boolean()
+  @callback runs_unheld?([map()], phase(), keyword()) :: boolean()
+  @callback stream_start(term()) :: term()
+  @callback stream_chunk(term(), iodata()) :: term()
+  @callback stream_finish(term()) :: term()
+  @callback stream_outcomes(term(), term()) :: term()
+  @callback stream_failed(term(), stream_failure()) :: term()
+  @callback stream_body_failure?(stream_failure()) :: boolean()
+
+  # What a failure answers.
+  @callback new_error(String.t(), String.t(), keyword()) :: struct()
+  @callback fail_closed_type(map() | nil, map() | nil, String.t() | nil) :: term()
+  @callback fail_closed_answer(struct(), map() | nil, term()) :: map()
+
+  # What the steps did, for the recording.
+  @callback record_outcomes([map()], phase(), map()) :: [map()]
+  @callback record_stop([map()], map() | nil) :: [map()]
+  @callback by_handler([map()], map()) :: map()
+  @callback costs([map()]) :: map()
+
+  # The response cache's copy of the bytes passing through.
+  @callback response_fills(exchange() | nil) :: [term()]
+  @callback abandon_response_fills(exchange() | nil) :: term()
+  @callback open_fill(nonempty_list(), map()) :: fill()
+  @callback feed_fill(struct(), iodata()) :: struct()
+  @callback fill_trailers(struct(), list()) :: struct()
+  @callback fill_keeping?(struct()) :: boolean()
+  @callback finalize_fill(struct()) :: term()
+  @callback discard_fill(struct(), String.t()) :: term()
+  @callback release_flights(term()) :: term()
+
+  # Secrets, resolved where bytes leave the proxy, and unstamped where
+  # anything is kept.
+  @callback new_token() :: String.t()
+  @callback references?(term()) :: boolean()
+  @callback resolve_head(iodata(), iodata(), binary() | nil, token()) :: term()
+  @callback resolve_headers(list(), binary() | nil, token()) :: term()
+  @callback resolve_url(binary(), binary() | nil, token()) :: term()
+  @callback resolve_body(binary(), binary() | nil, token()) :: term()
+  @callback unstamp(binary()) :: binary()
+  @callback unstamp_term(term()) :: term()
+  @callback unstamp_exchange(map(), term()) :: {map(), term()}
+
+  # The recording.
+  @callback execution_rows(term(), keyword()) :: list()
+  @callback save_pipeline_executions(term(), term(), binary() | nil, keyword()) :: term()
+  @callback build_execution_records(list(), term(), binary() | nil, term()) :: list()
+  @callback save_execution_records(list(), term()) :: term()
+  @callback applied_revisions(list()) :: term()
+  @callback record_exchanges?(binary()) :: boolean()
+  @callback pipeline_names(binary(), [term()]) :: map()
+
+  # What runs under the proxy's supervisors, at the place each list is asked for.
+  @callback runtime_children() :: [Supervisor.child_spec() | module() | {module(), term()}]
+  @callback service_children() :: [Supervisor.child_spec() | module() | {module(), term()}]
+  @callback recording_children() :: [Supervisor.child_spec() | module() | {module(), term()}]
+  @callback recording_buffer() :: {atom(), module(), atom()}
+
+  @compile {:inline, impl: 0}
+  defp impl, do: :persistent_term.get(__MODULE__)
+
+  @doc "Registers the implementation (`Proxy.Interceptors.load!/0`)."
+  @spec register(module()) :: :ok
+  def register(module), do: :persistent_term.put(__MODULE__, module)
+
+  @doc "What ended the exchange's steps, if anything did."
+  @spec stop(term()) :: map() | nil
+  def stop(%{stop: stop}), do: stop
+  def stop(_exchange), do: nil
+
+  @doc "The id a pipeline's outcomes go by: a resource's `id`, a compiled payload's `pipeline_id`."
+  @spec key(map()) :: term()
+  def key(pipeline), do: Map.get(pipeline, :id) || Map.get(pipeline, :pipeline_id)
+
+  def decide(request, tenant_id, body?, opts), do: impl().decide(request, tenant_id, body?, opts)
+
+  def with_body(request, tenant_id, body, opts),
+    do: impl().with_body(request, tenant_id, body, opts)
+
+  def exchange(request), do: impl().exchange(request)
+  def needs_phase?(pipelines, phase), do: impl().needs_phase?(pipelines, phase)
+  def uses_exchange?(pipelines), do: impl().uses_exchange?(pipelines)
+  def keep_request_body?(pipelines), do: impl().keep_request_body?(pipelines)
+  def charge_phase(exchange, phase, us), do: impl().charge_phase(exchange, phase, us)
+  def max_call_depth, do: impl().max_call_depth()
+
+  def run_response(pipelines, response, exchange),
+    do: impl().run_response(pipelines, response, exchange)
+
+  def upstream_failure(pipelines, type, message, status, exchange),
+    do: impl().upstream_failure(pipelines, type, message, status, exchange)
+
+  def plan_body(pipelines, phase, exchange, content_type),
+    do: impl().plan_body(pipelines, phase, exchange, content_type)
+
+  def run_body(pipelines, phase, body, content_type, exchange, opts),
+    do: impl().run_body(pipelines, phase, body, content_type, exchange, opts)
+
+  def refuses_unheld?(pipeline), do: impl().refuses_unheld?(pipeline)
+  def holding_body_steps?(pipelines, phase), do: impl().holding_body_steps?(pipelines, phase)
+  def runs_unheld?(pipelines, phase, opts), do: impl().runs_unheld?(pipelines, phase, opts)
+  def stream_start(filters), do: impl().stream_start(filters)
+  def stream_chunk(filters, chunk), do: impl().stream_chunk(filters, chunk)
+  def stream_finish(filters), do: impl().stream_finish(filters)
+  def stream_outcomes(outcomes, summaries), do: impl().stream_outcomes(outcomes, summaries)
+  def stream_failed(outcomes, failure), do: impl().stream_failed(outcomes, failure)
+  def stream_body_failure?(failure), do: impl().stream_body_failure?(failure)
+
+  def new_error(type, message, opts), do: impl().new_error(type, message, opts)
+
+  def fail_closed_type(request, failing, content_type),
+    do: impl().fail_closed_type(request, failing, content_type)
+
+  def fail_closed_answer(error, request, type),
+    do: impl().fail_closed_answer(error, request, type)
+
+  def record_outcomes(pipelines, phase, outcomes),
+    do: impl().record_outcomes(pipelines, phase, outcomes)
+
+  def record_stop(pipelines, stop), do: impl().record_stop(pipelines, stop)
+  def by_handler(applied, handled), do: impl().by_handler(applied, handled)
+  def costs(pipelines), do: impl().costs(pipelines)
+
+  def response_fills(exchange), do: impl().response_fills(exchange)
+  def abandon_response_fills(exchange), do: impl().abandon_response_fills(exchange)
+
+  def open_fill([], _head), do: nil
+  def open_fill(fills, head), do: impl().open_fill(fills, head)
+
+  def feed_fill(nil, _bytes), do: nil
+  def feed_fill(fill, bytes), do: impl().feed_fill(fill, bytes)
+
+  def fill_trailers(nil, _trailers), do: nil
+  def fill_trailers(fill, nil), do: fill
+  def fill_trailers(fill, trailers), do: impl().fill_trailers(fill, trailers)
+
+  def fill_keeping?(nil), do: false
+  def fill_keeping?(fill), do: impl().fill_keeping?(fill)
+
+  def finalize_fill(nil), do: :ok
+  def finalize_fill(fill), do: impl().finalize_fill(fill)
+
+  def discard_fill(nil, _reason), do: :ok
+  def discard_fill(fill, reason), do: impl().discard_fill(fill, reason)
+
+  def release_flights(owner), do: impl().release_flights(owner)
+
+  def new_token, do: impl().new_token()
+  def references?(text), do: impl().references?(text)
+
+  def resolve_head(request_line, headers_block, tenant_id, token),
+    do: impl().resolve_head(request_line, headers_block, tenant_id, token)
+
+  def resolve_headers(headers, tenant_id, token),
+    do: impl().resolve_headers(headers, tenant_id, token)
+
+  def resolve_url(url, tenant_id, token), do: impl().resolve_url(url, tenant_id, token)
+  def resolve_body(body, tenant_id, token), do: impl().resolve_body(body, tenant_id, token)
+  def unstamp(text), do: impl().unstamp(text)
+  def unstamp_term(term), do: impl().unstamp_term(term)
+
+  def unstamp_exchange(prepared_request, response),
+    do: impl().unstamp_exchange(prepared_request, response)
+
+  def execution_rows(applied_pipelines, opts), do: impl().execution_rows(applied_pipelines, opts)
+
+  def save_pipeline_executions(pipelines, exchange_id, tenant_id, opts),
+    do: impl().save_pipeline_executions(pipelines, exchange_id, tenant_id, opts)
+
+  def build_execution_records(rows, exchange_id, tenant_id, redaction),
+    do: impl().build_execution_records(rows, exchange_id, tenant_id, redaction)
+
+  def save_execution_records(records, exchange_id),
+    do: impl().save_execution_records(records, exchange_id)
+
+  def applied_revisions(pipelines), do: impl().applied_revisions(pipelines)
+  def record_exchanges?(tenant_id), do: impl().record_exchanges?(tenant_id)
+  def pipeline_names(tenant_id, ids), do: impl().pipeline_names(tenant_id, ids)
+
+  def runtime_children, do: impl().runtime_children()
+  def service_children, do: impl().service_children()
+  def recording_children, do: impl().recording_children()
+  def recording_buffer, do: impl().recording_buffer()
+end

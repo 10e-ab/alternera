@@ -13,6 +13,7 @@ defmodule AlterneraProxy.Pipelines.Evaluator do
   alias AlterneraProxy.Pipelines.Private
   alias AlterneraProxy.Pipelines.Runner
   alias AlterneraProxy.Pipelines.Runtime
+  alias AlterneraProxy.Pipelines.Storage
   # Evaluation-mode cache timings.
   #
   # `@eval_mode_ttl_ms` is a *revalidation trigger*, not a request-path cost:
@@ -1057,5 +1058,76 @@ defmodule AlterneraProxy.Pipelines.Evaluator do
   @doc false
   def invalidate_host_no_match_cache(tenant_id) do
     invalidate_host_pipelines_cache(tenant_id)
+  end
+
+  @doc """
+  Whether a tenant's compiled pipelines record exchanges: their
+  `record_exchanges` compiler option, true unless it is off. Interpreted
+  pipelines always record, and so does a version whose options cannot be
+  read.
+  """
+  @spec record_exchanges?(binary()) :: boolean()
+  def record_exchanges?(tenant_id) do
+    # First check what evaluation mode we're in
+    case get_evaluation_mode(tenant_id) do
+      {:compiled, _module_name, version} ->
+        # We're using compiled pipelines, check the compiler options
+        case get_compiler_options_for_version(tenant_id, version) do
+          {:ok, options} ->
+            # Record exchanges by default in compiled mode, unless explicitly disabled
+            result =
+              case Map.fetch(options, "record_exchanges") do
+                {:ok, val} -> !!val
+                :error -> !!Map.get(options, :record_exchanges, true)
+              end
+
+            Logger.debug(
+              "[should_record_exchange] compiled mode: tenant=#{tenant_id} version=#{version} options=#{inspect(options)} result=#{result}"
+            )
+
+            result
+
+          error ->
+            Logger.warning(
+              "[should_record_exchange] failed to get options: tenant=#{tenant_id} version=#{version} error=#{inspect(error)}"
+            )
+
+            # Default to recording if we can't get options
+            true
+        end
+
+      :interpreted ->
+        # For interpreted mode, always record
+        true
+    end
+  end
+
+  defp get_compiler_options_for_version(tenant_id, version) do
+    case Storage.get_module(tenant_id, version) do
+      {:ok, module_data} when is_map(module_data.metadata) ->
+        Logger.debug(
+          "[get_compiler_options] metadata=#{inspect(module_data.metadata)} metadata_keys=#{inspect(Map.keys(module_data.metadata))}"
+        )
+
+        # Handle both string and atom keys
+        options =
+          Map.get(module_data.metadata, "compiler_options") ||
+            Map.get(module_data.metadata, :compiler_options, %{})
+
+        Logger.debug("[get_compiler_options] resolved options=#{inspect(options)}")
+
+        {:ok, options}
+
+      {:ok, module_data} ->
+        Logger.warning(
+          "[get_compiler_options] metadata not a map: #{inspect(module_data.metadata)}"
+        )
+
+        {:error, :invalid_metadata}
+
+      error ->
+        Logger.warning("[get_compiler_options] Storage.get_module error: #{inspect(error)}")
+        {:error, :not_found}
+    end
   end
 end

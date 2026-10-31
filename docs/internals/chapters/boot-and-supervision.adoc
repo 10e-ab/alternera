@@ -20,6 +20,10 @@ user so the proxy keeps serving from cached data during a database outage.
 
 Tables and state created here, in order:
 
+* `Proxy.Interceptors.load!/0` puts the configured pipeline and test hooks
+  in `:persistent_term` (<<interception-seam>>). The proxy's supervisors ask
+  those hooks for their children, so this comes before the tree, and a
+  missing implementation stops the boot here.
 * `InstanceIdentity.init/0` resolves this instance's stable id from
   `INSTANCE_ID`, falling back to `node()`. Anything that stamps rows with an
   instance id or scopes a sweep to one instance depends on it.
@@ -182,6 +186,15 @@ in the module's documentation: a direct child is something the data plane
 depends on. Everything that only records, measures or cleans up lives one
 level down, in the recording island described below.
 
+The children that belong to pipelines and tests are not named in the list:
+the supervisor asks `PipelineHook` and `TestHook` for them at a fixed place
+in the order (<<interception-seam>>), so a crash of `Pipelines.Engine` restarts
+what follows it exactly as if the list named it. Each family's
+`runtime_children/0` starts after `PoolManager` (the engine, the compiled
+runtimes, then `Testing.TestsRuntime`) and `service_children/0` after
+`InternalAuth` (`Testing.AuthTokenCache`, then the pipeline store's writers,
+flights and sweeper).
+
 ifdef::env-github[]
 image::images/proxy-supervisor.svg[proxy supervisor]
 endif::[]
@@ -313,6 +326,9 @@ Its children:
   recorder writes stay on the test's sandbox connection. The execution
   buffer starts first so it stops last: the executions `ExchangeBuffer`
   queues while it drains at shutdown are still written.
+  The two execution buffers come from `PipelineHook.recording_children/0`
+  and `TestHook.recording_children/0`, the proxy keeping their place in the
+  order (<<interception-seam>>).
 
 | `Telemetry.StreamBufferMetrics`
 | Metrics for the stream buffer. Its table is owned by

@@ -29,6 +29,7 @@ defmodule AlterneraProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
 
   require Logger
 
+  alias AlterneraProxy.Proxy.Interceptors.PipelineHook
   alias AlterneraProxy.Proxy.Streaming.BodyRewrite.Unheld
   alias AlterneraProxy.Proxy.Streaming.Bridge.{HeaderTranslator, TrailerTranslator}
   alias Plug.Conn.Status
@@ -44,9 +45,6 @@ defmodule AlterneraProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
     Termination
   }
 
-  alias AlterneraProxy.Pipelines.Runner
-  alias AlterneraProxy.Pipelines.StepOutcomes
-  alias AlterneraProxy.Pipelines.Store.ResponseFill
   alias AlterneraProxy.Plugin.Body
   alias AlterneraProxy.Proxy.AuthRenewal
   alias AlterneraProxy.Proxy.BodySpool
@@ -138,7 +136,7 @@ defmodule AlterneraProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
     spy_info = Keyword.get(opts, :spy_info)
     request_seq = Keyword.get(opts, :request_seq)
     applied_pipelines = Keyword.get(opts, :applied_pipelines, [])
-    exchange = Keyword.get(opts, :exchange) || Runner.exchange(nil)
+    exchange = Keyword.get(opts, :exchange) || PipelineHook.exchange(nil)
     # Where a response body the steps hold spools (`Proxy.BodySpool`):
     # the exchange id, threshold, tenant and URL the owner resolved; nil
     # keeps the held body in memory.
@@ -1632,7 +1630,7 @@ defmodule AlterneraProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
     state = stamp_server_timing_head(state)
     state = open_cache_fill(state, upstream_status, upstream_h1_headers)
 
-    case Runner.stop(state.exchange) do
+    case PipelineHook.stop(state.exchange) do
       nil ->
         handle_transformed_response_headers(state, status, h1_headers, end_stream?)
 
@@ -1747,7 +1745,7 @@ defmodule AlterneraProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
   defp handle_transformed_response_headers(state, status, h1_headers, end_stream?) do
     state = response_body_rewrite(state, status, h1_headers, end_stream?)
 
-    case Runner.stop(state.exchange) do
+    case PipelineHook.stop(state.exchange) do
       nil -> hold_or_emit_response_head(state, status, h1_headers, end_stream?)
       # A step that requires the body failed because it could not be held.
       stop -> answer_in_place(state, status, h1_headers, stop)
@@ -2046,7 +2044,7 @@ defmodule AlterneraProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
 
     state = %{state | exchange: exchange}
 
-    if Runner.needs_phase?(state.applied_pipelines, :response) do
+    if PipelineHook.needs_phase?(state.applied_pipelines, :response) do
       state = %{state | response_h1_headers: new_headers, response_step_outcomes: outcomes}
 
       # The upstream's headers ride home for the recording when a step
@@ -2282,7 +2280,7 @@ defmodule AlterneraProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
   defp spy_flush_over_cap(%{response_rewrite: [_ | _]} = state, bytes, end_stream?, sb, new_size) do
     state = response_past_hold(state, sb)
 
-    case Runner.stop(state.exchange) do
+    case PipelineHook.stop(state.exchange) do
       nil ->
         bypass_over_cap(state, bytes, end_stream?, sb, new_size)
 
@@ -2409,7 +2407,7 @@ defmodule AlterneraProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
     {state, sb} = apply_response_head_changes(state, sb)
 
     result =
-      case Runner.stop(state.exchange) do
+      case PipelineHook.stop(state.exchange) do
         nil -> spy_flush_send(state, bytes, sb, body, rewritten)
         stop -> answer_in_place(state, sb.status, sb.h1_headers, stop)
       end
@@ -2947,7 +2945,7 @@ defmodule AlterneraProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
   defp capture_for_recording(state, <<>>), do: state
 
   defp capture_for_recording(state, bytes) do
-    state = %{state | cache_fill: ResponseFill.feed(state.cache_fill, bytes)}
+    state = %{state | cache_fill: PipelineHook.feed_fill(state.cache_fill, bytes)}
     rb = state.recording_buffer
 
     cond do
@@ -3131,13 +3129,13 @@ defmodule AlterneraProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
   defp open_cache_fill(state, status, _headers) when status in 100..199, do: state
 
   defp open_cache_fill(state, status, headers) do
-    case Runner.response_fills(state.exchange) do
+    case PipelineHook.response_fills(state.exchange) do
       [] ->
         state
 
       fills ->
-        ResponseFill.discard(state.cache_fill, "aborted")
-        %{state | cache_fill: ResponseFill.open(fills, %{status: status, headers: headers})}
+        PipelineHook.discard_fill(state.cache_fill, "aborted")
+        %{state | cache_fill: PipelineHook.open_fill(fills, %{status: status, headers: headers})}
     end
   end
 
@@ -3151,12 +3149,12 @@ defmodule AlterneraProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
           not String.starts_with?(to_string(name), ":"),
           do: {name, value}
 
-    _ = state.cache_fill |> ResponseFill.trailers(trailers) |> ResponseFill.finalize()
+    _ = state.cache_fill |> PipelineHook.fill_trailers(trailers) |> PipelineHook.finalize_fill()
     %{state | cache_fill: nil}
   end
 
   defp settle_cache_fill(state, _reason) do
-    ResponseFill.discard(state.cache_fill, "aborted")
+    PipelineHook.discard_fill(state.cache_fill, "aborted")
     %{state | cache_fill: nil}
   end
 
@@ -3282,7 +3280,7 @@ defmodule AlterneraProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
          {:upstream_aborted, kind} <- upstream_failure_kind(reason),
          {type, status} = upstream_failure_type(kind),
          {:respond, _answer, handled} <-
-           Runner.upstream_failure(
+           PipelineHook.upstream_failure(
              applied,
              type,
              upstream_failure_message(kind),
@@ -3337,7 +3335,7 @@ defmodule AlterneraProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
     do: "the upstream failed before a response head (#{kind})"
 
   # Each On error that ran keeps its outcomes on its own pipeline.
-  defp handler_outcomes(applied, handled), do: StepOutcomes.by_handler(applied, handled)
+  defp handler_outcomes(applied, handled), do: PipelineHook.by_handler(applied, handled)
 
   # Exchange aborted while a body-assertion spy was still buffering the
   # response head + body (`spy_buffer` set, `head_sent?: false`): the head and

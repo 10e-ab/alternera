@@ -22,6 +22,9 @@ defmodule AlterneraProxy.Telemetry.RecordingBufferDepth do
   """
 
   use GenServer
+
+  alias AlterneraProxy.Proxy.Interceptors.PipelineHook
+  alias AlterneraProxy.Proxy.Interceptors.TestHook
   require Logger
 
   @sample_interval_ms 1_000
@@ -30,16 +33,14 @@ defmodule AlterneraProxy.Telemetry.RecordingBufferDepth do
   # Purely an observability threshold — nothing is throttled or dropped.
   @alert_depth 5_000
 
-  # {label, registered process module, ETS buffer table}
+  # {label, registered process module, ETS buffer table}; the pipelines' and
+  # the tests' executions come from their hooks (`buffers/0`).
   @buffers [
     {:exchange_buffer, AlterneraProxy.Proxy.ExchangeBuffer, :exchange_buffer},
-    {:pipeline_execution_buffer, AlterneraProxy.Pipelines.ExecutionBuffer,
-     :pipeline_execution_buffer},
     {:websocket_message_buffer, AlterneraProxy.Proxy.WebSocketMessageBuffer,
      :websocket_message_buffer},
     {:websocket_session_buffer, AlterneraProxy.Proxy.WebSocketSessionBuffer,
-     :websocket_session_buffer},
-    {:test_execution_buffer, AlterneraProxy.Testing.TestExecutionBuffer, :test_execution_buffer}
+     :websocket_session_buffer}
   ]
 
   def start_link(opts \\ []) do
@@ -64,10 +65,12 @@ defmodule AlterneraProxy.Telemetry.RecordingBufferDepth do
     :exit, _ -> :ok
   end
 
+  defp buffers, do: [PipelineHook.recording_buffer(), TestHook.recording_buffer() | @buffers]
+
   @doc false
   # One snapshot of every buffer's depth. Pure read — public for tests.
   def sample do
-    Map.new(@buffers, fn {label, module, table} ->
+    Map.new(buffers(), fn {label, module, table} ->
       queued =
         case :ets.whereis(table) do
           :undefined -> 0

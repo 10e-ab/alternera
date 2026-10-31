@@ -733,6 +733,12 @@ config :alternera_proxy, :actor_roles, AlterneraProxy.Accounts.EffectiveRole
 # named here so the SSL resources do not depend on the proxy at compile time.
 config :alternera_proxy, :ssl_notifier_effects, AlterneraProxy.SSL.NotifierEffects
 
+# What intercepts the proxy's traffic (`AlterneraProxy.Proxy.Interceptors`): the proxy
+# owns the hooks and names neither implementation.
+config :alternera_proxy, :proxy_interceptors,
+  pipelines: AlterneraProxy.Pipelines.ProxyHook,
+  tests: AlterneraProxy.Testing.ProxyHook
+
 # Configures the endpoint
 config :alternera_proxy, AlterneraProxyWeb.Endpoint,
   url: [host: "localhost"],
