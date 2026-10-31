@@ -43,8 +43,8 @@ defmodule AlterneraProxyWeb.TenantShow.StatCardsTest do
     |> Ash.create!(authorize?: false, tenant: tenant.id)
   end
 
-  # pg_class.reltuples only moves on ANALYZE; the Storage tab runs one after
-  # bulk deletes, the test runs one after its inserts.
+  # The sandbox never commits, so Postgres's live count stays 0 and the figure
+  # falls back on pg_class.reltuples, which an ANALYZE here fills.
   defp analyze_exchange_partitions(tenant) do
     pattern =
       "#{Naming.table_prefix(:http_exchanges)}_tenant_#{Naming.short_tenant_id(tenant.id)}%"
