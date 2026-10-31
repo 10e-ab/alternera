@@ -41,6 +41,7 @@ defmodule AlterneraProxy.Pipelines.TestRun do
 
   require Logger
 
+  alias AlterneraProxy.HeaderUtils
   alias AlterneraProxy.Pipelines.ApiActions
   alias AlterneraProxy.Pipelines.Evaluator
   alias AlterneraProxy.Pipelines.Runner
@@ -51,7 +52,6 @@ defmodule AlterneraProxy.Pipelines.TestRun do
   alias AlterneraProxy.Pipelines.TestRun.Spy
   alias AlterneraProxy.Pipelines.WireSecrets
   alias AlterneraProxy.Plugin.Body
-  alias AlterneraProxy.Proxy.HeaderUtils
   alias AlterneraProxy.Proxy.RecordedBody
   alias AlterneraProxy.Proxy.Streaming.BodyRewrite
   alias AlterneraProxy.Proxy.Streaming.BodyRewrite.Unheld

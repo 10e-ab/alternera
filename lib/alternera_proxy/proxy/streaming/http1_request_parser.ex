@@ -11,7 +11,7 @@ defmodule AlterneraProxy.Proxy.Streaming.Http1RequestParser do
   Pure functional API: no processes, no side effects.
   """
 
-  alias AlterneraProxy.Proxy.HeaderUtils
+  alias AlterneraProxy.HeaderUtils
   alias AlterneraProxy.Proxy.Streaming.H1Grammar
 
   defstruct state: :awaiting_request_line,

@@ -6,6 +6,10 @@ defmodule AlterneraProxy.Workers do
 
   use Boundary,
     top_level?: true,
-    deps: [AlterneraProxy, AlterneraProxy.{Assistant, CompiledVersionPruner, Proxy, SSL, Testing}],
+    deps: [
+      AlterneraProxy,
+      AlterneraProxy.Monitoring.HealthCheck,
+      AlterneraProxy.{Assistant, CompiledVersionPruner, Proxy, SSL, Testing}
+    ],
     exports: :all
 end

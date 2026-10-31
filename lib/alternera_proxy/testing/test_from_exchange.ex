@@ -55,9 +55,9 @@ defmodule AlterneraProxy.Testing.TestFromExchange do
 
   alias AlterneraProxy.Compression
   alias AlterneraProxy.DataRedactor
+  alias AlterneraProxy.HeaderUtils
   alias AlterneraProxy.HostPattern
   alias AlterneraProxy.HostPattern.Upgrade
-  alias AlterneraProxy.Proxy.HeaderUtils
   alias AlterneraProxy.Proxy.HttpExchange
   alias AlterneraProxy.Proxy.OriginalResponse
   alias AlterneraProxy.Proxy.RewrittenBodies

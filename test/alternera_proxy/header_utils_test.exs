@@ -1,7 +1,7 @@
-defmodule AlterneraProxy.Proxy.HeaderUtilsTest do
+defmodule AlterneraProxy.HeaderUtilsTest do
   use ExUnit.Case, async: true
 
-  alias AlterneraProxy.Proxy.HeaderUtils
+  alias AlterneraProxy.HeaderUtils
 
   describe "get_header_case_insensitive/2" do
     test "returns nil when headers is nil" do

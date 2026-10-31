@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Proxy.HeaderUtils do
+defmodule AlterneraProxy.HeaderUtils do
   @moduledoc """
   Shared utilities for working with HTTP headers.
   Provides case-insensitive header lookups for both map and list formats.

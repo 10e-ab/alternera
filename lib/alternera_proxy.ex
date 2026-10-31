@@ -44,15 +44,7 @@ defmodule AlterneraProxy do
       # A settings change reaches the running proxy.
       AlterneraProxy.Proxy.PoolManager,
       AlterneraProxy.Proxy.SsrfAllowlist,
-      AlterneraProxy.SSL.TenantCertificate,
-      # Shared helpers and health probes.
-      AlterneraProxy.ExportImport.OrderedMap,
-      AlterneraProxy.Proxy.AcceptWorkerSupervisor,
-      AlterneraProxy.Proxy.BodySpool,
-      AlterneraProxy.Proxy.ConnectionTracker,
-      AlterneraProxy.Proxy.HeaderUtils,
-      AlterneraProxy.Proxy.HttpProxyServer,
-      AlterneraProxy.Proxy.ProxyHelpers
+      AlterneraProxy.SSL.TenantCertificate
     ],
     exports: :all
 end

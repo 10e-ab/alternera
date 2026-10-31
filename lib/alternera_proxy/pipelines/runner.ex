@@ -150,6 +150,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
   require Logger
 
   alias AlterneraProxy.BodyStorage
+  alias AlterneraProxy.HeaderUtils
   alias AlterneraProxy.Pipelines.CallInputs
   alias AlterneraProxy.Pipelines.CallTargets
   alias AlterneraProxy.Pipelines.Declarations
@@ -184,7 +185,6 @@ defmodule AlterneraProxy.Pipelines.Runner do
   alias AlterneraProxy.Plugins.Script.Reads
   alias AlterneraProxy.Plugins.Script.Sandbox
   alias AlterneraProxy.Proxy.ExchangeMetadata
-  alias AlterneraProxy.Proxy.HeaderUtils
   alias AlterneraProxy.Proxy.Interceptors.PipelineHook
   alias AlterneraProxy.Proxy.Streaming.H1Grammar
   alias AlterneraProxy.Proxy.Streaming.LocalAnswer

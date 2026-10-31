@@ -24,9 +24,9 @@ defmodule AlterneraProxy.Pipelines.Store.Delta do
   outlives the exchange whose files it would name.
   """
 
+  alias AlterneraProxy.HeaderUtils
   alias AlterneraProxy.Plugin.Body
   alias AlterneraProxy.Plugin.Location
-  alias AlterneraProxy.Proxy.HeaderUtils
 
   require Body
 

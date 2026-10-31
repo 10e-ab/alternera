@@ -45,7 +45,16 @@ defmodule AlterneraProxy.Monitoring.HealthCheck do
 
   All alert thresholds are config-tunable via `:alternera_proxy,
   :health_check_*` keys; defaults are inline below.
+
+  The rest of `Monitoring` is in the Kernel, which Kernel modules call. This
+  module is a boundary of its own above `Proxy`, because it reads the listener
+  and only `Workers` and the web layer call it.
   """
+
+  use Boundary,
+    top_level?: true,
+    deps: [AlterneraProxy, AlterneraProxy.Proxy],
+    exports: :all
 
   alias AlterneraProxy.Proxy.AcceptWorkerSupervisor
   alias AlterneraProxy.Proxy.ConnectionTracker

@@ -2,7 +2,7 @@ defmodule AlterneraProxy.SettingsHostListsTest do
   @moduledoc """
   The writers behind the monitor's "Passthrough <host>",
   "Passthrough *.<domain>" and file-storage buttons produce entries the host-list
-  matcher reads (`ProxyHelpers.host_in_list?/2`): a host lowercased, a
+  matcher reads (`HostPattern.host_in_list?/2`): a host lowercased, a
   domain as two entries (`x` and `*.x`, since a bare `x` matches only
   that host), and removals that pick entries with `HostPattern` instead
   of a suffix test without a dot boundary.

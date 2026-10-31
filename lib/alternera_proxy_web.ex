@@ -24,6 +24,7 @@ defmodule AlterneraProxyWeb do
   use Boundary,
     deps: [
       AlterneraProxy,
+      AlterneraProxy.Monitoring.HealthCheck,
       AlterneraProxy.{
         Assistant,
         CompiledVersionPruner,

@@ -234,7 +234,7 @@ defmodule AlterneraProxy.Pipelines.Store.ResponseFill do
   An entry a hit is about to serve, its file body (if it has one) behind a
   hard link of the hit's own: an eviction or a replacement while the body
   streams to the client removes only the store's name. The link is a held
-  file (`Proxy.BodySpool.held_file?/1`) in the tenant's body directory, so
+  file (`BodyStorage.held_file?/1`) in the tenant's body directory, so
   the door releases it when the response is out (`Plugin.Body.release/1`)
   and `TempFileCleanup` takes one a crash left behind; reading it keeps it
   fresh (`Plugin.Body.stream/2`). `:gone` when the file went before the

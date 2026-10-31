@@ -7,8 +7,8 @@ defmodule AlterneraProxy.Testing.TestExecutor do
   require Logger
   alias AlterneraProxy.BodyStorage
   alias AlterneraProxy.Compression
+  alias AlterneraProxy.HeaderUtils
   alias AlterneraProxy.Pipelines.WireSecrets
-  alias AlterneraProxy.Proxy.HeaderUtils
   alias AlterneraProxy.Proxy.Response
 
   alias AlterneraProxy.Testing.Assertions.{

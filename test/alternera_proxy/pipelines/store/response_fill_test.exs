@@ -9,11 +9,11 @@ defmodule AlterneraProxy.Pipelines.Store.ResponseFillTest do
   # async: false — one test lowers the instance's held-bytes budget.
   use AlterneraProxy.DataCase, async: false
 
+  alias AlterneraProxy.BodyStorage
   alias AlterneraProxy.Pipelines.Store
   alias AlterneraProxy.Pipelines.Store.Flight
   alias AlterneraProxy.Pipelines.Store.ResponseFill
   alias AlterneraProxy.Plugin.Body
-  alias AlterneraProxy.Proxy.BodySpool
   alias AlterneraProxy.Proxy.HeldBytesBudget
 
   @head %{status: 200, headers: [{"Content-Type", "text/plain"}, {"Connection", "close"}]}
@@ -176,7 +176,7 @@ defmodule AlterneraProxy.Pipelines.Store.ResponseFillTest do
 
     {:ok, entry} = Store.lookup(t, f.ref, f.key)
     assert {:ok, %{value: %{"body" => {:file, link, 10} = pinned}}} = ResponseFill.pin(entry, t)
-    assert BodySpool.held_file?(link)
+    assert BodyStorage.held_file?(link)
 
     {:ok, true} = Store.delete(t, f.ref, f.key)
     assert Body.read(pinned) == "0123456789"

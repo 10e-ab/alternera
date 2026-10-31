@@ -21,7 +21,6 @@ defmodule AlterneraProxy.Testing.PipelineProbe do
   require Logger
 
   alias AlterneraProxy.BodyStorage
-  alias AlterneraProxy.Proxy.BodySpool
   alias AlterneraProxy.Proxy.HeldBytesBudget
   alias AlterneraProxy.ScopedEnv
   alias AlterneraProxy.TempFileCleanup
@@ -45,7 +44,7 @@ defmodule AlterneraProxy.Testing.PipelineProbe do
 
     for date <- [today, Date.add(today, -1)],
         path <- Path.wildcard(Path.join(spool_dir(tenant_id, date), "*-held-*")),
-        BodySpool.held_file?(path),
+        BodyStorage.held_file?(path),
         %File.Stat{size: size} <- [stat(path)] do
       %{path: path, bytes: size}
     end

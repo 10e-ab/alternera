@@ -863,7 +863,7 @@ defmodule AlterneraProxy.Settings do
   @doc """
   The host-list entries that cover a domain and every host below it:
   `[domain, "*." <> domain]`. A bare entry matches only that host
-  (`ProxyHelpers.host_in_list?/2`), so both are needed. A single label
+  (`HostPattern.host_in_list?/2`), so both are needed. A single label
   (`localhost`) is twinned too. An IP address, an entry with a port (a
   twin would widen it), or any name whose `*.` form is not a valid
   wildcard gets the one entry.

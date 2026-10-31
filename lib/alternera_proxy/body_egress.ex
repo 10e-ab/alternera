@@ -23,7 +23,7 @@ defmodule AlterneraProxy.BodyEgress do
   alias AlterneraProxy.BodyStorage
   alias AlterneraProxy.Compression
   alias AlterneraProxy.DataMasker
-  alias AlterneraProxy.Proxy.HeaderUtils
+  alias AlterneraProxy.HeaderUtils
 
   # Bomb-safe ceiling when decompressing stored bodies before masking (same
   # cap as the replay modal's display decompression)

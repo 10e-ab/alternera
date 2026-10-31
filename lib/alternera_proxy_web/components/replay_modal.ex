@@ -139,9 +139,9 @@ defmodule AlterneraProxyWeb.Components.ReplayModal do
   alias AlterneraProxy.Compression
   alias AlterneraProxy.DataMasker
   alias AlterneraProxy.DataRedactor
+  alias AlterneraProxy.HeaderUtils
   alias AlterneraProxy.MaskingAccess
   alias AlterneraProxy.Pipelines.ReplayRun
-  alias AlterneraProxy.Proxy.HeaderUtils
   alias AlterneraProxy.Proxy.HttpExchange
   alias AlterneraProxy.Proxy.ReplayExecutor
   alias AlterneraProxy.Testing.AuthHostMatcher

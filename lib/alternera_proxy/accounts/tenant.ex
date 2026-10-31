@@ -2201,7 +2201,7 @@ defmodule AlterneraProxy.Accounts.Tenant do
   # The four tenant host lists accept an exact host or a `*.domain`
   # (`HostPattern`, tiers `[:exact, :suffix]`); a glob, a regex or `*` is
   # refused here because the matchers that read these lists
-  # (`ProxyHelpers.host_in_list?/2`, the TLS skip list) would ignore it.
+  # (`HostPattern.host_in_list?/2`, the TLS skip list) would ignore it.
   # Checked only for a list the action changes, so an entry stored before
   # the rule existed does not block unrelated updates.
   @host_list_fields [

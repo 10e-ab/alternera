@@ -17,7 +17,7 @@ defmodule AlterneraProxyWeb.MonitorCreateTestFromExchangeTest do
   import AlterneraProxy.TestHelpers
 
   alias AlterneraProxy.CreateFromExchangeDriver
-  alias AlterneraProxy.Proxy.HeaderUtils
+  alias AlterneraProxy.HeaderUtils
   alias AlterneraProxy.Testing.Test
   alias AlterneraProxyWeb.ProxyMonitor.HttpTab
 

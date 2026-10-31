@@ -1,8 +1,8 @@
-defmodule AlterneraProxy.Proxy.ProxyHelpersHostListTest do
+defmodule AlterneraProxy.HostPattern.HostListTest do
   @moduledoc """
   The tenant host lists — ignored hosts, recorded hosts and the
   large-payload file-storage domains — share one matcher,
-  `ProxyHelpers.host_in_list?/2`, built on `HostPattern` with the two
+  `HostPattern.host_in_list?/2`, with the two
   tiers a list accepts: an exact host and a `*.domain`.
 
   A `*.ms.com` entry used to be checked with a bare `String.ends_with?/2`
@@ -24,69 +24,69 @@ defmodule AlterneraProxy.Proxy.ProxyHelpersHostListTest do
   import ExUnit.CaptureLog
 
   alias AlterneraProxy.BodyStorage
-  alias AlterneraProxy.Proxy.ProxyHelpers
+  alias AlterneraProxy.HostPattern
 
   describe "a *. wildcard entry" do
     test "matches hosts below the domain at any depth" do
-      assert ProxyHelpers.host_in_list?("api.ms.com", ["*.ms.com"])
-      assert ProxyHelpers.host_in_list?("a.b.ms.com", ["*.ms.com"])
+      assert HostPattern.host_in_list?("api.ms.com", ["*.ms.com"])
+      assert HostPattern.host_in_list?("a.b.ms.com", ["*.ms.com"])
     end
 
     test "does not match a host that only ends in the same letters" do
-      refute ProxyHelpers.host_in_list?("forms.com", ["*.ms.com"])
-      refute ProxyHelpers.host_in_list?("notexample.com", ["*.example.com"])
-      refute ProxyHelpers.host_in_list?("bonsai", ["*.ai"])
+      refute HostPattern.host_in_list?("forms.com", ["*.ms.com"])
+      refute HostPattern.host_in_list?("notexample.com", ["*.example.com"])
+      refute HostPattern.host_in_list?("bonsai", ["*.ai"])
     end
 
     test "does not match the domain itself" do
-      refute ProxyHelpers.host_in_list?("ms.com", ["*.ms.com"])
+      refute HostPattern.host_in_list?("ms.com", ["*.ms.com"])
     end
   end
 
   describe "a bare entry" do
     test "matches that host only, not the hosts below it" do
-      assert ProxyHelpers.host_in_list?("ms.com", ["ms.com"])
-      refute ProxyHelpers.host_in_list?("www.ms.com", ["ms.com"])
-      refute ProxyHelpers.host_in_list?("forms.com", ["ms.com"])
+      assert HostPattern.host_in_list?("ms.com", ["ms.com"])
+      refute HostPattern.host_in_list?("www.ms.com", ["ms.com"])
+      refute HostPattern.host_in_list?("forms.com", ["ms.com"])
     end
 
     test "with its *. twin covers the domain and every host below it" do
       list = ["ms.com", "*.ms.com"]
 
-      assert ProxyHelpers.host_in_list?("ms.com", list)
-      assert ProxyHelpers.host_in_list?("www.ms.com", list)
-      assert ProxyHelpers.host_in_list?("a.b.ms.com", list)
-      refute ProxyHelpers.host_in_list?("forms.com", list)
+      assert HostPattern.host_in_list?("ms.com", list)
+      assert HostPattern.host_in_list?("www.ms.com", list)
+      assert HostPattern.host_in_list?("a.b.ms.com", list)
+      refute HostPattern.host_in_list?("forms.com", list)
     end
   end
 
   describe "normalization" do
     test "compares case-insensitively on both sides" do
-      assert ProxyHelpers.host_in_list?("API.MS.COM", ["*.ms.com"])
-      assert ProxyHelpers.host_in_list?("api.ms.com", ["*.MS.COM"])
-      assert ProxyHelpers.host_in_list?("Api.Example.Com", ["api.example.com"])
+      assert HostPattern.host_in_list?("API.MS.COM", ["*.ms.com"])
+      assert HostPattern.host_in_list?("api.ms.com", ["*.MS.COM"])
+      assert HostPattern.host_in_list?("Api.Example.Com", ["api.example.com"])
     end
 
     test "ignores a trailing dot on either side" do
-      assert ProxyHelpers.host_in_list?("api.ms.com.", ["api.ms.com"])
-      assert ProxyHelpers.host_in_list?("api.ms.com", ["*.ms.com."])
+      assert HostPattern.host_in_list?("api.ms.com.", ["api.ms.com"])
+      assert HostPattern.host_in_list?("api.ms.com", ["*.ms.com."])
     end
 
     test "a port on the host does not stop an entry without one from matching" do
-      assert ProxyHelpers.host_in_list?("api.ms.com:443", ["*.ms.com"])
-      assert ProxyHelpers.host_in_list?("ms.com:8443", ["ms.com"])
+      assert HostPattern.host_in_list?("api.ms.com:443", ["*.ms.com"])
+      assert HostPattern.host_in_list?("ms.com:8443", ["ms.com"])
     end
 
     test "an entry with a port matches only a host carrying that port" do
-      assert ProxyHelpers.host_in_list?("localhost:9999", ["localhost:9999"])
-      refute ProxyHelpers.host_in_list?("localhost:10000", ["localhost:9999"])
-      refute ProxyHelpers.host_in_list?("localhost", ["localhost:9999"])
+      assert HostPattern.host_in_list?("localhost:9999", ["localhost:9999"])
+      refute HostPattern.host_in_list?("localhost:10000", ["localhost:9999"])
+      refute HostPattern.host_in_list?("localhost", ["localhost:9999"])
     end
 
     test "keeps an IPv6 literal whole when dropping its port" do
-      assert ProxyHelpers.host_in_list?("[::1]:8443", ["::1"])
-      assert ProxyHelpers.host_in_list?("[::1]", ["[::1]"])
-      refute ProxyHelpers.host_in_list?("[::1]:8443", ["1"])
+      assert HostPattern.host_in_list?("[::1]:8443", ["::1"])
+      assert HostPattern.host_in_list?("[::1]", ["[::1]"])
+      refute HostPattern.host_in_list?("[::1]:8443", ["1"])
     end
   end
 
@@ -99,10 +99,10 @@ defmodule AlterneraProxy.Proxy.ProxyHelpersHostListTest do
 
       log =
         capture_log(fn ->
-          refute ProxyHelpers.host_in_list?("api-1.ms.com", ["api-*.ms.com"])
-          refute ProxyHelpers.host_in_list?("a.ms.com", ["**.ms.com"])
-          refute ProxyHelpers.host_in_list?("a.ms.com", ["^a\\.ms\\.com$"])
-          refute ProxyHelpers.host_in_list?("a.ms.com", ["*"])
+          refute HostPattern.host_in_list?("api-1.ms.com", ["api-*.ms.com"])
+          refute HostPattern.host_in_list?("a.ms.com", ["**.ms.com"])
+          refute HostPattern.host_in_list?("a.ms.com", ["^a\\.ms\\.com$"])
+          refute HostPattern.host_in_list?("a.ms.com", ["*"])
         end)
 
       assert log =~ "api-*.ms.com"
@@ -111,14 +111,14 @@ defmodule AlterneraProxy.Proxy.ProxyHelpersHostListTest do
 
     test "empty and non-binary entries, and an empty host" do
       capture_log(fn ->
-        refute ProxyHelpers.host_in_list?("ms.com", [""])
-        refute ProxyHelpers.host_in_list?("ms.com", ["*."])
-        refute ProxyHelpers.host_in_list?("ms.com", [nil, 42])
+        refute HostPattern.host_in_list?("ms.com", [""])
+        refute HostPattern.host_in_list?("ms.com", ["*."])
+        refute HostPattern.host_in_list?("ms.com", [nil, 42])
       end)
 
-      refute ProxyHelpers.host_in_list?("", ["ms.com"])
-      refute ProxyHelpers.host_in_list?(nil, ["ms.com"])
-      refute ProxyHelpers.host_in_list?("ms.com", nil)
+      refute HostPattern.host_in_list?("", ["ms.com"])
+      refute HostPattern.host_in_list?(nil, ["ms.com"])
+      refute HostPattern.host_in_list?("ms.com", nil)
     end
   end
 
