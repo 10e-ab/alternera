@@ -1,0 +1,75 @@
+defmodule AlterneraProxy.Accounts.Hooks do
+  @moduledoc """
+  What `Accounts` asks of the parts above it when a tenant, a proxy user or a
+  membership changes: the contract, and the calls that go to it.
+
+  `Accounts` sits in the Kernel, which depends on nothing, while almost every
+  part above it keeps something per tenant: the proxy's auth caches, the
+  pipelines' store and compiled modules, the tests' runtime, the certificate
+  caches. This module references none of them. Each call goes to the
+  implementation `config/config.exs` names under `:accounts_hooks`
+  (`AlterneraProxy.Application.AccountsHooks`), looked up when the hook runs.
+
+  The hooks keep the failure handling of the code that calls them. Only
+  `TenantDeletion` is best-effort, which is why `c:tenant_deleted_steps/2`
+  returns its steps rather than running them: each one runs on its own under
+  `TenantDeletion`'s guard. Every other hook is a plain call, and what it
+  raises reaches its caller.
+  """
+
+  @typedoc "A cleanup step: the label a failure is logged under, and the step."
+  @type step :: {label :: String.t(), run :: (-> term())}
+
+  @doc """
+  What to evict once a deleted tenant's transaction has committed, in the
+  order to run it. Called after the proxy users are gone, so it takes their
+  ids.
+  """
+  @callback tenant_deleted_steps(tenant_id :: String.t(), proxy_user_ids :: [String.t()]) ::
+              [step()]
+
+  @doc "Carries a flip of `Tenant.disabled`, already committed, into the proxy's caches."
+  @callback tenant_disabled_changed(tenant :: %{id: String.t(), disabled: boolean()}) :: :ok
+
+  @doc "`SSL.TenantCaProvisioner.provision_default_ca/2`."
+  @callback provision_default_ca(tenant_id :: String.t(), tenant_name :: String.t()) ::
+              {:ok, term()} | {:error, term()}
+
+  @doc "Drops what is cached for a proxy user whose record or IP allowlist changed."
+  @callback proxy_user_changed(proxy_user_id :: String.t()) :: term()
+
+  @doc "Drops what is cached about a user whose membership changed."
+  @callback membership_changed(user_id :: String.t()) :: term()
+
+  @doc "`Search.MaskedSearch.check_mask_pattern/1`."
+  @callback check_mask_pattern(pattern :: String.t()) :: :ok | {:error, String.t()}
+
+  @doc "`Search.MaskedSearch.pattern_notification_reference/1`."
+  @callback mask_pattern_notification_reference(tenant_id :: String.t()) :: String.t()
+
+  @doc "See `c:tenant_deleted_steps/2`."
+  def tenant_deleted_steps(tenant_id, proxy_user_ids),
+    do: impl().tenant_deleted_steps(tenant_id, proxy_user_ids)
+
+  @doc "See `c:tenant_disabled_changed/1`."
+  def tenant_disabled_changed(tenant), do: impl().tenant_disabled_changed(tenant)
+
+  @doc "See `c:provision_default_ca/2`."
+  def provision_default_ca(tenant_id, tenant_name),
+    do: impl().provision_default_ca(tenant_id, tenant_name)
+
+  @doc "See `c:proxy_user_changed/1`."
+  def proxy_user_changed(proxy_user_id), do: impl().proxy_user_changed(proxy_user_id)
+
+  @doc "See `c:membership_changed/1`."
+  def membership_changed(user_id), do: impl().membership_changed(user_id)
+
+  @doc "See `c:check_mask_pattern/1`."
+  def check_mask_pattern(pattern), do: impl().check_mask_pattern(pattern)
+
+  @doc "See `c:mask_pattern_notification_reference/1`."
+  def mask_pattern_notification_reference(tenant_id),
+    do: impl().mask_pattern_notification_reference(tenant_id)
+
+  defp impl, do: Application.fetch_env!(:alternera_proxy, :accounts_hooks)
+end

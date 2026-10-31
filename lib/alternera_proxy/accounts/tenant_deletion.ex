@@ -33,26 +33,13 @@ defmodule AlterneraProxy.Accounts.TenantDeletion do
 
   require Logger
 
-  alias AlterneraProxy.Accounts.TenantCache
+  alias AlterneraProxy.Accounts.Hooks
   alias AlterneraProxy.Accounts.User
   alias AlterneraProxy.BodyStorage
   alias AlterneraProxy.Partition.FileCleanup
   alias AlterneraProxy.Partition.Manager
   alias AlterneraProxy.Partition.Naming
-  alias AlterneraProxy.Pipelines
-  alias AlterneraProxy.Pipelines.Cache, as: PipelinesCache
-  alias AlterneraProxy.Pipelines.Runtime, as: PipelinesRuntime
-  alias AlterneraProxy.Pipelines.Store
-  alias AlterneraProxy.Proxy.Authenticator
-  alias AlterneraProxy.RateLimiting.RateLimitManager
   alias AlterneraProxy.Repo
-  alias AlterneraProxy.ReverseProxy.SiteCache
-  alias AlterneraProxy.SettingsCache
-  alias AlterneraProxy.SSL.CertificateManager
-  alias AlterneraProxy.SSL.ClientIdentityStore
-  alias AlterneraProxy.SSL.ProxyClientCertStore
-  alias AlterneraProxy.Testing.TestsRuntime
-  alias AlterneraProxy.Testing.TestsStorage
 
   @type blocker :: %{kind: atom(), count: pos_integer()}
 
@@ -311,33 +298,15 @@ defmodule AlterneraProxy.Accounts.TenantDeletion do
     :ok
   end
 
-  @doc "Evicts every per-node cache that could still answer for the tenant."
+  @doc """
+  Evicts every per-node cache that could still answer for the tenant. The
+  steps are `Hooks.tenant_deleted_steps/2`, each best-effort on its own.
+  """
   @spec invalidate_caches(String.t(), [String.t()]) :: :ok
   def invalidate_caches(tenant_id, proxy_user_ids) do
-    steps = [
-      {"settings cache", fn -> SettingsCache.invalidate_tenant_sync(tenant_id) end},
-      {"tenant cache", fn -> TenantCache.invalidate(tenant_id) end},
-      {"proxy auth cache",
-       fn -> Enum.each(proxy_user_ids, &Authenticator.invalidate_proxy_user_cache/1) end},
-      {"rate limits", fn -> RateLimitManager.reset_tenant_all(tenant_id) end},
-      {"rule evaluator",
-       fn ->
-         Pipelines.Evaluator.invalidate_eval_mode_cache(tenant_id)
-         Pipelines.Evaluator.invalidate_host_pipelines_cache(tenant_id)
-         Pipelines.Evaluator.invalidate_host_no_match_cache(tenant_id)
-       end},
-      {"pipelines cache", fn -> PipelinesCache.clear(tenant_id) end},
-      {"pipeline store", fn -> Store.drop_tenant(tenant_id) end},
-      {"rules runtime", fn -> PipelinesRuntime.unload_module(tenant_id) end},
-      {"tests runtime", fn -> TestsRuntime.unload_module(tenant_id) end},
-      {"tests storage", fn -> TestsStorage.invalidate_cache(tenant_id) end},
-      {"client identities", fn -> ClientIdentityStore.refresh_tenant(tenant_id) end},
-      {"proxy client certs", fn -> ProxyClientCertStore.refresh() end},
-      {"site cache", fn -> SiteCache.refresh() end},
-      {"certificate cache", fn -> CertificateManager.clear_cache() end}
-    ]
+    steps = safely("cache steps", fn -> Hooks.tenant_deleted_steps(tenant_id, proxy_user_ids) end)
 
-    Enum.each(steps, fn {label, fun} -> safely(label, fun) end)
+    Enum.each(steps || [], fn {label, fun} -> safely(label, fun) end)
   end
 
   @doc "Cancels pending Oban jobs carrying this tenant's id; returns the count."

@@ -13,9 +13,9 @@ defmodule AlterneraProxy.Accounts.Tenant do
 
   require Logger
 
+  alias AlterneraProxy.Accounts.Hooks
   alias AlterneraProxy.HostPattern
   alias AlterneraProxy.Monitoring.SystemNotifications
-  alias AlterneraProxy.Search.MaskedSearch
   alias AlterneraProxy.Settings.Defaults
 
   # Focused field groups for specific update actions
@@ -677,7 +677,7 @@ defmodule AlterneraProxy.Accounts.Tenant do
              Ash.Changeset.after_action(changeset, fn changeset, tenant ->
                if Ash.Changeset.changing_attribute?(changeset, :mask_body_patterns) do
                  SystemNotifications.resolve(
-                   MaskedSearch.pattern_notification_reference(tenant.id),
+                   Hooks.mask_pattern_notification_reference(tenant.id),
                    tenant_id: tenant.id,
                    category: :security
                  )
@@ -2165,7 +2165,7 @@ defmodule AlterneraProxy.Accounts.Tenant do
 
   defp validate_postgres_pattern_list(patterns, field) when is_list(patterns) do
     Enum.reduce_while(patterns, :ok, fn pattern, :ok ->
-      case MaskedSearch.check_mask_pattern(pattern) do
+      case Hooks.check_mask_pattern(pattern) do
         :ok ->
           {:cont, :ok}
 

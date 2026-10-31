@@ -7,10 +7,12 @@ defmodule AlterneraProxy.Accounts.Changes.DropAssistantStanding do
   """
   use Ash.Resource.Change
 
+  alias AlterneraProxy.Accounts.Hooks
+
   @impl true
   def change(changeset, _opts, _context) do
     Ash.Changeset.after_action(changeset, fn _changeset, membership ->
-      AlterneraProxy.Assistant.Access.forget(membership.user_id)
+      Hooks.membership_changed(membership.user_id)
       {:ok, membership}
     end)
   end

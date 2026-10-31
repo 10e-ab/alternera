@@ -18,6 +18,7 @@ defmodule AlterneraProxy.Application do
         Plugins,
         Proxy,
         ReverseProxy,
+        Search,
         SSL,
         Telemetry,
         Testing

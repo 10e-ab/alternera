@@ -733,6 +733,10 @@ config :alternera_proxy, :actor_roles, AlterneraProxy.Accounts.EffectiveRole
 # named here so the SSL resources do not depend on the proxy at compile time.
 config :alternera_proxy, :ssl_notifier_effects, AlterneraProxy.SSL.NotifierEffects
 
+# What `Accounts` asks of the parts above it (`AlterneraProxy.Accounts.Hooks`), named
+# here so the Kernel references none of them.
+config :alternera_proxy, :accounts_hooks, AlterneraProxy.Application.AccountsHooks
+
 # What intercepts the proxy's traffic (`AlterneraProxy.Proxy.Interceptors`): the proxy
 # owns the hooks and names neither implementation.
 config :alternera_proxy, :proxy_interceptors,

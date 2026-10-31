@@ -931,7 +931,8 @@ that was just disabled does not keep resolving from a warm entry.
 Disabling a tenant drives three change hooks in all. `RefreshSettingsCache`
 reloads the settings row, `InvalidateTenantCache` cuts that TTL short, and
 `RefreshAuthCachesOnDisabledChange`, which runs only when the flag actually
-flips, propagates it into the data plane: `Proxy.Authenticator` drops the
+flips, propagates it into the data plane through
+`Accounts.Hooks.tenant_disabled_changed/1`: `Proxy.Authenticator` drops the
 tenant's IP-auth and basic-auth entries and reloads its IP rows from
 committed state, `SSL.ProxyClientCertStore` reloads so the tenant's client
 certificates stop matching at the handshake, and `ReverseProxy.SiteCache`
@@ -1308,3 +1309,11 @@ deleted), notifications, compiled modules,
 body files and pending jobs. Users, the Observatory tables and the Oban
 history are never touched. The admin UI, the MCP tool and the JSON:API
 route all run the same code.
+
+The work after the commit is `TenantDeletion.finalize/3`, in the order
+partitions, files, caches, Oban jobs. The row is already gone, so every step
+is best-effort: a raise or an exit is logged under the step's label and the
+next step runs. The cache steps are `Accounts.Hooks.tenant_deleted_steps/2`,
+which `Application.AccountsHooks` implements, because they reach every layer
+above `Accounts`; `TenantDeletion.invalidate_caches/2` runs each under that
+same guard.
