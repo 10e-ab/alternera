@@ -67,7 +67,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowMatchPanel do
           <h2 class="text-base font-semibold text-gray-900 dark:text-white">Match</h2>
           <p class="text-xs text-gray-500 dark:text-gray-400">
             The requests this pipeline takes: its host, and every condition.
-            <span :if={@can_edit? and not @editing?}>Edit, at the bottom, to change them.</span>
+            <span :if={@can_edit? and not @editing?}>Change them on Configuration.</span>
           </p>
         </div>
         <.help_link topic={:pipeline_flow} />

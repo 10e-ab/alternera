@@ -213,6 +213,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Heading do
     required: true,
     doc: "the member may only read pipelines, as opposed to watching a draft"
 
+  attr :read_only_note, :string,
+    default: nil,
+    doc: "why it is read-only, when not the member's role: the host's words"
+
   attr :editing_watching, :list,
     required: true,
     doc: "the names of who is editing while this client watches, nil while it edits"
@@ -260,7 +264,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Heading do
       id={@dom_prefix <> "pipeline-editor-read-only-note"}
       class="text-sm text-gray-600 dark:text-gray-300 mb-4"
     >
-      Read-only: changing pipelines needs the tenant admin role.
+      {@read_only_note || "Read-only: changing pipelines needs the tenant admin role."}
     </p>
 
     <%= if @form_error do %>

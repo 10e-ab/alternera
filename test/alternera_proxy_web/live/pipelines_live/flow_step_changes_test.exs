@@ -363,7 +363,6 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowStepChangesTest do
           ~p"/pipelines/#{ctx.pipeline}/flow?exchange=#{ctx.script_exchange.id}"
         )
 
-      view |> element("#pipeline-flow-edit") |> render_click()
       render_hook(view, "flow_add_at", %{"list" => "after", "index" => "0"})
       view |> element("#pipeline-flow-add-script") |> render_click()
       render_async(view)
@@ -394,7 +393,6 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowStepChangesTest do
           ~p"/pipelines/#{ctx.pipeline}/flow?exchange=#{ctx.script_exchange.id}"
         )
 
-      view |> element("#pipeline-flow-edit") |> render_click()
       render_hook(view, "select_node", %{"path" => "after/0"})
       view |> element("[id$='-generate']") |> render_click()
 
@@ -422,7 +420,6 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowStepChangesTest do
           ~p"/pipelines/#{ctx.pipeline}/flow?exchange=#{ctx.script_exchange.id}"
         )
 
-      view |> element("#pipeline-flow-edit") |> render_click()
       render_hook(view, "select_node", %{"path" => "before/0"})
 
       # The request has no body: the step input gives nothing.
@@ -488,7 +485,6 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowStepChangesTest do
       # Only that step's.
       refute has_element?(view, "[id='pipeline-flow-result-after/0']")
 
-      view |> element("#pipeline-flow-edit") |> render_click()
       render_hook(view, "select_node", %{"path" => "after/0"})
       assert has_element?(view, "[id='pipeline-flow-result-after/0']", "X-Out: done")
       refute has_element?(view, "[id='pipeline-flow-result-before/0']")
@@ -511,7 +507,6 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowStepChangesTest do
           ~p"/pipelines/#{ctx.pipeline}/flow?exchange=#{ctx.exchange.id}"
         )
 
-      view |> element("#pipeline-flow-edit") |> render_click()
       render_hook(view, "select_node", %{"path" => "before/0"})
 
       # The step's header value changed in the draft: the dry run is due

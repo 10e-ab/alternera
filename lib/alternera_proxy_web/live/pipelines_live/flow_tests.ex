@@ -63,6 +63,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTests do
           generation: non_neg_integer(),
           ran_for: term(),
           masked?: boolean(),
+          layout: :canvas | :text | :parallel,
           error: String.t() | nil,
           editing: map() | nil
         }
@@ -156,6 +157,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTests do
             generation: Map.get(before, :generation, 0),
             ran_for: Map.get(before, :ran_for),
             masked?: scope != :unmasked,
+            layout: Map.get(before, :layout, :canvas),
             error: error,
             editing: still_editing(before[:editing], list, error)
           }
@@ -321,6 +323,13 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTests do
   end
 
   def pick(state, _id), do: state
+
+  @doc "Shows the test on the diagram, as text or in columns (`FlowTestEditing.layout/1`)."
+  @spec show_layout(FlowState.t(), :canvas | :text | :parallel) :: FlowState.t()
+  def show_layout(%{tests: %{} = tests} = state, layout),
+    do: %{state | tests: %{tests | layout: layout}}
+
+  def show_layout(state, _layout), do: state
 
   @doc "The picked test and its result here (nil until it ran), or nil."
   @spec picked(FlowState.t()) :: {PipelineTest.t(), map() | nil} | nil

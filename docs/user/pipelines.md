@@ -4153,7 +4153,8 @@ do: the variables, the values written to inner parameters and the
 context. A value you pass in `outer_values` or `context_values`
 replaces the recorded one of the same name.
 Above it, **Preview against:** names the exchange it runs on and offers
-the ones there are:
+the ones there are. Only the active one shows its time; the others have it
+as a tooltip:
 
 - **Linked exchange · <time>**: the exchange you opened the pipeline from
   through **Pipeline** or **View pipeline** on an execution or an exchange, with the time
@@ -4949,16 +4950,25 @@ and **Before** a **Match** box shows what a request must meet for the
 pipeline to take it: its host, and its conditions in one line. Click it
 for the whole list.
 
-**Edit**, in the bar at the foot of the flow (the Workbench tab's foot,
-or the page's), lets a member who may write pipelines change the
-pipeline in the flow; while you edit, **Save**, **Done** and **Discard**
-stand in its place. Your changes go into the pipeline's
+**Configuration** is always in edit mode for a member who may write
+pipelines: there is nothing to press first. **Save** and **Discard** stand
+in the bar at the foot of the flow (the Workbench tab's foot, or the
+page's), and turn on once there are unsaved changes. A link from an
+exchange or an execution opens the pipeline's **Executions** instead, with
+that execution picked, to be looked at; **Configuration** is one click
+away. Your changes go into the pipeline's
 draft, the same one the editor works on: an editor open on the pipeline
 shows them as they are made, and the flow shows the editor's. A row
 under the toolbar says how many unsaved changes the draft holds and any
 problem that would stop a save. **Save** saves the draft as the
 pipeline; **Discard** drops its unsaved changes, for everyone editing
-it; **Done** stops editing in the flow and keeps the draft.
+it. Another tab leaves edit mode and keeps the draft, and **Configuration**
+takes it up again.
+
+Closing the Workbench tab with unsaved changes asks first, as the pipeline
+editor's tab does: **Keep editing**, **Discard and close**, **Close and keep
+the draft** or **Save and close**. A new pipeline offers **Keep editing** and
+**Discard and close**. On the flow page the browser asks before you leave.
 
 The pipeline's settings start with what the editor's Details column
 starts with: the pipeline's source exchange and last match, and its
@@ -4985,8 +4995,9 @@ The pipeline's settings also hold its **Parameters** and **Context**, the
 editor's own panels (add, change and remove a row, **Declare from the
 steps**); the host and conditions are in the **Match** box, which the
 settings link to. The steps of the pipelines that wrap this one, or that
-its Call steps run, are edited in their own flows. A flow at an earlier revision, or of a deleted pipeline, has no
-**Edit**.
+its Call steps run, are edited in their own flows. A flow at an earlier
+revision, or of a deleted pipeline, is read-only, as it is for a member who
+may not write pipelines.
 
 In edit mode the diagram shows a **+** at every place a step can go:
 before, between and after the steps of each section and of each lane
@@ -5207,11 +5218,15 @@ lists the pipeline's executions in a time range, newest first and 20 to a
 page, each with its time, method and path, status, duration and the
 revision it ran at. The time range is the same control as the monitor's,
 **Today** by default, with **‹ ›** and **Custom**; the range and the page
-stay in the page's address, so a reload or a shared link shows the same
-window, though it opens on **Configuration**. A
-connected exchange that is older, or no longer stored, is pinned on top. A
+are the app's shared time range, kept in the address, so a reload or a
+shared link shows the same window. One execution is always picked: the
+exchange you came from, else the newest. An exchange you came from that
+the range does not hold is pinned on top, as is a connected exchange that
+is older or no longer stored. A
 click previews that exchange in the diagram, as **Configuration** does, and
-the preview stays on it when you go back to **Configuration**. This is
+the preview stays on it when you go back to **Configuration**. **Preview
+against** names it **Selected execution**, beside the **Linked exchange** you
+came from and the **Connected exchange**. This is
 *linking*: the pipeline is opened on an exchange for as long as you look at
 it, and nothing is stored.
 
@@ -5261,7 +5276,7 @@ picked stays picked as you draw another revision, found by its step id
 wherever it sits there (nothing is picked when that revision does not
 hold it). History stays on while it draws an earlier revision, and
 edits nothing: opening it leaves edit mode (the draft and its changes
-stay, as with **Done**), and **Edit** is back once you leave it.
+stay), and **Configuration** takes it up again.
 Leaving History draws the flow as you opened it again. A new pipeline
 has no History, and neither does an installation whose licensing leaves
 out version history, as the editor's does.
@@ -5393,19 +5408,26 @@ complete from the same data. Values that are masked or `[REDACTED]`, and
 credential headers' values, are never suggested or filled in; if you see
 recorded values masked, nothing is.
 
-While a test is being edited **Parallel** is turned off.
+The **Tests** tab shows tests, never the pipeline: a click on a step shows
+that step's part of the test, not the step's settings, and **Parallel** and
+**Text** show the test. Opening the tab from the pipeline's Parallel or Text
+shows the test the same way.
 
-**Text** shows the test being edited as YAML in the diagram's place: its
-name, request, answers, store seed, expectations and ignores. It edits the
-test, not the pipeline, on the same draft as the diagram: what you type goes
-into the draft, **Save** saves it, and **Horizontal** or **Vertical** go back
-to the diagram without asking. Text that cannot be read changes nothing, and
-says why on its line. A reload goes back to the diagram.
+**Parallel** shows the picked test in columns beside the list: the test (name,
+labels, **Enabled**, store seed, ignores, last run), its request and answers,
+and its expectations. Under **All expectations**, **Steps** lists the flow's
+steps with what the test has of each; click one to open its Spy and other
+assertions, as a click on the diagram does. Each step's mock is under
+**Answers**. Until you press **Edit** it is read-only; while the test is being
+edited it works on the same draft as the diagram.
 
-Parallel has no nodes to click, so the column shows the test's summary there,
-and **Edit** goes to the Horizontal or Vertical diagram first, keeping any
-draft of the pipeline. From the pipeline's Text, **Edit** opens the test as
-text.
+**Text** shows the picked test as YAML in the diagram's place: its name,
+request, answers, store seed, expectations and ignores. Until you press
+**Edit** it is read-only. While the test is being edited it works on the same
+draft as the diagram: what you type goes into the draft, **Save** saves it, and
+**Horizontal** or **Vertical** go back to the diagram without asking. Text that
+cannot be read changes nothing, and says why on its line. A reload goes back to
+the diagram.
 
 A run uses the same draft of the pipeline the Tests tab runs against, and
 nothing here changes the pipeline: its own **Edit** and **Save** are gone
@@ -5442,7 +5464,7 @@ tests.
 When the pipeline has a draft with unsaved changes that the flow does
 not draw (someone else is editing it, or you left it), a note above the
 diagram says so: the flow and its tests show the saved pipeline until
-**Edit the draft** opens it here.
+you open **Configuration**.
 
 ### Wrappers
 
@@ -5493,7 +5515,9 @@ executions show them on the Call step the same way.
   (wrappers, called pipelines, **Inline diff**) are not offered. In
   **Tests** and **History** the list is the first column, left of the
   editor: Tests takes the place of the editor's details, and History
-  folds away its preview. The last step card you click or type into is
+  folds away its preview. On **Executions** and **History** the editor is
+  read-only, in **Text** too, with no Save; **Configuration** opens it for
+  changes again. The last step card you click or type into is
   the step selected when **Horizontal** or **Vertical** brings the
   diagram back. Comparing two versions marks the editor's step
   cards as on the diagram (**added**, **changed**, **moved**, in words

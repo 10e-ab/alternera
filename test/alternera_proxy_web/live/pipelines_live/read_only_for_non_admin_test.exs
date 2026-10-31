@@ -175,6 +175,23 @@ defmodule AlterneraProxyWeb.PipelinesLive.ReadOnlyForNonAdminTest do
         refute has_element?(view, "button[type='submit'][form='pipeline-editor-form']")
       end
 
+      test "reads Configuration: nothing on the canvas edits", %{conn: conn} = ctx do
+        {:ok, view, _html} = live(conn, ~p"/pipelines/#{ctx.enabled_pipeline}/flow")
+
+        refute has_element?(view, "#pipeline-flow[data-editing=true]")
+        refute has_element?(view, "[data-flow-slot]")
+        refute has_element?(view, "[data-flow-branch-handle]")
+
+        render_hook(view, "select_node", %{"path" => "match"})
+        refute has_element?(view, "#pipeline-flow-match-add-condition")
+
+        render_hook(view, "select_node", %{"path" => "pipeline"})
+        refute has_element?(view, "#pipeline-flow-pipeline-form")
+        refute has_element?(view, "#pipeline-flow-pipeline-parameters-add")
+        refute has_element?(view, "#pipeline-flow-linked-exchange-form")
+        assert has_element?(view, "#pipeline-flow-pipeline-labels", "team=core")
+      end
+
       test "is sent back to the list from /pipelines/new", %{conn: conn, tenant: tenant} do
         before = snapshot(tenant)
 
@@ -367,7 +384,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.ReadOnlyForNonAdminTest do
       assert has_element?(view, "#pipelines-import-link")
       assert has_element?(view, "#pipeline-status-toggle-#{id}", "Enabled")
       assert has_element?(view, "#pipeline-menu-toggle-#{id}")
-      assert has_element?(view, "#pipeline-menu-pipeline-#{id}", "Pipeline")
+      assert has_element?(view, "#pipeline-menu-pipeline-#{id}", "Edit")
       assert has_element?(view, "#pipeline-menu-delete-#{id}")
       refute has_element?(view, "#pipeline-status-#{id}")
     end

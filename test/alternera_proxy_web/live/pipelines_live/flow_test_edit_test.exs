@@ -138,8 +138,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTestEditTest do
   defp click(view, selector), do: view |> element(selector) |> render_click()
 
   defp open_tests(conn, pipeline) do
-    {:ok, view, _html} = live(conn, ~p"/pipelines/#{pipeline}/flow")
-    click(view, "#pipeline-flow-mode-tests")
+    {:ok, view, _html} = live(conn, ~p"/pipelines/#{pipeline}/flow?pipeline_tab=tests")
     render_async(view, 10_000)
     view
   end
@@ -798,10 +797,11 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTestEditTest do
       assert view |> element("#pipeline-flow-test-bar-name") |> render() == name
     end
 
-    test "a test has no Parallel: picking it does nothing", %{view: view} do
+    test "Parallel edits the test, in columns", %{view: view} do
       render_hook(view, "flow_layout", %{"layout" => "parallel"})
       assert has_element?(view, "#pipeline-flow[data-test-editing=true]")
-      assert has_element?(view, "#pipeline-flow[data-layout=canvas]")
+      assert has_element?(view, "#pipeline-flow[data-layout=parallel]")
+      refute has_element?(view, "#pipeline-editor-form")
     end
 
     test "picking another test asks, and opens it on Discard", ctx do

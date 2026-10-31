@@ -307,7 +307,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorOpenedExchangeTest do
       header = "#pipeline-editor-activity-#{pipeline.id}"
 
       assert has_element?(view, "#{header}-last-match-at", "Last matched 32 min ago")
-      assert has_element?(view, "#pipeline-preview-option-last", "Last match · 32 min ago")
+      assert has_element?(view, "#pipeline-preview-option-last", "Last match")
 
       assert has_element?(
                view,
@@ -317,7 +317,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorOpenedExchangeTest do
       execution(tenant, pipeline, newer, 8 * 60)
 
       # Kept while editing until refreshed.
-      assert has_element?(view, "#pipeline-preview-option-last", "32 min ago")
+      assert has_element?(view, "#pipeline-preview-option-last", "Last match")
 
       view |> element("#pipeline-last-match-refresh") |> render_click()
 
@@ -329,7 +329,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorOpenedExchangeTest do
              )
 
       assert has_element?(view, "#pipeline-preview-option-last[data-exchange-id='#{newer.id}']")
-      assert has_element?(view, "#pipeline-preview-option-last", "Last match · 8 min ago")
+      assert has_element?(view, "#pipeline-preview-option-last", "Last match")
 
       # The linked preview stays where it was.
       assert selected?(view, "source")

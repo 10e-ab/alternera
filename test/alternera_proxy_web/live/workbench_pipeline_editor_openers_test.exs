@@ -161,17 +161,23 @@ defmodule AlterneraProxyWeb.WorkbenchPipelineEditorOpenersTest do
       assert has_element?(
                view,
                "#pipeline-menu-pipeline-#{ctx.pipeline.id}" <>
-                 "[data-workbench-open='pipeline-flow:#{ctx.pipeline.id}']"
+                 "[data-workbench-open='pipeline-flow:#{ctx.pipeline.id}?edit=true']"
              )
     end
 
-    test "the tree's Pipeline names the flow's tab", %{conn: conn} = ctx do
+    test "the tree's pen names the flow's tab, in edit mode", %{conn: conn} = ctx do
       {:ok, view, _html} =
         live(conn, "/pipelines?pipelines_group_by=name&pipelines_expanded=0")
 
       link = "#pipeline-tree-pipeline-#{ctx.pipeline.id}"
       await(fn -> has_element?(view, link) end)
-      assert has_element?(view, "#{link}[data-workbench-open='pipeline-flow:#{ctx.pipeline.id}']")
+
+      assert has_element?(
+               view,
+               "#{link}[data-workbench-open='pipeline-flow:#{ctx.pipeline.id}?edit=true']"
+             )
+
+      assert has_element?(view, "#{link} .hero-pencil")
     end
 
     test "/pipelines/:id/edit opens the tab with its exchange and shows the list with its parameters",
@@ -241,7 +247,7 @@ defmodule AlterneraProxyWeb.WorkbenchPipelineEditorOpenersTest do
       assert has_element?(
                view,
                "#open-pipeline-#{ctx.pipeline.id}-#{ctx.exchange.id}" <>
-                 "[data-workbench-open='pipeline-flow:#{ctx.pipeline.id}?exchange=#{ctx.exchange.id}']"
+                 "[data-workbench-open='pipeline-flow:#{ctx.pipeline.id}?exchange=#{ctx.exchange.id}&pipeline_tab=executions']"
              )
     end
 
@@ -282,7 +288,7 @@ defmodule AlterneraProxyWeb.WorkbenchPipelineEditorOpenersTest do
       assert has_element?(
                view,
                "#wb-pipeline-execution-card-#{execution.id}-pipeline" <>
-                 "[data-workbench-open='pipeline-flow:#{ctx.pipeline.id}?exchange=#{ctx.exchange.id}']"
+                 "[data-workbench-open='pipeline-flow:#{ctx.pipeline.id}?exchange=#{ctx.exchange.id}&pipeline_tab=executions']"
              )
 
       view |> element("#workbench-pipeline-executions-edit", "View pipeline") |> render_click()
@@ -315,7 +321,7 @@ defmodule AlterneraProxyWeb.WorkbenchPipelineEditorOpenersTest do
   end
 
   describe "with the Workbench off" do
-    test "the tree's Pipeline goes to the flow", %{conn: conn} = ctx do
+    test "the tree's pen goes to the flow, in edit mode", %{conn: conn} = ctx do
       {:ok, view, _html} =
         live(conn, "/pipelines?pipelines_group_by=name&pipelines_expanded=0")
 
@@ -323,7 +329,7 @@ defmodule AlterneraProxyWeb.WorkbenchPipelineEditorOpenersTest do
       await(fn -> has_element?(view, link) end)
 
       assert {:error, {:live_redirect, %{to: to}}} = view |> element(link) |> render_click()
-      assert to == "/pipelines/#{ctx.pipeline.id}/flow"
+      assert to == "/pipelines/#{ctx.pipeline.id}/flow?edit=true"
     end
 
     test "Create Pipeline in the monitor goes to /pipelines/new", %{conn: conn} = ctx do

@@ -102,7 +102,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowStepEditor do
   end
 
   def update(%{step_input_requested: {_key, step_editor, _mode, _source}}, socket) do
-    send_update(step_editor, %{generate_note: "Edit, at the bottom, to change the script."})
+    send_update(step_editor, %{generate_note: "Change the script on Configuration."})
     {:ok, socket}
   end
 
@@ -320,7 +320,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowStepEditor do
   defp lock_text(false, %{editing?: true}, _node), do: "Changed in its own pipeline's flow"
 
   defp lock_text(false, flow, _node) do
-    if FlowEditing.can_edit?(flow), do: "Edit, at the bottom, to change it", else: nil
+    if FlowEditing.can_edit?(flow), do: "Change it on Configuration", else: nil
   end
 
   # The step editor of a plugin step whose plugin is installed and

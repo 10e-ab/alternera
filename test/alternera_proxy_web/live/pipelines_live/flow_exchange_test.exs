@@ -418,7 +418,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowExchangeTest do
       render_hook(view, "select_node", %{"path" => "implementation/0"})
 
       fresh = create_pipeline(tenant, %{name: "Fresh #{System.unique_integer([:positive])}"})
-      view |> element("#pipeline-flow-edit") |> render_click()
+
+      view |> element("#pipeline-flow-mode-executions") |> render_click()
+      view |> element("#pipeline-flow-mode [phx-value-tab='configuration']") |> render_click()
+      render_hook(view, "select_node", %{"path" => "implementation/0"})
 
       assert has_element?(view, "#pipeline-flow-step-editor option[value='#{fresh.id}']")
     end

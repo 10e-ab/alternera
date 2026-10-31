@@ -1769,10 +1769,13 @@ defmodule AlterneraProxyWeb.Components.HttpExchangeComponents do
                 <.link
                   :if={pipeline_info.id}
                   id={"#{@dom_id_prefix}open-pipeline-#{pipeline_info.id}-#{@exchange.id}"}
-                  data-workbench-open={FlowComponents.workbench_key(pipeline_info.id, @exchange.id)}
+                  data-workbench-open={
+                    FlowComponents.workbench_key(pipeline_info.id, @exchange.id, tab: :executions)
+                  }
                   navigate={
                     FlowComponents.flow_path(pipeline_info.id, @exchange.id,
-                      tenant_id: Map.get(pipeline_info, :tenant_id)
+                      tenant_id: Map.get(pipeline_info, :tenant_id),
+                      tab: :executions
                     )
                   }
                   title="The pipeline, previewing this exchange"

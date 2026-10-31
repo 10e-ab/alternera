@@ -376,12 +376,17 @@ defmodule AlterneraProxyWeb.WorkbenchViewerItemsTest do
         |> LazyHTML.attribute("href")
 
       assert URI.parse(href).path == "/pipelines/#{ctx.pipeline.id}/flow"
-      assert query(href) == %{"exchange" => ctx.exchange.id, "tenant_id" => ctx.tenant.id}
+
+      assert query(href) == %{
+               "exchange" => ctx.exchange.id,
+               "pipeline_tab" => "executions",
+               "tenant_id" => ctx.tenant.id
+             }
 
       assert has_element?(
                view,
                "#wb-pipeline-execution-card-#{ctx.execution.id}-pipeline" <>
-                 "[data-workbench-open='pipeline-flow:#{ctx.pipeline.id}?exchange=#{ctx.exchange.id}']"
+                 "[data-workbench-open='pipeline-flow:#{ctx.pipeline.id}?exchange=#{ctx.exchange.id}&pipeline_tab=executions']"
              )
     end
 

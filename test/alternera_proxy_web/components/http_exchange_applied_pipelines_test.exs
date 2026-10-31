@@ -70,12 +70,17 @@ defmodule AlterneraProxyWeb.Components.HttpExchangeAppliedPipelinesTest do
     [open] = href(doc, "#open-pipeline-#{pipeline.id}-#{exchange.id}")
     uri = URI.parse(open)
     assert uri.path == "/pipelines/#{pipeline.id}/flow"
-    assert URI.decode_query(uri.query) == %{"exchange" => exchange.id, "tenant_id" => tenant.id}
+
+    assert URI.decode_query(uri.query) == %{
+             "exchange" => exchange.id,
+             "pipeline_tab" => "executions",
+             "tenant_id" => tenant.id
+           }
 
     assert doc
            |> LazyHTML.query("#open-pipeline-#{pipeline.id}-#{exchange.id}")
            |> LazyHTML.attribute("data-workbench-open") ==
-             ["pipeline-flow:#{pipeline.id}?exchange=#{exchange.id}"]
+             ["pipeline-flow:#{pipeline.id}?exchange=#{exchange.id}&pipeline_tab=executions"]
   end
 
   test "every pipeline of a chain is named with its own links, in order", %{tenant: tenant} do

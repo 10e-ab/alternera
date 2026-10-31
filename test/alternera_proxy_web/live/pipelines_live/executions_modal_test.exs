@@ -194,11 +194,16 @@ defmodule AlterneraProxyWeb.PipelinesLive.ExecutionsModalTest do
 
     href = edit_href(view)
     assert URI.parse(href).path == "/pipelines/#{ctx.pipeline.id}/flow"
-    assert query(href) == %{"exchange" => ex.id, "tenant_id" => ctx.tenant.id}
+
+    assert query(href) == %{
+             "exchange" => ex.id,
+             "pipeline_tab" => "executions",
+             "tenant_id" => ctx.tenant.id
+           }
 
     assert has_element?(
              view,
-             "#{@modal}-edit[data-workbench-open='pipeline-flow:#{ctx.pipeline.id}?exchange=#{ex.id}']",
+             "#{@modal}-edit[data-workbench-open='pipeline-flow:#{ctx.pipeline.id}?exchange=#{ex.id}&pipeline_tab=executions']",
              "View pipeline"
            )
 

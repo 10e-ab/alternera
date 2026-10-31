@@ -72,6 +72,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
   alias AlterneraProxyWeb.Live.Shared.ViewerModalParam
   alias AlterneraProxyWeb.Periods
   alias AlterneraProxyWeb.PipelinesLive.ExecutionsTab
+  alias AlterneraProxyWeb.PipelinesLive.FlowComponents
   alias AlterneraProxyWeb.PipelinesLive.TestReview
   alias AlterneraProxyWeb.PipelinesLive.TestSchedule
   alias AlterneraProxyWeb.PipelinesLive.TestStatus
@@ -3185,17 +3186,21 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
         >
           <.icon name="hero-beaker" class="h-4 w-4" />
         </button>
-        <%!-- The pipeline: its flow, where it is edited; with the Workbench
-             on, a tab there instead (`Workbench.PipelineFlowItem`). --%>
+        <%!-- The pipeline: its flow, in edit mode for a member who may edit
+             it; with the Workbench on, a tab there instead
+             (`Workbench.PipelineFlowItem`). --%>
         <.link
           id={"pipeline-tree-pipeline-#{@item.id}"}
-          navigate={~p"/pipelines/#{@item.id}/flow"}
-          data-workbench-open={"pipeline-flow:#{@item.id}"}
+          navigate={FlowComponents.flow_path(@item.id, nil, edit: @ctx.can_write?)}
+          data-workbench-open={FlowComponents.workbench_key(@item.id, nil, edit: @ctx.can_write?)}
           class="ap-icon-btn text-indigo-600 hover:text-indigo-900 dark:text-indigo-400 dark:hover:text-indigo-300 hover:bg-indigo-50 dark:hover:bg-indigo-900/20"
-          title="Pipeline"
-          aria-label={"Pipeline: #{@item.name}"}
+          title={if @ctx.can_write?, do: "Edit pipeline", else: "Pipeline"}
+          aria-label={"#{if @ctx.can_write?, do: "Edit pipeline", else: "Pipeline"}: #{@item.name}"}
         >
-          <.icon name="hero-rectangle-group" class="h-4 w-4" />
+          <.icon
+            name={if @ctx.can_write?, do: "hero-pencil", else: "hero-rectangle-group"}
+            class="h-4 w-4"
+          />
         </.link>
         <button
           :if={@ctx.can_write?}

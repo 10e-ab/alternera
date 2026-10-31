@@ -354,6 +354,7 @@ defmodule AlterneraProxyWeb.Live.Shared.PipelineEditorHost do
   attr :warning_id_prefix, :string, default: "pipeline-save-warning"
   attr :warnings, :list, default: nil
   attr :can_save, :boolean, required: true
+  attr :dirty, :boolean, default: true, doc: "false turns Save off: nothing to save"
   attr :close_event, :string, default: nil
   attr :target, :any, default: nil
 
@@ -379,6 +380,7 @@ defmodule AlterneraProxyWeb.Live.Shared.PipelineEditorHost do
     </.callout>
     <button
       :if={@can_save}
+      disabled={not @dirty}
       id={"#{@id_prefix}-save"}
       type="submit"
       form={@form_id}

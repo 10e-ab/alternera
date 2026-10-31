@@ -4,8 +4,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowParallel do
   (`PipelinesLive.Editor`, its sections side by side) in the flow's frame,
   in place of the canvas. Horizontal and Vertical draw the canvas; the
   toolbar's layout switch picks among the three, and its tabs
-  (Configuration, Tests, Executions, History) stay: in Parallel, Tests,
-  Executions and History list above the editor, full width.
+  (Configuration, Tests, Executions, History) stay: in Parallel, Executions
+  and History list above the editor, full width, and the editor is read-only
+  (`can_save?/1`). Tests has a Parallel of its
+  own, the test's (`FlowTestEditing.layout/1`), and leaves this one.
 
   Both hosts of the flow (the page, `PipelinesLive.Flow`, and the
   Workbench tab, `Workbench.PipelineFlowItem`) draw the editor as the
@@ -36,6 +38,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowParallel do
   alias AlterneraProxyWeb.PipelinesLive.FlowGraph
   alias AlterneraProxyWeb.PipelinesLive.FlowHistory
   alias AlterneraProxyWeb.PipelinesLive.FlowState
+
+  @reading_note "Read-only on this tab: change the pipeline on Configuration."
 
   @type t :: %{
           host: PipelineEditorHost.state(),
@@ -173,10 +177,11 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowParallel do
       pipeline: state.pipeline,
       tenant_id: state.tenant_id,
       current_user: user,
-      # Tests edits a test, never the pipeline: its editor is there to read.
-      read_only: not state.can_write? or state.details_tab == :tests,
+      # Executions and History look at the pipeline: the editor is there to read.
+      read_only: not can_save?(state),
+      read_only_note: if(can_edit?(state) and not can_save?(state), do: @reading_note),
       new_document_id: nil,
-      preview_choice: state.preview_choice && Atom.to_string(state.preview_choice),
+      preview_choice: editor_choice(state.preview_choice),
       opened_from_exchange_id: state.opened_exchange_id,
       reveal_step: state.parallel.reveal,
       host_tag: host_tag,
@@ -188,6 +193,11 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowParallel do
       diff_marks: diff_marks(state)
     }
   end
+
+  # The editor knows the exchange it was opened on, not a list's pick.
+  defp editor_choice(:selected), do: "opened"
+  defp editor_choice(nil), do: nil
+  defp editor_choice(choice), do: Atom.to_string(choice)
 
   # History comparing two versions (`FlowHistory.diff/3`), as the editor
   # marks it: each step added, changed or moved since the older, by its id
@@ -215,15 +225,17 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowParallel do
   defp diff_marks(_state), do: %{steps: %{}, sections: []}
 
   # The editor's column a tab folds: History lists versions, not a run, so
-  # no Preview; Tests sit where the Details were. Executions is a preview:
-  # both stay open.
+  # no Preview. Executions is a preview: both stay open.
   defp force_collapsed(:history), do: "preview"
-  defp force_collapsed(:tests), do: "details"
   defp force_collapsed(_configuration), do: ""
 
-  @doc "Whether the footer's Save shows: a member who may write, not only watching."
+  @doc "Whether this user changes the pipeline in the editor: may write, not only watching."
+  @spec can_edit?(map()) :: boolean()
+  def can_edit?(state), do: state.can_write? and not state.parallel.host.watching
+
+  @doc "Whether the editor is open for changes, and the footer's Save shows: not on a tab that reads."
   @spec can_save?(map()) :: boolean()
-  def can_save?(state), do: state.can_write? and not state.parallel.host.watching
+  def can_save?(state), do: can_edit?(state) and state.details_tab == :configuration
 
   @doc "The last save's warnings for the footer, or nil."
   @spec save_warnings(map()) :: [String.t()] | nil

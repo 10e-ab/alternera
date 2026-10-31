@@ -240,14 +240,16 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionsModal do
               FlowComponents.flow_path(
                 edit_pipeline_execution.pipeline.id,
                 Map.get(edit_pipeline_execution, :exchange_id),
-                tenant_id: edit_pipeline_execution.pipeline.tenant_id
+                tenant_id: edit_pipeline_execution.pipeline.tenant_id,
+                tab: :executions
               )
             }
             id={"#{@id}-edit"}
             data-workbench-open={
               FlowComponents.workbench_key(
                 edit_pipeline_execution.pipeline.id,
-                Map.get(edit_pipeline_execution, :exchange_id)
+                Map.get(edit_pipeline_execution, :exchange_id),
+                tab: :executions
               )
             }
             class="ap-btn ap-btn-primary w-full sm:w-auto"

@@ -88,12 +88,6 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowParallelTest do
       {:ok, view, _html} = live(conn, ~p"/pipelines/#{pipeline}/flow")
       view |> element("#pipeline-flow-layout-parallel") |> render_click()
 
-      view |> element("#pipeline-flow-mode [phx-value-tab='tests']") |> render_click()
-      assert has_element?(view, "#pipeline-flow-tests-panel")
-      assert has_element?(view, "#pipeline-editor-form")
-      # The tests stand where the editor's Details were.
-      assert has_element?(view, "#pipeline-editor[data-forced-collapsed='details']")
-
       view |> element("#pipeline-flow-mode [phx-value-tab='history']") |> render_click()
       assert has_element?(view, "#pipeline-flow-history-list")
       assert has_element?(view, "#pipeline-editor-form")

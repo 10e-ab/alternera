@@ -31,6 +31,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
   alias AlterneraProxyWeb.PipelinesLive.FlowAddPanel
   alias AlterneraProxyWeb.PipelinesLive.FlowContainerPanel
   alias AlterneraProxyWeb.PipelinesLive.FlowEditing
+  alias AlterneraProxyWeb.PipelinesLive.FlowExecutions
   alias AlterneraProxyWeb.PipelinesLive.FlowExecutionsPanel
   alias AlterneraProxyWeb.PipelinesLive.FlowGraph
   alias AlterneraProxyWeb.PipelinesLive.FlowHistory
@@ -56,23 +57,26 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
   @doc """
   The Workbench key of a pipeline's flow tab, previewing `exchange_id`
   (the editor's preview exchange, an exchange's executions) when given,
-  and at `revision:` when given (`flow_path/3`). The third argument may
-  be the linking flow's tab, which names nothing in the link.
+  at `revision:`, in edit mode with `edit: true`, and on Executions with
+  `tab: :executions`, when given (`flow_path/3`). The third argument may be the linking flow's tab, which
+  names nothing in the link.
   """
   @spec workbench_key(String.t(), String.t() | nil, keyword() | atom()) :: String.t()
   def workbench_key(pipeline_id, exchange_id \\ nil, opts \\ []) do
     opts = flow_options(opts)
 
     "pipeline-flow:#{pipeline_id}" <>
-      flow_query(exchange_id, Keyword.take(opts, [:revision]))
+      flow_query(exchange_id, Keyword.take(opts, [:revision, :edit, :tab]))
   end
 
   @doc """
   The flow page of a pipeline: the link's `href` when the Workbench is off.
 
   `revision:` draws the pipeline as it was at that revision (what an
-  exchange recorded it ran at, `Pipelines.Revisions`), and `tenant_id:`
-  is the tab's tenant, where a deleted pipeline's versions are read. The
+  exchange recorded it ran at, `Pipelines.Revisions`), `tenant_id:` is the
+  tab's tenant, where a deleted pipeline's versions are read, and `edit: true`
+  opens it in edit mode (`FlowEditing.open_to_edit/2`), for the list's pen, and
+  `tab: :executions` on that tab, read-only, for a link from an exchange. The
   third argument may be the linking flow's tab, as `workbench_key/3`
   takes it.
   """
@@ -92,7 +96,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
         [
           {"exchange", exchange_id},
           {"revision", revision_string(Keyword.get(opts, :revision))},
-          {"tenant_id", Keyword.get(opts, :tenant_id)}
+          {"tenant_id", Keyword.get(opts, :tenant_id)},
+          {"edit", if(Keyword.get(opts, :edit), do: "true")},
+          {"pipeline_tab", if(Keyword.get(opts, :tab), do: to_string(Keyword.get(opts, :tab)))}
         ],
         fn {_key, value} -> is_binary(value) and value != "" end
       )
@@ -139,16 +145,17 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
         frames: wrapper_frames(assigns.state),
         tabbed?: history_tabs?(assigns.state) or execution_tabs?(assigns.state),
         test_editing?: FlowTestEditing.open?(assigns.state),
-        test_text?: FlowTestEditing.text?(assigns.state),
+        test_layout: FlowTestEditing.layout(assigns.state),
         test_sidebar?:
           FlowTestEditing.shown(assigns.state) != nil and
-            not FlowTestEditing.text?(assigns.state),
+            FlowTestEditing.layout(assigns.state) == :canvas,
         parallel?: FlowParallel.parallel?(assigns.state),
         # Parallel: the editor holds the steps, the details have no pick.
-        # A test shown has the column (`FlowTestSidebar`).
+        # Tests shows the test in the column (`FlowTestSidebar`), never a
+        # step's own details, even with no test to show.
         selection?:
           selection_shown?(assigns.state) and not FlowParallel.parallel?(assigns.state) and
-            FlowTestEditing.shown(assigns.state) == nil,
+            assigns.state.details_tab != :tests,
         revision_panel?: revision_panel?(assigns.state),
         ctx: %{
           id: assigns.id,
@@ -194,11 +201,14 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
       data-editing={@state.editing? && "true"}
       data-flow-selected={@state.selected && @state.selected.path}
       data-orientation="horizontal"
-      data-layout={if(@test_text?, do: :text, else: @state.layout)}
+      data-layout={if(@test_layout == :canvas, do: @state.layout, else: @test_layout)}
       data-private={FlowState.private?(@state) && "true"}
-      data-sync-url={FlowParallel.available?(@state) && not @test_text? && @sync_url}
+      data-sync-url={FlowParallel.available?(@state) && @test_layout == :canvas && @sync_url}
       data-url-orientation={@url_orientation}
       data-pipeline-tab={@state.details_tab != :configuration && @state.details_tab}
+      data-time-window={
+        @state.details_tab == :executions && Jason.encode!(FlowExecutions.shared_params(@state))
+      }
       data-test-editing={@test_editing? && "true"}
       class="ap-flow ap-card"
     >
@@ -336,7 +346,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
               phx-value-layout="parallel"
               phx-target={@target}
               class="ap-segment px-3"
-              title="The editor's cards, the sections side by side"
+              title="Side by side: in Tests the test's columns, or else the editor's cards"
             >
               <.icon name="hero-view-columns" class="w-4 h-4 mr-1" /> Parallel
             </button>
@@ -353,7 +363,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
               phx-value-layout="text"
               phx-target={@target}
               class="ap-segment px-3"
-              title="As text (YAML): the test while one is edited, or else the pipeline"
+              title="As text (YAML): in Tests the test, or else the pipeline"
             >
               <.icon name="hero-code-bracket" class="w-4 h-4 mr-1" /> Text
             </button>
@@ -530,7 +540,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
         class="border-b border-gray-200 bg-white px-3 py-1.5 text-xs text-gray-600 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-300"
       >
         <.icon name="hero-pencil-square" class="w-3.5 h-3.5 mr-1 text-amber-600 dark:text-amber-400" />
-        Showing your open draft, with its unsaved changes. A step's changes go into it; save the pipeline in the editor.
+        Showing your open draft, with its unsaved changes. Save it on Configuration.
       </div>
       <FlowHistoryPanel.removed_bar :if={@state.details_tab == :history} id={@id} flow={@state} />
       <%!-- The tab's list on the left, the canvas (or, in Parallel, the
@@ -583,7 +593,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
           <div
             class={[
               "ap-flow-viewport",
-              (history_text?(@state) or @parallel? or @test_text?) && "hidden"
+              (history_text?(@state) or @parallel? or @test_layout != :canvas) && "hidden"
             ]}
             data-flow-viewport
             tabindex="0"
@@ -720,8 +730,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
            History) and in place of the canvas. --%>
         <%!-- In Parallel, the comparison as text takes the editor's place
            (both its columns); the editor stays, hidden, with its state. --%>
-        <%!-- The test as text (`FlowTestEditing.text?/1`), in the same place. --%>
-        <div :if={@test_text?} class="min-w-0 flex-1">
+        <%!-- The test as text or in columns (`FlowTestEditing.layout/1`), in
+           the same place. --%>
+        <div :if={@test_layout != :canvas} class="min-w-0 flex-1">
           <FlowTestSidebar.sidebar
             id={@id}
             flow={@state}
@@ -1023,7 +1034,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
 
   @doc """
   The flow's Edit, and in its place while editing the draft's Save (Create
-  for a new pipeline), Discard and Done (`FlowEditing`); in Tests, an Edit of
+  for a new pipeline) and Discard (`FlowEditing`); in Tests, an Edit of
   the picked test instead, never the pipeline's. For a bottom bar
   that is `flex-row-reverse`, as the Workbench footer and the page's are:
   the first is drawn rightmost. Nothing for a flow that cannot be edited.
@@ -1090,6 +1101,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
       warning_id_prefix={"#{@id}-parallel-save-warning"}
       warnings={@warnings}
       can_save={@can_save}
+      dirty={@state.parallel.host.dirty}
     />
     """
   end
@@ -1129,17 +1141,6 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
       <button
         :if={not FlowState.new?(@state)}
         type="button"
-        id={"#{@id}-edit-done"}
-        phx-click="flow_edit_done"
-        phx-target={@target}
-        class="ap-btn ap-btn-secondary w-full sm:w-auto"
-        title="Stop editing here; the draft and its changes stay"
-      >
-        Done
-      </button>
-      <button
-        :if={not FlowState.new?(@state)}
-        type="button"
         id={"#{@id}-edit-discard"}
         phx-click="flow_discard"
         phx-target={@target}
@@ -1150,6 +1151,74 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
         Discard
       </button>
     <% end %>
+    """
+  end
+
+  @doc """
+  The Workbench tab's question while it closes on unsaved changes of the
+  pipeline (`FlowEditing.request_close/1`), the pipeline editor's tab's. A new
+  pipeline has no draft to keep and its Create is the footer's, so it offers
+  Keep editing and Discard.
+  """
+  attr :id, :string, required: true, doc: "the flow's DOM id"
+  attr :state, :map, required: true
+  attr :target, :any, default: nil
+
+  def close_question(assigns) do
+    assigns = assign(assigns, :saved?, not FlowState.new?(assigns.state))
+
+    ~H"""
+    <div id={"#{@id}-close-warning"} class="flex min-w-0 max-w-full flex-col gap-2">
+      <p class="flex items-start gap-2 text-sm text-gray-800 dark:text-gray-200">
+        <.icon name="hero-exclamation-triangle" class="size-5 shrink-0 text-amber-500" />
+        <span :if={not @saved?}>
+          This pipeline is not created yet. Keep editing to create it, or discard it.
+        </span>
+        <span :if={@saved?}>
+          This draft has unsaved changes. Close and keep the draft to come back to them, or discard them for everyone in this draft.
+        </span>
+      </p>
+      <div class="flex flex-wrap items-center justify-end gap-2">
+        <button
+          type="button"
+          id={"#{@id}-close-stay"}
+          phx-click="flow_close_stay"
+          phx-target={@target}
+          class="ap-btn ap-btn-secondary shrink-0"
+        >
+          Keep editing
+        </button>
+        <button
+          type="button"
+          id={"#{@id}-close-discard"}
+          phx-click="flow_close_discard"
+          phx-target={@target}
+          class="ap-btn ap-btn-danger-outline shrink-0"
+        >
+          Discard and close
+        </button>
+        <button
+          :if={@saved?}
+          type="button"
+          id={"#{@id}-close-keep"}
+          phx-click="flow_close_keep"
+          phx-target={@target}
+          class="ap-btn ap-btn-outline shrink-0"
+        >
+          Close and keep the draft
+        </button>
+        <button
+          :if={@saved?}
+          type="button"
+          id={"#{@id}-close-save"}
+          phx-click="flow_close_save"
+          phx-target={@target}
+          class="ap-btn ap-btn-primary shrink-0"
+        >
+          Save and close
+        </button>
+      </div>
+    </div>
     """
   end
 
@@ -1193,6 +1262,16 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
       class="flex flex-wrap items-center gap-2 border-b border-gray-200 bg-white px-3 py-1.5 text-xs dark:border-gray-700 dark:bg-gray-800"
     >
       <span class="ap-pill ap-pill-amber">Editing</span>
+      <%!-- Leaving the page with changes asks the browser first
+           (`UnsavedGuard`); the draft itself stays. --%>
+      <div
+        :if={@dirty?}
+        id={"#{@id}-edit-unsaved"}
+        phx-hook="UnsavedGuard"
+        data-message="This pipeline has unsaved changes in its draft. Leave anyway?"
+        class="hidden"
+      >
+      </div>
       <span id={"#{@id}-edit-changes"} class="text-gray-600 dark:text-gray-300">
         <%= cond do %>
           <% not @dirty? -> %>
@@ -2031,7 +2110,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
               phx-value-enabled={to_string(not @node.disabled?)}
               phx-target={@target}
               aria-label="Run this step"
-              title={if(@flow.editing?, do: nil, else: "Edit, at the bottom, to change it")}
+              title={if(@flow.editing?, do: nil, else: "Change it on Configuration")}
             /> Enabled
           </label>
           <span
@@ -2600,6 +2679,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
   end
 
   defp preview_kind_label(:opened), do: "Linked exchange"
+  defp preview_kind_label(:selected), do: "Selected execution"
   defp preview_kind_label(:source), do: "Connected exchange"
   defp preview_kind_label(:last), do: "Last match"
 
