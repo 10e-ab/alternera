@@ -371,6 +371,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowStepChangesTest do
 
       render_hook(view, "flow_add_at", %{"list" => "after", "index" => "0"})
       view |> element("#pipeline-flow-add-script") |> render_click()
+      # Twice: a dry run's result starts the work that follows from it, and
+      # `render_async/2` waits only for the tasks running when it is called.
+      render_async(view)
       render_async(view)
 
       source = script_source(key)
@@ -518,6 +521,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowStepChangesTest do
       # The step's header value changed in the draft: the dry run is due
       # again and runs off the page's process.
       render_hook(view, "flow_move_by", %{"path" => "before/0", "step" => "1"})
+      # Twice: a dry run's result starts the work that follows from it, and
+      # `render_async/2` waits only for the tasks running when it is called.
+      render_async(view)
       render_async(view)
 
       render_hook(view, "select_node", %{"path" => "before/1"})
