@@ -900,7 +900,7 @@ defmodule AlterneraProxy.Pipelines.Preview do
   # everything here reads first; a given body stands in for the stored one
   # (`stored_body/2`), its head saying its length as a client's would.
   defp with_given_request(exchange, %{} = given) when map_size(given) > 0 do
-    recorded = recorded_head(exchange)
+    recorded = OriginalRequest.head_of_exchange(exchange)
     head = Map.merge(recorded, Map.take(given, [:method, :url, :headers]))
 
     exchange
@@ -1433,7 +1433,7 @@ defmodule AlterneraProxy.Pipelines.Preview do
   # pipelines' own effect; otherwise the recorded head, which then is the
   # original.
   defp request_from_exchange(exchange, tenant_id, body) do
-    head = recorded_head(exchange)
+    head = OriginalRequest.head_of_exchange(exchange)
     url = head.url || ""
     uri = URI.parse(url)
     query_string = uri.query || ""
@@ -1454,15 +1454,6 @@ defmodule AlterneraProxy.Pipelines.Preview do
       body: body_or_empty(body),
       has_body: (Map.get(exchange, :request_body_size) || 0) > 0 or body_or_empty(body) != ""
     }
-  end
-
-  defp recorded_head(exchange) do
-    OriginalRequest.of_exchange(exchange) ||
-      %{
-        method: Map.get(exchange, :method),
-        url: Map.get(exchange, :url),
-        headers: Map.get(exchange, :request_headers)
-      }
   end
 
   defp decode_query(""), do: %{}

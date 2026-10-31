@@ -59,4 +59,18 @@ defmodule AlterneraProxy.Proxy.OriginalRequest do
         nil
     end
   end
+
+  @doc """
+  The head as the client sent it: `of_exchange/1`, or the exchange's
+  recorded head, which then is the original.
+  """
+  @spec head_of_exchange(map()) :: map()
+  def head_of_exchange(exchange) do
+    of_exchange(exchange) ||
+      %{
+        method: Map.get(exchange, :method),
+        url: Map.get(exchange, :url),
+        headers: Map.get(exchange, :request_headers)
+      }
+  end
 end

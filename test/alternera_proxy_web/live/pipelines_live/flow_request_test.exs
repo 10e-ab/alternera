@@ -203,6 +203,13 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowRequestTest do
       assert FlowRequest.values(base, posted(base, %{"body" => "a\nb"})) == %{}
     end
 
+    test "a masked body typed over runs as typed, its mask text included" do
+      base = base()
+      typed = "{\"password\":\"#{@masked}\",\"more\":1}"
+
+      assert FlowRequest.values(base, posted(base, %{"body" => typed})).body == typed
+    end
+
     test "a changed body is sent, an emptied one too" do
       base = base()
       assert FlowRequest.values(base, posted(base, %{"body" => "new"})).body == "new"

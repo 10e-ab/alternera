@@ -71,7 +71,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowRequest do
   @spec base(term(), String.t() | nil, term()) :: base() | nil
   def base({:ok, exchange}, tenant_id, user) do
     scope = MaskingAccess.scope(user, tenant_id)
-    head = recorded_head(exchange)
+    head = OriginalRequest.head_of_exchange(exchange)
     headers = if is_map(head.headers), do: head.headers, else: %{}
     {body, note} = shown_body(exchange, tenant_id, scope)
 
@@ -182,16 +182,6 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowRequest do
   end
 
   def url_note(_base, _request), do: nil
-
-  # As `Preview` starts from: the client's own head, else the recorded one.
-  defp recorded_head(exchange) do
-    OriginalRequest.of_exchange(exchange) ||
-      %{
-        method: Map.get(exchange, :method),
-        url: Map.get(exchange, :url),
-        headers: Map.get(exchange, :request_headers)
-      }
-  end
 
   defp shown_rows(headers, tenant_id, scope) do
     headers
