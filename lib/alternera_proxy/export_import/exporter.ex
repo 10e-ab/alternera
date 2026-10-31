@@ -180,8 +180,9 @@ defmodule AlterneraProxy.ExportImport.Exporter do
     %{pipelines: names || call_names(rule), users: users || step_user_names(rule)}
   end
 
-  defp with_names("call", %{"pipeline_id" => id} = settings, names),
-    do: put_name(settings, "pipeline_name", Map.get(names.pipelines, id))
+  defp with_names(plugin, %{"pipeline_id" => id} = settings, names)
+       when plugin in ["call", "for_each"],
+       do: put_name(settings, "pipeline_name", Map.get(names.pipelines, id))
 
   defp with_names("request", %{"proxy_user_id" => id} = settings, names),
     do: put_name(settings, "proxy_user_name", Map.get(names.users, id))
@@ -257,8 +258,12 @@ defmodule AlterneraProxy.ExportImport.Exporter do
       rule
       |> flow_steps()
       |> Enum.flat_map(fn
-        %{"plugin" => "call", "settings" => %{"pipeline_id" => id}} -> [id]
-        _ -> []
+        %{"plugin" => plugin, "settings" => %{"pipeline_id" => id}}
+        when plugin in ["call", "for_each"] ->
+          [id]
+
+        _ ->
+          []
       end)
 
     case ids do

@@ -44,12 +44,19 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.CallEditor do
   is then only kept, for later steps to read. Among an Implementation's own
   steps a row to Response body makes it the response.
 
+  A For each step (`AlterneraProxy.Plugins.ForEach`, `plugin` is
+  `"for_each"`) is edited here too, with the same pipeline, inputs and To
+  rows and three fields more: **Each** (`each`, a `LocationPicker` source,
+  which reports through `location`), **If an element fails**
+  (`on_item_error`) and **At most** (`max_items`), both left out of the
+  settings at their defaults. Its To rows have a second output, `errors`.
+
   Every change keeps the settings it does not touch.
 
   Assigns from the pipeline editor: `id`, `prefix` (the step's DOM id,
   which every DOM id and input name here starts with), `node_key`,
-  `settings` (with the step's side in `direction`), `errors`, `read_only`,
-  `pipelines` (`%{id, name, inputs, parameters}` of the tenant's other
+  `plugin`, `settings` (with the step's side in `direction`), `errors`,
+  `read_only`, `steps_before`, `pipelines` (`%{id, name, inputs, parameters}` of the tenant's other
   pipelines),
   `pipeline_id` (this pipeline's, nil when new), `calls_back` (the ids of
   the pipelines that call this one back), `json_paths`, `name_hints` and
@@ -65,6 +72,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.CallEditor do
   alias AlterneraProxy.Pipelines.Runner
   alias AlterneraProxy.Plugin.Location
   alias AlterneraProxy.Plugins.Call
+  alias AlterneraProxy.Plugins.ForEach
   alias AlterneraProxyWeb.Components.PipelineExecutionComponents
   alias AlterneraProxyWeb.PipelinesLive.Editor
   alias AlterneraProxyWeb.PipelinesLive.Editor.StepFields
@@ -85,6 +93,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.CallEditor do
      |> assign_new(:pipelines, fn -> [] end)
      |> assign_new(:pipeline_id, fn -> nil end)
      |> assign_new(:calls_back, fn -> MapSet.new() end)
+     |> assign_new(:plugin, fn -> "call" end)
+     |> assign_new(:steps_before, fn -> [] end)
      |> assign_new(:exchange_id, fn -> nil end)
      |> assign_new(:json_paths, fn -> %{} end)
      |> assign_new(:name_hints, fn -> %{} end)
@@ -105,16 +115,44 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.CallEditor do
     pipeline = "#{prefix}-pipeline"
     settings = settings(raw)
 
+    on_error = "#{prefix}-on-item-error"
+    max_items = "#{prefix}-max-items"
+
     case {Map.get(params, "_target"), Map.get(params, pipeline)} do
       # The select; a change event without `_target` is the select's too.
       {target, id} when is_binary(id) and target in [nil, [pipeline]] ->
         put_settings(socket, put_pipeline(settings, String.trim(id)))
+
+      {[^on_error], _id} ->
+        put_settings(socket, put_on_item_error(settings, Map.get(params, on_error)))
+
+      {[^max_items], _id} ->
+        put_settings(socket, put_max_items(settings, Map.get(params, max_items)))
 
       {[name], _id} when is_map_key(params, name) ->
         input_change(socket, settings, name, Map.fetch!(params, name))
 
       _other ->
         Logger.warning("CallEditor ignored a change: #{inspect(Map.keys(params))}")
+        {:noreply, socket}
+    end
+  end
+
+  # For each's array.
+  def handle_event("location", params, socket) do
+    %{prefix: prefix, settings: raw} = socket.assigns
+    settings = settings(raw)
+    side = side(settings)
+
+    case LocationPicker.changed(params, prefix, %{"source" => each(settings)}, side) do
+      {:ok, changed} ->
+        put_settings(
+          socket,
+          Map.put(settings, "each", Map.get(changed, "source", each(settings)))
+        )
+
+      :error ->
+        Logger.warning("CallEditor ignored a location change: #{inspect(Map.keys(params))}")
         {:noreply, socket}
     end
   end
@@ -141,7 +179,13 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.CallEditor do
     %{prefix: prefix, settings: raw} = socket.assigns
     settings = settings(raw)
 
-    case TargetList.changed(params, prefix, rows(settings), side(settings), Call.outputs()) do
+    case TargetList.changed(
+           params,
+           prefix,
+           rows(settings),
+           side(settings),
+           outputs(socket.assigns)
+         ) do
       {:ok, rows} ->
         put_settings(socket, put_rows(settings, rows))
 
@@ -153,7 +197,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.CallEditor do
 
   def handle_event("add_target", _params, socket) do
     settings = settings(socket.assigns.settings)
-    put_settings(socket, put_rows(settings, TargetList.add(rows(settings), Call.outputs())))
+    rows = TargetList.add(rows(settings), outputs(socket.assigns))
+    put_settings(socket, put_rows(settings, rows))
   end
 
   def handle_event("remove_target", %{"row" => row}, socket) do
@@ -246,7 +291,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.CallEditor do
   # touch. `targets` only when it has rows.
   defp settings(settings) when is_map(settings) do
     settings = Map.new(settings, fn {key, value} -> {to_string(key), value} end)
-    put_rows(settings, TargetList.rows(settings, Call.outputs()))
+    put_rows(settings, rows(settings))
   end
 
   defp settings(_settings), do: %{}
@@ -351,7 +396,26 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.CallEditor do
     Enum.uniq(callee_inputs(settings, pipelines) ++ stored)
   end
 
-  defp rows(settings), do: TargetList.rows(settings, Call.outputs())
+  # Every output either plugin has: a stored row is shown as it is.
+  defp rows(settings), do: TargetList.rows(settings, ForEach.outputs())
+
+  # An empty variable until one is chosen: the array is usually in one.
+  defp each(settings), do: settings["each"] || %{"in" => "vars", "name" => ""}
+
+  defp outputs(%{plugin: "for_each"}), do: ForEach.outputs()
+  defp outputs(_assigns), do: Call.outputs()
+
+  defp put_on_item_error(settings, "collect"), do: Map.put(settings, "on_item_error", "collect")
+  defp put_on_item_error(settings, _stop), do: Map.delete(settings, "on_item_error")
+
+  # A number the plugin takes, or else nothing: the default applies and
+  # save has nothing to refuse.
+  defp put_max_items(settings, text) do
+    case Integer.parse(to_string(text)) do
+      {count, ""} when count != 100 -> Map.put(settings, "max_items", count)
+      _other -> Map.delete(settings, "max_items")
+    end
+  end
 
   defp put_rows(settings, []), do: Map.delete(settings, "targets")
   defp put_rows(settings, rows), do: Map.put(settings, "targets", rows)
@@ -414,7 +478,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.CallEditor do
     stored = Map.new(inputs(settings), &{&1["name"], &1})
 
     fields =
-      for name <- input_names(settings, assigns.pipelines) do
+      for name <- input_names(settings, assigns.pipelines),
+          assigns.plugin != "for_each" or name not in ForEach.reserved_inputs() do
         input_field(name, Map.get(stored, name), Map.get(declared, name), name in reads)
       end
 
@@ -432,7 +497,13 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.CallEditor do
         declared?: declares?(settings, assigns.pipelines),
         rows: rows(settings),
         side: side(settings),
-        outputs: Call.outputs(),
+        outputs: outputs(assigns),
+        for_each?: assigns.plugin == "for_each",
+        picker_settings: %{"source" => each(settings)},
+        on_item_error: Map.get(settings, "on_item_error", "stop"),
+        max_items: Map.get(settings, "max_items"),
+        default_max_items: ForEach.default_max_items(),
+        most_items: ForEach.max_items(),
         location_hints:
           LocationPicker.hints(assigns.name_hints || %{}, assigns.json_paths || %{}),
         input_class: @input_class,
@@ -445,8 +516,13 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.CallEditor do
         Configuration
       </StepFields.section_toggle>
       <div id={"#{@id}-content"} class="mt-2 space-y-2 group-data-[collapsed]/code:hidden">
-        <p class="text-xs text-gray-500 dark:text-gray-300">
+        <p :if={!@for_each?} class="text-xs text-gray-500 dark:text-gray-300">
           Runs the chosen pipeline's steps on this exchange, on the side this step stands on. A called pipeline may hold a Continue or Upstream step; the call skips it. Its host pattern, conditions and priority do not apply to the call; its failures are this step's.
+        </p>
+        <p :if={@for_each?} class="text-xs text-gray-500 dark:text-gray-300">
+          Runs the chosen pipeline once for every element of an array, one after the other, and collects what each run returns. Each run reads the element as
+          <code class="font-mono">{item_example()}</code>
+          and its position, from 0, as <code class="font-mono">{index_example()}</code>. What a run changes on the message is dropped; only its result comes back.
         </p>
         <div>
           <div class="flex items-center justify-between gap-2">
@@ -551,6 +627,62 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.CallEditor do
             Calls back into this pipeline, directly or through the pipelines it calls. Cycles are allowed; a request that keeps looping fails with depth_exceeded once calls nest {@max_depth} deep.
           </span>
         </p>
+        <LocationPicker.grid :if={@for_each?} id={"#{@prefix}-locations"}>
+          <LocationPicker.picker
+            prefix={@prefix}
+            role="source"
+            label="Each"
+            error={LocationPicker.error_for(@errors, "each")}
+            side={@side}
+            settings={@picker_settings}
+            hints={@location_hints}
+            target={@myself}
+            input_class={@input_class}
+            steps_before={@steps_before}
+          />
+        </LocationPicker.grid>
+        <div :if={@for_each?} class="flex flex-wrap items-end gap-4">
+          <div>
+            <label
+              for={"#{@prefix}-on-item-error"}
+              class="block text-xs font-medium text-gray-700 dark:text-gray-300"
+            >
+              If an element fails
+            </label>
+            <select
+              id={"#{@prefix}-on-item-error"}
+              name={"#{@prefix}-on-item-error"}
+              phx-change="change"
+              phx-target={@myself}
+              class={@select_class}
+            >
+              <option value="stop" selected={@on_item_error == "stop"}>Stop and fail the step</option>
+              <option value="collect" selected={@on_item_error == "collect"}>
+                Go on and collect the errors
+              </option>
+            </select>
+          </div>
+          <div>
+            <label
+              for={"#{@prefix}-max-items"}
+              class="block text-xs font-medium text-gray-700 dark:text-gray-300"
+            >
+              At most
+            </label>
+            <input
+              id={"#{@prefix}-max-items"}
+              name={"#{@prefix}-max-items"}
+              type="number"
+              min="1"
+              max={@most_items}
+              value={@max_items}
+              placeholder={@default_max_items}
+              phx-change="change"
+              phx-target={@myself}
+              class="alternera-input-sm w-24"
+            />
+          </div>
+        </div>
         <div :if={@selected} id={"#{@prefix}-inputs"} class="space-y-1.5">
           <span class="block text-xs font-medium text-gray-700 dark:text-gray-300">Inputs</span>
           <p
@@ -656,4 +788,6 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.CallEditor do
 
   defp template_example, do: "${path}"
   defp input_example, do: "${input.<name>}"
+  defp item_example, do: "${input.item}"
+  defp index_example, do: "${input.index}"
 end

@@ -55,7 +55,7 @@ defmodule AlterneraProxy.Pipelines.CalledPipelines do
 
   defp collect(%{} = map, acc) do
     acc =
-      with plugin when plugin in [:call, "call"] <- detail(map, :plugin),
+      with plugin when plugin in [:call, "call", :for_each, "for_each"] <- detail(map, :plugin),
            %{} = summary <- detail(map, :summary),
            id when is_binary(id) <- detail(summary, :pipeline_id) do
         [id | acc]

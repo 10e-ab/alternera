@@ -1,0 +1,341 @@
+defmodule AlterneraProxy.Plugins.ForEach do
+  @moduledoc """
+  Runs another pipeline of the tenant once for every element of a JSON
+  array.
+
+      %{"pipeline_id" => "0192…",
+        "each" => %{"in" => "vars", "name" => "orders"},
+        "inputs" => [%{"name" => "customer", "value" => "${path.id}"}],
+        "on_item_error" => "stop",
+        "max_items" => 100,
+        "targets" => [%{"output" => "body", "to" => %{"in" => "vars", "name" => "parts"}}]}
+
+  `each` is a location (`Plugin.Location`) that reads a list, or text that
+  holds a JSON array; anything else fails with `invalid_items`, and more
+  than `max_items` elements (default 100, at most 1000) fails with
+  `too_many_items`, before the first iteration. The runner runs the loop
+  itself (`Pipelines.Runner`), one element after the other, in the one
+  phase the step runs in: the phase of the step's side, or its body phase
+  when `each` or an input reads that body.
+
+  Each iteration is a call like a script's `pipeline.call`, with fresh
+  step outputs and variables. The callee reads the element as
+  `${input.item}` and its position, from 0, as `${input.index}`, beside
+  `inputs`, which are resolved once, before the first iteration. A callee
+  that declares parameters gets `item` and `index` only when it declares
+  them. The callee sees the caller's message, but what it changes there
+  is dropped when the iteration ends, so only the result comes back. An
+  iteration cannot answer the exchange: a callee that does fails with
+  `invalid_result`.
+
+  The results, in order, are this step's `body` output, kept for later
+  steps and written where `targets` says. `on_item_error` says what a
+  failed iteration does: `stop` (the default) fails the step with the
+  iteration's error; `collect` goes on, leaves null in the failed
+  element's place and adds `%{"index", "type", "message"}` to the `errors`
+  output. A spent time limit always stops the loop.
+
+  The loop runs on the caller's budget, and within the step's timeout,
+  checked before every iteration. A step that went through its elements
+  records the first 20 iterations and every failed one under `calls`, each
+  with the element's position in its summary as `item`; a step that failed
+  records its error, which names the element, as a failed Call step does.
+
+  A callee runs in the loop's one phase: the steps of that phase, and those
+  that run in any (Return, Fail, Respond, and the steps that read no body
+  and write only variables). A head-phase loop therefore does not run the
+  callee's body steps, nor a body-phase loop its head steps.
+  """
+
+  use AlterneraProxy.Plugin,
+    id: "for_each",
+    directional: true,
+    name: "For each",
+    description:
+      "Runs another pipeline once for every element of a JSON array, one after the other, and collects the results.",
+    feature: nil
+
+  alias AlterneraProxy.Pipelines.CallInputs
+  alias AlterneraProxy.Pipelines.Targets
+  alias AlterneraProxy.Plugin.Location
+
+  @keys ~w(pipeline_id pipeline_name each inputs targets target direction on_item_error max_items)
+  @default_max_items 100
+  @max_items 1000
+  @on_item_error ~w(stop collect)
+  @reserved_inputs ~w(item index)
+  # The input the runner reads `each` through (`CallInputs.resolve/2`).
+  @each_input "_each"
+
+  @doc "The most elements a step may take."
+  @spec max_items() :: pos_integer()
+  def max_items, do: @max_items
+
+  @doc "The most elements a step takes when its settings do not say."
+  @spec default_max_items() :: pos_integer()
+  def default_max_items, do: @default_max_items
+
+  @doc "The inputs every iteration gets: the element and its position."
+  @spec reserved_inputs() :: [String.t()]
+  def reserved_inputs, do: @reserved_inputs
+
+  @doc "The name `each` is resolved under, among a step's `inputs`."
+  @spec each_input() :: String.t()
+  def each_input, do: @each_input
+
+  @impl true
+  def outputs do
+    [
+      %{
+        name: "body",
+        label: "Results",
+        description: "What each iteration returned, in order; null for a failed one",
+        kind: :body,
+        keyed?: false,
+        default?: true
+      },
+      %{
+        name: "errors",
+        label: "Errors",
+        description:
+          "The failed iterations, with on_item_error collect: each an index, a type and a message",
+        kind: :value,
+        keyed?: false,
+        default?: false
+      }
+    ]
+  end
+
+  @impl true
+  def init(%{"pipeline_id" => id} = settings) when is_binary(id) do
+    {direction, access} = direction(Map.get(settings, "direction"))
+
+    with {:id, id} when id != "" <- {:id, String.trim(id)},
+         [] <- Map.keys(settings) -- @keys,
+         {:ok, each} <- each(Map.get(settings, "each"), access),
+         {:ok, inputs} <- inputs(Map.get(settings, "inputs"), access),
+         {:ok, on_item_error} <- on_item_error(Map.get(settings, "on_item_error", "stop")),
+         {:ok, max_items} <- max_items(Map.get(settings, "max_items", @default_max_items)),
+         {:ok, targets} <- targets(settings, access) do
+      {:ok,
+       %{
+         pipeline_id: id,
+         each: each,
+         inputs: inputs,
+         targets: targets,
+         on_item_error: on_item_error,
+         max_items: max_items,
+         direction: direction,
+         answer?: access == :answer
+       }}
+    else
+      {:id, ""} ->
+        {:error, ["a for each names the pipeline it runs (pipeline_id)"]}
+
+      [_ | _] = unknown ->
+        {:error, ["unknown For each setting(s): #{Enum.join(Enum.sort(unknown), ", ")}"]}
+
+      {:error, message} ->
+        {:error, [message]}
+    end
+  end
+
+  def init(%{} = _settings),
+    do: {:error, ["a for each names the pipeline it runs (pipeline_id)"]}
+
+  def init(_settings), do: {:error, ["For each settings must be an object"]}
+
+  # `answer` (an Implementation of own steps) runs as a request step.
+  defp direction("response"), do: {:response, :response}
+  defp direction("answer"), do: {:request, :answer}
+  defp direction(_request), do: {:request, :request}
+
+  defp each(nil, _access), do: {:error, "a for each names the array it runs over (each)"}
+
+  defp each(each, access) do
+    case CallInputs.parse([%{"name" => @each_input, "from" => each}], access) do
+      {:ok, [input]} -> {:ok, input}
+      {:error, message} -> {:error, "each: " <> strip_row(message)}
+    end
+  end
+
+  defp strip_row(message),
+    do: String.replace_prefix(message, "input 1: #{@each_input}: ", "")
+
+  defp inputs(inputs, access) do
+    with {:ok, parsed} <- CallInputs.parse(inputs, access) do
+      case Enum.filter(parsed, &(&1.name in [@each_input | @reserved_inputs])) do
+        [] ->
+          {:ok, parsed}
+
+        [%{name: name} | _] ->
+          {:error, "input #{name}: every iteration sets item and index itself"}
+      end
+    end
+  end
+
+  defp on_item_error(value) when value in @on_item_error,
+    do: {:ok, String.to_existing_atom(value)}
+
+  defp on_item_error(value),
+    do: {:error, "on_item_error is stop or collect, not #{inspect(value)}"}
+
+  defp max_items(value) when is_integer(value) and value in 1..@max_items, do: {:ok, value}
+  defp max_items(_value), do: {:error, "max_items is a whole number from 1 to #{@max_items}"}
+
+  defp targets(settings, access) do
+    case Targets.parse(Map.take(settings, ["targets", "target"]), outputs(), access) do
+      {:ok, rows} -> {:ok, rows}
+      {:error, message} -> {:error, "targets: #{message}"}
+    end
+  end
+
+  # The phase of its side, or that side's body phase when the step reads
+  # that body: a loop runs in one phase.
+  @impl true
+  def requirements(%{direction: direction} = opts) do
+    own = own_body(direction)
+    if own in bodies(opts), do: [own], else: [direction]
+  end
+
+  defp own_body(:request), do: :request_body
+  defp own_body(:response), do: :response_body
+
+  defp bodies(opts) do
+    [opts.each | opts.inputs]
+    |> Enum.flat_map(fn
+      %{from: from} -> [Location.body(from)]
+      _template -> []
+    end)
+    |> Enum.reject(&is_nil/1)
+  end
+
+  # What changes the callee makes to the message are dropped, so a step
+  # that reads no body and writes only variables can run in either phase.
+  @impl true
+  def neutral?(%{direction: direction} = opts) do
+    requirements(opts) == [direction] and
+      Enum.all?(opts.targets, &match?(%{to: %{in: :vars}}, &1))
+  end
+
+  # One that reads a step output runs after the body step before it
+  # (`AlterneraProxy.Plugin`'s `follows?/1`), as a Request step does.
+  @impl true
+  def follows?(%{direction: direction} = opts) do
+    reads_steps?(opts) and
+      (neutral?(opts) or
+         (requirements(opts) == [direction] and opts.answer? and
+            Enum.all?(opts.targets, &Location.answer_write?(&1.to))))
+  end
+
+  defp reads_steps?(opts) do
+    Enum.any?([opts.each | opts.inputs], fn
+      %{from: %{in: :steps}} -> true
+      %{value: value} -> String.contains?(value, "${steps.")
+      _other -> false
+    end)
+  end
+
+  @impl true
+  def exchange?(_opts), do: true
+
+  @impl true
+  def keeps_request_body?(%{direction: :response} = opts), do: :request_body in bodies(opts)
+  def keeps_request_body?(_opts), do: false
+
+  @impl true
+  def stoppable?(_opts), do: true
+
+  @impl true
+  def calls(%{pipeline_id: id}), do: [id]
+
+  # The runner runs the loop itself (`Runner.for_each`); these phases are
+  # never called by it and leave the message as it is.
+  @impl true
+  def request(request, _opts, _context), do: {:cont, request}
+
+  @impl true
+  def response(response, _opts, _context), do: {:cont, response}
+
+  @impl true
+  def request_body(body, _opts, _context), do: {:ok, body, %{}}
+
+  @impl true
+  def response_body(body, _opts, _context), do: {:ok, body, %{}}
+
+  @impl true
+  def editor, do: :call
+
+  @impl true
+  def settings_schema do
+    [
+      %{
+        key: "pipeline_id",
+        type: :string,
+        required: true,
+        description: "The id of the pipeline to run for each element (one of the same tenant)."
+      },
+      Location.schema_field(
+        "each",
+        "The array to run over: a list, or text holding a JSON array."
+      ),
+      %{
+        key: "inputs",
+        type: :list,
+        required: false,
+        description:
+          "More inputs for the called pipeline, resolved once before the first iteration: each an object with a `name` and either a `value` (a template) or `from` (a location). `item` and `index` are set by every iteration.",
+        item: %{
+          fields: [
+            %{
+              key: "name",
+              type: :string,
+              required: true,
+              description: "The input's name: a letter or _ first, then letters, digits and _."
+            },
+            %{
+              key: "value",
+              type: :string,
+              required: false,
+              description: "A template resolved in this pipeline, instead of `from`."
+            },
+            Location.schema_field(
+              "from",
+              "A place of this exchange read, instead of `value`.",
+              false
+            ),
+            %{
+              key: "omit_empty",
+              type: :boolean,
+              required: false,
+              description:
+                "Leave out when empty: true passes nothing when the value is empty text, so the called pipeline's default applies (default false: an empty text is a value)."
+            }
+          ]
+        }
+      },
+      %{
+        key: "on_item_error",
+        type: :enum,
+        required: false,
+        values: @on_item_error,
+        description:
+          "What a failed iteration does: `stop` fails the step (the default); `collect` goes on, with null in the results and an entry in the `errors` output."
+      },
+      %{
+        key: "max_items",
+        type: :integer,
+        range: {1, @max_items},
+        required: false,
+        description:
+          "The most elements the step takes, 1 to #{@max_items} (default #{@default_max_items}); a longer array fails with `too_many_items` before the first iteration."
+      },
+      Targets.schema_field(outputs(), "Without rows the results are only kept.")
+    ]
+  end
+
+  @impl true
+  def describe(%{"pipeline_name" => name}) when is_binary(name), do: "For each: #{name}"
+  def describe(%{"pipeline_id" => id}) when is_binary(id), do: "For each: pipeline #{id}"
+  def describe(_settings), do: "Runs a pipeline for each element"
+end

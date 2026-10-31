@@ -47,6 +47,7 @@ defmodule AlterneraProxy.Plugins do
     AlterneraProxy.Plugins.Respond,
     AlterneraProxy.Plugins.Fail,
     AlterneraProxy.Plugins.Call,
+    AlterneraProxy.Plugins.ForEach,
     AlterneraProxy.Plugins.Return,
     AlterneraProxy.Plugins.Validate,
     AlterneraProxy.Plugins.Store,

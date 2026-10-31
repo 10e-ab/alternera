@@ -1498,7 +1498,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
       summary = step_field(step, :summary)
 
       called =
-        to_string(step_field(step, :plugin)) == "call" and is_map(summary) and
+        to_string(step_field(step, :plugin)) in ["call", "for_each"] and is_map(summary) and
           to_string(step_field(summary, :pipeline_id)) == pipeline_id
 
       cond do

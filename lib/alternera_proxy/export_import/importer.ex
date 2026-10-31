@@ -1409,9 +1409,10 @@ defmodule AlterneraProxy.ExportImport.Importer do
   def remap_calls(data, targets), do: each_flow(data, &remap_call(&1, targets))
 
   defp remap_call(
-         %{"plugin" => "call", "settings" => %{"pipeline_id" => id} = settings} = step,
+         %{"plugin" => plugin, "settings" => %{"pipeline_id" => id} = settings} = step,
          targets
-       ) do
+       )
+       when plugin in ["call", "for_each"] do
     target =
       Map.get(targets.ids, id) ||
         (settings["pipeline_name"] && Map.get(targets.names, settings["pipeline_name"])) || id
@@ -1492,8 +1493,12 @@ defmodule AlterneraProxy.ExportImport.Importer do
     |> Map.values()
     |> Enum.flat_map(&Node.steps_in(List.wrap(&1)))
     |> Enum.flat_map(fn
-      %{"plugin" => "call", "settings" => %{"pipeline_id" => id}} -> [id]
-      _ -> []
+      %{"plugin" => plugin, "settings" => %{"pipeline_id" => id}}
+      when plugin in ["call", "for_each"] ->
+        [id]
+
+      _ ->
+        []
     end)
   end
 

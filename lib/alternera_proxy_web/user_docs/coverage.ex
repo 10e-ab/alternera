@@ -702,6 +702,7 @@ defmodule AlterneraProxyWeb.UserDocs.Coverage do
   @plugins_without_page %{
     "authorize" => @in_pipelines_page,
     "call" => @in_pipelines_page,
+    "for_each" => @in_pipelines_page,
     "configuration" => @in_pipelines_page,
     "continue" => @in_pipelines_page,
     "fail" => @in_pipelines_page,

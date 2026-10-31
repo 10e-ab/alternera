@@ -207,7 +207,7 @@ defmodule AlterneraProxy.Testing.PipelineTestFromExchange do
   defp calls_in(entries, pipeline_id) do
     Enum.flat_map(entries, fn entry ->
       cond do
-        get(entry, :plugin) == "call" ->
+        get(entry, :plugin) in ["call", "for_each"] ->
           callee = entry |> get(:summary) |> get(:pipeline_id)
           entry |> get(:calls) |> List.wrap() |> calls_in(to_string(callee || pipeline_id))
 

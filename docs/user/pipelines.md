@@ -89,6 +89,7 @@ changes nothing.
 | Respond       | `respond`       | Answers the request with a status, headers and a body of its own; the upstream is not asked, or its response is replaced | none |
 | Fail          | `fail`          | Stops its side with an error of the type and message you give, for a try or On error to handle | none |
 | Call pipeline | `call`          | Runs another pipeline's Before, own Implementation steps and After on the current exchange, with inputs, and gives its result | none |
+| For each      | `for_each`      | Runs another pipeline once for every element of a JSON array and collects the results | none |
 | Return        | `return`        | Ends a called pipeline's steps with the result its Call step gets | none |
 | Continue      | `continue`      | An Implementation: the next matched pipeline runs, then the upstream; After runs on the response that comes back | none |
 | Upstream      | `upstream`      | An Implementation that calls the site's upstream now, skipping inner pipelines; After runs on its response | none |
@@ -574,6 +575,7 @@ its time. Each failure has a **type**:
 | `body_unavailable` | a body step whose body the proxy could not hold for another reason (body transformations off, a coding it cannot decode, an event stream, a 206) when the pipeline refuses; see [When the body cannot be held](#when-the-body-cannot-be-held) |
 | `malformed_body` | a [streamed](#streaming-the-body) Map or Script whose JSON array or XML document broke off or stopped parsing after part of it went out |
 | `not_found`, `depth_exceeded` | a [Call pipeline](#the-call-pipeline-plugin) step, or a [Request](#the-request-plugin) step |
+| `invalid_items`, `too_many_items` | a [For each](#the-for-each-plugin) step |
 | `validation` | a [Validate](#the-validate-plugin) step whose body did not match its schema, was not JSON or could not be held |
 | `connection`, `tls`, `timeout`, `unavailable`, `blocked` | an [upstream failure](#on-error), or a Request step's call |
 | `http_status` | a Request step whose call answered a status it does not count as success |
@@ -2479,6 +2481,46 @@ yet. A Call step's input gets its **Leave out when
 empty** box once it has a value. The MCP tools take and return
 `parameters` as well, and `get_pipeline` lists each caller's Call steps
 and what they pass.
+
+## The For each plugin
+
+**For each** runs another pipeline once for every element of a JSON array,
+one after the other, and collects what each run returns.
+
+**Each** picks the array: a variable, a step's output, a JSON path in a
+body, or text that holds a JSON array. Anything else fails the step with
+`invalid_items`. **At most** caps the elements (100 unless you say, 1000 at
+the very most); a longer array fails with `too_many_items` before anything
+runs.
+
+The called pipeline reads the element as `${input.item}` and its position,
+from 0, as `${input.index}`, next to the inputs you pass, which are resolved
+once. A pipeline that declares parameters gets `item` and `index` only if
+it declares them.
+
+Each run is on its own: fresh variables and step outputs, and what it
+changes on the message is dropped. Only its result comes back, so end the
+called pipeline with a [Return](#inputs-and-the-result) step or a step that
+produces something. A run cannot answer the request: a called pipeline that
+does fails the step with `invalid_result`.
+
+The results, in order, are the step's **Results** output. **If an element
+fails** chooses what happens next: stop and fail the step with that error,
+which names the element, or go on, leaving null in that place and adding
+the failure to the **Errors** output (an index, a type and a message).
+
+The runs share the pipeline's deadline, which is 10 seconds by default, and
+the step's timeout. Running out of either stops the loop, whichever you
+chose above. Fifty calls of 300 ms need a longer deadline.
+
+The loop runs in one phase: the step's side, or that side's body phase when
+**Each** or an input reads the body. Only the called pipeline's steps of
+that phase run, plus Return, Fail, Respond and those that read no body and
+write only variables. So a loop over a variable does not run a Transform of
+the body in the called pipeline, and a loop over the body does not run a
+Rewrite of a header.
+
+The execution shows the first 20 runs and every failed one.
 
 ## The Return plugin
 

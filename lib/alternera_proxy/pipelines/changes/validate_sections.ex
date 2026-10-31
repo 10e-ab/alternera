@@ -319,7 +319,7 @@ defmodule AlterneraProxy.Pipelines.Changes.ValidateSections do
       |> Enum.flat_map(fn {name, nodes} ->
         nodes
         |> Node.steps_in()
-        |> Enum.filter(&(&1["plugin"] == "call"))
+        |> Enum.filter(&(&1["plugin"] in ["call", "for_each"]))
         |> Enum.map(&{name, &1})
       end)
 

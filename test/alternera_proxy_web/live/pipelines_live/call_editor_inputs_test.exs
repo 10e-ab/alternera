@@ -193,6 +193,38 @@ defmodule AlterneraProxyWeb.PipelinesLive.CallEditorInputsTest do
            ]
   end
 
+  test "a For each step stores its array and its limits", %{conn: conn, tenant: tenant} do
+    part = callee(tenant)
+    card = "pipeline-step-before-1"
+
+    orders = %{
+      "id" => "orders",
+      "plugin" => "script",
+      "settings" => %{
+        "source" => "return '[]'",
+        "targets" => [%{"output" => "body", "to" => %{"in" => "vars", "name" => "orders"}}]
+      }
+    }
+
+    main = create_pipeline(tenant, "Each", %{before: [orders]})
+
+    {:ok, view, _html} = live(conn, "/pipelines/#{main.id}/edit")
+    add_step(view, "for_each")
+    view |> element("##{card}-pipeline") |> render_change(%{"#{card}-pipeline" => part.id})
+    type_into(view, "#{card}-loc-source-address", "orders")
+    type_into(view, "#{card}-on-item-error", "collect")
+    type_into(view, "#{card}-max-items", "50")
+    save(view, main)
+
+    assert [_orders, %{"plugin" => "for_each", "settings" => settings}] =
+             request_steps(main, tenant)
+
+    assert settings["pipeline_id"] == part.id
+    assert settings["each"] == %{"in" => "vars", "name" => "orders"}
+    assert settings["on_item_error"] == "collect"
+    assert settings["max_items"] == 50
+  end
+
   test "a change keeps the settings it does not touch", %{conn: conn, tenant: tenant} do
     part = callee(tenant)
 

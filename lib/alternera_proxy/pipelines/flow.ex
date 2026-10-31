@@ -441,7 +441,8 @@ defmodule AlterneraProxy.Pipelines.Flow do
     nodes
     |> Node.steps_in()
     |> Enum.flat_map(fn
-      %{"plugin" => "call", "settings" => %{"pipeline_id" => id}} when is_binary(id) ->
+      %{"plugin" => plugin, "settings" => %{"pipeline_id" => id}}
+      when plugin in ["call", "for_each"] and is_binary(id) ->
         [String.trim(id)]
 
       %{"plugin" => "script", "settings" => %{"source" => source}} when is_binary(source) ->
