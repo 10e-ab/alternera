@@ -968,7 +968,14 @@ raises on a module without `__plugin__/0` or on an id another installed
 plugin holds, because `fetch/1` takes the first match. The core has no
 clause for such a plugin's editor, so its `editor/0` returns its
 LiveComponent module, and `Editor.StepBodies.step_editor/1` passes any
-atom it has no clause for straight through. The key is also read with
+atom it has no clause for straight through. `Plugins.Map` does the same,
+because its editor is in its package. Such an editor builds on
+`AlterneraProxy.Plugin.Editor` in `packages/alternera_plugin_editor`, apart
+from the SDK so that the runtime SDK does not depend on LiveView: its
+`props/0` names the 24 assigns `StepBodies` passes every step editor, and
+`notify_step_settings_changed/2` reports new settings to the pipeline editor.
+`assets/css/app.css` scans `packages/*/lib`, so a class named in a package is
+generated. The key is also read with
 `Application.compile_env/3`, because `Plugins.documented/0` decides which
 pages the compiled user guide holds; a release refuses to boot when the
 value differs from the build's.

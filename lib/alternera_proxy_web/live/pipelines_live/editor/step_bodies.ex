@@ -41,7 +41,6 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.StepBodies do
   alias AlterneraProxyWeb.PipelinesLive.Plugins.CallEditor
   alias AlterneraProxyWeb.PipelinesLive.Plugins.ConfigurationEditor
   alias AlterneraProxyWeb.PipelinesLive.Plugins.FailEditor
-  alias AlterneraProxyWeb.PipelinesLive.Plugins.MapEditor
   alias AlterneraProxyWeb.PipelinesLive.Plugins.PivotEditor
   alias AlterneraProxyWeb.PipelinesLive.Plugins.RequestEditor
   alias AlterneraProxyWeb.PipelinesLive.Plugins.RespondEditor
@@ -1044,10 +1043,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.StepBodies do
   end
 
   # A plugin names its step editor (`editor/0`); the LiveComponent for each
-  # name lives here, on the web side. Clauses rather than a module
-  # attribute, so the editors are runtime references, not compile-time ones.
-  # A plugin configured outside this repository has no clause here, so its
-  # `editor/0` returns its LiveComponent module and the last clause passes it on.
+  # name the proxy holds is here, on the web side. Clauses rather than a
+  # module attribute, so the editors are runtime references, not compile-time
+  # ones. A plugin in a package has no clause here: its `editor/0` returns its
+  # LiveComponent module and the last clause passes it on.
   @doc "The LiveComponent that edits a plugin's settings (`plugin.editor/0`)."
   @spec step_editor(module()) :: module()
   def step_editor(plugin), do: editor_module(plugin.editor())
@@ -1056,7 +1055,6 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.StepBodies do
   defp editor_module(:call), do: CallEditor
   defp editor_module(:configuration), do: ConfigurationEditor
   defp editor_module(:fail), do: FailEditor
-  defp editor_module(:map), do: MapEditor
   defp editor_module(:pivot), do: PivotEditor
   defp editor_module(:request), do: RequestEditor
   defp editor_module(:respond), do: RespondEditor

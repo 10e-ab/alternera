@@ -141,17 +141,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor do
     :ok
   end
 
-  @doc """
-  Called by a step editor (a plugin's LiveComponent) with the step's new
-  settings. `assigns` are the step editor's own: `notify` names this editor
-  and `node_key` the step.
-  """
+  @doc "A step editor's new settings: `AlterneraProxy.Plugin.Editor.notify_step_settings_changed/2`."
   @spec notify_step_settings_changed(map(), map()) :: :ok
-  def notify_step_settings_changed(%{notify: notify, node_key: key}, settings)
-      when is_map(settings) do
-    send_update(notify, %{step_settings_changed: {key, settings}})
-    :ok
-  end
+  defdelegate notify_step_settings_changed(assigns, settings), to: AlterneraProxy.Plugin.Editor
 
   @doc """
   Called by a Script step editor for the starter of its step's input
