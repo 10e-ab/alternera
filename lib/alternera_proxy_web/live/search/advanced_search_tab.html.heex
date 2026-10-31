@@ -1,4 +1,9 @@
-<div id="advanced-search-tab" phx-hook="AdvancedSearchTab" data-palette-section="Filters">
+<div
+  id="advanced-search-tab"
+  phx-hook="AdvancedSearchTab"
+  data-palette-section="Filters"
+  data-search-panel
+>
   <%!-- Advanced Search Component --%>
   <div class={[
     "alternera-card mb-6 transition-all",
@@ -106,6 +111,7 @@
           />
           <button
             type="button"
+            data-search-run
             phx-click="advanced_search"
             phx-target={@myself}
             disabled={map_size(@filter_errors) > 0}
@@ -114,7 +120,10 @@
               @search_loading && "opacity-75"
             ]}
             title={
-              if(map_size(@filter_errors) > 0, do: "Fix validation errors first", else: "Search")
+              if(map_size(@filter_errors) > 0,
+                do: "Fix validation errors first",
+                else: "Search (⌘/Ctrl+Enter)"
+              )
             }
             aria-label="Search"
           >
@@ -297,8 +306,10 @@
                     </button>
                     <button
                       type="button"
+                      data-search-run
                       phx-click="advanced_search"
                       aria-label="Run Search"
+                      title="Search (⌘/Ctrl+Enter)"
                       class={[
                         "alternera-btn alternera-filter-btn alternera-btn-primary",
                         @search_loading && "opacity-75"

@@ -1,4 +1,4 @@
-<div data-palette-section="Filters">
+<div data-palette-section="Filters" data-search-panel>
   <%!-- Filter Panel --%>
   <div class={[
     "alternera-card mb-6 transition-all",
@@ -102,6 +102,7 @@
           />
           <button
             type="button"
+            data-search-run
             phx-click="search"
             phx-target={@myself}
             disabled={map_size(@filter_errors) > 0}
@@ -110,7 +111,10 @@
               @search_loading && "opacity-75"
             ]}
             title={
-              if(map_size(@filter_errors) > 0, do: "Fix validation errors first", else: "Search")
+              if(map_size(@filter_errors) > 0,
+                do: "Fix validation errors first",
+                else: "Search (⌘/Ctrl+Enter)"
+              )
             }
             aria-label="Search"
           >
@@ -245,10 +249,14 @@
                 </button>
                 <button
                   type="submit"
+                  data-search-run
                   aria-label="Run Search"
                   disabled={map_size(@filter_errors) > 0}
                   title={
-                    if(map_size(@filter_errors) > 0, do: "Fix validation errors first", else: nil)
+                    if(map_size(@filter_errors) > 0,
+                      do: "Fix validation errors first",
+                      else: "Search (⌘/Ctrl+Enter)"
+                    )
                   }
                   class={[
                     "alternera-btn alternera-filter-btn alternera-btn-primary",

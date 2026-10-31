@@ -561,6 +561,11 @@ The **Time Range** sits above the tree and applies to the whole query.
 **Clear** empties the tree; **Search** runs it, as the same chunked scan
 simple search uses.
 
+**Cmd+Enter** (**Ctrl+Enter** on Windows and Linux) runs the search in
+both modes, with the filter panel open or collapsed and with a filter
+field focused. It does nothing while a dialog is open or a field outside
+the panel, such as the assistant's, has focus.
+
 ### Finding one load test's traffic
 
 The load-test runner stamps every request it makes with the run it

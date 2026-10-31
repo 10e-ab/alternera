@@ -32,6 +32,7 @@ import ObservatoryChart from "./hooks/observatory_chart";
 import { commandPaletteData, paletteButtonData, CommandPaletteHook } from "./hooks/command_palette";
 import { tenantSwitcherData, TenantSwitcherHook } from "./hooks/tenant_switcher";
 import AdvancedSearchTab from "./hooks/advanced_search_tab";
+import SearchRunShortcut from "./hooks/search_run_shortcut";
 import TreeRecursiveToggle from "./hooks/tree_recursive_toggle";
 import CollapseLabel, { CollapseLabelContainer } from "./hooks/collapse_label";
 import ActionsDropdown from "./hooks/actions_dropdown";
@@ -2211,6 +2212,7 @@ const liveSocket = new LiveSocket("/live", Socket, {
     CommandPalette: CommandPaletteHook,
     TenantSwitcher: TenantSwitcherHook,
     AdvancedSearchTab: AdvancedSearchTab,
+    SearchRunShortcut: SearchRunShortcut,
     LiveOutput: {
       mounted() {
         this._userScrolled = false;
