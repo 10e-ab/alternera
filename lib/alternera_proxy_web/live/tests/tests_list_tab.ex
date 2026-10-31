@@ -30,7 +30,6 @@ defmodule AlterneraProxyWeb.Tests.TestsListTab do
   alias AlterneraProxy.Workers.TestStalenessChecker
   alias AlterneraProxyWeb.Components.AlterneraExpandableTree
   alias AlterneraProxyWeb.Components.TestExecutionDetails
-  alias AlterneraProxyWeb.ProxyMonitor.Shared.FormatHelpers
   alias AlterneraProxyWeb.{JsonFormatter, XmlFormatter}
   alias AlterneraProxyWeb.ListChanges
   alias AlterneraProxyWeb.Live.Shared.ExpansionIds
@@ -39,6 +38,7 @@ defmodule AlterneraProxyWeb.Tests.TestsListTab do
   alias AlterneraProxyWeb.Live.Shared.TreePaths
   alias AlterneraProxyWeb.Live.Shared.ViewerModalParam
   alias AlterneraProxyWeb.PipelinesLive.EditingPresence
+  alias AlterneraProxyWeb.ProxyMonitor.Shared.FormatHelpers
   alias AlterneraProxyWeb.Tests.BodyPathSuggestions
   alias AlterneraProxyWeb.TestWriteAccess
   alias AlterneraProxyWeb.Workbench
